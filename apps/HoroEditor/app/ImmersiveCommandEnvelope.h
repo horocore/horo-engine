@@ -15,8 +15,13 @@ namespace Horo::Editor {
     /** @brief Tracks the observed raw button edge while leaving gesture ownership with the routed input owner. */
     class ImmersivePointingPressEdge final {
     public:
-        /** @brief Accepts a new scene-owned press in the same capture generation, after a release was observed. */
-        [[nodiscard]] bool Observe(std::uint64_t captureGeneration, bool down, bool uiOwned) noexcept;
+        /** @brief Accepts a new scene-owned press after a release in the same capture generation.
+         * @param captureGeneration Current Audio capture generation.
+         * @param down Observed hardware button state, including after a failed UI route.
+         * @param route World UI routing outcome. True reserves the gesture, and failure leaves ownership unresolved.
+         * @return True only for a new press that a successful route released to the Scene.
+         */
+        [[nodiscard]] bool Observe(std::uint64_t captureGeneration, bool down, const Result<bool> &route) noexcept;
         /** @brief Disarms an outgoing pointer source before its replacement can report a neutral sample. */
         void Reset() noexcept;
 

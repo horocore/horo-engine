@@ -2110,7 +2110,7 @@ namespace Horo::Editor {
         public:
             /** @brief Observes one committed input frame. Pointing contributes evidence only. */
             void Update(EditorMicrophoneSpeechSession &speech, const Application::Internal::OpenXRPlayHost &xr,
-                        const std::optional<PointerFrame> &frame, const bool uiOwned) {
+                        const std::optional<PointerFrame> &frame, const Result<bool> &route) {
                 if (!frame || source_ != frame->source) {
                     if (source_)
                         speech.RetirePointingSource();
@@ -2128,7 +2128,7 @@ namespace Horo::Editor {
                 const auto capture = clock->generation;
                 const auto &actions = frame->captureTime.actions;
                 const auto previousAction = std::exchange(actionTime_, MatchesClock(actions, *clock) ? actions : std::nullopt);
-                if (!pressEdge_.Observe(capture, frame->sample.selectDown, uiOwned))
+                if (!pressEdge_.Observe(capture, frame->sample.selectDown, route))
                     return;
 
                 const auto press = PressTime(previousAction, actionTime_);
@@ -2824,12 +2824,12 @@ namespace Horo::Editor {
                         static_cast<std::uint64_t>(context.presentationAdmittedDuration.ToNanoseconds() / nanosecondsPerMillisecond);
                     const auto pointer = composition.xrPlay->ReadWorldUiPointer(p_->options.xrInputPlayer->player);
                     const auto routed = xrWorldUiPointer_.Update(pointer, authorities_.ui, milliseconds);
-                    if (routed.HasError())
-                        return Result<void>::Failure(routed.ErrorValue());
 #if defined(HORO_EDITOR_MAC_MICROPHONE_PERMISSION)
                     if (auto *speech = screenHost_->Services().TryGet<EditorMicrophoneSpeechSession>())
-                        xrSpeechPointing_.Update(*speech, *composition.xrPlay, pointer, routed.Value());
+                        xrSpeechPointing_.Update(*speech, *composition.xrPlay, pointer, routed);
 #endif
+                    if (routed.HasError())
+                        return Result<void>::Failure(routed.ErrorValue());
                     return Result<void>::Success();
                 }
 #endif

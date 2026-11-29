@@ -7,11 +7,11 @@
 
 namespace Horo::Editor {
     /** @copydoc ImmersivePointingPressEdge::Observe */
-    bool ImmersivePointingPressEdge::Observe(const std::uint64_t captureGeneration, const bool down, const bool uiOwned) noexcept {
+    bool ImmersivePointingPressEdge::Observe(const std::uint64_t captureGeneration, const bool down, const Result<bool> &route) noexcept {
         const bool pressed = captureGeneration != 0 && generation_ == captureGeneration && !down_ && down;
         generation_ = captureGeneration;
         down_ = down;
-        return pressed && !uiOwned;
+        return pressed && route.HasValue() && !route.Value();
     }
 
     /** @copydoc ImmersivePointingPressEdge::Reset */
