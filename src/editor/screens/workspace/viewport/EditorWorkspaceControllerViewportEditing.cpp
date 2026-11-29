@@ -51,6 +51,11 @@ namespace Horo::Editor {
             return impact.changesWorldTransforms || impact.changesCameras;
         }
 
+        /** @brief The user's live viewport edits take precedence over an agent review. */
+        bool HasManualScenePreview(const EditorViewportSnapshot &viewport) noexcept {
+            return !viewport.transformPreviews.empty() || viewport.lightPreview.has_value();
+        }
+
         /** @brief Projects only effective, validated changes to existing objects. */
         AgentSceneReviewProjection ProjectAgentSceneReview(const SceneDocumentTransactions::ReplacementPreview &preview,
                                                            const std::span<const SceneObjectSnapshot> objects) {
@@ -179,7 +184,7 @@ namespace Horo::Editor {
         const auto current = InspectSceneRevision();
         if (current.HasError() || current.Value() != revision || !CanReviewAgentSceneEdits())
             return Output::Failure(RejectReview(SceneTransactionFailure::Stale));
-        if (m_agentSceneReview || !m_viewport.Current().transformPreviews.empty() || m_viewport.Current().lightPreview ||
+        if (m_agentSceneReview || HasManualScenePreview(m_viewport.Current()) ||
             m_agentSceneReviewSerial == std::numeric_limits<std::uint64_t>::max() ||
             revision.epoch == std::numeric_limits<std::uint64_t>::max())
             return Output::Failure(RejectReview(SceneTransactionFailure::Unauthorized));
@@ -268,7 +273,7 @@ namespace Horo::Editor {
             return Result<void>::Failure(RejectReview(SceneTransactionFailure::Cancelled));
         if (proposal.authorized && !proposal.authorized())
             return Result<void>::Failure(RejectReview(SceneTransactionFailure::Unauthorized));
-        if (m_agentSceneReviewSerial != review)
+        if (m_agentSceneReviewSerial != review || HasManualScenePreview(m_viewport.Current()))
             return Result<void>::Failure(RejectReview(SceneTransactionFailure::Stale));
         std::vector<SceneObjectId> affected;
         for (const auto &change : proposal.preview.Changes())

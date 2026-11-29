@@ -737,6 +737,27 @@ namespace {
             CHECK_FALSE(controller.ViewModel().canUndo);
             CHECK(events.empty());
         }
+        SECTION("a manual transform preview started during the final authority check supersedes approval") {
+            REQUIRE(controller.ConfirmAgentSceneReviewImpact(preview.Value()).HasValue());
+            auto manual = object.localTransform;
+            manual.translation.x += 7.0F;
+            afterReviewRetirement = [&] {
+                auto command = SceneCommand(EditorWorkspaceViewCommand::PreviewObjectTransform);
+                command.objectPayload = object.id;
+                command.transformPayload = manual;
+                controller.ProcessCommand(command);
+            };
+            const auto stale = controller.ApproveAgentSceneReview(preview.Value());
+            REQUIRE(stale.HasError());
+            CHECK(stale.ErrorValue().code.Value() == SceneTransactionError(SceneTransactionFailure::Stale).code.Value());
+            CHECK_FALSE(controller.ViewModel().agentSceneReview);
+            CHECK(origin() == manual.translation);
+            CHECK(controller.ViewModel().objects.front().name == object.name);
+            CHECK(controller.ViewModel().objects.front().localTransform == object.localTransform);
+            CHECK_FALSE(controller.ViewModel().isDirty);
+            CHECK_FALSE(controller.ViewModel().canUndo);
+            CHECK(events.empty());
+        }
         SECTION("viewport capture cancellation can withdraw a proposal before staging returns") {
             REQUIRE(controller.CancelAgentSceneReview(preview.Value()));
             const auto endpoint = controller.BindDebugCapture("scene-review-project", 1, &viewport).lock();
