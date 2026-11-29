@@ -776,7 +776,11 @@ For the local scene count tool, the chat composer presents the tool, its empty
 argument list, the current project and the exact count before sending a turn.
 The user may deny the review or approve one read-only call for that turn. The
 composer drops the review when it is hidden, the project is detached, the
-observed count changes, or the review expires. The worker receives only the
+authored Scene is unavailable, the document is edited or replaced, or the
+review expires. Panel hosts provide `AgentSceneCountSnapshot` through
+`PanelContext::sceneObjectCount`. Implementations that previously supplied a
+bare count must also supply the document opening and revision from the same
+owner-lane observation. The worker receives only the
 approved count and owns the bounded, single-use tool session. Stopping the
 turn revokes that session's exact principal, including during provider I/O.
 Once the controller accepts the call, chat can open the MCP dock at its exact

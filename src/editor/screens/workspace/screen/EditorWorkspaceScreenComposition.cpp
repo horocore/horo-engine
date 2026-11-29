@@ -183,11 +183,11 @@ namespace Horo::Editor::WorkspaceScreenDetail {
             .xrSimulatorArtifacts = simulatorArtifacts_,
             .xrSimulator = panelServices_.xrSimulator,
             .platformDiagnostics = panelServices_.platformDiagnostics,
-            .sceneObjectCount = [this]() -> std::optional<std::size_t> {
+            .sceneObjectCount = [this]() -> std::optional<AgentSceneCountSnapshot> {
             const auto &model = controller_->ViewModel();
-            if (model.projectRoot.empty() || model.documentRevision.value == 0 || model.worldDocument)
+            if (model.projectRoot.empty() || !model.documentRevision.value || model.worldDocument || model.playState != EditorPlayState::Idle)
                 return std::nullopt;
-            return model.objects.size();
+            return AgentSceneCountSnapshot{model.assetDropFence.replacementEpoch, model.documentRevision.value, model.objects.size()};
         },
             .projectIdentity = projectIdentity,
             .projectFileRoot = &controller_->ProjectRoot(),

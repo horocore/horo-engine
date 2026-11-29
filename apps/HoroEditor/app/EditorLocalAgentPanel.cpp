@@ -64,7 +64,7 @@ namespace Horo::Editor {
 
         /** @brief One preview tied to the exact project attachment and disclosed count. */
         struct SceneQueryReview final {
-            std::size_t count;
+            AgentSceneCountSnapshot scene;
             std::uint64_t projectGeneration;
             SceneReviewClock::time_point expires;
         };
@@ -1330,16 +1330,17 @@ namespace Horo::Editor {
                     PrepareSceneSelectionReview(captureAgentViewport_(AgentViewportComponents::None), "context_viewport_unavailable");
                     return;
                 }
-                const auto count = sceneCount_ && !contextProject_.empty() ? sceneCount_() : std::nullopt;
-                if (count && Button(locale, "scene_query_review", ready))
-                    sceneQueryReview_ = SceneQueryReview{*count, contextGeneration_, SceneReviewClock::now() + std::chrono::minutes{1}};
+                const auto scene = sceneCount_ && !contextProject_.empty() ? sceneCount_() : std::nullopt;
+                if (scene && Button(locale, "scene_query_review", ready))
+                    sceneQueryReview_ = SceneQueryReview{*scene, contextGeneration_, SceneReviewClock::now() + std::chrono::minutes{1}};
             }
 
             /** @brief Displays only host-defined tool details and flushes a stale or denied preview before dispatch. */
             void DrawSceneQueryReview(const ILocalizationService &locale, const Theme::Fonts &fonts) {
                 const auto review = *sceneQueryReview_;
-                if (review.expires <= SceneReviewClock::now() || review.projectGeneration != contextGeneration_ || !sceneCount_ ||
-                    sceneCount_() != std::optional{review.count}) {
+                const auto scene = sceneCount_ ? sceneCount_() : std::nullopt;
+                if (review.expires <= SceneReviewClock::now() || review.projectGeneration != contextGeneration_ ||
+                    scene != std::optional{review.scene}) {
                     sceneQueryReview_.reset();
                     status_ = "context_stale";
                     return;
@@ -1349,10 +1350,10 @@ namespace Horo::Editor {
                 Ui::WrappedText(width, LocalizedText(locale, "scene_query_arguments"), Theme::Muted(), fonts);
                 Ui::WrappedText(width, LocalizedText(locale, "scene_query_scope") + " " + contextProject_, Theme::Muted(), fonts);
                 Ui::WrappedText(width, LocalizedText(locale, "scene_query_impact"), Theme::Muted(), fonts);
-                Ui::WrappedText(width, LocalizedText(locale, "scene_count") + " " + std::to_string(review.count), Theme::Text(), fonts);
+                Ui::WrappedText(width, LocalizedText(locale, "scene_count") + " " + std::to_string(review.scene.count), Theme::Text(), fonts);
                 if (Button(locale, "ask_with_scene_count", CanSendPrompt())) {
                     sceneQueryReview_.reset();
-                    Send(prompt_, review.count);
+                    Send(prompt_, review.scene.count);
                     return;
                 }
                 if (Button(locale, "scene_query_deny", true)) {
@@ -2488,7 +2489,7 @@ namespace Horo::Editor {
             std::optional<EditorCloudModelProfile> cloudProfile_;
             std::optional<CloudTurnReview> cloudReview_;
             std::vector<ModelDescriptor> models_;
-            std::function<std::optional<std::size_t>()> sceneCount_;
+            decltype(PanelContext::sceneObjectCount) sceneCount_;
             std::function<std::optional<AgentSceneSelectionSnapshot>(AgentSceneSelectionPurpose)> captureSceneSelection_;
             decltype(PanelContext::captureAgentViewport) captureAgentViewport_;
             decltype(PanelContext::takeAgentViewportReview) takeAgentViewportReview_;

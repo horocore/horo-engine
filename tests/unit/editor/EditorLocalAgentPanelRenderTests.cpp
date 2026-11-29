@@ -616,10 +616,10 @@ namespace {
     }
 
     TEST_CASE("Scene query approval discloses the exact count and retires a denied or changed review", "[editor][agent][gui]") {
-        std::size_t count = 3;
+        AgentSceneCountSnapshot scene{1, 1, 3};
         LocalAgentFixture fixture{"en-US", [&](PanelContext &context) {
             context.sceneObjectCount = [&] {
-                return count;
+                return scene;
             };
         }};
         fixture.Draw(420);
@@ -641,12 +641,20 @@ namespace {
 
         fixture.Activate("###scene_query_review");
         fixture.Draw(420);
-        ++count;
+        SECTION("the observed count changes") {
+            ++scene.count;
+        }
+        SECTION("an edit keeps the same count") {
+            ++scene.documentRevision;
+        }
+        SECTION("a replacement reuses the previous revision and count") {
+            ++scene.documentEpoch;
+        }
         fixture.Activate("###ask_with_scene_count");
         CHECK(fixture.DrawnText().find("scene.inspect") == std::string::npos);
         CHECK(fixture.DrawnText().find("Stop") == std::string::npos);
         fixture.Activate("###scene_query_review");
-        CHECK(fixture.DrawnText().find("Current scene objects 4") != std::string::npos);
+        CHECK(fixture.DrawnText().find("Current scene objects " + std::to_string(scene.count)) != std::string::npos);
     }
 
     TEST_CASE("An explicitly allowed scene query runs once against the disclosed count", "[.][chat-http]") {
@@ -658,7 +666,7 @@ namespace {
 #endif
         LocalAgentFixture fixture{"en-US", [&](PanelContext &context) {
             context.sceneObjectCount = [] {
-                return std::size_t{3};
+                return AgentSceneCountSnapshot{1, 1, 3};
             };
             context.requestMcpAudit = [&](const WorkspaceMcpAuditReference &reference, EditorWorkspaceViewCommandData &) {
                 receipt = reference;
@@ -690,7 +698,7 @@ namespace {
         REQUIRE(endpoint);
         LocalAgentFixture fixture{"en-US", [](PanelContext &context) {
             context.sceneObjectCount = [] {
-                return std::size_t{3};
+                return AgentSceneCountSnapshot{1, 1, 3};
             };
         }, {}, {.limits = {.session = 2}}};
         const auto shows = [&](std::string_view message) {
@@ -719,7 +727,7 @@ namespace {
         const auto gate = std::filesystem::path{gateName} / "scene-query";
         LocalAgentFixture fixture{"en-US", [](PanelContext &context) {
             context.sceneObjectCount = [] {
-                return std::size_t{3};
+                return AgentSceneCountSnapshot{1, 1, 3};
             };
             context.requestMcpAudit = [](const WorkspaceMcpAuditReference &, EditorWorkspaceViewCommandData &) {
                 FAIL("Revoked tool was offered as an accepted audit record");

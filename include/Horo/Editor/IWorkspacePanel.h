@@ -81,6 +81,14 @@ namespace Horo::Editor {
         Test
     };
 
+    /** @brief The count and exact authored Scene state observed together on the workspace lane. */
+    struct AgentSceneCountSnapshot final {
+        std::uint64_t documentEpoch{};    /**< Changes when the workspace replaces the document. */
+        std::uint64_t documentRevision{}; /**< Changes when the active authored document is edited. */
+        std::size_t count{};               /**< The only value disclosed to the approved tool. */
+        friend bool operator==(const AgentSceneCountSnapshot &, const AgentSceneCountSnapshot &) = default;
+    };
+
     /** @brief Context injected when a panel is attached to the workspace. */
     struct PanelContext {
         EditorDataBus &dataBus;
@@ -105,7 +113,7 @@ namespace Horo::Editor {
             xrSimulatorArtifacts{};      /**< Same admitted project source/publication port, revoked before retirement. */
         XRSimulatorModel *xrSimulator{}; /**< Explicit application model; invalidated when panel detaches. */
         PlatformServices::IPlatformDiagnostics *platformDiagnostics{};  /**< Host-owned owner-lane diagnostics capability. */
-        std::function<std::optional<std::size_t>()> sceneObjectCount{}; /**< Narrow owner-lane authoring observation. */
+        std::function<std::optional<AgentSceneCountSnapshot>()> sceneObjectCount{}; /**< Exact owner-lane authoring observation. */
         std::string_view projectIdentity{};                             /**< Validated project identity borrowed during attachment. */
         const std::filesystem::path *projectFileRoot{};                 /**< Exact native root borrowed during attachment. */
         /** @brief Copies the already-open active Source document on the owner lane, leaving output unchanged on failure. */
