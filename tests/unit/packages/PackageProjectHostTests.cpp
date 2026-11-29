@@ -91,6 +91,10 @@ namespace {
             observeRequest_ = std::move(observe);
         }
 
+        void OnStagedWrite(std::function<void(const std::filesystem::path &)> observe) {
+            observeStagedWrite_ = std::move(observe);
+        }
+
         void OnInspect(std::function<void(const std::filesystem::path &)> observe) {
             observeInspection_ = std::move(observe);
         }
@@ -115,7 +119,10 @@ namespace {
 
         Result<void> WritePrivateDurable(const std::filesystem::path &path, std::span<const std::byte> bytes, bool &created,
                                          std::filesystem::perms permissions) override {
-            return native_.WritePrivateDurable(path, bytes, created, permissions);
+            auto written = native_.WritePrivateDurable(path, bytes, created, permissions);
+            if (written.HasValue() && observeStagedWrite_)
+                observeStagedWrite_(path);
+            return written;
         }
 
         Result<void> WriteDurable(const std::filesystem::path &path, std::span<const std::byte> bytes) override {
@@ -168,6 +175,7 @@ namespace {
         std::function<void()> observeCheckpoint_;
         std::function<void()> observeJournal_;
         std::function<void()> observeRequest_;
+        std::function<void(const std::filesystem::path &)> observeStagedWrite_;
         std::function<void(const std::filesystem::path &)> observeInspection_;
         LockWrite write_{LockWrite::Normal};
         bool blockRecoveryRequest_{};
@@ -905,6 +913,41 @@ namespace {
         CHECK(current.Value().application.lockedPlan->Packages().empty());
     }
 
+    TEST_CASE("Package publication preserves independent edits during request and lock staging", "[packages][application][host]") {
+        HostFixture fixture;
+        MetadataFiles files;
+        const PackageProjectPolicy policy{.projectRoot = std::filesystem::canonical(fixture.project.Path()),
+                                          .platform = {"linux", "x64", "horo-sdk-2"}};
+        const auto before = PreparePackageProject(policy, files, {});
+        REQUIRE(before.HasValue());
+        const auto assets = fixture.AssetSource();
+        const auto *staged = GENERATE("packages.json.metadata-tmp", "packages.lock.metadata-tmp");
+        const bool editLock = GENERATE(false, true);
+        std::optional<std::string> expectedRequest;
+        std::string expectedLock;
+        files.OnStagedWrite([&](const std::filesystem::path &path) {
+            if (path.filename() != staged || expectedRequest)
+                return;
+            expectedRequest = fixture.Read("packages.json");
+            expectedLock = fixture.Read("packages.lock");
+            if (editLock) {
+                expectedLock += '\n';
+                fixture.Write("packages.lock", expectedLock);
+            } else {
+                *expectedRequest += '\n';
+                fixture.Write("packages.json", *expectedRequest);
+            }
+        });
+        const auto rejected = PublishPackageProjectRemoval(policy, before.Value(), fixture.graph.package, files,
+                                                           fixture.RemovalSources(*assets));
+        REQUIRE(expectedRequest);
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == "packages.host.metadata_conflict");
+        CHECK(fixture.Read("packages.json") == *expectedRequest);
+        CHECK(fixture.Read("packages.lock") == expectedLock);
+        CHECK(std::filesystem::exists(policy.projectRoot / ".horo/local/package-metadata.pending"));
+    }
+
     TEST_CASE("Package metadata recovery leaves an independently edited request intact", "[packages][application][host]") {
         HostFixture fixture;
         MetadataFiles files;
@@ -928,7 +971,15 @@ namespace {
         REQUIRE(std::filesystem::exists(policy.projectRoot / ".horo/local/package-metadata.pending"));
         files.BlockRecoveryRequestWrite(false);
         const auto edited = fixture.Read("packages.json") + "\n";
-        fixture.Write("packages.json", edited);
+        SECTION("the independent edit exists at the start of recovery") {
+            fixture.Write("packages.json", edited);
+        }
+        SECTION("the independent edit lands while the recovered request bytes are staged") {
+            files.OnStagedWrite([&](const std::filesystem::path &path) {
+                if (path.filename() == "packages.json.metadata-tmp")
+                    fixture.Write("packages.json", edited);
+            });
+        }
         const auto conflicted = PreparePackageProject(policy, files, {});
         REQUIRE(conflicted.HasError());
         CHECK(conflicted.ErrorValue().code.Value() == "packages.host.metadata_conflict");

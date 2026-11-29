@@ -106,6 +106,18 @@ namespace Horo::Application::Internal {
             return Result<MetadataDocuments>::Success({std::move(request).Value(), std::move(lock).Value()});
         }
 
+        /** @brief Detects changes to the expected publication phase by a writer outside the project lease. */
+        Result<void> RecheckMetadataPair(const std::filesystem::path &metadata, const Packages::PackageLockfileLimits &limits,
+                                         const std::string_view request, const std::string_view lock,
+                                         const CancellationToken &cancellation) {
+            const auto current = ReadDocuments(metadata, limits, cancellation);
+            if (current.HasError())
+                return Result<void>::Failure(current.ErrorValue());
+            if (current.Value().request != request || current.Value().lock != lock)
+                return Result<void>::Failure(MetadataConflict());
+            return Result<void>::Success();
+        }
+
         struct ValidatedMetadata final {
             Packages::ValidatedPackageRequest request;
             Packages::ValidatedPackageLockfileV1 lock;
@@ -166,7 +178,7 @@ namespace Horo::Application::Internal {
 
         /** @brief Uses a private sibling under the held metadata lease; leftover staging is never accepted as published data. */
         Result<void> ReplaceMetadata(const std::filesystem::path &path, const std::string_view bytes, DurableFileSystem &files,
-                                     AtomicFileReplacementReceipt &receipt) {
+                                     AtomicFileReplacementReceipt &receipt, const std::function<Result<void>()> &beforePublish = {}) {
             auto prepared = path;
             prepared += ".metadata-tmp";
             const auto previous = files.InspectEntry(prepared);
@@ -183,6 +195,12 @@ namespace Horo::Application::Internal {
                 if (created)
                     static_cast<void>(files.RemoveDurable(prepared));
                 return written;
+            }
+            if (beforePublish) {
+                if (auto ready = beforePublish(); ready.HasError()) {
+                    static_cast<void>(files.RemoveDurable(prepared));
+                    return ready;
+                }
             }
             auto published = files.AtomicReplaceTracked(prepared, path, receipt);
             if (published.HasError() && !receipt.WasCommitted())
@@ -319,7 +337,9 @@ namespace Horo::Application::Internal {
             if (action == Keep)
                 return Result<void>::Success();
             AtomicFileReplacementReceipt receipt;
-            return ReplaceMetadata(metadata / "packages.json", request, files, receipt);
+            return ReplaceMetadata(metadata / "packages.json", request, files, receipt, [&] {
+                return RecheckMetadataPair(metadata, limits, documents.Value().request, documents.Value().lock, cancellation);
+            });
         }
 
         /** @brief Repairs only an exact interrupted publication. A changed or malformed pair is left intact for review. */
@@ -358,18 +378,6 @@ namespace Horo::Application::Internal {
                 return RecoverMetadata(metadata, limits, files, cancellation);
             else
                 return Result<void>::Failure(lease.ErrorValue());
-        }
-
-        /** @brief Detects changes to the expected publication phase by a writer outside the project lease. */
-        Result<void> RecheckMetadataPair(const std::filesystem::path &metadata, const Packages::PackageLockfileLimits &limits,
-                                         const std::string_view request, const std::string_view lock,
-                                         const CancellationToken &cancellation) {
-            const auto current = ReadDocuments(metadata, limits, cancellation);
-            if (current.HasError())
-                return Result<void>::Failure(current.ErrorValue());
-            if (current.Value().request != request || current.Value().lock != lock)
-                return Result<void>::Failure(MetadataConflict());
-            return Result<void>::Success();
         }
 
         /** @brief Checks the exact approved documents against immutable staging evidence and host restore policy. */
@@ -433,18 +441,23 @@ namespace Horo::Application::Internal {
                 return Publication::Failure(recorded.ErrorValue());
             // Journal staging can race an independent editor that does not hold the project mutation lease.
             // Once recorded, complete the check and transaction even if the caller closes.
-            if (auto stable = RecheckMetadataPair(metadata, limits, previous.request, previous.lock, {}); stable.HasError()) {
+            const auto verifyRequest = [&] {
+                return RecheckMetadataPair(metadata, limits, previous.request, previous.lock, {});
+            };
+            if (auto stable = verifyRequest(); stable.HasError()) {
                 if (auto discarded = files.RemoveDurable(journalPath); discarded.HasError())
                     return Publication::Failure(WithCause(std::move(stable).ErrorValue(), std::move(discarded).ErrorValue()));
                 return Publication::Failure(std::move(stable).ErrorValue());
             }
             AtomicFileReplacementReceipt requestReceipt;
-            if (auto written = ReplaceMetadata(metadata / "packages.json", next.request, files, requestReceipt); written.HasError())
+            if (auto written = ReplaceMetadata(metadata / "packages.json", next.request, files, requestReceipt, verifyRequest);
+                written.HasError())
                 return Publication::Failure(written.ErrorValue());
-            if (auto stable = RecheckMetadataPair(metadata, limits, next.request, previous.lock, {}); stable.HasError())
-                return Publication::Failure(stable.ErrorValue());
             AtomicFileReplacementReceipt lockReceipt;
-            if (auto written = ReplaceMetadata(metadata / "packages.lock", next.lock, files, lockReceipt); written.HasError())
+            const auto verifyLock = [&] {
+                return RecheckMetadataPair(metadata, limits, next.request, previous.lock, {});
+            };
+            if (auto written = ReplaceMetadata(metadata / "packages.lock", next.lock, files, lockReceipt, verifyLock); written.HasError())
                 return lockReceipt.WasCommitted() ? Publication::Success({written.ErrorValue()})
                                                   : Publication::Failure(written.ErrorValue());
             if (auto cleared = files.RemoveDurable(journalPath); cleared.HasError())
