@@ -198,8 +198,10 @@ namespace Horo::Editor {
             return CloseWith(CaptureInterrupted);
         if (!ValidPcm(source_, block.frames, pcm))
             return CloseWith(InvalidRequest);
-        const auto end = FrameBoundary(block.start.nanoseconds, block.frames, source_.format.sampleRate);
-        if (!end || !FitsWindow(block, end->latestEnd))
+        const auto origin = sequence_ == 0 ? block.start.nanoseconds : firstTime_;
+        const auto totalFrames = nextFrame_ + block.frames;
+        const auto end = FrameBoundary(origin, totalFrames, source_.format.sampleRate);
+        if (!end || !FitsWindow(block, origin, totalFrames))
             return CloseWith(CaptureLimitExceeded);
         if (!MatchesCaptureClock(block))
             return CloseWith(CaptureInterrupted);
@@ -209,7 +211,7 @@ namespace Horo::Editor {
         if (sequence_ == 0)
             firstTime_ = block.start.nanoseconds;
         endTime_ = end->latestEnd;
-        nextFrame_ += block.frames;
+        nextFrame_ = totalFrames;
         sequence_ = block.sequence;
         return Accepted;
     }
@@ -335,10 +337,12 @@ namespace Horo::Editor {
         return boundary && block.start.nanoseconds >= boundary->earliestNextStart && block.start.nanoseconds <= boundary->latestEnd;
     }
 
-    bool ImmersiveSpeechTranscription::FitsWindow(const Audio::Backend::AudioCapturedBlock &block, const std::uint64_t end) const noexcept {
-        const auto first = sequence_ == 0 ? block.start.nanoseconds : firstTime_;
-        return end >= endTime_ && end - first <= MaximumInputSeconds * NanosecondsPerSecond &&
-               nextFrame_ + block.frames <= MaximumInputSeconds * source_.format.sampleRate;
+    /** @copydoc ImmersiveSpeechTranscription::FitsWindow */
+    bool ImmersiveSpeechTranscription::FitsWindow(const Audio::Backend::AudioCapturedBlock &block, const std::uint64_t origin,
+                                                   const std::uint64_t totalFrames) const noexcept {
+        const auto reportedStart = std::max(origin, block.start.nanoseconds);
+        return reportedStart - origin <= MaximumInputSeconds * NanosecondsPerSecond &&
+               totalFrames <= MaximumInputSeconds * source_.format.sampleRate;
     }
 
     bool ImmersiveSpeechTranscription::ValidTiming(const SpeechHypothesisView &hypothesis) const noexcept {

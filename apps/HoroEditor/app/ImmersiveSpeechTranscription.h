@@ -232,7 +232,9 @@ namespace Horo::Editor {
         [[nodiscard]] bool ContinuesCapture(const Audio::Backend::AudioCapturedBlock &block) const noexcept;
         /** @brief Requires the exact next sample position, allowing either integral nanosecond rounding of that boundary. */
         [[nodiscard]] bool MatchesCaptureClock(const Audio::Backend::AudioCapturedBlock &block) const noexcept;
-        [[nodiscard]] bool FitsWindow(const Audio::Backend::AudioCapturedBlock &block, std::uint64_t end) const noexcept;
+        /** @brief Bounds the reported start and the cumulative frame count of the captured input. */
+        [[nodiscard]] bool FitsWindow(const Audio::Backend::AudioCapturedBlock &block, std::uint64_t origin,
+                                      std::uint64_t totalFrames) const noexcept;
         [[nodiscard]] bool ValidTiming(const SpeechHypothesisView &hypothesis) const noexcept;
         [[nodiscard]] bool ValidHypothesis(const SpeechHypothesisView &hypothesis) const noexcept;
 

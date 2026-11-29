@@ -1573,8 +1573,8 @@ namespace Horo::Editor {
             auto &stream = *prepared.stream;
             REQUIRE(stream.Start(fixture.provider) == Status::Accepted);
             const std::array<Audio::AudioSample, FramesPerBlock> samples{};
-            const auto limit = static_cast<std::uint64_t>(ImmersiveSpeechTranscription::MaximumInputDuration.count()) *
-                               source.format.sampleRate;
+            const auto seconds = static_cast<std::uint64_t>(ImmersiveSpeechTranscription::MaximumInputDuration.count());
+            const auto limit = seconds * source.format.sampleRate;
             REQUIRE(limit % FramesPerBlock == 0);
             auto block = Capture::AudioCapturedBlock{.start = start, .sequence = 1, .frames = FramesPerBlock};
             for (; block.firstFrame + FramesPerBlock < limit; ++block.sequence) {
@@ -1584,13 +1584,23 @@ namespace Horo::Editor {
             }
             const auto accepted = fixture.provider.blocks;
             auto expected = Status::Accepted;
-            SECTION("PCM ends exactly at the deadline") {}
-            SECTION("PCM ends one nanosecond after the deadline") {
+            SECTION("the last block uses the floor of the exact sample boundary") {}
+            SECTION("the last block uses the ceiling of the exact sample boundary") {
                 ++block.start.nanoseconds;
-                expected = Status::CaptureLimitExceeded;
+            }
+            SECTION("the last block starts outside both permitted roundings") {
+                block.start.nanoseconds += 2;
+                expected = Status::CaptureInterrupted;
             }
             CHECK(stream.Append(source, block, samples) == expected);
             CHECK(fixture.provider.blocks == accepted + (expected == Status::Accepted ? 1U : 0U));
+            if (expected == Status::Accepted) {
+                const auto acceptedFrames = fixture.provider.blocks;
+                const Capture::AudioCapturedBlock beyond{.start = {start.clockDomain, start.nanoseconds + NanosecondsPerSecond * seconds},
+                                                          .firstFrame = limit, .sequence = block.sequence + 1, .frames = 1};
+                CHECK(stream.Append(source, beyond, std::span{samples}.first(1)) == Status::CaptureLimitExceeded);
+                CHECK(fixture.provider.blocks == acceptedFrames);
+            }
         }
     }  // namespace
 }  // namespace Horo::Editor
