@@ -530,6 +530,9 @@ namespace Horo::Editor {
          */
         [[nodiscard]] std::span<const SceneObjectSnapshot> Objects() const noexcept;
 
+        /** @brief Reads the next unissued identity without reserving it or changing the document. */
+        [[nodiscard]] SceneObjectId NextObjectId() const noexcept;
+
         /** @brief Returns a borrowed immutable view of authored prefab instance references. */
         [[nodiscard]] std::span<const ScenePrefabInstance> PrefabInstances() const noexcept;
 

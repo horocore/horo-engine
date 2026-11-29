@@ -233,6 +233,11 @@ namespace Horo::Editor {
         return m_objects;
     }
 
+    /** @copydoc SceneDocument::NextObjectId */
+    SceneObjectId SceneDocument::NextObjectId() const noexcept {
+        return SceneObjectId{m_nextObjectId};
+    }
+
     /** @copydoc SceneDocument::PrefabInstances */
     std::span<const ScenePrefabInstance> SceneDocument::PrefabInstances() const noexcept {
         return m_prefabInstances;

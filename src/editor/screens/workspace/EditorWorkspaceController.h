@@ -95,6 +95,7 @@ namespace Horo::Editor {
     struct InspectionSceneRevision;
     struct AgentSceneObjectRename;
     struct AgentSceneObjectRemoval;
+    struct AgentSceneObjectCreation;
     struct AgentSceneLightUpdate;
     struct EditorBuildCommandEndpoint;
     struct EditorTestCommandEndpoint;
@@ -374,6 +375,7 @@ namespace Horo::Editor {
          * @param authorized Optional live client authority for an embedded request.
          * @param lights Bounded list of enabled-state changes for existing authored lights.
          * @param removals Existing authored objects to remove without implicit cascades.
+         * @param creations Root objects with identities allocated by the document owner on approval.
          * @return Owner-issued review identity or a zero-mutation rejection.
          */
         [[nodiscard]] Result<std::uint64_t> PreviewAgentSceneEdits(InspectionSceneRevision revision,
@@ -381,7 +383,8 @@ namespace Horo::Editor {
                                                                    std::span<const AgentSceneObjectRename> renames,
                                                                    CancellationToken cancellation, std::function<bool()> authorized = {},
                                                                    std::span<const AgentSceneLightUpdate> lights = {},
-                                                                   std::span<const AgentSceneObjectRemoval> removals = {});
+                                                                   std::span<const AgentSceneObjectRemoval> removals = {},
+                                                                   std::span<const AgentSceneObjectCreation> creations = {});
 
         /** @brief Applies the displayed proposal after an explicit local approval.
          * @param review Exact owner-issued review identity.
@@ -1738,6 +1741,14 @@ namespace Horo::Editor {
         /** @brief Captures exact removal targets without touching the live document or an already edited object. */
         [[nodiscard]] Result<void> StageAgentSceneRemovals(std::span<const AgentSceneObjectRemoval> removals,
                                                            std::vector<SceneObjectReplacement> &changes) const;
+        /** @brief Prepares creations with exact, unissued document identities without advancing the allocator. */
+        [[nodiscard]] Result<void> StageAgentSceneCreations(std::span<const AgentSceneObjectCreation> creations,
+                                                            std::vector<SceneObjectReplacement> &changes) const;
+        /** @brief Collects explicit changes to existing authored objects into detached replacements. */
+        [[nodiscard]] Result<void> StageAgentSceneUpdates(std::span<const SceneObjectTransformUpdate> transforms,
+                                                          std::span<const AgentSceneObjectRename> renames,
+                                                          std::span<const AgentSceneLightUpdate> lights,
+                                                          std::vector<SceneObjectReplacement> &changes) const;
         [[nodiscard]] Result<void> StageAgentSceneLights(std::span<const AgentSceneLightUpdate> lights,
                                                          std::vector<SceneObjectReplacement> &changes) const;
         void PreviewLightComponent(SceneObjectId object, const Runtime::LightComponent &light);

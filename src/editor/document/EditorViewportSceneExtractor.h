@@ -72,6 +72,7 @@ namespace Horo::Editor {
         EditorViewportCamera camera;
         std::optional<EditorViewportCameraCrossFade> cameraCrossFade;
         std::vector<Runtime::PrimitiveMeshLease> meshLeases;
+        std::vector<Render::RenderMeshSourceHandle> creationGhostMeshes; /**< Resources owned only by the current Scene review. */
         std::vector<EditorAssetMeshLease> importedMeshLeases;
         std::vector<EditorViewportMeshResourceView> meshResources;
         std::vector<EditorViewportInstance> instances;
@@ -221,6 +222,22 @@ namespace Horo::Editor {
     [[nodiscard]] Result<bool> AppendEditorViewportSceneReviewGhosts(const Runtime::RuntimeSceneView &scene,
                                                                     std::span<const SceneObjectTransformPreview> previews,
                                                                     EditorViewportSceneSnapshot &snapshot);
+
+    /** @brief Transient mesh and placement for a reviewed root creation. */
+    struct SceneReviewPrimitiveGhost final {
+        Runtime::PrimitiveMeshDescriptor mesh;
+        Math::Transform transform;
+    };
+
+    /** @brief Stages non-pickable creation ghosts without creating runtime entities.
+     * @param ghosts Validated catalog meshes and root placements.
+     * @param meshCache Owner of the retained preview mesh leases.
+     * @param snapshot Canonical viewport snapshot, optionally with transform review ghosts.
+     * @return Whether any ghosts were appended, or failure without adding partial draws.
+     */
+    [[nodiscard]] Result<bool> AppendEditorViewportCreationGhosts(std::span<const SceneReviewPrimitiveGhost> ghosts,
+                                                                 Runtime::PrimitiveMeshCache &meshCache,
+                                                                 EditorViewportSceneSnapshot &snapshot);
 
     /** @brief Removes review ghosts while preserving canonical geometry and other transient draws.
      * @return Whether any ghosts were removed. */

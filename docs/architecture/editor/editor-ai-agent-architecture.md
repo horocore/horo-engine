@@ -408,6 +408,13 @@ review. Each removal requires an explicit target and a separate local impact
 confirmation before Apply. The transaction rejects conflicting updates and
 removals and validates the resulting hierarchy without implicitly removing
 descendants. An approved batch produces one history step.
+Creation-only proposals bind to the authored Scene revision even when they
+have no existing targets. Root creations accept an authored transform and an
+optional built-in renderable mesh from the primitive registry. The draft shows
+the proposed identity and placement. Mesh ghosts are non-pickable and hold
+their resources only through the review. Cancelling a draft consumes no
+document identity. The local impact confirmation and atomic undo rules also
+apply to creation.
 Revoking workspace commands also invalidates Scene proposal staging and approval
 already inside an authority callback, even after the viewport overlay has been removed.
 Planning uses the earlier of the admitted project deadline and the turn limit.

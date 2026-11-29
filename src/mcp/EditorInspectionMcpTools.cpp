@@ -136,6 +136,16 @@ namespace Horo::Editor {
                                                      {"minItems", 1},
                                                      {"maxItems", MaximumObjects},
                                                      {"items", {{"type", "integer"}, {"minimum", 1}}}};
+                const Json creation{{"type", "object"},
+                                    {"properties", {{"name", {{"type", "string"}, {"minLength", 1}}},
+                                                    {"primitive", {{"type", "string"}, {"minLength", 1}, {"maxLength", 128}}},
+                                                    {"translation", LocalTransformVectorSchema(3)},
+                                                    {"rotationXYZW", LocalTransformVectorSchema(4)},
+                                                    {"scale", LocalTransformVectorSchema(3)}}},
+                                    {"required", {"name", "translation", "rotationXYZW", "scale"}},
+                                    {"additionalProperties", false}};
+                schema["properties"]["creations"] = {
+                    {"type", "array"}, {"minItems", 1}, {"maxItems", MaximumObjects}, {"items", creation}};
             }
             return schema;
         }
@@ -593,6 +603,7 @@ namespace Horo::Editor {
             std::vector<AgentSceneObjectRename> renames;
             std::vector<AgentSceneLightUpdate> lights;
             std::vector<AgentSceneObjectRemoval> removals;
+            std::vector<AgentSceneObjectCreation> creations;
         };
 
         /** @brief An object may appear in multiple edit kinds, but each property has one proposed writer. */
@@ -606,6 +617,20 @@ namespace Horo::Editor {
         bool HasValidProposalRotation(const AgentViewportTransform &transform) {
             const auto &rotation = transform.rotation;
             return Math::Quaternion{rotation[0], rotation[1], rotation[2], rotation[3]}.TryNormalized().HasValue();
+        }
+
+        /** @brief Converts the bounded authored root placement carried by a new object request. */
+        AgentSceneObjectCreation ReadSceneCreation(const Json &row) {
+            const auto position = row.at("translation").get<std::array<float, 3>>();
+            const auto rotation = row.at("rotationXYZW").get<std::array<float, 4>>();
+            const auto scale = row.at("scale").get<std::array<float, 3>>();
+            AgentSceneObjectCreation value{.name = row.at("name").get<std::string>(),
+                                           .transform = {{position[0], position[1], position[2]},
+                                                         {rotation[0], rotation[1], rotation[2], rotation[3]},
+                                                         {scale[0], scale[1], scale[2]}}};
+            if (row.contains("primitive"))
+                value.primitive = row.at("primitive").get<std::string>();
+            return value;
         }
 
         /** @brief Converts schema-validated Scene proposal input and checks the combined edit budget. */
@@ -626,7 +651,8 @@ namespace Horo::Editor {
             auto removals = ReadProposedEdits<AgentSceneObjectRemoval>(arguments, "removals", [](const Json &row) {
                 return AgentSceneObjectRemoval{row.get<std::uint64_t>()};
             });
-            const auto count = transforms.size() + renames.size() + lights.size() + removals.size();
+            auto creations = ReadProposedEdits<AgentSceneObjectCreation>(arguments, "creations", ReadSceneCreation);
+            const auto count = transforms.size() + renames.size() + lights.size() + removals.size() + creations.size();
             if (count == 0 || count > MaximumObjects)
                 return Result<DecodedSceneProposal>::Failure(MakeError(Mcp::McpErrors::ToolInputInvalid));
             const auto alsoEdited = [&](const AgentSceneObjectRemoval &removal) {
@@ -636,10 +662,11 @@ namespace Horo::Editor {
             };
             if (!HasDistinctEditTargets(transforms) || !HasDistinctEditTargets(renames) || !HasDistinctEditTargets(lights) ||
                 !HasDistinctEditTargets(removals) || std::ranges::any_of(removals, alsoEdited) ||
-                !std::ranges::all_of(transforms, HasValidProposalRotation))
+                !std::ranges::all_of(transforms, HasValidProposalRotation) ||
+                !std::ranges::all_of(creations, [](const auto &creation) { return creation.transform.TryToMatrix().HasValue(); }))
                 return Result<DecodedSceneProposal>::Failure(MakeError(Mcp::McpErrors::ToolInputInvalid));
             return Result<DecodedSceneProposal>::Success(
-                {revision, std::move(transforms), std::move(renames), std::move(lights), std::move(removals)});
+                {revision, std::move(transforms), std::move(renames), std::move(lights), std::move(removals), std::move(creations)});
         }
 
         /** @brief Lists each affected object once in proposal order without querying live Editor state. */
@@ -668,7 +695,8 @@ namespace Horo::Editor {
             if (proposal.HasError())
                 return Result<std::uint64_t>::Failure(proposal.ErrorValue());
             const auto &edits = proposal.Value();
-            return endpoint.proposeEdits(edits.revision, edits.transforms, edits.renames, edits.lights, edits.removals, std::move(authorized));
+            return endpoint.proposeEdits(edits.revision, edits.transforms, edits.renames, edits.lights, edits.removals, edits.creations,
+                                         std::move(authorized));
         }
 
         /** @brief Stages the exact proposal on the editor lane and retains a revocable, weak principal lease. */
@@ -706,7 +734,7 @@ namespace Horo::Editor {
             return {.descriptor =
                         {.id = {std::string{broader ? SceneEditsTool : SceneTransformsTool}},
                          .description = broader
-                                            ? "Preview authored names, local transforms, light enablement, and object removals for local operator review."
+                                            ? "Preview authored object creation, removal, names, local transforms, and light enablement for local review."
                                             : "Preview authored local transforms in the viewport for local operator review.",
                          .inputSchema = ProposalInputSchema(kind),
                          .outputSchema = {{"type", "object"},

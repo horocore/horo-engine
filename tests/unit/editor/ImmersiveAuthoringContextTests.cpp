@@ -504,12 +504,13 @@ namespace Horo::Editor {
                 return Result<TransformInspectionPage>::Success({});
             },
                                                 .proposeEdits =
-                                                    [&](const InspectionSceneRevision revision, auto transforms, auto renames, auto lights, auto removals,
+                                                    [&](const InspectionSceneRevision revision, auto transforms, auto renames, auto lights, auto removals, auto creations,
                                                         std::function<bool()> authorized) {
                 CHECK((revision == InspectionSceneRevision{identity.documentOpening, identity.documentRevision}));
                 CHECK(transforms.empty());
                 CHECK(lights.empty());
                 CHECK(removals.empty());
+                CHECK(creations.empty());
                 REQUIRE(renames.size() == 1);
                 CHECK(renames.front().object == 42);
                 CHECK(renames.front().name == "Reviewed");

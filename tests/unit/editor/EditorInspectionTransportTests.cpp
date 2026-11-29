@@ -195,7 +195,7 @@ namespace {
     TEST_CASE("Scene proposal inspection reports scoped objects without opening a preview", "[mcp][editor][plan]") {
         auto fixture = FixtureEndpoint();
         unsigned invocations{};
-        fixture.proposeEdits = [&](auto, auto, auto, auto, auto, auto) {
+        fixture.proposeEdits = [&](auto, auto, auto, auto, auto, auto, auto) {
             ++invocations;
             return Result<std::uint64_t>::Success(1);
         };
@@ -227,6 +227,16 @@ namespace {
         arguments.erase("renames");
         arguments.erase("lights");
         arguments.erase("removals");
+        CHECK(tools->InspectDraft(id, arguments, grants).HasError());
+        arguments["creations"] = Json::array({{{"name", "New object"}, {"translation", {1, 2, 3}},
+                                                {"rotationXYZW", {0, 0, 0, 1}}, {"scale", {1, 1, 1}}}});
+        const auto creation = tools->InspectDraft(id, arguments, grants);
+        REQUIRE(creation.HasValue());
+        REQUIRE(creation.Value().scope);
+        CHECK(creation.Value().scope->opening == Scene.epoch);
+        CHECK(creation.Value().scope->revision == Scene.revision);
+        CHECK(creation.Value().scope->objects.empty());
+        arguments["creations"][0]["rotationXYZW"] = {0, 0, 0, 0};
         CHECK(tools->InspectDraft(id, arguments, grants).HasError());
         CHECK(invocations == 0);
     }

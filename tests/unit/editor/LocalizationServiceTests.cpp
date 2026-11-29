@@ -70,6 +70,8 @@ namespace {
         "workspace.viewport.agent_review.preview_unavailable",
         "workspace.viewport.agent_review.rename",
         "workspace.viewport.agent_review.remove",
+        "workspace.viewport.agent_review.create",
+        "workspace.viewport.agent_review.empty_object",
         "workspace.viewport.agent_review.removal_warning",
         "workspace.viewport.agent_review.confirm_removal_impact",
         "workspace.viewport.agent_review.enable_light",

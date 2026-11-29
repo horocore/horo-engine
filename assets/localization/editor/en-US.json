@@ -3669,6 +3669,8 @@
     "workspace.viewport.agent_review.preview_unavailable": {"text": "Review the proposed transforms in the details below."},
     "workspace.viewport.agent_review.rename": {"text": "{} → {} (object {})"},
     "workspace.viewport.agent_review.remove": {"text": "Remove {} (object {})"},
+    "workspace.viewport.agent_review.create": {"text": "Create {} (object {}, {}) at {}"},
+    "workspace.viewport.agent_review.empty_object": {"text": "empty object"},
     "workspace.viewport.agent_review.removal_warning": {"text": "Applying this proposal deletes the listed objects from the scene."},
     "workspace.viewport.agent_review.confirm_removal_impact": {"text": "Confirm object removal impact"},
     "workspace.viewport.agent_review.enable_light": {"text": "Enable light on {} (object {})"},

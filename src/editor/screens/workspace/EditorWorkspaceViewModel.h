@@ -1197,6 +1197,14 @@ namespace Horo::Editor {
                 std::string name;
             };
 
+            /** @brief Identity, name and placement of a proposed root object. */
+            struct Creation final {
+                std::uint64_t object{};
+                std::string name;
+                Math::Vec3 position;
+                std::optional<std::string> primitive;
+            };
+
             /** @brief Effective enabled-state change for an existing light on an authored object. */
             struct Light final {
                 std::uint64_t object{};
@@ -1216,6 +1224,7 @@ namespace Horo::Editor {
             std::size_t objectCount{};
             std::vector<Rename> renames;
             std::vector<Removal> removals;
+            std::vector<Creation> creations;
             std::vector<Light> lights;
             std::vector<Transform> transforms;
             bool requiresSpatialWarning{};

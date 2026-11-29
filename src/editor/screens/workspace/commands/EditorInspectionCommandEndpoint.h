@@ -36,6 +36,13 @@ namespace Horo::Editor {
         std::uint64_t object{};
     };
 
+    /** @brief Requests a new root object with an optional catalog mesh and an authored transform. */
+    struct AgentSceneObjectCreation final {
+        std::string name;
+        std::optional<std::string> primitive;
+        Math::Transform transform;
+    };
+
     /** @brief One typed enabled-state replacement for an existing authored light. */
     struct AgentSceneLightUpdate final {
         std::uint64_t object{};
@@ -324,6 +331,7 @@ namespace Horo::Editor {
         std::function<Result<std::uint64_t>(InspectionSceneRevision, std::span<const AgentViewportTransform>,
                                             std::span<const AgentSceneObjectRename>, std::span<const AgentSceneLightUpdate>,
                                             std::span<const AgentSceneObjectRemoval>,
+                                            std::span<const AgentSceneObjectCreation>,
                                             std::function<bool()>)>
             proposeEdits;
         /** @brief Read-only target admission on this exact workspace owner lane. */

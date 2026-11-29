@@ -302,7 +302,7 @@ namespace {
         std::shared_ptr<const EditorInspectionCommandEndpoint> replacement;
 
         SECTION("a proposal already on screen loses its old binding") {
-            const auto review = endpoint->proposeEdits(revision, {}, renames, {}, {}, allowed);
+            const auto review = endpoint->proposeEdits(revision, {}, renames, {}, {}, {}, allowed);
             REQUIRE(review.HasValue());
             replacement = controller.BindSceneInspection("test-project", 2).lock();
             REQUIRE(replacement);
@@ -310,7 +310,7 @@ namespace {
             CHECK_FALSE(controller.ViewModel().agentSceneReview);
         }
         SECTION("replacement during admission cannot publish a proposal from the old binding") {
-            const auto review = endpoint->proposeEdits(revision, {}, renames, {}, {}, [&] {
+            const auto review = endpoint->proposeEdits(revision, {}, renames, {}, {}, {}, [&] {
                 replacement = controller.BindSceneInspection("test-project", 2).lock();
                 return true;
             });
@@ -324,14 +324,14 @@ namespace {
 
         CHECK(endpoint->readTransforms(query).HasError());
         CHECK(endpoint->inspectEditTargets(revision, targets).HasError());
-        CHECK(endpoint->proposeEdits(revision, {}, renames, {}, {}, allowed).HasError());
+        CHECK(endpoint->proposeEdits(revision, {}, renames, {}, {}, {}, allowed).HasError());
         CHECK(controller.ViewModel().objects.front().name == original.name);
         CHECK_FALSE(controller.ViewModel().isDirty);
         CHECK_FALSE(controller.ViewModel().canUndo);
         if (replacement) {
             CHECK(replacement->readTransforms(query).HasValue());
             CHECK(replacement->inspectEditTargets(revision, targets).HasValue());
-            const auto fresh = replacement->proposeEdits(revision, {}, renames, {}, {}, allowed);
+            const auto fresh = replacement->proposeEdits(revision, {}, renames, {}, {}, {}, allowed);
             REQUIRE(fresh.HasValue());
             REQUIRE(controller.ApproveAgentSceneReview(fresh.Value()).HasValue());
             CHECK(controller.ViewModel().objects.front().name == renames.front().name);
@@ -619,6 +619,57 @@ namespace {
         CHECK(events.empty());
         CHECK(controller.PreviewAgentSceneEdits(revision, updates, renames, proposal.Token()).HasError());
 
+        SECTION("creation review uses a detached identity and releases its ghost on cancellation") {
+            REQUIRE(controller.CancelAgentSceneReview(preview.Value()));
+            const auto baselineDrawCount = controller.ViewportScene().instances.size();
+            const auto baselineResourceCount = controller.ViewportScene().meshResources.size();
+            const auto endpoint = controller.BindSceneInspection("scene-create-review", 1).lock();
+            REQUIRE(endpoint);
+            REQUIRE(endpoint->inspectEditTargets(revision, {}).HasValue());
+            auto outdated = revision;
+            ++outdated.revision;
+            CHECK(endpoint->inspectEditTargets(outdated, {}).HasError());
+            const AgentSceneObjectCreation creation{"Sphere proposal", std::string{"primitive.mesh.sphere"}, desired};
+            auto invalid = creation;
+            invalid.primitive = "missing";
+            const std::array rejected{creation, invalid};
+            CHECK(endpoint->proposeEdits(revision, {}, {}, {}, {}, rejected, [] { return true; }).HasError());
+            CHECK_FALSE(controller.ViewModel().agentSceneReview);
+            CHECK(controller.ViewportScene().meshResources.size() == baselineResourceCount);
+            const auto stage = [&] { return endpoint->proposeEdits(revision, {}, {}, {}, {}, std::span{&creation, 1}, [] { return true; }); };
+            const auto first = stage();
+            REQUIRE(first.HasValue());
+            const auto &details = controller.ViewModel().agentSceneReview;
+            REQUIRE(details);
+            REQUIRE(details->creations.size() == 1);
+            const auto proposed = details->creations.front().object;
+            CHECK(details->creations.front().name == creation.name);
+            CHECK(details->hasSpatialPreview);
+            CHECK(details->requiresSpatialWarning);
+            REQUIRE(controller.ViewportScene().instances.size() == baselineDrawCount + 1);
+            CHECK(Math::TransformPoint(controller.ViewportScene().instances.back().localToWorld, {}) == desired.translation);
+            CHECK_FALSE(controller.ViewportScene().instanceObjects.back().IsValid());
+            CHECK(controller.ViewportScene().instancePickable.back() == 0);
+            CHECK(controller.ViewModel().objects.size() == 1);
+            CHECK_FALSE(controller.ViewModel().isDirty);
+            CHECK(controller.ApproveAgentSceneReview(first.Value()).HasError());
+            REQUIRE(controller.CancelAgentSceneReview(first.Value()));
+            CHECK(controller.ViewportScene().instances.size() == baselineDrawCount);
+            CHECK(controller.ViewportScene().meshResources.size() == baselineResourceCount);
+            const auto review = endpoint->proposeEdits(revision, {}, renames, {}, {}, std::span{&creation, 1}, [] { return true; });
+            REQUIRE(review.HasValue());
+            CHECK(controller.ViewModel().agentSceneReview->creations.front().object == proposed);
+            REQUIRE(controller.ConfirmAgentSceneReviewImpact(review.Value()).HasValue());
+            REQUIRE(controller.ApproveAgentSceneReview(review.Value()).HasValue());
+            REQUIRE(controller.ViewModel().objects.size() == 2);
+            CHECK(controller.ViewModel().objects.back().id.value == proposed);
+            CHECK(controller.ViewModel().objects.front().name == renames.front().name);
+            CHECK(controller.ViewModel().isDirty);
+            controller.ProcessCommand(SceneCommand(EditorWorkspaceViewCommand::UndoScene));
+            REQUIRE(controller.ViewModel().objects.size() == 1);
+            CHECK(controller.ViewModel().objects.front().name == object.name);
+            CHECK_FALSE(controller.ViewModel().canUndo);
+        }
         SECTION("object removal needs explicit impact confirmation and one undo restores it") {
             REQUIRE(controller.CancelAgentSceneReview(preview.Value()));
             const std::array removals{AgentSceneObjectRemoval{object.id.value}};

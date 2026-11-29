@@ -3669,6 +3669,8 @@
     "workspace.viewport.agent_review.preview_unavailable": {"text": "Önerilen dönüşümleri aşağıdaki ayrıntılardan inceleyin."},
     "workspace.viewport.agent_review.rename": {"text": "{} → {} (nesne {})"},
     "workspace.viewport.agent_review.remove": {"text": "{} nesnesini sil (kimlik {})"},
+    "workspace.viewport.agent_review.create": {"text": "{} nesnesini oluştur (kimlik {}, {}) · konum {}"},
+    "workspace.viewport.agent_review.empty_object": {"text": "boş nesne"},
     "workspace.viewport.agent_review.removal_warning": {"text": "Bu öneriyi uygulamak listedeki nesneleri sahneden siler."},
     "workspace.viewport.agent_review.confirm_removal_impact": {"text": "Nesne silme etkisini onayla"},
     "workspace.viewport.agent_review.enable_light": {"text": "{} üzerindeki ışığı aç (nesne {})"},

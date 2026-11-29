@@ -9,6 +9,7 @@
 
 namespace Horo::Editor {
     namespace {
+        constexpr Render::RenderInstancePresentation SceneReviewTint{{1.0F, 0.64F, 0.18F}, 0.8F};
         Result<void> InvalidPreview() {
             return Result<void>::Failure(MakeError(ViewportSceneErrors::InvalidResult));
         }
@@ -275,15 +276,62 @@ namespace Horo::Editor {
         snapshot.instances.reserve(committedCount + size);
         snapshot.instanceObjects.reserve(committedCount + size);
         snapshot.instancePickable.reserve(committedCount + size);
-        constexpr Render::RenderInstancePresentation PreviewTint{{1.0F, 0.64F, 0.18F}, 0.8F};
         for (const auto index : std::span{affected}.first(size)) {
             auto ghost = snapshot.instances[index];
             ghost.localToWorld = snapshot.stagedInstanceWorlds[index];
-            ghost.presentation = PreviewTint;
+            ghost.presentation = SceneReviewTint;
             snapshot.instances.push_back(ghost);
             snapshot.instanceObjects.emplace_back();
             snapshot.instancePickable.push_back(0);
         }
+        return Output::Success(true);
+    }
+
+    /** @copydoc AppendEditorViewportCreationGhosts */
+    Result<bool> AppendEditorViewportCreationGhosts(const std::span<const SceneReviewPrimitiveGhost> ghosts,
+                                                   Runtime::PrimitiveMeshCache &meshCache, EditorViewportSceneSnapshot &snapshot) {
+        using Output = Result<bool>;
+        if (ghosts.empty())
+            return Output::Success(false);
+        constexpr auto MaximumDraws = Render::RenderGraphMaterialRaster::MaximumDraws;
+        const auto existing = snapshot.instances.size();
+        if (!ValidDrawColumns(snapshot) || existing > MaximumDraws || ghosts.size() > MaximumDraws - existing)
+            return Output::Failure(MakeError(ViewportSceneErrors::InvalidResult));
+
+        std::vector<Runtime::PrimitiveMeshLease> leases;
+        std::vector<EditorViewportInstance> draws;
+        leases.reserve(ghosts.size());
+        draws.reserve(ghosts.size());
+        for (const auto &ghost : ghosts) {
+            const auto world = ghost.transform.TryToMatrix();
+            if (world.HasError())
+                return Output::Failure(world.ErrorValue());
+            auto mesh = meshCache.Acquire(ghost.mesh);
+            if (mesh.HasError())
+                return Output::Failure(mesh.ErrorValue());
+            auto &lease = leases.emplace_back(std::move(mesh).Value());
+            const Render::RenderMeshSourceHandle handle{lease.Id(), 1};
+            draws.push_back({handle, world.Value(), lease.Data().localBounds, Render::CoreDefaultMaterial, SceneReviewTint});
+        }
+        const auto count = draws.size();
+        snapshot.meshResources.reserve(snapshot.meshResources.size() + count);
+        snapshot.meshLeases.reserve(snapshot.meshLeases.size() + count);
+        snapshot.creationGhostMeshes.reserve(snapshot.creationGhostMeshes.size() + count);
+        snapshot.instances.reserve(existing + count);
+        snapshot.instanceObjects.reserve(existing + count);
+        snapshot.instancePickable.reserve(existing + count);
+        for (auto &lease : leases) {
+            const Render::RenderMeshSourceHandle handle{lease.Id(), 1};
+            if (std::ranges::find(snapshot.meshResources, handle, &EditorViewportMeshResourceView::handle) != snapshot.meshResources.end())
+                continue;
+            const auto &mesh = lease.Data();
+            snapshot.meshResources.emplace_back(handle, mesh.vertices, mesh.indices, mesh.localBounds);
+            snapshot.meshLeases.push_back(std::move(lease));
+            snapshot.creationGhostMeshes.push_back(handle);
+        }
+        snapshot.instances.insert(snapshot.instances.end(), draws.begin(), draws.end());
+        snapshot.instanceObjects.resize(existing + count);
+        snapshot.instancePickable.resize(existing + count, 0);
         return Output::Success(true);
     }
 
@@ -307,6 +355,11 @@ namespace Horo::Editor {
         snapshot.instances.resize(next);
         snapshot.instanceObjects.resize(next);
         snapshot.instancePickable.resize(next);
+        for (const auto handle : snapshot.creationGhostMeshes) {
+            std::erase_if(snapshot.meshResources, [handle](const auto &resource) { return resource.handle == handle; });
+            std::erase_if(snapshot.meshLeases, [handle](const auto &lease) { return lease.Id() == handle.id; });
+        }
+        snapshot.creationGhostMeshes.clear();
         return true;
     }
 

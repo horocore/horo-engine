@@ -53,7 +53,8 @@ namespace Horo::Editor {
         /** @brief Keeps review details scrollable so a full review leaves room for the live viewport. */
         void DrawSceneReviewDetails(const EditorWorkspaceViewModel::AgentSceneReviewView &review, const EditorGuiContext &context) {
             const auto &localization = context.localization;
-            const auto detailCount = review.renames.size() + review.lights.size() + review.transforms.size() + review.removals.size();
+            const auto detailCount =
+                review.renames.size() + review.lights.size() + review.transforms.size() + review.removals.size() + review.creations.size();
             const float lines = static_cast<float>(std::min<std::size_t>(detailCount, 3));
             const float height = std::min(lines * ImGui::GetTextLineHeightWithSpacing(), ImGui::GetContentRegionAvail().y * 0.25F);
             if (height <= 0.0F)
@@ -77,6 +78,13 @@ namespace Horo::Editor {
                     const auto row = std::vformat(removalPattern, std::make_format_args(removal.name, removal.object));
                     ImGui::TextWrapped("%s", row.c_str());
                 }
+                const auto creationPattern = localization.Get("editor", "workspace.viewport.agent_review.create");
+                for (const auto &creation : review.creations) {
+                    const auto position = ReviewValue(creation.position);
+                    const auto kind = creation.primitive.value_or(localization.Get("editor", "workspace.viewport.agent_review.empty_object"));
+                    const auto row = std::vformat(creationPattern, std::make_format_args(creation.name, creation.object, kind, position));
+                    Ui::WrappedText(ImGui::GetContentRegionAvail().x, row, Theme::Text(), context.theme.fonts);
+                }
                 for (const auto &light : review.lights) {
                     const auto lightPattern = localization.Get("editor", light.enabled ? "workspace.viewport.agent_review.enable_light"
                                                                                        : "workspace.viewport.agent_review.disable_light");
@@ -99,7 +107,7 @@ namespace Horo::Editor {
             const bool removesObjects = !review.removals.empty();
             if (removesObjects)
                 ImGui::TextWrapped("%s", localization.Get("editor", "workspace.viewport.agent_review.removal_warning").c_str());
-            if (!review.transforms.empty()) {
+            if (!review.transforms.empty() || !review.creations.empty()) {
                 const auto key = review.hasSpatialPreview ? "workspace.viewport.agent_review.preview_legend"
                                                           : "workspace.viewport.agent_review.preview_unavailable";
                 ImGui::TextWrapped("%s", localization.Get("editor", key).c_str());
