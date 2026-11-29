@@ -75,8 +75,12 @@ namespace Horo::Editor {
     }
 
     /** @copydoc EditorImmersiveListening::ReadProgress */
-    std::optional<ImmersiveSpeechProgress> EditorImmersiveListening::ReadProgress() const {
-        return CurrentPresentation() ? speech_.ReadProgress() : std::nullopt;
+    std::optional<EditorImmersiveListening::Progress> EditorImmersiveListening::ReadProgress() const {
+        if (!CurrentPresentation())
+            return std::nullopt;
+        if (const auto progress = speech_.ReadProgress())
+            return Progress{*progress, reviewPreparation_};
+        return std::nullopt;
     }
 
     /** @copydoc EditorImmersiveListening::ReviewReferences */
@@ -257,6 +261,7 @@ namespace Horo::Editor {
 
     /** @copydoc EditorImmersiveListening::AdoptFinalSpeech */
     void EditorImmersiveListening::AdoptFinalSpeech(const ImmersiveSpeechEvidence &evidence, const XR::XRInteractionCutoff &cutoff) {
+        const auto started = std::chrono::steady_clock::now();
         auto result = speech_.AssembleCommand(true, evidence, cutoff);
         if (!result.envelope) {
             Fail();
@@ -273,6 +278,7 @@ namespace Horo::Editor {
                 state_ = State::Spatial;
                 break;
         }
+        reviewPreparation_ = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started);
         preview_ = std::move(result.envelope);
     }
 
@@ -309,6 +315,7 @@ namespace Horo::Editor {
     void EditorImmersiveListening::Cancel() noexcept {
         partial_.reset();
         preview_.reset();
+        reviewPreparation_.reset();
         scope_.reset();
         context_.reset();
         owner_.Revoke();

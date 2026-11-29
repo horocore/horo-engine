@@ -2,6 +2,7 @@
 
 #include "Horo/Security/SecureMemory.h"
 
+#include <algorithm>
 #include <atomic>
 #include <mutex>
 #include <new>
@@ -49,10 +50,12 @@ namespace Horo::Editor {
      * @details Control owns the live writer and initializes the tail before publishing sealed. The worker
      * reads the tail only after acquiring sealed and draining the live queue. A separate mutex covers only
      * the single latest partial. Control polls that mutex with try_lock and never waits on the worker.
-     * The worker publishes the PCM duration and writes the final timestamp once before releasing finalReady.
-     * Control acquires finalReady before reading the timestamp and owns the detachment and delivery state.
+     * The worker publishes PCM duration and writes each timestamp once before releasing its phase.
+     * Control acquires the phase before reading timestamps and owns detachment and delivery state.
      */
     struct ImmersiveSpeechWorker::State final {
+        enum class RecognitionPhase { ReceivingInput, WaitingForFinal, FinalReady };
+
         Capture::AudioCaptureBuffer live;
         std::stop_source cancel;
         std::stop_callback<RevokeWorker> revoke;
@@ -63,13 +66,32 @@ namespace Horo::Editor {
         std::optional<SpeechTranscriptionUpdate> partial;
         const ImmersivePlanningContext context;
         std::atomic<std::chrono::nanoseconds::rep> admittedAudio{};
-        std::atomic<bool> finalReady{};
+        std::atomic<RecognitionPhase> phase{RecognitionPhase::ReceivingInput};
+        Clock::time_point inputClosedAt{};
         Clock::time_point finalizedAt{};
         std::optional<Clock::time_point> detachedAt;
         bool finalDelivered{};
 
         State(Capture::AudioCaptureBuffer queue, const std::stop_token captureRevoked, const ImmersivePlanningContext &scope)
             : live(std::move(queue)), revoke(captureRevoked, RevokeWorker{cancel}), context(scope) {}
+
+        /** @brief Projects exclusive elapsed phases without waiting on the worker or borrowing provider data. */
+        [[nodiscard]] ImmersiveSpeechProgress ReadProgress() const noexcept {
+            using Milliseconds = std::chrono::milliseconds;
+            ImmersiveSpeechProgress progress{std::chrono::nanoseconds{admittedAudio.load(std::memory_order_relaxed)}};
+            if (!detachedAt)
+                return progress;
+            const auto now = Clock::now();
+            const auto current = phase.load(std::memory_order_acquire);
+            const bool closed = current != RecognitionPhase::ReceivingInput;
+            const auto inputEnd = closed ? inputClosedAt : now;
+            progress.closingInput = std::chrono::duration_cast<Milliseconds>(inputEnd - *detachedAt);
+            if (closed) {
+                const auto recognitionEnd = current == RecognitionPhase::FinalReady ? finalizedAt : std::max(now, inputEnd);
+                progress.finalRecognition = std::chrono::duration_cast<Milliseconds>(recognitionEnd - inputEnd);
+            }
+            return progress;
+        }
 
         /** @brief Checks both microphone and authoring lifetimes before accepting more input on the control lane. */
         [[nodiscard]] SpeechTranscriptionStatus CaptureAdmission() const noexcept {
@@ -139,6 +161,10 @@ namespace Horo::Editor {
                 return tailStatus;
             const auto finished = stream.FinishInput();
             inputFinished = finished == Accepted;
+            if (inputFinished) {
+                inputClosedAt = Clock::now();
+                phase.store(RecognitionPhase::WaitingForFinal, std::memory_order_release);
+            }
             return finished;
         }
 
@@ -159,7 +185,7 @@ namespace Horo::Editor {
                 if (!stream.IsActive()) {
                     if (update.status == Finished && update.evidence) {
                         finalizedAt = Clock::now();
-                        finalReady.store(true, std::memory_order_release);
+                        phase.store(RecognitionPhase::FinalReady, std::memory_order_release);
                     }
                     return update;
                 }
@@ -265,13 +291,7 @@ namespace Horo::Editor {
     std::optional<ImmersiveSpeechProgress> ImmersiveSpeechWorker::ReadProgress() const noexcept {
         if (!state_ || state_->cancel.stop_requested() || !state_->context.IsCurrent() || (!Busy() && !state_->finalDelivered))
             return std::nullopt;
-        ImmersiveSpeechProgress progress{std::chrono::nanoseconds{state_->admittedAudio.load(std::memory_order_relaxed)}};
-        if (state_->detachedAt) {
-            const auto now = Clock::now();
-            const auto end = state_->finalReady.load(std::memory_order_acquire) ? state_->finalizedAt : now;
-            progress.afterCapture = std::chrono::duration_cast<std::chrono::milliseconds>(end - *state_->detachedAt);
-        }
-        return progress;
+        return state_->ReadProgress();
     }
 
     /** @copydoc ImmersiveSpeechWorker::OwnsEvidence */

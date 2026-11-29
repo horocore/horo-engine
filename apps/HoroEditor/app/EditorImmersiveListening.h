@@ -33,8 +33,14 @@ namespace Horo::Editor {
         /** @brief Borrows the latest live draft for display while final recognition is pending. */
         [[nodiscard]] std::string_view PartialTranscript() const &;
 
+        /** @brief Transient timings for the current capture and its local review. */
+        struct Progress final {
+            ImmersiveSpeechProgress speech;
+            std::optional<std::chrono::milliseconds> reviewPreparation;
+        };
+
         /** @brief Reads progress only for the current XR listening scope, including before the first draft. */
-        [[nodiscard]] std::optional<ImmersiveSpeechProgress> ReadProgress() const;
+        [[nodiscard]] std::optional<Progress> ReadProgress() const;
 
         /** @brief Returns the terminal capture reason while Status is Interrupted. */
         [[nodiscard]] SpeechTranscriptionStatus FailureReason() const noexcept {
@@ -113,6 +119,7 @@ namespace Horo::Editor {
         std::optional<ImmersivePlanningContext> context_;
         std::optional<ImmersiveSpeechEvidence> partial_;
         std::optional<ImmersiveCommandEnvelope> preview_;
+        std::optional<std::chrono::milliseconds> reviewPreparation_;
         State state_{State::Idle};
         SpeechTranscriptionStatus failureReason_{SpeechTranscriptionStatus::CaptureInterrupted};
     };

@@ -446,6 +446,10 @@ captions, non-voice input, reduced motion, handedness, localization, and more
 than color/audio alone for critical states.
 
 The Play listening preview keeps speech and pointing data on the device.
+Its local timings distinguish admitted audio, finishing audio input, waiting
+for the final transcript, and preparing the local reference review. Completed
+recognition stages freeze at their actual worker boundaries rather than at
+the next editor poll. Timing is visible only for the current listening scope.
 When the pointing source retires, the capture revokes derived reference
 reviews and the panel discards its copied spatial observations. An otherwise
 valid local transcript can continue without those references.

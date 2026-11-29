@@ -659,19 +659,25 @@ namespace Horo::Editor {
                 }
             }
 
-            /** @brief Shows the capture cap, admitted PCM and the time spent finishing recognition. */
+            /** @brief Shows a localized duration for a phase once it has started. */
+            void DrawListeningDuration(const ILocalizationService &locale, const char *key,
+                                       const std::optional<std::chrono::milliseconds> duration) const {
+                if (duration)
+                    ImGui::TextWrapped("%s %lld", LocalizedText(locale, key).c_str(), static_cast<long long>(duration->count()));
+            }
+
+            /** @brief Shows the capture cap and the timings for the current local listening workflow. */
             void DrawListeningUsage(const ILocalizationService &locale) const {
                 ImGui::TextWrapped("%s %lld", LocalizedText(locale, "xr_listening_max_audio_seconds").c_str(),
                                    static_cast<long long>(ImmersiveSpeechTranscription::MaximumInputDuration.count()));
                 const auto progress = listening_->ReadProgress();
                 if (!progress)
                     return;
-                const auto milliseconds = std::chrono::duration_cast<std::chrono::milliseconds>(progress->admittedAudio).count();
-                ImGui::TextWrapped("%s %lld", LocalizedText(locale, "xr_listening_admitted_audio_ms").c_str(),
-                                   static_cast<long long>(milliseconds));
-                if (progress->afterCapture)
-                    ImGui::TextWrapped("%s %lld", LocalizedText(locale, "xr_listening_after_capture_ms").c_str(),
-                                       static_cast<long long>(progress->afterCapture->count()));
+                DrawListeningDuration(locale, "xr_listening_admitted_audio_ms",
+                                      std::chrono::duration_cast<std::chrono::milliseconds>(progress->speech.admittedAudio));
+                DrawListeningDuration(locale, "xr_listening_closing_input_ms", progress->speech.closingInput);
+                DrawListeningDuration(locale, "xr_listening_final_recognition_ms", progress->speech.finalRecognition);
+                DrawListeningDuration(locale, "xr_listening_review_preparation_ms", progress->reviewPreparation);
             }
 
             /** @brief Rechecks the captured selection on demand and displays its exact revision and every candidate. */

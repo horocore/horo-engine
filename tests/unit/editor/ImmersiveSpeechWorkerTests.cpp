@@ -202,7 +202,8 @@ namespace Horo::Editor {
             const auto started = fixture.worker.ReadProgress();
             REQUIRE(started);
             CHECK(started->admittedAudio == std::chrono::nanoseconds::zero());
-            CHECK_FALSE(started->afterCapture);
+            CHECK_FALSE(started->closingInput);
+            CHECK_FALSE(started->finalRecognition);
             auto native = Capture::AudioCaptureBuffer::Create(fixture.source);
             REQUIRE(native.HasValue());
             auto tail = std::move(native).Value();
@@ -223,7 +224,8 @@ namespace Horo::Editor {
             }
             REQUIRE(live);
             CHECK(live->admittedAudio == std::chrono::nanoseconds{20'833});
-            CHECK_FALSE(live->afterCapture);
+            CHECK_FALSE(live->closingInput);
+            CHECK_FALSE(live->finalRecognition);
             const auto partial = WaitForUpdate(fixture.worker);
             REQUIRE(partial.evidence);
             CHECK(partial.evidence->PreviewText(SpeechHypothesisKind::Partial) == "First block");
@@ -231,7 +233,7 @@ namespace Horo::Editor {
             REQUIRE(fixture.worker.Seal(std::move(tail)) == Accepted);
             const auto finishing = fixture.worker.ReadProgress();
             if (finishing) {
-                CHECK(finishing->afterCapture.has_value());
+                CHECK(finishing->closingInput.has_value());
                 CHECK(finishing->admittedAudio >= live->admittedAudio);
             }
             std::optional<ImmersiveSpeechProgress> ready;
@@ -239,11 +241,15 @@ namespace Horo::Editor {
                 REQUIRE(providerReleased.wait_for(std::chrono::seconds{2}) == std::future_status::ready);
                 ready = fixture.worker.ReadProgress();
                 REQUIRE(ready);
-                REQUIRE(ready->afterCapture);
+                REQUIRE(ready->closingInput);
+                REQUIRE(ready->finalRecognition);
+                CHECK(*ready->closingInput >= std::chrono::milliseconds::zero());
+                CHECK(*ready->finalRecognition >= std::chrono::milliseconds::zero());
                 std::this_thread::sleep_for(std::chrono::milliseconds{10});
                 const auto delayed = fixture.worker.ReadProgress();
                 REQUIRE(delayed);
-                CHECK(delayed->afterCapture == ready->afterCapture);
+                CHECK(delayed->closingInput == ready->closingInput);
+                CHECK(delayed->finalRecognition == ready->finalRecognition);
             }
             const auto completed = WaitForUpdate(fixture.worker);
             CHECK_FALSE(fixture.worker.Busy());
@@ -260,13 +266,14 @@ namespace Horo::Editor {
             const auto finalProgress = fixture.worker.ReadProgress();
             REQUIRE(finalProgress);
             REQUIRE(finishing);
-            REQUIRE(finalProgress->afterCapture);
-            CHECK(finalProgress->afterCapture == ready->afterCapture);
-            CHECK(finalProgress->afterCapture >= finishing->afterCapture);
+            CHECK(finalProgress->closingInput == ready->closingInput);
+            CHECK(finalProgress->finalRecognition == ready->finalRecognition);
+            CHECK(finalProgress->closingInput >= finishing->closingInput);
             CHECK(finalProgress->admittedAudio == std::chrono::nanoseconds{41'666});
             std::this_thread::sleep_for(std::chrono::milliseconds{2});
             REQUIRE(fixture.worker.ReadProgress());
-            CHECK(fixture.worker.ReadProgress()->afterCapture == finalProgress->afterCapture);
+            CHECK(fixture.worker.ReadProgress()->closingInput == finalProgress->closingInput);
+            CHECK(fixture.worker.ReadProgress()->finalRecognition == finalProgress->finalRecognition);
             CHECK(fixture.worker.OwnsEvidence(*completed.evidence));
             const ImmersiveSpeechWorker foreign;
             CHECK_FALSE(foreign.OwnsEvidence(*completed.evidence));

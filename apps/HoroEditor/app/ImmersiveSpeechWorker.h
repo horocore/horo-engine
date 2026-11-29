@@ -9,7 +9,8 @@ namespace Horo::Editor {
     /** @brief Transient progress for one current utterance. */
     struct ImmersiveSpeechProgress final {
         std::chrono::nanoseconds admittedAudio; /**< PCM duration after the provider has accepted the samples. */
-        std::optional<std::chrono::milliseconds> afterCapture; /**< From microphone detachment to recognition of final text. */
+        std::optional<std::chrono::milliseconds> closingInput; /**< From microphone detachment through provider input sealing. */
+        std::optional<std::chrono::milliseconds> finalRecognition; /**< From provider input sealing to admission of final text. */
     };
 
     /** @brief One editor-owned listening operation with fixed PCM and recognition-result storage.
@@ -43,7 +44,7 @@ namespace Horo::Editor {
         /** @brief Reads a partial or terminal update without blocking while the worker is busy. */
         [[nodiscard]] SpeechTranscriptionUpdate Poll();
         /** @brief Observes recognition progress without waiting for a hypothesis or retaining transcript data.
-         * @return Progress until failure, cancellation, or context withdrawal. Final timing freezes at adoption by Poll. */
+         * @return Progress until failure, cancellation, or context withdrawal. Each phase freezes at worker completion of that phase. */
         [[nodiscard]] std::optional<ImmersiveSpeechProgress> ReadProgress() const noexcept;
         /** @brief Checks whether the current listening operation issued this still-admissible evidence. */
         [[nodiscard]] bool OwnsEvidence(const ImmersiveSpeechEvidence &evidence) const noexcept;
