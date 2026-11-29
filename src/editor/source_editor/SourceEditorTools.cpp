@@ -39,14 +39,26 @@ namespace Horo::Editor {
             return clicked;
         }
 
-        /** @brief Uses borderless shared icon actions on the single source toolbar row. */
+        /** @brief Returns the token spacing between adjacent source toolbar buttons. */
+        float ToolbarGap() noexcept {
+            return DesignSystem::SpacingFor(Theme::GetActiveTokens(), Ui::SpacingSize::XS);
+        }
+
+        /** @brief Draws one shared icon action using the source toolbar's control size. */
         bool ToolbarAction(const EditorGuiContext &context, const char *key, const Ui::IconButtonGlyph glyph, const bool enabled = true) {
-            const bool clicked =
-                Ui::IconButton({.id = key, .glyph = glyph, .tooltip = Text(context, key).c_str(), .enabled = enabled, .borderless = true});
-            ImGui::SameLine();
-            return clicked;
+            return Ui::IconButton({.id = key,
+                                   .glyph = glyph,
+                                   .tooltip = Text(context, key).c_str(),
+                                   .enabled = enabled,
+                                   .componentSize = Ui::ComponentSize::Small});
         }
     }  // namespace
+
+    /** @copydoc SourceEditorTools::ToolbarWidth */
+    float SourceEditorTools::ToolbarWidth() noexcept {
+        const auto &metrics = DesignSystem::MetricsFor(Theme::GetActiveTokens(), Ui::ComponentSize::Small);
+        return 4.0F * metrics.minimumHeight + 3.0F * ToolbarGap();
+    }
 
     /** @copydoc SourceEditorTools::TakeFocusRequest */
     bool SourceEditorTools::TakeFocusRequest() noexcept {
@@ -224,19 +236,32 @@ namespace Horo::Editor {
             lineOpen_ = !lineOpen_;
             focusLine_ = lineOpen_;
         }
+        const float toolbarLeft = ImGui::GetCursorPosX();
+        const float toolbarRight = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+        const float buttonWidth = DesignSystem::MetricsFor(Theme::GetActiveTokens(), Ui::ComponentSize::Small).minimumHeight;
+        const float gap = ToolbarGap();
+        const auto nextButton = [&] {
+            if (ImGui::GetItemRectMax().x + gap + buttonWidth <= toolbarRight)
+                ImGui::SameLine(0, gap);
+            else
+                ImGui::SetCursorPosX(toolbarLeft);
+        };
         if (ToolbarAction(context, "workspace.source_edit.undo", Ui::IconButtonGlyph::Undo, history.undoEntries != 0))
             intent = SourceHistoryRequest{source.Identity().instance, source.Revision(), SourceHistoryDirection::Undo};
+        nextButton();
         if (ToolbarAction(context, "workspace.source_edit.redo", Ui::IconButtonGlyph::Redo, history.redoEntries != 0))
             intent = SourceHistoryRequest{source.Identity().instance, source.Revision(), SourceHistoryDirection::Redo};
+        nextButton();
         if (ToolbarAction(context, "workspace.source_edit.find", Ui::IconButtonGlyph::Search)) {
             searchOpen_ = !searchOpen_;
             focusSearch_ = searchOpen_;
         }
+        nextButton();
         if (ToolbarAction(context, "workspace.source_edit.go_to", Ui::IconButtonGlyph::GoToLine)) {
             lineOpen_ = !lineOpen_;
             focusLine_ = lineOpen_;
         }
-        ImGui::NewLine();
+        ImGui::Spacing();
         Review(widget, context);
         if (auto search = Search(widget, source, context))
             intent = std::move(search);

@@ -124,6 +124,10 @@ namespace Horo::Editor {
         void DrawMenuBar(const ImVec2 &display, const EditorWorkspaceViewModel &viewModel,
                          EditorWorkspaceViewCommandData &outCommand) const;
 
+        /** @brief Draws project identity and transport below the application menus. */
+        void DrawWorkspaceToolbar(const ImVec2 &position, const ImVec2 &size, const EditorWorkspaceViewModel &viewModel,
+                                  EditorWorkspaceViewCommandData &outCommand) const;
+
         /** @brief Draws one startup recovery indication and emits its read-only review or authoring action. */
         void DrawRecoveryBar(const ImVec2 &pos, const ImVec2 &size, const EditorWorkspaceViewModel &viewModel, bool paired,
                              EditorWorkspaceViewCommandData &outCommand) const;

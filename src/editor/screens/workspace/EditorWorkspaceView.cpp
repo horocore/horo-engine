@@ -14,7 +14,8 @@
 #include <imgui_internal.h>
 
 namespace Horo::Editor {
-    constexpr float kMenuBarH = 44.0F;
+    constexpr float kMenuBarH = 36.0F;
+    constexpr float kWorkspaceToolbarH = 36.0F;
     constexpr float kRecoveryBarH = 40.0F;
     constexpr float kActivityBarW = 42.0F;
     constexpr float kMinimumDocumentW = 120.0F;
@@ -466,22 +467,26 @@ namespace Horo::Editor {
         m_extensionRecovery.Draw();
         const ImVec2 display{contentRegion.width, contentRegion.height};
 
-        constexpr float menuH = kMenuBarH;
+        const float menuH = UsesNativeEditorMenuBar() ? 0.0F : Ui::ScaledLayoutValue(kMenuBarH);
+        const float toolbarH = Ui::ScaledLayoutValue(kWorkspaceToolbarH);
         const float recoveryH = viewModel.recoveryAvailable ? kRecoveryBarH : 0.0F;
         const bool pairedRecovery = viewModel.prefabApplyRecovery || viewModel.prefabApplyRecoveryNotice != PrefabApplyRecoveryNotice::None;
         const float pairedRecoveryH = pairedRecovery ? kRecoveryBarH : 0.0F;
         const float externalConflictH = viewModel.sceneExternalConflict ? kRecoveryBarH : 0.0F;
         // The shell has already removed its persistent status-bar height.
-        const float activityBarH = (std::max)(0.0F, display.y - menuH - recoveryH - pairedRecoveryH - externalConflictH);
+        const float activityBarH = (std::max)(0.0F, display.y - menuH - toolbarH - recoveryH - pairedRecoveryH - externalConflictH);
 
         float curY = 0.0F;
 
-        // Play controls remain in-window even when application menus are native.
-        DrawMenuBar(display, viewModel, outCommand);
+        if (menuH > 0.0F)
+            DrawMenuBar(display, viewModel, outCommand);
         if (!m_inputRouter.IsContextActive(m_workspaceInputContext)) {
             outCommand.menuInvocation.reset();
         }
         curY += menuH;
+        // Project identity and transport remain in-window when application menus are native.
+        DrawWorkspaceToolbar({0.0F, curY}, {display.x, toolbarH}, viewModel, outCommand);
+        curY += toolbarH;
 
         if (viewModel.recoveryAvailable) {
             DrawRecoveryBar(ImVec2(0.0F, curY), ImVec2(display.x, recoveryH), viewModel, false, outCommand);
@@ -563,7 +568,6 @@ namespace Horo::Editor {
             }
         }
 
-        /** @brief Draws stable transport slots from the canonical play lifecycle without selecting a runtime backend. */
         /** @brief Presents cached project identity without overlapping the transport controls. */
         void DrawProjectIdentity(const EditorWorkspaceViewModel &viewModel, const EditorGuiContext &context) {
             if (viewModel.projectName.empty())
@@ -576,11 +580,12 @@ namespace Horo::Editor {
                 return;
             ImGui::SetCursorPosY(0);
             const ImVec2 start = ImGui::GetCursorScreenPos();
-            ImGui::Dummy({width, kMenuBarH});
+            const float height = ImGui::GetWindowHeight();
+            ImGui::Dummy({width, height});
             auto *drawList = ImGui::GetWindowDrawList();
-            Ui::DrawEditorIcon(drawList, Ui::UiIcon::Folder, {start.x, start.y + (kMenuBarH - iconSize) * 0.5F}, {iconSize, iconSize},
+            Ui::DrawEditorIcon(drawList, Ui::UiIcon::Folder, {start.x, start.y + (height - iconSize) * 0.5F}, {iconSize, iconSize},
                                Theme::U32(Theme::Accent()));
-            const float y = start.y + (kMenuBarH - ImGui::GetTextLineHeight()) * 0.5F;
+            const float y = start.y + (height - ImGui::GetTextLineHeight()) * 0.5F;
             ImGui::RenderTextEllipsis(drawList, {start.x + iconSize + gap, y}, {start.x + width, y + ImGui::GetTextLineHeight()},
                                       start.x + width, start.x + width, viewModel.projectName.c_str(), nullptr, nullptr);
             if (ImGui::IsItemHovered())
@@ -588,6 +593,7 @@ namespace Horo::Editor {
             ImGui::SameLine(0, gap);
         }
 
+        /** @brief Draws stable transport slots from the canonical play lifecycle without selecting a runtime backend. */
         void DrawPlayControls(const float availableRight, const EditorWorkspaceViewModel &viewModel,
                               EditorWorkspaceViewCommandData &outCommand, const EditorGuiContext &context) {
             const bool idle = viewModel.playState == EditorPlayState::Idle || viewModel.playState == EditorPlayState::Failed;
@@ -605,13 +611,11 @@ namespace Horo::Editor {
                 profileWidth = ImGui::CalcTextSize(label.c_str()).x + metrics.paddingX * 2;
             }
             const float firstAvailable = ImGui::GetCursorPosX() + gap;
-            const bool showProfile = availableRight - firstAvailable >= transportWidth + profileWidth + gap * 3;
-            float width = transportWidth;
-            if (showProfile)
-                width += profileWidth + gap * 3;
+            const float centeredX = (ImGui::GetWindowWidth() - transportWidth) * 0.5F;
             if (availableRight - firstAvailable < transportWidth)
                 return;
-            const float x = std::clamp((ImGui::GetWindowWidth() - width) * 0.5F, firstAvailable, availableRight - width);
+            const float x = std::clamp(centeredX, firstAvailable, availableRight - transportWidth);
+            const float profileX = availableRight - profileWidth;
             const float controlY = (ImGui::GetWindowHeight() - controlSize) * 0.5F;
             ImGui::SetCursorPos({x, controlY});
             const auto action = [&](const char *id, const Ui::IconButtonGlyph icon, const char *tooltipKey, const bool enabled,
@@ -638,9 +642,8 @@ namespace Horo::Editor {
             ImGui::SameLine(0, gap);
             action("workspace_play_step", Ui::IconButtonGlyph::Step, "workspace.play.step", interactive && paused, false,
                    EditorWorkspaceViewCommand::StepPlay);
-            if (showProfile) {
-                ImGui::SameLine(0, gap * 3);
-                ImGui::SetCursorPosY((ImGui::GetWindowHeight() - Ui::ScaledLayoutValue(28)) * 0.5F);
+            if (profileX >= x + transportWidth + gap * 3) {
+                ImGui::SetCursorPos({profileX, (ImGui::GetWindowHeight() - Ui::ScaledLayoutValue(28)) * 0.5F});
                 const auto stableLabel = label + "###workspace_play_profiles";
                 if (Ui::Button({.label = stableLabel.c_str(),
                                 .size = {0, 28},
@@ -657,6 +660,8 @@ namespace Horo::Editor {
                                const EditorGuiContext &context) {
             for (const EditorMenuItem &menu : GetEditorMenuModel().menus) {
                 const std::string &label = context.localization.Get("editor", menu.labelKey);
+                ImGui::SetCursorPosY(0.0F);
+                ImGui::AlignTextToFramePadding();
                 if (Ui::BeginMenuDropdown(label.c_str(), context.theme.fonts)) {
                     DrawFallbackMenuChildren(menu, viewModel, outCommand, context);
                     Ui::EndMenuDropdown();
@@ -667,9 +672,10 @@ namespace Horo::Editor {
 
     void EditorWorkspaceView::DrawMenuBar(const ImVec2 &display, const EditorWorkspaceViewModel &viewModel,
                                           EditorWorkspaceViewCommandData &outCommand) const {
+        const float height = Ui::ScaledLayoutValue(kMenuBarH);
         Theme::ScopedTextStyle text(m_context.theme.fonts.sans, Theme::TextPx::Label(), Theme::FontPx::Sans);
         ImGui::SetNextWindowPos(ImVec2(0.0F, 0.0F));
-        ImGui::SetNextWindowSize(ImVec2(display.x, kMenuBarH));
+        ImGui::SetNextWindowSize(ImVec2(display.x, height));
         ImGui::SetNextWindowBgAlpha(1.0F);
         ImGui::PushStyleColor(ImGuiCol_WindowBg, Theme::Bg0());
         ImGui::PushStyleColor(ImGuiCol_MenuBarBg, Theme::Bg0());
@@ -677,44 +683,64 @@ namespace Horo::Editor {
         ImGui::PushStyleColor(ImGuiCol_PopupBg, Theme::Bg2());
         ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0F);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0F);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0F, 0.0F));
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0F, std::max(0.0F, (kMenuBarH - ImGui::GetTextLineHeight()) * 0.5F)));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(Ui::ScaledLayoutValue(10), 0.0F));
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0F, std::max(0.0F, (height - Theme::TextPx::Label()) * 0.5F)));
 
         ImGui::Begin("##MenuBar", nullptr,
                      ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar |
                          ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_MenuBar);
 
         if (ImGui::BeginMenuBar()) {
-            if (!UsesNativeEditorMenuBar()) {
-                constexpr ImVec2 logoSize(26.0F, 26.0F);
-                ImGui::SetCursorPosY((ImGui::GetWindowHeight() - logoSize.y) * 0.5F);
-                const ImVec2 logoMin = ImGui::GetCursorScreenPos();
-                if (ImGui::InvisibleButton("##HoroAppLogo", logoSize)) {
-                    outCommand.menuInvocation = EditorMenuInvocation{EditorMenuAction::OpenProject, std::nullopt};
-                }
-                if (m_logoTexture != 0) {
-                    ImGui::GetWindowDrawList()->AddImage(m_logoTexture, logoMin, ImVec2(logoMin.x + logoSize.x, logoMin.y + logoSize.y));
-                } else {
-                    ImGui::GetWindowDrawList()->AddText(logoMin, Theme::U32(Theme::Accent()), "HORO");
-                }
-                ImGui::SameLine(0.0F, 10.0F);
-                ImGui::SetCursorPosY(0.0F);
-
-                DrawFallbackMenus(viewModel, outCommand, m_context);
+            const float logoExtent = Ui::ScaledLayoutValue(26);
+            const ImVec2 logoSize(logoExtent, logoExtent);
+            ImGui::SetCursorPosY((height - logoExtent) * 0.5F);
+            const ImVec2 logoMin = ImGui::GetCursorScreenPos();
+            if (ImGui::InvisibleButton("##HoroAppLogo", logoSize)) {
+                outCommand.menuInvocation = EditorMenuInvocation{EditorMenuAction::OpenProject, std::nullopt};
+            }
+            if (m_logoTexture != 0) {
+                ImGui::GetWindowDrawList()->AddImage(m_logoTexture, logoMin, ImVec2(logoMin.x + logoExtent, logoMin.y + logoExtent));
+            } else {
+                ImGui::GetWindowDrawList()->AddText(logoMin, Theme::U32(Theme::Accent()), "HORO");
             }
 
-            DrawProjectIdentity(viewModel, m_context);
-            DrawPlayControls(display.x - Ui::ScaledLayoutValue(12), viewModel, outCommand, m_context);
-
+            ImGui::SameLine(0.0F, Ui::ScaledLayoutValue(10));
+            DrawFallbackMenus(viewModel, outCommand, m_context);
             ImGui::EndMenuBar();
         }
 
         const ImVec2 windowPos = ImGui::GetWindowPos();
-        ImGui::GetWindowDrawList()->AddLine(ImVec2(windowPos.x, windowPos.y + kMenuBarH - 1.0F),
-                                            ImVec2(windowPos.x + display.x, windowPos.y + kMenuBarH - 1.0F), Theme::U32(Theme::Border()));
+        ImGui::GetWindowDrawList()->AddLine(ImVec2(windowPos.x, windowPos.y + height - 1.0F),
+                                            ImVec2(windowPos.x + display.x, windowPos.y + height - 1.0F), Theme::U32(Theme::Border()));
         ImGui::End();
         ImGui::PopStyleVar(4);
         ImGui::PopStyleColor(4);
+    }
+
+    /** @copydoc EditorWorkspaceView::DrawWorkspaceToolbar */
+    void EditorWorkspaceView::DrawWorkspaceToolbar(const ImVec2 &position, const ImVec2 &size, const EditorWorkspaceViewModel &viewModel,
+                                                   EditorWorkspaceViewCommandData &outCommand) const {
+        const float padding = Ui::ScaledLayoutValue(12);
+        ImGui::SetNextWindowPos(position);
+        ImGui::SetNextWindowSize(size);
+        ImGui::SetNextWindowContentSize({std::max(0.0F, size.x - padding * 2.0F), size.y});
+        ImGui::PushStyleColor(ImGuiCol_WindowBg, Theme::Bg0());
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0F);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0F);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {padding, 0.0F});
+        ImGui::Begin("##WorkspaceToolbar", nullptr,
+                     ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar |
+                         ImGuiWindowFlags_NoSavedSettings);
+        {
+            const Theme::ScopedTextStyle text(m_context.theme.fonts.sans, Theme::TextPx::Label(), Theme::FontPx::Sans);
+            DrawProjectIdentity(viewModel, m_context);
+            DrawPlayControls(size.x - padding, viewModel, outCommand, m_context);
+        }
+        ImGui::GetWindowDrawList()->AddLine({position.x, position.y + size.y - 1.0F}, {position.x + size.x, position.y + size.y - 1.0F},
+                                            Theme::U32(Theme::Border()));
+        ImGui::End();
+        ImGui::PopStyleVar(3);
+        ImGui::PopStyleColor();
     }
 
     /** @copydoc EditorWorkspaceView::DrawRecoveryBar */

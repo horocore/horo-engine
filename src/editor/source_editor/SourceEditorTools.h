@@ -10,6 +10,9 @@ namespace Horo::Editor {
     /** @brief Owns only one view's search drafts and transient status, never document or language state. */
     class SourceEditorTools final {
     public:
+        /** @brief Returns the width of the editing buttons and their gaps in scaled UI pixels. */
+        [[nodiscard]] static float ToolbarWidth() noexcept;
+
         /** @brief Draws the visible source tools through shared editor controls.
          * @param widget Target presentation. @param source Authoritative bytes. @param history Document history availability.
          * @param outcome Latest controller publication or failure. @param context Localization and design tokens.

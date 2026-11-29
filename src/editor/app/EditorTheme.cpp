@@ -175,7 +175,14 @@ namespace Horo::Editor::Theme {
             style.ChildRounding = tokens.radii.card;
             style.PopupRounding = tokens.radii.modal;
             auto &io = ImGui::GetIO();
-            const float fontPixels = io.FontDefault ? io.FontDefault->FontSize : FontPx::Sans;
+            float fontPixels = FontPx::Sans;
+            if (const auto *font = io.FontDefault) {
+                if (font->FontSize > 0.0F)
+                    fontPixels = font->FontSize;
+                // Startup applies the theme before the renderer builds the atlas.
+                else if (font->ConfigData && font->ConfigData->SizePixels > 0.0F)
+                    fontPixels = font->ConfigData->SizePixels;
+            }
             io.FontGlobalScale = std::max(scale, 16.0F / std::max(1.0F, fontPixels));
         }
 

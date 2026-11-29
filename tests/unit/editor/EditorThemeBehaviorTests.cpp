@@ -5,6 +5,7 @@
 #include "support/OwnedTestDirectory.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -173,6 +174,35 @@ TEST_CASE("Editor scale follows logical DPI without rescaling the framebuffer or
     CHECK(style.FramePadding.x == originalPadding);
     CHECK(style.MouseCursorScale == originalCursorScale);
     CHECK(Theme::TextPx::Label() == originalLabel);
+}
+
+TEST_CASE("Startup typography uses the configured font size before the atlas is built", "[unit][editor][gui][theme]") {
+    using namespace Horo::Editor;
+    Tests::HeadlessEditorGuiFixture imgui;
+    auto &io = ImGui::GetIO();
+    io.Fonts->Clear();
+    ImFontConfig config;
+    config.SizePixels = GENERATE(13.0F, Theme::FontPx::Sans, 24.0F);
+    io.FontDefault = io.Fonts->AddFontDefault(&config);
+    REQUIRE(io.FontDefault->FontSize == 0.0F);
+
+    Theme::Apply(ImGui::GetStyle());
+    Theme::ApplyUiScale(GENERATE(75, 100, 150), 1.0F);
+    const float expectedSize = std::max(16.0F, config.SizePixels * Theme::GetActiveTokens().sizes.uiScale);
+    CHECK(config.SizePixels * io.FontGlobalScale == expectedSize);
+    REQUIRE(io.Fonts->Build());
+
+    imgui.BeginFrame();
+    ImGui::Begin("startup typography", nullptr, ImGuiWindowFlags_NoSavedSettings);
+    CHECK(ImGui::GetFontSize() == expectedSize);
+    ImGui::BeginChild("viewport");
+    CHECK(ImGui::GetFontSize() == expectedSize);
+    ImGui::BeginTooltip();
+    CHECK(ImGui::GetFontSize() == expectedSize);
+    ImGui::EndTooltip();
+    ImGui::EndChild();
+    ImGui::End();
+    imgui.EndFrame();
 }
 
 TEST_CASE("Global visual scale follows editor display transitions in native style and design tokens", "[unit][editor][gui][theme]") {

@@ -4,6 +4,7 @@
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/GuiScreenHost.h"
 #include "editor/accessibility/EditorControlMetadata.h"
+#include "editor/menu/EditorMenuPlatform.h"
 #include "editor/screens/LeaveConfirmationView.h"
 #include "editor/screens/project_loading/ProjectLoadingView.h"
 #include "editor/screens/welcome/WelcomeView.h"
@@ -308,16 +309,22 @@ TEST_CASE("Workspace document strip retains long source identities and exposes n
     EditorWorkspaceView view{fixture.context, panels, 0, fixture.input, input};
     EditorWorkspaceViewModel model;
     const Horo::Tests::OwnedTestDirectory directory{"workspace-source-presentation"};
+    REQUIRE(fixture.localization.LoadCatalogFile(std::filesystem::path{HORO_PROJECT_SOURCE_DIR} / "assets/localization/editor/en-US.json"));
+    REQUIRE(fixture.localization.Prepare(LocaleTag{"en-US"}));
+    REQUIRE(fixture.localization.ActivatePrepared());
     {
-        std::ofstream source(directory.Path() / "preview.cpp");
+        std::ofstream source(directory.Path() / "preview.horo_script");
         source << std::string(65'535, 'a') << "\xC3\xBC";
     }
     SourceDocumentService documents{directory.Path()};
-    const auto preview = model.workspacePanelHost.OpenDocument({DocumentKind::Source, SourceDocumentId::Parse("preview.cpp").Value()});
+    const auto preview = model.workspacePanelHost.OpenDocument({DocumentKind::Source, SourceDocumentId::Parse("preview.horo_script").Value()});
     REQUIRE(preview.HasValue());
-    const auto source = documents.Open(preview.Value().identity, directory.Path() / "preview.cpp");
+    const auto source = documents.Open(preview.Value().identity, directory.Path() / "preview.horo_script");
     REQUIRE(source.HasValue());
     model.sourceDocuments.push_back(source.Value());
+    model.sourceLanguageDiagnostics.emplace(preview.Value().identity.instance, std::make_shared<const Language::LanguageResult>(
+        Language::LanguageResult{.context = {.source = source.Value()}, .payload = Language::LanguageDiagnostics{
+            {{.span = {0, 1}, .severity = Language::LanguageSeverity::Error, .message = "Example script diagnostic"}}}}));
     for (int index = 0; index < 8; ++index) {
         const auto path = "source/" + std::to_string(index) + "/LongLocalizedSourceDocumentName.cpp";
         REQUIRE(model.workspacePanelHost.OpenDocument({DocumentKind::Source, SourceDocumentId::Parse(path).Value()}).HasValue());
@@ -325,6 +332,8 @@ TEST_CASE("Workspace document strip retains long source identities and exposes n
     REQUIRE(model.workspacePanelHost.FocusDocument(preview.Value().identity.instance).HasValue());
     REQUIRE(model.workspacePanelHost.SetDocumentDirty(preview.Value().identity.instance, true).HasValue());
     const float width = GENERATE(1280.0F, 320.0F);
+    Detail::EditorControlMetadataCapture capture;
+    REQUIRE(capture.Bind(ImGui::GetCurrentContext()));
     for (int frame = 0; frame < 2; ++frame) {
         EditorWorkspaceViewCommandData command;
         fixture.imgui.BeginFrame();
@@ -340,6 +349,29 @@ TEST_CASE("Workspace document strip retains long source identities and exposes n
     CHECK(model.workspacePanelHost.DocumentTabs().size() == 9);
     CHECK(model.workspacePanelHost.ActiveDocument() == preview.Value().identity.instance);
     CHECK(source.Value().Text().size() == 65'537);
+    const auto metadata = capture.Frame();
+    REQUIRE(metadata.status == Detail::EditorControlMetadataStatus::Complete);
+    const auto bounds = [&](const char *key) {
+        const auto &label = fixture.localization.Get("editor", key);
+        const auto control = std::ranges::find_if(metadata.controls, [&](const auto &entry) { return metadata.Text(entry.name) == label; });
+        REQUIRE(control != metadata.controls.end());
+        return control->bounds;
+    };
+    const auto save = bounds("workspace.documents.save");
+    const auto diagnostics = bounds("workspace.source_language.script_diagnostics");
+    const auto undo = bounds("workspace.source_edit.undo");
+    const auto goTo = bounds("workspace.source_edit.go_to");
+    if (width == 1280.0F) {
+        CHECK(save[1] == diagnostics[1]);
+        CHECK(diagnostics[1] == undo[1]);
+        CHECK(undo[1] == goTo[1]);
+        CHECK(save[2] < diagnostics[0]);
+        CHECK(diagnostics[2] < undo[0]);
+        CHECK(goTo[0] > width * 0.5F);
+    } else {
+        CHECK(diagnostics[1] >= save[1]);
+        CHECK(undo[1] >= diagnostics[3]);
+    }
     CheckSourceSaveAndUnavailable(fixture, view, model, source.Value(), width);
 }
 
@@ -518,15 +550,14 @@ TEST_CASE("Workspace transport buttons dispatch only canonical lifecycle actions
     const auto frame = [&](const char *control) {
         fixture.imgui.BeginFrame();
         if (control) {
-            auto *bar = ImGui::FindWindowByName("##MenuBar");
+            auto *bar = ImGui::FindWindowByName("##WorkspaceToolbar");
             REQUIRE(bar);
-            const auto menuScope = ImHashStr("##menubar", 0, bar->ID);
-            const auto scope = ImHashStr(control, 0, menuScope);
+            const auto scope = ImHashStr(control, 0, bar->ID);
             const auto id = ImHashStr("##icon-button", 0, scope);
             ImGui::FocusWindow(bar);
             ImGui::SetFocusID(id, bar);
             auto &gui = *ImGui::GetCurrentContext();
-            gui.NavLayer = ImGuiNavLayer_Menu;
+            gui.NavLayer = ImGuiNavLayer_Main;
             gui.NavActivateId = gui.NavActivateDownId = gui.NavActivatePressedId = id;
         }
         EditorWorkspaceViewCommandData command;
@@ -537,7 +568,7 @@ TEST_CASE("Workspace transport buttons dispatch only canonical lifecycle actions
     frame(nullptr);
     frame(nullptr);
     {
-        const auto *bar = ImGui::FindWindowByName("##MenuBar");
+        const auto *bar = ImGui::FindWindowByName("##WorkspaceToolbar");
         REQUIRE(bar);
         auto disabledTone = Theme::Text();
         disabledTone.w *= 0.45F;
@@ -581,13 +612,101 @@ TEST_CASE("Workspace transport buttons dispatch only canonical lifecycle actions
         EditorWorkspaceViewCommandData command;
         view.Draw(model, command, GuiContentRegion{0, 0, width, 800});
         fixture.imgui.EndFrame();
-        const auto *bar = ImGui::FindWindowByName("##MenuBar");
+        const auto *bar = ImGui::FindWindowByName("##WorkspaceToolbar");
         REQUIRE(bar);
         CHECK(bar->ScrollMax.x == 0.0F);
     }
     model.projectRoot.clear();
     model.playState = EditorPlayState::Idle;
     CHECK(frame("workspace_play_toggle") == EditorWorkspaceViewCommand::None);
+}
+
+TEST_CASE("Workspace menus and project transport occupy separate rows with aligned menu labels", "[editor][gui][workspace][toolbar]") {
+    using namespace Horo::Editor;
+    const float width = GENERATE(360.0F, 1000.0F, 1280.0F);
+    const int scale = GENERATE(100, 150);
+    const auto locale = GENERATE("en-US", "tr-TR");
+    Tests::EditorGuiContextFixture fixture{{width, 800}};
+    REQUIRE(fixture.localization.LoadCatalogFile(std::filesystem::path{HORO_PROJECT_SOURCE_DIR} / "assets/localization/editor" /
+                                                 (std::string{locale} + ".json")));
+    REQUIRE(fixture.localization.Prepare(LocaleTag{locale}));
+    REQUIRE(fixture.localization.ActivatePrepared());
+    Theme::Apply(ImGui::GetStyle());
+    Theme::ApplyUiScale(scale, 1.0F);
+    WorkspacePanelRegistry panels;
+    auto input = fixture.input.PushContext(Horo::Input::InputContextId{"editor.workspace"}, Horo::Input::InputContextKind::EditorWorkspace);
+    EditorWorkspaceView view{fixture.context, panels, 0, fixture.input, input};
+    EditorWorkspaceViewModel model;
+    model.projectRoot = "/projects/example";
+    model.projectName = "Very long localized project name — Uzun Proje Adı";
+    model.recoveryAvailable = true;
+    Detail::EditorControlMetadataCapture capture;
+    REQUIRE(capture.Bind(ImGui::GetCurrentContext()));
+    for (int frame = 0; frame < 3; ++frame) {
+        fixture.imgui.BeginFrame();
+        EditorWorkspaceViewCommandData command;
+        view.Draw(model, command, GuiContentRegion{0, 0, width, 800});
+        fixture.imgui.EndFrame();
+    }
+    const auto *menu = ImGui::FindWindowByName("##MenuBar");
+    const auto *toolbar = ImGui::FindWindowByName("##WorkspaceToolbar");
+    const auto *recovery = ImGui::FindWindowByName("##SceneRecoveryBar");
+    REQUIRE(toolbar);
+    REQUIRE(recovery);
+    if (UsesNativeEditorMenuBar()) {
+        CHECK(toolbar->Pos.y == 0.0F);
+    } else {
+        REQUIRE(menu);
+        CHECK(toolbar->Pos.y == menu->Pos.y + menu->Size.y);
+    }
+    CHECK(recovery->Pos.y == toolbar->Pos.y + toolbar->Size.y);
+    CHECK(toolbar->ScrollMax.x == 0.0F);
+    CHECK(toolbar->ScrollMax.y == 0.0F);
+    CHECK(toolbar->Size.y >= Ui::ScaledLayoutValue(32));
+
+    const auto metadata = capture.Frame();
+    REQUIRE(metadata.status == Detail::EditorControlMetadataStatus::Complete);
+    float transportLeft = width;
+    float transportRight = 0.0F;
+    for (const auto key : {"web_workspace.toolbar.play", "workspace.play.pause", "workspace.play.step"}) {
+        const auto &label = fixture.localization.Get("editor", key);
+        const auto control = std::ranges::find_if(metadata.controls, [&](const auto &entry) {
+            return entry.window == toolbar->ID && metadata.Text(entry.name) == label;
+        });
+        REQUIRE(control != metadata.controls.end());
+        CHECK(control->bounds[0] >= toolbar->Pos.x);
+        CHECK(control->bounds[1] >= toolbar->Pos.y);
+        CHECK(control->bounds[2] <= toolbar->Pos.x + toolbar->Size.x);
+        CHECK(control->bounds[3] <= toolbar->Pos.y + toolbar->Size.y);
+        transportLeft = std::min(transportLeft, control->bounds[0]);
+        transportRight = std::max(transportRight, control->bounds[2]);
+    }
+    if (width >= 1000.0F) {
+        CHECK((transportLeft + transportRight) * 0.5F == Catch::Approx(width * 0.5F).margin(1.0F));
+        const auto &profileLabel = fixture.localization.Get("editor", "workspace.play_topology.button");
+        const auto profile = std::ranges::find_if(metadata.controls, [&](const auto &entry) {
+            return entry.window == toolbar->ID && metadata.Text(entry.name) == profileLabel;
+        });
+        REQUIRE(profile != metadata.controls.end());
+        CHECK(profile->bounds[0] > transportRight);
+        CHECK(profile->bounds[2] == Catch::Approx(toolbar->Pos.x + width - Ui::ScaledLayoutValue(12)).margin(1.0F));
+        CHECK((profile->bounds[1] + profile->bounds[3]) * 0.5F == Catch::Approx(toolbar->Pos.y + toolbar->Size.y * 0.5F).margin(1.0F));
+    }
+
+    if (menu && std::string_view{locale} == "en-US") {
+        auto *const font = fixture.imgui.Fonts().sans;
+        const auto textOrigin = [&](const char letter) {
+            const auto *glyph = font->FindGlyph(static_cast<ImWchar>(letter));
+            REQUIRE(glyph);
+            for (const auto &vertex : menu->DrawList->VtxBuffer) {
+                if (vertex.col == Theme::U32(Theme::Text()) && vertex.uv.x == glyph->U0 && vertex.uv.y == glyph->V0)
+                    return vertex.pos.y - glyph->Y0 * Theme::TextPx::Label() / font->FontSize;
+            }
+            FAIL("Menu glyph was not rendered");
+            return 0.0F;
+        };
+        CHECK(textOrigin('F') == Catch::Approx(textOrigin('E')).margin(0.6F));
+    }
 }
 
 TEST_CASE("Leave confirmations use padded shared modal chrome and localized responsive actions", "[editor][gui][leave-confirmation]") {

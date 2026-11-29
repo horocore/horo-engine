@@ -32,30 +32,48 @@ namespace Horo::Editor {
             Ui::WrappedText(ImGui::GetContentRegionAvail().x, text, Theme::Muted(), context.theme.fonts);
         }
 
-        /** @brief Selects the exact byte range of an active script diagnostic. */
-        bool DrawScriptDiagnosticJump(const EditorGuiContext &context, const SourceDocumentSnapshot &source,
-                                      const std::shared_ptr<const Language::LanguageResult> &publication, SourceEditorWidget &widget) {
+        /** @brief Exposes diagnostic navigation only for the exact active script revision. */
+        const Language::LanguageDiagnostics *ActiveScriptDiagnostics(const SourceDocumentSnapshot &source,
+                                                                     const Language::LanguageResult *publication) {
             if (!publication || !source.IsCurrent() || !source.SharesStateWith(publication->context.source) ||
                 ClassifySourceLanguage(source.Identity().key.source.Value()) != SourceLanguage::HoroScript)
-                return false;
+                return nullptr;
             const auto *diagnostics = std::get_if<Language::LanguageDiagnostics>(&publication->payload);
-            if (!diagnostics || diagnostics->items.empty())
-                return false;
+            return diagnostics && !diagnostics->items.empty() ? diagnostics : nullptr;
+        }
+
+        /** @brief Fits diagnostic navigation after Save when space permits and jumps to the selected byte range. */
+        bool DrawScriptDiagnosticJump(const EditorGuiContext &context, const Language::LanguageDiagnostics &diagnostics,
+                                      SourceEditorWidget &widget, const float rowRight, const float inset) {
             const auto &title = context.localization.Get("editor", "workspace.source_language.script_diagnostics");
+            const auto id = title + "###ScriptDiagnostics";
+            const auto &fonts = context.theme.fonts;
+            const auto &metrics = DesignSystem::MetricsFor(Theme::GetActiveTokens(), Ui::ComponentSize::Small);
+            const float preferredWidth = [&] {
+                const Theme::ScopedTextStyle style(fonts.sansCompact, metrics.fontSize, Theme::FontPx::SansCompact);
+                return ImGui::CalcTextSize(title.c_str()).x + metrics.paddingX + Ui::ScaledLayoutValue(36.0F);
+            }();
+            if (ImGui::GetItemRectMax().x + inset + preferredWidth <= rowRight)
+                ImGui::SameLine(0, inset);
+            else
+                ImGui::SetCursorPosX(ImGui::GetCursorStartPos().x + inset);
+            const float width = std::clamp(rowRight - ImGui::GetCursorScreenPos().x, 1.0F, preferredWidth);
             std::string label;
             const Ui::ComboItemSource labels{.label = [&](const int index) {
                 if (index == 0)
                     return title.c_str();
-                const auto &item = diagnostics->items[static_cast<std::size_t>(index - 1)];
+                const auto &item = diagnostics.items[static_cast<std::size_t>(index - 1)];
                 label = std::format("{}. {}", index, item.message);
                 return label.c_str();
             }};
             int choice = 0;
-            if (!Ui::ComboControl("##ScriptDiagnostics", &choice, static_cast<int>(diagnostics->items.size()) + 1, labels,
-                                  context.theme.fonts) ||
-                choice == 0)
+            ImGui::SetNextItemWidth(width);
+            const bool changed = Ui::ComboControl(id.c_str(), &choice, static_cast<int>(diagnostics.items.size()) + 1, labels, fonts);
+            if (width < preferredWidth && (ImGui::IsItemHovered() || ImGui::IsItemFocused()))
+                Ui::ShowTooltip(title.c_str(), &fonts);
+            if (!changed || choice == 0)
                 return false;
-            const auto span = diagnostics->items[static_cast<std::size_t>(choice - 1)].span;
+            const auto span = diagnostics.items[static_cast<std::size_t>(choice - 1)].span;
             return widget.Select({span.start, span.end});
         }
 
@@ -356,13 +374,17 @@ namespace Horo::Editor {
             return true;
         }
         const auto &source = viewModel.sourceDocuments[index];
+        const auto &tokens = Theme::GetActiveTokens();
+        const float inset = DesignSystem::SpacingFor(tokens, Ui::SpacingSize::Small);
+        const auto cursor = ImGui::GetCursorPos();
+        ImGui::SetCursorPos({cursor.x + inset, cursor.y + DesignSystem::SpacingFor(tokens, Ui::SpacingSize::XS)});
         if (Ui::Button({.label = m_context.localization.Get("editor", "workspace.documents.save").c_str(),
                         .enabled = tab->dirty,
-                        .font = m_context.theme.fonts.sans})) {
+                        .font = m_context.theme.fonts.sans,
+                        .componentSize = Ui::ComponentSize::Small})) {
             outCommand.command = EditorWorkspaceViewCommand::SaveSourceDocument;
             outCommand.sourceSave = SourceSaveRequest{tab->identity.instance, source.Revision(), {}};
         }
-        ImGui::SameLine();
         const auto history = index < viewModel.sourceHistory.size() ? viewModel.sourceHistory[index] : SourceHistoryState{};
         DrawSourceEditor(tab->identity.instance, source, history, viewModel, outCommand);
         return true;
@@ -492,9 +514,18 @@ namespace Horo::Editor {
         if (viewModel.sourceEditingResult && viewModel.sourceEditingResult->HasValue())
             static_cast<void>(widget.Restore(viewModel.sourceEditingResult->Value()));
         const bool languageFocus = presentation->ApplyLanguageFocus(source, viewModel.sourceLanguageFocus);
-        const bool scriptFocus = DrawScriptDiagnosticJump(m_context, source, projection, widget);
-        DrawSourceLanguageActions(m_context, source, widget, viewModel, outCommand);
+        const auto &tokens = Theme::GetActiveTokens();
+        const float inset = DesignSystem::SpacingFor(tokens, Ui::SpacingSize::Small);
+        const float rowLeft = ImGui::GetCursorScreenPos().x + inset;
+        const float rowRight = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x - inset;
+        const auto *script = ActiveScriptDiagnostics(source, projection.get());
+        const bool scriptFocus = script && DrawScriptDiagnosticJump(m_context, *script, widget, rowRight, inset);
+        const float toolsLeft = std::max(rowLeft, rowRight - SourceEditorTools::ToolbarWidth());
+        if (ImGui::GetItemRectMax().x + inset <= toolsLeft)
+            ImGui::SameLine(0, inset);
+        ImGui::SetCursorScreenPos({toolsLeft, ImGui::GetCursorScreenPos().y});
         auto toolIntent = presentation->tools.Draw(widget, source, history, viewModel.sourceEditingResult, m_context);
+        DrawSourceLanguageActions(m_context, source, widget, viewModel, outCommand);
         DrawSourceReviewDiagnostics(m_context, source, *presentation,
                                     source.IsCurrent() && source.SharesStateWith(viewModel.appliedReviewSource));
         const bool focus =
