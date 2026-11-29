@@ -316,6 +316,84 @@ namespace Horo::Agent {
         CHECK(presented == (model.revokeBeforeText ? 0 : 1));
     }
 
+    TEST_CASE("Revalidation stops when a source retires its project or trust during inspection", "[agent][context]") {
+        enum class Retirement {
+            Cancel,
+            Replace,
+            RevokeTrust
+        };
+        CancellationSource lifetime;
+        auto project = Project();
+        project.cancellation = lifetime.Token();
+        const auto readers = Readers();
+        const std::array<AgentContextSelection, 2> selected{AgentContextAttachment{AgentContextAttachmentKind::BuildOutput, "compiler",
+                                                                                   "r3", "selected build log"},
+                                                            AgentContextAttachment{AgentContextAttachmentKind::Selection, "selection", "r4",
+                                                                                   "object 42"}};
+        const auto preview = AgentContextPreview::Capture(selected, readers, project, AgentProviderResidence::Local, 25, 4);
+        REQUIRE(preview.HasValue());
+        AgentPolicy policy;
+        REQUIRE(policy.SetProjectTrust(true, 4));
+        const auto retirement = GENERATE(Retirement::Cancel, Retirement::Replace, Retirement::RevokeTrust);
+        const unsigned retireAt = GENERATE(1U, 2U);
+        unsigned inspected{};
+        const auto inspect = [&](const auto &) {
+            if (++inspected == retireAt) {
+                switch (retirement) {
+                    case Retirement::Cancel:
+                        lifetime.RequestCancellation();
+                        break;
+                    case Retirement::Replace:
+                        ++project.projectGeneration;
+                        break;
+                    case Retirement::RevokeTrust:
+                        CHECK(policy.SetProjectTrust(false, 5));
+                        break;
+                }
+            }
+            return true;
+        };
+        CHECK_FALSE(preview.Value().IsCurrent(policy, project, inspect));
+        CHECK(inspected == retireAt);
+    }
+
+    TEST_CASE("The agent withholds live text when source inspection retires the host generation", "[agent][context]") {
+        auto project = Project();
+        RecordingModel model;
+        bool generationCurrent = true;
+        bool streaming = false;
+        model.beforeResponse = [&](std::stop_token) {
+            streaming = true;
+        };
+        auto readers = Readers();
+        readers.isCurrent = [&](const auto &) {
+            if (streaming)
+                generationCurrent = false;
+            return true;
+        };
+        const std::array<AgentContextSelection, 1> selected{
+            AgentContextAttachment{AgentContextAttachmentKind::BuildOutput, "compiler", "r3", "selected build log"}};
+        const auto preview = AgentContextPreview::Capture(selected, readers, project, AgentProviderResidence::Local, 25, 4);
+        REQUIRE(preview.HasValue());
+        AgentPolicy policy;
+        REQUIRE(policy.SetProjectTrust(true, 4));
+        REQUIRE(preview.Value().Grant(policy).Allowed());
+        const AgentTurnContext context{preview.Value(), policy, project, readers.isCurrent, AgentProviderResidence::Local};
+        const ModelRequest request{.model = "fake", .messages = {{.role = ModelRole::User, .text = "Explain this log"}}};
+        AgentTurnRuntime runtime{[&] {
+            return generationCurrent;
+        }};
+        unsigned presented{};
+        const auto result = runtime.Run(model, nullptr, 25, request, {}, {}, &context, [&](std::string_view) {
+            ++presented;
+        });
+        CHECK(streaming);
+        CHECK_FALSE(generationCurrent);
+        CHECK(result.status == AgentTurnStatus::ContextDenied);
+        CHECK(result.messages.empty());
+        CHECK(presented == 0);
+    }
+
     TEST_CASE("Immersive planning dispatches only project-matched consented context", "[agent][context][plan]") {
         using enum AgentTurnStatus;
         CancellationSource projectLifetime;

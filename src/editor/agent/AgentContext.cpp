@@ -258,10 +258,15 @@ namespace Horo::Agent {
     /** @copydoc AgentContextPreview::IsCurrent */
     bool AgentContextPreview::IsCurrent(const Security::AgentPolicy &policy, const Platform::ProjectReadContext &context,
                                         const std::function<bool(const AgentContextProvenance &)> &isCurrent) const {
-        return policy.ProjectRevision() == trustRevision_ && isCurrent && context.projectIdentity == project_ &&
-               context.projectGeneration == generation_ && Platform::CheckProjectReadContext(context).HasValue() &&
-               std::ranges::all_of(items_, [&](const auto &item) {
-            return isCurrent(item.provenance);
+        if (!isCurrent)
+            return false;
+        const auto projectCurrent = [&] {
+            return policy.ProjectRevision() == trustRevision_ && context.projectIdentity == project_ &&
+                   context.projectGeneration == generation_ && Platform::CheckProjectReadContext(context).HasValue() &&
+                   !context.cancellation.IsCancellationRequested() && policy.ProjectRevision() == trustRevision_;
+        };
+        return projectCurrent() && std::ranges::all_of(items_, [&](const auto &item) {
+            return isCurrent(item.provenance) && projectCurrent();
         });
     }
 

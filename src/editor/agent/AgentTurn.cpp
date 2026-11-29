@@ -108,7 +108,7 @@ namespace Horo::Agent {
                 } catch (...) {
                     valid_ = false;
                 }
-                return valid_;
+                return CheckFreshness();
             }
 
             [[nodiscard]] bool CheckFreshness() noexcept {
