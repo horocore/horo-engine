@@ -1139,10 +1139,25 @@ namespace {
         }
     }
 
+    constexpr std::string_view OldMigrationBehavior = "game.tests.legacy_behavior";
+    constexpr std::string_view NewMigrationBehavior = "game.tests.current_behavior";
+
+    /** @brief Builds the candidate archive with a transition from the exact source artifact. */
+    Packages::ValidatedPackageArchive BehaviorRenameCandidate(const Packages::HoroPackageId &package,
+                                                             std::string_view version, const Sha256Digest &source) {
+        const nlohmann::json transition{{"fromVersion", "1.0.0"}, {"fromArtifactSha256", FormatSha256(source)},
+                                       {"renames", {{{"from", OldMigrationBehavior}, {"to", NewMigrationBehavior}}}}};
+        const nlohmann::json declaration{{"schemaVersion", 1}, {"packageId", package.Value()}, {"toVersion", version},
+                                         {"transitions", nlohmann::json::array({transition})}};
+        const std::vector<std::pair<std::string, std::string>> entries{
+            {"horo-package.toml", "schemaVersion = 1\n"},
+            {"assets/data.bin", "verified bytes"},
+            {std::string{Packages::PackageBehaviorRenameDeclarationPath}, declaration.dump()}};
+        return Tests::PackageApplicationService::Verify(Tests::Packages::PackageArchiveBytes(entries));
+    }
+
     TEST_CASE("Cached updates preview saved behavior rename impact", "[packages][application][cli][update]") {
         NativeProject fixture;
-        constexpr std::string_view oldType = "game.tests.legacy_behavior";
-        constexpr std::string_view newType = "game.tests.current_behavior";
         const bool applies = GENERATE(true, false);
         const bool unreadable = GENERATE(true, false);
         const bool degraded = GENERATE(true, false);
@@ -1150,7 +1165,7 @@ namespace {
         const auto composition = GENERATE(Independent, Unresolved, Cyclic, Shared);
         using enum SceneMigrationAddress;
         const auto address = GENERATE(Unique, MissingObjectIdentity, DuplicateObject, DuplicateAttachment, DuplicateAttachmentAcrossObjects);
-        const auto revisions = WriteBehaviorMigrationSources(fixture, oldType, composition, address);
+        const auto revisions = WriteBehaviorMigrationSources(fixture, OldMigrationBehavior, composition, address);
         if (unreadable)
             fixture.WriteScene("Unreadable.horoasset", "10213243-5465-7687-98a9-bacbdcedfe0d", "{");
         if (degraded) {
@@ -1161,17 +1176,8 @@ namespace {
             std::ofstream{sidecar} << "{";
         }
         const auto source = applies ? fixture.graph.archive.Digest() : Sha256Digest{};
-        const nlohmann::json transition{{"fromVersion", "1.0.0"}, {"fromArtifactSha256", FormatSha256(source)},
-                                       {"renames", {{{"from", oldType}, {"to", newType}}}}};
-        const nlohmann::json declaration{{"schemaVersion", 1}, {"packageId", fixture.graph.package.Value()}, {"toVersion", "2.0.0"},
-                                         {"transitions", nlohmann::json::array({transition})}};
-        const std::vector<std::pair<std::string, std::string>> entries{
-            {"horo-package.toml", "schemaVersion = 1\n"},
-            {"assets/data.bin", "verified bytes"},
-            {std::string{Packages::PackageBehaviorRenameDeclarationPath}, declaration.dump()}};
-        const auto archive = Packages::ValidatedPackageArchive::Verify(Tests::Packages::PackageArchiveBytes(entries));
-        REQUIRE(archive.HasValue());
-        WriteAssetCandidate(fixture, Packages::PackageVersion::Parse("2.0.0").Value(), archive.Value());
+        const auto archive = BehaviorRenameCandidate(fixture.graph.package, "2.0.0", source);
+        WriteAssetCandidate(fixture, Packages::PackageVersion::Parse("2.0.0").Value(), archive);
         const auto root = std::filesystem::canonical(fixture.project.Path());
         const auto cacheRoot = std::filesystem::canonical(fixture.storage.Path()) / "cache";
         NativeDurableFileSystem files;
@@ -1179,7 +1185,7 @@ namespace {
         REQUIRE(cacheResult.HasValue());
         auto cache = std::move(cacheResult).Value();
         REQUIRE(cache.Publish(fixture.graph.archive).HasValue());
-        REQUIRE(cache.Publish(archive.Value()).HasValue());
+        REQUIRE(cache.Publish(archive).HasValue());
         const auto preview = MakePackageUpdatePreviewCommandAdapter();
         const CliCommandRequest command{.command = preview.adapter->GetDescriptor().path,
                                         .options = {NativeProject::PathOption("project", root),
@@ -1219,6 +1225,42 @@ namespace {
             CHECK(std::ranges::any_of(error.diagnostics, [](const auto &diagnostic) {
                 return diagnostic.severity == DiagnosticSeverity::Error && diagnostic.path == "Assets/Unrelated.horoasset.horo";
             }) == (applies && degraded));
+        });
+    }
+
+    TEST_CASE("An offline exchange previews behavior renames and departing importer references together",
+              "[packages][application][cli][update]") {
+        const auto retained = Packages::HoroPackageId::Parse("com.horo.retained-behaviors").Value();
+        NativeProject fixture{false, "assets", retained};
+        const auto revisions = WriteBehaviorMigrationSources(fixture, OldMigrationBehavior, MigrationComposition::Independent,
+                                                             SceneMigrationAddress::Unique);
+        fixture.WriteScene("Imported.horoasset", "174ee050-f0a1-4351-89c4-04a5895bff81", SceneSource::EncodeSceneSource({}), true);
+        const bool unreadable = GENERATE(false, true);
+        if (unreadable)
+            fixture.WriteScene("Unreadable.horoasset", "10213243-5465-7687-98a9-bacbdcedfe0d", "{");
+
+        const auto archive = BehaviorRenameCandidate(retained, "1.0.0", fixture.graph.archive.Digest());
+        WriteAssetCandidate(fixture, fixture.graph.version, archive, "assets", retained);
+        const auto root = std::filesystem::canonical(fixture.project.Path());
+        const auto cacheRoot = std::filesystem::canonical(fixture.storage.Path()) / "cache";
+        NativeDurableFileSystem files;
+        auto cache = Packages::PackageCacheStore::Create(files, cacheRoot).Value();
+        REQUIRE(cache.Publish(fixture.graph.archive).HasValue());
+        REQUIRE(cache.Publish(archive).HasValue());
+        const auto preview = MakePackageUpdatePreviewCommandAdapter();
+        const CliCommandRequest command{.command = preview.adapter->GetDescriptor().path,
+                                        .options = {NativeProject::PathOption("project", root),
+                                                    NativeProject::PathOption("candidate-request", root / ".horo/candidate.json"),
+                                                    NativeProject::PathOption("candidate-lock", root / ".horo/candidate.lock"),
+                                                    NativeProject::PathOption("package-cache-root", cacheRoot)}};
+        InInvocation([&](CliExecutionContext &context) {
+            const auto result = preview.adapter->Execute(command, context);
+            REQUIRE(result.HasError());
+            const auto &error = result.ErrorValue();
+            CHECK(std::ranges::any_of(error.diagnostics, [](const auto &finding) {
+                return finding.code.Value() == "packages.host.importer_in_use" && finding.path == "Assets/Imported.horoasset";
+            }));
+            CheckBehaviorMigrationDiagnostics(error, revisions, true, unreadable, true);
         });
     }
 

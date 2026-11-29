@@ -365,7 +365,7 @@ namespace Horo::Application::Internal {
                 retained.HasError())
                 return retained;
             if (auto reviewed = AppendBehaviorMigrationDiagnostics(update.policy, context, claims, diagnostics); reviewed.HasError())
-                return reviewed;
+                return Result<void>::Failure(WithCause(UpdateNeedsMigration(std::move(diagnostics)), std::move(reviewed).ErrorValue()));
             if (context.IsStopRequested())
                 return Result<void>::Failure(UpdateStopped(context));
             if (firstFailure) {
@@ -412,15 +412,15 @@ namespace Horo::Application::Internal {
                 return Result<void>::Success();
             const auto inventory = OpenRemovalInventory(policy, context);
             if (inventory.HasError())
-                return Result<void>::Failure(WithCause(UpdateNeedsMigration(std::move(diagnostics)), inventory.ErrorValue()));
+                return Result<void>::Failure(inventory.ErrorValue());
             const auto &inputs = inventory.Value();
-            const auto remaining = MaximumUpdateDiagnostics - diagnostics.size();
+            const auto remaining = MaximumUpdateDiagnostics - std::min(MaximumUpdateDiagnostics, diagnostics.size());
             auto matches = InspectPackageBehaviorMigrations(*inputs.assets, *inputs.files, inputs.admission, claims, remaining);
             if (matches.HasError()) {
                 auto failure = std::move(matches).ErrorValue();
                 std::ranges::move(failure.diagnostics | std::views::take(remaining), std::back_inserter(diagnostics));
                 failure.diagnostics.clear();
-                return Result<void>::Failure(WithCause(UpdateNeedsMigration(std::move(diagnostics)), std::move(failure)));
+                return Result<void>::Failure(std::move(failure));
             }
             std::ranges::transform(matches.Value(), std::back_inserter(diagnostics), DescribePackageBehaviorMigration);
             return Result<void>::Success();
@@ -436,32 +436,15 @@ namespace Horo::Application::Internal {
             return InspectPackageRemovalImporters(*inventory.Value().assets, impact);
         }
 
-        /** @brief Checks the exact cache evidence of one addition, replacement or withdrawal. */
-        Result<void> ReviewCachedWithdrawalChange(const Packages::PackageUpdateChange &change, const Packages::PackageCacheStore &cache,
-                                                  std::vector<Diagnostic> &diagnostics) {
-            const auto read = [&](const Packages::LockedPackage &locked, const char *code, std::string_view role) {
-                auto archive = ReadUpdateArchive(cache, locked);
-                if (archive.HasError())
-                    diagnostics.emplace_back(DiagnosticCode{code}, DiagnosticSeverity::Error,
-                                             std::string(role) + archive.ErrorValue().code.Value(),
-                                             SourceLocation{"packages.lock"}, locked.package.Value());
-                return archive;
-            };
-            constexpr auto updateMissing = "packages.host.update_archive_evidence_unavailable";
-            if (!change.current) {
-                const auto candidate = read(*change.candidate, updateMissing, "Candidate archive: ");
-                return candidate.HasValue() ? ReviewAddedArchive(*change.candidate, candidate.Value(), diagnostics)
-                                            : Result<void>::Success();
-            }
-            if (!change.candidate) {
-                const auto current = read(*change.current, "packages.host.removal_archive_evidence_unavailable", "Departing archive: ");
-                return current.HasValue() ? AppendOfflineRemovalArchiveBlockers(diagnostics, *change.current, current.Value())
-                                          : Result<void>::Success();
-            }
-            const auto current = read(*change.current, updateMissing, "Current archive: ");
-            const auto candidate = read(*change.candidate, updateMissing, "Candidate archive: ");
-            if (current.HasValue() && candidate.HasValue())
-                return ReviewAssetFiles(*change.current, current.Value(), *change.candidate, candidate.Value(), diagnostics);
+        /** @brief Checks the archive of a departing package and keeps missing evidence visible. */
+        Result<void> ReviewCachedDeparture(const Packages::LockedPackage &locked, const Packages::PackageCacheStore &cache,
+                                           std::vector<Diagnostic> &diagnostics) {
+            const auto archive = ReadUpdateArchive(cache, locked);
+            if (archive.HasValue())
+                return AppendOfflineRemovalArchiveBlockers(diagnostics, locked, archive.Value());
+            diagnostics.emplace_back(DiagnosticCode{"packages.host.removal_archive_evidence_unavailable"}, DiagnosticSeverity::Error,
+                                     "Departing archive: " + archive.ErrorValue().code.Value(), SourceLocation{"packages.lock"},
+                                     locked.package.Value());
             return Result<void>::Success();
         }
 
@@ -478,14 +461,16 @@ namespace Horo::Application::Internal {
             if (cache.HasError())
                 return Result<void>::Failure(cache.ErrorValue());
             std::optional<Error> firstFailure;
+            std::vector<PackageBehaviorMigration> claims;
             for (const auto &change : update.preview.changes) {
                 if (context.IsStopRequested())
                     return Result<void>::Failure(UpdateStopped(context));
-                if (auto reviewed = ReviewCachedWithdrawalChange(change, cache.Value(), diagnostics); reviewed.HasError()) {
+                if (change.candidate) {
+                    ReviewCachedChange(change, cache.Value(), diagnostics, claims, firstFailure);
+                } else if (auto reviewed = ReviewCachedDeparture(*change.current, cache.Value(), diagnostics); reviewed.HasError()) {
                     auto error = std::move(reviewed).ErrorValue();
-                    const auto &entry = change.candidate ? *change.candidate : *change.current;
                     diagnostics.emplace_back(DiagnosticCode{error.code.Value()}, DiagnosticSeverity::Error, error.message,
-                                             SourceLocation{"packages.lock"}, entry.package.Value());
+                                             SourceLocation{"packages.lock"}, change.current->package.Value());
                     if (!firstFailure)
                         firstFailure.emplace(std::move(error));
                 }
@@ -494,9 +479,15 @@ namespace Horo::Application::Internal {
                         Error{ErrorCode{"packages.host.removal_reference_coverage_limit"}, ErrorDomainId{"packages.host"}});
             }
             auto retained = ReviewCachedRetainedEntries(update, cache.Value(), context, diagnostics, MaximumRemovalCoverageDiagnostics);
-            if (retained.HasError() || !firstFailure)
+            if (retained.HasError())
                 return retained;
-            return Result<void>::Failure(std::move(*firstFailure));
+            auto behavior = AppendBehaviorMigrationDiagnostics(update.policy, context, claims, diagnostics);
+            if (behavior.HasError())
+                return Result<void>::Failure(WithCause(firstFailure ? std::move(*firstFailure) : UpdateNeedsMigration(),
+                                                      std::move(behavior).ErrorValue()));
+            if (firstFailure)
+                return Result<void>::Failure(std::move(*firstFailure));
+            return claims.empty() ? Result<void>::Success() : Result<void>::Failure(UpdateNeedsMigration());
         }
 
         Result<void> ReviewOfflineRemoval(const InspectedPackageUpdate &update, const Cli::CliCommandRequest &request,

@@ -411,7 +411,9 @@ Missing current or candidate archives are reported with their package and role.
 The review continues across independent entries up to the diagnostic limit.
 During an offline package exchange, a rejected migration declaration still
 allows the preview to report independent departing archive and saved-reference
-findings.
+findings. If a retained package declares an applicable behavior rename, the
+preview reports its Scene and Prefab impacts alongside importer references to
+the departing packages.
 
 Behavior rename previews identify each matching attachment with the SHA-256
 of its saved Scene or Prefab bytes. Unreadable sources block the review and
