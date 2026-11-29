@@ -49,6 +49,7 @@ def declared(smoke):
     ("smoke-summary", "Physical observation refers to a smoke summary"),
     ("display-capture", "Physical observation refers to a specialized XR capture"),
     ("mixed-reality-capture", "Physical observation refers to a specialized XR capture"),
+    ("annotated-mixed-reality-capture", "Physical observation refers to a specialized XR capture"),
     ("foreign-observation", "Physical observation capture is from a different product tuple or smoke run"),
     ("identified-observation", None),
     ("missing-haptics", "Missing regular artifact"),
@@ -65,11 +66,14 @@ def test_device_cli_validates_required_physical_check_receipts(tmp_path, smoke, 
                 "schemaVersion": 1, "tuple": smoke["tuple"], "provenance": smoke["provenance"],
                 "refreshMilliHertz": smoke["display"]["refreshMilliHertz"], "viewExtents": smoke["display"]["viewExtents"],
             }).encode()
-        if check == "input" and change == "mixed-reality-capture":
-            contents = json.dumps({
+        if check == "input" and change in {"mixed-reality-capture", "annotated-mixed-reality-capture"}:
+            mixed_reality = {
                 "schemaVersion": 1, "tuple": smoke["tuple"], "provenance": smoke["provenance"],
                 "evidenceLevel": smoke["evidenceLevel"], "capabilities": {},
-            }).encode()
+            }
+            if change == "annotated-mixed-reality-capture":
+                mixed_reality["note"] = "redacted mixed reality output"
+            contents = json.dumps(mixed_reality).encode()
         if check == "input" and change in {"foreign-observation", "identified-observation"}:
             provenance = dict(smoke["provenance"])
             if change == "foreign-observation":

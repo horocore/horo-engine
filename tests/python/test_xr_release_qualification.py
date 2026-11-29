@@ -189,7 +189,7 @@ def test_release_rejects_private_mixed_reality_data_without_echoing_it(release):
 
 
 @pytest.mark.parametrize("specialized", ["displayEnumeration", "renderTiming"])
-@pytest.mark.parametrize("wrapper", ["unwrapped", "array", "object"])
+@pytest.mark.parametrize("wrapper", ["unwrapped", "array", "object", "annotated"])
 def test_specialized_capture_cannot_replace_input_observation_from_the_same_run(release, specialized, wrapper):
     matrix, evidence = release
     row = matrix["tuples"][0]
@@ -200,6 +200,8 @@ def test_specialized_capture_cannot_replace_input_observation_from_the_same_run(
         capture = [capture]
     elif wrapper == "object":
         capture = {"observations": [capture]}
+    elif wrapper == "annotated":
+        capture = {"observations": [dict(capture, note="redacted display and timing output")]}
     receipt["artifactSha256"] = store(evidence, json.dumps(capture, indent=2).encode())
     record["checks"]["input"]["evidenceSha256"] = store(evidence, json.dumps(receipt).encode())
     row["recordSha256"] = store(evidence, json.dumps(record).encode())

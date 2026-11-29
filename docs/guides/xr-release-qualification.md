@@ -139,6 +139,7 @@ preflight receipts cannot serve as physical observations. Use the dedicated
 preflight fields for those receipts.
 Display, render-timing, and required mixed-reality captures also belong to the
 original run and cannot be referenced as another tuple's physical observation.
+Adding metadata to these captures preserves their specialized evidence role.
 For older smoke records, create receipts from the original
 observations if their test run is known. Otherwise repeat the affected checks.
 

@@ -479,7 +479,8 @@ def verify_observation_record(capture: dict, record: dict) -> None:
             "Physical observation must identify physical evidence")
     require(capture["tuple"] == record["tuple"] and capture["provenance"] == record["provenance"],
             "Physical observation capture is from a different product tuple or smoke run")
-    require(capture.keys() not in SPECIALIZED_CAPTURE_FIELDS, "Physical observation refers to a specialized XR capture")
+    require(not any(required <= capture.keys() for required in SPECIALIZED_CAPTURE_FIELDS),
+            "Physical observation refers to a specialized XR capture")
 
 
 def verify_physical_observations(root: Path, record: dict, observations: set[str],
