@@ -928,6 +928,74 @@ namespace Horo::Editor {
             CHECK_FALSE(result.envelope);
         }
 
+        TEST_CASE("Immersive commands admit only lookup receipts owned by their measured press", "[agent][immersive][speech]") {
+            SpeechFixture fixture;
+            fixture.mode = ImmersiveAuthoringMode::Simulate;
+            const auto speech = FinalEvidence(fixture);
+            const auto context = fixture.Context();
+            const auto world = context.Identity().worldGeneration;
+            auto sample = SpatialObservation(context, 1, 1'005'000, 1'015'000);
+            sample.candidate.shape = Math::Ray{{}, {0, 0, -1}, 0, 5};
+            sample.controllerPress = ImmersiveControllerPress{sample.earliest, sample.latest};
+            sample.pointing = ImmersivePointingHits{.worldGeneration = world, .structuralRevision = 1};
+            sample.surfaces =
+                ImmersiveSurfaceHits{.scope = {sample.cutoff.session, sample.candidate.space, XR::XRPlaneGrant::Create(1).Value()},
+                                     .worldGeneration = world};
+            bool admitted = false;
+            SECTION("a valid pressed ray can carry verified misses") {
+                admitted = true;
+            }
+            SECTION("a pose without a press carries Scene results") {
+                sample.controllerPress.reset();
+            }
+            SECTION("a direct point carries ray lookup results") {
+                sample.candidate.shape = Math::Vec3{};
+            }
+            SECTION("a hand pose carries a controller press") {
+                sample.candidate.pose = XR::XRHandJoint::IndexTip;
+            }
+            SECTION("an invalid hand joint cannot be admitted as pose-only evidence") {
+                sample.candidate.pose = XR::XRHandJoint::Count;
+                sample.controllerPress.reset();
+                sample.pointing.reset();
+                sample.surfaces.reset();
+            }
+            SECTION("the Scene receipt belongs to another World") {
+                ++sample.pointing->worldGeneration;
+            }
+            SECTION("the Scene receipt has no structural revision") {
+                sample.pointing->structuralRevision = 0;
+            }
+            SECTION("the Scene receipt exceeds its capacity") {
+                sample.pointing->count = sample.pointing->hits.size() + 1;
+            }
+            SECTION("the room receipt belongs to another World") {
+                ++sample.surfaces->worldGeneration;
+            }
+            SECTION("the room receipt has no plane grant") {
+                sample.surfaces->scope.grant = {};
+            }
+            SECTION("the room receipt cites a different reference space") {
+                ++sample.surfaces->scope.space.id.slot.generation;
+            }
+            SECTION("the room receipt exceeds its capacity") {
+                sample.surfaces->count = sample.surfaces->hits.size() + 1;
+            }
+
+            ImmersiveSpatialCapture capture;
+            capture.Begin(context);
+            REQUIRE(capture.Record(context, {&sample, 1}) == ImmersiveSpatialCaptureStatus::Recorded);
+            capture.Seal();
+            const auto assembled = capture.Assemble(speech, sample.cutoff);
+            CHECK(assembled.status == (admitted ? ImmersiveCommandStatus::Aligned : ImmersiveCommandStatus::InvalidSpatialEvidence));
+            CHECK(assembled.envelope.has_value() == admitted);
+            const auto preview = capture.AssemblePreview(speech, sample.cutoff);
+            REQUIRE(preview.envelope);
+            CHECK(preview.status == (admitted ? ImmersiveCommandStatus::Aligned : ImmersiveCommandStatus::SpeechOnlySpatialRejected));
+            CHECK(preview.envelope->Spatial().size() == (admitted ? 1U : 0U));
+            CHECK_FALSE(preview.envelope->Speech().PreviewText(Kind::Final).empty());
+        }
+
         TEST_CASE("Immersive commands order press intervals independently of pose publications", "[agent][immersive][speech]") {
             using enum ImmersiveCommandStatus;
             SpeechFixture fixture;

@@ -42,12 +42,21 @@ namespace Horo::Editor {
                    Math::TryMakeRay(ray->origin, ray->direction, ray->minimumDistance, ray->maximumDistance).HasValue();
         }
 
+        /** @brief Admits only a published controller pose or anatomical hand joint. */
+        bool ValidInteractionPose(const XR::XRInteractionPose &pose) noexcept {
+            if (const auto *controller = std::get_if<XR::XRControllerInteractionPose>(&pose))
+                return *controller == XR::XRControllerInteractionPose::Aim || *controller == XR::XRControllerInteractionPose::Grip;
+            const auto *joint = std::get_if<XR::XRHandJoint>(&pose);
+            return joint && *joint < XR::XRHandJoint::Count;
+        }
+
         /** @brief Verifies copied candidate identity, confidence and canonical World space. */
         bool ValidCandidate(const XR::XRInteractionCandidate &candidate, const XR::XRInteractionCutoff &cutoff) noexcept {
             return candidate.device.IsValid() && candidate.device.session == cutoff.session && candidate.space.id.IsValid() &&
                    candidate.space.id.session == cutoff.session && candidate.space.kind == XR::XRSpaceKind::World &&
                    candidate.space.worldOriginRevision == cutoff.origin && candidate.confidence > XR::XRTrackingConfidence::None &&
-                   candidate.confidence <= XR::XRTrackingConfidence::High && ValidGeometry(candidate.shape);
+                   candidate.confidence <= XR::XRTrackingConfidence::High && ValidInteractionPose(candidate.pose) &&
+                   ValidGeometry(candidate.shape);
         }
 
         /** @brief Checks source scope and the host-supplied measurement interval without doing a clock conversion. */
@@ -60,6 +69,25 @@ namespace Horo::Editor {
         bool ValidPress(const ImmersiveControllerPress &press, const std::uint64_t clockDomain) noexcept {
             return press.earliest.clockDomain == clockDomain && press.latest.clockDomain == clockDomain &&
                    press.earliest.nanoseconds <= press.latest.nanoseconds;
+        }
+
+        /** @brief A spatial pose alone cannot authorize a Scene or room-surface lookup. */
+        bool IsPressedRay(const ImmersiveSpatialObservation &observation) noexcept {
+            return observation.controllerPress && std::holds_alternative<Math::Ray>(observation.candidate.shape) &&
+                   std::holds_alternative<XR::XRControllerInteractionPose>(observation.candidate.pose);
+        }
+
+        /** @brief Admits only bounded lookup receipts owned by this press and World generation. */
+        bool ValidLookupReceipts(const ImmersiveSpatialObservation &sample, const std::uint64_t world) noexcept {
+            if ((sample.pointing || sample.surfaces) && !IsPressedRay(sample))
+                return false;
+            if (const auto &hits = sample.pointing;
+                hits && (hits->worldGeneration != world || hits->structuralRevision == 0 || hits->count > hits->hits.size()))
+                return false;
+            const auto &surfaces = sample.surfaces;
+            return !surfaces || (surfaces->worldGeneration == world && surfaces->scope.session == sample.cutoff.session &&
+                                 surfaces->scope.space == sample.candidate.space && surfaces->scope.grant.IsValid() &&
+                                 surfaces->count <= surfaces->hits.size());
         }
 
         /** @brief Requires a single unambiguous order in both the capture and XR clocks. */
@@ -76,8 +104,13 @@ namespace Horo::Editor {
                                                 const ImmersiveSpatialHistoryView &history, const std::uint64_t clockDomain) noexcept {
             if (!BelongsToHistory(sample.cutoff, history.cutoff))
                 return StaleEvidence;
-            if (sample.candidate.space.id != history.context.Identity().referenceSpace || !ValidObservation(sample, clockDomain) ||
-                (sample.controllerPress && (sample.cutoff.bindingRevision == 0 || !ValidPress(*sample.controllerPress, clockDomain))))
+            const auto &identity = history.context.Identity();
+            if (sample.candidate.space.id != identity.referenceSpace || !ValidObservation(sample, clockDomain) ||
+                !ValidLookupReceipts(sample, identity.worldGeneration))
+                return InvalidSpatialEvidence;
+            if (sample.controllerPress &&
+                (sample.cutoff.bindingRevision == 0 || !std::holds_alternative<XR::XRControllerInteractionPose>(sample.candidate.pose) ||
+                 !ValidPress(*sample.controllerPress, clockDomain)))
                 return InvalidSpatialEvidence;
             if (previous && !Follows(sample, *previous))
                 return AmbiguousTiming;
@@ -156,11 +189,6 @@ namespace Horo::Editor {
                 return false;
             return result.structuralRevision == 0 ||
                    (result.structuralRevision == hits.structuralRevision && result.mounted == hits.mounted);
-        }
-
-        /** @brief A spatial pose alone cannot authorize a Scene or room-surface lookup. */
-        bool IsPressedRay(const ImmersiveSpatialObservation &observation) noexcept {
-            return observation.controllerPress.has_value() && std::holds_alternative<Math::Ray>(observation.candidate.shape);
         }
 
         /** @brief Checks the recorded point in the live plane's finite local rectangle without moving the point. */
