@@ -45,6 +45,15 @@ namespace Horo::Editor {
                     {"additionalProperties", false}};
         }
 
+        /** @brief Pages the visible projection without requiring previously discovered object IDs. */
+        Json SnapshotInputSchema() {
+            auto input = InputSchema();
+            input.erase("required");
+            input.at("properties").erase("objects");
+            input.at("properties").at("offset")["maximum"] = SceneSnapshotPage::MaximumOffset;
+            return input;
+        }
+
         /** @brief Pages the collider contributors of one exact object. */
         Json CollisionInputSchema() {
             auto result = InputSchema();
@@ -203,6 +212,22 @@ namespace Horo::Editor {
                       {"nextOffset", {{"type", "integer"}, {"minimum", 1}, {"maximum", maxOffset}}}}},
                     {"required", {"scene", "records"}},
                     {"additionalProperties", false}};
+        }
+
+        /** @brief Describes only authored, revision-bound values available before saving. */
+        Json SnapshotSchema() {
+            auto schema = PageSchema({{"type", "object"},
+                                      {"properties",
+                                       {{"object", {{"type", "integer"}, {"minimum", 1}}},
+                                        {"translation", VectorSchema(3)},
+                                        {"rotationXYZW", VectorSchema(4)},
+                                        {"scale", VectorSchema(3)}}},
+                                      {"required", {"object", "translation", "rotationXYZW", "scale"}},
+                                      {"additionalProperties", false}},
+                                     MaximumObjects, SceneSnapshotPage::MaximumOffset);
+            schema.at("properties")["dirty"] = {{"type", "boolean"}};
+            schema.at("required").push_back("dirty");
+            return schema;
         }
 
         /** @brief Describes authored local values and the committed world pose. */
@@ -392,7 +417,7 @@ namespace Horo::Editor {
 
         /** @brief Maps schema-valid numeric fields onto the owner query. */
         ObjectInspectionRequest ReadRequest(const Json &arguments) {
-            ObjectInspectionRequest request{arguments.at("objects").get<std::vector<std::uint64_t>>(),
+            ObjectInspectionRequest request{arguments.value("objects", std::vector<std::uint64_t>{}),
                                             arguments.value("offset", std::size_t{0}), arguments.value("limit", MaximumObjects)};
             if (const auto scene = arguments.find("scene"); scene != arguments.end())
                 request.expected =
@@ -412,6 +437,11 @@ namespace Horo::Editor {
                                                                    region->at("maximum").get<std::array<double, 2>>()},
                                                                   region->at("aspect").get<float>()};
             return request;
+        }
+
+        /** @brief Serializes the authored local transform. */
+        Json WriteRecord(const AgentViewportTransform &entry) {
+            return {{"object", entry.object}, {"translation", entry.translation}, {"rotationXYZW", entry.rotation}, {"scale", entry.scale}};
         }
 
         /** @brief Serializes local and world transform values. */
@@ -556,6 +586,8 @@ namespace Horo::Editor {
             Json result{{"scene", {{"epoch", page.scene.epoch}, {"revision", page.scene.revision}}}, {"records", std::move(rows)}};
             if (page.nextOffset)
                 result["nextOffset"] = *page.nextOffset;
+            if constexpr (std::is_same_v<Page, SceneSnapshotPage>)
+                result["dirty"] = page.dirty;
             return result;
         }
 
@@ -799,6 +831,10 @@ namespace Horo::Editor {
             !IsValidUtf8ScalarSequence(endpoint->project) || !endpoint->authorizationRevision)
             return Output::Failure(MakeError(Mcp::McpErrors::ConfigurationInvalid));
         std::vector<Mcp::McpToolRegistration> tools;
+        AppendInspection<&EditorInspectionCommandEndpoint::
+                             readScene>(tools, endpoint, "scene.snapshot",
+                                        "Read the current authored Scene revision, unsaved state and visible local transforms.",
+                                        SnapshotSchema, SnapshotInputSchema);
         AppendInspection<
             &EditorInspectionCommandEndpoint::readTransforms>(tools, endpoint, "inspect.transforms",
                                                               "Read visible authored local transforms and committed world poses.",

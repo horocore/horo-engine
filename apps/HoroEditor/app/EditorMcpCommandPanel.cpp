@@ -9,7 +9,11 @@
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/IWorkspacePanel.h"
 #include "Horo/Mcp/McpInProcessAdapter.h"
+#include "Horo/Platform/SecureRandom.h"
 #include "Horo/Runtime/Input.h"
+#include "Horo/Security/SecureMemory.h"
+#include "WorkspaceLivePipe.h"
+#include "WorkspaceLiveProtocol.h"
 
 #include <array>
 #include <optional>
@@ -18,6 +22,7 @@
 namespace Horo::Editor {
     namespace {
         using Json = nlohmann::json;
+        using Application::Internal::WorkspaceLivePipe;
 
         /** @brief Exact choices displayed at local client admission. */
         struct CommandPack {
@@ -33,6 +38,24 @@ namespace Horo::Editor {
             CommandPack{"open_scene_proposals", {EditorSceneInspectionGrant, EditorSceneProposalGrant}},
             CommandPack{"open_debug_capture", {EditorDebugCaptureGrant, {}}},
         };
+        constexpr CommandPack LiveScenePack{"open_live_workspace", {EditorSceneInspectionGrant, EditorSceneProposalGrant}};
+
+        /** @brief Creates an isolated local address scoped to this explicitly enabled session. */
+        std::optional<std::string> NewWorkspaceAddress() {
+            auto random = Platform::CreateNativeSecureRandomSource();
+            std::array<std::byte, WorkspaceLivePipe::TokenLength / 2> bytes{};
+            if (!random || random->Fill(bytes).HasError())
+                return std::nullopt;
+            constexpr std::string_view hex{"0123456789abcdef"};
+            std::string value;
+            value.reserve(WorkspaceLivePipe::TokenLength);
+            for (const auto byte : bytes) {
+                const auto number = std::to_integer<unsigned>(byte);
+                value.push_back(hex[number >> 4]);
+                value.push_back(hex[number & 15]);
+            }
+            return value;
+        }
 
         /** @brief Keeps approved bytes independent of the editor input widgets. */
         struct Review {
@@ -97,12 +120,15 @@ namespace Horo::Editor {
                 ImGui::TextUnformatted(LocalizedText(locale, "project").c_str());
                 Describe(context, project_);
                 if (client_) {
+                    PumpExternal();
                     PollOperation();
                     DrawSession(context);
                 } else {
                     for (const auto &pack : Packs)
                         if (Button(locale, pack.label, !project_.empty()))
                             Open(pack);
+                    if (WorkspaceLivePipe::Supported() && Button(locale, LiveScenePack.label, !project_.empty()))
+                        OpenExternal();
                 }
                 if (message_)
                     Describe(context, LocalizedText(locale, message_));
@@ -124,12 +150,12 @@ namespace Horo::Editor {
             }
 
             /** @brief Opens only the capability group explicitly chosen by the operator. */
-            void Open(const CommandPack &pack) {
+            void Open(const CommandPack &pack, std::string client = "editor-command-panel") {
                 std::vector<std::string> grants;
                 for (const auto grant : pack.grants)
                     if (!grant.empty())
                         grants.emplace_back(grant);
-                auto opened = host_.Open("editor-command-panel", std::move(grants));
+                auto opened = host_.Open(std::move(client), std::move(grants));
                 if (opened.HasError()) {
                     message_ = "unavailable";
                     return;
@@ -146,9 +172,31 @@ namespace Horo::Editor {
                 message_ = nullptr;
             }
 
+            /** @brief Opens a local peer route only after the operator explicitly enables it. */
+            void OpenExternal() {
+                auto address = NewWorkspaceAddress();
+                if (!address) {
+                    message_ = "unavailable";
+                    return;
+                }
+                auto pipe = WorkspaceLivePipe::Listen(*address);
+                if (pipe.HasError()) {
+                    message_ = "unavailable";
+                    return;
+                }
+                Open(LiveScenePack, "workspace-cli");
+                if (client_) {
+                    address_ = std::move(*address);
+                    external_.emplace(std::move(pipe).Value());
+                }
+            }
+
             /** @brief Withdraws exact approval and closes only the active panel client. */
             void CloseClient() {
                 Decide(false);
+                external_.reset();
+                address_.clear();
+                externalPhase_ = ExternalPhase::Waiting;
                 inputFocus_.Reset();
                 if (client_ && client_->Session().IsValid())
                     static_cast<void>(host_.CloseSession());
@@ -178,6 +226,13 @@ namespace Horo::Editor {
                     }
                     return;
                 }
+                if (external_) {
+                    Describe(context, LocalizedText(locale, "live_workspace_session"));
+                    Describe(context, address_);
+                    if (Button(locale, "copy_live_workspace_session"))
+                        ImGui::SetClipboardText(address_.c_str());
+                    return;
+                }
                 for (const auto &tool : tools_)
                     if (Ui::Button({.label = tool.c_str(), .style = {.width = Ui::StyleWidth::FillAvailable}}))
                         selected_ = tool;
@@ -203,22 +258,28 @@ namespace Horo::Editor {
 
             /** @brief Validates the selected tool and stages exact approval for side effects. */
             void BeginRequest() {
-                auto *session = host_.ActiveSession();
-                if (!session)
-                    return;
                 auto args = arguments_.empty() ? Json::object() : Json::parse(arguments_, nullptr, false);
                 if (!args.is_object()) {
                     message_ = "invalid";
                     return;
                 }
-                const auto effect = session->ToolEffect(selected_);
+                BeginRequest(selected_, std::move(args));
+            }
+
+            /** @brief Reuses the existing project-bound owner and visible approval for local and terminal requests. */
+            void BeginRequest(const std::string &tool, Json arguments) {
+                auto *session = host_.ActiveSession();
+                if (!session)
+                    return;
+                const auto effect = session->ToolEffect(tool);
                 if (effect.HasError()) {
                     message_ = "unavailable";
+                    ReplyToExternal(false);
                     return;
                 }
                 Mcp::McpRequest request{.id = ++requestId_,
                                         .method = "tools/call",
-                                        .params = {{"name", selected_}, {"arguments", std::move(args)}}};
+                                        .params = {{"name", tool}, {"arguments", std::move(arguments)}}};
                 result_.clear();
                 message_ = nullptr;
                 inputFocus_.Reset();
@@ -229,6 +290,7 @@ namespace Horo::Editor {
                 const auto challenge = session->RequestApproval(request);
                 if (challenge.HasError()) {
                     message_ = "unavailable";
+                    ReplyToExternal(false);
                     return;
                 }
                 review_ = Review{std::move(request), challenge.Value()};
@@ -239,6 +301,7 @@ namespace Horo::Editor {
                 const auto accepted = client_->Call(request);
                 if (accepted.HasError()) {
                     message_ = "rejected";
+                    ReplyToExternal(false);
                     return;
                 }
                 operation_ = accepted.Value().at("operationId").get<std::uint64_t>();
@@ -253,12 +316,14 @@ namespace Horo::Editor {
                 auto *session = host_.ActiveSession();
                 if (!session || !client_ || !client_->Session().IsValid() || session->Decide(review->challenge, approved).HasError()) {
                     message_ = "rejected";
+                    ReplyToExternal(false);
                     return;
                 }
                 if (approved) {
                     Submit(review->request);
                 } else {
                     message_ = "denied";
+                    ReplyToExternal(false);
                 }
             }
 
@@ -269,6 +334,7 @@ namespace Horo::Editor {
                 const auto status = client_->Call({.id = "read", .method = "operations/get", .params = {{"operationId", *operation_}}});
                 if (status.HasError()) {
                     message_ = "rejected";
+                    ReplyToExternal(false);
                     operation_.reset();
                     return;
                 }
@@ -278,7 +344,63 @@ namespace Horo::Editor {
                     return;
                 message_ = state == "succeeded" ? "completed" : "rejected";
                 result_ = (state == "succeeded" ? view.at("result") : view.at("error")).dump();
+                ReplyToExternal(state == "succeeded", state == "succeeded" ? view.at("result") : Json{});
                 operation_.reset();
+            }
+
+            /** @brief Keeps one request outstanding until its owner replies or the terminal disconnects. */
+            void PumpExternal() {
+                if (!external_)
+                    return;
+                auto packet = external_->Receive();
+                if (packet.HasError()) {
+                    DropExternalPeer();
+                    return;
+                }
+                if (!packet.Value())
+                    return;
+                if (externalPhase_ != ExternalPhase::Waiting) {
+                    DropExternalPeer();
+                    return;
+                }
+                externalPhase_ = ExternalPhase::InFlight;
+                auto message = Application::Internal::ParseWorkspaceLivePacket(*packet.Value());
+                if (!message.is_object() || message.size() != 2 || !message.contains("tool") || !message.at("tool").is_string() ||
+                    !message.contains("arguments") || !message.at("arguments").is_object()) {
+                    ReplyToExternal(false);
+                    return;
+                }
+                const auto &tool = message.at("tool").get_ref<const std::string &>();
+                using namespace Application::Internal;
+                if (tool != WorkspaceReadTool && tool != WorkspaceProposeTool) {
+                    ReplyToExternal(false);
+                    return;
+                }
+                BeginRequest(tool, std::move(message.at("arguments")));
+            }
+
+            /** @brief Drops rejected or disconnected peers without retiring the GUI workspace. */
+            void DropExternalPeer() {
+                external_->DropPeer();
+                externalPhase_ = ExternalPhase::Waiting;
+                Decide(false);
+                if (operation_) {
+                    if (auto *session = host_.ActiveSession())
+                        static_cast<void>(session->CancelRequest(*operation_));
+                    operation_.reset();
+                }
+            }
+
+            /** @brief Leaves the connection alive until the terminal has read its reply. */
+            void ReplyToExternal(const bool succeeded, const Json &result = {}) {
+                if (!external_ || externalPhase_ != ExternalPhase::InFlight)
+                    return;
+                const auto reply = succeeded ? Json{{"result", result}} : Json{{"error", "request_rejected"}};
+                externalPhase_ = ExternalPhase::Replied;
+                if (external_->Send(reply.dump()).HasError()) {
+                    external_->DropPeer();
+                    externalPhase_ = ExternalPhase::Waiting;
+                }
             }
 
             EditorMcpWorkspaceHost &host_;
@@ -292,6 +414,14 @@ namespace Horo::Editor {
             std::string result_;
             std::optional<Review> review_;
             std::optional<std::uint64_t> operation_;
+            enum class ExternalPhase {
+                Waiting,
+                InFlight,
+                Replied
+            };
+            std::optional<WorkspaceLivePipe> external_;
+            std::string address_;
+            ExternalPhase externalPhase_{ExternalPhase::Waiting};
             std::uint64_t requestId_{};
             const char *message_{};
         };

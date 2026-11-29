@@ -4004,7 +4004,7 @@ add_executable(HoroEditorSurfaceIdentityTests
         unit/editor/EditorSurfaceIdentityTests.cpp
 )
 target_compile_features(HoroEditorSurfaceIdentityTests PRIVATE cxx_std_20)
-target_link_libraries(HoroEditorSurfaceIdentityTests PRIVATE HoroEngine::EditorServices)
+target_link_libraries(HoroEditorSurfaceIdentityTests PRIVATE HoroEngine::WorkspaceCommandContracts)
 add_executable(HoroSourceFileOpenServiceTests
         unit/editor/SourceFileOpenServiceTests.cpp
         unit/editor/SourceDocumentServiceTests.cpp
@@ -4341,7 +4341,13 @@ if (HORO_BUILD_EDITOR_GUI)
         ../apps/HoroEditor/app/EditorMcpCommandPanel.cpp)
     target_include_directories(HoroEditorMcpCommandPanelTests PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}" "${PROJECT_SOURCE_DIR}/src" "${PROJECT_SOURCE_DIR}/src/editor/screens/workspace")
-    target_link_libraries(HoroEditorMcpCommandPanelTests PRIVATE HoroEngine::Gui HoroThirdParty::ImGui HoroMcpEditorCommandsInternal)
+    target_link_libraries(HoroEditorMcpCommandPanelTests PRIVATE HoroEngine::Gui HoroThirdParty::ImGui HoroMcpEditorCommandsInternal
+        HoroWorkspaceLivePipeInternal HoroEngine::Platform HoroEngine::Security
+        HoroEngine::AISceneIntegration HoroEngine::AISightIntegration HoroEngine::DecisionCookHost)
+    if (WIN32)
+        target_compile_definitions(HoroEditorMcpCommandPanelTests PRIVATE HORO_TEST_WORKSPACE_CLI="$<TARGET_FILE:horo-engine>")
+        add_dependencies(HoroEditorMcpCommandPanelTests horo-engine)
+    endif ()
     horo_register_catch_test(HoroEditorMcpCommandPanelTests LABELS "unit;editor;mcp;gui;headless")
 
     add_executable(HoroMcpAuditPaneTests unit/editor/McpAuditPaneTests.cpp)
@@ -4574,7 +4580,7 @@ horo_register_catch_test(HoroMcpEditorBuildTests LABELS "unit;editor;mcp;build")
 add_executable(HoroMcpEditorTestTests unit/editor/EditorTestMcpToolsTests.cpp unit/editor/EditorInspectionTransportTests.cpp)
 target_compile_features(HoroMcpEditorTestTests PRIVATE cxx_std_20)
 target_compile_definitions(HoroMcpEditorTestTests PRIVATE HORO_EDITOR_TEST_CTEST="${CMAKE_CTEST_COMMAND}")
-target_link_libraries(HoroMcpEditorTestTests PRIVATE HoroMcpEditorCommandsInternal HoroEngine::McpController HoroEngine::Platform)
+target_link_libraries(HoroMcpEditorTestTests PRIVATE HoroMcpEditorCommandsInternal HoroEngine::McpController HoroEngine::Platform HoroEngine::GameplayBuild)
 horo_register_catch_test(HoroMcpEditorTestTests LABELS "unit;editor;mcp;gameplay-test")
 
 add_executable(HoroSourceDocumentCodeQueryTests unit/editor/SourceDocumentCodeQueryTests.cpp)

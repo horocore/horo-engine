@@ -29,14 +29,6 @@ namespace Horo::Application {
         std::string successfulInputHash;
     };
 
-    /** @brief Latest native status of the test operation. */
-    struct GameplayTestSnapshot final {
-        OperationId operation{};
-        OperationState state{OperationState::Queued};
-        bool cancellationRequested{};
-        std::optional<Error> error;
-    };
-
     /** @brief Runs one admitted test operation using the native output and operation stores. */
     class GameplayTestService final {
     public:

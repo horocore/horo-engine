@@ -2,12 +2,17 @@
 #include "../mcp/McpAuthorizationTestSupport.h"
 #include "EditorMcpWorkspaceHost.h"
 #include "EditorSourceCommandEndpoint.h"
+#include "EditorWorkspaceController.h"
 #include "EditorWorkspaceViewModel.h"
 #include "Horo/Editor/IWorkspacePanel.h"
+#include "Horo/Platform/ExternalProcess.h"
 #include "helpers/editor_ui/HeadlessEditorGuiFixture.h"
 
 #include <filesystem>
+#include <future>
 #include <imgui_internal.h>
+#include <nlohmann/json.hpp>
+#include <regex>
 #include <thread>
 
 namespace {
@@ -23,14 +28,16 @@ namespace {
         EditorMcpWorkspaceHost host{std::make_shared<Mcp::Test::Entropy>()};
         std::shared_ptr<IWorkspacePanel> panel{MakeEditorMcpCommandPanel(host)};
 
-        explicit CommandPanelFixture(const std::string &locale) {
+        explicit CommandPanelFixture(const std::string &locale, EditorWorkspaceController *workspace = nullptr) {
             ImGui::GetIO().IniFilename = nullptr;
             ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
             const auto catalog = std::filesystem::path{HORO_PROJECT_SOURCE_DIR} / "assets/localization/editor" / (locale + ".json");
             REQUIRE(gui.localization.LoadCatalogFile(catalog));
             REQUIRE(gui.localization.Prepare(LocaleTag{locale}));
             REQUIRE(gui.localization.ActivatePrepared());
-            REQUIRE(host.Attach({.projectIdentity = "command-panel-project", .bind = [this](const std::uint64_t revision) {
+            REQUIRE(host.Attach({.projectIdentity = "command-panel-project", .bind = [this, workspace](const std::uint64_t revision) {
+                if (workspace)
+                    return EditorWorkspaceCommandEndpoints{.inspection = workspace->BindSceneInspection("command-panel-project", revision)};
                 source = std::make_shared<EditorSourceCommandEndpoint>(
                     EditorSourceCommandEndpoint{"command-panel-project", revision, std::this_thread::get_id(),
                                                 [this](const SourceDocumentId &path, std::optional<EditorSourceCommandPosition>,
@@ -39,7 +46,9 @@ namespace {
                     return Result<void>::Success();
                 }});
                 return EditorWorkspaceCommandEndpoints{.source = source};
-            }, .revoke = [this] {
+            }, .revoke = [this, workspace] {
+                if (workspace)
+                    workspace->RevokeWorkspaceCommands();
                 source.reset();
             }}).HasValue());
             PanelContext context{.dataBus = gui.editorEvents, .inputRouter = &gui.input, .projectIdentity = "command-panel-project"};
@@ -121,4 +130,108 @@ namespace {
         CHECK(fixture.Draw(true).find("CTest komutlarını etkinleştir") != std::string::npos);
         CHECK_FALSE(fixture.host.ActiveSession());
     }
+
+#if defined(HORO_TEST_WORKSPACE_CLI)
+    namespace {
+        using Json = nlohmann::json;
+
+        /** @brief Starts the real terminal executable on a separate lane while the editor pumps frames. */
+        auto InvokeWorkspaceCli(std::vector<std::string> arguments) {
+            return std::async(std::launch::async, [arguments = std::move(arguments)] {
+                NativeExternalProcessRunner runner;
+                std::string output;
+                const auto result = runner.Run({.executable = HORO_TEST_WORKSPACE_CLI,
+                                                .arguments = arguments,
+                                                .workingDirectory = std::filesystem::path{HORO_TEST_WORKSPACE_CLI}.parent_path(),
+                                                .timeout = std::chrono::seconds(12),
+                                                .onOutput =
+                                                    [&output](ProcessOutputLine line) {
+                    if (line.stream == ProcessOutputStream::StandardOutput)
+                        output += line.text;
+                }},
+                                               {});
+                return std::pair{result, output};
+            });
+        }
+
+        /** @brief Drives GUI frames until a bounded native invocation finishes. */
+        Json ReadWorkspaceCliResult(CommandPanelFixture &fixture, std::future<std::pair<Result<ExternalProcessResult>, std::string>> &job) {
+            while (job.wait_for(std::chrono::milliseconds(10)) != std::future_status::ready)
+                fixture.Draw();
+            const auto [process, output] = job.get();
+            INFO(output);
+            INFO(fixture.Draw(true));
+            REQUIRE(process.HasValue());
+            REQUIRE(process.Value().exitCode == 0);
+            const auto envelope = Json::parse(output);
+            return Json::parse(envelope.at("result").at("result").get<std::string>());
+        }
+    }  // namespace
+
+    TEST_CASE("Native CLI reads unsaved Scene and stages one GUI-approved undo transaction", "[editor][mcp][gui][live-workspace]") {
+        Runtime::RuntimeSceneService scenes;
+        CancellationSource process;
+        EditorWorkspaceDependencies dependencies;
+        dependencies.world.documentSessionOwner = Assets::AssetId::FromBytes({1});
+        EditorWorkspaceController workspace{"command-panel-project", scenes, {}, dependencies};
+        REQUIRE(scenes.Startup(process.Token()).HasValue());
+        const auto synchronizeViewport = [&](const std::uint64_t frameNumber) {
+            const Runtime::FrameContext frame{frameNumber, {}, 0.0, 0, {}, false, process.Token()};
+            REQUIRE(scenes.OnPhase(Runtime::RuntimePhase::CommitDeferredLifecycleChanges, frame).HasValue());
+            workspace.SynchronizeRuntimeScenePreview();
+        };
+        synchronizeViewport(1);
+        CommandPanelFixture fixture{"en-US", &workspace};
+        REQUIRE(workspace.ViewModel().objects.size() == 1);
+        const auto original = workspace.ViewModel().objects.front();
+        auto edited = original.localTransform;
+        edited.translation.x += 3.0F;
+        workspace.ProcessCommand(
+            {.command = EditorWorkspaceViewCommand::CommitObjectTransform, .objectPayload = original.id, .transformPayload = edited});
+        REQUIRE(workspace.ViewModel().isDirty);
+
+        fixture.Draw();
+        fixture.Activate("###open_live_workspace");
+        const auto visible = fixture.Draw(true);
+        const std::regex addressPattern{"[0-9a-f]{32}"};
+        std::smatch address;
+        REQUIRE(std::regex_search(visible, address, addressPattern));
+        auto read = InvokeWorkspaceCli({"workspace", "scene", "--session", address.str(), "--output", "json"});
+        const auto snapshot = ReadWorkspaceCliResult(fixture, read);
+        CHECK(snapshot.at("dirty") == true);
+        REQUIRE(snapshot.at("records").size() == 1);
+        CHECK(snapshot.at("records").at(0).at("translation").at(0) == edited.translation.x);
+
+        synchronizeViewport(2);
+
+        const Json draft{{"scene", snapshot.at("scene")}, {"renames", {{{"object", original.id.value}, {"name", "CLI review"}}}}};
+        auto propose =
+            InvokeWorkspaceCli({"workspace", "propose", "--session", address.str(), "--arguments", draft.dump(), "--output", "json"});
+        bool reviewVisible{};
+        while (propose.wait_for(std::chrono::milliseconds(10)) != std::future_status::ready) {
+            if (fixture.Draw(true).find("CLI review") != std::string::npos) {
+                reviewVisible = true;
+                break;
+            }
+        }
+        REQUIRE(reviewVisible);
+        CHECK_FALSE(workspace.ViewModel().agentSceneReview);
+        fixture.Activate("###approve");
+        const auto response = ReadWorkspaceCliResult(fixture, propose);
+        REQUIRE(workspace.ViewModel().agentSceneReview);
+        const auto review = workspace.ViewModel().agentSceneReview->id;
+        CHECK(response.at("reviewId") == std::to_string(review));
+        CHECK(workspace.ViewModel().objects.front().name == original.name);
+
+        EditorWorkspaceViewCommandData apply;
+        apply.command = EditorWorkspaceViewCommand::ResolveAgentSceneReview;
+        apply.agentSceneReviewDecision = {review, EditorWorkspaceViewCommandData::AgentSceneReviewDecision::Action::Apply};
+        workspace.ProcessCommand(apply);
+        CHECK(workspace.ViewModel().objects.front().name == "CLI review");
+        workspace.ProcessCommand({.command = EditorWorkspaceViewCommand::UndoScene});
+        CHECK(workspace.ViewModel().objects.front().name == original.name);
+        CHECK(workspace.ViewModel().objects.front().localTransform == edited);
+        CHECK(workspace.ViewModel().isDirty);
+    }
+#endif
 }  // namespace

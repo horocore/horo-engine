@@ -1306,6 +1306,10 @@ if(BUILD_TESTING)
     target_link_libraries(HoroRuntimeUiLuaTestingInternal INTERFACE HoroEngine::GameplayLua HoroEngine::RuntimeUi HoroEngine::GameplayNavigationIntegration HoroThirdParty::Lua)
 endif()
 
+add_library(HoroGameplayBuildContracts INTERFACE)
+add_library(HoroEngine::GameplayBuildContracts ALIAS HoroGameplayBuildContracts)
+target_link_libraries(HoroGameplayBuildContracts INTERFACE HoroEngine::Foundation)
+
 add_library(HoroGameplayBuild STATIC
         application/gameplay/GameplayBuildLibraries.cpp
         application/gameplay/GameplayBuildLibraryStaging.cpp
@@ -1319,7 +1323,7 @@ add_library(HoroEngine::GameplayBuild ALIAS HoroGameplayBuild)
 target_compile_features(HoroGameplayBuild PUBLIC cxx_std_20)
 target_include_directories(HoroGameplayBuild PUBLIC ${PROJECT_SOURCE_DIR}/include)
 target_link_libraries(HoroGameplayBuild
-        PUBLIC HoroEngine::Foundation
+        PUBLIC HoroEngine::Foundation HoroEngine::GameplayBuildContracts
         PRIVATE HoroEngine::PackageSecurity HoroEngine::Platform HoroEngine::GameplayModuleHost HoroPackageContentStagingInternal nlohmann_json::nlohmann_json)
 add_library(HoroEngine::GameplayLua ALIAS HoroGameplayLua)
 target_compile_features(HoroGameplayLua PUBLIC cxx_std_20)
@@ -4094,6 +4098,12 @@ target_include_directories(HoroEditorLanguageProtocolInternal PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/editor/language>)
 target_link_libraries(HoroEditorLanguageProtocolInternal PUBLIC HoroEngine::Foundation HoroFoundationJsonInternal)
 
+# Workspace clients share identities and snapshots without linking editor services.
+add_library(HoroWorkspaceCommandContracts STATIC editor/EditorSurfaceIdentity.cpp)
+add_library(HoroEngine::WorkspaceCommandContracts ALIAS HoroWorkspaceCommandContracts)
+target_compile_features(HoroWorkspaceCommandContracts PUBLIC cxx_std_20)
+target_link_libraries(HoroWorkspaceCommandContracts PUBLIC HoroEngine::Foundation)
+
 add_library(HoroEditorServices STATIC
         editor/navigation/NavigationBakeWorkspace.cpp
         editor/document/WorkspaceReadSources.cpp
@@ -4132,7 +4142,6 @@ add_library(HoroEditorServices STATIC
         editor/EditorServiceErrors.cpp
         editor/data_bus/EditorEngineEventBridge.cpp
         editor/data_bus/EditorSurfaceEventContext.cpp
-        editor/EditorSurfaceIdentity.cpp
         editor/source_document/services/SourceFileOpenService.cpp
         editor/source_document/SourceDocumentService.cpp
         editor/source_document/services/SourceLanguageSession.cpp
@@ -4221,6 +4230,7 @@ add_library(HoroEngine::EditorServices ALIAS HoroEditorServices)
 target_link_libraries(HoroEditorServices PUBLIC HoroEngine::ProjectSettings HoroEngine::NavigationBakeAutomation)
 target_link_libraries(HoroEditorServices PUBLIC HoroEngine::PrefabProjectSettings HoroEngine::PlatformServicesAuthoring)
 target_link_libraries(HoroEditorServices PUBLIC HoroEngine::AnimationGraphSourceCodec HoroEngine::AI)
+target_link_libraries(HoroEditorServices PUBLIC HoroEngine::WorkspaceCommandContracts)
 
 target_compile_features(HoroEditorServices PUBLIC cxx_std_20)
 target_include_directories(HoroEditorServices
@@ -4910,7 +4920,7 @@ configure_file(editor/screens/workspace/commands/EditorInspectionMath.h
     "${_horo_mcp_editor_command_headers}/EditorInspectionMath.h" COPYONLY)
 target_include_directories(HoroMcpEditorCommandsInternal PUBLIC "$<BUILD_INTERFACE:${_horo_mcp_editor_command_headers}>")
 target_link_libraries(HoroMcpEditorCommandsInternal
-    PUBLIC HoroEngine::McpRegistry HoroEngine::EditorServices HoroEngine::GameplayBuild
+    PUBLIC HoroEngine::McpRegistry HoroEngine::WorkspaceCommandContracts HoroEngine::GameplayBuildContracts
     PRIVATE HoroEngine::McpController)
 
 add_library(HoroCliPackageAdapters STATIC cli/PackageCommands.cpp)

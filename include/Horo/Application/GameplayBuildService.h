@@ -5,6 +5,7 @@
  * @brief Asynchronous cache-aware native gameplay module build capability.
  */
 
+#include "Horo/Application/GameplayBuildContracts.h"
 #include "Horo/Foundation/BuildOutputStore.h"
 #include "Horo/Foundation/JobSystem.h"
 #include "Horo/Foundation/OperationStore.h"
@@ -27,27 +28,11 @@ namespace Horo::Packages {
 }
 
 namespace Horo::Application {
-    using GameplayBuildSessionId = std::uint64_t;
-
     /** @brief Returns the established project-local gameplay CMake build directory.
      * @param projectRoot Root of the admitted project.
      * @return Location shared by gameplay builds and tools that consume their compile metadata.
      */
     [[nodiscard]] std::filesystem::path GameplayLocalBuildDirectory(const std::filesystem::path &projectRoot);
-
-    /** @brief Observable lifecycle of one project gameplay build request. */
-    enum class GameplayBuildState : std::uint8_t {
-        Queued,
-        AcquiringLock,
-        WaitingForExternalBuild,
-        Configuring,
-        Building,
-        Validating,
-        Succeeded,
-        Failed,
-        Cancelled,
-        TimedOut,
-    };
 
     /** @brief Per-phase bounded timeout policy. */
     struct GameplayBuildTimeoutPolicy {
@@ -79,25 +64,6 @@ namespace Horo::Application {
          * @details Runs under the build lock on a worker. Capture immutable owned evidence; do not call editor owners from it.
          */
         std::function<Result<void>(const CancellationToken &)> validateSources;
-    };
-
-    /** @brief Owned thread-safe projection of one build session. */
-    struct GameplayBuildSnapshot {
-        GameplayBuildSessionId id{};
-        std::chrono::steady_clock::time_point startedAt{};
-        GameplayBuildState state{GameplayBuildState::Queued};
-        std::string phase;
-        std::optional<float> progress;
-        std::string activeInputHash;
-        std::string desiredInputHash;
-        std::optional<std::string> pendingInputHash;
-        std::uint64_t coalescedRequestCount{};
-        bool newerInputsPending{false};
-        bool cancellationRequested{false};
-        std::string externalLockOwner;
-        std::optional<std::chrono::steady_clock::time_point> timeoutDeadline;
-        std::optional<OperationId> operationId;
-        std::optional<Error> error;
     };
 
     /** @brief Project-scoped asynchronous native gameplay build authority. */

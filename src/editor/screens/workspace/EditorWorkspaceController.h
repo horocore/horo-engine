@@ -82,6 +82,7 @@ namespace Horo::Editor {
     struct EditorInspectionCommandEndpoint;
     struct ObjectInspectionRequest;
     struct TransformInspectionPage;
+    struct SceneSnapshotPage;
     struct BoundsInspectionPage;
     struct ComponentInspectionPage;
     struct GeometryInspectionPage;
@@ -927,6 +928,8 @@ namespace Horo::Editor {
         void UpdateDebugCapture();
         /** @brief Reads a numeric page without changing authored state, selection, or presentation. */
         [[nodiscard]] Result<TransformInspectionPage> InspectLocalTransforms(const ObjectInspectionRequest &request) const;
+        /** @brief Pages visible authored object transforms from the current unsaved document. */
+        [[nodiscard]] Result<SceneSnapshotPage> InspectAuthoredScene(const ObjectInspectionRequest &request) const;
         /** @brief Reads the world bounds of exact authored objects, using only a matching published geometry snapshot. */
         [[nodiscard]] Result<BoundsInspectionPage> InspectWorldBounds(const ObjectInspectionRequest &request) const;
         /** @brief Reads authored component counts without exposing component payloads. */

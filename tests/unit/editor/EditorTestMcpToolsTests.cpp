@@ -7,7 +7,7 @@
 #include "EditorMcpWorkspaceHost.h"
 #include "EditorSourceMcpTools.h"
 #include "EditorTestMcpTools.h"
-#include "Horo/Application/GameplayBuildService.h"
+#include "Horo/Application/GameplayTestService.h"
 #include "Horo/Foundation/Platform.h"
 #include "Horo/Mcp/McpController.h"
 #include "Horo/Mcp/McpInProcessAdapter.h"
@@ -480,8 +480,11 @@ namespace {
                 page.nextOffset = end;
             return Result<TransformInspectionPage>::Success(std::move(page));
         };
-        const auto endpoint = std::make_shared<const EditorInspectionCommandEndpoint>(
-            EditorInspectionCommandEndpoint{"project-one", 3, std::this_thread::get_id(), reader});
+        const auto endpoint =
+            std::make_shared<const EditorInspectionCommandEndpoint>(EditorInspectionCommandEndpoint{.project = "project-one",
+                                                                                                    .authorizationRevision = 3,
+                                                                                                    .owner = std::this_thread::get_id(),
+                                                                                                    .readTransforms = reader});
         const auto policy = std::make_shared<McpAuthorization>(std::make_shared<Test::Entropy>());
         REQUIRE(policy->SetTrust("project-one", 3, true).HasValue());
         const EditorCommandMcpAdmission admission{"local-client", "project-one", 3, {std::string{EditorSceneInspectionGrant}}};

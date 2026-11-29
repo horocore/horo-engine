@@ -206,6 +206,8 @@ set(HORO_CI_WINDOWS_TARGETS
     HoroCinematicModelPublicHeaderConsumer
     HoroCinematicRuntimePublicHeaderConsumer
     HoroEditorServicesPublicHeaderConsumer
+    HoroWorkspaceCommandContractsPublicHeaderConsumer
+    HoroGameplayBuildContractsPublicHeaderConsumer
     HoroEditorSurfaceIdentityTests
     HoroSourceFileOpenServiceTests
     HoroPrefabTests

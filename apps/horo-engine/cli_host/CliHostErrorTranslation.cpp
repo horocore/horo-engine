@@ -24,6 +24,7 @@
 #include "Horo/Prefab/PrefabErrors.h"
 #include "Horo/Scene/SceneSource.h"
 #include "Horo/Security/SecurityErrors.h"
+#include "WorkspaceLivePipe.h"
 
 #include <algorithm>
 #include <array>
@@ -497,7 +498,11 @@ namespace Horo::Application::Internal {
             return std::nullopt;
         for (auto &mapping : std::span{mappings}.subspan(packageMappings))
             mapping.discloseRootDetail = mapping.code.Value() == "packages.request.removal_blocked";
-        if (!AddEntries(modules, mappings, "horo.navigation", NavigationEntries) || !AddHostDependencies(modules, mappings) ||
+        const std::array workspaceEntries{Entry{&WorkspaceLiveErrors::Unavailable, Operation},
+                                          Entry{&WorkspaceLiveErrors::InvalidMessage, Usage},
+                                          Entry{&WorkspaceLiveErrors::Rejected, Operation}};
+        if (!AddEntries(modules, mappings, "horo.host.cli", workspaceEntries) ||
+            !AddEntries(modules, mappings, "horo.navigation", NavigationEntries) || !AddHostDependencies(modules, mappings) ||
             !AddSourceDomains(modules, mappings) || !AddPrefabDomains(modules, mappings))
             return std::nullopt;
         auto registry = BuildErrorCodeRegistry(modules);

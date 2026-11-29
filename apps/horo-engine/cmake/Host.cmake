@@ -83,6 +83,7 @@ add_executable(horo-engine
     horo-engine/cli_host/CliHostCommands.cpp
     horo-engine/cli_host/McpServe.cpp
     horo-engine/cli_host/McpStdio.cpp
+    horo-engine/cli_host/WorkspaceLiveCli.cpp
     horo-engine/NetworkProductLaunch.cpp
     horo-engine/NetworkProductLaunchOptions.cpp
 )
@@ -93,6 +94,7 @@ target_sources(horo-engine PRIVATE
     horo-engine/cli_host/ExtensionScriptCliHost.cpp
     horo-engine/cli_host/ExtensionScriptCliCommand.cpp)
 target_link_libraries(horo-engine PRIVATE HoroEngine::ExtensionLuaBindings HoroHostSignatureDocuments)
+target_link_libraries(horo-engine PRIVATE HoroWorkspaceLivePipeInternal nlohmann_json::nlohmann_json)
 target_link_libraries(horo-engine PRIVATE HoroEngine::AnimationCookedAssets)
 target_sources(horo-engine PRIVATE horo-engine/cli_host/ModuleScriptCliExecution.cpp)
 target_link_libraries(horo-engine PRIVATE HoroScriptModuleHostInternal HoroModuleScriptPackageInternal)

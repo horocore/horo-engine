@@ -30,6 +30,30 @@ Normative decision: [ADR-019: CLI Host, Command Ownership, Adapter Equivalence a
 
 ## Executable Composition and Responsibilities
 
+### Live Editor authoring
+
+On Windows, the Workspace Commands panel can enable a local terminal session
+for the current project. Keep the panel visible while using the terminal. Copy
+its session ID and pass it explicitly to
+`horo-engine workspace scene --session <id> --output json`. The result contains
+the current unsaved revision, dirty state and a bounded page of authored
+transforms. Continue with the returned revision and `nextOffset` in
+`--arguments`. A stale scene or a closed session fails without opening the
+project on disk.
+
+`horo-engine workspace propose --session <id> --arguments <json>` accepts
+the existing `scene.propose_edits` arguments, including the exact revision
+returned by the read. The Workspace Commands panel approves the request on
+the Editor lane. The resulting viewport review still requires the operator's
+Apply action and uses the normal Scene undo transaction. An operation result
+is the staged review ID. The JSON CLI envelope carries the bounded Editor
+response as a JSON string in `result.result`.
+
+The transport is a local message pipe restricted to the Editor's Windows user.
+It is published only while the operator-enabled Workspace Commands session is
+active. The terminal cannot approve a request or save the document through
+this route.
+
 Horo Engine partitions command-line and automation tasks across three dedicated
 composition roots:
 

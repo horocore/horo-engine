@@ -257,9 +257,8 @@ namespace Horo::Application::Internal {
         }
 
         /** @brief Owns a mutable admitted dispatcher before invoking its borrowed application services. */
-        int ExecuteCommand(CliCommandRegistry registry, const std::span<const CliCommandDescriptor> descriptors,
-                           const CliCommandRequest &request, HostObservabilityIdentity identity, CliOutputPresenter &presenter,
-                           const bool terminal) {
+        int ExecuteCommand(CliCommandRegistry registry, const CliCommandRequest &request, HostObservabilityIdentity identity,
+                           CliOutputPresenter &presenter, const bool terminal) {
             const auto *descriptor = registry.Find(request.command);
             if (descriptor == nullptr)
                 return CompleteError(presenter, MakeError(CliErrors::ExecutionContextInvalid));
@@ -290,7 +289,7 @@ namespace Horo::Application::Internal {
             auto configuration = Configuration();
             if (configuration.HasError())
                 return CompleteError(presenter, configuration.ErrorValue());
-            auto adapters = CommandAdapters(descriptors, session.observability, packages, navigation);
+            auto adapters = CommandAdapters(registry.Commands(), session.observability, packages, navigation);
             adapters.push_back(MakeExtensionScriptCommandAdapter(script, *session.extensions));
             adapters.push_back(MakeModuleScriptCommandAdapter(script, *session.extensions));
             auto admitted = CliDispatcher::Create(std::move(registry), std::move(adapters), std::move(dispatchPolicy).Value());
@@ -344,7 +343,7 @@ namespace Horo::Application::Internal {
         // Closed adapters return domain failures as Results. Native lifecycle/path operations and container
         // construction can still fail through these standard exception contracts at the process boundary.
         try {
-            return ExecuteCommand(std::move(registry).Value(), descriptors, parsed.Value(), std::move(identity), presenter, terminal);
+            return ExecuteCommand(std::move(registry).Value(), parsed.Value(), std::move(identity), presenter, terminal);
         } catch (const std::system_error &) {
             return presenter.HostFailure().exitCode;
         } catch (const std::length_error &) {

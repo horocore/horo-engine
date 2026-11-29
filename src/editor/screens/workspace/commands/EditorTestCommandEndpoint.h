@@ -3,7 +3,11 @@
 
 /** @file EditorTestCommandEndpoint.h @brief Editor-owned lease for the native configured gameplay test service. */
 
-#include "Horo/Application/GameplayTestService.h"
+#include "Horo/Application/GameplayBuildContracts.h"
+#include "Horo/Foundation/Result.h"
+
+#include <functional>
+#include <thread>
 
 namespace Horo::Editor {
     /** @brief Borrowed on the editor lane. The originating workspace owns cancellation on retirement. */

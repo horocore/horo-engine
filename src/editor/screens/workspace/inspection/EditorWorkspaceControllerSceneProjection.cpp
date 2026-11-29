@@ -906,6 +906,7 @@ namespace Horo::Editor {
             .project = std::move(project),
             .authorizationRevision = authorizationRevision,
             .owner = owner,
+            .readScene = read(&EditorWorkspaceController::InspectAuthoredScene),
             .readTransforms = read(&EditorWorkspaceController::InspectLocalTransforms),
             .readBounds = read(&EditorWorkspaceController::InspectWorldBounds),
             .readComponents = read(&EditorWorkspaceController::InspectComponents),
@@ -918,14 +919,37 @@ namespace Horo::Editor {
             .readVisualIssues = read(&EditorWorkspaceController::InspectVisualIssues),
             .proposeEdits = BindInspectionCall(owner, lifetime, propose),
             .inspectEditTargets = BindInspectionCall(owner, lifetime,
-                                                    [this](InspectionSceneRevision scene, std::span<const std::uint64_t> objects) {
-                return InspectAgentSceneEditTargets(scene, objects);
-            }),
-            .retire = [source]() noexcept { source.RequestCancellation(); },
+                                                     [this](InspectionSceneRevision scene, std::span<const std::uint64_t> objects) {
+            return InspectAgentSceneEditTargets(scene, objects);
+        }),
+            .retire =
+                [source]() noexcept {
+            source.RequestCancellation();
+        },
         });
         RetireSceneInspectionBinding();
         m_inspectionCommandEndpoint = std::move(endpoint);
         return m_inspectionCommandEndpoint;
+    }
+
+    /** @copydoc EditorWorkspaceController::InspectAuthoredScene */
+    Result<SceneSnapshotPage> EditorWorkspaceController::InspectAuthoredScene(const ObjectInspectionRequest &request) const {
+        using Output = Result<SceneSnapshotPage>;
+        const auto scene = InspectSceneRevision();
+        if (const auto admitted = CheckInspectionScene(scene, request); admitted.HasError())
+            return Output::Failure(admitted.ErrorValue());
+        const auto &objects = m_viewModel.objects;
+        if (request.limit == 0 || request.limit > ObjectInspectionRequest::MaximumObjects || request.offset > objects.size() ||
+            request.offset > SceneSnapshotPage::MaximumOffset || (request.offset != 0 && !request.expected))
+            return Output::Failure(MakeError(InspectionInvalidPage));
+        SceneSnapshotPage page{.scene = scene.Value(), .dirty = m_document.IsDirty()};
+        const auto end = std::min({objects.size(), request.offset + request.limit, SceneSnapshotPage::MaximumOffset + 1});
+        for (const auto &object : std::span{objects}.subspan(request.offset, end - request.offset))
+            if (object.effectivelyVisible)
+                page.records.push_back(LocalTransform(object));
+        if (end < objects.size() && end <= SceneSnapshotPage::MaximumOffset)
+            page.nextOffset = end;
+        return Output::Success(std::move(page));
     }
 
     /** @copydoc EditorWorkspaceController::InspectLocalTransforms */

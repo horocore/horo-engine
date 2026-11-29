@@ -40,6 +40,16 @@ MCP owns:
 - tool registry and dispatch
 - request validation and error translation
 
+Editor and MCP command clients share `HoroEngine::WorkspaceCommandContracts`
+for source identities, Scene selection snapshots, and Workspace MCP controls.
+The contract target depends on Foundation. Editor services expose the same
+headers to existing callers through their public dependency on the contract.
+MCP command adapters link the contract directly, and borrow separately admitted
+capability endpoints for queries, proposals, build, test, and capture. Build and
+test status values come from `HoroEngine::GameplayBuildContracts`, which lets
+the adapter compile without linking the native build and test services. The host
+supplies the operation owners and manages their lifetimes.
+
 MCP does **not** own:
 
 - engine business rules

@@ -650,6 +650,9 @@ horo_configure_target_header_boundary(HoroGameplayModuleHost PUBLIC_HEADERS
     Horo/Gameplay/GameModuleRetirement.h
     Horo/Gameplay/GameModuleHost.h
 )
+horo_configure_target_header_boundary(HoroGameplayBuildContracts PUBLIC_HEADERS
+    Horo/Application/GameplayBuildContracts.h
+)
 horo_configure_target_header_boundary(HoroGameplayBuild PUBLIC_HEADERS
     Horo/Application/CompilerDiagnosticParser.h
     Horo/Application/GameplayBuildService.h
@@ -1525,8 +1528,13 @@ horo_configure_target_header_boundary(HoroModelProviderAdapters PUBLIC_HEADERS
     Horo/Agent/ReferenceModelProviders.h
 )
 
-horo_configure_target_header_boundary(HoroEditorServices PUBLIC_HEADERS
+horo_configure_target_header_boundary(HoroWorkspaceCommandContracts PUBLIC_HEADERS
+    Horo/Editor/AgentSceneSelectionSnapshot.h
+    Horo/Editor/EditorSurfaceIdentity.h
     Horo/Editor/WorkspaceMcpControls.h
+)
+
+horo_configure_target_header_boundary(HoroEditorServices PUBLIC_HEADERS
     Horo/Editor/WorkspaceReadSources.h
     Horo/Editor/NavigationBakeWorkspace.h
     Horo/Editor/NavigationViewportSnapshot.h
@@ -1549,7 +1557,6 @@ horo_configure_target_header_boundary(HoroEditorServices PUBLIC_HEADERS
     Horo/Editor/EditorModalHost.h
     Horo/Editor/GuiLiveReload.h
     Horo/Editor/EditorServiceRegistry.h
-    Horo/Editor/EditorSurfaceIdentity.h
     Horo/Editor/EditorSettingsEvents.h
     Horo/Editor/EditorSettingsService.h
     Horo/Editor/EditorSettingsStore.h
@@ -1574,7 +1581,6 @@ horo_configure_target_header_boundary(HoroEditorServices PUBLIC_HEADERS
     Horo/Editor/SourceFileOpenService.h
     Horo/Editor/SourceDocumentService.h
     Horo/Editor/SourceLanguageSession.h
-    Horo/Editor/AgentSceneSelectionSnapshot.h
     Horo/Editor/AgentEditorDiagnosticsSnapshot.h
     Horo/Editor/ProposedChangeSet.h
     Horo/Editor/SourceEditingCommands.h
