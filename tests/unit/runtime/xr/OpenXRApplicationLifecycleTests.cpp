@@ -973,6 +973,22 @@ namespace Horo::Tests::OpenXRApplication {
             CHECK(refreshed->viewExtents == display->viewExtents);
             CHECK(std::ranges::count(fixture.script.native.calls, "session") == created);
         }
+        SECTION("refresh waits for Play to retire before checking retained evidence") {
+            const auto created = std::ranges::count(fixture.script.native.calls, "session");
+            REQUIRE(fixture.play->SetPlayState(Editor::EditorPlayState::Playing).HasValue());
+            fixture.play->RequestSetupRefresh();
+            fixture.admission = false;
+            fixture.play->PumpSetupTest();
+            CHECK(fixture.play->ReadSetup().test == Queued);
+            CHECK_FALSE(fixture.play->ReadSetup().display);
+
+            fixture.admission = true;
+            REQUIRE(fixture.play->SetPlayState(Editor::EditorPlayState::Idle).HasValue());
+            fixture.play->PumpSetupTest();
+            CHECK(fixture.play->ReadSetup().test == Passed);
+            CHECK(fixture.play->ReadSetup().display.has_value());
+            CHECK(std::ranges::count(fixture.script.native.calls, "session") == created);
+        }
 
         REQUIRE(RequireValue(fixture.ClosePlay()));
         fixture.play.reset();

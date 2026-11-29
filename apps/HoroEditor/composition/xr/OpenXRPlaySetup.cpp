@@ -840,7 +840,10 @@ namespace Horo::Application::Internal {
         if (std::this_thread::get_id() != lane_ || closing_)
             return;
         if (!queuedSetupTest_.value) {
-            if (busy_ || !std::exchange(setupRefreshRequested_, false) || instanceLost_ || !setupPreflight_)
+            if (!setupRefreshRequested_ || !SetupIdle())
+                return;
+            setupRefreshRequested_ = false;
+            if (!setupPreflight_)
                 return;
             const Operation operation{*this};
             const auto current =
