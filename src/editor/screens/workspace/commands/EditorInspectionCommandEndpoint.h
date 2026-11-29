@@ -31,6 +31,11 @@ namespace Horo::Editor {
         std::string name;
     };
 
+    /** @brief Requests removal of one exact, existing authored Scene object. */
+    struct AgentSceneObjectRemoval final {
+        std::uint64_t object{};
+    };
+
     /** @brief One typed enabled-state replacement for an existing authored light. */
     struct AgentSceneLightUpdate final {
         std::uint64_t object{};
@@ -318,6 +323,7 @@ namespace Horo::Editor {
         /** @brief Stages a review while the originating principal is live. The result confers no mutation authority. */
         std::function<Result<std::uint64_t>(InspectionSceneRevision, std::span<const AgentViewportTransform>,
                                             std::span<const AgentSceneObjectRename>, std::span<const AgentSceneLightUpdate>,
+                                            std::span<const AgentSceneObjectRemoval>,
                                             std::function<bool()>)>
             proposeEdits;
         /** @brief Read-only target admission on this exact workspace owner lane. */

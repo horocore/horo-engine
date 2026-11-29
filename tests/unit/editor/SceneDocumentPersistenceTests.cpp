@@ -573,6 +573,26 @@ TEST_CASE("Scene recovery validates redacted approval evidence separately from t
     RequireSameSceneObject(recovered.Value()->objects.front(), authored.objects.front());
 }
 
+TEST_CASE("Scene recovery retains exact approval evidence after deleting the last object", "[unit][editor][persistence][recovery]") {
+    TemporaryProject project;
+    project.PrepareEmptyScene();
+    NativeDurableFileSystem files;
+    ProjectMutationCoordinator mutations(files);
+    auto authored = AuthoredScene();
+    authored.objects.clear();
+    authored.prefabInstances.clear();
+    SceneApprovalRecoveryReceipt approval{41, {authored.revision.value - 1}, authored.state, 1, false};
+    auto overBudget = approval;
+    overBudget.affectedObjects = SceneApprovalRecoveryReceipt::MaximumAffectedObjects + 1;
+    CHECK(WriteProjectSceneRecovery(project.Root(), project.ScenePath(), authored, {}, {1}, mutations, files, overBudget).HasError());
+    REQUIRE(WriteProjectSceneRecovery(project.Root(), project.ScenePath(), authored, {}, {1}, mutations, files, approval).HasValue());
+    const auto recovered = InspectProjectSceneRecovery(project.Root(), project.ScenePath());
+    REQUIRE(recovered.HasValue());
+    REQUIRE(recovered.Value());
+    CHECK(recovered.Value()->objects.empty());
+    CHECK(recovered.Value()->approval == approval);
+}
+
 TEST_CASE("Scene Recovery Rejects Payload Whose Checksum No Longer Matches", "[unit][editor][persistence][recovery]") {
     TemporaryProject project;
     project.PrepareEmptyScene();

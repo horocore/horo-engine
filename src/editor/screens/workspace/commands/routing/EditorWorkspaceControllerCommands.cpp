@@ -99,7 +99,7 @@ namespace Horo::Editor {
                         case Discard:
                             static_cast<void>(CancelAgentSceneReview(decision->id));
                             break;
-                        case ConfirmSpatialImpact:
+                        case ConfirmImpact:
                             if (ConfirmAgentSceneReviewImpact(decision->id).HasError())
                                 NotifyAgentSceneReviewWithdrawn();
                             break;

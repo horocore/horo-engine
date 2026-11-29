@@ -98,6 +98,7 @@ namespace {
         std::function<bool()> retained;
         std::vector<AgentSceneObjectRename> names;
         std::vector<AgentSceneLightUpdate> lights;
+        std::vector<AgentSceneObjectRemoval> removed;
         const auto endpoint = std::make_shared<const EditorInspectionCommandEndpoint>(
             EditorInspectionCommandEndpoint{.project = "project-one",
                                             .authorizationRevision = 3,
@@ -105,13 +106,15 @@ namespace {
                                             .proposeEdits =
                                                 [&](InspectionSceneRevision revision, std::span<const AgentViewportTransform> transforms,
                                                     std::span<const AgentSceneObjectRename> renames,
-                                                    std::span<const AgentSceneLightUpdate> requestedLights, std::function<bool()> active) {
+                                                    std::span<const AgentSceneLightUpdate> requestedLights,
+                                                    std::span<const AgentSceneObjectRemoval> removals, std::function<bool()> active) {
             CHECK((revision == InspectionSceneRevision{6, 19}));
             REQUIRE(transforms.size() == 1);
             CHECK(transforms.front().object == 42);
             CHECK((transforms.front().translation == std::array<float, 3>{1, -2, 3}));
             names.assign(renames.begin(), renames.end());
             lights.assign(requestedLights.begin(), requestedLights.end());
+            removed.assign(removals.begin(), removals.end());
             retained = std::move(active);
             return Result<std::uint64_t>::Success(71);
         }});
@@ -145,9 +148,11 @@ namespace {
         CHECK(retained());
         CHECK(names.empty());
         CHECK(lights.empty());
+        CHECK(removed.empty());
         auto mixed = arguments;
         mixed["renames"] = Json::array({{{"object", 42}, {"name", "Platform"}}});
         mixed["lights"] = Json::array({{{"object", 43}, {"enabled", false}}});
+        mixed["removals"] = {44};
         const auto rename = Command("mixed-proposal", "scene.propose_edits", mixed);
         Approve(session, rename);
         CHECK(Execute(session, rename).at("status") == "succeeded");
@@ -157,6 +162,8 @@ namespace {
         REQUIRE(lights.size() == 1);
         CHECK(lights.front().object == 43);
         CHECK_FALSE(lights.front().enabled);
+        REQUIRE(removed.size() == 1);
+        CHECK(removed.front().object == 44);
         REQUIRE(session.Close().HasValue());
         CHECK_FALSE(retained());
     }
@@ -180,8 +187,10 @@ namespace {
                                             .proposeEdits =
                                                 [&](InspectionSceneRevision scene, std::span<const AgentViewportTransform> transforms,
                                                     std::span<const AgentSceneObjectRename> renames,
-                                                    std::span<const AgentSceneLightUpdate> lights, std::function<bool()> authorized) {
+                                                    std::span<const AgentSceneLightUpdate> lights,
+                                                    std::span<const AgentSceneObjectRemoval> removals, std::function<bool()> authorized) {
             CHECK(scene == revision);
+            CHECK(removals.empty());
             CHECK(transforms.empty());
             CHECK(renames.empty());
             updates.assign(lights.begin(), lights.end());

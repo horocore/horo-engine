@@ -162,7 +162,7 @@ namespace Horo::Editor {
                     const auto current = principal.lock();
                     return !cancellation.IsCancellationRequested() && !owner.expired() && current && !current->IsStopRequested();
                 };
-                const auto review = endpoint->proposeEdits(observed.Value().scene, {}, {}, updates.Value(), std::move(authorized));
+                const auto review = endpoint->proposeEdits(observed.Value().scene, {}, {}, updates.Value(), {}, std::move(authorized));
                 if (review.HasError())
                     return JsonResult::Failure(review.ErrorValue());
                 return JsonResult::Success({{"reviewId", std::to_string(review.Value())}});

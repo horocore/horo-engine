@@ -60,6 +60,7 @@ namespace Horo::Editor {
 
     /** @brief Redacted evidence that one reviewed edit produced a recovery snapshot. */
     struct SceneApprovalRecoveryReceipt {
+        static constexpr std::size_t MaximumAffectedObjects = 16; /**< Bounded authored Scene proposal scope. */
         std::uint64_t reviewId{};
         DocumentRevision baseRevision;
         DocumentStateId committedState;

@@ -15,6 +15,7 @@ namespace Horo::Editor {
     namespace {
         /** @brief Owner review uses the same bounded object scope as viewport inspection. */
         constexpr auto MaximumProposalObjects = ObjectInspectionRequest::MaximumObjects;
+        static_assert(MaximumProposalObjects == SceneApprovalRecoveryReceipt::MaximumAffectedObjects);
 
         /** @brief Reuse the authored Scene rejection vocabulary for viewport admission. */
         Error RejectReview(SceneTransactionFailure failure) {
@@ -51,6 +52,11 @@ namespace Horo::Editor {
             return impact.changesWorldTransforms || impact.changesCameras;
         }
 
+        /** @brief Destructive and spatial changes require a separate local impact confirmation. */
+        bool RequiresImpactConfirmation(const SceneReplacementImpact &impact) {
+            return impact.removedObjects != 0 || RequiresSpatialConfirmation(impact);
+        }
+
         /** @brief The user's live viewport edits take precedence over an agent review. */
         bool HasManualScenePreview(const EditorViewportSnapshot &viewport) noexcept {
             return !viewport.transformPreviews.empty() || viewport.lightPreview.has_value();
@@ -61,10 +67,14 @@ namespace Horo::Editor {
                                                            const std::span<const SceneObjectSnapshot> objects) {
             const auto impact = preview.Impact();
             AgentSceneReviewProjection result;
-            result.view.objectCount = impact.updatedObjects;
+            result.view.objectCount = impact.updatedObjects + impact.removedObjects;
             result.view.requiresSpatialWarning = RequiresSpatialConfirmation(impact);
             for (const auto &change : preview.Changes()) {
                 const auto &prior = *std::ranges::find(objects, change.object, &SceneObjectSnapshot::id);
+                if (!change.desired) {
+                    result.view.removals.push_back({prior.id.value, prior.name});
+                    continue;
+                }
                 if (prior.localTransform != change.desired->localTransform) {
                     result.transforms.push_back({change.object, change.desired->localTransform});
                     result.view.transforms.push_back({prior.id.value, prior.name, prior.localTransform, change.desired->localTransform});
@@ -158,13 +168,31 @@ namespace Horo::Editor {
         return Result<void>::Success();
     }
 
+    /** @copydoc EditorWorkspaceController::StageAgentSceneRemovals */
+    Result<void> EditorWorkspaceController::StageAgentSceneRemovals(const std::span<const AgentSceneObjectRemoval> removals,
+                                                                    std::vector<SceneObjectReplacement> &changes) const {
+        for (const auto &removal : removals) {
+            const SceneObjectId id{removal.object};
+            if (std::ranges::find(changes, id, &SceneObjectReplacement::object) != changes.end())
+                return Result<void>::Failure(RejectReview(SceneTransactionFailure::Invalid));
+            auto captured = CaptureAgentSceneReplacement(id);
+            if (captured.HasError())
+                return Result<void>::Failure(captured.ErrorValue());
+            auto change = std::move(captured).Value();
+            change.desired.reset();
+            changes.push_back(std::move(change));
+        }
+        return Result<void>::Success();
+    }
+
     /** @copydoc EditorWorkspaceController::PreviewAgentSceneEdits */
     Result<std::uint64_t> EditorWorkspaceController::PreviewAgentSceneEdits(const InspectionSceneRevision revision,
                                                                             std::span<const SceneObjectTransformUpdate> updates,
                                                                             std::span<const AgentSceneObjectRename> renames,
                                                                             CancellationToken cancellation,
                                                                             std::function<bool()> authorized,
-                                                                            std::span<const AgentSceneLightUpdate> lights) {
+                                                                            std::span<const AgentSceneLightUpdate> lights,
+                                                                            std::span<const AgentSceneObjectRemoval> removals) {
         using Output = Result<std::uint64_t>;
         if (cancellation.IsCancellationRequested())
             return Output::Failure(RejectReview(SceneTransactionFailure::Cancelled));
@@ -172,7 +200,8 @@ namespace Horo::Editor {
         ReconcileAgentSceneReview();
         if (updates.size() > MaximumProposalObjects || renames.size() > MaximumProposalObjects - updates.size() ||
             lights.size() > MaximumProposalObjects - updates.size() - renames.size() ||
-            (updates.empty() && renames.empty() && lights.empty()))
+            removals.size() > MaximumProposalObjects - updates.size() - renames.size() - lights.size() ||
+            (updates.empty() && renames.empty() && lights.empty() && removals.empty()))
             return Output::Failure(RejectReview(SceneTransactionFailure::Invalid));
         if (authorized) {
             auto check = std::make_shared<AgentSceneAuthorityCheck>(AgentSceneAuthorityCheck{std::move(authorized)});
@@ -200,7 +229,7 @@ namespace Horo::Editor {
         if (owner.HasError())
             return Output::Failure(owner.ErrorValue());
         std::vector<SceneObjectReplacement> changes;
-        changes.reserve(updates.size() + renames.size() + lights.size());
+        changes.reserve(updates.size() + renames.size() + lights.size() + removals.size());
         for (const auto &update : updates) {
             auto replacement = CaptureAgentSceneReplacement(update.object);
             if (replacement.HasError())
@@ -224,6 +253,8 @@ namespace Horo::Editor {
         }
         if (const auto staged = StageAgentSceneLights(lights, changes); staged.HasError())
             return Output::Failure(staged.ErrorValue());
+        if (const auto staged = StageAgentSceneRemovals(removals, changes); staged.HasError())
+            return Output::Failure(staged.ErrorValue());
         auto preview = owner.Value().PreviewReplacements(context, std::move(changes), {.maximumChanges = MaximumProposalObjects});
         if (preview.HasError())
             return Output::Failure(preview.ErrorValue());
@@ -243,6 +274,8 @@ namespace Horo::Editor {
         auto kind = view.renames.empty() ? DocumentChangeKind::TransformChanged : DocumentChangeKind::Renamed;
         if (!view.lights.empty())
             kind = DocumentChangeKind::ComponentChanged;
+        if (!view.removals.empty())
+            kind = DocumentChangeKind::Deleted;
         const auto review = ++m_agentSceneReviewSerial;
         view.id = review;
         m_agentSceneReview.emplace(review, std::move(lifetime), context, std::move(owner).Value(), std::move(preview).Value(),
@@ -267,7 +300,7 @@ namespace Horo::Editor {
             static_cast<void>(CancelAgentSceneReview(review));
             return Result<void>::Failure(RejectReview(SceneTransactionFailure::Stale));
         }
-        if (RequiresSpatialConfirmation(m_agentSceneReview->preview.Impact()) && !m_agentSceneReview->spatialImpactConfirmed)
+        if (RequiresImpactConfirmation(m_agentSceneReview->preview.Impact()) && !m_agentSceneReview->impactConfirmed)
             return Result<void>::Failure(RejectReview(SceneTransactionFailure::Unauthorized));
         auto proposal = std::move(*m_agentSceneReview);
         CancelObjectTransformPreview();
@@ -280,6 +313,7 @@ namespace Horo::Editor {
         std::vector<SceneObjectId> affected;
         for (const auto &change : proposal.preview.Changes())
             affected.push_back(change.object);
+        const bool spatialImpactConfirmed = proposal.impactConfirmed && RequiresSpatialConfirmation(proposal.preview.Impact());
         const SceneTransactionContext approval{proposal.context.session,
                                                m_document.Revision().value,
                                                m_document.State().value,
@@ -290,7 +324,7 @@ namespace Horo::Editor {
             return Result<void>::Failure(result.ErrorValue());
         if (result.Value().committed && m_defaultScenePath && m_mutations && m_durableFiles)
             m_requestedSceneRecovery = SceneApprovalRecoveryReceipt{review, {proposal.context.revision}, {result.Value().state},
-                                                                   affected.size(), proposal.spatialImpactConfirmed};
+                                                                   affected.size(), spatialImpactConfirmed};
         HandleDocumentCommandResult(Result<SceneCommandResult>::Success({{},
                                                                          {result.Value().revision},
                                                                          {result.Value().state},
@@ -307,10 +341,10 @@ namespace Horo::Editor {
             static_cast<void>(CancelAgentSceneReview(review));
             return Result<void>::Failure(RejectReview(SceneTransactionFailure::Stale));
         }
-        if (!RequiresSpatialConfirmation(m_agentSceneReview->preview.Impact()))
+        if (!RequiresImpactConfirmation(m_agentSceneReview->preview.Impact()))
             return Result<void>::Failure(RejectReview(SceneTransactionFailure::Invalid));
-        m_agentSceneReview->spatialImpactConfirmed = true;
-        m_viewModel.agentSceneReview->spatialImpactConfirmed = true;
+        m_agentSceneReview->impactConfirmed = true;
+        m_viewModel.agentSceneReview->impactConfirmed = true;
         return Result<void>::Success();
     }
 

@@ -195,7 +195,7 @@ namespace {
     TEST_CASE("Scene proposal inspection reports scoped objects without opening a preview", "[mcp][editor][plan]") {
         auto fixture = FixtureEndpoint();
         unsigned invocations{};
-        fixture.proposeEdits = [&](auto, auto, auto, auto, auto) {
+        fixture.proposeEdits = [&](auto, auto, auto, auto, auto, auto) {
             ++invocations;
             return Result<std::uint64_t>::Success(1);
         };
@@ -209,7 +209,8 @@ namespace {
         const McpToolId id{"scene.propose_edits"};
         auto arguments = Json::parse(R"({"scene":{"epoch":7,"revision":19},
              "renames":[{"object":42,"name":"Renamed"}],
-             "lights":[{"object":42,"enabled":true},{"object":8,"enabled":false}]})");
+             "lights":[{"object":42,"enabled":true},{"object":8,"enabled":false}],
+             "removals":[95]})");
         CHECK(tools->InspectDraft(id, arguments, {}).HasError());
         const auto inspected = tools->InspectDraft(id, arguments, grants);
         REQUIRE(inspected.HasValue());
@@ -218,9 +219,14 @@ namespace {
         REQUIRE(scope);
         CHECK(scope->opening == Scene.epoch);
         CHECK(scope->revision == Scene.revision);
-        CHECK((scope->objects == std::vector<std::uint64_t>{42, 8}));
+        CHECK((scope->objects == std::vector<std::uint64_t>{42, 8, 95}));
+        arguments["removals"] = {42};
+        CHECK(tools->InspectDraft(id, arguments, grants).HasError());
+        arguments["removals"] = {95, 95};
+        CHECK(tools->InspectDraft(id, arguments, grants).HasError());
         arguments.erase("renames");
         arguments.erase("lights");
+        arguments.erase("removals");
         CHECK(tools->InspectDraft(id, arguments, grants).HasError());
         CHECK(invocations == 0);
     }

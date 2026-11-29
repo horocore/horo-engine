@@ -70,9 +70,9 @@ namespace Horo::Editor {
 
         /** @brief Binds the redacted receipt to the exact committed scene and its authored revision. */
         [[nodiscard]] bool ValidApprovalReceipt(const SceneApprovalRecoveryReceipt &approval, const DocumentRevision revision,
-                                                const DocumentStateId state, const std::size_t objects) {
+                                                const DocumentStateId state) {
             return approval.reviewId != 0 && approval.Matches(revision, state) && approval.affectedObjects != 0 &&
-                   approval.affectedObjects <= objects;
+                   approval.affectedObjects <= SceneApprovalRecoveryReceipt::MaximumAffectedObjects;
         }
 
         /** @brief Binds the receipt to the canonical destination, saved baseline, and recovered payload. */
@@ -102,7 +102,7 @@ namespace Horo::Editor {
             }
             const auto spatial = receipt->find("spatialImpactConfirmed");
             const auto count = (*receipt)["affectedObjects"].get<std::uint64_t>();
-            if (spatial == receipt->end() || !spatial->is_boolean() || count > scene.objects.size())
+            if (spatial == receipt->end() || !spatial->is_boolean() || count > SceneApprovalRecoveryReceipt::MaximumAffectedObjects)
                 return std::nullopt;
             const SceneApprovalRecoveryReceipt approval{
                 .reviewId = (*receipt)["reviewId"].get<std::uint64_t>(),
@@ -111,7 +111,7 @@ namespace Horo::Editor {
                 .affectedObjects = static_cast<std::size_t>(count),
                 .spatialImpactConfirmed = spatial->get<bool>(),
             };
-            if (!ValidApprovalReceipt(approval, scene.recoveredRevision, scene.recoveredState, scene.objects.size()) ||
+            if (!ValidApprovalReceipt(approval, scene.recoveredRevision, scene.recoveredState) ||
                 EncodeApprovalReceipt(approval, record) != *receipt)
                 return std::nullopt;
             return approval;
@@ -472,7 +472,7 @@ namespace Horo::Editor {
 
         if (const auto children = SceneSource::ValidateSceneChildReferences(snapshot.childScenes); children.HasError())
             return children;
-        if (approval && !ValidApprovalReceipt(*approval, snapshot.revision, snapshot.state, snapshot.objects.size()))
+        if (approval && !ValidApprovalReceipt(*approval, snapshot.revision, snapshot.state))
             return Result<void>::Failure(PersistenceError(SceneInvalid, "Recovery approval does not match the captured scene."));
         const std::string serialized = SerializeRecoveryRecord(absoluteScenePath, snapshot, savedRevision, savedState, approval);
         if (serialized.size() > kMaximumRecoveryBytes) {

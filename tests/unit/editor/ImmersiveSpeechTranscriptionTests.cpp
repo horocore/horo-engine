@@ -237,7 +237,7 @@ namespace Horo::Editor {
                 .project = "replay-project",
                 .authorizationRevision = 1,
                 .owner = std::this_thread::get_id(),
-                .proposeEdits = [&](auto, auto, auto, auto, auto) {
+                .proposeEdits = [&](auto, auto, auto, auto, auto, auto) {
                     ++staged;
                     return Result<std::uint64_t>::Success(1);
                 }});

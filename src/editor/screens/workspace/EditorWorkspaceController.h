@@ -94,6 +94,7 @@ namespace Horo::Editor {
     struct EditorInspectionPhysics;
     struct InspectionSceneRevision;
     struct AgentSceneObjectRename;
+    struct AgentSceneObjectRemoval;
     struct AgentSceneLightUpdate;
     struct EditorBuildCommandEndpoint;
     struct EditorTestCommandEndpoint;
@@ -372,20 +373,22 @@ namespace Horo::Editor {
          * @param cancellation Revocable proposal lifetime.
          * @param authorized Optional live client authority for an embedded request.
          * @param lights Bounded list of enabled-state changes for existing authored lights.
+         * @param removals Existing authored objects to remove without implicit cascades.
          * @return Owner-issued review identity or a zero-mutation rejection.
          */
         [[nodiscard]] Result<std::uint64_t> PreviewAgentSceneEdits(InspectionSceneRevision revision,
                                                                    std::span<const SceneObjectTransformUpdate> updates,
                                                                    std::span<const AgentSceneObjectRename> renames,
                                                                    CancellationToken cancellation, std::function<bool()> authorized = {},
-                                                                   std::span<const AgentSceneLightUpdate> lights = {});
+                                                                   std::span<const AgentSceneLightUpdate> lights = {},
+                                                                   std::span<const AgentSceneObjectRemoval> removals = {});
 
         /** @brief Applies the displayed proposal after an explicit local approval.
          * @param review Exact owner-issued review identity.
          * @return Success or the scene admission error; the matched review is consumed.
          */
         [[nodiscard]] Result<void> ApproveAgentSceneReview(std::uint64_t review);
-        /** @brief Acknowledges the spatial warning for the exact live proposal without committing an edit. */
+        /** @brief Acknowledges the spatial or destructive warning for the exact live proposal without committing an edit. */
         [[nodiscard]] Result<void> ConfirmAgentSceneReviewImpact(std::uint64_t review);
 
         /** @brief Cancels the displayed proposal only if its identity still matches.
@@ -1148,7 +1151,7 @@ namespace Horo::Editor {
             SceneDocumentTransactions::ReplacementPreview preview;
             std::function<bool()> authorized;
             DocumentChangeKind kind;
-            bool spatialImpactConfirmed{};
+            bool impactConfirmed{};
         };
 
         std::optional<AgentSceneReview> m_agentSceneReview;
@@ -1732,6 +1735,9 @@ namespace Horo::Editor {
         [[nodiscard]] Result<SceneObjectReplacement *> FindOrCaptureAgentSceneReplacement(
             SceneObjectId id, std::vector<SceneObjectReplacement> &changes) const;
         /** @brief Stage existing light changes for the same authored transaction as transforms and renames. */
+        /** @brief Captures exact removal targets without touching the live document or an already edited object. */
+        [[nodiscard]] Result<void> StageAgentSceneRemovals(std::span<const AgentSceneObjectRemoval> removals,
+                                                           std::vector<SceneObjectReplacement> &changes) const;
         [[nodiscard]] Result<void> StageAgentSceneLights(std::span<const AgentSceneLightUpdate> lights,
                                                          std::vector<SceneObjectReplacement> &changes) const;
         void PreviewLightComponent(SceneObjectId object, const Runtime::LightComponent &light);

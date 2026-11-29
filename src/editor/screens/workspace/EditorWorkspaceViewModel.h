@@ -959,7 +959,7 @@ namespace Horo::Editor {
 
         /** @brief Explicit local decision for the exact currently displayed review. */
         struct AgentSceneReviewDecision final {
-            enum class Action : std::uint8_t { Discard, ConfirmSpatialImpact, Apply };
+            enum class Action : std::uint8_t { Discard, ConfirmImpact, Apply };
             std::uint64_t id{};
             Action action{Action::Discard};
         };
@@ -1191,6 +1191,12 @@ namespace Horo::Editor {
                 std::string after;
             };
 
+            /** @brief Identity and current name of a target proposed for removal. */
+            struct Removal final {
+                std::uint64_t object{};
+                std::string name;
+            };
+
             /** @brief Effective enabled-state change for an existing light on an authored object. */
             struct Light final {
                 std::uint64_t object{};
@@ -1209,10 +1215,11 @@ namespace Horo::Editor {
             std::uint64_t id{};
             std::size_t objectCount{};
             std::vector<Rename> renames;
+            std::vector<Removal> removals;
             std::vector<Light> lights;
             std::vector<Transform> transforms;
             bool requiresSpatialWarning{};
-            bool spatialImpactConfirmed{};
+            bool impactConfirmed{};
             bool hasSpatialPreview{};
         };
 

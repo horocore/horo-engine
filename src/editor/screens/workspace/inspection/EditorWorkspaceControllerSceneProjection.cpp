@@ -889,7 +889,8 @@ namespace Horo::Editor {
         };
         const auto propose = [this, lifetime](InspectionSceneRevision scene, std::span<const AgentViewportTransform> proposed,
                                                std::span<const AgentSceneObjectRename> renames,
-                                               std::span<const AgentSceneLightUpdate> lights, std::function<bool()> authorized) {
+                                               std::span<const AgentSceneLightUpdate> lights,
+                                               std::span<const AgentSceneObjectRemoval> removals, std::function<bool()> authorized) {
             std::vector<SceneObjectTransformUpdate> updates;
             updates.reserve(proposed.size());
             for (const auto &local : proposed) {
@@ -898,7 +899,7 @@ namespace Horo::Editor {
                                     {local.rotation[0], local.rotation[1], local.rotation[2], local.rotation[3]},
                                     {local.scale[0], local.scale[1], local.scale[2]}}});
             }
-            return PreviewAgentSceneEdits(scene, updates, renames, lifetime, std::move(authorized), lights);
+            return PreviewAgentSceneEdits(scene, updates, renames, lifetime, std::move(authorized), lights, removals);
         };
         auto endpoint = std::make_shared<const EditorInspectionCommandEndpoint>(EditorInspectionCommandEndpoint{
             .project = std::move(project),

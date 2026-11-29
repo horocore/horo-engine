@@ -53,7 +53,7 @@ namespace Horo::Editor {
         /** @brief Keeps review details scrollable so a full review leaves room for the live viewport. */
         void DrawSceneReviewDetails(const EditorWorkspaceViewModel::AgentSceneReviewView &review, const EditorGuiContext &context) {
             const auto &localization = context.localization;
-            const auto detailCount = review.renames.size() + review.lights.size() + review.transforms.size();
+            const auto detailCount = review.renames.size() + review.lights.size() + review.transforms.size() + review.removals.size();
             const float lines = static_cast<float>(std::min<std::size_t>(detailCount, 3));
             const float height = std::min(lines * ImGui::GetTextLineHeightWithSpacing(), ImGui::GetContentRegionAvail().y * 0.25F);
             if (height <= 0.0F)
@@ -70,6 +70,11 @@ namespace Horo::Editor {
                 }
                 for (const auto &rename : review.renames) {
                     const auto row = std::vformat(pattern, std::make_format_args(rename.before, rename.after, rename.object));
+                    ImGui::TextWrapped("%s", row.c_str());
+                }
+                const auto removalPattern = localization.Get("editor", "workspace.viewport.agent_review.remove");
+                for (const auto &removal : review.removals) {
+                    const auto row = std::vformat(removalPattern, std::make_format_args(removal.name, removal.object));
                     ImGui::TextWrapped("%s", row.c_str());
                 }
                 for (const auto &light : review.lights) {
@@ -91,22 +96,26 @@ namespace Horo::Editor {
             ImGui::TextWrapped("%s", summary.c_str());
             if (review.requiresSpatialWarning)
                 ImGui::TextWrapped("%s", localization.Get("editor", "workspace.viewport.agent_review.spatial_warning").c_str());
+            const bool removesObjects = !review.removals.empty();
+            if (removesObjects)
+                ImGui::TextWrapped("%s", localization.Get("editor", "workspace.viewport.agent_review.removal_warning").c_str());
             if (!review.transforms.empty()) {
                 const auto key = review.hasSpatialPreview ? "workspace.viewport.agent_review.preview_legend"
                                                           : "workspace.viewport.agent_review.preview_unavailable";
                 ImGui::TextWrapped("%s", localization.Get("editor", key).c_str());
             }
             DrawSceneReviewDetails(review, context);
-            const bool confirmImpact = review.requiresSpatialWarning && !review.spatialImpactConfirmed;
-            const auto apply = localization.Get("editor", confirmImpact ? "workspace.viewport.agent_review.confirm_spatial_impact"
-                                                                         : "workspace.viewport.agent_review.apply");
+            const bool confirmImpact = (review.requiresSpatialWarning || removesObjects) && !review.impactConfirmed;
+            const auto confirmationKey = removesObjects ? "workspace.viewport.agent_review.confirm_removal_impact"
+                                                        : "workspace.viewport.agent_review.confirm_spatial_impact";
+            const auto apply = localization.Get("editor", confirmImpact ? confirmationKey : "workspace.viewport.agent_review.apply");
             const auto discard = localization.Get("editor", "workspace.viewport.agent_review.discard");
             const bool approved = Ui::Button({.label = apply.c_str(), .style = {.width = Ui::StyleWidth::FillAvailable}});
             const bool rejected = Ui::Button({.label = discard.c_str(), .style = {.width = Ui::StyleWidth::FillAvailable}});
             if (approved || rejected) {
                 using enum EditorWorkspaceViewCommandData::AgentSceneReviewDecision::Action;
                 command.command = EditorWorkspaceViewCommand::ResolveAgentSceneReview;
-                const auto action = confirmImpact ? ConfirmSpatialImpact : Apply;
+                const auto action = confirmImpact ? ConfirmImpact : Apply;
                 command.agentSceneReviewDecision = {review.id, rejected ? Discard : action};
             }
         }

@@ -403,6 +403,11 @@ session and workspace owner. Edit requires a fresh catalog and revalidates the
 target objects before staging the normal viewport review. Only the editor owner's
 explicit transition from the live Simulate scope can admit that candidate.
 Ordinary Edit publication and context revocation discard handoff eligibility.
+An authored object removal lists its identity and name in the same proposal
+review. Each removal requires an explicit target and a separate local impact
+confirmation before Apply. The transaction rejects conflicting updates and
+removals and validates the resulting hierarchy without implicitly removing
+descendants. An approved batch produces one history step.
 Revoking workspace commands also invalidates Scene proposal staging and approval
 already inside an authority callback, even after the viewport overlay has been removed.
 Planning uses the earlier of the admitted project deadline and the turn limit.
