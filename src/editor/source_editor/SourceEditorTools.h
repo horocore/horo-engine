@@ -10,6 +10,9 @@ namespace Horo::Editor {
     /** @brief Owns only one view's search drafts and transient status, never document or language state. */
     class SourceEditorTools final {
     public:
+        /** @brief Returns the width of the editing buttons and their gaps in scaled UI pixels. */
+        [[nodiscard]] static float ToolbarWidth() noexcept;
+
         /** @brief Draws the visible source tools through shared editor controls.
          * @param widget Target presentation. @param source Authoritative bytes. @param history Document history availability.
          * @param outcome Latest controller publication or failure. @param context Localization and design tokens.
@@ -57,5 +60,7 @@ namespace Horo::Editor {
         void StatusText(const SourceHistoryState &history, const std::optional<Result<SourceEditingPublication>> &outcome,
                         const EditorGuiContext &context) const;
         void Navigate(SourceEditorWidget &widget, const SourceDocumentSnapshot &source, const EditorGuiContext &context);
+        /** @brief Presents review-only navigation and status for the exact selected proposal. */
+        void Review(SourceEditorWidget &widget, const EditorGuiContext &context);
     };
 }  // namespace Horo::Editor

@@ -172,6 +172,8 @@ The Input snapshot commit is the only point at which projected XR transitions be
 eligible for context routing. A callback or worker result arriving after the cutoff is
 deferred to the next input frame. XR sampling failure publishes an explicit unavailable/
 lost state and neutralization candidate; Input never reuses an old snapshot as current.
+A request from another session generation cannot consume or invalidate the current
+owner's synchronization and sampling opportunities.
 
 The adapter maps backend-neutral XR physical controls/roles to canonical action values.
 It cannot create project actions, bypass context priority, assign itself to a player,

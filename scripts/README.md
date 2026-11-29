@@ -8,6 +8,11 @@ Developer and reusable tooling scripts belong here. GitHub workflow helpers belo
 under `.github/scripts/`; shared action setup belongs under `.github/actions/`.
 Legacy scripts are under `deprecated/scripts/` until migrated.
 
+Device and artifact qualification use separate evidence validators.
+`qualify_console_artifact.py` verifies console artifacts.
+`qualify_xr_device.py` checks XR smoke records against a declared device tuple.
+`qualify_xr_release.py` checks the release capability matrix against its declared evidence.
+
 ## Pull request annotations
 
 `dev.py pr-annotations` checks a PR against its development issue. It validates the
@@ -51,6 +56,19 @@ Engine logs, metrics and profiler data use local storage. The runner does not
 configure external telemetry exporters or probe collectors/dashboard services.
 `.env.local` remains available for optional developer tools such as Sonar token
 resolution; launching the editor does not require it.
+
+## Focused local tests
+
+Reuse an existing CMake build directory configured for this checkout with
+`BUILD_TESTING=ON`. Repeat `--target` to rebuild multiple test targets, then
+select their CTest cases with `-R`.
+
+```bash
+python3 scripts/dev.py test -B build/windows-msvc -j 4 --target HoroMcpEditorTestTests --target HoroEditorAgentTurnTests -R '^(HoroMcpEditorTestTests|HoroEditorAgentTurnTests)::'
+```
+
+The command keeps the cached configuration and lets CMake regenerate when
+its inputs change. CTest fails if the filter matches zero tests.
 
 ## Local quality preflight
 
