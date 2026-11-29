@@ -115,6 +115,8 @@ namespace Horo::XR::OpenXRInternal {
         XrInteractionProfileState observed{XR_TYPE_INTERACTION_PROFILE_STATE};
         if (const auto result = dispatch_.profile(native_.session, hands_[hand], &observed); result != XR_SUCCESS)
             return Result<void>::Failure(HapticFailure("observe vibration profile", result));
+        if (observed.type != XR_TYPE_INTERACTION_PROFILE_STATE || observed.next != nullptr)
+            return Result<void>::Failure(MakeError(XRErrors::OperationInvalid, "OpenXR vibration profile observation is malformed."));
         const auto profile = std::ranges::find(profiles_, observed.interactionProfile, &Profile::native);
         const auto catalog = std::span{action.profiles}.first(action.profileCount);
         if (profile == profiles_.end() || std::ranges::find(catalog, profile->id) == catalog.end())

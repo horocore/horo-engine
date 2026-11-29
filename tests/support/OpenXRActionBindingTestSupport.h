@@ -21,6 +21,7 @@ namespace Horo::Tests::OpenXRAction {
         std::vector<std::string> actionNames;
         std::array<XrPath, 2> currentProfiles{};
         XrResult profileResult{XR_SUCCESS};
+        XrStructureType profileStateType{XR_TYPE_INTERACTION_PROFILE_STATE};
         unsigned liveSets{};
         unsigned liveActions{};
         unsigned suggestions{};
@@ -221,6 +222,7 @@ namespace Horo::Tests::OpenXRAction {
                 return XR_ERROR_ACTIONSET_NOT_ATTACHED;
             const auto left = std::ranges::find(active->paths, std::string{"/user/hand/left"}, &std::pair<std::string, XrPath>::first);
             state->interactionProfile = active->currentProfiles[left->second == hand ? 0 : 1];
+            state->type = active->profileStateType;
             const auto result = Script::Record("profile");
             return XR_FAILED(result) ? result : active->profileResult;
         }

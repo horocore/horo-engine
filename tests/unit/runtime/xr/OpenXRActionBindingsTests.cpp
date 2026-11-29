@@ -254,6 +254,15 @@ namespace {
             native.boundResult = XR_ERROR_SIZE_INSUFFICIENT;
             expected(fixture.owner.ApplyHaptic(session, route.role, Pulse), XRErrors::CapacityExceeded);
         }
+        SECTION("a malformed profile observation cannot authorize native output") {
+            REQUIRE(fixture.Create(std::span{&route, 1}).HasValue());
+            fixture.script.currentProfiles[0] = native.suggestedProfile;
+            native.boundCount = 1;
+            fixture.script.profileStateType = XR_TYPE_UNKNOWN;
+            const auto rejected = fixture.owner.ApplyHaptic(session, route.role, Pulse);
+            REQUIRE(rejected.HasError());
+            CHECK(rejected.ErrorValue().code.Value() == XRErrors::OperationInvalid.code.Value());
+        }
         CHECK(native.applies == 0);
         REQUIRE(fixture.owner.Close().HasValue());
     }
