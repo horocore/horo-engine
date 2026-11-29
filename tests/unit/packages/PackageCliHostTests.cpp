@@ -1009,7 +1009,8 @@ namespace {
         Unique,
         MissingObjectIdentity,
         DuplicateObject,
-        DuplicateAttachment
+        DuplicateAttachment,
+        DuplicateAttachmentAcrossObjects
     };
 
     enum class MigrationComposition {
@@ -1073,6 +1074,13 @@ namespace {
         std::vector objects{object};
         if (address == SceneMigrationAddress::DuplicateObject)
             objects.push_back(object);
+        if (address == SceneMigrationAddress::DuplicateAttachmentAcrossObjects) {
+            auto unrelated = behavior;
+            unrelated.typeId = Gameplay::BehaviorTypeId::Parse("game.tests.unrelated_behavior").Value();
+            SceneSource::SceneObjectSnapshot sibling{.id = {8}, .name = "Sibling"};
+            sibling.components.behaviors.push_back(std::move(unrelated));
+            objects.push_back(std::move(sibling));
+        }
         const auto children = WriteMigrationChildScenes(fixture, root, composition);
         const auto scene = SceneSource::EncodeSceneSource({.objects = objects, .childScenes = children});
         fixture.WriteScene("Migration.horoasset", sceneId, scene);
@@ -1141,7 +1149,7 @@ namespace {
         using enum MigrationComposition;
         const auto composition = GENERATE(Independent, Unresolved, Cyclic, Shared);
         using enum SceneMigrationAddress;
-        const auto address = GENERATE(Unique, MissingObjectIdentity, DuplicateObject, DuplicateAttachment);
+        const auto address = GENERATE(Unique, MissingObjectIdentity, DuplicateObject, DuplicateAttachment, DuplicateAttachmentAcrossObjects);
         const auto revisions = WriteBehaviorMigrationSources(fixture, oldType, composition, address);
         if (unreadable)
             fixture.WriteScene("Unreadable.horoasset", "10213243-5465-7687-98a9-bacbdcedfe0d", "{");
@@ -1189,7 +1197,7 @@ namespace {
             REQUIRE((ambiguity != error.diagnostics.end()) == (applies && address != Unique));
             if (ambiguity != error.diagnostics.end()) {
                 CHECK(ambiguity->location.source == "Assets/Migration.horoasset");
-                constexpr std::array addresses{"", "0", "7", "7/3"};
+                constexpr std::array addresses{"", "0", "7", "7/3", "8/3"};
                 CHECK(ambiguity->path == addresses[static_cast<std::size_t>(address)]);
             }
             const auto hasCompositionFinding = [&](std::string_view code, std::string_view source, std::string_view asset) {

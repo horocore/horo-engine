@@ -391,10 +391,10 @@ namespace Horo::Application::Internal {
         /** @brief Finds the first authored address that cannot identify one exact Scene edit. */
         std::optional<std::string> FindUnusableSceneAddress(const SceneSource::SceneSourceDocument &scene) {
             std::set<SceneSource::SceneObjectId> objects;
+            std::set<Gameplay::BehaviorInstanceId> attachments;
             for (const auto &object : scene.objects) {
                 if (!object.id.IsValid() || !objects.insert(object.id).second)
                     return std::to_string(object.id.value);
-                std::set<Gameplay::BehaviorInstanceId> attachments;
                 for (const auto &behavior : object.components.behaviors)
                     if (!attachments.insert(behavior.instanceId).second)
                         return std::to_string(object.id.value) + '/' + std::to_string(behavior.instanceId.value);

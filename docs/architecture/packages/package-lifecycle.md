@@ -421,8 +421,9 @@ wrong-type child Scene and Prefab sources alongside the confirmed attachments.
 It reports recursive child Scene links and cycles through nested and variant
 Prefab links from those same saved sources.
 Missing object identities and duplicate object or attachment identities make
-a Scene's edit addresses unusable. The preview reports the address and keeps matches
-from other readable sources.
+a Scene's edit addresses unusable. Attachment identities must be unique across
+the complete Scene. The preview reports the address and keeps matches from
+other readable sources.
 
 `horo-engine package apply-update` takes the same project and candidate options,
 plus `--approve` with the preview fingerprint and `--package-cache-root` with the
