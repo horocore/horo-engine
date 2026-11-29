@@ -335,6 +335,8 @@ namespace Horo::XR::OpenXRInternal {
             return Outcome::Failure(lane.ErrorValue());
         if (!active_ || sampling_ || !tracking_.request || syncSequence_ == 0 || tracking_.sampledSequence == syncSequence_)
             return Outcome::Failure(MakeError(XRErrors::OperationUnavailable));
+        if (auto identity = ValidateXRSession(session, owner_); identity.HasError())
+            return Outcome::Failure(identity.ErrorValue());
         tracking_.sampledSequence = syncSequence_;
         if (!time.runtimeSample.IsValid() || !time.simulation || !time.simulation->IsValid() || time.renderPrediction)
             return Outcome::Failure(MakeError(XRErrors::TimeDomainIncompatible));

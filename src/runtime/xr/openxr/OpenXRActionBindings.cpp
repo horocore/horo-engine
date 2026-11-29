@@ -488,7 +488,11 @@ namespace Horo::XR::OpenXRInternal {
             return lane;
         if (sampling_)
             return Result<void>::Failure(MakeError(XRErrors::OperationUnavailable, "OpenXR action sampling is in progress."));
-        // A failed resynchronization must not leave the previous unsampled state eligible.
+        if (!active_)
+            return Result<void>::Failure(MakeError(XRErrors::OperationUnavailable));
+        if (auto identity = ValidateXRSession(session, owner_); identity.HasError())
+            return identity;
+        // A failed resynchronization for this owner invalidates its previous unsampled state.
         sampledSequence_ = syncSequence_;
         tracking_.sampledSequence = syncSequence_;
         tracking_.gazeSequence = syncSequence_;

@@ -103,8 +103,16 @@ namespace {
         auto foreign = session;
         ++foreign.slot.generation;
         REQUIRE(fixture.owner.Sync(session).HasValue());
-        CHECK(fixture.owner.Sample(foreign, plan, devices).HasError());
-        REQUIRE(fixture.owner.Sync(session).HasValue());
+        SECTION("foreign sampling leaves the current synchronization eligible") {
+            const auto stale = fixture.owner.Sample(foreign, plan, devices);
+            REQUIRE(stale.HasError());
+            CHECK(stale.ErrorValue().code.Value() == XRErrors::IdentityStale.code.Value());
+        }
+        SECTION("foreign resynchronization leaves the current synchronization eligible") {
+            const auto stale = fixture.owner.Sync(foreign);
+            REQUIRE(stale.HasError());
+            CHECK(stale.ErrorValue().code.Value() == XRErrors::IdentityStale.code.Value());
+        }
         REQUIRE(fixture.owner.Sample(session, plan, devices).HasValue());
     }
 

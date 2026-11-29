@@ -405,6 +405,23 @@ namespace Horo::Tests::OpenXRAction {
         REQUIRE(fixture.actions.owner.Close().HasValue());
     }
 
+    TEST_CASE("OpenXR foreign pose requests preserve the current tracking opportunity", "[xr][native][poses]") {
+        TrackingFixture fixture;
+        REQUIRE(fixture.Prepare().HasValue());
+        fixture.Activate();
+        fixture.Sync();
+        const auto session = fixture.actions.session.Request().candidate;
+        auto foreign = session;
+        ++foreign.slot.generation;
+        const auto before = fixture.actions.session.script.calls.size();
+        const auto stale = fixture.actions.owner.ObservePoses(foreign, fixture.Time(), fixture.origin);
+        REQUIRE(stale.HasError());
+        CHECK(stale.ErrorValue().code.Value() == XRErrors::IdentityStale.code.Value());
+        CHECK(fixture.actions.session.script.calls.size() == before);
+        REQUIRE(fixture.actions.owner.ObservePoses(session, fixture.Time(), fixture.origin).HasValue());
+        CHECK(fixture.actions.owner.ObservePoses(session, fixture.Time(), fixture.origin).HasError());
+    }
+
     TEST_CASE("OpenXR native discovery rejects partial malformed stale and reentrant opportunities", "[xr][native][poses]") {
         TrackingFixture fixture;
         REQUIRE(fixture.Prepare().HasValue());

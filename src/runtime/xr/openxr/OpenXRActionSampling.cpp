@@ -169,7 +169,9 @@ namespace Horo::XR::OpenXRInternal {
             return Result<NativeScalarActionSamples>::Failure(lane.ErrorValue());
         if (!active_ || sampling_ || syncSequence_ == 0 || sampledSequence_ == syncSequence_)
             return Result<NativeScalarActionSamples>::Failure(MakeError(XRErrors::OperationUnavailable));
-        // One failed sampling opportunity cannot be retried later against the same synchronization.
+        if (auto identity = ValidateXRSession(session, owner_); identity.HasError())
+            return Result<NativeScalarActionSamples>::Failure(identity.ErrorValue());
+        // A failed attempt by the current owner cannot be retried against the same synchronization.
         sampledSequence_ = syncSequence_;
         // Snapshot bounded plan/device metadata before any foreign query can mutate caller-owned carriers.
         auto prepared = PrepareScalarPlan(plan, devices);
@@ -198,7 +200,6 @@ namespace Horo::XR::OpenXRInternal {
         }
         if (auto valid = session_->Validate(session); valid.HasError())
             return Result<NativeScalarActionSamples>::Failure(valid.ErrorValue());
-        sampledSequence_ = syncSequence_;
         return Result<NativeScalarActionSamples>::Success(result);
     }
 }  // namespace Horo::XR::OpenXRInternal
