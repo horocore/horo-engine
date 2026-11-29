@@ -403,6 +403,8 @@ session and workspace owner. Edit requires a fresh catalog and revalidates the
 target objects before staging the normal viewport review. Only the editor owner's
 explicit transition from the live Simulate scope can admit that candidate.
 Ordinary Edit publication and context revocation discard handoff eligibility.
+Revoking workspace commands also invalidates Scene proposal staging and approval
+already inside an authority callback, even after the viewport overlay has been removed.
 Planning uses the earlier of the admitted project deadline and the turn limit.
 Expiration stops cooperative inference and prevents review publication. Elapsed
 inference and tool inspection times remain available on terminal outcomes for

@@ -4,6 +4,7 @@
 #include "EditorSourcePresentation.h"
 
 #include <algorithm>
+#include <limits>
 
 namespace Horo::Editor {
     namespace {
@@ -237,6 +238,9 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::RevokeWorkspaceCommands */
     void EditorWorkspaceController::RevokeWorkspaceCommands() noexcept {
+        // Fence previews and approvals that are inside an authority callback with no visible review.
+        if (m_agentSceneReviewSerial != std::numeric_limits<std::uint64_t>::max())
+            ++m_agentSceneReviewSerial;
         if (m_agentSceneReview)
             m_agentSceneReview->lifetime.RequestCancellation();
         m_sourceCommandEndpoint.reset();

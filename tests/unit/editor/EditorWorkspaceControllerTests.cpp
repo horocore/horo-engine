@@ -758,6 +758,35 @@ namespace {
             CHECK_FALSE(controller.ViewModel().canUndo);
             CHECK(events.empty());
         }
+        SECTION("workspace command revocation during the final authority check prevents approval") {
+            REQUIRE(controller.ConfirmAgentSceneReviewImpact(preview.Value()).HasValue());
+            afterReviewRetirement = [&] { controller.RevokeWorkspaceCommands(); };
+            const auto denied = controller.ApproveAgentSceneReview(preview.Value());
+            REQUIRE(denied.HasError());
+            CHECK(denied.ErrorValue().code.Value() == SceneTransactionError(SceneTransactionFailure::Stale).code.Value());
+            CHECK_FALSE(controller.ViewModel().agentSceneReview);
+            CHECK(origin() == baseline);
+            CHECK(controller.ViewModel().objects.front().name == object.name);
+            CHECK_FALSE(controller.ViewModel().isDirty);
+            CHECK_FALSE(controller.ViewModel().canUndo);
+            CHECK(events.empty());
+        }
+        SECTION("workspace command revocation during authorization prevents staging") {
+            REQUIRE(controller.CancelAgentSceneReview(preview.Value()));
+            const auto beforeStage = controller.CurrentViewportSceneRevision();
+            const auto denied = controller.PreviewAgentSceneEdits(revision, updates, renames, proposal.Token(), [&] {
+                controller.RevokeWorkspaceCommands();
+                return true;
+            });
+            REQUIRE(denied.HasError());
+            CHECK(denied.ErrorValue().code.Value() == SceneTransactionError(SceneTransactionFailure::Stale).code.Value());
+            CHECK(controller.CurrentViewportSceneRevision() == beforeStage);
+            CHECK_FALSE(controller.ViewModel().agentSceneReview);
+            CHECK(controller.ViewportScene().instances.size() == 1);
+            CHECK(origin() == baseline);
+            CHECK_FALSE(controller.ViewModel().canUndo);
+            CHECK(events.empty());
+        }
         SECTION("viewport capture cancellation can withdraw a proposal before staging returns") {
             REQUIRE(controller.CancelAgentSceneReview(preview.Value()));
             const auto endpoint = controller.BindDebugCapture("scene-review-project", 1, &viewport).lock();

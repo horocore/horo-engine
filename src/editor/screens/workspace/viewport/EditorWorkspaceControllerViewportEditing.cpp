@@ -168,6 +168,7 @@ namespace Horo::Editor {
         using Output = Result<std::uint64_t>;
         if (cancellation.IsCancellationRequested())
             return Output::Failure(RejectReview(SceneTransactionFailure::Cancelled));
+        const auto initialReviewSerial = m_agentSceneReviewSerial;
         ReconcileAgentSceneReview();
         if (updates.size() > MaximumProposalObjects || renames.size() > MaximumProposalObjects - updates.size() ||
             lights.size() > MaximumProposalObjects - updates.size() - renames.size() ||
@@ -182,10 +183,11 @@ namespace Horo::Editor {
         if (cancellation.IsCancellationRequested())
             return Output::Failure(RejectReview(SceneTransactionFailure::Cancelled));
         const auto current = InspectSceneRevision();
-        if (current.HasError() || current.Value() != revision || !CanReviewAgentSceneEdits())
+        if (m_agentSceneReviewSerial != initialReviewSerial || current.HasError() || current.Value() != revision || !CanReviewAgentSceneEdits())
             return Output::Failure(RejectReview(SceneTransactionFailure::Stale));
+        // Reserve the last value for revoking the last admitted review.
         if (m_agentSceneReview || HasManualScenePreview(m_viewport.Current()) ||
-            m_agentSceneReviewSerial == std::numeric_limits<std::uint64_t>::max() ||
+            m_agentSceneReviewSerial >= std::numeric_limits<std::uint64_t>::max() - 1 ||
             revision.epoch == std::numeric_limits<std::uint64_t>::max())
             return Output::Failure(RejectReview(SceneTransactionFailure::Unauthorized));
         CancellationSource lifetime{cancellation};
