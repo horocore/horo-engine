@@ -2905,6 +2905,34 @@ class TestBuildCacheOptions:
     use_cache: bool = True
     jobs: int = 2
 
+
+def _build_configured_test_targets(build_directory: Path, targets: Sequence[str], jobs: int) -> int:
+    """Build named targets in this checkout's existing CMake test tree."""
+    try:
+        with heavy_build_lock(REPOSITORY_ROOT):
+            directory = build_directory.resolve()
+            if not (directory / "CTestTestfile.cmake").is_file():
+                raise ValueError("target testing requires a configured CTest directory")
+            cache = {}
+            for line in (directory / "CMakeCache.txt").read_text(encoding="utf-8").splitlines():
+                name, _, setting = line.partition(":")
+                if name in {"CMAKE_HOME_DIRECTORY", "CMAKE_CACHEFILE_DIR", "BUILD_TESTING"}:
+                    cache[name] = setting.partition("=")[2]
+            source = Path(cache.get("CMAKE_HOME_DIRECTORY", ""))
+            recorded_directory = Path(cache.get("CMAKE_CACHEFILE_DIR", ""))
+            if not source.is_absolute() or source.resolve() != REPOSITORY_ROOT.resolve():
+                raise ValueError("CMake cache belongs to a different source checkout")
+            if not recorded_directory.is_absolute() or recorded_directory.resolve() != directory:
+                raise ValueError("CMake cache belongs to a different build directory")
+            if not _cmake_enabled(cache.get("BUILD_TESTING", "")):
+                raise ValueError("CMake cache has BUILD_TESTING disabled")
+            command = build_command(directory, None, jobs=jobs)
+            return execute_subprocess([*command, "--target", *targets])
+    except (CacheError, OSError, ValueError) as error:
+        print(f"error: cannot build test targets in {build_directory}: {error}", file=sys.stderr)
+        return 2
+
+
 def run_tests(
     regex: str | None = None,
     exclude: str | None = None,
@@ -2919,9 +2947,15 @@ def run_tests(
     skip_build: bool = False,
     cache_options: TestBuildCacheOptions = TestBuildCacheOptions(),
     extra_cmake_args: Sequence[str] | None = None,
+    build_targets: Sequence[str] = (),
 ) -> int:
     """Build unless explicitly skipped, then execute CTest with optional filters."""
-    if skip_build:
+    if build_targets:
+        build_directory = build_directory.absolute()
+        build_code = _build_configured_test_targets(build_directory, build_targets, cache_options.jobs)
+        if build_code != 0:
+            return build_code
+    elif skip_build:
         if not (build_directory / "CTestTestfile.cmake").is_file():
             print(f"error: --skip-build requires a configured test directory: {build_directory}", file=sys.stderr)
             return 2
@@ -2943,7 +2977,7 @@ def run_tests(
             return build_code
 
     ctest_command = ["ctest", "--test-dir", str(build_directory), "--output-on-failure"]
-    if skip_build:
+    if skip_build or build_targets:
         ctest_command.append("--no-tests=error")
     if not gui:
         ctest_command.extend(["-LE", "gui"])
@@ -3462,6 +3496,13 @@ def _positive_jobs(value: str) -> int:
     return jobs
 
 
+def _test_target(value: str) -> str:
+    """Recognize a CMake target name rather than another build option."""
+    if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.+-]*", value):
+        raise argparse.ArgumentTypeError("expected a CMake target name")
+    return value
+
+
 def run_cache_prepare(parsed: argparse.Namespace) -> int:
     """Populate a new checkpoint from an isolated, pinned origin/main checkout."""
     if sys.platform == "win32":
@@ -3581,10 +3622,13 @@ def create_argument_parser() -> argparse.ArgumentParser:
     tst.add_argument("-R", "--regex-flag", dest="regex_opt", default=None, help="explicit regex filter option")
     tst.add_argument("-E", "--exclude", default=None, help="exclude tests matching regex")
     tst.add_argument("--gui", action="store_true", help="include interactive GUI test engine scenarios")
-    tst.add_argument("-B", "--dir", type=Path, default=DEFAULT_CI_BUILD_DIRECTORY, help="test build directory")
-    tst.add_argument("--type", default="Debug", choices=("Debug", "Release", "RelWithDebInfo"), help="CMake build type")
+    tst.add_argument("-B", "--dir", type=Path, help="test build directory (default: build/ci)")
+    tst.add_argument("--type", choices=("Debug", "Release", "RelWithDebInfo"), help="CMake build type (default: Debug)")
     tst.add_argument("--junit", type=Path, default=None, help="write CTest results to JUnit XML file")
-    tst.add_argument("--skip-build", action="store_true", help="run CTest against an already built test directory")
+    test_build_mode = tst.add_mutually_exclusive_group()
+    test_build_mode.add_argument("--skip-build", action="store_true", help="run CTest against an already built test directory")
+    test_build_mode.add_argument("--target", type=_test_target, action="append", default=[],
+                                 help="build a named target in the configured -B directory (repeatable, requires a test filter)")
     _add_compiler_cache_arguments(tst)
 
     # check command (CI Parity)
@@ -3772,12 +3816,18 @@ def _dispatch_command(parsed: argparse.Namespace, unparsed: Sequence[str], parse
     if parsed.command == "test":
         _require_no_unparsed(parser, unparsed)
         active_regex = parsed.regex_opt or parsed.regex
+        if parsed.target:
+            if parsed.dir is None or not active_regex:
+                parser.error("test --target requires an explicit -B directory and a test filter")
+            if any((parsed.type, parsed.compiler_launcher, parsed.msvc_debug_information_format,
+                    parsed.fetchcontent_base_dir, parsed.no_cache, parsed.cmake_arg)):
+                parser.error("test --target uses the existing CMake configuration and does not accept configure options")
         return run_tests(
             regex=active_regex,
             exclude=parsed.exclude,
             gui=parsed.gui,
-            build_directory=parsed.dir,
-            build_type=parsed.type,
+            build_directory=parsed.dir or DEFAULT_CI_BUILD_DIRECTORY,
+            build_type=parsed.type or "Debug",
             junit=parsed.junit,
             compiler_launcher=parsed.compiler_launcher,
             msvc_debug_information_format=parsed.msvc_debug_information_format,
@@ -3785,6 +3835,7 @@ def _dispatch_command(parsed: argparse.Namespace, unparsed: Sequence[str], parse
             skip_build=parsed.skip_build,
             cache_options=TestBuildCacheOptions(not parsed.no_cache, parsed.jobs),
             extra_cmake_args=parsed.cmake_arg,
+            build_targets=parsed.target,
         )
 
     if parsed.command == "check":

@@ -739,6 +739,84 @@ def test_skip_build_rejects_missing_test_configuration(
     assert "requires a configured test directory" in capsys.readouterr().err
 
 
+def _write_configured_test_cache(directory: Path, *, source: Path = REPOSITORY_ROOT,
+                                 recorded: Path | None = None, testing: str = "ON") -> None:
+    (directory / "CTestTestfile.cmake").touch()
+    (directory / "CMakeCache.txt").write_text(
+        f"CMAKE_HOME_DIRECTORY:INTERNAL={source.as_posix()}\n"
+        f"CMAKE_CACHEFILE_DIR:INTERNAL={(recorded or directory).as_posix()}\n"
+        f"BUILD_TESTING:BOOL={testing}\n",
+        encoding="utf-8",
+    )
+
+
+def test_target_test_builds_only_selected_targets_without_configuring(
+    subprocess_calls: list[list[str]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    directory = tmp_path / "warm build"
+    directory.mkdir()
+    _write_configured_test_cache(directory)
+    monkeypatch.chdir(tmp_path)
+    assert dev.main([
+        "test", "-B", directory.name, "--target", "HoroMcpEditorTestTests", "--target", "HoroEditorAgentTurnTests",
+        "-R", "^(HoroMcpEditorTestTests|HoroEditorAgentTurnTests)::", "-E", "Slow", "-j", "4",
+    ]) == 0
+    assert subprocess_calls == [
+        ["cmake", "--build", str(directory.resolve()), "--parallel", "4",
+         "--target", "HoroMcpEditorTestTests", "HoroEditorAgentTurnTests"],
+        ["ctest", "--test-dir", str(directory), "--output-on-failure", "--no-tests=error",
+         "-LE", "gui", "-R", "^(HoroMcpEditorTestTests|HoroEditorAgentTurnTests)::", "-E", "Slow"],
+    ]
+
+
+@pytest.mark.parametrize("invalid", ["unconfigured", "missing-cache", "wrong-source", "moved-build", "no-tests"])
+def test_target_test_rejects_ineligible_build_tree(
+    invalid: str, subprocess_calls: list[list[str]], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    if invalid == "missing-cache":
+        (tmp_path / "CTestTestfile.cmake").touch()
+    elif invalid != "unconfigured":
+        _write_configured_test_cache(
+            tmp_path,
+            source=tmp_path / "other-checkout" if invalid == "wrong-source" else REPOSITORY_ROOT,
+            recorded=tmp_path / "old-build" if invalid == "moved-build" else tmp_path,
+            testing="OFF" if invalid == "no-tests" else "ON",
+        )
+    assert dev.main(["test", "-B", str(tmp_path), "--target", "HoroTest", "-R", "^HoroTest::"]) == 2
+    assert subprocess_calls == []
+    assert "cannot build test targets" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("extra", [[], ["-R", "Bar"], ["--skip-build"], ["--target=--clean-first"]])
+def test_target_test_requires_explicit_warm_selection(extra: list[str], subprocess_calls: list[list[str]]) -> None:
+    with pytest.raises(SystemExit) as error:
+        dev.main(["test", "--target", "Foo", *extra])
+    assert error.value.code == 2
+    assert subprocess_calls == []
+
+
+def test_target_test_rejects_configure_options(subprocess_calls: list[list[str]], tmp_path: Path) -> None:
+    _write_configured_test_cache(tmp_path)
+    with pytest.raises(SystemExit) as error:
+        dev.main(["test", "-B", str(tmp_path), "--target", "Foo", "-R", "Foo::", "--type", "Release"])
+    assert error.value.code == 2
+    assert subprocess_calls == []
+
+
+def test_target_test_does_not_run_stale_binary_after_build_failure(monkeypatch, tmp_path: Path) -> None:
+    _write_configured_test_cache(tmp_path)
+    calls: list[list[str]] = []
+
+    def fail_build(command: Sequence[str], **_: object) -> int:
+        calls.append(list(command))
+        return 9
+
+    monkeypatch.setattr(dev, "execute_subprocess", fail_build)
+    assert dev.main(["test", "-B", str(tmp_path), "--target", "HoroTest", "-R", "^HoroTest::"]) == 9
+    assert len(calls) == 1
+    assert calls[0][:2] == ["cmake", "--build"]
+
+
 def test_main_help_command_and_empty_arguments(capsys: pytest.CaptureFixture[str]) -> None:
     assert dev.main([]) == 0
     out_empty = capsys.readouterr().out

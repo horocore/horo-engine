@@ -57,6 +57,19 @@ configure external telemetry exporters or probe collectors/dashboard services.
 `.env.local` remains available for optional developer tools such as Sonar token
 resolution; launching the editor does not require it.
 
+## Focused local tests
+
+Reuse an existing CMake build directory configured for this checkout with
+`BUILD_TESTING=ON`. Repeat `--target` to rebuild multiple test targets, then
+select their CTest cases with `-R`.
+
+```bash
+python3 scripts/dev.py test -B build/windows-msvc -j 4 --target HoroMcpEditorTestTests --target HoroEditorAgentTurnTests -R '^(HoroMcpEditorTestTests|HoroEditorAgentTurnTests)::'
+```
+
+The command keeps the cached configuration and lets CMake regenerate when
+its inputs change. CTest fails if the filter matches zero tests.
+
 ## Local quality preflight
 
 Run Sonar IDE, CLI secrets and Codacy against one worktree change selection:
