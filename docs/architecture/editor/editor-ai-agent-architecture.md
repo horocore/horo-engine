@@ -1716,7 +1716,9 @@ The LLM should choose strategy; the editor tool should execute the strategy.
   Camera-only context skips authored transform lookup. When transforms are
   requested, the workspace resolves the bounded selection in one pass over the
   authored objects, preserves selection order, and revokes the snapshot when
-  the selection changes.
+  the selection changes. The workspace revokes existing numeric evidence before
+  notifying the renderer of retired image captures. New viewport evidence
+  requires the displayed projection to match the current authored Scene revision.
 - Viewport raycasts and neighborhood queries run through existing editor query
   services and must respect editor frame budget.
 - Agent-driven debug captures must be bounded by explicit target, time range,

@@ -1126,10 +1126,15 @@ namespace {
         REQUIRE(viewport.current());
 
         SECTION("camera navigation invalidates the previous approved pixels") {
+            const auto numeric = workspace.CaptureAgentViewport(AgentViewportComponents::None);
+            REQUIRE(numeric);
+            bool retiredBeforeRenderer = false;
+            viewport.onCancel = [&] { retiredBeforeRenderer = numeric->lifetime.IsCancellationRequested(); };
             EditorWorkspaceViewCommandData navigate;
             navigate.command = EditorWorkspaceViewCommand::NavigateViewport;
             navigate.viewportNavigationPayload = EditorViewportNavigationDelta{.yawRadians = 0.2F};
             controller.ProcessCommand(navigate);
+            CHECK(retiredBeforeRenderer);
             REQUIRE(endpoint->readImageSource());
             CHECK(endpoint->readImageSource() != source);
         }
@@ -1139,10 +1144,20 @@ namespace {
             CHECK(endpoint->readImageSource()->width == 800);
         }
         SECTION("an authored Scene edit changes the observed projection") {
+            const auto numeric = workspace.CaptureAgentViewport(AgentViewportComponents::None);
+            REQUIRE(numeric);
+            bool retiredBeforeRenderer = false;
+            bool capturedDuringProjectionChange = false;
+            viewport.onCancel = [&] {
+                retiredBeforeRenderer = numeric->lifetime.IsCancellationRequested();
+                capturedDuringProjectionChange = workspace.CaptureAgentViewport(AgentViewportComponents::None).has_value();
+            };
             EditorWorkspaceViewCommandData create;
             create.command = EditorWorkspaceViewCommand::CreatePrimitive;
             create.primitivePayload = Runtime::PrimitiveId{"primitive.mesh.box"};
             controller.ProcessCommand(create);
+            CHECK(retiredBeforeRenderer);
+            CHECK_FALSE(capturedDuringProjectionChange);
             REQUIRE(endpoint->readImageSource());
             CHECK(endpoint->readImageSource()->sceneRevision != source->sceneRevision);
         }
