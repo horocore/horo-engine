@@ -229,7 +229,7 @@ namespace Horo::Application::Internal {
             descriptor.timeout = {.defaultMilliseconds = 120'000, .maximumMilliseconds = 120'000};
             descriptor.sideEffects = propose ? Cli::CliSideEffectPolicy::MutatesState : Cli::CliSideEffectPolicy::ReadsState;
             descriptor.options.push_back({.name = "session",
-                                          .summary = "Session ID displayed by the Editor Workspace Commands panel.",
+                                          .summary = "Session ID displayed by the Editor MCP Commands panel.",
                                           .valueKind = Cli::CliOptionValueKind::String,
                                           .required = true});
             descriptor.options.push_back({.name = "arguments",

@@ -28,8 +28,7 @@ namespace Horo::Application::Internal {
         const ErrorCodeDescriptor Rejected{.domain = ErrorDomainId{"horo.workspace.local"},
                                            .code = ErrorCode{"workspace.local.request_rejected"},
                                            .defaultSeverity = ErrorSeverity::Error,
-                                           .summary =
-                                               "The live Editor rejected the workspace request. Check the Workspace Commands panel."};
+                                           .summary = "The live Editor rejected the workspace request. Check the MCP Commands panel."};
     }  // namespace WorkspaceLiveErrors
 
     namespace {

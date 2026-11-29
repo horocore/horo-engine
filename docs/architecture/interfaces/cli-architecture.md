@@ -32,7 +32,7 @@ Normative decision: [ADR-019: CLI Host, Command Ownership, Adapter Equivalence a
 
 ### Live Editor authoring
 
-On Windows, the Workspace Commands panel can enable a local terminal session
+On Windows, the MCP Commands panel can enable a local terminal session
 for the current project. Keep the panel visible while using the terminal. Copy
 its session ID and pass it explicitly to
 `horo-engine workspace scene --session <id> --output json`. The result contains
@@ -43,14 +43,14 @@ project on disk.
 
 `horo-engine workspace propose --session <id> --arguments <json>` accepts
 the existing `scene.propose_edits` arguments, including the exact revision
-returned by the read. The Workspace Commands panel approves the request on
+returned by the read. The MCP Commands panel approves the request on
 the Editor lane. The resulting viewport review still requires the operator's
 Apply action and uses the normal Scene undo transaction. An operation result
 is the staged review ID. The JSON CLI envelope carries the bounded Editor
 response as a JSON string in `result.result`.
 
 The transport is a local message pipe restricted to the Editor's Windows user.
-It is published only while the operator-enabled Workspace Commands session is
+It is published only while the operator-enabled MCP Commands session is
 active. The terminal cannot approve a request or save the document through
 this route.
 
