@@ -33,13 +33,13 @@ Normative decision: [ADR-019: CLI Host, Command Ownership, Adapter Equivalence a
 ### Live Editor authoring
 
 On Windows, the MCP Commands panel can enable a local terminal session
-for the current project. Keep the panel visible while using the terminal. Copy
-its session ID and pass it explicitly to
+for the current project. Copy its session ID and pass it explicitly to
 `horo-engine workspace scene --session <id> --output json`. The result contains
 the current unsaved revision, dirty state and a bounded page of authored
 transforms. Continue with the returned revision and `nextOffset` in
 `--arguments`. A stale scene or a closed session fails without opening the
-project on disk.
+project on disk. Reads continue while the panel is hidden. Return to the panel
+to view and decide a pending proposal.
 
 `horo-engine workspace propose --session <id> --arguments <json>` accepts
 the existing `scene.propose_edits` arguments, including the exact revision

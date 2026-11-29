@@ -2096,7 +2096,7 @@ namespace Horo::Editor {
             Runtime::RuntimeSceneService *scene;
             std::shared_ptr<const Application::INetworkDebuggerQuery> network;
             std::shared_ptr<Application::Internal::EditorMountedWorldViewport> mountedViewport;
-            const std::function<void()> &pollLocalAgent;
+            const std::function<void()> &pollWorkspaceClients;
         };
 
 #if defined(HORO_HAS_OPENXR_VULKAN_HOST)
@@ -3044,8 +3044,7 @@ namespace Horo::Editor {
                     return console;
                 p_->modalHost.OnUpdate(deltaSeconds);
                 screenHost_->OnUpdate(deltaSeconds);
-                if (authorities_.pollLocalAgent)
-                    authorities_.pollLocalAgent();
+                authorities_.pollWorkspaceClients();
                 // Independent owner pumping continues after modal closure or project route departure.
                 static_cast<void>(authorities_.packages->Pump(Packages::PackageActivationBoundary::Running));
                 authorities_.navigation->Pump();
@@ -4385,7 +4384,7 @@ namespace Horo::Editor {
             std::optional<UpdateExperienceSession> &updateSession;
             std::shared_ptr<const Application::INetworkDebuggerQuery> network;
             std::shared_ptr<Application::Internal::EditorMountedWorldViewport> mountedViewport;
-            const std::function<void()> &pollLocalAgent;
+            const std::function<void()> &pollWorkspaceClients;
 
             /** @brief Transfers the sole Scene/UI participants into the RuntimeHost and retains every borrowed authority through shutdown.
              */
@@ -4414,7 +4413,7 @@ namespace Horo::Editor {
                                                                rendererRestart, clock,
                                                                EditorRuntimeAuthorities{nullptr, packages, &navigationBakes,
                                                                                         runtimeSources.Value(), sceneInspection, network,
-                                                                                        mountedViewport, pollLocalAgent});
+                                                                                        mountedViewport, pollWorkspaceClients});
                 participant->BindHost(*runtime);
                 EditorRuntimeParticipant *pacingParticipant = participant.get();
                 Result<void> startup = runtime->AddParticipant(std::move(participant));
@@ -4678,7 +4677,8 @@ namespace Horo::Editor {
                                                                    .query = navigationBakeAccess.overlays};
             EditorMcpWorkspaceHost workspaceCommands{Platform::CreateNativeSecureRandomSource()};
             WorkspacePanelRegistry workspacePanelRegistry;
-            workspacePanelRegistry.RegisterPanel(MakeEditorMcpCommandPanel(workspaceCommands));
+            const auto commandPanel = MakeEditorMcpCommandPanel(workspaceCommands);
+            workspacePanelRegistry.RegisterPanel(commandPanel);
             RegisterInspectionWorkspacePanels(workspacePanelRegistry, p.presentation.renderFrontend, workspaceCommands);
             RegisterNavigationWorkspacePanel(workspacePanelRegistry, navigationBakeAccess, p.modalHost);
             auto localAgent = EditorLocalAgentPanelHost{};
@@ -4844,8 +4844,14 @@ namespace Horo::Editor {
             screenHost.Services().Register<Application::NetworkDebuggerService>(*networkDebugger);
             screenHost.Services().RegisterConst<Application::INetworkDebuggerQuery>(*networkDebugger);
             screenHost.Services().Register<Application::INetworkDebuggerControl>(*networkDebugger);
-            EditorRuntimeSession session{p,        screenHost,      viewportSceneState, settingsSnapshot, liveGui,         clock,
-                                         packages, navigationBakes, updateSession,      networkDebugger,  mountedViewport, localAgent.poll};
+            const std::function<void()> pollWorkspaceClients = [&] {
+                commandPanel->Pump();
+                if (localAgent.poll)
+                    localAgent.poll();
+            };
+            EditorRuntimeSession
+                session{p,        screenHost,      viewportSceneState, settingsSnapshot, liveGui,         clock,
+                        packages, navigationBakes, updateSession,      networkDebugger,  mountedViewport, pollWorkspaceClients};
             return session.Run(std::move(createdRuntime).Value(), std::move(runtimeScene), std::move(preparedUi->paint));
         }
     }  // namespace

@@ -64,9 +64,9 @@ namespace Horo::Editor {
         };
 
         /** @brief Authenticated, editor-local client and explicit per-request approval surface. */
-        class CommandPanel final : public IWorkspacePanel {
+        class CommandPanel final : public EditorMcpCommandPanel {
         public:
-            explicit CommandPanel(EditorMcpWorkspaceHost &host) : IWorkspacePanel("workspace.mcp_commands"), host_(host) {}
+            explicit CommandPanel(EditorMcpWorkspaceHost &host) : EditorMcpCommandPanel("workspace.mcp_commands"), host_(host) {}
 
             std::string GetId() const override {
                 return "horo.mcp_commands";
@@ -98,7 +98,17 @@ namespace Horo::Editor {
 
             void OnPresentationHidden(EditorWorkspaceViewCommandData &) override {
                 inputFocus_.Reset();
-                Decide(false);
+                if (!external_)
+                    Decide(false);
+            }
+
+            void Pump() override {
+                if (client_ && !client_->Session().IsValid())
+                    CloseClient();
+                if (client_) {
+                    PumpExternal();
+                    PollOperation();
+                }
             }
 
             void DrawIcon(ImDrawList *draw, const ImVec2 &p, const ImVec2 &size, const ImU32 color) override {
@@ -115,13 +125,9 @@ namespace Horo::Editor {
                            const EditorGuiContext &context) override {
                 ImGui::BeginChild("##McpCommands", size, false, ImGuiWindowFlags_NoSavedSettings);
                 const auto &locale = context.localization;
-                if (client_ && !client_->Session().IsValid())
-                    CloseClient();
                 ImGui::TextUnformatted(LocalizedText(locale, "project").c_str());
                 Describe(context, project_);
                 if (client_) {
-                    PumpExternal();
-                    PollOperation();
                     DrawSession(context);
                 } else {
                     for (const auto &pack : Packs)
@@ -428,7 +434,7 @@ namespace Horo::Editor {
     }  // namespace
 
     /** @copydoc MakeEditorMcpCommandPanel */
-    std::shared_ptr<IWorkspacePanel> MakeEditorMcpCommandPanel(EditorMcpWorkspaceHost &host) {
+    std::shared_ptr<EditorMcpCommandPanel> MakeEditorMcpCommandPanel(EditorMcpWorkspaceHost &host) {
         return std::make_shared<CommandPanel>(host);
     }
 }  // namespace Horo::Editor

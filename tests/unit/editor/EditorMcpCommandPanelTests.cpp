@@ -26,7 +26,7 @@ namespace {
         std::vector<std::string> presented;
         std::shared_ptr<const EditorSourceCommandEndpoint> source;
         EditorMcpWorkspaceHost host{std::make_shared<Mcp::Test::Entropy>()};
-        std::shared_ptr<IWorkspacePanel> panel{MakeEditorMcpCommandPanel(host)};
+        std::shared_ptr<EditorMcpCommandPanel> panel{MakeEditorMcpCommandPanel(host)};
 
         explicit CommandPanelFixture(const std::string &locale, EditorWorkspaceController *workspace = nullptr) {
             ImGui::GetIO().IniFilename = nullptr;
@@ -59,8 +59,13 @@ namespace {
             panel->OnDetach();
         }
 
-        std::string Draw(const bool capture = false) {
+        void Tick() {
             REQUIRE(host.PumpWorkspaceCommands().HasValue());
+            panel->Pump();
+        }
+
+        std::string Draw(const bool capture = false) {
+            Tick();
             gui.imgui.BeginFrame();
             ImGui::SetNextWindowPos({0, 0});
             ImGui::SetNextWindowSize({420, 700});
@@ -134,6 +139,7 @@ namespace {
 #if defined(HORO_TEST_WORKSPACE_CLI)
     namespace {
         using Json = nlohmann::json;
+        using CliJob = std::future<std::pair<Result<ExternalProcessResult>, std::string>>;
 
         /** @brief Starts the real terminal executable on a separate lane while the editor pumps frames. */
         auto InvokeWorkspaceCli(std::vector<std::string> arguments) {
@@ -154,17 +160,29 @@ namespace {
             });
         }
 
-        /** @brief Drives GUI frames until a bounded native invocation finishes. */
-        Json ReadWorkspaceCliResult(CommandPanelFixture &fixture, std::future<std::pair<Result<ExternalProcessResult>, std::string>> &job) {
+        /** @brief Drives owner updates without drawing the panel until the native invocation finishes. */
+        Json FinishWorkspaceCli(CommandPanelFixture &fixture, CliJob &job, const int expectedExit = 0) {
             while (job.wait_for(std::chrono::milliseconds(10)) != std::future_status::ready)
-                fixture.Draw();
+                fixture.Tick();
             const auto [process, output] = job.get();
             INFO(output);
-            INFO(fixture.Draw(true));
             REQUIRE(process.HasValue());
-            REQUIRE(process.Value().exitCode == 0);
-            const auto envelope = Json::parse(output);
-            return Json::parse(envelope.at("result").at("result").get<std::string>());
+            REQUIRE(process.Value().exitCode == expectedExit);
+            fixture.Tick();
+            return Json::parse(output);
+        }
+
+        /** @brief Extracts the response carried by the existing scalar CLI envelope. */
+        Json ReadWorkspaceCliResult(CommandPanelFixture &fixture, CliJob &job) {
+            return Json::parse(FinishWorkspaceCli(fixture, job).at("result").at("result").get<std::string>());
+        }
+
+        /** @brief Waits for an actual GUI approval prompt before exercising a decision. */
+        bool WaitForReview(CommandPanelFixture &fixture, CliJob &job) {
+            while (job.wait_for(std::chrono::milliseconds(10)) != std::future_status::ready)
+                if (fixture.Draw(true).find("CLI review") != std::string::npos)
+                    return true;
+            return false;
         }
     }  // namespace
 
@@ -196,6 +214,7 @@ namespace {
         const std::regex addressPattern{"[0-9a-f]{32}"};
         std::smatch address;
         REQUIRE(std::regex_search(visible, address, addressPattern));
+        fixture.panel->OnPresentationHidden(fixture.command);
         auto read = InvokeWorkspaceCli({"workspace", "scene", "--session", address.str(), "--output", "json"});
         const auto snapshot = ReadWorkspaceCliResult(fixture, read);
         CHECK(snapshot.at("dirty") == true);
@@ -205,33 +224,61 @@ namespace {
         synchronizeViewport(2);
 
         const Json draft{{"scene", snapshot.at("scene")}, {"renames", {{{"object", original.id.value}, {"name", "CLI review"}}}}};
-        auto propose =
-            InvokeWorkspaceCli({"workspace", "propose", "--session", address.str(), "--arguments", draft.dump(), "--output", "json"});
-        bool reviewVisible{};
-        while (propose.wait_for(std::chrono::milliseconds(10)) != std::future_status::ready) {
-            if (fixture.Draw(true).find("CLI review") != std::string::npos) {
-                reviewVisible = true;
-                break;
-            }
-        }
-        REQUIRE(reviewVisible);
+        auto propose = InvokeWorkspaceCli(
+            {"workspace", "propose", "--session", address.str(), "--arguments", draft.dump(), "--timeout-ms", "4000", "--output", "json"});
+        REQUIRE(WaitForReview(fixture, propose));
         CHECK_FALSE(workspace.ViewModel().agentSceneReview);
-        fixture.Activate("###approve");
-        const auto response = ReadWorkspaceCliResult(fixture, propose);
-        REQUIRE(workspace.ViewModel().agentSceneReview);
-        const auto review = workspace.ViewModel().agentSceneReview->id;
-        CHECK(response.at("reviewId") == std::to_string(review));
-        CHECK(workspace.ViewModel().objects.front().name == original.name);
+        SECTION("A hidden panel retains exact review and the operator can reject it") {
+            fixture.panel->OnPresentationHidden(fixture.command);
+            fixture.Tick();
+            CHECK(fixture.Draw(true).find("CLI review") != std::string::npos);
+            fixture.Activate("###deny");
+            CHECK(FinishWorkspaceCli(fixture, propose, 5).at("error").at("code") == "workspace.local.request_rejected");
+            CHECK_FALSE(workspace.ViewModel().agentSceneReview);
+        }
+        SECTION("A proposal cannot apply to a newer authored revision") {
+            auto changed = edited;
+            changed.translation.x += 1.0F;
+            workspace.ProcessCommand(
+                {.command = EditorWorkspaceViewCommand::CommitObjectTransform, .objectPayload = original.id, .transformPayload = changed});
+            synchronizeViewport(3);
+            fixture.Activate("###approve");
+            CHECK(FinishWorkspaceCli(fixture, propose, 5).at("error").at("code") == "workspace.local.request_rejected");
+            CHECK_FALSE(workspace.ViewModel().agentSceneReview);
+            CHECK(workspace.ViewModel().objects.front().localTransform == changed);
+        }
+        SECTION("Detaching the project retires the pending request and listener") {
+            fixture.panel->OnDetach();
+            CHECK(FinishWorkspaceCli(fixture, propose, 5).at("status") == "failed");
+            auto closed = InvokeWorkspaceCli({"workspace", "scene", "--session", address.str(), "--output", "json"});
+            CHECK(FinishWorkspaceCli(fixture, closed, 5).at("error").at("code") == "workspace.local.unavailable");
+            CHECK_FALSE(workspace.ViewModel().agentSceneReview);
+        }
+        SECTION("An expired terminal request withdraws its approval without retiring the session") {
+            CHECK(FinishWorkspaceCli(fixture, propose, 8).at("error").at("code") == "cli.execution_timed_out");
+            CHECK(fixture.Draw(true).find("Approve once") == std::string::npos);
+            CHECK_FALSE(workspace.ViewModel().agentSceneReview);
+            auto reconnect = InvokeWorkspaceCli({"workspace", "scene", "--session", address.str(), "--output", "json"});
+            CHECK(ReadWorkspaceCliResult(fixture, reconnect).at("scene") == snapshot.at("scene"));
+        }
+        SECTION("GUI approval and Apply produce a single undoable edit") {
+            fixture.Activate("###approve");
+            const auto response = ReadWorkspaceCliResult(fixture, propose);
+            REQUIRE(workspace.ViewModel().agentSceneReview);
+            const auto review = workspace.ViewModel().agentSceneReview->id;
+            CHECK(response.at("reviewId") == std::to_string(review));
+            CHECK(workspace.ViewModel().objects.front().name == original.name);
 
-        EditorWorkspaceViewCommandData apply;
-        apply.command = EditorWorkspaceViewCommand::ResolveAgentSceneReview;
-        apply.agentSceneReviewDecision = {review, EditorWorkspaceViewCommandData::AgentSceneReviewDecision::Action::Apply};
-        workspace.ProcessCommand(apply);
-        CHECK(workspace.ViewModel().objects.front().name == "CLI review");
-        workspace.ProcessCommand({.command = EditorWorkspaceViewCommand::UndoScene});
-        CHECK(workspace.ViewModel().objects.front().name == original.name);
-        CHECK(workspace.ViewModel().objects.front().localTransform == edited);
-        CHECK(workspace.ViewModel().isDirty);
+            EditorWorkspaceViewCommandData apply;
+            apply.command = EditorWorkspaceViewCommand::ResolveAgentSceneReview;
+            apply.agentSceneReviewDecision = {review, EditorWorkspaceViewCommandData::AgentSceneReviewDecision::Action::Apply};
+            workspace.ProcessCommand(apply);
+            CHECK(workspace.ViewModel().objects.front().name == "CLI review");
+            workspace.ProcessCommand({.command = EditorWorkspaceViewCommand::UndoScene});
+            CHECK(workspace.ViewModel().objects.front().name == original.name);
+            CHECK(workspace.ViewModel().objects.front().localTransform == edited);
+            CHECK(workspace.ViewModel().isDirty);
+        }
     }
 #endif
 }  // namespace
