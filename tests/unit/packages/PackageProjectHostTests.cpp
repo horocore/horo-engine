@@ -1189,6 +1189,29 @@ namespace {
         CHECK(prefabTarget.attachment == behavior.instanceId);
         CHECK(prefabTarget.migration == claims.front());
 
+        const auto sceneDraft = PreparePackageBehaviorMigrationDocument(sources.files, sources.context, std::span{impact.Value()}.first(1));
+        REQUIRE(sceneDraft.HasValue());
+        auto expectedSceneObject = object;
+        expectedSceneObject.components.behaviors.front().typeId = newType;
+        CHECK(sceneDraft.Value().replacement == SceneSource::EncodeSceneSource({.objects = std::span{&expectedSceneObject, 1}}));
+        CHECK(sceneDraft.Value().sourceRevision == sceneTarget.sourceRevision);
+        const auto prefabDraft = PreparePackageBehaviorMigrationDocument(sources.files, sources.context, {&prefabTarget, 1});
+        REQUIRE(prefabDraft.HasValue());
+        auto expectedPrefabData = prefab.Value().Data();
+        expectedPrefabData.objects.front().behaviors.front().typeId = newType;
+        REQUIRE(prefabDraft.Value().replacement ==
+                Prefab::PrefabDocument::Create(std::move(expectedPrefabData), Prefab::PrefabLimitProfile::Create({}).Value())
+                    .Value().SerializeCanonical().Value());
+        CHECK(*sources.files.SourceText(sceneTarget.assetPath, sources.context, {}).Value().text == scene);
+        CHECK(*sources.files.SourceText(prefabTarget.assetPath, sources.context, {}).Value().text == prefabBytes.Value());
+        const std::array duplicate{sceneTarget, sceneTarget};
+        CHECK(PreparePackageBehaviorMigrationDocument(sources.files, sources.context, duplicate).HasError());
+        auto staleTarget = sceneTarget;
+        staleTarget.sourceRevision = "different source version";
+        const auto staleDraft = PreparePackageBehaviorMigrationDocument(sources.files, sources.context, {&staleTarget, 1});
+        REQUIRE(staleDraft.HasError());
+        CHECK(staleDraft.ErrorValue().code.Value() == "packages.host.behavior_migration_source_stale");
+
         const auto limited = InspectPackageBehaviorMigrations(*assets, sources.files, sources.context, claims, 1);
         REQUIRE(limited.HasError());
         CHECK(limited.ErrorValue().code.Value() == "packages.host.behavior_migration_impact_limit");

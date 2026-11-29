@@ -426,6 +426,11 @@ Missing object identities and duplicate object or attachment identities make
 a Scene's edit addresses unusable. Attachment identities must be unique across
 the complete Scene. The preview reports the address and keeps matches from
 other readable sources.
+For a complete review, the host reopens each affected source at the observed
+revision and prepares a detached replacement with the changed behavior types.
+The current writer requires an unchanged canonical round trip so it cannot
+drop source fields it does not own. It leaves project files untouched. Applying
+the replacement still requires live provider admission and a project transaction.
 
 `horo-engine package apply-update` takes the same project and candidate options,
 plus `--approve` with the preview fingerprint and `--package-cache-root` with the

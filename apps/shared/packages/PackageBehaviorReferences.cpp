@@ -76,6 +76,7 @@ namespace Horo::Application::Internal {
         struct SavedBehaviorSource final {
             Assets::AssetId asset;
             std::string revision;
+            PackageBehaviorSourceKind kind;
         };
 
         /** @brief Bounded matches from the same captured Scene and Prefab bytes. */
@@ -493,8 +494,10 @@ namespace Horo::Application::Internal {
             const auto before = scan.behaviors.size();
             auto inspected = record.type.Value() == SceneAssetType ? InspectScene(scan, review, record, *source.Value().text)
                                                                    : InspectPrefab(scan, review, record, *source.Value().text, limits);
-            if (inspected.HasValue() && scan.behaviors.size() != before)
-                scan.behaviorSources.emplace(path, SavedBehaviorSource{record.id, source.Value().revision});
+            if (inspected.HasValue() && scan.behaviors.size() != before) {
+                const auto kind = record.type.Value() == SceneAssetType ? PackageBehaviorSourceKind::Scene : PackageBehaviorSourceKind::Prefab;
+                scan.behaviorSources.emplace(path, SavedBehaviorSource{record.id, source.Value().revision, kind});
+            }
             return inspected;
         }
 
@@ -919,6 +922,94 @@ namespace Horo::Application::Internal {
         return std::move(scan.failures).Finish(std::move(diagnostics));
     }
 
+    namespace {
+        /** @brief Checks one captured attachment before changing only its type identity. */
+        bool RetypeAttachment(std::span<Gameplay::BehaviorComponent> behaviors, const PackageBehaviorMigrationTarget &target) {
+            const auto found = std::ranges::find(behaviors, target.attachment, &Gameplay::BehaviorComponent::instanceId);
+            if (found == behaviors.end() || found->typeId != target.migration.previous)
+                return false;
+            found->typeId = target.migration.candidate;
+            return true;
+        }
+
+        /** @brief Preserves every canonical Scene field, including child and prefab references. */
+        Result<std::string> DraftSceneBehaviorEdit(std::string_view bytes, std::span<const PackageBehaviorMigrationTarget> targets) {
+            using Draft = Result<std::string>;
+            const auto &path = targets.front().assetPath;
+            auto source = SceneSource::DecodeSceneSourceWithChildReferences(bytes);
+            if (source.HasError())
+                return Draft::Failure(source.ErrorValue());
+            auto scene = std::move(source).Value();
+            const SceneSource::SceneSourceView view{scene.objects, scene.prefabInstances, scene.childScenes};
+            if (!scene.unsupportedComponentOwners.empty() || SceneSource::EncodeSceneSource(view) != bytes)
+                return Draft::Failure(ReferenceError("packages.host.behavior_migration_source_requires_preservation", path));
+            if (FindUnusableSceneAddress(scene))
+                return Draft::Failure(ReferenceError("packages.host.behavior_migration_address_unusable", path));
+            for (const auto &target : targets) {
+                const auto object = std::ranges::find(scene.objects, SceneSource::SceneObjectId{target.object}, &SceneSource::SceneObjectSnapshot::id);
+                if (object == scene.objects.end() || !RetypeAttachment(object->components.behaviors, target))
+                    return Draft::Failure(ReferenceError("packages.host.behavior_migration_address_unusable", path));
+            }
+            return Draft::Success(SceneSource::EncodeSceneSource(view));
+        }
+
+        /** @brief Stages a prefab edit through its owning schema, identity and canonical writer. */
+        Result<std::string> DraftPrefabBehaviorEdit(std::string_view bytes, std::span<const PackageBehaviorMigrationTarget> targets) {
+            using Draft = Result<std::string>;
+            const auto &first = targets.front();
+            const auto limits = Prefab::PrefabLimitProfile::Create({});
+            if (limits.HasError())
+                return Draft::Failure(limits.ErrorValue());
+            const auto source = Prefab::PrefabDocument::Parse(bytes, limits.Value());
+            if (source.HasError())
+                return Draft::Failure(source.ErrorValue());
+            if (source.Value().Data().assetId != first.asset)
+                return Draft::Failure(ReferenceError("packages.host.prefab_reference_identity_mismatch", first.assetPath));
+            const auto canonical = source.Value().SerializeCanonical();
+            if (canonical.HasError())
+                return Draft::Failure(canonical.ErrorValue());
+            if (canonical.Value() != bytes)
+                return Draft::Failure(ReferenceError("packages.host.behavior_migration_source_requires_preservation", first.assetPath));
+            auto data = source.Value().Data();
+            for (const auto &target : targets) {
+                const auto object = std::ranges::find(data.objects, target.object, [](const auto &entry) { return entry.localId.value; });
+                if (object == data.objects.end() || !RetypeAttachment(object->behaviors, target))
+                    return Draft::Failure(ReferenceError("packages.host.behavior_migration_address_unusable", first.assetPath));
+            }
+            auto draft = Prefab::PrefabDocument::Create(std::move(data), limits.Value());
+            return draft.HasError() ? Draft::Failure(draft.ErrorValue()) : draft.Value().SerializeCanonical();
+        }
+    }  // namespace
+
+    /** @copydoc PreparePackageBehaviorMigrationDocument */
+    Result<PackageBehaviorMigrationDraft> PreparePackageBehaviorMigrationDocument(
+        const Platform::IProjectReadFiles &files, const Platform::ProjectReadContext &context,
+        std::span<const PackageBehaviorMigrationTarget> targets) {
+        using Draft = Result<PackageBehaviorMigrationDraft>;
+        if (targets.empty() || targets.size() > MaximumBehaviorReferences)
+            return Draft::Failure(ReferenceError("packages.host.behavior_migration_impact_limit"));
+        const auto &first = targets.front();
+        if (std::ranges::any_of(targets, [&](const auto &target) {
+                return target.asset != first.asset || target.assetPath != first.assetPath ||
+                       target.sourceRevision != first.sourceRevision || target.sourceKind != first.sourceKind;
+            }))
+            return Draft::Failure(ReferenceError("packages.host.behavior_migration_source_stale", first.assetPath));
+        const auto source = files.SourceText(first.assetPath, context, {});
+        if (source.HasError())
+            return Draft::Failure(source.ErrorValue());
+        if (source.Value().revision != first.sourceRevision || source.Value().path != first.assetPath || !source.Value().text)
+            return Draft::Failure(ReferenceError("packages.host.behavior_migration_source_stale", first.assetPath));
+        auto bytes = first.sourceKind == PackageBehaviorSourceKind::Scene ? DraftSceneBehaviorEdit(*source.Value().text, targets)
+                                                                         : DraftPrefabBehaviorEdit(*source.Value().text, targets);
+        if (bytes.HasError())
+            return Draft::Failure(bytes.ErrorValue());
+        if (bytes.Value().size() > Platform::ProjectSourceReadLimits{}.maximumFileBytes)
+            return Draft::Failure(ReferenceError("packages.host.behavior_migration_impact_limit", first.assetPath));
+        if (const auto current = Platform::CheckProjectReadContext(context); current.HasError())
+            return Draft::Failure(current.ErrorValue());
+        return Draft::Success({first.asset, first.assetPath, first.sourceRevision, std::move(bytes).Value()});
+    }
+
     /** @copydoc DescribePackageBehaviorMigration */
     Diagnostic DescribePackageBehaviorMigration(const PackageBehaviorMigrationTarget &target) {
         const auto &migration = target.migration;
@@ -983,7 +1074,7 @@ namespace Horo::Application::Internal {
                 continue;
             }
             const auto &source = scan.behaviorSources.at(match.assetPath);
-            evidence.push_back({*target->second, source.asset, match.assetPath, source.revision, match.object, match.instance});
+            evidence.push_back({*target->second, source.asset, match.assetPath, source.revision, match.object, match.instance, source.kind});
         }
         const bool completeInventory = inventory.status == Assets::AssetRegistryBuildStatus::Complete;
         if (completeInventory && !incompleteCode && !scan.failures.Incomplete())

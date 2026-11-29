@@ -132,6 +132,9 @@ namespace Horo::Application::Internal {
         bool operator==(const PackageBehaviorMigration &) const = default;
     };
 
+    /** @brief Canonical saved document selected by the project registry. */
+    enum class PackageBehaviorSourceKind { Scene, Prefab };
+
     /** @brief Exact saved attachment and source revision observed during an inert migration review. */
     struct PackageBehaviorMigrationTarget final {
         PackageBehaviorMigration migration;
@@ -140,7 +143,25 @@ namespace Horo::Application::Internal {
         std::string sourceRevision;
         std::uint64_t object;
         Gameplay::BehaviorInstanceId attachment;
+        PackageBehaviorSourceKind sourceKind;
     };
+
+    /** @brief Detached replacement for one exact source revision. The live owner still must validate and publish it. */
+    struct PackageBehaviorMigrationDraft final {
+        Assets::AssetId asset;
+        std::string assetPath;
+        std::string sourceRevision;
+        std::string replacement;
+    };
+
+    /** @brief Prepares replacement bytes for one reviewed source without writing project data.
+     * @param files Root-bound saved source authority. @param context Current project opening and deadline.
+     * @param targets Addresses sharing one saved asset and revision. @return A detached replacement or typed failure.
+     * @details Noncanonical sources require a preservation-aware writer. Applying the draft additionally needs live provider and asset authority.
+     */
+    [[nodiscard]] Result<PackageBehaviorMigrationDraft> PreparePackageBehaviorMigrationDocument(
+        const Platform::IProjectReadFiles &files, const Platform::ProjectReadContext &context,
+        std::span<const PackageBehaviorMigrationTarget> targets);
 
     /** @brief Formats one reviewed target for user-facing diagnostic output.
      * @param target Observed attachment in the reviewed source.

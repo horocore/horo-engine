@@ -423,6 +423,17 @@ namespace Horo::Application::Internal {
                 return Result<void>::Failure(std::move(failure));
             }
             std::ranges::transform(matches.Value(), std::back_inserter(diagnostics), DescribePackageBehaviorMigration);
+            auto targets = std::span<const PackageBehaviorMigrationTarget>{matches.Value()};
+            while (!targets.empty()) {
+                const auto next = std::ranges::find_if(targets, [&](const auto &target) {
+                    return target.assetPath != targets.front().assetPath;
+                });
+                const auto count = static_cast<std::size_t>(next - targets.begin());
+                if (auto draft = PreparePackageBehaviorMigrationDocument(*inputs.files, inputs.admission, targets.first(count));
+                    draft.HasError())
+                    return Result<void>::Failure(std::move(draft).ErrorValue());
+                targets = targets.subspan(count);
+            }
             return Result<void>::Success();
         }
 
