@@ -138,6 +138,17 @@ namespace Horo::Editor {
             return pose == SpeechOnly ? AmbiguousTiming : pose;
         }
 
+        /** @brief Orders intervals for one controller, allowing identical timing for a shared cutoff. */
+        bool PressFollows(const ImmersiveUnlocatedPress &press, const ImmersiveUnlocatedPress &prior) noexcept {
+            if (press.device != prior.device)
+                return true;
+            if (press.cutoff == prior.cutoff)
+                return prior.interval.earliest.nanoseconds == press.interval.earliest.nanoseconds &&
+                       prior.interval.latest.nanoseconds == press.interval.latest.nanoseconds;
+            return prior.interval.latest.nanoseconds < press.interval.earliest.nanoseconds && prior.cutoff.tracking < press.cutoff.tracking &&
+                   prior.cutoff.sampledAt < press.cutoff.sampledAt;
+        }
+
         /** @brief Orders captured press intervals per device while permitting one cutoff to share a press. */
         bool FollowsPreviousPress(const ImmersiveSpatialObservation &sample,
                                   const std::span<const ImmersiveSpatialObservation> earlier) noexcept {
@@ -146,13 +157,34 @@ namespace Horo::Editor {
             const auto previous = std::find_if(earlier.rbegin(), earlier.rend(), [&sample](const auto &observation) {
                 return observation.controllerPress && observation.candidate.device == sample.candidate.device;
             });
-            if (previous == earlier.rend())
+            return previous == earlier.rend() ||
+                   PressFollows({sample.cutoff, sample.candidate.device, *sample.controllerPress},
+                                {previous->cutoff, previous->candidate.device, *previous->controllerPress});
+        }
+
+        /** @brief Merges chronology across evidence types by cutoff without requiring combined storage. */
+        bool AgreesWithLocatedPress(const ImmersiveUnlocatedPress &press, const ImmersiveSpatialObservation &sample) noexcept {
+            if (!sample.controllerPress)
                 return true;
-            const auto &prior = *previous->controllerPress;
-            const auto &press = *sample.controllerPress;
-            if (sample.cutoff == previous->cutoff)
-                return prior.earliest.nanoseconds == press.earliest.nanoseconds && prior.latest.nanoseconds == press.latest.nanoseconds;
-            return prior.latest.nanoseconds < press.earliest.nanoseconds;
+            const ImmersiveUnlocatedPress located{sample.cutoff, sample.candidate.device, *sample.controllerPress};
+            return located.cutoff.tracking <= press.cutoff.tracking ? PressFollows(press, located) : PressFollows(located, press);
+        }
+
+        /** @brief Validates the order of all timing-only presses before considering phrase overlap. */
+        ImmersiveCommandStatus CheckUnlocatedPresses(const ImmersiveSpatialHistoryView &history, const std::uint64_t clockDomain) noexcept {
+            for (std::size_t index = 0; index < history.unlocatedPresses.size(); ++index) {
+                const auto &press = history.unlocatedPresses[index];
+                if (!BelongsToHistory(press.cutoff, history.cutoff))
+                    return StaleEvidence;
+                if (!press.device.IsValid() || press.device.session != press.cutoff.session || press.cutoff.bindingRevision == 0 ||
+                    !ValidPress(press.interval, clockDomain))
+                    return InvalidSpatialEvidence;
+                const auto earlier = history.unlocatedPresses.first(index);
+                if (!std::ranges::all_of(earlier, [&press](const auto &prior) { return PressFollows(press, prior); }) ||
+                    !std::ranges::all_of(history.observations, [&press](const auto &sample) { return AgreesWithLocatedPress(press, sample); }))
+                    return AmbiguousTiming;
+            }
+            return Aligned;
         }
 
         /** @brief Requires an authored object and finite press-time geometry in world units. */
@@ -320,13 +352,13 @@ namespace Horo::Editor {
     /** @copydoc ImmersiveCommandEnvelope::AppendSpatial */
     ImmersiveCommandStatus ImmersiveCommandEnvelope::AppendSpatial(const ImmersiveSpatialHistoryView &history,
                                                                    const SpeechHypothesisView &phrase) noexcept {
-        if (history.observations.size() > MaximumObservations)
+        if (history.observations.size() > MaximumObservations ||
+            history.unlocatedPresses.size() > MaximumObservations - history.observations.size())
             return CapacityExceeded;
         if (history.lifetime.IsCancellationRequested())
             return InvalidSpatialEvidence;
         if (!speech_.Context().SharesGeneration(history.context) || history.cutoff.session != history.context.Identity().xrSession)
             return StaleEvidence;
-
         const ImmersiveSpatialObservation *previous = nullptr;
         for (std::size_t index = 0; index < history.observations.size(); ++index) {
             const auto &sample = history.observations[index];
@@ -335,6 +367,14 @@ namespace Horo::Editor {
             if (!FollowsPreviousPress(sample, history.observations.first(index)))
                 return AmbiguousTiming;
             previous = &sample;
+        }
+        if (const auto status = CheckUnlocatedPresses(history, phrase.start.clockDomain); status != Aligned)
+            return status;
+        for (const auto &press : history.unlocatedPresses) {
+            if (Overlap(press.interval.earliest, press.interval.latest, phrase) != SpeechOnly)
+                return AmbiguousTiming;
+        }
+        for (const auto &sample : history.observations) {
             const auto overlap = ObservationOverlap(sample, phrase);
             if (overlap == AmbiguousTiming)
                 return AmbiguousTiming;
@@ -378,7 +418,7 @@ namespace Horo::Editor {
             return Status::StaleContext;
         if (failure_)
             return *failure_;
-        if (observations.size() > observations_.size() - count_) {
+        if (observations.size() > observations_.size() - count_ - unlocatedCount_) {
             failure_ = Status::CapacityExceeded;
             return Status::CapacityExceeded;
         }
@@ -387,20 +427,41 @@ namespace Horo::Editor {
         return Status::Recorded;
     }
 
-    /** @copydoc ImmersiveSpatialCapture::RecordPointing */
-    ImmersiveSpatialCaptureStatus ImmersiveSpatialCapture::RecordPointing(const ImmersiveSpatialObservation &observation) noexcept {
+    /** @copydoc ImmersiveSpatialCapture::AdmitPress */
+    ImmersiveSpatialCaptureStatus ImmersiveSpatialCapture::AdmitPress(const XR::XRInteractionCutoff &cutoff) const noexcept {
         using Status = ImmersiveSpatialCaptureStatus;
         if (!context_ || sealed_)
             return Status::Closed;
-        if (!context_->IsCurrent() || context_->Identity().xrSession != observation.cutoff.session)
+        if (!context_->IsCurrent() || context_->Identity().xrSession != cutoff.session)
             return Status::StaleContext;
-        if (failure_)
-            return *failure_;
-        if (!observation.controllerPress) {
+        return failure_.value_or(Status::Recorded);
+    }
+
+    /** @copydoc ImmersiveSpatialCapture::RecordPointing */
+    ImmersiveSpatialCaptureStatus ImmersiveSpatialCapture::RecordPointing(const ImmersiveSpatialObservation &observation) noexcept {
+        if (!observation.controllerPress)
+            return RecordUnlocatedPress(observation.cutoff, observation.candidate.device, {});
+        if (const auto admitted = AdmitPress(observation.cutoff); admitted != ImmersiveSpatialCaptureStatus::Recorded)
+            return admitted;
+        return Record(*context_, std::span{&observation, 1});
+    }
+
+    /** @copydoc ImmersiveSpatialCapture::RecordUnlocatedPress */
+    ImmersiveSpatialCaptureStatus ImmersiveSpatialCapture::RecordUnlocatedPress(
+        const XR::XRInteractionCutoff &cutoff, const XR::XRDeviceId device, const std::optional<ImmersiveControllerPress> &interval) noexcept {
+        using Status = ImmersiveSpatialCaptureStatus;
+        if (const auto admitted = AdmitPress(cutoff); admitted != Status::Recorded)
+            return admitted;
+        if (!interval) {
             failure_ = Status::UnmeasuredPress;
             return *failure_;
         }
-        return Record(*context_, std::span{&observation, 1});
+        if (count_ + unlocatedCount_ == observations_.size()) {
+            failure_ = Status::CapacityExceeded;
+            return *failure_;
+        }
+        unlocatedPresses_[unlocatedCount_++] = {cutoff, device, *interval};
+        return Status::Recorded;
     }
 
     /** @copydoc ImmersiveSpatialCapture::Seal */
@@ -408,7 +469,7 @@ namespace Horo::Editor {
         if (sealed_)
             return;
         sealed_ = true;
-        if (count_ == 0 || failure_)
+        if ((count_ == 0 && unlocatedCount_ == 0) || failure_)
             return;
         try {
             spatialLifetime_.emplace();
@@ -419,11 +480,10 @@ namespace Horo::Editor {
 
     /** @copydoc ImmersiveSpatialCapture::RetirePointingSource */
     void ImmersiveSpatialCapture::RetirePointingSource() noexcept {
-        if (count_ == 0)
+        if (count_ == 0 && unlocatedCount_ == 0)
             return;
         RevokeSpatialLifetime();
-        std::ranges::fill(std::span{observations_}.first(count_), ImmersiveSpatialObservation{});
-        count_ = 0;
+        ClearRecordedEvidence();
         failure_ = ImmersiveSpatialCaptureStatus::PointingSourceRetired;
     }
 
@@ -445,12 +505,13 @@ namespace Horo::Editor {
             return {AmbiguousTiming, {}};
         if (PointingSourceRetired())
             return {InvalidSpatialEvidence, {}};
-        if (count_ == 0)
+        if (count_ == 0 && unlocatedCount_ == 0)
             return ImmersiveCommandEnvelope::Assemble(*context_, speech);
         // A sealed, nonempty batch gets its own lifetime before it can be published.
         return ImmersiveCommandEnvelope::Assemble(*context_, speech,
                                                   ImmersiveSpatialHistoryView{*context_, cutoff, std::span{observations_}.first(count_),
-                                                                              spatialLifetime_->Token()});
+                                                                              spatialLifetime_->Token(),
+                                                                              std::span{unlocatedPresses_}.first(unlocatedCount_)});
     }
 
     /** @copydoc ImmersiveSpatialCapture::AssemblePreview */
@@ -473,11 +534,18 @@ namespace Horo::Editor {
         return preview;
     }
 
+    /** @copydoc ImmersiveSpatialCapture::ClearRecordedEvidence */
+    void ImmersiveSpatialCapture::ClearRecordedEvidence() noexcept {
+        std::ranges::fill(std::span{observations_}.first(count_), ImmersiveSpatialObservation{});
+        std::ranges::fill(std::span{unlocatedPresses_}.first(unlocatedCount_), ImmersiveUnlocatedPress{});
+        count_ = 0;
+        unlocatedCount_ = 0;
+    }
+
     /** @copydoc ImmersiveSpatialCapture::Reset */
     void ImmersiveSpatialCapture::Reset() noexcept {
         RevokeSpatialLifetime();
-        std::ranges::fill(std::span{observations_}.first(count_), ImmersiveSpatialObservation{});
-        count_ = 0;
+        ClearRecordedEvidence();
         context_.reset();
         failure_.reset();
         sealed_ = false;

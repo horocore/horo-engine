@@ -229,6 +229,11 @@ Ownership rules:
   A press that overlaps speech without a usable pose withdraws the spatial
   preview, including earlier candidates. A press entirely outside speech
   remains irrelevant to that phrase.
+  A scene-owned press with measured action timing and no usable pose retains
+  only its bounded interval and input cutoff. It runs no scene or room query.
+  These records share the spatial capture budget and never leave the local
+  capture for presentation or provider input. An untimed press withdraws the
+  spatial preview because the editor cannot exclude it from the phrase.
   Press order is validated across the complete bounded capture before phrase
   selection. A speech-only preview still belongs to its original XR session.
 - On macOS, the local Agent panel offers explicit listening controls for the

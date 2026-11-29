@@ -36,6 +36,11 @@ namespace Horo::Editor {
          */
         [[nodiscard]] ImmersiveSpatialCaptureStatus RecordPointing(const ImmersiveSpatialObservation &observation,
                                                                    std::uint64_t captureGeneration) noexcept;
+        /** @brief Forwards only timing for a scene-owned press lacking a usable pose in the current listening generation. */
+        [[nodiscard]] ImmersiveSpatialCaptureStatus RecordUnlocatedPress(const XR::XRInteractionCutoff &cutoff,
+                                                                        XR::XRDeviceId device,
+                                                                        const std::optional<ImmersiveControllerPress> &interval,
+                                                                        std::uint64_t captureGeneration) noexcept;
         /** @brief Retires the spatial evidence without ending the microphone or transcript lifetime. */
         void RetirePointingSource() noexcept;
         /** @brief Tests whether the capture still admits its recorded pointing source. */
@@ -57,6 +62,8 @@ namespace Horo::Editor {
         void Cancel() noexcept;
 
     private:
+        /** @brief Rejects writes after sealing or from a different listening generation. */
+        [[nodiscard]] ImmersiveSpatialCaptureStatus AdmitPointingGeneration(std::uint64_t captureGeneration) const noexcept;
         [[nodiscard]] SpeechTranscriptionStatus TransferBlock(bool foreground);
         EditorMicrophonePermission &microphone_;
         ImmersiveSpeechWorker worker_;

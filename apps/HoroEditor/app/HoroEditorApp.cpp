@@ -2119,27 +2119,35 @@ namespace Horo::Editor {
                         return;
                     source_ = frame->source;
                 }
-                if (!frame->captureTime.poses) {
+                const auto clock = speech.ReadCaptureClock();
+                if (!clock) {
                     actionTime_.reset();
                     pressEdge_.Reset();
                     return;
                 }
-                const auto &time = *frame->captureTime.poses;
-                const auto capture = time.earliest.captureGeneration;
-                const auto previousAction = std::exchange(actionTime_, frame->captureTime.actions);
+                const auto capture = clock->generation;
+                const auto &actions = frame->captureTime.actions;
+                const auto previousAction = std::exchange(actionTime_, MatchesClock(actions, *clock) ? actions : std::nullopt);
                 if (!pressEdge_.Observe(capture, frame->sample.selectDown, uiOwned))
                     return;
 
+                const auto press = PressTime(previousAction, actionTime_);
+                const auto &poses = frame->captureTime.poses;
+                if (!press || !MatchesClock(poses, *clock)) {
+                    static_cast<void>(speech.RecordUnlocatedPress(frame->cutoff, frame->source.device, press, capture));
+                    return;
+                }
+
+                const auto &time = *poses;
                 const auto &pointer = frame->sample;
-                const auto press = PressTime(previousAction, actionTime_, time);
                 const ImmersiveSpatialObservation observation{frame->cutoff,
                                                               {frame->source.device, XR::XRControllerInteractionPose::Aim, pointer.space,
                                                                pointer.confidence, pointer.ray},
                                                               {time.earliest.clockDomain, time.earliest.nanoseconds},
                                                               {time.latest.clockDomain, time.latest.nanoseconds},
                                                               press,
-                                                              press ? QueryPlayHits(xr, *frame) : std::nullopt,
-                                                              press ? QuerySurfaceHits(xr, *frame) : std::nullopt};
+                                                              QueryPlayHits(xr, *frame),
+                                                              QuerySurfaceHits(xr, *frame)};
                 static_cast<void>(speech.RecordPointing(observation, capture));
             }
 
@@ -2151,6 +2159,12 @@ namespace Horo::Editor {
             }
 
         private:
+            /** @brief Cross-checks a measured interval with the still-live Audio clock, without using the new time as evidence. */
+            static bool MatchesClock(const std::optional<Interval> &interval, const EditorSpeechClockSample &clock) noexcept {
+                return interval && interval->earliest.captureGeneration == clock.generation &&
+                       interval->earliest.clockDomain == clock.timestamp.clockDomain;
+            }
+
             /** @brief Retains only bounded hit coordinates under the current plane grant. */
             static std::optional<ImmersiveSurfaceHits> QuerySurfaceHits(const Application::Internal::OpenXRPlayHost &xr,
                                                                         const PointerFrame &frame) {
@@ -2182,13 +2196,11 @@ namespace Horo::Editor {
 
             /** @brief Bounds the observed change without attributing the pose's timestamp to the button. */
             static std::optional<ImmersiveControllerPress> PressTime(const std::optional<Interval> &released,
-                                                                     const std::optional<Interval> &pressed,
-                                                                     const Interval &pose) noexcept {
+                                                                     const std::optional<Interval> &pressed) noexcept {
                 if (!released || !pressed || released->latest.nanoseconds > pressed->earliest.nanoseconds)
                     return std::nullopt;
                 const auto transition = Interval::Between(released->earliest, pressed->latest);
-                if (!transition || transition->earliest.captureGeneration != pose.earliest.captureGeneration ||
-                    transition->earliest.clockDomain != pose.earliest.clockDomain)
+                if (!transition)
                     return std::nullopt;
                 return ImmersiveControllerPress{{transition->earliest.clockDomain, transition->earliest.nanoseconds},
                                                 {transition->latest.clockDomain, transition->latest.nanoseconds}};

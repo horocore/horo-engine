@@ -1379,6 +1379,66 @@ namespace Horo::Editor {
             CHECK(preview.envelope->Speech().Hypothesis().text == Transcript().text);
         }
 
+        TEST_CASE("A timed press with no pose invalidates only the spatial review of an overlapping phrase", "[agent][immersive][speech]") {
+            using Record = ImmersiveSpatialCaptureStatus;
+            using enum ImmersiveCommandStatus;
+            SpeechFixture fixture;
+            const auto speech = FinalEvidence(fixture);
+            const auto context = fixture.Context();
+            auto first = SpatialObservation(context, 1, 1'005'000, 1'010'000);
+            first.controllerPress = ImmersiveControllerPress{first.earliest, first.latest};
+            const auto second = SpatialObservation(context, 2, 1'025'000, 1'030'000).cutoff;
+            const auto device = first.candidate.device;
+            ImmersiveControllerPress interval{{5, 1'025'000}, {5, 1'030'000}};
+            auto expected = SpeechOnlySpatialRejected;
+            SECTION("the measured action is wholly inside speech") {}
+            SECTION("the measured action straddles the end of speech") {
+                interval.latest = Transcript().end;
+            }
+            SECTION("the measured action is wholly outside speech") {
+                interval = {Transcript().end, Transcript().end};
+                expected = Aligned;
+            }
+            SECTION("an action outside speech conflicts with the recorded controller order") {
+                const Audio::AudioMonotonicTimestamp beforeSpeech{Transcript().start.clockDomain, Transcript().start.nanoseconds - 1};
+                interval = {beforeSpeech, beforeSpeech};
+            }
+            ImmersiveSpatialCapture capture;
+            capture.Begin(context);
+            REQUIRE(capture.RecordPointing(first) == Record::Recorded);
+            auto retired = second;
+            ++retired.session.slot.generation;
+            CHECK(capture.RecordUnlocatedPress(retired, device, interval) == Record::StaleContext);
+            REQUIRE(capture.RecordUnlocatedPress(second, device, interval) == Record::Recorded);
+            capture.Seal();
+            CHECK(capture.RecordUnlocatedPress(second, device, interval) == Record::Closed);
+            const auto preview = capture.AssemblePreview(speech, second);
+            REQUIRE(preview.status == expected);
+            REQUIRE(preview.envelope);
+            CHECK(preview.envelope->Spatial().size() == (expected == Aligned ? 1 : 0));
+            CHECK(preview.envelope->Speech().Hypothesis().text == Transcript().text);
+        }
+
+        TEST_CASE("Pose observations and presses without poses share one immersive capture budget", "[agent][immersive][speech]") {
+            using Record = ImmersiveSpatialCaptureStatus;
+            SpeechFixture fixture;
+            const auto speech = FinalEvidence(fixture);
+            const auto context = fixture.Context();
+            const auto observation = SpatialObservation(context, 1, 1'005'000, 1'010'000);
+            const ImmersiveControllerPress interval{observation.earliest, observation.latest};
+            ImmersiveSpatialCapture capture;
+            capture.Begin(context);
+            for (std::size_t i = 1; i < ImmersiveCommandEnvelope::MaximumObservations; ++i)
+                REQUIRE(capture.RecordUnlocatedPress(observation.cutoff, observation.candidate.device, interval) == Record::Recorded);
+            REQUIRE(capture.Record(context, std::span{&observation, 1}) == Record::Recorded);
+            CHECK(capture.RecordUnlocatedPress(observation.cutoff, observation.candidate.device, interval) == Record::CapacityExceeded);
+            capture.Seal();
+            const auto preview = capture.AssemblePreview(speech, observation.cutoff);
+            REQUIRE(preview.status == ImmersiveCommandStatus::SpeechOnlySpatialRejected);
+            REQUIRE(preview.envelope);
+            CHECK(preview.envelope->Spatial().empty());
+        }
+
         TEST_CASE("A press during speech with an out-of-window pose withdraws earlier spatial evidence", "[agent][immersive][speech]") {
             using enum ImmersiveCommandStatus;
             SpeechFixture fixture;

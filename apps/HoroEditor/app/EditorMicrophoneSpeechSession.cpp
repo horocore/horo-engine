@@ -59,15 +59,29 @@ namespace Horo::Editor {
         }
     }
 
+    /** @copydoc EditorMicrophoneSpeechSession::AdmitPointingGeneration */
+    ImmersiveSpatialCaptureStatus EditorMicrophoneSpeechSession::AdmitPointingGeneration(
+        const std::uint64_t captureGeneration) const noexcept {
+        if (generation_ == 0 || sealed_)
+            return ImmersiveSpatialCaptureStatus::Closed;
+        return captureGeneration == generation_ ? ImmersiveSpatialCaptureStatus::Recorded : ImmersiveSpatialCaptureStatus::StaleContext;
+    }
+
     /** @copydoc EditorMicrophoneSpeechSession::RecordPointing */
     ImmersiveSpatialCaptureStatus EditorMicrophoneSpeechSession::RecordPointing(const ImmersiveSpatialObservation &observation,
                                                                                 const std::uint64_t captureGeneration) noexcept {
-        if (generation_ == 0 || sealed_)
-            return ImmersiveSpatialCaptureStatus::Closed;
-        if (captureGeneration != generation_)
-            return ImmersiveSpatialCaptureStatus::StaleContext;
-
+        if (const auto admitted = AdmitPointingGeneration(captureGeneration); admitted != ImmersiveSpatialCaptureStatus::Recorded)
+            return admitted;
         return spatial_.RecordPointing(observation);
+    }
+
+    /** @copydoc EditorMicrophoneSpeechSession::RecordUnlocatedPress */
+    ImmersiveSpatialCaptureStatus EditorMicrophoneSpeechSession::RecordUnlocatedPress(
+        const XR::XRInteractionCutoff &cutoff, const XR::XRDeviceId device, const std::optional<ImmersiveControllerPress> &interval,
+        const std::uint64_t captureGeneration) noexcept {
+        if (const auto admitted = AdmitPointingGeneration(captureGeneration); admitted != ImmersiveSpatialCaptureStatus::Recorded)
+            return admitted;
+        return spatial_.RecordUnlocatedPress(cutoff, device, interval);
     }
 
     /** @copydoc EditorMicrophoneSpeechSession::RetirePointingSource */

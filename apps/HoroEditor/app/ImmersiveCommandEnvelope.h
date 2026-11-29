@@ -31,6 +31,13 @@ namespace Horo::Editor {
         Audio::AudioMonotonicTimestamp latest;
     };
 
+    /** @brief A measured action edge whose cutoff supplied no usable pose timestamp. */
+    struct ImmersiveUnlocatedPress final {
+        XR::XRInteractionCutoff cutoff;
+        XR::XRDeviceId device;
+        ImmersiveControllerPress interval;
+    };
+
     /** @brief Copied authored geometry evidence associated with one measured press. */
     struct ImmersivePointingHits final {
         static constexpr std::size_t MaximumObjects = 16;
@@ -83,6 +90,7 @@ namespace Horo::Editor {
         XR::XRInteractionCutoff cutoff;
         std::span<const ImmersiveSpatialObservation> observations;
         CancellationToken lifetime{}; /**< Retired when the capture loses the source of these observations. */
+        std::span<const ImmersiveUnlocatedPress> unlocatedPresses{};
     };
 
     enum class ImmersivePointingReviewKind : std::uint8_t {
@@ -214,6 +222,14 @@ namespace Horo::Editor {
         /** @brief Records one observed press in the bound listening context. An unmeasured press invalidates spatial review. */
         [[nodiscard]] ImmersiveSpatialCaptureStatus RecordPointing(const ImmersiveSpatialObservation &observation) noexcept;
 
+        /** @brief Records only timing for a scene-owned press with no usable pose.
+         * @param cutoff Exact controller input cutoff.
+         * @param device Exact controller identity for ordering its other presses.
+         * @param interval Measured Audio interval, or no value if the press could not be timed.
+         * @return Recording result for the current capture. */
+        [[nodiscard]] ImmersiveSpatialCaptureStatus RecordUnlocatedPress(
+            const XR::XRInteractionCutoff &cutoff, XR::XRDeviceId device, const std::optional<ImmersiveControllerPress> &interval) noexcept;
+
         /** @brief Withdraws recorded points from a retired source, including during final recognition or review. */
         void RetirePointingSource() noexcept;
 
@@ -235,13 +251,19 @@ namespace Horo::Editor {
         void Reset() noexcept;
 
     private:
+        /** @brief Checks that a press belongs to the listening capture before accepting its evidence. */
+        [[nodiscard]] ImmersiveSpatialCaptureStatus AdmitPress(const XR::XRInteractionCutoff &cutoff) const noexcept;
         /** @brief Withdraws the lifetime shared by the frozen batch and its retained reviews. */
         void RevokeSpatialLifetime() noexcept;
+        /** @brief Erases the bounded spatial and timing evidence from the capture's owned storage. */
+        void ClearRecordedEvidence() noexcept;
 
         std::optional<ImmersivePlanningContext> context_;
         std::optional<CancellationSource> spatialLifetime_;
         std::array<ImmersiveSpatialObservation, ImmersiveCommandEnvelope::MaximumObservations> observations_{};
         std::size_t count_{};
+        std::array<ImmersiveUnlocatedPress, ImmersiveCommandEnvelope::MaximumObservations> unlocatedPresses_{};
+        std::size_t unlocatedCount_{};
         bool sealed_{};
         std::optional<ImmersiveSpatialCaptureStatus> failure_;
     };
