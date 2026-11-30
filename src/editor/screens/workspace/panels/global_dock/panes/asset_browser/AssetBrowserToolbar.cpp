@@ -168,7 +168,7 @@ namespace Horo::Editor {
                 Theme::ScopedTextStyle textStyle{context.theme.fonts.sans, fontSize, Theme::FontPx::Sans};
                 static_cast<void>(ImGui::InputTextWithHint("##ContentBrowserSearch",
                                                            AssetBrowserPane::kTextScope.Text(context.localization, "search").c_str(),
-                                                           state.search.data(), state.search.size()));
+                                                           state.browse.search.data(), state.browse.search.size()));
             }
             ImGui::PopItemWidth();
             ImGui::PopStyleColor(6);
@@ -331,10 +331,10 @@ namespace Horo::Editor {
                             AssetBrowserInteractionState &state, const EditorGuiContext &context) {
             std::vector<std::string> labels = BuildTypeLabels(viewModel, context);
             int selectedIndex = 0;
-            if (!state.assetTypeFilter.empty()) {
-                const auto selected = std::ranges::find(labels, state.assetTypeFilter);
+            if (!state.browse.assetTypeFilter.empty()) {
+                const auto selected = std::ranges::find(labels, state.browse.assetTypeFilter);
                 if (selected == labels.end())
-                    state.assetTypeFilter.clear();
+                    state.browse.assetTypeFilter.clear();
                 else
                     selectedIndex = static_cast<int>(std::distance(labels.begin(), selected));
             }
@@ -349,7 +349,7 @@ namespace Horo::Editor {
                                  {.height = AssetBrowserLayout::ToolbarControlHeight,
                                   .componentSize = Ui::ComponentSize::Medium,
                                   .surface = Ui::ComboControlSurface::BottomDockToolbar}))
-                state.assetTypeFilter = selectedIndex == 0 ? std::string{} : labels[static_cast<std::size_t>(selectedIndex)];
+                state.browse.assetTypeFilter = selectedIndex == 0 ? std::string{} : labels[static_cast<std::size_t>(selectedIndex)];
         }
 
         void DrawSortField(const ImVec2 position, const float width, AssetBrowserInteractionState &state, const EditorGuiContext &context) {
@@ -357,14 +357,14 @@ namespace Horo::Editor {
             const std::array labels{AssetBrowserPane::kTextScope.Text(context.localization, "sort.name"),
                                     AssetBrowserPane::kTextScope.Text(context.localization, "sort.type")};
             const std::array items{labels[0].c_str(), labels[1].c_str()};
-            int selectedIndex = state.sortField == Name ? 0 : 1;
+            int selectedIndex = state.browse.sortField == Name ? 0 : 1;
             ImGui::SetCursorScreenPos(position);
             ImGui::SetNextItemWidth(width);
             if (Ui::ComboControl("ContentBrowserSort", &selectedIndex, items.data(), static_cast<int>(items.size()), context.theme.fonts,
                                  {.height = AssetBrowserLayout::ToolbarControlHeight,
                                   .componentSize = Ui::ComponentSize::Medium,
                                   .surface = Ui::ComboControlSurface::BottomDockToolbar}))
-                state.sortField = selectedIndex == 0 ? Name : Type;
+                state.browse.sortField = selectedIndex == 0 ? Name : Type;
         }
 
         void DrawTrailingActions(const ImVec2 position, const EditorWorkspaceViewModel &viewModel, EditorWorkspaceViewCommandData &command,

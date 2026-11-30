@@ -1,11 +1,18 @@
 # Register drawing here; common host call sites dispatch without guards in GUI bodies.
 # Headers/state layouts remain host ABI: rebuild the editor after changing them.
-set(horo_gui_live_owners HoroGui HoroEditorDesignSystem HoroEditorSequenceTimeline)
+horo_editor_dock_targets(horo_dock_live_owners)
+set(horo_gui_live_owners HoroGui HoroEditorDesignSystem HoroEditorSequenceTimeline
+    HoroEditorGameplayBehaviorModalInternal ${horo_dock_live_owners})
 set_property(TARGET HoroGui PROPERTY HORO_GUI_LIVE_SOURCE_OWNERS "${horo_gui_live_owners}")
 set(horo_gui_owned_sources "")
 foreach(owner IN LISTS horo_gui_live_owners)
     get_target_property(owned_sources ${owner} SOURCES)
-    list(APPEND horo_gui_owned_sources ${owned_sources})
+    foreach(source IN LISTS owned_sources)
+        if(IS_ABSOLUTE "${source}")
+            file(RELATIVE_PATH source "${PROJECT_SOURCE_DIR}/src" "${source}")
+        endif()
+        list(APPEND horo_gui_owned_sources "${source}")
+    endforeach()
 endforeach()
 set(horo_workspace_live_view_sources
     editor/screens/workspace/EditorWorkspaceView.cpp
@@ -25,7 +32,7 @@ foreach(source IN LISTS horo_gui_owned_sources)
     # Presentation families share one compiled component implementation. Screen controllers,
     # theme/font ownership and native source-widget backends remain in the host.
     if(source IN_LIST horo_workspace_live_view_sources OR
-            source MATCHES "^editor/(design_system/|status_bar/|modals/|navigation/|pcg/|screens/workspace/panels/|source_editor/SourceEditorTools\\.cpp)")
+            source MATCHES "^editor/(design_system/|widgets/controls/|status_bar/|modals/|navigation/|pcg/|screens/workspace/panels/|source_editor/SourceEditorTools\\.cpp)")
         list(APPEND HORO_GUI_LIVE_SHARED_SOURCES "${PROJECT_SOURCE_DIR}/src/${source}")
     endif()
 endforeach()

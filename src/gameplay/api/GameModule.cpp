@@ -5,10 +5,6 @@
 #include <format>
 #include <optional>
 
-#if !defined(HORO_GAMEPLAY_SDK_FINGERPRINT)
-#define HORO_GAMEPLAY_SDK_FINGERPRINT "horo-unknown-gameplay-sdk"
-#endif
-
 namespace Horo::Gameplay {
     /** @copydoc IGameModule::PrepareReload */
     Result<GameModuleReloadSnapshot> IGameModule::PrepareReload(GameRuntimeContext &) {
@@ -125,11 +121,6 @@ namespace Horo::Gameplay {
             return Result<void>::Success();
         }
     }  // namespace
-
-    /** @copydoc CurrentGameplayBuildFingerprint */
-    std::string_view CurrentGameplayBuildFingerprint() noexcept {
-        return HORO_GAMEPLAY_SDK_FINGERPRINT;
-    }
 
     /** @copydoc ValidateGameModuleDescriptor */
     Result<void> ValidateGameModuleDescriptor(const GameModuleDescriptor &descriptor, const GameModuleLoadExpectation &expectation) {

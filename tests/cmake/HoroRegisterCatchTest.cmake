@@ -1,7 +1,7 @@
 include_guard(GLOBAL)
 
 function(horo_register_catch_test target)
-    cmake_parse_arguments(PARSE_ARGV 1 ARG "" "" "LABELS;EXTRA_ARGS;PROPERTIES;TEST_SPEC")
+    cmake_parse_arguments(PARSE_ARGV 1 ARG "" "WINDOWS_FOCUSED_OWNER" "LABELS;EXTRA_ARGS;PROPERTIES;TEST_SPEC")
     set(test_specification)
     if(ARG_TEST_SPEC)
         list(APPEND test_specification TEST_SPEC ${ARG_TEST_SPEC})
@@ -16,4 +16,7 @@ function(horo_register_catch_test target)
             EXTRA_ARGS ${ARG_EXTRA_ARGS}
     )
     horo_ci_catch_properties(${target})
+    if(ARG_WINDOWS_FOCUSED_OWNER)
+        horo_register_windows_focused_test(${target} ${ARG_WINDOWS_FOCUSED_OWNER})
+    endif()
 endfunction()

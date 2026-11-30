@@ -1001,3 +1001,56 @@ TEST_CASE("Move clipping reuses fixed scratch and prepared ImGui draw storage wi
     REQUIRE(success);
     REQUIRE(allocations == 0);
 }
+
+TEST_CASE("Transform gizmo rotation projection distinguishes misses from invalid inputs", "[unit][editor][viewport][gizmo]") {
+    EditorViewportCamera camera;
+    const Result<std::optional<Math::Vec3>> miss = ProjectTransformGizmoRotationVector({.camera = camera,
+                                                                                        .center = {},
+                                                                                        .normal = {1.0F, 0.0F, 0.0F},
+                                                                                        .pointer = {50.0F, 50.0F},
+                                                                                        .origin = {},
+                                                                                        .width = 100.0F,
+                                                                                        .height = 100.0F});
+    REQUIRE((miss.HasValue()));
+    REQUIRE((!miss.Value().has_value()));
+
+    const Result<std::optional<Math::Vec3>> invalid = ProjectTransformGizmoRotationVector(
+        {.camera = camera, .center = {}, .normal = {}, .pointer = {50.0F, 50.0F}, .origin = {}, .width = 100.0F, .height = 100.0F});
+    REQUIRE((invalid.HasError()));
+    REQUIRE((ProjectTransformGizmoRotationVector({.camera = camera, .width = 0.0F, .height = 100.0F}).HasError()));
+}
+
+TEST_CASE("Linear gizmo identifies axes without a stable arrow direction", "[unit][editor][viewport][gizmo]") {
+    EditorViewportCamera camera;
+
+    const Result<bool> xVisible = HasTransformGizmoLinearAxisScreenDirection(camera, {1.0F, 0.0F, 0.0F});
+    const Result<bool> yVisible = HasTransformGizmoLinearAxisScreenDirection(camera, {0.0F, 1.0F, 0.0F});
+    const Result<bool> zVisible = HasTransformGizmoLinearAxisScreenDirection(camera, {0.0F, 0.0F, 1.0F});
+
+    REQUIRE(xVisible.HasValue());
+    REQUIRE(yVisible.HasValue());
+    REQUIRE(zVisible.HasValue());
+    REQUIRE(xVisible.Value());
+    REQUIRE(yVisible.Value());
+    REQUIRE_FALSE(zVisible.Value());
+}
+
+TEST_CASE("Linear gizmo axis visibility is invariant under camera strafe", "[unit][editor][viewport][gizmo]") {
+    EditorViewportCamera camera;
+    const Result<bool> before = HasTransformGizmoLinearAxisScreenDirection(camera, {0.0F, 0.0F, 1.0F});
+    camera.position.x += 3.0F;
+    camera.target.x += 3.0F;
+    const Result<bool> after = HasTransformGizmoLinearAxisScreenDirection(camera, {0.0F, 0.0F, 1.0F});
+
+    REQUIRE(before.HasValue());
+    REQUIRE(after.HasValue());
+    REQUIRE(before.Value() == after.Value());
+    REQUIRE_FALSE(after.Value());
+}
+
+TEST_CASE("Linear gizmo axis visibility validates camera and axis inputs", "[unit][editor][viewport][gizmo]") {
+    EditorViewportCamera camera;
+    REQUIRE(HasTransformGizmoLinearAxisScreenDirection(camera, {}).HasError());
+    camera.target = camera.position;
+    REQUIRE(HasTransformGizmoLinearAxisScreenDirection(camera, {1.0F, 0.0F, 0.0F}).HasError());
+}

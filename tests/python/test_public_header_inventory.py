@@ -25,21 +25,29 @@ def test_public_header_ownership_and_migration(tmp_path):
         f'include("{module.as_posix()}")\n'
         'add_library(Original INTERFACE)\n'
         'add_library(Replacement INTERFACE)\n'
+        'target_include_directories(Original INTERFACE "$<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/private-contract>")\n'
         'if(MOVE_OWNER)\n'
         '    horo_configure_target_header_boundary(Original)\n'
         f'    horo_configure_target_header_boundary(Replacement PUBLIC_HEADERS {relative})\n'
         'else()\n'
         f'    horo_configure_target_header_boundary(Original PUBLIC_HEADERS {relative})\n'
         'endif()\n'
-        'horo_verify_public_header_inventory()\n',
+        'horo_verify_public_header_inventory()\n'
+        'get_target_property(original_includes Original INTERFACE_INCLUDE_DIRECTORIES)\n'
+        'get_target_property(replacement_includes Replacement INTERFACE_INCLUDE_DIRECTORIES)\n'
+        'file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/include-interfaces.txt" "${original_includes}\\n${replacement_includes}\\n")\n',
         encoding="utf-8",
     )
     configure = [cmake, "-S", str(source), "-B", str(build), "-G", "Ninja"]
     subprocess.run(configure, check=True, capture_output=True, timeout=30)
     stage = build / "target-includes"
-    original = stage / "Original/public" / relative
-    replacement = stage / "Replacement/public" / relative
+    original_view = stage / "Original/public"
+    replacement_view = stage / "Replacement/public"
+    original = original_view / relative
+    replacement = replacement_view / relative
+    interfaces = build / "include-interfaces.txt"
     assert original.is_file()
+    assert f"$<BUILD_INTERFACE:{original_view.as_posix()}>" in interfaces.read_text(encoding="utf-8")
     original_mtime = original.stat().st_mtime_ns
     unrelated = original.with_name("Readme.html")
     unrelated.write_text("An unrelated build artifact.\n", encoding="utf-8")
@@ -50,6 +58,16 @@ def test_public_header_ownership_and_migration(tmp_path):
     assert replacement.is_file()
     assert not original.exists()
     assert unrelated.exists()
+    original_includes, replacement_includes = interfaces.read_text(encoding="utf-8").splitlines()
+    install_include = "$<INSTALL_INTERFACE:include>"
+    assert original_includes.split(";") == [
+        f"$<BUILD_INTERFACE:{(build / 'private-contract').as_posix()}>",
+        install_include,
+    ]
+    assert replacement_includes.split(";") == [
+        f"$<BUILD_INTERFACE:{replacement_view.as_posix()}>",
+        install_include,
+    ]
 
     (headers / "Unowned.hxx").write_text("// Unregistered public header.\n", encoding="utf-8")
     verification = subprocess.run(

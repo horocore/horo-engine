@@ -21,6 +21,14 @@ serialization boundaries, and runtime references.
 
 ## Core Decisions
 
+`HoroEngine::RuntimeSceneCore` builds scene definitions, entity storage,
+structural commands and borrowed scene views. Consumers such as audio extraction
+can link this target without pulling in Save storage or Scene service publication.
+Camera resolution and light extraction also use Core for scene reads.
+`HoroEngine::RuntimeScene` still exposes the same public headers and symbols
+through its dependency on Core. Consumers that construct or publish through
+`RuntimeSceneService` link `HoroEngine::RuntimeScene` explicitly.
+
 - Editor documents and runtime scenes are separate models.
 - `RuntimeSceneDefinition` is the immutable handoff into runtime construction.
 - One scene runtime owns its registry, systems, physics bindings, and

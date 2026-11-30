@@ -17,6 +17,7 @@ target_include_directories(HoroEditorBuildReleaseModalSessionInternal INTERFACE 
 
 add_library(HoroEditorGameplayBehaviorAuthoringInternal STATIC
     editor/modals/gameplay_behavior/GameplayBehaviorFilenameModalState.cpp
+    editor/screens/workspace/gameplay/GameplayBehaviorDestination.cpp
     editor/screens/workspace/gameplay/GameplayBehaviorRequestValidation.cpp)
 target_compile_features(HoroEditorGameplayBehaviorAuthoringInternal PUBLIC cxx_std_20)
 target_link_libraries(HoroEditorGameplayBehaviorAuthoringInternal PUBLIC HoroEngine::Foundation)
@@ -24,6 +25,7 @@ target_link_libraries(HoroEditorGameplayBehaviorAuthoringInternal PUBLIC HoroEng
 set(_horo_behavior_authoring_headers "${CMAKE_CURRENT_BINARY_DIR}/internal/editor-gameplay-behavior-authoring")
 foreach(header IN ITEMS
     editor/modals/gameplay_behavior/GameplayBehaviorFilenameModalState.h
+    editor/screens/workspace/gameplay/GameplayBehaviorDestination.h
     editor/screens/workspace/gameplay/GameplayBehaviorRequest.h
     editor/screens/workspace/gameplay/GameplayBehaviorRequestValidation.h)
     horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/${header}" "${_horo_behavior_authoring_headers}/${header}")

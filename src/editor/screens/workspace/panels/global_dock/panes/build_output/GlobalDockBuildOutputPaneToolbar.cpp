@@ -1,3 +1,4 @@
+#include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "editor/screens/workspace/panels/global_dock/GlobalDockPaneChrome.h"
@@ -37,7 +38,7 @@ namespace Horo::Editor {
 
     }  // namespace
 
-    void GlobalDockBuildOutputPane::DrawActiveBuild(const Application::GameplayBuildSnapshot &snapshot,
+    bool GlobalDockBuildOutputPane::DrawActiveBuild(const Application::GameplayBuildSnapshot &snapshot,
                                                     const GlobalDockPaneRegions &regions, const GlobalDockPaneMetrics &metrics,
                                                     const EditorGuiContext &context, const float height) const {
         const GlobalDockToolbarChipProps cancel{
@@ -66,8 +67,7 @@ namespace Horo::Editor {
                                   {regions.contentOrigin.x + metrics.contentPadding, textY}, {buttonX - metrics.toolbarGap, y + height},
                                   Theme::Text(), label);
 
-        if (DrawGlobalDockToolbarChip({buttonX, controlY}, buttonWidth, cancel, context.theme.fonts))
-            static_cast<void>(m_gameplayBuilds->RequestCancel(snapshot.id));
+        return DrawGlobalDockToolbarChip({buttonX, controlY}, buttonWidth, cancel, context.theme.fonts);
     }
 
 }  // namespace Horo::Editor

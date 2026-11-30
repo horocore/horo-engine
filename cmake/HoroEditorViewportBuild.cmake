@@ -1,0 +1,9 @@
+horo_add_isolated_sources(
+    cmake/InputPresentationTargets.cmake
+    cmake/InputTargets.cmake
+    editor/screens/workspace/panels/viewport/CoreTargets.cmake)
+horo_verify_isolated_links(HoroEditorTransformGizmoMathInternal HoroFoundation)
+horo_verify_isolated_links(HoroEditorViewportCaptureInternal HoroInput HoroInputPresentation HoroFoundation nlohmann_json)
+add_custom_target(HoroEditorViewportCore
+    DEPENDS HoroEditorTransformGizmoMathInternal HoroEditorViewportCaptureInternal)
+horo_add_isolated_tests(cmake/HoroEditorViewportTests.cmake)

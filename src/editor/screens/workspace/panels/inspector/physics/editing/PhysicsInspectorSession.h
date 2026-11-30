@@ -3,52 +3,10 @@
 /** @file PhysicsInspectorSession.h
  * @brief Bounded Inspector-owned draft and text buffers; document/history remain host-owned.
  */
+#include "PhysicsInspectorDraft.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 
-#include <array>
-
 namespace Horo::Editor {
-    /** @brief Lossless decimal/UUID text retained across invalid edits; parsed only on changes. */
-    struct PhysicsInspectorText final {
-        std::array<char, 37> bytes{};
-        bool valid{true};
-    };
-
-    /** @brief One explicit material mapping with no invented project identity. */
-    struct PhysicsInspectorMaterialDraft final {
-        Runtime::PhysicsColliderMaterialBinding value;
-        PhysicsInspectorText slot;
-        PhysicsInspectorText asset;
-    };
-
-    /** @brief Cached typed collider fields and their lossless identity text. */
-    struct PhysicsInspectorColliderDraft final {
-        Runtime::ColliderComponent value;
-        PhysicsInspectorText bodyObject;
-        PhysicsInspectorText bodySlot;
-        PhysicsInspectorText profile;
-        PhysicsInspectorText shapeAsset;
-        PhysicsInspectorText shapePart;
-        std::vector<PhysicsInspectorMaterialDraft> materials;
-    };
-
-    /** @brief Cached typed endpoint identity text, independent of object names/hierarchy. */
-    struct PhysicsInspectorConstraintDraft final {
-        Runtime::PhysicsConstraintComponent value;
-        PhysicsInspectorText firstObject;
-        PhysicsInspectorText firstBody;
-        PhysicsInspectorText secondObject;
-        PhysicsInspectorText secondBody;
-    };
-
-    /** @brief Detached editable values and text; exact owner identity remains private to the session. */
-    struct PhysicsInspectorDraft final {
-        std::optional<Runtime::RigidBodyComponent> body;
-        std::vector<PhysicsInspectorColliderDraft> colliders;
-        std::vector<PhysicsInspectorConstraintDraft> constraints;
-        bool dirty{};
-    };
-
     /** @brief One transient exact-owner draft, invalidated by actual selection/document replacement or detach. */
     class PhysicsInspectorSession final {
     public:

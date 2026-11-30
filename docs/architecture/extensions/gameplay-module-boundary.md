@@ -39,6 +39,12 @@ rejects a mismatched compiler family/version, target OS/architecture, generator
 platform/toolset, C++ standard, or ABI-affecting runtime contract. Module load
 then validates the exact SDK fingerprint before any project factory executes.
 
+The build input cache and test service read the same fingerprint through
+`HoroEngine::GameplayBuildFingerprint`. This target contains only the identity
+function. Existing SDK callers can still include `GameModule.h` and link
+`HoroEngine::GameplayApi`. Native artifact validation continues to link the
+descriptor and factory contracts.
+
 `INPUTS` is the explicit dependency boundary for project-owned inputs outside
 `source/`, `include/`, and `cmake/`. Every path is canonicalized inside the
 project root; traversal and symlink escape are rejected. The helper writes the

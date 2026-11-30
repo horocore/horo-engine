@@ -20,6 +20,20 @@
     "description": "Configure the editor workspace models and headless tests"
   },
   {
+    "name": "editor-viewport",
+    "flag": "HORO_EDITOR_VIEWPORT_ONLY",
+    "configure": "HoroEditorViewportBuild.cmake",
+    "target": "HoroEditorViewportCore",
+    "description": "Configure only viewport transform mathematics and pointer capture"
+  },
+  {
+    "name": "editor-dock",
+    "flag": "HORO_EDITOR_DOCK_ONLY",
+    "configure": "HoroEditorDockBuild.cmake",
+    "target": "HoroEditorDock",
+    "description": "Configure the Editor Dock panes and their offscreen tests"
+  },
+  {
     "name": "editor-widgets",
     "flag": "HORO_EDITOR_WIDGETS_ONLY",
     "configure": "HoroEditorWidgetsBuild.cmake",

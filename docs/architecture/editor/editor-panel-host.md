@@ -913,6 +913,10 @@ Concrete adapters draw the same geometry before scene meshes with depth testing
 enabled and depth writes disabled, allowing scene geometry to cover the grid
 without making the grid a document object or picking target.
 
+The viewport target definitions keep gizmo math, pointer capture, and ImGui
+geometry independently buildable. Workspace controller coverage runs with
+the viewport panel tests. Geometry tests use an offscreen ImGui context.
+
 Viewport implementation responsibilities are split by lifetime and authority:
 
 - `ViewportPanel` composes the render-target surface and presentation overlays;
@@ -978,6 +982,20 @@ and competing workspace commands clear the whole transient preview set without
 mutating the document.
 
 ### Bottom Dock
+
+The Network and MCP panes link to their own application or command contracts.
+They share tab and table styling through the dock chrome target. The workspace
+host selects the active tab and routes requests such as opening an MCP audit
+entry. Each pane's rendering tests build without the workspace host.
+
+Console and Operations link independently against the log and operation store
+contracts. Their host adapters supply the queries and the operation control.
+The workspace integration suite still exercises both tabs with live records.
+
+Build Output owns diagnostic projection and rendering. The dock host supplies
+the active build snapshot, routes selected diagnostics, and forwards cancellation
+for the selected session to the build service. The pane links only the build
+contracts. The separate active-build integration test exercises the real service.
 
 Visible as the Workspace panel with the following tabs:
 
@@ -1341,6 +1359,21 @@ src/editor/design_system/components/
 - [Observability Architecture](../observability/observability.md)
 - [Extension System](../extensions/plugin-system.md)
 
+### Prefab review
+
+The Prefab review modals build in the `editor-modals` profile. The
+comparison window borrows an immutable differences snapshot. The workspace
+retains the exact disk identity and checks the owner fence when either
+window submits a command.
+
+### Gameplay behavior creation
+
+Gameplay behavior creation uses the modal authoring target to choose the
+initial folder, check a browsed Lua folder and suggest an unused filename.
+The `editor-modals` profile builds the modal and runs its presentation tests
+in an offscreen ImGui context. The workspace command route owns the actual
+creation request and file mutation.
+
 ### Source persistence command ownership (EDT-003.5)
 
 The workspace command route owns `SaveSourceDocument`, `SaveSourceDocumentAs`,
@@ -1422,6 +1455,11 @@ See [component menu registry](../../guides/editor-component-menu-registry.md) fo
 static composition and project-script publication details.
 
 ### Built-in Inspector field presentation
+
+The Inspector registry and typed field definitions have separate CMake
+targets. Registry tests compile without a GUI. Field-schema tests borrow
+the shared design system and use an offscreen ImGui context. Command
+dispatch is covered by the workspace Inspector suite.
 
 Built-in standard component fields use target-private `InspectorFields::Schema<Model>`
 metadata under `panels/inspector/component_fields/definitions/`. This catalog binds

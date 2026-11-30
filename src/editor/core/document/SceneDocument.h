@@ -5,6 +5,7 @@
  * @brief Editor-private authoritative scene state and narrow command boundary.
  */
 
+#include "SceneComponentType.h"
 #include "Horo/AI/AISceneModel.h"
 #include "Horo/Assets/AssetId.h"
 #include "Horo/Foundation/Result.h"
@@ -256,16 +257,6 @@ namespace Horo::Editor {
     struct SetSceneObjectEditorStateCommand {
         SceneObjectId object;
         SceneObjectEditorState editorState;
-    };
-
-    /** @brief Types of optional authored components on a scene object. */
-    enum class ComponentType : std::uint8_t {
-        Camera,
-        Light,
-        TriggerVolume,
-        AudioSource,
-        AudioListener,
-        CharacterController
     };
 
     /** @brief Typed request to add a default-initialized component to an object. */

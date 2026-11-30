@@ -1101,6 +1101,12 @@ The asset-aware public headers and two adapters belong to the explicit
 the existing assetless NavigationSceneIntegration target. Consumers migrate their
 link dependency to that owning target; header paths remain stable.
 
+`HoroEngine::NavigationSceneIntegration` and `HoroEngine::AISceneIntegration`
+use `HoroEngine::RuntimeSceneCore` for their scene views and participant
+contracts. Hosts that instantiate the scene service link
+`HoroEngine::RuntimeScene` explicitly. The AI save adapter links the scene
+persistence owner for durable entity identity.
+
 Host registration uses the existing
 `RuntimeSceneService::AddActivationParticipant` before startup, with canonical
 registry/`AssetLoadService`, expected cook target, byte cache and an explicit

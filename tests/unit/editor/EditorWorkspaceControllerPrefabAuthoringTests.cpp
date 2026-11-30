@@ -141,8 +141,8 @@ namespace Horo::Editor {
         const auto conflict = owner.ViewModel().prefabDocuments.front();
         REQUIRE(conflict.externalConflict);
         REQUIRE(conflict.externalComparison);
-        REQUIRE(conflict.externalComparison->members.size() == 1);
-        CHECK(conflict.externalComparison->members.front().diskName == "Other editor");
+        REQUIRE(conflict.externalComparison->differences.members.size() == 1);
+        CHECK(conflict.externalComparison->differences.members.front().diskName == "Other editor");
         owner.ProcessCommand({.command = EditorWorkspaceViewCommand::PrefabDocument,
                               .prefabFence = conflict.fence,
                               .prefabExternalComparison = conflict.externalComparison,
@@ -197,8 +197,8 @@ namespace Horo::Editor {
         owner.UpdateExternalSceneWatch(0.0F);
         const auto inactive = owner.ViewModel().prefabDocuments.front();
         REQUIRE(inactive.externalComparison);
-        REQUIRE(inactive.externalComparison->members.size() == 1);
-        CHECK(inactive.externalComparison->members.front().diskName == "A second external revision");
+        REQUIRE(inactive.externalComparison->differences.members.size() == 1);
+        CHECK(inactive.externalComparison->differences.members.front().diskName == "A second external revision");
         CHECK(owner.ViewModel().prefabHierarchyUnavailable);
         CHECK_FALSE(owner.ViewModel().prefabDocuments.back().externalConflict);
     }

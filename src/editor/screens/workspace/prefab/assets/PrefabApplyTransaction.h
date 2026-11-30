@@ -30,12 +30,6 @@ namespace Horo::Editor {
         bool pendingRecovery{};
     };
 
-    /** @brief The explicit resolution allowed by the reviewed durable boundary. */
-    enum class PrefabApplyRecoveryAction : std::uint8_t {
-        RestoreOriginals,
-        KeepPublished,
-    };
-
     /** @brief The exact planned, original, and last reviewed byte identities of one destination. */
     struct PrefabApplyRecoveryFile final {
         std::filesystem::path path;

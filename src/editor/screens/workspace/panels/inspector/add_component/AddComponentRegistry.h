@@ -4,7 +4,9 @@
  */
 #include "Horo/Foundation/Result.h"
 #include "Horo/Gameplay/BehaviorTypes.h"
-#include "editor/screens/workspace/panels/inspector/physics/editing/PhysicsInspectorSession.h"
+#include "editor/core/document/SceneComponentType.h"
+#include "editor/core/project_model/SceneObjectPresentation.h"
+#include "editor/screens/workspace/panels/inspector/physics/editing/PhysicsInspectorDraft.h"
 
 #include <array>
 #include <optional>

@@ -1,6 +1,7 @@
 #include "editor/screens/workspace/panels/global_dock/panes/asset_browser/grid/AssetBrowserInteractionSession.h"
 
 #include "Horo/AI/DecisionPlanCodec.h"
+#include "AssetBrowserPath.h"
 
 #include <algorithm>
 #include <cmath>
@@ -10,10 +11,6 @@
 
 namespace Horo::Editor {
     namespace {
-        [[nodiscard]] bool IsAbsolute(const std::string_view path) {
-            return !path.empty() && std::filesystem::path{path}.is_absolute();
-        }
-
         [[nodiscard]] bool IsEntryName(const std::string_view name) {
             if (name.empty())
                 return false;
@@ -30,40 +27,6 @@ namespace Horo::Editor {
     /** @copydoc AssetBrowserInteractionSession::State */
     const AssetBrowserInteractionState &AssetBrowserInteractionSession::State() const noexcept {
         return m_state;
-    }
-
-    /** @copydoc AssetBrowserInteractionSession::ProjectEntries */
-    std::vector<std::size_t> AssetBrowserInteractionSession::ProjectEntries(const ContentBrowserDirectory &directory) const {
-        return ProjectContentBrowserEntries(directory, ContentBrowserEntryQuery{
-                                                           .name = m_state.search.data(),
-                                                           .assetType = m_state.assetTypeFilter,
-                                                           .sortField = m_state.sortField,
-                                                           .sortDirection = m_state.sortDirection,
-                                                       });
-    }
-
-    /** @copydoc AssetBrowserInteractionSession::Select */
-    void AssetBrowserInteractionSession::Select(const std::string_view absolutePath) {
-        m_state.selectedAbsolutePath = IsAbsolute(absolutePath) ? std::string{absolutePath} : std::string{};
-        m_state.scrollToSelection = false;
-    }
-
-    /** @copydoc AssetBrowserInteractionSession::Reveal */
-    void AssetBrowserInteractionSession::RevealSelection(const std::string_view absolutePath) {
-        if (!IsAbsolute(absolutePath))
-            return;
-        Select(absolutePath);
-        m_state.search.fill('\0');
-        m_state.assetTypeFilter.clear();
-        m_state.scrollToSelection = true;
-    }
-
-    /** @copydoc AssetBrowserInteractionSession::ConsumeReveal */
-    bool AssetBrowserInteractionSession::ConsumeReveal(const std::string_view absolutePath) noexcept {
-        if (!m_state.scrollToSelection || m_state.selectedAbsolutePath != absolutePath)
-            return false;
-        m_state.scrollToSelection = false;
-        return true;
     }
 
     /** @copydoc AssetBrowserInteractionSession::OpenRename */
@@ -251,7 +214,7 @@ namespace Horo::Editor {
     /** @copydoc AssetBrowserInteractionSession::Rename */
     EditorWorkspaceViewCommandData AssetBrowserInteractionSession::Rename(const std::string_view absolutePath,
                                                                           const std::string_view name) {
-        if (!IsAbsolute(absolutePath) || !IsEntryName(name))
+        if (!IsAbsoluteAssetBrowserPath(absolutePath) || !IsEntryName(name))
             return {};
         EditorWorkspaceViewCommandData result;
         result.command = EditorWorkspaceViewCommand::RenameContentBrowserEntry;
@@ -268,7 +231,7 @@ namespace Horo::Editor {
     /** @copydoc AssetBrowserInteractionSession::CreateFolder */
     EditorWorkspaceViewCommandData AssetBrowserInteractionSession::CreateFolder(const std::string_view absoluteDirectory,
                                                                                 const std::string_view name) {
-        if (!IsAbsolute(absoluteDirectory) || !IsEntryName(name))
+        if (!IsAbsoluteAssetBrowserPath(absoluteDirectory) || !IsEntryName(name))
             return {};
         EditorWorkspaceViewCommandData result;
         result.command = EditorWorkspaceViewCommand::CreateContentBrowserFolder;
@@ -306,7 +269,7 @@ namespace Horo::Editor {
     EditorWorkspaceViewCommandData AssetBrowserInteractionSession::Transfer(const std::string_view absoluteSource,
                                                                             const std::string_view absoluteDestinationDirectory,
                                                                             const ContentBrowserTransferMode mode) {
-        if (!IsAbsolute(absoluteSource) || !IsAbsolute(absoluteDestinationDirectory)) {
+        if (!IsAbsoluteAssetBrowserPath(absoluteSource) || !IsAbsoluteAssetBrowserPath(absoluteDestinationDirectory)) {
             return {};
         }
         EditorWorkspaceViewCommandData result;
@@ -331,7 +294,7 @@ namespace Horo::Editor {
 
     /** @copydoc AssetBrowserInteractionSession::ImportHere */
     EditorWorkspaceViewCommandData AssetBrowserInteractionSession::ImportHere(const std::string_view absoluteDirectory) {
-        if (!IsAbsolute(absoluteDirectory))
+        if (!IsAbsoluteAssetBrowserPath(absoluteDirectory))
             return {};
         EditorWorkspaceViewCommandData result;
         result.menuInvocation = EditorMenuInvocation{
@@ -343,7 +306,7 @@ namespace Horo::Editor {
 
     EditorWorkspaceViewCommandData AssetBrowserInteractionSession::PathCommand(const EditorWorkspaceViewCommand command,
                                                                                const std::string_view absolutePath) {
-        if (!IsAbsolute(absolutePath))
+        if (!IsAbsoluteAssetBrowserPath(absolutePath))
             return {};
         EditorWorkspaceViewCommandData result;
         result.command = command;

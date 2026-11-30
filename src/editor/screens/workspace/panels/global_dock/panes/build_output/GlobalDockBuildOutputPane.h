@@ -1,23 +1,30 @@
 #pragma once
 
-#include "Horo/Application/GameplayBuildService.h"
-#include "Horo/Editor/EditorGuiContext.h"
-#include "Horo/Editor/EditorUiComponents.h"
+#include "Horo/Application/GameplayBuildContracts.h"
 #include "Horo/Editor/Localization/LocalizedGui.h"
 #include "Horo/Foundation/BuildOutputStore.h"
+#include "editor/screens/workspace/docking/BuildDiagnosticNavigation.h"
 #include "editor/screens/workspace/panels/global_dock/GlobalDockPaneChrome.h"
-#include "editor/screens/workspace/panels/global_dock/GlobalDockPaneLayout.h"
 
 #include <array>
 #include <cstdint>
 #include <imgui.h>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace Horo::Editor {
-    struct EditorWorkspaceViewCommandData;
+    struct EditorGuiContext;
+    struct GlobalDockPaneMetrics;
+    struct GlobalDockPaneRegions;
+
+    /** @brief User actions produced while rendering a build output frame. */
+    struct BuildOutputInteraction {
+        BuildOutputNavigation navigation;
+        std::optional<Application::GameplayBuildSessionId> cancelBuild;
+    };
 
     /** @brief Stateful Build Output tab hosted by the global bottom dock. */
     class GlobalDockBuildOutputPane : public LocalizedGui {
@@ -59,15 +66,19 @@ namespace Horo::Editor {
         };
 
         /** @brief Binds the shared typed build-output query source. */
-        void Attach(const IBuildOutputQuery *buildOutputQuery, const Application::GameplayBuildService *gameplayBuilds,
-                    std::string_view projectRoot);
+        void Attach(const IBuildOutputQuery *buildOutputQuery);
 
         /** @brief Releases the shared query source and transient state. */
         void Detach() noexcept;
 
-        /** @brief Draws the Build Output toolbar and per-asset cook result stream. */
-        void Draw(const ImVec2 &contentOrigin, float contentWidth, EditorWorkspaceViewCommandData &command,
-                  const EditorGuiContext &context);
+        /** @brief Draws the Build Output toolbar and per-asset cook result stream.
+         * @param contentOrigin Top-left screen position of the pane.
+         * @param contentWidth Available width of the pane.
+         * @param context Borrowed GUI services for the current frame.
+         * @param activeBuild Borrowed snapshot of the active build, if any.
+         * @return Navigation or cancellation requested during the frame. */
+        [[nodiscard]] BuildOutputInteraction Draw(const ImVec2 &contentOrigin, float contentWidth, const EditorGuiContext &context,
+                                                  const std::optional<Application::GameplayBuildSnapshot> &activeBuild);
 
         /** @brief Projects immutable record indices through the active status and text filters. */
         [[nodiscard]] static std::vector<std::size_t> ProjectRecords(std::span<const BuildOutputRecord> records, StatusFilter statusFilter,
@@ -108,21 +119,17 @@ namespace Horo::Editor {
                                                                              std::size_t warningCount, float scale, float gap) const;
         float DrawToolbarStatusChips(const ToolbarStatusChipLayout &layout);
         void DrawToolbarTargets(const GlobalDockPaneMetrics &metrics, const EditorGuiContext &context, float x, float controlY);
-        void DrawTable(const GlobalDockPaneRegions &regions, const GlobalDockPaneMetrics &metrics, const EditorGuiContext &context,
-                       EditorWorkspaceViewCommandData &command, bool snapshotChanged);
         void DrawTableHeader(const GlobalDockPaneRegions &regions, const GlobalDockPaneMetrics &metrics, const EditorGuiContext &context,
                              float scale) const;
-        void DrawTableRows(const GlobalDockPaneRegions &regions, const GlobalDockPaneMetrics &metrics, const EditorGuiContext &context,
-                           EditorWorkspaceViewCommandData &command, bool snapshotChanged);
+        [[nodiscard]] BuildOutputNavigation DrawTableRows(const GlobalDockPaneRegions &regions, const GlobalDockPaneMetrics &metrics,
+                                                          const EditorGuiContext &context, bool snapshotChanged);
         void DrawTableRow(const BuildOutputRecord &record, std::size_t visibleIndex, const GlobalDockPaneRegions &regions,
-                          const GlobalDockPaneMetrics &metrics, const EditorGuiContext &context, EditorWorkspaceViewCommandData &command,
+                          const GlobalDockPaneMetrics &metrics, const EditorGuiContext &context, BuildOutputNavigation &navigation,
                           ImDrawList &drawList) const;
-        void DrawActiveBuild(const Application::GameplayBuildSnapshot &snapshot, const GlobalDockPaneRegions &regions,
-                             const GlobalDockPaneMetrics &metrics, const EditorGuiContext &context, float height) const;
+        [[nodiscard]] bool DrawActiveBuild(const Application::GameplayBuildSnapshot &snapshot, const GlobalDockPaneRegions &regions,
+                                           const GlobalDockPaneMetrics &metrics, const EditorGuiContext &context, float height) const;
 
         const IBuildOutputQuery *m_buildOutputQuery{nullptr};
-        const Application::GameplayBuildService *m_gameplayBuilds{nullptr};
-        std::string m_projectRoot;
         BuildOutputSnapshot m_snapshot;
         std::uint64_t m_revision{};
         std::array<char, 160> m_search{};

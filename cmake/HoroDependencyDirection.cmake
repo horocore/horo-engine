@@ -113,11 +113,10 @@ function(_horo_verify_no_hidden_first_party_dependency target dependency policy_
 endfunction()
 
 function(_horo_unwrap_link_dependency output dependency)
-    if(dependency MATCHES "^\\$<LINK_ONLY:([^<>]+)>$")
-        set(${output} "${CMAKE_MATCH_1}" PARENT_SCOPE)
-        return()
-    endif()
-
+    # CMake wraps private static-library links again in their link interface.
+    while(dependency MATCHES "^\\$<LINK_ONLY:((\\$<LINK_ONLY:)*[^<>]+>*)>$")
+        set(dependency "${CMAKE_MATCH_1}")
+    endwhile()
     set(${output} "${dependency}" PARENT_SCOPE)
 endfunction()
 
@@ -144,6 +143,19 @@ function(horo_collect_linked_targets output root)
         endforeach()
     endwhile()
     set(${output} "${visited}" PARENT_SCOPE)
+endfunction()
+
+function(horo_verify_isolated_links root)
+    if(NOT TARGET "${root}")
+        message(FATAL_ERROR "Isolation contract is missing target ${root}")
+    endif()
+    set(allowed "${root}" ${ARGN})
+    horo_collect_linked_targets(linked "${root}")
+    foreach(target IN LISTS linked)
+        if(NOT target IN_LIST allowed)
+            message(FATAL_ERROR "Isolated target ${root} reaches unrelated target ${target}")
+        endif()
+    endforeach()
 endfunction()
 
 function(horo_verify_dependency_direction)

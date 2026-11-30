@@ -1418,9 +1418,15 @@ malformed-input rejection, bounded EOF and callback allocation/free counts.
 authored validation. Scene documents can use these values independently of audio
 device and stream APIs. Existing `HoroAudioApi` consumers retain access to the
 same data contracts. `HoroAudioSceneExtraction` owns `AudioSceneExtraction.h`
-and reads `HoroRuntimeScene` through its scene view. Scene targets use the
+and reads `HoroRuntimeSceneCore` through its scene view. Scene targets use the
 audio value contract for authored validation. Consumers that capture spatial
 frames link `HoroEngine::AudioSceneExtraction`.
+
+Build `HoroAudioSceneExtractionTests` to verify spatial capture and its
+allocation contract independently. Windows PR validation also selects
+`HoroRuntimeSceneCellPayloadTests` for extraction changes to exercise
+streamed scene lifecycle integration.
+
 An `AudioListenerComponent` is typed authored RuntimeScene data; it does not
 implicitly activate a camera, audio device or backend. Editor listener authoring
 remains the AUD-009 authoring surface. Existing source documents and sound schemas

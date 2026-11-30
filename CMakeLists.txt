@@ -137,17 +137,20 @@ set_target_properties(HoroNetworkApi PROPERTIES EXPORT_NAME NetworkApi POSITION_
 set_target_properties(HoroSaveApi PROPERTIES EXPORT_NAME SaveApi POSITION_INDEPENDENT_CODE ON)
 set_target_properties(HoroGameplaySceneContracts PROPERTIES EXPORT_NAME GameplaySceneContracts POSITION_INDEPENDENT_CODE ON)
 set_target_properties(HoroGameplayApi PROPERTIES EXPORT_NAME GameplayApi POSITION_INDEPENDENT_CODE ON)
+set_target_properties(HoroGameplayBuildFingerprint PROPERTIES EXPORT_NAME GameplayBuildFingerprint POSITION_INDEPENDENT_CODE ON)
 set_target_properties(HoroAI PROPERTIES EXPORT_NAME AI POSITION_INDEPENDENT_CODE ON)
 set_target_properties(HoroVisualAccessibility PROPERTIES EXPORT_NAME VisualAccessibility POSITION_INDEPENDENT_CODE ON)
 set_target_properties(HoroCaptionTransport PROPERTIES EXPORT_NAME CaptionTransport)
 set_target_properties(HoroGameplayAccessibility PROPERTIES EXPORT_NAME GameplayAccessibility POSITION_INDEPENDENT_CODE ON)
 export(TARGETS HoroFoundation HoroSecurityEnvelope HoroNetworkApi HoroSaveApi HoroGameplayApi HoroGameplayAuthoringModel HoroGameplaySceneContracts HoroAI HoroAISceneModel
-       HoroVisualAccessibility HoroGameplayAccessibility HoroCaptionTransport
+       HoroVisualAccessibility HoroGameplayAccessibility HoroCaptionTransport HoroGameplayBuildFingerprint
        NAMESPACE HoroEngine::
        FILE "${HORO_GAMEPLAY_SDK_PACKAGE_DIR}/HoroEngineGameplayTargets.cmake")
 # Physics is an explicit SDK component. The minimal gameplay export remains solver-free;
 # opting in exports the reviewed private static-link closure, never repository-wide includes.
-set(HORO_GAMEPLAY_COMMON_SDK_TARGETS HoroSceneIdentity HoroAssetIdentity HoroAssetSourcePublication HoroAssetCatalog HoroAssetRuntime HoroAssetCore HoroAssets HoroRuntimeFrame HoroRuntime HoroThirdPartyUfbx miniz utf8proc nlohmann_json)
+set(HORO_GAMEPLAY_COMMON_SDK_TARGETS HoroSceneIdentity HoroAssetIdentity HoroAssetSourcePublication HoroAssetCatalog HoroAssetRuntime
+    HoroAssetCore HoroAssets HoroAssetPreviewContract HoroRuntimeFrame HoroRuntime HoroSaveCanonicalData
+    HoroThirdPartyUfbx miniz utf8proc nlohmann_json)
 set(HORO_GAMEPLAY_PHYSICS_SDK_TARGETS HoroGameplayPhysicsIntegration HoroGameplayCharacterIntegration
     HoroPhysics HoroPhysicsCollision HoroPhysicsModel HoroPhysicsAuthoring)
 set(HORO_GAMEPLAY_UI_SDK_TARGETS HoroRuntimeUi HoroRuntimeUiCore HoroUiSceneContracts HoroUiAccessibilityTypes harfbuzz HoroThirdPartyUnicode)
@@ -170,6 +173,7 @@ set_target_properties(HoroAssetCore PROPERTIES EXPORT_NAME AssetCore)
 set_target_properties(HoroAssetRuntime PROPERTIES EXPORT_NAME AssetRuntime)
 set_target_properties(HoroRuntime PROPERTIES EXPORT_NAME Runtime)
 set_target_properties(HoroRuntimeFrame PROPERTIES EXPORT_NAME RuntimeFrame)
+set_target_properties(HoroSaveCanonicalData PROPERTIES EXPORT_NAME SaveCanonicalData)
 set_target_properties(HoroRuntimeConsole PROPERTIES EXPORT_NAME RuntimeConsole POSITION_INDEPENDENT_CODE ON)
 set_target_properties(HoroGameplayVfxIntegration PROPERTIES EXPORT_NAME GameplayVfxIntegration)
 set_target_properties(HoroVfxApi PROPERTIES EXPORT_NAME VfxApi)
@@ -190,7 +194,7 @@ foreach(target IN LISTS HORO_GAMEPLAY_PHYSICS_SDK_TARGETS HORO_GAMEPLAY_COMMON_S
 endforeach()
 # Native prefab gameplay fixtures link the Scene runtime closure into a module.
 # Keep this host-only link closure independent from the exported Physics SDK.
-foreach(target HoroPrefabRuntime HoroPrefab HoroRuntimeScene HoroSceneModel HoroPrimitiveMesh HoroSceneAuthoring HoroAnimationApi
+foreach(target HoroPrefabRuntime HoroPrefab HoroRuntimeScene HoroRuntimeSceneCore HoroSceneModel HoroPrimitiveMesh HoroSceneAuthoring HoroAnimationApi
         HoroGameplayAiIntegration HoroAISceneIntegration
         HoroRuntimeUi HoroAudioApi HoroAudioSceneModel HoroVfxApi HoroAI HoroNavigationApi HoroRenderApi harfbuzz)
     get_target_property(target_type ${target} TYPE)
@@ -266,6 +270,10 @@ if(TARGET HoroEditorDesignSystem)
     include(HoroEditorWidgetsBoundary)
     horo_configure_editor_widgets_build()
 endif()
+if(TARGET HoroEditorGlobalDockChromeInternal)
+    include(HoroEditorDockBoundary)
+    horo_configure_editor_dock_build()
+endif()
 include(HoroEditorSceneDocumentBoundary)
 horo_configure_editor_core_build()
 horo_verify_editor_render_extraction_boundary()
@@ -307,8 +315,17 @@ foreach(target HoroEditorCollisionSettings HoroEditorNativeAssetRegistrySource)
     horo_collect_linked_targets(collision_editor_dependencies "${target}")
     if(HoroEditorServices IN_LIST collision_editor_dependencies OR HoroGui IN_LIST collision_editor_dependencies
             OR HoroAssets IN_LIST collision_editor_dependencies OR HoroRenderApi IN_LIST collision_editor_dependencies
-            OR HoroRuntimeScene IN_LIST collision_editor_dependencies OR HoroSceneRuntimeConversion IN_LIST collision_editor_dependencies)
+            OR HoroRuntimeScene IN_LIST collision_editor_dependencies OR HoroRuntimeSceneCore IN_LIST collision_editor_dependencies
+            OR HoroSceneRuntimeConversion IN_LIST collision_editor_dependencies)
         message(FATAL_ERROR "${target} reaches Editor composition, asset cooking, the renderer, or scene runtime. Link the authoring contract.")
+    endif()
+endforeach()
+
+foreach(target HoroRuntimeSceneCore HoroAudioSceneExtraction HoroCameraRuntime HoroSceneRenderExtraction
+        HoroAISceneIntegration HoroNavigationSceneIntegration)
+    horo_collect_linked_targets(scene_core_dependencies "${target}")
+    if(HoroRuntime IN_LIST scene_core_dependencies OR HoroRuntimeScene IN_LIST scene_core_dependencies)
+        message(FATAL_ERROR "${target} reaches Save storage or Scene service publication.")
     endif()
 endforeach()
 

@@ -107,6 +107,8 @@ Use `--module` to configure and build an isolated module directly.
 python3 scripts/dev.py build --module editor-core
 python3 scripts/dev.py test --module editor-core --suite HoroPCGSceneBakeTests
 python3 scripts/dev.py test --module editor-workspace
+python3 scripts/dev.py test --module editor-viewport
+python3 scripts/dev.py test --module editor-dock
 python3 scripts/dev.py test --module editor-widgets
 python3 scripts/dev.py test --module host-protocols -R Mcp
 python3 scripts/dev.py test --module render-graph
@@ -122,7 +124,8 @@ python3 scripts/dev.py test --module animation-core
 python3 scripts/dev.py test --module scene-source
 ```
 
-The supported module names are `editor-core`, `editor-workspace`, `editor-widgets`,
+The supported module names include `editor-core`, `editor-workspace`,
+`editor-viewport`, `editor-dock`, `editor-widgets`, `editor-modals`,
 `host-protocols`, `render-graph`, `input`, `asset-runtime`, `xr-runtime`, `ai-core`,
 `navigation-runtime`, `physics-collision`, `audio-core`, `network-core`,
 `animation-core`, and `scene-source`. Each uses its own
@@ -140,10 +143,29 @@ Combine `--module` with `--suite <target>` to configure or reuse the module,
 build only that test target and its dependencies, and run its matching CTest
 entries. A CTest regex alone filters execution after the module build.
 
+The `editor-dock` profile builds the shared Dock controls and the Build Output,
+Console, MCP, Network, and Operations panes. Offscreen tests use the same pane
+targets as the full Editor. The profile also builds the Audio, Performance, and
+Physics preview panes from their sample data without runtime backends.
+Asset Browser grid geometry and content projection also run here.
+Actual build cancellation and workspace composition
+are covered by their integration tests in the full profile.
+Both configurations enforce the same transitive dependencies for the panes and
+their offscreen tests. The `HoroEditorDockChecks` target builds the Dock suites
+and can serve as the boundary for a diff-based run.
+
+```bash
+python3 scripts/dev.py impact -B build/debug --base origin/main --within-target HoroEditorDockChecks --test
+```
+
 The GUI live reload bridge produces the compiler response file and, on
 Windows, the export definition for the Editor link step. Source-only
 compilation uses the generated configuration header and leaves bridge
 generation to the executable link.
+The built-in registration objects compile in `HoroGuiLiveAdaptersInternal`
+against the live reload API and RCC++ headers. They become part of `HoroGui`
+when it is archived. Runtime replacements still use the actual GUI source
+compilation settings from the host.
 
 `cmake/isolated-build-profiles.json` defines the CMake cache flag, configure
 entry point, and optional developer command target for each isolated profile.
@@ -273,6 +295,96 @@ executables, or link-time validation.
 Use `test --suite` when the executable target and CTest suite share a name. The
 command builds that target and selects its exact test name and its namespaced
 cases. Use `test --target` with an explicit filter when the names differ.
+
+### Changed-file build impact
+
+```bash
+python3 scripts/dev.py impact -B build/debug --base origin/main
+python3 scripts/dev.py impact -B build/debug --source src/runtime/save/SaveCommands.cpp
+python3 scripts/dev.py impact -B build/debug --base origin/main --compile-only -j 4
+```
+
+The first command uses the merge-base diff and local tracked or untracked
+edits. The second investigates the given files. For resolvable translation
+units it refreshes the configured single-config Ninja graph and emits JSON
+with each file's owning targets, the affected executables and loadable
+libraries, and their union as `build_targets`. Run it against each relevant
+configured build profile to see platform-specific consumers.
+Translation units are queried in batches so large diffs reuse each Ninja graph
+load. Missing owners leave the scope unresolved, including when Ninja returns
+only part of a batch before encountering an unknown source.
+
+Use `--compile-only` to check a diff by passing its exact `compile_outputs` to
+Ninja. It compiles those objects and their prerequisites without requesting the
+affected libraries or executables. Unresolved scope fails before compiling.
+Use `--build` for link validation and `--test` for behavioral validation.
+
+Use `--within-target` to limit the plan to the prerequisite graph of one
+configured target. The report includes that boundary and lists the affected
+objects and consumers inside it. A source compiled only by a different target
+is skipped. Missing source owners and insufficient header dependency records
+still require fallback validation. Any supplied fallback target must match the
+selected boundary.
+
+```bash
+python3 scripts/dev.py impact -B build/debug --base origin/main --within-target HoroGlobalDockConsolePaneTests --test
+```
+
+For header edits the plan requires valid compiler dependency records for
+every object and precompiled header in the configured default graph. It checks
+record freshness against each object's primary source and unchanged recorded
+dependencies. A clean or partially built profile, a newly introduced header
+without recorded consumers, a changed build configuration, or an input outside
+the graph yields `full-profile`. Use the profile's normal validation scope in
+those cases.
+
+Add `--build` to compile and link the listed targets in the same configured
+profile. For an unresolved scope, provide the profile's established validation
+target explicitly.
+
+```bash
+python3 scripts/dev.py impact -B build/debug --base origin/main --build -j 4
+python3 scripts/dev.py impact -B build/ci-windows --base origin/main --build --fallback-target HoroCiWindowsChecks
+```
+
+The command reports an error before compiling when the scope is unresolved
+and no fallback target was supplied. Use `--test` to build and run CTest cases
+whose direct command uses a selected executable. GUI-labeled cases are
+excluded. An empty match after a nonempty build plan is an error.
+
+```bash
+python3 scripts/dev.py impact -B build/debug --base origin/main --test -j 4
+python3 scripts/dev.py impact -B build/ci --base origin/main --test --fallback-target HoroCiWindowsChecks --test-preset ci-windows-debug
+```
+
+With `--test-preset`, both discovery and execution use the CTest preset's
+filter. Focused execution further restricts the cases to affected executables.
+Fallback uses the complete preset, including its execution and report settings.
+For profiles without a preset, the fallback label must describe the tests
+covered by the fallback target.
+Cases launched through a script or wrapper can use the profile's normal
+CTest selection.
+
+Windows PR jobs compare the plan with the existing `HoroCiWindowsChecks`
+preset target after configuration. This produces counts
+of directly affected objects and the full object graphs of the selected and
+preset targets, including their overlap. Focused Windows Debug validation
+covers C++ sources whose owning targets are registered with
+`WINDOWS_FOCUSED_OWNER` on a direct Catch2 suite or with
+`horo_register_windows_focused_test` for a standalone CTest executable.
+CMake emits those registrations after configuration. A PR can combine these
+modules and their test sources when the graph contains exactly their registered
+direct test consumers.
+The focused runner requires the preset to discover a runnable case for
+every selected executable, including standalone public-header consumers.
+Register a suite only when its executable and the normal build prerequisites
+provide everything its tests use.
+Other changes and planning failures use the complete Debug preset.
+Auxiliary configurations keep their existing validation paths.
+
+```bash
+python3 scripts/dev.py impact -B build/ci --base origin/main --within-target HoroCiWindowsChecks --compare-target HoroCiWindowsChecks
+```
 
 ### Editor dependency map
 
@@ -783,8 +895,8 @@ Linking one target therefore does not make unrelated Horo headers discoverable.
 Every `include/Horo/*.h` file is listed exactly once and configure rejects missing
 or duplicate ownership. `horo_configure_target_header_boundary` removes broad
 repository include roots from usage requirements and publishes only the owning
-target's staged view. Publicly linked dependencies contribute their own views in
-the normal CMake dependency chain.
+target's staged view when the target owns public headers. Publicly linked
+dependencies contribute their own views in the normal CMake dependency chain.
 
 Headers under `src/` are target-private by default and must never be exposed by a
 production target's `PUBLIC` or `INTERFACE` include directories. A source header

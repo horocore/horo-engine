@@ -1,19 +1,19 @@
 #include "../EditorWorkspaceScreen.h"
 #include "../docking/WorkspacePathText.h"
-#include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "Horo/Foundation/JobSystem.h"
 #include "Horo/Foundation/Logging/Logger.h"
-#include "Horo/Foundation/PathUtils.h"
 #include "Horo/Foundation/Paths.h"
 #include "editor/modals/gameplay_behavior/GameplayBehaviorFilenameModal.h"
 #include "editor/modals/packages/PackageModal.h"
 #include "editor/modals/play_topology/PlayTopologyModal.h"
 #include "editor/modals/prefab_creation/PrefabCreationModal.h"
+#include "editor/modals/prefab_review/PrefabReviewModals.h"
 #include "editor/modals/save_load/SaveLoadManagerModal.h"
 #include "editor/modals/scene_compare/SceneConflictCompareModal.h"
 #include "editor/modals/source_document/SourceDocumentCloseModal.h"
 #include "editor/modals/world_layer/CreateWorldLayerModal.h"
+#include "editor/screens/workspace/gameplay/GameplayBehaviorDestination.h"
 
 #include <algorithm>
 #include <format>
@@ -23,173 +23,6 @@
 
 namespace Horo::Editor::WorkspaceScreenDetail {
     namespace {
-        /** @brief Confirms the exact two paths without granting access during read-only review. */
-        class PrefabApplyRecoveryModal final : public EditorModal {
-        public:
-            PrefabApplyRecoveryModal(const EditorGuiContext &context, std::array<std::string, 2> paths,
-                                     const PrefabApplyRecoveryAction action, std::function<PrefabApplyRecoveryNotice()> confirm)
-                : EditorModal(GuiLocalizationScope{"workspace.paired_recovery"}), context_(context), paths_(std::move(paths)),
-                  action_(action), confirm_(std::move(confirm)) {}
-
-            ModalId Id() const override {
-                return ModalId{0x5046424150524356ULL};
-            }
-
-            ModalPresentation Presentation() const override {
-                return {.size = ModalSizePolicy::Medium, .dimWorkspace = true};
-            }
-
-            ModalClosePolicy ClosePolicy() const override {
-                return {};
-            }
-
-            Result<void> OnOpen(EditorModalContext &) override {
-                return Result<void>::Success();
-            }
-
-            CloseDecision CanClose(ModalCloseReason) override {
-                return CloseDecision::Allow;
-            }
-
-            ModalFrameResult Draw() override {
-                const auto &fonts = context_.theme.fonts;
-                const auto &tokens = Theme::GetActiveTokens();
-                const auto metrics = DesignSystem::MetricsFor(tokens, Ui::ComponentSize::Medium);
-                const float footerHeight = (metrics.minimumHeight * 2.0F + tokens.spacing.propertyRowGap) / tokens.sizes.uiScale + 24.0F;
-                Ui::ScopedModalShell modal({.id = "PrefabApplyRecovery",
-                                            .title = Text("title").c_str(),
-                                            .requestedSize = {600.0F, 380.0F},
-                                            .minimumWidth = 240.0F,
-                                            .minimumHeight = 280.0F,
-                                            .footerHeight = footerHeight},
-                                           fonts);
-                const bool keep = action_ == PrefabApplyRecoveryAction::KeepPublished;
-                ImGui::BeginChild("##PrefabApplyRecoveryReview", {0, modal.BodyHeight()});
-                Ui::WrappedText(ImGui::GetContentRegionAvail().x, Text(keep ? "keep_description" : "description"), Theme::Text(), fonts);
-                for (const auto &path : paths_)
-                    Ui::WrappedText(ImGui::GetContentRegionAvail().x, path, Theme::Muted(), fonts);
-                if (notice_ != PrefabApplyRecoveryNotice::None)
-                    Ui::WrappedText(ImGui::GetContentRegionAvail().x,
-                                    Text(notice_ == PrefabApplyRecoveryNotice::Blocked ? "blocked" : "failed"), Theme::Warn(), fonts);
-                ImGui::EndChild();
-                modal.BeginFooter({16, 12});
-                bool restored = false;
-                if (Ui::Button({.label = Text(keep ? "keep" : "restore").c_str(),
-                                .font = fonts.sans,
-                                .style = {.width = Ui::StyleWidth::FillAvailable}})) {
-                    notice_ = confirm_();
-                    restored = notice_ == PrefabApplyRecoveryNotice::None;
-                }
-                const bool cancelled = Ui::Button({.label = Text("cancel").c_str(),
-                                                   .variant = Ui::ButtonVariant::Secondary,
-                                                   .font = fonts.sans,
-                                                   .style = {.width = Ui::StyleWidth::FillAvailable}});
-                modal.EndFooter();
-                if (restored)
-                    return ModalFrameResult::RequestClose(ModalCloseReason::Completed);
-                return cancelled || modal.CloseRequested() ? ModalFrameResult::RequestClose(ModalCloseReason::Cancelled)
-                                                           : ModalFrameResult::None();
-            }
-
-        private:
-            [[nodiscard]] const std::string &Text(const char *key) const {
-                return LocalizedText(context_.localization, key);
-            }
-
-            const EditorGuiContext &context_;
-            std::array<std::string, 2> paths_;
-            PrefabApplyRecoveryAction action_;
-            std::function<PrefabApplyRecoveryNotice()> confirm_;
-            PrefabApplyRecoveryNotice notice_{};
-        };
-
-        /** @brief Read-only view of one stable source comparison. Keep sends only a fenced owner intent. */
-        class PrefabExternalComparisonModal final : public EditorModal {
-        public:
-            PrefabExternalComparisonModal(const EditorGuiContext &context, std::shared_ptr<const PrefabExternalComparison> comparison,
-                                          std::function<void()> keep)
-                : EditorModal(GuiLocalizationScope{"workspace.prefab_document"}), context_(context), comparison_(std::move(comparison)),
-                  keep_(std::move(keep)) {}
-
-            ModalId Id() const override {
-                return ModalId{0x504642434F4D5041ULL};
-            }
-
-            ModalPresentation Presentation() const override {
-                return {.size = ModalSizePolicy::Medium, .dimWorkspace = true};
-            }
-
-            ModalClosePolicy ClosePolicy() const override {
-                return {};
-            }
-
-            Result<void> OnOpen(EditorModalContext &) override {
-                return Result<void>::Success();
-            }
-
-            CloseDecision CanClose(ModalCloseReason) override {
-                return CloseDecision::Allow;
-            }
-
-            ModalFrameResult Draw() override {
-                const auto &title = Text("compare");
-                Ui::ScopedModalShell modal({.id = "PrefabExternalComparison",
-                                            .title = title.c_str(),
-                                            .requestedSize = {740.0F, 510.0F},
-                                            .footerHeight = 0.0F,
-                                            .showClose = true},
-                                           context_.theme.fonts);
-                if (Ui::Button({.label = Text("keep").c_str(), .font = context_.theme.fonts.sans})) {
-                    keep_();
-                    return ModalFrameResult::RequestClose(ModalCloseReason::Completed);
-                }
-                ImGui::BeginChild("##PrefabCompareBody");
-                DrawDifferences();
-                ImGui::EndChild();
-                return modal.CloseRequested() ? ModalFrameResult::RequestClose(ModalCloseReason::Cancelled) : ModalFrameResult::None();
-            }
-
-        private:
-            [[nodiscard]] const std::string &Text(const char *key) const {
-                return LocalizedText(context_.localization, key);
-            }
-
-            void DrawDifferences() const {
-                if (comparison_->diskError) {
-                    Ui::ErrorText(Text("compare_unavailable").c_str(), context_.theme.fonts);
-                    const auto code = comparison_->diskError->code.Value();
-                    ImGui::TextUnformatted(code.data(), code.data() + code.size());
-                    return;
-                }
-                if (comparison_->compositionChanged)
-                    ImGui::TextUnformatted(Text("composition_changed").c_str());
-                if (comparison_->members.empty() && !comparison_->compositionChanged)
-                    ImGui::TextUnformatted(Text("no_member_changes").c_str());
-                ImGuiListClipper clipper;
-                clipper.Begin(static_cast<int>(comparison_->members.size()));
-                while (clipper.Step()) {
-                    for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row) {
-                        const auto &member = comparison_->members[static_cast<std::size_t>(row)];
-                        const auto *key = member.change == PrefabExternalChange::DraftOnly  ? "draft_only"
-                                          : member.change == PrefabExternalChange::DiskOnly ? "disk_only"
-                                                                                            : "member_changed";
-                        auto label = std::format("{}  {}  {}  /  {}", member.object.value, Text(key), member.draftName, member.diskName);
-                        if (member.parentChanged)
-                            label += std::format("  [{}]", Text("parent_changed"));
-                        if (member.transformChanged)
-                            label += std::format("  [{}]", Text("transform_changed"));
-                        if (member.payloadChanged)
-                            label += std::format("  [{}]", Text("payload_changed"));
-                        ImGui::TextUnformatted(label.c_str());
-                    }
-                }
-            }
-
-            const EditorGuiContext &context_;
-            std::shared_ptr<const PrefabExternalComparison> comparison_;
-            std::function<void()> keep_;
-        };
-
         /** @brief Formats bounded creation diagnostics after the workspace lifetime fence passes. */
         std::string PrefabCreationFailureMessage(const PrefabCreationOutcome *outcome, const ILocalizationService &localization) {
             std::string message = EditorWorkspaceScreen::kTextScope.Text(localization, "prefab.create.failed");
@@ -213,64 +46,6 @@ namespace Horo::Editor::WorkspaceScreenDetail {
             return message;
         }
 
-        /** @brief Resolves an existing path where possible while retaining lexical fallback on canonicalization errors. */
-        [[nodiscard]] std::filesystem::path NormalizeAbsolutePath(const std::filesystem::path &path) {
-            std::error_code error;
-            const std::filesystem::path absolute = std::filesystem::absolute(path, error).lexically_normal();
-            if (error) {
-                return {};
-            }
-            const std::filesystem::path canonical = std::filesystem::weakly_canonical(absolute, error);
-            return error ? absolute : canonical;
-        }
-
-        /** @brief Uses the shared component-wise path containment policy. */
-        [[nodiscard]] bool HasPathPrefix(const std::filesystem::path &root, const std::filesystem::path &candidate) {
-            return Horo::Foundation::Paths::HasPathPrefix(root, candidate);
-        }
-
-        /** @brief Admits a behavior destination within the owning project or script root. */
-        [[nodiscard]] std::optional<std::filesystem::path> ResolveGameplayBehaviorDestination(const std::filesystem::path &projectRoot,
-                                                                                              const GameplayBehaviorKind kind,
-                                                                                              const std::string &requestedDirectory) {
-            using enum GameplayBehaviorKind;
-            const std::filesystem::path normalizedProjectRoot = NormalizeAbsolutePath(projectRoot);
-            const std::filesystem::path assetsRoot = ProjectLayout::AssetRoot(normalizedProjectRoot);
-            const std::filesystem::path scriptsRoot = ProjectLayout::ScriptsRoot(normalizedProjectRoot);
-            const std::filesystem::path requested = NormalizeAbsolutePath(WorkspaceNativePath(requestedDirectory));
-            std::filesystem::path destination;
-            if (kind == Native) {
-                destination = normalizedProjectRoot / "source" / "gameplay";
-            } else if (HasPathPrefix(scriptsRoot, requested)) {
-                destination = requested;
-            } else {
-                destination = scriptsRoot;
-            }
-
-            if ((kind == Native && !HasPathPrefix(normalizedProjectRoot, destination)) ||
-                (kind == Lua && !HasPathPrefix(assetsRoot, destination))) {
-                return std::nullopt;
-            }
-            return destination;
-        }
-
-        /** @brief Finds an unused generated behavior name with bounded filesystem probing. */
-        [[nodiscard]] std::string SuggestGameplayBehaviorBaseName(const std::filesystem::path &destination,
-                                                                  const GameplayBehaviorKind kind) {
-            using enum GameplayBehaviorKind;
-            const std::string extension = kind == Native ? ".cpp" : ".horo_script";
-            std::error_code error;
-            for (std::size_t suffix = 0; suffix < 1000; ++suffix) {
-                if (const std::string stem = suffix == 0 ? "NewBehavior" : std::format("NewBehavior{}", suffix + 1);
-                    !std::filesystem::exists(destination / (stem + extension), error)) {
-                    return stem;
-                }
-                if (error) {
-                    break;
-                }
-            }
-            return "NewBehavior";
-        }
     }  // namespace
 
     /** @copydoc WorkspaceSourceDocumentCommands::HandleMenuAction */
@@ -604,7 +379,7 @@ namespace Horo::Editor::WorkspaceScreenDetail {
             return controller_->ViewModel().prefabApplyRecoveryNotice;
         };
         const auto opened = modalHost_.OpenRoot(
-            std::make_unique<PrefabApplyRecoveryModal>(context_, std::move(paths), candidate->action, std::move(confirm)));
+            MakePrefabApplyRecoveryModal(context_, std::move(paths), candidate->action, std::move(confirm)));
         if (opened.HasError())
             LOG_WARN("editor.prefab", "Paired Prefab recovery review could not open: %s", opened.ErrorValue().message.c_str());
     }
@@ -626,7 +401,8 @@ namespace Horo::Editor::WorkspaceScreenDetail {
                                          .prefabExternalComparison = comparison,
                                          .prefabAction = PrefabDocumentAction::KeepExternalDraft});
         };
-        const auto opened = modalHost_.OpenRoot(std::make_unique<PrefabExternalComparisonModal>(context_, comparison, std::move(keep)));
+        const std::shared_ptr<const PrefabExternalDifferences> differences{comparison, &comparison->differences};
+        const auto opened = modalHost_.OpenRoot(MakePrefabExternalComparisonModal(context_, differences, std::move(keep)));
         if (opened.HasError())
             LOG_WARN("editor.prefab", "External prefab comparison could not open: %s", opened.ErrorValue().message.c_str());
     }
@@ -705,7 +481,7 @@ namespace Horo::Editor::WorkspaceScreenDetail {
             return;
         }
         const std::optional<std::filesystem::path> destination =
-            ResolveGameplayBehaviorDestination(controller_->ProjectRoot(), kind, requestedDirectory);
+            ResolveGameplayBehaviorDestination(controller_->ProjectRoot(), kind, WorkspaceNativePath(requestedDirectory));
         if (!destination.has_value()) {
             EditorWorkspaceViewCommandData fallback;
             fallback.command = kind == GameplayBehaviorKind::Native ? EditorWorkspaceViewCommand::CreateNativeBehavior

@@ -6,7 +6,7 @@ add_library(HoroPrefabDocumentSessionInternal STATIC
 target_compile_features(HoroPrefabDocumentSessionInternal PUBLIC cxx_std_20)
 target_link_libraries(HoroPrefabDocumentSessionInternal
     PUBLIC HoroEditorPlaySceneHostInternal HoroEngine::AssetSourcePublication HoroEngine::EditorDocumentRecovery
-        HoroEngine::EditorSemanticHistory HoroEngine::PrefabAuthoring
+        HoroEngine::EditorSemanticHistory HoroEngine::PrefabAuthoring HoroEditorPrefabReviewContractsInternal
     PRIVATE HoroEngine::EditorSourceDocuments HoroEngine::EditorWorkspaceLayout HoroEngine::ProjectMutationGuard
         HoroEngine::PrefabSceneExpansion HoroEngine::SceneRuntimeConversion)
 

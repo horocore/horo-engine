@@ -122,6 +122,7 @@ set(HORO_CI_WINDOWS_TARGETS
     HoroDestructionReplicationTests
     HoroDestructionReplicationPublicHeaderConsumer
     HoroRuntimeSceneCellPayloadTests
+    HoroAudioSceneExtractionTests
     HoroSceneCellPayloadPublicHeaderConsumer
     HoroWorldCookIntegrationTests
     HoroWorldCookIntegrationConsumer
@@ -132,6 +133,7 @@ set(HORO_CI_WINDOWS_TARGETS
     HoroAnimationApiTests
     HoroAnimationGraphPublicHeaderConsumer
     HoroLightCullingTests
+    HoroLightSceneExtractionTests
     HoroLightFramePoolTests
     HoroAITaskSchedulerTests
     HoroAIFoundationQualificationTests
@@ -209,6 +211,7 @@ set(HORO_CI_WINDOWS_TARGETS
     HoroRenderApiPublicHeaderConsumer
     HoroRenderFrontendPublicHeaderConsumer
     HoroRuntimeScenePublicHeaderConsumer
+    HoroRuntimeSceneCorePublicHeaderConsumer
     HoroAudioSceneExtractionPublicHeaderConsumer
     HoroCinematicModelTests
     HoroFractureDocumentTests
@@ -335,6 +338,7 @@ set(HORO_CI_WINDOWS_TARGETS
     HoroRuntimeSaveEventTriggersTests
     HoroSaveEventTriggersPublicHeaderConsumer
     HoroRuntimePublicHeaderConsumer
+    HoroSaveCanonicalDataPublicHeaderConsumer
     HoroTerrainSourceArtifactTests
     HoroTerrainSourceArtifactPublicHeaderConsumer
     HoroTerrainPayloadManifestTests
@@ -540,10 +544,21 @@ function(horo_ci_catch_properties target)
     set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES "${properties_file}")
 endfunction()
 
+function(horo_register_windows_focused_test target owner)
+    if(NOT TARGET ${owner} OR NOT target IN_LIST HORO_CI_WINDOWS_TARGETS)
+        message(FATAL_ERROR "Invalid Windows focused test registration: ${owner} -> ${target}")
+    endif()
+    set_property(GLOBAL APPEND_STRING PROPERTY HORO_CI_WINDOWS_FOCUSED_TESTS "${owner}\t${target}\n")
+endfunction()
+
 function(horo_finalize_ci_suites)
     add_custom_target(HoroCiAudioRealtimeChecks DEPENDS ${HORO_CI_AUDIO_TARGETS})
     if(HORO_BUILD_INPUT_SDL3)
         add_custom_target(HoroCiWindowsChecks DEPENDS ${HORO_CI_WINDOWS_TARGETS})
+        if(WIN32)
+            get_property(focused_tests GLOBAL PROPERTY HORO_CI_WINDOWS_FOCUSED_TESTS)
+            file(GENERATE OUTPUT "${PROJECT_BINARY_DIR}/windows-focused-tests.tsv" CONTENT "${focused_tests}")
+        endif()
     endif()
     add_custom_target(HoroCiNavigationChecks DEPENDS ${HORO_CI_NAVIGATION_TARGETS})
     if(HORO_BUILD_NETWORK_GNS)

@@ -425,6 +425,8 @@ jobs:
     steps: &native_steps
       - name: Checkout
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && runner.os == 'Windows' && '2' || '1' }}
 
       - name: Setup build tools
         uses: ./.github/actions/setup-build-tools
@@ -493,8 +495,85 @@ jobs:
           -DHORO_DEPENDENCY_SDK_CACHE="$RUNNER_TEMP/horo-dependency-sdk"
           -DHORO_FETCH_DEPENDENCY_SDK_PACKAGES=ON
 
+      - name: Resolve Windows PR build scope
+        id: pr_debug_scope
+        if: github.event_name == 'pull_request' && runner.os == 'Windows'
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          HORO_PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          report=build/ci/pr-build-impact.json
+          if ! "$HORO_QUALIFICATION_PYTHON" scripts/dev.py impact -B build/ci --base "$HORO_PR_BASE_SHA" \
+              --within-target HoroCiWindowsChecks --compare-target HoroCiWindowsChecks > "$report"; then
+            echo 'Windows build impact report unavailable. The preset validation will run.' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          "$HORO_QUALIFICATION_PYTHON" - "$report" build/ci/windows-focused-tests.tsv <<'PYTHON' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          import os
+          from pathlib import Path
+          import sys
+
+          report = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+          files = report["files"]
+          contracts = {}
+          for line in Path(sys.argv[2]).read_text(encoding="utf-8").splitlines():
+              owner, suite = line.split("\t")
+              contracts.setdefault(owner, set()).add(suite)
+              contracts.setdefault(suite, set()).add(suite)
+
+          def contract_owner(path):
+              owners = report["owners"].get(path, ())
+              if len(owners) != 1 or not path.endswith(".cpp"):
+                  return None
+              owner, = owners
+              prefix = "tests/unit/" if owner in contracts.get(owner, ()) else "src/"
+              if owner in contracts and path.startswith(prefix):
+                  return owner
+              return None
+
+          owners = {contract_owner(path) for path in files}
+          focused = False
+          if report["scope"] == "focused" and owners and None not in owners:
+              suites = set().union(*(contracts[owner] for owner in owners))
+              focused = (
+                  report["build_targets"] == sorted(owners | suites)
+                  and report["executable_consumers"] == sorted(suites)
+                  and report["comparison"]["affected_only_objects"] == 0
+              )
+          print("### Windows PR build impact")
+          print()
+          print(f"Changed paths reviewed: {len(files)}")
+          if report["scope"] == "full-profile":
+              print(f"Focused scope could not be confirmed for {len(report['reasons'])} inputs.")
+          else:
+              result = report["comparison"]
+              print(f"Directly affected compile outputs: {len(report['compile_outputs'])}")
+              print(f"Affected targets: {len(report['build_targets'])}")
+              print(f"C++ objects in the selected targets' build graph: {result['affected_objects']}, versus {result['reference_objects']} in the preset.")
+              print(f"Shared outputs: {result['shared_objects']}. Affected outputs outside the preset: {result['affected_only_objects']}.")
+          print()
+          selection = ", ".join(report["build_targets"]) if focused else "complete preset"
+          print(f"Windows Debug selection: {selection}.")
+          if focused:
+              with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
+                  print("focused=true", file=output)
+          PYTHON
+          cat "$report"
+
+      - name: Build and test focused Windows PR Debug scope
+        if: steps.pr_debug_scope.outcome == 'success' && steps.pr_debug_scope.outputs.focused == 'true'
+        env:
+          HORO_PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: >-
+          "$HORO_QUALIFICATION_PYTHON" scripts/dev.py impact -B build/ci --base "$HORO_PR_BASE_SHA"
+          --within-target HoroCiWindowsChecks --test --test-preset ci-windows-debug
+          --require-all-test-executables -j 4
+
       - name: Build Debug
         id: debug_build
+        if: steps.pr_debug_scope.outcome != 'success' || steps.pr_debug_scope.outputs.focused != 'true'
         run: cmake --build --preset "${{ matrix.preset }}"
 
       # Preserve Debug's working set before Release/Metal/provider variants
@@ -1032,6 +1111,8 @@ jobs:
           name: test-results-${{ runner.os }}
           path: |
             build/ci*/ctest.xml
+            build/ci/pr-build-impact.json
+            build/ci/windows-focused-tests.tsv
             build/ci-metal/tests/MetalPreparationFixture.metallib
             ${{ runner.temp }}/ui-paint-msl/
             build/ci-metal/tests/ui-paint-fixture/

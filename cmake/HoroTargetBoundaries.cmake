@@ -92,15 +92,16 @@ function(horo_configure_target_header_boundary target)
         horo_forward_build_header("${PROJECT_SOURCE_DIR}/include/${header}" "${stage_root}/${header}")
     endforeach()
 
-    if(target_type STREQUAL "INTERFACE_LIBRARY")
-        target_include_directories("${target}" INTERFACE
-            "$<BUILD_INTERFACE:${stage_root}>"
-            "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
-    else()
-        target_include_directories("${target}" PUBLIC
-            "$<BUILD_INTERFACE:${stage_root}>"
-            "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
+    set(usage_includes "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
+    if(ARG_PUBLIC_HEADERS)
+        list(PREPEND usage_includes "$<BUILD_INTERFACE:${stage_root}>")
     endif()
+    if(target_type STREQUAL "INTERFACE_LIBRARY")
+        set(usage_scope INTERFACE)
+    else()
+        set(usage_scope PUBLIC)
+    endif()
+    target_include_directories("${target}" ${usage_scope} ${usage_includes})
 
     set_property(TARGET "${target}" PROPERTY HORO_PUBLIC_HEADERS "${ARG_PUBLIC_HEADERS}")
     set_property(GLOBAL APPEND PROPERTY HORO_HEADER_BOUNDARY_TARGETS "${target}")

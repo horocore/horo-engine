@@ -1,6 +1,9 @@
+include(editor/screens/workspace/assets/browser/ProjectionTargets.cmake)
+
 add_library(HoroEditorContentBrowserModelInternal STATIC editor/screens/workspace/assets/browser/ContentBrowserModel.cpp)
 target_compile_features(HoroEditorContentBrowserModelInternal PUBLIC cxx_std_20)
-target_link_libraries(HoroEditorContentBrowserModelInternal PUBLIC HoroEngine::Assets
+target_link_libraries(HoroEditorContentBrowserModelInternal
+    PUBLIC HoroEngine::Assets "$<LINK_ONLY:HoroEditorContentBrowserProjectionInternal>"
     PRIVATE HoroEngine::Foundation nlohmann_json::nlohmann_json)
 
 set(_horo_content_browser_headers "${CMAKE_CURRENT_BINARY_DIR}/internal/editor-content-browser")

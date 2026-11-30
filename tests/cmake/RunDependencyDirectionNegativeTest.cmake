@@ -46,3 +46,13 @@ foreach(case envelope provider package-security app)
         endif()
     endif()
 endforeach()
+
+execute_process(COMMAND "${CMAKE_COMMAND}"
+    -S "${HORO_ENGINE_SOURCE_DIR}/tests/cmake/dependency_direction"
+    -B "${HORO_TEST_BINARY_DIR}/dock-renderer"
+    "-DHORO_ENGINE_SOURCE_DIR=${HORO_ENGINE_SOURCE_DIR}" "-DHORO_DEPENDENCY_CASE=dock-renderer"
+    RESULT_VARIABLE dock_result OUTPUT_VARIABLE dock_output ERROR_VARIABLE dock_error)
+if(dock_result EQUAL 0 OR NOT dock_error MATCHES "Isolated target HoroEditorGlobalDockConsolePaneInternal"
+        OR NOT dock_error MATCHES "HoroRenderFrontend")
+    message(FATAL_ERROR "Dock transitive boundary test produced an unexpected result:\n${dock_output}\n${dock_error}")
+endif()

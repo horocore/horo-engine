@@ -1,9 +1,9 @@
-#include "editor/modals/gameplay_behavior/GameplayBehaviorFilenameModal.h"
+#include "GameplayBehaviorFilenameModal.h"
 
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
-#include "Horo/Foundation/PathUtils.h"
 #include "Horo/Foundation/Paths.h"
+#include "editor/screens/workspace/gameplay/GameplayBehaviorDestination.h"
 
 #include <algorithm>
 #include <array>
@@ -151,24 +151,14 @@ namespace Horo::Editor {
         const std::optional<std::filesystem::path> chosen = onBrowse_(Text("browse_title"), initialDirectory);
         if (!chosen)
             return;
-        const std::filesystem::path scriptsRoot = std::filesystem::weakly_canonical(ProjectLayout::ScriptsRoot(projectRoot_), error);
-        if (error) {
-            destinationError_ = true;
-            return;
-        }
-        const std::filesystem::path destination = std::filesystem::weakly_canonical(*chosen, error);
-        if (error) {
-            destinationError_ = true;
-            return;
-        }
-        if (const bool directoryExists = std::filesystem::is_directory(destination, error);
-            error || !directoryExists || !Foundation::Paths::HasPathPrefix(scriptsRoot, destination)) {
+        const auto destination = ResolveBrowsedLuaBehaviorDestination(projectRoot_, *chosen);
+        if (!destination) {
             destinationError_ = true;
             return;
         }
         destinationError_ = false;
-        luaDestination_ = destination;
-        state_.SetDestination(DestinationText(destination));
+        luaDestination_ = *destination;
+        state_.SetDestination(DestinationText(*destination));
         RefreshAvailability();
     }
 

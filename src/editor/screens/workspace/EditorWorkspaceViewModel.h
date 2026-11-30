@@ -1,5 +1,6 @@
 #pragma once
 
+#include "editor/screens/workspace/prefab/PrefabReviewState.h"
 #include "EditorPlaySceneHost.h"
 #include "EditorPlayState.h"
 #include "Horo/AI/AISceneComponents.h"
@@ -26,12 +27,14 @@
 #include "Horo/Runtime/Input.h"
 #include "Horo/Runtime/Render/RenderScene.h"
 #include "editor/core/document/SceneDocument.h"
+#include "editor/core/project_model/SceneObjectPresentation.h"
 #include "editor/language/LanguageResult.h"
 #include "editor/project_model/EditorTransformTool.h"
 #include "editor/project_model/EditorViewportModel.h"
 #include "editor/screens/workspace/ai/decisions/graph/DecisionGraphLayout.h"
 #include "editor/screens/workspace/ai/decisions/panels/DecisionStateMachineAuthoring.h"
 #include "editor/screens/workspace/ai/queries/EnvironmentQueryDocumentFence.h"
+#include "editor/screens/workspace/docking/BuildDiagnosticNavigation.h"
 #include "editor/screens/workspace/assets/AssetSceneDrop.h"
 #include "editor/screens/workspace/assets/browser/ContentBrowserModel.h"
 #include "editor/screens/workspace/extensions/InspectorExtensionEdit.h"
@@ -80,41 +83,9 @@ namespace Horo::Editor {
     class TerrainDocumentHost;
     struct PrefabApplyRecoveryCandidate;
 
-    /** @brief Workspace presentation of the paired authoring recovery route. */
-    enum class PrefabApplyRecoveryNotice : std::uint8_t {
-        None,
-        Reopen,
-        Invalid,
-        Blocked,
-        Failed,
-    };
     struct TerrainToolCommand;
     struct TerrainToolSelection;
     /** @brief Typed presentation kind projected from authored scene components. */
-    enum class SceneObjectKind : std::uint8_t {
-        Mesh,
-        GameObject,
-        Camera,
-        Light,
-        TriggerVolume,
-        AudioSource,
-    };
-
-    /** @brief Read-only presentation projection of one authored scene object. */
-    struct SceneObject {
-        SceneObjectId id;
-        std::optional<SceneObjectId> parent;
-        std::string name;
-        SceneObjectKind kind{SceneObjectKind::GameObject};
-        Math::Transform localTransform;
-        SceneObjectComponentSet components;
-        SceneObjectEditorState editorState;
-        bool effectivelyVisible{true};
-        bool effectivelyLocked{false};
-        bool hiddenByParent{false};
-        bool lockedByParent{false};
-    };
-
     /** @brief One world-space Light marker projected from the current viewport render snapshot. */
     struct ViewportLightPresentation {
         SceneObjectId object;
@@ -464,12 +435,6 @@ namespace Horo::Editor {
     struct SourceLanguageStatus final {
         SourceDocumentSnapshot source;
         SourceLanguageStatusKind kind{};
-    };
-
-    struct DiagnosticSourceRequest {
-        std::filesystem::path absolutePath;
-        std::uint32_t line{};
-        std::uint32_t column{};
     };
 
     /** @brief Confirmed creation with an explicit directory and typed native query options. */
@@ -876,9 +841,6 @@ namespace Horo::Editor {
         AI::AgentId agent;
         Runtime::EntityRef entity;
     };
-
-    /** @brief Build Output source stage for committed Play Decision problems. */
-    inline constexpr std::string_view PlayDecisionDiagnosticStage = "ai.decision_play";
 
     /** @brief Exact runtime report and semantic source target selected from the Game panel. */
     struct PlayDecisionGraphNavigationRequest final {

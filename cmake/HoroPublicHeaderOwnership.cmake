@@ -1,4 +1,5 @@
 include_guard(GLOBAL)
+include("${CMAKE_CURRENT_LIST_DIR}/HoroEditorDockBoundary.cmake")
 
 horo_configure_target_header_boundary(HoroRuntimeConsole PUBLIC_HEADERS
     Horo/Debug/ConsoleConfiguration.h
@@ -393,6 +394,11 @@ horo_configure_target_header_boundary(HoroRuntimeFrame PUBLIC_HEADERS
     Horo/Runtime/RuntimeHost.h
     Horo/Runtime/RuntimeLifecycle.h
 )
+horo_configure_target_header_boundary(HoroSaveCanonicalData PUBLIC_HEADERS
+    Horo/Runtime/Save/SaveArchiveMetadata.h
+    Horo/Runtime/Save/SaveCanonicalCodec.h
+    Horo/Runtime/Save/SaveReference.h
+)
 horo_configure_target_header_boundary(HoroRuntime PUBLIC_HEADERS
     Horo/Runtime/Save/SaveDiagnostics.h
     Horo/Runtime/Save/SaveTelemetry.h
@@ -403,7 +409,6 @@ horo_configure_target_header_boundary(HoroRuntime PUBLIC_HEADERS
     Horo/Runtime/Save/SaveCaptureSnapshot.h
     Horo/Runtime/Save/SaveRestoreTransaction.h
     Horo/Runtime/Save/SaveGameplayCheckpoint.h
-    Horo/Runtime/Save/SaveArchiveMetadata.h
     Horo/Runtime/Save/SaveArchiveFraming.h
     Horo/Runtime/Save/SaveArchiveFinalization.h
     Horo/Runtime/Save/SaveArchiveContainerWriter.h
@@ -412,8 +417,6 @@ horo_configure_target_header_boundary(HoroRuntime PUBLIC_HEADERS
     Horo/Runtime/Save/SaveArchiveProtection.h
     Horo/Runtime/Save/SaveArchiveAuthenticity.h
     Horo/Runtime/Save/SaveMigration.h
-    Horo/Runtime/Save/SaveCanonicalCodec.h
-    Horo/Runtime/Save/SaveReference.h
     Horo/Runtime/Save/SaveThumbnailArchive.h
     Horo/Runtime/Save/SaveThumbnailCapture.h
     Horo/Runtime/Save/SaveSlotMetadata.h
@@ -636,6 +639,7 @@ horo_configure_target_header_boundary(HoroGameplaySceneContracts PUBLIC_HEADERS
     Horo/Gameplay/GameServiceRegistry.h
     Horo/Gameplay/GameplayRegistration.h
 )
+horo_configure_target_header_boundary(HoroGameplayBuildFingerprint PUBLIC_HEADERS Horo/Gameplay/GameplayBuildFingerprint.h)
 horo_configure_target_header_boundary(HoroGameplayApi PUBLIC_HEADERS
     Horo/Gameplay/NativeDecisionNode.h
     Horo/Gameplay/NativePerceptionSense.h
@@ -655,14 +659,16 @@ horo_configure_target_header_boundary(HoroScenePrimitiveCatalog PUBLIC_HEADERS
     Horo/Runtime/Scene/PrimitiveCatalog.h
     Horo/Runtime/Scene/PrimitiveMeshDescriptor.h
 )
-horo_configure_target_header_boundary(HoroRuntimeScene PUBLIC_HEADERS
+horo_configure_target_header_boundary(HoroRuntimeSceneCore PUBLIC_HEADERS
     Horo/Runtime/Scene/BuiltinSceneComponents.h
+    Horo/Runtime/Scene/RuntimeScene.h
+    Horo/Runtime/Scene/RuntimeSceneDefinition.h
+)
+horo_configure_target_header_boundary(HoroRuntimeScene PUBLIC_HEADERS
     Horo/Runtime/Scene/PersistentEntityIdentity.h
     Horo/Runtime/Scene/SaveableComponentState.h
     Horo/Runtime/Scene/RestoreReferenceGraph.h
     Horo/Runtime/Scene/SceneRestoreBundle.h
-    Horo/Runtime/Scene/RuntimeScene.h
-    Horo/Runtime/Scene/RuntimeSceneDefinition.h
     Horo/Runtime/Scene/SceneInstances.h
     Horo/Runtime/Scene/SavedSceneBootstrap.h
     Horo/Runtime/Scene/SaveContentRequirements.h
@@ -752,11 +758,11 @@ horo_configure_target_header_boundary(HoroAssetCore PUBLIC_HEADERS
     Horo/Assets/AssetCookInputSnapshot.h
     Horo/Assets/AssetCookTransaction.h
 )
+horo_configure_target_header_boundary(HoroAssetPreviewContract PUBLIC_HEADERS Horo/Assets/AssetPreview.h)
 horo_configure_target_header_boundary(HoroAssets PUBLIC_HEADERS
     Horo/Assets/AssetImportMetadata.h
     Horo/Assets/AssetImportOperation.h
     Horo/Assets/AssetImporter.h
-    Horo/Assets/AssetPreview.h
     Horo/Assets/AssetPreviewService.h
     Horo/Assets/AssetReimport.h
     Horo/Assets/PreFracturedSource.h
@@ -1647,6 +1653,11 @@ horo_configure_target_header_boundary(HoroEditorNavigationSettingsWorkflow PUBLI
     Horo/Editor/NavigationSettingsWorkflow.h
 )
 horo_configure_target_header_boundary(HoroEditorViewportProjectionInternal)
+horo_configure_target_header_boundary(HoroEditorTransformGizmoMathInternal)
+horo_configure_target_header_boundary(HoroEditorInspectorRegistryInternal)
+horo_configure_target_header_boundary(HoroEditorInspectorFieldsInternal)
+horo_configure_target_header_boundary(HoroEditorTransformGizmoGeometryInternal)
+horo_configure_target_header_boundary(HoroEditorViewportCaptureInternal)
 horo_configure_target_header_boundary(HoroEditorViewportPickingInternal)
 horo_configure_target_header_boundary(HoroEditorAssetDropPolicyInternal)
 horo_configure_target_header_boundary(HoroEditorAssetViewportPlacementInternal)
@@ -1823,6 +1834,10 @@ horo_configure_target_header_boundary(HoroEditorSequenceTimeline PUBLIC_HEADERS
     Horo/Editor/SequenceTimelineControl.h
 )
 horo_configure_target_header_boundary(HoroEditorGlobalDockContract PUBLIC_HEADERS Horo/Editor/IGlobalDockPane.h)
+horo_editor_dock_targets(_horo_dock_boundary_targets)
+foreach(target IN LISTS _horo_dock_boundary_targets)
+    horo_configure_target_header_boundary("${target}")
+endforeach()
 horo_configure_target_header_boundary(HoroGui PUBLIC_HEADERS
     Horo/Editor/XRSimulatorPanel.h
     Horo/Editor/AssetImportModal.h

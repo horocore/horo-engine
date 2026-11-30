@@ -15,7 +15,7 @@ namespace Horo::Editor {
 
     /** @copydoc AssetBrowserPane::Reveal */
     void AssetBrowserPane::Reveal(const std::string_view absolutePath) {
-        m_interactionSession.RevealSelection(absolutePath);
+        m_interactionSession.State().browse.RevealSelection(absolutePath);
     }
 
     /** @copydoc AssetBrowserPane::Draw */

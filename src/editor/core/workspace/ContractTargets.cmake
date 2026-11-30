@@ -9,7 +9,4 @@ foreach(header EditorViewportCamera.h SceneLightValidation.h SceneObjectPreview.
 endforeach()
 target_include_directories(HoroEditorScenePresentationValuesInternal PUBLIC "$<BUILD_INTERFACE:${_horo_scene_presentation_headers}>")
 
-add_library(HoroWorkspaceCommandContracts STATIC editor/core/workspace/EditorSurfaceIdentity.cpp)
-add_library(HoroEngine::WorkspaceCommandContracts ALIAS HoroWorkspaceCommandContracts)
-target_compile_features(HoroWorkspaceCommandContracts PUBLIC cxx_std_20)
-target_link_libraries(HoroWorkspaceCommandContracts PUBLIC HoroEngine::Foundation)
+include(editor/core/workspace/CommandContractTargets.cmake)

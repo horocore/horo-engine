@@ -2,8 +2,14 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import re
+import subprocess
+import sys
+import textwrap
+
+import pytest
 
 from ci_gameplay_targets import GAMEPLAY_CHARACTER_TARGETS
 
@@ -108,7 +114,7 @@ WINDOWS_NON_AUDIO_TARGETS = frozenset({
     "HoroWorldCookIntegrationConsumer",
     "HoroWorldCookIntegrationPublicHeaderConsumer", "HoroWorldStreamingPublicHeaderConsumer",
     "HoroWorldArtifactCodecTests", "HoroWorldArtifactCodecConsumer",
-    "HoroLightCullingTests", "HoroLightFramePoolTests",
+    "HoroLightCullingTests", "HoroLightSceneExtractionTests", "HoroLightFramePoolTests",
     "HoroAITaskSchedulerTests", "HoroAITaskSchedulerPublicConsumer",
     "HoroAIFoundationQualificationTests",
     "HoroGameplayAiTests", "HoroGameplayAiContractConsumer",
@@ -147,6 +153,8 @@ WINDOWS_NON_AUDIO_TARGETS = frozenset({
     "HoroVfxApiTests", "HoroVfxRenderExtractionTests",
     "HoroVfxApiPublicHeaderConsumer", "HoroRenderApiPublicHeaderConsumer",
     "HoroRenderFrontendPublicHeaderConsumer", "HoroRuntimeScenePublicHeaderConsumer", "HoroAudioSceneExtractionPublicHeaderConsumer",
+    "HoroRuntimeSceneCorePublicHeaderConsumer",
+    "HoroAudioSceneExtractionTests",
     "HoroCinematicModelTests", "HoroCinematicRuntimeTests",
     "HoroFractureDocumentTests", "HoroFractureDocumentPublicHeaderConsumer",
     "HoroCinematicPropertyIntegrationTests", "HoroCinematicModelPublicHeaderConsumer",
@@ -196,7 +204,7 @@ WINDOWS_NON_AUDIO_TARGETS = frozenset({
     "HoroRuntimeSaveStorageQualificationTests", "HoroSaveStorageUserStateQualificationTests",
     "HoroRuntimeSaveFilesystemLockTests", "HoroRuntimeSaveSlotCommitTransactionTests",
     "HoroRuntimeSaveSlotLifecycleTests", "HoroSaveSlotLifecyclePublicHeaderConsumer",
-    "HoroRuntimePublicHeaderConsumer", "HoroMixerDocumentTests",
+    "HoroRuntimePublicHeaderConsumer", "HoroSaveCanonicalDataPublicHeaderConsumer", "HoroMixerDocumentTests",
     "HoroRuntimeUiTextLayoutTests", "HoroRuntimeUiTextShapingTests", "HoroRuntimeUiTextUnicodeTests",
     "HoroRuntimeUiUnicodeStartupTests", "HoroRuntimeUiUnicodeLifecycleTests", "HoroRuntimeUiPublicHeaderConsumer",
     "HoroRuntimeUiCorePublicHeaderConsumer",
@@ -230,6 +238,112 @@ WINDOWS_NON_AUDIO_TARGETS = frozenset({
     "HoroNavigationBakeApplicationTests", "HoroNavigationBakeAdapterTests", "HoroNavigationNativeCliTests",
     "HoroNavigationHostErrorTests", "HoroNavigationProjectBakeInputNativeTests", "HoroEditorNavigationBakeHostTests",
 })
+
+
+def test_windows_pr_impact_routes_only_the_selected_debug_scope_and_uses_the_event_base():
+    native = workflow_job("test")
+    checkout = workflow_step(native, "Checkout")
+    impact = workflow_step(native, "Resolve Windows PR build scope")
+    focused = workflow_step(native, "Build and test focused Windows PR Debug scope")
+    build = workflow_step(native, "Build Debug")
+    test = workflow_step(native, "Test Debug")
+    assert "'2' || '1'" in checkout
+    assert "github.event_name == 'pull_request' && runner.os == 'Windows'" in impact
+    assert "continue-on-error: true" in impact
+    assert "HORO_PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}" in impact
+    assert '--base "$HORO_PR_BASE_SHA"' in impact
+    assert "--compare-target HoroCiWindowsChecks" in impact
+    assert "--within-target HoroCiWindowsChecks" in impact
+    assert "build/ci/windows-focused-tests.tsv" in impact
+    assert "Directly affected compile outputs:" in impact
+    assert not re.search(r"(?<![\w-])--(?:build|test)(?![\w-])", impact)
+    assert native.index(impact) < native.index(focused) < native.index(build)
+    assert "steps.pr_debug_scope.outcome == 'success' && steps.pr_debug_scope.outputs.focused == 'true'" in focused
+    assert "HORO_PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}" in focused
+    assert '--base "$HORO_PR_BASE_SHA"' in focused
+    assert "--within-target HoroCiWindowsChecks --test --test-preset ci-windows-debug" in focused
+    assert "--require-all-test-executables" in focused
+    assert "continue-on-error" not in focused
+    assert "steps.pr_debug_scope.outcome != 'success' || steps.pr_debug_scope.outputs.focused != 'true'" in build
+    assert 'run: cmake --build --preset "${{ matrix.preset }}"' in build
+    assert "steps.debug_build.outcome == 'success'" in test
+    assert "build/ci/pr-build-impact.json" in workflow_step(native, "Upload test reports")
+
+
+@pytest.mark.parametrize("case,focus", [
+    ("cli test only", True),
+    ("production modules", True),
+    ("implementation with its regression test", True),
+    ("two suites for one owner", True),
+    ("unregistered production source", False),
+    ("path outside contract", False),
+    ("multiple consumers", False),
+    ("multiple owners", False),
+    ("unknown owner", False),
+    ("outside preset", False),
+    ("unresolved", False),
+    ("empty", False),
+])
+def test_windows_pr_impact_plan_selects_only_qualified_direct_suites(tmp_path, case, focus):
+    target = "HoroCliCommandRegistryTests"
+    path = "tests/unit/cli/CliCommandRegistryTests.cpp"
+    owners = {path: [target]}
+    suites = [target]
+    if case == "production modules":
+        owners = {
+            "src/editor/fracture/FractureAssetDocument.cpp": ["HoroFractureDocument"],
+            "src/runtime/pcg/terrain/TerrainInputSnapshot.cpp": ["HoroPCGTerrainAdapter"],
+        }
+        suites = ["HoroFractureDocumentTests", "HoroPCGTerrainAdapterTests"]
+    elif case == "two suites for one owner":
+        owners = {"src/editor/fracture/FractureAssetDocument.cpp": ["HoroFractureDocument"]}
+        suites = ["HoroFractureDocumentRegressionTests", "HoroFractureDocumentTests"]
+    elif case == "implementation with its regression test":
+        owners = {
+            "src/editor/fracture/FractureAssetDocument.cpp": ["HoroFractureDocument"],
+            "tests/unit/editor/fracture/FractureAssetDocumentTests.cpp": ["HoroFractureDocumentTests"],
+        }
+        suites = ["HoroFractureDocumentTests"]
+    elif case == "unregistered production source":
+        owners = {"src/cli/CommandRegistry.cpp": ["HoroCliHost"]}
+    elif case == "path outside contract":
+        owners = {"src/cli/CommandRegistry.cpp": [target]}
+    if case == "multiple owners":
+        owners[path].append("OtherOwner")
+    report = {
+        "scope": "full-profile" if case == "unresolved" else "focused",
+        "files": [] if case == "empty" else list(owners),
+        "reasons": ["profile input"] if case == "unresolved" else [],
+        "build_targets": sorted(set(suites).union(*owners.values())),
+        "executable_consumers": [*suites, "horo-engine"] if case == "multiple consumers" else suites,
+        "compile_outputs": ["test.cpp.obj"],
+        "owners": {} if case == "unknown owner" else owners,
+        "comparison": {
+            "affected_objects": 1, "reference_objects": 10, "shared_objects": 1,
+            "affected_only_objects": int(case == "outside preset"),
+        },
+    }
+    plan = tmp_path / "impact.json"
+    contracts = tmp_path / "windows-focused-tests.tsv"
+    output = tmp_path / "github-output"
+    plan.write_text(json.dumps(report), encoding="utf-8")
+    registrations = (
+        "HoroCliCommandRegistryTests\tHoroCliCommandRegistryTests\n"
+        "HoroFractureDocument\tHoroFractureDocumentTests\n"
+        "HoroPCGTerrainAdapter\tHoroPCGTerrainAdapterTests\n"
+    )
+    if case == "two suites for one owner":
+        registrations += "HoroFractureDocument\tHoroFractureDocumentRegressionTests\n"
+    contracts.write_text(registrations, encoding="utf-8")
+    step = workflow_step(workflow_job("test"), "Resolve Windows PR build scope")
+    body = step.split("<<'PYTHON'", 1)[1].split("\n          PYTHON", 1)[0].split("\n", 1)[1]
+    result = subprocess.run([sys.executable, "-c", textwrap.dedent(body), str(plan), str(contracts)], check=True,
+                            capture_output=True, text=True, env={**os.environ, "GITHUB_OUTPUT": str(output)})
+    if focus:
+        assert output.read_text(encoding="utf-8") == "focused=true\n"
+    else:
+        assert not output.exists()
+        assert "complete preset" in result.stdout
 
 
 def test_windows_multiview_consumer_shares_build_and_execution_closure() -> None:
@@ -329,7 +443,7 @@ def test_windows_light_qualification_has_build_and_discovery_closure() -> None:
     tests_cmake = (ROOT / "tests/CMakeLists.txt").read_text(encoding="utf-8")
     registration = re.search(r"set\(HORO_CATCH_TEST_TARGETS\s+(.*?)\n\)", tests_cmake, re.S)
     assert registration, "Missing native Catch registration group"
-    for target in ("HoroLightCullingTests", "HoroLightFramePoolTests"):
+    for target in ("HoroLightCullingTests", "HoroLightSceneExtractionTests", "HoroLightFramePoolTests"):
         assert target in targets("HORO_CI_WINDOWS_TARGETS")
         assert f"add_executable({target}" in tests_cmake
         assert target in registration.group(1).split()

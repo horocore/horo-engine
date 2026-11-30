@@ -256,7 +256,7 @@ namespace Horo::Editor {
 
         const AssetBrowserInteractionState &state = interactionSession.State();
         const ContentBrowserDirectory &directory = viewModel.contentBrowser;
-        const auto selected = std::ranges::find(visibleEntries, state.selectedAbsolutePath, [&directory](const std::size_t entryIndex) {
+        const auto selected = std::ranges::find(visibleEntries, state.browse.SelectedPath(), [&directory](const std::size_t entryIndex) {
             return directory.entries[entryIndex].absolutePath;
         });
         const bool selectedAsset = selected != visibleEntries.end() && directory.entries[*selected].kind == ContentBrowserEntryKind::Asset;
@@ -266,11 +266,11 @@ namespace Horo::Editor {
         else if (selected != visibleEntries.end() && ImGui::IsKeyPressed(ImGuiKey_Delete))
             interactionSession.OpenDelete(directory.entries[*selected]);
         else if (commandModifier && selectedAsset && ImGui::IsKeyPressed(ImGuiKey_D))
-            command = AssetBrowserInteractionSession::Duplicate(state.selectedAbsolutePath);
+            command = AssetBrowserInteractionSession::Duplicate(state.browse.SelectedPath());
         else if (commandModifier && selectedAsset && ImGui::IsKeyPressed(ImGuiKey_C))
-            command = AssetBrowserInteractionSession::Copy(state.selectedAbsolutePath);
+            command = AssetBrowserInteractionSession::Copy(state.browse.SelectedPath());
         else if (commandModifier && selectedAsset && ImGui::IsKeyPressed(ImGuiKey_X))
-            command = AssetBrowserInteractionSession::Cut(state.selectedAbsolutePath);
+            command = AssetBrowserInteractionSession::Cut(state.browse.SelectedPath());
         else if (commandModifier && ImGui::IsKeyPressed(ImGuiKey_V) &&
                  viewModel.contentBrowserClipboard.mode != ContentBrowserClipboardMode::None)
             command = AssetBrowserInteractionSession::Paste(directory.absoluteCurrentPath);

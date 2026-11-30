@@ -2,6 +2,7 @@
 
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/ai/decisions/panels/DecisionTaskPalette.h"
+#include "AssetBrowserBrowseState.h"
 
 #include <array>
 #include <optional>
@@ -48,11 +49,7 @@ namespace Horo::Editor {
     /** @brief Cross-frame presentation state for one Content Browser panel. */
     struct AssetBrowserInteractionState {
         std::optional<ContentBrowserEntry> popupEntry;
-        std::string selectedAbsolutePath;
-        std::array<char, 160> search{};
-        std::string assetTypeFilter;
-        ContentBrowserSortField sortField{ContentBrowserSortField::Name};
-        ContentBrowserSortDirection sortDirection{ContentBrowserSortDirection::Ascending};
+        AssetBrowserBrowseState browse;
         AssetBrowserViewMode viewMode{AssetBrowserViewMode::Grid};
         std::array<char, 256> renameBuffer{};
         std::array<char, 256> createFolderBuffer{};
@@ -71,7 +68,6 @@ namespace Horo::Editor {
         float utilityMinimum{};
         float utilityMaximum{1};
         bool openCreateTaskDecision{};
-        bool scrollToSelection{};
     };
 
     /**
@@ -87,16 +83,6 @@ namespace Horo::Editor {
 
         /** @brief Returns the current presentation state. */
         [[nodiscard]] const AssetBrowserInteractionState &State() const noexcept;
-
-        /** @brief Projects filtered and sorted entry indices. */
-        [[nodiscard]] std::vector<std::size_t> ProjectEntries(const ContentBrowserDirectory &directory) const;
-
-        /** @brief Selects one absolute entry path. */
-        void Select(std::string_view absolutePath);
-        /** @brief Clears search/type filters, selects the path and requests one scroll when it is drawn. */
-        void RevealSelection(std::string_view absolutePath);
-        /** @brief Consumes the pending scroll only for the exact selected card. */
-        [[nodiscard]] bool ConsumeReveal(std::string_view absolutePath) noexcept;
 
         /** @brief Prepares the rename workflow for an entry. */
         void OpenRename(const ContentBrowserEntry &entry);

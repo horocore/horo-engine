@@ -8,7 +8,7 @@
 #include "Horo/Foundation/PathUtils.h"
 #include "Horo/Foundation/Platform.h"
 #include "Horo/Foundation/Sha256.h"
-#include "Horo/Gameplay/GameModule.h"
+#include "Horo/Gameplay/GameplayBuildFingerprint.h"
 #include "Horo/Platform/ExternalProcess.h"
 
 #include <algorithm>

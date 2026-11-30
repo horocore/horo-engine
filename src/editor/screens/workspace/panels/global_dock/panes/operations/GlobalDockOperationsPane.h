@@ -1,11 +1,7 @@
 #pragma once
 
-#include "Horo/Editor/EditorGuiContext.h"
-#include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/Localization/LocalizedGui.h"
 #include "Horo/Foundation/OperationStore.h"
-#include "editor/screens/workspace/panels/global_dock/GlobalDockPaneChrome.h"
-#include "editor/screens/workspace/panels/global_dock/GlobalDockPaneLayout.h"
 
 #include <array>
 #include <cstdint>
@@ -16,6 +12,9 @@
 #include <vector>
 
 namespace Horo::Editor {
+    struct EditorGuiContext;
+    struct GlobalDockPaneRegions;
+
     /** @brief Stateful Operations tab hosted by the global bottom dock. */
     class GlobalDockOperationsPane : public LocalizedGui {
     public:

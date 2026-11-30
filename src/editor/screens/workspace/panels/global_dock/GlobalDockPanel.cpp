@@ -1,10 +1,12 @@
 #include "editor/screens/workspace/panels/global_dock/GlobalDockPanel.h"
 
+#include "Horo/Application/GameplayBuildService.h"
 #include "Horo/Editor/GuiLiveReload.h"
 #include "Horo/Editor/EditorIcons.h"
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "Horo/Editor/WorkspacePanelContext.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/panels/global_dock/panes/asset_browser/AssetBrowserPane.h"
 #include "editor/screens/workspace/panels/global_dock/panes/audio/GlobalDockAudioPane.h"
 #include "editor/screens/workspace/panels/global_dock/panes/build_output/GlobalDockBuildOutputPane.h"
@@ -21,6 +23,7 @@
 #include <ranges>
 #include <string_view>
 #include <utility>
+#include <variant>
 
 namespace Horo::Editor {
     namespace {
@@ -165,20 +168,38 @@ namespace Horo::Editor {
             using BuiltInPaneAdapter::BuiltInPaneAdapter;
 
             void Attach(PanelContext &context) override {
-                pane_.Attach(context.buildOutputQuery, context.gameplayBuilds, context.projectRoot);
+                pane_.Attach(context.buildOutputQuery);
+                gameplayBuilds_ = context.gameplayBuilds;
+                projectRoot_ = context.projectRoot;
             }
 
             void Detach() override {
                 pane_.Detach();
+                gameplayBuilds_ = nullptr;
+                projectRoot_.clear();
             }
 
             void Draw(const GlobalDockPaneDrawContext &context) override {
-                GuiLive::Invoke<&GlobalDockBuildOutputPane::Draw>(context.gui.theme.liveReload, pane_, context.contentOrigin,
-                                                                  context.contentWidth, context.command, context.gui);
+                const auto activeBuild = gameplayBuilds_ != nullptr && !projectRoot_.empty()
+                                             ? gameplayBuilds_->QueryActiveProject(projectRoot_)
+                                             : std::nullopt;
+                auto interaction = GuiLive::Invoke<&GlobalDockBuildOutputPane::Draw>(
+                    context.gui.theme.liveReload, pane_, context.contentOrigin, context.contentWidth, context.gui, activeBuild);
+                if (interaction.cancelBuild && gameplayBuilds_ != nullptr)
+                    static_cast<void>(gameplayBuilds_->RequestCancel(*interaction.cancelBuild));
+                if (const auto *decision = std::get_if<BuildOutputPlayDecisionLink>(&interaction.navigation)) {
+                    context.command.command = EditorWorkspaceViewCommand::NavigatePlayDecisionDiagnostic;
+                    context.command.playDecisionDiagnosticSequence = decision->sequence;
+                } else if (auto *source = std::get_if<DiagnosticSourceRequest>(&interaction.navigation)) {
+                    context.command.command = EditorWorkspaceViewCommand::OpenDiagnosticSource;
+                    context.command.diagnosticSource = std::move(*source);
+                }
             }
 
         private:
             GlobalDockBuildOutputPane pane_;
+            const Application::GameplayBuildService *gameplayBuilds_{nullptr};
+            std::string projectRoot_;
         };
 
         class OperationsPaneAdapter final : public BuiltInPaneAdapter {

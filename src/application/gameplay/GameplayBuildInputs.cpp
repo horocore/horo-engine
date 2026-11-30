@@ -3,7 +3,7 @@
 #include "GameplayBuildLibraries.h"
 #include "Horo/Foundation/PathUtils.h"
 #include "Horo/Foundation/Sha256.h"
-#include "Horo/Gameplay/GameModule.h"
+#include "Horo/Gameplay/GameplayBuildFingerprint.h"
 
 #include <algorithm>
 #include <format>

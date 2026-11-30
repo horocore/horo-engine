@@ -1,0 +1,7 @@
+add_executable(HoroTransformGizmoMathTests unit/editor/TransformGizmoMathTests.cpp)
+target_link_libraries(HoroTransformGizmoMathTests PRIVATE HoroEditorTransformGizmoMathInternal)
+horo_register_catch_test(HoroTransformGizmoMathTests LABELS "unit;editor;viewport;gizmo;headless")
+
+add_executable(HoroEditorViewportCaptureTests unit/editor/ViewportInteractionCaptureTests.cpp)
+target_link_libraries(HoroEditorViewportCaptureTests PRIVATE HoroEditorViewportCaptureInternal)
+horo_register_catch_test(HoroEditorViewportCaptureTests LABELS "unit;editor;viewport;input;headless")

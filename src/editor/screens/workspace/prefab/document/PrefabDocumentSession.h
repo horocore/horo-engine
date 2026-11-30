@@ -7,6 +7,7 @@
 #include "Horo/Prefab/PrefabSourceResolver.h"
 #include "Horo/Prefab/PrefabValueOverrides.h"
 #include "Horo/Runtime/Scene/RuntimeScene.h"
+#include "editor/screens/workspace/prefab/PrefabReviewState.h"
 
 #include <cstddef>
 #include <span>
@@ -44,30 +45,10 @@ namespace Horo::Editor {
         auto operator<=>(const PrefabApplyHistoryGroup &) const noexcept = default;
     };
 
-    /** @brief Stable source-local member difference between a retained draft and one exact disk revision. */
-    enum class PrefabExternalChange : std::uint8_t {
-        DraftOnly,
-        DiskOnly,
-        Modified
-    };
-
-    /** @brief One local member's compared labels and modified field categories. */
-    struct PrefabExternalMemberDifference final {
-        Prefab::LocalObjectId object;
-        PrefabExternalChange change;
-        std::string draftName;
-        std::string diskName;
-        bool parentChanged{};
-        bool transformChanged{};
-        bool payloadChanged{};
-    };
-
-    /** @brief Immutable comparison captured without publishing either side as authoritative. */
+    /** @brief Immutable comparison and exact disk identity reviewed by the workspace owner. */
     struct PrefabExternalComparison final {
         Assets::AssetSourceIdentity observed;
-        std::vector<PrefabExternalMemberDifference> members;
-        std::optional<Error> diskError; /**< Deleted, malformed or unreadable external source. */
-        bool compositionChanged{};
+        PrefabExternalDifferences differences;
     };
 
     /** @brief One immutable inspection request, independent of the live workspace and document lifetime. */

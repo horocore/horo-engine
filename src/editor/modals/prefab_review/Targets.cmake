@@ -1,0 +1,5 @@
+add_library(HoroEditorPrefabReviewModalInternal STATIC editor/modals/prefab_review/PrefabReviewModals.cpp)
+target_compile_features(HoroEditorPrefabReviewModalInternal PUBLIC cxx_std_20)
+target_link_libraries(HoroEditorPrefabReviewModalInternal PUBLIC
+    HoroEditorPrefabReviewContractsInternal HoroEditorPresentationContracts
+    HoroEngine::EditorModalHost HoroEngine::EditorDesignSystem)

@@ -2,6 +2,7 @@
 /** @file AddComponentMenu.h @brief Registry-only menu rendering and typed selection dispatch. */
 #include "AddComponentRegistry.h"
 #include "Horo/Editor/EditorGuiContext.h"
+#include "editor/screens/workspace/panels/inspector/physics/editing/PhysicsInspectorSession.h"
 
 namespace Horo::Editor {
     /** @brief Draws current registered categories and entries; invokes no source/draft mutations.

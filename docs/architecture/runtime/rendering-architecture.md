@@ -1202,7 +1202,9 @@ viewport material and a bounded forward-preview lighting path. Render extraction
 emits at most sixteen immutable world-space Directional, Point, or Spot light
 values; both editor executors consume the same color, intensity, range, cone, and
 normal-transform semantics. `HoroEngine::SceneRenderExtraction` owns light
-conversion. Callers that include `Horo/Runtime/Render/RenderOriginScene.h` link
+conversion and uses `HoroEngine::RuntimeSceneCore` for borrowed scene reads.
+`HoroLightSceneExtractionTests` exercises that projection with an actual Scene
+fixture. Callers that include `Horo/Runtime/Render/RenderOriginScene.h` link
 `HoroEngine::WorldRenderOrigin` for committed World origin projection.
 
 The first non-zero Directional light uses the shared

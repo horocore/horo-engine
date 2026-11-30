@@ -2,6 +2,12 @@
 
 ## Purpose And Core Decisions
 
+The archive metadata, canonical value codec and durable references are
+owned by `HoroEngine::SaveCanonicalData`. Readers and writers that use only
+these contracts can link this target directly. `HoroEngine::Runtime` still
+exports the same headers and symbols through its dependency on the target.
+Existing include paths and serialized wire formats stay the same.
+
 This document defines runtime save authority, coherent snapshot capture, durable
 archives, transactional restore, migration, host isolation and security for
 HORO-1391 #1391 [SAV-001.1]. These are normative implementation requirements; the

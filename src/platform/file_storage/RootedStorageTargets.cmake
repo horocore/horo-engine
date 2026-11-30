@@ -1,0 +1,15 @@
+# Both concrete storage capabilities share only these non-installed root-relative native primitives.
+add_library(HoroRootedStorageNativeInternal STATIC)
+set(_horo_rooted_storage_headers "${CMAKE_CURRENT_BINARY_DIR}/internal/rooted-storage")
+file(MAKE_DIRECTORY "${_horo_rooted_storage_headers}")
+horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/platform/file_storage/ImmutableFileNative.h"
+    "${_horo_rooted_storage_headers}/ImmutableFileNative.h")
+target_include_directories(HoroRootedStorageNativeInternal PUBLIC "${_horo_rooted_storage_headers}")
+target_link_libraries(HoroRootedStorageNativeInternal PUBLIC HoroEngine::PlatformProjectReadFiles HoroRootedFileNativeInternal)
+target_compile_features(HoroRootedStorageNativeInternal PUBLIC cxx_std_20)
+if (WIN32)
+    target_sources(HoroRootedStorageNativeInternal PRIVATE platform/file_storage/ImmutableFileNativeWindows.cpp)
+    target_compile_definitions(HoroRootedStorageNativeInternal PRIVATE _WIN32_WINNT=0x0A00 WINVER=0x0A00)
+else ()
+    target_sources(HoroRootedStorageNativeInternal PRIVATE platform/file_storage/ImmutableFileNativePosix.cpp)
+endif ()

@@ -21,7 +21,6 @@
 #include <algorithm>
 #include <array>
 #include <cfloat>
-#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
@@ -248,8 +247,8 @@ namespace Horo::Editor {
             ImGui::PushID(static_cast<int>(index));
             ImGui::SetCursorScreenPos(interactionMin);
             if (ImGui::InvisibleButton("##AssetCard", {metrics.cardWidth, metrics.cardHeight}))
-                context.interactionSession.Select(entry.absolutePath);
-            if (context.interactionSession.ConsumeReveal(entry.absolutePath))
+                context.interactionSession.State().browse.Select(entry.absolutePath);
+            if (context.interactionSession.State().browse.ConsumeReveal(entry.absolutePath))
                 ImGui::SetScrollHereY(0.5F);
             const bool hovered = ImGui::IsItemHovered();
             const bool cut = context.viewModel.contentBrowserClipboard.mode == ContentBrowserClipboardMode::Move &&
@@ -268,7 +267,7 @@ namespace Horo::Editor {
                                        .secondaryText = EntrySecondaryText(entry, context.gui.localization, context.directory.rootKind),
                                        .listView = listView,
                                        .hovered = hovered,
-                                       .selected = context.interactionSession.State().selectedAbsolutePath == entry.absolutePath,
+                                       .selected = context.interactionSession.State().browse.SelectedPath() == entry.absolutePath,
                                        .dimmed = cut || dragging},
                                       entry);
             if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
@@ -363,15 +362,7 @@ namespace Horo::Editor {
 
         void DrawAssetBrowserViewport(const AssetBrowserViewportContext &viewport) {
             const ContentBrowserDirectory &directory = viewport.viewModel.contentBrowser;
-            const std::vector<std::size_t> visibleEntries = viewport.interactionSession.ProjectEntries(directory);
-            if (AssetBrowserInteractionState &state = viewport.interactionSession.State();
-                !state.selectedAbsolutePath.empty() &&
-                std::ranges::none_of(visibleEntries, [&directory, &state](const std::size_t entryIndex) {
-                return directory.entries[entryIndex].absolutePath == state.selectedAbsolutePath;
-            })) {
-                state.selectedAbsolutePath.clear();
-                state.scrollToSelection = false;
-            }
+            const auto visibleEntries = viewport.interactionSession.State().browse.RefreshVisibleEntries(directory);
             viewport.cardRenderer.RetainVisible(directory, visibleEntries);
 
             DrawAssetLocationRail(viewport.bodyOrigin, viewport.bodyHeight, directory, viewport.command, viewport.context);
@@ -380,14 +371,6 @@ namespace Horo::Editor {
             DrawAssetBrowserGridContent(viewport, directory, visibleEntries, gridViewportOrigin, gridViewportWidth);
         }
     }  // namespace
-
-    AssetBrowserGridMetrics ComputeAssetBrowserGridMetrics(const float availableWidth) noexcept {
-        const float safeWidth = std::max(1.0F, availableWidth);
-        const float track = AssetBrowserLayout::CardMaximumWidth + AssetBrowserLayout::GridGap;
-        const auto columns = static_cast<std::size_t>(std::max(1.0F, std::floor((safeWidth + AssetBrowserLayout::GridGap) / track)));
-        const float cardWidth = std::min(safeWidth, AssetBrowserLayout::CardMaximumWidth);
-        return {.columns = columns, .cardWidth = cardWidth};
-    }
 
     /** @copydoc DrawAssetBrowserGrid */
     void DrawAssetBrowserGrid(const ImVec2 &contentOrigin, const float contentWidth, const EditorWorkspaceViewModel &viewModel,

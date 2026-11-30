@@ -1,5 +1,6 @@
 #include "Horo/Application/GameplayBuildService.h"
 #include "Horo/Editor/EditorDataBus.h"
+#include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/EditorSettingsService.h"
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
@@ -7,7 +8,6 @@
 #include "Horo/Foundation/DataBus.h"
 #include "Horo/Foundation/Platform.h"
 #include "Horo/Platform/ExternalProcess.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/panels/global_dock/GlobalDockPaneChrome.h"
 #include "editor/screens/workspace/panels/global_dock/GlobalDockPaneLayout.h"
 #include "editor/screens/workspace/panels/global_dock/panes/build_output/GlobalDockBuildOutputPane.h"
@@ -19,10 +19,12 @@
 #include <filesystem>
 #include <imgui.h>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <thread>
 #include <unordered_map>
+#include <utility>
 
 namespace {
     class ActiveBuildLocalization final : public Horo::Editor::ILocalizationService {
@@ -63,8 +65,14 @@ namespace {
         bool running_{};
     };
 
-    [[nodiscard]] ImVec2 DrawBuildPane(Horo::Editor::GlobalDockBuildOutputPane &pane, const Horo::Editor::EditorGuiContext &context,
-                                       const float width) {
+    struct ActiveBuildFrame {
+        ImVec2 cancelCenter;
+        Horo::Editor::BuildOutputInteraction interaction;
+    };
+
+    [[nodiscard]] ActiveBuildFrame DrawBuildPane(Horo::Editor::GlobalDockBuildOutputPane &pane,
+                                                 const Horo::Editor::EditorGuiContext &context, const float width,
+                                                 const std::optional<Horo::Application::GameplayBuildSnapshot> &activeBuild) {
         using namespace Horo::Editor;
         ImGui::SetNextWindowPos({0.0F, 0.0F});
         ImGui::SetNextWindowSize({width + 24.0F, 360.0F});
@@ -76,23 +84,9 @@ namespace {
                                                 .tone = GlobalDockTone::Warning};
         const float buttonWidth = MeasureGlobalDockToolbarChip(cancel, context.theme.fonts);
         const ImVec2 cancelCenter{origin.x + width - metrics.contentPadding - buttonWidth * 0.5F, origin.y + metrics.toolbarHeight * 1.5F};
-        Horo::Editor::EditorWorkspaceViewCommandData command;
-        pane.Draw(origin, width, command, context);
+        auto interaction = pane.Draw(origin, width, context, activeBuild);
         ImGui::End();
-        return cancelCenter;
-    }
-
-    void ClickCancelButton(Horo::Editor::GlobalDockBuildOutputPane &pane, const Horo::Editor::EditorGuiContext &context, ImGuiIO &io,
-                           const ImVec2 center) {
-        io.AddMousePosEvent(center.x, center.y);
-        io.AddMouseButtonEvent(0, true);
-        ImGui::NewFrame();
-        static_cast<void>(DrawBuildPane(pane, context, 900.0F));
-        ImGui::Render();
-        io.AddMouseButtonEvent(0, false);
-        ImGui::NewFrame();
-        static_cast<void>(DrawBuildPane(pane, context, 900.0F));
-        ImGui::Render();
+        return {cancelCenter, std::move(interaction)};
     }
 
     [[nodiscard]] bool RenderActiveAndCancellingFrames(Horo::Application::GameplayBuildService &builds, Horo::BuildOutputStore &output,
@@ -119,27 +113,34 @@ namespace {
                                        .theme = theme,
                                        .settings = settings};
         GlobalDockBuildOutputPane pane;
-        pane.Attach(&output, &builds, project.generic_string());
+        pane.Attach(&output);
 
-        ImGui::NewFrame();
-        static_cast<void>(DrawBuildPane(pane, context, 900.0F));
-        ImGui::Render();
+        const auto frame = [&](const float width) {
+            ImGui::NewFrame();
+            auto result = DrawBuildPane(pane, context, width, builds.QueryActiveProject(project));
+            ImGui::Render();
+            return result;
+        };
+        CHECK_FALSE(frame(900.0F).interaction.cancelBuild);
         CHECK(ImGui::GetDrawData()->CmdListsCount > 0);
         releaseWorker.store(true);
         const bool running = processes.WaitUntilRunning();
         CHECK(running);
 
-        ImGui::NewFrame();
-        const ImVec2 cancelCenter = DrawBuildPane(pane, context, 900.0F);
-        ImGui::Render();
+        const ImVec2 cancelCenter = frame(900.0F).cancelCenter;
 
-        ClickCancelButton(pane, context, io, cancelCenter);
+        io.AddMousePosEvent(cancelCenter.x, cancelCenter.y);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+        CHECK_FALSE(frame(900.0F).interaction.cancelBuild);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+        const auto cancellation = frame(900.0F).interaction.cancelBuild;
+        CHECK(cancellation == sessionId);
+        if (cancellation)
+            CHECK(builds.RequestCancel(*cancellation));
         const auto cancelled = builds.Query(sessionId);
         const bool requested = cancelled.has_value() && cancelled->cancellationRequested;
 
-        ImGui::NewFrame();
-        static_cast<void>(DrawBuildPane(pane, context, 260.0F));
-        ImGui::Render();
+        CHECK_FALSE(frame(260.0F).interaction.cancelBuild);
         CHECK(ImGui::GetDrawData()->CmdListsCount > 0);
         pane.Detach();
         ImGui::DestroyContext();

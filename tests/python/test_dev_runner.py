@@ -765,6 +765,8 @@ def test_isolated_profiles_have_unique_names_and_valid_configure_modules() -> No
     ("editor-core", "HORO_EDITOR_CORE_ONLY", "HoroEditorCore"),
     ("editor-widgets", "HORO_EDITOR_WIDGETS_ONLY", "HoroEditorWidgets"),
     ("editor-workspace", "HORO_EDITOR_WORKSPACE_ONLY", "HoroEditorWorkspace"),
+    ("editor-viewport", "HORO_EDITOR_VIEWPORT_ONLY", "HoroEditorViewportCore"),
+    ("editor-dock", "HORO_EDITOR_DOCK_ONLY", "HoroEditorDock"),
     ("host-protocols", "HORO_HOST_PROTOCOLS_ONLY", "HoroHostProtocols"),
     ("render-graph", "HORO_RENDER_GRAPH_ONLY", "HoroRenderGraphCore"),
     ("input", "HORO_INPUT_ONLY", "HoroInput"),
@@ -943,11 +945,10 @@ def test_source_build_refreshes_graph_and_selects_compile_outputs(
     def query(argv, *, cwd, **_):
         assert subprocess_calls == [[str(ninja), "build.ninja"]]
         assert cwd == build
-        first = argv == [str(ninja), "-t", "query", source.as_posix()]
-        assert first or argv == [str(ninja), "-t", "query", second.as_posix()]
-        outputs = "    src\\CMakeFiles\\HoroZ.dir\\shared source.cpp.obj\n" if first else ""
-        return subprocess.CompletedProcess(argv, 0, f"source:\n  outputs:\n{outputs}"
-                                           "    src/CMakeFiles/HoroA.dir/entry.o\n    build.ninja\n", "")
+        assert argv == [str(ninja), "-t", "query", source.as_posix(), second.as_posix()]
+        return subprocess.CompletedProcess(
+            argv, 0, f"{source.as_posix()}:\n  outputs:\n    src\\CMakeFiles\\HoroZ.dir\\shared source.cpp.obj\n"
+            f"{second.as_posix()}:\n  outputs:\n    src/CMakeFiles/HoroA.dir/entry.o\n    build.ninja\n", "")
 
     monkeypatch.setattr(dev.subprocess, "run", query)
     command = ["build", "-B", str(build), "--source", source.name, "--source", str(second), "-j", "3"]
@@ -955,7 +956,7 @@ def test_source_build_refreshes_graph_and_selects_compile_outputs(
     if compile_only:
         assert subprocess_calls[-1] == [
             str(ninja), "-j", "3", "--", "src/CMakeFiles/HoroA.dir/entry.o",
-            "src\\CMakeFiles\\HoroZ.dir\\shared source.cpp.obj",
+            "src/CMakeFiles/HoroZ.dir/shared source.cpp.obj",
         ]
         assert "Building 2 compile outputs" in capsys.readouterr().out
     else:
@@ -967,9 +968,12 @@ def test_source_build_rejects_a_source_disabled_in_the_profile(
     configured_source_build, subprocess_calls, monkeypatch, capsys,
 ):
     checkout, build, ninja = configured_source_build
+    known = checkout / "known.cpp"
+    known.touch()
     (checkout / "disabled.cpp").touch()
-    monkeypatch.setattr(dev.subprocess, "run", lambda argv, **_: subprocess.CompletedProcess(argv, 1, "", "unknown target"))
-    assert dev.main(["build", "-B", str(build), "--source", "disabled.cpp"]) == 2
+    partial = f"{known.as_posix()}:\n  outputs:\n    src/CMakeFiles/HoroA.dir/known.cpp.o\n"
+    monkeypatch.setattr(dev.subprocess, "run", lambda argv, **_: subprocess.CompletedProcess(argv, 1, partial, "unknown target"))
+    assert dev.main(["build", "-B", str(build), "--source", known.name, "--source", "disabled.cpp"]) == 2
     assert subprocess_calls == [[str(ninja), "build.ninja"]]
     assert "no configured CMake compile target for disabled.cpp" in capsys.readouterr().err
 
@@ -992,7 +996,7 @@ def test_graph_source_uses_the_configured_snapshot_without_building(
     def query(argv, *, cwd, **_):
         assert cwd == build
         if argv == [str(ninja), "-t", "query", source.as_posix()]:
-            return subprocess.CompletedProcess(argv, 0, "a.cpp:\n  outputs:\n    src/CMakeFiles/HoroA.dir/a.cpp.o\n", "")
+            return subprocess.CompletedProcess(argv, 0, f"{source.as_posix()}:\n  outputs:\n    src/CMakeFiles/HoroA.dir/a.cpp.o\n", "")
         assert argv == [str(ninja), "-t", "graph", "HoroA"]
         return subprocess.CompletedProcess(argv, 0, '"1" [label="src/CMakeFiles/HoroA.dir/a.cpp.o"]\n', "")
 
@@ -1030,7 +1034,7 @@ def test_header_build_uses_only_current_recorded_consumers(
         assert cwd == build
         assert subprocess_calls == [[str(ninja), "build.ninja"]]
         if argv == [str(ninja), "-t", "query", mixed.as_posix()]:
-            return subprocess.CompletedProcess(argv, 0, "native.cpp:\n  outputs:\n    CMakeFiles/Mixed.dir/native.o\n", "")
+            return subprocess.CompletedProcess(argv, 0, f"{mixed.as_posix()}:\n  outputs:\n    CMakeFiles/Mixed.dir/native.o\n", "")
         assert argv == [str(ninja), "-t", "targets", "all"]
         return subprocess.CompletedProcess(argv, 0, "\n".join(f"{path}: CXX" for path in (current, stale, duplicate, pch)), "")
 
@@ -1112,6 +1116,350 @@ def test_build_graph_rejects_other_generators_without_launching_a_process(monkey
     monkeypatch.setattr(dev.subprocess, "run", lambda *_args, **_kwargs: pytest.fail("unexpected subprocess"))
     assert dev.main(["graph", "-B", str(tmp_path), "--target", "HoroFoundation"]) == 2
     assert "requires a Ninja build directory" in capsys.readouterr().err
+
+
+def test_impact_reaches_executables_and_loadable_libraries_without_sibling_outputs():
+    graph = """digraph ninja {
+"one" [label="src/CMakeFiles/HoroSmall.dir/source.cpp.obj"]
+"archive" [label="src/HoroSmall.lib"]
+"one" -> "archive" [label=" CXX_STATIC_LIBRARY_LINKER__HoroSmall_Debug"]
+"plugin" [label="CXX_MODULE_LIBRARY_LINKER__HoroPlugin_Debug", shape=ellipse]
+"archive" -> "plugin" [arrowhead=none]
+"dll" [label="tests/HoroPlugin.dll"]
+"plugin" -> "dll"
+"test" [label="tests/HoroPluginTests.exe"]
+"dll" -> "test" [label=" CXX_EXECUTABLE_LINKER__HoroPluginTests_Debug"]
+"unrelated" [label="CXX_EXECUTABLE_LINKER__HoroUnrelated_Debug", shape=ellipse]
+}
+"""
+    assert dev._impact_graph_consumers(graph, ["src/CMakeFiles/HoroSmall.dir/source.cpp.obj"], "Debug") == (
+        ["HoroPluginTests"], ["HoroPlugin"], ["tests/HoroPluginTests.exe"],
+    )
+    with pytest.raises(ValueError, match="outside the default build graph"):
+        dev._impact_graph_consumers(graph, ["unknown.o"], "Debug")
+
+
+@pytest.mark.parametrize("path", ["CMakeLists.txt", "cmake/Targets.cmake", "assets/fixture.json"])
+def test_impact_keeps_full_profile_for_files_without_complete_dependency_evidence(tmp_path, capsys, path):
+    assert dev.main(["impact", "-B", str(tmp_path), "--source", path]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["scope"] == "full-profile"
+    assert report["build_targets"] == []
+    assert report["reasons"] == [f"{path}: requires configured-profile validation"]
+
+
+def test_impact_header_requires_complete_fresh_records_including_primary_inputs(monkeypatch, tmp_path):
+    build = tmp_path / "build"
+    build.mkdir()
+    first = "src/CMakeFiles/HoroFirst.dir/a.cpp.obj"
+    second = "src/CMakeFiles/HoroSecond.dir/b.cpp.obj"
+    header = Path("Shared.h")
+    for path in (tmp_path / "a.cpp", tmp_path / "b.cpp", tmp_path / header):
+        path.touch()
+        os.utime(path, (100, 100))
+    for name in (first, second):
+        obj = build / name
+        obj.parent.mkdir(parents=True)
+        obj.touch()
+        os.utime(obj, (200, 200))
+    graph = f"""digraph ninja {{
+"a" [label="../a.cpp"]
+"b" [label="../b.cpp"]
+"objA" [label="{first}"]
+"objB" [label="{second}"]
+"a" -> "objA" [label=" CXX_COMPILER__HoroFirst_Debug"]
+"ruleB" [label="CXX_COMPILER__HoroSecond_Debug", shape=ellipse]
+"b" -> "ruleB" [arrowhead=none]
+"ruleB" -> "objB"
+}}
+"""
+    records = [f"{first}: #deps 1, deps mtime 0 (VALID)\n", "    ../Shared.h\n"]
+    monkeypatch.setattr(dev, "REPOSITORY_ROOT", tmp_path)
+    monkeypatch.setattr(dev, "_ninja_dependency_lines", lambda *_: iter(records))
+
+    with pytest.raises(ValueError, match="missing for 1 of 2"):
+        dev._impact_header_outputs(build, Path("ninja"), graph, [header])
+
+    records.append(f"{second}: #deps 0, deps mtime 0 (VALID)\n")
+    os.utime(tmp_path / header, (300, 300))
+    assert dev._impact_header_outputs(build, Path("ninja"), graph, [header]) == {header: {first}}
+
+    os.utime(tmp_path / "b.cpp", (300, 300))
+    with pytest.raises(ValueError, match="record predates ../b.cpp"):
+        dev._impact_header_outputs(build, Path("ninja"), graph, [header])
+
+
+def test_impact_diff_includes_local_inputs_and_keeps_both_paths_of_a_move(monkeypatch):
+    def git(command, **_options):
+        if command[1] == "rev-parse":
+            return b"1234\n"
+        if command[1] == "ls-files":
+            return b"src/new.cpp\0"
+        assert "--no-renames" in command
+        if "1234...HEAD" in command:
+            return b"src/changed.cpp\0"
+        assert "HEAD" in command
+        return b"src/old.cpp\0"
+
+    monkeypatch.setattr(dev.subprocess, "check_output", git)
+    assert dev._impact_git_paths("origin/main") == [Path(f"src/{name}.cpp") for name in ("changed", "new", "old")]
+
+
+def test_impact_reference_compares_distinct_object_paths(monkeypatch, tmp_path):
+    def graph(args, **_options):
+        source = ["shared", "baseline"] if args[-1] == "HoroCi" else ["shared", "candidate"]
+        return "\n".join(f'"{index}" [label="src/CMakeFiles/HoroCore.dir/{name}.cpp.obj"]'
+                         for index, name in enumerate(source))
+
+    monkeypatch.setattr(dev, "_configured_ninja", lambda *_args, **_opts: Path("ninja"))
+    monkeypatch.setattr(dev.subprocess, "check_output", graph)
+    assert dev._impact_reference_comparison(tmp_path, {}, ["HoroCandidate"], "HoroCi") == {
+        "reference_target": "HoroCi",
+        "reference_objects": 2,
+        "affected_objects": 2,
+        "shared_objects": 1,
+        "reference_only_objects": 1,
+        "affected_only_objects": 1,
+    }
+
+
+def test_impact_build_uses_exact_targets_under_the_same_lease(monkeypatch, tmp_path, capsys):
+    leased = False
+    calls = []
+
+    @contextmanager
+    def lease(_checkout):
+        nonlocal leased
+        assert not leased
+        leased = True
+        try:
+            yield
+        finally:
+            leased = False
+
+    def resolve(directory, cache, paths, plan, *, compile_only):
+        assert leased
+        assert not compile_only
+        assert directory == tmp_path.resolve()
+        assert cache == {"CMAKE_COMMAND": "configured-cmake"}
+        assert paths == [Path("src/example.cpp")]
+        plan.build_targets = ["HoroExample", "HoroExampleTests"]
+
+    def build(args):
+        assert leased
+        calls.append(args)
+        return 7
+
+    monkeypatch.setattr(dev, "heavy_build_lock", lease)
+    monkeypatch.setattr(dev, "_configured_build_cache", lambda _: {"CMAKE_COMMAND": "configured-cmake"})
+    monkeypatch.setattr(dev, "_resolve_configured_impact", resolve)
+    monkeypatch.setattr(dev, "execute_subprocess", build)
+    assert dev.main(["impact", "-B", str(tmp_path), "--source", "src/example.cpp", "--build", "-j", "4"]) == 7
+    assert calls == [["configured-cmake", "--build", str(tmp_path.resolve()), "--parallel", "4",
+                      "--target", "HoroExample", "HoroExampleTests"]]
+    assert "Building affected targets: HoroExample, HoroExampleTests" in capsys.readouterr().out
+
+
+def test_impact_build_requires_explicit_fallback_for_unknown_scope(monkeypatch, tmp_path, capsys):
+    calls = []
+    monkeypatch.setattr(dev, "heavy_build_lock", lambda _: nullcontext())
+    monkeypatch.setattr(dev, "_configured_build_cache", lambda _: {})
+    monkeypatch.setattr(dev, "execute_subprocess", lambda args: calls.append(args) or 0)
+    args = ["impact", "-B", str(tmp_path), "--source", "CMakeLists.txt", "--build"]
+    assert dev.main(args) == 2
+    assert not calls
+    assert "supply --fallback-target" in capsys.readouterr().err
+    assert dev.main([*args, "--fallback-target", "HoroCiWindowsChecks"]) == 0
+    assert calls == [["cmake", "--build", str(tmp_path.resolve()), "--parallel", "2",
+                      "--target", "HoroCiWindowsChecks"]]
+    assert '"scope": "full-profile"' in capsys.readouterr().err
+
+
+def test_impact_build_skips_empty_diffs(monkeypatch, tmp_path):
+    monkeypatch.setattr(dev, "_impact_git_paths", lambda _: [])
+    monkeypatch.setattr(dev, "execute_subprocess", lambda _: pytest.fail("unexpected build"))
+    assert dev.main(["impact", "-B", str(tmp_path), "--build"]) == 0
+
+
+def test_impact_compiles_diff_objects_without_traversing_link_consumers(monkeypatch, tmp_path):
+    paths = [Path("src/one.cpp"), Path("src/two.cpp")]
+    outputs = [f"src/CMakeFiles/HoroExample.dir/{path.name}.obj" for path in paths]
+    executed = []
+    monkeypatch.setattr(dev, "heavy_build_lock", lambda _: nullcontext())
+    monkeypatch.setattr(dev, "_impact_git_paths", lambda base: paths if base == "pr-base" else pytest.fail(base))
+    monkeypatch.setattr(dev, "_configured_build_cache", lambda _: {})
+    monkeypatch.setattr(dev, "_configured_ninja", lambda *_args, **_kwargs: Path("ninja"))
+    monkeypatch.setattr(dev.subprocess, "run", lambda *_args, **_kwargs: subprocess.CompletedProcess([], 0))
+    monkeypatch.setattr(dev.subprocess, "check_output", lambda *_args, **_kwargs: pytest.fail("unexpected graph traversal"))
+    monkeypatch.setattr(dev, "_checked_checkout_source", lambda path: tmp_path / path)
+    monkeypatch.setattr(dev, "_query_ninja_compile_outputs", lambda _directory, _ninja, sources: dict(zip(sources, ([p] for p in outputs))))
+    monkeypatch.setattr(dev, "execute_subprocess", lambda args, *, cwd: executed.append((args, cwd)) or 0)
+    assert dev.main(["impact", "-B", str(tmp_path), "--base", "pr-base", "--compile-only", "-j", "4"]) == 0
+    assert executed == [(["ninja", "-j", "4", "--", *outputs], tmp_path.resolve())]
+
+
+def test_impact_compile_only_declines_unresolved_scope_before_compiling(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(dev, "heavy_build_lock", lambda _: nullcontext())
+    monkeypatch.setattr(dev, "execute_subprocess", lambda *_args, **_kwargs: pytest.fail("unexpected compiler invocation"))
+    args = ["impact", "-B", str(tmp_path), "--source", "CMakeLists.txt", "--compile-only"]
+    assert dev.main(args) == 2
+    assert "exact compile scope is unresolved" in capsys.readouterr().err
+
+
+def test_impact_within_target_filters_other_owners_of_a_source(monkeypatch, tmp_path, capsys):
+    shared = "src/CMakeFiles/HoroShared.dir/common.cpp.obj"
+    other = "src/CMakeFiles/HoroOther.dir/common.cpp.obj"
+    graph = f"""digraph ninja {{
+"object" [label="{shared}"]
+"test" [label="tests/HoroTest.exe"]
+"object" -> "test" [label=" CXX_EXECUTABLE_LINKER__HoroTest_Debug"]
+}}
+"""
+    monkeypatch.setattr(dev, "heavy_build_lock", lambda _: nullcontext())
+    monkeypatch.setattr(dev, "_configured_build_cache", lambda _: {"CMAKE_BUILD_TYPE": "Debug"})
+    monkeypatch.setattr(dev, "_configured_ninja", lambda *_args, **_kwargs: Path("ninja"))
+    monkeypatch.setattr(dev.subprocess, "run", lambda *_args, **_kwargs: subprocess.CompletedProcess([], 0))
+
+    def inspect_graph(args, **_kwargs):
+        assert args == ["ninja", "-t", "graph", "HoroTest"]
+        return graph
+
+    monkeypatch.setattr(dev.subprocess, "check_output", inspect_graph)
+    source = Path("src/common.cpp")
+    monkeypatch.setattr(dev, "_checked_checkout_source", lambda path: tmp_path / path)
+    monkeypatch.setattr(dev, "_query_ninja_compile_outputs", lambda *_args: {source: [other, shared]})
+    args = ["impact", "-B", str(tmp_path), "--source", "src/common.cpp", "--within-target", "HoroTest"]
+    assert dev.main(args) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["within_target"] == "HoroTest"
+    assert report["compile_outputs"] == [shared]
+    assert report["build_targets"] == ["HoroShared", "HoroTest"]
+
+    monkeypatch.setattr(dev, "_query_ninja_compile_outputs", lambda *_args: {source: [other]})
+    monkeypatch.setattr(dev, "execute_subprocess", lambda *_args, **_kwargs: pytest.fail("unexpected build"))
+    assert dev.main([*args, "--test"]) == 0
+    assert "No changes affect HoroTest in this build." in capsys.readouterr().out
+
+
+def test_impact_within_target_rejects_a_fallback_outside_the_boundary(tmp_path, capsys):
+    with pytest.raises(SystemExit) as error:
+        dev.main(["impact", "-B", str(tmp_path), "--within-target", "HoroTest",
+                  "--build", "--fallback-target", "HoroOther"])
+    assert error.value.code == 2
+    assert "--fallback-target must match --within-target" in capsys.readouterr().err
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows CreateProcess argument limit")
+def test_compile_ninja_outputs_splits_large_windows_argument_lists(monkeypatch, tmp_path):
+    outputs = [f"src/CMakeFiles/Target.dir/{'path with spaces/' * 24}{index}.cpp.obj" for index in range(160)]
+    commands = []
+    monkeypatch.setattr(dev, "execute_subprocess", lambda args, **_kwargs: commands.append(args) or 0)
+    assert dev._compile_ninja_outputs(tmp_path, Path("ninja"), outputs, 6) == 0
+    assert len(commands) > 1
+    assert all(len(subprocess.list2cmdline(args)) <= 30_000 for args in commands)
+    assert [output for args in commands for output in args[4:]] == outputs
+
+
+@pytest.mark.parametrize("test_preset", [None, "ci-windows-debug"])
+def test_impact_test_builds_before_discovering_and_selects_exact_executable_cases(
+    monkeypatch, tmp_path, capsys, test_preset,
+):
+    (tmp_path / "CTestTestfile.cmake").touch()
+    matching = str(tmp_path / "tests" / "HoroActual.exe")
+    unrelated = str(tmp_path / "other" / "HoroActual.exe")
+    inventory = {
+        "kind": "ctestInfo",
+        "tests": [
+            {"command": [unrelated], "name": "HoroActual::same filename in another directory"},
+            {"command": [matching], "name": "DifferentSuitePrefix::same executable"},
+            {"command": [matching], "name": "Explicit GUI",
+             "properties": [{"name": "LABELS", "value": ["gui"]}]},
+            {"command": [matching], "name": "Standalone exact command"},
+        ],
+    }
+    calls = []
+    preset_args = ["--preset", test_preset] if test_preset else []
+
+    def resolve(_directory, _cache, _paths, plan, *, compile_only):
+        assert not compile_only
+        plan.build_targets = ["HoroActual"]
+        plan.executable_artifacts = ["tests/HoroActual.exe"]
+
+    def discover(args, **options):
+        assert calls == ["build"]
+        assert args[3:3 + len(preset_args)] == preset_args
+        discovery_output = args[3 + len(preset_args):-1]
+        if test_preset:
+            assert discovery_output[0] == "--output-junit"
+            assert Path(discovery_output[1]).name == "discovery.xml"
+        else:
+            assert not discovery_output
+        assert options["cwd"] == dev.REPOSITORY_ROOT
+        assert args[-1] == "--show-only=json-v1"
+        return json.dumps(inventory)
+
+    def execute(args):
+        if args[0] == "configured-ctest":
+            assert args[3:-4] == preset_args
+            assert Path(args[-1]).read_text(encoding="ascii").strip() == "0,0,0,2,4"
+            calls.append("test")
+        else:
+            calls.append("build")
+        return 0
+
+    monkeypatch.setattr(dev, "heavy_build_lock", lambda _: nullcontext())
+    monkeypatch.setattr(dev, "_configured_build_cache", lambda _: {"BUILD_TESTING": "ON", "CMAKE_CTEST_COMMAND": "configured-ctest"})
+    monkeypatch.setattr(dev, "_resolve_configured_impact", resolve)
+    monkeypatch.setattr(dev, "execute_subprocess", execute)
+    monkeypatch.setattr(dev.subprocess, "check_output", discover)
+    args = ["impact", "-B", str(tmp_path), "--source", "src/example.cpp", "--test"]
+    if test_preset:
+        args.extend(["--test-preset", test_preset])
+    assert dev.main(args) == 0
+    assert calls == ["build", "test"]
+    assert "Running 2 affected CTest cases" in capsys.readouterr().out
+
+
+def test_impact_test_requires_fallback_label_before_building(monkeypatch, tmp_path, capsys):
+    (tmp_path / "CTestTestfile.cmake").touch()
+    calls = []
+    monkeypatch.setattr(dev, "heavy_build_lock", lambda _: nullcontext())
+    monkeypatch.setattr(dev, "_configured_build_cache", lambda _: {"BUILD_TESTING": "ON"})
+    monkeypatch.setattr(dev, "execute_subprocess", lambda args: calls.append(args) or 0)
+    args = ["impact", "-B", str(tmp_path), "--source", "CMakeLists.txt", "--test",
+            "--fallback-target", "HoroCiWindowsChecks"]
+    assert dev.main(args) == 2
+    assert not calls
+    assert "requires --fallback-label" in capsys.readouterr().err
+    assert dev.main([*args, "--fallback-label", "native"]) == 0
+    assert calls[0][-2:] == ["--target", "HoroCiWindowsChecks"]
+    assert calls[1][-4:] == ["-L", "^native$", "-LE", "^gui$"]
+    calls.clear()
+    assert dev.main([*args, "--test-preset", "ci-windows-debug"]) == 0
+    assert calls[0][-2:] == ["--target", "HoroCiWindowsChecks"]
+    assert calls[1][-4:] == ["--preset", "ci-windows-debug", "--output-on-failure", "--no-tests=error"]
+
+
+def test_impact_test_fails_when_no_direct_test_matches(monkeypatch, tmp_path):
+    monkeypatch.setattr(dev.subprocess, "check_output", lambda *_args, **_opts:
+                        json.dumps({"kind": "ctestInfo", "tests": [{"command": [str(tmp_path / "wrong.exe")]}]}))
+    monkeypatch.setattr(dev, "execute_subprocess", lambda _: pytest.fail("unexpected test invocation"))
+    plan = dev.BuildImpactPlan([], executable_artifacts=["right.exe"])
+    with pytest.raises(ValueError, match="no eligible CTest cases"):
+        dev._run_impact_tests(tmp_path, {}, plan, None)
+
+
+@pytest.mark.parametrize("excluded", [{"name": "LABELS", "value": ["gui"]}, {"name": "DISABLED", "value": True}])
+def test_impact_requires_each_affected_executable_when_running_a_focused_ci_plan(monkeypatch, tmp_path, excluded):
+    inventory = {"kind": "ctestInfo", "tests": [
+        {"command": [str(tmp_path / "unit.exe")]},
+        {"command": [str(tmp_path / "consumer.exe")], "properties": [excluded]},
+    ]}
+    monkeypatch.setattr(dev.subprocess, "check_output", lambda *_args, **_opts: json.dumps(inventory))
+    monkeypatch.setattr(dev, "execute_subprocess", lambda _: pytest.fail("cannot execute a partially covered test plan"))
+    plan = dev.BuildImpactPlan([], executable_artifacts=["unit.exe", "consumer.exe"])
+    with pytest.raises(ValueError, match="no eligible CTest cases for affected executables: consumer.exe"):
+        dev._run_impact_tests(tmp_path, {}, plan, None, test_preset="ci-windows-debug", require_all_executables=True)
 
 
 def test_target_build_rejects_configuration_overrides(subprocess_calls: list[list[str]], tmp_path: Path) -> None:
