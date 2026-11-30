@@ -2,7 +2,7 @@
 /** @file DecisionAssetCookHost.h
  * @brief Real captured-source decision cooking through the existing asset transaction owner.
  */
-#include "Horo/AI/DecisionGraphCompiler.h"
+#include "Horo/Application/DecisionGraphSourceReader.h"
 #include "Horo/AI/LocalLearnedPolicy.h"
 #include "Horo/Assets/AssetCookService.h"
 #include "Horo/Application/DecisionCookErrors.h"
@@ -12,14 +12,6 @@ namespace Horo::AI {
 }
 
 namespace Horo::Application {
-    inline constexpr std::string_view DecisionBehaviorTreeSourceType = AI::DecisionAssetType(AI::DecisionPlanKind::BehaviorTree);
-    inline constexpr std::string_view DecisionStateMachineSourceType = AI::DecisionAssetType(AI::DecisionPlanKind::StateMachine);
-    inline constexpr std::string_view DecisionUtilitySourceType = AI::DecisionAssetType(AI::DecisionPlanKind::Utility);
-
-    /** @brief Decodes one captured registered graph using the cooker's canonical family and project-path checks. */
-    [[nodiscard]] Result<AI::DecisionGraphSource> DecodeRegisteredDecisionGraphSource(const Assets::AssetCookPinnedSource &file,
-                                                                                      AI::DecisionCompilationLimits limits = {});
-
     /** @brief Captured model capabilities and task declarations for one asset package target. */
     struct LocalPolicyAssetCookAdmission final {
         AssetCookTargetId packageTarget;

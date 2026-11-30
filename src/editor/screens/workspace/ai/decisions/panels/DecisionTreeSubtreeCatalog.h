@@ -2,7 +2,7 @@
 
 #include "Horo/AI/DecisionGraphCompiler.h"
 #include "Horo/Assets/AssetCookInputSnapshot.h"
-#include "editor/screens/workspace/ai/decisions/panels/DecisionStateMachineAuthoring.h"
+#include "DecisionStateMachineAuthoring.h"
 
 namespace Horo::Editor {
     /** @brief Complete saved subtree inputs pinned until canonical validation has finished. */

@@ -2,7 +2,8 @@
 
 #include "../../AuthoredAiSourceInventory.h"
 #include "Horo/AI/DecisionPlanCodec.h"
-#include "Horo/Application/DecisionAssetCookHost.h"
+#include "Horo/Application/DecisionCookErrors.h"
+#include "Horo/Application/DecisionGraphSourceReader.h"
 
 #include <algorithm>
 #include <map>

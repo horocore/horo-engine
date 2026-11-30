@@ -1464,6 +1464,12 @@ add_library(HoroDecisionCookErrors STATIC application/ai/DecisionCookErrors.cpp)
 target_compile_features(HoroDecisionCookErrors PUBLIC cxx_std_20)
 target_link_libraries(HoroDecisionCookErrors PUBLIC HoroEngine::Foundation)
 
+add_library(HoroDecisionGraphSourceReader STATIC application/ai/DecisionGraphSourceReader.cpp)
+target_compile_features(HoroDecisionGraphSourceReader PUBLIC cxx_std_20)
+target_link_libraries(HoroDecisionGraphSourceReader
+    PUBLIC HoroEngine::AI
+    PRIVATE HoroDecisionCookErrors HoroEngine::AssetCore)
+
 add_library(HoroDecisionCookHost STATIC
         application/ai/BlackboardUsageReview.cpp
         application/ai/BlackboardUsageSceneSources.cpp
@@ -1476,7 +1482,7 @@ add_library(HoroDecisionCookHost STATIC
 add_library(HoroEngine::DecisionCookHost ALIAS HoroDecisionCookHost)
 target_compile_features(HoroDecisionCookHost PUBLIC cxx_std_20)
 target_link_libraries(HoroDecisionCookHost
-        PUBLIC HoroDecisionCookErrors HoroEngine::AI HoroEngine::Assets HoroEngine::SceneSourceModel
+        PUBLIC HoroDecisionCookErrors HoroDecisionGraphSourceReader HoroEngine::AI HoroEngine::Assets HoroEngine::SceneSourceModel
         PRIVATE HoroEngine::ProjectMutationGuard HoroEngine::SceneSource HoroEngine::SceneRuntimeConversion HoroEngine::PrefabAuthoring
                 HoroEngine::Application HoroEngine::PrefabProjectSettings
 )
@@ -3351,7 +3357,7 @@ include(editor/screens/workspace/assets/browser/Targets.cmake)
 include(editor/gameplay/RegistryTargets.cmake)
 include(editor/gameplay/PlayTargets.cmake)
 
-include(editor/screens/workspace/ai/decisions/graph/Targets.cmake)
+include(editor/screens/workspace/ai/decisions/Targets.cmake)
 include(editor/core/animation/PropertyBindingTargets.cmake)
 include(editor/ServiceComposition.cmake)
 
@@ -3659,8 +3665,6 @@ if (HORO_BUILD_EDITOR_GUI)
             editor/screens/workspace/ai/decisions/EditorWorkspaceDecisionGraphRecovery.cpp
             editor/screens/workspace/ai/decisions/EditorWorkspaceDecisionGraphConflict.cpp
             editor/screens/workspace/ai/decisions/graph/EditorWorkspaceViewDecisionGraph.cpp
-            editor/screens/workspace/ai/decisions/DecisionSaveJournal.cpp
-            editor/screens/workspace/ai/decisions/panels/DecisionTreeSubtreeCatalog.cpp
             editor/screens/workspace/ai/decisions/graph/DecisionGraphCanvas.cpp
             editor/screens/workspace/ai/decisions/EditorWorkspaceUtilityGraph.cpp
             editor/screens/workspace/ai/blackboard/EditorWorkspaceControllerBlackboard.cpp
@@ -3711,7 +3715,8 @@ if (HORO_BUILD_EDITOR_GUI)
 
     add_library(HoroEngine::Gui ALIAS HoroGui)
     target_link_libraries(HoroGui PUBLIC HoroEngine::Runtime HoroEditorGlobalDockContract)
-    target_link_libraries(HoroGui PRIVATE HoroEditorDecisionGraphModelInternal HoroEngine::PlatformServices HoroEngine::DecisionCookHost
+    target_link_libraries(HoroGui PRIVATE HoroEditorDecisionGraphModelInternal HoroEditorDecisionSaveJournalInternal
+        HoroEditorDecisionSubtreeInternal HoroEngine::PlatformServices HoroEngine::DecisionCookHost
         HoroEngine::AISceneIntegration HoroEngine::AISightIntegration)
     target_link_libraries(HoroGui PUBLIC HoroEngine::EditorXRSimulatorModel)
     target_link_libraries(HoroGui PRIVATE HoroUiInspectorInternal HoroEngine::ScenePrefabProjection HoroEditorPrefabSourceCapture)

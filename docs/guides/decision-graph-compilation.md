@@ -6,6 +6,9 @@ compose that model. The layout codec shares error descriptors through
 `Horo/Application/DecisionCookErrors.h` while graph compilation and asset
 publication remain on `HoroEngine::DecisionCookHost`. The cook host header
 continues to expose the same error descriptors to existing callers.
+The registered graph reader is shared by cook and editor subtree capture.
+The editor journal and subtree targets live with the Decision authoring
+sources. Both can build independently of the workspace GUI.
 
 `DecisionGraphCompiler` consumes captured, immutable behavior-tree and hierarchical state-machine source. It resolves the actual generated native/script contracts from `DecisionNodeGeneration`, the declared blackboard schemas, every explicit subplan reference, executable topology and storage before returning a `CookedDecisionPlan`. Compilation does not invoke provider factories. A missing implementation, incompatible descriptor/schema/capability, cycle, unreachable graph/state, unknown control or exceeded bound produces diagnostics and no executable candidate. The source remains available for inspection.
 

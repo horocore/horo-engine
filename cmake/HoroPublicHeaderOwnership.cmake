@@ -528,6 +528,8 @@ horo_configure_target_header_boundary(HoroUiTemplateInstances PUBLIC_HEADERS
 )
 
 horo_configure_target_header_boundary(HoroDecisionCookErrors PUBLIC_HEADERS Horo/Application/DecisionCookErrors.h)
+horo_configure_target_header_boundary(HoroDecisionGraphSourceReader
+    PUBLIC_HEADERS Horo/Application/DecisionGraphSourceReader.h)
 horo_configure_target_header_boundary(HoroDecisionCookHost PUBLIC_HEADERS
     Horo/Application/BlackboardUsageReview.h
     Horo/Application/DecisionAssetCookHost.h)
@@ -1773,6 +1775,8 @@ horo_configure_target_header_boundary(HoroEditorServices PUBLIC_HEADERS
     Horo/Editor/EditorWorkspaceEvents.h
 )
 horo_configure_target_header_boundary(HoroEditorDecisionGraphModelInternal)
+horo_configure_target_header_boundary(HoroEditorDecisionSaveJournalInternal)
+horo_configure_target_header_boundary(HoroEditorDecisionSubtreeInternal)
 horo_configure_target_header_boundary(HoroEditorSourcePresentationInternal)
 horo_configure_target_header_boundary(HoroEditorSourceWidgetInternal)
 horo_configure_target_header_boundary(HoroEditorTerrainBrushesInternal)
