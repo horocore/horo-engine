@@ -1,5 +1,9 @@
+#include "Horo/Editor/PCGGraphDocumentService.h"
 #include "Horo/Editor/SourceFileOpenService.h"
-#include "PCGDocumentTestSupport.h"
+
+#include "Horo/Foundation/Platform.h"
+#include "Horo/Editor/ProjectMutation.h"
+#include "PCGDocumentFileTestSupport.h"
 
 #include <cstddef>
 #include <filesystem>

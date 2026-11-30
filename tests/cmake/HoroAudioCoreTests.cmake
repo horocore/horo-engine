@@ -1,0 +1,192 @@
+find_package(Threads REQUIRED)
+
+target_sources(HoroAudioApiPublicHeaderConsumer PRIVATE support/AudioStreamingFactoryPublicContract.cpp)
+target_sources(HoroAudioSceneModelPublicHeaderConsumer PRIVATE support/AudioSpatialPublicContract.cpp)
+
+set(audio_test_headers "${CMAKE_CURRENT_BINARY_DIR}/internal/audio-core")
+horo_forward_build_header("${PROJECT_SOURCE_DIR}/src/audio/api/AudioHandleRegistry.h"
+    "${audio_test_headers}/AudioHandleRegistry.h")
+horo_forward_build_header("${PROJECT_SOURCE_DIR}/src/audio/api/AudioStreamState.h"
+    "${audio_test_headers}/AudioStreamState.h")
+horo_forward_build_header("${PROJECT_SOURCE_DIR}/src/audio/resampling/ResamplerKernel.h"
+    "${audio_test_headers}/ResamplerKernel.h")
+
+add_executable(HoroAudioSceneModelTests unit/runtime/audio/AudioSoundReferenceTests.cpp)
+target_link_libraries(HoroAudioSceneModelTests PRIVATE HoroEngine::AudioSceneModel Catch2::Catch2WithMain)
+add_dependencies(HoroAudioSceneModelTests HoroAudioSceneModelPublicHeaderConsumer)
+horo_register_catch_test(HoroAudioSceneModelTests LABELS "unit;audio;headless;ci-windows;sonar-coverage")
+
+add_executable(HoroAudioApiTests
+        support/AllocationProbe.cpp
+        unit/runtime/audio/AudioAcousticQueryTests.cpp
+        unit/runtime/audio/AudioAssetSchemaTests.cpp
+        unit/runtime/audio/MixerAssetSchemaTests.cpp
+        unit/runtime/audio/AudioStreamDecoderTests.cpp
+        unit/runtime/audio/AudioStreamingServiceTests.cpp
+        unit/runtime/audio/AudioStreamingCancellationTests.cpp
+        unit/runtime/audio/AudioStreamingControlTests.cpp
+        unit/runtime/audio/AudioBackendCapabilitiesTests.cpp
+        unit/runtime/audio/AudioCallbackEventsTests.cpp
+        unit/runtime/audio/AudioDeviceDiscoveryTests.cpp
+        unit/runtime/audio/AudioDeviceNegotiationTests.cpp
+        unit/runtime/audio/AudioDeviceTimingTests.cpp
+        unit/runtime/audio/AudioFormatTests.cpp
+        unit/runtime/audio/AudioFailureRecoveryTests.cpp
+        unit/runtime/audio/AudioMediaFormatRegistryTests.cpp
+        unit/runtime/audio/AudioIdentityTests.cpp
+        unit/runtime/audio/AudioResamplerPlanTests.cpp
+        unit/runtime/audio/AudioPlaybackRequestTests.cpp
+        unit/runtime/audio/AudioPlanarBlockTests.cpp
+        unit/runtime/audio/AudioConcurrencyGroupTests.cpp
+        unit/runtime/audio/AudioVoiceAdmissionTests.cpp
+        unit/runtime/audio/AudioVoiceStateMachineTests.cpp
+)
+target_include_directories(HoroAudioApiTests PRIVATE
+        "${audio_test_headers}"
+        ${PROJECT_SOURCE_DIR}/tests/support
+)
+target_compile_features(HoroAudioApiTests PRIVATE cxx_std_20)
+target_link_libraries(HoroAudioApiTests PRIVATE HoroEngine::AudioApi)
+horo_register_catch_test(HoroAudioApiTests LABELS "unit;audio;headless")
+
+add_executable(HoroAudioBackendContractTests
+        support/AllocationProbe.cpp
+        unit/runtime/audio/AudioBackendContractTests.cpp
+        unit/runtime/audio/AudioCaptureBufferTests.cpp
+        unit/runtime/audio/AudioCaptureMonitorTests.cpp
+)
+target_compile_features(HoroAudioBackendContractTests PRIVATE cxx_std_20)
+target_include_directories(HoroAudioBackendContractTests PRIVATE ${PROJECT_SOURCE_DIR}/tests/support)
+target_link_libraries(HoroAudioBackendContractTests PRIVATE HoroAudioBackendContract HoroAudioCaptureBuffer Threads::Threads)
+horo_register_catch_test(HoroAudioBackendContractTests LABELS "unit;audio;headless")
+add_executable(HoroAudioWatchdogTests
+        unit/runtime/audio/AudioCallbackWatchdogTests.cpp
+)
+target_compile_features(HoroAudioWatchdogTests PRIVATE cxx_std_20)
+target_link_libraries(HoroAudioWatchdogTests PRIVATE HoroAudioWatchdog)
+horo_register_catch_test(HoroAudioWatchdogTests LABELS "unit;audio;headless")
+add_executable(HoroAudioRealtimeSafetyHarnessTests
+        support/AllocationProbe.cpp
+        unit/runtime/audio/AudioRealtimeSafetyHarnessTests.cpp
+)
+target_include_directories(HoroAudioRealtimeSafetyHarnessTests PRIVATE ${PROJECT_SOURCE_DIR}/tests/support)
+target_compile_features(HoroAudioRealtimeSafetyHarnessTests PRIVATE cxx_std_20)
+target_link_libraries(HoroAudioRealtimeSafetyHarnessTests PRIVATE
+        HoroAudioWatchdog HoroEngine::AudioCommands HoroEngine::AudioDsp)
+horo_register_catch_test(HoroAudioRealtimeSafetyHarnessTests LABELS "unit;audio;headless;realtime-safety")
+add_executable(HoroAudioNullTests
+        unit/runtime/audio/NullAudioBackendTests.cpp
+)
+target_compile_features(HoroAudioNullTests PRIVATE cxx_std_20)
+target_link_libraries(HoroAudioNullTests PRIVATE HoroEngine::AudioNull)
+horo_register_catch_test(HoroAudioNullTests LABELS "unit;audio;headless")
+add_executable(HoroAudioDspTests
+    unit/runtime/audio/AudioDSPNodeTests.cpp
+    unit/runtime/audio/ResamplerKernelTests.cpp
+    unit/runtime/audio/AudioResamplerTests.cpp
+)
+target_include_directories(HoroAudioDspTests PRIVATE "${audio_test_headers}")
+target_compile_features(HoroAudioDspTests PRIVATE cxx_std_20)
+target_link_libraries(HoroAudioDspTests PRIVATE HoroEngine::AudioDsp)
+horo_register_catch_test(HoroAudioDspTests LABELS "unit;audio;headless")
+target_sources(HoroAudioPlaybackPublicHeaderConsumer PRIVATE support/AudioRepeatedPlaybackPublicContract.cpp)
+add_executable(HoroAudioPlaybackTests
+    support/AllocationProbe.cpp
+    unit/runtime/audio/AudioVoicePlaybackTests.cpp
+    unit/runtime/audio/AudioVoiceCapacityExecutionTests.cpp
+    unit/runtime/audio/AudioVoiceVirtualizationTests.cpp
+    unit/runtime/audio/AudioVoicePlaybackTestFixture.h
+    unit/runtime/audio/AudioRepeatedPlaybackTests.cpp
+    unit/runtime/audio/AudioRepeatedPlaybackLifecycleTests.cpp
+    unit/runtime/audio/AudioRepeatedPlaybackTestFixture.h
+    unit/runtime/audio/AudioPlaybackTestSupport.h
+)
+target_include_directories(HoroAudioPlaybackTests PRIVATE ${PROJECT_SOURCE_DIR}/tests/support)
+target_compile_features(HoroAudioPlaybackTests PRIVATE cxx_std_20)
+target_link_libraries(HoroAudioPlaybackTests PRIVATE HoroEngine::AudioPlayback HoroEngine::AudioCommands HoroEngine::AudioNull)
+horo_register_catch_test(HoroAudioPlaybackTests LABELS "unit;audio;headless")
+target_sources(HoroAudioVoiceRenderPublicHeaderConsumer PRIVATE support/AudioVoiceRenderPublicContract.cpp)
+add_executable(HoroAudioVoiceRenderTests
+    support/AllocationProbe.cpp
+    unit/runtime/audio/AudioVoiceRenderRuntimeTests.cpp
+    unit/runtime/audio/AudioVoiceRenderStreamTests.cpp
+    unit/runtime/audio/AudioVoiceRenderNullTests.cpp
+    unit/runtime/audio/AudioVoiceRenderTestFixture.h)
+target_include_directories(HoroAudioVoiceRenderTests PRIVATE ${PROJECT_SOURCE_DIR}/tests/support)
+target_compile_features(HoroAudioVoiceRenderTests PRIVATE cxx_std_20)
+target_link_libraries(HoroAudioVoiceRenderTests PRIVATE HoroEngine::AudioVoiceRender HoroEngine::AudioNull)
+horo_register_catch_test(HoroAudioVoiceRenderTests LABELS "unit;audio;headless;realtime-safety")
+
+
+target_sources(HoroAudioDspPublicHeaderConsumer PRIVATE support/CoreStereoSpatialPublicContract.cpp)
+add_executable(HoroCoreAudioDspTests
+    support/AllocationProbe.cpp
+    unit/runtime/audio/CoreAudioDSPNodeTests.cpp
+    unit/runtime/audio/CoreStereoSpatialRendererTests.cpp
+)
+target_include_directories(HoroCoreAudioDspTests PRIVATE ${PROJECT_SOURCE_DIR}/tests/support)
+target_compile_features(HoroCoreAudioDspTests PRIVATE cxx_std_20)
+target_link_libraries(HoroCoreAudioDspTests PRIVATE HoroEngine::AudioDsp)
+horo_register_catch_test(HoroCoreAudioDspTests LABELS "unit;audio;headless")
+target_sources(HoroAudioMixerPublicHeaderConsumer PRIVATE support/MixerSnapshotPublicContract.cpp)
+add_executable(HoroAudioMixerTests
+        unit/runtime/audio/MixerSnapshotRenderTests.cpp
+        unit/runtime/audio/MixerSnapshotTests.cpp
+        unit/runtime/audio/MixerGraphCompilerTests.cpp
+        unit/runtime/audio/MixerGraphRuntimeTests.cpp
+        unit/runtime/audio/MixerRenderPlanTests.cpp
+        unit/runtime/audio/MixerTestFixture.h
+        support/AllocationProbe.cpp)
+target_include_directories(HoroAudioMixerTests PRIVATE ${PROJECT_SOURCE_DIR}/tests/support)
+target_compile_features(HoroAudioMixerTests PRIVATE cxx_std_20)
+target_link_libraries(HoroAudioMixerTests PRIVATE HoroEngine::AudioMixer Threads::Threads)
+if(TARGET HoroEngine::Platform)
+    add_executable(HoroMixerAllocationFailureWorker
+            unit/runtime/audio/MixerAllocationFailureWorker.cpp
+            support/AllocationProbe.cpp)
+    target_include_directories(HoroMixerAllocationFailureWorker PRIVATE ${PROJECT_SOURCE_DIR}/tests/support)
+    target_compile_features(HoroMixerAllocationFailureWorker PRIVATE cxx_std_20)
+    target_link_libraries(HoroMixerAllocationFailureWorker PRIVATE HoroEngine::AudioMixer Catch2::Catch2)
+    if(MSVC)
+        target_compile_definitions(HoroMixerAllocationFailureWorker PRIVATE NOMINMAX)
+        target_link_libraries(HoroMixerAllocationFailureWorker PRIVATE Dbghelp)
+    endif()
+    target_sources(HoroAudioMixerTests PRIVATE unit/runtime/audio/MixerProcessAllocationTests.cpp)
+    target_link_libraries(HoroAudioMixerTests PRIVATE HoroEngine::Platform)
+    target_compile_definitions(HoroAudioMixerTests PRIVATE
+        HORO_MIXER_ALLOCATION_WORKER="$<TARGET_FILE:HoroMixerAllocationFailureWorker>")
+    add_dependencies(HoroAudioMixerTests HoroMixerAllocationFailureWorker)
+endif()
+horo_register_catch_test(HoroAudioMixerTests LABELS "unit;audio;headless;realtime-safety")
+
+add_executable(HoroAudioResamplerBenchmark EXCLUDE_FROM_ALL benchmarks/audio/ResamplerBenchmark.cpp)
+target_compile_features(HoroAudioResamplerBenchmark PRIVATE cxx_std_20)
+target_link_libraries(HoroAudioResamplerBenchmark PRIVATE HoroEngine::AudioDsp)
+
+add_executable(HoroAudioMemoryTests unit/runtime/audio/AudioMemoryTests.cpp)
+target_compile_features(HoroAudioMemoryTests PRIVATE cxx_std_20)
+target_link_libraries(HoroAudioMemoryTests PRIVATE HoroEngine::AudioMemory)
+horo_register_catch_test(HoroAudioMemoryTests LABELS "unit;audio;headless")
+add_executable(HoroAudioCommandTests
+    unit/runtime/audio/AudioClockTests.cpp
+    unit/runtime/audio/AudioParameterAutomationTests.cpp
+    unit/runtime/audio/AudioCommandTests.cpp
+    unit/runtime/audio/AudioCommandBufferTests.cpp
+    unit/runtime/audio/AudioCommandStagingTests.cpp
+    unit/runtime/audio/AudioEventQueueTests.cpp
+    unit/runtime/audio/AudioFocusPolicyTests.cpp
+    unit/runtime/audio/AudioLifecycleReconcilerTests.cpp
+    unit/runtime/audio/ScheduledAudioCommandBatchTests.cpp
+)
+target_compile_features(HoroAudioCommandTests PRIVATE cxx_std_20)
+target_link_libraries(HoroAudioCommandTests PRIVATE HoroEngine::AudioCommands)
+horo_register_catch_test(HoroAudioCommandTests LABELS "unit;audio;headless")
+add_executable(HoroAudioMetricsTests
+    support/AllocationProbe.cpp
+    unit/runtime/audio/AudioMetricExtractionTests.cpp
+    unit/runtime/audio/AudioMetricsTests.cpp
+)
+target_include_directories(HoroAudioMetricsTests PRIVATE ${PROJECT_SOURCE_DIR}/tests/support)
+target_compile_features(HoroAudioMetricsTests PRIVATE cxx_std_20)
+target_link_libraries(HoroAudioMetricsTests PRIVATE HoroEngine::AudioMetrics)
+horo_register_catch_test(HoroAudioMetricsTests LABELS "unit;audio;headless")

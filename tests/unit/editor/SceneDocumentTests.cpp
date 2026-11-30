@@ -4,7 +4,7 @@
 #include "TriggerVolumeConversionTestValues.h"
 #include "editor/document/EditorViewportSceneExtractor.h"
 #include "editor/document/RuntimeSceneConversion.h"
-#include "editor/document/SceneDocument.h"
+#include "editor/core/document/SceneDocument.h"
 #include "navigation/NavigationSceneSourceFixture.h"
 
 #include <array>

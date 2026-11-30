@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Horo/Application/GameplayBuildService.h"
+#include "Horo/Application/GameplayBuildRequest.h"
 
 #include <cstdint>
 #include <filesystem>

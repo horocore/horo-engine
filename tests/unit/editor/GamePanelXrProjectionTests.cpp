@@ -3,6 +3,7 @@
  */
 #include "../../helpers/editor_ui/HeadlessEditorGuiFixture.h"
 #include "Horo/AI/AISceneActivation.h"
+#include "Horo/Editor/WorkspacePanelContext.h"
 #include "editor/renderer/EditorRendererErrors.h"
 #include "editor/screens/workspace/panels/game/GamePanel.h"
 #include "editor/screens/workspace/panels/input_mapping/InputMappingPanel.h"

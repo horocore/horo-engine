@@ -2,11 +2,18 @@
 /** @file NavigationViewportSnapshot.h
  * @brief Owned, bounded navigation viewport evidence, independent of provider and drawing lifetimes.
  */
-#include "Horo/Application/NavigationProjectBakeSource.h"
+#include "Horo/Application/NavigationSceneBakeSource.h"
 #include "Horo/Navigation/NavigationTileArtifact.h"
 
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <memory>
+#include <optional>
+#include <span>
+#include <vector>
 
 namespace Horo::Editor {
     /** @brief Distinct geometry semantics; geometry shape also distinguishes categories without color. */

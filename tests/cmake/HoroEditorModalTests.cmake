@@ -1,0 +1,15 @@
+add_executable(HoroEditorModalHostTests unit/editor/EditorModalHostTests.cpp)
+target_link_libraries(HoroEditorModalHostTests PRIVATE HoroEngine::EditorModalHost HoroEditorGuiLiveApi)
+add_dependencies(HoroEditorModalHostTests HoroEditorModalHostPublicHeaderConsumer)
+
+add_executable(HoroGameplayBehaviorFilenameModalStateTests unit/editor/GameplayBehaviorFilenameModalStateTests.cpp)
+target_link_libraries(HoroGameplayBehaviorFilenameModalStateTests PRIVATE HoroEditorGameplayBehaviorAuthoringInternal)
+
+add_executable(HoroBuildReleaseModalSessionTests unit/editor/BuildReleaseModalSessionTests.cpp)
+target_link_libraries(HoroBuildReleaseModalSessionTests PRIVATE HoroEditorBuildReleaseModalSessionInternal)
+
+if(HORO_ISOLATED_BUILD_MODULE)
+    foreach(test IN ITEMS HoroEditorModalHostTests HoroGameplayBehaviorFilenameModalStateTests HoroBuildReleaseModalSessionTests)
+        horo_register_catch_test(${test} LABELS "native")
+    endforeach()
+endif()

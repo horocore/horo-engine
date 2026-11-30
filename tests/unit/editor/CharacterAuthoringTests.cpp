@@ -1,5 +1,5 @@
 #include "editor/document/RuntimeSceneConversion.h"
-#include "editor/document/SceneDocument.h"
+#include "editor/core/document/SceneDocument.h"
 
 #include <catch2/catch_test_macros.hpp>
 

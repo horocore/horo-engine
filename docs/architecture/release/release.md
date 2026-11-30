@@ -15,6 +15,15 @@ All entry points submit the same typed release request and observe the same job
 model. GUI, CLI, MCP, and CI do not implement separate build or packaging
 pipelines.
 
+Consumers that inspect a manifest or verify a release candidate can link
+`HoroEngine::ReleaseVerification`. The target owns the manifest, distribution
+and verification contracts. Hosts provide signing-policy decisions and smoke
+probes through the existing interfaces. `HoroEngine::ReleaseBuild` adds
+release execution, package production, provenance, and publication contracts.
+Update manifest verification uses `ReleaseVerification` with its explicit
+Security dependency. The ZIP package producer also uses `ReleaseBuild`.
+`HoroEngine::Application` exposes the release contracts to existing callers.
+
 ## Repository Release Policy
 
 Horo Engine releases are maintainer-driven. The repository does not use any

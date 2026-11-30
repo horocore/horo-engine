@@ -3,7 +3,7 @@
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "Horo/Foundation/Logging/Logger.h"
-#include "editor/renderer/EditorViewportScene.h"
+#include "editor/renderer/EditorViewportProjection.h"
 #include "editor/screens/workspace/panels/viewport/interaction/ViewportInteractionCapture.h"
 
 #include <algorithm>

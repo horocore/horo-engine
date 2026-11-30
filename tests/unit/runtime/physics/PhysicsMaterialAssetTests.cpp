@@ -1,4 +1,4 @@
-#include "Horo/Physics/PhysicsBodyDescriptor.h"
+#include "Horo/Physics/PhysicsDensityLimits.h"
 #include "Horo/Physics/PhysicsErrors.h"
 #include "Horo/Physics/PhysicsMaterialAsset.h"
 

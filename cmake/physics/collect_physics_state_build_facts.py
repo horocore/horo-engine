@@ -15,7 +15,8 @@ from generate_physics_state_build_facts import atomic_write, canonical, require
 
 SUFFIXES = {'.c', '.cc', '.cpp', '.cxx', '.h', '.hh', '.hpp', '.hxx', '.inl', '.ipp', '.tpp'}
 PROFILE_KEYS = {'version', 'sourceRoot', 'buildRoot', 'joltRoot', 'solver', 'physics', 'platform'}
-TARGETS = {'HoroPhysics', 'HoroPhysicsModel', 'Jolt'}
+PHYSICS_TARGETS = ('HoroPhysicsAuthoring', 'HoroPhysicsModel', 'HoroPhysicsCollision', 'HoroPhysics')
+TARGETS = (*PHYSICS_TARGETS, 'Jolt')
 MODEL_SCENE_SOURCES = {'src/runtime/scene/PhysicsSceneComponents.cpp',
                        'src/runtime/scene/CharacterSceneComponents.cpp'}
 
@@ -70,12 +71,12 @@ def required_input(path, identity):
     return {'identity': identity, 'path': str(path)}
 
 
-def effective_facts(profile, recipes):
+def effective_facts(profile, solver_recipes, physics_recipes, platform_recipes):
     """Bind effective policies to real recipes rather than caller-supplied labels."""
-    solver = dict(profile['solver'], effectiveOptions={'recipes': sorted(recipes['Jolt'])})
+    solver = dict(profile['solver'], effectiveOptions={'recipes': sorted(solver_recipes)})
     physics = dict(profile['physics'], compilePolicy={
-        'recipes': sorted(recipes['HoroPhysicsModel'] + recipes['HoroPhysics'])})
-    platform = dict(profile['platform'], codegen={'recipes': sorted(recipes['HoroPhysics'])})
+        'recipes': sorted(physics_recipes)})
+    platform = dict(profile['platform'], codegen={'recipes': sorted(platform_recipes)})
     return solver, physics, platform
 
 
@@ -184,7 +185,7 @@ def collect(profile, database, windows_argv_exporter=None):
     roots = sorted(aliases, key=lambda item: (-len(str(item[0])), str(item[0])))
     recipes, model_scene_files, generated_solver_files = collect_recipes(
         profile, database, windows_argv_exporter, source, build, jolt, roots)
-    require(all(recipes.values()), 'Missing actual native Physics/PhysicsModel/Jolt recipes; omitted profile is unavailable')
+    require(all(recipes.values()), 'Missing actual native Physics, authoring, model, collision, or Jolt recipes')
     solver_files = source_inventory(jolt / 'Jolt', 'jolt/Jolt')
     solver_files += list(generated_solver_files.values())
     for relative in ['Build/CMakeLists.txt', 'LICENSE']:
@@ -195,20 +196,24 @@ def collect(profile, database, windows_argv_exporter=None):
     physics_files += list(model_scene_files.values())
     physics_files += source_inventory(source / 'src/foundation', 'engine/src/foundation')
     physics_files += source_inventory(source / 'include/Horo', 'engine/include/Horo')
-    physics_files.append(required_input(source / 'src/CMakeLists.txt', 'engine/src/CMakeLists.txt'))
+    for relative in ['src/CMakeLists.txt', 'src/physics/ModelTargets.cmake',
+                     'src/physics/CollisionTargets.cmake']:
+        physics_files.append(required_input(source / relative, 'engine/' + relative))
     required_input(build / 'CMakeCache.txt', 'configured/CMakeCache.txt')
     # Cache bytes are not hashed as compatibility identity: cache contains local
     # paths and unrelated options. The authentic platform facts/recipes are the
     # authority; hash only actual compiler ABI helper implementation below.
     platform_files = [required_input(source / 'src/physics/PhysicsStateBuildFacts.cpp',
                                      'engine/src/physics/PhysicsStateBuildFacts.cpp')]
-    solver_facts, physics_facts, platform_facts = effective_facts(profile, recipes)
+    physics_recipes = [recipe for target in PHYSICS_TARGETS for recipe in recipes[target]]
+    platform_recipes = recipes['HoroPhysics'] + recipes['HoroPhysicsAuthoring'] + recipes['HoroPhysicsCollision']
+    solver_facts, physics_facts, platform_facts = effective_facts(profile, recipes['Jolt'], physics_recipes, platform_recipes)
     return {
         'version': 1,
         'solver': {'facts': solver_facts, 'files': solver_files, 'recipes': recipes['Jolt']},
         'physics': {'facts': physics_facts, 'files': physics_files,
-                    'recipes': recipes['HoroPhysicsModel'] + recipes['HoroPhysics']},
-        'platform': {'facts': platform_facts, 'files': platform_files, 'recipes': recipes['HoroPhysics']},
+                    'recipes': physics_recipes},
+        'platform': {'facts': platform_facts, 'files': platform_files, 'recipes': platform_recipes},
     }
 
 

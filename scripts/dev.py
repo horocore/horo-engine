@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import nullcontext
 from copy import deepcopy
@@ -2019,7 +2020,7 @@ SCENE_CASES = frozenset(SCENE_PREFIX + name for name in (
     "Cache pressure after validated worker completion does not discard complete Scene output",
     "Cancellation during completion memoization cannot publish a validated definition",
 )) | frozenset({
-    "HoroSceneDocumentTests::Source layer preparation preserves source revision and history at each injected allocation failure",
+    "HoroEditorPrefabDocumentSessionTests::Source layer preparation preserves source revision and history at each injected allocation failure",
     "HoroFoundationJsonTests::Canonical writer cross-policy conversion unwinds every nested allocation safely",
     "HoroFoundationJsonTests::Canonical DOM bridge preserves exact values and unwinds every conversion allocation safely",
     "HoroFoundationJsonTests::Owned JSON move replacement and nested retirement allocate nothing even with the next allocation armed",
@@ -2570,6 +2571,7 @@ def configure_command(
     compiler_launcher: str | None = None,
     msvc_debug_information_format: str | None = None,
     extra_cmake_args: Sequence[str] | None = None,
+    isolated_profile: str | None = None,
 ) -> list[str]:
     """Build the typed, parameterizable CMake configure command."""
     if render_metal is None:
@@ -2584,16 +2586,22 @@ def configure_command(
         "-G",
         "Ninja",
         f"-DCMAKE_BUILD_TYPE={build_type}",
-        f"-DHORO_BUILD_EDITOR_GUI={'ON' if editor_gui else 'OFF'}",
-        f"-DHORO_BUILD_RENDER_OPENGL={'ON' if render_opengl else 'OFF'}",
-        f"-DHORO_BUILD_RENDER_METAL={'ON' if render_metal else 'OFF'}",
-        f"-DBUILD_TESTING={'ON' if testing else 'OFF'}",
-        f"-DHORO_ENABLE_TELEMETRY={'ON' if telemetry else 'OFF'}",
-        f"-DHORO_ENABLE_IMGUI_UI_TESTS={'ON' if imgui_ui_tests else 'OFF'}",
     ]
+    testing_option = f"-DBUILD_TESTING={'ON' if testing else 'OFF'}"
+    if isolated_profile is None:
+        command.extend([
+            f"-DHORO_BUILD_EDITOR_GUI={'ON' if editor_gui else 'OFF'}",
+            f"-DHORO_BUILD_RENDER_OPENGL={'ON' if render_opengl else 'OFF'}",
+            f"-DHORO_BUILD_RENDER_METAL={'ON' if render_metal else 'OFF'}",
+            testing_option,
+            f"-DHORO_ENABLE_TELEMETRY={'ON' if telemetry else 'OFF'}",
+            f"-DHORO_ENABLE_IMGUI_UI_TESTS={'ON' if imgui_ui_tests else 'OFF'}",
+        ])
     command.extend(_compiler_cache_arguments(compiler_launcher, msvc_debug_information_format))
     if extra_cmake_args:
         command.extend(extra_cmake_args)
+    if isolated_profile is not None:
+        command.extend([testing_option, f"-D{isolated_profile}=ON"])
     return command
 
 
@@ -2797,7 +2805,8 @@ def _cmake_enabled(value: str) -> bool:
 
 def _configure_and_build(command: Sequence[str], build_directory: Path, target: str | None,
                          compiler_launcher: str | None = None, use_cache: bool = True,
-                         jobs: int = 2, clean: bool = False, console: _RunnerConsole | None = None) -> int:
+                         jobs: int = 2, clean: bool = False, console: _RunnerConsole | None = None,
+                         reuse_module_configuration: bool = False) -> int:
     """Lease a completed main checkpoint for the complete configure/build lifecycle."""
     try:
         with heavy_build_lock(REPOSITORY_ROOT):
@@ -2813,10 +2822,19 @@ def _configure_and_build(command: Sequence[str], build_directory: Path, target: 
                     arguments.extend(_compiler_cache_arguments(binding.launcher, None))
                     arguments = _cache_configure_arguments(arguments, build_directory, REPOSITORY_ROOT)
                     environment = binding.env
-                code = console.run_step(1, "Configure", arguments, environment) if console else execute_subprocess(arguments, env=environment)
-                if code:
-                    return code
+                cache = _reusable_module_cache(build_directory, arguments) if reuse_module_configuration else None
                 build = build_command(build_directory, target, jobs=jobs)
+                if cache is None:
+                    if not console:
+                        print(f"Configuring project in {build_directory}...", flush=True)
+                    code = console.run_step(1, "Configure", arguments, environment) if console else execute_subprocess(arguments, env=environment)
+                    if code:
+                        return code
+                else:
+                    build[0] = cache.get("CMAKE_COMMAND") or build[0]
+                    print(f"Reusing module configuration in {build_directory}...", flush=True)
+                if not console:
+                    print(f"Building {'target ' + target if target else 'all targets'}...", flush=True)
                 return console.run_step(2, "Build", build, environment) if console else execute_subprocess(build, env=environment)
     except (CacheError, OSError, ValueError) as error:
         print(f"error: local build setup failed: {error}", file=sys.stderr)
@@ -2875,9 +2893,9 @@ def run_build(
     fetchcontent_base_dir: Path | None = None,
     use_cache: bool = True,
     jobs: int = 2,
+    isolated_profile: str | None = None,
 ) -> int:
     """Configure and build the repository or a specific target."""
-    print(f"Configuring project in {build_directory}...", flush=True)
     cmake_arguments = list(extra_cmake_args or ())
     if fetchcontent_base_dir is not None:
         cmake_arguments.insert(0, f"-DFETCHCONTENT_BASE_DIR={fetchcontent_base_dir.resolve()}")
@@ -2893,9 +2911,15 @@ def run_build(
         compiler_launcher=compiler_launcher,
         msvc_debug_information_format=msvc_debug_information_format,
         extra_cmake_args=cmake_arguments,
+        isolated_profile=isolated_profile,
     )
-    print(f"Building {'target ' + target if target else 'all targets'}...", flush=True)
-    return _configure_and_build(cfg_cmd, build_directory, target, compiler_launcher, use_cache, jobs, clean)
+    reuse_module_configuration = isolated_profile is not None and not any((
+        clean, compiler_launcher, msvc_debug_information_format, cmake_arguments,
+    ))
+    return _configure_and_build(
+        cfg_cmd, build_directory, target, compiler_launcher, use_cache, jobs, clean,
+        reuse_module_configuration=reuse_module_configuration,
+    )
 
 
 @dataclass(frozen=True)
@@ -2906,31 +2930,237 @@ class TestBuildCacheOptions:
     jobs: int = 2
 
 
-def _build_configured_test_targets(build_directory: Path, targets: Sequence[str], jobs: int) -> int:
-    """Build named targets in this checkout's existing CMake test tree."""
+_BUILD_PROFILE_MANIFEST = REPOSITORY_ROOT / "cmake" / "isolated-build-profiles.json"
+_ISOLATED_BUILD_PROFILES = json.loads(_BUILD_PROFILE_MANIFEST.read_text(encoding="utf-8"))
+_MODULE_BUILDS = {profile["name"]: (profile["flag"], profile["target"])
+                  for profile in _ISOLATED_BUILD_PROFILES if "target" in profile}
+_ISOLATED_BUILD_FLAGS = tuple(profile["flag"] for profile in _ISOLATED_BUILD_PROFILES)
+
+
+def _configured_build_cache(directory: Path) -> dict[str, str]:
+    """Read the relevant cache entries and verify this checkout owns the build."""
+    keys = {"CMAKE_HOME_DIRECTORY", "CMAKE_CACHEFILE_DIR", "BUILD_TESTING", "CMAKE_GENERATOR", "CMAKE_MAKE_PROGRAM",
+            "CMAKE_COMMAND", "CMAKE_CTEST_COMMAND", "CMAKE_BUILD_TYPE", "CMAKE_SUPPRESS_REGENERATION",
+            "CMAKE_C_COMPILER_LAUNCHER", "CMAKE_CXX_COMPILER_LAUNCHER", "CMAKE_C_FLAGS", "CMAKE_CXX_FLAGS",
+            "CMAKE_DISABLE_PRECOMPILE_HEADERS", *_ISOLATED_BUILD_FLAGS}
+    cache = {}
+    for line in (directory / "CMakeCache.txt").read_text(encoding="utf-8").splitlines():
+        name, _, setting = line.partition(":")
+        if name in keys:
+            cache[name] = setting.partition("=")[2]
+    source = Path(cache.get("CMAKE_HOME_DIRECTORY", ""))
+    recorded_directory = Path(cache.get("CMAKE_CACHEFILE_DIR", ""))
+    if not source.is_absolute() or source.resolve() != REPOSITORY_ROOT.resolve():
+        raise ValueError("CMake cache belongs to a different source checkout")
+    if not recorded_directory.is_absolute() or recorded_directory.resolve() != directory:
+        raise ValueError("CMake cache belongs to a different build directory")
+    return cache
+
+
+def _reusable_module_cache(directory: Path, configure_arguments: Sequence[str]) -> dict[str, str] | None:
+    """Reuse a complete Ninja graph only when every managed setting still matches."""
+    files = ("CMakeCache.txt", "build.ninja", "CMakeFiles/rules.ninja")
+    if not all((directory / file).is_file() for file in files):
+        return None
+    cache = _configured_build_cache(directory.resolve())
+    if cache.get("CMAKE_GENERATOR") != "Ninja" or _cmake_enabled(cache.get("CMAKE_SUPPRESS_REGENERATION", "")):
+        return None
+    if any(cache.get(tool) and not Path(cache[tool]).is_file() for tool in ("CMAKE_COMMAND", "CMAKE_MAKE_PROGRAM")):
+        return None
+
+    expected = dict(argument[2:].split("=", 1) for argument in configure_arguments if argument.startswith("-D"))
+    expected.update({flag: expected.get(flag, "OFF") for flag in _ISOLATED_BUILD_FLAGS})
+    switches = {"BUILD_TESTING", "CMAKE_DISABLE_PRECOMPILE_HEADERS", *_ISOLATED_BUILD_FLAGS}
+    for name, value in expected.items():
+        actual = cache.get(name, "")
+        matches = _cmake_enabled(actual) == _cmake_enabled(value) if name in switches else actual == value
+        if not matches:
+            return None
+    if _cmake_enabled(expected["BUILD_TESTING"]) and not (directory / "CTestTestfile.cmake").is_file():
+        return None
+    return cache
+
+
+def _module_build_directory(
+    module: str, directory: Path | None, *, clean: bool = False,
+) -> tuple[Path, dict[str, str]]:
+    """Select an isolated profile and prevent repurposing another build tree."""
+    flag, _ = _MODULE_BUILDS[module]
+    directory = (directory or REPOSITORY_ROOT / "build" / "modules" / module).resolve()
+    if directory in (REPOSITORY_ROOT.resolve(), *REPOSITORY_ROOT.resolve().parents):
+        raise ValueError("module builds require an output directory separate from the source checkout")
+    cache = {}
+    if (directory / "CMakeCache.txt").is_file():
+        cache = _configured_build_cache(directory)
+        enabled_flags = {name for name in _ISOLATED_BUILD_FLAGS if _cmake_enabled(cache.get(name, ""))}
+        if enabled_flags != {flag}:
+            raise ValueError(f"{directory} is not configured for {module}; choose a separate -B directory")
+    elif clean and directory.is_dir() and any(directory.iterdir()):
+        raise ValueError(f"cannot clean unconfigured directory {directory}; choose a separate -B directory")
+
+    return directory, cache
+
+
+_CMAKE_OBJECT_OWNER = re.compile(r"(?:^|/)CMakeFiles/([A-Za-z0-9_][A-Za-z0-9_.+-]*)\.dir/")
+_TRANSLATION_UNIT_SUFFIXES = {".c", ".cc", ".cpp", ".cxx", ".m", ".mm"}
+_HEADER_SUFFIXES = {".h", ".hh", ".hpp", ".hxx", ".inl", ".ipp", ".tpp"}
+
+
+def _configured_ninja(cache: dict[str, str], *, single_config: bool = False) -> Path:
+    if single_config and cache.get("CMAKE_GENERATOR") != "Ninja":
+        raise ValueError("--source requires a single-config Ninja build directory")
+    ninja = Path(cache.get("CMAKE_MAKE_PROGRAM", ""))
+    if not ninja.is_absolute() or not ninja.is_file():
+        raise ValueError("the configured Ninja executable is missing")
+    return ninja
+
+
+def _ninja_dependency_lines(directory: Path, ninja: Path) -> Iterator[str]:
+    """Read Ninja's compiler dependency log without buffering the whole checkout."""
+    with subprocess.Popen([str(ninja), "-t", "deps"], cwd=directory, stdout=subprocess.PIPE,
+                          encoding="utf-8", errors="replace") as process:
+        assert process.stdout is not None
+        yield from process.stdout
+        if process.wait():
+            raise ValueError("Ninja could not read compiler dependencies. Use --target for this build")
+
+
+def _recorded_header_outputs(directory: Path, ninja: Path, headers: Mapping[Path, Path]) -> set[str]:
+    """Find configured object and PCH outputs with recorded include dependencies."""
+    listing = subprocess.run([str(ninja), "-t", "targets", "all"], cwd=directory,
+                             capture_output=True, encoding="utf-8", errors="replace", check=False)
+    if listing.returncode:
+        raise ValueError("Ninja could not read configured targets. Use --target for this build")
+    objects = {}
+    for line in listing.stdout.splitlines():
+        output = line.partition(": ")[0]
+        if output.endswith((".o", ".obj", ".pch", ".gch")) and _CMAKE_OBJECT_OWNER.search(output.replace("\\", "/")):
+            objects[os.path.normcase(output.replace("\\", "/"))] = output
+
+    missing = {os.path.normcase(path): supplied for path, supplied in headers.items()}
+    header_paths = set(missing)
+    header_names = {os.path.normcase(path.name) for path in headers}
+    outputs = set()
+    current_output = None
+    for line in _ninja_dependency_lines(directory, ninja):
+        if not line.startswith("    "):
+            output, marker, status = line.rstrip().partition(": #deps ")
+            current_output = objects.get(os.path.normcase(output.replace("\\", "/"))) if marker and status.endswith("(VALID)") else None
+            continue
+        if current_output is None:
+            continue
+        dependency = line[4:].rstrip("\r\n")
+        if os.path.normcase(os.path.basename(dependency)) not in header_names:
+            continue
+        path = os.path.normcase(os.path.normpath(os.path.join(directory, dependency)))
+        if path in header_paths:
+            outputs.add(current_output)
+            missing.pop(path, None)
+    if missing:
+        paths = ", ".join(map(str, missing.values()))
+        raise ValueError(f"no recorded compiler consumers for {paths}. Build a consumer first or use --target")
+    return outputs
+
+
+def _configured_source_outputs(directory: Path, ninja: Path, sources: Sequence[Path]) -> list[str]:
+    """Resolve object outputs directly from source queries and recorded header consumers."""
+    checkout = REPOSITORY_ROOT.resolve()
+    outputs = set()
+    headers = {}
+    for supplied in dict.fromkeys(sources):
+        source = (checkout / supplied).resolve()
+        if not source.is_relative_to(checkout) or not source.is_file():
+            raise ValueError(f"source is not a file in this checkout: {supplied}")
+        suffix = source.suffix.lower()
+        if suffix in _HEADER_SUFFIXES:
+            headers[source] = supplied
+            continue
+        if suffix not in _TRANSLATION_UNIT_SUFFIXES:
+            raise ValueError(f"expected a C, C++ or Objective-C file: {supplied}. Use --target for configuration files")
+        result = subprocess.run([str(ninja), "-t", "query", source.as_posix()], cwd=directory,
+                                capture_output=True, encoding="utf-8", errors="replace", check=False)
+        query_outputs = result.stdout.partition("\n  outputs:\n")[2].splitlines()
+        source_outputs = {output for line in query_outputs if (output := line.strip()).endswith((".o", ".obj"))
+                          and _CMAKE_OBJECT_OWNER.search(output.replace("\\", "/"))}
+        if result.returncode or not source_outputs:
+            raise ValueError(f"no configured CMake compile target for {supplied}. Check the selected build profile or use --target")
+        outputs.update(source_outputs)
+    if headers:
+        outputs.update(_recorded_header_outputs(directory, ninja, headers))
+    return sorted(outputs)
+
+
+def _source_output_targets(outputs: Sequence[str]) -> list[str]:
+    """Return the CMake targets owning known Ninja compile outputs."""
+    return sorted({match.group(1) for output in outputs if (match := _CMAKE_OBJECT_OWNER.search(output.replace("\\", "/")))})
+
+
+def _build_configured_targets(build_directory: Path, targets: Sequence[str], jobs: int, *, testing: bool = False,
+                              sources: Sequence[Path] = (), compile_only: bool = False) -> tuple[int, str]:
+    """Build named targets and return the status and matching CTest executable."""
     try:
         with heavy_build_lock(REPOSITORY_ROOT):
             directory = build_directory.resolve()
-            if not (directory / "CTestTestfile.cmake").is_file():
+            if testing and not (directory / "CTestTestfile.cmake").is_file():
                 raise ValueError("target testing requires a configured CTest directory")
-            cache = {}
-            for line in (directory / "CMakeCache.txt").read_text(encoding="utf-8").splitlines():
-                name, _, setting = line.partition(":")
-                if name in {"CMAKE_HOME_DIRECTORY", "CMAKE_CACHEFILE_DIR", "BUILD_TESTING"}:
-                    cache[name] = setting.partition("=")[2]
-            source = Path(cache.get("CMAKE_HOME_DIRECTORY", ""))
-            recorded_directory = Path(cache.get("CMAKE_CACHEFILE_DIR", ""))
-            if not source.is_absolute() or source.resolve() != REPOSITORY_ROOT.resolve():
-                raise ValueError("CMake cache belongs to a different source checkout")
-            if not recorded_directory.is_absolute() or recorded_directory.resolve() != directory:
-                raise ValueError("CMake cache belongs to a different build directory")
-            if not _cmake_enabled(cache.get("BUILD_TESTING", "")):
+            cache = _configured_build_cache(directory)
+            if testing and not _cmake_enabled(cache.get("BUILD_TESTING", "")):
                 raise ValueError("CMake cache has BUILD_TESTING disabled")
+            ctest = cache.get("CMAKE_CTEST_COMMAND") or "ctest"
+            if sources:
+                ninja = _configured_ninja(cache, single_config=True)
+                # Resolve ownership after Ninja refreshes changed CMake inputs.
+                status = execute_subprocess([str(ninja), "build.ninja"], cwd=directory)
+                if status:
+                    return status, ctest
+                outputs = _configured_source_outputs(directory, ninja, sources)
+                if compile_only:
+                    print(f"Building {len(outputs)} compile outputs", flush=True)
+                    return execute_subprocess([str(ninja), "-j", str(jobs), "--", *outputs], cwd=directory), ctest
+                targets = _source_output_targets(outputs)
+                print(f"Building source targets: {', '.join(targets)}", flush=True)
             command = build_command(directory, None, jobs=jobs)
-            return execute_subprocess([*command, "--target", *targets])
+            command[0] = cache.get("CMAKE_COMMAND") or command[0]
+            return execute_subprocess([*command, "--target", *targets]), ctest
     except (CacheError, OSError, ValueError) as error:
-        print(f"error: cannot build test targets in {build_directory}: {error}", file=sys.stderr)
+        kind = "test targets" if testing else "targets"
+        print(f"error: cannot build {kind} in {build_directory}: {error}", file=sys.stderr)
+        return 2, "ctest"
+
+
+def _ninja_object_counts(graph: str) -> Counter[str]:
+    """Count distinct CMake object outputs by their owner in a Ninja DOT graph."""
+    node = re.compile(r'^\s*"[^"]+"\s+\[label="([^"]+\.(?:o|obj))"\]$', re.MULTILINE)
+    paths = {match.group(1).replace("\\", "/") for match in node.finditer(graph)}
+    return Counter(match.group(1) for path in paths if (match := _CMAKE_OBJECT_OWNER.search(path)))
+
+
+def run_build_graph(build_directory: Path, targets: Sequence[str], *, dot: bool = False, sources: Sequence[Path] = ()) -> int:
+    """Inspect the configured Ninja target graph without configuring or compiling."""
+    try:
+        directory = build_directory.resolve()
+        cache = _configured_build_cache(directory)
+        if cache.get("CMAKE_GENERATOR") not in {"Ninja", "Ninja Multi-Config"}:
+            raise ValueError("graph requires a Ninja build directory")
+        ninja = _configured_ninja(cache, single_config=bool(sources))
+        if sources:
+            targets = _source_output_targets(_configured_source_outputs(directory, ninja, sources))
+        result = subprocess.run([str(ninja), "-t", "graph", *targets], cwd=directory,
+                                capture_output=True, encoding="utf-8", errors="replace", check=False)
+    except (OSError, ValueError) as error:
+        print(f"error: cannot inspect the build graph in {build_directory}: {error}", file=sys.stderr)
         return 2
+    if result.returncode:
+        print(result.stderr, file=sys.stderr, end="")
+        return result.returncode
+    if dot:
+        print(result.stdout, end="")
+        return 0
+    counts = _ninja_object_counts(result.stdout)
+    print(f"{counts.total()} CMake object outputs in {', '.join(targets)}")
+    for name, count in sorted(counts.items(), key=lambda item: (-item[1], item[0])):
+        print(f"{count:>6}  {name}")
+    return 0
 
 
 def run_tests(
@@ -2948,11 +3178,14 @@ def run_tests(
     cache_options: TestBuildCacheOptions = TestBuildCacheOptions(),
     extra_cmake_args: Sequence[str] | None = None,
     build_targets: Sequence[str] = (),
+    isolated_profile: str | None = None,
+    module_suite: str | None = None,
 ) -> int:
     """Build unless explicitly skipped, then execute CTest with optional filters."""
+    ctest = "ctest"
     if build_targets:
         build_directory = build_directory.absolute()
-        build_code = _build_configured_test_targets(build_directory, build_targets, cache_options.jobs)
+        build_code, ctest = _build_configured_targets(build_directory, build_targets, cache_options.jobs, testing=True)
         if build_code != 0:
             return build_code
     elif skip_build:
@@ -2961,7 +3194,7 @@ def run_tests(
             return 2
     else:
         build_code = run_build(
-            target=None,
+            target=module_suite,
             build_directory=build_directory,
             build_type=build_type,
             testing=True,
@@ -2972,12 +3205,16 @@ def run_tests(
             use_cache=cache_options.use_cache,
             jobs=cache_options.jobs,
             extra_cmake_args=extra_cmake_args,
+            isolated_profile=isolated_profile,
         )
         if build_code != 0:
             return build_code
+        if isolated_profile and (build_directory / "CMakeCache.txt").is_file():
+            cache = _configured_build_cache(build_directory.resolve())
+            ctest = cache.get("CMAKE_CTEST_COMMAND") or ctest
 
-    ctest_command = ["ctest", "--test-dir", str(build_directory), "--output-on-failure"]
-    if skip_build or build_targets:
+    ctest_command = [ctest, "--test-dir", str(build_directory), "--output-on-failure"]
+    if skip_build or build_targets or isolated_profile:
         ctest_command.append("--no-tests=error")
     if not gui:
         ctest_command.extend(["-LE", "gui"])
@@ -3496,7 +3733,7 @@ def _positive_jobs(value: str) -> int:
     return jobs
 
 
-def _test_target(value: str) -> str:
+def _cmake_target(value: str) -> str:
     """Recognize a CMake target name rather than another build option."""
     if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.+-]*", value):
         raise argparse.ArgumentTypeError("expected a CMake target name")
@@ -3610,11 +3847,27 @@ def create_argument_parser() -> argparse.ArgumentParser:
     # build command
     bld = commands.add_parser("build", help="configure and build all targets or a specific target")
     bld.add_argument("target", nargs="?", default=None, help="specific target name to build (e.g. HoroEditor, HoroEditorUiAutomationTests)")
-    bld.add_argument("-B", "--dir", type=Path, default=DEFAULT_BUILD_DIRECTORY, help="build output directory")
-    bld.add_argument("--type", default="Debug", choices=("Debug", "Release", "RelWithDebInfo"), help="CMake build type")
+    build_selector = bld.add_mutually_exclusive_group()
+    build_selector.add_argument("--target", dest="configured_targets", type=_cmake_target, action="append", default=[],
+                                help="build a target in the configured -B directory (repeatable)")
+    build_selector.add_argument("--source", type=Path, action="append", default=[],
+                                help="build targets for this checkout source or recorded header in the configured -B directory (repeatable)")
+    build_selector.add_argument("--module", choices=_MODULE_BUILDS, help="configure and build an isolated module")
+    bld.add_argument("--compile-only", action="store_true",
+                     help="with --source, compile the matching Ninja object and PCH outputs without linking")
+    bld.add_argument("-B", "--dir", type=Path, help="build output directory")
+    bld.add_argument("--type", choices=("Debug", "Release", "RelWithDebInfo"), help="CMake build type (default: Debug)")
     bld.add_argument("--clean", action="store_true", help="clean build directory before configuring")
     bld.add_argument("--no-testing", action="store_true", help="disable building tests")
     _add_compiler_cache_arguments(bld)
+
+    graph = commands.add_parser("graph", help="inspect the dependency graph of configured Ninja targets")
+    graph.add_argument("-B", "--dir", required=True, type=Path, help="configured Ninja build directory")
+    graph_selector = graph.add_mutually_exclusive_group(required=True)
+    graph_selector.add_argument("--target", type=_cmake_target, action="append", default=[], help="target to inspect (repeatable)")
+    graph_selector.add_argument("--source", type=Path, action="append", default=[],
+                                help="checkout source or recorded header whose targets to inspect (repeatable)")
+    graph.add_argument("--dot", action="store_true", help="emit the full Ninja graph in DOT format")
 
     # test command
     tst = commands.add_parser("test", help="configure with tests, compile, and run CTest suite")
@@ -3627,8 +3880,12 @@ def create_argument_parser() -> argparse.ArgumentParser:
     tst.add_argument("--junit", type=Path, default=None, help="write CTest results to JUnit XML file")
     test_build_mode = tst.add_mutually_exclusive_group()
     test_build_mode.add_argument("--skip-build", action="store_true", help="run CTest against an already built test directory")
-    test_build_mode.add_argument("--target", type=_test_target, action="append", default=[],
+    test_build_mode.add_argument("--target", type=_cmake_target, action="append", default=[],
                                  help="build a named target in the configured -B directory (repeatable, requires a test filter)")
+    test_build_mode.add_argument("--suite", type=_cmake_target,
+                                 help="build a test target and run its same-named or Target::... CTest entries")
+    tst.add_argument("--module", choices=_MODULE_BUILDS,
+                     help="configure and test an isolated module (combine with --suite to build one test target)")
     _add_compiler_cache_arguments(tst)
 
     # check command (CI Parity)
@@ -3797,13 +4054,43 @@ def _dispatch_command(parsed: argparse.Namespace, unparsed: Sequence[str], parse
     if parsed.command == "sonar":
         return _handle_sonar(parsed, unparsed)
 
+    if parsed.command == "graph":
+        _require_no_unparsed(parser, unparsed)
+        return run_build_graph(parsed.dir, parsed.target, dot=parsed.dot, sources=parsed.source)
+
     if parsed.command == "build":
         _require_no_unparsed(parser, unparsed)
+        if parsed.compile_only and not parsed.source:
+            parser.error("build --compile-only requires --source")
+        if parsed.configured_targets or parsed.source:
+            selector = "--source" if parsed.source else "--target"
+            if parsed.dir is None or parsed.target:
+                parser.error(f"build {selector} requires an explicit -B directory and no positional target")
+            if any((parsed.type, parsed.clean, parsed.no_testing, parsed.compiler_launcher,
+                    parsed.msvc_debug_information_format, parsed.fetchcontent_base_dir, parsed.no_cache, parsed.cmake_arg)):
+                parser.error(f"build {selector} uses the existing CMake configuration and does not accept configure options")
+            status, _ = _build_configured_targets(parsed.dir, parsed.configured_targets, parsed.jobs,
+                                                  sources=parsed.source, compile_only=parsed.compile_only)
+            return status
+        build_directory = parsed.dir or DEFAULT_BUILD_DIRECTORY
+        target, testing = parsed.target, not parsed.no_testing
+        isolated_profile = None
+        if parsed.module:
+            if target:
+                parser.error("build --module selects the target and takes no positional target")
+            try:
+                build_directory, cache = _module_build_directory(
+                    parsed.module, parsed.dir, clean=parsed.clean,
+                )
+            except (OSError, ValueError) as error:
+                parser.error(str(error))
+            isolated_profile, target = _MODULE_BUILDS[parsed.module]
+            testing = testing and _cmake_enabled(cache.get("BUILD_TESTING", ""))
         return run_build(
-            target=parsed.target,
-            build_directory=parsed.dir,
-            build_type=parsed.type,
-            testing=not parsed.no_testing,
+            target=target,
+            build_directory=build_directory,
+            build_type=parsed.type or "Debug",
+            testing=testing,
             clean=parsed.clean,
             compiler_launcher=parsed.compiler_launcher,
             msvc_debug_information_format=parsed.msvc_debug_information_format,
@@ -3811,22 +4098,45 @@ def _dispatch_command(parsed: argparse.Namespace, unparsed: Sequence[str], parse
             use_cache=not parsed.no_cache,
             jobs=parsed.jobs,
             extra_cmake_args=parsed.cmake_arg,
+            isolated_profile=isolated_profile,
         )
 
     if parsed.command == "test":
         _require_no_unparsed(parser, unparsed)
+        if parsed.module and (parsed.target or parsed.skip_build):
+            parser.error("test --module only combines with --suite for focused builds")
         active_regex = parsed.regex_opt or parsed.regex
-        if parsed.target:
-            if parsed.dir is None or not active_regex:
-                parser.error("test --target requires an explicit -B directory and a test filter")
+        build_targets = parsed.target
+        if parsed.suite:
+            if parsed.regex is not None or parsed.regex_opt is not None:
+                parser.error("test --suite supplies the test filter")
+            if not parsed.module:
+                build_targets = [parsed.suite]
+            active_regex = rf"^{re.escape(parsed.suite)}(::|$)"
+        if build_targets:
+            selector = "--suite" if parsed.suite else "--target"
+            if parsed.dir is None:
+                parser.error(f"test {selector} requires an explicit -B directory")
+            if not active_regex:
+                parser.error("test --target requires a test filter")
             if any((parsed.type, parsed.compiler_launcher, parsed.msvc_debug_information_format,
                     parsed.fetchcontent_base_dir, parsed.no_cache, parsed.cmake_arg)):
-                parser.error("test --target uses the existing CMake configuration and does not accept configure options")
+                parser.error(f"test {selector} uses the existing CMake configuration and does not accept configure options")
+        build_directory = parsed.dir or DEFAULT_CI_BUILD_DIRECTORY
+        isolated_profile = None
+        if parsed.module:
+            if parsed.gui:
+                parser.error("test --module runs headless tests")
+            try:
+                build_directory, _ = _module_build_directory(parsed.module, parsed.dir)
+            except (OSError, ValueError) as error:
+                parser.error(str(error))
+            isolated_profile, _ = _MODULE_BUILDS[parsed.module]
         return run_tests(
             regex=active_regex,
             exclude=parsed.exclude,
             gui=parsed.gui,
-            build_directory=parsed.dir or DEFAULT_CI_BUILD_DIRECTORY,
+            build_directory=build_directory,
             build_type=parsed.type or "Debug",
             junit=parsed.junit,
             compiler_launcher=parsed.compiler_launcher,
@@ -3835,7 +4145,9 @@ def _dispatch_command(parsed: argparse.Namespace, unparsed: Sequence[str], parse
             skip_build=parsed.skip_build,
             cache_options=TestBuildCacheOptions(not parsed.no_cache, parsed.jobs),
             extra_cmake_args=parsed.cmake_arg,
-            build_targets=parsed.target,
+            build_targets=build_targets,
+            isolated_profile=isolated_profile,
+            module_suite=parsed.suite if parsed.module else None,
         )
 
     if parsed.command == "check":
@@ -3973,6 +4285,8 @@ def _gui_live_exports(gui: list[dict], build_root: Path) -> set[str]:
             shared_function = undefined and ('@Horo@@' in name or name.startswith('?Im') or any(owner in name for owner in ('ImGui', 'ImFont', 'ImDraw')))
             if kind == 0x20 and (shared_function or name.startswith('??$HostAddress@')):
                 exports.add(name)
+            elif undefined and kind == 0 and "@@3UErrorCodeDescriptor@" in name and name.endswith("@B"):
+                exports.add(f"{name} DATA")
     # ImGui API imports use the very same owner-thread context as the executable.
     exports.add('?GImGui@@3PEAUImGuiContext@@EA DATA')
     if not exports or len(exports) >= 65535:
@@ -3980,28 +4294,41 @@ def _gui_live_exports(gui: list[dict], build_root: Path) -> set[str]:
     return exports
 
 
-def _generate_gui_live_bridge(database: Path, output: Path, image: str, target_platform: str = "win32"):
+def _write_gui_bridge_output(path: Path, text: str) -> None:
+    """Keep unchanged bridge files current for incremental link builds."""
+    content = text.replace("\n", os.linesep).encode("utf-8")
+    if not path.exists() or path.read_bytes() != content:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+
+
+def _gui_live_commands(entries: list[dict], target: str) -> list[dict]:
+    commands = [entry for entry in entries
+                if f"{target}.dir" in (entry.get("command") or " ".join(entry.get("arguments", [])))]
+    if not commands:
+        raise ValueError(f"No {target} compile commands in the selected build")
+    return commands
+
+
+def _generate_gui_live_bridge(database: Path, output: Path, image: str, target_platform: str = "win32",
+                              *, support_targets: Sequence[str] = ()):
     database = database.resolve(strict=True)
     build_root = database.parent
     response_path = _gui_live_build_file(output if target_platform == "darwin" else output.with_suffix(".rsp"), build_root, ".rsp")
     if target_platform != "darwin":
         output = _gui_live_build_file(output, build_root, ".def")
     entries = json.loads(database.read_text(encoding='utf-8'))
-    gui = [entry for entry in entries
-           if 'HoroGui.dir' in (entry.get('command') or ' '.join(entry.get('arguments', [])))]
-    if not gui:
-        raise ValueError('No HoroGui compile commands in the selected build')
+    gui = _gui_live_commands(entries, "HoroGui")
     if target_platform == "darwin":
         _generate_gui_live_mac_flags(gui[0], response_path)
         return
-    exports = _gui_live_exports(gui, build_root)
-    output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text('EXPORTS\n' + ''.join(f'    {name}\n' for name in sorted(exports)), encoding='utf-8')
+    support = [entry for target in support_targets for entry in _gui_live_commands(entries, target)]
+    exports = _gui_live_exports(gui + support, build_root)
+    _write_gui_bridge_output(output, 'EXPORTS\n' + ''.join(f'    {name}\n' for name in sorted(exports)))
     definitions = re.findall(r'(?:^|\s)([-/]D(?:"[^"\n]+"|\S+))', gui[0]['command'])
     # RCC++ selects /EHa for its protected runtime calls; do not override it with /EHsc.
     flags = [ '/std:c++20', '/utf-8', '/D_DEBUG', '/DNOMINMAX', '/DHORO_GUI_RUNTIME_COMPILATION=1', '/DIMGUI_API=__declspec(dllimport)', *definitions]
-    response_path.parent.mkdir(parents=True, exist_ok=True)
-    response_path.write_text('\n'.join(flags) + '\n', encoding='utf-8')
+    _write_gui_bridge_output(response_path, '\n'.join(flags) + '\n')
     print(f'Generated {len(exports)} private GUI host imports for {image}')
 
 
@@ -4020,9 +4347,8 @@ def _generate_gui_live_mac_flags(entry: dict, output: Path) -> None:
         elif argument.startswith(("-D", "-U", "-std=", "-stdlib=", "-mmacosx-version-min=", "--sysroot=", "--target=")):
             flags.append(argument)
     flags.extend(("-std=c++20", "-DHORO_GUI_RUNTIME_COMPILATION=1"))
-    output.parent.mkdir(parents=True, exist_ok=True)
     # Clang response files use double-quoted arguments, not shell quoting.
-    output.write_text("".join('"' + flag.replace('\\', '\\\\').replace('"', '\\"') + '"\n' for flag in flags), encoding="utf-8")
+    _write_gui_bridge_output(output, "".join('"' + flag.replace('\\', '\\\\').replace('"', '\\"') + '"\n' for flag in flags))
 
 
 def gui_live_bridge_main(argv=None) -> int:
@@ -4032,8 +4358,10 @@ def gui_live_bridge_main(argv=None) -> int:
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--image", required=True)
     parser.add_argument("--platform", choices=("win32", "darwin"), default="win32")
+    parser.add_argument("--support-target", action="append", default=[])
     args = parser.parse_args(argv)
-    _generate_gui_live_bridge(args.compile_commands, args.output, args.image, args.platform)
+    _generate_gui_live_bridge(args.compile_commands, args.output, args.image, args.platform,
+                              support_targets=args.support_target)
     return 0
 
 

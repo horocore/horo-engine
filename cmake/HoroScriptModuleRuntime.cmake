@@ -10,7 +10,7 @@ function(horo_stage_module_script_contract target)
     set(stage "${CMAKE_CURRENT_BINARY_DIR}/${target}-headers")
     foreach(header IN LISTS ARGN)
         get_filename_component(name "${header}" NAME)
-        configure_file("${PROJECT_SOURCE_DIR}/${header}" "${stage}/${name}" COPYONLY)
+        horo_forward_build_header("${PROJECT_SOURCE_DIR}/${header}" "${stage}/${name}")
     endforeach()
     target_include_directories(${target} INTERFACE "$<BUILD_INTERFACE:${stage}>")
 endfunction()
@@ -106,12 +106,16 @@ function(horo_add_script_module_runtime_targets)
     target_link_libraries(HoroScriptModuleHost PRIVATE HoroScriptModuleRuntimeInternal
         HoroModuleScriptHostBridgeInternal HoroLuaScriptModuleRuntime HoroJavaScriptModuleRuntime)
 
-    horo_stage_module_script_contract(HoroScriptModuleHostInternal
+    horo_stage_module_script_contract(HoroScriptModuleApiMetadataInternal
         src/extensions/script/LuaModuleHostApi.h
+        src/extensions/script/ScriptModuleApiMetadata.h)
+    target_link_libraries(HoroScriptModuleApiMetadataInternal INTERFACE HoroEngine::ExtensionSchema)
+
+    horo_stage_module_script_contract(HoroScriptModuleHostInternal
         src/extensions/script/ScriptModuleHostServices.h
         src/extensions/script/ScriptModuleProgram.h)
     target_link_libraries(HoroScriptModuleHostInternal INTERFACE
-        HoroScriptModuleHost HoroScriptModuleRuntime)
+        HoroScriptModuleHost HoroScriptModuleRuntime HoroScriptModuleApiMetadataInternal)
 
     horo_configure_script_module_identity(HoroLuaScriptModuleRuntime
         HORO_LUA_SCRIPT_SOURCE_SHA256

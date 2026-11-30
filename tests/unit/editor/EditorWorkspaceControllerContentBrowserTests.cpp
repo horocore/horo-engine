@@ -1,9 +1,11 @@
 #include "EditorWorkspaceControllerFilesystemTestSupport.h"
 #include "EditorWorkspaceControllerPolicyTestSupport.h"
+#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Assets/MeshEditorPayload.h"
+#include "Horo/Foundation/Platform.h"
 #include "Horo/Foundation/Paths.h"
 #include "OwnedTestDirectory.h"
-#include "editor/document/SceneDocumentPersistence.h"
+#include "editor/core/document/SceneDocumentPersistence.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/gameplay/GameplayBehaviorRequestValidation.h"
 

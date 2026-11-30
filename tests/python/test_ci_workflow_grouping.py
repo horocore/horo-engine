@@ -79,13 +79,17 @@ WINDOWS_NON_AUDIO_TARGETS = frozenset({
     "HoroPlatformServicesPublicHeaderConsumer", "HoroRuntimeSaveCloudRevisionMetadataTests",
     "HoroAnimationGraphValueAllocationTests",
     "HoroAnimationDocumentTests",
+    "HoroBlackboardSchemaDocumentTests",
     "HoroUiStyleWorkspaceTests",
     "HoroFoundationJobSystemTests", "HoroRuntimeSceneAssetDiscoveryTests", "HoroAssetLoadResultAllocationTests",
     "HoroFoundationJsonTests", "HoroAssetIdAllocationTests", "HoroOperationIdentityAllocationTests",
     "HoroSceneSourceTests", "HoroColorPipelineTests", "HoroColorCreativeLookPackageTests", "HoroPrefabMetricsTests",
     "HoroVisualAccessibilityTests", "HoroVisualAccessibilityContractConsumer", "HoroContrastContractConsumer",
     "HoroWorkspaceLayoutPersistenceTests", "HoroWorkspaceRecoveryPublicHeaderConsumer",
-    "HoroNavigationProjectSettingsTests", "HoroNavigationProjectSettingsPublicConsumer",
+    "HoroWorkspaceLiveProtocolTests", "HoroWorkspaceLiveCliTests",
+    "HoroEditorNavigationDocumentTests", "HoroNavigationProjectPolicyTests", "HoroNavigationProjectSettingsTests",
+    "HoroNavigationProjectSettingsPublicConsumer",
+    "HoroEditorDecisionGraphModelTests",
     "HoroPrefabSceneCookHostTests",
     "HoroPrefabAIGroupTests", "HoroPrefabBuiltinProjectionPublicConsumer",
     "HoroCharacterSceneProductTests", "HoroEditorPlaySessionControllerTests", "HoroProjectPhysicsCaptureBoundaryConsumer",
@@ -110,7 +114,9 @@ WINDOWS_NON_AUDIO_TARGETS = frozenset({
     "HoroGameplayAiTests", "HoroGameplayAiContractConsumer",
     "HoroGameplayAiIntegrationPublicHeaderConsumer", "HoroGameplayAiScriptBridgePublicHeaderConsumer",
     "HoroGameplayApiPublicHeaderConsumer", "HoroGameplayModuleHostPublicHeaderConsumer",
-    "HoroAITests", "HoroAISightTests", "HoroAIPublicHeaderConsumer",
+    "HoroAITests", "HoroAICoreTests", "HoroDecisionGraphCompilerTests",
+    "HoroAISightTests", "HoroAIPublicHeaderConsumer",
+    "HoroAISceneModelTests", "HoroAISceneModelPublicHeaderConsumer",
     "HoroAINavigationTests", "HoroAINavigationIntegrationPublicHeaderConsumer",
     "HoroAISaveIntegrationPublicHeaderConsumer", "HoroAISceneIntegrationPublicHeaderConsumer", "HoroAISightIntegrationPublicHeaderConsumer",
     "HoroGameplayPerceptionIntegrationPublicHeaderConsumer",
@@ -118,7 +124,7 @@ WINDOWS_NON_AUDIO_TARGETS = frozenset({
     "HoroD3D12InitializationTests", "HoroD3D12ResourceTests",
     "HoroMaterialBindingTests", "HoroMaterialBindingPublicHeaderConsumer",
     "HoroMultiviewSceneExtractionPublicHeaderConsumer",
-    "HoroReplicationStateCodecTests", "HoroAudioApiTests",
+    "HoroReplicationStateCodecTests", "HoroAudioApiTests", "HoroAudioSceneModelTests",
     "HoroNetworkDebuggerTests", "HoroNetworkDebuggerPublicHeaderConsumer",
     "HoroPlayTopologyTests", "HoroPlayTopologyPublicHeaderConsumer",
     "HoroTerrainAuthoringTests", "HoroTerrainAuthoringPublicHeaderConsumer",
@@ -126,7 +132,8 @@ WINDOWS_NON_AUDIO_TARGETS = frozenset({
     "HoroPCGSceneAdapterTests", "HoroPCGSceneAdapterPublicHeaderConsumer",
     "HoroPCGSceneOutputContractConsumer",
     "HoroPCGDocumentTests", "HoroPCGDocumentPublicHeaderConsumer",
-    "HoroPCGSceneBakeTests", "HoroPCGSceneBakeContractConsumer", "HoroPCGSceneBakePublicHeaderConsumer", "HoroEditorModelPublicHeaderConsumer",
+    "HoroPCGSceneBakeTests", "HoroPCGSceneBakeContractConsumer", "HoroPCGSceneBakePublicHeaderConsumer",
+    "HoroEditorNavigationSettingsWorkflowPublicHeaderConsumer",
     "HoroWorldBakeApplicationTests", "HoroWorldBakeApplicationPublicHeaderConsumer",
     "HoroPartitionedWorldWorkspaceTests",
     "HoroInspectorBehaviorBindingTests", "HoroInspectorBehaviorPublicHeaderConsumer",
@@ -139,19 +146,25 @@ WINDOWS_NON_AUDIO_TARGETS = frozenset({
     "HoroCliMcpServeTests", "HoroImmutableFileStorageTests",
     "HoroVfxApiTests", "HoroVfxRenderExtractionTests",
     "HoroVfxApiPublicHeaderConsumer", "HoroRenderApiPublicHeaderConsumer",
-    "HoroRenderFrontendPublicHeaderConsumer", "HoroRuntimeScenePublicHeaderConsumer",
+    "HoroRenderFrontendPublicHeaderConsumer", "HoroRuntimeScenePublicHeaderConsumer", "HoroAudioSceneExtractionPublicHeaderConsumer",
     "HoroCinematicModelTests", "HoroCinematicRuntimeTests",
     "HoroFractureDocumentTests", "HoroFractureDocumentPublicHeaderConsumer",
     "HoroCinematicPropertyIntegrationTests", "HoroCinematicModelPublicHeaderConsumer",
     "HoroCinematicRuntimePublicHeaderConsumer", "HoroEditorServicesPublicHeaderConsumer",
+    "HoroWorkspaceCommandContractsPublicHeaderConsumer", "HoroGameplayBuildContractsPublicHeaderConsumer",
     "HoroEditorSurfaceIdentityTests", "HoroSourceFileOpenServiceTests",
     "HoroCameraCutRuntimeTests", "HoroCameraCutPublicHeaderConsumer",
     "HoroPrefabTests", "HoroPrefabSceneExpansionTests", "HoroPrefabSceneExpansionContractConsumer",
     "HoroPrefabOverrideModelPublicHeaderConsumer", "HoroPrefabAuthoringPublicHeaderConsumer",
     "HoroSceneSourceModelPublicHeaderConsumer", "HoroSceneSourcePublicHeaderConsumer",
     "HoroSceneRuntimeConversionPublicHeaderConsumer", "HoroSceneRuntimeConversionTests", "HoroSceneDocumentTests",
+    "HoroEditorPrefabCreationTests", "HoroEditorPrefabAssetPreviewTests", "HoroEditorPrefabApplyTests",
+    "HoroEditorPrefabDocumentSessionTests",
+    "HoroEditorPrefabHierarchyTests", "HoroEditorPrefabSourceCaptureTests",
+    "HoroSceneDocumentCoreTests",
     "HoroAssetCookServiceTests", "HoroAssetsPublicHeaderConsumer",
-    "HoroAssetRegistryTests", "HoroInputTests", "HoroAndroidInputTests", "HoroAndroidInputIntegrationPublicHeaderConsumer",
+    "HoroAssetIdentityTests", "HoroAssetSourcePublicationTests", "HoroAssetRegistryTests",
+    "HoroInputTests", "HoroInputPresentationTests", "HoroAndroidInputTests", "HoroAndroidInputIntegrationPublicHeaderConsumer",
     "HoroRuntimeConsoleTests", "HoroRuntimeConsolePublicHeaderConsumer",
     "HoroRuntimeConsoleStartupPublicHeaderConsumer",
     "HoroRuntimeConsoleUiPublicHeaderConsumer",
@@ -169,7 +182,7 @@ WINDOWS_NON_AUDIO_TARGETS = frozenset({
     "HoroProjectReadFilesApiPublicHeaderConsumer", "HoroPlatformProjectReadFilesPublicHeaderConsumer",
     "HoroProjectCodeQueryPublicHeaderConsumer", "HoroMcpProjectCodeQueryPublicHeaderConsumer",
     "HoroSourceDocumentCodeQueryPublicHeaderConsumer",
-    "HoroProjectCollisionSettingsTests", "HoroCollisionSettingsPublicConsumer",
+    "HoroCollisionPolicyTests", "HoroProjectCollisionSettingsTests", "HoroCollisionSettingsPublicConsumer",
     "HoroPublicationLockFoundationConsumer",
     "HoroProjectCollisionSettingsPublicHeaderConsumer",
     "HoroPackageLifecycleTests", "HoroPackageLifecyclePublicHeaderConsumer",
@@ -186,6 +199,7 @@ WINDOWS_NON_AUDIO_TARGETS = frozenset({
     "HoroRuntimePublicHeaderConsumer", "HoroMixerDocumentTests",
     "HoroRuntimeUiTextLayoutTests", "HoroRuntimeUiTextShapingTests", "HoroRuntimeUiTextUnicodeTests",
     "HoroRuntimeUiUnicodeStartupTests", "HoroRuntimeUiUnicodeLifecycleTests", "HoroRuntimeUiPublicHeaderConsumer",
+    "HoroRuntimeUiCorePublicHeaderConsumer",
     "HoroRuntimeUiOverlayLifecycleTests",
     "HoroRuntimeUiHudAssociationTests", "HoroRuntimeUiHudPublicHeaderConsumer",
     "HoroRuntimeUiSceneReconciliationTests", "HoroRuntimeUiSceneReconciliationPublicHeaderConsumer",
@@ -198,6 +212,7 @@ WINDOWS_NON_AUDIO_TARGETS = frozenset({
     "HoroRuntimeSaveEventTriggersTests", "HoroSaveEventTriggersPublicHeaderConsumer",
     "HoroRuntimeSaveRestoreTransactionTests", "HoroSaveGameplayCheckpointPublicHeaderConsumer",
     "HoroNavigationRuntimeTests", "HoroNavigationBakeServiceTests", "HoroNavigationRuntimeQualificationTests",
+    "HoroNavigationBakeJobsTests", "HoroNavigationBakeJobsPublicHeaderConsumer",
     "HoroNavigationTransportReservationTests", "HoroNavigationCoordinatorPublicConsumer",
     "HoroNavigationCharacterAdapterTests", "HoroNavigationCharacterAdapterPublicConsumer",
     "HoroNavigationCharacterIntegrationPublicHeaderConsumer",
@@ -255,18 +270,25 @@ def test_platform_identity_windows_build_and_test_membership_match() -> None:
 
 def test_windows_checked_stl_regressions_have_headless_build_and_discovery_closure() -> None:
     tests_cmake = (ROOT / "tests/CMakeLists.txt").read_text(encoding="utf-8")
+    audio_tests = (ROOT / "tests/cmake/HoroAudioCoreTests.cmake").read_text(encoding="utf-8")
     closure = targets("HORO_CI_WINDOWS_TARGETS")
-    for target, dependency in (("HoroAssetIdAllocationTests", "HoroEngine::Assets"),
+    for target, dependency in (("HoroAssetIdAllocationTests", "HoroEngine::AssetIdentity"),
                               ("HoroOperationIdentityAllocationTests", "HoroEngine::Foundation"),
                               ("HoroReplicationStateCodecTests", "HoroEngine::NetworkRuntime"),
                                ("HoroAudioApiTests", "HoroEngine::AudioApi")):
         assert target in closure
-        declaration = tests_cmake.index(f"add_executable({target}")
+        declarations = tests_cmake
+        fragment = {"HoroAssetIdAllocationTests": "HoroAssetRuntimeTests",
+                    "HoroAudioApiTests": "HoroAudioCoreTests"}.get(target)
+        if fragment:
+            assert f"include(cmake/{fragment}.cmake)" in tests_cmake
+            declarations = (ROOT / f"tests/cmake/{fragment}.cmake").read_text(encoding="utf-8")
+        declaration = declarations.index(f"add_executable({target}")
         assert not any(flag in condition
-                       for condition in cmake_conditions_at(tests_cmake, declaration)
+                       for condition in cmake_conditions_at(declarations, declaration)
                        for flag in ("HORO_BUILD_EDITOR_GUI", "HORO_ENABLE_GPU_SMOKE_TESTS",
                                     "HORO_BUILD_AUDIO_SDL3", "HORO_BUILD_NETWORK_GNS"))
-        links = re.findall(rf"target_link_libraries\(\s*{re.escape(target)}\s+([^)]*)\)", tests_cmake)
+        links = re.findall(rf"target_link_libraries\(\s*{re.escape(target)}\s+([^)]*)\)", declarations)
         private_dependencies = set()
         for arguments in links:
             visibility = None
@@ -276,11 +298,11 @@ def test_windows_checked_stl_regressions_have_headless_build_and_discovery_closu
                 elif visibility == "PRIVATE":
                     private_dependencies.add(argument)
         assert dependency in private_dependencies
-        registration = re.search(rf'horo_register_catch_test\({target} LABELS "([^"]+)"\)', tests_cmake)
+        registration = re.search(rf'horo_register_catch_test\({target} LABELS "([^"]+)"\)', declarations)
         assert registration is not None
         assert {"unit", "headless"} <= set(registration.group(1).split(";"))
     assert "unit/runtime/networking/ReplicationStateCodecProjectionTests.cpp" in tests_cmake
-    assert "unit/runtime/audio/AudioDeviceTimingTests.cpp" in tests_cmake
+    assert "unit/runtime/audio/AudioDeviceTimingTests.cpp" in audio_tests
     assert 'if(target IN_LIST HORO_CI_WINDOWS_TARGETS)\n        list(APPEND ARG_LABELS ci-windows)' in SUITES
     assert 'add_custom_target(HoroCiWindowsChecks DEPENDS ${HORO_CI_WINDOWS_TARGETS})' in SUITES
     assert preset("testPresets", "ci-windows-debug")["filter"]["include"]["label"] == "^ci-windows$"
@@ -361,7 +383,8 @@ def test_ai_foundation_qualification_keeps_its_owner_header_private() -> None:
     tests_cmake = (ROOT / "tests/CMakeLists.txt").read_text(encoding="utf-8")
     assert "HoroAIFoundationQualificationTests" in targets("HORO_CI_WINDOWS_TARGETS")
     assert "add_library(HoroAISceneQualificationInternal INTERFACE)" in tests_cmake
-    assert '"${horo_ai_qualification_internal_dir}/AISceneRuntimeDetail.h" COPYONLY)' in tests_cmake
+    assert 'horo_forward_build_header("${PROJECT_SOURCE_DIR}/src/runtime/ai/integration/AISceneRuntimeDetail.h"' in tests_cmake
+    assert '"${horo_ai_qualification_internal_dir}/AISceneRuntimeDetail.h")' in tests_cmake
     assert '"$<BUILD_INTERFACE:${horo_ai_qualification_internal_dir}>"' in tests_cmake
     assert "target_link_libraries(HoroAISceneQualificationInternal INTERFACE HoroEngine::AISceneIntegration)" in tests_cmake
     assert "target_link_libraries(HoroAIFoundationQualificationTests PRIVATE HoroAISceneQualificationInternal)" in tests_cmake
@@ -415,7 +438,7 @@ def test_windows_producer_snapshot_selection_has_an_executable_build_closure() -
 def test_windows_runtime_ui_tests_and_owned_consumers_share_the_build_closure() -> None:
     tests_cmake = (ROOT / "tests/CMakeLists.txt").read_text(encoding="utf-8")
     closure = targets("HORO_CI_WINDOWS_TARGETS")
-    for target in ("HoroRuntimeUiOverlayLifecycleTests", "HoroRuntimeUiPublicHeaderConsumer",
+    for target in ("HoroRuntimeUiOverlayLifecycleTests", "HoroRuntimeUiPublicHeaderConsumer", "HoroRuntimeUiCorePublicHeaderConsumer",
                    "HoroRuntimeUiHudAssociationTests", "HoroRuntimeUiHudPublicHeaderConsumer"):
         assert target in closure, f"Windows selects {target} without building it"
     assert "add_executable(HoroRuntimeUiOverlayLifecycleTests" in tests_cmake
@@ -431,7 +454,7 @@ def test_windows_runtime_ui_tests_and_owned_consumers_share_the_build_closure() 
     assert 'target_link_libraries(HoroRuntimeUiHudPublicHeaderConsumer PRIVATE HoroEngine::RuntimeUi)' in tests_cmake
     assert 'foreach (target IN LISTS HORO_CATCH_TEST_TARGETS)' in tests_cmake
     assert 'horo_register_catch_test(${target} LABELS "native")' in tests_cmake
-    assert 'target_sources(HoroRuntimeUiPublicHeaderConsumer PRIVATE support/RuntimeUiOverlayPublicContract.cpp)' in tests_cmake
+    assert 'target_sources(HoroRuntimeUiCorePublicHeaderConsumer PRIVATE support/RuntimeUiOverlayPublicContract.cpp)' in tests_cmake
     assert 'if(target IN_LIST HORO_CI_WINDOWS_TARGETS)\n        list(APPEND ARG_LABELS ci-windows)' in SUITES
     assert 'add_custom_target(HoroCiWindowsChecks DEPENDS ${HORO_CI_WINDOWS_TARGETS})' in SUITES
 
@@ -458,16 +481,17 @@ def test_windows_source_document_qualification_has_headless_execution_and_consum
     assert registration, "Missing native Catch registration group"
     source = "HoroSourceFileOpenServiceTests"
     identity = "HoroEditorSurfaceIdentityTests"
-    for target in (source, identity):
+    for target, owner in ((source, "EditorSourceDocuments"), (identity, "WorkspaceCommandContracts")):
         assert target in targets("HORO_CI_WINDOWS_TARGETS")
         assert target in registration.group(1).split()
         declaration = tests_cmake.index(f"add_executable({target}")
         assert all("HORO_BUILD_EDITOR_GUI" not in condition
                    for condition in cmake_conditions_at(tests_cmake, declaration))
-        assert f"target_link_libraries({target} PRIVATE HoroEngine::EditorServices)" in tests_cmake
+        links = re.search(rf"target_link_libraries\({target}\s+PRIVATE\s+([^)]*)\)", tests_cmake)
+        assert links and f"HoroEngine::{owner}" in links[1].split()
     assert tests_cmake.count("unit/editor/SourceDocumentSaveTests.cpp") == 1
     assert "add_library(HoroSourceDocumentPublicHeaderConsumer OBJECT support/SourceDocumentPublicContract.cpp)" in tests_cmake
-    assert "target_link_libraries(HoroSourceDocumentPublicHeaderConsumer PRIVATE HoroEngine::EditorServices)" in tests_cmake
+    assert "target_link_libraries(HoroSourceDocumentPublicHeaderConsumer PRIVATE HoroEngine::EditorSourceDocuments)" in tests_cmake
     assert f"target_sources({source} PRIVATE $<TARGET_OBJECTS:HoroSourceDocumentPublicHeaderConsumer>)" in tests_cmake
     assert 'horo_register_catch_test(${target} LABELS "native")' in tests_cmake
     assert 'if(target IN_LIST HORO_CI_WINDOWS_TARGETS)\n        list(APPEND ARG_LABELS ci-windows)' in SUITES
@@ -549,7 +573,7 @@ def test_shader_job_keeps_vulkan_native_commands_in_the_same_build() -> None:
     assert "ctest --test-dir build/ci" in native_job
     build_arguments = native_job.split("cmake --build build/ci", 1)[1].split("      - name:", 1)[0]
     for target in ("HoroRenderVulkanTests", "HoroVulkanCommandExecutionSmoke", "HoroRenderGraphTests",
-                   "HoroRenderFrontendTests", "HoroRenderBackendRegistryTests", "HoroXROpenXRTests"):
+                   "HoroRenderGraphWorkloadTests", "HoroRenderFrontendTests", "HoroRenderBackendRegistryTests", "HoroXROpenXRTests"):
         assert target in native_job, f"Shader job must build {target}"
         if target != "HoroVulkanCommandExecutionSmoke":
             assert target in build_arguments
@@ -568,7 +592,7 @@ def test_shader_job_keeps_vulkan_native_commands_in_the_same_build() -> None:
     selection = re.search(r"-R '([^']+)'", regression)
     assert selection is not None
     selected = re.compile(selection.group(1))
-    for target in ("HoroRenderVulkanTests", "HoroRenderGraphTests", "HoroRenderFrontendTests",
+    for target in ("HoroRenderVulkanTests", "HoroRenderGraphTests", "HoroRenderGraphWorkloadTests", "HoroRenderFrontendTests",
                    "HoroRenderBackendRegistryTests", "HoroXROpenXRTests"):
         assert selected.search(f"{target}::representative case [tag]")
         assert not selected.search(f"{target}Unrelated::case")
@@ -628,19 +652,13 @@ def test_required_checks_and_sdl_composition_are_preserved() -> None:
     assert "await cancelClosedPrRuns" in cleanup
 
 
-def test_installed_manifest_source_keeps_sonar_coverage() -> None:
-    collector = (ROOT / ".github/scripts/collect_sonar_coverage.sh").read_text(encoding="utf-8")
-    assert '"$workspace/apps/HoroEditor/app/ConfiguredEditorUpdateManifestSource.cpp"' in collector
+def test_installed_manifest_source_suite_runs_for_sonar() -> None:
     assert "HoroConfiguredEditorUpdateBackendTests" in targets("HORO_SONAR_EDITOR_TARGETS")
 
 
-def test_instrumented_render_graph_pane_keeps_sonar_coverage() -> None:
-    collector = (ROOT / ".github/scripts/collect_sonar_coverage.sh").read_text(encoding="utf-8")
-    assert '"$workspace/apps/HoroEditor/app/RenderGraphInspectionPane.cpp"' in collector
-    assert '"$workspace/apps/HoroEditor/app/"' not in collector
+def test_instrumented_render_graph_pane_runs_for_sonar() -> None:
     test_targets = (ROOT / "tests/CMakeLists.txt").read_text(encoding="utf-8")
     assert "target_sources(HoroGlobalDockPanelRenderTests PRIVATE unit/editor/RenderGraphInspectionPaneTests.cpp" in test_targets
-    assert "../apps/HoroEditor/app/RenderGraphInspectionPane.cpp)" in test_targets
     assert preset("configurePresets", "sonar")["inherits"] == "ci-linux-debug"
     assert preset("configurePresets", "ci-linux-debug")["inherits"] == "ci-native-debug"
     assert preset("configurePresets", "ci-native-debug")["cacheVariables"]["HORO_BUILD_EDITOR_GUI"] == "ON"
@@ -685,12 +703,15 @@ def test_windows_material_binding_has_tests_and_owned_consumer() -> None:
 
 def test_animation_graph_has_windows_execution_and_sonar_consumer_closure() -> None:
     tests_cmake = (ROOT / "tests/CMakeLists.txt").read_text(encoding="utf-8")
+    animation_tests = (ROOT / "tests/cmake/HoroAnimationCoreTests.cmake").read_text(encoding="utf-8")
+    assert tests_cmake.index("include(cmake/HoroAnimationCoreTests.cmake)") < tests_cmake.index(
+        "cmake_language(DEFER CALL horo_finalize_ci_suites)")
     for target in ("HoroAnimationApiTests", "HoroAnimationGraphPublicHeaderConsumer"):
         assert target in targets("HORO_CI_WINDOWS_TARGETS")
-        assert tests_cmake.index(f"add_executable({target}") < tests_cmake.index("cmake_language(DEFER CALL horo_finalize_ci_suites)")
-    assert 'LABELS "unit;animation;headless;public_headers;ci-windows"' in tests_cmake
+        assert f"add_executable({target}" in animation_tests
+    assert 'LABELS "unit;animation;headless;public_headers;ci-windows"' in animation_tests
     for source in ("AnimationGraphTests.cpp", "AnimationGraphBindingTests.cpp", "AnimationGraphSourceTests.cpp"):
-        assert f"unit/runtime/animation/{source}" in tests_cmake
+        assert f"unit/runtime/animation/{source}" in animation_tests
 
 def test_windows_save_timeout_diagnostics_preserve_the_original_gate_and_artifacts() -> None:
     def step(name: str) -> str:
@@ -785,11 +806,11 @@ def test_vulkan_shader_qualification_keeps_material_packing_and_native_transform
     assert "windows-2022" in shader_workflow
     flat_targets = {"HoroMaterialBindingPublicHeaderConsumer", "HoroMultiviewSceneExtractionPublicHeaderConsumer"}
     expected_targets = {"HoroRenderVulkanTests", "HoroMaterialBindingTests", "HoroPipelineCacheTests",
-                        "HoroShaderPermutationTests", "HoroMultiviewSceneExtractionTests", "HoroXRApiTests",
+                        "HoroShaderPermutationTests", "HoroMultiviewSceneExtractionTests", "HoroXRApiTests", "HoroXRCoreTests",
                         "HoroXROpenXRTests"} | flat_targets
     build_targets = re.search(r"cmake --build build/ci --target\s+(.*?) --parallel 2", shader_workflow, re.S)
     assert build_targets is not None
-    expected_targets |= {"HoroRenderGraphTests", "HoroRenderFrontendTests", "HoroRenderBackendRegistryTests",
+    expected_targets |= {"HoroRenderGraphTests", "HoroRenderGraphWorkloadTests", "HoroRenderFrontendTests", "HoroRenderBackendRegistryTests",
                          "HoroXROpenXRHostInterfaceConsumer"}
     assert set(build_targets.group(1).split()) == expected_targets
     regression = workflow_step(shader_workflow, "Run Vulkan native-call and lifecycle regressions")

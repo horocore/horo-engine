@@ -1,4 +1,6 @@
 #include "GameplayModuleTestSupport.h"
+#include "Horo/Foundation/Platform.h"
+#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Gameplay/GameModule.h"
 #include "ProjectReplicationTestSupport.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"

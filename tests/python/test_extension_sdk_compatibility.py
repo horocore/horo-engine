@@ -3,6 +3,8 @@
 import json
 from pathlib import Path
 import re
+import shutil
+import subprocess
 
 import pytest
 
@@ -144,12 +146,59 @@ def test_packaging_and_reconfigure_inventory_include_both_artifacts():
     packaging = (ROOT / "cmake/HoroExtensionSdk.cmake").read_text(encoding="utf-8")
     inventory = (ROOT / "tests/cmake/RunExtensionSdkReconfigureTest.cmake").read_text(encoding="utf-8")
     assert "foreach(artifact IN ITEMS CompatibilityMatrix.json MigrationGuide.md)" in packaging
-    assert '"${PROJECT_SOURCE_DIR}/sdk/${artifact}.in"' in packaging
+    assert '"${source_root}/sdk/${artifact}.in"' in packaging
     assert '"${package_root}/share/horo/extension-sdk/${artifact}"' in packaging
     assert 'install(DIRECTORY "${package_root}/"' in packaging
     for artifact in ARTIFACTS:
         assert f"sdk/{artifact}.in" in inventory
         assert f"share/horo/extension-sdk/{artifact}" in inventory
+
+
+def test_build_refresh_updates_provenance_without_rewriting_unchanged_outputs(tmp_path):
+    cmake, git = shutil.which("cmake"), shutil.which("git")
+    if not cmake or not git:
+        pytest.skip("CMake and Git are required to refresh build provenance")
+    source = tmp_path / "checkout with spaces"
+    (source / "sdk").mkdir(parents=True)
+    for artifact in ARTIFACTS:
+        template = f"{artifact}.in"
+        shutil.copyfile(ROOT / "sdk" / template, source / "sdk" / template)
+
+    header = tmp_path / "build/GeneratedSourceRevision.h"
+    package = tmp_path / "build/sdk"
+    share = package / "share/horo/extension-sdk"
+    outputs = (header, *(share / artifact for artifact in ARTIFACTS))
+    flags = [f"-D{key}={value}" for key, value in configured_values().items() if key != "HORO_SOURCE_REVISION"]
+    refresh = [
+        cmake, f"-DHORO_SOURCE_ROOT={source}", f"-DHORO_SOURCE_REVISION_HEADER={header}",
+        f"-DHORO_EXTENSION_SDK_PACKAGE_DIR={package}", *flags, "-P", str(ROOT / "cmake/RefreshSourceRevision.cmake"),
+    ]
+
+    def check_revision(revision):
+        subprocess.run(refresh, check=True, capture_output=True)
+        assert f'#define HORO_SOURCE_REVISION "{revision}"' in header.read_text(encoding="utf-8")
+        matrix = json.loads((share / ARTIFACTS[0]).read_text(encoding="utf-8"))
+        assert matrix["engine"]["sourceRevision"] == revision
+        assert f"source revision **{revision}**" in (share / ARTIFACTS[1]).read_text(encoding="utf-8")
+
+    def commit(message):
+        subprocess.run(
+            [git, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false",
+             "-c", "core.hooksPath=", "commit", "--allow-empty", "-m", message],
+            cwd=source, check=True, capture_output=True,
+        )
+        return subprocess.check_output([git, "rev-parse", "--short=12", "HEAD"], cwd=source, text=True).strip()
+
+    check_revision("unknown")
+    subprocess.run([git, "init", "-q"], cwd=source, check=True, capture_output=True)
+    first = commit("Initial snapshot")
+    check_revision(first)
+    timestamps = tuple(path.stat().st_mtime_ns for path in outputs)
+    check_revision(first)
+    assert tuple(path.stat().st_mtime_ns for path in outputs) == timestamps
+    second = commit("Next snapshot")
+    assert second != first
+    check_revision(second)
 
 
 def test_unknown_provenance_is_explicit_not_a_release_attestation():

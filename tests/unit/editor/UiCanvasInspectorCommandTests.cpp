@@ -1,3 +1,4 @@
+#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Foundation/Platform.h"
 #include "Horo/Runtime/Ui/UiDocumentSerialization.h"
 #include "UiInspectorDraft.h"

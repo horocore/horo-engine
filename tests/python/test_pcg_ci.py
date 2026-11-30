@@ -44,10 +44,12 @@ def test_windows_pcg_qualification_has_build_and_execution_closure() -> None:
 
 
 def test_scene_bake_has_canonical_owner_and_platform_consumer_closure() -> None:
-    tests = (ROOT / "tests/CMakeLists.txt").read_text(encoding="utf-8")
+    registration = (ROOT / "tests/CMakeLists.txt").read_text(encoding="utf-8")
+    include = "include(cmake/HoroPCGSceneBakeTests.cmake)"
+    assert not cmake_conditions_at(registration, registration.index(include))
+    tests = (ROOT / "tests/cmake/HoroPCGSceneBakeTests.cmake").read_text(encoding="utf-8")
     registry = (ROOT / "cmake/HoroPublicHeaderOwnership.cmake").read_text(encoding="utf-8")
-    source = (ROOT / "src/CMakeLists.txt").read_text(encoding="utf-8")
-    required = {"HoroPCGSceneBakeTests", "HoroPCGSceneBakeContractConsumer", "HoroPCGSceneBakePublicHeaderConsumer", "HoroEditorModelPublicHeaderConsumer"}
+    required = {"HoroPCGSceneBakeTests", "HoroPCGSceneBakeContractConsumer", "HoroPCGSceneBakePublicHeaderConsumer"}
     assert required <= targets("HORO_CI_WINDOWS_TARGETS")
     for target in ("HoroPCGSceneBakeTests", "HoroPCGSceneBakeContractConsumer"):
         declaration = f"add_executable({target} "
@@ -58,7 +60,10 @@ def test_scene_bake_has_canonical_owner_and_platform_consumer_closure() -> None:
     assert 'set_tests_properties(HoroPCGSceneBakeContractConsumer PROPERTIES LABELS "unit;pcg;scene;headless;public_headers;ci-windows")' in tests
     assert "Horo/Editor/SceneDocumentTransaction.h" in registry
     assert "Horo/PCGScene/SceneBake.h" in registry
-    assert "editor/document/SceneDocumentTransaction.cpp" in source
-    assert "target_link_libraries(HoroPCGSceneBake PUBLIC HoroEngine::PCGSceneAdapter HoroEngine::EditorServices HoroEngine::EditorModel)" in source
-    adapter = (ROOT / "src/editor/pcg/PCGSceneBake.cpp").read_text(encoding="utf-8")
+    core = (ROOT / "src/editor/core/Targets.cmake").read_text(encoding="utf-8")
+    assert "editor/core/document/SceneDocumentTransaction.cpp" in core
+    pcg = (ROOT / "src/editor/core/pcg/Targets.cmake").read_text(encoding="utf-8")
+    bake = pcg.split("target_link_libraries(HoroPCGSceneBake PUBLIC", 1)[1].split(")", 1)[0]
+    assert set(bake.split()) == {"HoroEngine::PCGSceneAdapter", "HoroEngine::EditorPCGDocument", "HoroEngine::EditorSceneDocument"}
+    adapter = (ROOT / "src/editor/core/pcg/PCGSceneBake.cpp").read_text(encoding="utf-8")
     assert '#include "editor/document/' not in adapter

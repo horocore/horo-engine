@@ -1,4 +1,5 @@
 #include "Horo/Application/NavigationContentIntegration.h"
+#include "Horo/Assets/AssetCookOutput.h"
 #include "Horo/Navigation/NavigationAssetSceneActivation.h"
 #include "navigation/NavigationContentPolicyFixture.h"
 #include "navigation/NavigationReleaseFixture.h"

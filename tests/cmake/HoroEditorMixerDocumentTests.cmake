@@ -1,0 +1,4 @@
+add_executable(HoroMixerDocumentTests unit/editor/MixerAssetDocumentTests.cpp)
+target_link_libraries(HoroMixerDocumentTests PRIVATE HoroEngine::EditorMixerDocument)
+add_dependencies(HoroMixerDocumentTests HoroEditorMixerDocumentPublicHeaderConsumer HoroAudioAuthoringModelPublicHeaderConsumer)
+horo_register_catch_test(HoroMixerDocumentTests LABELS "unit;editor;audio;headless")

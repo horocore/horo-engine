@@ -1,0 +1,10 @@
+horo_add_isolated_sources(
+    cmake/AuthoringCommonTargets.cmake
+    cmake/SceneAuthoringTargets.cmake)
+horo_verify_isolated_links(HoroSceneSource
+    HoroSceneSourceModel HoroSceneIdentity HoroSceneAuthoring HoroScenePrimitiveCatalog
+    HoroPrefab HoroPrefabAuthoring HoroPrefabOverrideModel HoroPrefabOverrides HoroPrefabOverrideInternal
+    HoroProjectVersion HoroGameplayAuthoringModel HoroAnimationApi HoroAISceneModel
+    HoroNavigationAuthoringModel HoroPhysicsModel HoroPhysicsAuthoring HoroAudioSceneModel HoroUiSceneContracts
+    HoroAssetCatalog HoroAssetIdentity HoroFoundation HoroFoundationJsonInternal HoroJsonEncodingInternal nlohmann_json)
+horo_add_isolated_tests(cmake/HoroSceneSourceTests.cmake)

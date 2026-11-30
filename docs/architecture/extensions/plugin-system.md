@@ -43,6 +43,14 @@ Gameplay behavior authoring and project-owned gameplay modules are defined by
 [Gameplay Module Boundary](./gameplay-module-boundary.md). This document defines
 how installable packages contribute modules and extension-point descriptors.
 
+Tools that read or validate script export schemas can link
+`HoroEngine::ExtensionSchema` directly. Script module hosts supply authoring
+tools with immutable import metadata from the admitted schema. Module loading
+and virtual-machine execution remain in the runtime targets.
+The two virtual-machine adapters share a generated binding-source hash. CMake
+tracks source membership, and a runtime build refreshes the hash from source
+contents. Tooling builds that do not link a runtime leave this step idle.
+
 ## Terminology
 
 | Term | Meaning |

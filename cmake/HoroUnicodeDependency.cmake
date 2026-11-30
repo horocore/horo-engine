@@ -35,6 +35,7 @@ function(horo_add_unicode_dependency)
         return()
     endif()
     FetchContent_Declare(horo_icu
+        BINARY_DIR "${CMAKE_BINARY_DIR}/_deps/horo_icu-build"
         URL "https://github.com/unicode-org/icu/releases/download/release-78.2/icu4c-78.2-sources.tgz"
         URL_HASH "SHA256=3e99687b5c435d4b209630e2d2ebb79906c984685e78635078b672e03c89df35"
         DOWNLOAD_EXTRACT_TIMESTAMP TRUE

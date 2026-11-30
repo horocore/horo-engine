@@ -1,5 +1,6 @@
 #include "Horo/Editor/EditorMenuModel.h"
 
+#include <array>
 #include <initializer_list>
 
 namespace Horo::Editor {

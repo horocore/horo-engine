@@ -1,4 +1,5 @@
 #include "Horo/Editor/EditorUiComponents.h"
+#include "Horo/Editor/GuiLiveReload.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "editor/pcg/PCGAuthoringInspector.h"
 #include "editor/screens/workspace/EditorWorkspaceView.h"

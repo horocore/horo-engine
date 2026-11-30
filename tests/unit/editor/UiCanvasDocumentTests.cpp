@@ -1,4 +1,5 @@
 #include "../../support/NativePublicationFiles.h"
+#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Editor/UiCanvasDocument.h"
 #include "Horo/Foundation/Platform.h"
 

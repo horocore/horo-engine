@@ -4,10 +4,16 @@
 
 #include "Horo/Cli/CliDispatcher.h"
 
+#include <array>
+#include <optional>
+
 namespace Horo::Application::Internal {
-    /** @brief Sends a bounded Scene query or proposal to the explicitly selected Editor.
-     * @return Exact Editor reply as a structured-output field, or a typed connection or request error.
+    /** @brief Describes the live workspace command inventory. @return Inert Scene query and proposal descriptors. */
+    [[nodiscard]] std::array<Cli::CliCommandDescriptor, 2> DescribeWorkspaceLiveCommands();
+
+    /** @brief Binds a recognized live workspace command. @param descriptor Accepted host descriptor.
+     * @return A registration for a workspace command, or no registration for another command family.
      */
-    [[nodiscard]] Result<Cli::CliCommandResult> RunWorkspaceLiveCommand(const Cli::CliCommandRequest &request,
-                                                                        const Cli::CliExecutionContext &context, bool propose);
+    [[nodiscard]] std::optional<Cli::CliCommandAdapterRegistration> BindWorkspaceLiveCommand(
+        const Cli::CliCommandDescriptor &descriptor);
 }  // namespace Horo::Application::Internal

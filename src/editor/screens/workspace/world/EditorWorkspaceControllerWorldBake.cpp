@@ -1,4 +1,5 @@
 #include "../docking/WorkspacePathText.h"
+#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 

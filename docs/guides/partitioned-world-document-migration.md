@@ -2,15 +2,16 @@
 
 ## Ownership and consumers
 
-`Horo/Editor/PartitionedWorldWorkspace.h` belongs to `HoroEditorModel`
-(`HoroEngine::EditorModel`). It provides a headless, stateful Editor workspace model,
+`Horo/Editor/PartitionedWorldWorkspace.h` belongs to `HoroEditorWorldWorkspace`
+(`HoroEngine::EditorWorldWorkspace`). `HoroEngine::EditorModel` continues to
+expose it to composed Editor consumers. The workspace target provides a headless, stateful model,
 not another runtime admission validator. The model owns one optional
 `PartitionedWorldDocument` and a separate transient open-page working set. Application
 composition can own this model and expose its typed operations to later workspace UI
 or automation adapters; this change does not add a GUI route or replace
 `EditorWorkspaceController`'s existing scene document.
 
-The new public dependency is EditorModel -> WorldStreaming for inert identities,
+The public dependency is EditorWorldWorkspace -> WorldStreaming for inert identities,
 source-page heads, object descriptors, layer values, bounds, grid policy and checked
 revision arithmetic. There is no reverse dependency and no runtime discovery,
 mount, registration, callback or asset resolution. Existing consumers rebuild; no
@@ -114,7 +115,7 @@ no frame-time or streaming-performance claim is made.
 
 ## Validation and scope
 
-Build `HoroPartitionedWorldWorkspaceTests`, `HoroEditorModelPublicHeaderConsumer`,
+Build `HoroPartitionedWorldWorkspaceTests`, `HoroEditorWorldWorkspacePublicHeaderConsumer`,
 `HoroWorldStreamingTests` and `HoroWorldStreamingPublicHeaderConsumer`, then run:
 
 ```sh
@@ -185,7 +186,7 @@ global coordinates never pass through float or double. The host rebases distant
 views by publishing a new origin/view revision. Off-window points are unsupported,
 not clamped or silently relocated.
 
-Affected consumers are `HoroEditorModel`, its public-header consumer, the GUI
+Affected consumers are `HoroEditorWorldWorkspace`, its public-header consumer, the GUI
 workspace/controller/viewport and focused model/controller/localization tests. No
 new public header ownership or reverse dependency is introduced. Existing aggregate
 initializers remain source compatible because the new source collection and limits
@@ -226,11 +227,11 @@ history intact. Working-set changes preserve history, and replay preserves the
 current working set. Replacement and close clear history/context; cancellation gates
 commands/replay but preserves immutable queries until explicit teardown.
 
-This additive C++ contract remains in the existing `HoroEditorModel` header and target.
+This additive C++ contract is in the `HoroEditorWorldWorkspace` header.
 Existing consumers rebuild; no persisted schema or backend dependency changes.
 The public consumer fixture covers command, replay and projection signatures.
 Run `HoroPartitionedWorldWorkspaceTests` and build
-`HoroEditorModelPublicHeaderConsumer` to validate the new contract.
+`HoroEditorWorldStreamingPreviewPublicHeaderConsumer` to validate the shared contract.
 
 The GUI host routes outliner actions through `WorldLayerAuthoring` and
 `OpenCreateWorldLayer`. `EditorWorkspaceController::ApplyWorldLayerIntent` applies
@@ -306,9 +307,9 @@ operations while retaining queries and explicit teardown. Successful shutdown
 releases owner roots and pins; existing read leases remain usable.
 
 Focused residency tests are part of `HoroPartitionedWorldWorkspaceTests`; the
-selection adapter test belongs to `HoroEditorSelectionModelTests`, and the actual
+selection adapter test belongs to `HoroEditorWorldSelectionTests`, and the actual
 controller ownership test belongs to `HoroEditorWorkspaceControllerTests` (GUI
-composition build). Build those and `HoroEditorModelPublicHeaderConsumer` for
+composition build). Build those and `HoroEditorWorldWorkspacePublicHeaderConsumer` for
 qualification. Manual browser widgets, filesystem publication, undo/recovery and
 runtime preview remain their separately owned capabilities; these operations
 already load and retain actual editor scene content without requiring those UI
@@ -370,7 +371,7 @@ retention remains the consumer's responsibility.
 Regression coverage lives in `PartitionedWorldObjectInspectionTests.cpp` within
 `HoroPartitionedWorldWorkspaceTests`, with shared-kernel parity coverage in
 `WorldSpatialAssignmentTests.cpp` within `HoroWorldStreamingTests`. Build those and
-`HoroEditorModelPublicHeaderConsumer` / `HoroWorldStreamingPublicHeaderConsumer`;
+`HoroEditorWorldWorkspacePublicHeaderConsumer` / `HoroWorldStreamingPublicHeaderConsumer`;
 run the existing world-document and WorldStreaming CTest groups. No native/GPU
 interaction or GUI rendering result is implied by these model-level tests.
 

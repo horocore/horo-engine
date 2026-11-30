@@ -1,4 +1,6 @@
 #include "AllocationProbe.h"
+#include "Horo/Foundation/Platform.h"
+#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Application/ProjectCompatibility.h"
 #include "PrefabHierarchyTestSupport.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"

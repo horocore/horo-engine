@@ -65,6 +65,12 @@ file(MAKE_DIRECTORY
     "${package_root}/include/Horo/Extensions")
 file(WRITE "${package_root}/obsolete/removed.txt" "obsolete")
 file(WRITE "${package_root}/include/Horo/Extensions/Removed.h" "obsolete")
+file(WRITE "${package_root}/bin/staged-tool.fixture" "current tool output")
+file(WRITE "${package_root}/bin/old-tool.fixture" "obsolete")
+file(TIMESTAMP "${package_root}/bin/staged-tool.fixture" tool_before "%s")
+file(TIMESTAMP "${package_root}/include/Horo/Extensions/ExtensionAbi.h" header_before "%s")
+execute_process(COMMAND "${CMAKE_COMMAND}" -E sleep 1.1 COMMAND_ERROR_IS_FATAL ANY)
+file(APPEND "${test_source_dir}/LICENSE" "\nUpdated SDK license fixture\n")
 
 execute_process(COMMAND ${configure_command} RESULT_VARIABLE second_configure_result)
 if(NOT second_configure_result EQUAL 0)
@@ -80,6 +86,7 @@ set(expected_files
     LICENSE
     README.md
     bin/project.py
+    bin/staged-tool.fixture
     include/Horo/Extensions/ExtensionAbi.h
     include/Horo/Extensions/EditorActivityAbi.h
     include/Horo/Extensions/EditorPageAbi.h
@@ -101,4 +108,16 @@ if(NOT staged_files STREQUAL expected_files)
     message(FATAL_ERROR
         "Reused-build SDK artifact set differs from the expected set. "
         "Expected: ${expected_files}; actual: ${staged_files}")
+endif()
+
+file(TIMESTAMP "${package_root}/bin/staged-tool.fixture" tool_after "%s")
+file(TIMESTAMP "${package_root}/include/Horo/Extensions/ExtensionAbi.h" header_after "%s")
+file(READ "${package_root}/bin/staged-tool.fixture" tool_contents)
+file(READ "${package_root}/LICENSE" updated_license)
+if(NOT tool_before STREQUAL tool_after OR NOT header_before STREQUAL header_after
+        OR NOT tool_contents STREQUAL "current tool output")
+    message(FATAL_ERROR "Reconfigure rewrote an unchanged SDK artifact")
+endif()
+if(NOT updated_license MATCHES "Updated SDK license fixture")
+    message(FATAL_ERROR "Reconfigure did not refresh changed SDK content")
 endif()

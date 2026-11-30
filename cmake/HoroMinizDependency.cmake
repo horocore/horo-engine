@@ -7,6 +7,7 @@ function(horo_add_miniz_dependency)
     endif()
     set(BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
     FetchContent_Declare(miniz
+        BINARY_DIR "${CMAKE_BINARY_DIR}/_deps/miniz-build"
         GIT_REPOSITORY https://github.com/richgel999/miniz.git
         GIT_TAG 174573d60290f447c13a2b1b3405de2b96e27d6c
         GIT_SHALLOW TRUE)

@@ -4,7 +4,6 @@
  */
 #include "Horo/Assets/AssetCookOutput.h"
 #include "Horo/Editor/PartitionedWorldWorkspace.h"
-#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Foundation/BuildOutputStore.h"
 #include "Horo/Foundation/JobSystem.h"
 #include "Horo/Network/ReplicationMetadataCapture.h"
@@ -14,6 +13,16 @@
 #include "Horo/Runtime/Scene/WorldBuildValidation.h"
 #include "Horo/Scene/SceneRuntimeConversion.h"
 #include "Horo/WorldStreaming/StreamingCellEncoding.h"
+
+#include <memory>
+
+namespace Horo {
+    class DurableFileSystem;
+}
+
+namespace Horo::Editor {
+    class ProjectMutationLease;
+}
 
 namespace Horo::Application {
     /** @brief Stable inert application failures; original Scene, Assets and root-reader causes remain intact. */

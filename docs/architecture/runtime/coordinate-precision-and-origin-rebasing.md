@@ -336,7 +336,7 @@ renderer origin.
   Shadow cascade splits and frustum culling calculations operate in camera-relative coordinates $P_{\text{cam\_rel}}$, ensuring sub-millimeter shadow map depth precision near the near clipping plane regardless of global distance.
 
 The renderer-owned `RenderOriginSceneAdapter` in
-`HoroSceneRenderExtraction` participates in the canonical transaction for one
+`HoroWorldRenderOrigin` participates in the canonical transaction for one
 `OriginFrameOwner` and one frontend-issued render view. The composition supplies
 64-bit camera endpoints and placement anchors from the same world authority.
 Capture subtracts exact millimeter coordinates before narrowing and supplies

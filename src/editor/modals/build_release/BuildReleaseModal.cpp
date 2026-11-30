@@ -3,7 +3,7 @@
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "editor/design_system/components/EditorBusyIndicator.h"
-#include "editor/design_system/components/EditorUiLabelWrap.h"
+#include "editor/widgets/controls/EditorUiLabelWrap.h"
 
 #include <algorithm>
 #include <array>

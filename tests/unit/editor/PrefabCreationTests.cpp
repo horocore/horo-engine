@@ -1,4 +1,6 @@
 #include "Horo/Assets/AssetSourcePublication.h"
+
+#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Prefab/PrefabErrors.h"
 #include "Horo/Scene/PrefabComponentProjection.h"
 #include "PrefabCreationTestSupport.h"

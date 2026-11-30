@@ -3,6 +3,7 @@
 #include "Horo/Editor/EditorSettingsService.h"
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Foundation/DataBus.h"
+#include "Horo/Editor/WorkspacePanelContext.h"
 #include "ViewportPanelRenderSupport.h"
 #include "editor/renderer/EditorViewportRenderer.h"
 #include "editor/screens/workspace/panels/viewport/ViewportOverlay.h"

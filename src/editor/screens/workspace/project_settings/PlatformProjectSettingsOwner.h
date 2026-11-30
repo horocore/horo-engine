@@ -3,7 +3,16 @@
 /** @file PlatformProjectSettingsOwner.h @brief Workspace-private policy publication authority for shared settings drafts. */
 #include "Horo/Application/PlatformServicesProjectSources.h"
 #include "Horo/Editor/EditorConfiguration.h"
-#include "Horo/Editor/ProjectMutation.h"
+
+#include <memory>
+
+namespace Horo {
+    class DurableFileSystem;
+}
+
+namespace Horo::Editor {
+    class ProjectMutationCoordinator;
+}
 
 namespace Horo::Editor::WorkspaceScreenDetail {
     /** @brief Owns accepted source witnesses and revocation, never a second UI draft or provider instance.

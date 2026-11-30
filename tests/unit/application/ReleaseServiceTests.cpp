@@ -167,9 +167,11 @@ TEST_CASE("Release service recovers durable job identities and terminal stage st
     CompleteRecordedRelease(*outcome.plan, facts, *history, clock, firstJob);
     history.reset();
 
-    std::ifstream input(path, std::ios::binary);
-    const std::string bytes{std::istreambuf_iterator<char>{input}, std::istreambuf_iterator<char>{}};
-    CHECK(bytes.find("Validation started") == std::string::npos);
+    {
+        std::ifstream input(path, std::ios::binary);
+        const std::string bytes{std::istreambuf_iterator<char>{input}, std::istreambuf_iterator<char>{}};
+        CHECK(bytes.find("Validation started") == std::string::npos);
+    }
     auto reopened = ReleaseRunHistory::Open(files, path, 4U);
     REQUIRE(reopened.HasValue());
     history = std::move(reopened).Value();

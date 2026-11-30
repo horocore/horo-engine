@@ -5,18 +5,13 @@
 #include "Horo/AI/DecisionGraphCompiler.h"
 #include "Horo/AI/LocalLearnedPolicy.h"
 #include "Horo/Assets/AssetCookService.h"
+#include "Horo/Application/DecisionCookErrors.h"
 
 namespace Horo::AI {
     class QuerySchemaRegistry;
 }
 
 namespace Horo::Application {
-    namespace DecisionCookErrors {
-        extern const ErrorCodeDescriptor Invalid;
-        extern const ErrorCodeDescriptor Stale;
-        extern const ErrorCodeDescriptor Cancelled;
-    }  // namespace DecisionCookErrors
-
     inline constexpr std::string_view DecisionBehaviorTreeSourceType = AI::DecisionAssetType(AI::DecisionPlanKind::BehaviorTree);
     inline constexpr std::string_view DecisionStateMachineSourceType = AI::DecisionAssetType(AI::DecisionPlanKind::StateMachine);
     inline constexpr std::string_view DecisionUtilitySourceType = AI::DecisionAssetType(AI::DecisionPlanKind::Utility);

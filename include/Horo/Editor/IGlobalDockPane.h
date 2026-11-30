@@ -5,7 +5,7 @@
  * @brief Extensible pane contract for the editor global bottom dock.
  */
 
-#include "Horo/Editor/IWorkspacePanel.h"
+#include "Horo/Editor/Localization/LocalizedGui.h"
 
 #include <functional>
 #include <imgui.h>
@@ -16,6 +16,7 @@ namespace Horo::Editor {
     struct EditorGuiContext;
     struct EditorWorkspaceViewCommandData;
     struct EditorWorkspaceViewModel;
+    struct PanelContext;
 
     /** @brief Frame-local, non-owning inputs supplied to one global-dock pane. */
     struct GlobalDockPaneDrawContext {

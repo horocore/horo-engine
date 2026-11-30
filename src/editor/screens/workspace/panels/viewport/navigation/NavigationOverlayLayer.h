@@ -4,7 +4,7 @@
  */
 #include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/NavigationViewportSnapshot.h"
-#include "editor/project_model/EditorViewportCamera.h"
+#include "editor/core/project_model/EditorViewportCamera.h"
 
 #include <imgui.h>
 

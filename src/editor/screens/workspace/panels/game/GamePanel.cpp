@@ -2,6 +2,7 @@
 
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
+#include "Horo/Editor/WorkspacePanelContext.h"
 #include "editor/screens/workspace/panels/input_mapping/InputMappingPanel.h"
 
 #include <algorithm>

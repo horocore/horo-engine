@@ -1,4 +1,6 @@
 #include "CliOutputContractFixture.h"
+#include "Horo/Foundation/Platform.h"
+#include "Horo/Foundation/ModuleDescriptor.h"
 #include "Horo/AI/LocalLearnedPolicy.h"
 #include "Horo/Application/PlatformServicesProjectCook.h"
 #include "Horo/Application/PlatformServicesProjectSources.h"

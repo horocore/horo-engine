@@ -1,0 +1,9 @@
+add_executable(HoroAnimationDocumentTests
+    support/AllocationProbe.cpp
+    unit/editor/AnimationGraphDocumentTests.cpp)
+target_include_directories(HoroAnimationDocumentTests PRIVATE support)
+target_link_libraries(HoroAnimationDocumentTests PRIVATE
+    HoroEngine::EditorAnimationDocument HoroEngine::EditorSemanticHistory)
+add_dependencies(HoroAnimationDocumentTests
+    HoroEditorAnimationDocumentPublicHeaderConsumer HoroEditorSemanticHistoryPublicHeaderConsumer)
+horo_register_catch_test(HoroAnimationDocumentTests LABELS "unit;animation;editor;headless")

@@ -6,6 +6,7 @@
  */
 
 #include "Horo/AI/AIScenePerceptionSource.h"
+#include "Horo/AI/BuiltinQuerySchema.h"
 #include "Horo/AI/EnvironmentQueryAuthoring.h"
 #include "Horo/AI/EnvironmentQueryContexts.h"
 #include "Horo/AI/EnvironmentQueryScoring.h"
@@ -67,23 +68,6 @@ namespace Horo::AI {
                                                                     const QueryGeneratorOutput &output);
 
     /**
-     * @brief Captures the registered native point-lattice provider and existing built-in context descriptors.
-     * @return Immutable validated registry or the owning descriptor diagnostic.
-     * @details Composition owns this registry. Capturing metadata performs no Scene access or execution.
-     */
-    [[nodiscard]] Result<QuerySchemaRegistry> CaptureBuiltinQuerySchema();
-
-    /** @brief Adds host-admitted point context descriptors to the built-in generator and distance test choices.
-     * @param locationContexts Additional descriptors whose paired providers return canonical world coordinates.
-     * @return The inert combined registry or a typed identity, version, or capacity error. No provider is invoked.
-     */
-    [[nodiscard]] Result<QuerySchemaRegistry> CaptureBuiltinQuerySchema(std::span<const QueryContextDescriptor> locationContexts);
-
-    /** @brief Composes explicit gameplay test descriptors with the built-in inventory during cold admission. */
-    [[nodiscard]] Result<QuerySchemaRegistry> CaptureBuiltinQuerySchema(std::span<const QueryContextDescriptor> locationContexts,
-                                                                        std::span<const QueryTestDescriptor> gameplayTests);
-
-    /**
      * @brief Constructs one initial source through the installed point-lattice provider's typed wire contract.
      * @param query Stable authoring-issued query identity. @param stage Stable stage identity.
      * @param result Stable result schema identity. @param displayName Authored UTF-8 query label.
@@ -93,8 +77,6 @@ namespace Horo::AI {
     [[nodiscard]] Result<EnvironmentQueryAsset> CreateBuiltinLatticeQuery(QueryId query, QueryStageId stage, QueryResultSchemaId result,
                                                                           std::string displayName, const QueryPointLattice &lattice,
                                                                           std::uint32_t maximumResults);
-
-    inline constexpr std::size_t MaximumBuiltinAuthoredQueryPoints = EnvironmentQuerySchemaLimits::PropertiesPerStage;
 
     /** @brief Creates an EQS source centered on the querier, with stable Navigation provider ordering. */
     [[nodiscard]] Result<EnvironmentQueryAsset> CreateBuiltinNavigationSurfaceQuery(QueryId query, QueryStageId stage,

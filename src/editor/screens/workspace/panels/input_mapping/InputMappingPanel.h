@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Horo/Editor/IWorkspacePanel.h"
+#include "Horo/Runtime/Input.h"
 
 #include <array>
 #include <optional>

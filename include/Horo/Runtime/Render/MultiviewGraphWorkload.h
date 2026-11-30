@@ -3,6 +3,7 @@
  * @brief Canonical indexed multiview draw workload using graph resources and existing material leases.
  */
 #include "Horo/Runtime/Render/MultiviewSceneExtraction.h"
+#include "Horo/Runtime/Render/RenderBackend.h"
 #include "Horo/Runtime/Render/RenderGraphExecution.h"
 
 #include <memory>

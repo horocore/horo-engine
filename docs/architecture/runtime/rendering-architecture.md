@@ -13,7 +13,34 @@ The equal first-class obligations of interactive backend modules are defined by
 
 - Scene and editor code submit backend-neutral render data. This includes
   imported meshes, generated primitive meshes, debug geometry, and GUI overlays.
+- CPU mesh values belong to `HoroMeshData`. Procedural mesh validation can
+  consume these values independently of renderer resource and upload contracts.
+  `Horo/Runtime/Render/Mesh.h` still exposes the data types alongside the upload
+  descriptors. CPU-only consumers can include `Horo/Runtime/Render/MeshData.h`
+  and link `HoroEngine::MeshData`.
 - Backend-specific API types remain private to backend targets.
+- `HoroEngine::RenderSurface` owns backend-neutral adapter and display data,
+  presentation policy, frame pacing, and primary-surface lifecycle. Editor
+  surface coordination can link it independently. Full renderer consumers
+  retain these contracts through `HoroEngine::RenderApi`.
+- `HoroEngine::RenderSceneData` owns the scene geometry handoff, CPU light
+  culling, authored scene color conversion, shadow fitting, and motion and
+  temporal histories. CPU-only viewport extraction and world-origin consumers
+  compile these contracts independently of the backend API. Backend and graph
+  lighting work stays on `HoroEngine::RenderApi`.
+- `HoroEngine::ShaderContracts` owns manifest validation and canonical
+  artifact and reflection metadata. Shader compile, build and hot reload
+  services link those contracts without depending on the renderer API.
+  Renderer-specific compiler profiles remain part of host composition.
+- `HoroEngine::RenderGraphData` owns graph authoring, scheduling, synchronization,
+  lifetime analysis, and backend-neutral execution plans. Inspection uses these
+  plans directly. Backend callers keep pass identities through `RenderBackend.h`.
+  Graph-only callers can use `RenderGraph.h` or `RenderSubmission.h`.
+- `HoroEngine::RenderMaterialData` owns canonical PBR material values, raster options and
+  shader-layout validation. `HoroEngine::VfxRenderData` owns particle layout,
+  GPU preparation values, and immutable VFX snapshots shared by Scene and
+  Renderer. Native draw and compute scheduling stay in renderer composition.
+  The gameplay VFX SDK retains the mesh descriptor through `RenderSceneData`.
 - The renderer consumes immutable frame snapshots, not mutable scene storage.
   Primitive meshes are generated on demand and cached; their render instances
   are indistinguishable from imported mesh instances in the render snapshot.
@@ -948,6 +975,14 @@ cannot qualify native fault evidence or crash-handler safety.
 
 ### Render graph and resource inspector
 
+The isolated `render-graph` developer profile builds surface and graph
+data libraries and the inspection library over Foundation. Its tests exercise
+graph construction, validation, execution planning, synchronization, resource
+lifetimes and snapshot inspection. Workload construction and native submission
+regressions use `HoroRenderGraphWorkloadTests` in the full build.
+
+`HoroRenderGraphInspection` owns the read-only graph projection and debug
+encoding. `HoroRenderFrontend` uses it for explicit frame capture.
 RND-009.10 exposes the implemented narrow graph-only projection through
 `RenderGraphInspectionSnapshot`, explicit real-frame capture, an owner-thread
 publication feed and deterministic debug encoding. The optional editor graph
@@ -957,6 +992,11 @@ logical facts, not submission or native-realization evidence. See
 [Render graph inspection](../../guides/render-graph-inspection.md) for limits,
 lifetime/migration rules, export schema and the distinction from the composite
 inspector below.
+
+The pane is built as `HoroEditorRenderGraphPaneInternal` from
+`apps/HoroEditor/composition/render_graph/`. It consumes the
+`HoroEditorGlobalDockContract` and shared design-system controls. The Editor
+supplies the cached-value query and the global dock owns the pane lifecycle.
 
 [ADR-049](../../adr/049-render-graph-and-resource-inspector-ui.md) defines an
 explicit immutable inspection bundle for one exact renderer/device/frame/graph
@@ -1161,7 +1201,11 @@ The temporary typed `core.materials.default` resolution uses the shared neutral
 viewport material and a bounded forward-preview lighting path. Render extraction
 emits at most sixteen immutable world-space Directional, Point, or Spot light
 values; both editor executors consume the same color, intensity, range, cone, and
-normal-transform semantics. The first non-zero Directional light uses the shared
+normal-transform semantics. `HoroEngine::SceneRenderExtraction` owns light
+conversion. Callers that include `Horo/Runtime/Render/RenderOriginScene.h` link
+`HoroEngine::WorldRenderOrigin` for committed World origin projection.
+
+The first non-zero Directional light uses the shared
 `DirectionalShadowFrame` contract: one through four camera-frustum cascades,
 texel stabilization, receiver blending, bounded PCF and typed quality profiles.
 OpenGL and Metal consume the same prepared atlas rectangles and matrices; Vulkan
@@ -1749,7 +1793,12 @@ contracts. Packaged builds consume cooked variants, with controlled native
 realization such as GL compile/link of cooked GLSL. Missing variants cannot trigger
 an implicit authoring-source compiler or a blocking frame-hot pipeline build.
 
-Shaders are cooked by the asset pipeline. Runtime loading validates:
+Shaders are cooked by the asset pipeline. `HoroEngine::ShaderCompilation`
+implements request validation and target compilation. Callers of
+`ValidateShaderCompilationRequest` or `CompileShaderTargets` link that target
+directly or through `HoroEngine::ShaderBuild` or `HoroEngine::ShaderCompilerToolchain`.
+The manifest, reflection, and artifact contracts remain in `HoroEngine::RenderApi`
+with their existing include paths. Runtime loading validates:
 
 - format and version
 - backend and feature compatibility
@@ -1764,6 +1813,8 @@ fallback shaders are explicit product policy, not a silent default.
 
 Material data is backend-neutral and refers to semantic parameters and asset
 handles. Binding layouts are derived from validated shader reflection.
+`RenderMaterialRasterTypes.h` supplies the shared per-pass draw limit and
+raster region to preview, immediate submission and graph workloads.
 
 Missing required parameters fail validation. Optional parameters use declared
 defaults; arbitrary string lookup in the draw loop is avoided.

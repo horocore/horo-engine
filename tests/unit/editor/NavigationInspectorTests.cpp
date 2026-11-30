@@ -1,5 +1,7 @@
 #include "Horo/Editor/NavigationInspector.h"
-#include "NavigationSettingsTestSupport.h"
+#include "Horo/Editor/SceneDocumentTransaction.h"
+#include "Horo/Scene/SceneSource.h"
+#include "NavigationAuthoredSceneTestSupport.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <limits>

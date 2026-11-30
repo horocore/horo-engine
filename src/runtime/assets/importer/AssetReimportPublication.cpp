@@ -1,6 +1,6 @@
 #include "AssetReimportPublication.h"
 
-#include "../AssetErrors.h"
+#include <AssetErrors.h>
 
 #include <algorithm>
 #include <new>

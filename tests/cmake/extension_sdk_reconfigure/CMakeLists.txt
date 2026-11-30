@@ -12,4 +12,5 @@ set(HORO_EXTENSION_ABI_MIN_HOST_MINOR 0)
 set(HORO_EXTENSION_ABI_MAX_HOST_MAJOR_EXCLUSIVE 2)
 
 include("${HORO_EXTENSION_SDK_MODULE}")
-horo_configure_extension_sdk()
+set(CMAKE_EXECUTABLE_SUFFIX ".fixture")
+horo_configure_extension_sdk(STAGED_TOOLS staged-tool)

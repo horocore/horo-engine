@@ -2,7 +2,8 @@
 
 /** @file GameplayTestService.h @brief Owner-lane application service for tests from a configured gameplay build. */
 
-#include "Horo/Application/GameplayBuildService.h"
+#include "Horo/Application/GameplayBuildContracts.h"
+#include "Horo/Application/GameplayBuildRequest.h"
 #include "Horo/Foundation/BuildOutputStore.h"
 #include "Horo/Foundation/JobSystem.h"
 #include "Horo/Foundation/OperationStore.h"

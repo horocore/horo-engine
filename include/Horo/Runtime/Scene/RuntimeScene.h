@@ -11,7 +11,7 @@
 #include "Horo/Runtime/Save/SaveReference.h"
 #include "Horo/Runtime/Scene/RuntimeSceneDefinition.h"
 #include "Horo/Runtime/Scene/SceneIdentity.h"
-#include "Horo/Vfx/VfxWorld.h"
+#include "Horo/Vfx/VfxFrame.h"
 
 #include <limits>
 #include <memory>
@@ -23,6 +23,10 @@
 
 namespace Horo::Assets {
     class AssetLoadService;
+}
+
+namespace Horo::Vfx {
+    class VfxWorld;
 }
 
 namespace Horo::Runtime {

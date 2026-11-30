@@ -47,6 +47,12 @@ Not covered:
 
 ## Core Decisions
 
+The `animation-core` build profile shares the product's portable animation
+model, graph evaluation and source and cooked codecs. It runs clip sampling,
+blend trees, state machines and codec tests independently of Scene activation,
+the asset cook service and renderer backends. The product build covers those
+integrations with their own fixtures.
+
 - Animations are data assets. The runtime samples them; it does not author them.
 - Poses are the primary runtime currency: animation outputs a pose, IK modifies
   it, physics may override parts of it, and skinning consumes it.

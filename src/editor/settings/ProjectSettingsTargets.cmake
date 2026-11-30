@@ -1,0 +1,13 @@
+add_library(HoroEditorNavigationProjectSettings STATIC editor/settings/NavigationProjectSettingsSession.cpp)
+add_library(HoroEngine::EditorNavigationProjectSettings ALIAS HoroEditorNavigationProjectSettings)
+target_compile_features(HoroEditorNavigationProjectSettings PUBLIC cxx_std_20)
+target_link_libraries(HoroEditorNavigationProjectSettings
+    PUBLIC HoroEngine::NavigationProjectSettings HoroEngine::EditorNavigationSettingsWorkflow
+    PRIVATE HoroEngine::ProjectMutationGuard HoroEngine::SceneSource HoroEngine::AssetCatalog)
+
+add_library(HoroEditorPrefabProjectSettings STATIC editor/settings/PrefabProjectSettingsSession.cpp)
+add_library(HoroEngine::EditorPrefabProjectSettings ALIAS HoroEditorPrefabProjectSettings)
+target_compile_features(HoroEditorPrefabProjectSettings PUBLIC cxx_std_20)
+target_link_libraries(HoroEditorPrefabProjectSettings
+    PUBLIC HoroEngine::PrefabProjectSettings
+    PRIVATE HoroEngine::ProjectMutationGuard HoroEngine::Prefab)

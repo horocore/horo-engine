@@ -5,8 +5,9 @@
  * @brief Stable typed identities and metadata for Horo's built-in scene primitives.
  */
 
-#include "Horo/Runtime/Scene/SceneComponents.h"
+#include "Horo/Runtime/Scene/ColliderShapeType.h"
 
+#include <cstdint>
 #include <optional>
 #include <span>
 #include <string_view>

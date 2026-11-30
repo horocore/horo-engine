@@ -1,4 +1,5 @@
 #include "AnimationRuntimeIdentitySource.h"
+#include "GeneratedSourceRevision.h"
 #include "HeadlessReplayArtifact.h"
 #include "NetworkProductLaunch.h"
 #include "OpenXRPackageProbe.h"

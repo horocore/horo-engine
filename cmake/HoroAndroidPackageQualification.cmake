@@ -23,8 +23,9 @@ endif()
 # This reduced qualification profile exports no SDK and does not instantiate the full engine graph.
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/HoroTargetBoundaries.cmake")
 add_library(HoroFoundation STATIC "${CMAKE_CURRENT_SOURCE_DIR}/src/foundation/text/Utf8.cpp")
+include("${CMAKE_CURRENT_SOURCE_DIR}/src/cmake/InputPresentationTargets.cmake")
 add_library(HoroInput STATIC "${CMAKE_CURRENT_SOURCE_DIR}/src/runtime/input/RawInputCollector.cpp")
-target_link_libraries(HoroInput PUBLIC HoroFoundation)
+target_link_libraries(HoroInput PUBLIC HoroFoundation HoroEngine::InputPresentation)
 add_library(HoroAndroidInputIntegration STATIC "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/android/AndroidInput.cpp")
 target_link_libraries(HoroAndroidInputIntegration PUBLIC HoroInput)
 foreach(target HoroFoundation HoroInput HoroAndroidInputIntegration)
@@ -63,7 +64,8 @@ target_include_directories(HoroAndroidPackageQualification PRIVATE "${_horo_acti
     "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/android")
 target_link_libraries(HoroAndroidPackageQualification PRIVATE HoroAndroidInputIntegration
     "-Wl,--whole-archive" "${_horo_activity_library}" "-Wl,--no-whole-archive" android log)
-set(_horo_qualification_targets HoroFoundation HoroInput HoroAndroidInputIntegration HoroAndroidPackageQualification)
+set(_horo_qualification_targets
+    HoroFoundation HoroInputPresentation HoroInput HoroAndroidInputIntegration HoroAndroidPackageQualification)
 if(HORO_ANDROID_QUALIFICATION_OPENXR_DISCOVERY)
     set(_horo_openxr_lock "${CMAKE_CURRENT_SOURCE_DIR}/android/openxr-loader-lock.json")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_horo_openxr_lock}")

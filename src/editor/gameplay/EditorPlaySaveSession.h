@@ -4,25 +4,15 @@
  * @brief Non-installed, host-owned PIE save controls and immutable manager projection.
  */
 #include "Horo/Foundation/Result.h"
-#include "Horo/Gameplay/GameModuleHost.h"
 #include "Horo/Runtime/RuntimeLifecycle.h"
 #include "Horo/Runtime/Save/SaveManagerProjection.h"
+#include "PlaySaveGameplayBinding.h"
 
 #include <memory>
 #include <optional>
 #include <string>
 
 namespace Horo::Editor {
-    /** @brief Actual native registration metadata and privately issued installation/source leases for one Play activation.
-     * @details Construct only through the current project gameplay owner. The installation revokes callback admission on
-     * reload; the adapter pins its source and module code until accepted capture/restore operations retire.
-     */
-    struct PlaySaveGameplayBinding final {
-        Gameplay::GameplayPersistenceDeclaration declaration;
-        Runtime::GameplayPersistenceInstallation installation;
-        std::shared_ptr<const Runtime::GameplayPersistenceAdapter> adapter;
-    };
-
     /** @brief Independent owner operations; slot selection never grants storage or runtime authority. */
     enum class PlaySaveCommandKind {
         SaveNew,

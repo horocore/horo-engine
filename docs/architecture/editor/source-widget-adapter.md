@@ -1,5 +1,10 @@
 # Embedded source widget adapter
 
+Syntax projection and source color mapping are built by
+`HoroEditorSourcePresentationInternal` in `src/editor/source_editor/`.
+The GUI composes that library with its widget. Syntax and palette tests
+can link it directly without building the workspace UI or Zep.
+
 `SourceDocumentService` remains the canonical owner of exact source bytes,
 revisions, persistence and document history. The workspace owns view lifetime and
 issues nonzero view identities monotonically; closing and reopening a view never
@@ -8,7 +13,14 @@ widgets, tools and focus before owner teardown/replacement, including failed-rou
 rollback. A document rekey such as Save As retains its live view state.
 
 `src/editor/source_editor/SourceEditorWidget.h` is the replaceable, GUI-private
-boundary. `Publish` accepts an immutable authoritative source lease. `Draw`
+boundary.
+`HoroEditorSourceWidgetInternal` owns the widget, view session and review overlay.
+It owns the production Zep dependency. The workspace composes this library
+with the separate review application and screen routing.
+`HoroSourceEditorWidgetTests` links the widget directly.
+`HoroSourceEditorWorkspaceTests` covers the full workspace host integration.
+
+`Publish` accepts an immutable authoritative source lease. `Draw`
 returns an owning, revision-fenced replacement or history intent; the controller
 applies it through the source owner and publishes the resulting snapshot.
 `Selection`, `View`, `Identity`, `Select`, `Scroll`, `Decorate` and `Restore`

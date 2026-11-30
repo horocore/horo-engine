@@ -6,6 +6,11 @@
 #include <chrono>
 #include <fstream>
 #include <iterator>
+#include <system_error>
+
+#if defined(_WIN32)
+#include <winerror.h>
+#endif
 
 namespace {
     using namespace Horo;
@@ -205,7 +210,13 @@ TEST_CASE("Surface loader rejects physically escaping catalog symlinks", "[unit]
     Directory directory;
     Directory foreign;
     foreign.Write(Source());
-    std::filesystem::create_symlink(foreign.root / ".horo/surfaces.json", directory.root / ".horo/surfaces.json");
+    std::error_code symlinkError;
+    std::filesystem::create_symlink(foreign.root / ".horo/surfaces.json", directory.root / ".horo/surfaces.json", symlinkError);
+#if defined(_WIN32)
+    if (symlinkError == std::error_code{ERROR_PRIVILEGE_NOT_HELD, std::system_category()})
+        SKIP("Windows does not grant this process symbolic-link creation privilege.");
+#endif
+    REQUIRE_FALSE(symlinkError);
     CHECK(LoadProjectSurfaceSettings(directory.root, "proj_preserved").HasError());
     CHECK(foreign.Read() == Source());
 }

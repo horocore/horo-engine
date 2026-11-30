@@ -5,6 +5,7 @@
  */
 
 #include "Horo/Application/NavigationProjectSettings.h"
+#include "Horo/Application/NavigationSceneBakeSource.h"
 #include "Horo/Application/ProjectSourceDocument.h"
 #include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Navigation/NavigationBakeSourceValidation.h"
@@ -21,14 +22,6 @@ namespace Horo::Application {
         std::size_t maximumCapturedBytes{64U * 1024U * 1024U};
         Platform::ProjectInventoryLimits inventory;
         std::size_t maximumMaterials{4096};
-    };
-
-    /** @brief Canonically decoded authored Scene with its stable asset identity and exact source evidence. */
-    struct NavigationSceneBakeSource final {
-        Assets::AssetId asset;
-        ProjectPath path;
-        Sha256Digest digest;
-        SceneSource::SceneSourceDocument document;
     };
 
     /** @brief Sole NAVDEF01 definition decoder output; source paths never become definition identity. */

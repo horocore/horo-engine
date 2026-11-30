@@ -5,6 +5,7 @@ include_guard(GLOBAL)
 # runtime discovery, SDK tools or loader threads in a non-XR composition.
 function(horo_add_openxr_headers_dependency)
     FetchContent_Declare(horo_openxr_sdk
+        BINARY_DIR "${CMAKE_BINARY_DIR}/_deps/horo_openxr_sdk-build"
         GIT_REPOSITORY https://github.com/KhronosGroup/OpenXR-SDK.git
         GIT_TAG f2448a8797c85814aa892efc1ab8707900fbcc78 # release-1.1.63
         GIT_SHALLOW FALSE

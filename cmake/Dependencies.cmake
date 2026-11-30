@@ -1,5 +1,7 @@
 include(FetchContent)
 
+# Presets can share FETCHCONTENT_BASE_DIR for sources and population stamps.
+# Each declaration keeps generated headers, objects and archives in this build.
 set(FETCHCONTENT_UPDATES_DISCONNECTED ON CACHE BOOL "" FORCE)
 
 if(HORO_BUILD_NETWORK_GNS)
@@ -12,6 +14,7 @@ if(HORO_BUILD_NETWORK_GNS)
     set(CARES_BUILD_TESTS OFF CACHE BOOL "" FORCE)
     set(CARES_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
     FetchContent_Declare(horo_cares
+        BINARY_DIR "${CMAKE_BINARY_DIR}/_deps/horo_cares-build"
         GIT_REPOSITORY https://github.com/c-ares/c-ares.git
         GIT_TAG "${HORO_CARES_REVISION}"
         GIT_SHALLOW FALSE)
@@ -40,6 +43,7 @@ if(HORO_BUILD_NETWORK_GNS)
     set(protobuf_WITH_ZLIB OFF CACHE BOOL "" FORCE)
     set(protobuf_INSTALL OFF CACHE BOOL "" FORCE)
     FetchContent_Declare(horo_protobuf
+        BINARY_DIR "${CMAKE_BINARY_DIR}/_deps/horo_protobuf-build"
         GIT_REPOSITORY https://github.com/protocolbuffers/protobuf.git
         GIT_TAG "${HORO_PROTOBUF_REVISION}"
         GIT_SHALLOW FALSE
@@ -74,6 +78,7 @@ if(HORO_BUILD_NETWORK_GNS)
         set(USE_CRYPTO OpenSSL CACHE STRING "" FORCE)
     endif()
     FetchContent_Declare(horo_gns
+        BINARY_DIR "${CMAKE_BINARY_DIR}/_deps/horo_gns-build"
         GIT_REPOSITORY https://github.com/ValveSoftware/GameNetworkingSockets.git
         GIT_TAG "${HORO_GNS_REVISION}"
         GIT_SHALLOW FALSE
@@ -125,6 +130,7 @@ set(LUNASVG_DISABLE_LOAD_SYSTEM_FONTS ON CACHE BOOL "" FORCE)
 set(PLUTOVG_DISABLE_FONT_FACE_CACHE_LOAD ON CACHE BOOL "" FORCE)
 set(USE_SYSTEM_PLUTOVG OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(horo_lunasvg
+    BINARY_DIR "${CMAKE_BINARY_DIR}/_deps/horo_lunasvg-build"
     GIT_REPOSITORY https://github.com/sammycage/lunasvg.git
     GIT_TAG "${HORO_LUNASVG_REVISION}"
     GIT_SHALLOW FALSE)
@@ -141,11 +147,13 @@ install(FILES "${PROJECT_SOURCE_DIR}/docs/licenses/LunaSVG-third-party-notices.t
     DESTINATION "${CMAKE_INSTALL_DATADIR}/horo-engine/licenses")
 
 include("${CMAKE_CURRENT_LIST_DIR}/HoroRendererCoreDependencies.cmake")
-horo_populate_renderer_json()
+include("${CMAKE_CURRENT_LIST_DIR}/HoroJsonDependency.cmake")
+horo_populate_json()
 
 set(HORO_UFBX_REVISION "83bc7cf44f76bc8622de63b809a42b5d557cd733")
 FetchContent_Declare(
     ufbx
+    BINARY_DIR "${CMAKE_BINARY_DIR}/_deps/ufbx-build"
     GIT_REPOSITORY https://github.com/ufbx/ufbx.git
     GIT_TAG "${HORO_UFBX_REVISION}"
     GIT_SHALLOW TRUE
@@ -155,6 +163,7 @@ FetchContent_MakeAvailable(ufbx)
 set(HORO_MINIAUDIO_REVISION "9634bedb5b5a2ca38c1ee7108a9358a4e233f14d")
 FetchContent_Declare(
     miniaudio
+    BINARY_DIR "${CMAKE_BINARY_DIR}/_deps/miniaudio-build"
     GIT_REPOSITORY https://github.com/mackron/miniaudio.git
     GIT_TAG "${HORO_MINIAUDIO_REVISION}"
     GIT_SHALLOW TRUE
@@ -169,6 +178,7 @@ target_include_directories(HoroThirdPartyMiniaudio INTERFACE "${miniaudio_SOURCE
 set(HORO_LIBEBUR128_REVISION "67b33abe1558160ed76ada1322329b0e9e058b02")
 FetchContent_Declare(
     libebur128
+    BINARY_DIR "${CMAKE_BINARY_DIR}/_deps/libebur128-build"
     GIT_REPOSITORY https://github.com/jiixyj/libebur128.git
     GIT_TAG "${HORO_LIBEBUR128_REVISION}"
     GIT_SHALLOW FALSE
@@ -199,6 +209,7 @@ endif()
 set(HORO_LUA_VERSION "5.4.8")
 FetchContent_Declare(
     lua
+    BINARY_DIR "${CMAKE_BINARY_DIR}/_deps/lua-build"
     URL "https://www.lua.org/ftp/lua-${HORO_LUA_VERSION}.tar.gz"
     URL_HASH "SHA256=4f18ddae154e793e46eeab727c59ef1c0c0c2b744e7b94219710d76f530629ae"
     DOWNLOAD_EXTRACT_TIMESTAMP TRUE
@@ -255,17 +266,7 @@ set(_HORO_BUILD_TESTING "${BUILD_TESTING}")
 include(HoroMinizDependency)
 horo_add_miniz_dependency()
 
-# Portable package paths need Unicode normalization and full case folding.
-set(HORO_UTF8PROC_REVISION "d7bf128df773c2a1a7242eb80e51e91a769fc985")
-set(UTF8PROC_ENABLE_TESTING OFF CACHE BOOL "" FORCE)
-set(UTF8PROC_INSTALL OFF CACHE BOOL "" FORCE)
-FetchContent_Declare(
-    utf8proc
-    GIT_REPOSITORY https://github.com/JuliaStrings/utf8proc.git
-    GIT_TAG "${HORO_UTF8PROC_REVISION}"
-    GIT_SHALLOW TRUE
-)
-FetchContent_MakeAvailable(utf8proc)
+include(HoroUtf8procDependency)
 
 # Runtime UI shaping uses HarfBuzz as a private, backend-neutral shaping strategy.
 # Keep the dependency self-contained and deterministic: platform shapers, font
@@ -287,6 +288,7 @@ set(ENABLE_PROGRAMS OFF CACHE BOOL "" FORCE)
 set(ENABLE_TESTING OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(
     MbedTLS
+    BINARY_DIR "${CMAKE_BINARY_DIR}/_deps/mbedtls-build"
     GIT_REPOSITORY https://github.com/Mbed-TLS/mbedtls.git
     GIT_TAG "${HORO_MBEDTLS_REVISION}"
     GIT_SHALLOW TRUE
@@ -330,6 +332,7 @@ endif()
 set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(
     CURL
+    BINARY_DIR "${CMAKE_BINARY_DIR}/_deps/curl-build"
     URL https://codeload.github.com/curl/curl/tar.gz/${HORO_CURL_REVISION}
     URL_HASH SHA256=1bbcbe03719ffd2293b8c71903ef977efcd1f7133255264e4c42171e50ccae68
 )
@@ -348,6 +351,7 @@ target_include_directories(HoroThirdPartyUfbx
 
 if(HORO_BUILD_EDITOR_GUI OR BUILD_TESTING)
     FetchContent_Declare(horo_sqlite
+        BINARY_DIR "${CMAKE_BINARY_DIR}/_deps/horo_sqlite-build"
         URL https://sqlite.org/2026/sqlite-amalgamation-3540100.zip
         URL_HASH SHA256=0a9c8e34352dad46006aa82836d5383bff9dc6bc9ce5a60553c05aa30e6ad1f9
     )
@@ -366,6 +370,7 @@ if(BUILD_TESTING)
     set(CATCH_INSTALL_EXTRAS OFF CACHE BOOL "" FORCE)
     FetchContent_Declare(
         Catch2
+        BINARY_DIR "${CMAKE_BINARY_DIR}/_deps/catch2-build"
         GIT_REPOSITORY https://github.com/catchorg/Catch2.git
         GIT_TAG "${HORO_CATCH2_REVISION}"
         GIT_SHALLOW TRUE
@@ -418,6 +423,7 @@ if(HORO_BUILD_EDITOR_GUI OR HORO_BUILD_AUDIO_SDL3 OR HORO_BUILD_INPUT_SDL3 OR
 
     FetchContent_Declare(
         SDL3
+        BINARY_DIR "${CMAKE_BINARY_DIR}/_deps/sdl3-build"
         URL https://codeload.github.com/libsdl-org/SDL/tar.gz/${HORO_SDL3_REVISION}
         URL_HASH SHA256=363ab3eb2225d700bf0b67bc16349f9949125c747ac50da3ba805c2d3a61b2a0
     )
@@ -443,6 +449,7 @@ if(HORO_BUILD_EDITOR_GUI)
 
     FetchContent_Declare(
         imgui
+        BINARY_DIR "${CMAKE_BINARY_DIR}/_deps/imgui-build"
         URL https://codeload.github.com/ocornut/imgui/tar.gz/${HORO_IMGUI_REVISION}
         URL_HASH SHA256=a543367a7b45959d7ea21eeac808e26d3b2264ebc6d59b5046135791e97f4ca9
     )
@@ -455,6 +462,7 @@ if(HORO_BUILD_EDITOR_GUI)
         )
         FetchContent_Declare(
             imgui_test_engine
+            BINARY_DIR "${CMAKE_BINARY_DIR}/_deps/imgui_test_engine-build"
             GIT_REPOSITORY https://github.com/ocornut/imgui_test_engine.git
             GIT_TAG "${HORO_IMGUI_TEST_ENGINE_REVISION}"
             GIT_SHALLOW TRUE
@@ -467,7 +475,6 @@ if(HORO_BUILD_EDITOR_GUI)
         ${imgui_SOURCE_DIR}/imgui_draw.cpp
         ${imgui_SOURCE_DIR}/imgui_tables.cpp
         ${imgui_SOURCE_DIR}/imgui_widgets.cpp
-        ${imgui_SOURCE_DIR}/backends/imgui_impl_sdl3.cpp
     )
 
     if(HORO_ENABLE_IMGUI_UI_TESTS)
@@ -495,7 +502,6 @@ if(HORO_BUILD_EDITOR_GUI)
     target_include_directories(HoroThirdPartyImGui
         PUBLIC
             ${imgui_SOURCE_DIR}
-            ${imgui_SOURCE_DIR}/backends
     )
     target_compile_definitions(HoroThirdPartyImGui
         PUBLIC
@@ -509,10 +515,14 @@ if(HORO_BUILD_EDITOR_GUI)
                 IMGUI_TEST_ENGINE_ENABLE_STD_FUNCTION=1
         )
     endif()
-    target_link_libraries(HoroThirdPartyImGui
-        PUBLIC
-            ${HORO_SDL3_TARGET}
+    # SDL is the interactive host's platform adapter. Core widget consumers
+    # and the headless test engine do not own a native window or input backend.
+    add_library(HoroThirdPartyImGuiSdl3 STATIC
+        ${imgui_SOURCE_DIR}/backends/imgui_impl_sdl3.cpp
     )
+    add_library(HoroThirdParty::ImGuiSdl3 ALIAS HoroThirdPartyImGuiSdl3)
+    target_include_directories(HoroThirdPartyImGuiSdl3 PUBLIC ${imgui_SOURCE_DIR}/backends)
+    target_link_libraries(HoroThirdPartyImGuiSdl3 PUBLIC HoroThirdPartyImGui ${HORO_SDL3_TARGET})
 
     if(HORO_BUILD_RENDER_OPENGL)
         add_library(HoroThirdPartyImGuiOpenGL STATIC
@@ -549,6 +559,7 @@ if(HORO_BUILD_EDITOR_GUI)
         add_library(HoroThirdPartyImGuiVulkan STATIC "${_horo_imgui_vulkan_slots}")
         add_library(HoroThirdParty::ImGuiVulkan ALIAS HoroThirdPartyImGuiVulkan)
         target_compile_features(HoroThirdPartyImGuiVulkan PUBLIC cxx_std_20)
+        target_include_directories(HoroThirdPartyImGuiVulkan PUBLIC ${imgui_SOURCE_DIR}/backends)
         target_compile_definitions(HoroThirdPartyImGuiVulkan PUBLIC IMGUI_IMPL_VULKAN_NO_PROTOTYPES)
         target_link_libraries(HoroThirdPartyImGuiVulkan PUBLIC HoroThirdPartyImGui Vulkan::Headers)
     endif()

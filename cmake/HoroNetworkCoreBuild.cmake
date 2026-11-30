@@ -1,0 +1,3 @@
+horo_add_isolated_sources(runtime/networking/CoreTargets.cmake)
+horo_verify_isolated_links(HoroNetworkTransportPolicy HoroNetworkApi HoroFoundation)
+horo_add_isolated_tests(cmake/HoroNetworkCoreTests.cmake)

@@ -1,5 +1,6 @@
 #include "Horo/Application/GameplayBuildService.h"
 
+#include "GameModuleArtifactValidation.h"
 #include "GameplayBuildInputs.h"
 #include "GameplayBuildInvocation.h"
 #include "GameplayBuildLibraries.h"
@@ -8,7 +9,6 @@
 #include "Horo/Foundation/Platform.h"
 #include "Horo/Foundation/Sha256.h"
 #include "Horo/Gameplay/GameModule.h"
-#include "Horo/Gameplay/GameModuleHost.h"
 #include "Horo/Platform/ExternalProcess.h"
 
 #include <algorithm>
@@ -387,10 +387,10 @@ namespace Horo::Application {
         }
 
         [[nodiscard]] Result<void> ValidateArtifactLoad(const std::filesystem::path &artifact, const nlohmann::json &manifest) {
-            Gameplay::GameModuleHost host;
-            return host.ValidateArtifact(artifact, {.moduleId = manifest.value("moduleId", ""),
-                                                    .buildFingerprint = Gameplay::CurrentGameplayBuildFingerprint(),
-                                                    .descriptorRevision = manifest.value("descriptorRevision", std::uint64_t{0})});
+            return Gameplay::Detail::ValidateNativeGameModuleArtifact(
+                artifact, {.moduleId = manifest.value("moduleId", ""),
+                           .buildFingerprint = Gameplay::CurrentGameplayBuildFingerprint(),
+                           .descriptorRevision = manifest.value("descriptorRevision", std::uint64_t{0})});
         }
 
         struct PublishedArtifactIdentity {

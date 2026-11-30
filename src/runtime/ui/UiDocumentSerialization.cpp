@@ -57,50 +57,14 @@ namespace Horo::Runtime::Ui::SerializationInternal {
         return static_cast<std::uint8_t>(kind) < static_cast<std::uint8_t>(UiReferenceKind::Count);
     }
 
-    [[nodiscard]] bool IsCanonicalHex(const std::string_view text) noexcept {
-        if (text.size() != 32)
-            return false;
-        return std::ranges::all_of(text, [](const char value) {
-            return (value >= '0' && value <= '9') || (value >= 'a' && value <= 'f');
-        });
-    }
-
-    [[nodiscard]] char HexDigit(const std::uint8_t value) noexcept {
-        return value < 10 ? static_cast<char>('0' + value) : static_cast<char>('a' + value - 10);
-    }
-
     [[nodiscard]] std::string EncodeUiId(const SerializedUiId &bytes) {
-        std::string encoded;
-        encoded.reserve(32);
-        for (const auto byte : bytes) {
-            const auto value = std::byte{byte};
-            encoded.push_back(HexDigit(std::to_integer<std::uint8_t>(value >> 4U)));
-            encoded.push_back(HexDigit(std::to_integer<std::uint8_t>(value & std::byte{0x0f})));
-        }
-        return encoded;
-    }
-
-    /** @brief Decodes the common canonical persistent bytes for every typed Runtime UI identity. */
-    [[nodiscard]] Result<SerializedUiId> DecodeUiIdBytes(const std::string_view text) {
-        if (!IsCanonicalHex(text))
-            return Failed<SerializedUiId>(UiErrors::DocumentSerializationInvalid,
-                                          "Runtime UI identity is not canonical lowercase hexadecimal.");
-        SerializedUiId bytes{};
-        for (std::size_t index = 0; index < bytes.size(); ++index) {
-            const auto decode = [](const char digit) -> std::uint8_t {
-                if (digit >= '0' && digit <= '9')
-                    return static_cast<std::uint8_t>(digit - '0');
-                return static_cast<std::uint8_t>(digit - 'a' + 10);
-            };
-            bytes[index] = static_cast<std::uint8_t>((decode(text[index * 2]) << 4U) | decode(text[index * 2 + 1]));
-        }
-        return Result<SerializedUiId>::Success(bytes);
+        return FormatUiStableId(bytes);
     }
 
     template <typename Id> [[nodiscard]] Result<Id> DecodeUiId(const Json &value) {
         if (!value.is_string())
             return Failed<Id>(UiErrors::DocumentSerializationInvalid, "Runtime UI identity is not text.");
-        const auto bytes = DecodeUiIdBytes(value.get_ref<const Json::string_t &>());
+        const auto bytes = ParseUiStableId(value.get_ref<const Json::string_t &>());
         return bytes.HasError() ? Result<Id>::Failure(bytes.ErrorValue()) : Id::Create(bytes.Value());
     }
 
@@ -704,15 +668,3 @@ namespace Horo::Runtime::Ui::SerializationInternal {
     template Result<UiPresentationProfileId> DecodeUiId<UiPresentationProfileId>(const Json &value);
 
 }  // namespace Horo::Runtime::Ui::SerializationInternal
-
-namespace Horo::Runtime::Ui {
-    /** @copydoc FormatUiStableId */
-    std::string FormatUiStableId(const SerializedUiId &identity) {
-        return SerializationInternal::EncodeUiId(identity);
-    }
-
-    /** @copydoc ParseUiStableId */
-    Result<SerializedUiId> ParseUiStableId(const std::string_view text) {
-        return SerializationInternal::DecodeUiIdBytes(text);
-    }
-}  // namespace Horo::Runtime::Ui

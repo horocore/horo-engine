@@ -6,7 +6,7 @@
 #include "Horo/Editor/GuiLiveReload.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "editor/renderer/EditorGuiRenderer.h"
-#include "editor/renderer/EditorViewportScene.h"
+#include "editor/renderer/EditorViewportProjection.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 
 #include <algorithm>

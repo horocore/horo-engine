@@ -1,4 +1,5 @@
 #include "Horo/Editor/DefaultScreenFactories.h"
+#include "Horo/Editor/GuiLiveReload.h"
 #include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/GuiScreenHost.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"

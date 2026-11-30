@@ -2,7 +2,7 @@
 #include "Horo/Foundation/Logging/Logger.h"
 #include "Horo/Foundation/Utf8.h"
 #include "Horo/Runtime/Scene/PrimitiveCatalog.h"
-#include "editor/project_model/EditorModelErrors.h"
+#include "editor/core/project_model/EditorModelErrors.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 
 #include <algorithm>

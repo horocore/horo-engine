@@ -7,7 +7,7 @@
 
 #include "Horo/Editor/DocumentRecoveryService.h"
 #include "Horo/Editor/EditorSurfaceIdentity.h"
-#include "Horo/Editor/ProjectMutation.h"
+#include "Horo/Editor/UiCanvasSource.h"
 #include "Horo/Foundation/Sha256.h"
 #include "Horo/Runtime/Ui/UiDocument.h"
 #include "Horo/Runtime/Ui/UiElementCatalog.h"
@@ -23,24 +23,12 @@
 #include <variant>
 #include <vector>
 
-namespace Horo::Editor {
-    inline constexpr std::string_view UiCanvasDocumentExtension = ".uicanvas";
-    inline constexpr std::uint32_t UiCanvasDocumentFormatVersion = 2;
-    inline constexpr std::size_t MaximumUiCanvasDocumentBytes = 64ULL * 1024ULL * 1024ULL;
+namespace Horo {
+    class DurableFileSystem;
+}
 
-    namespace UiCanvasDocumentErrors {
-        extern const ErrorCodeDescriptor InvalidPath;
-        extern const ErrorCodeDescriptor Missing;
-        extern const ErrorCodeDescriptor ReadFailed;
-        extern const ErrorCodeDescriptor Malformed;
-        extern const ErrorCodeDescriptor UnsupportedVersion;
-        extern const ErrorCodeDescriptor InvalidDocument;
-        extern const ErrorCodeDescriptor WriteFailed;
-        extern const ErrorCodeDescriptor Conflict;
-        extern const ErrorCodeDescriptor DirtyDocument;
-        extern const ErrorCodeDescriptor Closed;
-        extern const ErrorCodeDescriptor StateExhausted;
-    }  // namespace UiCanvasDocumentErrors
+namespace Horo::Editor {
+    class ProjectMutationCoordinator;
 
     /** @brief Canonical byte identity of one `.uicanvas` source file. */
     struct UiCanvasFileFingerprint final {

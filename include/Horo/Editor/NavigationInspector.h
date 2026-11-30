@@ -3,7 +3,7 @@
  * @brief Detached navigation authoring batches for the canonical Scene history owner.
  */
 #include "Horo/Editor/NavigationDefinitionDocument.h"
-#include "Horo/Editor/SceneDocumentTransaction.h"
+#include "Horo/Editor/SceneTransactionTypes.h"
 
 #include <variant>
 

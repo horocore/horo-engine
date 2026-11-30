@@ -1,3 +1,18 @@
+include(Catch)
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/HoroCiSuites.cmake")
+include(cmake/HoroRegisterCatchTest.cmake)
+if(HORO_ISOLATED_BUILD_MODULE)
+    horo_add_public_header_consumer_targets()
+    include("${HORO_ISOLATED_TEST_FRAGMENT}")
+    return()
+endif()
+
+include(cmake/HoroHostProtocolTests.cmake)
+include(cmake/HoroEditorWorkspaceTests.cmake)
+if(HORO_BUILD_EDITOR_GUI)
+    include(cmake/HoroEditorWidgetsTests.cmake)
+endif()
+
 add_test(NAME HoroSaveJunitOutputPathTest
     COMMAND "${CMAKE_COMMAND}" "-DHORO_TEST_BINARY_DIR=${CMAKE_CURRENT_BINARY_DIR}/save-junit-output-path" "-DHORO_TEST_CONFIG=$<CONFIG>"
     -P "${PROJECT_SOURCE_DIR}/tests/cmake/RunSaveJunitOutputPathTest.cmake")
@@ -9,8 +24,6 @@ add_test(NAME HoroSaveObservabilityDependencyPolicyTest
     -P "${PROJECT_SOURCE_DIR}/tests/cmake/RunSaveObservabilityDependencyPolicyTest.cmake")
 set_tests_properties(HoroSaveObservabilityDependencyPolicyTest PROPERTIES LABELS "unit;save;architecture")
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/HoroProtobufCoverageTests.cmake")
-include(Catch)
-include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/HoroCiSuites.cmake")
 
 # A portable lease consumer must link without the native Platform archive or its ordering.
 add_executable(HoroPublicationLockFoundationConsumer support/PublicationLockFoundationConsumer.cpp)
@@ -122,6 +135,7 @@ set_tests_properties(HoroExtensionAuthorCiTest PROPERTIES LABELS "extensions;sdk
 # One translation unit per registered public header verifies that consumers can
 # compile the contract using only its owning target's usage requirements.
 horo_add_public_header_consumer_targets()
+include(cmake/HoroEditorPrefabHierarchyTests.cmake)
 target_sources(HoroSecurityPublicHeaderConsumer PRIVATE support/ConfigurationCredentialPublicContract.cpp)
 target_sources(HoroPlatformServicesExtensionPublicHeaderConsumer PRIVATE
         support/PlatformHostServicesPublicContract.cpp
@@ -131,19 +145,29 @@ target_sources(HoroWorldBakeApplicationPublicHeaderConsumer PRIVATE support/Worl
 target_sources(HoroPlatformServicesPublicHeaderConsumer PRIVATE support/CloudProviderPublicContract.cpp)
 target_sources(HoroAIPublicHeaderConsumer PRIVATE support/AIDecisionReloadPublicContract.cpp)
 target_sources(HoroAISceneIntegrationPublicHeaderConsumer PRIVATE support/AIDecisionReservationPublicContract.cpp)
-target_sources(HoroAssetsPublicHeaderConsumer PRIVATE support/AssetSelectedCapturePublicContract.cpp
-        support/AssetReimportDestinationPublicContract.cpp)
-target_sources(HoroEditorModelPublicHeaderConsumer PRIVATE support/PartitionedWorldPublicContract.cpp support/NavigationInspectorPublicContract.cpp support/PhysicsInspectorPublicContract.cpp)
-target_sources(HoroPrefabAuthoringPublicHeaderConsumer PRIVATE support/PrefabValueOverridePublicContract.cpp)
+add_dependencies(HoroAssetsPublicHeaderConsumer HoroAssetCorePublicHeaderConsumer)
+add_dependencies(HoroAssetCorePublicHeaderConsumer HoroAssetRuntimePublicHeaderConsumer)
+target_sources(HoroAssetCorePublicHeaderConsumer PRIVATE support/AssetSelectedCapturePublicContract.cpp)
+target_sources(HoroAssetsPublicHeaderConsumer PRIVATE support/AssetReimportDestinationPublicContract.cpp)
+target_sources(HoroEditorWorldStreamingPreviewPublicHeaderConsumer PRIVATE support/PartitionedWorldPublicContract.cpp)
+target_sources(HoroEditorNavigationEditPreparationPublicHeaderConsumer PRIVATE support/NavigationInspectorPublicContract.cpp)
+target_sources(HoroEditorPhysicsEditPreparationPublicHeaderConsumer PRIVATE support/PhysicsInspectorPublicContract.cpp)
 target_sources(HoroPCGPublicHeaderConsumer PRIVATE support/PCGNodeCatalogPublicHeaderConsumer.cpp)
 target_sources(HoroShaderBuildPublicHeaderConsumer PRIVATE support/ShaderBuildPublicHeaderConsumer.cpp)
 target_sources(HoroShaderHotReloadPublicHeaderConsumer PRIVATE support/ShaderHotReloadPublicHeaderConsumer.cpp)
 target_sources(HoroVfxApiPublicHeaderConsumer PRIVATE support/VfxWorldPublicHeaderConsumer.cpp)
+add_dependencies(HoroVfxApiPublicHeaderConsumer HoroVfxFrameContractsPublicHeaderConsumer)
 target_sources(HoroVfxApiPublicHeaderConsumer PRIVATE support/VfxGpuReadbackPublicHeaderConsumer.cpp)
 target_sources(HoroRenderApiPublicHeaderConsumer PRIVATE support/RenderGraphWorkloadPublicHeaderConsumer.cpp)
+add_dependencies(HoroRenderApiPublicHeaderConsumer HoroRenderSurfacePublicHeaderConsumer)
+add_dependencies(HoroRenderApiPublicHeaderConsumer HoroRenderSceneDataPublicHeaderConsumer)
+add_dependencies(HoroRenderApiPublicHeaderConsumer HoroShaderContractsPublicHeaderConsumer)
+add_dependencies(HoroRenderApiPublicHeaderConsumer HoroRenderGraphDataPublicHeaderConsumer)
+add_dependencies(HoroRenderApiPublicHeaderConsumer HoroRenderMaterialDataPublicHeaderConsumer HoroVfxRenderDataPublicHeaderConsumer)
 target_sources(HoroRenderApiPublicHeaderConsumer PRIVATE support/VfxDrawPublicHeaderConsumer.cpp)
 target_sources(HoroRenderApiPublicHeaderConsumer PRIVATE support/ShaderArtifactPublicHeaderConsumer.cpp)
-target_sources(HoroRenderApiPublicHeaderConsumer PRIVATE support/RenderGraphInspectionPublicHeaderConsumer.cpp)
+target_sources(HoroRenderGraphInspectionPublicHeaderConsumer PRIVATE support/RenderGraphInspectionPublicHeaderConsumer.cpp)
+add_dependencies(HoroRenderFrontendPublicHeaderConsumer HoroRenderGraphInspectionPublicHeaderConsumer)
 target_sources(HoroRenderFrontendPublicHeaderConsumer PRIVATE support/RenderFrontendInspectionPublicHeaderConsumer.cpp)
 target_sources(HoroRenderFrontendPublicHeaderConsumer PRIVATE support/LightFramePoolPublicHeaderConsumer.cpp)
 target_sources(HoroRenderFrontendPublicHeaderConsumer PRIVATE support/VfxFramePublicHeaderConsumer.cpp)
@@ -155,7 +179,7 @@ target_sources(HoroRenderFrontendPublicHeaderConsumer PRIVATE support/RenderGrap
 target_sources(HoroRenderApiPublicHeaderConsumer PRIVATE support/RenderParallelWorkPublicHeaderConsumer.cpp)
 target_sources(HoroRenderFrontendPublicHeaderConsumer PRIVATE support/RenderParallelFrontendPublicHeaderConsumer.cpp)
 target_sources(HoroRuntimeUiPublicHeaderConsumer PRIVATE support/RuntimeUiUnicodePublicContract.cpp)
-target_sources(HoroRuntimeUiPublicHeaderConsumer PRIVATE support/RuntimeUiInspectionPublicContract.cpp)
+target_sources(HoroRuntimeUiCorePublicHeaderConsumer PRIVATE support/RuntimeUiInspectionPublicContract.cpp)
 target_sources(HoroInputPublicHeaderConsumer PRIVATE support/InputCollectionPublicContract.cpp)
 target_sources(HoroInputPublicHeaderConsumer PRIVATE support/InputRebindingPublicContract.cpp)
 target_sources(HoroPackagesPublicHeaderConsumer PRIVATE support/PackageCachePublicContract.cpp support/PackageMigrationPublicContract.cpp)
@@ -174,8 +198,10 @@ add_test(NAME HoroSecurityEnvelopeSdkContract COMMAND "${CMAKE_COMMAND}"
 set_tests_properties(HoroSecurityEnvelopeSdkContract PROPERTIES LABELS "architecture;security;sdk;headless" TIMEOUT 90)
 
 target_sources(HoroCharacterInputPublicHeaderConsumer PRIVATE support/DesiredMotionPublicContract.cpp)
-target_sources(HoroGameplayApiPublicHeaderConsumer PRIVATE support/PersistenceInstallationPublicHeaderConsumer.cpp)
+target_sources(HoroGameplaySceneContractsPublicHeaderConsumer PRIVATE support/PersistenceInstallationPublicHeaderConsumer.cpp)
+add_dependencies(HoroGameplayApiPublicHeaderConsumer HoroGameplaySceneContractsPublicHeaderConsumer)
 target_sources(HoroRuntimePublicHeaderConsumer PRIVATE support/SaveSceneCanonicalPublicHeaderConsumer.cpp)
+add_dependencies(HoroRuntimePublicHeaderConsumer HoroRuntimeFramePublicHeaderConsumer)
 target_sources(HoroRuntimeScenePublicHeaderConsumer PRIVATE support/SaveContentWorldPublicHeaderConsumer.cpp)
 target_sources(HoroWorldStreamingPublicHeaderConsumer PRIVATE support/StreamingOwnerFramePublicContract.cpp support/StreamingEvictionPublicContract.cpp)
 
@@ -208,24 +234,6 @@ endif ()
 
 add_compile_definitions(HORO_PROJECT_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 
-function(horo_register_catch_test target)
-    cmake_parse_arguments(PARSE_ARGV 1 ARG "" "" "LABELS;EXTRA_ARGS;PROPERTIES;TEST_SPEC")
-    set(test_specification)
-    if(ARG_TEST_SPEC)
-        list(APPEND test_specification TEST_SPEC ${ARG_TEST_SPEC})
-    endif()
-    horo_ci_catch_labels(${target})
-    target_compile_features(${target} PRIVATE cxx_std_20)
-    target_compile_definitions(${target} PRIVATE HORO_PROJECT_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
-    target_link_libraries(${target} PRIVATE Catch2::Catch2WithMain)
-    catch_discover_tests(${target}
-            TEST_PREFIX "${target}::"
-            ${test_specification}
-            EXTRA_ARGS ${ARG_EXTRA_ARGS}
-    )
-    horo_ci_catch_properties(${target})
-endfunction()
-
 add_executable(HoroCaptionTransportContractConsumer support/CaptionTransportPublicHeaderConsumer.cpp)
 target_link_libraries(HoroCaptionTransportContractConsumer PRIVATE HoroEngine::CaptionTransport)
 add_test(NAME HoroCaptionTransportContractConsumer COMMAND HoroCaptionTransportContractConsumer)
@@ -242,16 +250,6 @@ add_executable(HoroGameplayAccessibilityContractConsumer support/GameplayAccessi
 target_link_libraries(HoroGameplayAccessibilityContractConsumer PRIVATE HoroEngine::GameplayAccessibility)
 add_test(NAME HoroGameplayAccessibilityContractConsumer COMMAND HoroGameplayAccessibilityContractConsumer)
 set_tests_properties(HoroGameplayAccessibilityContractConsumer PROPERTIES LABELS "unit;gameplay;accessibility;headless;public_headers")
-add_executable(HoroInputAccessibilityTests unit/runtime/InputAccessibilityTests.cpp
-        unit/runtime/InputGyroscopeTests.cpp
-        unit/runtime/InputAccessibilityRouterTests.cpp support/AllocationProbe.cpp)
-target_include_directories(HoroInputAccessibilityTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(HoroInputAccessibilityTests PRIVATE HoroEngine::Input nlohmann_json::nlohmann_json)
-horo_register_catch_test(HoroInputAccessibilityTests LABELS "unit;input;accessibility;headless")
-add_executable(HoroInputAccessibilityPublicHeaderConsumer support/InputAccessibilityPublicHeaderConsumer.cpp)
-target_link_libraries(HoroInputAccessibilityPublicHeaderConsumer PRIVATE HoroEngine::Input)
-add_test(NAME HoroInputAccessibilityPublicHeaderConsumer COMMAND HoroInputAccessibilityPublicHeaderConsumer)
-set_tests_properties(HoroInputAccessibilityPublicHeaderConsumer PROPERTIES LABELS "unit;input;accessibility;headless;public_headers")
 add_executable(HoroVisualAccessibilityTests
         unit/runtime/VisualAccessibilityTests.cpp
         unit/runtime/VisualSafetyTests.cpp
@@ -332,35 +330,31 @@ set_tests_properties(HoroRuntimeConsoleSdkContract PROPERTIES LABELS "runtime;co
 add_executable(HoroModelProviderTests unit/editor/ModelProviderContractTests.cpp support/AllocationProbe.cpp)
 target_compile_features(HoroModelProviderTests PRIVATE cxx_std_20)
 target_include_directories(HoroModelProviderTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support ${CMAKE_CURRENT_SOURCE_DIR}/unit/mcp)
-target_link_libraries(HoroModelProviderTests PRIVATE HoroEngine::ModelProviderAdapters HoroMcpEditorAgentToolsInternal
+target_link_libraries(HoroModelProviderTests PRIVATE HoroEngine::ModelProviderAdapters HoroMcpEditorAgentToolsInternal HoroMcpEditorLocalSceneTurnInternal
     HoroEngine::McpController HoroEngine::Security Catch2::Catch2WithMain)
 add_test(NAME HoroModelProviderContractTests
     COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/python/model_provider_http_fixture.py"
             "$<TARGET_FILE:HoroModelProviderTests>" "$<TARGET_FILE_DIR:HoroModelProviderTests>")
 set_tests_properties(HoroModelProviderContractTests PROPERTIES LABELS "unit;agent;headless" TIMEOUT 60)
 
+add_executable(HoroWorkspaceLiveProtocolTests unit/editor/WorkspaceLiveProtocolTests.cpp)
+target_link_libraries(HoroWorkspaceLiveProtocolTests PRIVATE HoroWorkspaceLiveProtocolInternal)
+horo_register_catch_test(HoroWorkspaceLiveProtocolTests LABELS "unit;mcp;headless;ci-windows")
+
+add_executable(HoroWorkspaceLiveCliTests unit/cli/WorkspaceLiveCliTests.cpp)
+target_link_libraries(HoroWorkspaceLiveCliTests PRIVATE HoroWorkspaceLiveCliInternal)
+horo_register_catch_test(HoroWorkspaceLiveCliTests LABELS "unit;cli;headless;ci-windows")
+
 add_executable(HoroEditorAgentTurnTests
     unit/editor/AgentTurnTests.cpp
     unit/editor/AgentContextTests.cpp
     unit/editor/AgentBackgroundTurnTests.cpp
-    unit/editor/EditorLocalAgentContextTests.cpp
     unit/editor/ImmersiveAuthoringContextTests.cpp
     unit/editor/ImmersiveSpeechTranscriptionTests.cpp
-    unit/editor/ImmersiveSpeechWorkerTests.cpp
-    "${PROJECT_SOURCE_DIR}/apps/HoroEditor/app/ImmersiveAuthoringContext.cpp"
-    "${PROJECT_SOURCE_DIR}/apps/HoroEditor/app/ImmersiveCommandEnvelope.cpp"
-    "${PROJECT_SOURCE_DIR}/apps/HoroEditor/app/ImmersiveSpeechTranscription.cpp"
-    "${PROJECT_SOURCE_DIR}/apps/HoroEditor/app/ImmersiveSpeechWorker.cpp"
-    "${PROJECT_SOURCE_DIR}/apps/HoroEditor/app/EditorLocalAgentContext.cpp")
+    unit/editor/ImmersiveSpeechWorkerTests.cpp)
 target_include_directories(HoroEditorAgentTurnTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/unit/mcp")
 target_link_libraries(HoroEditorAgentTurnTests PRIVATE HoroMcpEditorAgentToolsInternal HoroMcpEditorCommandsInternal HoroEngine::McpController
-    HoroEngine::McpProjectCodeQuery HoroEngine::EditorServices HoroEditorAgentHistoryInternal HoroEngine::PlatformProjectReadFiles
-    HoroEngine::XRApi HoroEngine::SceneSourceModel HoroAudioCaptureBuffer HoroEngine::Security)
-if(TARGET HoroGui)
-    target_compile_definitions(HoroEditorAgentTurnTests PRIVATE HORO_TEST_IMMERSIVE_WORKSPACE=1)
-    target_include_directories(HoroEditorAgentTurnTests PRIVATE "${PROJECT_SOURCE_DIR}/src")
-    target_link_libraries(HoroEditorAgentTurnTests PRIVATE HoroEngine::Gui HoroEngine::AISceneIntegration HoroEngine::DecisionCookHost)
-endif()
+    HoroEngine::McpProjectCodeQuery HoroMcpEditorImmersiveInternal HoroEngine::Security)
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     set(_HORO_TEST_MAC_SPEECH_SOURCE "${PROJECT_SOURCE_DIR}/apps/HoroEditor/app/MacOnDeviceSpeechProvider.mm")
     set_source_files_properties("${_HORO_TEST_MAC_SPEECH_SOURCE}" PROPERTIES
@@ -369,6 +363,20 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     target_link_libraries(HoroEditorAgentTurnTests PRIVATE "-framework Speech" "-framework AVFoundation" "-framework Foundation")
 endif()
 horo_register_catch_test(HoroEditorAgentTurnTests LABELS "unit;agent;headless;ci-windows")
+
+add_executable(HoroEditorAgentWorkspaceTests
+    unit/editor/EditorLocalAgentContextTests.cpp)
+target_include_directories(HoroEditorAgentWorkspaceTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/unit/mcp")
+target_link_libraries(HoroEditorAgentWorkspaceTests PRIVATE HoroMcpEditorContextReviewInternal
+    HoroMcpEditorAgentToolsInternal HoroEngine::PlatformProjectReadFiles HoroEngine::Security)
+if(TARGET HoroGui)
+    target_sources(HoroEditorAgentWorkspaceTests PRIVATE unit/editor/ImmersiveWorkspaceSceneReviewTests.cpp)
+    target_include_directories(HoroEditorAgentWorkspaceTests PRIVATE "${PROJECT_SOURCE_DIR}/src")
+    target_link_libraries(HoroEditorAgentWorkspaceTests PRIVATE HoroEngine::Gui HoroEngine::AISceneIntegration
+        HoroEngine::DecisionCookHost HoroEngine::EditorRenderExtraction
+        HoroMcpEditorImmersiveInternal HoroMcpEditorCommandsInternal)
+endif()
+horo_register_catch_test(HoroEditorAgentWorkspaceTests LABELS "unit;agent;headless;ci-windows")
 
 add_executable(HoroEditorAgentHistoryTests unit/editor/AgentConversationStoreTests.cpp)
 target_link_libraries(HoroEditorAgentHistoryTests PRIVATE HoroEditorAgentHistoryInternal HoroEngine::Platform)
@@ -433,6 +441,7 @@ if (HORO_ENABLE_IMGUI_UI_TESTS)
     )
     target_link_libraries(HoroEditorUiAutomationTests PRIVATE
             HoroEngine::Gui
+            HoroEngine::PrimitiveMesh
             HoroEngine::AISceneIntegration
             HoroEngine::DecisionCookHost
             HoroUiInspectorInternal
@@ -455,6 +464,7 @@ if (HORO_ENABLE_IMGUI_UI_TESTS)
         )
         target_link_libraries(HoroEditorUiAutomationTests PRIVATE
                 HoroEngine::EditorViewportOpenGL
+                HoroThirdParty::ImGuiSdl3
         )
     endif ()
     if (HORO_BUILD_RENDER_METAL)
@@ -466,6 +476,7 @@ if (HORO_ENABLE_IMGUI_UI_TESTS)
         )
         target_link_libraries(HoroEditorUiAutomationTests PRIVATE
                 HoroEngine::EditorViewportMetal
+                HoroThirdParty::ImGuiSdl3
         )
     endif ()
     horo_register_catch_test(HoroEditorUiAutomationTests
@@ -479,20 +490,7 @@ target_compile_features(HoroAndroidInputTests PRIVATE cxx_std_20)
 target_link_libraries(HoroAndroidInputTests PRIVATE HoroEngine::AndroidInputIntegration)
 horo_register_catch_test(HoroAndroidInputTests LABELS "unit;input;platform;headless;lifecycle")
 
-add_executable(HoroInputTests
-        unit/runtime/input/GameplayInputFrameTests.cpp
-        unit/runtime/input/InputTests.cpp
-        unit/runtime/input/InputRebindingTests.cpp
-        unit/runtime/input/RawAxisCaptureTests.cpp
-        unit/runtime/input/InputPresentationTests.cpp
-        unit/runtime/input/InputCollectionTests.cpp
-        support/AllocationProbe.cpp
-        unit/runtime/input/InputContextTests.cpp
-        unit/runtime/input/TextInputTests.cpp
-)
-target_include_directories(HoroInputTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_compile_features(HoroInputTests PRIVATE cxx_std_20)
-target_link_libraries(HoroInputTests PRIVATE HoroEngine::Input)
+include(cmake/HoroInputTests.cmake)
 add_executable(HoroRuntimeUiInputTests
         unit/runtime/input/RuntimeUiTextInputTests.cpp
         unit/runtime/input/RuntimeUiNavigationTests.cpp
@@ -539,48 +537,8 @@ if (HORO_BUILD_INPUT_SDL3)
     target_link_libraries(HoroInputSdlTests PRIVATE HoroEngine::InputSdl ${HORO_SDL3_TARGET})
     horo_register_catch_test(HoroInputSdlTests LABELS "unit;input;sdl;headless")
 endif ()
-add_executable(HoroNetworkApiTests
-        unit/runtime/networking/MessageEnvelopeTests.cpp
-        unit/runtime/networking/MessageDeliveryGateTests.cpp
-        unit/runtime/networking/NetworkAddressTests.cpp
-        unit/runtime/networking/NetworkHandleTests.cpp
-        unit/runtime/networking/NetworkFailureTests.cpp
-        unit/runtime/networking/NetworkIoServiceTests.cpp
-        unit/runtime/networking/NetworkLifecycleTests.cpp
-        unit/runtime/networking/NetworkMetricsTests.cpp
-        unit/runtime/networking/NetworkProjectSettingsTests.cpp
-        unit/runtime/networking/NetworkTargetCapabilitiesTests.cpp
-        unit/runtime/networking/PacketQueueTests.cpp
-        unit/runtime/networking/ProtocolIdentityTests.cpp
-        unit/runtime/networking/ReplicationDescriptorTests.cpp
-        unit/runtime/networking/ReplicationMetadataCaptureTests.cpp
-        unit/runtime/networking/ReplicationDeclarationPolicyTests.cpp
-        unit/runtime/networking/NetworkReplicationInventoryTests.cpp
-        unit/runtime/networking/ReplicationDescriptorRegistryTests.cpp
-        unit/runtime/networking/ReplicationSerializerTests.cpp
-        unit/runtime/networking/ReplicationRolesTests.cpp
-        unit/runtime/networking/RpcDescriptorTests.cpp
-        unit/runtime/networking/TransportCapabilitiesTests.cpp
-        unit/runtime/networking/TransportBudgetTests.cpp
-)
-target_compile_features(HoroNetworkApiTests PRIVATE cxx_std_20)
-target_link_libraries(HoroNetworkApiTests PRIVATE HoroEngine::NetworkApi)
-target_include_directories(HoroNetworkApiTests PRIVATE $<TARGET_PROPERTY:nlohmann_json::nlohmann_json,INTERFACE_INCLUDE_DIRECTORIES>)
-horo_register_catch_test(HoroNetworkApiTests LABELS "unit;network;headless")
-add_executable(HoroReplicationDeclarationPublicHeaderConsumer support/ReplicationDeclarationPublicHeaderConsumer.cpp)
-target_compile_features(HoroReplicationDeclarationPublicHeaderConsumer PRIVATE cxx_std_20)
-target_link_libraries(HoroReplicationDeclarationPublicHeaderConsumer PRIVATE HoroEngine::NetworkApi)
-add_test(NAME HoroReplicationDeclarationPublicHeaderConsumer COMMAND HoroReplicationDeclarationPublicHeaderConsumer)
-set_tests_properties(HoroReplicationDeclarationPublicHeaderConsumer PROPERTIES LABELS "unit;network;headless;public_headers")
-add_executable(HoroNetworkTransportNullTests
-        support/AllocationProbe.cpp
-        unit/runtime/networking/DeterministicTransportTests.cpp
-        unit/runtime/networking/DeterministicTransportQualificationTests.cpp
-)
-target_compile_features(HoroNetworkTransportNullTests PRIVATE cxx_std_20)
-target_include_directories(HoroNetworkTransportNullTests PRIVATE ${PROJECT_SOURCE_DIR}/tests/support)
-target_link_libraries(HoroNetworkTransportNullTests PRIVATE HoroEngine::NetworkTransportNull HoroEngine::NetworkChaosHarness)
-horo_register_catch_test(HoroNetworkTransportNullTests LABELS "unit;network;headless")
+include(cmake/HoroNetworkCoreTests.cmake)
+
 add_test(NAME HoroNetworkChaosBoundaryTest COMMAND "${CMAKE_COMMAND}"
     "-DHORO_ENGINE_SOURCE_DIR=${PROJECT_SOURCE_DIR}"
     "-DHORO_TEST_BINARY_DIR=${CMAKE_CURRENT_BINARY_DIR}/network-chaos-boundary"
@@ -800,47 +758,7 @@ foreach(_profile IN ITEMS Disabled Null)
                     -P ${CMAKE_CURRENT_SOURCE_DIR}/support/AssertNetworkTransportLinkage.cmake)
     set_tests_properties(HoroNetwork${_profile}LinkageContract PROPERTIES LABELS "unit;network;headless")
 endforeach()
-add_executable(HoroNetworkTransportCompositionTests
-        unit/runtime/networking/TransportBackendCompositionTests.cpp
-)
-target_compile_features(HoroNetworkTransportCompositionTests PRIVATE cxx_std_20)
-target_link_libraries(HoroNetworkTransportCompositionTests PRIVATE HoroEngine::NetworkRuntime HoroEngine::NetworkTransportNull)
-add_dependencies(HoroNetworkTransportCompositionTests HoroNetworkDisabledLinkProbe HoroNetworkNullLinkProbe)
-horo_register_catch_test(HoroNetworkTransportCompositionTests LABELS "unit;network;headless")
-target_sources(HoroAudioApiPublicHeaderConsumer PRIVATE support/AudioStreamingFactoryPublicContract.cpp support/AudioSpatialPublicContract.cpp)
-add_executable(HoroAudioApiTests
-        support/AllocationProbe.cpp
-        unit/runtime/audio/AudioAcousticQueryTests.cpp
-        unit/runtime/audio/AudioAssetSchemaTests.cpp
-        unit/runtime/audio/MixerAssetSchemaTests.cpp
-        unit/runtime/audio/AudioSoundReferenceTests.cpp
-        unit/runtime/audio/AudioStreamDecoderTests.cpp
-        unit/runtime/audio/AudioStreamingServiceTests.cpp
-        unit/runtime/audio/AudioStreamingCancellationTests.cpp
-        unit/runtime/audio/AudioStreamingControlTests.cpp
-        unit/runtime/audio/AudioBackendCapabilitiesTests.cpp
-        unit/runtime/audio/AudioCallbackEventsTests.cpp
-        unit/runtime/audio/AudioDeviceDiscoveryTests.cpp
-        unit/runtime/audio/AudioDeviceNegotiationTests.cpp
-        unit/runtime/audio/AudioDeviceTimingTests.cpp
-        unit/runtime/audio/AudioFormatTests.cpp
-        unit/runtime/audio/AudioFailureRecoveryTests.cpp
-        unit/runtime/audio/AudioMediaFormatRegistryTests.cpp
-        unit/runtime/audio/AudioIdentityTests.cpp
-        unit/runtime/audio/AudioResamplerPlanTests.cpp
-        unit/runtime/audio/AudioPlaybackRequestTests.cpp
-        unit/runtime/audio/AudioPlanarBlockTests.cpp
-        unit/runtime/audio/AudioConcurrencyGroupTests.cpp
-        unit/runtime/audio/AudioVoiceAdmissionTests.cpp
-        unit/runtime/audio/AudioVoiceStateMachineTests.cpp
-)
-target_include_directories(HoroAudioApiTests PRIVATE
-        ${PROJECT_SOURCE_DIR}/src/audio/api
-        ${PROJECT_SOURCE_DIR}/tests/support
-)
-target_compile_features(HoroAudioApiTests PRIVATE cxx_std_20)
-target_link_libraries(HoroAudioApiTests PRIVATE HoroEngine::AudioApi)
-horo_register_catch_test(HoroAudioApiTests LABELS "unit;audio;headless")
+include(cmake/HoroAudioCoreTests.cmake)
 
 add_executable(HoroAudioImportTests
         unit/runtime/audio/AudioSourceImporterTests.cpp
@@ -877,37 +795,6 @@ if(HORO_ENABLE_PIPEWIRE_DAEMON_TESTS)
     set_tests_properties(HoroPipeWireAudioBackendTests PROPERTIES LABELS "audio;native;pipewire" TIMEOUT 45)
 endif()
 
-add_executable(HoroAudioBackendContractTests
-        support/AllocationProbe.cpp
-        unit/runtime/audio/AudioBackendContractTests.cpp
-        unit/runtime/audio/AudioCaptureBufferTests.cpp
-        unit/runtime/audio/AudioCaptureMonitorTests.cpp
-)
-target_compile_features(HoroAudioBackendContractTests PRIVATE cxx_std_20)
-target_include_directories(HoroAudioBackendContractTests PRIVATE ${PROJECT_SOURCE_DIR}/tests/support)
-target_link_libraries(HoroAudioBackendContractTests PRIVATE HoroAudioBackendContract HoroAudioCaptureBuffer Threads::Threads)
-horo_register_catch_test(HoroAudioBackendContractTests LABELS "unit;audio;headless")
-add_executable(HoroAudioWatchdogTests
-        unit/runtime/audio/AudioCallbackWatchdogTests.cpp
-)
-target_compile_features(HoroAudioWatchdogTests PRIVATE cxx_std_20)
-target_link_libraries(HoroAudioWatchdogTests PRIVATE HoroAudioWatchdog)
-horo_register_catch_test(HoroAudioWatchdogTests LABELS "unit;audio;headless")
-add_executable(HoroAudioRealtimeSafetyHarnessTests
-        support/AllocationProbe.cpp
-        unit/runtime/audio/AudioRealtimeSafetyHarnessTests.cpp
-)
-target_include_directories(HoroAudioRealtimeSafetyHarnessTests PRIVATE ${PROJECT_SOURCE_DIR}/tests/support)
-target_compile_features(HoroAudioRealtimeSafetyHarnessTests PRIVATE cxx_std_20)
-target_link_libraries(HoroAudioRealtimeSafetyHarnessTests PRIVATE
-        HoroAudioWatchdog HoroEngine::AudioCommands HoroEngine::AudioDsp)
-horo_register_catch_test(HoroAudioRealtimeSafetyHarnessTests LABELS "unit;audio;headless;realtime-safety")
-add_executable(HoroAudioNullTests
-        unit/runtime/audio/NullAudioBackendTests.cpp
-)
-target_compile_features(HoroAudioNullTests PRIVATE cxx_std_20)
-target_link_libraries(HoroAudioNullTests PRIVATE HoroEngine::AudioNull)
-horo_register_catch_test(HoroAudioNullTests LABELS "unit;audio;headless")
 if(HORO_BUILD_AUDIO_SDL3)
     add_executable(HoroAudioSdl3Tests
             unit/runtime/audio/Sdl3AudioBackendTests.cpp
@@ -920,43 +807,6 @@ if(HORO_BUILD_AUDIO_SDL3)
             LABELS "unit;audio;backend"
             PROPERTIES ENVIRONMENT "SDL_AUDIODRIVER=dummy")
 endif()
-add_executable(HoroAudioDspTests
-    unit/runtime/audio/AudioDSPNodeTests.cpp
-    unit/runtime/audio/ResamplerKernelTests.cpp
-    unit/runtime/audio/AudioResamplerTests.cpp
-)
-target_include_directories(HoroAudioDspTests PRIVATE ${PROJECT_SOURCE_DIR}/src/audio/resampling)
-target_compile_features(HoroAudioDspTests PRIVATE cxx_std_20)
-target_link_libraries(HoroAudioDspTests PRIVATE HoroEngine::AudioDsp)
-horo_register_catch_test(HoroAudioDspTests LABELS "unit;audio;headless")
-target_sources(HoroAudioPlaybackPublicHeaderConsumer PRIVATE support/AudioRepeatedPlaybackPublicContract.cpp)
-add_executable(HoroAudioPlaybackTests
-    support/AllocationProbe.cpp
-    unit/runtime/audio/AudioVoicePlaybackTests.cpp
-    unit/runtime/audio/AudioVoiceCapacityExecutionTests.cpp
-    unit/runtime/audio/AudioVoiceVirtualizationTests.cpp
-    unit/runtime/audio/AudioVoicePlaybackTestFixture.h
-    unit/runtime/audio/AudioRepeatedPlaybackTests.cpp
-    unit/runtime/audio/AudioRepeatedPlaybackLifecycleTests.cpp
-    unit/runtime/audio/AudioRepeatedPlaybackTestFixture.h
-    unit/runtime/audio/AudioPlaybackTestSupport.h
-)
-target_include_directories(HoroAudioPlaybackTests PRIVATE ${PROJECT_SOURCE_DIR}/tests/support)
-target_compile_features(HoroAudioPlaybackTests PRIVATE cxx_std_20)
-target_link_libraries(HoroAudioPlaybackTests PRIVATE HoroEngine::AudioPlayback HoroEngine::AudioCommands HoroEngine::AudioNull)
-horo_register_catch_test(HoroAudioPlaybackTests LABELS "unit;audio;headless")
-target_sources(HoroAudioVoiceRenderPublicHeaderConsumer PRIVATE support/AudioVoiceRenderPublicContract.cpp)
-add_executable(HoroAudioVoiceRenderTests
-    support/AllocationProbe.cpp
-    unit/runtime/audio/AudioVoiceRenderRuntimeTests.cpp
-    unit/runtime/audio/AudioVoiceRenderStreamTests.cpp
-    unit/runtime/audio/AudioVoiceRenderNullTests.cpp
-    unit/runtime/audio/AudioVoiceRenderTestFixture.h)
-target_include_directories(HoroAudioVoiceRenderTests PRIVATE ${PROJECT_SOURCE_DIR}/tests/support)
-target_compile_features(HoroAudioVoiceRenderTests PRIVATE cxx_std_20)
-target_link_libraries(HoroAudioVoiceRenderTests PRIVATE HoroEngine::AudioVoiceRender HoroEngine::AudioNull)
-horo_register_catch_test(HoroAudioVoiceRenderTests LABELS "unit;audio;headless;realtime-safety")
-
 add_executable(HoroAudioEditorPreviewTests
     support/AllocationProbe.cpp
     unit/runtime/audio/AudioFrontendTests.cpp
@@ -965,69 +815,26 @@ add_executable(HoroAudioEditorPreviewTests
 target_include_directories(HoroAudioEditorPreviewTests PRIVATE ${PROJECT_SOURCE_DIR}/tests/support)
 target_compile_features(HoroAudioEditorPreviewTests PRIVATE cxx_std_20)
 target_link_libraries(HoroAudioEditorPreviewTests PRIVATE
-    HoroEngine::EditorServices HoroAudioFrontendComposition HoroEngine::AudioNull)
+    HoroEngine::EditorAudioPreview HoroAudioFrontendComposition HoroEngine::AudioNull)
+add_dependencies(HoroAudioEditorPreviewTests HoroEditorAudioPreviewPublicHeaderConsumer)
 horo_register_catch_test(HoroAudioEditorPreviewTests LABELS "unit;audio;editor;headless;lifecycle")
 add_executable(HoroAudioComponentPreviewHostTests
-    unit/editor/AudioComponentPreviewHostTests.cpp
-    "${PROJECT_SOURCE_DIR}/apps/HoroEditor/app/EditorAudioPreviewHost.cpp"
-    "${PROJECT_SOURCE_DIR}/apps/HoroEditor/app/EditorAudioPreviewDecode.cpp"
-    "${PROJECT_SOURCE_DIR}/apps/HoroEditor/app/EditorAudioPreviewPreparation.cpp")
+    unit/editor/AudioComponentPreviewHostTests.cpp)
 target_compile_features(HoroAudioComponentPreviewHostTests PRIVATE cxx_std_20)
-target_include_directories(HoroAudioComponentPreviewHostTests PRIVATE "${PROJECT_SOURCE_DIR}/apps/HoroEditor/app")
-target_link_libraries(HoroAudioComponentPreviewHostTests PRIVATE HoroEngine::EditorServices HoroAudioFrontendComposition
-    HoroEngine::AudioImport HoroEngine::AudioNull)
-if(TARGET HoroAudioSdl3)
-    target_compile_definitions(HoroAudioComponentPreviewHostTests PRIVATE HORO_EDITOR_AUDIO_SDL3=1)
-    target_sources(HoroAudioComponentPreviewHostTests PRIVATE unit/editor/EditorMicrophoneMonitorTests.cpp
-        "${PROJECT_SOURCE_DIR}/apps/HoroEditor/app/EditorMicrophoneMonitor.cpp")
-    target_link_libraries(HoroAudioComponentPreviewHostTests PRIVATE HoroEngine::AudioSdl3)
+target_link_libraries(HoroAudioComponentPreviewHostTests PRIVATE HoroEditorAudioPreviewInternal HoroEngine::AudioNull)
+if(TARGET HoroEditorMicrophoneMonitorInternal)
+    target_sources(HoroAudioComponentPreviewHostTests PRIVATE unit/editor/EditorMicrophoneMonitorTests.cpp)
+    target_link_libraries(HoroAudioComponentPreviewHostTests PRIVATE HoroEditorMicrophoneMonitorInternal)
     horo_register_catch_test(HoroAudioComponentPreviewHostTests LABELS "unit;audio;editor;headless;lifecycle"
         PROPERTIES ENVIRONMENT "SDL_AUDIODRIVER=dummy")
 else()
-    target_compile_definitions(HoroAudioComponentPreviewHostTests PRIVATE HORO_EDITOR_AUDIO_SDL3=0)
     horo_register_catch_test(HoroAudioComponentPreviewHostTests LABELS "unit;audio;editor;headless;lifecycle")
 endif()
 target_sources(HoroAudioFrontendPublicHeaderConsumer PRIVATE support/AudioFrontendPublicContract.cpp)
 target_sources(HoroEditorServicesPublicHeaderConsumer PRIVATE
-        support/AudioEditorDocumentPublicContract.cpp
-        support/WorkspaceReadSourcesPublicContract.cpp
-        support/NavigationBakeWorkspacePublicConsumer.cpp)
-target_sources(HoroAudioDspPublicHeaderConsumer PRIVATE support/CoreStereoSpatialPublicContract.cpp)
-add_executable(HoroCoreAudioDspTests
-    support/AllocationProbe.cpp
-    unit/runtime/audio/CoreAudioDSPNodeTests.cpp
-    unit/runtime/audio/CoreStereoSpatialRendererTests.cpp
-)
-target_include_directories(HoroCoreAudioDspTests PRIVATE ${PROJECT_SOURCE_DIR}/tests/support)
-target_compile_features(HoroCoreAudioDspTests PRIVATE cxx_std_20)
-target_link_libraries(HoroCoreAudioDspTests PRIVATE HoroEngine::AudioDsp)
-horo_register_catch_test(HoroCoreAudioDspTests LABELS "unit;audio;headless")
-add_executable(HoroMixerAllocationFailureWorker
-        unit/runtime/audio/MixerAllocationFailureWorker.cpp
-        support/AllocationProbe.cpp)
-target_include_directories(HoroMixerAllocationFailureWorker PRIVATE ${PROJECT_SOURCE_DIR}/tests/support)
-target_compile_features(HoroMixerAllocationFailureWorker PRIVATE cxx_std_20)
-target_link_libraries(HoroMixerAllocationFailureWorker PRIVATE HoroEngine::AudioMixer Catch2::Catch2)
-if(MSVC)
-    target_compile_definitions(HoroMixerAllocationFailureWorker PRIVATE NOMINMAX)
-    target_link_libraries(HoroMixerAllocationFailureWorker PRIVATE Dbghelp)
-endif()
-target_sources(HoroAudioMixerPublicHeaderConsumer PRIVATE support/MixerSnapshotPublicContract.cpp)
-add_executable(HoroAudioMixerTests
-        unit/runtime/audio/MixerSnapshotRenderTests.cpp
-        unit/runtime/audio/MixerSnapshotTests.cpp
-        unit/runtime/audio/MixerGraphCompilerTests.cpp
-        unit/runtime/audio/MixerGraphRuntimeTests.cpp
-        unit/runtime/audio/MixerRenderPlanTests.cpp
-        unit/runtime/audio/MixerTestFixture.h
-        support/AllocationProbe.cpp)
-target_include_directories(HoroAudioMixerTests PRIVATE ${PROJECT_SOURCE_DIR}/tests/support)
-target_compile_features(HoroAudioMixerTests PRIVATE cxx_std_20)
-target_link_libraries(HoroAudioMixerTests PRIVATE HoroEngine::AudioMixer HoroEngine::Platform Threads::Threads)
-target_compile_definitions(HoroAudioMixerTests PRIVATE
-        HORO_MIXER_ALLOCATION_WORKER="$<TARGET_FILE:HoroMixerAllocationFailureWorker>")
-add_dependencies(HoroAudioMixerTests HoroMixerAllocationFailureWorker)
-horo_register_catch_test(HoroAudioMixerTests LABELS "unit;audio;headless;realtime-safety")
+        support/AudioEditorDocumentPublicContract.cpp)
+target_sources(HoroEditorNavigationBakeWorkspacePublicHeaderConsumer PRIVATE support/NavigationBakeWorkspacePublicConsumer.cpp)
+target_sources(HoroEditorWorkspaceReadSourcesPublicHeaderConsumer PRIVATE support/WorkspaceReadSourcesPublicContract.cpp)
 add_executable(HoroAudioOfflineTests
     support/AllocationProbe.cpp
     unit/runtime/audio/OfflineAudioRenderTests.cpp
@@ -1039,38 +846,6 @@ target_include_directories(HoroAudioOfflineTests PRIVATE ${PROJECT_SOURCE_DIR}/t
 target_compile_features(HoroAudioOfflineTests PRIVATE cxx_std_20)
 target_link_libraries(HoroAudioOfflineTests PRIVATE HoroApplicationAudioExport HoroEngine::Platform)
 horo_register_catch_test(HoroAudioOfflineTests LABELS "unit;audio;headless")
-
-add_executable(HoroAudioResamplerBenchmark EXCLUDE_FROM_ALL benchmarks/audio/ResamplerBenchmark.cpp)
-target_compile_features(HoroAudioResamplerBenchmark PRIVATE cxx_std_20)
-target_link_libraries(HoroAudioResamplerBenchmark PRIVATE HoroEngine::AudioDsp)
-
-add_executable(HoroAudioMemoryTests unit/runtime/audio/AudioMemoryTests.cpp)
-target_compile_features(HoroAudioMemoryTests PRIVATE cxx_std_20)
-target_link_libraries(HoroAudioMemoryTests PRIVATE HoroEngine::AudioMemory)
-horo_register_catch_test(HoroAudioMemoryTests LABELS "unit;audio;headless")
-add_executable(HoroAudioCommandTests
-    unit/runtime/audio/AudioClockTests.cpp
-    unit/runtime/audio/AudioParameterAutomationTests.cpp
-    unit/runtime/audio/AudioCommandTests.cpp
-    unit/runtime/audio/AudioCommandBufferTests.cpp
-    unit/runtime/audio/AudioCommandStagingTests.cpp
-    unit/runtime/audio/AudioEventQueueTests.cpp
-    unit/runtime/audio/AudioFocusPolicyTests.cpp
-    unit/runtime/audio/AudioLifecycleReconcilerTests.cpp
-    unit/runtime/audio/ScheduledAudioCommandBatchTests.cpp
-)
-target_compile_features(HoroAudioCommandTests PRIVATE cxx_std_20)
-target_link_libraries(HoroAudioCommandTests PRIVATE HoroEngine::AudioCommands)
-horo_register_catch_test(HoroAudioCommandTests LABELS "unit;audio;headless")
-add_executable(HoroAudioMetricsTests
-    support/AllocationProbe.cpp
-    unit/runtime/audio/AudioMetricExtractionTests.cpp
-    unit/runtime/audio/AudioMetricsTests.cpp
-)
-target_include_directories(HoroAudioMetricsTests PRIVATE ${PROJECT_SOURCE_DIR}/tests/support)
-target_compile_features(HoroAudioMetricsTests PRIVATE cxx_std_20)
-target_link_libraries(HoroAudioMetricsTests PRIVATE HoroEngine::AudioMetrics)
-horo_register_catch_test(HoroAudioMetricsTests LABELS "unit;audio;headless")
 
 add_executable(HoroCharacterSurfacePublicHeaderConsumer support/CharacterSurfacePublicHeaderConsumer.cpp)
 target_compile_features(HoroCharacterSurfacePublicHeaderConsumer PRIVATE cxx_std_20)
@@ -1085,6 +860,8 @@ target_include_directories(HoroCharacterInputTests PRIVATE ${PROJECT_SOURCE_DIR}
 target_include_directories(HoroCharacterInputTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
 target_link_libraries(HoroCharacterInputTests PRIVATE HoroEngine::CharacterInput)
 horo_register_catch_test(HoroCharacterInputTests LABELS "unit;character;input;headless")
+
+include(cmake/HoroPhysicsCollisionTests.cmake)
 
 add_executable(HoroPhysicsTests
         unit/runtime/physics/PhysicsSurfaceTests.cpp
@@ -1121,29 +898,18 @@ add_executable(HoroPhysicsTests
         unit/runtime/physics/CharacterWorldCommandTests.cpp
         unit/runtime/physics/CanonicalSolverTests.cpp
         unit/runtime/physics/PhysicsActivationTests.cpp
-        unit/runtime/physics/PhysicsBodyDescriptorTests.cpp
         unit/runtime/physics/PhysicsBodyDynamicsTests.cpp
         unit/runtime/physics/PhysicsContinuousCollisionTests.cpp
-        unit/runtime/physics/PhysicsCollisionSchemaTests.cpp
         unit/runtime/physics/PhysicsConstraintDescriptorTests.cpp
-        unit/runtime/physics/PhysicsCompoundCookTests.cpp
-        unit/runtime/physics/PhysicsConvexHullCookTests.cpp
         unit/runtime/physics/PhysicsCollisionCookerTests.cpp
-        unit/runtime/physics/PhysicsTriangleMeshCookTests.cpp
-        unit/runtime/physics/PhysicsHeightFieldCookTests.cpp
-        unit/runtime/physics/PhysicsCookedShapeCacheTests.cpp
-        unit/runtime/physics/PhysicsCookedShapeDescriptorTests.cpp
         unit/runtime/physics/PhysicsDeterminismPolicyTests.cpp
         unit/runtime/physics/PhysicsEventProjectionTests.cpp
         unit/runtime/physics/PhysicsDiagnosticsTests.cpp
         unit/runtime/physics/PhysicsDebugSnapshotTests.cpp
         unit/runtime/physics/PhysicsFoundationQualificationTests.cpp
         unit/runtime/physics/PhysicsHandleRegistryTests.cpp
-        unit/runtime/physics/PhysicsIdentityTests.cpp
         unit/runtime/physics/PhysicsMetricsTests.cpp
-        unit/runtime/physics/PhysicsMaterialAssetTests.cpp
         unit/runtime/physics/PhysicsMassPropertiesTests.cpp
-        unit/runtime/physics/PhysicsPoseTests.cpp
         unit/runtime/physics/PhysicsPropertyFuzzTests.cpp
         unit/runtime/physics/PhysicsQueryTests.cpp
         unit/runtime/physics/PhysicsCapsuleQueryTests.cpp
@@ -1156,10 +922,7 @@ add_executable(HoroPhysicsTests
         unit/runtime/physics/RuntimeSceneBaselinePhysicsTests.cpp
         unit/runtime/physics/PrefabPhysicsStructuralTests.cpp
         unit/runtime/physics/PhysicsSceneContainmentTests.cpp
-        unit/runtime/physics/PhysicsShapeDescriptorTests.cpp
-        unit/runtime/physics/PhysicsStepPolicyTests.cpp
         unit/runtime/physics/PhysicsTransformAuthorityTests.cpp
-        unit/runtime/physics/PhysicsWorldBudgetsTests.cpp
         unit/runtime/physics/PhysicsWorldConstraintMutationTests.cpp
         unit/runtime/physics/PhysicsWorldContainmentTests.cpp
         unit/runtime/physics/PhysicsWorldDescriptorTests.cpp
@@ -1173,6 +936,7 @@ target_include_directories(HoroPhysicsTests PRIVATE ${PROJECT_SOURCE_DIR}/src/ph
 target_compile_definitions(HoroPhysicsTests PRIVATE HORO_TEST_PHYSICS_NATIVE=$<BOOL:${HORO_BUILD_PHYSICS_NATIVE}>)
 target_link_libraries(HoroPhysicsTests PRIVATE HoroEngine::PhysicsTriggerVolumeHost HoroEngine::SceneRuntimeConversion HoroEngine::SceneCook HoroEngine::Physics HoroEngine::PhysicsSceneIntegration HoroEngine::Runtime HoroEngine::Platform)
 target_link_libraries(HoroPhysicsTests PRIVATE HoroCharacterScenePlacementInternal HoroPhysicsSceneHostInternal HoroScenePhysicsHost)
+add_dependencies(HoroPhysicsTests HoroPhysicsCollisionTests)
 horo_register_catch_test(HoroPhysicsTests LABELS "unit;physics;headless")
 
 add_executable(HoroPhysicsStateCodecTests
@@ -1195,8 +959,8 @@ if(WIN32)
     # Only this native qualification target sees the exact non-installed Windows implementation check.
     set(_horo_windows_image_test_headers "${CMAKE_CURRENT_BINARY_DIR}/internal/windows-process-image-test")
     file(MAKE_DIRECTORY "${_horo_windows_image_test_headers}")
-    configure_file("${PROJECT_SOURCE_DIR}/src/platform/process_image/ProcessImageWindowsInternal.h"
-        "${_horo_windows_image_test_headers}/ProcessImageWindowsInternal.h" COPYONLY)
+    horo_forward_build_header("${PROJECT_SOURCE_DIR}/src/platform/process_image/ProcessImageWindowsInternal.h"
+        "${_horo_windows_image_test_headers}/ProcessImageWindowsInternal.h")
     add_executable(HoroProcessImageIdentityChild support/ProcessImageIdentityWindowsChild.cpp)
     target_compile_features(HoroProcessImageIdentityChild PRIVATE cxx_std_20)
     target_link_libraries(HoroProcessImageIdentityChild PRIVATE HoroPlatformProcessImageInternal)
@@ -1221,6 +985,11 @@ add_test(NAME HoroPhysicsStatePublicHeaderConsumer COMMAND HoroPhysicsStatePubli
 set_tests_properties(HoroPhysicsStatePublicHeaderConsumer PROPERTIES LABELS "unit;physics;headless;public_headers")
 
 if(HORO_BUILD_PHYSICS_NATIVE)
+    if(CMAKE_GENERATOR STREQUAL "Ninja")
+        get_target_property(_horo_physics_facts_header HoroPhysicsStateBuildFacts HORO_PHYSICS_STATE_FACTS_HEADER)
+        set_property(SOURCE unit/runtime/physics/PhysicsStateWorldTestSupport.cpp
+            APPEND PROPERTY OBJECT_DEPENDS "${_horo_physics_facts_header}")
+    endif()
     add_executable(HoroPhysicsStateWorldTests
         support/AllocationProbe.cpp
         unit/runtime/physics/PhysicsStateWorldTestSupport.cpp
@@ -1316,37 +1085,19 @@ target_compile_features(HoroPrefabAIPublicHeaderConsumer PRIVATE cxx_std_20)
 target_link_libraries(HoroPrefabAIPublicHeaderConsumer PRIVATE HoroEngine::AISceneIntegration)
 add_test(NAME HoroPrefabAIPublicHeaderConsumer COMMAND HoroPrefabAIPublicHeaderConsumer)
 
+include(cmake/HoroAICoreTests.cmake)
+
 add_executable(HoroAITests
         support/AllocationProbe.cpp
-        unit/runtime/ai/AICanonicalStateTests.cpp
-        unit/runtime/ai/AIIdentityTests.cpp
         unit/runtime/ai/AISceneActivationTests.cpp
         unit/runtime/ai/AISceneDecisionReservationTests.cpp
         unit/runtime/ai/DecisionGraphSceneReservationTests.cpp
         unit/runtime/ai/AISceneRestoreTests.cpp
         unit/runtime/ai/AISaveCaptureTests.cpp
-        unit/runtime/ai/AISceneComponentsTests.cpp
-        unit/runtime/ai/AITaskLifecycleTests.cpp
-        unit/runtime/ai/BehaviorTreeTests.cpp
-        unit/runtime/ai/BehaviorTreeRuntimeTests.cpp
-        unit/runtime/ai/BehaviorTreeLifecycleTests.cpp
-        unit/runtime/ai/BehaviorTreeAsyncTests.cpp
-        unit/runtime/ai/BlackboardInstanceTests.cpp
-        unit/runtime/ai/BlackboardSchemaTests.cpp
-        unit/runtime/ai/DecisionAssetValidationTests.cpp
-        unit/runtime/ai/DecisionWakePolicyTests.cpp
-        unit/runtime/ai/StateMachineTests.cpp
-        unit/runtime/ai/SymbolicPlanningTests.cpp
-        unit/runtime/ai/LocalLearnedPolicyTests.cpp
-        unit/runtime/ai/NpcDialogueTests.cpp
-        unit/runtime/ai/EnvironmentQuerySchemaTests.cpp
         unit/runtime/ai/EnvironmentQueryContextTests.cpp
         unit/runtime/ai/EnvironmentQueryExecutionTests.cpp
         unit/runtime/ai/EnvironmentQueryQualificationTests.cpp
         unit/runtime/ai/AiReducedPopulationTests.cpp
-        unit/runtime/ai/NullAIRuntimeTests.cpp
-        unit/runtime/ai/PerceptionDescriptorRegistryTests.cpp
-        unit/runtime/ai/PerceptionSenseProviderTests.cpp
         unit/runtime/ai/PerceptionSenseSceneTests.cpp
         unit/runtime/ai/PerceptionEventRoutingTests.cpp
         unit/runtime/ai/PerceptionFilteringTests.cpp
@@ -1370,8 +1121,8 @@ horo_register_catch_test(HoroAITaskSchedulerTests LABELS "unit;ai;headless")
 # Stage the exact header closure into a non-installed build interface; never expose a src root or add a public test hook.
 set(horo_ai_qualification_internal_dir "${CMAKE_CURRENT_BINARY_DIR}/internal/ai-foundation-qualification")
 file(MAKE_DIRECTORY "${horo_ai_qualification_internal_dir}")
-configure_file("${PROJECT_SOURCE_DIR}/src/runtime/ai/integration/AISceneRuntimeDetail.h"
-        "${horo_ai_qualification_internal_dir}/AISceneRuntimeDetail.h" COPYONLY)
+horo_forward_build_header("${PROJECT_SOURCE_DIR}/src/runtime/ai/integration/AISceneRuntimeDetail.h"
+        "${horo_ai_qualification_internal_dir}/AISceneRuntimeDetail.h")
 add_library(HoroAISceneQualificationInternal INTERFACE)
 target_include_directories(HoroAISceneQualificationInternal INTERFACE
         "$<BUILD_INTERFACE:${horo_ai_qualification_internal_dir}>")
@@ -1428,61 +1179,17 @@ target_include_directories(HoroAnimationPreviewTests PRIVATE ${PROJECT_SOURCE_DI
 target_link_libraries(HoroAnimationPreviewTests PRIVATE HoroEngine::AnimationEditorModel)
 horo_register_catch_test(HoroAnimationPreviewTests LABELS "unit;animation;editor;headless")
 
-add_executable(HoroAnimationDocumentTests
-    support/AllocationProbe.cpp
-    unit/editor/AnimationGraphDocumentTests.cpp)
-target_compile_features(HoroAnimationDocumentTests PRIVATE cxx_std_20)
-target_include_directories(HoroAnimationDocumentTests PRIVATE ${PROJECT_SOURCE_DIR}/tests/support)
-target_link_libraries(HoroAnimationDocumentTests PRIVATE HoroEngine::EditorServices)
-horo_register_catch_test(HoroAnimationDocumentTests LABELS "unit;animation;editor;headless")
+include(cmake/HoroEditorAnimationDocumentTests.cmake)
 
 add_executable(HoroBlackboardSchemaDocumentTests unit/editor/BlackboardSchemaDocumentTests.cpp)
 target_compile_features(HoroBlackboardSchemaDocumentTests PRIVATE cxx_std_20)
-target_link_libraries(HoroBlackboardSchemaDocumentTests PRIVATE HoroEngine::EditorServices)
+target_link_libraries(HoroBlackboardSchemaDocumentTests PRIVATE
+    HoroEngine::EditorBlackboardDocument HoroEngine::EditorSourceDocuments HoroEngine::ProjectMutationGuard
+    HoroEngine::AssetCatalog HoroEngine::AssetSourcePublication HoroEngine::PlatformFileStorage)
+add_dependencies(HoroBlackboardSchemaDocumentTests HoroEditorBlackboardDocumentPublicHeaderConsumer)
 horo_register_catch_test(HoroBlackboardSchemaDocumentTests LABELS "unit;ai;editor;headless")
 
-# Separate allocation harness: the API suite has its own operator new counter.
-add_executable(HoroAnimationGraphValueAllocationTests
-        support/AllocationProbe.cpp
-        unit/runtime/animation/AnimationGraphValueAllocationTests.cpp)
-target_compile_features(HoroAnimationGraphValueAllocationTests PRIVATE cxx_std_20)
-target_link_libraries(HoroAnimationGraphValueAllocationTests PRIVATE
-        HoroEngine::AnimationRuntime HoroEngine::AnimationApi HoroEngine::AnimationGraphSourceCodec)
-horo_register_catch_test(HoroAnimationGraphValueAllocationTests LABELS "unit;animation;headless;allocation")
-
-add_executable(HoroAnimationApiTests
-        unit/runtime/animation/AnimationActionTests.cpp
-        unit/runtime/animation/AnimationActionNotifyTests.cpp
-        unit/runtime/animation/AnimationClipEventTests.cpp
-        unit/runtime/animation/AnimationClipNotifyTests.cpp
-        unit/runtime/animation/AnimationSyncNotifyTests.cpp
-        unit/runtime/animation/AnimationSequenceTests.cpp
-        unit/runtime/animation/AnimationBlendTreeTests.cpp
-        unit/runtime/animation/AnimationSyncGroupTests.cpp
-        unit/runtime/animation/AnimationStateMachineTests.cpp
-        unit/runtime/animation/AnimationStateGraphInstanceTests.cpp
-        unit/runtime/animation/AnimationStateGraphCompilerTests.cpp
-        unit/runtime/animation/AnimationGraphTests.cpp
-        unit/runtime/animation/AnimationGraphBindingTests.cpp
-        unit/runtime/animation/AnimationGraphInstanceTests.cpp
-        unit/runtime/animation/AnimationGraphCookedProgramTests.cpp
-        unit/runtime/animation/AnimationClipSceneProgramTests.cpp
-        unit/runtime/animation/AnimationGraphSceneCommitTests.cpp
-        unit/runtime/animation/AnimationPoseCompositionTests.cpp
-        unit/runtime/animation/AnimationParameterTests.cpp
-        unit/runtime/animation/AnimationGraphSourceTests.cpp
-        unit/runtime/animation/AnimationCompressionTests.cpp
-        unit/runtime/animation/AnimationClipTests.cpp
-        unit/runtime/animation/AnimationComponentTests.cpp
-        unit/runtime/animation/AnimationIdentityTests.cpp
-        unit/runtime/animation/PoseStorageTests.cpp
-        unit/runtime/animation/SkeletonAssetTests.cpp
-        unit/runtime/animation/SkeletalMeshSkinningTests.cpp
-)
-target_compile_features(HoroAnimationApiTests PRIVATE cxx_std_20)
-target_link_libraries(HoroAnimationApiTests PRIVATE HoroEngine::AnimationRuntime HoroEngine::AnimationApi HoroEngine::AnimationGraphSourceCodec nlohmann_json::nlohmann_json)
-target_link_libraries(HoroAnimationApiTests PRIVATE HoroAnimationStateMachineInternal HoroAnimationGraphCommitInternal HoroAnimationClipProgramInternal)
-horo_register_catch_test(HoroAnimationApiTests LABELS "unit;animation;headless")
+include(cmake/HoroAnimationCoreTests.cmake)
 
 add_executable(HoroAnimationHostIdentityTests
         support/AllocationProbe.cpp
@@ -1492,29 +1199,12 @@ target_include_directories(HoroAnimationHostIdentityTests PRIVATE ${CMAKE_CURREN
 target_link_libraries(HoroAnimationHostIdentityTests PRIVATE HoroAnimationHostIdentityInternal Threads::Threads)
 horo_register_catch_test(HoroAnimationHostIdentityTests LABELS "unit;animation;headless;host")
 
-add_executable(HoroAnimationCookedAssetTests
-        unit/runtime/animation/AnimationCookedPayloadTests.cpp)
-target_compile_features(HoroAnimationCookedAssetTests PRIVATE cxx_std_20)
-target_link_libraries(HoroAnimationCookedAssetTests PRIVATE
-        HoroEngine::AnimationCookedAssets HoroEngine::AnimationRuntime
-        HoroEngine::AnimationGraphSourceCodec nlohmann_json::nlohmann_json)
-horo_register_catch_test(HoroAnimationCookedAssetTests LABELS "unit;animation;assets;headless")
-
 add_executable(HoroSceneAnimationRuntimeBindingTests
         unit/runtime/animation/SceneAnimationRuntimeBindingTests.cpp)
 target_compile_features(HoroSceneAnimationRuntimeBindingTests PRIVATE cxx_std_20)
 target_link_libraries(HoroSceneAnimationRuntimeBindingTests PRIVATE
         HoroEngine::AnimationSceneIntegration HoroEngine::Runtime HoroEngine::Foundation HoroEngine::Platform Threads::Threads)
 horo_register_catch_test(HoroSceneAnimationRuntimeBindingTests LABELS "unit;animation;scene;headless")
-
-add_executable(HoroAnimationAssetSourceTests
-        unit/runtime/animation/AnimationAssetSourceTests.cpp)
-target_compile_features(HoroAnimationAssetSourceTests PRIVATE cxx_std_20)
-target_include_directories(HoroAnimationAssetSourceTests PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}/support ${CMAKE_CURRENT_SOURCE_DIR}/unit/runtime/animation)
-target_link_libraries(HoroAnimationAssetSourceTests PRIVATE
-        HoroEngine::AnimationAssetSourceCodec HoroEngine::AnimationRuntime HoroEngine::AnimationGraphSourceCodec nlohmann_json::nlohmann_json)
-horo_register_catch_test(HoroAnimationAssetSourceTests LABELS "unit;animation;source;headless")
 
 add_executable(HoroAnimationAssetCookTests
         unit/runtime/animation/AnimationAssetCookTests.cpp)
@@ -1685,8 +1375,8 @@ target_compile_features(HoroGameplayVfxPipelineTests PRIVATE cxx_std_20)
 target_include_directories(HoroGameplayVfxPipelineTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/helpers)
 set(HORO_GAMEPLAY_VFX_LUA_TEST_HEADERS "${CMAKE_CURRENT_BINARY_DIR}/gameplay_vfx_lua_test_headers")
 file(MAKE_DIRECTORY "${HORO_GAMEPLAY_VFX_LUA_TEST_HEADERS}")
-configure_file("${PROJECT_SOURCE_DIR}/src/gameplay/lua/LuaVfxBinding.h"
-        "${HORO_GAMEPLAY_VFX_LUA_TEST_HEADERS}/LuaVfxBinding.h" COPYONLY)
+horo_forward_build_header("${PROJECT_SOURCE_DIR}/src/gameplay/lua/LuaVfxBinding.h"
+        "${HORO_GAMEPLAY_VFX_LUA_TEST_HEADERS}/LuaVfxBinding.h")
 add_library(HoroGameplayVfxLuaTestInternal INTERFACE)
 target_include_directories(HoroGameplayVfxLuaTestInternal INTERFACE "${HORO_GAMEPLAY_VFX_LUA_TEST_HEADERS}")
 target_link_libraries(HoroGameplayVfxLuaTestInternal INTERFACE HoroEngine::GameplayLua HoroThirdParty::Lua)
@@ -1706,8 +1396,8 @@ if(HORO_BUILD_PHYSICS_NATIVE)
     # Stage that exact header rather than introducing another source-directory include.
     set(HORO_GAMEPLAY_VFX_COOK_TEST_HEADERS "${CMAKE_CURRENT_BINARY_DIR}/gameplay_vfx_cook_test_headers")
     file(MAKE_DIRECTORY "${HORO_GAMEPLAY_VFX_COOK_TEST_HEADERS}")
-    configure_file("${PROJECT_SOURCE_DIR}/src/runtime/assets/cooker/builtin/HeadlessMeshCooker.h"
-            "${HORO_GAMEPLAY_VFX_COOK_TEST_HEADERS}/HeadlessMeshCooker.h" COPYONLY)
+    horo_forward_build_header("${PROJECT_SOURCE_DIR}/src/runtime/assets/cooker/builtin/HeadlessMeshCooker.h"
+            "${HORO_GAMEPLAY_VFX_COOK_TEST_HEADERS}/HeadlessMeshCooker.h")
     add_library(HoroGameplayVfxCookTestInternal INTERFACE)
     target_include_directories(HoroGameplayVfxCookTestInternal INTERFACE "${HORO_GAMEPLAY_VFX_COOK_TEST_HEADERS}")
     target_link_libraries(HoroGameplayVfxCookTestInternal INTERFACE HoroEngine::Assets)
@@ -1868,7 +1558,8 @@ add_executable(HoroCinematicPropertyIntegrationTests
 )
 target_compile_features(HoroCinematicPropertyIntegrationTests PRIVATE cxx_std_20)
 target_include_directories(HoroCinematicPropertyIntegrationTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(HoroCinematicPropertyIntegrationTests PRIVATE HoroEngine::EditorServices)
+target_link_libraries(HoroCinematicPropertyIntegrationTests
+    PRIVATE HoroEngine::EditorCinematicPropertyBindings HoroCinematicSequenceAsset HoroEngine::SceneModel)
 horo_register_catch_test(HoroCinematicPropertyIntegrationTests LABELS "unit;cinematic;editor;headless")
 add_executable(HoroCameraCutRuntimeTests
         support/AllocationProbe.cpp
@@ -1877,7 +1568,7 @@ add_executable(HoroCameraCutRuntimeTests
 )
 target_compile_features(HoroCameraCutRuntimeTests PRIVATE cxx_std_20)
 target_include_directories(HoroCameraCutRuntimeTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(HoroCameraCutRuntimeTests PRIVATE HoroEngine::CinematicCameraRuntime HoroEngine::SceneRenderExtraction)
+target_link_libraries(HoroCameraCutRuntimeTests PRIVATE HoroEngine::CinematicCameraRuntime HoroEngine::WorldRenderOrigin)
 horo_register_catch_test(HoroCameraCutRuntimeTests LABELS "unit;cinematic;camera;headless")
 add_executable(HoroCameraCutPublicHeaderConsumer support/CameraCutPublicHeaderConsumer.cpp)
 target_compile_features(HoroCameraCutPublicHeaderConsumer PRIVATE cxx_std_20)
@@ -1903,7 +1594,7 @@ set_tests_properties(HoroNavMeshAssetPublicHeaderConsumer PROPERTIES LABELS "uni
 
 add_executable(HoroNavigationContentPublicConsumer support/NavigationContentPublicConsumer.cpp)
 target_compile_features(HoroNavigationContentPublicConsumer PRIVATE cxx_std_20)
-target_link_libraries(HoroNavigationContentPublicConsumer PRIVATE HoroEngine::NavigationContentIntegration)
+target_link_libraries(HoroNavigationContentPublicConsumer PRIVATE HoroEngine::NavigationContentAdmission)
 add_test(NAME HoroNavigationContentPublicConsumer COMMAND HoroNavigationContentPublicConsumer)
 set_tests_properties(HoroNavigationContentPublicConsumer PROPERTIES LABELS "unit;navigation;headless;public_headers")
 
@@ -1920,33 +1611,10 @@ endif()
 add_executable(HoroNavigationReleasePolicyTests unit/application/navigation/NavigationReleasePolicyTests.cpp)
 target_compile_features(HoroNavigationReleasePolicyTests PRIVATE cxx_std_20)
 target_include_directories(HoroNavigationReleasePolicyTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
-target_link_libraries(HoroNavigationReleasePolicyTests PRIVATE HoroEngine::NavigationContentIntegration HoroEngine::Platform HoroEngine::UpdateDownload nlohmann_json::nlohmann_json miniz)
+target_link_libraries(HoroNavigationReleasePolicyTests PRIVATE HoroEngine::NavigationContentIntegration HoroEngine::AssetCore HoroEngine::Platform HoroEngine::UpdateDownload nlohmann_json::nlohmann_json miniz)
 horo_register_catch_test(HoroNavigationReleasePolicyTests LABELS "unit;navigation;headless;content;package")
 
-add_executable(HoroNavigationApiTests
-        support/navigation/DeterministicNavigationProvider.cpp
-        unit/runtime/navigation/NavMeshDataTests.cpp
-        unit/runtime/navigation/NavigationAreaRegistryTests.cpp
-        unit/runtime/navigation/NavigationAgentProfileTests.cpp
-        unit/runtime/navigation/NavigationBakeInputTests.cpp
-        unit/runtime/navigation/NavigationBakeScopeTests.cpp
-        unit/runtime/navigation/NavigationBakeEmptyInputTests.cpp
-        unit/runtime/navigation/NavigationTileDependenciesTests.cpp
-        unit/runtime/navigation/NavigationCapabilitiesTests.cpp
-        unit/runtime/navigation/NavigationIdentityTests.cpp
-        unit/runtime/navigation/NavigationLinkValidationTests.cpp
-        unit/runtime/navigation/NavigationLinkValidationGenerationTests.cpp
-        unit/runtime/navigation/NavigationOutcomesTests.cpp
-        unit/runtime/navigation/NavigationProjectProfileTests.cpp
-        unit/runtime/navigation/NavigationProviderTests.cpp
-        unit/runtime/navigation/NavigationSourceGeometryTests.cpp
-        unit/runtime/navigation/NavigationDataSerializationTests.cpp
-        unit/runtime/navigation/NavigationDefinitionTests.cpp
-)
-target_compile_features(HoroNavigationApiTests PRIVATE cxx_std_20)
-target_include_directories(HoroNavigationApiTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
-target_link_libraries(HoroNavigationApiTests PRIVATE HoroEngine::NavigationApi HoroEngine::NavigationNull)
-horo_register_catch_test(HoroNavigationApiTests LABELS "unit;navigation;headless")
+include(cmake/HoroNavigationRuntimeTests.cmake)
 
 add_executable(HoroNavigationDataQualificationTests
         unit/runtime/navigation/NavigationDataQualificationTests.cpp
@@ -1959,46 +1627,6 @@ target_compile_definitions(HoroNavigationDataQualificationTests PRIVATE
 target_include_directories(HoroNavigationDataQualificationTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
 target_link_libraries(HoroNavigationDataQualificationTests PRIVATE HoroEngine::NavigationApi HoroEngine::PrefabSceneExpansion)
 horo_register_catch_test(HoroNavigationDataQualificationTests LABELS "unit;navigation;headless;qualification")
-
-add_executable(HoroNavigationRuntimeTests
-        support/AllocationProbe.cpp
-        unit/runtime/navigation/NavigationBakeJobsTests.cpp
-        unit/runtime/navigation/NavigationBakeValidationJobsTests.cpp
-        unit/runtime/navigation/NavigationCrowdOverloadTests.cpp
-        unit/runtime/navigation/NavigationCrowdRelevanceTests.cpp
-        unit/runtime/navigation/NavigationCrowdSnapshotTests.cpp
-        unit/runtime/navigation/NavigationDynamicRegistryTests.cpp
-        unit/runtime/navigation/NavigationObstacleOverlayTests.cpp
-        unit/runtime/navigation/NavigationAgentRegistryTests.cpp
-        unit/runtime/navigation/NavigationMovementTests.cpp
-        unit/runtime/navigation/NavigationVelocityPipelineTests.cpp
-        unit/runtime/navigation/NavigationPathPolicyTests.cpp
-        unit/runtime/navigation/NavigationFoundationQualificationTests.cpp
-        unit/runtime/navigation/NavigationCoordinatorTests.cpp
-        unit/runtime/navigation/NavigationCoordinatorOwnerBudgetTests.cpp
-        unit/runtime/navigation/NavigationRuntimeQueuesTests.cpp
-        unit/runtime/navigation/NavigationRuntimeRebuildJobsTests.cpp
-        unit/runtime/navigation/NavigationWorldLifecycleTests.cpp
-)
-target_compile_features(HoroNavigationRuntimeTests PRIVATE cxx_std_20)
-target_include_directories(HoroNavigationRuntimeTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
-target_link_libraries(HoroNavigationRuntimeTests PRIVATE HoroEngine::NavigationRuntime HoroEngine::NavigationCrowdDeterministic)
-horo_register_catch_test(HoroNavigationRuntimeTests LABELS "unit;navigation;headless;lifecycle")
-
-add_executable(HoroNavigationTraversalReservationsTests unit/runtime/navigation/NavigationTraversalReservationsTests.cpp)
-target_include_directories(HoroNavigationTraversalReservationsTests PRIVATE
-        "${PROJECT_SOURCE_DIR}/src/runtime/navigation/runtime"
-        "${CMAKE_CURRENT_SOURCE_DIR}/support")
-target_link_libraries(HoroNavigationTraversalReservationsTests PRIVATE HoroEngine::NavigationRuntime)
-horo_register_catch_test(HoroNavigationTraversalReservationsTests LABELS "unit;navigation;headless;lifecycle")
-
-# Dedicated non-installed white-box test boundary for the private transport primitive.
-add_executable(HoroNavigationTransportReservationTests unit/runtime/navigation/NavigationTransportReservationTests.cpp)
-target_include_directories(HoroNavigationTransportReservationTests PRIVATE
-        "${PROJECT_SOURCE_DIR}/src/runtime/navigation/runtime"
-        "${CMAKE_CURRENT_SOURCE_DIR}/support")
-target_link_libraries(HoroNavigationTransportReservationTests PRIVATE HoroEngine::NavigationRuntime)
-horo_register_catch_test(HoroNavigationTransportReservationTests LABELS "unit;navigation;headless;concurrency;ci-windows")
 
 add_executable(HoroNavigationCharacterAdapterTests unit/runtime/navigation/NavigationCharacterAdapterTests.cpp)
 target_include_directories(HoroNavigationCharacterAdapterTests PRIVATE
@@ -2042,10 +1670,6 @@ add_executable(HoroNavigationCharacterAdapterPublicConsumer support/NavigationCh
 target_link_libraries(HoroNavigationCharacterAdapterPublicConsumer PRIVATE HoroEngine::NavigationCharacterIntegration)
 add_test(NAME HoroNavigationCharacterAdapterPublicConsumer COMMAND HoroNavigationCharacterAdapterPublicConsumer)
 
-add_executable(HoroNavigationCoordinatorPublicConsumer support/NavigationCoordinatorPublicConsumer.cpp)
-target_link_libraries(HoroNavigationCoordinatorPublicConsumer PRIVATE HoroEngine::NavigationRuntime HoroEngine::NavigationCrowdDeterministic)
-add_test(NAME HoroNavigationCoordinatorPublicConsumer COMMAND HoroNavigationCoordinatorPublicConsumer)
-
 add_executable(HoroNavigationSceneAgentLifecyclePublicConsumer support/NavigationSceneAgentLifecyclePublicConsumer.cpp)
 target_link_libraries(HoroNavigationSceneAgentLifecyclePublicConsumer PRIVATE HoroEngine::NavigationSceneIntegration)
 add_test(NAME HoroNavigationSceneAgentLifecyclePublicConsumer COMMAND HoroNavigationSceneAgentLifecyclePublicConsumer)
@@ -2076,7 +1700,8 @@ if(HORO_BUILD_NAVIGATION_RECAST_DETOUR)
             unit/application/navigation/NavigationBakePublicationTests.cpp)
     target_compile_features(HoroNavigationBakeServiceTests PRIVATE cxx_std_20)
     target_include_directories(HoroNavigationBakeServiceTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
-    target_link_libraries(HoroNavigationBakeServiceTests PRIVATE HoroEngine::NavigationBakeService HoroEngine::NavigationRecastDetour)
+    target_link_libraries(HoroNavigationBakeServiceTests PRIVATE HoroEngine::NavigationBakeService
+            HoroEngine::NavigationRecastDetour HoroEngine::Platform)
     horo_register_catch_test(HoroNavigationBakeServiceTests LABELS "unit;navigation;headless;cook")
     add_executable(HoroNavigationRecastDetourTests
             unit/runtime/navigation/NavigationCoordinatorProviderTests.cpp
@@ -2103,7 +1728,7 @@ if(HORO_BUILD_NAVIGATION_RECAST_DETOUR)
     target_compile_features(HoroNavigationBakeAdapterTests PRIVATE cxx_std_20)
     target_include_directories(HoroNavigationBakeAdapterTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
     target_link_libraries(HoroNavigationBakeAdapterTests PRIVATE Catch2::Catch2WithMain
-            HoroEngine::NavigationBakeAutomation HoroEngine::NavigationRecastDetour HoroEngine::PlatformProjectReadFiles
+            HoroEngine::NavigationBakeAutomation HoroEngine::NavigationRecastDetour HoroEngine::PlatformProjectReadFiles HoroEngine::Platform
             HoroEngine::CliNavigationAdapters HoroEngine::McpNavigationAdapters)
     horo_register_catch_test(HoroNavigationBakeAdapterTests LABELS "unit;navigation;headless;ci-windows;sonar-coverage;native")
 
@@ -2119,23 +1744,19 @@ if(HORO_BUILD_NAVIGATION_RECAST_DETOUR)
     add_dependencies(HoroNavigationNativeCliTests horo-engine)
     horo_register_catch_test(HoroNavigationNativeCliTests LABELS "unit;navigation;cli;integration;headless;ci-windows;sonar-coverage")
 
-    add_executable(HoroEditorNavigationBakeHostTests
-            unit/editor/NavigationBakeWorkspaceTests.cpp
-            unit/editor/NavigationViewportSnapshotTests.cpp
-            "${PROJECT_SOURCE_DIR}/apps/HoroEditor/app/EditorNavigationBakeHost.cpp")
+    add_executable(HoroEditorNavigationBakeHostTests unit/editor/NavigationBakeWorkspaceTests.cpp)
     target_compile_features(HoroEditorNavigationBakeHostTests PRIVATE cxx_std_20)
-    target_include_directories(HoroEditorNavigationBakeHostTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support
-            "${PROJECT_SOURCE_DIR}/apps/HoroEditor/app")
-    target_link_libraries(HoroEditorNavigationBakeHostTests PRIVATE Catch2::Catch2WithMain HoroEngine::EditorServices
-            HoroNativeNavigationBakeHost HoroEngine::NavigationRecastDetour HoroEngine::PlatformProjectIo
-            HoroEngine::PlatformProjectReadFiles)
+    target_include_directories(HoroEditorNavigationBakeHostTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
+    target_link_libraries(HoroEditorNavigationBakeHostTests PRIVATE Catch2::Catch2WithMain HoroEditorNavigationBakeHostInternal
+            HoroEngine::NavigationRecastDetour HoroEngine::PlatformProjectReadFiles)
+    add_dependencies(HoroEditorNavigationBakeHostTests HoroEditorNavigationBakeWorkspacePublicHeaderConsumer)
     horo_register_catch_test(HoroEditorNavigationBakeHostTests LABELS "unit;editor;navigation;headless;ci-windows;sonar-coverage;native")
 
     add_executable(HoroNavigationBakeApplicationTests unit/application/navigation/NavigationBakeApplicationTests.cpp)
     target_compile_features(HoroNavigationBakeApplicationTests PRIVATE cxx_std_20)
     target_include_directories(HoroNavigationBakeApplicationTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
     target_link_libraries(HoroNavigationBakeApplicationTests PRIVATE Catch2::Catch2WithMain
-            HoroEngine::NavigationBakeAutomation HoroEngine::NavigationRecastDetour HoroEngine::PlatformProjectReadFiles)
+            HoroEngine::NavigationBakeAutomation HoroEngine::NavigationRecastDetour HoroEngine::PlatformProjectReadFiles HoroEngine::Platform)
     horo_register_catch_test(HoroNavigationBakeApplicationTests LABELS "unit;navigation;headless;ci-windows;sonar-coverage;native")
 
     add_executable(HoroNavigationProjectBakeInputNativeTests unit/application/navigation/NavigationProjectBakeInputNativeTests.cpp
@@ -2144,7 +1765,7 @@ if(HORO_BUILD_NAVIGATION_RECAST_DETOUR)
     target_include_directories(HoroNavigationProjectBakeInputNativeTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
     target_link_libraries(HoroNavigationProjectBakeInputNativeTests PRIVATE Catch2::Catch2WithMain
             HoroEngine::NavigationBakeAutomation HoroEngine::NavigationBakeService HoroEngine::NavigationAssetSceneIntegration
-            HoroEngine::NavigationRecastDetour HoroEngine::PlatformProjectReadFiles)
+            HoroEngine::NavigationRecastDetour HoroEngine::PlatformProjectReadFiles HoroEngine::Platform)
     horo_register_catch_test(HoroNavigationProjectBakeInputNativeTests LABELS "unit;navigation;headless;ci-windows;sonar-coverage;native")
 
     add_executable(HoroNavigationNativeContentTests unit/application/navigation/NavigationNativeContentTests.cpp)
@@ -2158,7 +1779,8 @@ if(HORO_BUILD_NAVIGATION_RECAST_DETOUR)
         unit/runtime/navigation/NavigationScopedAssetLoadingTests.cpp)
     target_compile_features(HoroNavigationAssetLoadingTests PRIVATE cxx_std_20)
     target_include_directories(HoroNavigationAssetLoadingTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
-    target_link_libraries(HoroNavigationAssetLoadingTests PRIVATE HoroEngine::NavigationAssetSceneIntegration HoroEngine::NavigationBakeService HoroEngine::NavigationRecastDetour)
+    target_link_libraries(HoroNavigationAssetLoadingTests PRIVATE HoroEngine::NavigationAssetSceneIntegration
+            HoroEngine::NavigationBakeService HoroEngine::NavigationRecastDetour HoroEngine::Platform)
     horo_register_catch_test(HoroNavigationAssetLoadingTests LABELS "unit;navigation;headless;assets;lifecycle;provider")
     add_executable(HoroNavigationAssetDataQualificationTests
             unit/runtime/navigation/NavigationAssetDataQualificationTests.cpp
@@ -2183,14 +1805,10 @@ else()
     horo_register_catch_test(HoroNavigationCrowdOmittedTests LABELS "unit;navigation;headless;provider")
 endif()
 
+include(cmake/HoroXRRuntimeTests.cmake)
 add_executable(HoroXRApiTests
         support/AllocationProbe.cpp
-        unit/runtime/xr/XRApiContractTests.cpp
-        unit/runtime/xr/XRLoaderPreflightTests.cpp
-        unit/runtime/xr/XRSpacePoseTests.cpp
-        unit/runtime/xr/XRHandTrackingTests.cpp
         unit/runtime/xr/XRLightProjectionTests.cpp
-        unit/runtime/xr/XRTrackingSnapshotTests.cpp
         unit/runtime/xr/XRViewRenderPlanTests.cpp
 )
 target_compile_features(HoroXRApiTests PRIVATE cxx_std_20)
@@ -2198,33 +1816,13 @@ target_include_directories(HoroXRApiTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(HoroXRApiTests PRIVATE HoroEngine::XRApi)
 horo_register_catch_test(HoroXRApiTests LABELS "unit;xr;headless")
 
-add_executable(HoroXRRuntimeTests
-        support/AllocationProbe.cpp
-        unit/runtime/xr/XRProjectSettingsTests.cpp
-        unit/runtime/xr/XRFeatureNegotiationTests.cpp
-        unit/runtime/xr/XRFakeRuntimeTests.cpp
-        unit/runtime/xr/XRFakeRuntimeHostCompositionTests.cpp
-        unit/runtime/xr/XRFakeRuntimeSuppliedStepTests.cpp
-        unit/runtime/xr/XRFrameLifecycleTests.cpp
-        unit/runtime/xr/XRSessionLifecycleTests.cpp
-        unit/runtime/xr/XRSpatialAnchorsTests.cpp
-        unit/runtime/xr/XRTrackingPublicationTests.cpp
-)
-target_compile_features(HoroXRRuntimeTests PRIVATE cxx_std_20)
-target_include_directories(HoroXRRuntimeTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(HoroXRRuntimeTests PRIVATE HoroEngine::XRRuntime HoroXRRuntimeHostInterface)
-horo_register_catch_test(HoroXRRuntimeTests LABELS "unit;xr;headless;lifecycle")
-
 add_executable(HoroXRAnchorPersistenceTests unit/runtime/xr/XRAnchorPersistenceTests.cpp)
 target_compile_features(HoroXRAnchorPersistenceTests PRIVATE cxx_std_20)
 target_include_directories(HoroXRAnchorPersistenceTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(HoroXRAnchorPersistenceTests PRIVATE HoroEngine::XRAnchorSaveIntegration)
 horo_register_catch_test(HoroXRAnchorPersistenceTests LABELS "unit;xr;headless;save;ci-windows")
 
-target_sources(HoroXRApiPublicHeaderConsumer PRIVATE public_headers/XRHandTrackingConsumer.cpp)
-add_library(HoroXRFakeRuntimeHostCompositionConsumer OBJECT public_headers/XRFakeRuntimeHostCompositionConsumer.cpp)
-target_compile_features(HoroXRFakeRuntimeHostCompositionConsumer PRIVATE cxx_std_20)
-target_link_libraries(HoroXRFakeRuntimeHostCompositionConsumer PRIVATE HoroXRRuntimeHostInterface)
+add_dependencies(HoroXRApiTests HoroXRApiPublicHeaderConsumer)
 
 add_executable(HoroXRSimulatorTests
         support/AllocationProbe.cpp
@@ -2266,12 +1864,13 @@ target_link_libraries(HoroXRSimulatorWorkflowConsumer PRIVATE HoroXRSimulatorPro
 add_dependencies(HoroXRSimulatorWorkflowTests HoroXRSimulatorWorkflowConsumer)
 add_library(HoroEditorDocumentInternalConsumer OBJECT public_headers/EditorDocumentInternalConsumer.cpp)
 target_compile_features(HoroEditorDocumentInternalConsumer PRIVATE cxx_std_20)
-target_link_libraries(HoroEditorDocumentInternalConsumer PRIVATE HoroEditorDocumentInternal)
+target_link_libraries(HoroEditorDocumentInternalConsumer PRIVATE HoroEngine::EditorSceneRuntimeConversion)
 add_dependencies(HoroXRSimulatorWorkflowTests HoroEditorDocumentInternalConsumer)
 target_include_directories(HoroXRSimulatorWorkflowTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(HoroXRSimulatorWorkflowTests PRIVATE HoroXRSimulatorProjectWorkflow
-    HoroEngine::EditorServices HoroEngine::SceneSource HoroEngine::Application
-    HoroEngine::Platform HoroEngine::Security HoroXRSimulatorPlayHost HoroEditorXrSceneInternal)
+target_link_libraries(HoroXRSimulatorWorkflowTests PRIVATE
+    HoroXRSimulatorProjectWorkflow HoroXRSimulatorPlayHost HoroEditorXrSceneInternal
+    HoroEngine::EditorProjectCreation HoroEngine::SceneSource HoroEngine::Application
+    HoroEngine::Foundation HoroEngine::Platform HoroEngine::Security)
 # The materializer is invoked explicitly with a fresh owned output directory;
 # ordinary CTest discovery must never run it or require an output environment.
 horo_register_catch_test(HoroXRSimulatorWorkflowTests
@@ -2351,7 +1950,7 @@ if(HORO_BUILD_XR_OPENXR)
         unit/runtime/xr/OpenXRPoseSamplingTests.cpp
         unit/runtime/xr/OpenXRSwapchainTests.cpp unit/runtime/xr/OpenXRFrameCompositorTests.cpp)
     target_include_directories(HoroXROpenXRTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-    target_link_libraries(HoroXROpenXRTests PRIVATE HoroEngine::XROpenXR HoroXROpenXRHostInterface
+    target_link_libraries(HoroXROpenXRTests PRIVATE HoroEngine::XROpenXR HoroXROpenXRHostInterface HoroEngine::XRApi
         HoroXROpenXRAnchorSaveHost HoroOpenXRApplicationClock Vulkan::Headers)
     target_compile_definitions(HoroXROpenXRTests PRIVATE XR_USE_GRAPHICS_API_VULKAN)
     horo_register_catch_test(HoroXROpenXRTests LABELS "unit;xr;headless;native;lifecycle")
@@ -2485,12 +2084,10 @@ target_link_libraries(HoroTerrainAuthoringSourceCodecPublicConsumer PRIVATE Horo
 add_test(NAME HoroTerrainAuthoringSourceCodecPublicConsumer COMMAND HoroTerrainAuthoringSourceCodecPublicConsumer)
 set_tests_properties(HoroTerrainAuthoringSourceCodecPublicConsumer PROPERTIES LABELS "unit;terrain;public_headers;headless")
 
-add_executable(HoroTerrainPaintProducerTests unit/editor/TerrainPaintProducerTests.cpp
-        ${PROJECT_SOURCE_DIR}/src/editor/screens/workspace/terrain/brushes/TerrainPaintProducer.cpp
-        ${PROJECT_SOURCE_DIR}/src/editor/screens/workspace/terrain/TerrainBrushGeometry.cpp)
+add_executable(HoroTerrainPaintProducerTests unit/editor/TerrainPaintProducerTests.cpp)
 target_compile_features(HoroTerrainPaintProducerTests PRIVATE cxx_std_20)
 target_include_directories(HoroTerrainPaintProducerTests PRIVATE ${PROJECT_SOURCE_DIR}/src/editor/screens/workspace)
-target_link_libraries(HoroTerrainPaintProducerTests PRIVATE HoroEngine::TerrainAuthoring)
+target_link_libraries(HoroTerrainPaintProducerTests PRIVATE HoroEditorTerrainBrushesInternal)
 horo_register_catch_test(HoroTerrainPaintProducerTests LABELS "unit;terrain;editor;headless")
 
 add_executable(HoroFoliageAuthoringTests
@@ -2499,11 +2096,10 @@ add_executable(HoroFoliageAuthoringTests
         unit/editor/FoliageAuthoringToolsTests.cpp
         ${PROJECT_SOURCE_DIR}/src/editor/screens/workspace/terrain/brushes/FoliagePaintProducer.cpp
         ${PROJECT_SOURCE_DIR}/src/editor/screens/workspace/terrain/foliage/FoliagePaletteModel.cpp
-        ${PROJECT_SOURCE_DIR}/src/editor/screens/workspace/terrain/foliage/FoliageSelectionModel.cpp
-        ${PROJECT_SOURCE_DIR}/src/editor/screens/workspace/terrain/TerrainBrushGeometry.cpp)
+        ${PROJECT_SOURCE_DIR}/src/editor/screens/workspace/terrain/foliage/FoliageSelectionModel.cpp)
 target_compile_features(HoroFoliageAuthoringTests PRIVATE cxx_std_20)
 target_include_directories(HoroFoliageAuthoringTests PRIVATE ${PROJECT_SOURCE_DIR}/src/editor/screens/workspace)
-target_link_libraries(HoroFoliageAuthoringTests PRIVATE HoroEngine::TerrainAuthoring HoroEngine::TerrainCook)
+target_link_libraries(HoroFoliageAuthoringTests PRIVATE HoroEditorTerrainBrushesInternal HoroEngine::TerrainCook)
 horo_register_catch_test(HoroFoliageAuthoringTests LABELS "unit;terrain;editor;foliage;headless")
 
 add_executable(HoroLuaDecisionNodeTests unit/runtime/ai/DecisionNodeLuaTests.cpp
@@ -2514,20 +2110,18 @@ target_include_directories(HoroLuaDecisionNodeTests PRIVATE ${CMAKE_CURRENT_SOUR
 target_link_libraries(HoroLuaDecisionNodeTests PRIVATE HoroEngine::GameplayLua HoroEngine::AI)
 horo_register_catch_test(HoroLuaDecisionNodeTests LABELS "unit;ai;headless")
 
-add_executable(HoroDecisionGraphCompilerTests
-        unit/runtime/ai/DecisionGraphCompilerTests.cpp
-        unit/runtime/ai/DecisionGraphRuntimeTests.cpp
-        unit/runtime/ai/DecisionPlanCodecTests.cpp
-        unit/runtime/ai/UtilityDecisionTests.cpp
-        unit/runtime/ai/DecisionGraphProviderTests.cpp
-)
-target_compile_features(HoroDecisionGraphCompilerTests PRIVATE cxx_std_20)
-target_include_directories(HoroDecisionGraphCompilerTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
-target_link_libraries(HoroDecisionGraphCompilerTests PRIVATE HoroEngine::AI HoroEngine::AISceneIntegration
+add_executable(HoroDecisionGraphProviderTests unit/runtime/ai/DecisionGraphProviderTests.cpp)
+target_compile_features(HoroDecisionGraphProviderTests PRIVATE cxx_std_20)
+target_include_directories(HoroDecisionGraphProviderTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
+target_link_libraries(HoroDecisionGraphProviderTests PRIVATE HoroEngine::AI HoroEngine::AISceneIntegration
     HoroEngine::GameplayLua HoroEngine::GameplayModuleHost HoroEngine::GameplayPhysicsIntegration
     HoroEngine::GameplayCharacterIntegration HoroEngine::Platform)
-horo_register_catch_test(HoroDecisionGraphCompilerTests LABELS "unit;ai;headless"
+horo_register_catch_test(HoroDecisionGraphProviderTests LABELS "unit;ai;headless"
     PROPERTIES TIMEOUT 90)
+
+add_executable(HoroEditorDecisionGraphModelTests unit/editor/DecisionGraphModelTests.cpp)
+target_link_libraries(HoroEditorDecisionGraphModelTests PRIVATE HoroEditorDecisionGraphModelInternal)
+horo_register_catch_test(HoroEditorDecisionGraphModelTests LABELS "unit;editor;ai;headless;ci-windows;sonar-coverage")
 
 add_executable(HoroDecisionAssetCookHostTests
         unit/application/DecisionAssetCookHostTests.cpp
@@ -2557,28 +2151,20 @@ target_link_libraries(HoroDecisionNodeRegistrationTests PRIVATE HoroEngine::AI H
 horo_register_catch_test(HoroDecisionNodeRegistrationTests LABELS "unit;ai;headless")
 
 add_executable(HoroTerrainSculptProducerTests unit/editor/TerrainSculptProducerTests.cpp
-        ${PROJECT_SOURCE_DIR}/src/editor/screens/workspace/terrain/brushes/TerrainSculptProducer.cpp
         ${PROJECT_SOURCE_DIR}/src/editor/screens/workspace/terrain/viewport/TerrainViewportPicking.cpp)
 target_compile_features(HoroTerrainSculptProducerTests PRIVATE cxx_std_20)
 target_include_directories(HoroTerrainSculptProducerTests PRIVATE ${PROJECT_SOURCE_DIR}/src/editor/screens/workspace)
-target_link_libraries(HoroTerrainSculptProducerTests PRIVATE HoroEngine::TerrainAuthoring HoroEngine::Foundation)
+target_link_libraries(HoroTerrainSculptProducerTests PRIVATE HoroEditorTerrainBrushesInternal HoroEngine::Foundation)
 horo_register_catch_test(HoroTerrainSculptProducerTests LABELS "unit;editor;terrain;headless")
 
 add_executable(HoroTerrainAssetHostTests unit/editor/TerrainImportPublicationTests.cpp unit/editor/TerrainDocumentHostTests.cpp
-        unit/editor/TerrainLayeredDocumentHostTests.cpp
-        ${PROJECT_SOURCE_DIR}/src/editor/screens/workspace/terrain/document/TerrainDocumentHost.cpp
-        ${PROJECT_SOURCE_DIR}/src/editor/screens/workspace/terrain/document/TerrainDocumentResources.cpp
-        ${PROJECT_SOURCE_DIR}/src/editor/screens/workspace/terrain/document/TerrainDocumentPublication.cpp
-        ${PROJECT_SOURCE_DIR}/src/editor/screens/workspace/terrain/document/TerrainDocumentTools.cpp
-        ${PROJECT_SOURCE_DIR}/src/editor/screens/workspace/terrain/brushes/TerrainPaintProducer.cpp
-        ${PROJECT_SOURCE_DIR}/src/editor/screens/workspace/terrain/TerrainBrushGeometry.cpp
-        ${PROJECT_SOURCE_DIR}/src/editor/screens/workspace/terrain/assets/TerrainAssetFormat.cpp
-        ${PROJECT_SOURCE_DIR}/src/editor/screens/workspace/terrain/brushes/TerrainSculptProducer.cpp)
+        unit/editor/TerrainLayeredDocumentHostTests.cpp)
 target_compile_features(HoroTerrainAssetHostTests PRIVATE cxx_std_20)
 target_include_directories(HoroTerrainAssetHostTests PRIVATE ${PROJECT_SOURCE_DIR}/src/editor/screens/workspace
         ${CMAKE_CURRENT_SOURCE_DIR}/support)
-target_link_libraries(HoroTerrainAssetHostTests PRIVATE HoroEngine::TerrainAuthoring HoroEngine::ProjectAssetImportApplication
-        HoroEngine::Platform HoroEngine::EditorServices)
+target_link_libraries(HoroTerrainAssetHostTests PRIVATE
+        HoroEditorTerrainDocumentHostInternal HoroEngine::ProjectAssetImportApplication
+        HoroEngine::EditorSourceDocuments HoroEngine::ProjectMutationGuard HoroEngine::Platform)
 horo_register_catch_test(HoroTerrainAssetHostTests LABELS "unit;editor;terrain;headless;lifecycle")
 
 if(HORO_BUILD_EDITOR_GUI)
@@ -2903,6 +2489,9 @@ add_executable(HoroPrefabSceneCookHostTests
         unit/application/PrefabSceneCookHostFixture.h)
 target_sources(HoroPrefabSceneCookHostTests PRIVATE unit/application/PrefabMetricCookHostTests.cpp)
 target_link_libraries(HoroPrefabSceneCookHostTests PRIVATE HoroEngine::PrefabProjectSettings HoroEngine::ReleaseProcess)
+target_link_libraries(HoroPrefabSceneCookHostTests PRIVATE
+        HoroEngine::EditorUiCanvasDocument HoroEngine::ProjectMutationGuard
+        HoroEngine::Packages HoroEngine::UiSceneContracts)
 target_link_libraries(HoroPrefabSceneCookHostTests PRIVATE HoroNetworkProductHost HoroEngine::DecisionCookHost)
 target_compile_features(HoroPrefabSceneCookHostTests PRIVATE cxx_std_20)
 target_include_directories(HoroPrefabSceneCookHostTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/unit/runtime/animation)
@@ -2958,24 +2547,7 @@ target_link_libraries(HoroPrefabTemplateProviderPublicHeaderConsumer PRIVATE Hor
 add_test(NAME HoroPrefabTemplateProviderPublicHeaderConsumer COMMAND HoroPrefabTemplateProviderPublicHeaderConsumer)
 set_tests_properties(HoroPrefabTemplateProviderPublicHeaderConsumer PROPERTIES LABELS "unit;prefab;headless")
 
-add_executable(HoroPrefabTests
-        unit/runtime/prefab/PrefabComponentResolutionTests.cpp
-        unit/runtime/prefab/PrefabComponentCodecTests.cpp
-        unit/runtime/prefab/PrefabComponentSchemaTests.cpp
-        unit/runtime/prefab/PrefabDependencyGraphTests.cpp
-        unit/runtime/prefab/PrefabDiagnosticsTests.cpp
-        unit/runtime/prefab/PrefabDebugSnapshotTests.cpp
-        unit/runtime/prefab/PrefabDocumentTests.cpp
-        unit/runtime/prefab/PrefabDocumentSerializationTests.cpp
-        unit/runtime/prefab/PrefabIdentityTests.cpp
-        unit/runtime/prefab/PrefabLimitsTests.cpp
-        unit/runtime/prefab/PrefabSceneIdentityRemapTests.cpp
-        unit/runtime/prefab/PrefabSourceResolverTests.cpp
-        unit/runtime/prefab/PrefabValueOverrideTests.cpp
-)
-target_compile_features(HoroPrefabTests PRIVATE cxx_std_20)
-target_link_libraries(HoroPrefabTests PRIVATE HoroEngine::PrefabAuthoring)
-horo_register_catch_test(HoroPrefabTests LABELS "unit;prefab;headless")
+include(cmake/HoroSceneSourceTests.cmake)
 
 foreach(horo_physics_probe IN ITEMS iOS Linux Darwin)
     set(horo_physics_expected "Canonical Physics is not qualified for this target")
@@ -3130,8 +2702,8 @@ if(HORO_BUILD_NAVIGATION_RECAST_DETOUR AND HORO_BUILD_PHYSICS_NATIVE)
         HORO_TEST_AI_MODULE_PATH="$<TARGET_FILE:HoroTestAiGameModule>"
         HORO_TEST_AI_MODULE_REVISION_PATH="${HORO_TEST_AI_MODULE_REVISION_FILE}")
 endif()
-add_dependencies(HoroDecisionGraphCompilerTests HoroTestAiGameModule)
-target_compile_definitions(HoroDecisionGraphCompilerTests PRIVATE
+add_dependencies(HoroDecisionGraphProviderTests HoroTestAiGameModule)
+target_compile_definitions(HoroDecisionGraphProviderTests PRIVATE
     HORO_TEST_AI_MODULE_PATH="$<TARGET_FILE:HoroTestAiGameModule>"
     HORO_TEST_AI_MODULE_REVISION_PATH="${HORO_TEST_AI_MODULE_REVISION_FILE}")
 add_dependencies(HoroDecisionNodeRegistrationTests HoroTestAiGameModule)
@@ -3332,7 +2904,9 @@ target_compile_definitions(HoroEditorPlaySessionControllerTests PRIVATE
     HORO_TEST_AI_MODULE_PATH="$<TARGET_FILE:HoroTestAiGameModule>"
     HORO_TEST_AI_MODULE_REVISION_PATH="${HORO_TEST_AI_MODULE_REVISION_FILE}")
 add_dependencies(HoroEditorPlaySessionControllerTests HoroTestAiGameModule)
-target_link_libraries(HoroEditorPlaySessionControllerTests PRIVATE HoroEngine::EditorServices HoroEngine::GameplayAccessibility)
+target_link_libraries(HoroEditorPlaySessionControllerTests PRIVATE
+    HoroEditorPlaySessionInternal HoroEditorProjectGameplayRegistryInternal HoroEngine::GameplayAccessibility
+    HoroEngine::PrefabCookHost HoroEngine::PrefabProjectSettings HoroEngine::ProjectMutationGuard HoroEngine::SceneSource)
 target_link_libraries(HoroEditorPlaySessionControllerTests PRIVATE HoroEngine::ProjectSurfaceSettings HoroEngine::ProjectSettings
         HoroEngine::NavigationApi HoroEngine::DecisionCookHost)
 if(HORO_BUILD_NAVIGATION_RECAST_DETOUR)
@@ -3360,18 +2934,14 @@ add_executable(HoroUpdateExperienceSessionTests
         unit/editor/UpdateExperienceSessionTests.cpp
 )
 target_compile_features(HoroUpdateExperienceSessionTests PRIVATE cxx_std_20)
-target_link_libraries(HoroUpdateExperienceSessionTests PRIVATE HoroEngine::EditorModel)
+target_link_libraries(HoroUpdateExperienceSessionTests PRIVATE HoroEditorUpdateSessionInternal)
 add_executable(HoroConfiguredEditorUpdateBackendTests
         unit/editor/ConfiguredEditorUpdateBackendTests.cpp
         unit/editor/ConfiguredEditorUpdateManifestSourceTests.cpp
         unit/editor/ConfiguredEditorUpdateManifestTlsTests.cpp
-        ${PROJECT_SOURCE_DIR}/apps/HoroEditor/app/ConfiguredEditorUpdateBackend.cpp
-        ${PROJECT_SOURCE_DIR}/apps/HoroEditor/app/ConfiguredEditorUpdateManifestSource.cpp
 )
 target_compile_features(HoroConfiguredEditorUpdateBackendTests PRIVATE cxx_std_20)
-target_include_directories(HoroConfiguredEditorUpdateBackendTests PRIVATE ${PROJECT_SOURCE_DIR}/apps ${PROJECT_SOURCE_DIR}/src)
-target_link_libraries(HoroConfiguredEditorUpdateBackendTests PRIVATE HoroEngine::EditorModel HoroEngine::UpdateDiscovery
-        HoroEngine::UpdateDownload HoroEngine::Platform CURL::libcurl)
+target_link_libraries(HoroConfiguredEditorUpdateBackendTests PRIVATE HoroEditorUpdateHostInternal)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     find_package(OpenSSL REQUIRED COMPONENTS SSL)
     target_link_libraries(HoroConfiguredEditorUpdateBackendTests PRIVATE OpenSSL::SSL)
@@ -3386,7 +2956,8 @@ target_compile_definitions(HoroProjectGameplayRegistryTests PRIVATE
         HORO_TEST_GAME_MODULE_PATH="$<TARGET_FILE:HoroTestGameModule>"
         HORO_TEST_GAME_MODULE_REVISION_PATH="${HORO_TEST_GAME_MODULE_REVISION_FILE}"
 )
-target_link_libraries(HoroProjectGameplayRegistryTests PRIVATE HoroEngine::EditorServices HoroEngine::Platform)
+target_link_libraries(HoroProjectGameplayRegistryTests PRIVATE
+    HoroEditorProjectGameplayRegistryInternal HoroEngine::AI HoroEngine::Application HoroEngine::Platform HoroEngine::RuntimeScene)
 add_dependencies(HoroProjectGameplayRegistryTests HoroTestGameModule)
 add_executable(HoroSceneMathTests
         unit/foundation/SceneMathTests.cpp
@@ -3446,37 +3017,38 @@ add_executable(HoroPrimitiveMeshTests
 )
 find_package(Threads REQUIRED)
 target_compile_features(HoroPrimitiveMeshTests PRIVATE cxx_std_20)
-target_link_libraries(HoroPrimitiveMeshTests PRIVATE HoroEngine::SceneModel Threads::Threads)
+target_link_libraries(HoroPrimitiveMeshTests PRIVATE HoroEngine::PrimitiveMesh Threads::Threads)
+add_dependencies(HoroPrimitiveMeshTests HoroScenePrimitiveCatalogPublicHeaderConsumer)
+add_executable(HoroEditorWelcomeControllerTests unit/editor/WelcomeControllerTests.cpp)
+target_compile_features(HoroEditorWelcomeControllerTests PRIVATE cxx_std_20)
+target_include_directories(HoroEditorWelcomeControllerTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(HoroEditorWelcomeControllerTests PRIVATE HoroEngine::EditorWelcome HoroEngine::EditorSettingsStore)
+add_dependencies(HoroEditorWelcomeControllerTests HoroEditorWelcomePublicHeaderConsumer HoroEditorRouteContractsPublicHeaderConsumer)
+
 if (HORO_BUILD_EDITOR_GUI)
-    add_executable(HoroEditorWelcomeControllerTests
-            unit/editor/WelcomeControllerTests.cpp
-            unit/editor/WelcomeProjectListTests.cpp
-    )
-
-    target_compile_features(HoroEditorWelcomeControllerTests PRIVATE cxx_std_20)
-    target_include_directories(HoroEditorWelcomeControllerTests PRIVATE ${PROJECT_SOURCE_DIR}/tests ${PROJECT_SOURCE_DIR}/src)
-    target_link_libraries(HoroEditorWelcomeControllerTests
-            PRIVATE
-            HoroEngine::EditorServices
-            HoroEngine::Gui
-            HoroThirdParty::ImGui
-    )
+    add_executable(HoroEditorWelcomeProjectListTests unit/editor/WelcomeProjectListTests.cpp)
+    target_compile_features(HoroEditorWelcomeProjectListTests PRIVATE cxx_std_20)
+    set(_horo_welcome_test_headers "${CMAKE_CURRENT_BINARY_DIR}/internal/welcome")
+    horo_forward_build_header("${PROJECT_SOURCE_DIR}/src/editor/screens/welcome/WelcomeView.h"
+        "${_horo_welcome_test_headers}/editor/screens/welcome/WelcomeView.h")
+    target_include_directories(HoroEditorWelcomeProjectListTests PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}" "${_horo_welcome_test_headers}")
+    target_link_libraries(HoroEditorWelcomeProjectListTests PRIVATE HoroEngine::Gui HoroThirdParty::ImGui)
 endif ()
-add_executable(HoroEditorModalHostTests
-        unit/editor/EditorModalHostTests.cpp
-)
+include(cmake/HoroEditorModalTests.cmake)
+add_executable(HoroGuiLiveReloadDispatchTests unit/editor/GuiLiveReloadDispatchTests.cpp)
+target_compile_features(HoroGuiLiveReloadDispatchTests PRIVATE cxx_std_20)
+target_link_libraries(HoroGuiLiveReloadDispatchTests PRIVATE HoroEditorGuiLiveApi Catch2::Catch2WithMain)
+add_test(NAME HoroGuiLiveReloadDispatchTests COMMAND HoroGuiLiveReloadDispatchTests)
+set_tests_properties(HoroGuiLiveReloadDispatchTests PROPERTIES LABELS "unit;editor;development;headless")
 
-target_compile_features(HoroEditorModalHostTests PRIVATE cxx_std_20)
-target_link_libraries(HoroEditorModalHostTests
-        PRIVATE
-        HoroEngine::EditorServices
-)
 if (HORO_BUILD_EDITOR_GUI)
     add_executable(HoroGuiScreenHostLifecycleTests
             unit/editor/GuiScreenHostLifecycleTests.cpp
     )
     target_compile_features(HoroGuiScreenHostLifecycleTests PRIVATE cxx_std_20)
-    target_link_libraries(HoroGuiScreenHostLifecycleTests PRIVATE HoroEngine::Gui HoroEngine::Extensions HoroEngine::Platform)
+    target_link_libraries(HoroGuiScreenHostLifecycleTests PRIVATE HoroEngine::Gui HoroEngine::Extensions
+        HoroEngine::Platform HoroEditorUpdateSessionInternal)
     target_include_directories(HoroGuiScreenHostLifecycleTests PRIVATE ${PROJECT_SOURCE_DIR}/tests/support ${PROJECT_SOURCE_DIR}/tests/helpers)
     add_dependencies(HoroGuiScreenHostLifecycleTests HoroTestGameModule)
     target_compile_definitions(HoroGuiScreenHostLifecycleTests PRIVATE
@@ -3519,6 +3091,7 @@ if (HORO_BUILD_EDITOR_GUI)
     target_link_libraries(HoroEditorPresentationTests
             PRIVATE
             HoroEngine::Gui
+            HoroEditorUpdateSessionInternal
             HoroEngine::VisualAccessibility
             HoroEngine::GameplayAccessibility
             HoroEngine::EditorServices
@@ -3531,11 +3104,6 @@ if (HORO_BUILD_EDITOR_GUI)
     target_link_libraries(HoroEditorThemeLiveReloadTests PRIVATE HoroEngine::Gui HoroEngine::EditorServices Catch2::Catch2WithMain)
     add_test(NAME HoroEditorThemeLiveReloadTests COMMAND HoroEditorThemeLiveReloadTests)
     set_tests_properties(HoroEditorThemeLiveReloadTests PROPERTIES LABELS "unit;editor;headless;theme")
-    add_executable(HoroGuiLiveReloadDispatchTests unit/editor/GuiLiveReloadDispatchTests.cpp)
-    target_compile_features(HoroGuiLiveReloadDispatchTests PRIVATE cxx_std_20)
-    target_link_libraries(HoroGuiLiveReloadDispatchTests PRIVATE HoroEngine::EditorServices Catch2::Catch2WithMain)
-    add_test(NAME HoroGuiLiveReloadDispatchTests COMMAND HoroGuiLiveReloadDispatchTests)
-    set_tests_properties(HoroGuiLiveReloadDispatchTests PROPERTIES LABELS "unit;editor;development")
     add_executable(HoroEditorGuiLiveReloadHostTests unit/editor/EditorGuiLiveReloadHostTests.cpp)
     target_link_libraries(HoroEditorGuiLiveReloadHostTests PRIVATE Catch2::Catch2WithMain)
     horo_attach_gui_live_host(HoroEditorGuiLiveReloadHostTests)
@@ -3551,7 +3119,7 @@ if (HORO_BUILD_EDITOR_GUI)
         target_link_libraries(HoroEditorGuiLiveReloadTests PRIVATE HoroEngine::Gui HoroGuiLiveReloadInternal HoroThirdPartyRccpp Catch2::Catch2WithMain)
         target_compile_definitions(HoroEditorGuiLiveReloadTests PRIVATE
             HORO_TEST_WELCOME_SOURCE="${PROJECT_SOURCE_DIR}/src/editor/screens/welcome/WelcomeView.cpp"
-            HORO_TEST_SHARED_UI_SOURCE="${PROJECT_SOURCE_DIR}/src/editor/design_system/components/EditorUiComponents.cpp"
+            HORO_TEST_SHARED_UI_SOURCE="${PROJECT_SOURCE_DIR}/src/editor/widgets/controls/EditorUiComponents.cpp"
             HORO_TEST_WELCOME_WRAPPER="${HORO_GUI_LIVE_DIR}/GuiLive_Welcome.cpp")
         horo_attach_gui_live_host(HoroEditorGuiLiveReloadTests)
         add_test(NAME HoroEditorGuiLiveReloadTests COMMAND HoroEditorGuiLiveReloadTests)
@@ -3563,11 +3131,11 @@ if (HORO_BUILD_EDITOR_GUI)
                 "${HORO_RCCPP_ROOT}/RuntimeCompiler" "${HORO_RCCPP_ROOT}/RuntimeObjectSystem")
             target_compile_definitions(HoroRccppMacTransportTests PRIVATE
                 HORO_GUI_LIVE_COMPILER="${CMAKE_CXX_COMPILER}"
-                HORO_TEST_LIVE_HEADER_DIRECTORY="${HORO_TARGET_INCLUDE_ROOT}/HoroEditorServices/public"
+                HORO_TEST_LIVE_HEADER_DIRECTORY="${HORO_TARGET_INCLUDE_ROOT}/HoroEditorGuiLiveApi/public"
                 HORO_TEST_LIVE_BRIDGE_DIRECTORY="${PROJECT_SOURCE_DIR}/src/editor/development/live_reload/rccpp")
             target_link_options(HoroRccppMacTransportTests PRIVATE "LINKER:-export_dynamic")
             target_link_libraries(HoroRccppMacTransportTests PRIVATE
-                HoroThirdPartyRccpp HoroGuiLiveReloadInternal HoroEngine::EditorServices Catch2::Catch2WithMain)
+                HoroThirdPartyRccpp HoroGuiLiveReloadInternal HoroEditorGuiLiveApi Catch2::Catch2WithMain)
             add_test(NAME HoroRccppMacTransportTests COMMAND HoroRccppMacTransportTests)
             set_tests_properties(HoroRccppMacTransportTests PROPERTIES LABELS "unit;editor;development;macos" TIMEOUT 120)
             set_tests_properties(HoroEditorGuiLiveReloadTests PROPERTIES LABELS "unit;editor;development;macos")
@@ -3588,17 +3156,22 @@ if (HORO_BUILD_EDITOR_GUI)
 endif ()
 add_executable(HoroEditorLocalizationServiceTests
         support/AllocationProbe.cpp
-        unit/editor/BlackboardLocalizationTests.cpp
         unit/editor/GuiLocalizationScopeTests.cpp
         unit/editor/LocalizationServiceTests.cpp
+)
+target_compile_features(HoroEditorLocalizationServiceTests PRIVATE cxx_std_20)
+target_link_libraries(HoroEditorLocalizationServiceTests PRIVATE HoroEngine::EditorLocalization)
+
+add_executable(HoroEditorLocalizationIntegrationTests
+        unit/editor/BlackboardLocalizationTests.cpp
         unit/editor/UiInspectorLocalizationTests.cpp
         unit/editor/NavigationInspectorLocalizationTests.cpp
         unit/editor/PhysicsInspectorLocalizationTests.cpp
         unit/editor/WorldSourceLocalizationTests.cpp
 )
 
-target_compile_features(HoroEditorLocalizationServiceTests PRIVATE cxx_std_20)
-target_link_libraries(HoroEditorLocalizationServiceTests
+target_compile_features(HoroEditorLocalizationIntegrationTests PRIVATE cxx_std_20)
+target_link_libraries(HoroEditorLocalizationIntegrationTests
         PRIVATE
         HoroEngine::EditorServices
 )
@@ -3609,18 +3182,19 @@ add_executable(HoroProjectCreationControllerTests
 target_compile_features(HoroProjectCreationControllerTests PRIVATE cxx_std_20)
 target_link_libraries(HoroProjectCreationControllerTests
         PRIVATE
-        HoroEngine::EditorServices
+        HoroEngine::EditorProjectCreation
+        HoroEditorProjectMetadataInternal
 )
 add_executable(HoroRendererAvailabilityTests
         unit/editor/RendererAvailabilityTests.cpp
 )
 target_compile_features(HoroRendererAvailabilityTests PRIVATE cxx_std_20)
-target_link_libraries(HoroRendererAvailabilityTests PRIVATE HoroEngine::EditorServices)
+target_link_libraries(HoroRendererAvailabilityTests PRIVATE HoroEditorProjectMetadataInternal)
 add_executable(HoroProjectMetadataTests
         unit/editor/ProjectMetadataTests.cpp
 )
 target_compile_features(HoroProjectMetadataTests PRIVATE cxx_std_20)
-target_link_libraries(HoroProjectMetadataTests PRIVATE HoroEngine::EditorServices)
+target_link_libraries(HoroProjectMetadataTests PRIVATE HoroEditorProjectMetadataInternal)
 add_executable(HoroProjectCompatibilityTests
         unit/application/ProjectCompatibilityTests.cpp
         unit/application/ProjectSourceDocumentTests.cpp
@@ -3631,22 +3205,22 @@ add_executable(HoroReleaseVersionTests
         unit/application/ReleaseVersionTests.cpp
 )
 target_compile_features(HoroReleaseVersionTests PRIVATE cxx_std_20)
-target_link_libraries(HoroReleaseVersionTests PRIVATE HoroEngine::Application)
+target_link_libraries(HoroReleaseVersionTests PRIVATE HoroEngine::ReleaseVerification)
 add_executable(HoroDistributionModelTests
         unit/application/DistributionModelTests.cpp
 )
 target_compile_features(HoroDistributionModelTests PRIVATE cxx_std_20)
-target_link_libraries(HoroDistributionModelTests PRIVATE HoroEngine::Application)
+target_link_libraries(HoroDistributionModelTests PRIVATE HoroEngine::ReleaseVerification)
 add_executable(HoroReleaseProfileTests
         unit/application/ReleaseProfileTests.cpp
 )
 target_compile_features(HoroReleaseProfileTests PRIVATE cxx_std_20)
-target_link_libraries(HoroReleaseProfileTests PRIVATE HoroEngine::Application nlohmann_json::nlohmann_json)
+target_link_libraries(HoroReleaseProfileTests PRIVATE HoroEngine::ReleaseVerification nlohmann_json::nlohmann_json)
 add_executable(HoroReleasePreflightTests
         unit/application/ReleasePreflightTests.cpp
 )
 target_compile_features(HoroReleasePreflightTests PRIVATE cxx_std_20)
-target_link_libraries(HoroReleasePreflightTests PRIVATE HoroEngine::Application nlohmann_json::nlohmann_json)
+target_link_libraries(HoroReleasePreflightTests PRIVATE HoroEngine::ReleaseBuild nlohmann_json::nlohmann_json)
 add_executable(HoroReleasePipelineExecutorTests
         unit/application/ReleasePipelineExecutorTests.cpp
 )
@@ -3654,7 +3228,7 @@ add_executable(HoroReleaseArtifactManifestTests
         unit/application/ReleaseArtifactManifestTests.cpp
 )
 target_compile_features(HoroReleaseArtifactManifestTests PRIVATE cxx_std_20)
-target_link_libraries(HoroReleaseArtifactManifestTests PRIVATE HoroEngine::Application)
+target_link_libraries(HoroReleaseArtifactManifestTests PRIVATE HoroEngine::ReleaseVerification)
 horo_register_catch_test(HoroReleaseArtifactManifestTests LABELS "release;manifest;headless")
 
 add_executable(HoroUpdateManifestTests unit/application/UpdateManifestTests.cpp)
@@ -3700,11 +3274,9 @@ target_compile_features(HoroUserStateMigrationTests PRIVATE cxx_std_20)
 target_link_libraries(HoroUserStateMigrationTests PRIVATE HoroEngine::UserStateMigration)
 horo_register_catch_test(HoroUserStateMigrationTests LABELS "release;update;headless")
 
-add_executable(HoroEditorUserStateMigrationTests unit/application/EditorUserStateMigrationTests.cpp
-        ${PROJECT_SOURCE_DIR}/apps/HoroEditor/app/EditorUserStateMigration.cpp)
+add_executable(HoroEditorUserStateMigrationTests unit/application/EditorUserStateMigrationTests.cpp)
 target_compile_features(HoroEditorUserStateMigrationTests PRIVATE cxx_std_20)
-target_include_directories(HoroEditorUserStateMigrationTests PRIVATE ${PROJECT_SOURCE_DIR}/apps/HoroEditor/app)
-target_link_libraries(HoroEditorUserStateMigrationTests PRIVATE HoroEngine::UserStateMigration nlohmann_json::nlohmann_json)
+target_link_libraries(HoroEditorUserStateMigrationTests PRIVATE HoroEditorUserStateMigrationInternal nlohmann_json::nlohmann_json)
 horo_register_catch_test(HoroEditorUserStateMigrationTests LABELS "release;update;headless")
 
 add_executable(HoroUpdateZipPackageProducerTests unit/application/UpdateZipPackageProducerTests.cpp)
@@ -3740,25 +3312,25 @@ endif()
 add_executable(HoroReleaseChecksumsTests
         unit/application/ReleaseChecksumsTests.cpp)
 target_compile_features(HoroReleaseChecksumsTests PRIVATE cxx_std_20)
-target_link_libraries(HoroReleaseChecksumsTests PRIVATE HoroEngine::Application)
+target_link_libraries(HoroReleaseChecksumsTests PRIVATE HoroEngine::ReleaseVerification)
 horo_register_catch_test(HoroReleaseChecksumsTests LABELS "release;checksums;headless")
 
 add_executable(HoroReleaseSigningBoundaryTests
         unit/application/ReleaseSigningBoundaryTests.cpp)
 target_compile_features(HoroReleaseSigningBoundaryTests PRIVATE cxx_std_20)
-target_link_libraries(HoroReleaseSigningBoundaryTests PRIVATE HoroEngine::Application nlohmann_json::nlohmann_json)
+target_link_libraries(HoroReleaseSigningBoundaryTests PRIVATE HoroEngine::ReleaseBuild nlohmann_json::nlohmann_json)
 horo_register_catch_test(HoroReleaseSigningBoundaryTests LABELS "release;signing;headless")
 
 add_executable(HoroReleaseCandidateVerificationTests
         unit/application/ReleaseCandidateVerificationTests.cpp)
 target_compile_features(HoroReleaseCandidateVerificationTests PRIVATE cxx_std_20)
-target_link_libraries(HoroReleaseCandidateVerificationTests PRIVATE HoroEngine::Application)
+target_link_libraries(HoroReleaseCandidateVerificationTests PRIVATE HoroEngine::ReleaseVerification)
 horo_register_catch_test(HoroReleaseCandidateVerificationTests LABELS "release;verification;headless")
 
 add_executable(HoroReleasePublicationTests
         unit/application/ReleasePublicationTests.cpp)
 target_compile_features(HoroReleasePublicationTests PRIVATE cxx_std_20)
-target_link_libraries(HoroReleasePublicationTests PRIVATE HoroEngine::Application nlohmann_json::nlohmann_json)
+target_link_libraries(HoroReleasePublicationTests PRIVATE HoroEngine::ReleaseBuild nlohmann_json::nlohmann_json)
 horo_register_catch_test(HoroReleasePublicationTests LABELS "release;publication;headless")
 
 add_executable(HoroGitHubReleasePublicationTests
@@ -3777,13 +3349,13 @@ horo_register_catch_test(HoroGitHubReleaseCliClientTests LABELS "release;github;
 add_executable(HoroReleaseBuildProvenanceTests
         unit/application/ReleaseBuildProvenanceTests.cpp)
 target_compile_features(HoroReleaseBuildProvenanceTests PRIVATE cxx_std_20)
-target_link_libraries(HoroReleaseBuildProvenanceTests PRIVATE HoroEngine::Application)
+target_link_libraries(HoroReleaseBuildProvenanceTests PRIVATE HoroEngine::ReleaseBuild)
 horo_register_catch_test(HoroReleaseBuildProvenanceTests LABELS "release;provenance;headless")
 
 add_executable(HoroReleasePackageProducerTests
         unit/application/ReleasePackageProducerTests.cpp)
 target_compile_features(HoroReleasePackageProducerTests PRIVATE cxx_std_20)
-target_link_libraries(HoroReleasePackageProducerTests PRIVATE HoroEngine::Application)
+target_link_libraries(HoroReleasePackageProducerTests PRIVATE HoroEngine::ReleaseBuild)
 horo_register_catch_test(HoroReleasePackageProducerTests LABELS "release;package;headless")
 
 add_executable(HoroReleaseCandidatePublisherTests
@@ -3794,7 +3366,7 @@ target_link_libraries(HoroReleaseCandidatePublisherTests PRIVATE HoroEngine::Rel
     HoroReleaseManifestSignatureHostInternal HoroHostSignatureDocuments HoroEngine::Security MbedTLS::mbedcrypto)
 horo_register_catch_test(HoroReleaseCandidatePublisherTests LABELS "release;staging;headless")
 target_compile_features(HoroReleasePipelineExecutorTests PRIVATE cxx_std_20)
-target_link_libraries(HoroReleasePipelineExecutorTests PRIVATE HoroEngine::Application nlohmann_json::nlohmann_json)
+target_link_libraries(HoroReleasePipelineExecutorTests PRIVATE HoroEngine::ReleaseBuild nlohmann_json::nlohmann_json)
 add_executable(HoroReleaseServiceTests
         unit/application/ReleaseServiceTests.cpp
         unit/application/ReleaseRunHistoryTests.cpp
@@ -3805,12 +3377,12 @@ add_executable(HoroReleaseTargetMatrixTests
         unit/application/ReleaseTargetMatrixTests.cpp
 )
 target_compile_features(HoroReleaseTargetMatrixTests PRIVATE cxx_std_20)
-target_link_libraries(HoroReleaseTargetMatrixTests PRIVATE HoroEngine::Application nlohmann_json::nlohmann_json)
+target_link_libraries(HoroReleaseTargetMatrixTests PRIVATE HoroEngine::ReleaseBuild nlohmann_json::nlohmann_json)
 add_executable(HoroReleaseJobTrackerTests
         unit/application/ReleaseJobTrackerTests.cpp
 )
 target_compile_features(HoroReleaseJobTrackerTests PRIVATE cxx_std_20)
-target_link_libraries(HoroReleaseJobTrackerTests PRIVATE HoroEngine::Application)
+target_link_libraries(HoroReleaseJobTrackerTests PRIVATE HoroEngine::ReleaseVerification)
 add_executable(HoroReleaseProcessTests
         unit/application/ReleaseProcessTests.cpp
 )
@@ -3830,27 +3402,35 @@ target_link_libraries(HoroProjectMigrationTests PRIVATE HoroEngine::ProjectMigra
         HoroEngine::ProjectSurfaceSettings nlohmann_json::nlohmann_json)
 add_executable(HoroProjectMigrationTransactionTests
         unit/editor/ProjectMigrationTransactionTests.cpp
-        unit/editor/ProjectMutationAdmissionTests.cpp
         unit/editor/PlatformServicesMigrationTransactionTests.cpp
 )
 target_compile_features(HoroProjectMigrationTransactionTests PRIVATE cxx_std_20)
 target_link_libraries(HoroProjectMigrationTransactionTests PRIVATE
-        HoroEngine::EditorServices HoroEngine::ProjectMigrations HoroEngine::PlatformServicesAuthoring
-        HoroEngine::ProjectSurfaceSettings HoroEngine::Security nlohmann_json::nlohmann_json)
+        HoroEngine::EditorProjectOpen HoroEngine::ProjectMigrations HoroEngine::ProjectMutationGuard
+        HoroEngine::PlatformServicesAuthoring HoroEngine::ProjectSurfaceSettings HoroEngine::Platform
+        HoroEngine::Security nlohmann_json::nlohmann_json)
+
+add_executable(HoroProjectMutationAdmissionTests unit/editor/ProjectMutationAdmissionTests.cpp)
+target_compile_features(HoroProjectMutationAdmissionTests PRIVATE cxx_std_20)
+target_link_libraries(HoroProjectMutationAdmissionTests PRIVATE HoroEngine::ProjectMutationGuard HoroEngine::Platform)
+
 add_executable(HoroProjectOpenServiceTests
         unit/editor/ProjectOpenServiceTests.cpp
         unit/editor/ProjectOpenPlatformServicesTests.cpp
 )
 target_compile_features(HoroProjectOpenServiceTests PRIVATE cxx_std_20)
 target_link_libraries(HoroProjectOpenServiceTests PRIVATE
-        HoroEngine::EditorServices HoroEngine::ProjectMigrations HoroEngine::Security nlohmann_json::nlohmann_json)
+        HoroEngine::EditorProjectOpen HoroEditorProjectMetadataInternal HoroEngine::ProjectCollisionSettings
+        HoroEngine::ProjectMutationGuard HoroEngine::PlatformFileStorage HoroEngine::Security nlohmann_json::nlohmann_json)
+add_dependencies(HoroProjectOpenServiceTests HoroEditorProjectOpenPublicHeaderConsumer)
 
 add_executable(HoroProjectIntegrityValidatorServiceTests
         unit/editor/ProjectIntegrityValidatorServiceTests.cpp
 )
 target_compile_features(HoroProjectIntegrityValidatorServiceTests PRIVATE cxx_std_20)
 target_link_libraries(HoroProjectIntegrityValidatorServiceTests PRIVATE
-        HoroEngine::EditorServices)
+        HoroEngine::EditorProjectIntegrity HoroEngine::PlatformFileStorage)
+add_dependencies(HoroProjectIntegrityValidatorServiceTests HoroEditorProjectIntegrityPublicHeaderConsumer)
 add_executable(HoroProjectMigrationIntegrationTests
         integration/project/ProjectMigrationIntegrationTests.cpp
         helpers/project_migration/ProjectMigrationTestFixture.cpp
@@ -3860,8 +3440,9 @@ target_compile_features(HoroProjectMigrationIntegrationTests PRIVATE cxx_std_20)
 target_include_directories(HoroProjectMigrationIntegrationTests PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/helpers/project_migration)
 target_link_libraries(HoroProjectMigrationIntegrationTests PRIVATE
-        HoroEngine::EditorServices HoroEngine::ProjectMigrations HoroEngine::NavigationApi
-        HoroEngine::PlatformServicesAuthoring HoroEngine::ProjectSurfaceSettings HoroEngine::Security nlohmann_json::nlohmann_json)
+        HoroEngine::EditorProjectOpen HoroEngine::ProjectMigrations HoroEngine::ProjectMutationGuard
+        HoroEditorProjectMetadataInternal HoroEngine::NavigationApi HoroEngine::PlatformServicesAuthoring
+        HoroEngine::ProjectSurfaceSettings HoroEngine::Security nlohmann_json::nlohmann_json)
 horo_register_catch_test(HoroProjectMigrationIntegrationTests
         LABELS "migration")
 add_executable(HoroRecentProjectInspectionServiceTests
@@ -3869,7 +3450,7 @@ add_executable(HoroRecentProjectInspectionServiceTests
 )
 target_compile_features(HoroRecentProjectInspectionServiceTests PRIVATE cxx_std_20)
 target_link_libraries(HoroRecentProjectInspectionServiceTests PRIVATE
-        HoroEngine::EditorServices HoroEngine::ProjectMigrations)
+        HoroEngine::EditorProjectOpen HoroEngine::ProjectMutationGuard HoroEngine::PlatformFileStorage)
 add_executable(HoroProjectCreationServiceTests
         unit/editor/ProjectCreationServiceTests.cpp
         unit/editor/ProjectCreationPublicationTests.cpp
@@ -3878,10 +3459,14 @@ add_executable(HoroProjectCreationServiceTests
 target_compile_features(HoroProjectCreationServiceTests PRIVATE cxx_std_20)
 target_link_libraries(HoroProjectCreationServiceTests
         PRIVATE
-        HoroEngine::EditorServices
+        HoroEngine::EditorProjectCreation
+        HoroEngine::Application
+        HoroEngine::Input
+        HoroEngine::PlatformFileStorage
+        HoroEngine::ProjectCollisionSettings
+        HoroEngine::ProjectSurfaceSettings
         HoroEngine::Security
         HoroEngine::PlatformServicesAuthoring
-        HoroEngine::Platform
 )
 add_executable(HoroProjectAssetRegistrySourceTests unit/application/ProjectAssetRegistrySourceTests.cpp)
 target_compile_features(HoroProjectAssetRegistrySourceTests PRIVATE cxx_std_20)
@@ -3922,6 +3507,14 @@ target_link_libraries(HoroNavigationProjectBakeSourceTests PRIVATE Catch2::Catch
         HoroEngine::NavigationBakeAutomation HoroEngine::PlatformProjectReadFiles)
 horo_register_catch_test(HoroNavigationProjectBakeSourceTests LABELS "unit;navigation;headless;ci-windows;sonar-coverage")
 
+add_executable(HoroCollisionPolicyTests
+        unit/application/ProjectCollisionCodecTests.cpp
+        unit/runtime/physics/PhysicsCollisionSchemaTests.cpp)
+target_include_directories(HoroCollisionPolicyTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
+target_link_libraries(HoroCollisionPolicyTests PRIVATE HoroEngine::ProjectCollisionSettings nlohmann_json::nlohmann_json)
+add_dependencies(HoroCollisionPolicyTests HoroPhysicsModelPublicHeaderConsumer HoroProjectCollisionSettingsPublicHeaderConsumer)
+horo_register_catch_test(HoroCollisionPolicyTests LABELS "unit;project;physics;headless;ci-windows")
+
 add_executable(HoroProjectCollisionSettingsTests
         unit/editor/ProjectCollisionSettingsTests.cpp
         unit/editor/CollisionProjectSettingsSessionTests.cpp
@@ -3935,16 +3528,39 @@ add_executable(HoroProjectCollisionSettingsTests
 target_compile_features(HoroProjectCollisionSettingsTests PRIVATE cxx_std_20)
 target_include_directories(HoroProjectCollisionSettingsTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
 target_link_libraries(HoroProjectCollisionSettingsTests PRIVATE Catch2::Catch2WithMain
-        HoroEngine::ProjectCollisionSettings HoroEngine::EditorServices HoroEngine::SceneSource
+        HoroEngine::EditorCollisionSettings HoroEngine::EditorNativeAssetRegistrySource HoroEngine::SceneSource
+        HoroEngine::ProjectMutationGuard HoroEngine::PlatformFileStorage
         HoroEngine::PlatformProjectReadFiles nlohmann_json::nlohmann_json)
 horo_register_catch_test(HoroProjectCollisionSettingsTests LABELS "unit;project;physics;headless;ci-windows;sonar-coverage")
 add_executable(HoroCollisionSettingsPublicConsumer support/CollisionSettingsPublicConsumer.cpp)
 target_compile_features(HoroCollisionSettingsPublicConsumer PRIVATE cxx_std_20)
-target_link_libraries(HoroCollisionSettingsPublicConsumer PRIVATE HoroEngine::ProjectCollisionSettings HoroEngine::EditorServices)
+target_link_libraries(HoroCollisionSettingsPublicConsumer PRIVATE
+    HoroEngine::EditorCollisionSettings HoroEngine::EditorNativeAssetRegistrySource)
+add_dependencies(HoroCollisionSettingsPublicConsumer HoroEditorCollisionSettingsPublicHeaderConsumer
+    HoroEditorNativeAssetRegistrySourcePublicHeaderConsumer HoroSceneTriggerBindingPublicHeaderConsumer)
 add_test(NAME HoroCollisionSettingsPublicConsumer COMMAND HoroCollisionSettingsPublicConsumer)
 set_tests_properties(HoroCollisionSettingsPublicConsumer PROPERTIES LABELS "unit;project;physics;headless;ci-windows;sonar-coverage")
+add_executable(HoroNavigationProjectPolicyTests unit/editor/NavigationProjectSettingsTests.cpp)
+target_include_directories(HoroNavigationProjectPolicyTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
+target_link_libraries(HoroNavigationProjectPolicyTests PRIVATE
+    HoroEngine::NavigationProjectSettings HoroEngine::Platform nlohmann_json::nlohmann_json)
+add_dependencies(HoroNavigationProjectPolicyTests HoroNavigationProjectSettingsPublicHeaderConsumer)
+horo_register_catch_test(HoroNavigationProjectPolicyTests LABELS "unit;editor;navigation;headless;ci-navigation;ci-windows")
+
+add_executable(HoroEditorNavigationDocumentTests unit/editor/NavigationDefinitionDocumentTests.cpp)
+target_include_directories(HoroEditorNavigationDocumentTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
+target_link_libraries(HoroEditorNavigationDocumentTests PRIVATE HoroEngine::EditorNavigationDocument)
+add_dependencies(HoroEditorNavigationDocumentTests HoroEditorNavigationDocumentPublicHeaderConsumer)
+horo_register_catch_test(HoroEditorNavigationDocumentTests LABELS "unit;editor;navigation;headless;ci-navigation;ci-windows")
+
+add_executable(HoroEditorNavigationViewportTests unit/editor/NavigationViewportSnapshotTests.cpp)
+target_include_directories(HoroEditorNavigationViewportTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
+target_link_libraries(HoroEditorNavigationViewportTests PRIVATE HoroEngine::EditorNavigationViewport)
+add_dependencies(HoroEditorNavigationViewportTests
+    HoroEditorNavigationViewportPublicHeaderConsumer HoroNavigationBakeSourceModelPublicHeaderConsumer)
+horo_register_catch_test(HoroEditorNavigationViewportTests LABELS "unit;editor;navigation;headless;ci-windows;sonar-coverage;native")
+
 add_executable(HoroNavigationProjectSettingsTests
-        unit/editor/NavigationProjectSettingsTests.cpp
         unit/editor/NavigationProjectSettingsSessionTests.cpp
         unit/editor/NavigationSettingsWorkflowTests.cpp
         unit/editor/NavigationSourceWorkflowTests.cpp
@@ -3952,25 +3568,27 @@ add_executable(HoroNavigationProjectSettingsTests
 target_compile_features(HoroNavigationProjectSettingsTests PRIVATE cxx_std_20)
 target_include_directories(HoroNavigationProjectSettingsTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
 target_link_libraries(HoroNavigationProjectSettingsTests PRIVATE Catch2::Catch2WithMain
-        HoroEngine::EditorServices HoroEngine::ProjectSettings HoroEngine::NavigationApi nlohmann_json::nlohmann_json)
+        HoroEngine::EditorNavigationProjectSettings HoroEngine::NavigationApi HoroEngine::PlatformFileStorage
+        HoroEngine::ProjectMutationGuard HoroEngine::SceneSource nlohmann_json::nlohmann_json)
 horo_register_catch_test(HoroNavigationProjectSettingsTests LABELS "unit;editor;navigation;headless;ci-navigation")
 
-add_executable(HoroPrefabProjectSettingsTests unit/editor/PrefabProjectSettingsTests.cpp
-    unit/application/PrefabProjectSettingsHostTests.cpp)
+add_executable(HoroPrefabProjectSettingsTests unit/editor/PrefabProjectSettingsTests.cpp)
 target_compile_features(HoroPrefabProjectSettingsTests PRIVATE cxx_std_20)
 target_include_directories(HoroPrefabProjectSettingsTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
-target_link_libraries(HoroPrefabProjectSettingsTests PRIVATE HoroEngine::EditorServices HoroEngine::PrefabProjectSettings)
-target_link_libraries(HoroPrefabProjectSettingsTests PRIVATE HoroNetworkProductHost)
+target_link_libraries(HoroPrefabProjectSettingsTests PRIVATE HoroEngine::EditorPrefabProjectSettings
+        HoroEngine::PlatformFileStorage HoroEngine::ProjectMutationGuard)
 horo_register_catch_test(HoroPrefabProjectSettingsTests LABELS "unit;editor;prefab;headless")
+add_executable(HoroPrefabProjectSettingsHostTests unit/application/PrefabProjectSettingsHostTests.cpp)
+target_link_libraries(HoroPrefabProjectSettingsHostTests PRIVATE HoroNetworkProductHost)
+horo_register_catch_test(HoroPrefabProjectSettingsHostTests LABELS "unit;editor;prefab;headless")
 add_executable(HoroPrefabProjectSettingsPublicConsumer support/PrefabProjectSettingsPublicConsumer.cpp)
 target_compile_features(HoroPrefabProjectSettingsPublicConsumer PRIVATE cxx_std_20)
-target_link_libraries(HoroPrefabProjectSettingsPublicConsumer PRIVATE HoroEngine::EditorServices HoroEngine::PrefabProjectSettings)
+target_link_libraries(HoroPrefabProjectSettingsPublicConsumer PRIVATE HoroEngine::EditorPrefabProjectSettings)
 add_test(NAME HoroPrefabProjectSettingsPublicConsumer COMMAND HoroPrefabProjectSettingsPublicConsumer)
 set_tests_properties(HoroPrefabProjectSettingsPublicConsumer PROPERTIES LABELS "unit;prefab;public_headers;headless")
 add_executable(HoroNavigationProjectSettingsPublicConsumer support/NavigationProjectSettingsPublicConsumer.cpp)
 target_compile_features(HoroNavigationProjectSettingsPublicConsumer PRIVATE cxx_std_20)
-target_link_libraries(HoroNavigationProjectSettingsPublicConsumer PRIVATE
-        HoroEngine::EditorServices HoroEngine::ProjectSettings HoroEngine::NavigationApi)
+target_link_libraries(HoroNavigationProjectSettingsPublicConsumer PRIVATE HoroEngine::EditorNavigationProjectSettings)
 add_test(NAME HoroNavigationProjectSettingsPublicConsumer COMMAND HoroNavigationProjectSettingsPublicConsumer)
 set_tests_properties(HoroNavigationProjectSettingsPublicConsumer PROPERTIES LABELS "unit;editor;navigation;headless;ci-navigation;ci-windows")
 
@@ -3980,26 +3598,23 @@ add_executable(HoroEditorSettingsStoreTests
 )
 
 target_compile_features(HoroEditorSettingsStoreTests PRIVATE cxx_std_20)
-# White-box keymap tests access only the owning input implementation directory.
 target_include_directories(HoroEditorSettingsStoreTests PRIVATE
-        ${PROJECT_SOURCE_DIR}/src/editor/input
         ${PROJECT_SOURCE_DIR}/tests
 )
 target_link_libraries(HoroEditorSettingsStoreTests
         PRIVATE
-        HoroEngine::EditorServices
+        HoroEngine::EditorSettings
+        HoroEngine::EditorDataBus
+        HoroEngine::EditorLocalization
+        HoroEditorInputActionsInternal
         HoroEngine::RuntimeConsole
         nlohmann_json::nlohmann_json
 )
-add_executable(HoroWorkspaceLayoutTests
-        unit/editor/WorkspaceLayoutTests.cpp
-)
-target_compile_features(HoroWorkspaceLayoutTests PRIVATE cxx_std_20)
-target_link_libraries(HoroWorkspaceLayoutTests PRIVATE HoroEngine::EditorServices)
+add_dependencies(HoroEditorSettingsStoreTests HoroEditorSettingsStorePublicHeaderConsumer HoroEditorSettingsPublicHeaderConsumer)
 add_executable(HoroWorkspacePanelHostTests
         unit/editor/WorkspacePanelHostTests.cpp
 )
-target_link_libraries(HoroWorkspacePanelHostTests PRIVATE HoroEngine::EditorServices)
+target_link_libraries(HoroWorkspacePanelHostTests PRIVATE HoroEngine::EditorWorkspaceLayout HoroEngine::Platform)
 add_executable(HoroEditorSurfaceIdentityTests
         unit/editor/EditorSurfaceIdentityTests.cpp
 )
@@ -4013,10 +3628,12 @@ add_executable(HoroSourceFileOpenServiceTests
         support/AllocationProbe.cpp
 )
 target_compile_features(HoroSourceFileOpenServiceTests PRIVATE cxx_std_20)
-target_link_libraries(HoroSourceFileOpenServiceTests PRIVATE HoroEngine::EditorServices)
+target_link_libraries(HoroSourceFileOpenServiceTests PRIVATE
+    HoroEngine::EditorSourceDocuments HoroEngine::EditorWorkspaceLayout HoroEngine::PlatformFileStorage)
+add_dependencies(HoroSourceFileOpenServiceTests HoroEditorSourceDocumentsPublicHeaderConsumer)
 add_library(HoroSourceDocumentPublicHeaderConsumer OBJECT support/SourceDocumentPublicContract.cpp)
 target_compile_features(HoroSourceDocumentPublicHeaderConsumer PRIVATE cxx_std_20)
-target_link_libraries(HoroSourceDocumentPublicHeaderConsumer PRIVATE HoroEngine::EditorServices)
+target_link_libraries(HoroSourceDocumentPublicHeaderConsumer PRIVATE HoroEngine::EditorSourceDocuments)
 target_sources(HoroSourceFileOpenServiceTests PRIVATE $<TARGET_OBJECTS:HoroSourceDocumentPublicHeaderConsumer>)
 if (Python3_Interpreter_FOUND AND NOT CMAKE_CROSSCOMPILING)
     add_test(NAME HoroSourceFileOpenServiceTests::InterruptionRecovery
@@ -4028,7 +3645,9 @@ endif ()
 add_executable(HoroProposedChangeSetTests
     unit/editor/ProposedChangeSetTests.cpp
     unit/editor/WorkspaceEditPlanTests.cpp)
-target_link_libraries(HoroProposedChangeSetTests PRIVATE HoroEngine::EditorServices HoroEngine::Security nlohmann_json::nlohmann_json)
+target_link_libraries(HoroProposedChangeSetTests PRIVATE
+    HoroEngine::EditorChangeProposals HoroEngine::PlatformFileStorage HoroEngine::AgentPolicy nlohmann_json::nlohmann_json)
+add_dependencies(HoroProposedChangeSetTests HoroEditorChangeProposalsPublicHeaderConsumer)
 horo_register_catch_test(HoroProposedChangeSetTests LABELS "unit;editor;proposal;headless")
 
 add_executable(HoroLanguageServerTestChild helpers/editor/LspFixture.cpp)
@@ -4036,16 +3655,26 @@ target_link_libraries(HoroLanguageServerTestChild PRIVATE HoroEditorLanguageProt
 
 add_executable(HoroSourceLanguageSessionTests
         unit/editor/ClangdProviderTests.cpp
-        unit/editor/HoroScriptSyntaxTests.cpp
         unit/editor/LspConnectionTests.cpp
         unit/editor/LspProcessTests.cpp
         unit/editor/LspResultProjectionTests.cpp
         unit/editor/ProjectLanguageWorkspaceTests.cpp
         unit/editor/SourceLanguageSessionTests.cpp)
-target_link_libraries(HoroSourceLanguageSessionTests PRIVATE HoroEngine::EditorServices HoroEditorLanguageProtocolInternal)
+target_link_libraries(HoroSourceLanguageSessionTests PRIVATE
+    HoroEditorLanguageToolsInternal HoroEngine::GameplayBuildRequest HoroEngine::PlatformFileStorage)
+add_dependencies(HoroSourceLanguageSessionTests HoroGameplayBuildRequestPublicHeaderConsumer)
 target_compile_definitions(HoroSourceLanguageSessionTests PRIVATE HORO_LANGUAGE_SERVER_CHILD="$<TARGET_FILE:HoroLanguageServerTestChild>")
 add_dependencies(HoroSourceLanguageSessionTests HoroLanguageServerTestChild)
 horo_register_catch_test(HoroSourceLanguageSessionTests LABELS "unit;editor;source;headless")
+
+add_executable(HoroScriptAuthoringTests unit/editor/HoroScriptSyntaxTests.cpp)
+target_link_libraries(HoroScriptAuthoringTests PRIVATE HoroEditorScriptAuthoringInternal)
+horo_register_catch_test(HoroScriptAuthoringTests LABELS "unit;editor;source;headless")
+
+add_executable(HoroScriptExportDescriptorTests unit/extensions/ScriptExportDescriptorTests.cpp)
+target_link_libraries(HoroScriptExportDescriptorTests PRIVATE HoroEngine::ExtensionSchema)
+add_dependencies(HoroScriptExportDescriptorTests HoroExtensionSchemaPublicHeaderConsumer)
+horo_register_catch_test(HoroScriptExportDescriptorTests LABELS "unit;extensions;script;headless")
 
 add_executable(HoroEditorLanguageProtocolTests
         unit/editor/LspLifecycleTests.cpp
@@ -4063,14 +3692,16 @@ add_executable(HoroUiCanvasDocumentTests
 )
 add_library(HoroUiInspectorResourcesPublicHeaderConsumer OBJECT support/UiInspectorResourcesPublicContract.cpp)
 target_compile_features(HoroUiInspectorResourcesPublicHeaderConsumer PRIVATE cxx_std_20)
-target_link_libraries(HoroUiInspectorResourcesPublicHeaderConsumer PRIVATE HoroEngine::EditorServices)
+target_link_libraries(HoroUiInspectorResourcesPublicHeaderConsumer PRIVATE HoroEngine::EditorUiInspectorResources)
 target_sources(HoroUiCanvasDocumentTests PRIVATE $<TARGET_OBJECTS:HoroUiInspectorResourcesPublicHeaderConsumer>)
 target_compile_features(HoroUiCanvasDocumentTests PRIVATE cxx_std_20)
-target_link_libraries(HoroUiCanvasDocumentTests PRIVATE HoroUiInspectorInternal)
-target_link_libraries(HoroUiCanvasDocumentTests PRIVATE HoroEngine::EditorServices nlohmann_json::nlohmann_json)
+target_link_libraries(HoroUiCanvasDocumentTests PRIVATE HoroUiInspectorInternal
+    HoroEngine::PlatformFileStorage HoroEngine::ProjectMutationGuard nlohmann_json::nlohmann_json)
+add_dependencies(HoroUiCanvasDocumentTests HoroEditorUiCanvasDocumentPublicHeaderConsumer)
 add_executable(HoroUiStyleWorkspaceTests unit/application/UiStyleWorkspaceTests.cpp)
 target_include_directories(HoroUiStyleWorkspaceTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(HoroUiStyleWorkspaceTests PRIVATE HoroEditorUiStyleHostInternal HoroUiInspectorInternal nlohmann_json::nlohmann_json)
+target_link_libraries(HoroUiStyleWorkspaceTests PRIVATE HoroEditorUiStyleHostInternal HoroUiInspectorInternal
+    HoroEngine::PlatformFileStorage HoroEngine::ProjectMutationGuard nlohmann_json::nlohmann_json)
 add_library(HoroUiStyleAssetPublicHeaderConsumer OBJECT support/UiStyleAssetPublicContract.cpp)
 target_compile_features(HoroUiStyleAssetPublicHeaderConsumer PRIVATE cxx_std_20)
 target_link_libraries(HoroUiStyleAssetPublicHeaderConsumer PRIVATE HoroEngine::UiStyleWorkspaceApplication)
@@ -4082,25 +3713,18 @@ add_executable(HoroWorkspaceLayoutPersistenceTests
         unit/editor/WorkspaceLayoutPersistenceTests.cpp
         support/AllocationProbe.cpp
 )
-target_link_libraries(HoroWorkspaceLayoutPersistenceTests PRIVATE HoroEngine::EditorServices)
+target_link_libraries(HoroWorkspaceLayoutPersistenceTests PRIVATE HoroEngine::EditorWorkspaceLayout HoroEngine::Platform)
+target_sources(HoroEditorWorkspaceLayoutPublicHeaderConsumer PRIVATE support/WorkspaceLayoutPublicContract.cpp)
+add_dependencies(HoroWorkspaceLayoutPersistenceTests HoroEditorWorkspaceLayoutPublicHeaderConsumer)
 add_library(HoroWorkspaceRecoveryPublicHeaderConsumer OBJECT support/WorkspaceRecoveryPublicContract.cpp)
 target_compile_features(HoroWorkspaceRecoveryPublicHeaderConsumer PRIVATE cxx_std_20)
-target_link_libraries(HoroWorkspaceRecoveryPublicHeaderConsumer PRIVATE HoroEngine::EditorServices HoroEngine::Extensions)
-target_sources(HoroWorkspaceLayoutPersistenceTests PRIVATE $<TARGET_OBJECTS:HoroWorkspaceRecoveryPublicHeaderConsumer>)
+target_link_libraries(HoroWorkspaceRecoveryPublicHeaderConsumer PRIVATE HoroEngine::Extensions)
 
-add_executable(HoroActivityBarLayoutTests
-        unit/editor/ActivityBarLayoutTests.cpp
-)
-target_compile_features(HoroActivityBarLayoutTests PRIVATE cxx_std_20)
-target_link_libraries(HoroActivityBarLayoutTests PRIVATE HoroEngine::EditorServices)
 add_executable(HoroWorkspaceSplitterInteractionTests
         unit/editor/WorkspaceSplitterInteractionTests.cpp
 )
 target_compile_features(HoroWorkspaceSplitterInteractionTests PRIVATE cxx_std_20)
-target_include_directories(HoroWorkspaceSplitterInteractionTests PRIVATE
-        ${PROJECT_SOURCE_DIR}/src/editor/screens/workspace
-)
-target_link_libraries(HoroWorkspaceSplitterInteractionTests PRIVATE HoroEngine::EditorServices)
+target_link_libraries(HoroWorkspaceSplitterInteractionTests PRIVATE HoroEditorWorkspaceSplitterInternal)
 if (HORO_BUILD_EDITOR_GUI)
     add_executable(HoroEditorWorkspaceControllerTests
             support/AllocationProbe.cpp
@@ -4117,9 +3741,6 @@ if (HORO_BUILD_EDITOR_GUI)
             unit/editor/EditorWorkspaceControllerInspectorTests.cpp
             unit/editor/EditorInspectorControllerTests.cpp
             unit/editor/EditorWorkspaceAudioPreviewTests.cpp
-            ${PROJECT_SOURCE_DIR}/apps/HoroEditor/app/EditorAudioPreviewHost.cpp
-            ${PROJECT_SOURCE_DIR}/apps/HoroEditor/app/EditorAudioPreviewDecode.cpp
-            ${PROJECT_SOURCE_DIR}/apps/HoroEditor/app/EditorAudioPreviewPreparation.cpp
             unit/editor/EditorWorkspaceControllerPhysicsTests.cpp
             unit/editor/EditorWorkspaceControllerAssetMutationTests.cpp
             unit/editor/EditorWorkspaceControllerAssetTransferTests.cpp
@@ -4135,7 +3756,6 @@ if (HORO_BUILD_EDITOR_GUI)
             unit/editor/EditorWorkspaceWorldBakeReplicationTests.cpp
             unit/editor/EditorWorkspaceWorldCompositionTests.cpp
             unit/editor/EditorWorkspaceStreamingMountTests.cpp
-            unit/editor/WorkspaceReadSourcesTests.cpp
             unit/editor/EditorWorkspacePCGAuthoringTests.cpp
             unit/editor/EditorWorkspaceNavigationInspectorTests.cpp
             unit/editor/PCGPreviewWorkspaceTests.cpp
@@ -4157,12 +3777,12 @@ if (HORO_BUILD_EDITOR_GUI)
     # Unicode source fixtures must use the same source/execution encoding as the editor host.
     target_compile_options(HoroEditorWorkspaceControllerTests PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
     target_compile_definitions(HoroEditorWorkspaceControllerTests PRIVATE
-            HORO_EDITOR_AUDIO_SDL3=0
             HORO_TEST_GAME_MODULE_PATH="$<TARGET_FILE:HoroTestGameModule>"
             HORO_TEST_GAME_MODULE_REVISION_PATH="${HORO_TEST_GAME_MODULE_REVISION_FILE}"
     )
     target_link_libraries(HoroEditorWorkspaceControllerTests PRIVATE HoroEngine::Gui nlohmann_json::nlohmann_json
-        HoroAudioFrontendComposition HoroEngine::AudioImport HoroAudioNull HoroEngine::PlatformProjectReadFiles)
+        HoroEditorAudioPreviewInternal HoroEngine::AudioNull HoroEngine::EditorRenderExtraction
+        HoroEngine::PlatformProjectReadFiles)
     target_link_libraries(HoroEditorWorkspaceControllerTests PRIVATE HoroEditorPlaySaveHostInternal HoroEngine::Platform)
     target_link_libraries(HoroEditorWorkspaceControllerTests PRIVATE HoroEngine::DecisionCookHost
         HoroEngine::AISceneIntegration HoroEngine::AISightIntegration)
@@ -4180,74 +3800,62 @@ if (HORO_BUILD_EDITOR_GUI)
     horo_register_catch_test(HoroCameraCutEditorIntegrationTests LABELS "unit;cinematic;camera;editor;headless")
 endif ()
 
-add_executable(HoroGameplayBehaviorFilenameModalStateTests
-        unit/editor/GameplayBehaviorFilenameModalStateTests.cpp
-)
-target_compile_features(HoroGameplayBehaviorFilenameModalStateTests PRIVATE cxx_std_20)
-target_include_directories(HoroGameplayBehaviorFilenameModalStateTests PRIVATE ${PROJECT_SOURCE_DIR}/src)
-target_link_libraries(HoroGameplayBehaviorFilenameModalStateTests PRIVATE HoroEngine::EditorServices)
-
-add_executable(HoroBuildReleaseModalSessionTests
-        unit/editor/BuildReleaseModalSessionTests.cpp
-)
-target_compile_features(HoroBuildReleaseModalSessionTests PRIVATE cxx_std_20)
-target_include_directories(HoroBuildReleaseModalSessionTests PRIVATE ${PROJECT_SOURCE_DIR}/src)
-target_link_libraries(HoroBuildReleaseModalSessionTests PRIVATE HoroEngine::EditorServices)
-
 add_executable(HoroNotificationServiceTests
         unit/editor/NotificationServiceTests.cpp
 )
 target_compile_features(HoroNotificationServiceTests PRIVATE cxx_std_20)
-target_link_libraries(HoroNotificationServiceTests PRIVATE HoroEngine::EditorServices)
+target_link_libraries(HoroNotificationServiceTests PRIVATE HoroEngine::EditorNotifications)
 
 add_executable(HoroEditorMenuModelTests
         unit/editor/EditorMenuModelTests.cpp
 )
 
 target_compile_features(HoroEditorMenuModelTests PRIVATE cxx_std_20)
-target_include_directories(HoroEditorMenuModelTests PRIVATE ${PROJECT_SOURCE_DIR}/src)
-target_link_libraries(HoroEditorMenuModelTests PRIVATE HoroEngine::EditorServices)
+target_link_libraries(HoroEditorMenuModelTests PRIVATE HoroEngine::EditorMenuModel)
 add_executable(HoroEditorStatusBarModelTests
         unit/editor/EditorStatusBarModelTests.cpp
 )
 
 target_compile_features(HoroEditorStatusBarModelTests PRIVATE cxx_std_20)
-target_link_libraries(HoroEditorStatusBarModelTests PRIVATE HoroEngine::EditorServices)
+target_link_libraries(HoroEditorStatusBarModelTests PRIVATE HoroEngine::EditorStatusBarModel)
 add_executable(HoroHierarchyModelTests
         unit/editor/HierarchyModelTests.cpp
 )
 
 target_compile_features(HoroHierarchyModelTests PRIVATE cxx_std_20)
-target_link_libraries(HoroHierarchyModelTests PRIVATE HoroEngine::EditorServices)
-add_executable(HoroEditorSelectionModelTests
-        unit/editor/EditorSelectionModelTests.cpp
-)
+target_link_libraries(HoroHierarchyModelTests PRIVATE HoroEngine::EditorHierarchyModel)
 
-target_compile_features(HoroEditorSelectionModelTests PRIVATE cxx_std_20)
-target_link_libraries(HoroEditorSelectionModelTests PRIVATE HoroEngine::EditorServices)
-add_executable(HoroEditorViewportModelTests
-        unit/editor/EditorViewportModelTests.cpp
-)
-
-target_compile_features(HoroEditorViewportModelTests PRIVATE cxx_std_20)
-target_link_libraries(HoroEditorViewportModelTests PRIVATE HoroEngine::EditorServices)
+add_executable(HoroEditorWorldSelectionTests unit/editor/EditorWorldSelectionTests.cpp)
+target_compile_features(HoroEditorWorldSelectionTests PRIVATE cxx_std_20)
+target_link_libraries(HoroEditorWorldSelectionTests PRIVATE
+    HoroEditorWorldSelectionInternal HoroEditorSelectionStateInternal HoroEngine::EditorSceneDocument)
 if (HORO_BUILD_EDITOR_GUI)
     add_executable(HoroSourceEditorWidgetTests
         unit/editor/SourceEditorWidgetTests.cpp
         unit/editor/SourceEditorHighlightingTests.cpp
-        unit/editor/SourceReviewOverlayTests.cpp
-        unit/editor/SourceEditorSessionLifecycleTests.cpp
-        unit/editor/SourceEditorWorkspaceInputTests.cpp)
+        unit/editor/SourceReviewOverlayTests.cpp)
     target_compile_features(HoroSourceEditorWidgetTests PRIVATE cxx_std_20)
     target_include_directories(HoroSourceEditorWidgetTests PRIVATE
         ${PROJECT_SOURCE_DIR}/src/editor/source_editor ${PROJECT_SOURCE_DIR}/tests)
-    target_link_libraries(HoroSourceEditorWidgetTests PRIVATE HoroEngine::Gui HoroEngine::Platform HoroThirdParty::ImGui HoroThirdParty::Zep)
-    target_link_libraries(HoroSourceEditorWidgetTests PRIVATE HoroEngine::AISceneIntegration HoroEngine::DecisionCookHost)
-    # These ImGui-context cases require the GUI library but no display/backend. Native CI must execute them.
+    target_link_libraries(HoroSourceEditorWidgetTests PRIVATE HoroEditorSourceWidgetInternal
+        HoroEditorInputActionsInternal HoroEditorLanguageResultInternal HoroEngine::EditorDataBus
+        HoroEngine::EditorDesignSystem HoroEngine::EditorLocalization HoroEngine::EditorSettings
+        HoroEngine::EditorSettingsStore HoroEngine::Input HoroEngine::Foundation HoroThirdParty::Zep)
     horo_register_catch_test(HoroSourceEditorWidgetTests LABELS "unit;editor;source;headless;sonar-coverage")
+
+    add_executable(HoroSourceEditorWorkspaceTests
+        unit/editor/SourceEditorSessionLifecycleTests.cpp
+        unit/editor/SourceEditorWorkspaceInputTests.cpp)
+    target_compile_features(HoroSourceEditorWorkspaceTests PRIVATE cxx_std_20)
+    target_include_directories(HoroSourceEditorWorkspaceTests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/editor/source_editor ${PROJECT_SOURCE_DIR}/tests)
+    target_link_libraries(HoroSourceEditorWorkspaceTests PRIVATE HoroEngine::Gui HoroEditorSourceWidgetInternal
+        HoroEngine::Platform HoroEngine::AISceneIntegration HoroEngine::DecisionCookHost HoroEngine::EditorRenderExtraction)
+    horo_register_catch_test(HoroSourceEditorWorkspaceTests LABELS "unit;editor;source;headless;sonar-coverage")
     add_executable(HoroSourceSyntaxTests unit/editor/SourceSyntaxTests.cpp)
     target_compile_features(HoroSourceSyntaxTests PRIVATE cxx_std_20)
-    target_link_libraries(HoroSourceSyntaxTests PRIVATE HoroEngine::Gui HoroEngine::EditorServices HoroThirdParty::ImGui)
+    target_link_libraries(HoroSourceSyntaxTests PRIVATE HoroEditorSourcePresentationInternal
+        HoroEditorScriptAuthoringInternal HoroEngine::EditorDesignSystem HoroScriptModuleApiMetadataInternal)
 
     add_executable(HoroHierarchyPanelRenderTests
             unit/editor/HierarchyPanelRenderTests.cpp
@@ -4276,6 +3884,7 @@ if (HORO_BUILD_EDITOR_GUI)
     target_link_libraries(HoroHierarchyEditSessionTests
             PRIVATE
             HoroEngine::Gui
+            HoroEditorPrefabSourceCapture
     )
     add_executable(HoroInspectorPanelRenderTests
             unit/editor/InspectorPanelRenderTests.cpp
@@ -4322,33 +3931,39 @@ if (HORO_BUILD_EDITOR_GUI)
         ../apps/HoroEditor/app/EditorLocalAgentPanel.cpp
         ../apps/HoroEditor/app/EditorCloudModelProfile.cpp
         ../apps/HoroEditor/app/EditorLocalAgentPatch.cpp
-        ../apps/HoroEditor/app/EditorLocalAgentPatchCheckpoint.cpp
-        ../apps/HoroEditor/app/EditorLocalAgentContext.cpp
-        ../apps/HoroEditor/app/EditorLocalAgentHistory.cpp)
+        ../apps/HoroEditor/app/EditorLocalAgentPatchCheckpoint.cpp)
     target_include_directories(HoroEditorLocalAgentPanelRenderTests PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}" "${PROJECT_SOURCE_DIR}/src" "${PROJECT_SOURCE_DIR}/src/editor/screens/workspace")
     target_link_libraries(HoroEditorLocalAgentPanelRenderTests PRIVATE
         HoroEngine::Gui HoroEngine::Platform HoroThirdParty::ImGui HoroEngine::AISceneIntegration HoroEngine::DecisionCookHost
-        HoroMcpEditorAgentToolsInternal HoroEditorAgentHistoryInternal HoroEngine::ModelProviderAdapters HoroEngine::Assets)
+        HoroEngine::EditorRenderExtraction
+        HoroMcpEditorAgentToolsInternal HoroMcpEditorLocalSceneTurnInternal
+        HoroMcpEditorContextReviewInternal HoroEditorLocalAgentHistoryViewInternal
+        HoroEngine::ModelProviderAdapters HoroEngine::Assets)
     horo_register_catch_test(HoroEditorLocalAgentPanelRenderTests LABELS "unit;editor;agent;gui;headless")
     add_test(NAME HoroEditorLocalAgentDockHttpTests
         COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/python/model_provider_http_fixture.py"
                 "$<TARGET_FILE:HoroEditorLocalAgentPanelRenderTests>" "$<TARGET_FILE_DIR:HoroEditorLocalAgentPanelRenderTests>")
     set_tests_properties(HoroEditorLocalAgentDockHttpTests PROPERTIES LABELS "unit;editor;agent;gui;headless" TIMEOUT 60)
 
-    add_executable(HoroEditorMcpCommandPanelTests
-        unit/editor/EditorMcpCommandPanelTests.cpp
-        ../apps/HoroEditor/app/EditorMcpCommandPanel.cpp)
-    target_include_directories(HoroEditorMcpCommandPanelTests PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}" "${PROJECT_SOURCE_DIR}/src" "${PROJECT_SOURCE_DIR}/src/editor/screens/workspace")
-    target_link_libraries(HoroEditorMcpCommandPanelTests PRIVATE HoroEngine::Gui HoroThirdParty::ImGui HoroMcpEditorCommandsInternal
-        HoroWorkspaceLivePipeInternal HoroEngine::Platform HoroEngine::Security
-        HoroEngine::AISceneIntegration HoroEngine::AISightIntegration HoroEngine::DecisionCookHost)
-    if (WIN32)
-        target_compile_definitions(HoroEditorMcpCommandPanelTests PRIVATE HORO_TEST_WORKSPACE_CLI="$<TARGET_FILE:horo-engine>")
-        add_dependencies(HoroEditorMcpCommandPanelTests horo-engine)
-    endif ()
+    add_executable(HoroEditorMcpCommandPanelTests unit/editor/EditorMcpCommandPanelTests.cpp)
+    target_include_directories(HoroEditorMcpCommandPanelTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(HoroEditorMcpCommandPanelTests PRIVATE HoroMcpEditorCommandPanelInternal HoroEngine::EditorDesignSystem)
     horo_register_catch_test(HoroEditorMcpCommandPanelTests LABELS "unit;editor;mcp;gui;headless")
+
+    if (WIN32)
+        add_executable(HoroEditorWorkspaceCliIntegrationTests unit/editor/EditorWorkspaceCliIntegrationTests.cpp)
+        # This existing full-workspace scenario composes the private controller,
+        # whose headers use editor-root-qualified includes throughout the host.
+        target_include_directories(HoroEditorWorkspaceCliIntegrationTests PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}" "${PROJECT_SOURCE_DIR}/src" "${PROJECT_SOURCE_DIR}/src/editor/screens/workspace")
+        target_link_libraries(HoroEditorWorkspaceCliIntegrationTests PRIVATE HoroMcpEditorCommandPanelInternal HoroEngine::Gui
+            HoroEngine::Platform HoroEngine::AISceneIntegration HoroEngine::AISightIntegration HoroEngine::DecisionCookHost
+            HoroEngine::EditorRenderExtraction)
+        target_compile_definitions(HoroEditorWorkspaceCliIntegrationTests PRIVATE HORO_TEST_WORKSPACE_CLI="$<TARGET_FILE:horo-engine>")
+        add_dependencies(HoroEditorWorkspaceCliIntegrationTests horo-engine)
+        horo_register_catch_test(HoroEditorWorkspaceCliIntegrationTests LABELS "unit;editor;mcp;gui;headless")
+    endif ()
 
     add_executable(HoroMcpAuditPaneTests unit/editor/McpAuditPaneTests.cpp)
     target_include_directories(HoroMcpAuditPaneTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${PROJECT_SOURCE_DIR}/src")
@@ -4372,9 +3987,10 @@ if (HORO_BUILD_EDITOR_GUI)
 
     target_link_libraries(HoroGlobalDockPanelRenderTests PRIVATE HoroEngine::PlayTopologyApplication HoroEngine::Platform HoroEngine::PlatformServices)
     target_compile_features(HoroGlobalDockPanelRenderTests PRIVATE cxx_std_20)
-    target_sources(HoroGlobalDockPanelRenderTests PRIVATE unit/editor/RenderGraphInspectionPaneTests.cpp
-        ../apps/HoroEditor/app/RenderGraphInspectionPane.cpp)
-    target_link_libraries(HoroGlobalDockPanelRenderTests PRIVATE HoroEngine::RenderApi HoroEngine::RenderFrontend)
+    target_sources(HoroGlobalDockPanelRenderTests PRIVATE unit/editor/RenderGraphInspectionPaneTests.cpp)
+    target_link_libraries(HoroGlobalDockPanelRenderTests PRIVATE
+        HoroEditorRenderGraphPaneInternal HoroEngine::RenderApi HoroEngine::RenderFrontend HoroEngine::EditorRenderExtraction)
+    add_dependencies(HoroGlobalDockPanelRenderTests HoroEditorGlobalDockContractPublicHeaderConsumer)
     target_include_directories(HoroGlobalDockPanelRenderTests PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}
             ${PROJECT_SOURCE_DIR}/tests/support
@@ -4413,30 +4029,29 @@ if (HORO_BUILD_EDITOR_GUI)
             ${PROJECT_SOURCE_DIR}/tests/support ${PROJECT_SOURCE_DIR}/tests)
     target_link_libraries(HoroExtensionActivityViewTests
         PRIVATE HoroEngine::Gui HoroEngine::Extensions HoroEngine::AISceneIntegration HoroEngine::DecisionCookHost HoroThirdParty::ImGui)
-    add_executable(HoroEditorUiComponentsRenderTests
-            unit/editor/EditorUiComponentsRenderTests.cpp
-            support/AllocationProbe.cpp
+    add_executable(HoroEditorRuntimeConsoleRenderTests unit/editor/EditorRuntimeConsoleRenderTests.cpp)
+    target_compile_features(HoroEditorRuntimeConsoleRenderTests PRIVATE cxx_std_20)
+    target_include_directories(HoroEditorRuntimeConsoleRenderTests PRIVATE "${PROJECT_SOURCE_DIR}/tests")
+    target_link_libraries(HoroEditorRuntimeConsoleRenderTests PRIVATE
+        HoroEditorRuntimeConsoleViewInternal HoroEngine::RuntimeScene HoroEngine::NetworkDebuggerApplication)
+
+    add_executable(HoroEditorIntegratedPanelRenderTests
+            unit/editor/EditorSnackbarHostTests.cpp
             unit/editor/GamePanelXrProjectionTests.cpp
-            unit/editor/ActivityButtonIdentityTests.cpp
-            unit/editor/SequenceTimelineRenderTests.cpp
             unit/editor/WorldLayerOutlinerRenderTests.cpp
             unit/editor/PCGAuthoringInspectorRenderTests.cpp
             unit/editor/DecisionGraphCanvasRenderTests.cpp
     )
 
-    target_include_directories(HoroEditorUiComponentsRenderTests PRIVATE
+    target_include_directories(HoroEditorIntegratedPanelRenderTests PRIVATE
             "${PROJECT_SOURCE_DIR}/tests"
             "${PROJECT_SOURCE_DIR}/src/editor/pcg"
-            "${PROJECT_SOURCE_DIR}/src/editor/screens/workspace")
-    target_compile_features(HoroEditorUiComponentsRenderTests PRIVATE cxx_std_20)
-    target_include_directories(HoroEditorUiComponentsRenderTests PRIVATE ${PROJECT_SOURCE_DIR}/src)
-    target_link_libraries(HoroEditorUiComponentsRenderTests
+            "${PROJECT_SOURCE_DIR}/src/editor/screens/workspace"
+            "${PROJECT_SOURCE_DIR}/src")
+    target_compile_features(HoroEditorIntegratedPanelRenderTests PRIVATE cxx_std_20)
+    target_link_libraries(HoroEditorIntegratedPanelRenderTests
             PRIVATE
             HoroEngine::Gui
-            HoroEditorRuntimeConsoleViewInternal
-            HoroEngine::RuntimeScene
-            HoroEngine::NetworkDebuggerApplication
-            HoroEditorControlMetadataInternal
             HoroEngine::AISceneIntegration
             HoroThirdParty::ImGui
     )
@@ -4469,7 +4084,7 @@ if (HORO_BUILD_EDITOR_GUI)
     target_compile_features(HoroTransformGizmoMathTests PRIVATE cxx_std_20)
     target_link_libraries(HoroTransformGizmoMathTests
             PRIVATE
-            HoroEngine::Gui
+            HoroEngine::Gui HoroEditorViewportProjectionInternal
     )
     horo_register_catch_test(HoroTransformGizmoMathTests
             LABELS "unit;editor;viewport;gizmo"
@@ -4481,10 +4096,7 @@ add_executable(HoroDataBusTests
 )
 
 target_compile_features(HoroDataBusTests PRIVATE cxx_std_20)
-target_link_libraries(HoroDataBusTests
-        PRIVATE
-        HoroEngine::EditorServices
-)
+target_link_libraries(HoroDataBusTests PRIVATE HoroEngine::EditorEngineEventBridge)
 add_executable(HoroFoundationResultTests
         unit/foundation/ResultTests.cpp
 )
@@ -4492,9 +4104,6 @@ add_executable(HoroFoundationResultTests
 target_compile_features(HoroFoundationResultTests PRIVATE cxx_std_20)
 target_link_libraries(HoroFoundationResultTests PRIVATE HoroEngine::Foundation)
 target_include_directories(HoroFoundationResultTests PRIVATE "${PROJECT_SOURCE_DIR}/src/foundation/assertions")
-add_executable(HoroHostErrorTranslationTests unit/hosts/ErrorTranslationTests.cpp)
-target_link_libraries(HoroHostErrorTranslationTests PRIVATE HoroEngine::HostErrors nlohmann_json::nlohmann_json)
-horo_register_catch_test(HoroHostErrorTranslationTests LABELS "unit;hosts;headless")
 add_executable(HoroHostErrorFixture unit/hosts/HostErrorFixture.cpp)
 target_link_libraries(HoroHostErrorFixture PRIVATE HoroEngine::HostErrors nlohmann_json::nlohmann_json)
 add_test(NAME HoroHostErrorPythonParity
@@ -4506,46 +4115,19 @@ add_test(NAME HoroHostErrorPythonParity
 set_tests_properties(HoroHostErrorPythonParity PROPERTIES LABELS "integration;hosts;python;headless" TIMEOUT 45
     ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1;PYTHONUTF8=1")
 
-add_executable(HoroCliCommandRegistryTests
-        unit/cli/CliCommandRegistryTests.cpp
-        unit/cli/CliDispatcherTests.cpp
-        unit/cli/CliProgressLifecycleTests.cpp
-        unit/cli/CliOptionParserTests.cpp
-        unit/cli/CliOutputPresenterTests.cpp
-)
-
 add_test(NAME HoroCliHeadlessDependencyPolicy COMMAND "${CMAKE_COMMAND}"
     "-DHORO_ENGINE_SOURCE_DIR=${PROJECT_SOURCE_DIR}"
     "-DHORO_TEST_BINARY_DIR=${CMAKE_CURRENT_BINARY_DIR}/cli_headless_policy"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/RunCliHeadlessPolicyTest.cmake")
 set_tests_properties(HoroCliHeadlessDependencyPolicy PROPERTIES LABELS "cli;cmake;headless" TIMEOUT 60)
-target_compile_features(HoroCliCommandRegistryTests PRIVATE cxx_std_20)
-target_compile_definitions(HoroCliCommandRegistryTests PRIVATE
-    HORO_CLI_OUTPUT_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/cli/output-v1.json")
-target_link_libraries(HoroCliCommandRegistryTests PRIVATE HoroEngine::CliHost HoroEngine::Platform nlohmann_json::nlohmann_json)
-horo_register_catch_test(HoroCliCommandRegistryTests LABELS "unit;cli;headless")
-
-add_executable(HoroCliHostLifecycleTests unit/cli/CliHostProgressPumpTests.cpp
-    "${PROJECT_SOURCE_DIR}/apps/horo-engine/cli_host/CliHostProgressPump.cpp")
-target_compile_features(HoroCliHostLifecycleTests PRIVATE cxx_std_20)
-target_include_directories(HoroCliHostLifecycleTests PRIVATE "${PROJECT_SOURCE_DIR}/apps/horo-engine/cli_host")
-target_link_libraries(HoroCliHostLifecycleTests PRIVATE HoroEngine::CliHost Threads::Threads nlohmann_json::nlohmann_json)
-horo_register_catch_test(HoroCliHostLifecycleTests LABELS "unit;cli;headless;ci-windows;sonar-coverage")
-
-add_executable(HoroMcpSessionTests
-        unit/mcp/McpSessionTests.cpp
-        unit/mcp/McpLocalTransportTests.cpp
-        support/AllocationProbe.cpp
-)
-target_compile_features(HoroMcpSessionTests PRIVATE cxx_std_20)
-target_link_libraries(HoroMcpSessionTests PRIVATE HoroEngine::McpSession Threads::Threads)
-horo_register_catch_test(HoroMcpSessionTests LABELS "unit;mcp;headless")
-
-add_executable(HoroMcpRegistryTests unit/mcp/McpToolRegistryTests.cpp)
-target_compile_features(HoroMcpRegistryTests PRIVATE cxx_std_20)
-target_link_libraries(HoroMcpRegistryTests PRIVATE HoroEngine::McpRegistry Threads::Threads)
-horo_register_catch_test(HoroMcpRegistryTests LABELS "unit;mcp;headless")
-
+add_test(NAME HoroEditorSceneDocumentDependencyPolicy COMMAND "${CMAKE_COMMAND}"
+    "-DHORO_ENGINE_SOURCE_DIR=${PROJECT_SOURCE_DIR}"
+    "-DHORO_TEST_BINARY_DIR=${CMAKE_CURRENT_BINARY_DIR}/scene_document_dependency_policy"
+    "-DHORO_SCENE_DOCUMENT_POLICY=ON"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/RunCliHeadlessPolicyTest.cmake")
+set_tests_properties(HoroEditorSceneDocumentDependencyPolicy PROPERTIES LABELS "editor;cmake;headless;architecture" TIMEOUT 60)
+include(HoroEditorCoreSdkTests)
+horo_add_editor_core_sdk_consumer_test()
 add_executable(HoroProjectCodeQueryTests unit/application/ProjectCodeQueryTests.cpp)
 target_compile_features(HoroProjectCodeQueryTests PRIVATE cxx_std_20)
 target_include_directories(HoroProjectCodeQueryTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
@@ -4579,26 +4161,32 @@ horo_register_catch_test(HoroMcpEditorBuildTests LABELS "unit;editor;mcp;build")
 
 add_executable(HoroMcpEditorTestTests unit/editor/EditorTestMcpToolsTests.cpp unit/editor/EditorInspectionTransportTests.cpp)
 target_compile_features(HoroMcpEditorTestTests PRIVATE cxx_std_20)
-target_compile_definitions(HoroMcpEditorTestTests PRIVATE HORO_EDITOR_TEST_CTEST="${CMAKE_CTEST_COMMAND}")
-target_link_libraries(HoroMcpEditorTestTests PRIVATE HoroMcpEditorCommandsInternal HoroEngine::McpController HoroEngine::Platform HoroEngine::GameplayBuild)
+target_link_libraries(HoroMcpEditorTestTests PRIVATE HoroMcpEditorCommandsInternal HoroEngine::McpController)
 horo_register_catch_test(HoroMcpEditorTestTests LABELS "unit;editor;mcp;gameplay-test")
 
+add_executable(HoroMcpEditorGameplayTestIntegrationTests unit/editor/EditorGameplayTestMcpIntegrationTests.cpp)
+target_compile_features(HoroMcpEditorGameplayTestIntegrationTests PRIVATE cxx_std_20)
+target_compile_definitions(HoroMcpEditorGameplayTestIntegrationTests PRIVATE HORO_EDITOR_TEST_CTEST="${CMAKE_CTEST_COMMAND}")
+target_link_libraries(HoroMcpEditorGameplayTestIntegrationTests PRIVATE
+    HoroMcpEditorCommandsInternal HoroEngine::Platform HoroEngine::GameplayTestService)
+horo_register_catch_test(HoroMcpEditorGameplayTestIntegrationTests LABELS "unit;editor;mcp;gameplay-test")
+
 add_executable(HoroSourceDocumentCodeQueryTests unit/editor/SourceDocumentCodeQueryTests.cpp)
+add_dependencies(HoroSourceDocumentCodeQueryTests HoroSourceDocumentCodeQueryPublicHeaderConsumer)
 target_compile_features(HoroSourceDocumentCodeQueryTests PRIVATE cxx_std_20)
 target_include_directories(HoroSourceDocumentCodeQueryTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
 target_link_libraries(HoroSourceDocumentCodeQueryTests PRIVATE HoroEngine::SourceDocumentCodeQuery HoroEngine::PlatformProjectReadFiles)
 horo_register_catch_test(HoroSourceDocumentCodeQueryTests LABELS "unit;editor;code-query;headless")
 
+add_executable(HoroWorkspaceReadSourcesTests unit/editor/WorkspaceReadSourcesTests.cpp)
+target_include_directories(HoroWorkspaceReadSourcesTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
+target_link_libraries(HoroWorkspaceReadSourcesTests PRIVATE
+    HoroEngine::EditorWorkspaceReadSources HoroEngine::EditorNativeAssetRegistrySource HoroEngine::PlatformProjectReadFiles)
+add_dependencies(HoroWorkspaceReadSourcesTests HoroEditorWorkspaceReadSourcesPublicHeaderConsumer)
+horo_register_catch_test(HoroWorkspaceReadSourcesTests LABELS "unit;editor;headless;ci-windows")
+
 target_sources(HoroProjectCodeQueryPublicHeaderConsumer PRIVATE support/ProjectCodeQueryPublicContract.cpp)
 target_link_libraries(HoroProjectCodeQueryPublicHeaderConsumer PRIVATE HoroEngine::McpProjectCodeQuery HoroEngine::PlatformProjectReadFiles)
-
-add_executable(HoroMcpControllerTests
-    unit/mcp/McpControllerTests.cpp
-    unit/mcp/McpAuthorizationTests.cpp
-)
-target_compile_features(HoroMcpControllerTests PRIVATE cxx_std_20)
-target_link_libraries(HoroMcpControllerTests PRIVATE HoroEngine::McpController Threads::Threads)
-horo_register_catch_test(HoroMcpControllerTests LABELS "unit;mcp;headless")
 
 add_executable(HoroFoundationErrorCodeRegistryTests
         unit/foundation/ErrorCodeRegistryTests.cpp
@@ -4758,6 +4346,8 @@ target_compile_definitions(HoroPlatformTests PRIVATE HORO_PROCESS_TEST_CHILD="$<
 
 target_compile_features(HoroPlatformTests PRIVATE cxx_std_20)
 target_link_libraries(HoroPlatformTests PRIVATE HoroEngine::Platform HoroEngine::PlatformProjectIo)
+add_dependencies(HoroPlatformTests HoroPlatformFileStoragePublicHeaderConsumer
+    HoroPlatformProcessPublicHeaderConsumer HoroPlatformErrorsPublicHeaderConsumer)
 add_executable(HoroPlatformRequestTests
         support/AllocationProbe.cpp
         unit/platform_services/AchievementDefinitionRegistryTests.cpp
@@ -4813,7 +4403,8 @@ set_tests_properties(HoroPlatformServicesAuthoringTests PROPERTIES LABELS "unit;
 target_sources(HoroPlatformServicesPublicHeaderConsumer PRIVATE support/PlatformStableIdReplacementPublicContract.cpp)
 target_sources(HoroPlatformServicesAuthoringPublicHeaderConsumer PRIVATE support/PlatformServicesDefinitionCodecPublicContract.cpp)
 target_sources(HoroApplicationPublicHeaderConsumer PRIVATE support/ProjectMigrationEntropyPublicContract.cpp)
-target_sources(HoroEditorServicesPublicHeaderConsumer PRIVATE support/ProjectCreationPublicationPublicContract.cpp)
+target_sources(HoroEditorProjectCreationPublicHeaderConsumer PRIVATE support/ProjectCreationPublicationPublicContract.cpp)
+add_dependencies(HoroProjectCreationServiceTests HoroEditorProjectCreationPublicHeaderConsumer)
 target_sources(HoroEditorServicesPublicHeaderConsumer PRIVATE support/ConfigurationSettingsPersistencePublicContract.cpp)
 if(TARGET HoroGuiPublicHeaderConsumer)
     target_sources(HoroGuiPublicHeaderConsumer PRIVATE support/ProjectConfigurationModalPublicContract.cpp)
@@ -4876,12 +4467,16 @@ target_link_libraries(HoroGameplayBuildServiceTests
         HoroEngine::Platform
         nlohmann_json::nlohmann_json miniz
 )
+add_executable(HoroEditorViewportProjectionTests unit/editor/EditorViewportProjectionTests.cpp)
+target_compile_features(HoroEditorViewportProjectionTests PRIVATE cxx_std_20)
+target_link_libraries(HoroEditorViewportProjectionTests PRIVATE HoroEditorViewportProjectionInternal)
+
 add_executable(HoroEditorViewportSceneTests
         unit/editor/EditorViewportSceneTests.cpp
 )
 
 target_compile_features(HoroEditorViewportSceneTests PRIVATE cxx_std_20)
-target_link_libraries(HoroEditorViewportSceneTests PRIVATE HoroEngine::EditorViewportScene)
+target_link_libraries(HoroEditorViewportSceneTests PRIVATE HoroEngine::EditorViewportScene HoroEngine::PrimitiveMesh)
 if(TARGET HoroEditorVulkanGuiInternal)
     target_sources(HoroEditorViewportSceneTests PRIVATE unit/editor/EditorViewportVulkanCanvasProjectionTests.cpp)
     target_link_libraries(HoroEditorViewportSceneTests PRIVATE HoroEditorVulkanGuiInternal)
@@ -4904,9 +4499,22 @@ add_executable(HoroPartitionedWorldWorkspaceTests
         unit/editor/WorldLayerCommandsTests.cpp
         unit/editor/WorldCompositionBrowserTests.cpp
         unit/editor/PartitionedWorldSourceTests.cpp)
-target_link_libraries(HoroPartitionedWorldWorkspaceTests PRIVATE HoroEngine::EditorModel)
+target_link_libraries(HoroPartitionedWorldWorkspaceTests PRIVATE HoroEngine::EditorWorldWorkspace)
+add_dependencies(HoroPartitionedWorldWorkspaceTests HoroEditorWorldWorkspacePublicHeaderConsumer)
 target_include_directories(HoroPartitionedWorldWorkspaceTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
 horo_register_catch_test(HoroPartitionedWorldWorkspaceTests LABELS "unit;headless;world_document")
+
+add_executable(HoroSceneDocumentCoreTests
+        unit/editor/SceneDocumentEditingTests.cpp
+        unit/editor/SceneDocumentDuplicateIdentityTests.cpp
+        unit/editor/PhysicsInspectorTests.cpp
+        unit/editor/ColliderEditingTests.cpp
+        unit/editor/NavigationInspectorTests.cpp
+)
+target_include_directories(HoroSceneDocumentCoreTests PRIVATE support)
+target_link_libraries(HoroSceneDocumentCoreTests PRIVATE HoroEngine::EditorSceneDocument HoroEngine::EditorPhysicsEditPreparation
+    HoroEngine::EditorNavigationEditPreparation HoroEngine::SceneSource Catch2::Catch2WithMain)
+horo_register_catch_test(HoroSceneDocumentCoreTests LABELS "unit;editor;headless;ci-windows;sonar-coverage")
 
 add_executable(HoroSceneDocumentTests
         unit/editor/SceneAnimationHistoryTests.cpp
@@ -4914,34 +4522,74 @@ add_executable(HoroSceneDocumentTests
         unit/editor/SceneDocumentTests.cpp
         unit/editor/CharacterAuthoringTests.cpp
         unit/editor/NavigationPrefabInspectorTests.cpp
-        unit/editor/NavigationInspectorTests.cpp
-        unit/editor/PhysicsInspectorTests.cpp
-        unit/editor/ColliderEditingTests.cpp
-        unit/editor/SceneDocumentDuplicateIdentityTests.cpp
-        unit/editor/SceneDocumentEditingTests.cpp
         unit/editor/AudioListenerAuthoringTests.cpp
         unit/editor/SceneDocumentExtractionTests.cpp
         unit/editor/EditorXrGeometryTests.cpp
         unit/editor/SceneDocumentPrefabTests.cpp
         unit/editor/SceneDocumentPrefabValueTests.cpp
-        unit/editor/PrefabApplyTransactionTests.cpp
-        unit/editor/PrefabHierarchyProjectionTests.cpp
-        unit/editor/PrefabHierarchySourcesTests.cpp
-        unit/editor/PrefabCreationTests.cpp
-        unit/editor/PrefabCreationSchemaTests.cpp
-        unit/editor/PrefabDocumentSessionTests.cpp
         unit/editor/PrefabSettingsDocumentTests.cpp
-        unit/editor/PrefabDocumentSessionByteBoundaryTests.cpp
         unit/runtime/prefab/PrefabParserPersistenceFuzzTests.cpp
-        unit/editor/PrefabAssetPreviewTests.cpp
 )
+
+add_executable(HoroColliderEditPreparationTests unit/editor/ColliderEditPreparationTests.cpp)
+target_link_libraries(HoroColliderEditPreparationTests PRIVATE HoroEngine::EditorPhysicsEditPreparation Catch2::Catch2WithMain)
+horo_register_catch_test(HoroColliderEditPreparationTests LABELS "unit;editor;physics;headless;ci-windows;sonar-coverage")
+
+add_executable(HoroNavigationInspectorPreparationTests unit/editor/NavigationInspectorPreparationTests.cpp)
+target_include_directories(HoroNavigationInspectorPreparationTests PRIVATE support)
+target_link_libraries(HoroNavigationInspectorPreparationTests PRIVATE HoroEngine::EditorNavigationEditPreparation Catch2::Catch2WithMain)
+horo_register_catch_test(HoroNavigationInspectorPreparationTests LABELS "unit;editor;navigation;headless;ci-windows;sonar-coverage")
 
 add_library(HoroPrefabCreationPublicHeaderConsumer OBJECT support/PrefabCreationPublicContract.cpp)
 target_compile_features(HoroPrefabCreationPublicHeaderConsumer PRIVATE cxx_std_20)
-target_link_libraries(HoroPrefabCreationPublicHeaderConsumer PRIVATE HoroEngine::EditorModel)
-target_sources(HoroSceneDocumentTests PRIVATE $<TARGET_OBJECTS:HoroPrefabCreationPublicHeaderConsumer>)
+target_link_libraries(HoroPrefabCreationPublicHeaderConsumer PRIVATE HoroEngine::EditorSceneDocument)
+
+add_executable(HoroEditorPrefabCreationTests
+    unit/editor/PrefabCreationTests.cpp
+    unit/editor/PrefabCreationSchemaTests.cpp
+)
+target_include_directories(HoroEditorPrefabCreationTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
+target_link_libraries(HoroEditorPrefabCreationTests PRIVATE
+    HoroEditorPrefabCreationInternal HoroEditorPrefabSourceCapture HoroEngine::AudioApi
+    HoroEngine::ProjectMutationGuard HoroEngine::PlatformFileStorage HoroEngine::SceneSource
+    HoroEngine::SceneRuntimeConversion)
+target_sources(HoroEditorPrefabCreationTests PRIVATE $<TARGET_OBJECTS:HoroPrefabCreationPublicHeaderConsumer>)
+horo_register_catch_test(HoroEditorPrefabCreationTests LABELS "native;unit;editor;prefab;headless;ci-windows;sonar-coverage")
+
+add_executable(HoroEditorPrefabAssetPreviewTests
+    unit/editor/PrefabAssetPreviewTests.cpp
+)
+target_link_libraries(HoroEditorPrefabAssetPreviewTests PRIVATE
+    HoroEditorPrefabAssetPreviewInternal HoroEditorContentBrowserModelInternal HoroEngine::EditorSceneDocument
+    HoroEngine::PlatformFileStorage HoroEngine::ProjectMutationGuard HoroEngine::SceneSource)
+horo_register_catch_test(HoroEditorPrefabAssetPreviewTests LABELS "native;unit;editor;prefab;headless;ci-windows;sonar-coverage")
+
+add_executable(HoroEditorPrefabDocumentSessionTests
+    unit/editor/PrefabDocumentSessionTests.cpp
+    unit/editor/PrefabDocumentSessionByteBoundaryTests.cpp
+    unit/editor/PrefabDocumentLayerTests.cpp
+    support/AllocationProbe.cpp)
+target_include_directories(HoroEditorPrefabDocumentSessionTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
+target_link_libraries(HoroEditorPrefabDocumentSessionTests PRIVATE
+    HoroPrefabDocumentSessionInternal HoroEditorPrefabSourceCapture HoroEngine::EditorRenderExtraction
+    HoroEngine::EditorSourceDocuments HoroEngine::EditorWorkspaceLayout HoroEngine::PlatformFileStorage
+    HoroEngine::PrimitiveMesh HoroEngine::ProjectMutationGuard HoroEngine::SceneSource nlohmann_json::nlohmann_json)
+horo_register_catch_test(HoroEditorPrefabDocumentSessionTests LABELS "native;unit;editor;prefab;headless;ci-windows;sonar-coverage")
+
+add_executable(HoroEditorPrefabApplyTests unit/editor/PrefabApplyTransactionTests.cpp)
+target_include_directories(HoroEditorPrefabApplyTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
+target_link_libraries(HoroEditorPrefabApplyTests PRIVATE
+    HoroEditorPrefabApplyInternal HoroEngine::PlatformFileStorage HoroEngine::ProjectMutationGuard
+    HoroEngine::SceneSource nlohmann_json::nlohmann_json)
+horo_register_catch_test(HoroEditorPrefabApplyTests LABELS "native;unit;editor;prefab;headless;ci-windows;sonar-coverage")
+
+add_dependencies(HoroSceneDocumentTests HoroSceneDocumentCoreTests)
 target_compile_features(HoroSceneDocumentTests PRIVATE cxx_std_20)
-target_link_libraries(HoroSceneDocumentTests PRIVATE HoroEngine::EditorRenderExtraction HoroEngine::SceneCook HoroEngine::EditorServices HoroPrefabHierarchyInternal)
+target_link_libraries(HoroSceneDocumentTests PRIVATE
+    HoroEngine::EditorRenderExtraction HoroEngine::EditorSceneRuntimeConversion HoroEngine::EditorScenePersistence
+    HoroEngine::EditorNavigationSettingsWorkflow HoroEngine::SceneCook
+    HoroEngine::SceneSource HoroEngine::ProjectMutationGuard HoroEngine::Platform
+    HoroPrefabDocumentSessionInternal HoroPrefabHierarchyInternal)
 target_include_directories(HoroSceneDocumentTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
 add_test(NAME HoroPrefabParserFuzzPersistenceTests COMMAND HoroSceneDocumentTests "[prefab-fuzz][persistence]")
 set_tests_properties(HoroPrefabParserFuzzPersistenceTests PROPERTIES
@@ -4958,29 +4606,25 @@ add_executable(HoroSceneDocumentPersistenceTests
 )
 
 target_compile_features(HoroSceneDocumentPersistenceTests PRIVATE cxx_std_20)
-target_link_libraries(HoroSceneDocumentPersistenceTests PRIVATE HoroEngine::EditorServices)
-add_executable(HoroSceneSourceTests
-        unit/scene/PhysicsSurfaceSourceTests.cpp
-        unit/scene/SceneSourceTests.cpp
-        unit/scene/CharacterSceneSourceTests.cpp
-        unit/scene/NavigationSceneSourceTests.cpp
-)
-target_compile_features(HoroSceneSourceTests PRIVATE cxx_std_20)
-target_include_directories(HoroSceneSourceTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
-target_link_libraries(HoroSceneSourceTests PRIVATE HoroEngine::SceneSource Catch2::Catch2WithMain nlohmann_json::nlohmann_json)
-horo_register_catch_test(HoroSceneSourceTests LABELS "unit;scene;serialization;headless")
-add_test(NAME HoroCharacterWirePropertyFuzzTests COMMAND HoroSceneSourceTests "[character-property]")
-set_tests_properties(HoroCharacterWirePropertyFuzzTests PROPERTIES LABELS "unit;scene;character;property;fuzz;headless" TIMEOUT 90 RUN_SERIAL TRUE)
+target_link_libraries(HoroSceneDocumentPersistenceTests PRIVATE
+    HoroEngine::EditorScenePersistence HoroEngine::SceneSource HoroEngine::ProjectMutationGuard HoroEngine::PlatformFileStorage)
+add_dependencies(HoroSceneDocumentPersistenceTests HoroEditorDocumentRecoveryPublicHeaderConsumer)
 add_executable(HoroEditorViewportPickingTests
         unit/editor/EditorViewportPickingTests.cpp
 )
 target_compile_features(HoroEditorViewportPickingTests PRIVATE cxx_std_20)
-target_link_libraries(HoroEditorViewportPickingTests PRIVATE HoroEngine::EditorRenderExtraction)
+target_link_libraries(HoroEditorViewportPickingTests PRIVATE HoroEngine::EditorRenderExtraction HoroEngine::EditorSceneRuntimeConversion HoroEditorViewportPickingInternal)
+add_executable(HoroEditorViewportPickingCoreTests unit/editor/EditorViewportPickingCoreTests.cpp)
+target_compile_features(HoroEditorViewportPickingCoreTests PRIVATE cxx_std_20)
+target_link_libraries(HoroEditorViewportPickingCoreTests PRIVATE HoroEditorViewportPickingInternal)
 add_executable(HoroAssetSceneDropTests
         unit/editor/AssetSceneDropTests.cpp
 )
 target_compile_features(HoroAssetSceneDropTests PRIVATE cxx_std_20)
-target_link_libraries(HoroAssetSceneDropTests PRIVATE HoroEngine::EditorRenderExtraction)
+target_link_libraries(HoroAssetSceneDropTests PRIVATE HoroEngine::EditorRenderExtraction HoroEngine::EditorSceneRuntimeConversion HoroEditorAssetViewportPlacementInternal)
+add_executable(HoroAssetSceneDropPolicyTests unit/editor/AssetSceneDropPolicyTests.cpp)
+target_compile_features(HoroAssetSceneDropPolicyTests PRIVATE cxx_std_20)
+target_link_libraries(HoroAssetSceneDropPolicyTests PRIVATE HoroEditorAssetDropPolicyInternal)
 add_executable(HoroEditorViewportResourceTests
         unit/editor/EditorViewportResourcesTests.cpp
         unit/runtime/renderer/RenderFrontendTestSupport.cpp
@@ -5013,11 +4657,10 @@ horo_register_catch_test(HoroViewportOverlayTriangleTests LABELS "unit;editor;re
 add_library(HoroEditorTestInternals INTERFACE)
 target_include_directories(HoroEditorTestInternals INTERFACE ${PROJECT_SOURCE_DIR}/src)
 set(HORO_EDITOR_WHITE_BOX_TEST_TARGETS
-        HoroSourceEditorWidgetTests
+        HoroSourceEditorWorkspaceTests
         HoroCameraCutEditorIntegrationTests
         HoroEditorPlaySessionControllerTests
         HoroUpdateExperienceSessionTests
-        HoroProjectGameplayRegistryTests
         HoroGuiScreenHostLifecycleTests
         HoroExtensionActivityViewTests
         HoroProjectCreationControllerTests
@@ -5028,7 +4671,6 @@ set(HORO_EDITOR_WHITE_BOX_TEST_TARGETS
         HoroEditorWorkspaceControllerTests
         HoroGameplayBehaviorFilenameModalStateTests
         HoroBuildReleaseModalSessionTests
-        HoroEditorSelectionModelTests
         HoroEditorViewportModelTests
         HoroSourceSyntaxTests
         HoroHierarchyPanelRenderTests
@@ -5063,22 +4705,19 @@ target_link_libraries(HoroRenderBackendRegistryTests
         PRIVATE
         HoroEngine::RenderNull
 )
-add_executable(HoroRenderGraphTests
+include(cmake/HoroRenderGraphTests.cmake)
+add_executable(HoroRenderGraphWorkloadTests
         unit/runtime/renderer/PostProcessGraphTests.cpp
         unit/runtime/renderer/PostProcessVolumeTests.cpp
-        unit/runtime/renderer/RenderGraphExecutionTests.cpp
         unit/runtime/renderer/UiPaintKernelTests.cpp
         unit/runtime/renderer/UiPaintFrameUploadTests.cpp
         unit/runtime/renderer/UiPaintGraphTests.cpp
         unit/runtime/renderer/RenderGraphSubmissionTests.cpp
-        unit/runtime/renderer/RenderGraphTests.cpp
-        unit/runtime/renderer/RenderGraphValidationTests.cpp
-        unit/runtime/renderer/RenderGraphSynchronizationTests.cpp
         unit/runtime/renderer/RenderGraphTextureUploadTests.cpp
         unit/runtime/renderer/RenderGraphNativeReconstructionTests.cpp
 )
-target_compile_features(HoroRenderGraphTests PRIVATE cxx_std_20)
-target_link_libraries(HoroRenderGraphTests PRIVATE HoroEngine::RenderApi)
+target_compile_features(HoroRenderGraphWorkloadTests PRIVATE cxx_std_20)
+target_link_libraries(HoroRenderGraphWorkloadTests PRIVATE HoroEngine::RenderApi)
 add_executable(HoroColorPipelineTests
         unit/runtime/renderer/ColorPipelineTests.cpp
         unit/runtime/renderer/ColorOutputProgramTests.cpp
@@ -5114,14 +4753,6 @@ target_compile_definitions(HoroExposureGpuReflectionTests PRIVATE
 target_link_libraries(HoroExposureGpuReflectionTests PRIVATE HoroShaderReflectionCookInternal)
 horo_register_catch_test(HoroExposureGpuReflectionTests LABELS "unit;renderer;shader;exposure")
 target_sources(HoroRenderApiPublicHeaderConsumer PRIVATE support/ColorPipelinePublicHeaderConsumer.cpp)
-add_executable(HoroRenderGraphInspectionTests unit/runtime/renderer/RenderGraphInspectionTests.cpp)
-target_compile_features(HoroRenderGraphInspectionTests PRIVATE cxx_std_20)
-target_link_libraries(HoroRenderGraphInspectionTests PRIVATE HoroEngine::RenderApi nlohmann_json::nlohmann_json)
-add_executable(HoroRenderGraphLifetimeTests
-        unit/runtime/renderer/RenderGraphLifetimeTests.cpp
-)
-target_compile_features(HoroRenderGraphLifetimeTests PRIVATE cxx_std_20)
-target_link_libraries(HoroRenderGraphLifetimeTests PRIVATE HoroEngine::RenderApi)
 add_executable(HoroTemporalHistoryTests
         unit/runtime/renderer/TemporalHistoryTests.cpp
 )
@@ -5132,7 +4763,7 @@ add_executable(HoroMotionHistoryTests
 )
 target_compile_features(HoroMotionHistoryTests PRIVATE cxx_std_20)
 target_include_directories(HoroMotionHistoryTests PRIVATE ${PROJECT_SOURCE_DIR}/tests)
-target_link_libraries(HoroMotionHistoryTests PRIVATE HoroEngine::RenderApi)
+target_link_libraries(HoroMotionHistoryTests PRIVATE HoroEngine::RenderSceneData)
 add_executable(HoroRenderSubmissionTests
         unit/runtime/renderer/RenderSubmissionTests.cpp
 )
@@ -5148,7 +4779,7 @@ add_executable(HoroRenderDisplayTests
         unit/runtime/renderer/RenderPresentationOutputTests.cpp
 )
 target_compile_features(HoroRenderDisplayTests PRIVATE cxx_std_20)
-target_link_libraries(HoroRenderDisplayTests PRIVATE HoroEngine::RenderApi)
+target_link_libraries(HoroRenderDisplayTests PRIVATE HoroEngine::RenderSurface)
 add_executable(HoroFramePacingTests
         unit/runtime/renderer/FramePacingTests.cpp
         unit/runtime/renderer/DynamicResolutionTests.cpp
@@ -5164,7 +4795,7 @@ add_executable(HoroRenderSurfaceLifecycleTests
         unit/runtime/renderer/RenderSurfaceLifecycleTests.cpp
 )
 target_compile_features(HoroRenderSurfaceLifecycleTests PRIVATE cxx_std_20)
-target_link_libraries(HoroRenderSurfaceLifecycleTests PRIVATE HoroEngine::RenderApi)
+target_link_libraries(HoroRenderSurfaceLifecycleTests PRIVATE HoroEngine::RenderSurface)
 add_executable(HoroEditorPresentationSurfaceTests unit/editor/EditorPresentationSurfaceTests.cpp)
 target_compile_features(HoroEditorPresentationSurfaceTests PRIVATE cxx_std_20)
 target_link_libraries(HoroEditorPresentationSurfaceTests PRIVATE HoroEditorPresentationSurfaceInternal)
@@ -5178,7 +4809,7 @@ add_executable(HoroShaderManifestTests
 )
 target_compile_features(HoroShaderManifestTests PRIVATE cxx_std_20)
 target_include_directories(HoroShaderManifestTests PRIVATE ${PROJECT_SOURCE_DIR}/tests)
-target_link_libraries(HoroShaderManifestTests PRIVATE HoroEngine::RenderApi)
+target_link_libraries(HoroShaderManifestTests PRIVATE HoroEngine::ShaderContracts)
 add_executable(HoroShaderPermutationTests
         unit/runtime/renderer/ShaderPermutationTests.cpp
 )
@@ -5204,7 +4835,7 @@ add_executable(HoroShaderReflectionTests
 )
 target_compile_features(HoroShaderReflectionTests PRIVATE cxx_std_20)
 target_include_directories(HoroShaderReflectionTests PRIVATE ${PROJECT_SOURCE_DIR}/tests)
-target_link_libraries(HoroShaderReflectionTests PRIVATE HoroEngine::RenderApi)
+target_link_libraries(HoroShaderReflectionTests PRIVATE HoroEngine::ShaderContracts)
 add_executable(HoroMaterialBindingTests
         unit/runtime/renderer/MaterialBindingTests.cpp
         unit/runtime/renderer/MaterialParameterPackingTests.cpp
@@ -5241,7 +4872,7 @@ target_include_directories(HoroStandardPbrMaterialTests PRIVATE ${PROJECT_SOURCE
 target_link_libraries(HoroStandardPbrMaterialTests PRIVATE HoroEngine::RenderApi)
 add_executable(HoroGpuParticleLayoutTests unit/runtime/renderer/GpuParticleLayoutTests.cpp)
 target_compile_features(HoroGpuParticleLayoutTests PRIVATE cxx_std_20)
-target_link_libraries(HoroGpuParticleLayoutTests PRIVATE HoroEngine::RenderApi)
+target_link_libraries(HoroGpuParticleLayoutTests PRIVATE HoroEngine::VfxRenderData)
 horo_register_catch_test(HoroGpuParticleLayoutTests LABELS "unit;renderer;vfx;headless")
 
 add_executable(HoroVfxGpuGraphTests unit/runtime/renderer/VfxGpuGraphWorkloadTests.cpp)
@@ -5255,7 +4886,7 @@ add_executable(HoroRenderOriginSceneTests
 target_compile_features(HoroRenderOriginSceneTests PRIVATE cxx_std_20)
 target_include_directories(HoroRenderOriginSceneTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(HoroRenderOriginSceneTests PRIVATE
-    HoroEngine::RenderFrontend HoroEngine::RenderNull HoroEngine::SceneRenderExtraction)
+    HoroEngine::RenderFrontend HoroEngine::RenderNull HoroEngine::WorldRenderOrigin)
 horo_register_catch_test(HoroRenderOriginSceneTests LABELS "unit;renderer;headless")
 
 add_executable(HoroLightCullingTests
@@ -5268,7 +4899,7 @@ add_executable(HoroLightCullingTests
         unit/runtime/renderer/LightSceneExtractionTests.cpp
 )
 target_compile_features(HoroLightCullingTests PRIVATE cxx_std_20)
-target_link_libraries(HoroLightCullingTests PRIVATE HoroEngine::SceneRenderExtraction)
+target_link_libraries(HoroLightCullingTests PRIVATE HoroEngine::RenderApi HoroEngine::SceneRenderExtraction)
 add_executable(HoroLightFramePoolTests unit/runtime/renderer/LightFrameBufferPoolTests.cpp)
 target_compile_features(HoroLightFramePoolTests PRIVATE cxx_std_20)
 target_link_libraries(HoroLightFramePoolTests PRIVATE HoroEngine::RenderFrontend HoroEngine::RenderNull)
@@ -5392,7 +5023,7 @@ target_link_libraries(HoroRuntimeLifecycleTests
         PRIVATE
         HoroRuntimeFrameInternal
         HoroUiAnimationIntegrationInternal
-        HoroEngine::Runtime
+        HoroEngine::RuntimeFrame
         HoroEngine::Platform
         HoroEngine::RenderFrontend
         HoroEngine::RenderNull
@@ -5444,7 +5075,7 @@ add_executable(HoroRuntimeSaveStorageQualificationTests
         unit/runtime/save/SaveStorageRecoveryQualificationTests.cpp
         unit/runtime/save/SaveStorageLifecycleQualificationTests.cpp)
 target_compile_features(HoroRuntimeSaveStorageQualificationTests PRIVATE cxx_std_20)
-target_link_libraries(HoroRuntimeSaveStorageQualificationTests PRIVATE HoroEngine::Runtime)
+target_link_libraries(HoroRuntimeSaveStorageQualificationTests PRIVATE HoroEngine::SaveTestCompositions)
 horo_register_catch_test(HoroRuntimeSaveStorageQualificationTests LABELS "unit;save;qualification;headless;ci-windows")
 
 add_executable(HoroSaveStorageUserStateQualificationTests unit/application/SaveStorageUserStateQualificationTests.cpp)
@@ -5461,7 +5092,7 @@ target_compile_features(HoroRuntimeSaveFilesystemLockTests PRIVATE cxx_std_20)
 add_library(HoroSaveFilesystemReadInternal INTERFACE)
 set(save_read_internal_root "${CMAKE_CURRENT_BINARY_DIR}/save-read-internal")
 foreach(header SaveFilesystemPinnedRead.h SaveFilesystemStoragePlatform.h SaveFilesystemStorageDetails.h)
-    configure_file("${PROJECT_SOURCE_DIR}/src/runtime/save/${header}" "${save_read_internal_root}/${header}" COPYONLY)
+    horo_forward_build_header("${PROJECT_SOURCE_DIR}/src/runtime/save/${header}" "${save_read_internal_root}/${header}")
 endforeach()
 target_include_directories(HoroSaveFilesystemReadInternal INTERFACE "${save_read_internal_root}")
 target_link_libraries(HoroSaveFilesystemReadInternal INTERFACE HoroEngine::Runtime)
@@ -5571,7 +5202,7 @@ target_compile_definitions(HoroRuntimeUiCapabilityTests PRIVATE
 target_link_libraries(HoroRuntimeUiCapabilityTests PRIVATE HoroEngine::RuntimeUi HoroEngine::GameplayModuleHost
         HoroEngine::Platform HoroEngine::GameplayLua HoroRuntimeUiLuaTestingInternal HoroNetworkProductHost HoroEngine::GameplayAiIntegration)
 add_dependencies(HoroRuntimeUiCapabilityTests HoroTestGameModule)
-target_sources(HoroRuntimeUiPublicHeaderConsumer PRIVATE support/RuntimeUiCapabilityPublicContract.cpp)
+target_sources(HoroRuntimeUiCorePublicHeaderConsumer PRIVATE support/RuntimeUiCapabilityPublicContract.cpp)
 target_sources(HoroGameplayModuleHostPublicHeaderConsumer PRIVATE support/GameplayRuntimeUiHostPublicContract.cpp)
 add_executable(HoroRuntimeUiHotReloadTests
         unit/runtime/ui/UiHotReloadTests.cpp
@@ -5620,22 +5251,13 @@ target_compile_features(HoroRuntimeUiHudPublicHeaderConsumer PRIVATE cxx_std_20)
 target_link_libraries(HoroRuntimeUiHudPublicHeaderConsumer PRIVATE HoroEngine::RuntimeUi)
 add_test(NAME HoroRuntimeUiHudPublicHeaderConsumer COMMAND HoroRuntimeUiHudPublicHeaderConsumer)
 set_tests_properties(HoroRuntimeUiHudPublicHeaderConsumer PROPERTIES LABELS "unit;runtime_ui;headless;public_headers")
-target_sources(HoroRuntimeUiPublicHeaderConsumer PRIVATE support/RuntimeUiOverlayPublicContract.cpp)
+target_sources(HoroRuntimeUiCorePublicHeaderConsumer PRIVATE support/RuntimeUiOverlayPublicContract.cpp)
 add_executable(HoroRuntimeUiHotReloadPublicHeaderConsumer support/RuntimeUiHotReloadPublicHeaderConsumer.cpp)
 target_compile_features(HoroRuntimeUiHotReloadPublicHeaderConsumer PRIVATE cxx_std_20)
 target_link_libraries(HoroRuntimeUiHotReloadPublicHeaderConsumer PRIVATE HoroEngine::RuntimeUi)
 add_test(NAME HoroRuntimeUiHotReloadPublicHeaderConsumer COMMAND HoroRuntimeUiHotReloadPublicHeaderConsumer)
 set_tests_properties(HoroRuntimeUiHotReloadPublicHeaderConsumer PROPERTIES LABELS "unit;runtime_ui;headless")
-add_executable(HoroRuntimeUiDocumentTests
-        unit/runtime/ui/UiElementCatalogTests.cpp
-        unit/runtime/ui/UiElementAuthoringTests.cpp
-        unit/runtime/ui/UiStyleAssetTests.cpp
-        unit/runtime/ui/UiDocumentTests.cpp
-        unit/runtime/ui/UiAssetLoadingTests.cpp
-        unit/runtime/ui/UiDocumentSerializationTests.cpp
-)
-target_compile_features(HoroRuntimeUiDocumentTests PRIVATE cxx_std_20)
-target_link_libraries(HoroRuntimeUiDocumentTests PRIVATE HoroEngine::RuntimeUi nlohmann_json::nlohmann_json)
+include(cmake/HoroRuntimeUiCoreTests.cmake)
 add_executable(HoroUiTemplateGraphTests unit/ui_templates/UiTemplateDependencyGraphTests.cpp)
 target_compile_features(HoroUiTemplateGraphTests PRIVATE cxx_std_20)
 target_link_libraries(HoroUiTemplateGraphTests PRIVATE HoroEngine::UiTemplateGraph)
@@ -5695,11 +5317,6 @@ target_compile_features(HoroRuntimeUiAccessibilityPublicHeaderConsumer PRIVATE c
 target_link_libraries(HoroRuntimeUiAccessibilityPublicHeaderConsumer PRIVATE HoroEngine::RuntimeUi)
 add_test(NAME HoroRuntimeUiAccessibilityPublicHeaderConsumer COMMAND HoroRuntimeUiAccessibilityPublicHeaderConsumer)
 set_tests_properties(HoroRuntimeUiAccessibilityPublicHeaderConsumer PROPERTIES LABELS "unit;runtime_ui;headless")
-add_executable(HoroRuntimeUiElementTreeTests
-        unit/runtime/ui/UiElementTreeTests.cpp
-)
-target_compile_features(HoroRuntimeUiElementTreeTests PRIVATE cxx_std_20)
-target_link_libraries(HoroRuntimeUiElementTreeTests PRIVATE HoroEngine::RuntimeUi)
 add_executable(HoroRuntimeUiRenderSnapshotTests
         unit/runtime/ui/UiRenderSnapshotTests.cpp
         unit/runtime/ui/UiRenderPaintEffectsTests.cpp
@@ -5711,18 +5328,6 @@ add_executable(HoroRuntimeUiRenderGeometryTests
 )
 target_compile_features(HoroRuntimeUiRenderGeometryTests PRIVATE cxx_std_20)
 target_link_libraries(HoroRuntimeUiRenderGeometryTests PRIVATE HoroEngine::RuntimeUi)
-add_executable(HoroRuntimeUiLayoutTests
-        unit/runtime/ui/UiLayoutTests.cpp
-)
-target_compile_features(HoroRuntimeUiLayoutTests PRIVATE cxx_std_20)
-target_link_libraries(HoroRuntimeUiLayoutTests PRIVATE HoroEngine::RuntimeUi)
-add_executable(HoroRuntimeUiLayoutClippingTests
-        unit/runtime/ui/UiLayoutClippingTests.cpp
-        support/AllocationProbe.cpp
-)
-target_compile_features(HoroRuntimeUiLayoutClippingTests PRIVATE cxx_std_20)
-target_include_directories(HoroRuntimeUiLayoutClippingTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(HoroRuntimeUiLayoutClippingTests PRIVATE HoroEngine::RuntimeUi)
 add_executable(HoroRuntimeUiTextLayoutTests
         unit/runtime/ui/UiTextLayoutTests.cpp
         support/AllocationProbe.cpp
@@ -5816,13 +5421,6 @@ add_executable(HoroRuntimeUiEventDispatchTests
 target_compile_features(HoroRuntimeUiEventDispatchTests PRIVATE cxx_std_20)
 target_include_directories(HoroRuntimeUiEventDispatchTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(HoroRuntimeUiEventDispatchTests PRIVATE HoroEngine::RuntimeUi)
-add_executable(HoroRuntimeUiPointerCaptureTests
-        unit/runtime/ui/UiPointerCaptureTests.cpp
-        support/AllocationProbe.cpp
-)
-target_compile_features(HoroRuntimeUiPointerCaptureTests PRIVATE cxx_std_20)
-target_include_directories(HoroRuntimeUiPointerCaptureTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(HoroRuntimeUiPointerCaptureTests PRIVATE HoroEngine::RuntimeUi)
 add_executable(HoroRuntimeUiActionsTests
         unit/runtime/ui/UiActionsTests.cpp
         unit/runtime/ui/UiAsyncActionsTests.cpp
@@ -5957,7 +5555,7 @@ add_executable(HoroRuntimeSaveManagerProjectionTests
         unit/runtime/save/SaveManagerProjectionTests.cpp
 )
 target_compile_features(HoroRuntimeSaveManagerProjectionTests PRIVATE cxx_std_20)
-target_link_libraries(HoroRuntimeSaveManagerProjectionTests PRIVATE HoroEngine::Runtime)
+target_link_libraries(HoroRuntimeSaveManagerProjectionTests PRIVATE HoroEngine::SaveInteraction)
 add_executable(HoroRuntimeSaveOperationTests
         support/AllocationProbe.cpp
         unit/runtime/save/SaveOperationTests.cpp
@@ -5967,8 +5565,8 @@ target_compile_features(HoroRuntimeSaveOperationTests PRIVATE cxx_std_20)
 target_include_directories(HoroRuntimeSaveOperationTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 # One deliberate noninstalled host contract; public Runtime owns the operation API.
 set(_horo_save_failure_test_headers "${CMAKE_CURRENT_BINARY_DIR}/play-save-failure-test-headers")
-configure_file("${PROJECT_SOURCE_DIR}/apps/HoroEditor/composition/play/save/EditorPlaySaveFailurePublication.h"
-    "${_horo_save_failure_test_headers}/EditorPlaySaveFailurePublication.h" COPYONLY)
+horo_forward_build_header("${PROJECT_SOURCE_DIR}/apps/HoroEditor/composition/play/save/EditorPlaySaveFailurePublication.h"
+    "${_horo_save_failure_test_headers}/EditorPlaySaveFailurePublication.h")
 target_include_directories(HoroRuntimeSaveOperationTests PRIVATE
     "${_horo_save_failure_test_headers}" "${PROJECT_SOURCE_DIR}/tests/support")
 target_link_libraries(HoroRuntimeSaveOperationTests PRIVATE HoroEngine::Runtime)
@@ -6023,7 +5621,7 @@ horo_register_catch_test(HoroEditorPlaySaveHostTests LABELS "unit;editor;save;sc
 add_executable(HoroEditorPlaySaveRetirementTests unit/editor/EditorPlaySaveRetirementTests.cpp)
 target_compile_features(HoroEditorPlaySaveRetirementTests PRIVATE cxx_std_20)
 target_link_libraries(HoroEditorPlaySaveRetirementTests PRIVATE
-    HoroEngine::EditorServices HoroEditorPlaySceneHostInternal Catch2::Catch2WithMain)
+    HoroEditorPlaySaveRetirementInternal Catch2::Catch2WithMain)
 horo_register_catch_test(HoroEditorPlaySaveRetirementTests LABELS "unit;editor;save;scene;headless")
 add_executable(HoroRestoreReferenceApiPublicHeaderConsumer support/RestoreReferenceApiPublicHeaderConsumer.cpp)
 add_executable(HoroGameplayBehaviorRestorePublicHeaderConsumer support/GameplayBehaviorRestorePublicHeaderConsumer.cpp)
@@ -6054,11 +5652,11 @@ target_link_libraries(HoroRuntimeSaveStoragePolicyTests PRIVATE HoroEngine::Runt
 add_executable(HoroRuntimeSaveCommandsTests unit/runtime/save/SaveCommandsTests.cpp)
 target_compile_features(HoroRuntimeSaveCommandsTests PRIVATE cxx_std_20)
 target_include_directories(HoroRuntimeSaveCommandsTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(HoroRuntimeSaveCommandsTests PRIVATE HoroEngine::Runtime)
+target_link_libraries(HoroRuntimeSaveCommandsTests PRIVATE HoroEngine::SaveInteraction)
 
 add_executable(HoroSaveCommandsPublicHeaderConsumer support/SaveCommandsPublicHeaderConsumer.cpp)
 target_compile_features(HoroSaveCommandsPublicHeaderConsumer PRIVATE cxx_std_20)
-target_link_libraries(HoroSaveCommandsPublicHeaderConsumer PRIVATE HoroEngine::Runtime)
+target_link_libraries(HoroSaveCommandsPublicHeaderConsumer PRIVATE HoroEngine::SaveInteraction)
 add_test(NAME HoroSaveCommandsPublicHeaderConsumer COMMAND HoroSaveCommandsPublicHeaderConsumer)
 set_tests_properties(HoroSaveCommandsPublicHeaderConsumer PROPERTIES LABELS "unit;save;headless")
 
@@ -6129,7 +5727,7 @@ add_executable(HoroRuntimeSaveAutosaveSchedulerTests
 )
 target_compile_features(HoroRuntimeSaveAutosaveSchedulerTests PRIVATE cxx_std_20)
 target_include_directories(HoroRuntimeSaveAutosaveSchedulerTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
-target_link_libraries(HoroRuntimeSaveAutosaveSchedulerTests PRIVATE HoroEngine::Runtime)
+target_link_libraries(HoroRuntimeSaveAutosaveSchedulerTests PRIVATE HoroEngine::SaveAutomation)
 
 add_executable(HoroRuntimeSaveEventTriggersTests
         unit/runtime/save/SaveEventTriggersTests.cpp
@@ -6137,17 +5735,17 @@ add_executable(HoroRuntimeSaveEventTriggersTests
 )
 target_compile_features(HoroRuntimeSaveEventTriggersTests PRIVATE cxx_std_20)
 target_include_directories(HoroRuntimeSaveEventTriggersTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
-target_link_libraries(HoroRuntimeSaveEventTriggersTests PRIVATE HoroEngine::Runtime)
+target_link_libraries(HoroRuntimeSaveEventTriggersTests PRIVATE HoroEngine::SaveAutomation)
 
 add_executable(HoroSaveEventTriggersPublicHeaderConsumer support/SaveEventTriggersPublicHeaderConsumer.cpp)
 target_compile_features(HoroSaveEventTriggersPublicHeaderConsumer PRIVATE cxx_std_20)
-target_link_libraries(HoroSaveEventTriggersPublicHeaderConsumer PRIVATE HoroEngine::Runtime)
+target_link_libraries(HoroSaveEventTriggersPublicHeaderConsumer PRIVATE HoroEngine::SaveAutomation)
 add_test(NAME HoroSaveEventTriggersPublicHeaderConsumer COMMAND HoroSaveEventTriggersPublicHeaderConsumer)
 set_tests_properties(HoroSaveEventTriggersPublicHeaderConsumer PROPERTIES LABELS "unit;save;headless;ci-windows")
 
 add_executable(HoroSaveAutosavePublicHeaderConsumer support/SaveAutosavePublicHeaderConsumer.cpp)
 target_compile_features(HoroSaveAutosavePublicHeaderConsumer PRIVATE cxx_std_20)
-target_link_libraries(HoroSaveAutosavePublicHeaderConsumer PRIVATE HoroEngine::Runtime)
+target_link_libraries(HoroSaveAutosavePublicHeaderConsumer PRIVATE HoroEngine::SaveAutomation)
 add_test(NAME HoroSaveAutosavePublicHeaderConsumer COMMAND HoroSaveAutosavePublicHeaderConsumer)
 set_tests_properties(HoroSaveAutosavePublicHeaderConsumer PROPERTIES LABELS "unit;save;headless")
 
@@ -6160,7 +5758,7 @@ add_executable(HoroRuntimeSaveTestCompositionsTests
         unit/runtime/save/SaveTestCompositionsTests.cpp
 )
 target_compile_features(HoroRuntimeSaveTestCompositionsTests PRIVATE cxx_std_20)
-target_link_libraries(HoroRuntimeSaveTestCompositionsTests PRIVATE HoroEngine::Runtime)
+target_link_libraries(HoroRuntimeSaveTestCompositionsTests PRIVATE HoroEngine::SaveTestCompositions)
 add_executable(HoroRuntimeSceneTests
         unit/runtime/scene/RuntimeSceneIdentityCursorTests.cpp
         unit/runtime/scene/AudioSceneExtractionTests.cpp
@@ -6178,11 +5776,11 @@ add_executable(HoroRuntimeSceneTests
         unit/runtime/scene/SceneInstancesTests.cpp
         unit/runtime/scene/RuntimeSceneGroupReferenceTests.cpp
 )
-target_sources(HoroRuntimeScenePublicHeaderConsumer PRIVATE support/AudioScenePublicContract.cpp)
+target_sources(HoroAudioSceneExtractionPublicHeaderConsumer PRIVATE support/AudioScenePublicContract.cpp)
 target_sources(HoroRuntimeScenePublicHeaderConsumer PRIVATE support/SceneRetirementPublicContract.cpp)
 target_compile_features(HoroRuntimeSceneTests PRIVATE cxx_std_20)
 target_include_directories(HoroRuntimeSceneTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
-target_link_libraries(HoroRuntimeSceneTests PRIVATE HoroEngine::NavigationSceneIntegration HoroEngine::RuntimeScene)
+target_link_libraries(HoroRuntimeSceneTests PRIVATE HoroEngine::NavigationSceneIntegration HoroEngine::RuntimeScene HoroEngine::AudioSceneExtraction)
 add_executable(HoroRuntimeSceneCellPayloadTests
     unit/runtime/scene/RuntimeSceneCellPayloadTests.cpp
     unit/runtime/scene/RuntimeSceneCellLayersTests.cpp
@@ -6195,7 +5793,7 @@ add_executable(HoroRuntimeSceneCellPayloadTests
 )
 target_compile_features(HoroRuntimeSceneCellPayloadTests PRIVATE cxx_std_20)
 target_include_directories(HoroRuntimeSceneCellPayloadTests PRIVATE ${PROJECT_SOURCE_DIR}/src/runtime/scene)
-target_link_libraries(HoroRuntimeSceneCellPayloadTests PRIVATE HoroEngine::AISceneIntegration HoroEngine::SceneCellPayload)
+target_link_libraries(HoroRuntimeSceneCellPayloadTests PRIVATE HoroEngine::AISceneIntegration HoroEngine::SceneCellPayload HoroEngine::AudioSceneExtraction)
 target_compile_definitions(HoroRuntimeSceneCellPayloadTests PRIVATE HORO_TEST_PHYSICS_NATIVE=$<BOOL:${HORO_BUILD_PHYSICS_NATIVE}>)
 if(HORO_BUILD_PHYSICS_NATIVE)
     target_link_libraries(HoroRuntimeSceneCellPayloadTests PRIVATE HoroEngine::AISightIntegration)
@@ -6220,19 +5818,7 @@ target_include_directories(HoroAssetLoadResultAllocationTests PRIVATE ${CMAKE_CU
 target_link_libraries(HoroAssetLoadResultAllocationTests PRIVATE HoroEngine::Assets)
 horo_register_catch_test(HoroAssetLoadResultAllocationTests LABELS "unit;assets;headless;allocation")
 
-add_executable(HoroAssetIdAllocationTests
-        unit/runtime/assets/AssetIdAllocationTests.cpp
-        support/AllocationProbe.cpp
-)
-target_include_directories(HoroAssetIdAllocationTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
-target_link_libraries(HoroAssetIdAllocationTests PRIVATE HoroEngine::Assets)
-horo_register_catch_test(HoroAssetIdAllocationTests LABELS "unit;assets;headless;allocation")
-
-add_executable(HoroAssetRegistryTests
-        unit/runtime/assets/AssetRegistryTests.cpp
-)
-target_compile_features(HoroAssetRegistryTests PRIVATE cxx_std_20)
-target_link_libraries(HoroAssetRegistryTests PRIVATE HoroEngine::Assets)
+include(cmake/HoroAssetRuntimeTests.cmake)
 add_executable(HoroAssetPayloadReleaseOrderTests unit/runtime/assets/AssetPayloadReleaseOrderTests.cpp)
 target_compile_features(HoroAssetPayloadReleaseOrderTests PRIVATE cxx_std_20)
 target_link_libraries(HoroAssetPayloadReleaseOrderTests PRIVATE HoroEngine::Assets Threads::Threads)
@@ -6241,13 +5827,12 @@ set_tests_properties(HoroAssetPayloadReleaseOrderTests PROPERTIES LABELS "unit;a
 
 add_executable(HoroAssetProviderTests
         unit/runtime/assets/AssetProviderTests.cpp
-        unit/runtime/assets/AssetPayloadCacheTests.cpp
 )
 target_compile_features(HoroAssetProviderTests PRIVATE cxx_std_20)
 target_include_directories(HoroAssetProviderTests PRIVATE
         ${PROJECT_SOURCE_DIR}/src/runtime/assets/runtime_provider
 )
-target_link_libraries(HoroAssetProviderTests PRIVATE HoroEngine::Assets HoroEngine::Platform)
+target_link_libraries(HoroAssetProviderTests PRIVATE HoroEngine::AssetRuntime HoroEngine::Platform)
 add_executable(HoroAssetPreviewServiceTests
         unit/runtime/assets/AssetPreviewServiceTests.cpp
         unit/runtime/assets/AssetPreviewRevisionTests.cpp
@@ -6260,16 +5845,9 @@ add_executable(HoroAssetCookTests
 )
 target_compile_features(HoroAssetCookTests PRIVATE cxx_std_20)
 target_link_libraries(HoroAssetCookTests PRIVATE HoroEngine::Assets)
-add_executable(HoroAssetChunkPlanTests
-        unit/runtime/assets/AssetChunkPlanTests.cpp
-        unit/runtime/assets/AssetArchiveTests.cpp)
-target_link_libraries(HoroAssetChunkPlanTests PRIVATE HoroEngine::Assets HoroEngine::Platform)
-horo_register_catch_test(HoroAssetChunkPlanTests LABELS "assets;release;headless")
-add_executable(HoroCookCatalogTests
-        unit/runtime/assets/CookCatalogTests.cpp
-)
-target_compile_features(HoroCookCatalogTests PRIVATE cxx_std_20)
-target_link_libraries(HoroCookCatalogTests PRIVATE HoroEngine::Assets)
+add_executable(HoroAssetArchiveTests unit/runtime/assets/AssetArchiveTests.cpp)
+target_link_libraries(HoroAssetArchiveTests PRIVATE HoroEngine::AssetCore HoroEngine::Platform)
+horo_register_catch_test(HoroAssetArchiveTests LABELS "assets;release;headless")
 add_executable(HoroHeadlessNullCookerTests
         unit/runtime/assets/HeadlessNullCookerTests.cpp
 )
@@ -6320,12 +5898,16 @@ target_link_libraries(HoroAssetImporterCatalogTests PRIVATE HoroEngine::Assets)
 add_executable(HoroAssetImportOperationTests
         unit/runtime/assets/AssetImportOperationTests.cpp
         unit/runtime/assets/AssetReimportTests.cpp
-        unit/runtime/assets/AssetSourceReimportPublicationTests.cpp
 )
 target_compile_features(HoroAssetImportOperationTests PRIVATE cxx_std_20)
 target_include_directories(HoroAssetImportOperationTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
 target_link_libraries(HoroAssetImportOperationTests PRIVATE
         HoroEngine::Assets HoroEngine::Foundation HoroEngine::Platform)
+add_executable(HoroAssetSourcePublicationTests unit/runtime/assets/AssetSourceReimportPublicationTests.cpp)
+target_include_directories(HoroAssetSourcePublicationTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
+target_link_libraries(HoroAssetSourcePublicationTests PRIVATE HoroEngine::AssetSourcePublication HoroEngine::Platform)
+add_dependencies(HoroAssetSourcePublicationTests HoroAssetSourcePublicationPublicHeaderConsumer)
+horo_register_catch_test(HoroAssetSourcePublicationTests LABELS "unit;assets;headless;ci-windows")
 add_executable(HoroObjMeshImporterTests
         unit/runtime/assets/ObjMeshImporterTests.cpp
 )
@@ -6483,7 +6065,6 @@ add_executable(HoroExtensionManagerTests
         unit/extensions/EditorInspectorDefinitionTests.cpp
         unit/extensions/ExtensionManagerTests.cpp
         unit/extensions/ExtensionManifestParserTests.cpp
-        unit/extensions/ScriptExportDescriptorTests.cpp
         unit/extensions/ExtensionModuleResolutionTests.cpp
         unit/extensions/ExtensionAbiValidationTests.cpp
         unit/extensions/ExtensionAbiConformanceTests.cpp
@@ -6795,7 +6376,8 @@ add_test(NAME HoroSecurityBaselineTests COMMAND HoroSecurityBaselineTests)
 
 add_executable(HoroAgentPolicyTests unit/security/AgentPolicyTests.cpp)
 target_compile_features(HoroAgentPolicyTests PRIVATE cxx_std_20)
-target_link_libraries(HoroAgentPolicyTests PRIVATE HoroEngine::Security Catch2::Catch2WithMain)
+target_link_libraries(HoroAgentPolicyTests PRIVATE HoroEngine::AgentPolicy Catch2::Catch2WithMain)
+add_dependencies(HoroAgentPolicyTests HoroAgentPolicyPublicHeaderConsumer)
 horo_register_catch_test(HoroAgentPolicyTests LABELS "unit;security;headless")
 
 if (HORO_BUILD_RENDER_OPENGL)
@@ -6877,6 +6459,7 @@ if (HORO_BUILD_RENDER_OPENGL)
                 HoroEngine::CinematicCameraRuntime
                 HoroEngine::EditorViewportOpenGL
                 HoroEngine::RenderFrontend
+                HoroEngine::PrimitiveMesh
                 HoroThirdParty::Glad
                 HoroThirdParty::ImGuiOpenGL
         )
@@ -7072,6 +6655,7 @@ if (HORO_BUILD_RENDER_METAL)
                 Catch2::Catch2WithMain
                 HoroEngine::EditorViewportMetal
                 HoroEngine::RenderFrontend
+                HoroEngine::PrimitiveMesh
                 HoroEngine::RenderMetal
                 HoroThirdParty::ImGuiMetal
                 ${HORO_SDL3_TARGET}
@@ -7175,7 +6759,7 @@ if (HORO_BUILD_RENDER_VULKAN)
         set_target_properties(HoroScriptedOpenXRLoader PROPERTIES PREFIX "" OUTPUT_NAME "horo-scripted-openxr-loader")
         target_sources(HoroRenderVulkanTests PRIVATE unit/runtime/xr/OpenXRApplicationLifecycleTests.cpp)
         target_include_directories(HoroRenderVulkanTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${PROJECT_SOURCE_DIR}/src/physics")
-        target_link_libraries(HoroRenderVulkanTests PRIVATE HoroOpenXRApplicationHost HoroEngine::XRAnchorSaveIntegration HoroEngine::RenderNull HoroEngine::SceneRenderExtraction
+        target_link_libraries(HoroRenderVulkanTests PRIVATE HoroOpenXRApplicationHost HoroEngine::XRAnchorSaveIntegration HoroEngine::RenderNull HoroEngine::WorldRenderOrigin
             HoroHostSignatureDocuments HoroEditorVulkanShaderInternal HoroUiPaintShaderPackage nlohmann_json::nlohmann_json MbedTLS::mbedcrypto miniz)
         target_link_libraries(HoroRenderVulkanTests PRIVATE HoroThirdParty::ImGuiVulkan ${HORO_SDL3_TARGET})
         target_compile_definitions(HoroRenderVulkanTests PRIVATE HORO_TEST_OPENXR_LOADER="$<TARGET_FILE:HoroScriptedOpenXRLoader>")
@@ -7202,7 +6786,7 @@ if (HORO_BUILD_RENDER_VULKAN)
         target_link_libraries(HoroVulkanCommandExecutionSmoke PRIVATE Catch2::Catch2WithMain
                 HoroEngine::RenderFrontend HoroEngine::RenderVulkan HoroRenderVulkanHostInterface HoroRenderFrontendResourceAccessInternal
                 HoroEngine::VfxApi HoroVfxGpuVulkanCookInternal HoroEngine::ShaderCompilerToolchain
-                HoroEngine::Platform HoroEngine::SceneRenderExtraction Vulkan::Headers ${CMAKE_DL_LIBS})
+                HoroEngine::Platform HoroEngine::WorldRenderOrigin Vulkan::Headers ${CMAKE_DL_LIBS})
         add_test(NAME HoroVulkanCommandExecutionSmoke COMMAND HoroVulkanCommandExecutionSmoke)
         set_tests_properties(HoroVulkanCommandExecutionSmoke PROPERTIES
                 LABELS "gpu;vulkan;renderer;qualification" TIMEOUT 45 RUN_SERIAL TRUE SKIP_RETURN_CODE 4
@@ -7235,7 +6819,6 @@ if (HORO_ENABLE_GPU_SMOKE_TESTS AND (WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux"
 endif ()
 
 set(HORO_CATCH_TEST_TARGETS
-        HoroInputTests
         HoroGameplayRuntimeTests
         HoroGameModuleHostTests
         HoroLuaBehaviorTests
@@ -7252,12 +6835,14 @@ set(HORO_CATCH_TEST_TARGETS
         HoroActivityStoreTests
         HoroPrimitiveMeshTests
         HoroEditorWelcomeControllerTests
+        HoroEditorWelcomeProjectListTests
         HoroEditorModalHostTests
         HoroGuiScreenHostLifecycleTests
         HoroSettingsModalLifecycleTests
         HoroEditorPresentationTests
         HoroAssetImportModalLifecycleTests
         HoroEditorLocalizationServiceTests
+        HoroEditorLocalizationIntegrationTests
         HoroProjectCreationControllerTests
         HoroRendererAvailabilityTests
         HoroProjectMetadataTests
@@ -7273,6 +6858,7 @@ set(HORO_CATCH_TEST_TARGETS
         HoroReleaseProcessTests
         HoroProjectMigrationTests
         HoroProjectMigrationTransactionTests
+        HoroProjectMutationAdmissionTests
         HoroProjectOpenServiceTests
         HoroRecentProjectInspectionServiceTests
         HoroProjectCreationServiceTests
@@ -7293,6 +6879,7 @@ set(HORO_CATCH_TEST_TARGETS
         HoroEditorStatusBarModelTests
         HoroHierarchyModelTests
         HoroEditorSelectionModelTests
+        HoroEditorWorldSelectionTests
         HoroEditorViewportModelTests
         HoroSourceSyntaxTests
         HoroHierarchyPanelRenderTests
@@ -7301,7 +6888,8 @@ set(HORO_CATCH_TEST_TARGETS
         HoroInspectorPanelRenderTests
         HoroGlobalDockPanelRenderTests
         HoroAssetBrowserInteractionSessionTests
-        HoroEditorUiComponentsRenderTests
+        HoroEditorRuntimeConsoleRenderTests
+        HoroEditorIntegratedPanelRenderTests
         HoroExtensionActivityViewTests
         HoroViewportPanelRenderTests
         HoroDataBusTests
@@ -7321,6 +6909,9 @@ set(HORO_CATCH_TEST_TARGETS
         HoroAndroidStorageTests
         HoroPlatformRequestTests
         HoroGameplayBuildServiceTests
+        HoroEditorViewportProjectionTests
+        HoroEditorViewportPickingCoreTests
+        HoroAssetSceneDropPolicyTests
         HoroEditorViewportSceneTests
         HoroSceneDocumentTests
         HoroSceneDocumentPersistenceTests
@@ -7333,9 +6924,7 @@ set(HORO_CATCH_TEST_TARGETS
         HoroPresentModeTests
         HoroRenderSurfaceLifecycleTests
         HoroEditorPresentationSurfaceTests
-        HoroRenderGraphTests
-        HoroRenderGraphInspectionTests
-        HoroRenderGraphLifetimeTests
+        HoroRenderGraphWorkloadTests
         HoroTemporalHistoryTests
         HoroMotionHistoryTests
         HoroRenderResourceDescriptorTests
@@ -7434,10 +7023,8 @@ set(HORO_CATCH_TEST_TARGETS
         HoroRuntimeSaveTestCompositionsTests
         HoroRuntimeSceneTests
         HoroRuntimeSavedSceneBootstrapTests
-        HoroAssetRegistryTests
         HoroAssetProviderTests
         HoroAssetCookTests
-        HoroCookCatalogTests
         HoroHeadlessNullCookerTests
         HoroAssetCookCacheTests
         HoroAssetCookOutputTests
@@ -7527,6 +7114,7 @@ add_executable(HoroCliProductionOutputContract integration/CliProductionOutputCo
 target_compile_features(HoroCliProductionOutputContract PRIVATE cxx_std_20)
 target_link_libraries(HoroCliProductionOutputContract PRIVATE HoroEngine::Platform nlohmann_json::nlohmann_json miniz)
 target_link_libraries(HoroCliProductionOutputContract PRIVATE HoroEngine::PlatformServicesAuthoring)
+target_link_libraries(HoroCliProductionOutputContract PRIVATE HoroEngine::RuntimeUi)
 target_link_libraries(HoroCliProductionOutputContract PRIVATE HoroEngine::ProjectMutationGuard HoroEngine::PrefabCookHost HoroEngine::SceneSource HoroEngine::AI)
 add_dependencies(HoroCliProductionOutputContract horo-engine)
 add_test(NAME HoroCliProductionOutputContract COMMAND HoroCliProductionOutputContract "$<TARGET_FILE:horo-engine>")
@@ -7541,15 +7129,7 @@ horo_register_catch_test(HoroCliMcpServeTests LABELS "unit;cli;mcp;headless")
 add_test(NAME HoroCliMcpStdioContract COMMAND "${Python3_EXECUTABLE}"
     "${PROJECT_SOURCE_DIR}/tests/integration/cli_mcp_stdio_contract.py" "$<TARGET_FILE:horo-engine>")
 set_tests_properties(HoroCliMcpStdioContract PROPERTIES LABELS "cli;mcp;integration;headless;ci-windows" TIMEOUT 90)
-add_executable(HoroMixerDocumentTests unit/editor/MixerAssetDocumentTests.cpp)
-target_link_libraries(HoroMixerDocumentTests PRIVATE HoroEngine::EditorServices)
-horo_register_catch_test(HoroMixerDocumentTests LABELS "unit;editor;audio;headless")
-
-add_executable(HoroAnimationGraphPublicHeaderConsumer support/AnimationGraphPublicHeaderConsumer.cpp)
-target_compile_features(HoroAnimationGraphPublicHeaderConsumer PRIVATE cxx_std_20)
-target_link_libraries(HoroAnimationGraphPublicHeaderConsumer PRIVATE HoroEngine::AnimationRuntime HoroEngine::AnimationApi HoroEngine::AnimationGraphSourceCodec)
-add_test(NAME HoroAnimationGraphPublicHeaderConsumer COMMAND HoroAnimationGraphPublicHeaderConsumer)
-set_tests_properties(HoroAnimationGraphPublicHeaderConsumer PROPERTIES LABELS "unit;animation;headless;public_headers;ci-windows")
+include(cmake/HoroEditorMixerDocumentTests.cmake)
 
 add_executable(HoroPCGDocumentTests
         unit/editor/PCGGraphDocumentSaveTests.cpp
@@ -7558,25 +7138,20 @@ add_executable(HoroPCGDocumentTests
         unit/editor/PCGGraphDocumentServiceTests.cpp
         unit/editor/PCGPreviewSessionTests.cpp)
 target_compile_features(HoroPCGDocumentTests PRIVATE cxx_std_20)
-target_link_libraries(HoroPCGDocumentTests PRIVATE HoroEngine::EditorServices)
+target_link_libraries(HoroPCGDocumentTests PRIVATE
+    HoroEngine::EditorPCGDocumentSessions HoroEngine::EditorSourceDocuments HoroEngine::PlatformFileStorage
+    HoroEngine::ProjectMutationGuard)
+add_dependencies(HoroPCGDocumentTests
+    HoroEditorPCGDocumentPublicHeaderConsumer HoroEditorPCGDocumentSessionsPublicHeaderConsumer)
 horo_register_catch_test(HoroPCGDocumentTests LABELS "unit;editor;pcg;headless;sonar-coverage;ci-windows")
 
 add_executable(HoroPCGDocumentPublicHeaderConsumer support/PCGDocumentPublicHeaderConsumer.cpp)
 target_compile_features(HoroPCGDocumentPublicHeaderConsumer PRIVATE cxx_std_20)
-target_link_libraries(HoroPCGDocumentPublicHeaderConsumer PRIVATE HoroEngine::EditorServices)
+target_link_libraries(HoroPCGDocumentPublicHeaderConsumer PRIVATE HoroEngine::EditorPCGDocumentSessions)
 add_test(NAME HoroPCGDocumentPublicHeaderConsumer COMMAND HoroPCGDocumentPublicHeaderConsumer)
 set_tests_properties(HoroPCGDocumentPublicHeaderConsumer PROPERTIES LABELS "unit;editor;pcg;headless;public_headers;ci-windows")
 
-add_executable(HoroPCGSceneBakeTests unit/editor/PCGSceneBakeTests.cpp)
-target_compile_features(HoroPCGSceneBakeTests PRIVATE cxx_std_20)
-target_link_libraries(HoroPCGSceneBakeTests PRIVATE HoroEngine::PCGSceneBake)
-horo_register_catch_test(HoroPCGSceneBakeTests LABELS "unit;pcg;scene;headless;ci-windows;sonar-coverage")
-
-add_executable(HoroPCGSceneBakeContractConsumer support/PCGSceneBakeContractConsumer.cpp)
-target_compile_features(HoroPCGSceneBakeContractConsumer PRIVATE cxx_std_20)
-target_link_libraries(HoroPCGSceneBakeContractConsumer PRIVATE HoroEngine::PCGSceneBake)
-add_test(NAME HoroPCGSceneBakeContractConsumer COMMAND HoroPCGSceneBakeContractConsumer)
-set_tests_properties(HoroPCGSceneBakeContractConsumer PROPERTIES LABELS "unit;pcg;scene;headless;public_headers;ci-windows")
+include(cmake/HoroPCGSceneBakeTests.cmake)
 
 add_executable(HoroPCGSceneAdapterTests unit/runtime/pcg/SceneOutputAdapterTests.cpp)
 target_compile_features(HoroPCGSceneAdapterTests PRIVATE cxx_std_20)
@@ -7607,13 +7182,17 @@ set_tests_properties(HoroCharacterAllocationJunitPathContract PROPERTIES LABELS 
 
 add_executable(HoroInspectorBehaviorBindingTests unit/editor/InspectorBehaviorBindingTests.cpp)
 target_compile_features(HoroInspectorBehaviorBindingTests PRIVATE cxx_std_20)
-target_link_libraries(HoroInspectorBehaviorBindingTests PRIVATE HoroEngine::EditorModel Catch2::Catch2WithMain)
+target_link_libraries(HoroInspectorBehaviorBindingTests PRIVATE HoroEngine::EditorSceneDocument HoroEngine::SceneSource Catch2::Catch2WithMain)
 horo_register_catch_test(HoroInspectorBehaviorBindingTests LABELS "unit;editor;inspector;headless;ci-windows;sonar-coverage")
 
 add_library(HoroInspectorBehaviorPublicHeaderConsumer OBJECT support/InspectorBehaviorPublicContract.cpp)
 target_compile_features(HoroInspectorBehaviorPublicHeaderConsumer PRIVATE cxx_std_20)
-target_link_libraries(HoroInspectorBehaviorPublicHeaderConsumer PRIVATE HoroEngine::EditorModel)
+target_link_libraries(HoroInspectorBehaviorPublicHeaderConsumer PRIVATE HoroEngine::EditorSceneDocument)
 target_sources(HoroInspectorBehaviorBindingTests PRIVATE $<TARGET_OBJECTS:HoroInspectorBehaviorPublicHeaderConsumer>)
+
+add_executable(HoroInspectorBehaviorPreparationTests unit/editor/InspectorBehaviorPreparationTests.cpp)
+target_link_libraries(HoroInspectorBehaviorPreparationTests PRIVATE HoroEngine::EditorSceneEditPreparation Catch2::Catch2WithMain)
+horo_register_catch_test(HoroInspectorBehaviorPreparationTests LABELS "unit;editor;inspector;headless;ci-windows;sonar-coverage")
 
 # Direct CTest contracts below also need the finalized CI and coverage memberships.
 cmake_language(DEFER CALL horo_finalize_ci_suites)
@@ -7661,12 +7240,13 @@ foreach(_horo_cache_consumer IN ITEMS
     endif()
 endforeach()
 
-target_sources(HoroRuntimeUiPublicHeaderConsumer PRIVATE support/RuntimeUiElementCatalogPublicContract.cpp)
+target_sources(HoroRuntimeUiCorePublicHeaderConsumer PRIVATE support/RuntimeUiElementCatalogPublicContract.cpp)
 
 add_executable(HoroWorldStreamingPreviewTests
         unit/editor/WorldStreamingPreviewTests.cpp
         unit/editor/WorldStreamingPreviewRuntimeTests.cpp)
-target_link_libraries(HoroWorldStreamingPreviewTests PRIVATE HoroEngine::EditorModel)
+target_link_libraries(HoroWorldStreamingPreviewTests PRIVATE HoroEngine::EditorWorldStreamingPreview)
+add_dependencies(HoroWorldStreamingPreviewTests HoroEditorWorldStreamingPreviewPublicHeaderConsumer)
 target_include_directories(HoroWorldStreamingPreviewTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
 horo_register_catch_test(HoroWorldStreamingPreviewTests LABELS "unit;headless;streaming_preview")
 add_executable(HoroD3D12ResourceTests
@@ -7711,7 +7291,7 @@ horo_register_catch_test(HoroShaderHotReloadHostTests LABELS "unit;shader;headle
 
 add_executable(HoroDirectionalShadowTests unit/runtime/renderer/DirectionalShadowTests.cpp)
 target_compile_features(HoroDirectionalShadowTests PRIVATE cxx_std_20)
-target_link_libraries(HoroDirectionalShadowTests PRIVATE HoroEngine::RenderApi)
+target_link_libraries(HoroDirectionalShadowTests PRIVATE HoroEngine::RenderSceneData)
 horo_register_catch_test(HoroDirectionalShadowTests LABELS "unit;renderer;shadows;headless")
 
 add_executable(HoroVulkanSampledReflectionTests unit/runtime/renderer/VulkanSampledReflectionTests.cpp)
@@ -7917,13 +7497,13 @@ add_executable(HoroNativeExtensionServiceTests
     unit/extensions/NativeExtensionServiceLifetimeTests.cpp
     unit/extensions/NativeExtensionServiceShutdownTests.cpp)
 target_compile_features(HoroNativeExtensionServiceTests PRIVATE cxx_std_20)
-# A single private forwarder exposes the shape contract without granting the whole source tree.
+# Expose only the native service test contracts to this target.
 set(native_service_test_include "${CMAKE_CURRENT_BINARY_DIR}/native-service-private")
 file(MAKE_DIRECTORY "${native_service_test_include}/extensions/host")
-file(WRITE "${native_service_test_include}/extensions/host/NativeExtensionServiceInternal.h"
-    "#include \"${PROJECT_SOURCE_DIR}/src/extensions/host/NativeExtensionServiceInternal.h\"\n")
-file(WRITE "${native_service_test_include}/extensions/host/ExtensionAbiValidation.h"
-    "#include \"${PROJECT_SOURCE_DIR}/src/extensions/host/ExtensionAbiValidation.h\"\n")
+horo_forward_build_header("${PROJECT_SOURCE_DIR}/src/extensions/host/NativeExtensionServiceInternal.h"
+    "${native_service_test_include}/extensions/host/NativeExtensionServiceInternal.h")
+horo_forward_build_header("${PROJECT_SOURCE_DIR}/src/extensions/host/ExtensionAbiValidation.h"
+    "${native_service_test_include}/extensions/host/ExtensionAbiValidation.h")
 target_include_directories(HoroNativeExtensionServiceTests PRIVATE "${native_service_test_include}" "${PROJECT_SOURCE_DIR}/tests/support")
 target_link_libraries(HoroNativeExtensionServiceTests PRIVATE HoroEngine::Extensions Catch2::Catch2WithMain)
 target_compile_definitions(HoroNativeExtensionServiceTests PRIVATE
@@ -7974,8 +7554,7 @@ set_property(TEST HoroExtensionSdkExternalConsumerTest HoroExtensionSdkReconfigu
 
 # Canonical prefab source layers reuse the real authoring/document/cook owners.
 target_sources(HoroPrefabTests PRIVATE unit/runtime/prefab/PrefabLayerOverrideTests.cpp)
-target_link_libraries(HoroPrefabTests PRIVATE nlohmann_json::nlohmann_json)
-target_sources(HoroSceneDocumentTests PRIVATE unit/editor/PrefabDocumentLayerTests.cpp support/AllocationProbe.cpp)
+target_sources(HoroSceneDocumentTests PRIVATE support/AllocationProbe.cpp)
 target_link_libraries(HoroSceneDocumentTests PRIVATE nlohmann_json::nlohmann_json)
 target_sources(HoroPrefabSceneCookHostTests PRIVATE unit/application/PrefabLayerCookHostTests.cpp)
 target_sources(HoroFoundationJsonTests PRIVATE unit/foundation/CanonicalJsonWriterTests.cpp support/AllocationProbe.cpp)

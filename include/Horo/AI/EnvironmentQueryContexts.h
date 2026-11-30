@@ -6,7 +6,7 @@
  */
 
 #include "Horo/AI/AISceneComponents.h"
-#include "Horo/AI/EnvironmentQuerySchema.h"
+#include "Horo/AI/BuiltinQuerySchema.h"
 #include "Horo/Math/WorldCoordinate64.h"
 #include "Horo/Runtime/Scene/RuntimeScene.h"
 
@@ -20,23 +20,6 @@
 #include <vector>
 
 namespace Horo::AI {
-    /** @brief Reserved built-in context identities, independent of authored display names. */
-    enum class BuiltinQueryContext : std::uint8_t {
-        Querier,
-        Target,
-        QuerierLocation,
-        TargetLocation,
-        WorldOrigin,
-        Group,
-        Count,
-    };
-
-    /** @brief Returns the reserved non-zero identity of a built-in context. @param kind Built-in kind. @return ID or invalid ID. */
-    [[nodiscard]] QueryContextId BuiltinQueryContextId(BuiltinQueryContext kind);
-
-    /** @brief Supplies inert built-in descriptors for explicit schema composition. @return Six stable version-one descriptors. */
-    [[nodiscard]] std::array<QueryContextDescriptor, 6> BuiltinQueryContextDescriptors();
-
     /** @brief Bounded canonical bytes, never native object memory or a borrowed view. */
     struct QueryCanonicalContext final {
         std::uint32_t schemaVersion{1};

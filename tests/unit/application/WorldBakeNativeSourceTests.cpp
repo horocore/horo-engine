@@ -1,4 +1,6 @@
 #include "../../support/OwnedTestDirectory.h"
+#include "Horo/Foundation/Platform.h"
+#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Platform/NativeProjectReadFiles.h"
 #include "WorldBakeApplicationTestSupport.h"
 

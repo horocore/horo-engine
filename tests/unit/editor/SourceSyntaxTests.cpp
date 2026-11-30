@@ -2,7 +2,7 @@
 #include "Horo/Editor/DesignSystem/DesignTokens.h"
 #include "Horo/Editor/SourceFileOpenService.h"
 #include "LuaModuleHostApi.h"
-#include "ScriptModuleHostServices.h"
+#include "ScriptModuleApiMetadata.h"
 #include "editor/language/HoroScriptSyntax.h"
 #include "editor/source_editor/HoroScriptAuthoringConfig.h"
 #include "editor/source_editor/HoroScriptModuleLanguage.h"

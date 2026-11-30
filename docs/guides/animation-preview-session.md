@@ -4,7 +4,7 @@ The implementation of [HORO-488](https://horo-engine.atlassian.net/browse/HORO-4
 ([ANI-005.1 / #488](https://github.com/horocore/horo-engine/issues/488)) adds
 `HoroEngine::AnimationEditorModel` and `Horo/Editor/AnimationPreviewSession.h`.
 The transport target requires no renderer, editor GUI, gameplay world, file access
-or audio runtime. `HoroEditorServices` additionally owns the new
+or audio runtime. `HoroEngine::EditorAnimationDocument` owns the
 `AnimationGraphDocument` authoring contract.
 
 ## Readiness evidence
@@ -121,10 +121,11 @@ Both editor edit and recovery transactions
 are tested by injecting a failure at every allocation until the operation succeeds.
 This is an exception-safety correction, not a new source format or codec authority.
 
-`HoroEditorServices` now directly and publicly declares `AnimationGraphSourceCodec`.
-Its existing clients retain source compatibility and must rebuild to consume the
-new public header. The public-header ownership registry and generated consumer
-include the new contract.
+Animation authoring clients can link `HoroEngine::EditorAnimationDocument` or
+`HoroEditorCore::AnimationDocument` from the installed SDK. The document links
+the shared graph source codec and semantic history. Run
+`python scripts/dev.py test --module editor-core --suite HoroAnimationDocumentTests`
+to exercise the authoring contract in the standalone build.
 
 ## Verification
 

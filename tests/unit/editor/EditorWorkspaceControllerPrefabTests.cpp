@@ -1,6 +1,8 @@
 #include "NativePublicationFiles.h"
+#include "Horo/Foundation/Platform.h"
+#include "Horo/Editor/ProjectMutation.h"
 #include "PrefabWorkspaceTestSupport.h"
-#include "editor/document/SceneDocumentPersistence.h"
+#include "editor/core/document/SceneDocumentPersistence.h"
 
 #include <algorithm>
 #include <array>

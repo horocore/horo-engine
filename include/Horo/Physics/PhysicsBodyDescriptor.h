@@ -5,6 +5,7 @@
  */
 
 #include "Horo/Physics/PhysicsContinuousCollision.h"
+#include "Horo/Physics/PhysicsDensityLimits.h"
 #include "Horo/Physics/PhysicsIdentity.h"
 #include "Horo/Physics/PhysicsPose.h"
 
@@ -37,12 +38,8 @@ namespace Horo::Physics {
 
     /** @brief CanonicalV1 minimum explicit mass in kilograms. */
     inline constexpr float MinimumPhysicsMassKilograms = 0.001F;
-    /** @brief CanonicalV1 minimum density in kg/m³. */
-    inline constexpr float MinimumPhysicsDensity = 0.001F;
     /** @brief CanonicalV1 maximum explicit mass in kilograms. */
     inline constexpr float MaximumPhysicsMassKilograms = 1.0e9F;
-    /** @brief CanonicalV1 maximum density in kg/m³. */
-    inline constexpr float MaximumPhysicsDensity = 1.0e7F;
     /** @brief Normative Physics architecture's maximum ordinary linear speed in m/s. */
     inline constexpr double MaximumPhysicsLinearSpeed = 500.0;
     /** @brief CanonicalV1 maximum angular speed in radians/s. */

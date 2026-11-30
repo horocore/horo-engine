@@ -2,6 +2,7 @@
 
 #include "Horo/Runtime/Render/RenderGraphSynchronizationErrors.h"
 
+#include <algorithm>
 #include <array>
 #include <format>
 #include <new>

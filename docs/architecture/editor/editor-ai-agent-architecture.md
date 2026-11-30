@@ -25,6 +25,15 @@ Edit/Simulate/Play admission, multimodal evidence classification, explicit
 approval, transaction boundary, privacy and cross-system non-ownership. Voice,
 gaze, pointing and physical interaction never constitute proposal approval.
 
+The Editor and the focused agent tests link the same
+`HoroMcpEditorImmersiveInternal` target for immersive planning and speech.
+`HoroEditorAgentTurnTests` runs the turn, consent and speech contracts.
+`HoroEditorAgentWorkspaceTests` exercises local editor context and the live
+Scene review, approval and Undo path.
+The approved local scene turn links the concrete model adapter through
+`HoroMcpEditorLocalSceneTurnInternal`. Tool routing and immersive tests can use model
+doubles without bringing the HTTP provider into their build graphs.
+
 ## System Overview
 
 ```text
@@ -643,6 +652,12 @@ This keeps the agent deterministic, debuggable, and close to the engine instead
 of relying on fragile visual guessing.
 
 ## Context Model
+
+The Editor host projects reviewed workspace evidence through
+`HoroMcpEditorContextReviewInternal` in `apps/HoroEditor/composition/agent/`.
+This target is shared with headless context tests and uses the source-document
+contract directly. The conversation-history view has a separate target in the
+same directory, built for GUI compositions.
 
 Before each request, the context provider assembles only the editor context
 admitted for that request and makes the active context visible to the user:

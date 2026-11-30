@@ -1,0 +1,3 @@
+add_library(HoroEditorLocalization STATIC editor/localization/LocalizationService.cpp)
+add_library(HoroEngine::EditorLocalization ALIAS HoroEditorLocalization)
+target_compile_features(HoroEditorLocalization PUBLIC cxx_std_20)

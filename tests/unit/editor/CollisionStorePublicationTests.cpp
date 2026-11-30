@@ -1,4 +1,5 @@
 #include "CollisionSettingsTestSupport.h"
+#include "Horo/Foundation/Platform.h"
 
 namespace Horo::Tests::CollisionSettings {
     namespace {

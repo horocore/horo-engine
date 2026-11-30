@@ -1,0 +1,127 @@
+[
+  {
+    "name": "android-package-qualification",
+    "flag": "HORO_ANDROID_PACKAGE_QUALIFICATION",
+    "configure": "HoroAndroidPackageQualification.cmake",
+    "description": "Build the explicit Android package qualification host only"
+  },
+  {
+    "name": "editor-core",
+    "flag": "HORO_EDITOR_CORE_ONLY",
+    "configure": "HoroEditorCoreBuild.cmake",
+    "target": "HoroEditorCore",
+    "description": "Configure only the Editor Core source libraries"
+  },
+  {
+    "name": "editor-workspace",
+    "flag": "HORO_EDITOR_WORKSPACE_ONLY",
+    "configure": "HoroEditorWorkspaceBuild.cmake",
+    "target": "HoroEditorWorkspace",
+    "description": "Configure the editor workspace models and headless tests"
+  },
+  {
+    "name": "editor-widgets",
+    "flag": "HORO_EDITOR_WIDGETS_ONLY",
+    "configure": "HoroEditorWidgetsBuild.cmake",
+    "target": "HoroEditorWidgets",
+    "description": "Configure only the editor widgets and their headless tests"
+  },
+  {
+    "name": "editor-modals",
+    "flag": "HORO_EDITOR_MODALS_ONLY",
+    "configure": "HoroEditorModalsBuild.cmake",
+    "target": "HoroEditorModals",
+    "description": "Configure only the editor modal stack and headless workflow tests"
+  },
+  {
+    "name": "runtime-ui-core",
+    "flag": "HORO_RUNTIME_UI_CORE_ONLY",
+    "configure": "HoroRuntimeUiCoreBuild.cmake",
+    "target": "HoroRuntimeUiCore",
+    "description": "Configure only the portable Runtime UI core and headless tests"
+  },
+  {
+    "name": "host-protocols",
+    "flag": "HORO_HOST_PROTOCOLS_ONLY",
+    "configure": "HoroHostProtocolBuild.cmake",
+    "target": "HoroHostProtocols",
+    "description": "Configure only the CLI and MCP protocol libraries"
+  },
+  {
+    "name": "render-graph",
+    "flag": "HORO_RENDER_GRAPH_ONLY",
+    "configure": "HoroRenderGraphBuild.cmake",
+    "target": "HoroRenderGraphCore",
+    "description": "Configure only the backend-neutral render graph libraries and tests"
+  },
+  {
+    "name": "input",
+    "flag": "HORO_INPUT_ONLY",
+    "configure": "HoroInputBuild.cmake",
+    "target": "HoroInput",
+    "description": "Configure only the platform-neutral Input libraries and tests"
+  },
+  {
+    "name": "asset-runtime",
+    "flag": "HORO_ASSET_RUNTIME_ONLY",
+    "configure": "HoroAssetRuntimeBuild.cmake",
+    "target": "HoroAssetRuntime",
+    "description": "Configure only the portable asset runtime libraries and tests"
+  },
+  {
+    "name": "xr-runtime",
+    "flag": "HORO_XR_RUNTIME_ONLY",
+    "configure": "HoroXRRuntimeBuild.cmake",
+    "target": "HoroXRRuntime",
+    "description": "Configure only the backend-neutral XR runtime and tests"
+  },
+  {
+    "name": "ai-core",
+    "flag": "HORO_AI_CORE_ONLY",
+    "configure": "HoroAICoreBuild.cmake",
+    "target": "HoroAI",
+    "description": "Configure only the portable gameplay AI libraries and tests"
+  },
+  {
+    "name": "navigation-runtime",
+    "flag": "HORO_NAVIGATION_RUNTIME_ONLY",
+    "configure": "HoroNavigationRuntimeBuild.cmake",
+    "target": "HoroNavigationRuntime",
+    "description": "Configure only the provider-neutral navigation runtime and tests"
+  },
+  {
+    "name": "physics-collision",
+    "flag": "HORO_PHYSICS_COLLISION_ONLY",
+    "configure": "HoroPhysicsCollisionBuild.cmake",
+    "target": "HoroPhysicsCollision",
+    "description": "Configure only portable Physics collision cooking and its tests"
+  },
+  {
+    "name": "audio-core",
+    "flag": "HORO_AUDIO_CORE_ONLY",
+    "configure": "HoroAudioCoreBuild.cmake",
+    "target": "HoroAudioCore",
+    "description": "Configure only portable audio processing, commands, and tests"
+  },
+  {
+    "name": "network-core",
+    "flag": "HORO_NETWORK_CORE_ONLY",
+    "configure": "HoroNetworkCoreBuild.cmake",
+    "target": "HoroNetworkTransportPolicy",
+    "description": "Configure only portable network contracts, transport policy, and tests"
+  },
+  {
+    "name": "animation-core",
+    "flag": "HORO_ANIMATION_CORE_ONLY",
+    "configure": "HoroAnimationCoreBuild.cmake",
+    "target": "HoroAnimationCore",
+    "description": "Configure only portable animation runtime, codecs, and tests"
+  },
+  {
+    "name": "scene-source",
+    "flag": "HORO_SCENE_SOURCE_ONLY",
+    "configure": "HoroSceneSourceBuild.cmake",
+    "target": "HoroSceneSource",
+    "description": "Configure only portable Scene source and Prefab authoring"
+  }
+]

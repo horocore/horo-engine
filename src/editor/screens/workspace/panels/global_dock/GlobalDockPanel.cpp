@@ -1,8 +1,10 @@
 #include "editor/screens/workspace/panels/global_dock/GlobalDockPanel.h"
 
+#include "Horo/Editor/GuiLiveReload.h"
 #include "Horo/Editor/EditorIcons.h"
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
+#include "Horo/Editor/WorkspacePanelContext.h"
 #include "editor/screens/workspace/panels/global_dock/panes/asset_browser/AssetBrowserPane.h"
 #include "editor/screens/workspace/panels/global_dock/panes/audio/GlobalDockAudioPane.h"
 #include "editor/screens/workspace/panels/global_dock/panes/build_output/GlobalDockBuildOutputPane.h"

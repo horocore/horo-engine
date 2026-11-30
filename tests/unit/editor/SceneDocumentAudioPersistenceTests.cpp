@@ -1,5 +1,7 @@
 #include "SceneDocumentPersistenceTestSupport.h"
-#include "editor/document/SceneDocumentPersistence.h"
+#include "Horo/Foundation/Platform.h"
+#include "Horo/Editor/ProjectMutation.h"
+#include "editor/core/document/SceneDocumentPersistence.h"
 
 #include <array>
 #include <catch2/catch_test_macros.hpp>

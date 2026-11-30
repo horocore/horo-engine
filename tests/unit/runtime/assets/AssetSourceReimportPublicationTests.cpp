@@ -1,4 +1,3 @@
-#include "Horo/Assets/AssetImportMetadata.h"
 #include "Horo/Assets/AssetSourcePublication.h"
 #include "NativePublicationFiles.h"
 #include "OwnedTestDirectory.h"
@@ -161,19 +160,6 @@ TEST_CASE("Reimport source ceiling and cancellation reject before reading or all
     const auto cancelled = InspectReimportAssetSource(project.directory.Path(), project.source, cancellation.Token());
     REQUIRE(cancelled.HasError());
     CHECK(cancelled.ErrorValue().code.Value() == AssetSourceErrors::Cancelled.code.Value());
-}
-
-TEST_CASE("Captured import metadata decodes the admitted generation with the existing finite schema", "[assets][reimport-source]") {
-    const auto decoded =
-        DecodeAssetImportMetadata(R"({"schemaVersion":1,"assetId":"00000000-0000-0000-0000-000000000081","assetType":"core.terrain"})");
-    REQUIRE(decoded.HasValue());
-    CHECK(decoded.Value().assetId == AssetId::Parse("00000000-0000-0000-0000-000000000081").Value());
-    CHECK(decoded.Value().assetType.Value() == "core.terrain");
-    CHECK(decoded.Value().importerContributionId.empty());
-    CHECK(DecodeAssetImportMetadata("").HasError());
-    CHECK(DecodeAssetImportMetadata("{invalid").HasError());
-    CHECK(DecodeAssetImportMetadata(std::string(1024 * 1024 + 1, ' ')).HasError());
-    CHECK(DecodeAssetImportMetadata(R"({"schemaVersion":2})").HasError());
 }
 
 namespace {

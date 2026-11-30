@@ -70,45 +70,7 @@ namespace Horo::AI {
                     .decisionPlan = plan};
         }
 
-        TEST_CASE("AI scene components validate typed lifecycle bindings without resolving descriptors", "[unit][ai][scene]") {
-            const AiAgentComponent agent{.agent = MakeIdentity<AgentId>(1),
-                                         .schemaVersion = CurrentAiSceneComponentSchemaVersion,
-                                         .startupPolicy = AiStartupPolicy::OnSceneActivation,
-                                         .enabled = true};
-            const AiControllerComponent controller{.controller = MakeIdentity<ControllerTypeId>(2),
-                                                   .decisionAsset = MakeIdentity<DecisionGraphAssetId>(3),
-                                                   .blackboardSchema = MakeIdentity<BlackboardSchemaId>(4),
-                                                   .decisionKind = DecisionPlanKind::BehaviorTree,
-                                                   .requiredCapabilities = AiCapabilitySet::Of(AiCapability::Behavior),
-                                                   .schemaVersion = CurrentAiSceneComponentSchemaVersion,
-                                                   .startupPolicy = AiStartupPolicy::OnSceneActivation,
-                                                   .enabled = true};
-
-            CHECK(ValidateAiAgentComponent(agent).HasValue());
-            CHECK(ValidateAiControllerComponent(controller).HasValue());
-            CHECK(ValidateAiSceneComponents(std::array{AiSceneComponentView{.agent = &agent, .controller = &controller}}).HasValue());
-
-            const auto missingDescriptor =
-                ValidateAiSceneComponents(std::array{AiSceneComponentView{.agent = nullptr, .controller = &controller}});
-            CHECK(missingDescriptor.HasValue());
-
-            AiControllerComponent invalid = controller;
-            invalid.requiredCapabilities.bits |= 1U << 31U;
-            ExpectError(ValidateAiControllerComponent(invalid), AIErrors::SceneComponentInvalid);
-
-            invalid = controller;
-            invalid.startupPolicy = static_cast<AiStartupPolicy>(255);
-            ExpectError(ValidateAiControllerComponent(invalid), AIErrors::SceneComponentInvalid);
-        }
-
-        TEST_CASE("AI scene validation rejects duplicate authored identities and preserves descriptor diagnostics", "[unit][ai][scene]") {
-            const AiAgentComponent first{.agent = MakeIdentity<AgentId>(8)};
-            const AiAgentComponent duplicate{.agent = first.agent};
-            const auto duplicateResult =
-                ValidateAiSceneComponents(std::array{AiSceneComponentView{.agent = &first, .controller = nullptr},
-                                                     AiSceneComponentView{.agent = &duplicate, .controller = nullptr}});
-            ExpectError(duplicateResult, AIErrors::DescriptorConflict);
-
+        TEST_CASE("AI controller descriptor admission preserves dependency diagnostics", "[unit][ai][scene]") {
             const auto schema = MakeSchema(20);
             const auto plan = MakePlan(schema, 30);
             auto descriptor = MakeDescriptor(schema, plan, 40);

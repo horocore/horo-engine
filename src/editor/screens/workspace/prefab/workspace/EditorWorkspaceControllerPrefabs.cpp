@@ -2,7 +2,7 @@
 #include "Horo/Foundation/Logging/Logger.h"
 #include "Horo/Foundation/Utf8.h"
 #include "Horo/Prefab/PrefabErrors.h"
-#include "editor/document/RuntimeSceneConversion.h"
+#include "Horo/Scene/ScenePrefabProjection.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/assets/browser/EditorWorkspaceControllerContentBrowserInternal.h"
 
@@ -74,8 +74,9 @@ namespace Horo::Editor {
                                                                     std::optional<PreparedPrefabHierarchySources> &prepared) {
             if (document.prefabInstances.empty())
                 return Result<SceneSource::ScenePrefabProjection>::Success({});
+            const SceneSource::SceneSourceView source{document.objects, document.prefabInstances};
             if (retained && HasRoots(*retained, document))
-                return BuildScenePrefabProjection(document, retained->resolver, context.limits, context.schemas);
+                return SceneSource::BuildScenePrefabProjection(source, retained->resolver, context.limits, context.schemas);
             if (!capture)
                 return Result<SceneSource::ScenePrefabProjection>::Failure(MakeError(Prefab::PrefabErrors::DependencyUnavailable));
             std::vector<Assets::AssetId> roots;
@@ -86,7 +87,7 @@ namespace Horo::Editor {
             if (loaded.HasError())
                 return Result<SceneSource::ScenePrefabProjection>::Failure(loaded.ErrorValue());
             prepared.emplace(std::move(loaded).Value());
-            return BuildScenePrefabProjection(document, prepared->sources.resolver, context.limits, context.schemas);
+            return SceneSource::BuildScenePrefabProjection(source, prepared->sources.resolver, context.limits, context.schemas);
         }
 
         /** @brief Delegates only placement-owned mutations to the existing canonical history executor. */

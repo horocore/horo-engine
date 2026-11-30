@@ -7,6 +7,7 @@ set(HORO_RECAST_NAVIGATION_REVISION "9f4ce64458dfae86e1239c525ddc219c4e9e06f1")
 # example targets. Only the narrow obstacle-avoidance kernel is composed below.
 function(horo_add_navigation_runtime_dependency)
     FetchContent_Declare(horo_recast_navigation
+        BINARY_DIR "${CMAKE_BINARY_DIR}/_deps/horo_recast_navigation-build"
         URL https://codeload.github.com/recastnavigation/recastnavigation/tar.gz/${HORO_RECAST_NAVIGATION_REVISION}
         URL_HASH SHA256=7dfd8cffc2e2a725b40cfc0ebf89686502ddbfd24619a5481acdf52255618ec2
         DOWNLOAD_EXTRACT_TIMESTAMP TRUE

@@ -159,16 +159,6 @@ namespace Horo::Editor {
             std::terminate();
     }
 
-    /** @copydoc EditorPlaySceneHost::QueueInitialScene */
-    Result<void> EditorPlaySceneHost::QueueInitialScene(const Runtime::RuntimeSceneDefinition &definition,
-                                                        const EditorPlayChildSceneSource *source, const CancellationToken &cancellation) {
-        if (source)
-            return Result<void>::Failure(InvalidTransition("Play requires an installed child Scene readiness owner for this document."));
-        if (cancellation.IsCancellationRequested())
-            return Result<void>::Failure(InvalidTransition("Play Scene preparation was cancelled."));
-        return Scenes().QueuePreparation(definition);
-    }
-
     /** @copydoc EditorPlaySessionController::Start */
     Result<void> EditorPlaySessionController::Start(const SceneDocumentSnapshot &authoring, const Gameplay::BehaviorRegistry &registry,
                                                     const EditorPlaySceneFactory &factory,

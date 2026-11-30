@@ -8,7 +8,7 @@
  * Editor visibility, lock state and child references are inert authoring data. Owning runtime composition admits their use explicitly.
  */
 
-#include "Horo/AI/AISceneComponents.h"
+#include "Horo/AI/AISceneModel.h"
 #include "Horo/Animation/AnimationComponents.h"
 #include "Horo/Assets/AssetId.h"
 #include "Horo/Foundation/Sha256.h"
@@ -21,7 +21,9 @@
 #include "Horo/Runtime/Scene/NavigationSceneComponents.h"
 #include "Horo/Runtime/Scene/PhysicsSceneComponents.h"
 #include "Horo/Runtime/Scene/PrimitiveMeshDescriptor.h"
+#include "Horo/Runtime/Scene/SceneComponents.h"
 #include "Horo/Runtime/Scene/SceneIdentity.h"
+#include "Horo/Scene/SceneObjectId.h"
 
 #include <optional>
 #include <string>
@@ -34,18 +36,6 @@ namespace Horo::SceneSource {
         Assets::AssetId asset;
         Runtime::SceneInstanceMode mode{Runtime::SceneInstanceMode::Activated};
         [[nodiscard]] bool operator==(const SceneChildReference &) const noexcept = default;
-    };
-
-    /** @brief Stable identity of an authored scene object within one document session. */
-    struct SceneObjectId {
-        std::uint64_t value{0};
-
-        /** @brief Reports whether this ID can identify an object. */
-        [[nodiscard]] constexpr bool IsValid() const noexcept {
-            return value != 0;
-        }
-
-        [[nodiscard]] constexpr auto operator<=>(const SceneObjectId &) const noexcept = default;
     };
 
     /** @brief Persisted editor-only visibility and interaction state for one authored object. */

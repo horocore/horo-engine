@@ -1,3 +1,4 @@
+#include "Horo/Assets/AssetCookOutput.h"
 #include "Horo/Navigation/NavigationErrors.h"
 #include "NavigationContentInternal.h"
 
@@ -118,19 +119,6 @@ namespace Horo::Application {
             return {"horo.navigation.content", 1, value.dump()};
         }
     }  // namespace
-
-    /** @copydoc NavigationContentDetail::ContentRecord */
-    nlohmann::ordered_json NavigationContentDetail::ContentRecord(const Navigation::NavMeshAssetContentExpectation &expected) {
-        return {{"asset", expected.id.ToString()},
-                {"envelope", FormatSha256(expected.cookedContentDigest)},
-                {"provider", FormatSha256(expected.compatibility.provider)},
-                {"schemas", FormatSha256(expected.compatibility.schemas)},
-                {"settings", FormatSha256(expected.compatibility.settings)},
-                {"profile",
-                 {{"id", expected.projectProfile.Id().Value()},
-                  {"revision", expected.projectProfile.Revision().Value()},
-                  {"fingerprint", expected.projectProfile.Fingerprint().Value()}}}};
-    }
 
     /** @copydoc PrepareNavigationReleaseContent */
     Result<PreparedNavigationReleaseContent> PrepareNavigationReleaseContent(const DurableFileSystem &files,

@@ -5,6 +5,8 @@
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
+#include "Horo/Editor/WorkspacePanelContext.h"
+#include "Horo/Editor/EditorGuiContext.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/docking/WorkspacePathText.h"
 

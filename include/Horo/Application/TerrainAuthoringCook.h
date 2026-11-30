@@ -2,11 +2,21 @@
 /** @file TerrainAuthoringCook.h @brief Explicit single-attempt terrain source capture and Assets cook publication. */
 
 #include "Horo/Assets/AssetCookService.h"
-#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Editor/TerrainAuthoringDocument.h"
 #include "Horo/Terrain/FoliagePlacementCook.h"
 #include "Horo/Terrain/TerrainAuthoringSourceCodec.h"
 #include "Horo/Terrain/TerrainSourceArtifacts.h"
+
+#include <memory>
+
+namespace Horo {
+    class DurableFileSystem;
+    class JobSystem;
+}
+
+namespace Horo::Editor {
+    class ProjectMutationCoordinator;
+}
 
 namespace Horo::Application {
     namespace TerrainAuthoringCookErrors {

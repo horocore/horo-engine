@@ -1,4 +1,5 @@
 #include "../../../docking/WorkspacePathText.h"
+#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/AI/DecisionPlanCodec.h"
 #include "Horo/AI/EnvironmentQuerySourceCodec.h"
 #include "Horo/Application/ProjectAssetImportCommitter.h"

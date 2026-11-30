@@ -58,6 +58,10 @@ add_custom_command(
     VERBATIM)
 add_custom_target(HoroExtensionSdkPackageStage ALL DEPENDS "${HORO_PACKAGE_SDK_PATH}")
 
+foreach(stage IN ITEMS HoroExtensionSdkValidatorStage HoroExtensionSdkConformanceStage HoroExtensionSdkPackageStage)
+    add_dependencies(${stage} HoroSourceRevision)
+endforeach()
+
 # Focused SDK-author qualification can stage its three source-free tools without
 # building unrelated applications.
 add_custom_target(HoroExtensionAuthorCiStage DEPENDS

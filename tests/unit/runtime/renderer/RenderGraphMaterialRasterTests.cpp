@@ -1,5 +1,6 @@
 #include "Horo/Runtime/Render/MaterialBinding.h"
 #include "Horo/Runtime/Render/RenderGraphExecutionErrors.h"
+#include "Horo/Runtime/Render/RenderGraphWorkload.h"
 #include "MaterialBindingTestFixture.h"
 #include "RenderGraphTestUtils.h"
 #include "support/TypedIdentityTestSupport.h"

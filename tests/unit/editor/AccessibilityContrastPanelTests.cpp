@@ -1,6 +1,7 @@
 #include "Horo/Editor/DefaultWorkspacePanels.h"
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/WorkspacePanelRegistry.h"
+#include "Horo/Editor/WorkspacePanelContext.h"
 #include "editor/renderer/EditorViewportRenderer.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/panels/accessibility/AccessibilityContrastPanel.h"

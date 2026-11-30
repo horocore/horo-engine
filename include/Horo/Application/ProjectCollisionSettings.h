@@ -6,7 +6,7 @@
 
 #include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/Physics/PhysicsCollisionSchema.h"
-#include "Horo/Physics/PhysicsWorld.h"
+#include "Horo/Physics/PhysicsWorldSimulationBinding.h"
 
 #include <memory>
 #include <string>

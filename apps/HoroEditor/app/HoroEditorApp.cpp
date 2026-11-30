@@ -10,9 +10,11 @@
 #include "EditorLocalAgentPanel.h"
 #include "EditorMcpCommandPanel.h"
 #include "EditorMcpWorkspaceHost.h"
+#include "GeneratedSourceRevision.h"
 #include "Horo/AI/EnvironmentQueryGenerators.h"
 #include "Horo/Accessibility/VisualAccessibility.h"
 #include "Horo/Accessibility/VisualSafety.h"
+#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Editor/XRSimulatorModel.h"
 #include "Horo/Platform/NativeProjectIoOwners.h"
 #include "SimulatorPlayHost.h"
@@ -37,7 +39,7 @@
 #include "OpenXRPlayHost.h"
 #endif
 
-#include "EditorAudioPreviewHost.h"
+#include "EditorSdl3AudioPreviewOutput.h"
 #if defined(HORO_EDITOR_MAC_MICROPHONE_PERMISSION)
 #include "EditorMicrophonePermission.h"
 #if defined(HORO_HAS_OPENXR_VULKAN_HOST)

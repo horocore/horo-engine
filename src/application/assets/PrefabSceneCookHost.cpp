@@ -1,4 +1,6 @@
 #include "Horo/Application/PrefabProjectSettings.h"
+
+#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Foundation/ImmutableFileStorage.h"
 #include "PrefabSceneCookState.h"
 

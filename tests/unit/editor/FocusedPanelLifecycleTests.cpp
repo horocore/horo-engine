@@ -6,6 +6,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <imgui_internal.h>
+#include "Horo/Editor/WorkspacePanelContext.h"
 
 namespace {
     using namespace Horo;

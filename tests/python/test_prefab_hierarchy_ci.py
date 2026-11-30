@@ -10,8 +10,11 @@ class PrefabHierarchyCiTests(unittest.TestCase):
     def test_prefab_test_translation_units_have_exact_existing_target_membership(self):
         cmake = (ROOT / "tests/CMakeLists.txt").read_text(encoding="utf-8")
         expected = {
-            "HoroSceneDocumentTests": (
-                "PrefabDocumentSessionTests.cpp", "PrefabDocumentSessionByteBoundaryTests.cpp",
+            "HoroEditorPrefabDocumentSessionTests": (
+                "PrefabDocumentSessionTests.cpp", "PrefabDocumentSessionByteBoundaryTests.cpp", "PrefabDocumentLayerTests.cpp",
+            ),
+            "HoroEditorPrefabCreationTests": (
+                "PrefabCreationTests.cpp", "PrefabCreationSchemaTests.cpp",
             ),
             "HoroEditorWorkspaceControllerTests": (
                 "EditorWorkspaceControllerPrefabTests.cpp",
@@ -38,19 +41,18 @@ class PrefabHierarchyCiTests(unittest.TestCase):
         )
 
     def test_headless_sources_belong_to_real_owner_targets(self):
-        source = (ROOT / "src/CMakeLists.txt").read_text(encoding="utf-8")
-        model = source.split("add_library(HoroEditorModel STATIC", 1)[1].split(")", 1)[0]
-        services = source.split("add_library(HoroEditorServices STATIC", 1)[1].split(")", 1)[0]
+        model = (ROOT / "src/editor/core/prefab/hierarchy/Targets.cmake").read_text(encoding="utf-8")
+        capture = (ROOT / "src/editor/screens/workspace/prefab/hierarchy/SourceCaptureTargets.cmake").read_text(encoding="utf-8")
         self.assertIn("PrefabHierarchyProjection.cpp", model)
         self.assertIn("PrefabHierarchyCommand.cpp", model)
-        self.assertIn("PrefabHierarchySources.cpp", services)
-        tests = (ROOT / "tests/CMakeLists.txt").read_text(encoding="utf-8")
-        document = tests.split("add_executable(HoroSceneDocumentTests", 1)[1].split(")", 1)[0]
-        for name in ("PrefabHierarchyProjectionTests.cpp", "PrefabHierarchySourcesTests.cpp"):
-            self.assertIn(name, document)
+        self.assertIn("PrefabHierarchySources.cpp", capture)
+        tests = (ROOT / "tests/cmake/HoroEditorPrefabHierarchyTests.cmake").read_text(encoding="utf-8")
+        self.assertIn("add_executable(HoroEditorPrefabHierarchyTests unit/editor/PrefabHierarchyProjectionTests.cpp)", tests)
+        self.assertIn("add_executable(HoroEditorPrefabSourceCaptureTests unit/editor/PrefabHierarchySourcesTests.cpp)", tests)
         windows = (ROOT / "tests/cmake/HoroCiSuites.cmake").read_text(encoding="utf-8")
         windows = windows.split("set(HORO_CI_WINDOWS_TARGETS", 1)[1].split(")", 1)[0]
-        for target in ("HoroSceneDocumentTests", "HoroAssetCookServiceTests", "HoroAssetsPublicHeaderConsumer"):
+        for target in ("HoroEditorPrefabHierarchyTests", "HoroEditorPrefabSourceCaptureTests", "HoroAssetCookServiceTests",
+                       "HoroAssetsPublicHeaderConsumer"):
             self.assertIn(target, windows)
 
     def test_gui_routes_and_exported_sdk_keep_actual_implementation_coverage(self):

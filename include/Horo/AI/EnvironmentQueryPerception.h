@@ -5,6 +5,7 @@
  * @brief Authorized perception facts for a generation-fenced tactical query test.
  */
 
+#include "Horo/AI/BuiltinQuerySchema.h"
 #include "Horo/AI/EnvironmentQueryExecution.h"
 
 namespace Horo::AI {
@@ -25,16 +26,6 @@ namespace Horo::AI {
      */
     [[nodiscard]] Result<QueryTestSample> EvaluateQueryPerception(const QueryPerceivedEntitySource &source, const QueryPerceptionTest &test,
                                                                   Runtime::EntityRef candidate);
-
-    /** @brief Inert native actor, perceived-entity generator and visibility test descriptors. */
-    struct BuiltinPerceptionQueryDescriptors final {
-        QueryItemTypeDescriptor item;
-        QueryGeneratorDescriptor generator;
-        QueryTestDescriptor test;
-    };
-
-    /** @brief Returns the native Perception descriptors without reading any observation. */
-    [[nodiscard]] BuiltinPerceptionQueryDescriptors DescribeBuiltinPerceptionQuery();
 
     /** @brief Creates a native query that ranks remembered or currently sensed actors by confidence.
      * @param query Authored query ID. @param generator Candidate-generation stage ID.

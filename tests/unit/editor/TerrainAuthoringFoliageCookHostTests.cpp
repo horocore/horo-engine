@@ -1,4 +1,5 @@
 #include "../runtime/terrain/FoliageAuthoringTestSupport.h"
+#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Assets/AssetSourcePublication.h"
 #include "TerrainAuthoringCookTestSupport.h"
 

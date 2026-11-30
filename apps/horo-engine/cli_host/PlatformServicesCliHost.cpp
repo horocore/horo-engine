@@ -1,5 +1,6 @@
 #include "PlatformServicesCliHost.h"
 
+#include "Horo/Foundation/Platform.h"
 #include "Horo/Cli/CliErrors.h"
 #include "Horo/Editor/ProjectMutation.h"
 

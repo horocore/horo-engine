@@ -1,5 +1,7 @@
 #include "Horo/Editor/NavigationViewportSnapshot.h"
 
+#include "Horo/Navigation/NavigationErrors.h"
+
 #include <algorithm>
 #include <cmath>
 #include <map>

@@ -8,7 +8,7 @@
 #include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/EditorModalHost.h"
 #include "Horo/Foundation/JobSystem.h"
-#include "editor/document/SceneDocumentComparison.h"
+#include "editor/core/document/SceneDocumentComparison.h"
 
 #include <memory>
 #include <optional>

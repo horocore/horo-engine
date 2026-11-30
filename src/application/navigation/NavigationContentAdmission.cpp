@@ -125,6 +125,19 @@ namespace Horo::Application {
         }
     }  // namespace
 
+    /** @copydoc NavigationContentDetail::ContentRecord */
+    nlohmann::ordered_json NavigationContentDetail::ContentRecord(const Navigation::NavMeshAssetContentExpectation &expected) {
+        return {{"asset", expected.id.ToString()},
+                {"envelope", FormatSha256(expected.cookedContentDigest)},
+                {"provider", FormatSha256(expected.compatibility.provider)},
+                {"schemas", FormatSha256(expected.compatibility.schemas)},
+                {"settings", FormatSha256(expected.compatibility.settings)},
+                {"profile",
+                 {{"id", expected.projectProfile.Id().Value()},
+                  {"revision", expected.projectProfile.Revision().Value()},
+                  {"fingerprint", expected.projectProfile.Fingerprint().Value()}}}};
+    }
+
     /** @copydoc NavigationContentDetail::ValidateContent */
     Result<AdmittedNavigationReleaseContent> NavigationContentDetail::ValidateContent(
         const std::span<const std::uint8_t> archive, const Release::ReleaseArtifactManifest &manifest, const std::string_view archivePath,

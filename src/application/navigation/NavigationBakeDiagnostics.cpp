@@ -1,5 +1,6 @@
 #include "Horo/Application/NavigationBakeDiagnostics.h"
 
+#include "Horo/Foundation/Telemetry/Telemetry.h"
 #include "Horo/Foundation/Utf8.h"
 #include "NavigationBakeDiagnosticCodec.h"
 

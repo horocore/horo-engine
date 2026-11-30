@@ -1,4 +1,4 @@
-#include "SceneDocumentTestSupport.h"
+#include "SceneDocumentCoreTestSupport.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <cstddef>

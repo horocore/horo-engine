@@ -3,6 +3,7 @@
 #include "Horo/Runtime/Render/MaterialBinding.h"
 #include "Horo/Runtime/Render/MultiviewExtractionErrors.h"
 #include "Horo/Runtime/Render/MultiviewShaderParameters.h"
+#include "Horo/Runtime/Render/RenderGraphWorkload.h"
 
 #include <algorithm>
 #include <array>

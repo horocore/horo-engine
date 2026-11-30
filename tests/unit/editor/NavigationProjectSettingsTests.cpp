@@ -1,4 +1,5 @@
 #include "Horo/Application/NavigationProjectSettingsStore.h"
+#include "NativePublicationFiles.h"
 #include "NavigationProjectPolicyTestSupport.h"
 #include "OwnedTestDirectory.h"
 
@@ -10,42 +11,16 @@ using namespace Horo::Tests::NavigationSettingsSupport;
 
 namespace {
     /** @brief Injects at the real native replacement boundary; all storage and ownership remain native. */
-    class FaultFiles final : public DurableFileSystem {
+    class FaultFiles final : public TestSupport::NativePublicationFiles {
     public:
         enum class Fault {
             None,
             BeforeReplace,
             AfterReplace
         } fault{};
-        NativeDurableFileSystem native;
-
-        Horo::Result<bool> CreateDirectoryPath(const std::filesystem::path &path, Horo::DirectoryCreationMode mode) override {
-            return native.CreateDirectoryPath(path, mode);
-        }
-
-        Result<ExclusiveFileLock> TryAcquireExclusive(const std::filesystem::path &p, std::string_view owner) override {
-            return native.TryAcquireExclusive(p, owner);
-        }
-
-        Result<std::uint64_t> AvailableBytes(const std::filesystem::path &p) const override {
-            return native.AvailableBytes(p);
-        }
-
-        Result<void> WriteDurable(const std::filesystem::path &p, std::span<const std::byte> b) override {
-            return native.WriteDurable(p, b);
-        }
-
         Result<void> WritePrivateDurable(const std::filesystem::path &p, std::span<const std::byte> b, bool &created,
                                          std::filesystem::perms mode) override {
             return native.WritePrivateDurable(p, b, created, mode);
-        }
-
-        Result<void> CopyDurable(const std::filesystem::path &a, const std::filesystem::path &b) override {
-            return native.CopyDurable(a, b);
-        }
-
-        Result<void> AtomicReplace(const std::filesystem::path &a, const std::filesystem::path &b) override {
-            return native.AtomicReplace(a, b);
         }
 
         Result<void> AtomicReplaceTracked(const std::filesystem::path &a, const std::filesystem::path &b,
@@ -54,14 +29,6 @@ namespace {
                 return Failure();
             auto result = native.AtomicReplaceTracked(a, b, receipt);
             return result.HasValue() && fault == Fault::AfterReplace ? Failure() : result;
-        }
-
-        Result<void> RemoveDurable(const std::filesystem::path &p) override {
-            return native.RemoveDurable(p);
-        }
-
-        Result<void> SyncDirectory(const std::filesystem::path &p) override {
-            return native.SyncDirectory(p);
         }
 
     private:

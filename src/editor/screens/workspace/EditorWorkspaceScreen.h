@@ -37,8 +37,15 @@
 #include <string_view>
 #include <vector>
 
+namespace Horo::PlatformServices {
+    class IPlatformDiagnostics;
+}
+
 namespace Horo::Editor {
+    struct AgentEditorDiagnosticsSnapshot;
     class IEditorWorkspaceCommandHost;
+    class IXRSimulatorArtifacts;
+    class XRSimulatorModel;
 }
 
 namespace Horo::Editor::WorkspaceScreenDetail {

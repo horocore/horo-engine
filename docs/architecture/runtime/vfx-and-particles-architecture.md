@@ -1270,6 +1270,10 @@ one aggregate extraction reservation before attaching the world to its exact
 `RuntimeScene` incarnation. The existing CPU simulator/spawn pipeline operates on
 that world's owner-thread buffers. `RuntimeSceneService` captures the world during
 `RenderExtraction` and exposes the current `VfxFrame` with typed overload evidence.
+`HoroEngine::VfxFrameContracts` owns `Horo/Vfx/VfxFrame.h` for immutable output
+and flash policy. RuntimeScene links the simulator privately. Consumers that
+prepare or mutate the VFX world link `HoroEngine::VfxApi` and include
+`Horo/Vfx/VfxWorld.h` directly. The Gameplay VFX SDK exports both targets.
 Scene replacement destroys simulation storage; retained frames contain copied values
 and remain independent of the old scene.
 

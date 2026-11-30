@@ -17,7 +17,6 @@
 #include "Horo/Editor/NotificationService.h"
 #include "Horo/Editor/PCGGraphDocumentService.h"
 #include "Horo/Editor/PrefabProjectSettingsSession.h"
-#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Editor/SemanticDocumentHistory.h"
 #include "Horo/Editor/UiCanvasDocument.h"
 #include "Horo/Editor/UiInspectorResources.h"
@@ -26,19 +25,21 @@
 #include "ai/queries/preview/EnvironmentQueryPreviewNavigation.h"
 #include "editor/document/EditorAssetMeshCache.h"
 #include "editor/document/EditorViewportSceneExtractor.h"
-#include "editor/document/SceneDocumentComparison.h"
-#include "editor/document/SceneDocumentPersistence.h"
-#include "editor/document/SceneFileWatchService.h"
+#include "editor/core/document/SceneDocumentComparison.h"
+#include "editor/core/document/SceneDocumentPersistence.h"
+#include "editor/core/document/SceneFileWatchService.h"
 #include "editor/gameplay/EditorPlaySessionController.h"
 #include "editor/gameplay/ProjectGameplayRegistry.h"
 #include "editor/language/ClangdProvider.h"
 #include "editor/language/HoroScriptSyntax.h"
 #include "editor/project_model/EditorSelectionModel.h"
 #include "editor/project_model/EditorViewportModel.h"
+#include "editor/project_model/EditorWorldSelection.h"
 #include "editor/renderer/xr/EditorXrSceneGeometry.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/ai/decisions/DecisionGraphDocumentHistory.h"
 #include "editor/screens/workspace/ai/queries/EnvironmentQueryWorkspaceSource.h"
+#include "editor/screens/workspace/assets/AssetViewportPlacement.h"
 #include "editor/screens/workspace/pcg/PCGPreviewWorkspace.h"
 #include "editor/screens/workspace/prefab/assets/PrefabApplyTransaction.h"
 #include "editor/screens/workspace/prefab/document/PrefabDocumentSession.h"
@@ -62,6 +63,8 @@
 #include <vector>
 
 namespace Horo {
+    class DurableFileSystem;
+    class JobSystem;
     class BuildOutputStore;
 }
 
@@ -78,6 +81,9 @@ namespace Horo::Application {
 }  // namespace Horo::Application
 
 namespace Horo::Editor {
+    class ProjectMutationCoordinator;
+    class ProjectMutationLease;
+
     struct EditorSourceCommandEndpoint;
     struct EditorInspectionCommandEndpoint;
     struct ObjectInspectionRequest;
@@ -565,7 +571,7 @@ namespace Horo::Editor {
         [[nodiscard]] Result<PartitionedWorldSnapshotLease> SelectWorldObjects(
             std::span<const WorldStreaming::WorldAuthoringObjectAddress> objects,
             const std::optional<WorldStreaming::WorldAuthoringObjectAddress> &primary, const WorldDocumentFence &expected) {
-            return m_selection.SetWorldObjects(m_worldDocuments, objects, primary, expected);
+            return PublishWorldSelection(m_worldDocuments, m_dataBus, objects, primary, expected);
         }
 
         /** @brief Executes one world-layer intent against the canonical residency/selection owner.

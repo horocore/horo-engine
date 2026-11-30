@@ -1,4 +1,5 @@
 #include "../commands/EditorInspectionCommandEndpoint.h"
+#include "editor/renderer/EditorViewportProjection.h"
 #include "../commands/EditorInspectionMath.h"
 #include "EditorInspectionPhysics.h"
 #include "Horo/Foundation/Logging/Logger.h"

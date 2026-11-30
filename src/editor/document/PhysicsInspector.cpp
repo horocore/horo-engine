@@ -1,10 +1,12 @@
 #include "Horo/Editor/PhysicsInspector.h"
 
-#include "editor/document/SceneDocumentInternal.h"
+#include "editor/core/document/SceneObjectMemory.h"
 
 #include <algorithm>
 #include <limits>
+#include <memory>
 #include <new>
+#include <utility>
 
 namespace Horo::Editor {
     namespace {

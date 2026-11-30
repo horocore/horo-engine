@@ -1,4 +1,5 @@
 #include "Horo/Editor/InspectorBehaviorBinding.h"
+#include "Horo/Editor/SceneDocumentTransaction.h"
 #include "Horo/Scene/SceneSource.h"
 
 #include <array>

@@ -1,0 +1,70 @@
+include_guard(GLOBAL)
+include(HoroDependencyDirection)
+
+# Document edits, history and source persistence are headless capabilities.
+# Hosts compose the execution, asset processing and rendering layers.
+function(horo_verify_editor_scene_document_boundary root)
+    horo_collect_linked_targets(targets "${root}")
+    foreach(target IN LISTS targets)
+        if(target MATCHES "^Horo(Render.*|RuntimeScene.*|RuntimeUi(Core)?|WorldStreaming|Gui|Editor|EditorModel|EditorServices)$"
+                OR target MATCHES "^Horo(AI|AISceneIntegration|GameplayApi|GameplayRuntime|NetworkApi|NetworkRuntime|Application|Security|Assets|ThirdPartyUfbx|AudioApi|NavigationApi)$"
+                OR target MATCHES "^Horo(CliHost|Mcp.*|Platform|PrimitiveMesh|XR.*)$"
+                OR target STREQUAL "horo-engine" OR target STREQUAL "mbedcrypto")
+            message(FATAL_ERROR "Editor scene document dependency violation: ${root} reaches ${target}")
+        endif()
+    endforeach()
+endfunction()
+
+# Expose the headless authoring targets as one build entry point. Each library
+# keeps its own headers and link interface for consumers.
+function(horo_configure_editor_core_build)
+    set(core_targets
+        HoroEditorSceneDocument
+        HoroEditorScenePersistence
+        HoroEditorDocumentRecovery
+        HoroEditorSourceDocuments
+        HoroEditorChangeProposals
+        HoroEditorNavigationSettingsWorkflow
+        HoroEditorAnimationDocument
+        HoroEditorMixerDocument
+        HoroEditorPCGDocumentSessions
+        HoroPCGSceneBake
+        HoroScenePrefabProjection
+        HoroWorkspaceCommandContracts)
+    foreach(target IN LISTS core_targets)
+        if(NOT TARGET "${target}")
+            message(FATAL_ERROR "Editor Core build target is missing its ${target} component")
+        endif()
+        horo_verify_editor_scene_document_boundary("${target}")
+    endforeach()
+    horo_verify_editor_scene_document_boundary(HoroEditorPrefabHierarchy)
+    add_custom_target(HoroEditorCore DEPENDS ${core_targets} HoroEditorPrefabHierarchy)
+    if(HORO_INSTALL_EDITOR_CORE_SDK)
+        include(HoroEditorCoreSdk)
+        horo_install_editor_core_sdk(${core_targets})
+    endif()
+endfunction()
+
+# Viewport extraction projects scene values. Hosts own simulation, devices and
+# committed World origin, so those modules must stay outside its build closure.
+function(horo_verify_editor_render_extraction_boundary)
+    foreach(target HoroEditorViewportScene HoroEditorViewportPickingInternal HoroWorldRenderOrigin
+            HoroSceneRenderExtraction HoroEditorRenderExtraction)
+        horo_collect_linked_targets(scene_dependencies "${target}")
+        if(HoroRenderApi IN_LIST scene_dependencies)
+            message(FATAL_ERROR "${target} reaches the backend API. Link the scene data contract.")
+        endif()
+    endforeach()
+
+    horo_collect_linked_targets(targets HoroEditorRenderExtraction)
+    set(product_targets
+        HoroAI HoroGameplayApi HoroNetworkApi HoroRuntimeUi HoroRuntimeUiCore
+        HoroAudioApi HoroAudioSceneExtraction HoroNavigationApi
+        HoroWorldStreaming HoroWorldRenderOrigin HoroSceneModel HoroRenderGraphInspection HoroShaderCompilation
+        HoroSaveAutomation HoroSaveInteraction HoroSaveTestCompositions HoroAssets HoroThirdPartyUfbx)
+    foreach(target IN LISTS product_targets)
+        if(target IN_LIST targets)
+            message(FATAL_ERROR "Editor viewport dependency violation: HoroEditorRenderExtraction reaches ${target}")
+        endif()
+    endforeach()
+endfunction()

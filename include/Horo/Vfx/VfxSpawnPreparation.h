@@ -1,7 +1,7 @@
 #pragma once
 
 /** @file VfxSpawnPreparation.h
- * @brief Cold CPU effect recipes and one explicit scene-wide spawn reservation.
+ * @brief Cold CPU effect recipes and scene-wide spawn and extraction reservations.
  */
 
 #include "Horo/Runtime/Render/StandardPbrMaterial.h"
@@ -9,6 +9,8 @@
 #include "Horo/Vfx/EffectInstancePool.h"
 #include "Horo/Vfx/VfxSpawnRequest.h"
 
+#include <cstddef>
+#include <cstdint>
 #include <memory>
 
 namespace Horo::Vfx {
@@ -22,6 +24,18 @@ namespace Horo::Vfx {
         std::uint32_t maximumParticles{16'384};
         std::uint64_t maximumBytes{64U * 1024U * 1024U};
         float maximumDeltaSeconds{1.0F};
+    };
+
+    /** @brief Aggregate host-ledger reservation, shared across all effects in one scene.
+     * @details Draw credits reserve the worst permitted depth/color/shadow multiplicity per batch.
+     * The host subtracts ordinary scene draws before assigning this slice. No independent per-effect allowance exists.
+     */
+    struct VfxExtractionBudget final {
+        std::uint32_t maximumBatches{};
+        std::uint32_t maximumInstances{};
+        std::uint32_t maximumDrawCalls{};
+        std::uint32_t frameSlots{};
+        std::size_t maximumBytes{}; /**< Includes all prepared immutable frame payload copies. */
     };
 
     /** @brief Scalar schema entry copied from the genuine prepared CPU GameplayInput declaration. */

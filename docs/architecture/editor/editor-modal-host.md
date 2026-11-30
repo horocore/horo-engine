@@ -2,6 +2,11 @@
 
 ## Purpose
 
+The package modal session lives in `src/editor/modals/packages/`. Its
+`HoroEditorPackageAdapters` target uses the same package application contract
+as the CLI and MCP adapters. The graphical Editor composes the session with
+its modal UI, and headless tests can link the session directly.
+
 This document defines editor modal workflow surfaces: temporary, screen-like
 interfaces rendered above the editor workspace that own exclusive interaction
 and focus while open.
@@ -43,6 +48,13 @@ An editor modal:
 - blocks interaction with the workspace until it closes
 
 ## Ownership
+
+The modal stack is built by `HoroEditorModalHost`. Build & Release session
+state and gameplay behavior filename authoring have separate build targets under
+`src/editor/modals/Targets.cmake`. The `editor-modals` build profile configures
+these targets and their tests independently of the graphical host. To run the
+modal stack suite, use
+`python scripts/dev.py test --module editor-modals --suite HoroEditorModalHostTests`.
 
 ```text
 HoroEditorApp

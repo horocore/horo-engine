@@ -449,6 +449,13 @@ namespace Horo::Cli {
         CHECK(timedOut.Correlation().operation == CliOperationId{41});
         CHECK(timedOut.Correlation().job == CliJobId{73});
 
+        CliInvocationStopController hostWithoutDeadline{std::chrono::milliseconds::zero()};
+        CliInvocationContext descriptorOnly = Invocation(configuration);
+        descriptorOnly.cancellation = hostWithoutDeadline.Token();
+        descriptorOnly.stopControl = &hostWithoutDeadline;
+        RequireError(dispatcher.Dispatch(Request(), descriptorOnly), CliErrors::ExecutionTimedOut);
+        CHECK(hostWithoutDeadline.Reason() == CliStopReason::None);
+
         state.acknowledgeStop = false;
         const CliTerminalResult completed = dispatcher.Dispatch(Request(), Invocation(configuration));
         REQUIRE(completed.Outcome().HasValue());

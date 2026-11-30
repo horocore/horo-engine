@@ -9,6 +9,7 @@
 #include "editor/screens/workspace/panels/viewport/interaction/ViewportInteractionController.h"
 #include "navigation/NavigationOverlayLayer.h"
 
+#include <functional>
 #include <imgui.h>
 #include <optional>
 
@@ -105,6 +106,6 @@ namespace Horo::Editor {
         bool assetPlacementPreviewActive_{false};
         bool assetPlacementCancelled_{false};
         std::optional<bool> gridOverride_;
-        decltype(PanelContext::offerAgentViewportReview) offerAgentViewportReview_;
+        std::function<void(EditorWorkspaceViewCommandData &)> offerAgentViewportReview_;
     };
 }  // namespace Horo::Editor

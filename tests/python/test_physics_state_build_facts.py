@@ -138,6 +138,8 @@ class CollectorTests(unittest.TestCase):
             self.source / "src/foundation/Invariant.h": "synthetic foundation",
             self.source / "include/Horo/Physics/World.h": "synthetic public contract",
             self.source / "src/CMakeLists.txt": "synthetic target composition",
+            self.source / "src/physics/ModelTargets.cmake": "synthetic model composition",
+            self.source / "src/physics/CollisionTargets.cmake": "synthetic collision composition",
             self.source / "cmake/HoroPhysicsDependency.cmake": "synthetic pin",
             self.source / "cmake/patches/HoroJoltConstraintReservation.cmake": "synthetic patch",
             self.jolt / "Jolt/Solver.cpp": "synthetic solver",
@@ -151,9 +153,15 @@ class CollectorTests(unittest.TestCase):
         self.profile = {"version": 1, "sourceRoot": str(self.source), "buildRoot": str(self.build), "joltRoot": str(self.jolt)}
         for section, keys in generator.REQUIRED.items():
             self.profile[section] = {key: "SYNTHETIC_UNIT_FIXTURE" for key in keys}
+        authoring = self.source / "src/physics/Authoring.cpp"
+        authoring.write_text("synthetic portable authoring")
+        collision = self.source / "src/physics/Collision.cpp"
+        collision.write_text("synthetic portable collision cooker")
         self.database = [self.recipe("HoroPhysics", self.source / "src/physics/World.cpp"),
                          self.recipe("HoroPhysicsModel", self.source / "src/physics/Model.cpp"),
-                         self.recipe("Jolt", self.jolt / "Jolt/Solver.cpp")]
+                         self.recipe("Jolt", self.jolt / "Jolt/Solver.cpp"),
+                         self.recipe("HoroPhysicsAuthoring", authoring),
+                         self.recipe("HoroPhysicsCollision", collision)]
 
     def recipe(self, target, source):
         output = self.build / ("CMakeFiles/" + target + ".dir/unit.o")
@@ -168,10 +176,10 @@ class CollectorTests(unittest.TestCase):
         generator.generate(self.manifest(), self.root / "facts.h", self.root / "facts.json")
         return json.loads((self.root / "facts.json").read_text())["digests"]
 
-    def test_collects_all_three_actual_target_owners_and_excludes_output_paths(self):
+    def test_collects_actual_target_owners_and_excludes_output_paths(self):
         manifest = self.manifest()
         self.assertEqual(len(manifest["solver"]["recipes"]), 1)
-        self.assertEqual(len(manifest["physics"]["recipes"]), 2)
+        self.assertEqual(len(manifest["physics"]["recipes"]), 4)
         recipe = manifest["physics"]["recipes"][0]
         self.assertIn("$SOURCE", recipe)
         self.assertNotIn(str(self.source), recipe)
@@ -209,7 +217,7 @@ class CollectorTests(unittest.TestCase):
 
     def test_scene_component_exception_is_not_available_to_native_target(self):
         path = self.add_model_scene_recipe("PhysicsSceneComponents.cpp")
-        self.database[-1] = self.recipe("HoroPhysics", path)
+        self.database[3] = self.recipe("HoroPhysics", path)
         with self.assertRaisesRegex(ValueError, "source owner"):
             self.manifest()
 
@@ -260,6 +268,14 @@ class CollectorTests(unittest.TestCase):
         self.assertNotEqual(before["physics"], after["physics"])
         self.assertNotEqual(before["platform"], after["platform"])
 
+    def test_authoring_compiler_policy_invalidates_physics_and_platform(self):
+        before = self.digests()
+        self.database[3]["arguments"].append("-fno-fast-math")
+        after = self.digests()
+        self.assertEqual(before["solver"], after["solver"])
+        self.assertNotEqual(before["physics"], after["physics"])
+        self.assertNotEqual(before["platform"], after["platform"])
+
     def test_owned_public_header_bytes_invalidate_physics_only(self):
         before = self.digests()
         (self.source / "include/Horo/Physics/World.h").write_text("different real bytes in fixture")
@@ -267,6 +283,14 @@ class CollectorTests(unittest.TestCase):
         self.assertNotEqual(before["physics"], after["physics"])
         self.assertEqual(before["solver"], after["solver"])
         self.assertEqual(before["platform"], after["platform"])
+
+    def test_collision_compiler_policy_invalidates_physics_and_platform(self):
+        before = self.digests()
+        self.database[4]["arguments"].append("-fno-fast-math")
+        after = self.digests()
+        self.assertEqual(before["solver"], after["solver"])
+        self.assertNotEqual(before["physics"], after["physics"])
+        self.assertNotEqual(before["platform"], after["platform"])
 
     def test_foreign_build_source_and_missing_native_target_are_rejected(self):
         original = copy.deepcopy(self.database)

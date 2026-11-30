@@ -96,7 +96,7 @@ Executable-specific adapters and composition live with their host:
   World mounting. The non-installed `HoroMountedWorldHostInternal` adapter uses
   `HoroWorldStreaming` for partition and origin authority,
   `HoroSceneCellPayload` for exact cooked cell admission through the Scene
-  service, and `HoroSceneRenderExtraction` for optional CPU geometry capture.
+  service, and `HoroWorldRenderOrigin` for optional CPU geometry capture.
   The selected OpenXR application host consumes the renderer's origin-relative
   view through the Editor Play composition port.
   The standalone and Editor hosts choose their own startup scope and own

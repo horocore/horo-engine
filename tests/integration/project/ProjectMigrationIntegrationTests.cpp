@@ -5,6 +5,7 @@
 #include "Horo/Editor/ProjectMigrationTransaction.h"
 #include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Editor/ProjectOpenService.h"
+#include "Horo/Foundation/Platform.h"
 #include "Horo/Foundation/JobSystem.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "Horo/Navigation/NavigationDataSerialization.h"

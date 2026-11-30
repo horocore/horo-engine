@@ -9,6 +9,13 @@ control for HoroEditor and Horo Engine command-line tools.
 Game distribution may reuse the packaging and verification primitives, but each
 game owns its product-specific update policy.
 
+The Editor update session lives in `src/editor/update/` and depends on
+Foundation for jobs and cancellation. The settings UI and graphical host use
+this session through its injected backend contract. The configured HTTPS and
+package staging adapter lives in `apps/HoroEditor/composition/update/` with its
+own focused test target. Concrete adapter selection belongs to the host that
+provides the authenticated update context.
+
 ## Core Decisions
 
 - Installed artifacts are immutable for one product version.
@@ -626,6 +633,10 @@ User projects, settings, caches, and credentials are not stored inside the
 versioned installation and are not deleted by rollback.
 
 ## User State, Cache, And Settings Migration
+
+The Editor's legacy settings and recent-project migration adapter lives in
+`apps/HoroEditor/composition/user_state/`. The Editor and migration tests
+link the same adapter. The release migration service owns durable publication.
 
 Product updates may require migration of user-level state:
 

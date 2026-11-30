@@ -2,14 +2,16 @@
 
 /**
  * @file AssetSceneDrop.h
- * @brief Typed Content Browser asset drag references, drop policy, and viewport placement.
+ * @brief Content Browser payloads and asset drop policy.
  */
 
 #include "Horo/Assets/AssetId.h"
 #include "Horo/Math/SceneMath.h"
-#include "editor/document/EditorViewportSceneExtractor.h"
+#include "Horo/Scene/SceneObjectId.h"
+#include "editor/core/document/EditorDocumentRevision.h"
 
 #include <array>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -51,7 +53,7 @@ namespace Horo::Editor {
 
     /** @brief Parent and semantic target resolved from one hierarchy-row hover position. */
     struct HierarchyAssetDropPlacement {
-        std::optional<SceneObjectId> parent;
+        std::optional<SceneSource::SceneObjectId> parent;
         AssetSceneDropTarget target{AssetSceneDropTarget::HierarchyChild};
         HierarchyAssetDropZone zone{HierarchyAssetDropZone::Child};
     };
@@ -61,7 +63,7 @@ namespace Horo::Editor {
         std::string assetId;
         std::string assetType;
         std::string absoluteAssetPath; /**< Canonical source path copied from the drag payload. */
-        std::optional<SceneObjectId> parent;
+        std::optional<SceneSource::SceneObjectId> parent;
         AssetSceneDropTarget target{AssetSceneDropTarget::HierarchyRoot};
         float normalizedX{0.5F};
         float normalizedY{0.5F};
@@ -93,61 +95,7 @@ namespace Horo::Editor {
     /** @brief Returns true for asset types that the current authored scene model can instantiate directly. */
     [[nodiscard]] bool CanInstantiateAssetType(std::string_view assetType) noexcept;
 
-    struct AssetViewportPlacementRequest {
-        const EditorViewportSceneSnapshot &scene;
-        float normalizedX{};
-        float normalizedY{};
-        float aspect{1.0F};
-        Math::ClipDepthRange depthRange{Math::ClipDepthRange::NegativeOneToOne};
-        Math::Aabb localBounds{{-0.5F, -0.5F, -0.5F}, {0.5F, 0.5F, 0.5F}};
-        bool snapToGrid{};
-        float gridStep{1.0F};
-        float fallbackDistance{5.0F};
-    };
-
-    enum class AssetViewportPlacementKind : std::uint8_t {
-        Surface,
-        GroundPlane,
-        CameraFront,
-    };
-
-    struct AssetViewportPlacement {
-        Math::Vec3 worldPosition{};
-        AssetViewportPlacementKind kind{AssetViewportPlacementKind::CameraFront};
-    };
-
-    /** @brief Resolves surface, XZ work-plane, and camera-front placement without mutating scene state. */
-    [[nodiscard]] Result<AssetViewportPlacement> ResolveAssetViewportPlacement(const AssetViewportPlacementRequest &request);
-
     /** @brief Resolves row-edge sibling placement and row-center child placement. */
-    [[nodiscard]] HierarchyAssetDropPlacement ResolveHierarchyAssetDropPlacement(float normalizedRowY, SceneObjectId hoveredObject,
-                                                                                 std::optional<SceneObjectId> hoveredParent) noexcept;
-
-    /** @brief Replaces the transient, non-pickable asset placement preview in one viewport snapshot. */
-    [[nodiscard]] Result<void> ApplyAssetViewportPlacementPreview(EditorViewportSceneSnapshot &scene, const EditorAssetMeshView &mesh,
-                                                                  const AssetViewportPlacement &placement);
-
-    /** @brief Detached ordinary-path prefab geometry; leases own every borrowed preview resource. */
-    struct PrefabDropGeometry final {
-        std::vector<Runtime::PrimitiveMeshLease> leases;
-        std::vector<EditorViewportInstance> instances;
-        Math::Aabb bounds{{-0.5F, -0.5F, -0.5F}, {0.5F, 0.5F, 0.5F}};
-    };
-
-    /** @brief Extracts prefab geometry without activation or document mutation.
-     * @param definition Canonical detached Scene conversion with identity placement. @param meshes Bounded owner cache.
-     * @return Complete geometry with exact composed bounds, or typed failure; non-renderable prefabs use the unit placement marker.
-     */
-    [[nodiscard]] Result<PrefabDropGeometry> PreparePrefabDropGeometry(const Runtime::RuntimeSceneDefinition &definition,
-                                                                       Runtime::PrimitiveMeshCache &meshes);
-
-    /** @brief Appends non-pickable prefab ghosts through the same placement transform used by the final command.
-     * @param scene Owner snapshot. @param geometry Complete pinned geometry. @param placement World-space placement.
-     * @return Success or invalid geometry failure. This never activates a RuntimeScene.
-     */
-    [[nodiscard]] Result<void> ApplyPrefabDropPreview(EditorViewportSceneSnapshot &scene, const PrefabDropGeometry &geometry,
-                                                      const Math::Transform &placement);
-
-    /** @brief Removes the transient asset placement preview and its orphaned resource view. */
-    [[nodiscard]] bool ClearAssetViewportPlacementPreview(EditorViewportSceneSnapshot &scene) noexcept;
+    [[nodiscard]] HierarchyAssetDropPlacement ResolveHierarchyAssetDropPlacement(float normalizedRowY, SceneSource::SceneObjectId hoveredObject,
+                                                                                 std::optional<SceneSource::SceneObjectId> hoveredParent) noexcept;
 }  // namespace Horo::Editor

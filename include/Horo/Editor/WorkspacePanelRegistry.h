@@ -3,7 +3,6 @@
 #include "Horo/Editor/IWorkspacePanel.h"
 
 #include <array>
-#include <functional>
 #include <memory>
 #include <vector>
 

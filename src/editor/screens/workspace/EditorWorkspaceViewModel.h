@@ -19,13 +19,14 @@
 #include "Horo/Editor/SourceFileOpenService.h"
 #include "Horo/Editor/UiCanvasDocument.h"
 #include "Horo/Editor/UiInspectorResources.h"
+#include "Horo/Foundation/ProcessDataImport.h"
 #include "Horo/Editor/WorkspacePanelHost.h"
 #include "Horo/Editor/WorldStreamingPreview.h"
 #include "Horo/Foundation/Result.h"
 #include "Horo/Runtime/Input.h"
 #include "Horo/Runtime/Render/RenderScene.h"
-#include "editor/document/SceneDocument.h"
-#include "editor/language/LspResultProjection.h"
+#include "editor/core/document/SceneDocument.h"
+#include "editor/language/LanguageResult.h"
 #include "editor/project_model/EditorTransformTool.h"
 #include "editor/project_model/EditorViewportModel.h"
 #include "editor/screens/workspace/ai/decisions/graph/DecisionGraphLayout.h"
@@ -38,7 +39,7 @@
 #include "editor/screens/workspace/pcg/PCGWorkspace.h"
 #include "editor/screens/workspace/prefab/assets/PrefabCreation.h"
 #include "editor/screens/workspace/prefab/document/PrefabDocumentSession.h"
-#include "editor/screens/workspace/prefab/hierarchy/PrefabHierarchyCommand.h"
+#include "editor/core/prefab/hierarchy/PrefabHierarchyCommand.h"
 #include "editor/screens/workspace/world/WorldLayerOutliner.h"
 #include "editor/source_editor/HoroScriptAuthoringConfig.h"
 #include "editor/ui/UiCanvasPreview.h"
@@ -771,7 +772,7 @@ namespace Horo::Editor {
     };
 
     namespace DecisionExternalErrors {
-        extern const ErrorCodeDescriptor Overlap;
+        extern HORO_ERROR_DESCRIPTOR_IMPORT const ErrorCodeDescriptor Overlap;
     }
 
     struct DecisionExternalReview final {

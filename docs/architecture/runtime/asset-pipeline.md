@@ -9,6 +9,25 @@ release.
 The pipeline is host-agnostic. The same importers, cookers, and packagers are
 used by the GUI, CLI, and MCP.
 
+`HoroEngine::AssetIdentity` owns the stable `AssetId` and `AssetTypeId` values,
+canonical parsing and identity diagnostics. A module that only stores or
+validates identities can link this target with the same
+`Horo/Assets/AssetId.h` include. `HoroEngine::AssetCatalog` owns the registry,
+dependency records, cook request values, and asset error domain. Prefab and
+scene authoring use that target without pulling in importer implementations
+or byte providers. The catalog also owns cooker contribution validation and
+lookup. `HoroEngine::AssetRuntime` owns providers, payload caching, chunk
+planning, and the archive format. `HoroEngine::AssetCore` adds cook execution
+and archive assembly directly from verified cook generations. Callers of the
+generation overload include `AssetCookOutput.h` for the generation definition
+and link `HoroEngine::AssetCore`. `HoroEngine::Assets` adds source import.
+The gameplay SDK exports these targets.
+
+`HoroEngine::AssetSourcePublication` owns bounded source capture, tracked
+publication attempts and durable replacement. Settings, conversation history
+and development shader capture can link it directly. The asset pipeline also
+publishes this target to existing consumers, including gameplay SDK users.
+
 Animation assets follow the generic identity, orchestration, cache, publication,
 and byte-provider authority here. Animation-specific source selection, schemas,
 dependencies, compression, cooked payloads, and diagnostics are owned by the
@@ -73,7 +92,6 @@ sidecars.
 
 ## Implemented AST-001A Baseline
 
-`HoroEngine::Assets` is a backend-neutral target depending only on Foundation.
 The implemented baseline contains canonical `AssetId`/`AssetTypeId` parsing,
 immutable registry snapshots, sidecar rebuild, deterministic derived-index
 storage, synchronous providers, and a bounded asynchronous load service over
@@ -148,11 +166,18 @@ selects a backend, discovers a service or constructs an ambient native owner.
 `HoroProjectAssetRegistrySource` owns the shared Application adapter from a
 retained `IProjectReadFiles` capability to this canonical registry source. Editor
 composition supplies its native capability to the same adapter used by headless
-hosts; there is one inventory and sidecar-read implementation. Construction is
+hosts; there is one inventory and sidecar-read implementation. The adapter links
+`HoroAssetCatalog` for the registry contract. Construction is
 inert. Capture and sidecar reads retain the original project identity, generation,
 cancellation, authority revocation and absolute deadline. They create no derived
 index and grant no project trust or execution authority. Existing editor callers
 keep their factory signature; no source-format migration is needed.
+
+The `asset-runtime` developer profile builds asset identity, the registry and
+cook catalog, and the runtime archive reader and payload cache. Its tests
+cover identity, registry, cook selection, chunk planning and payload caching.
+Archive publication and native provider integration retain their own tests in
+the full build, where the host supplies durable file and cooker capabilities.
 
 The dedicated inventory profile includes real empty directories and reports links
 and special files without following them. It preserves actual Assets/assets
@@ -233,7 +258,7 @@ typed diagnostic instead of committing an opaque payload.
 
 ## Implemented AST-001B Runtime Scene Consumption
 
-`HoroEngine::RuntimeScene` depends one-way on `HoroEngine::Assets` and resolves
+`HoroEngine::RuntimeScene` depends one-way on `HoroEngine::AssetRuntime` and resolves
 versioned scene dependencies through the AST-001A snapshot/provider contracts.
 The scene definition stores only stable AssetId and expected AssetTypeId values;
 it never stores a source path, process-local provider handle, or mutable registry
@@ -324,6 +349,12 @@ Import is triggered by:
 - project open / asset discovery scan
 
 ### Importer Interface
+
+`HoroEngine::Assets` owns import, reimport and source preview, including the
+FBX and OBJ frontends. It exposes `HoroEngine::AssetCore` for callers that also
+use the catalog, package provider, payload cache or cook service. Scene runtime
+and other consumers of admitted payloads can link `HoroEngine::AssetRuntime`
+directly. The existing include paths are shared across these build profiles.
 
 ```cpp
 class IAssetImporter {
@@ -1572,6 +1603,14 @@ validated target is stored once rather than copied into every member.
 
 
 ## Runtime Loading
+
+Runtime UI, World Streaming, Gameplay VFX and Navigation use
+`HoroEngine::AssetRuntime` for provider and cooked asset contracts. Physics
+uses the cooked envelope and cooker catalog in `HoroEngine::AssetCatalog`.
+The UI template dependency graph and Network Runtime's own asset references use
+`HoroEngine::AssetIdentity`. Cooked animation payloads use the dependency
+records in `HoroEngine::AssetCatalog`. Raw source import, preview, and reimport
+remain in `HoroEngine::Assets` for authoring composition.
 
 Runtime code requests assets through the `IAssetProvider` interface. Two loading
 modes are supported:

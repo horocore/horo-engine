@@ -6,7 +6,6 @@
  */
 
 #include "Horo/Assets/AssetChunkPlan.h"
-#include "Horo/Assets/AssetCookOutput.h"
 #include "Horo/Assets/AssetProvider.h"
 #include "Horo/Foundation/AssetCookTargetId.h"
 
@@ -16,7 +15,12 @@
 #include <span>
 #include <vector>
 
+namespace Horo {
+    class DurableFileSystem;
+}
+
 namespace Horo::Assets {
+    struct AssetCookGeneration;
     /** @brief One exact encoded cooked artifact selected for release packaging. */
     struct AssetArchiveInput {
         AssetId id;
@@ -44,7 +48,7 @@ namespace Horo::Assets {
                                                                       const AssetArchiveLimits &limits = {});
 
     /**
-     * @brief Builds an archive from a pinned, fully verified cook generation.
+     * @brief Builds an archive from a pinned, fully verified cook generation through the AssetCore target.
      * @param files Host-owned read/inspection/inventory authority borrowed for the synchronous build.
      * @param plan Exact chunk membership for the release.
      * @param generation Frozen generation identity and manifest digest.

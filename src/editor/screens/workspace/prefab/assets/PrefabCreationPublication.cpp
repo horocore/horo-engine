@@ -1,5 +1,6 @@
 #include "Horo/Application/PrefabProjectSettings.h"
 #include "Horo/Editor/ProjectMutation.h"
+#include "Horo/Foundation/Platform.h"
 #include "Horo/Foundation/ImmutableFileStorage.h"
 #include "Horo/Foundation/Paths.h"
 #include "Horo/Foundation/Utf8.h"

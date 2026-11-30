@@ -14,6 +14,11 @@ project-authored UI use project-owned namespaces.
 
 ## Core Decisions
 
+- `HoroEngine::EditorLocalization` owns catalog loading, locale switching and
+  the shared message resolver. Catalog and GUI scope tests run through
+  `HoroEditorLocalizationServiceTests`. Editor features that project localized
+  text into inspectors or world views are covered by
+  `HoroEditorLocalizationIntegrationTests`.
 - User-facing engine text uses stable message keys outside low-level diagnostic
   fallback paths.
 - Translations are structured resources loaded by locale and namespace.

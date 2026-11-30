@@ -36,6 +36,15 @@ The `PrimitiveCatalog` is the single authoritative registry of built-in
 primitives. All editor menus, inspector enum options, scene serialization
 validation, CLI commands, MCP tool schemas, and tests consume the same catalog.
 
+`HoroEngine::ScenePrimitiveCatalog` owns the registry, procedural mesh defaults,
+recipe and tessellation budget validation, and the shared collider shape
+discriminant. The editor document and geometry generator apply the same
+validation, which computes capacity from the recipe before any mesh allocation.
+Geometry generation and caching are owned by `HoroEngine::PrimitiveMesh`.
+Catalog consumers can link that
+target directly. Scene authoring exposes it transitively. Include
+`SceneComponents.h` directly when using authored components.
+
 ```cpp
 struct PrimitiveDescriptor {
     PrimitiveId id;              // stable identifier, e.g. "primitive.mesh.capsule"

@@ -1,4 +1,4 @@
-#include "editor/document/SceneDocumentComparison.h"
+#include "editor/core/document/SceneDocumentComparison.h"
 
 #include <catch2/catch_test_macros.hpp>
 

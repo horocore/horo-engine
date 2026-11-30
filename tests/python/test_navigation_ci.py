@@ -34,14 +34,16 @@ def test_navigation_character_bridge_has_platform_build_and_execution_closure() 
 
 def test_windows_navigation_qualification_has_build_and_discovery_closure() -> None:
     tests_cmake = (ROOT / "tests/CMakeLists.txt").read_text(encoding="utf-8")
+    runtime_cmake = (ROOT / "tests/cmake/HoroNavigationRuntimeTests.cmake").read_text(encoding="utf-8")
+    assert "include(cmake/HoroNavigationRuntimeTests.cmake)" in tests_cmake
     for target in ("HoroNavigationRuntimeTests", "HoroNavigationBakeServiceTests"):
         assert target in targets("HORO_CI_WINDOWS_TARGETS")
-        assert f"add_executable({target}" in tests_cmake
-    assert "unit/runtime/navigation/NavigationBakeJobsTests.cpp" in tests_cmake
+        assert f"add_executable({target}" in tests_cmake + runtime_cmake
+    assert "unit/runtime/navigation/NavigationBakeJobsTests.cpp" in runtime_cmake
     assert "unit/runtime/navigation/NavigationBakeServiceTests.cpp" in tests_cmake
     assert "unit/runtime/navigation/NavigationBakeQualificationTests.cpp" in tests_cmake
     assert 'horo_register_catch_test(HoroNavigationBakeServiceTests LABELS "unit;navigation;headless;cook")' in tests_cmake
-    assert 'horo_register_catch_test(HoroNavigationRuntimeTests LABELS "unit;navigation;headless;lifecycle")' in tests_cmake
+    assert 'horo_register_catch_test(HoroNavigationRuntimeTests LABELS "unit;navigation;headless;lifecycle")' in runtime_cmake
     assert 'if(target IN_LIST HORO_CI_WINDOWS_TARGETS)\n        list(APPEND ARG_LABELS ci-windows)' in SUITES
     for name in ("ci-base", "ci-headless", "ci-windows-debug"):
         assert preset("configurePresets", name)["cacheVariables"].get("HORO_BUILD_NAVIGATION_RECAST_DETOUR", "ON") == "ON"
@@ -50,7 +52,7 @@ def test_windows_navigation_qualification_has_build_and_discovery_closure() -> N
 
 
 def test_navigation_transport_and_coordinator_consumer_have_build_and_execution_closure() -> None:
-    tests_cmake = (ROOT / "tests/CMakeLists.txt").read_text(encoding="utf-8")
+    tests_cmake = (ROOT / "tests/cmake/HoroNavigationRuntimeTests.cmake").read_text(encoding="utf-8")
     transport = "HoroNavigationTransportReservationTests"
     consumer = "HoroNavigationCoordinatorPublicConsumer"
     for target in (transport, consumer):

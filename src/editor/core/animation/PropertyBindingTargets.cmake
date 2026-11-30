@@ -1,0 +1,7 @@
+add_library(HoroEditorCinematicPropertyBindings STATIC
+    editor/core/animation/CinematicPropertyBindings.cpp)
+add_library(HoroEngine::EditorCinematicPropertyBindings ALIAS HoroEditorCinematicPropertyBindings)
+target_compile_features(HoroEditorCinematicPropertyBindings PUBLIC cxx_std_20)
+target_link_libraries(HoroEditorCinematicPropertyBindings
+    PUBLIC HoroEngine::CinematicRuntime HoroEngine::Foundation
+    PRIVATE HoroCinematicSequenceAsset)

@@ -2,6 +2,7 @@
 #include "../support/AssetImportTestSupport.h"
 #include "Horo/Application/ProjectAssetImportCommitter.h"
 #include "Horo/Assets/AssetImporter.h"
+#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Editor/AssetImportModal.h"
 #include "Horo/Editor/EditorDataBus.h"
 #include "Horo/Editor/EditorModalHost.h"

@@ -1,7 +1,10 @@
 #include "Horo/Scene/SceneSource.h"
+
+#include "Horo/Foundation/Platform.h"
+#include "Horo/Editor/ProjectMutation.h"
 #include "SceneDocumentPersistenceTestSupport.h"
-#include "editor/document/SceneDocumentPersistence.h"
-#include "editor/document/SceneFileWatchService.h"
+#include "editor/core/document/SceneDocumentPersistence.h"
+#include "editor/core/document/SceneFileWatchService.h"
 
 #include <algorithm>
 #include <array>

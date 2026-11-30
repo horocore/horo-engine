@@ -1,6 +1,6 @@
 #include "Horo/Assets/AssetReimport.h"
 
-#include "../AssetErrors.h"
+#include <AssetErrors.h>
 #include "AssetImportFileFacts.h"
 #include "AssetReimportPublication.h"
 #include "Horo/Foundation/Logging/Logger.h"

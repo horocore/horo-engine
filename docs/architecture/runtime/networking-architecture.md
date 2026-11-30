@@ -9,6 +9,13 @@ integration, and observability for Horo Engine.
 Networking is an optional engine capability. Hosts, tools, and games that do not need it
 do not construct, link, or activate concrete transport backends.
 
+`HoroEngine::NetworkTransportPolicy` owns backend selection and lifecycle
+composition against the neutral `HoroEngine::NetworkApi` contracts. Existing
+`HoroEngine::NetworkRuntime` consumers inherit the policy header and symbols
+through its public link. The `network-core` profile builds contracts and policy
+without the Scene runtime or a native transport. Its tests use the deterministic
+Null transport when they need a backend.
+
 Future Character replication/rollback must consume
 [ADR-092](../../adr/092-character-controller-determinism-and-state-composition.md)'s
 canonical typed state/codec rather than defining another authoritative Character

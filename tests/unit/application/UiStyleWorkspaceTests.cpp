@@ -1,4 +1,5 @@
 #include "support/UiStyleWorkspaceFixture.h"
+#include "Horo/Editor/ProjectMutation.h"
 
 #include <algorithm>
 using namespace Horo;

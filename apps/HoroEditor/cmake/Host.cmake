@@ -5,30 +5,27 @@ if(HORO_BUILD_EDITOR_GUI)
     set(HORO_EDITOR_APP_ID "dev.horo.editor")
     set(HORO_EDITOR_ASSET_INSTALL_DIR "${CMAKE_INSTALL_DATADIR}/horo-engine/assets")
 
+    add_library(HoroMcpEditorCommandPanelInternal STATIC HoroEditor/app/EditorMcpCommandPanel.cpp)
+    target_compile_features(HoroMcpEditorCommandPanelInternal PUBLIC cxx_std_20)
+    set(command_panel_headers "${CMAKE_CURRENT_BINARY_DIR}/editor_mcp_command_panel_headers")
+    horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/HoroEditor/app/EditorMcpCommandPanel.h"
+        "${command_panel_headers}/EditorMcpCommandPanel.h")
+    target_include_directories(HoroMcpEditorCommandPanelInternal PUBLIC "$<BUILD_INTERFACE:${command_panel_headers}>")
+    target_link_libraries(HoroMcpEditorCommandPanelInternal
+        PUBLIC HoroEditorPresentationContracts HoroMcpEditorCommandsInternal
+        PRIVATE HoroEngine::EditorDesignSystem HoroWorkspaceLivePipeInternal HoroWorkspaceLiveProtocolInternal
+            HoroEngine::Platform HoroEngine::Security)
+
     add_executable(HoroEditor
         HoroEditor/main.cpp
         HoroEditor/app/HoroEditorApp.cpp
         HoroEditor/app/EditorWindowChrome.cpp
-        HoroEditor/app/EditorNavigationBakeHost.cpp
         HoroEditor/app/EditorLocalAgentPanel.cpp
         HoroEditor/app/EditorCloudModelProfile.cpp
-        HoroEditor/app/EditorMcpCommandPanel.cpp
         HoroEditor/app/EditorLocalAgentPatch.cpp
         HoroEditor/app/EditorLocalAgentPatchCheckpoint.cpp
-        HoroEditor/app/EditorLocalAgentContext.cpp
-        HoroEditor/app/ImmersiveAuthoringContext.cpp
-        HoroEditor/app/ImmersiveCommandEnvelope.cpp
-        HoroEditor/app/ImmersiveSpeechTranscription.cpp
-        HoroEditor/app/ImmersiveSpeechWorker.cpp
-        HoroEditor/app/EditorLocalAgentHistory.cpp
         HoroEditor/app/EditorWorkerShutdown.cpp
-        HoroEditor/app/EditorAudioPreviewHost.cpp
-        HoroEditor/app/EditorAudioPreviewDecode.cpp
-        HoroEditor/app/EditorAudioPreviewPreparation.cpp
-        HoroEditor/app/RenderGraphInspectionPane.cpp
-        HoroEditor/app/EditorUserStateMigration.cpp
-        HoroEditor/app/ConfiguredEditorUpdateBackend.cpp
-        HoroEditor/app/ConfiguredEditorUpdateManifestSource.cpp
+        HoroEditor/app/EditorSdl3AudioPreviewOutput.cpp
     )
 
     if(APPLE)
@@ -42,8 +39,11 @@ if(HORO_BUILD_EDITOR_GUI)
 
     target_link_libraries(HoroEditor PRIVATE HoroEngine::PlatformProjectReadFiles HoroEngine::ProjectAssetRegistrySource
         HoroShaderHotReloadHostInternal HoroEngine::Assets)
-    target_link_libraries(HoroEditor PRIVATE HoroEditorAgentTurnInternal HoroMcpEditorAgentToolsInternal HoroEditorAgentHistoryInternal HoroEngine::ModelProviderAdapters)
-    target_link_libraries(HoroEditor PRIVATE HoroMcpEditorCommandsInternal HoroWorkspaceLivePipeInternal)
+    target_link_libraries(HoroEditor PRIVATE HoroEditorAgentTurnInternal HoroMcpEditorAgentToolsInternal
+        HoroMcpEditorContextReviewInternal HoroEditorLocalAgentHistoryViewInternal HoroEngine::ModelProviderAdapters)
+    target_link_libraries(HoroEditor PRIVATE HoroMcpEditorLocalSceneTurnInternal)
+    target_link_libraries(HoroEditor PRIVATE HoroMcpEditorCommandsInternal HoroMcpEditorCommandPanelInternal)
+    target_link_libraries(HoroEditor PRIVATE HoroMcpEditorImmersiveInternal)
     target_link_libraries(HoroEditor PRIVATE HoroEngine::XRApi HoroEngine::SceneSourceModel)
     target_link_libraries(HoroEditor PRIVATE HoroXRSimulatorPlayHost HoroEngine::VisualAccessibility)
     target_link_libraries(HoroEditor PRIVATE HoroEngine::GameplayAccessibility)
@@ -128,7 +128,11 @@ if(HORO_BUILD_EDITOR_GUI)
             "${CMAKE_CURRENT_BINARY_DIR}/HoroEditor.rc"
             @ONLY
         )
-        target_sources(HoroEditor PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/HoroEditor.rc")
+        set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/HoroEditor.rc"
+            PROPERTIES OBJECT_DEPENDS "${HORO_EDITOR_WINDOWS_ICON}")
+        # The icon needs no C++ include paths or host feature definitions.
+        add_library(HoroEditorWindowsResourcesInternal OBJECT "${CMAKE_CURRENT_BINARY_DIR}/HoroEditor.rc")
+        target_link_libraries(HoroEditor PRIVATE HoroEditorWindowsResourcesInternal)
     endif()
 
     if(UNIX AND NOT APPLE)
@@ -150,12 +154,11 @@ if(HORO_BUILD_EDITOR_GUI)
     endif()
 
     target_compile_features(HoroEditor PRIVATE cxx_std_20)
-    set_property(SOURCE HoroEditor/app/HoroEditorApp.cpp
-        APPEND PROPERTY COMPILE_DEFINITIONS HORO_SOURCE_REVISION="${HORO_SOURCE_REVISION}")
+    add_dependencies(HoroEditor HoroSourceRevision)
     # The desktop composition exceeds the standard COFF section limit in MSVC Debug.
     set_property(SOURCE HoroEditor/app/HoroEditorApp.cpp
         APPEND PROPERTY COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:MSVC>:/bigobj>")
-    target_link_libraries(HoroEditor PRIVATE HoroNativeNavigationBakeHost HoroEngine::PlatformProjectIo)
+    target_link_libraries(HoroEditor PRIVATE HoroEditorNavigationBakeHostInternal HoroEngine::PlatformProjectIo)
     target_link_libraries(HoroEditor PRIVATE HoroEngine::RuntimeConsole HoroEditorConsoleLaunchInternal HoroEditorRuntimeConsoleViewInternal)
 
     if(BUILD_TESTING AND HORO_ENABLE_GPU_SMOKE_TESTS AND HORO_BUILD_RENDER_OPENGL)
@@ -197,6 +200,7 @@ if(HORO_BUILD_EDITOR_GUI)
             HoroEngine::EditorServices
             HoroEngine::EditorRenderExtraction
             HoroEngine::RenderFrontend
+            HoroEditorRenderGraphPaneInternal
             HoroEditorPresentationSurfaceInternal
             HoroEngine::Runtime
             HoroEngine::RuntimeScene
@@ -208,23 +212,21 @@ if(HORO_BUILD_EDITOR_GUI)
             HoroEngine::Extensions
             HoroEngine::Platform
             HoroEngine::ProjectMigrations
-            HoroEngine::UserStateMigration
+            HoroEditorUserStateMigrationInternal
             HoroEngine::InputSdl
-            HoroEngine::UpdateDiscovery
-            HoroEngine::UpdateDownload
-            CURL::libcurl
+            HoroEditorUpdateSessionInternal
             HoroHostModuleComposition
-            HoroThirdParty::ImGui
+            HoroThirdParty::ImGuiSdl3
             nlohmann_json::nlohmann_json
     )
 
-    target_link_libraries(HoroEditor PRIVATE HoroAudioFrontendComposition HoroEngine::AudioImport HoroEngine::AudioNull
+    target_link_libraries(HoroEditor PRIVATE HoroEditorAudioPreviewInternal
         HoroAudioCaptureBuffer HoroEngine::Security)
     if(HORO_BUILD_XR_OPENXR)
         set(HORO_EDITOR_XR_BOOTSTRAP_HEADERS "${CMAKE_CURRENT_BINARY_DIR}/editor_xr_bootstrap_headers")
         file(MAKE_DIRECTORY "${HORO_EDITOR_XR_BOOTSTRAP_HEADERS}")
         foreach(header EditorOpenXRBootstrap.h EditorOpenXRHostServices.h)
-            configure_file("HoroEditor/app/${header}" "${HORO_EDITOR_XR_BOOTSTRAP_HEADERS}/${header}" COPYONLY)
+            horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/HoroEditor/app/${header}" "${HORO_EDITOR_XR_BOOTSTRAP_HEADERS}/${header}")
         endforeach()
         add_library(HoroEditorOpenXRBootstrap STATIC HoroEditor/app/EditorOpenXRBootstrap.cpp)
         target_compile_features(HoroEditorOpenXRBootstrap PUBLIC cxx_std_20)
@@ -241,9 +243,8 @@ if(HORO_BUILD_EDITOR_GUI)
         endif()
     endif()
     if(TARGET HoroAudioSdl3)
-        target_link_libraries(HoroEditor PRIVATE HoroEngine::AudioSdl3)
+        target_link_libraries(HoroEditor PRIVATE HoroEngine::AudioSdl3 HoroEditorMicrophoneMonitorInternal)
         target_compile_definitions(HoroEditor PRIVATE HORO_EDITOR_AUDIO_SDL3=1)
-        target_sources(HoroEditor PRIVATE HoroEditor/app/EditorMicrophoneMonitor.cpp)
         if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
             set(_HORO_EDITOR_MAC_SPEECH_SOURCE HoroEditor/app/MacOnDeviceSpeechProvider.mm)
             set_source_files_properties(${_HORO_EDITOR_MAC_SPEECH_SOURCE} PROPERTIES

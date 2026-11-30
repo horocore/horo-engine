@@ -126,6 +126,11 @@ callback consumes one preallocated render epoch and emits bounded facts; it does
 not perform policy, discovery, recovery, compilation or ordinary diagnostics.
 Backend device APIs and native handles remain private to the selected adapter.
 
+The `audio-core` profile builds the shared Audio API, DSP, command queues, mixer,
+voice rendering, capture buffers and metrics without a native device adapter.
+Its headless tests use the Null backend. The product build also runs the mixer
+allocation checks that launch a separate process and the native device tests.
+
 ## Authority Matrix
 
 | Concern | Authority | Callback access |
@@ -1409,8 +1414,13 @@ malformed-input rejection, bounded EOF and callback allocation/free counts.
 
 ### Spatial scene extraction and listener policy
 
-`AudioSpatialModel.h` belongs to `HoroAudioApi`. `AudioSceneExtraction.h` belongs
-only to `HoroRuntimeScene`, which explicitly depends on the Audio value contract.
+`HoroAudioSceneModel` owns `AudioSpatialModel.h`, sound references and their
+authored validation. Scene documents can use these values independently of audio
+device and stream APIs. Existing `HoroAudioApi` consumers retain access to the
+same data contracts. `HoroAudioSceneExtraction` owns `AudioSceneExtraction.h`
+and reads `HoroRuntimeScene` through its scene view. Scene targets use the
+audio value contract for authored validation. Consumers that capture spatial
+frames link `HoroEngine::AudioSceneExtraction`.
 An `AudioListenerComponent` is typed authored RuntimeScene data; it does not
 implicitly activate a camera, audio device or backend. Editor listener authoring
 remains the AUD-009 authoring surface. Existing source documents and sound schemas
@@ -2133,10 +2143,10 @@ sample rate, channel layout, and streaming thresholds.
 
 ## Editor Tooling
 
-`MixerAssetDocument` in `HoroEngine::EditorServices` is the editor owner of
+`MixerAssetDocument` in `HoroEngine::EditorMixerDocument` is the editor owner of
 validated mixer authoring state, typed bus/route/effect transactions and bounded
-semantic undo/redo history. It reuses `MixerAssetSchema` validation/migration from
-AudioApi; Audio has no Editor dependency. Source snapshots are immutable owned
+semantic undo/redo history. The editor and runtime share `MixerAssetSchema`
+validation and migration through `HoroAudioAuthoringModel`. Source snapshots are immutable owned
 captures correlated to host-issued document identity and monotonic revision.
 Dirty state follows semantic saved-state identity, while reload fences old
 captures and clears history. Source I/O, workspace routing and derived Audio
@@ -2165,11 +2175,17 @@ HoroEditor provides audio authoring tools:
 Editor preview uses the same audio frontend contracts as runtime playback. It
 does not bypass real-time thread rules.
 
+The Editor and headless preview tests share the internal
+`HoroEditorAudioPreviewInternal` library under
+`apps/HoroEditor/composition/audio_preview/`. The Editor executable supplies
+the SDL3 output factory. Headless tests supply their own output through the same
+preview host contract.
+
 `AudioFrontend` in `HoroEngine::AudioFrontend` composes one prepared playback lane
 through existing voice execution, mixer and command staging with one explicitly
 selected output adapter. Its non-installed host composition interface consumes
 detached resources; features see only the backend-neutral control/transport API.
-`AudioEditorDocument` in EditorServices owns Asset document identity, authoring/
+`AudioEditorDocument` in `HoroEngine::EditorAudioPreview` owns Asset document identity, authoring/
 preview revision fences, interaction focus and an isolated frontend. It cannot
 persist preview state or access native output. Close retains ownership through
 matching Quiesced/Stopped/device-close and stream-worker retirement; silence or
@@ -2426,6 +2442,8 @@ The macOS Audio Settings page also offers local monitoring through the optional
 discovery and capture. A user selects both endpoints and confirms headphone use
 before starting. Leaving the page or losing foreground focus or permission
 withdraws capture, and output retirement continues on the control lane.
+The Editor host and headless SDL3 tests share
+`HoroEditorMicrophoneMonitorInternal` from `apps/HoroEditor/composition/audio_preview/`.
 A live source revocation stops the ring reader and discards PCM already staged in
 the voice converter. The callback checks revocation again before publishing its
 mix input. The detached voice owner scrubs its render scratch before release.

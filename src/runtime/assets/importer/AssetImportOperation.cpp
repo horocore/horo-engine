@@ -4,7 +4,7 @@
 
 #include "Horo/Assets/AssetImportOperation.h"
 
-#include "../AssetErrors.h"
+#include <AssetErrors.h>
 #include "AssetImportFileFacts.h"
 #include "Horo/Assets/AssetImportMetadata.h"
 #include "Horo/Foundation/JobSystem.h"

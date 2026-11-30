@@ -10,6 +10,7 @@
 #include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/Editor/DocumentRecoveryService.h"
 #include "Horo/Editor/ProjectMutation.h"
+#include "Horo/Foundation/Platform.h"
 #include "Horo/Foundation/BuildOutputStore.h"
 #include "Horo/Gameplay/GameModule.h"
 #include "NativeCacheFiles.h"
@@ -44,19 +45,6 @@
 namespace {
     using namespace Horo;
     using namespace Horo::Editor;
-
-    TEST_CASE("Decision layout merge retains independent replacements and removals", "[editor][decision-graph][layout]") {
-        const auto first = AI::DecisionNodeId::Create(1).Value();
-        const auto second = AI::DecisionNodeId::Create(2).Value();
-        const auto third = AI::DecisionNodeId::Create(3).Value();
-        const DecisionGraphLayout base{{first, 1, 1}, {second, 2, 2}};
-        const DecisionGraphLayout local{{first, 3, 3}, {second, 2, 2}};
-        const DecisionGraphLayout disk{{first, 1, 1}, {third, 4, 4}};
-        const DecisionGraphLayout expected{{first, 3, 3}, {third, 4, 4}};
-        const auto merged = MergeDecisionLayouts(base, local, disk);
-        REQUIRE(merged.HasValue());
-        CHECK(merged.Value() == expected);
-    }
 
     TEST_CASE("Decision document reserves a complete exact root before touching its history", "[editor][decision-graph][history]") {
         DecisionGraphDocumentHistory history;

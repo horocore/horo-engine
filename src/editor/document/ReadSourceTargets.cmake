@@ -1,0 +1,9 @@
+add_library(HoroSourceDocumentCodeQuery STATIC editor/document/SourceDocumentCodeQuery.cpp)
+add_library(HoroEngine::SourceDocumentCodeQuery ALIAS HoroSourceDocumentCodeQuery)
+target_compile_features(HoroSourceDocumentCodeQuery PUBLIC cxx_std_20)
+target_link_libraries(HoroSourceDocumentCodeQuery PUBLIC HoroEngine::EditorSourceDocuments HoroEngine::ProjectCodeQuery)
+
+add_library(HoroEditorWorkspaceReadSources STATIC editor/document/WorkspaceReadSources.cpp)
+add_library(HoroEngine::EditorWorkspaceReadSources ALIAS HoroEditorWorkspaceReadSources)
+target_compile_features(HoroEditorWorkspaceReadSources PUBLIC cxx_std_20)
+target_link_libraries(HoroEditorWorkspaceReadSources PUBLIC HoroEngine::AssetCatalog HoroEngine::ProjectReadFilesApi)

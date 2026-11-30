@@ -1,5 +1,9 @@
 #include "Horo/Gameplay/GameplayVfxContext.h"
+#include "Horo/Runtime/Render/Mesh.h"
 #include "Horo/Vfx/VfxWorld.h"
+
+static_assert(Horo::Render::MeshResourceId{1}.IsValid());
+static_assert(!Horo::Render::RenderMeshDescriptor{}.IsValid());
 
 namespace {
     /** @brief Links the opaque client API without inventing a trusted Scene scope. */

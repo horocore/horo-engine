@@ -2,6 +2,7 @@
 #include "Horo/Runtime/Render/MaterialBindingBackend.h"
 #include "Horo/Runtime/Render/MaterialBindingErrors.h"
 #include "Horo/Runtime/Render/RenderBackend.h"
+#include "Horo/Runtime/Render/RenderGraphSynchronization.h"
 #include "Horo/Runtime/Render/RenderShaderResources.h"
 
 #include <concepts>
@@ -27,6 +28,7 @@ static_assert(!ForgedConstructionKey<Horo::Render::ResidentMaterialBinding>);
 static_assert(std::is_same_v<decltype(Horo::Render::MaterialParameterValue{}.parameter), Horo::Render::ShaderParameterId>);
 
 static_assert(std::is_same_v<decltype(Horo::Render::RenderMaterialPass{}.submission), std::optional<Horo::Render::RenderQueueSubmission>>);
+static_assert(Horo::Render::RenderMaterialPass::MaximumDraws == Horo::Render::MaximumMaterialRasterDraws);
 static_assert(Horo::Render::RenderGraphSynchronizationOperation::GraphicsInputBuffer !=
               Horo::Render::RenderGraphSynchronizationOperation::Storage);
 

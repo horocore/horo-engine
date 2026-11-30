@@ -3,12 +3,13 @@
  * @brief Stable typed package activation failures.
  */
 #include "Horo/Foundation/ErrorCode.h"
+#include "Horo/Foundation/ProcessDataImport.h"
 
 namespace Horo::Packages::PackageLifecycleErrors {
     /** @brief Invalid, oversized, undeclared or incompatible candidate. */
     extern const ErrorCodeDescriptor InvalidCandidate;
     /** @brief Exact approval is absent or does not cover these installed bytes. */
-    extern const ErrorCodeDescriptor TrustRequired;
+    extern HORO_ERROR_DESCRIPTOR_IMPORT const ErrorCodeDescriptor TrustRequired;
     /** @brief Cancellation was accepted before publication. */
     extern const ErrorCodeDescriptor Cancelled;
     /** @brief Install generation changed during staging. */

@@ -5,7 +5,6 @@
  * @brief Project-scoped discovery and ownership of editor-visible gameplay behaviors.
  */
 
-#include "EditorPlaySaveSession.h"
 #include "Horo/Gameplay/BehaviorRegistry.h"
 #include "Horo/Gameplay/ComponentRegistry.h"
 #include "Horo/Gameplay/GameAssetTypeRegistry.h"
@@ -13,6 +12,7 @@
 #include "Horo/Gameplay/GameModuleRetirement.h"
 #include "Horo/Gameplay/LuaBehavior.h"
 #include "Horo/Network/ReplicationMetadataCapture.h"
+#include "PlaySaveGameplayBinding.h"
 
 #include <cstdint>
 #include <filesystem>

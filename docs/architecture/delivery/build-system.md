@@ -101,6 +101,408 @@ the build directory is configured for the selected profile. Switching from
 `test --all`, and test-building `check` commands use the same tests-profile
 configure path rather than assuming Catch2 and test targets already exist.
 
+Use `--module` to configure and build an isolated module directly.
+
+```bash
+python3 scripts/dev.py build --module editor-core
+python3 scripts/dev.py test --module editor-core --suite HoroPCGSceneBakeTests
+python3 scripts/dev.py test --module editor-workspace
+python3 scripts/dev.py test --module editor-widgets
+python3 scripts/dev.py test --module host-protocols -R Mcp
+python3 scripts/dev.py test --module render-graph
+python3 scripts/dev.py test --module input
+python3 scripts/dev.py test --module asset-runtime
+python3 scripts/dev.py test --module xr-runtime
+python3 scripts/dev.py test --module ai-core
+python3 scripts/dev.py test --module navigation-runtime
+python3 scripts/dev.py test --module physics-collision
+python3 scripts/dev.py test --module audio-core
+python3 scripts/dev.py test --module network-core
+python3 scripts/dev.py test --module animation-core
+python3 scripts/dev.py test --module scene-source
+```
+
+The supported module names are `editor-core`, `editor-workspace`, `editor-widgets`,
+`host-protocols`, `render-graph`, `input`, `asset-runtime`, `xr-runtime`, `ai-core`,
+`navigation-runtime`, `physics-collision`, `audio-core`, `network-core`,
+`animation-core`, and `scene-source`. Each uses its own
+CMake graph and output directory under
+`build/modules/`. Both commands accept `-B` to reuse another output directory
+configured for the same module. The first `build` configures with tests disabled
+and builds the selected production target. The `test` command enables headless
+tests in the same directory. Subsequent calls reuse the configured Ninja graph
+when the requested settings match its cache. Ninja still regenerates the graph
+when a CMake input changes. Explicit configure overrides and `--clean` use
+the configure path. A production build preserves the existing test setting
+unless `--no-testing` is passed.
+
+Combine `--module` with `--suite <target>` to configure or reuse the module,
+build only that test target and its dependencies, and run its matching CTest
+entries. A CTest regex alone filters execution after the module build.
+
+The GUI live reload bridge produces the compiler response file and, on
+Windows, the export definition for the Editor link step. Source-only
+compilation uses the generated configuration header and leaves bridge
+generation to the executable link.
+
+`cmake/isolated-build-profiles.json` defines the CMake cache flag, configure
+entry point, and optional developer command target for each isolated profile.
+CMake watches the manifest as a configure input. Entries with a build target
+appear in `dev.py --module` selections. Android package qualification uses its
+explicit toolchain configure flow.
+
+For a native module profile, register its configure entry in the manifest. In
+that entry, pass the shared target fragments to `horo_add_isolated_sources`
+using paths relative to the source directory. Use
+`horo_add_isolated_tests` with a fragment relative to the test directory when
+the profile runs Catch2 tests. `horo_verify_isolated_links` can enforce the
+production target's transitive link boundary. The full product and the profile
+include the same target and test definitions.
+
+The Windows MSVC Ninja application directory uses response files for host
+compile commands. This keeps module include paths within the process launch
+limit as executable compositions grow.
+
+For daily changes in a configured checkout, select the actual module or test
+target. This reuses the existing cache, compiler and feature options and lets the
+generator rebuild the selected dependency graph. A generator still reconfigures
+when a real configuration input changes.
+
+```bash
+python3 scripts/dev.py build -B build/debug --target HoroEditorCore
+python3 scripts/dev.py build -B build/debug --target HoroMcpRegistry
+python3 scripts/dev.py test -B build/debug --target HoroMcpEditorTestTests -R '^HoroMcpEditorTestTests'
+python3 scripts/dev.py test -B build/debug --suite HoroInspectorBehaviorBindingTests
+python3 scripts/dev.py test -B build/debug --suite HoroSceneDocumentCoreTests
+```
+
+`build --target` accepts multiple explicit targets and keeps the configured
+options. Targeted build and test commands use the CMake and CTest executables
+recorded in that build's cache. Use a configure build when changing the
+toolchain or enabled features.
+
+`HoroEditorCore` builds the scene document and history, persistence and
+recovery, source documents, change proposals, and workspace command contracts.
+It works with the same configured tree as the product or with the graphical
+Editor disabled. It is a build target. Consumers link the individual libraries
+that own the contracts they use.
+
+Editor-owned authoring code lives under
+[`src/editor/core/`](../../../src/editor/core/README.md). Shared scene
+formats, math and gameplay data stay in their owning libraries.
+
+Use `HORO_HOST_PROTOCOLS_ONLY=ON` in a separate build directory to configure
+CLI parsing, host error translation and MCP session and registry libraries.
+The full executable hosts compose those same libraries with the product services.
+
+```bash
+cmake -S . -B build/host-protocols -G Ninja -DHORO_HOST_PROTOCOLS_ONLY=ON
+cmake --build build/host-protocols --target HoroHostProtocols
+cmake --build build/host-protocols
+ctest --test-dir build/host-protocols --output-on-failure
+```
+
+Set `BUILD_TESTING=OFF` for a library-only build. The full build also runs the
+CLI dispatcher fixtures that consume the native process interface.
+
+Use the standalone widgets profile for work on the Editor design system,
+common ImGui controls, icons, themes, and sequence timeline. The source and
+target definitions live in [`src/editor/widgets/`](../../../src/editor/widgets/README.md).
+Its tests render into a headless ImGui context.
+
+```bash
+cmake -S . -B build/editor-widgets -G Ninja -DHORO_EDITOR_WIDGETS_ONLY=ON
+cmake --build build/editor-widgets
+ctest --test-dir build/editor-widgets --output-on-failure
+```
+
+`HoroEditorWidgets` builds just the production widget libraries. The
+standalone profile uses the same implementations and test cases as the full
+Editor build.
+
+Use the isolated source profile to build the Editor Core and produce its SDK.
+It configures the shared authoring libraries and their pinned JSON dependency.
+Keep its build directory separate from the full application build. This
+example uses a single-configuration Debug build.
+
+```bash
+cmake -S . -B build/editor-core -G Ninja -DCMAKE_BUILD_TYPE=Debug -DHORO_EDITOR_CORE_ONLY=ON
+cmake --build build/editor-core --target HoroEditorCore
+cmake --install build/editor-core --component HoroEditorCoreSdk --prefix build/editor-core/sdk
+ctest --test-dir build/editor-core -R '^HoroEditorCoreSdkExternalConsumer$' --output-on-failure
+```
+
+Set `CMAKE_PREFIX_PATH` to the installed SDK prefix in the consumer, use
+`find_package(HoroEditorCore 0.4.0 EXACT CONFIG REQUIRED)`, and link the owning
+library such as `HoroEditorCore::SceneDocument`. Other entry points are
+`ScenePersistence`, `SourceDocuments`, `ChangeProposals` and
+`WorkspaceCommandContracts` in the same namespace. The package is a C++
+development artifact. Use the same platform, architecture, compiler version,
+build configuration and C++ ABI flags as the producer. Configure multi-config
+consumers with the configurations present in the installed SDK. Independently
+distributed binary extensions continue to use the [versioned extension C ABI](../extensions/plugin-system.md).
+The `HoroEditorCoreSdkExternalConsumer` test relocates the package and builds an
+external executable that reviews an authored scene change and undoes it.
+It runs in the isolated profile and in full builds configured with
+`HORO_INSTALL_EDITOR_CORE_SDK=ON`.
+
+Use `--source` to find and build the configured CMake targets that compile a
+translation unit or have a recorded dependency on a header. Paths are relative
+to the checkout root, and the option can be repeated. `graph --source` inspects
+the existing graph without building.
+
+```bash
+python3 scripts/dev.py graph -B build/debug --source src/runtime/save/SaveCommands.cpp
+python3 scripts/dev.py build -B build/debug --source src/runtime/save/SaveCommands.cpp
+python3 scripts/dev.py build -B build/debug --source src/runtime/save/SaveCommands.cpp --compile-only
+python3 scripts/dev.py build -B build/debug --source src/runtime/assets/runtime_provider/AssetProviderRead.h
+```
+
+Source selection supports single-config Ninja. The build refreshes the Ninja
+manifest before finding owners, so CMake target moves take effect. Header
+selection uses only compiler dependencies Ninja already recorded for objects
+that still belong to the current graph. A clean or partially built directory
+can therefore lack some consumers. Use `--target` to check a specific
+application or test suite, including a consumer that has never been built.
+
+Use `--compile-only` for a compiler check. Ninja builds the selected object
+files and precompiled headers along with their prerequisites.
+Build the owning target or run a test suite when you need updated libraries,
+executables, or link-time validation.
+
+Use `test --suite` when the executable target and CTest suite share a name. The
+command builds that target and selects its exact test name and its namespaced
+cases. Use `test --target` with an explicit filter when the names differ.
+
+### Editor dependency map
+
+The arrows show selected direct CMake dependencies. This map covers the Editor
+composition and the shared contracts relevant to live authoring.
+
+```mermaid
+flowchart TD
+    Editor[HoroEditor] --> Gui[HoroGui]
+    Gui --> Design[HoroEditorDesignSystem]
+    Gui --> Services[HoroEditorServices]
+    Gui --> Menu[HoroEditorMenuModel]
+    Menu --> Primitives[HoroScenePrimitiveCatalog]
+    SceneAuthoring[HoroSceneAuthoring] --> Primitives
+    SceneAuthoring --> AudioSceneModel[HoroAudioSceneModel]
+    Gui --> Status[HoroEditorStatusBarModel]
+    Gui --> Notifications[HoroEditorNotifications]
+    Gui --> Hierarchy[HoroEditorHierarchyModel]
+    Gui --> Timeline[HoroEditorSequenceTimeline]
+    Editor --> Console[HoroEditorRuntimeConsoleViewInternal]
+    Services --> CanvasSource[HoroUiCanvasSourceHostInternal]
+    Services --> ProjectMigrations[HoroProjectMigrations]
+    CLI --> PrefabCook[HoroPrefabCookHost]
+    PrefabCook --> CanvasSource
+    PrefabCook --> ProjectMigrations
+    Console --> Design
+    Console --> ConsoleUI[HoroRuntimeConsoleUi]
+    Console --> ConsoleScene[HoroRuntimeConsoleSceneInternal]
+    Timeline --> Design
+    Timeline --> TimelineModel[HoroEditorSequenceTimelineModel]
+    Services --> TimelineModel
+    TimelineModel --> SequenceAsset[HoroCinematicSequenceAsset]
+    SequenceAsset --> AssetIdentity[HoroAssetIdentity]
+    Assets[HoroAssets] --> AssetIdentity
+    Assets --> Publication[HoroAssetSourcePublication]
+    History[HoroEditorAgentHistoryInternal] --> Publication
+    Publication --> AssetIdentity
+    CollisionSettings[HoroProjectCollisionSettings] --> Publication
+    CollisionSettings --> PhysicsModel[HoroPhysicsModel]
+    Physics[HoroPhysics] --> PhysicsModel
+    SurfaceSettings[HoroProjectSurfaceSettings] --> PhysicsModel
+    SurfaceSettings --> Publication
+    NavigationSettings[HoroNavigationProjectSettings] --> Publication
+    EditorModel[HoroEditorModel] --> NavigationDocument[HoroEditorNavigationDocument]
+    Gui --> ViewportState[HoroEditorViewportStateInternal]
+    Gui --> SelectionState[HoroEditorSelectionStateInternal]
+    Gui --> WorldSelection[HoroEditorWorldSelectionInternal]
+    SelectionState --> SceneIdentity
+    WorldSelection --> WorldWorkspace[HoroEditorWorldWorkspace]
+    EditorModel --> WorldWorkspace
+    EditorModel --> WorldPreview[HoroEditorWorldStreamingPreview]
+    WorldPreview --> WorldWorkspace
+    ViewportState --> SceneValues[HoroEditorScenePresentationValuesInternal]
+    EditorModel --> SceneValues
+    SceneValues --> SceneAuthoring
+    NavigationDocument --> AssetIdentity
+    Editor --> Panel[HoroMcpEditorCommandPanelInternal]
+    Panel --> Design
+    Panel --> Command[HoroMcpEditorCommandsInternal]
+    Services --> Workspace[HoroWorkspaceCommandContracts]
+    EditorModel[HoroEditorModel] --> SceneDocument[HoroEditorSceneDocument]
+    Core[HoroEditorCore] -. build .-> SceneDocument
+    Core -. build .-> ScenePersistence[HoroEditorScenePersistence]
+    Core -. build .-> SourceDocuments[HoroEditorSourceDocuments]
+    Core -. build .-> Proposals[HoroEditorChangeProposals]
+    Core -. build .-> Workspace
+    SceneDocument --> Primitives
+    SceneDocument --> SceneEditPreparation[HoroEditorSceneEditPreparation]
+    SceneEditPreparation --> GameplayAuthoringModel[HoroGameplayAuthoringModel]
+    SceneEditPreparation --> SceneSourceModel[HoroSceneSourceModel]
+    SceneSourceModel --> AISceneModel[HoroAISceneModel]
+    SceneDocument --> PrefabAuthoring[HoroPrefabAuthoring]
+    PrefabAuthoring --> AssetCatalog[HoroAssetCatalog]
+    EditorModel --> PhysicsEditPreparation[HoroEditorPhysicsEditPreparation]
+    PhysicsEditPreparation --> SceneEditPreparation
+    EditorModel --> NavigationEditPreparation[HoroEditorNavigationEditPreparation]
+    NavigationEditPreparation --> SceneEditPreparation
+    Services --> Layout[HoroEditorWorkspaceLayout]
+    Layout --> Workspace
+    Gui --> Splitter[HoroEditorWorkspaceSplitterInternal]
+    Splitter --> Input[HoroInput]
+    Gui --> Registry[HoroEditorWorkspacePanelRegistry]
+    Registry --> PanelContract[HoroEditorWorkspacePanelContract]
+    PanelContracts[HoroEditorPresentationContracts] --> PanelContract
+    PanelContract --> Localization[HoroEditorLocalization]
+    Gui --> ViewportProjection[HoroEditorViewportProjectionInternal]
+    Gui --> ViewportPicking[HoroEditorViewportPickingInternal]
+    ViewportPicking --> ViewportProjection
+    ViewportPicking --> ViewportScene[HoroEditorViewportScene]
+    Gui --> AssetDropPolicy[HoroEditorAssetDropPolicyInternal]
+    Gui --> AssetViewportPlacement[HoroEditorAssetViewportPlacementInternal]
+    AssetViewportPlacement --> ViewportProjection
+    AssetViewportPlacement --> Extraction[HoroEditorRenderExtraction]
+    Extraction --> SceneDocument
+    Extraction --> PrimitiveMesh[HoroPrimitiveMesh]
+    PrimitiveMesh --> MeshData[HoroMeshData]
+    Extraction --> SceneLights[HoroSceneRenderExtraction]
+    MountedWorldHost[HoroMountedWorldHostInternal] --> WorldOrigin[HoroWorldRenderOrigin]
+    WorldOrigin --> WorldStreaming[HoroWorldStreaming]
+    SimulatorScene[HoroEditorXrSceneInternal] --> Extraction
+    SimulatorScene --> SceneConversion[HoroEditorSceneRuntimeConversion]
+    SceneConversion --> SceneDocument
+    Extraction --> ViewportScene
+    Gui --> Dispatch[HoroEditorGuiLiveApi]
+    Services --> Dispatch
+    Editor --> ReloadHost[HoroEditorGuiLiveReloadHost]
+    ReloadHost --> Dispatch
+    Command --> Workspace
+    Panel --> Pipe[HoroWorkspaceLivePipeInternal]
+    Panel --> Protocol[HoroWorkspaceLiveProtocolInternal]
+    CLI[horo-engine] --> Pipe
+    CLI --> WorkspaceCLI[HoroWorkspaceLiveCliInternal]
+    WorkspaceCLI --> Pipe
+    WorkspaceCLI --> Protocol
+    Editor --> Immersive[HoroMcpEditorImmersiveInternal]
+    Immersive --> Workspace
+    Immersive --> SceneIdentity[HoroSceneIdentity]
+    Immersive --> XRCore[HoroXRCoreApi]
+    XRApi[HoroXRApi] --> XRCore
+    XRApi --> RenderApi[HoroRenderApi]
+```
+
+Build `HoroWorkspaceLiveProtocolTests` to validate serialization without
+starting the Editor or terminal. Build `HoroEditorMcpCommandPanelTests` for
+panel interaction and `HoroEditorWorkspaceCliIntegrationTests` on Windows
+for the full native terminal and Editor workflow. Build
+`HoroEditorSequenceTimelineTests` for the isolated timeline rendering path.
+Build `HoroEditorUiComponentsRenderTests` for shared controls, icons, theme and
+accessibility metadata. Use `HoroEditorRuntimeConsoleRenderTests` for the console
+and its runtime diagnostic sources, and `HoroEditorIntegratedPanelRenderTests`
+for the snackbar and workspace panels that require the GUI host.
+Headless prefab cooking and Editor document sessions share the Canvas source
+codec. Project compatibility preflight and migration transactions are owned by
+`HoroProjectMigrations` and shared by the terminal and Editor.
+Configure rejects a link path from the terminal or XR simulator sample to
+`HoroEditorServices`.
+Presentation contracts borrow the live drawing registry by pointer. Drawing
+code that dispatches through the registry includes `GuiLiveReload.h` and links
+the dispatch target directly. `HoroGuiLiveReloadDispatchTests` exercises
+dispatch with the graphical Editor disabled.
+
+Project authoring interfaces that borrow the mutation coordinator or lease
+forward-declare it. Implementations that acquire or inspect a lease include
+`ProjectMutation.h`. `HoroProjectMutationAdmissionTests` links the production
+guard and native filesystem directly, so lock validation runs without the
+Editor or migration pipeline.
+
+Viewport projection, pixel mapping and picking-ray math use the camera values
+target. `HoroEditorViewportProjectionTests` runs that code without the Editor
+document model or a renderer. The viewport scene target owns render-scene
+adapters, draw preparation and the borrowed picking view. Render extraction
+supplies that view from the active snapshot. The picking target consumes
+it synchronously, with no dependency on the document or extraction targets.
+`HoroEditorViewportPickingCoreTests` exercises picking directly, and
+`HoroEditorViewportPickingTests` covers the document-to-viewport path.
+Asset drag payload validation and hierarchy drop rules use the lightweight
+document revision and scene identity types. `HoroAssetSceneDropPolicyTests`
+runs those rules independently. Viewport placement and previews use their own
+target and consume render extraction at that boundary.
+
+`HoroInspectorBehaviorPreparationTests` builds detached behavior edit
+preparation and canonical fingerprinting from authored scene values.
+`HoroInspectorBehaviorBindingTests` also builds the document and history owner
+to verify commit, undo and rollback.
+`HoroColliderEditPreparationTests` runs collider projection, geometry, snapping
+and detached physics preparation. The scene document tests cover publication,
+history and owner fences.
+`HoroNavigationInspectorPreparationTests` builds detached navigation editing
+and graph validation independently of the document and history owner.
+`HoroInspectorBehaviorBindingTests` builds the authoritative scene document
+target directly. The composed Editor model adds World Streaming and Play conversion.
+`HoroSceneDocumentCoreTests` exercises camera, light, transform, component
+identity, and Physics and Navigation Inspector transactions using the isolated
+document target. Use `HoroSceneDocumentTests` for integration with runtime
+conversion, rendering extraction, prefab workflows, and Editor services.
+CMake checks the scene document's transitive link dependencies at configure
+time. Import and cook execution, renderer targets, runtime AI, and networking
+stay in their owning composition layers.
+CMake also checks the viewport extraction closure. Its scene projection uses
+authored values without pulling in the full Navigation API, audio capture,
+gameplay module registration or committed World origin projection.
+The menu, status bar and notification tests link their individual model or
+service targets and can build with the graphical Editor disabled.
+
+Inspect configured Ninja targets before building them.
+
+```bash
+python3 scripts/dev.py graph -B build/debug --target HoroEditorSequenceTimelineTests
+python3 scripts/dev.py graph -B build/debug --target HoroEditorSequenceTimelineTests --dot > timeline.dot
+```
+
+The summary counts unique CMake object outputs by owning target from the
+configured build. Repeat `--target` to inspect multiple targets with shared
+outputs counted once. The count describes the full dependency graph. Incremental
+work depends on which inputs changed since the last build.
+
+Use `ninja -C <build> -t deps <object>` after compiling an object to inspect
+the headers read by its compiler. Target links establish which modules can be
+built in isolation. Compiler dependencies identify which public headers
+invalidate objects across those modules.
+
+Use `horo_forward_build_header` for build-tree headers that expose a single
+internal contract. It preserves the output timestamp when the generated include
+line is identical, so a CMake reconfigure leaves unrelated C++ consumers current.
+The GUI live-reload export and response files also retain their timestamps
+when regenerating from an equivalent compiler database. Its host export
+inventory follows the targets that own the reloadable drawing sources.
+
+### Editor command tests
+
+Use `HoroMcpEditorTestTests` for editor MCP command and transport tests.
+`HoroMcpEditorGameplayTestIntegrationTests` covers the configured gameplay
+test workflow with the native test service.
+
+`HoroGameplayTestService` runs the configured test inventory and checks its
+build identity through `HoroGameplayBuildInputs`. Both the build and test services
+use that input identity and the same project lock path. Test-only consumers link
+`HoroEngine::GameplayTestService`. Code that calls the build service includes
+`GameplayBuildService.h` and links `HoroEngine::GameplayBuild`.
+The native Navigation bake identity tracks provider sources and headers from
+the bake host's configured link dependencies at build time. Content edits
+refresh the generated identity only for consumers
+of native Navigation baking. Adding or removing tracked inputs updates its file
+inventory through CMake regeneration.
+The inventory change updates existing native bake cache keys once.
+
+The versioned Extension SDK keeps unchanged headers and staged tools across
+CMake regeneration. Configure refreshes changed metadata and removes obsolete
+package entries. Build targets stage the current tool executables.
+
 The CLI profile is the default for headless CI jobs. It excludes:
 
 - `HoroEditor`
@@ -286,7 +688,8 @@ one monolithic GUI library:
 HoroEngine::EditorModel         scene document, selection, and viewport state
 HoroEngine::EditorServices      project/settings/localization/input orchestration
 HoroEngine::EditorRenderExtraction generic mesh snapshot and picking extraction
-HoroEngine::EditorViewportScene shared camera and scene-view conversion
+HoroEditorViewportProjectionInternal camera projection and picking-ray math
+HoroEngine::EditorViewportScene render-scene and draw preparation
 HoroEngine::Gui                 ImGui screens, modals, panels, and shared controls
 HoroEngine::EditorViewportOpenGL matching app-private OpenGL GUI/texture bridge
 HoroEngine::EditorViewportMetal matching app-private Metal GUI/texture bridge
@@ -629,6 +1032,12 @@ exit $errors
 The check runs as part of `scripts/dev.py check` and in CI.
 
 ## Adding A New Module
+
+For Editor features, put document operations and their typed contracts in
+the feature's owning target. The GUI, native CLI and MCP adapters consume
+that target where they expose the operation. Keep presentation and host
+registration in their respective composition targets. Give the feature a
+focused test target that can execute against its production library.
 
 1. Create a directory under `src/<module>/` with `include/` and `src/`
    subdirectories.

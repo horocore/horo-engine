@@ -7,7 +7,8 @@
 #include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Editor/ProjectCollisionSettingsStore.h"
 #include "Horo/Editor/SceneDocumentTransaction.h"
-#include "Horo/Scene/SceneRuntimeConversion.h"
+#include "Horo/Scene/SceneObjectId.h"
+#include "Horo/Scene/TriggerVolumeBinding.h"
 
 #include <memory>
 #include <span>

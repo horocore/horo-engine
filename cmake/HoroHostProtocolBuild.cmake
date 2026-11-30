@@ -1,0 +1,5 @@
+include(HoroCliHeadlessPolicy)
+
+horo_add_isolated_sources(cmake/HostProtocolTargets.cmake)
+horo_configure_host_protocol_build()
+horo_add_isolated_tests(cmake/HoroHostProtocolTests.cmake)

@@ -8,6 +8,7 @@
 #include "Horo/Foundation/DataBus.h"
 #include "Horo/Foundation/Logging/StructuredLogStore.h"
 #include "Horo/Foundation/OperationStore.h"
+#include "Horo/Editor/WorkspacePanelContext.h"
 #include "OwnedTestDirectory.h"
 #include "WorldCompositionSourceTestSupport.h"
 #include "assets/browser/ContentBrowserModel.h"

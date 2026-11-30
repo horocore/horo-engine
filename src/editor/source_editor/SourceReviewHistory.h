@@ -1,10 +1,17 @@
 #pragma once
 
 /** @file SourceReviewHistory.h @brief Bounded local history for redacted source review applications. */
-#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Editor/ProposedChangeSet.h"
 
+#include <memory>
+
+namespace Horo {
+    class DurableFileSystem;
+}
+
 namespace Horo::Editor {
+    class ProjectMutationCoordinator;
+
     /** @brief Maximum number of recent application records retained per project. */
     inline constexpr std::size_t SourceReviewHistoryCapacity = 16;
 

@@ -3,7 +3,7 @@
 #include "Horo/Application/ProjectCompatibility.h"
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/GuiScreenHost.h"
-#include "editor/accessibility/EditorControlMetadata.h"
+#include "editor/widgets/accessibility/EditorControlMetadata.h"
 #include "editor/menu/EditorMenuPlatform.h"
 #include "editor/screens/LeaveConfirmationView.h"
 #include "editor/screens/project_loading/ProjectLoadingView.h"

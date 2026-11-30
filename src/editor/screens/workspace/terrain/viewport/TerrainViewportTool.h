@@ -4,7 +4,7 @@
 #include "../document/TerrainDocumentHost.h"
 #include "../TerrainToolSelection.h"
 #include "TerrainViewportPicking.h"
-#include "editor/project_model/EditorViewportCamera.h"
+#include "editor/core/project_model/EditorViewportCamera.h"
 
 #include <array>
 #include <imgui.h>

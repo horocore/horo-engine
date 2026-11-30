@@ -12,6 +12,8 @@
 #include <vector>
 
 namespace Horo::Editor {
+    struct WorkspaceMcpAuditReference;
+
     class IWorkspaceMcpControls;
     /** @brief Canonical tabs hosted by the embedded global dock surface. */
     enum class GlobalDockTab : std::uint8_t {

@@ -14,10 +14,13 @@
 #endif
 #include "Horo/Agent/ReferenceModelProviders.h"
 #include "Horo/Application/GameplayBuildService.h"
+#include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/IWorkspacePanel.h"
 #include "Horo/Editor/WorkspaceMcpControls.h"
+#include "Horo/Editor/WorkspacePanelContext.h"
 #include "Horo/Platform/SecureRandom.h"
+#include "Horo/Runtime/Input.h"
 #include "Horo/Security/CredentialStore.h"
 #include "editor/language/ClangdProvider.h"
 #include "editor/language/HoroScriptSyntax.h"

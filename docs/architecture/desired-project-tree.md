@@ -526,6 +526,7 @@ horo-engine/
 │   ├── editor/
 │   │   ├── app/
 │   │   ├── screens/
+│   │   ├── widgets/
 │   │   ├── design_system/
 │   │   ├── localization/
 │   │   ├── document/
@@ -535,7 +536,10 @@ horo-engine/
 │   │   ├── source_editor/
 │   │   ├── graph_editor/
 │   │   ├── project_model/
-│   │   │   ├── ProjectMutation.cpp
+│   │   │   ├── Targets.cmake
+│   │   │   ├── ProjectCreationController.cpp
+│   │   │   ├── ProjectCreationService.cpp
+│   │   │   ├── ProjectIntegrityValidatorService.cpp
 │   │   │   ├── ProjectMigrationTransaction.cpp
 │   │   │   ├── ProjectOpenService.cpp
 │   │   │   └── RecentProjectInspectionService.cpp

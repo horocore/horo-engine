@@ -1,6 +1,6 @@
 #pragma once
 
-#include "editor/project_model/EditorViewportCamera.h"
+#include "editor/core/project_model/EditorViewportCamera.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 
 #include <array>

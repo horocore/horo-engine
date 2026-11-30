@@ -1,7 +1,5 @@
 #include "Horo/Editor/ProjectCreationService.h"
 
-#include "../physics/project/CollisionIdentityGeneration.h"
-#include "../physics/project/ProjectCollisionTemplate.h"
 #include "Horo/Application/PlatformServicesAuthoring.h"
 #include "Horo/Application/ProjectCompatibility.h"
 #include "Horo/Application/ProjectSurfaceSettings.h"
@@ -17,6 +15,8 @@
 #include "Horo/Security/SecureMemory.h"
 #include "Horo/Security/SecurityErrors.h"
 #include "editor/EditorServiceErrors.h"
+#include "editor/physics/project/CollisionIdentityGeneration.h"
+#include "editor/physics/project/ProjectCollisionTemplate.h"
 
 #include <algorithm>
 #include <array>

@@ -5,7 +5,7 @@
  */
 #include "Horo/Accessibility/Contrast.h"
 #include "Horo/Editor/IWorkspacePanel.h"
-#include "editor/accessibility/EditorControlMetadata.h"
+#include "editor/widgets/accessibility/EditorControlMetadata.h"
 
 #include <array>
 #include <cstdint>
@@ -15,6 +15,8 @@
 struct ImVec4;
 
 namespace Horo::Editor {
+    class IEditorViewportRenderer;
+
     /** @brief Editable opaque sRGB pair; invalid intermediate input remains visible and is never silently substituted. */
     struct ContrastInspectionDraft final {
         std::array<char, 8> foreground{'#', 'f', 'f', 'f', 'f', 'f', 'f', '\0'};

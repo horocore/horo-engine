@@ -1,4 +1,5 @@
 #include "../../../docking/WorkspacePathText.h"
+#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Editor/ProjectIntegrityValidatorService.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "Horo/Foundation/Paths.h"

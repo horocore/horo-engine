@@ -1,6 +1,6 @@
 #include "Horo/Assets/AssetRegistry.h"
 
-#include "../AssetErrors.h"
+#include <AssetErrors.h>
 #include "AssetRegistryJson.h"
 #include "AssetRegistryPaths.h"
 #include "AssetRegistrySnapshotState.h"

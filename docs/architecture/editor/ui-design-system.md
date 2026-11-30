@@ -739,12 +739,20 @@ borrowed only for synchronous drawing. Member adapters bypass original virtual
 tables explicitly. Common screen, workspace, dock and modal call sites own
 dispatch; GUI drawing bodies contain no live-reload guards. Generated registrations
 derive entry/signature identities and map polymorphic draws by their concrete
-host type. `GuiLiveReload.h` is owned by `EditorServices`, allowing its modal host
+host type. `HoroEditorGuiLiveApi` owns `GuiLiveReload.h`, allowing the modal host
 to dispatch through this backend-neutral contract without a dependency on
 `HoroGui`. Modals never store the registry; headless hosts default to none.
 Shared component and presentation-helper sources are compiled with registered
 entries into one replacement module. Their inventory derives from the owning
-`HoroGui` target; component implementations need no per-file dispatch guard.
+`HoroGui`, `HoroEditorDesignSystem` and `HoroEditorSequenceTimeline` targets. Component implementations need
+no per-file dispatch guard. Standalone widget consumers link
+`HoroEngine::EditorDesignSystem`. Sequence timeline callers include
+`Horo/Editor/SequenceTimelineControl.h` and link `HoroEngine::EditorSequenceTimeline`.
+Its transient state is available separately through `HoroEngine::EditorSequenceTimelineModel`.
+The existing GUI and document targets publish their respective sequence contracts to callers.
+Standalone widgets and headless UI automation link ImGui core. Interactive
+hosts that forward SDL window events to ImGui also link
+`HoroThirdParty::ImGuiSdl3`.
 The shell, status bar and snackbar use the same dispatch contract. Theme/font
 authority and native source-widget/platform backends remain in the host.
 Mutable state stays in original owners, rather

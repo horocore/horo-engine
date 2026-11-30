@@ -1,6 +1,6 @@
 #include "Horo/Release/UpdateDiscoveryErrors.h"
 #include "Horo/Release/UpdateTransferErrors.h"
-#include "HoroEditor/app/ConfiguredEditorUpdateManifestSource.h"
+#include "ConfiguredEditorUpdateManifestSource.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <utility>

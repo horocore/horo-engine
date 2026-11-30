@@ -1,4 +1,5 @@
 #include "Horo/Assets/AssetArchive.h"
+#include "Horo/Assets/AssetCook.h"
 #include "Horo/Destruction/ChunkCollisionCook.h"
 #include "Horo/Physics/PhysicsCookedShapeCache.h"
 

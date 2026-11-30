@@ -1,5 +1,6 @@
 """Check content-based module binding identities without compiling the engine."""
 
+from hashlib import sha256
 from pathlib import Path
 import re
 import shutil
@@ -52,28 +53,49 @@ class ScriptModuleIdentityTests(unittest.TestCase):
             assert (path == Path("CMakeFiles/ShowIncludes/main.obj") or
                     (len(path.parts) == 4 and path.parts[0] == "CMakeFiles" and
                      path.parts[-2:] == ("CompilerIdCXX", "CMakeCXXCompilerId.obj"))), path
-        identity = build / "identity.txt"
-        initial = identity.read_text()
+        generated = build / "generated/script-module-identity"
+        binding = generated / "ScriptModuleBindingIdentity.h"
+        profile = build / "identity.txt"
         _run("cmake", "--build", str(build), "--parallel", "1")
-        assert identity.read_text() == initial
+        assert not binding.exists()
+        build_rule = ("cmake", "--build", str(build), "--target", "HoroScriptModuleBindingIdentity")
+        _run(*build_rule)
+        initial = binding.read_text()
+        initial_profile = profile.read_text()
+        inputs = (generated / "binding-inputs.txt").read_text().splitlines()
+        expected = "horo.module-binding-source.v1\n" + "".join(
+            f"{name}:{sha256((source / name).read_bytes()).hexdigest()}\n" for name in inputs
+        )
+        assert sha256(expected.encode()).hexdigest() in initial
 
         changed = source / "src/extensions/host/ModuleScriptNativePort.cpp"
+        ninja_file = build / "build.ninja"
+        before_edit = ninja_file.stat().st_mtime_ns
         changed.write_text(changed.read_text() + "// Tracked binding changed.\n")
         _run("cmake", "--build", str(build), "--parallel", "1")
-        edited = identity.read_text()
+        assert binding.read_text() == initial
+        _run(*build_rule)
+        edited = binding.read_text()
         assert edited != initial
+        assert ninja_file.stat().st_mtime_ns == before_edit
+        assert profile.read_text() == initial_profile
 
-        (source / "src/extensions/script/NewBindingFixture.cpp").write_text("int new_binding;\n")
-        _run("cmake", "--build", str(build), "--parallel", "1")
-        added = identity.read_text()
+        added_input = source / "src/extensions/script/NewBindingFixture.cpp"
+        added_input.write_text("int new_binding;\n")
+        _run(*build_rule)
+        added = binding.read_text()
         assert added != edited
 
+        added_input.unlink()
+        _run(*build_rule)
+        assert binding.read_text() == edited
         (source / "unrelated.txt").write_text("Unrelated metadata.\n")
-        _run("cmake", "--build", str(build), "--parallel", "1")
-        assert identity.read_text() == added
+        _run(*build_rule)
+        assert binding.read_text() == edited
         _run("cmake", "-S", str(source), "-B", str(build), "-DCMAKE_BUILD_TYPE=Release")
-        assert identity.read_text() != added
-        assert ":Release" in identity.read_text()
+        assert binding.read_text() == edited
+        assert profile.read_text() != initial_profile
+        assert ":Release" in profile.read_text()
         assert {path.relative_to(build) for pattern in ("*.o", "*.obj") for path in build.rglob(pattern)} == configured_objects
         assert not (build / "IdentityProbe.lib").exists()
         assert not (build / "libIdentityProbe.a").exists()

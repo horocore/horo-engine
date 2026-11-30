@@ -1,0 +1,2 @@
+include(HoroPrefabPersistence)
+horo_add_project_version_target()

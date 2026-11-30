@@ -3,7 +3,8 @@
 /** @file PhysicsInspector.h
  * @brief Detached typed Physics edits prepared for the canonical Scene transaction owner.
  */
-#include "Horo/Editor/SceneDocumentTransaction.h"
+#include "Horo/Editor/SceneTransactionTypes.h"
+#include "Horo/Runtime/Scene/PhysicsSceneComponents.h"
 
 #include <array>
 

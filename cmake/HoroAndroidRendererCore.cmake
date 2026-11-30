@@ -3,9 +3,10 @@
 include_guard(GLOBAL)
 include("${CMAKE_CURRENT_LIST_DIR}/HoroCoreSourceSets.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/HoroRendererCoreDependencies.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/HoroJsonDependency.cmake")
 
 function(horo_add_android_foundation_core)
-    horo_populate_renderer_json()
+    horo_populate_json()
     set(source_root "${PROJECT_SOURCE_DIR}/src")
 
     # The input-only qualification already owns Utf8.cpp; extend the same Foundation target.
@@ -33,15 +34,59 @@ function(horo_add_android_renderer_core)
     add_library(HoroEngine::VfxSimulationData ALIAS HoroVfxSimulationData)
     target_link_libraries(HoroVfxSimulationData PUBLIC HoroEngine::Foundation)
 
+    include("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/HoroMeshData.cmake")
+
+    add_library(HoroRenderSurface STATIC)
+    add_library(HoroEngine::RenderSurface ALIAS HoroRenderSurface)
+    foreach(source IN LISTS HORO_RENDER_SURFACE_SOURCES)
+        target_sources(HoroRenderSurface PRIVATE "${source_root}/${source}")
+    endforeach()
+    target_link_libraries(HoroRenderSurface PUBLIC HoroEngine::Foundation)
+
+    add_library(HoroRenderSceneData STATIC)
+    add_library(HoroEngine::RenderSceneData ALIAS HoroRenderSceneData)
+    foreach(source IN LISTS HORO_RENDER_SCENE_DATA_SOURCES)
+        target_sources(HoroRenderSceneData PRIVATE "${source_root}/${source}")
+    endforeach()
+    target_link_libraries(HoroRenderSceneData PUBLIC HoroEngine::Foundation HoroEngine::MeshData HoroEngine::RenderSurface)
+
+    add_library(HoroShaderContracts STATIC)
+    add_library(HoroEngine::ShaderContracts ALIAS HoroShaderContracts)
+    foreach(source IN LISTS HORO_SHADER_CONTRACT_SOURCES)
+        target_sources(HoroShaderContracts PRIVATE "${source_root}/${source}")
+    endforeach()
+    target_link_libraries(HoroShaderContracts PUBLIC HoroEngine::Foundation PRIVATE HoroFoundationJsonInternal)
+
+    add_library(HoroRenderGraphData STATIC)
+    add_library(HoroEngine::RenderGraphData ALIAS HoroRenderGraphData)
+    foreach(source IN LISTS HORO_RENDER_GRAPH_DATA_SOURCES)
+        target_sources(HoroRenderGraphData PRIVATE "${source_root}/${source}")
+    endforeach()
+    target_link_libraries(HoroRenderGraphData PUBLIC HoroEngine::Foundation HoroEngine::RenderSurface)
+
+    add_library(HoroRenderMaterialData STATIC)
+    add_library(HoroEngine::RenderMaterialData ALIAS HoroRenderMaterialData)
+    foreach(source IN LISTS HORO_RENDER_MATERIAL_DATA_SOURCES)
+        target_sources(HoroRenderMaterialData PRIVATE "${source_root}/${source}")
+    endforeach()
+    target_link_libraries(HoroRenderMaterialData PUBLIC HoroEngine::Foundation HoroEngine::RenderSurface HoroEngine::ShaderContracts)
+
+    add_library(HoroVfxRenderData STATIC)
+    add_library(HoroEngine::VfxRenderData ALIAS HoroVfxRenderData)
+    foreach(source IN LISTS HORO_VFX_RENDER_DATA_SOURCES)
+        target_sources(HoroVfxRenderData PRIVATE "${source_root}/${source}")
+    endforeach()
+    target_link_libraries(HoroVfxRenderData PUBLIC HoroEngine::Foundation HoroEngine::RenderMaterialData
+        HoroEngine::RenderGraphData HoroEngine::VfxSimulationData)
+
     add_library(HoroRenderApi STATIC)
     add_library(HoroEngine::RenderApi ALIAS HoroRenderApi)
     foreach(source IN LISTS HORO_RENDER_API_SOURCES)
         target_sources(HoroRenderApi PRIVATE "${source_root}/${source}")
     endforeach()
-    target_link_libraries(HoroRenderApi PUBLIC HoroEngine::Foundation HoroEngine::VfxSimulationData
-        PRIVATE nlohmann_json::nlohmann_json)
-    target_include_directories(HoroRenderApi PRIVATE
-        "$<TARGET_PROPERTY:HoroFoundationJsonInternal,INTERFACE_INCLUDE_DIRECTORIES>")
+    target_link_libraries(HoroRenderApi PUBLIC HoroEngine::Foundation HoroEngine::VfxSimulationData HoroEngine::MeshData
+        HoroEngine::RenderSurface HoroEngine::RenderSceneData HoroEngine::ShaderContracts HoroEngine::RenderGraphData
+        HoroEngine::RenderMaterialData HoroEngine::VfxRenderData)
 
     add_library(HoroRenderBackendRegistry STATIC)
     add_library(HoroEngine::RenderBackendRegistry ALIAS HoroRenderBackendRegistry)
@@ -58,7 +103,8 @@ function(horo_add_android_renderer_core)
     add_library(HoroEngine::Platform ALIAS HoroPlatform)
     target_link_libraries(HoroPlatform PUBLIC HoroEngine::Foundation)
 
-    foreach(target IN ITEMS HoroVfxSimulationData HoroRenderApi HoroRenderBackendRegistry HoroPlatform)
+    foreach(target IN ITEMS HoroVfxSimulationData HoroRenderSurface HoroRenderSceneData HoroShaderContracts
+            HoroRenderGraphData HoroRenderMaterialData HoroVfxRenderData HoroRenderApi HoroRenderBackendRegistry HoroPlatform)
         target_compile_features(${target} PUBLIC cxx_std_20)
         set_target_properties(${target} PROPERTIES POSITION_INDEPENDENT_CODE ON)
     endforeach()

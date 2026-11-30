@@ -2,6 +2,7 @@
 
 #include "Horo/Foundation/Logging/Logger.h"
 #include "Horo/Foundation/Paths.h"
+#include "Horo/Foundation/Platform.h"
 #include "editor/EditorServiceErrors.h"
 
 #include <algorithm>

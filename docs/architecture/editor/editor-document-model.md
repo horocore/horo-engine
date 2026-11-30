@@ -24,6 +24,32 @@ changes, and conversion to runtime scenes.
 
 ## Ownership
 
+`HoroEditorAnimationDocument` owns animation graph editing and its bounded
+history. `HoroEditorBlackboardDocument` owns Blackboard schema editing and
+source publication. They use the shared `HoroEditorSemanticHistory` header.
+Existing Editor Services consumers receive these libraries through its public
+link interface, and headless consumers can link the individual documents.
+
+`HoroEditorSceneDocument` owns authored scene edits, transactions, and undo
+history. Play conversion and World Streaming preview remain downstream of
+the document. The document uses the procedural mesh validator directly for
+admission, preserving the checks also performed by the renderer.
+
+Behavior edit preparation takes detached authored values and produces detached
+replacement candidates through `HoroEditorSceneEditPreparation`. The same
+target owns transaction value types, typed rejection descriptors and canonical
+content fingerprints. Only `SceneDocumentTransactions` admits and publishes
+replacements into the active document and its history.
+
+`HoroEditorPhysicsEditPreparation` prepares authored physics edits and projects
+analytic colliders from detached scene values. It shares ancestor visibility
+and lock resolution with the document through `HoroEditorSceneEditPreparation`.
+The document transaction retains authority over publication and undo.
+
+`HoroEditorNavigationEditPreparation` builds detached inspector replacements
+and validates references across the authored navigation graph. Scene document
+commands use the same validation when admitting a replacement or a new object.
+
 ```text
 EditorWorkspaceController
   +-- SceneDocument
@@ -75,7 +101,7 @@ play-session, or panel lifetime; those remain in the workspace/application host.
 
 ### Partitioned world metadata workspace (WST-009.2)
 
-`PartitionedWorldWorkspace`, owned by `HoroEditorModel`, is the headless Editor
+`PartitionedWorldWorkspace`, owned by `HoroEditorWorldWorkspace`, is the headless Editor
 authority for a partitioned world's authored settings, stable layers, immutable
 source-page/object metadata and separate transient open-page working set. It does
 not replace `SceneDocument` or equate authoring pages with cooked cells. Typed
@@ -88,6 +114,12 @@ and excluded UI/payload/persistence work are recorded in the
 [partitioned-world document migration guide](../../guides/partitioned-world-document-migration.md).
 
 ### Editable Source Ownership (EDT-003.4)
+
+Source document admission, editing, save and language session state build in
+`HoroEngine::EditorSourceDocuments`. Proposal validation, review and application
+planning build in `HoroEngine::EditorChangeProposals`, which consumes the source
+document contract. The Editor host composes these capabilities through
+`EditorServices`. Headless consumers can link them directly.
 
 `SourceFileOpenService` owns `SourceDocumentService` in the workspace controller,
 independently from the navigator, tab, or text widget. Embedded `DocumentKind::Source`
@@ -245,6 +277,17 @@ uses a new transport incarnation and an explicit host request. Executable paths
 and arguments enter only through the host's configuration.
 
 ### C++ Language Adapter (EDT-003.10)
+
+Clangd discovery and LSP sessions build in `HoroEditorLanguageToolsInternal`.
+Their native process runner comes from `HoroEngine::PlatformProcess`.
+The shared `HoroEngine::GameplayBuildRequest` target supplies the default
+compilation database location used by Clangd and the gameplay build services.
+Lua syntax and script API authoring build in `HoroEditorScriptAuthoringInternal`.
+Its parser reads source bytes and immutable import schemas. The host obtains
+admitted schemas from the live extension registry before submitting authoring work.
+Lua and Clangd share result values and edit planning through
+`HoroEditorLanguageResultInternal`. LSP projection owns the wire format and
+adapts it to those values.
 
 Clangd resolves an explicit host-installed executable or searches absolute
 host-provided executable directories in order, excluding the project tree
@@ -622,6 +665,11 @@ root is added.
 
 ## UI Canvas Persistence
 
+Canvas authoring targets are grouped under `src/editor/ui/`. The document
+target owns commands and persistence, while inspector resources, drafts and
+preview build independently. Canvas and PCG documents share
+`HoroEditorDocumentRecovery` with scene documents.
+
 The UI Canvas document owner keeps its typed Runtime UI snapshot and history.
 Canonical save holds the project writer and source publication lease, uses the
 accepted byte fingerprint, and marks the document saved only after a durable
@@ -639,6 +687,11 @@ shutdown checkpoints dirty canvases before retiring their owners. Recovery
 storage limits and source conflicts leave the canonical document untouched.
 
 ## Preview Edits
+
+The build-only `HoroEditorViewportStateInternal` target owns live viewport
+state and its event publication. It shares camera, transform preview and light
+preview values with the document. The viewport and document apply the same
+authored light validation.
 
 Continuous tools may maintain preview state during an interaction. Preview state
 is either:
@@ -777,6 +830,10 @@ document state or the user has explicitly discarded the recovered changes.
 
 ## Recovery
 
+Scene saving, comparison, file watching and recovery are compiled in
+`HoroEngine::EditorScenePersistence`. Headless consumers can link this target
+directly. `HoroEngine::EditorServices` exposes it to existing Editor consumers.
+
 Recovery records contain:
 
 - engine and document format version
@@ -876,6 +933,15 @@ Starting a navigation bake is an application use case, not a document command.
 ADR-106 publication neither advances history nor clears dirty state, and undo does
 not delete cooked artifacts. A deliberate cross-document edit requires a staged
 multi-document transaction; UI surfaces cannot write either document directly.
+
+The Editor's native bake adapter lives in
+`apps/HoroEditor/composition/navigation/`. The Editor and headless bake tests
+link its shared target. The adapter composes the native bake service and
+project I/O behind the workspace access contract.
+The workspace and viewport targets live under `src/editor/navigation/`.
+The viewport reads the authored Scene evidence in
+`Horo/Application/NavigationSceneBakeSource.h` and neutral cooked tiles. It
+builds independently of native bake composition and GUI rendering.
 
 The project settings binding and staged catalog/reference implementation are
 specified in [Navigation project settings](../../guides/navigation-project-settings.md).
@@ -1359,6 +1425,11 @@ cancellation, publication and migration contract is in the
 [world bake workflow guide](../../guides/world-bake-workflow.md).
 
 ### Workspace source authority composition
+
+Workspace source capture and the open-document code-query adapter have separate
+targets under `src/editor/document/`. Capture uses the project read and registry
+contracts. The code-query adapter layers open-document snapshots on the
+application query contract.
 
 The executable host supplies `WorkspaceReadSourceFactory` for project opening.
 Its capture returns one fresh workspace identity and retained registry/world

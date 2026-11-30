@@ -587,6 +587,19 @@ production target. `cmake/HoroTargetBoundaries.cmake` materializes a separate
 include view under `build/target-includes/<target>/public` and places only the
 owning target's registered headers in that view.
 
+Each build-tree entry forwards to one registered source header. The compiler
+records the source header in its dependency graph, so changing its contents
+rebuilds affected translation units without regenerating CMake. Public Horo
+headers use qualified `Horo/...` includes for other Horo contracts so they
+resolve through the declared dependency views.
+
+The build checks header membership with one candidate scan per root or
+directory and filters the results to the supported suffixes. Navigation bake
+provenance uses the same suffix filter for private implementation headers.
+
+Exact, non-installed internal include views use the same forwarding helper.
+SDK exports and packaged headers retain their source contents.
+
 Production targets publish their own view with a build interface. Their declared
 `PUBLIC` dependencies publish additional views transitively. Production usage
 requirements must not contain the repository-wide `include/` or `src/` roots.
@@ -674,6 +687,10 @@ generated `HoroNavigationRuntimePublicHeaderConsumer` target.
 `HoroGui` currently exposes Dear ImGui types in several established public
 headers, so `HoroThirdParty::ImGui` remains a truthful public usage requirement.
 It may become private only after those signatures migrate to Horo-owned types.
+`HoroEditorGlobalDockContract` owns `Horo/Editor/IGlobalDockPane.h` and
+publishes its localization and ImGui dependencies. `HoroGui` exports the
+contract for existing consumers. Standalone pane implementations link the
+contract directly and its generated public-header consumer verifies the seam.
 `ProjectAssetImportCommitter` remains target-private behind an out-of-line
 `AssetImportModal` destructor; do not reintroduce its `src/` include in the public
 modal header.
@@ -898,13 +915,12 @@ provider-private authenticated binding outside this public target.
 
 ## XRA-001.2 Migration Notes
 
-`HoroEngine::XRApi` owns the public headers under `Horo/XR/` and depends
-publicly only on Foundation. Consumers of typed XR identities, capability evidence,
-contract versions, loader-preflight evidence, admission results, or error descriptors
-must link XRApi directly;
-linking Runtime, RenderApi, Platform, Input, or a future concrete XR backend does not
-implicitly publish this contract. Public-header consumer coverage compiles every XR
-header through the staged owner boundary.
+`HoroEngine::XRCoreApi` owns the typed XR identities, tracking, capability evidence,
+contract versions, loader-preflight evidence and error descriptors. It links Foundation.
+Consumers of these contracts can migrate their CMake dependency to XRCoreApi with the
+same source includes. XRApi links XRCoreApi publicly, so existing XRApi consumers
+retain their headers and symbols. Standalone header consumers compile both surfaces
+through their staged owner boundaries.
 
 There is no production XR caller to migrate. Future XRRuntime and XROpenXR targets
 must consume these Horo types without duplicating them, serializing process-local
@@ -913,9 +929,9 @@ names, or platform-native types through the public boundary.
 
 ## XRA-004.2 Migration Notes
 
-`HoroEngine::XRApi` additionally owns `Horo/XR/XRViewRenderPlan.h` and now declares
-`HoroEngine::RenderApi` as a narrow public dependency for canonical Horo texture format,
-usage, and extent values. XR producers replace fixed eye arrays and native swapchain
+`HoroEngine::XRApi` owns view render plans, multiview scene extraction and light
+projection. It links `HoroEngine::RenderApi` for canonical Horo render values.
+XR producers replace fixed eye arrays and native swapchain
 image values with one bounded `XRViewRenderPlan`; private bridges retain all native
 handles. Consumers must revalidate exact session, configuration, origin, and acquired
 image generations before Renderer use. There is no existing production XR rendering
@@ -1413,11 +1429,12 @@ through `HoroEngine::Physics`; direct consumers of authoring-only values should
 migrate to `HoroEngine::PhysicsModel`. Generated standalone public-header consumers
 cover the new owner as well as the unchanged RuntimeScene and Physics boundaries.
 
-`SceneIdentity.h` moves the scene, revision, and object identities into the base
-`HoroEngine::Runtime` owner so PhysicsModel can name explicit authored body endpoints
-without introducing a RuntimeScene-to-Physics dependency cycle. The types and their
-representation are unchanged; existing RuntimeScene callers require no source
-migration.
+`HoroEngine::SceneIdentity` owns the stable runtime scene identities and the
+authored document's `Horo/Scene/SceneObjectId.h`. Physics can name authored body
+endpoints through the runtime identity header. Selection and immersive authoring
+can include only the document identity header. Existing consumers of
+`SceneSourceModel.h` still receive the same `SceneSource::SceneObjectId` definition.
+Both headers are compiled independently by `HoroSceneIdentityPublicHeaderConsumer`.
 
 ## Runtime Save Participant Ordering Boundary
 

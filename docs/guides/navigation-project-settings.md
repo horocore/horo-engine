@@ -115,6 +115,14 @@ GameModule vtables/layout remain unchanged at SDK 21. No SDK epoch is invented.
 
 ## Validation scope
 
+The in-tree target `HoroEngine::EditorNavigationSettingsWorkflow` owns
+`Horo/Editor/NavigationSettingsWorkflow.h`. Headless tools can link that target
+directly or use `HoroEditorCore::NavigationSettingsWorkflow` from the installed
+Editor Core SDK. The `NavMeshAssetType.h` contract is available through
+`HoroEngine::AssetCatalog` alongside the authored asset registry.
+Run `python scripts/dev.py test --module editor-core -R NavigationSettingsWorkflow`
+to verify the workflow with the standalone Editor Core build.
+
 `HoroNavigationProjectSettingsTests` covers exact reference review, two-owner
 repair and grouped replay, every observed allocation-failure position, late owner
 failure, weak lifetime/reload fences, real native policy CAS and durability

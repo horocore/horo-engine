@@ -38,9 +38,9 @@ add_executable(HoroModuleScriptProductHostTests
 # Explicit test-only forwarders expose the controller and source language contracts.
 set(controller_headers "${CMAKE_CURRENT_BINARY_DIR}/module-script-controller-headers")
 foreach(header IN ITEMS editor/gameplay/EditorPlaySessionController.h
-        editor/document/RuntimeSceneConversion.h editor/document/SceneDocument.h
+        editor/document/RuntimeSceneConversion.h editor/core/document/SceneDocument.h
         editor/gameplay/ProjectGameplayRegistry.h
-        editor/document/SceneDocumentPersistence.h editor/document/SceneFileWatchService.h
+        editor/core/document/SceneDocumentPersistence.h editor/core/document/SceneFileWatchService.h
         editor/source_editor/HoroScriptModuleLanguage.h editor/language/LspResultProjection.h)
     file(CONFIGURE OUTPUT "${controller_headers}/${header}"
         CONTENT "#include \"${PROJECT_SOURCE_DIR}/src/${header}\"\n" @ONLY)

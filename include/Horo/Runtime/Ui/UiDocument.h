@@ -8,6 +8,7 @@
 
 #include "Horo/Assets/AssetId.h"
 #include "Horo/Runtime/Ui/UiAssetDependency.h"
+#include "Horo/Runtime/Ui/UiCanvasAssetReference.h"
 #include "Horo/Runtime/Ui/UiCanvasSpace.h"
 #include "Horo/Runtime/Ui/UiElementPresentation.h"
 #include "Horo/Runtime/Ui/UiLocalization.h"
@@ -24,9 +25,6 @@
 #include <vector>
 
 namespace Horo::Runtime::Ui {
-    /** @brief Registry type of a cooked Runtime UI document referenced by an authored Scene. */
-    inline constexpr std::string_view UiDocumentAssetTypeName = "runtime.ui.document";
-
     /** @brief Maximum canvas descriptors admitted by one authored document. */
     inline constexpr std::size_t MaximumUiDocumentCanvases = 64;
     /** @brief Maximum canonical asset dependencies admitted by one authored document. */
@@ -321,21 +319,6 @@ namespace Horo::Runtime::Ui {
         std::vector<UiDocumentPresentationProfiles> profiles_; /**< Canonical bounded alternatives; empty is neutral base. */
         std::vector<std::uint8_t> payload_;                    /**< Deterministic owned cooked bytes. */
     };
-
-    /** @brief Stable scene/component reference to one canvas asset and expected authored identity. */
-    struct UiCanvasAssetReference final {
-        Assets::AssetId asset;              /**< Asset containing the cooked document. */
-        UiDocumentId document;              /**< Expected stable document identity. */
-        UiCanvasId canvas;                  /**< Canvas selected inside the document. */
-        UiDocumentRevision minimumRevision; /**< Oldest authored revision accepted by the scene. */
-        /** @brief Compares serialized reference evidence. @return Structural ordering and equality. */
-        [[nodiscard]] auto operator<=>(const UiCanvasAssetReference &) const noexcept = default;
-    };
-
-    /** @brief Validates a serialized scene/component canvas reference. @param reference Reference to inspect.
-     * @return Success or a typed reference error.
-     */
-    [[nodiscard]] Result<void> ValidateUiCanvasAssetReference(const UiCanvasAssetReference &reference);
 
     /** @brief Explicit lifecycle of a mutable runtime instance. */
     enum class UiRuntimeInstanceState : std::uint8_t {

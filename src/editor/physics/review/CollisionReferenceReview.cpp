@@ -1,5 +1,7 @@
 #include "../CollisionProjectSettingsSessionState.h"
 
+#include "Horo/Scene/SceneSource.h"
+
 #include <algorithm>
 #include <array>
 #include <cstddef>

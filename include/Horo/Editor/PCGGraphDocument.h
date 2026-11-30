@@ -5,12 +5,19 @@
 #include "Horo/Assets/AssetId.h"
 #include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/Editor/EditorSurfaceIdentity.h"
-#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Editor/SemanticDocumentHistory.h"
 #include "Horo/PCG/PCGGraphAsset.h"
 #include "Horo/PCG/PCGNodeCatalog.h"
 
+#include <memory>
+
+namespace Horo {
+    class DurableFileSystem;
+}
+
 namespace Horo::Editor {
+    class ProjectMutationCoordinator;
+
     /** @brief Closed zero-mutation command/lifecycle rejection vocabulary. */
     enum class PCGDocumentCommandFailureReason : std::uint8_t {
         Invalid,

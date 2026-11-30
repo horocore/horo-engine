@@ -1,7 +1,7 @@
 #include "SourceEditorSession.h"
 
 #include "SourceReviewOverlay.h"
-#include "editor/language/LspResultProjection.h"
+#include "editor/language/LanguageResult.h"
 
 #include <algorithm>
 

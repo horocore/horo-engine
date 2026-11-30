@@ -5,8 +5,9 @@
  * @brief Shared fixtures for scene persistence contract tests.
  */
 
-#include "editor/document/SceneDocumentPersistence.h"
-#include "editor/document/SceneFileWatchService.h"
+#include "Horo/Foundation/Platform.h"
+#include "editor/core/document/SceneDocumentPersistence.h"
+#include "editor/core/document/SceneFileWatchService.h"
 
 #include <cstddef>
 #include <cstdint>

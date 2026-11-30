@@ -1,6 +1,6 @@
 #include "Horo/Editor/PartitionedWorldWorkspace.h"
 #include "Horo/Scene/SceneSource.h"
-#include "editor/document/SceneDocument.h"
+#include "editor/core/document/SceneDocument.h"
 
 #include <algorithm>
 

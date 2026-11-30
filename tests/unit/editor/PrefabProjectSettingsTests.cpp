@@ -1,4 +1,5 @@
 #include "PrefabSettingsTestSupport.h"
+#include "Horo/Editor/ProjectMutation.h"
 
 #include <thread>
 #include <type_traits>

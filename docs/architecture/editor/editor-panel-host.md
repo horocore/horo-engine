@@ -1141,6 +1141,22 @@ through `EditorHistory`.
 
 ## Layout Persistence
 
+`HoroEngine::EditorWorkspaceLayout` owns the layout tree, panel host, activity-bar
+layout, codec and durable file publication. It uses the workspace identity contract and receives
+the filesystem authority from its caller. Editor services publish the layout
+target to existing callers. Layout validation and persistence tests can build
+independently of Scene, extension discovery and GUI composition.
+
+The GUI composes two additional workspace modules. The build-only splitter
+target depends on Input for pointer capture. Panel registration and attach/detach
+ordering belong to `HoroEngine::EditorWorkspacePanelRegistry`, which depends on
+`HoroEngine::EditorWorkspacePanelContract`. Panel hosts can link the registry
+directly. The panel interface needs localization and a dock identity. Use
+`Horo/Editor/WorkspacePanelContext.h` in code that constructs the attachment
+context or reads its capabilities. The panel interface forward declares that
+context, so registration and panel declarations remain independent of changes
+to the host's project and agent capabilities.
+
 The panel host persists only the layout slice of workspace state:
 
 - the versioned layout tree

@@ -1,4 +1,4 @@
-#include "editor/renderer/EditorViewportScene.h"
+#include "editor/renderer/EditorViewportProjection.h"
 #include "editor/screens/workspace/panels/viewport/gizmo/TransformGizmoGeometry.h"
 #include "editor/screens/workspace/panels/viewport/gizmo/TransformGizmoMath.h"
 

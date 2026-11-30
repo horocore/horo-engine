@@ -43,8 +43,6 @@ namespace Horo::Application::Internal {
             Bundle,
             Help,
             McpServe,
-            WorkspaceScene,
-            WorkspacePropose,
             Unknown
         };
 
@@ -53,10 +51,6 @@ namespace Horo::Application::Internal {
             using enum HostCommand;
             if (path.segments == std::vector<std::string>{"mcp", "serve"})
                 return McpServe;
-            if (path.segments == std::vector<std::string>{"workspace", "scene"})
-                return WorkspaceScene;
-            if (path.segments == std::vector<std::string>{"workspace", "propose"})
-                return WorkspacePropose;
             if (path.segments == std::vector<std::string>{"observability", "smoke"})
                 return Smoke;
             if (path.segments == std::vector<std::string>{"diagnostics", "bundle"})
@@ -82,10 +76,6 @@ namespace Horo::Application::Internal {
                     return "horo.cli.help";
                 case McpServe:
                     return "horo.cli.mcp-service";
-                case WorkspaceScene:
-                    return "horo.cli.workspace-scene";
-                case WorkspacePropose:
-                    return "horo.cli.workspace-proposal";
                 case Unknown:
                     return "horo.cli.invocation";
             }
@@ -119,10 +109,6 @@ namespace Horo::Application::Internal {
                         return BundleResult(request, context);
                     case McpServe:
                         return Serve(request, context);
-                    case WorkspaceScene:
-                    case WorkspacePropose:
-                        return RunWorkspaceLiveCommand(request, context, command_ == WorkspacePropose);
-
                     case Unknown:
                         return Result<Cli::CliCommandResult>::Failure(MakeError(Cli::CliErrors::CommandUnavailable));
                 }
@@ -222,21 +208,6 @@ namespace Horo::Application::Internal {
             descriptor.stdinPolicy = Cli::CliStdinPolicy::BinaryStream;
         }
 
-        /** @brief Describes one explicit live Workspace action without resolving a project path. */
-        void ConfigureWorkspaceDescriptor(Cli::CliCommandDescriptor &descriptor, const bool propose) {
-            descriptor.summary = propose ? "Send a scene proposal to an open Editor for review."
-                                         : "Read the open Editor's current authored scene, including unsaved state.";
-            descriptor.timeout = {.defaultMilliseconds = 120'000, .maximumMilliseconds = 120'000};
-            descriptor.sideEffects = propose ? Cli::CliSideEffectPolicy::MutatesState : Cli::CliSideEffectPolicy::ReadsState;
-            descriptor.options.push_back({.name = "session",
-                                          .summary = "Session ID displayed by the Editor MCP Commands panel.",
-                                          .valueKind = Cli::CliOptionValueKind::String,
-                                          .required = true});
-            descriptor.options.push_back({.name = "arguments",
-                                          .summary = "JSON arguments for the Scene query or proposal.",
-                                          .valueKind = Cli::CliOptionValueKind::String,
-                                          .required = propose});
-        }
     }  // namespace
 
     /** @copydoc EmitHostObservabilitySmoke */
@@ -260,9 +231,7 @@ namespace Horo::Application::Internal {
                                                          {{"host", "help"}},
                                                          {{"observability", "smoke"}},
                                                          {{"diagnostics", "bundle"}},
-                                                         {{"mcp", "serve"}},
-                                                         {{"workspace", "scene"}},
-                                                         {{"workspace", "propose"}}}) {
+                                                         {{"mcp", "serve"}}}) {
             CliCommandDescriptor descriptor;
             descriptor.path = path;
             descriptor.summary = "Run the declared headless host operation.";
@@ -282,8 +251,6 @@ namespace Horo::Application::Internal {
             if (SelectCommand(path) == HostCommand::McpServe) {
                 ConfigureMcpDescriptor(descriptor);
             }
-            if (SelectCommand(path) == HostCommand::WorkspaceScene || SelectCommand(path) == HostCommand::WorkspacePropose)
-                ConfigureWorkspaceDescriptor(descriptor, SelectCommand(path) == HostCommand::WorkspacePropose);
             if (SelectCommand(path) == HostCommand::Bundle) {
                 descriptor.sideEffects = CliSideEffectPolicy::WritesFiles;
                 descriptor.options.push_back({.name = "output-path",
@@ -293,6 +260,8 @@ namespace Horo::Application::Internal {
             }
             descriptors.push_back(std::move(descriptor));
         }
+        for (auto &descriptor : DescribeWorkspaceLiveCommands())
+            descriptors.push_back(std::move(descriptor));
         descriptors.push_back(DescribeExtensionScriptCommand());
         descriptors.push_back(DescribeModuleScriptCommand());
         auto packages = Cli::DescribePackageCommands();
@@ -317,6 +286,10 @@ namespace Horo::Application::Internal {
                                                                         PackageCliHost *packages, NavigationCliHost *navigation) {
         std::vector<Cli::CliCommandAdapterRegistration> adapters;
         for (const auto &descriptor : descriptors) {
+            if (auto workspace = BindWorkspaceLiveCommand(descriptor)) {
+                adapters.push_back(std::move(*workspace));
+                continue;
+            }
             if (SelectCommand(descriptor.path) == HostCommand::Unknown)
                 continue;
             adapters.push_back({.adapter = std::make_unique<HostCommandAdapter>(descriptor, session, help, packages, navigation),

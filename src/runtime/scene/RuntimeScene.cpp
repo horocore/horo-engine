@@ -1,6 +1,7 @@
 #include "Horo/Runtime/Scene/RuntimeScene.h"
 
 #include "Horo/Assets/AssetProvider.h"
+#include "Horo/Vfx/VfxWorld.h"
 #include "RuntimeSceneCommandApplier.h"
 #include "RuntimeSceneErrors.h"
 

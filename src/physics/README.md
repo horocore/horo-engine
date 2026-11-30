@@ -21,4 +21,12 @@ restore, follow [scene state](scene_state/) into the [physics state formats](sta
 
 The [runtime Physics tests](../../tests/unit/runtime/physics/) cover lifecycle, cooking, queries, and restore.
 
+The `physics-collision` profile builds portable collision cooking, artifact validation,
+and the shape cache. The profile runs geometry and model tests without Jolt.
+
+```bash
+python scripts/dev.py build --module physics-collision
+python scripts/dev.py test --module physics-collision
+```
+
 [Public headers](../../include/Horo/Physics/) · [Architecture](../../docs/architecture/runtime/physics-architecture.md)

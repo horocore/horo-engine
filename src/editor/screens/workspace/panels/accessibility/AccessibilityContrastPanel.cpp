@@ -2,6 +2,8 @@
 
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Editor/EditorUiComponents.h"
+#include "Horo/Editor/WorkspacePanelContext.h"
+#include "Horo/Editor/EditorGuiContext.h"
 #include "editor/renderer/EditorViewportRenderer.h"
 
 #include <algorithm>

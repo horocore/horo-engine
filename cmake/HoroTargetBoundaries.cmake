@@ -1,10 +1,19 @@
 include_guard(GLOBAL)
 
 include(GNUInstallDirs)
+include("${CMAKE_CURRENT_LIST_DIR}/HoroHeaderPaths.cmake")
 
 set(HORO_TARGET_INCLUDE_ROOT "${CMAKE_BINARY_DIR}/target-includes" CACHE INTERNAL
     "Per-target build-tree include views")
-set(HORO_PUBLIC_HEADER_EXTENSIONS h hh hpp hxx inl ipp tpp)
+
+# Stage an include name while leaving source-content dependencies to the compiler.
+function(horo_forward_build_header source_header output_header)
+    if(NOT IS_ABSOLUTE "${source_header}" OR NOT EXISTS "${source_header}")
+        message(FATAL_ERROR "Build header source must be an existing absolute path: ${source_header}")
+    endif()
+    file(CONFIGURE OUTPUT "${output_header}"
+        CONTENT "#pragma once\n#include \"@source_header@\"\n" @ONLY)
+endfunction()
 
 function(horo_configure_target_header_boundary target)
     cmake_parse_arguments(ARG "" "" "PUBLIC_HEADERS" ${ARGN})
@@ -15,7 +24,7 @@ function(horo_configure_target_header_boundary target)
     # Ownership is configuration-independent. Optional targets still own their
     # contracts when a headless or backend-limited profile omits the target.
     foreach(header IN LISTS ARG_PUBLIC_HEADERS)
-        if(NOT header MATCHES "^Horo/.+\\.(h|hh|hpp|hxx|inl|ipp|tpp)$")
+        if(NOT header MATCHES "${HORO_REGISTERED_HEADER_REGEX}")
             message(FATAL_ERROR
                 "Public header '${header}' for ${target} must be relative to include/ and use a supported header extension")
         endif()
@@ -70,11 +79,8 @@ function(horo_configure_target_header_boundary target)
     # build directory is reused; leaving the old staged file would let
     # include-order shadow the current owning target's header. Preserve current
     # staged files so a reconfigure does not force an unnecessary rebuild.
-    set(staged_header_patterns)
-    foreach(extension IN LISTS HORO_PUBLIC_HEADER_EXTENSIONS)
-        list(APPEND staged_header_patterns "${stage_root}/*.${extension}")
-    endforeach()
-    file(GLOB_RECURSE staged_headers RELATIVE "${stage_root}" ${staged_header_patterns})
+    file(GLOB_RECURSE staged_headers RELATIVE "${stage_root}" "${stage_root}/${HORO_HEADER_CANDIDATE_GLOB}")
+    list(FILTER staged_headers INCLUDE REGEX "${HORO_HEADER_SUFFIX_REGEX}")
     foreach(staged_header IN LISTS staged_headers)
         list(FIND ARG_PUBLIC_HEADERS "${staged_header}" owned_header_index)
         if(owned_header_index EQUAL -1)
@@ -83,13 +89,7 @@ function(horo_configure_target_header_boundary target)
     endforeach()
 
     foreach(header IN LISTS ARG_PUBLIC_HEADERS)
-        get_filename_component(header_directory "${stage_root}/${header}" DIRECTORY)
-        file(MAKE_DIRECTORY "${header_directory}")
-        configure_file(
-            "${PROJECT_SOURCE_DIR}/include/${header}"
-            "${stage_root}/${header}"
-            COPYONLY
-        )
+        horo_forward_build_header("${PROJECT_SOURCE_DIR}/include/${header}" "${stage_root}/${header}")
     endforeach()
 
     if(target_type STREQUAL "INTERFACE_LIBRARY")
@@ -107,15 +107,11 @@ function(horo_configure_target_header_boundary target)
 endfunction()
 
 function(horo_verify_public_header_inventory)
-    set(repository_header_globs)
-    foreach(extension IN LISTS HORO_PUBLIC_HEADER_EXTENSIONS)
-        list(APPEND repository_header_globs
-            "${PROJECT_SOURCE_DIR}/include/Horo/*.${extension}")
-    endforeach()
     file(GLOB_RECURSE repository_headers
         CONFIGURE_DEPENDS
         RELATIVE "${PROJECT_SOURCE_DIR}/include"
-        ${repository_header_globs})
+        "${PROJECT_SOURCE_DIR}/include/Horo/${HORO_HEADER_CANDIDATE_GLOB}")
+    list(FILTER repository_headers INCLUDE REGEX "${HORO_HEADER_SUFFIX_REGEX}")
 
     set(unowned_headers)
     foreach(header IN LISTS repository_headers)

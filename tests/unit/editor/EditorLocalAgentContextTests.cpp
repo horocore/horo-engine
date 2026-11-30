@@ -1,4 +1,4 @@
-#include "../../../apps/HoroEditor/app/EditorLocalAgentContext.h"
+#include "EditorLocalAgentContext.h"
 #include "../../support/SourceDocumentTestProject.h"
 #include "Horo/Platform/NativeProjectReadFiles.h"
 #include "McpAuthorizationTestSupport.h"

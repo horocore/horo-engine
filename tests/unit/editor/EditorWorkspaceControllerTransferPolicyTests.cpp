@@ -1,4 +1,6 @@
 #include "EditorWorkspaceControllerPolicyTestSupport.h"
+#include "Horo/Foundation/Platform.h"
+#include "Horo/Editor/ProjectMutation.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>

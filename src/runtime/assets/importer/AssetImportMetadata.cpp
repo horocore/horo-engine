@@ -4,7 +4,7 @@
 
 #include "Horo/Assets/AssetImportMetadata.h"
 
-#include "../AssetErrors.h"
+#include <AssetErrors.h>
 #include "Horo/Foundation/Sha256.h"
 
 #include <chrono>

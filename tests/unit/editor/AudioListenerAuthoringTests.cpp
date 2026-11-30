@@ -1,6 +1,6 @@
 #include "Horo/Scene/CookedSceneDefinition.h"
 #include "SceneDocumentTestSupport.h"
-#include "editor/project_model/EditorModelErrors.h"
+#include "editor/core/project_model/EditorModelErrors.h"
 
 #include <type_traits>
 

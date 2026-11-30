@@ -7,7 +7,8 @@
 #include "EditorSourceMcpTools.h"
 #include "EditorTestMcpTools.h"
 #include "Horo/Editor/EditorUiComponents.h"
-#include "Horo/Editor/IWorkspacePanel.h"
+#include "Horo/Editor/EditorGuiContext.h"
+#include "Horo/Editor/WorkspacePanelContext.h"
 #include "Horo/Mcp/McpInProcessAdapter.h"
 #include "Horo/Platform/SecureRandom.h"
 #include "Horo/Runtime/Input.h"
@@ -20,6 +21,17 @@
 #include <utility>
 
 namespace Horo::Editor {
+    /** @copydoc IWorkspacePanel::OnAttach */
+    void EditorMcpCommandPanel::OnAttach(PanelContext &context) {
+        Attach(context.projectIdentity, context.inputRouter);
+    }
+
+    /** @copydoc IWorkspacePanel::DrawPanel */
+    void EditorMcpCommandPanel::DrawPanel(const ImVec2 &, const ImVec2 &size, const EditorWorkspaceViewModel &,
+                                         EditorWorkspaceViewCommandData &, const EditorGuiContext &context) {
+        Draw(size, context.localization, context.theme.fonts);
+    }
+
     namespace {
         using Json = nlohmann::json;
         using Application::Internal::WorkspaceLivePipe;
@@ -84,10 +96,10 @@ namespace Horo::Editor {
                 return {};
             }
 
-            void OnAttach(PanelContext &context) override {
+            void Attach(const std::string_view project, Input::InputRouter *input) override {
                 OnDetach();
-                project_ = context.projectIdentity;
-                input_ = context.inputRouter;
+                project_ = project;
+                input_ = input;
             }
 
             void OnDetach() override {
@@ -96,7 +108,7 @@ namespace Horo::Editor {
                 input_ = nullptr;
             }
 
-            void OnPresentationHidden(EditorWorkspaceViewCommandData &) override {
+            void Hide() override {
                 inputFocus_.Reset();
                 if (!external_)
                     Decide(false);
@@ -121,14 +133,12 @@ namespace Horo::Editor {
                 draw->AddLine(point(0.53F, 0.61F), point(0.71F, 0.61F), color);
             }
 
-            void DrawPanel(const ImVec2 &, const ImVec2 &size, const EditorWorkspaceViewModel &, EditorWorkspaceViewCommandData &,
-                           const EditorGuiContext &context) override {
+            void Draw(const ImVec2 &size, const ILocalizationService &locale, const Theme::Fonts &fonts) override {
                 ImGui::BeginChild("##McpCommands", size, false, ImGuiWindowFlags_NoSavedSettings);
-                const auto &locale = context.localization;
                 ImGui::TextUnformatted(LocalizedText(locale, "project").c_str());
-                Describe(context, project_);
+                Describe(fonts, project_);
                 if (client_) {
-                    DrawSession(context);
+                    DrawSession(locale, fonts);
                 } else {
                     for (const auto &pack : Packs)
                         if (Button(locale, pack.label, !project_.empty()))
@@ -137,16 +147,16 @@ namespace Horo::Editor {
                         OpenExternal();
                 }
                 if (message_)
-                    Describe(context, LocalizedText(locale, message_));
+                    Describe(fonts, LocalizedText(locale, message_));
                 if (!result_.empty())
-                    Describe(context, result_);
+                    Describe(fonts, result_);
                 ImGui::EndChild();
             }
 
         private:
             /** @brief Presents locale-independent protocol values without format-string interpretation. */
-            static void Describe(const EditorGuiContext &context, const std::string &text) {
-                Ui::WrappedText(ImGui::GetContentRegionAvail().x, text, Theme::Text(), context.theme.fonts);
+            static void Describe(const Theme::Fonts &fonts, const std::string &text) {
+                Ui::WrappedText(ImGui::GetContentRegionAvail().x, text, Theme::Text(), fonts);
             }
 
             /** @brief Draws a stable, translated action using the shared editor control. */
@@ -216,15 +226,14 @@ namespace Horo::Editor {
             }
 
             /** @brief Renders either the exact pending request or the editable command draft. */
-            void DrawSession(const EditorGuiContext &context) {
-                const auto &locale = context.localization;
+            void DrawSession(const ILocalizationService &locale, const Theme::Fonts &fonts) {
                 if (Button(locale, "close")) {
                     CloseClient();
                     return;
                 }
                 if (review_) {
-                    Describe(context, LocalizedText(locale, "approve_hint"));
-                    Describe(context, review_->request.params.dump());
+                    Describe(fonts, LocalizedText(locale, "approve_hint"));
+                    Describe(fonts, review_->request.params.dump());
                     if (Button(locale, "approve")) {
                         Decide(true);
                     } else if (Button(locale, "deny")) {
@@ -233,8 +242,8 @@ namespace Horo::Editor {
                     return;
                 }
                 if (external_) {
-                    Describe(context, LocalizedText(locale, "live_workspace_session"));
-                    Describe(context, address_);
+                    Describe(fonts, LocalizedText(locale, "live_workspace_session"));
+                    Describe(fonts, address_);
                     if (Button(locale, "copy_live_workspace_session"))
                         ImGui::SetClipboardText(address_.c_str());
                     return;
@@ -243,16 +252,15 @@ namespace Horo::Editor {
                     if (Ui::Button({.label = tool.c_str(), .style = {.width = Ui::StyleWidth::FillAvailable}}))
                         selected_ = tool;
                 if (!selected_.empty()) {
-                    Describe(context, selected_);
-                    DrawArguments(context);
+                    Describe(fonts, selected_);
+                    DrawArguments(locale, fonts);
                 }
             }
 
             /** @brief Captures bounded JSON and holds the text keyboard context only while the widget is active. */
-            void DrawArguments(const EditorGuiContext &context) {
-                const auto &locale = context.localization;
+            void DrawArguments(const ILocalizationService &locale, const Theme::Fonts &fonts) {
                 ImGui::TextUnformatted(LocalizedText(locale, "arguments").c_str());
-                static_cast<void>(Ui::InputTextControl("##CommandArguments", arguments_, 4096, context.theme.fonts));
+                static_cast<void>(Ui::InputTextControl("##CommandArguments", arguments_, 4096, fonts));
                 if (!ImGui::IsItemActive())
                     inputFocus_.Reset();
                 else if (input_ && !inputFocus_.IsActive())
@@ -370,19 +378,12 @@ namespace Horo::Editor {
                     return;
                 }
                 externalPhase_ = ExternalPhase::InFlight;
-                auto message = Application::Internal::ParseWorkspaceLivePacket(*packet.Value());
-                if (!message.is_object() || message.size() != 2 || !message.contains("tool") || !message.at("tool").is_string() ||
-                    !message.contains("arguments") || !message.at("arguments").is_object()) {
+                auto message = Application::Internal::DecodeWorkspaceLiveRequest(*packet.Value());
+                if (!message) {
                     ReplyToExternal(false);
                     return;
                 }
-                const auto &tool = message.at("tool").get_ref<const std::string &>();
-                using namespace Application::Internal;
-                if (tool != WorkspaceReadTool && tool != WorkspaceProposeTool) {
-                    ReplyToExternal(false);
-                    return;
-                }
-                BeginRequest(tool, std::move(message.at("arguments")));
+                BeginRequest(message->tool, std::move(message->arguments));
             }
 
             /** @brief Drops rejected or disconnected peers without retiring the GUI workspace. */
@@ -401,9 +402,9 @@ namespace Horo::Editor {
             void ReplyToExternal(const bool succeeded, const Json &result = {}) {
                 if (!external_ || externalPhase_ != ExternalPhase::InFlight)
                     return;
-                const auto reply = succeeded ? Json{{"result", result}} : Json{{"error", "request_rejected"}};
+                const auto reply = Application::Internal::EncodeWorkspaceLiveReply(succeeded, result);
                 externalPhase_ = ExternalPhase::Replied;
-                if (external_->Send(reply.dump()).HasError()) {
+                if (external_->Send(reply).HasError()) {
                     external_->DropPeer();
                     externalPhase_ = ExternalPhase::Waiting;
                 }

@@ -1,9 +1,8 @@
-#include "Horo/Editor/EditorModalHost.h"
 #include "Horo/Editor/GuiLiveReload.h"
 
 #include <catch2/catch_test_macros.hpp>
-#include <stdexcept>
 #include <string>
+#include <utility>
 
 namespace {
     using namespace Horo::Editor;
@@ -88,54 +87,6 @@ namespace {
             }>::Bind(signature);
         }
     };
-
-    struct Modal : EditorModal {
-        Modal() : EditorModal("test.GuiLiveReloadModal") {}
-
-        bool fail{};
-        int calls{};
-
-        ModalId Id() const override {
-            return ModalId{1};
-        }
-
-        ModalPresentation Presentation() const override {
-            return {};
-        }
-
-        ModalClosePolicy ClosePolicy() const override {
-            return {};
-        }
-
-        Horo::Result<void> OnOpen(EditorModalContext &) override {
-            return Horo::Result<void>::Success();
-        }
-
-        CloseDecision CanClose(ModalCloseReason) override {
-            return CloseDecision::Allow;
-        }
-
-        ModalFrameResult Draw() override {
-            ++calls;
-            if (fail)
-                throw std::runtime_error("deliberate draw failure");
-            return ModalFrameResult::None();
-        }
-    };
-
-    struct ModalRegistry : GuiLive::IRegistry {
-        GuiLive::Binding Find(GuiLive::Id route, GuiLive::Id signature) const noexcept override {
-            if (route != GuiLive::TypeId(typeid(Modal)))
-                return {};
-            return GuiLive::Adapter<GuiLive::MethodSignature<&EditorModal::Draw>, [](EditorModal &base) {
-                auto &modal = static_cast<Modal &>(base);
-                modal.calls += 10;
-                if (modal.fail)
-                    throw std::runtime_error("deliberate replacement failure");
-                return ModalFrameResult::None();
-            }>::Bind(signature);
-        }
-    };
 }  // namespace
 
 TEST_CASE("Member GUI adapters bypass the original object's virtual table", "[editor][live-ui][unit]") {
@@ -151,26 +102,6 @@ TEST_CASE("Member GUI adapters bypass the original object's virtual table", "[ed
     Owner &other = unregistered;
     GuiLive::InvokeVirtual<&Owner::Draw>(&registry, other, result);
     REQUIRE(result == 301);
-}
-
-TEST_CASE("Modal host dispatches replacements without storing a registry on a modal", "[editor][live-ui][unit]") {
-    EditorDataBus events;
-    Horo::Input::InputRouter input;
-    EditorModalHost host{events, input};
-    ModalRegistry registry;
-    auto owned = std::make_unique<Modal>();
-    auto *modal = owned.get();
-    REQUIRE(host.OpenRoot(std::move(owned)).HasValue());
-    host.Draw(&registry);
-    REQUIRE(modal->calls == 10);
-    host.Draw();
-    REQUIRE(modal->calls == 11);
-    modal->fail = true;
-    REQUIRE_THROWS_AS(host.Draw(&registry), std::runtime_error);
-    REQUIRE(modal->calls == 21);
-    modal->fail = false;
-    host.Draw();
-    REQUIRE(modal->calls == 22);
 }
 
 namespace {

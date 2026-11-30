@@ -12,6 +12,10 @@ for editor and game runtimes.
 - Simulation advances with a fixed timestep; presentation uses variable frame
   time and interpolation.
 - Frame phases and mutation boundaries are explicit.
+- Hosts that only need scheduling, dispatch evidence, or lifecycle use
+  `HoroEngine::RuntimeFrame`. Hosts that compose Save can keep linking
+  `HoroEngine::Runtime`, which also exposes the frame target. Existing header
+  names stay valid.
 - Editor mode and play mode use the same runtime services but separate
   authoritative scene state.
 - Scene transitions occur through state machines, never by replacing live state

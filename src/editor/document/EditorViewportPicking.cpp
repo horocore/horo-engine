@@ -1,41 +1,58 @@
 #include "editor/document/EditorViewportPicking.h"
-
-#include "EditorRenderExtractionErrors.h"
+#include "editor/renderer/EditorViewportProjection.h"
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
-#include <string>
-#include <utility>
 
 namespace Horo::Editor {
     namespace {
-        [[nodiscard]] Error MakePickingError(const ErrorCodeDescriptor &descriptor, std::string message) {
-            return MakeError(descriptor, std::move(message));
-        }
+        const ErrorDomainId ViewportPickingDomain{"horo.editor.viewport_picking"};
+        const ErrorCodeDescriptor InvalidIdentity{.domain = ViewportPickingDomain,
+                                                  .code = ErrorCode{"viewport_picking.invalid_identity"},
+                                                  .defaultSeverity = ErrorSeverity::Error,
+                                                  .summary = "Viewport picking identity data is invalid.",
+                                                  .remediationHint = "Rebuild the picking snapshot from valid scene identities.",
+                                                  .retryable = false,
+                                                  .userActionable = false};
+
+        const ErrorCodeDescriptor InvalidQuery{.domain = ViewportPickingDomain,
+                                               .code = ErrorCode{"viewport_picking.invalid_query"},
+                                               .defaultSeverity = ErrorSeverity::Error,
+                                               .summary = "Viewport picking query is invalid.",
+                                               .remediationHint = "Use normalized coordinates and a positive finite aspect ratio.",
+                                               .retryable = false,
+                                               .userActionable = true};
+
+        const ErrorCodeDescriptor InvalidScene{.domain = ViewportPickingDomain,
+                                               .code = ErrorCode{"viewport_picking.invalid_scene"},
+                                               .defaultSeverity = ErrorSeverity::Error,
+                                               .summary = "Viewport picking scene is invalid.",
+                                               .remediationHint = "Rebuild the viewport scene snapshot before picking.",
+                                               .retryable = false,
+                                               .userActionable = false};
     }  // namespace
 
     /** @copydoc PickEditorViewportScene */
-    Result<EditorViewportPickResult> PickEditorViewportScene(const EditorViewportSceneSnapshot &scene,
-                                                             const EditorViewportPickQuery &query) {
+    Result<EditorViewportPickResult> PickEditorViewportScene(const EditorViewportPickingView &view,
+                                                            const EditorViewportPickQuery &query) {
         if (!std::isfinite(query.normalizedX) || !std::isfinite(query.normalizedY) || !std::isfinite(query.aspect) ||
             query.normalizedX < 0.0F || query.normalizedX > 1.0F || query.normalizedY < 0.0F || query.normalizedY > 1.0F ||
             query.aspect <= 0.0F) {
             return Result<EditorViewportPickResult>::Failure(
-                MakePickingError(ViewportPickingErrors::InvalidQuery, "Viewport pick query is outside valid bounds."));
+                MakeError(InvalidQuery, "Viewport pick query is outside valid bounds."));
         }
-        if (!scene.View().IsValid() || scene.instances.size() != scene.instanceObjects.size() ||
-            (!scene.instancePickable.empty() && scene.instancePickable.size() != scene.instances.size())) {
+        const auto &scene = view.scene;
+        if (!scene.IsValid() || scene.instances.size() != view.objects.size() ||
+            (!view.pickable.empty() && view.pickable.size() != scene.instances.size())) {
             return Result<EditorViewportPickResult>::Failure(
-                MakePickingError(ViewportPickingErrors::InvalidScene,
-                                 "Viewport pick snapshot is invalid or has inconsistent identity data."));
+                MakeError(InvalidScene, "Viewport pick snapshot is invalid or has inconsistent identity data."));
         }
-        if (std::ranges::any_of(scene.instanceObjects, [](const SceneObjectId object) {
+        if (std::ranges::any_of(view.objects, [](const SceneSource::SceneObjectId object) {
             return !object.IsValid();
         })) {
             return Result<EditorViewportPickResult>::Failure(
-                MakePickingError(ViewportPickingErrors::InvalidIdentity,
-                                 "Viewport pick snapshot contains an invalid scene object identity."));
+                MakeError(InvalidIdentity, "Viewport pick snapshot contains an invalid scene object identity."));
         }
 
         const Result<Math::Ray> ray =
@@ -44,9 +61,9 @@ namespace Horo::Editor {
             return Result<EditorViewportPickResult>::Failure(ray.ErrorValue());
 
         float nearestDistance = std::numeric_limits<float>::max();
-        std::optional<SceneObjectId> nearestObject;
+        std::optional<SceneSource::SceneObjectId> nearestObject;
         for (std::size_t index = 0; index < scene.instances.size(); ++index) {
-            if (!scene.instancePickable.empty() && scene.instancePickable[index] == 0U)
+            if (!view.pickable.empty() && view.pickable[index] == 0U)
                 continue;
             const Result<Math::Aabb> worldBounds =
                 Math::TransformAabb(scene.instances[index].localBounds, scene.instances[index].localToWorld);
@@ -57,9 +74,9 @@ namespace Horo::Editor {
                 return Result<EditorViewportPickResult>::Failure(hit.ErrorValue());
             if (hit.Value().has_value() && hit.Value()->distance < nearestDistance) {
                 nearestDistance = hit.Value()->distance;
-                nearestObject = scene.instanceObjects[index];
+                nearestObject = view.objects[index];
             }
         }
-        return Result<EditorViewportPickResult>::Success({scene.runtimeSceneId, nearestObject});
+        return Result<EditorViewportPickResult>::Success({view.runtimeScene, nearestObject});
     }
 }  // namespace Horo::Editor

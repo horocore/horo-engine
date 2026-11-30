@@ -3,9 +3,14 @@
 #include "Horo/Assets/AssetId.h"
 #include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/Editor/EditorSurfaceIdentity.h"
-#include "Horo/Editor/ProjectMutation.h"
+
+namespace Horo {
+    class DurableFileSystem;
+}
 
 namespace Horo::Editor {
+    class ProjectMutationCoordinator;
+
     /** @brief Shared finite retention policy; no implicit canonical source replacement or eviction. */
     struct DocumentRecoveryLimits final {
         std::size_t maximumRecordBytes{8 * 1024 * 1024};

@@ -6,7 +6,6 @@
 
 #include "Horo/Assets/AssetId.h"
 #include "Horo/Editor/EditorMicrophoneMonitorSettings.h"
-#include "Horo/Editor/GuiLiveReload.h"
 
 #include <cstddef>
 #include <filesystem>
@@ -21,6 +20,10 @@ namespace Horo {
 
 namespace Horo::Input {
     class InputRouter;
+}
+
+namespace Horo::Editor::GuiLive {
+    class IRegistry;
 }
 
 namespace Horo::Editor::Theme {

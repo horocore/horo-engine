@@ -1,9 +1,12 @@
 #include "Horo/AI/AIErrors.h"
+
+#include "Horo/Foundation/Platform.h"
 #include "Horo/AI/EnvironmentQueryExecution.h"
 #include "Horo/AI/EnvironmentQueryGenerators.h"
 #include "Horo/AI/EnvironmentQueryPerception.h"
 #include "Horo/AI/EnvironmentQuerySourceCodec.h"
 #include "Horo/Assets/AssetSourcePublication.h"
+#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Editor/DocumentRecoveryService.h"
 #include "Horo/Scene/SceneSource.h"
 #include "OwnedTestDirectory.h"

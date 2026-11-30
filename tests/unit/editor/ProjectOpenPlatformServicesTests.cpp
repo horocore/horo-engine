@@ -1,4 +1,6 @@
 #include "../../support/project/ProjectOpenFixture.h"
+#include "Horo/Foundation/Platform.h"
+#include "Horo/Editor/ProjectMutation.h"
 
 using namespace Horo::Tests::ProjectOpen;
 

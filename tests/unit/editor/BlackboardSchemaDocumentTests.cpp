@@ -1,4 +1,6 @@
 #include "Horo/AI/DecisionPlanCodec.h"
+
+#include "Horo/Foundation/Platform.h"
 #include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/Editor/BlackboardSchemaDocument.h"

@@ -7,6 +7,7 @@ include(GNUInstallDirs)
 set(HORO_QUICKJS_REVISION "d7215b0ad3fc2c562e8317fd9bca058fd4863804")
 set(HORO_QUICKJS_ARCHIVE_SHA256 "a49defe70cbcae9226d9fac025af116e87ebae2440dcff1ca3c80b79e1cdef0b")
 FetchContent_Declare(horo_quickjs
+    BINARY_DIR "${CMAKE_BINARY_DIR}/_deps/horo_quickjs-build"
     URL "https://codeload.github.com/quickjs-ng/quickjs/tar.gz/${HORO_QUICKJS_REVISION}"
     URL_HASH "SHA256=${HORO_QUICKJS_ARCHIVE_SHA256}"
     DOWNLOAD_EXTRACT_TIMESTAMP TRUE

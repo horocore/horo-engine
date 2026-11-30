@@ -3,11 +3,17 @@
  * @brief Project-owned typed prefab settings workflow; presentation holds revocable weak borrows only.
  */
 #include "Horo/Application/PrefabProjectSettings.h"
-#include "Horo/Editor/ProjectMutation.h"
 
+#include <memory>
 #include <thread>
 
+namespace Horo {
+    class DurableFileSystem;
+}
+
 namespace Horo::Editor {
+    class ProjectMutationCoordinator;
+
     /** @brief Detached immutable projection of one exact draft/publication. */
     struct PrefabProjectSettingsView final {
         std::uint64_t revision{};

@@ -3,9 +3,9 @@
  * @brief Scene-owned prepared live CPU effects and their immutable extraction channel.
  */
 #include "Horo/Math/WorldCoordinate64.h"
-#include "Horo/Runtime/Render/RenderWorldSnapshot.h"
 #include "Horo/Vfx/CpuParticleBuffer.h"
 #include "Horo/Vfx/GpuParticleSimulator.h"
+#include "Horo/Vfx/VfxFrame.h"
 #include "Horo/Vfx/VfxSpawnPreparation.h"
 
 #include <thread>
@@ -17,12 +17,6 @@ namespace Horo::Vfx {
         struct VfxSpawnAsset;
         struct VfxSpawnInstance;
     }  // namespace Detail
-
-    /** @brief Host-projected preference for tagged particle output at the immutable extraction cutoff. */
-    enum class VfxFlashPolicy : std::uint8_t {
-        Present,
-        Suppress
-    };
 
     /** @brief Fixed cooked emitter binding realized before scene activation. */
     struct VfxEmitterPreparation final {
@@ -56,44 +50,6 @@ namespace Horo::Vfx {
         std::uint32_t processed{}, pending{}, rejected{};
     };
 
-    /** @brief Aggregate host-ledger reservation, shared across all effects in one scene.
-     * @details Draw credits reserve the worst permitted depth/color/shadow multiplicity per batch.
-     * The host subtracts ordinary scene draws before assigning this slice. No independent per-effect allowance exists.
-     */
-    struct VfxExtractionBudget final {
-        std::uint32_t maximumBatches{};
-        std::uint32_t maximumInstances{};
-        std::uint32_t maximumDrawCalls{};
-        std::uint32_t frameSlots{};
-        std::size_t maximumBytes{}; /**< Includes all prepared immutable frame payload copies. */
-    };
-    /** @brief Typed frame-hot outcome; failure/overrun builds no heap-backed diagnostic. */
-    enum class VfxExtractionStatus : std::uint8_t {
-        Complete,
-        BudgetExceeded,
-        FramesRetained,
-        InvalidFrame,
-        ThreadViolation,
-        InvalidParticleData,
-        ShutDown
-    };
-
-    /** @brief Full frame admission/omission evidence. A batch is never partially packed. */
-    struct VfxExtractionReport final {
-        VfxExtractionStatus status{VfxExtractionStatus::Complete};
-        std::uint32_t admittedBatches{};
-        std::uint32_t admittedInstances{};
-        std::uint32_t reservedDrawCalls{};
-        std::uint32_t omittedBatches{};
-        std::uint64_t omittedInstances{};
-        Render::VfxBatchId firstOmitted{};
-    };
-
-    /** @brief Retained immutable values plus non-allocating overload report. */
-    struct VfxExtractionOutcome final {
-        Render::RenderWorldSnapshot snapshot;
-        VfxExtractionReport report;
-    };
     class VfxWorld;
 
     /** @brief One bounded immutable frame ring; never submits graph work or mutates simulation. */

@@ -1,6 +1,6 @@
 #include "TerrainViewportProjection.h"
 
-#include "editor/renderer/EditorViewportScene.h"
+#include "editor/renderer/EditorViewportProjection.h"
 
 #include <algorithm>
 #include <cmath>

@@ -2,12 +2,17 @@
 
 /** @file ProjectMutation.h @brief Shared project mutation serialization contract. */
 
-#include "Horo/Foundation/ModuleDescriptor.h"
-#include "Horo/Foundation/Platform.h"
+#include "Horo/Foundation/Result.h"
 
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <string>
+
+namespace Horo {
+    class DurableFileSystem;
+    struct ModuleErrorDomainDescriptor;
+}
 
 namespace Horo::Editor {
     /** @brief Describes existing project-mutation errors without acquiring locks or changing project state.

@@ -1,6 +1,7 @@
 #pragma once
 #include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/IWorkspacePanel.h"
+#include "Horo/Runtime/Input.h"
 #include "navigation/NavigationInspectorSession.h"
 #include "add_component/AddComponentRegistry.h"
 #include "editor/screens/workspace/panels/inspector/edits/InspectorEditSession.h"

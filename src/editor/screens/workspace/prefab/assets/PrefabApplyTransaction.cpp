@@ -1,6 +1,8 @@
 #include "editor/screens/workspace/prefab/assets/PrefabApplyTransaction.h"
 
+#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Editor/DocumentRecoveryService.h"
+#include "Horo/Foundation/Platform.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "Horo/Foundation/Paths.h"
 #include "Horo/Foundation/Utf8.h"

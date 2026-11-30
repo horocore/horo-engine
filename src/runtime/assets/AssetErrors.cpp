@@ -1,4 +1,4 @@
-#include "AssetErrors.h"
+#include <AssetErrors.h>
 
 #include "Horo/Assets/AssetErrorDomain.h"
 #include "Horo/Assets/AssetRegistrySource.h"
@@ -7,16 +7,11 @@
 
 namespace Horo::Assets::AssetErrors {
     namespace {
-        const ErrorDomainId kDomain{"horo.asset"};
+        const ErrorDomainId kDomain{DomainName};
         constexpr auto kError = ErrorSeverity::Error;
         constexpr auto kWarning = ErrorSeverity::Warning;
     }  // namespace
 
-    const ErrorCodeDescriptor IdentityInvalid{kDomain, ErrorCode{"asset.identity.invalid"}, kError,
-                                              "Asset identity is not a canonical non-zero UUID.",
-                                              "Restore the committed identity or explicitly re-import the asset."};
-    const ErrorCodeDescriptor TypeInvalid{kDomain, ErrorCode{"asset.type.invalid"}, kError, "Asset type identity is invalid.",
-                                          "Use a canonical lowercase dotted type ID."};
     const ErrorCodeDescriptor SidecarMissing{kDomain, ErrorCode{"asset.registry.sidecar_missing"}, kWarning,
                                              "A supported source asset has no identity sidecar.",
                                              "Import the source asset before referencing it."};
@@ -100,7 +95,7 @@ namespace Horo::Assets::AssetErrors {
 
 namespace Horo::Assets::CookErrors {
     namespace {
-        const ErrorDomainId kCookDomain{"horo.asset"};
+        const ErrorDomainId kCookDomain{AssetErrors::DomainName};
         constexpr auto kCookError = ErrorSeverity::Error;
     }  // namespace
 
@@ -149,7 +144,7 @@ namespace Horo::Assets::CookErrors {
 
 namespace Horo::Assets::ImportErrors {
     namespace {
-        const ErrorDomainId kImportDomain{"horo.asset"};
+        const ErrorDomainId kImportDomain{AssetErrors::DomainName};
         constexpr auto kImportError = ErrorSeverity::Error;
     }  // namespace
 
@@ -174,7 +169,7 @@ namespace Horo::Assets::ImportErrors {
 }  // namespace Horo::Assets::ImportErrors
 
 namespace Horo::Assets::AssetRegistrySourceErrors {
-    const ErrorCodeDescriptor Deadline{ErrorDomainId{"horo.asset"}, ErrorCode{"asset.registry.deadline"}, ErrorSeverity::Error,
+    const ErrorCodeDescriptor Deadline{ErrorDomainId{AssetErrors::DomainName}, ErrorCode{"asset.registry.deadline"}, ErrorSeverity::Error,
                                        "The complete asset inventory operation exceeded its deadline.",
                                        "Retry with a current source and a host-approved finite inventory budget."};
 }

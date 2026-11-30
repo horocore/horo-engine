@@ -4,7 +4,7 @@
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/GuiScreenHost.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
-#include "editor/design_system/components/EditorUiLabelWrap.h"
+#include "editor/widgets/controls/EditorUiLabelWrap.h"
 
 #include <algorithm>
 #include <format>

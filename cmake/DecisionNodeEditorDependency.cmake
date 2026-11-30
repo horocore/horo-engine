@@ -2,6 +2,7 @@
 # configure upstream examples, which fetch a different Dear ImGui package.
 set(HORO_IMGUI_NODE_EDITOR_REVISION "1e0e494f1a86885eb332ca518543108ccd88d13e")
 FetchContent_Declare(imgui_node_editor
+    BINARY_DIR "${CMAKE_BINARY_DIR}/_deps/imgui_node_editor-build"
     URL https://codeload.github.com/thedmd/imgui-node-editor/tar.gz/${HORO_IMGUI_NODE_EDITOR_REVISION}
     URL_HASH SHA256=104f8863ad817029fd41042b3958d9fc5241a7bff6ecb6a30089d1d71944ed72
     SOURCE_SUBDIR horo_no_upstream_project

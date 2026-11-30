@@ -8,7 +8,7 @@
 #include "Horo/Prefab/PrefabSourceResolver.h"
 #include "Horo/Runtime/Scene/RuntimeSceneDefinition.h"
 #include "Horo/Scene/SceneRuntimeConversion.h"
-#include "editor/document/SceneDocument.h"
+#include "editor/core/document/SceneDocument.h"
 
 #include <optional>
 #include <vector>

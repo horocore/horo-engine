@@ -6,6 +6,7 @@
 #include "Horo/Assets/AssetId.h"
 #include "Horo/Foundation/CancellationToken.h"
 #include "Horo/Foundation/Platform.h"
+#include "Horo/Foundation/ProcessDataImport.h"
 #include "Horo/Foundation/Sha256.h"
 
 #include <optional>
@@ -16,7 +17,7 @@ namespace Horo::Assets {
         extern const ErrorCodeDescriptor InvalidPath;
         extern const ErrorCodeDescriptor ReadFailed;
         extern const ErrorCodeDescriptor Limit;
-        extern const ErrorCodeDescriptor Conflict;
+        extern HORO_ERROR_DESCRIPTOR_IMPORT const ErrorCodeDescriptor Conflict;
         extern const ErrorCodeDescriptor Authority;
         extern const ErrorCodeDescriptor Cancelled;
         extern const ErrorCodeDescriptor DurabilityUnconfirmed;

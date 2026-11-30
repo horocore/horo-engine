@@ -54,6 +54,11 @@ It is published only while the operator-enabled MCP Commands session is
 active. The terminal cannot approve a request or save the document through
 this route.
 
+`HoroWorkspaceLiveCliInternal` supplies the two command descriptors and their
+dispatcher adapters. The terminal host composes them with the other command
+families. `HoroWorkspaceLiveCliTests` exercises the real registry, parser and
+dispatcher independently of the complete terminal and Editor executables.
+
 Horo Engine partitions command-line and automation tasks across three dedicated
 composition roots:
 

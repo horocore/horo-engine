@@ -20,6 +20,11 @@
 #include <span>
 #include <vector>
 
+namespace Horo::Editor {
+    class ProjectMutationCoordinator;
+    class ProjectMutationLease;
+}
+
 namespace Horo::Application {
     /** @brief Player archive and its canonical per-artifact release manifest commitment. */
     struct PreparedPrefabReleaseContent final {

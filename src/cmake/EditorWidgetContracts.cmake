@@ -1,0 +1,4 @@
+include(runtime/ui/AccessibilityTargets.cmake)
+
+add_library(HoroEditorGuiLiveApi INTERFACE)
+target_compile_features(HoroEditorGuiLiveApi INTERFACE cxx_std_20)

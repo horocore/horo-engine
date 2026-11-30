@@ -6,6 +6,14 @@ This document defines the native gameplay module boundary: project-owned C++ mod
 
 ## Project Module
 
+The Editor project registry has its own build target under
+`src/editor/gameplay/`. The registry supplies native and script registrations,
+replication metadata and save bindings. Play owns session execution and save
+manager controls.
+The Play session and save retirement each have a target beside the registry.
+Retirement tests can build with the Play host contract and registry without
+bringing the session controller or the graphical Editor into their build.
+
 ```text
 MyGame/
   source/gameplay/

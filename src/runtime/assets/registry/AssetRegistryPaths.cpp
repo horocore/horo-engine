@@ -1,6 +1,6 @@
 #include "AssetRegistryPaths.h"
 
-#include "../AssetErrors.h"
+#include <AssetErrors.h>
 #include "Horo/Foundation/Utf8.h"
 
 #include <cctype>

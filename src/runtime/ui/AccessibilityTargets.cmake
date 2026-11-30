@@ -1,0 +1,3 @@
+add_library(HoroUiAccessibilityTypes INTERFACE)
+add_library(HoroEngine::UiAccessibilityTypes ALIAS HoroUiAccessibilityTypes)
+target_compile_features(HoroUiAccessibilityTypes INTERFACE cxx_std_20)

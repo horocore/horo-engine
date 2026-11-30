@@ -21,12 +21,13 @@ namespace Horo::Editor {
     }
 
     void EditorWorkspaceController::HandleViewportPick(const ViewportPickRequest &request) {
-        const Result<EditorViewportPickResult> picked = PickEditorViewportScene(m_viewportScene, EditorViewportPickQuery{
-                                                                                                     .normalizedX = request.normalizedX,
-                                                                                                     .normalizedY = request.normalizedY,
-                                                                                                     .aspect = request.aspect,
-                                                                                                     .depthRange = request.depthRange,
-                                                                                                 });
+        const EditorViewportPickQuery query{
+            .normalizedX = request.normalizedX,
+            .normalizedY = request.normalizedY,
+            .aspect = request.aspect,
+            .depthRange = request.depthRange,
+        };
+        const auto picked = PickEditorViewportScene(m_viewportScene.PickingView(), query);
         if (picked.HasError()) {
             LOG_ERROR("editor.viewport_picking", "Viewport pick failed: %s", picked.ErrorValue().message.c_str());
             return;

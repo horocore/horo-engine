@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import subprocess
 import struct
 import sys
@@ -750,23 +751,468 @@ def _write_configured_test_cache(directory: Path, *, source: Path = REPOSITORY_R
     )
 
 
+def test_isolated_profiles_have_unique_names_and_valid_configure_modules() -> None:
+    profiles = dev._ISOLATED_BUILD_PROFILES
+    assert len({profile["name"] for profile in profiles}) == len(profiles)
+    assert len({profile["flag"] for profile in profiles}) == len(profiles)
+    for profile in profiles:
+        assert (dev._BUILD_PROFILE_MANIFEST.parent / profile["configure"]).is_file()
+    assert "android-package-qualification" not in dev._MODULE_BUILDS
+    assert "HORO_ANDROID_PACKAGE_QUALIFICATION" in dev._ISOLATED_BUILD_FLAGS
+
+
+@pytest.mark.parametrize(("module", "profile", "target"), [
+    ("editor-core", "HORO_EDITOR_CORE_ONLY", "HoroEditorCore"),
+    ("editor-widgets", "HORO_EDITOR_WIDGETS_ONLY", "HoroEditorWidgets"),
+    ("editor-workspace", "HORO_EDITOR_WORKSPACE_ONLY", "HoroEditorWorkspace"),
+    ("host-protocols", "HORO_HOST_PROTOCOLS_ONLY", "HoroHostProtocols"),
+    ("render-graph", "HORO_RENDER_GRAPH_ONLY", "HoroRenderGraphCore"),
+    ("input", "HORO_INPUT_ONLY", "HoroInput"),
+    ("asset-runtime", "HORO_ASSET_RUNTIME_ONLY", "HoroAssetRuntime"),
+    ("xr-runtime", "HORO_XR_RUNTIME_ONLY", "HoroXRRuntime"),
+    ("ai-core", "HORO_AI_CORE_ONLY", "HoroAI"),
+    ("navigation-runtime", "HORO_NAVIGATION_RUNTIME_ONLY", "HoroNavigationRuntime"),
+    ("physics-collision", "HORO_PHYSICS_COLLISION_ONLY", "HoroPhysicsCollision"),
+    ("audio-core", "HORO_AUDIO_CORE_ONLY", "HoroAudioCore"),
+    ("network-core", "HORO_NETWORK_CORE_ONLY", "HoroNetworkTransportPolicy"),
+    ("animation-core", "HORO_ANIMATION_CORE_ONLY", "HoroAnimationCore"),
+    ("scene-source", "HORO_SCENE_SOURCE_ONLY", "HoroSceneSource"),
+])
+def test_module_build_selects_an_isolated_directory_and_library(
+    subprocess_calls: list[list[str]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    module: str, profile: str, target: str,
+) -> None:
+    monkeypatch.setattr(dev, "REPOSITORY_ROOT", tmp_path)
+    build = tmp_path / "build" / "modules" / module
+    assert dev.main(["build", "--module", module, "--no-cache", "-j", "3"]) == 0
+    configure, compile_command = subprocess_calls
+    assert configure[3:5] == ["-B", str(build)]
+    assert f"-D{profile}=ON" in configure
+    assert "-DBUILD_TESTING=OFF" in configure
+    assert not any(option.startswith("-DHORO_BUILD_RENDER") for option in configure)
+    assert compile_command == ["cmake", "--build", str(build), "--target", target, "--parallel", "3"]
+
+
+def test_module_test_reuses_the_profile_and_build_keeps_tests_enabled(
+    subprocess_calls: list[list[str]], tmp_path: Path,
+) -> None:
+    _write_configured_test_cache(tmp_path)
+    with (tmp_path / "CMakeCache.txt").open("a", encoding="utf-8") as cache:
+        cache.write("HORO_HOST_PROTOCOLS_ONLY:BOOL=ON\n")
+    options = ["--module", "host-protocols", "-B", str(tmp_path), "--no-cache"]
+    assert dev.main(["test", *options, "-R", "Mcp", "--cmake-arg=-DBUILD_TESTING=OFF"]) == 0
+    configure, compile_command, ctest = subprocess_calls
+    assert configure[-1] == "-DHORO_HOST_PROTOCOLS_ONLY=ON"
+    assert configure[-3:-1] == ["-DBUILD_TESTING=OFF", "-DBUILD_TESTING=ON"]
+    assert "--target" not in compile_command
+    assert "--no-tests=error" in ctest
+    assert ctest[-2:] == ["-R", "Mcp"]
+
+    subprocess_calls.clear()
+    assert dev.main(["build", *options]) == 0
+    assert "-DBUILD_TESTING=ON" in subprocess_calls[0]
+    assert subprocess_calls[1][3:5] == ["--target", "HoroHostProtocols"]
+
+
+def test_module_build_rejects_another_profile_even_with_clean(
+    subprocess_calls: list[list[str]], tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    _write_configured_test_cache(tmp_path)
+    with pytest.raises(SystemExit) as error:
+        dev.main(["build", "--module", "editor-core", "-B", str(tmp_path), "--clean"])
+    assert error.value.code == 2
+    assert "choose a separate -B directory" in capsys.readouterr().err
+    assert subprocess_calls == []
+    assert (tmp_path / "CMakeCache.txt").is_file()
+
+
+def _write_module_ninja_cache(directory: Path, *, testing: str = "ON") -> None:
+    _write_configured_test_cache(directory, testing=testing)
+    (directory / "build.ninja").touch()
+    (directory / "CMakeFiles").mkdir()
+    (directory / "CMakeFiles/rules.ninja").touch()
+    cmake, ctest = directory / "cmake", directory / "ctest"
+    cmake.touch()
+    ctest.touch()
+    with (directory / "CMakeCache.txt").open("a", encoding="utf-8") as cache:
+        cache.write(
+            "CMAKE_GENERATOR:INTERNAL=Ninja\nCMAKE_BUILD_TYPE:STRING=Debug\n"
+            "HORO_HOST_PROTOCOLS_ONLY:BOOL=ON\n"
+            f"CMAKE_COMMAND:INTERNAL={cmake}\nCMAKE_CTEST_COMMAND:INTERNAL={ctest}\n"
+        )
+
+
+def test_matching_module_build_and_test_reuse_configured_tools(
+    subprocess_calls: list[list[str]], tmp_path: Path,
+) -> None:
+    _write_module_ninja_cache(tmp_path)
+    options = ["--module", "host-protocols", "-B", str(tmp_path), "--no-cache", "-j", "3"]
+    build = [str(tmp_path / "cmake"), "--build", str(tmp_path.resolve())]
+    assert dev.main(["build", *options]) == 0
+    assert subprocess_calls == [[*build, "--target", "HoroHostProtocols", "--parallel", "3"]]
+
+    subprocess_calls.clear()
+    assert dev.main(["test", *options, "-R", "Mcp"]) == 0
+    assert subprocess_calls == [
+        [*build, "--parallel", "3"],
+        [str(tmp_path / "ctest"), "--test-dir", str(tmp_path.resolve()), "--output-on-failure",
+         "--no-tests=error", "-LE", "gui", "-R", "Mcp"],
+    ]
+
+
+@pytest.mark.parametrize(("options", "setting"), [
+    (["build", "--type", "Release"], "-DCMAKE_BUILD_TYPE=Release"),
+    (["build", "--no-testing"], "-DBUILD_TESTING=OFF"),
+    (["build", "--cmake-arg=-DNEW_FLAG=ON"], "-DNEW_FLAG=ON"),
+])
+def test_module_reconfigures_when_requested_settings_change(
+    subprocess_calls: list[list[str]], tmp_path: Path, options: list[str], setting: str,
+) -> None:
+    _write_module_ninja_cache(tmp_path)
+    assert dev.main([*options, "--module", "host-protocols", "-B", str(tmp_path), "--no-cache"]) == 0
+    assert subprocess_calls[0][:2] == ["cmake", "-S"]
+    assert setting in subprocess_calls[0]
+
+
+def test_module_test_reconfigures_to_enable_tests(
+    subprocess_calls: list[list[str]], tmp_path: Path,
+) -> None:
+    _write_module_ninja_cache(tmp_path, testing="OFF")
+    assert dev.main(["test", "--module", "host-protocols", "-B", str(tmp_path), "--no-cache"]) == 0
+    assert "-DBUILD_TESTING=ON" in subprocess_calls[0]
+
+
+def test_module_reuse_checks_managed_compiler_cache_options(tmp_path: Path) -> None:
+    _write_module_ninja_cache(tmp_path)
+    with (tmp_path / "CMakeCache.txt").open("a", encoding="utf-8") as cache:
+        cache.write(
+            "CMAKE_CXX_COMPILER_LAUNCHER:STRING=/tools/launcher\n"
+            "CMAKE_CXX_FLAGS:STRING=-fdebug-prefix-map=/work=.\n"
+            "CMAKE_DISABLE_PRECOMPILE_HEADERS:BOOL=ON\n"
+        )
+    options = [
+        "-DCMAKE_BUILD_TYPE=Debug", "-DBUILD_TESTING=ON", "-DHORO_HOST_PROTOCOLS_ONLY=ON",
+        "-DCMAKE_CXX_FLAGS=-fdebug-prefix-map=/work=.", "-DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON",
+    ]
+    assert dev._reusable_module_cache(tmp_path, [*options, "-DCMAKE_CXX_COMPILER_LAUNCHER=/tools/launcher"])
+    assert dev._reusable_module_cache(tmp_path, [*options, "-DCMAKE_CXX_COMPILER_LAUNCHER=/tools/replacement"]) is None
+
+
+def test_target_build_reuses_checkout_configuration(subprocess_calls: list[list[str]], tmp_path: Path) -> None:
+    _write_configured_test_cache(tmp_path, testing="OFF")
+    (tmp_path / "CTestTestfile.cmake").unlink()
+    assert dev.main([
+        "build", "-B", str(tmp_path), "--target", "HoroFoundation", "--target", "HoroMcpRegistry", "-j", "4",
+    ]) == 0
+    assert subprocess_calls == [[
+        "cmake", "--build", str(tmp_path.resolve()), "--parallel", "4", "--target", "HoroFoundation", "HoroMcpRegistry",
+    ]]
+
+
+def test_target_build_rejects_a_relocated_cache(subprocess_calls: list[list[str]], tmp_path: Path) -> None:
+    _write_configured_test_cache(tmp_path, recorded=tmp_path / "old-build")
+    assert dev.main(["build", "-B", str(tmp_path), "--target", "HoroFoundation"]) == 2
+    assert subprocess_calls == []
+
+
+@pytest.fixture
+def configured_source_build(monkeypatch, tmp_path):
+    checkout = tmp_path / "source checkout"
+    checkout.mkdir()
+    build = tmp_path / "build"
+    build.mkdir()
+    monkeypatch.setattr(dev, "REPOSITORY_ROOT", checkout)
+    _write_configured_test_cache(build, source=checkout)
+    ninja = tmp_path / "configured ninja"
+    ninja.touch()
+    with (build / "CMakeCache.txt").open("a", encoding="utf-8") as cache:
+        cache.write(f"CMAKE_GENERATOR:INTERNAL=Ninja\nCMAKE_MAKE_PROGRAM:FILEPATH={ninja.as_posix()}\n")
+    return checkout, build, ninja
+
+
+@pytest.mark.parametrize("compile_only", [False, True])
+def test_source_build_refreshes_graph_and_selects_compile_outputs(
+    configured_source_build, subprocess_calls, monkeypatch, capsys, compile_only,
+):
+    checkout, build, ninja = configured_source_build
+    source = checkout / "shared source.cpp"
+    source.touch()
+    second = checkout / "bridge.cc"
+    second.touch()
+
+    def query(argv, *, cwd, **_):
+        assert subprocess_calls == [[str(ninja), "build.ninja"]]
+        assert cwd == build
+        first = argv == [str(ninja), "-t", "query", source.as_posix()]
+        assert first or argv == [str(ninja), "-t", "query", second.as_posix()]
+        outputs = "    src\\CMakeFiles\\HoroZ.dir\\shared source.cpp.obj\n" if first else ""
+        return subprocess.CompletedProcess(argv, 0, f"source:\n  outputs:\n{outputs}"
+                                           "    src/CMakeFiles/HoroA.dir/entry.o\n    build.ninja\n", "")
+
+    monkeypatch.setattr(dev.subprocess, "run", query)
+    command = ["build", "-B", str(build), "--source", source.name, "--source", str(second), "-j", "3"]
+    assert dev.main([*command, "--compile-only"] if compile_only else command) == 0
+    if compile_only:
+        assert subprocess_calls[-1] == [
+            str(ninja), "-j", "3", "--", "src/CMakeFiles/HoroA.dir/entry.o",
+            "src\\CMakeFiles\\HoroZ.dir\\shared source.cpp.obj",
+        ]
+        assert "Building 2 compile outputs" in capsys.readouterr().out
+    else:
+        assert subprocess_calls[-1] == ["cmake", "--build", str(build), "--parallel", "3", "--target", "HoroA", "HoroZ"]
+        assert "Building source targets: HoroA, HoroZ" in capsys.readouterr().out
+
+
+def test_source_build_rejects_a_source_disabled_in_the_profile(
+    configured_source_build, subprocess_calls, monkeypatch, capsys,
+):
+    checkout, build, ninja = configured_source_build
+    (checkout / "disabled.cpp").touch()
+    monkeypatch.setattr(dev.subprocess, "run", lambda argv, **_: subprocess.CompletedProcess(argv, 1, "", "unknown target"))
+    assert dev.main(["build", "-B", str(build), "--source", "disabled.cpp"]) == 2
+    assert subprocess_calls == [[str(ninja), "build.ninja"]]
+    assert "no configured CMake compile target for disabled.cpp" in capsys.readouterr().err
+
+
+def test_compile_only_requires_source_selection(subprocess_calls, capsys):
+    with pytest.raises(SystemExit) as error:
+        dev.main(["build", "--compile-only"])
+    assert error.value.code == 2
+    assert subprocess_calls == []
+    assert "build --compile-only requires --source" in capsys.readouterr().err
+
+
+def test_graph_source_uses_the_configured_snapshot_without_building(
+    configured_source_build, subprocess_calls, monkeypatch, capsys,
+):
+    checkout, build, ninja = configured_source_build
+    source = checkout / "a.cpp"
+    source.touch()
+
+    def query(argv, *, cwd, **_):
+        assert cwd == build
+        if argv == [str(ninja), "-t", "query", source.as_posix()]:
+            return subprocess.CompletedProcess(argv, 0, "a.cpp:\n  outputs:\n    src/CMakeFiles/HoroA.dir/a.cpp.o\n", "")
+        assert argv == [str(ninja), "-t", "graph", "HoroA"]
+        return subprocess.CompletedProcess(argv, 0, '"1" [label="src/CMakeFiles/HoroA.dir/a.cpp.o"]\n', "")
+
+    monkeypatch.setattr(dev.subprocess, "run", query)
+    assert dev.main(["graph", "-B", str(build), "--source", source.name]) == 0
+    assert subprocess_calls == []
+    assert "1 CMake object outputs in HoroA" in capsys.readouterr().out
+
+
+def test_graph_source_rejects_configure_inputs_without_querying_ninja(configured_source_build, monkeypatch, capsys):
+    checkout, build, _ = configured_source_build
+    (checkout / "flags.cmake").touch()
+    monkeypatch.setattr(dev.subprocess, "run", lambda *_args, **_kwargs: pytest.fail("unexpected Ninja query"))
+    assert dev.main(["graph", "-B", str(build), "--source", "flags.cmake"]) == 2
+    assert "Use --target for configuration files" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("compile_only", [False, True])
+def test_header_build_uses_only_current_recorded_consumers(
+    configured_source_build, subprocess_calls, monkeypatch, capsys, compile_only,
+):
+    checkout, build, ninja = configured_source_build
+    header = checkout / "public contract.hpp"
+    header.touch()
+    mixed = checkout / "native.cpp"
+    mixed.touch()
+    header_input = os.path.relpath(header, build)
+    current = "src/CMakeFiles/Current.dir/current.obj"
+    stale = "src/CMakeFiles/Stale.dir/older.obj"
+    removed = "src/CMakeFiles/Current.dir/removed.obj"
+    duplicate = "src/CMakeFiles/Other.dir/other.obj"
+    pch = "src/CMakeFiles/Pch.dir/cmake_pch.hxx.pch"
+
+    def query(argv, *, cwd, **_):
+        assert cwd == build
+        assert subprocess_calls == [[str(ninja), "build.ninja"]]
+        if argv == [str(ninja), "-t", "query", mixed.as_posix()]:
+            return subprocess.CompletedProcess(argv, 0, "native.cpp:\n  outputs:\n    CMakeFiles/Mixed.dir/native.o\n", "")
+        assert argv == [str(ninja), "-t", "targets", "all"]
+        return subprocess.CompletedProcess(argv, 0, "\n".join(f"{path}: CXX" for path in (current, stale, duplicate, pch)), "")
+
+    records = (
+        f"{current}: #deps 1, deps mtime 10 (VALID)", f"    {header_input}", "",
+        f"{stale}: #deps 1, deps mtime 10 (STALE)", f"    {header_input}", "",
+        f"{removed}: #deps 1, deps mtime 10 (VALID)", f"    {header_input}", "",
+        f"{duplicate}: #deps 1, deps mtime 10 (VALID)", f"    vendored/{header.name}", "",
+        f"{pch}: #deps 1, deps mtime 10 (VALID)", f"    {header.as_posix()}", "",
+    )
+    monkeypatch.setattr(dev.subprocess, "run", query)
+    monkeypatch.setattr(dev, "_ninja_dependency_lines", lambda *_: iter(records))
+    command = ["build", "-B", str(build), "--source", header.name, "--source", mixed.name, "-j", "2"]
+    assert dev.main([*command, "--compile-only"] if compile_only else command) == 0
+    if compile_only:
+        assert subprocess_calls[-1] == [str(ninja), "-j", "2", "--", "CMakeFiles/Mixed.dir/native.o", current, pch]
+        assert "Building 3 compile outputs" in capsys.readouterr().out
+    else:
+        assert subprocess_calls[-1][-4:] == ["--target", "Current", "Mixed", "Pch"]
+        assert "Building source targets: Current, Mixed, Pch" in capsys.readouterr().out
+
+
+def test_graph_header_reports_missing_compiler_records(configured_source_build, monkeypatch, capsys):
+    checkout, build, ninja = configured_source_build
+    (checkout / "shared.h").touch()
+
+    def targets(argv, *, cwd, **_):
+        assert cwd == build
+        assert argv == [str(ninja), "-t", "targets", "all"]
+        return subprocess.CompletedProcess(argv, 0, "src/CMakeFiles/Some.dir/a.o: CXX\n", "")
+
+    monkeypatch.setattr(dev.subprocess, "run", targets)
+    monkeypatch.setattr(dev, "_ninja_dependency_lines", lambda *_: iter(()))
+    assert dev.main(["graph", "-B", str(build), "--source", "shared.h"]) == 2
+    assert "no recorded compiler consumers for shared.h. Build a consumer first or use --target" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("dot", [False, True])
+def test_build_graph_uses_configured_ninja_and_counts_shared_objects_once(monkeypatch, tmp_path, capsys, dot):
+    _write_configured_test_cache(tmp_path)
+    ninja = tmp_path / "ninja with spaces"
+    ninja.touch()
+    with (tmp_path / "CMakeCache.txt").open("a", encoding="utf-8") as cache:
+        cache.write(f"CMAKE_GENERATOR:INTERNAL=Ninja\nCMAKE_MAKE_PROGRAM:FILEPATH={ninja.as_posix()}\n")
+    graph = """digraph ninja {
+"1" [label="src/CMakeFiles/HoroCommon.dir/common.cpp.obj"]
+"2" [label="src/CMakeFiles/HoroCommon.dir/common.cpp.obj"]
+"3" [label="tests/CMakeFiles/HoroOne.dir/one.cpp.o"]
+"4" [label="tests/CMakeFiles/HoroTwo.dir/two.cpp.obj"]
+"5" -> "4" [label="tests/CMakeFiles/HoroUnrelated.dir/edge.cpp.obj"]
+}
+"""
+
+    def inspect(argv, *, cwd, **options):
+        assert argv == [str(ninja), "-t", "graph", "HoroOne", "HoroTwo"]
+        assert cwd == tmp_path.resolve()
+        assert options["capture_output"]
+        return subprocess.CompletedProcess(argv, 0, graph, "")
+
+    monkeypatch.setattr(dev.subprocess, "run", inspect)
+    args = ["graph", "-B", str(tmp_path), "--target", "HoroOne", "--target", "HoroTwo"]
+    assert dev.main([*args, "--dot"] if dot else args) == 0
+    shown = capsys.readouterr().out
+    if dot:
+        assert shown == graph
+    else:
+        assert shown.splitlines() == [
+            "3 CMake object outputs in HoroOne, HoroTwo",
+            "     1  HoroCommon",
+            "     1  HoroOne",
+            "     1  HoroTwo",
+        ]
+
+
+def test_build_graph_rejects_other_generators_without_launching_a_process(monkeypatch, tmp_path, capsys):
+    _write_configured_test_cache(tmp_path)
+    with (tmp_path / "CMakeCache.txt").open("a", encoding="utf-8") as cache:
+        cache.write("CMAKE_GENERATOR:INTERNAL=Unix Makefiles\n")
+    monkeypatch.setattr(dev.subprocess, "run", lambda *_args, **_kwargs: pytest.fail("unexpected subprocess"))
+    assert dev.main(["graph", "-B", str(tmp_path), "--target", "HoroFoundation"]) == 2
+    assert "requires a Ninja build directory" in capsys.readouterr().err
+
+
+def test_target_build_rejects_configuration_overrides(subprocess_calls: list[list[str]], tmp_path: Path) -> None:
+    _write_configured_test_cache(tmp_path)
+    with pytest.raises(SystemExit) as error:
+        dev.main(["build", "-B", str(tmp_path), "--target", "HoroFoundation", "--type", "Release"])
+    assert error.value.code == 2
+    assert subprocess_calls == []
+
+
 def test_target_test_builds_only_selected_targets_without_configuring(
     subprocess_calls: list[list[str]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     directory = tmp_path / "warm build"
     directory.mkdir()
     _write_configured_test_cache(directory)
+    cmake = tmp_path / "configured tools" / "cmake"
+    ctest = cmake.with_name("ctest")
+    with (directory / "CMakeCache.txt").open("a", encoding="utf-8") as cache:
+        cache.write(f"CMAKE_COMMAND:INTERNAL={cmake}\nCMAKE_CTEST_COMMAND:INTERNAL={ctest}\n")
     monkeypatch.chdir(tmp_path)
     assert dev.main([
         "test", "-B", directory.name, "--target", "HoroMcpEditorTestTests", "--target", "HoroEditorAgentTurnTests",
         "-R", "^(HoroMcpEditorTestTests|HoroEditorAgentTurnTests)::", "-E", "Slow", "-j", "4",
     ]) == 0
     assert subprocess_calls == [
-        ["cmake", "--build", str(directory.resolve()), "--parallel", "4",
+        [str(cmake), "--build", str(directory.resolve()), "--parallel", "4",
          "--target", "HoroMcpEditorTestTests", "HoroEditorAgentTurnTests"],
-        ["ctest", "--test-dir", str(directory), "--output-on-failure", "--no-tests=error",
+        [str(ctest), "--test-dir", str(directory), "--output-on-failure", "--no-tests=error",
          "-LE", "gui", "-R", "^(HoroMcpEditorTestTests|HoroEditorAgentTurnTests)::", "-E", "Slow"],
     ]
+
+
+def test_suite_builds_one_target_and_filters_exact_ctest_names(
+    subprocess_calls: list[list[str]], tmp_path: Path
+) -> None:
+    _write_configured_test_cache(tmp_path)
+    assert dev.main(["test", "-B", str(tmp_path), "--suite", "HoroScene.Core", "-j", "2"]) == 0
+    assert subprocess_calls == [
+        ["cmake", "--build", str(tmp_path.resolve()), "--parallel", "2", "--target", "HoroScene.Core"],
+        ["ctest", "--test-dir", str(tmp_path.resolve()), "--output-on-failure", "--no-tests=error",
+         "-LE", "gui", "-R", r"^HoroScene\.Core(::|$)"],
+    ]
+
+
+def test_module_suite_configures_and_builds_only_the_suite(
+    subprocess_calls: list[list[str]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(dev, "REPOSITORY_ROOT", tmp_path)
+    directory = tmp_path / "build" / "modules" / "editor-core"
+    assert dev.main([
+        "test", "--module", "editor-core", "--suite", "HoroPCGSceneBakeTests",
+        "--no-cache", "--type", "Release", "-j", "3",
+    ]) == 0
+    configure, build, ctest = subprocess_calls
+    assert configure[3:5] == ["-B", str(directory)]
+    assert "-DCMAKE_BUILD_TYPE=Release" in configure
+    assert configure[-2:] == ["-DBUILD_TESTING=ON", "-DHORO_EDITOR_CORE_ONLY=ON"]
+    assert build == ["cmake", "--build", str(directory), "--target", "HoroPCGSceneBakeTests", "--parallel", "3"]
+    assert ctest == [
+        "ctest", "--test-dir", str(directory), "--output-on-failure", "--no-tests=error",
+        "-LE", "gui", "-R", "^HoroPCGSceneBakeTests(::|$)",
+    ]
+
+
+def test_module_suite_reuses_the_configured_tools(
+    subprocess_calls: list[list[str]], tmp_path: Path,
+) -> None:
+    _write_module_ninja_cache(tmp_path)
+    assert dev.main([
+        "test", "--module", "host-protocols", "-B", str(tmp_path),
+        "--suite", "HoroMcpSessionTests", "--no-cache",
+    ]) == 0
+    assert subprocess_calls == [
+        [str(tmp_path / "cmake"), "--build", str(tmp_path), "--target", "HoroMcpSessionTests", "--parallel", "2"],
+        [str(tmp_path / "ctest"), "--test-dir", str(tmp_path), "--output-on-failure", "--no-tests=error", "-LE", "gui",
+         "-R", "^HoroMcpSessionTests(::|$)"],
+    ]
+
+
+@pytest.mark.parametrize("options", [["--target", "HoroMcpSessionTests"], ["--skip-build"]])
+def test_module_test_rejects_commands_that_require_an_existing_configuration(
+    options: list[str], subprocess_calls: list[list[str]],
+) -> None:
+    with pytest.raises(SystemExit) as error:
+        dev.main(["test", "--module", "host-protocols", *options])
+    assert error.value.code == 2
+    assert subprocess_calls == []
+
+
+@pytest.mark.parametrize("options", [
+    ["-R", "Unrelated"], ["Unrelated"], ["--target", "Unrelated"],
+    ["--skip-build"], ["--type", "Release"],
+])
+def test_suite_rejects_other_test_selection_and_configuration(
+    options: list[str], subprocess_calls: list[list[str]], tmp_path: Path
+) -> None:
+    with pytest.raises(SystemExit) as error:
+        dev.main(["test", "-B", str(tmp_path), "--suite", "HoroSceneCore", *options])
+    assert error.value.code == 2
+    assert subprocess_calls == []
 
 
 @pytest.mark.parametrize("invalid", ["unconfigured", "missing-cache", "wrong-source", "moved-build", "no-tests"])
@@ -865,8 +1311,11 @@ def test_exports_host_functions_without_marking_executable_as_dll(tmp_path):
     obj = tmp_path / "GUI object.obj"
     clipper_constructor = "??0ImGuiListClipper@@QEAA@XZ"
     clipper_destructor = "??1ImGuiListClipper@@QEAA@XZ"
+    immutable_error = "?Invalid@Errors@Horo@@3UErrorCodeDescriptor@2@B"
+    mutable_data = "?Mutable@Errors@Horo@@3UErrorCodeDescriptor@2@A"
     obj.write_bytes(_gui_coff([("?Draw@Editor@Horo@@YAXXZ", 0x20), ("?ImHashStr@@YAXXZ", 0x20),
-                              (clipper_constructor, 0x20), (clipper_destructor, 0x20), ("__imp_CreateWindow", 0x20)]))
+                              (clipper_constructor, 0x20), (clipper_destructor, 0x20), ("__imp_CreateWindow", 0x20),
+                              (immutable_error, 0), (mutable_data, 0)]))
     database = tmp_path / "compile_commands.json"
     database.write_text(json.dumps([{"directory": str(tmp_path), "file": "Gui.cpp", "command": f'cl -DDEBUG /Fo"{obj.name}" HoroGui.dir/Gui.cpp'}]))
     output = tmp_path / "host.def"
@@ -879,6 +1328,8 @@ def test_exports_host_functions_without_marking_executable_as_dll(tmp_path):
     assert clipper_constructor in exports
     assert clipper_destructor in exports
     assert "?GImGui@@3PEAUImGuiContext@@EA DATA" in exports
+    assert f"{immutable_error} DATA" in exports
+    assert mutable_data not in exports
     assert "CreateWindow" not in exports
     flags = output.with_suffix(".rsp").read_text()
     assert not any(flag.startswith("/EH") for flag in flags.splitlines())
@@ -894,6 +1345,37 @@ def _write_gui_bridge_database(build: Path, object_reference: Path) -> Path:
         "command": f'cl /Fo"{object_reference}" HoroGui.dir/Gui.cpp',
     }]), encoding="utf-8")
     return database
+
+
+def test_gui_bridge_only_rewrites_changed_outputs(tmp_path):
+    obj = tmp_path / "Gui.obj"
+    obj.write_bytes(_gui_coff([("?Draw@Editor@Horo@@YAXXZ", 0x20)]))
+    database = _write_gui_bridge_database(tmp_path, Path(obj.name))
+    support = tmp_path / "Controls.obj"
+    support.write_bytes(_gui_coff([("?DrawControl@Ui@Horo@@YAXXZ", 0x20)]))
+    entries = json.loads(database.read_text(encoding="utf-8"))
+    entries.append({"directory": str(tmp_path), "file": "Controls.cpp",
+                    "command": f'cl -DSUPPORT /Fo"{support.name}" HoroEditorDesignSystem.dir/Controls.cpp'})
+    database.write_text(json.dumps(entries), encoding="utf-8")
+    exports = tmp_path / "host.def"
+    response = exports.with_suffix(".rsp")
+    owners = ("HoroEditorDesignSystem",)
+    dev._generate_gui_live_bridge(database, exports, "host.exe", support_targets=owners)
+    assert "?DrawControl@Ui@Horo@@YAXXZ" in exports.read_text(encoding="utf-8")
+    assert "-DSUPPORT" not in response.read_text(encoding="utf-8")
+    for path in (exports, response):
+        os.utime(path, (1_000_000_000, 1_000_000_000))
+    export_time, response_time = (path.stat().st_mtime_ns for path in (exports, response))
+
+    dev._generate_gui_live_bridge(database, exports, "host.exe", support_targets=owners)
+    assert exports.stat().st_mtime_ns == export_time
+    assert response.stat().st_mtime_ns == response_time
+
+    support.write_bytes(_gui_coff([("?DrawUpdated@Editor@Horo@@YAXXZ", 0x20)]))
+    dev._generate_gui_live_bridge(database, exports, "host.exe", support_targets=owners)
+    assert exports.stat().st_mtime_ns != export_time
+    assert "?DrawUpdated@Editor@Horo@@YAXXZ" in exports.read_text(encoding="utf-8")
+    assert response.stat().st_mtime_ns == response_time
 
 
 @pytest.mark.parametrize("reference", ["absolute", "relative", "symlink"])

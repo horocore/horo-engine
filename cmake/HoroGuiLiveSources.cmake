@@ -1,6 +1,12 @@
 # Register drawing here; common host call sites dispatch without guards in GUI bodies.
 # Headers/state layouts remain host ABI: rebuild the editor after changing them.
-get_target_property(horo_gui_owned_sources HoroGui SOURCES)
+set(horo_gui_live_owners HoroGui HoroEditorDesignSystem HoroEditorSequenceTimeline)
+set_property(TARGET HoroGui PROPERTY HORO_GUI_LIVE_SOURCE_OWNERS "${horo_gui_live_owners}")
+set(horo_gui_owned_sources "")
+foreach(owner IN LISTS horo_gui_live_owners)
+    get_target_property(owned_sources ${owner} SOURCES)
+    list(APPEND horo_gui_owned_sources ${owned_sources})
+endforeach()
 set(horo_workspace_live_view_sources
     editor/screens/workspace/EditorWorkspaceView.cpp
     editor/screens/workspace/ai/blackboard/EditorWorkspaceViewBlackboard.cpp

@@ -3,6 +3,7 @@
 #include "Horo/AI/EnvironmentQuerySourceCodec.h"
 #include "Horo/Assets/AssetCook.h"
 #include "Horo/Assets/AssetReimport.h"
+#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Editor/ProjectIntegrityValidatorService.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "Horo/Foundation/PathUtils.h"

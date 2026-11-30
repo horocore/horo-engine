@@ -1,4 +1,5 @@
 #include "../../support/AssetImportTestSupport.h"
+#include "Horo/Assets/AssetImportMetadata.h"
 #include "Horo/Assets/AssetImportOperation.h"
 #include "Horo/Assets/AssetImporter.h"
 #include "Horo/Foundation/CancellationToken.h"
@@ -21,6 +22,19 @@
 namespace {
     using namespace Horo;
     using namespace Horo::Assets;
+
+    TEST_CASE("Captured import metadata decodes the admitted generation with the existing finite schema", "[assets][reimport-source]") {
+        const auto decoded =
+            DecodeAssetImportMetadata(R"({"schemaVersion":1,"assetId":"00000000-0000-0000-0000-000000000081","assetType":"core.terrain"})");
+        REQUIRE(decoded.HasValue());
+        CHECK(decoded.Value().assetId == AssetId::Parse("00000000-0000-0000-0000-000000000081").Value());
+        CHECK(decoded.Value().assetType.Value() == "core.terrain");
+        CHECK(decoded.Value().importerContributionId.empty());
+        CHECK(DecodeAssetImportMetadata("").HasError());
+        CHECK(DecodeAssetImportMetadata("{invalid").HasError());
+        CHECK(DecodeAssetImportMetadata(std::string(1024 * 1024 + 1, ' ')).HasError());
+        CHECK(DecodeAssetImportMetadata(R"({"schemaVersion":2})").HasError());
+    }
 
     using ScopedTempDirectory = Tests::ScopedAssetImportTempDirectory;
 

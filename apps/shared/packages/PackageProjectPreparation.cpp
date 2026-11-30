@@ -1,4 +1,6 @@
 #include "Horo/Assets/AssetRegistry.h"
+
+#include "Horo/Foundation/Platform.h"
 #include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Packages/PackageLifecycle.h"
 #include "Horo/Packages/PackageRequest.h"

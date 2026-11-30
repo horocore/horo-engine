@@ -2,6 +2,7 @@
 
 #include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/IWorkspacePanel.h"
+#include "Horo/Runtime/Input.h"
 #include "editor/screens/workspace/panels/hierarchy/HierarchyEditSession.h"
 
 #include <array>

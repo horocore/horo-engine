@@ -1,6 +1,6 @@
 #include "UiCanvasDocumentSerialization.h"
 
-#include "Horo/Editor/UiCanvasDocument.h"
+#include "Horo/Editor/UiCanvasSource.h"
 #include "Horo/Runtime/Ui/UiDocumentSerialization.h"
 #include "JsonUtils.h"
 

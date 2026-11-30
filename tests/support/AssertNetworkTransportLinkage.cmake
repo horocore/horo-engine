@@ -3,7 +3,7 @@ if(_links MATCHES "NetworkTransportGNS|GameNetworkingSockets|SteamNetworkingSock
     message(FATAL_ERROR "${PROFILE} profile links a production transport: ${_links}")
 endif()
 if(PROFILE STREQUAL "Disabled")
-    if(_links MATCHES "Horo(NetworkApi|NetworkRuntime|NetworkTransportNull)|HoroEngine::Network(Api|Runtime|TransportNull)")
+    if(_links MATCHES "Horo(NetworkApi|NetworkRuntime|NetworkTransport(Null|Policy))|HoroEngine::Network(Api|Runtime|Transport(Null|Policy))")
         message(FATAL_ERROR "Disabled profile links networking: ${_links}")
     endif()
 elseif(PROFILE STREQUAL "Null")

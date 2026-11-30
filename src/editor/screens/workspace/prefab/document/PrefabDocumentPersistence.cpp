@@ -1,6 +1,9 @@
 #include "Horo/Editor/SourceDocumentService.h"
+
+#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Editor/WorkspacePanelHost.h"
 #include "Horo/Foundation/JobSystem.h"
+#include "Horo/Foundation/Platform.h"
 #include "Horo/Prefab/PrefabErrors.h"
 #include "editor/screens/workspace/prefab/document/PrefabDocumentSession.h"
 

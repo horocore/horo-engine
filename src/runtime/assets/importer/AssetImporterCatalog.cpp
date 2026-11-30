@@ -2,7 +2,7 @@
  * @copydoc AssetImporter.h
  */
 
-#include "../AssetErrors.h"
+#include <AssetErrors.h>
 #include "Horo/Assets/AssetImporter.h"
 
 #include <algorithm>

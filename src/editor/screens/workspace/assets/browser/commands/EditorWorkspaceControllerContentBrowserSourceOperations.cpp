@@ -1,4 +1,5 @@
 #include "../../../docking/WorkspacePathText.h"
+#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/Foundation/PathUtils.h"
 #include "editor/menu/EditorMenuPlatform.h"

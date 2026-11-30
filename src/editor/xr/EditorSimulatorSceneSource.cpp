@@ -5,8 +5,8 @@
 #include "Horo/XR/XRErrors.h"
 #include "editor/document/EditorAssetMeshCache.h"
 #include "editor/document/RuntimeSceneConversion.h"
-#include "editor/document/SceneDocument.h"
-#include "editor/renderer/xr/EditorXrSceneGeometry.h"
+#include "editor/core/document/SceneDocument.h"
+#include "EditorXrSceneGeometry.h"
 
 #include <algorithm>
 

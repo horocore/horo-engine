@@ -1,0 +1,8 @@
+add_library(HoroEditorNavigationSettingsWorkflow STATIC
+    editor/core/navigation/NavigationSettingsWorkflow.cpp
+    editor/core/navigation/NavigationSettingsWorkflowHistory.cpp)
+add_library(HoroEngine::EditorNavigationSettingsWorkflow ALIAS HoroEditorNavigationSettingsWorkflow)
+set_target_properties(HoroEditorNavigationSettingsWorkflow PROPERTIES EXPORT_NAME NavigationSettingsWorkflow)
+target_compile_features(HoroEditorNavigationSettingsWorkflow PUBLIC cxx_std_20)
+target_link_libraries(HoroEditorNavigationSettingsWorkflow PUBLIC
+    HoroEngine::AssetCatalog HoroEngine::EditorNavigationDocument HoroEngine::EditorSceneDocument)

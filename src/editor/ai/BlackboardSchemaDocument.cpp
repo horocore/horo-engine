@@ -7,6 +7,7 @@
 #include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Editor/SemanticDocumentHistory.h"
 #include "Horo/Foundation/PathUtils.h"
+#include "Horo/Foundation/Platform.h"
 #include "editor/document/AuthoringSourceMerge.h"
 
 #include <algorithm>

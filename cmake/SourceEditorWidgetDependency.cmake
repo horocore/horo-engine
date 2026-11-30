@@ -2,6 +2,7 @@
 # top-level project (which changes global flags, tests, install and toolchain).
 set(HORO_ZEP_REVISION "7aa7ed940d5c889dc6b27a2529a740c0bb2ad6af")
 FetchContent_Declare(zep
+    BINARY_DIR "${CMAKE_BINARY_DIR}/_deps/zep-build"
     GIT_REPOSITORY https://github.com/Rezonality/zep.git
     GIT_TAG "${HORO_ZEP_REVISION}"
     # Horo owns dependency composition; Zep's optional vcpkg tree is unused.

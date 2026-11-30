@@ -1,5 +1,6 @@
 #include "NetworkProductLaunch.h"
 
+#include "GeneratedSourceRevision.h"
 #include "HeadlessInitialStateAuthority.h"
 #include "HeadlessNetworkServices.h"
 #include "HeadlessProjectScene.h"

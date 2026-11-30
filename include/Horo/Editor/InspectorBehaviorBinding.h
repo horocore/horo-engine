@@ -1,6 +1,6 @@
 #pragma once
 /** @file InspectorBehaviorBinding.h @brief Host-owned typed behavior drafts prepared for the canonical Scene transaction owner. */
-#include "Horo/Editor/SceneDocumentTransaction.h"
+#include "Horo/Editor/SceneTransactionTypes.h"
 #include "Horo/Gameplay/BehaviorTypes.h"
 
 namespace Horo::Editor {

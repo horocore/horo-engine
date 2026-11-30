@@ -51,10 +51,13 @@ closes participation and retires operation owners before retrying reload or
 shutdown; it does not force unload across these leases.
 
 `HoroEngine::SaveApi` now owns the existing `SaveErrors.h`, `SaveIdentity.h` and
-`SaveParticipantRegistry.h` contracts and their implementations. GameplayApi's
-exported SDK depends on this Foundation-only target, avoiding a dependency on
+`SaveParticipantRegistry.h` contracts and their implementations. The exported
+Gameplay API and `HoroEngine::GameplaySceneContracts` use this Foundation-only
+target, avoiding a dependency on
 archive, compression, storage or scene implementations. Existing Runtime callers
 receive SaveApi transitively and keep the same header paths and symbols.
+Scene consumers that directly use gameplay service registration or persistence
+installation can link `HoroEngine::GameplaySceneContracts`.
 `GameplayPersistenceAdapter` remains in GameplayRuntime. Public-header consumer
 targets cover each owning boundary automatically, and native-module fixtures
 exercise the exported GameplayApi dependency closure.

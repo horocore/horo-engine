@@ -1,4 +1,6 @@
 #include "Horo/Foundation/PathUtils.h"
+
+#include "Horo/Editor/ProjectMutation.h"
 #include "TerrainDocumentHost.h"
 #include "TerrainDocumentHostInternal.h"
 

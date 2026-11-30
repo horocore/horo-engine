@@ -31,6 +31,32 @@ serialization boundaries, and runtime references.
 - Persistent files store stable logical IDs, never runtime addresses or handles.
 - Scene transitions are transactional and generation-aware.
 
+`HoroSceneAuthoring` owns the portable Scene component values, primitive
+descriptors and catalog, and authored Navigation component validation. The
+Scene source model uses that target to decode authored values independently of
+`HoroRuntimeScene`. Both receive Navigation authoring types through
+`HoroSceneAuthoring`. Consumers of navmesh data, baking and backend contracts
+link `HoroNavigationApi` explicitly. Scene canvas references use
+`HoroUiSceneContracts` for the stable IDs and canonical text codec shared with
+Runtime UI. `HoroSceneAuthoring`
+and `HoroRuntimeScene` expose that contract to scene consumers. Consumers that
+run or inspect the UI service link `HoroRuntimeUi` explicitly. Source schema
+versions and representations stay the same.
+
+The `scene-source` profile builds authored Scene serialization and its Prefab
+authoring dependencies without live Scene, native Physics, or renderer targets.
+The full product and Editor Core use those same target definitions.
+
+`HoroSceneModel` owns the property binding registry and uses component identities
+from `HoroGameplayAuthoringModel`. Consumers of the registry link `HoroSceneModel`.
+Consumers that generate meshes link `HoroPrimitiveMesh`.
+
+`HoroRuntimeScene` uses `HoroGameplaySceneContracts` for gameplay service
+identities and persistence installation, and `HoroAISceneModel` for authored
+agent values and validation. Module SDK consumers still link `HoroGameplayApi`,
+which exports the gameplay scene contracts along with gameplay module,
+replication and native AI registration.
+
 ## Implemented SCN-001 Baseline
 
 The implemented SCN-001 baseline is the backend-neutral

@@ -1,5 +1,12 @@
 # Decision graph compilation and cooking
 
+The editor canvas projection and layout sidecar codec share the headless
+`HoroEditorDecisionGraphModelInternal` target. The ImGui canvas and workspace
+compose that model. The layout codec shares error descriptors through
+`Horo/Application/DecisionCookErrors.h` while graph compilation and asset
+publication remain on `HoroEngine::DecisionCookHost`. The cook host header
+continues to expose the same error descriptors to existing callers.
+
 `DecisionGraphCompiler` consumes captured, immutable behavior-tree and hierarchical state-machine source. It resolves the actual generated native/script contracts from `DecisionNodeGeneration`, the declared blackboard schemas, every explicit subplan reference, executable topology and storage before returning a `CookedDecisionPlan`. Compilation does not invoke provider factories. A missing implementation, incompatible descriptor/schema/capability, cycle, unreachable graph/state, unknown control or exceeded bound produces diagnostics and no executable candidate. The source remains available for inspection.
 
 Controls are explicit `DecisionControlKind` values on the canonical source records. Intrinsics have no provider type identity; tasks, conditions and services use the real generated descriptor. Display names, arbitrary numeric ranges and provider type names never select a control operation. `Unspecified` preserves legacy inspectable source but cannot be compiled for execution. Utility graphs are an unsupported M4 family and are rejected; no BT fallback is used.

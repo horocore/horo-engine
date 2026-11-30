@@ -6,6 +6,7 @@
 
 #include "Horo/Gameplay/GameplayVfxContext.h"
 #include "Horo/Runtime/Scene/RuntimeScene.h"
+#include "Horo/Vfx/VfxSpawnPreparation.h"
 
 namespace Horo::Gameplay {
     /** @brief Explicit application composition; Create copies all borrowed kernel spans before returning.

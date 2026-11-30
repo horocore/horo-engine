@@ -1,4 +1,4 @@
-#include "Horo/Runtime/Ui/UiDocumentSerialization.h"
+#include "Horo/Runtime/Ui/UiCanvasAssetReference.h"
 #include "SceneSourceInternal.h"
 
 #include <algorithm>

@@ -603,7 +603,11 @@ neither alters `migration_history.json` nor changes `migrationHistoryHead`.
 The loading UI reports compatibility verification and metadata update, not scene
 migration. Failure injection immediately before and after atomic replacement is
 required. The marker write still uses the project mutation lock and the owned
-`ProjectOpenOperation` cancellation/shutdown policy.
+`ProjectOpenOperation` cancellation/shutdown policy. `HoroEngine::EditorProjectOpen`
+owns the open operation and recent-project preflight. The renderer availability
+and metadata projection live in `HoroEditorProjectMetadataInternal`.
+`HoroEngine::EditorProjectIntegrity` validates project layout using the portable
+file storage boundary.
 
 The loading screen shows real progress and the automatic version transition:
 

@@ -7,19 +7,12 @@
 
 #include "Horo/Audio/AudioSoundReference.h"
 #include "Horo/Math/SceneMath.h"
-#include "Horo/Runtime/Ui/UiDocument.h"
+#include "Horo/Runtime/Scene/ColliderShapeType.h"
+#include "Horo/Runtime/Ui/UiCanvasAssetReference.h"
 
 #include <cstdint>
 
 namespace Horo::Runtime {
-    /** @brief Collider shapes guaranteed by the core physics-facing primitive contract. */
-    enum class ColliderShapeType : std::uint8_t {
-        Box,
-        Sphere,
-        Capsule,
-        StaticPlane,
-    };
-
     /** @brief Camera projection authored on a core camera object. */
     enum class CameraProjection : std::uint8_t {
         Perspective,

@@ -1,6 +1,8 @@
 #include "../../support/NativePublicationFiles.h"
 #include "../../support/project/PlatformServicesMigrationFixture.h"
 #include "CliHostErrorTranslation.h"
+#include "Horo/Foundation/Platform.h"
+#include "Horo/Foundation/ModuleDescriptor.h"
 #include "Horo/Application/PlatformServicesProjectCook.h"
 #include "Horo/Application/PlatformServicesProjectSources.h"
 #include "Horo/Editor/ProjectMutation.h"

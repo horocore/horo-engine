@@ -11,9 +11,3 @@ namespace Horo::Editor::ViewportSceneErrors {
     extern const ErrorCodeDescriptor ObjectNotFound;
     extern const ErrorCodeDescriptor ParentNotFound;
 }  // namespace Horo::Editor::ViewportSceneErrors
-
-namespace Horo::Editor::ViewportPickingErrors {
-    extern const ErrorCodeDescriptor InvalidIdentity;
-    extern const ErrorCodeDescriptor InvalidQuery;
-    extern const ErrorCodeDescriptor InvalidScene;
-}  // namespace Horo::Editor::ViewportPickingErrors

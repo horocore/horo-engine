@@ -1,4 +1,7 @@
 #include "Horo/Application/ProjectAssetImportCommitter.h"
+
+#include "Horo/Foundation/Platform.h"
+#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Assets/AssetSourcePublication.h"
 #include "NativePublicationFiles.h"
 #include "OwnedTestDirectory.h"

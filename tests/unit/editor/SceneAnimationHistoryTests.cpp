@@ -1,6 +1,6 @@
 #include "animation/SceneAnimationFixture.h"
-#include "editor/document/SceneDocument.h"
-#include "editor/document/SceneDocumentComparison.h"
+#include "editor/core/document/SceneDocument.h"
+#include "editor/core/document/SceneDocumentComparison.h"
 
 #include <catch2/catch_test_macros.hpp>
 

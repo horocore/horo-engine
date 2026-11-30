@@ -9,6 +9,20 @@ serialization, templates, editor authoring, and package boundaries.
 Game UI is runtime game content. It is not the same system as HoroEditor panels,
 tabs, modals, inspectors, or the editor design-system widgets.
 
+Runtime UI reads cooked content through `HoroEngine::AssetRuntime`. UI template
+dependency validation uses asset identities and can build with
+`HoroEngine::AssetIdentity` alone on the asset side.
+
+`HoroEngine::RuntimeUiCore` owns the document, layout, interaction and
+lifecycle contracts used by the Canvas authoring and cook targets.
+`HoroEngine::RuntimeUi` includes that core and adds shaping, Unicode
+analysis, text layout and glyph atlas code from `src/runtime/ui/text/`.
+Canvas authoring uses the core without building HarfBuzz or ICU.
+Build and run the document tests independently with
+`python scripts/dev.py test --module runtime-ui-core --suite HoroRuntimeUiDocumentTests`.
+The same profile also exposes the element tree, layout, clipping and pointer
+capture test targets.
+
 [ADR-161](../../adr/161-xr-interaction-runtime-ui-locomotion-and-accessibility-ownership.md)
 keeps XR world-space interaction inside this same Runtime UI authority. XR adapters
 supply generation-scoped ray/direct/proximity evidence, but Runtime UI owns presented

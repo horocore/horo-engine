@@ -1,5 +1,8 @@
 #include "Horo/Application/ProjectCompatibility.h"
+#include "Horo/Editor/ProjectMutation.h"
+#include "Horo/Editor/ProjectOpenPreflight.h"
 #include "Horo/Editor/RecentProjectInspectionService.h"
+#include "Horo/Foundation/Platform.h"
 #include "Horo/Foundation/JobSystem.h"
 
 #include <catch2/catch_test_macros.hpp>

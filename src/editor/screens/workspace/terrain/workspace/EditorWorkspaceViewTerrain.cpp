@@ -1,5 +1,6 @@
 #include "../../EditorWorkspaceView.h"
 #include "../document/TerrainDocumentHost.h"
+#include "Horo/Editor/GuiLiveReload.h"
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 

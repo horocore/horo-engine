@@ -2,6 +2,7 @@
 
 #include "EditorRenderExtractionErrors.h"
 #include "Horo/Runtime/Render/LightSceneExtraction.h"
+#include "editor/renderer/EditorViewportPickingView.h"
 #include "editor/renderer/xr/EditorXrTrackingRoot.h"
 
 #include <algorithm>
@@ -280,6 +281,11 @@ namespace Horo::Editor {
                                        ComputeEditorViewportLightRevision(lights),
                                        cameraCrossFade,
                                        {runtimeSceneId.value, instanceMotionObjects}};
+    }
+
+    /** @copydoc EditorViewportSceneSnapshot::PickingView */
+    EditorViewportPickingView EditorViewportSceneSnapshot::PickingView() const & noexcept {
+        return {View(), runtimeSceneId, instanceObjects, instancePickable};
     }
 
     /** @copydoc EditorViewportSceneState::Replace */

@@ -1,11 +1,12 @@
 #include "ColliderGeometryInternal.h"
 #include "Horo/Physics/PhysicsErrors.h"
-#include "editor/document/SceneDocument.h"
-#include "editor/document/SceneDocumentInternal.h"
+#include "editor/core/document/SceneObjectEditorState.h"
+#include "editor/core/document/SceneObjectMemory.h"
 
 #include <algorithm>
 #include <cmath>
 #include <new>
+#include <utility>
 
 namespace Horo::Editor {
     namespace {

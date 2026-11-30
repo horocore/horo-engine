@@ -2,7 +2,7 @@
  * @file
  * @brief Enforces shared plain-path and portable artifact-filename safety for cook storage.
  */
-#include "../AssetErrors.h"
+#include <AssetErrors.h>
 #include "AssetCookStorageInternal.h"
 
 #include <algorithm>

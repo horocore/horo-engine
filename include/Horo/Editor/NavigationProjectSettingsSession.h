@@ -4,11 +4,17 @@
  */
 #include "Horo/Application/NavigationProjectSettingsStore.h"
 #include "Horo/Editor/NavigationSettingsWorkflow.h"
-#include "Horo/Editor/ProjectMutation.h"
 
+#include <memory>
 #include <thread>
 
+namespace Horo {
+    class DurableFileSystem;
+}
+
 namespace Horo::Editor {
+    class ProjectMutationCoordinator;
+
     class NavigationProjectSettingsSession;
 
     /** @brief Revocable owner-thread UI borrow; never retains the project session or redirects to a later opening. */

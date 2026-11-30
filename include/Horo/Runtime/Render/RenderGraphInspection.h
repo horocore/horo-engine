@@ -7,6 +7,7 @@
 #include "Horo/Foundation/CancellationToken.h"
 #include "Horo/Runtime/Render/RenderGraphExecution.h"
 #include "Horo/Runtime/Render/RenderGraphLifetime.h"
+#include "Horo/Runtime/Render/RenderSubmission.h"
 
 #include <memory>
 #include <string>

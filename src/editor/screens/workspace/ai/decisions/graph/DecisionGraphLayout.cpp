@@ -1,7 +1,7 @@
 #include "DecisionGraphLayout.h"
 
 #include "DecisionGraphCanvasModel.h"
-#include "Horo/Application/DecisionAssetCookHost.h"
+#include "Horo/Application/DecisionCookErrors.h"
 
 #include <algorithm>
 #include <array>

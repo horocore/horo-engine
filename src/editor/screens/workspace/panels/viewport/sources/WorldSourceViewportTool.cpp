@@ -6,7 +6,7 @@
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "../ViewportOverlay.h"
 #include "WorldSourceShapeControls.h"
-#include "editor/renderer/EditorViewportScene.h"
+#include "editor/renderer/EditorViewportProjection.h"
 
 #include <algorithm>
 #include <cmath>

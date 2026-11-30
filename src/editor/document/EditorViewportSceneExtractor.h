@@ -10,7 +10,7 @@
 #include "Horo/Runtime/Scene/PrimitiveMesh.h"
 #include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "editor/document/EditorAssetMeshCache.h"
-#include "editor/document/SceneDocument.h"
+#include "editor/core/document/SceneDocument.h"
 #include "editor/renderer/EditorViewportScene.h"
 
 #include <array>
@@ -20,6 +20,8 @@
 #include <vector>
 
 namespace Horo::Editor {
+    struct EditorViewportPickingView;
+
     /** @brief Exact cold-extraction object identity, including non-light transform parents. */
     struct EditorViewportEntitySource {
         Runtime::EntityRef entity;
@@ -94,6 +96,10 @@ namespace Horo::Editor {
         std::optional<SceneObjectLightPreview> lightOverride;
 
         [[nodiscard]] EditorViewportSceneView View() const noexcept;
+
+        /** @brief Borrows draw data and parallel picking identities until the snapshot changes or is destroyed. */
+        [[nodiscard]] EditorViewportPickingView PickingView() const & noexcept;
+        EditorViewportPickingView PickingView() const && = delete;
     };
 
     /** @brief Composition-owned handoff of the active screen's latest immutable viewport snapshot. */

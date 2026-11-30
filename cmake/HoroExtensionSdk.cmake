@@ -1,6 +1,46 @@
 include_guard(GLOBAL)
 
+function(horo_render_extension_sdk_provenance source_root package_root)
+    foreach(artifact IN ITEMS CompatibilityMatrix.json MigrationGuide.md)
+        configure_file(
+            "${source_root}/sdk/${artifact}.in"
+            "${package_root}/share/horo/extension-sdk/${artifact}"
+            @ONLY)
+    endforeach()
+endfunction()
+
+function(_horo_prune_extension_sdk package_root expected_files)
+    # Inventory directories separately so old subtrees and symlinks cannot
+    # survive under names reserved for regular files or directories.
+    set(expected_directories)
+    foreach(path IN LISTS expected_files)
+        cmake_path(GET path PARENT_PATH parent)
+        while(parent)
+            list(APPEND expected_directories "${parent}")
+            cmake_path(GET parent PARENT_PATH parent)
+        endwhile()
+    endforeach()
+    list(REMOVE_DUPLICATES expected_directories)
+
+    # CMP0009 is NEW under the project's minimum, so this does not follow links.
+    file(GLOB_RECURSE entries LIST_DIRECTORIES TRUE RELATIVE "${package_root}" "${package_root}/*")
+    list(SORT entries ORDER DESCENDING)
+    foreach(entry IN LISTS entries)
+        set(path "${package_root}/${entry}")
+        if(IS_SYMLINK "${path}")
+            file(REMOVE "${path}")
+        elseif(IS_DIRECTORY "${path}")
+            if(NOT entry IN_LIST expected_directories)
+                file(REMOVE_RECURSE "${path}")
+            endif()
+        elseif(NOT entry IN_LIST expected_files)
+            file(REMOVE "${path}")
+        endif()
+    endforeach()
+endfunction()
+
 function(horo_configure_extension_sdk)
+    cmake_parse_arguments(PARSE_ARGV 0 sdk "" "" "STAGED_TOOLS")
     # Source-free authoring artifacts identify a snapshot, not merely the
     # repeatedly used development SDK version. Standalone packaging fixtures
     # deliberately have no engine checkout/revision authority.
@@ -24,9 +64,40 @@ function(horo_configure_extension_sdk)
     set(package_cmake_dir
         "${package_root}/lib/cmake/HoroEngineExtensionSdk")
 
-    # Recreate only this version's package so a reused build tree cannot retain
-    # files removed or renamed by a newer SDK configuration.
-    file(REMOVE_RECURSE "${package_root}")
+    set(headers
+        include/Horo/Extensions/ExtensionAbi.h
+        include/Horo/Extensions/EditorActivityAbi.h
+        include/Horo/Extensions/EditorPageAbi.h
+        include/Horo/Extensions/EditorInspectorAbi.h
+        include/Horo/Extensions/EditorViewportAbi.h
+        include/Horo/Extensions/ExtensionServiceAbi.h)
+    set(metadata
+        README.md
+        share/horo/extension-sdk/CompatibilityMatrix.json
+        share/horo/extension-sdk/MigrationGuide.md
+        share/horo/extension-sdk/extension-sdk.json
+        share/horo/extension-sdk/extension-manifest-v1.schema.json
+        share/horo/extension-sdk/ci/extension-author-ci.yml
+        share/horo/extension-sdk/ci/extension-ci.lock.json)
+    set(expected_files ${headers} ${metadata} LICENSE bin/project.py
+        lib/cmake/HoroEngineExtensionSdk/HoroEngineExtensionSdkConfig.cmake
+        lib/cmake/HoroEngineExtensionSdk/HoroEngineExtensionSdkConfigVersion.cmake)
+    foreach(tool IN LISTS sdk_STAGED_TOOLS)
+        list(APPEND expected_files "bin/${tool}${CMAKE_EXECUTABLE_SUFFIX}")
+    endforeach()
+
+    file(REAL_PATH "${CMAKE_BINARY_DIR}" build_real)
+    set(relative_root "sdk/extensions/${HORO_EXTENSION_SDK_VERSION}")
+    foreach(directory IN ITEMS sdk sdk/extensions "${relative_root}")
+        if(IS_SYMLINK "${build_real}/${directory}")
+            message(FATAL_ERROR "Extension SDK package path contains a symlink: ${directory}")
+        endif()
+    endforeach()
+    file(REAL_PATH "${relative_root}" package_real BASE_DIRECTORY "${build_real}")
+    if(NOT package_real STREQUAL "${build_real}/${relative_root}")
+        message(FATAL_ERROR "Extension SDK package path traverses an unexpected directory: ${package_real}")
+    endif()
+    _horo_prune_extension_sdk("${package_root}" "${expected_files}")
     file(MAKE_DIRECTORY
         "${package_root}/bin"
         "${package_root}/include/Horo/Extensions"
@@ -34,30 +105,9 @@ function(horo_configure_extension_sdk)
         "${package_root}/share/horo/extension-sdk/ci"
         "${package_cmake_dir}")
 
-    configure_file(
-        "${PROJECT_SOURCE_DIR}/include/Horo/Extensions/ExtensionAbi.h"
-        "${package_root}/include/Horo/Extensions/ExtensionAbi.h"
-        COPYONLY)
-    configure_file(
-        "${PROJECT_SOURCE_DIR}/include/Horo/Extensions/EditorActivityAbi.h"
-        "${package_root}/include/Horo/Extensions/EditorActivityAbi.h"
-        COPYONLY)
-    configure_file(
-        "${PROJECT_SOURCE_DIR}/include/Horo/Extensions/EditorPageAbi.h"
-        "${package_root}/include/Horo/Extensions/EditorPageAbi.h"
-        COPYONLY)
-    configure_file(
-        "${PROJECT_SOURCE_DIR}/include/Horo/Extensions/EditorInspectorAbi.h"
-        "${package_root}/include/Horo/Extensions/EditorInspectorAbi.h"
-        COPYONLY)
-    configure_file(
-        "${PROJECT_SOURCE_DIR}/include/Horo/Extensions/EditorViewportAbi.h"
-        "${package_root}/include/Horo/Extensions/EditorViewportAbi.h"
-        COPYONLY)
-    configure_file(
-        "${PROJECT_SOURCE_DIR}/include/Horo/Extensions/ExtensionServiceAbi.h"
-        "${package_root}/include/Horo/Extensions/ExtensionServiceAbi.h"
-        COPYONLY)
+    foreach(header IN LISTS headers)
+        configure_file("${PROJECT_SOURCE_DIR}/${header}" "${package_root}/${header}" COPYONLY)
+    endforeach()
     configure_file(
         "${PROJECT_SOURCE_DIR}/LICENSE"
         "${package_root}/LICENSE"
@@ -86,12 +136,7 @@ function(horo_configure_extension_sdk)
         "${PROJECT_SOURCE_DIR}/sdk/ExtensionSdkREADME.md.in"
         "${package_root}/README.md"
         @ONLY)
-    foreach(artifact IN ITEMS CompatibilityMatrix.json MigrationGuide.md)
-        configure_file(
-            "${PROJECT_SOURCE_DIR}/sdk/${artifact}.in"
-            "${package_root}/share/horo/extension-sdk/${artifact}"
-            @ONLY)
-    endforeach()
+    horo_render_extension_sdk_provenance("${PROJECT_SOURCE_DIR}" "${package_root}")
 
     configure_package_config_file(
         "${PROJECT_SOURCE_DIR}/sdk/cmake/HoroEngineExtensionSdkConfig.cmake.in"

@@ -1,4 +1,3 @@
-#include "EditorInputActions.h"
 #include "Horo/Debug/ConsoleConfiguration.h"
 #include "Horo/Editor/EditorConfiguration.h"
 #include "Horo/Editor/EditorDataBus.h"
@@ -7,6 +6,7 @@
 #include "Horo/Editor/EditorSettingsStore.h"
 #include "Horo/Editor/Localization/LocalizationService.h"
 #include "Horo/Foundation/DataBus.h"
+#include "editor/input/EditorInputActions.h"
 #include "support/OwnedTestDirectory.h"
 #include "support/editor/ScopedTestHome.h"
 

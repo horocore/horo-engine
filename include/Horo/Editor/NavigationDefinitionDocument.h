@@ -6,8 +6,11 @@
 #include "Horo/Navigation/NavigationDefinitionSerialization.h"
 #include "Horo/Navigation/NavigationSettingsErrors.h"
 
+#include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <thread>
+#include <vector>
 
 namespace Horo::Editor {
     class NavigationSettingsWorkflow;

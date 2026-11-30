@@ -1,5 +1,7 @@
 #include "Horo/PCG/PCGErrors.h"
-#include "PCGDocumentTestSupport.h"
+
+#include "Horo/Editor/ProjectMutation.h"
+#include "PCGDocumentFileTestSupport.h"
 
 #include <limits>
 #include <thread>

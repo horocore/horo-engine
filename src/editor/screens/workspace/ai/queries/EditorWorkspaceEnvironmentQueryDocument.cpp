@@ -1,5 +1,6 @@
 #include "../AuthoredAiSourceInventory.h"
 #include "EnvironmentQueryWorkspaceSource.h"
+#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/AI/AIErrors.h"
 #include "Horo/AI/EnvironmentQueryGameplay.h"
 #include "Horo/AI/EnvironmentQueryGenerators.h"

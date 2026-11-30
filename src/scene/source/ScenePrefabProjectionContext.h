@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Horo/Scene/SceneRuntimeConversion.h"
+#include "Horo/Scene/ScenePrefabProjection.h"
 
 #include <format>
 

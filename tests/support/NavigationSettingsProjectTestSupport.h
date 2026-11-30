@@ -2,9 +2,11 @@
 /** @file NavigationSettingsProjectTestSupport.h
  * @brief Genuine registered Navigation and Scene sources shared by session and presentation regressions.
  */
+#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Editor/NavigationProjectSettingsSession.h"
 #include "NativePublicationFiles.h"
 #include "NavigationProjectPolicyTestSupport.h"
+#include "NavigationSettingsTestSupport.h"
 #include "OwnedTestDirectory.h"
 
 namespace Horo::Tests::NavigationSettingsSupport {

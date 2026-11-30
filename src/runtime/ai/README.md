@@ -10,6 +10,11 @@ Owns agent activation, blackboards, decision graphs, perception and environment 
 
 Use [Navigation](../navigation/README.md) for pathfinding and movement authority, and [Gameplay integration tests](../../../tests/integration/gameplay/) for prefab ownership across subsystems.
 
+`CoreTargets.cmake` and `SceneModelTargets.cmake` define the portable
+libraries shared by the product and the standalone `ai-core` profile.
+Use `python scripts/dev.py build --module ai-core` for the production library
+or `python scripts/dev.py test --module ai-core` for its unit tests.
+
 ## Where to start
 
 | If you are changing | Start here |

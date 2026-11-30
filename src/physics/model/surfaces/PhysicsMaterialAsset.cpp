@@ -1,6 +1,6 @@
 #include "Horo/Physics/PhysicsMaterialAsset.h"
 
-#include "Horo/Physics/PhysicsBodyDescriptor.h"
+#include "Horo/Physics/PhysicsDensityLimits.h"
 
 #include <algorithm>
 #include <bit>

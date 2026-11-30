@@ -25,6 +25,9 @@ Normative decision: [ADR-177: MCP Application Capability and Host Boundary](../.
 - Domain targets never depend on MCP targets or types. Executable composition
   roots construct application owners before MCP adapters and tear them down after
   MCP admission closes and drains.
+- The session links the secure-memory and injected entropy contract directly.
+  The registry and controller can be built and tested without the credential
+  store or artifact-signature provider.
 
 ## Scope
 
@@ -49,6 +52,17 @@ capability endpoints for queries, proposals, build, test, and capture. Build and
 test status values come from `HoroEngine::GameplayBuildContracts`, which lets
 the adapter compile without linking the native build and test services. The host
 supplies the operation owners and manages their lifetimes.
+
+`HoroMcpEditorCommandPanelInternal` owns the local MCP command panel. It uses
+presentation contracts for workspace attachment and the shared design system
+for drawing. `HoroEditorMcpCommandPanelTests` exercises visible approval and
+localization. `HoroEditorWorkspaceCliIntegrationTests` exercises the native
+terminal, live Scene state and GUI-approved undo flow on Windows.
+
+The terminal and the Editor panel share `HoroWorkspaceLiveProtocolInternal`
+for the local Scene exchange. It owns JSON encoding, decoding and the allowed
+wire requests. The pipe target owns local connection lifetime and packet size.
+The existing MCP session still authorizes and dispatches every accepted request.
 
 MCP does **not** own:
 

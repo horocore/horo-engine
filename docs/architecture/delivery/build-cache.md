@@ -415,7 +415,9 @@ requires actual subsequent hit/miss and job-duration measurements; it is not a
   available, even if that workflow is still executing tests.
 - FetchContent caches store populated `*-src` directories and `*-subbuild`
   download metadata, including the stamps that prevent a redundant clone.
-  Dependency `*-build` object directories are recreated. Exact keys include the OS,
+  Each configured build owns its dependency `*-build` directories and generated
+  headers under its binary root. A shared `FETCHCONTENT_BASE_DIR` keeps fetched
+  sources and download metadata reusable when switching profiles. Exact keys include the OS,
   architecture, composition profile, CMake major/minor, and a dependency digest
   from `scripts/dev.py`. The digest includes the root CMake
   capability defaults, `Dependencies.cmake`, dependency helper/policy files, and
@@ -496,13 +498,11 @@ source merges and zero-hit lines, and qualify memory use on the hosted runner.
 
 Key design decisions:
 
-- **Source revision scope:** Keep `HORO_SOURCE_REVISION` on the application
-  translation units that read it: terminal entry, network product launch and
-  editor application composition. The value remains the current Git revision
-  (or the existing `unknown` fallback); other compile definitions and runtime
-  identity checks are unchanged. Passing this changing value to whole targets
-  unnecessarily invalidates compiler and CFamily analysis caches for unrelated
-  application sources on every commit.
+- **Source revision scope.** The CLI, Editor and Extension SDK stage targets
+  check Git HEAD at build time. The terminal entry, network product launch and
+  editor application composition include the generated revision header. The
+  header and SDK provenance documents are rewritten only when their contents
+  change. Archived sources use `unknown`.
 
 - **Compiler identity:** Every compiler-cache key includes a normalized
   compiler identity obtained after toolchain setup. The identity includes the

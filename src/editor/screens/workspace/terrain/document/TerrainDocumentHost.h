@@ -3,14 +3,20 @@
 #include "../foliage/FoliagePaletteModel.h"
 #include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/Editor/EditorSurfaceIdentity.h"
-#include "Horo/Editor/ProjectMutation.h"
 #include "../assets/TerrainAssetFormat.h"
 #include "../brushes/TerrainPaintProducer.h"
 #include "../TerrainWorkspaceTypes.h"
 
+#include <memory>
 #include <thread>
 
+namespace Horo {
+    class DurableFileSystem;
+}
+
 namespace Horo::Editor {
+    class ProjectMutationCoordinator;
+
     /** @brief Captured complete source-layer binding from an actual tracked layer-set asset. */
     struct TerrainLayerSetChoice final {
         Terrain::TerrainAuthoringLayerBinding binding;

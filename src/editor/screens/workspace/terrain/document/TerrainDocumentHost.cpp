@@ -1,5 +1,6 @@
 #include "TerrainDocumentHost.h"
 
+#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Editor/SourceDocumentService.h"
 #include "TerrainDocumentHostInternal.h"
 

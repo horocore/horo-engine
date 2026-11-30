@@ -1,5 +1,10 @@
 # CI latency investigation
 
+Build trees that share `FETCHCONTENT_BASE_DIR` take a per-cache lock during
+CMake configuration and generation. The lock protects shared dependency
+checkouts, patch steps and population stamps. Compiler jobs in separate
+build trees can still run concurrently.
+
 The target is 10–15 minutes of hosted feedback with the existing required tests,
 coverage scope, static analysis and quality gates preserved. This is a target,
 not a measured result of the changes below.

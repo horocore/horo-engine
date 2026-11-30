@@ -1,5 +1,6 @@
 #include "../../support/AllocationProbe.h"
 #include "PrefabHierarchyTestSupport.h"
+#include "editor/document/RuntimeSceneConversion.h"
 #include "editor/screens/workspace/panels/hierarchy/HierarchyEditSession.h"
 
 namespace Horo::Editor {

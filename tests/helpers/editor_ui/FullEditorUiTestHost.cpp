@@ -5,6 +5,7 @@
 #include "Horo/Application/ProjectCompatibility.h"
 #include "Horo/Application/ProjectSurfaceSettings.h"
 #include "Horo/Assets/AssetRegistry.h"
+#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Editor/AssetImportModal.h"
 #include "Horo/Editor/DefaultScreenFactories.h"
 #include "Horo/Editor/DefaultWorkspacePanels.h"

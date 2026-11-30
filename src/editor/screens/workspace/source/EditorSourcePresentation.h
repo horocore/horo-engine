@@ -5,7 +5,7 @@
 #include "../commands/EditorSourceCommandEndpoint.h"
 #include "Horo/Editor/SourceFileOpenService.h"
 #include "Horo/Editor/WorkspacePanelHost.h"
-#include "editor/language/LspResultProjection.h"
+#include "editor/language/LanguageResult.h"
 
 namespace Horo::Editor {
     /** @brief Converts an optional source command point into the shared embedded source range. */

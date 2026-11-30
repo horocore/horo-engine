@@ -1,8 +1,11 @@
 #include "../../support/NativePublicationFiles.h"
+#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Editor/SourceDocumentService.h"
 #include "Horo/Editor/SourceFileOpenService.h"
 #include "Horo/Foundation/JobSystem.h"
+#include "Horo/Runtime/Scene/PrimitiveMesh.h"
 #include "PrefabDocumentSessionTestSupport.h"
+#include "editor/document/EditorViewportSceneExtractor.h"
 
 #include <cstddef>
 #include <filesystem>

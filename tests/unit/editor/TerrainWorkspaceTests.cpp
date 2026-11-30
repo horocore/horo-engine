@@ -1,6 +1,8 @@
 #include "../../helpers/editor_ui/HeadlessEditorGuiFixture.h"
 #include "../runtime/terrain/FoliageAuthoringTestSupport.h"
 #include "EditorWorkspaceControllerFilesystemTestSupport.h"
+#include "Horo/Foundation/Platform.h"
+#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Application/ProjectAssetImportCommitter.h"
 #include "OwnedTestDirectory.h"
 #include "terrain/foliage/FoliagePaletteTab.h"

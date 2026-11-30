@@ -5,7 +5,7 @@
 #include "Horo/Prefab/PrefabSceneExpansion.h"
 #include "Horo/Scene/PrefabComponentProjection.h"
 #include "NavigationAgentJson.h"
-#include "ScenePrefabProjectionContext.h"
+#include <ScenePrefabProjectionContext.h>
 #include "SceneSourceInternal.h"
 
 #include <algorithm>
@@ -353,49 +353,6 @@ namespace Horo::SceneSource {
             return Result<void>::Success();
         }
     }  // namespace
-
-    /** @copydoc ScenePrefabProjection::HasBrokenInstances */
-    bool ScenePrefabProjection::HasBrokenInstances() const noexcept {
-        return std::ranges::any_of(instances, &ScenePrefabInstanceProjection::IsBroken);
-    }
-
-    /** @copydoc BuildScenePrefabProjection */
-    Result<ScenePrefabProjection> BuildScenePrefabProjection(const SceneSourceView &document,
-                                                             const Prefab::PrefabSourceResolverSnapshot &resolver,
-                                                             const Prefab::PrefabLimitProfile &limits,
-                                                             const Prefab::PrefabValueSchemaSnapshot *schemas) {
-        ScenePrefabProjection projection;
-        Detail::ScenePrefabDebugCaptureBudget debugBudget;
-        projection.instances.reserve(document.prefabInstances.size());
-        for (const ScenePrefabInstance &instance : document.prefabInstances) {
-            ScenePrefabInstanceProjection entry{.authored = instance};
-            if (auto candidate = resolver.Resolve(instance.sourcePrefab.Asset(), instance.instanceId, limits); candidate.HasError()) {
-                Error error = std::move(candidate).ErrorValue();
-                AddInstanceContext(error, entry);
-                entry.failure = std::move(error);
-            } else
-                entry.expanded = std::move(candidate).Value();
-            Detail::ApplyInstanceValues(entry, schemas, limits, debugBudget);
-            projection.instances.push_back(std::move(entry));
-        }
-        return Result<ScenePrefabProjection>::Success(std::move(projection));
-    }
-
-    /** @copydoc InvalidateScenePrefabProjection */
-    void InvalidateScenePrefabProjection(ScenePrefabProjection &projection, const Prefab::PrefabSourceResolverSnapshot &current,
-                                         const std::span<const Assets::AssetId> changedAssets, const Prefab::PrefabLimitProfile &limits) {
-        for (auto &entry : projection.instances) {
-            if (!entry.expanded || entry.stale)
-                continue;
-            const auto inspected =
-                current.ValidateRevisionPublication(entry.expanded->RootAsset(), entry.expanded->Revision(), changedAssets, limits);
-            if (inspected.HasError()) {
-                entry.stale = true;
-                entry.failure = inspected.ErrorValue();
-                AddInstanceContext(*entry.failure, entry);
-            }
-        }
-    }
 
     /** @copydoc ConvertScenePrefabProjectionToRuntime */
     Result<Runtime::RuntimeSceneDefinition> ConvertScenePrefabProjectionToRuntime(

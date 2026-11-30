@@ -5,6 +5,7 @@
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "Horo/Foundation/Logging/Logger.h"
+#include "Horo/Editor/WorkspacePanelContext.h"
 #include "ViewportOverlay.h"
 #include "ViewportPlayCaptions.h"
 #include "ViewportStreamingPreview.h"

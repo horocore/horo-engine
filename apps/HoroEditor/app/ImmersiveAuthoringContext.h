@@ -5,7 +5,7 @@
 #include "AgentTurn.h"
 #include "Horo/Editor/WorkspaceMcpControls.h"
 #include "Horo/Foundation/CancellationToken.h"
-#include "Horo/Scene/SceneSourceModel.h"
+#include "Horo/Scene/SceneObjectId.h"
 #include "Horo/XR/XRIdentity.h"
 
 #include <array>

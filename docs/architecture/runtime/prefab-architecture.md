@@ -13,6 +13,12 @@ reuse prefab `EntityId`, component payload, transform, behavior callback or runt
 spawn semantics; common stable-identity and deterministic-expansion principles do
 not merge their authorities.
 
+`Horo/Scene/ScenePrefabProjection.h` exposes authored placement resolution,
+retained value inspection, and invalidation. Authoring tools link
+`HoroEngine::ScenePrefabProjection` or `HoroEditorCore::ScenePrefabProjection`
+from the installed SDK. `Horo/Scene/SceneRuntimeConversion.h` includes this
+contract and adds conversion into validated runtime definitions.
+
 ## Core Decisions And Dual-Role Model
 
 Horo Engine resolves the tension between authoring convenience, static scene
@@ -1194,6 +1200,9 @@ component payload schemas require no migration.
 owns bounded schema capture, canonical encoding, detached resolution and semantic
 edit preparation. `HoroPrefabOverrideModel` exposes these source-model values without
 requiring authoring services; `HoroPrefabAuthoring` owns the executable operations.
+`HoroPrefabAuthoring` uses `HoroProjectVersion` for canonical project version
+parsing and formatting. Application lifecycle and signing remain outside the
+prefab authoring, scene source, and scene document targets.
 `PrefabSourceRevision` moved to its own model header. Existing callers including
 `PrefabDocument.h` continue to see the same type and representation.
 

@@ -1,6 +1,6 @@
 #include "Horo/Editor/EditorUiComponents.h"
 #include "TerrainViewportTool.h"
-#include "editor/renderer/EditorViewportScene.h"
+#include "editor/renderer/EditorViewportProjection.h"
 
 #include <cmath>
 #include <limits>

@@ -1,7 +1,7 @@
 #include "HoroScriptModuleLanguage.h"
 
 #include "LuaModuleHostApi.h"
-#include "ScriptModuleHostServices.h"
+#include "ScriptModuleApiMetadata.h"
 #include "SourceSyntax.h"
 
 #include <algorithm>

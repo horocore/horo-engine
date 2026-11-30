@@ -1,4 +1,6 @@
 #include "Horo/Editor/UiCanvasDocument.h"
+
+#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Foundation/Platform.h"
 #include "Horo/Runtime/Ui/UiDocumentSerialization.h"
 #include "UiCanvasPreview.h"

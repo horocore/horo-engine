@@ -1,5 +1,9 @@
 # XR simulator contract migration — HORO-2207 checkpoint A
 
+The simulator model and editor scene adapter are declared together in
+`src/editor/xr/Targets.cmake`. The headless workflow tests compose these
+targets with the simulator Play host and project creation service.
+
 XRApi 1.2 adds canonical articulated-hand evidence to the existing tracking snapshot.
 `LeftHand`/`RightHand`, `HandJoints` and `HandTracking` append to their respective
 closed vocabularies; earlier enum ordinals remain unchanged. The joint vocabulary is

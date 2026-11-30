@@ -1,4 +1,4 @@
-#include "../../../apps/HoroEditor/app/RenderGraphInspectionPane.h"
+#include "RenderGraphInspectionPane.h"
 #include "../runtime/renderer/RenderGraphInspectionTestSupport.h"
 #include "Horo/Editor/EditorDataBus.h"
 #include "Horo/Editor/EditorGuiContext.h"

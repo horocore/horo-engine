@@ -1,3 +1,4 @@
+#include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Runtime/InputAccessibility.h"
 #include "editor/screens/workspace/panels/input_mapping/InputMappingPanel.h"

@@ -2,7 +2,7 @@
 
 /** @file PrefabApplyTransaction.h @brief Paired Prefab and Scene owner publication. */
 #include "Horo/Editor/SceneDocumentTransaction.h"
-#include "editor/document/PrefabApplyPreparation.h"
+#include "editor/core/document/PrefabApplyPreparation.h"
 #include "editor/screens/workspace/prefab/document/PrefabDocumentSession.h"
 #include "editor/screens/workspace/prefab/hierarchy/PrefabHierarchySources.h"
 

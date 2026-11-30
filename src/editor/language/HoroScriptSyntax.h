@@ -3,7 +3,7 @@
 /** @file HoroScriptSyntax.h @brief Bounded syntax diagnostics for Lua-backed source documents. */
 
 #include "Horo/Foundation/JobSystem.h"
-#include "LspResultProjection.h"
+#include "LanguageResult.h"
 
 #include <functional>
 

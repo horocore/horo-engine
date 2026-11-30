@@ -1118,7 +1118,9 @@ device-loss recovery authority.
 ## Source-authoring palettes and tools (TRF-006.5 / TRF-006.6)
 
 The workspace edits one `TerrainAuthoringDocument` through its owning
-`TerrainDocumentHost`. Viewport controls, the foliage palette and selection retain
+`TerrainDocumentHost`. The graphical Editor and headless terrain tests share
+the document host and brush targets declared in the terrain workspace
+`Targets.cmake`. Viewport controls, the foliage palette and selection retain
 const projections and issue complete typed intents. An intent captures workspace,
 document instance, owner session, dataset, source revision and capability revision.
 Layer strokes additionally capture the persisted semantic layer set, revision and

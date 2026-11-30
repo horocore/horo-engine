@@ -1,5 +1,7 @@
 #include "EditorWorkspaceScreen.h"
 
+#include "Horo/Editor/ProjectMutation.h"
+#include "Horo/Editor/GuiLiveReload.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "Horo/Editor/ScreenRegistry.h"
 #include "Horo/Editor/XRSimulatorModel.h"

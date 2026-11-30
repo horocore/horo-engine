@@ -28,6 +28,12 @@ bus, secret vault, or replacement for authoritative runtime models.
 
 ## Configuration Domains
 
+Native configuration files use `HoroEngine::PlatformFileStorage`, which owns
+`Horo/Platform/ConfigurationFileStore.h`. The editor's settings file codec and
+keymap persistence live in `HoroEngine::EditorSettingsStore`. The
+`HoroEngine::EditorSettings` target composes that store with configuration
+registration, settings sessions, and committed-change notifications.
+
 ### Prefab project policy composition
 
 `HoroPrefabProjectSettings` is an explicit application bridge over Foundation,
