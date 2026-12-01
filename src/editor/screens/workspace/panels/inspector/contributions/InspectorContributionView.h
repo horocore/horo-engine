@@ -1,13 +1,23 @@
 #pragma once
 /** @file InspectorContributionView.h @brief Cached real-owner inspector projection through shared FormKit and editor controls. */
-#include "Horo/Editor/EditorGuiContext.h"
+#include "Horo/Editor/InspectorBehaviorBinding.h"
 #include "Horo/Extensions/EditorInspectorHost.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 
 #include <array>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
 #include <utility>
+#include <vector>
 
 namespace Horo::Editor {
+    struct EditorGuiContext;
+    struct EditorWorkspaceViewModel;
+    struct EditorWorkspaceViewCommandData;
+    struct InspectorContributionSnapshot;
     /** @brief Owner-lane view; host/theme outlive the panel and no provider executes in traversal. */
     class InspectorContributionView final {
     public:
@@ -16,7 +26,7 @@ namespace Horo::Editor {
         /** @brief Applies the real panel/workspace input decision and discards previews when ownership is withdrawn. */
         void SetInputAdmitted(bool admitted) noexcept;
         /** @brief Rebuilds only on actual owner/selection/provider revisions, before default controls decide their fallback coverage. */
-        void Synchronize(const EditorWorkspaceViewModel &model, std::span<const SceneObjectId> selection);
+        void Synchronize(const EditorWorkspaceViewModel &model, std::span<const SceneSource::SceneObjectId> selection);
         /** @brief Prepares validated current geometry before allowing custom fields to replace their generic controls.
          * @param attachment Primary attachment identity. @param context Current actual GUI context.
          * @return Admitted covered field names until Synchronize; empty means retain the complete generic inspector.
@@ -50,14 +60,16 @@ namespace Horo::Editor {
             std::optional<Error> failure;
         };
 
+        /** @brief Rebuilds the cached contribution projection from the current borrowed snapshot. */
+        void SynchronizeProjection(const InspectorContributionSnapshot &snapshot, std::span<const SceneSource::SceneObjectId> selection);
         /** @brief Copies and validates common actual owner values into a declaration; returns no entry on schema/type mismatch. */
         [[nodiscard]] std::optional<Entry> Capture(const Extensions::EditorInspectorContribution &contribution,
                                                    const Gameplay::BehaviorDescriptor &descriptor,
-                                                   const Gameplay::BehaviorComponent &primary, const EditorWorkspaceViewModel &model,
-                                                   std::span<const SceneObjectId> selection) const;
+                                                   const Gameplay::BehaviorComponent &primary, const InspectorContributionSnapshot &snapshot,
+                                                   std::span<const SceneSource::SceneObjectId> selection) const;
         /** @brief Validates one actual selected schema and copies exact/mixed scalar values into its admitted primitives. */
         [[nodiscard]] bool CaptureValues(Entry &entry, const Gameplay::BehaviorDescriptor &descriptor,
-                                         const Gameplay::BehaviorComponent &behavior, const EditorWorkspaceViewModel &model) const;
+                                         const Gameplay::BehaviorComponent &behavior, const InspectorContributionSnapshot &snapshot) const;
         /** @brief Resolves real shared tokens/width into a cached validated snapshot; failure preserves generic presentation. */
         [[nodiscard]] bool Prepare(Entry &entry) const;
         /** @brief Draws one prepared field/text using only shared controls, preserving localized wrapping and exact integer text. */

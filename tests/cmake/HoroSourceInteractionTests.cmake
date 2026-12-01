@@ -1,0 +1,4 @@
+add_executable(HoroSourceInteractionTests unit/editor/SourceInteractionTests.cpp)
+target_link_libraries(HoroSourceInteractionTests PRIVATE HoroEditorSourceLexingInternal HoroEditorLanguageResultInternal)
+add_dependencies(HoroSourceInteractionTests HoroEditorSourceInteractionPublicHeaderConsumer)
+horo_register_catch_test(HoroSourceInteractionTests LABELS "unit;editor;source;headless")

@@ -27,6 +27,10 @@ The gameplay SDK exports these targets.
 publication attempts and durable replacement. Settings, conversation history
 and development shader capture can link it directly. The asset pipeline also
 publishes this target to existing consumers, including gameplay SDK users.
+Read-only projections and declarations that carry source identities, captures
+or publication receipts include `Horo/Assets/AssetSourceTypes.h` and can link
+`HoroEngine::AssetSourceTypes` independently. Code that
+opens, locks or publishes a source includes `Horo/Assets/AssetSourcePublication.h`.
 
 Animation assets follow the generic identity, orchestration, cache, publication,
 and byte-provider authority here. Animation-specific source selection, schemas,
@@ -1735,6 +1739,12 @@ requires the separate versioned extension described there.
 ```text
 <cache-root>/<first-two-digest-hex>/<remaining-digest-hex>.cooked
 ```
+
+`HoroEngine::AssetCookCache` owns the cache view and deterministic key builders.
+The cache and the `HoroEngine::AssetImporterCatalog` target can build without
+cook execution, built-in source importers, or the FBX library. Extension
+contribution hosts link these two targets. Existing `AssetCore` and `Assets`
+consumers receive them through their current links.
 
 `AssetCookCache` borrows a host-composed `ImmutableFileStorage`; the owner must
 outlive the cache view and every synchronous call. `AssetCookRequest` and

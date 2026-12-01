@@ -1,4 +1,6 @@
 #include "editor/screens/workspace/panels/inspector/edits/InspectorEditSession.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/core/document/SceneDocumentValidation.h"
 
 namespace Horo::Editor {
     /** @copydoc InspectorEditSession::IsAudioSourceValid */

@@ -26,9 +26,10 @@
 #include "Horo/Editor/WorkspacePanelContext.h"
 #include "ScriptModuleHostServices.h"
 #include "editor/input/EditorInputActions.h"
-#include "editor/screens/workspace/panels/global_dock/GlobalDockPanel.h"
+#include "editor/screens/workspace/panels/global_dock/GlobalDockBuiltInPanes.h"
 #include "editor/source_editor/SourceReviewApplication.h"
 #include "editor/source_editor/SourceReviewOverlay.h"
+#include "../pcg/PCGWorkspace.h"
 
 #include <algorithm>
 #include <array>
@@ -267,7 +268,7 @@ namespace Horo::Editor::WorkspaceScreenDetail {
             if (lifetime.expired() || command.command != EditorWorkspaceViewCommand::None)
                 return;
             for (const auto &panel : contributions_.panels.GetAllPanels()) {
-                if (auto *dock = dynamic_cast<GlobalDockPanel *>(panel.get()); dock && dock->FocusMcpAudit(reference)) {
+                if (auto *dock = dynamic_cast<GlobalDockPanel *>(panel.get()); dock && FocusGlobalDockMcpAudit(*dock, reference)) {
                     controller_->StagePanelActivation(dock->GetId(), dock->GetDefaultDockArea(), command);
                     return;
                 }

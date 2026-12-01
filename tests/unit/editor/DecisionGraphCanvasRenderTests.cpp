@@ -1,4 +1,5 @@
 #include "Horo/AI/BlackboardUsageInspection.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "Horo/AI/DecisionGraphCompiler.h"
 #include "Horo/Editor/EditorDataBus.h"
 #include "Horo/Editor/EditorGuiContext.h"
@@ -9,6 +10,7 @@
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/ai/decisions/graph/DecisionGraphCanvas.h"
 #include "editor/screens/workspace/ai/decisions/graph/DecisionGraphCanvasModel.h"
+#include "editor/screens/workspace/ai/decisions/graph/DecisionGraphLayout.h"
 #include "editor/screens/workspace/ai/decisions/panels/DecisionProblemsView.h"
 #include "editor/screens/workspace/ai/decisions/panels/DecisionTaskPalette.h"
 #include "editor/screens/workspace/ai/decisions/panels/DecisionTaskPropertiesView.h"

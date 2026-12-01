@@ -1,4 +1,5 @@
 #include "Horo/Editor/EditorUiComponents.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "Horo/Editor/XRSimulatorPanel.h"
 #include "Horo/Foundation/Platform.h"
 #include "Horo/Editor/WorkspacePanelContext.h"

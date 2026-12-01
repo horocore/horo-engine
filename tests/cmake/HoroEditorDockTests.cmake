@@ -42,7 +42,24 @@ target_link_libraries(HoroContentBrowserProjectionTests PRIVATE
     HoroEditorContentBrowserProjectionInternal HoroEditorGlobalDockAssetLayoutInternal)
 horo_register_catch_test(HoroContentBrowserProjectionTests LABELS "unit;editor;assets;headless")
 
+add_executable(HoroAssetBrowserCardsTests unit/editor/AssetBrowserCardsTests.cpp)
+target_include_directories(HoroAssetBrowserCardsTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(HoroAssetBrowserCardsTests PRIVATE
+    HoroEditorGlobalDockAssetCardsInternal HoroEditorContentBrowserProjectionInternal HoroEngine::EditorTheme)
+horo_register_catch_test(HoroAssetBrowserCardsTests LABELS "unit;editor;assets;headless")
+
+add_executable(HoroAiAssetPresentationTests unit/editor/AiAssetPresentationTests.cpp)
+target_link_libraries(HoroAiAssetPresentationTests PRIVATE HoroEditorAiAssetPresentationInternal
+    HoroEngine::AISceneModel HoroEngine::WorkspaceCommandContracts HoroEngine::EditorIcons)
+add_dependencies(HoroAiAssetPresentationTests HoroAISceneModelPublicHeaderConsumer)
+horo_register_catch_test(HoroAiAssetPresentationTests LABELS "unit;editor;ai;assets;headless")
+
+add_executable(HoroGlobalDockHostTests unit/editor/GlobalDockHostTests.cpp)
+target_link_libraries(HoroGlobalDockHostTests PRIVATE HoroEditorGlobalDockHostInternal HoroEditorPresentationContracts)
+horo_register_catch_test(HoroGlobalDockHostTests LABELS "unit;editor;headless")
+
 set(_horo_dock_checks
+    HoroGlobalDockHostTests HoroAssetBrowserCardsTests HoroAiAssetPresentationTests
     HoroMcpAuditPaneTests HoroGlobalDockNetworkPaneTests HoroGlobalDockConsolePaneTests
     HoroGlobalDockOperationsPaneTests HoroGlobalDockBuildOutputTests HoroGlobalDockPreviewPaneTests HoroContentBrowserProjectionTests)
 foreach(target IN LISTS _horo_dock_checks)

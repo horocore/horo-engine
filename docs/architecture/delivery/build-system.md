@@ -108,8 +108,25 @@ python3 scripts/dev.py build --module editor-core
 python3 scripts/dev.py test --module editor-core --suite HoroPCGSceneBakeTests
 python3 scripts/dev.py test --module editor-workspace
 python3 scripts/dev.py test --module editor-viewport
+python3 scripts/dev.py test --module editor-viewport --suite HoroEditorViewportProjectionTests
+python3 scripts/dev.py test --module editor-viewport --suite HoroEditorViewportNavigationTests
+python3 scripts/dev.py test --module editor-viewport-markers --suite HoroEditorViewportLightMarkersTests
+python3 scripts/dev.py test --module editor-viewport-markers --suite HoroTransformGizmoGeometryTests
+python3 scripts/dev.py test --module editor-inspector
+python3 scripts/dev.py test --module editor-inspector --suite HoroNavigationInspectorSessionTests
+python3 scripts/dev.py test --module editor-inspector --suite HoroEditorSceneDocumentValidationTests
+python3 scripts/dev.py test --module editor-hierarchy --suite HoroEditorHierarchyProjectionTests
+python3 scripts/dev.py test --module editor-prefab-hierarchy --suite HoroEditorPrefabHierarchyModelTests
 python3 scripts/dev.py test --module editor-dock
 python3 scripts/dev.py test --module editor-widgets
+python3 scripts/dev.py test --module editor-ui-layout
+python3 scripts/dev.py test --module extension-editor-forms
+python3 scripts/dev.py test --module extension-editor-icons
+python3 scripts/dev.py test --module extension-host
+python3 scripts/dev.py test --module editor-settings
+python3 scripts/dev.py test --module editor-source-widget --suite HoroSourceEditorWidgetTests
+python3 scripts/dev.py test --module editor-startup-views
+python3 scripts/dev.py test --module editor-startup-views --suite HoroProjectCreationViewPresentationTests
 python3 scripts/dev.py test --module host-protocols -R Mcp
 python3 scripts/dev.py test --module render-graph
 python3 scripts/dev.py test --module input
@@ -125,7 +142,10 @@ python3 scripts/dev.py test --module scene-source
 ```
 
 The supported module names include `editor-core`, `editor-workspace`,
-`editor-viewport`, `editor-dock`, `editor-widgets`, `editor-modals`,
+`editor-viewport`, `editor-viewport-markers`, `editor-inspector`, `editor-physics-inspector`, `editor-hierarchy`, `editor-prefab-hierarchy`,
+`editor-dock`, `editor-widgets`, `editor-ui-layout`, `extension-editor-forms`,
+`extension-editor-icons`, `extension-host`, `editor-modals`, `editor-settings`,
+`editor-source-widget`, `editor-startup-views`,
 `host-protocols`, `render-graph`, `input`, `asset-runtime`, `xr-runtime`, `ai-core`,
 `navigation-runtime`, `physics-collision`, `audio-core`, `network-core`,
 `animation-core`, and `scene-source`. Each uses its own
@@ -142,6 +162,64 @@ unless `--no-testing` is passed.
 Combine `--module` with `--suite <target>` to configure or reuse the module,
 build only that test target and its dependencies, and run its matching CTest
 entries. A CTest regex alone filters execution after the module build.
+
+The scene document validation suite links the authored values and validation
+rules without the scene document or GUI. Use it when changing name, camera,
+audio source, or listener validation.
+Repeat `--suite` to build several selected targets together and run their
+matching cases. Every requested suite must contain a case after filtering.
+
+```bash
+python3 scripts/dev.py test --module editor-startup-views \
+  --suite HoroProjectCreationViewPresentationTests --suite HoroProjectCreationControllerTests
+```
+
+`editor-startup-views` runs Welcome, Project Loading, and Project Creation
+presentation tests in offscreen ImGui. The project wizard uses
+`HoroEngine::EditorProjectCreationController` for draft validation. The
+existing `HoroEngine::EditorProjectCreation` target still provides the
+controller and owns the service that writes project files. Project opening,
+persistence, and routing are validated in their integration suites.
+
+The `editor-ui-layout` profile checks shared content region and modal shell
+behavior offscreen using the production layout and theme targets. The
+`editor-widgets` profile also checks their composition with shared controls.
+Isolated profiles and the full build use the same ImGui and Catch2 target
+definitions. The interactive Editor adds SDL and renderer adapter targets.
+`HORO_ENABLE_IMGUI_UI_TESTS=ON` adds ImGui Test Engine sources and compile
+definitions for that build tree.
+
+The `extension-editor-forms` profile builds the declarative form model, semantic
+layout and theme token validation with their headless tests. Its link graph is
+limited to the extension schema and Foundation.
+
+The `extension-editor-icons` profile builds the production SVG icon validator
+and CPU rasterizer with their headless tests. LunaSVG and PlutoVG are private
+dependencies of the rasterizer. The profile uses the same pinned sources,
+disabled system font loading and license verification as the full Editor build.
+
+The `extension-host` profile builds the production native extension host and
+its dynamic service fixtures. It exercises negotiation, publication, lifetime,
+shutdown and public header contracts. Its build graph omits the Editor GUI,
+marketplace transport, built-in asset importers, signature provider and script
+VMs. Product qualification exercises those integrations in their host builds.
+
+The `editor-modals` profile builds the source document close confirmation and
+its focused tests using the production presentation target. The workspace
+controller and change proposal targets stay outside this profile.
+
+The `editor-physics-inspector` profile builds the authored body, collider, and
+constraint fields and runs their offscreen layout test. It uses the same
+presentation target and typed Physics definitions as the Editor.
+
+The `editor-settings` profile builds the same settings service and store as
+the Editor and runs their headless configuration, persistence, migration,
+keymap and localization tests. Local preview preferences are available from
+`Horo/Network/NetworkPreviewPreferences.h` and the header-only
+`HoroEngine::NetworkPreviewPreferences` target. Existing network consumers
+retain access through `NetworkProjectSettings.h` and `HoroEngine::NetworkApi`.
+The full Editor test target also checks that the settings service and Runtime
+Console can share a configuration authority.
 
 The `editor-dock` profile builds the shared Dock controls and the Build Output,
 Console, MCP, Network, and Operations panes. Offscreen tests use the same pane
@@ -181,9 +259,9 @@ the profile runs Catch2 tests. `horo_verify_isolated_links` can enforce the
 production target's transitive link boundary. The full product and the profile
 include the same target and test definitions.
 
-The Windows MSVC Ninja application directory uses response files for host
-compile commands. This keeps module include paths within the process launch
-limit as executable compositions grow.
+The application, engine source and test directories use response files for
+MSVC Ninja compile commands. The compiler reads staged include paths from the
+file, keeping the Windows process command line within its length limit.
 
 For daily changes in a configured checkout, select the actual module or test
 target. This reuses the existing cache, compiler and feature options and lets the
@@ -242,6 +320,32 @@ ctest --test-dir build/editor-widgets --output-on-failure
 standalone profile uses the same implementations and test cases as the full
 Editor build.
 
+Use `editor-pcg` for the CPU evaluator, PCG document and preview sessions,
+or the workspace canvas model. It uses the product's sources and tests with
+no Editor GUI, renderer, Scene bake adapter or runtime Scene target.
+
+```bash
+python3 scripts/dev.py test --module editor-pcg --suite HoroPCGWorkspaceModelTests
+python3 scripts/dev.py test --module editor-pcg --suite HoroPCGTests --suite HoroPCGDocumentTests
+```
+
+Use `editor-decision` to build and test Decision canvas projection, sidecar
+storage and paired save recovery without ImGui or scene-runtime composition.
+Both this profile and the full build use the same test targets.
+
+```bash
+python3 scripts/dev.py test --module editor-decision --suite HoroEditorDecisionGraphModelTests
+python3 scripts/dev.py test --module editor-decision --suite HoroEditorDecisionLayoutStorageTests --suite HoroEditorDecisionSaveJournalTests
+```
+
+Use `editor-source-interaction` for lexical analysis and detached source
+edit planning. This profile leaves document ownership, persistence, language
+transport and the source widget outside its configure graph.
+
+```bash
+python3 scripts/dev.py test --module editor-source-interaction --suite HoroSourceInteractionTests
+```
+
 Use the isolated source profile to build the Editor Core and produce its SDK.
 It configures the shared authoring libraries and their pinned JSON dependency.
 Keep its build directory separate from the full application build. This
@@ -292,9 +396,23 @@ files and precompiled headers along with their prerequisites.
 Build the owning target or run a test suite when you need updated libraries,
 executables, or link-time validation.
 
+Add `--within-target` to a source-only compiler check when a shared header has
+consumers across several modules. It selects matching objects and precompiled
+headers reachable from that target in the configured Ninja graph.
+
+```bash
+python3 scripts/dev.py build -B build/debug --source include/Horo/Editor/EditorGuiContext.h --compile-only --within-target HoroWorldLayerOutlinerRenderTests
+```
+
 Use `test --suite` when the executable target and CTest suite share a name. The
 command builds that target and selects its exact test name and its namespaced
 cases. Use `test --target` with an explicit filter when the names differ.
+
+`HoroModuleScriptHeadlessTests` checks in-process extension hosts, source
+admission, and script authoring queries. `HoroModuleScriptProductHostTests`
+checks Editor Play and project recovery. `HoroModuleScriptCliTests` runs the
+scenarios that launch the native `horo-engine` executable. Windows preset
+validation runs all three suites.
 
 ### Changed-file build impact
 
@@ -302,41 +420,109 @@ cases. Use `test --target` with an explicit filter when the names differ.
 python3 scripts/dev.py impact -B build/debug --base origin/main
 python3 scripts/dev.py impact -B build/debug --source src/runtime/save/SaveCommands.cpp
 python3 scripts/dev.py impact -B build/debug --base origin/main --compile-only -j 4
+python3 scripts/dev.py impact -B build/debug --source tests/unit/editor/EditorWorkspaceControllerBlackboardTests.cpp --compile-graph
+python3 scripts/dev.py impact --module editor-widgets --source src/editor/widgets/controls/EditorUiLayout.cpp --test
+python3 scripts/dev.py impact --module auto --source src/editor/screens/workspace/panels/game/GameViewportPresentation.cpp --test
+python3 scripts/dev.py impact --module auto --base origin/main --compile-graph
 ```
 
 The first command uses the merge-base diff and local tracked or untracked
-edits. The second investigates the given files. For resolvable translation
+edits. The report lists Markdown under `docs/architecture/` and `docs/adr/`
+separately so these notes can accompany source changes without widening the
+native build. The second command investigates the given files. For resolvable translation
 units it refreshes the configured single-config Ninja graph and emits JSON
 with each file's owning targets, the affected executables and loadable
 libraries, and their union as `build_targets`. Run it against each relevant
 configured build profile to see platform-specific consumers.
+
+Use `--module` to select an isolated profile by name. It uses
+`build/modules/<name>` by default and configures a missing Ninja tree with tests
+enabled. Specify `-B` alongside the module to use a different output directory
+for the same profile. Existing compiler and build-type settings are preserved.
+`--test` enables CTest in that tree if necessary. A mixed diff can include files
+outside the module's graph, so pass `--source` to focus on known module inputs.
+
+`--module auto` uses the Ninja graphs already configured under
+`build/modules/`. Pass explicit C, C++, or Objective-C source files, or use
+`--base` for a diff containing only those sources and architecture notes. The
+diff uses the same merge base and working-tree inputs as the explicit-profile
+command. Architecture notes appear in the report without adding build work.
+The planner prefers a single profile that covers the group. When files belong
+to different profiles, each file must have a unique owner and the report lists
+one plan per module. The command refreshes every selected graph before any
+build and runs each focused plan under one build lease. Choose a module name
+or explicit build directory when ownership is missing or ambiguous. Header or
+build configuration changes require an explicit profile. Target comparisons
+also require a single graph.
+
 Translation units are queried in batches so large diffs reuse each Ninja graph
 load. Missing owners leave the scope unresolved, including when Ninja returns
 only part of a batch before encountering an unknown source.
 
 Use `--compile-only` to check a diff by passing its exact `compile_outputs` to
 Ninja. It compiles those objects and their prerequisites without requesting the
-affected libraries or executables. Unresolved scope fails before compiling.
+affected libraries or executables. Unresolved scope requires an explicit fallback.
+Use `--compile-graph` to inspect that object graph before compiling. It counts
+selected and prerequisite CMake objects separately and groups the prerequisites
+by their owning targets. It includes order-only edges such as generated
+test module prerequisites. Warm builds can reuse existing objects, so the counts
+describe reachability rather than scheduled work.
+Supply `--fallback-target` with `--compile-only` to explicitly compile the
+objects in a known target's graph when the exact scope is unresolved. This
+works before compiler dependency records are available and leaves link and
+test execution to the usual build and test commands.
+When the fallback matches a single `--within-target`, the planner can reuse
+valid records to omit unaffected objects. The report lists the conservative
+selection under `fallback_compile_outputs`. It includes known consumers,
+objects whose records could not establish coverage, and dependents of
+precompiled headers in that selection. The fallback uses the complete target
+graph if Ninja cannot establish the boundary or a required PCH is missing.
+
+```bash
+python3 scripts/dev.py impact --module editor-widgets --source include/Horo/Editor/EditorUiLayout.h --compile-only --fallback-target HoroEditorUiComponentsRenderTests
+```
+
 Use `--build` for link validation and `--test` for behavioral validation.
 
-Use `--within-target` to limit the plan to the prerequisite graph of one
-configured target. The report includes that boundary and lists the affected
-objects and consumers inside it. A source compiled only by a different target
-is skipped. Missing source owners and insufficient header dependency records
-still require fallback validation. Any supplied fallback target must match the
-selected boundary.
+Repeat `--within-target` to limit the plan to the combined prerequisite graph
+of named targets. The report includes those boundaries and counts shared
+objects once. Once the planner verifies the selected graph's compiler records,
+it skips inputs with no consumers inside the boundary. Missing source owners
+and incomplete compiler records still require fallback validation. A fallback
+target can be paired with a single matching boundary.
 
 ```bash
 python3 scripts/dev.py impact -B build/debug --base origin/main --within-target HoroGlobalDockConsolePaneTests --test
+python3 scripts/dev.py impact --module editor-viewport --source src/editor/screens/workspace/panels/game/GameViewportPresentation.h --within-target HoroGameViewportPresentationTests --within-target HoroEditorViewportNavigationTests --test
 ```
 
 For header edits the plan requires valid compiler dependency records for
-every object and precompiled header in the configured default graph. It checks
-record freshness against each object's primary source and unchanged recorded
-dependencies. A clean or partially built profile, a newly introduced header
-without recorded consumers, a changed build configuration, or an input outside
-the graph yields `full-profile`. Use the profile's normal validation scope in
-those cases.
+objects outside the compile selection and checks configured precompiled headers.
+When `MSVC` emits a PCH as a companion to a compiler object, the plan checks
+the PCH exists and uses Ninja's record for the producer object. When that PCH
+is selected, the plan also compiles its configured dependents.
+With `--within-target`, Ninja can list just the selected records in one
+query. Large selections stream the log once. Objects selected through a source
+or a recorded header match already enter the compile plan, so stale inputs in
+those records do not block selection. Every object outside the selection still
+needs a current record for its primary source and unchanged dependencies.
+A CMake regeneration can leave unaffected object files current. For an older
+record outside the selected compile outputs, the planner asks Ninja to check
+the commands and dependencies in a dry run. A dirty result keeps the
+full-profile fallback.
+A clean or partially built selected graph, a requested CMake file change, or
+an input with unresolved ownership yields `full-profile`. Without an explicit
+target boundary, a header with zero recorded consumers also yields
+`full-profile`. Use the profile's normal validation scope in those cases.
+
+The native Editor and CLI both read Git revision metadata from
+`HoroProductSourceRevisionInternal`. The generated header belongs to that
+target's single source file, so a new revision recompiles the metadata
+object and relinks the hosts. The SDK packaging target uses the same
+build-time Git refresh. The refresh records the checkout's HEAD and active
+ref dependencies, including packed refs, reftable and linked worktrees.
+An unchanged revision leaves the generated header and SDK metadata intact,
+so Ninja can prove a no-op while checking the scope of a partial build.
 
 Add `--build` to compile and link the listed targets in the same configured
 profile. For an unresolved scope, provide the profile's established validation
@@ -375,6 +561,31 @@ covers C++ sources whose owning targets are registered with
 CMake emits those registrations after configuration. A PR can combine these
 modules and their test sources when the graph contains exactly their registered
 direct test consumers.
+Header changes can use the same selection when the configured graph has complete,
+current compiler dependency records and every affected compile target is registered.
+The records must come from objects built against the current Ninja graph. A
+fresh CI build directory or graph with older records uses the complete preset.
+Camera projection builds with `editor-viewport` using the camera contract and
+Foundation. `SceneComponents.h` still exposes `CameraProjection`. Consumers of
+the enum alone can include `Horo/Runtime/Scene/CameraProjection.h` and link
+`HoroEngine::SceneCameraContract`. Light marker picking and transform gizmo
+geometry run in the `editor-viewport-markers` profile using offscreen ImGui
+frames. Each test suite builds only its visualizer and shared dependencies.
+Readers of light values can link `HoroEngine::RenderLightTypes` and include
+`Horo/Runtime/Render/RenderLight.h`. `RenderScene.h` still exposes the same light
+values to scene submission callers.
+
+Viewport transform mathematics, pointer capture, and navigation participate through
+their headless test targets. The navigation target takes routed input and camera
+values. It returns an intent without depending on the workspace, settings store,
+or ImGui. The desktop viewport adapter translates the intent into an Editor
+command and manages the cursor. Desktop rendering keeps its existing validation.
+Terrain authoring and cooking, Prefab hierarchy, Mixer documents, and World Bake
+also participate. Prefab hierarchy changes run the model, document integration,
+and Scene Document suites. Terrain cooking changes also validate the producers, render integration,
+and public-header consumers in the Windows preset. Workspace
+world-source changes run both the workspace and World Bake suites because the
+bake application consumes the workspace model.
 The focused runner requires the preset to discover a runnable case for
 every selected executable, including standalone public-header consumers.
 Register a suite only when its executable and the normal build prerequisites
@@ -574,12 +785,33 @@ Inspect configured Ninja targets before building them.
 ```bash
 python3 scripts/dev.py graph -B build/debug --target HoroEditorSequenceTimelineTests
 python3 scripts/dev.py graph -B build/debug --target HoroEditorSequenceTimelineTests --dot > timeline.dot
+python3 scripts/dev.py graph -B build/debug --target HoroEditorSequenceTimelineTests --timings
+python3 scripts/dev.py graph -B build/debug --target HoroEditor --header-fanout
+python3 scripts/dev.py graph -B build/debug --target HoroGui --direct --header-fanout
 ```
 
 The summary counts unique CMake object outputs by owning target from the
 configured build. Repeat `--target` to inspect multiple targets with shared
 outputs counted once. The count describes the full dependency graph. Incremental
 work depends on which inputs changed since the last build.
+
+Add `--direct` to count only objects owned by the selected CMake targets.
+It also scopes the compiler timing and header fan-out views. Use concrete
+target names such as `HoroGui`. An aggregate build target can have zero
+direct objects even when its dependency graph is large.
+
+`--timings` reads each selected object's latest completed record in
+`.ninja_log` and ranks targets by cumulative compiler job time. The report
+includes the number of objects with recorded timings. Jobs can overlap, and
+the records can come from different builds. The totals describe compiler work
+across the selected objects.
+
+`--header-fanout` ranks the 20 checkout headers seen by the most object files in
+the selected graph. The report shows its compiler record coverage and excludes
+generated forwarding headers and external dependencies. It reads the configured
+graph and dependency log without starting CMake or compilation. Run it after
+building the selected targets for more complete coverage. Use `impact` to check
+the exact build scope of a proposed change, including dependency freshness.
 
 Use `ninja -C <build> -t deps <object>` after compiling an object to inspect
 the headers read by its compiler. Target links establish which modules can be

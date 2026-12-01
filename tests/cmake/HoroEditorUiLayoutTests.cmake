@@ -1,0 +1,6 @@
+add_executable(HoroEditorUiLayoutTests unit/editor/EditorUiLayoutTests.cpp)
+target_include_directories(HoroEditorUiLayoutTests PRIVATE "${PROJECT_SOURCE_DIR}/tests")
+target_link_libraries(HoroEditorUiLayoutTests PRIVATE HoroEngine::EditorUiLayout HoroEngine::EditorUiDockLayout)
+add_dependencies(HoroEditorUiLayoutTests HoroEditorThemePublicHeaderConsumer
+    HoroEditorUiLayoutPublicHeaderConsumer HoroEditorUiDockLayoutPublicHeaderConsumer)
+horo_register_catch_test(HoroEditorUiLayoutTests LABELS "native;editor;headless")

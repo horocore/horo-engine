@@ -1,7 +1,10 @@
 #include "Horo/Editor/GuiScreen.h"
+#include "Horo/Editor/DocumentRecoveryService.h"
+#include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/Foundation/JobSystem.h"
 #include "PrefabWorkspaceTestSupport.h"
 #include "editor/screens/workspace/EditorWorkspaceView.h"
+#include "editor/screens/workspace/prefab/assets/PrefabCreation.h"
 #include "editor_ui/HeadlessEditorGuiFixture.h"
 
 #include <cstddef>

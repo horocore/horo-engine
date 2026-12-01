@@ -1,5 +1,6 @@
 #include "Horo/Foundation/Logging/Logger.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "PCGWorkspace.h"
 
 #include <algorithm>
 #include <cmath>
@@ -253,9 +254,7 @@ namespace Horo::Editor {
         if (request.action == PreviewRefresh)
             return RequestPCGPreview(instance, request.fence.cancellation);
         if (request.action == PreviewCancel) {
-            if (const auto owner = std::ranges::find(m_pcgPreviews, instance, &PCGPreviewOwner::document); owner != m_pcgPreviews.end())
-                static_cast<void>(owner->session->Cancel());
-            UpdatePCGPreviews();
+            CancelPCGPreview(instance);
             return Result<void>::Success();
         }
         if (request.action == Save) {

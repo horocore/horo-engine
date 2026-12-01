@@ -2,11 +2,22 @@ include_guard(GLOBAL)
 include(HoroDependencyDirection)
 
 function(horo_configure_editor_widgets_build)
-    horo_collect_linked_targets(widget_dependencies HoroEditorSequenceTimeline)
-    foreach(target IN LISTS widget_dependencies)
-        if(target MATCHES "^(Horo(Assets|Gui|EditorServices|EditorModel|RuntimeScene.*|Render.*|Input|InputSdl|ThirdPartyImGui(Sdl3|OpenGL|Metal|Vulkan))|SDL3(-static|-shared)?)$")
-            message(FATAL_ERROR "Editor widgets reach host or renderer target ${target}")
-        endif()
-    endforeach()
-    add_custom_target(HoroEditorWidgets DEPENDS HoroEditorDesignSystem HoroEditorSequenceTimeline)
+    set(design_system_dependencies
+        HoroEditorUiLayout HoroEditorTheme HoroEditorIcons
+        HoroEditorControlMetadataInternal HoroEditorGuiLiveApi HoroFoundation
+        HoroInputPresentation HoroUiAccessibilityTypes HoroFoundationJsonInternal
+        HoroThirdPartyImGui nlohmann_json)
+    horo_verify_isolated_links(HoroEditorDesignSystem ${design_system_dependencies})
+    horo_verify_isolated_links(HoroEditorUiTable
+        HoroEditorTheme HoroFoundationJsonInternal HoroThirdPartyImGui nlohmann_json)
+    horo_verify_isolated_links(HoroEditorSequenceTimeline
+        HoroEditorDesignSystem HoroEditorSequenceTimelineModel HoroCinematicSequenceAsset
+        HoroAssetIdentity ${design_system_dependencies})
+    horo_verify_isolated_links(HoroEditorSnackbar
+        HoroEditorDesignSystem HoroEditorGuiContext HoroAssetIdentity HoroEditorNotifications
+        HoroEditorDataBus HoroHostErrors ${design_system_dependencies})
+    horo_verify_isolated_links(HoroEditorStatusBarInternal
+        HoroEditorStatusBarModel HoroEditorDesignSystem HoroEditorLocalization ${design_system_dependencies})
+    add_custom_target(HoroEditorWidgets
+        DEPENDS HoroEditorDesignSystem HoroEditorUiTable HoroEditorSequenceTimeline HoroEditorSnackbar HoroEditorStatusBarInternal)
 endfunction()

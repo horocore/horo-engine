@@ -18,14 +18,6 @@
 #include <variant>
 
 namespace Horo::Editor::InspectorPanelDetail {
-    /** @brief Resolves the selected object without exposing iterator details to the panel flow. */
-    [[nodiscard]] inline const SceneObject *FindSelectedObject(const EditorWorkspaceViewModel &viewModel) noexcept {
-        if (!viewModel.primarySelection.has_value())
-            return nullptr;
-        const auto selected = std::ranges::find(viewModel.objects, *viewModel.primarySelection, &SceneObject::id);
-        return selected == viewModel.objects.end() ? nullptr : std::to_address(selected);
-    }
-
     /** @brief Inspector-owned meaning attached to the generic card-title action surface. */
     struct ComponentTitleBarResult {
         bool resetRequested{false};
@@ -271,56 +263,8 @@ namespace Horo::Editor::InspectorPanelDetail {
                 .trailingWidth = optionsWidth + 6.0F * uiScale};
     }
 
-    /** @brief Draws the object options trigger and dispatches its contextual commands. */
-    inline void DrawObjectOptions(const SceneObject &object, EditorWorkspaceViewCommandData &command, const EditorGuiContext &context,
-                                  const ObjectTitleLayout &layout, const ImVec2 rowOrigin, const float rowWidth, const char *tooltip) {
-        const ImVec2 position{rowOrigin.x + rowWidth - layout.optionsWidth, rowOrigin.y + (layout.rowHeight - layout.optionsWidth) * 0.5F};
-        ImGui::SetCursorScreenPos(position);
-        ImGui::PushID("object_options");
-        const bool pressed = ImGui::InvisibleButton("##button", {layout.optionsWidth, layout.optionsWidth});
-        const bool hovered = ImGui::IsItemHovered();
-        ImDrawList *drawList = ImGui::GetWindowDrawList();
-        if (hovered)
-            drawList->AddRectFilled(position, {position.x + layout.optionsWidth, position.y + layout.optionsWidth},
-                                    Theme::U32(Theme::Hover()), 4.0F);
-        const float iconInset = 6.0F * layout.uiScale;
-        const float iconSize = 18.0F * layout.uiScale;
-        Ui::DrawEditorIcon(drawList, Ui::UiIcon::MoreVertical, {position.x + iconInset, position.y + iconInset}, {iconSize, iconSize},
-                           Theme::U32(hovered ? Theme::Text() : Theme::Muted()), context.theme.fonts.icon);
-        if (hovered)
-            Ui::ShowTooltip(tooltip, &context.theme.fonts);
-        if (pressed)
-            ImGui::OpenPopup("##menu");
-        if (Ui::BeginMenuPopup("##menu")) {
-            using enum EditorWorkspaceViewCommand;
-            const bool canMutate = !object.effectivelyLocked && command.command == None;
-            if (Ui::ContextMenuItem(context.localization.Get("editor", "workspace.hierarchy.duplicate").c_str(), nullptr,
-                                    context.theme.fonts, Ui::ContextMenuItemTone::Normal, Ui::UiIconRegistry::Token(Ui::UiIcon::Duplicate),
-                                    canMutate)) {
-                command.command = DuplicateObject;
-                command.objectPayload = object.id;
-            }
-            if (Ui::ContextMenuItem(context.localization.Get("editor", "workspace.hierarchy.delete").c_str(), nullptr, context.theme.fonts,
-                                    Ui::ContextMenuItemTone::Danger, Ui::UiIconRegistry::Token(Ui::UiIcon::Delete), canMutate)) {
-                command.command = DeleteObject;
-                command.objectPayload = object.id;
-            }
-            Ui::EndMenuPopup();
-        }
-        ImGui::PopID();
-    }
-
     /** @brief Adopts a component-removal command when no earlier Inspector command won the frame. */
-    template <typename Edit>
-    [[nodiscard]] inline bool TryAdoptComponentRemoval(const Edit &edit, const SceneObject &object, EditorWorkspaceViewCommandData &command,
-                                                       const ComponentType type) {
-        using enum EditorWorkspaceViewCommand;
-        if (!edit.removeRequested || command.command != None)
-            return false;
-        command.command = RemoveComponentFromObject;
-        command.objectPayload = object.id;
-        command.componentTypePayload = type;
-        return true;
-    }
+    [[nodiscard]] bool TryAdoptComponentRemoval(bool removeRequested, const SceneObject &object,
+                                                EditorWorkspaceViewCommandData &command, ComponentType type);
 
 }  // namespace Horo::Editor::InspectorPanelDetail

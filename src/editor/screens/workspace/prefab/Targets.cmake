@@ -13,6 +13,8 @@ target_link_libraries(HoroPrefabDocumentSessionInternal
 set(_horo_prefab_document_headers "${CMAKE_CURRENT_BINARY_DIR}/prefab_document_internal")
 horo_forward_build_header("${CMAKE_CURRENT_LIST_DIR}/document/PrefabDocumentSession.h"
     "${_horo_prefab_document_headers}/editor/screens/workspace/prefab/document/PrefabDocumentSession.h")
+horo_forward_build_header("${CMAKE_CURRENT_LIST_DIR}/document/PrefabDocumentPresentation.h"
+    "${_horo_prefab_document_headers}/editor/screens/workspace/prefab/document/PrefabDocumentPresentation.h")
 target_include_directories(HoroPrefabDocumentSessionInternal INTERFACE "$<BUILD_INTERFACE:${_horo_prefab_document_headers}>")
 
 add_library(HoroEditorPrefabCreationInternal STATIC
@@ -20,7 +22,8 @@ add_library(HoroEditorPrefabCreationInternal STATIC
     editor/screens/workspace/prefab/assets/PrefabCreationPublication.cpp)
 target_compile_features(HoroEditorPrefabCreationInternal PUBLIC cxx_std_20)
 target_link_libraries(HoroEditorPrefabCreationInternal
-    PUBLIC HoroEngine::AssetSourcePublication HoroEngine::EditorSceneDocument HoroEngine::GameplayRuntime HoroEngine::PrefabAuthoring
+    PUBLIC HoroEditorPrefabCreationIntentInternal HoroEngine::AssetSourcePublication HoroEngine::EditorSceneDocument
+        HoroEngine::GameplayRuntime HoroEngine::PrefabAuthoring
     PRIVATE HoroEngine::PrefabProjectSettings HoroEngine::ProjectMutationGuard HoroEngine::RuntimeScene
         HoroEngine::SceneRuntimeConversion HoroEngine::SceneSource nlohmann_json::nlohmann_json)
 

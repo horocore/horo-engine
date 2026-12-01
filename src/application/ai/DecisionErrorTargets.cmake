@@ -1,0 +1,3 @@
+add_library(HoroDecisionCookErrors STATIC application/ai/DecisionCookErrors.cpp)
+target_compile_features(HoroDecisionCookErrors PUBLIC cxx_std_20)
+target_link_libraries(HoroDecisionCookErrors PUBLIC HoroEngine::Foundation)

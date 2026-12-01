@@ -1,4 +1,6 @@
 #include "Horo/Editor/GuiLiveReload.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "definitions/scene/AudioListenerFields.h"
 #include "definitions/scene/AudioSourceFields.h"
 #include "editor/screens/workspace/panels/inspector/InspectorPanelInternal.h"

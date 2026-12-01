@@ -1,7 +1,9 @@
 #include "editor/screens/workspace/panels/global_dock/panes/asset_browser/commands/AssetBrowserActions.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 
 #include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/EditorUiComponents.h"
+#include "Horo/Editor/EditorUiLayout.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/ai/AiAssetPresentation.h"

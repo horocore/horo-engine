@@ -1,4 +1,5 @@
 #include "../../../apps/HoroEditor/app/EditorCloudModelProfile.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "EditorLocalAgentContext.h"
 #include "../../../apps/HoroEditor/app/EditorLocalAgentPanel.h"
 #include "../../../apps/HoroEditor/app/EditorLocalAgentPatch.h"

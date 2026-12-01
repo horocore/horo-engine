@@ -4,15 +4,7 @@
 #include <ranges>
 
 namespace Horo::Editor {
-    namespace {
-        [[nodiscard]] EditorWorkspaceViewCommandData MakeObjectCommand(const EditorWorkspaceViewCommand command, const HierarchyNodeId id) {
-            EditorWorkspaceViewCommandData result;
-            result.command = command;
-            result.objectPayload = SceneObjectId{id};
-            return result;
-        }
-    }  // namespace
-
+    using SceneSource::SceneObjectId;
     /** @copydoc ResolveHierarchyNodeType */
     HierarchyNodeType ResolveHierarchyNodeType(const SceneObject &object) noexcept {
         if (object.components.light.has_value()) {
@@ -37,7 +29,7 @@ namespace Horo::Editor {
         return HierarchyNodeType::Empty;
     }
 
-    void HierarchyEditSession::RevealObjectAncestors(const EditorWorkspaceViewModel &viewModel) {
+    void HierarchyEditSession::RevealObjectAncestors(const HierarchySessionView &viewModel) {
         if (!viewModel.hierarchyRevealObject.has_value() || viewModel.hierarchyRevealRevision == m_handledRevealRevision)
             return;
 
@@ -54,7 +46,7 @@ namespace Horo::Editor {
     }
 
     /** @copydoc HierarchyEditSession::Synchronize */
-    void HierarchyEditSession::Synchronize(const EditorWorkspaceViewModel &viewModel) {
+    void HierarchyEditSession::Synchronize(const HierarchySessionView &viewModel) {
         if (!m_projectionInitialized || m_projectedRevision != viewModel.documentRevision ||
             m_prefabProjection != viewModel.prefabHierarchy) {
             m_inputs.clear();
@@ -92,7 +84,7 @@ namespace Horo::Editor {
             m_model.ClearSelection();
         }
         SynchronizePrefabSelection(viewModel);
-        m_selectedObjects = viewModel.selectedObjects;
+        m_selectedObjects.assign(viewModel.selectedObjects.begin(), viewModel.selectedObjects.end());
         if (m_selectedObjects.empty() && viewModel.primarySelection.has_value())
             m_selectedObjects.push_back(*viewModel.primarySelection);
         if (!m_selectionAnchor.has_value() && viewModel.primarySelection.has_value()) {
@@ -162,101 +154,4 @@ namespace Horo::Editor {
         return selected;
     }
 
-    /** @copydoc HierarchyEditSession::SelectCommand */
-    EditorWorkspaceViewCommandData HierarchyEditSession::SelectCommand(const HierarchyNodeId id, const HierarchySelectionGesture gesture) {
-        if (PrefabTarget(id) != nullptr)
-            return PrefabCommand(id, PrefabHierarchyAction::Select);
-        std::vector<SceneObjectId> selected;
-        const SceneObjectId clicked{id};
-        if (gesture == HierarchySelectionGesture::Toggle) {
-            selected = m_selectedObjects;
-            if (const auto existing = std::ranges::find(selected, clicked); existing == selected.end()) {
-                selected.push_back(clicked);
-            } else {
-                selected.erase(existing);
-            }
-            m_selectionAnchor = id;
-        } else if (gesture == HierarchySelectionGesture::Range && m_selectionAnchor.has_value()) {
-            selected = RangeSelection(id);
-        }
-        if (selected.empty() && gesture != HierarchySelectionGesture::Toggle) {
-            selected.push_back(clicked);
-            m_selectionAnchor = id;
-        }
-
-        std::optional<SceneObjectId> primary;
-        if (std::ranges::find(selected, clicked) != selected.end()) {
-            primary = clicked;
-        } else if (!selected.empty()) {
-            primary = selected.back();
-        }
-
-        EditorWorkspaceViewCommandData result;
-        result.command = EditorWorkspaceViewCommand::SelectObject;
-        result.objectSelection = ObjectSelectionRequest{.objects = std::move(selected), .primary = primary};
-        return result;
-    }
-
-    /** @copydoc HierarchyEditSession::CreateCommand */
-    EditorWorkspaceViewCommandData HierarchyEditSession::CreateCommand(const Runtime::PrimitiveId primitive,
-                                                                       const std::optional<SceneObjectId> parent) {
-        EditorWorkspaceViewCommandData result;
-        result.command = EditorWorkspaceViewCommand::CreatePrimitive;
-        result.primitivePayload = primitive;
-        result.objectPayload = parent;
-        return result;
-    }
-
-    /** @copydoc HierarchyEditSession::DuplicateCommand */
-    EditorWorkspaceViewCommandData HierarchyEditSession::DuplicateCommand(const HierarchyNodeId id) {
-        return MakeObjectCommand(EditorWorkspaceViewCommand::DuplicateObject, id);
-    }
-
-    /** @copydoc HierarchyEditSession::RenameCommand */
-    EditorWorkspaceViewCommandData HierarchyEditSession::RenameCommand(const HierarchyNodeId id, const std::string_view name) {
-        if (!IsValidSceneObjectName(name))
-            return {};
-
-        EditorWorkspaceViewCommandData result = MakeObjectCommand(EditorWorkspaceViewCommand::UpdateObjectName, id);
-        result.stringPayload = std::string{name};
-        return result;
-    }
-
-    /** @copydoc HierarchyEditSession::ToggleVisibilityCommand */
-    EditorWorkspaceViewCommandData HierarchyEditSession::ToggleVisibilityCommand(const HierarchyNode &node) {
-        EditorWorkspaceViewCommandData result;
-        result.command = EditorWorkspaceViewCommand::UpdateObjectEditorState;
-        result.objectPayload = SceneObjectId{node.id};
-        result.editorStatePayload = SceneObjectEditorState{.visible = !node.locallyVisible, .locked = node.locallyLocked};
-        return result;
-    }
-
-    /** @copydoc HierarchyEditSession::ToggleLockCommand */
-    EditorWorkspaceViewCommandData HierarchyEditSession::ToggleLockCommand(const HierarchyNode &node) {
-        EditorWorkspaceViewCommandData result;
-        result.command = EditorWorkspaceViewCommand::UpdateObjectEditorState;
-        result.objectPayload = SceneObjectId{node.id};
-        result.editorStatePayload = SceneObjectEditorState{.visible = node.locallyVisible, .locked = !node.locallyLocked};
-        return result;
-    }
-
-    /** @copydoc HierarchyEditSession::DeleteSelectionCommand */
-    EditorWorkspaceViewCommandData HierarchyEditSession::DeleteSelectionCommand() const {
-        if (const auto selected = SelectedId(); selected && PrefabTarget(*selected) != nullptr)
-            return PrefabCommand(*selected, PrefabHierarchyAction::DeleteInstance);
-        if (m_selectedObjects.empty())
-            return {};
-        EditorWorkspaceViewCommandData result;
-        result.command = EditorWorkspaceViewCommand::DeleteSelectedObjects;
-        result.objectSelection = ObjectSelectionRequest{
-            .objects = m_selectedObjects,
-            .primary = SelectedId().has_value() ? std::optional<SceneObjectId>{SceneObjectId{*SelectedId()}} : std::nullopt,
-        };
-        return result;
-    }
-
-    /** @copydoc HierarchyEditSession::IsDeleteShortcut */
-    bool HierarchyEditSession::IsDeleteShortcut(const Input::Key key, const Input::ModifierState &modifiers) noexcept {
-        return key == Input::Key::Delete || (key == Input::Key::Backspace && (modifiers.shift || modifiers.command));
-    }
 }  // namespace Horo::Editor

@@ -21,13 +21,20 @@ serialization boundaries, and runtime references.
 
 ## Core Decisions
 
-`HoroEngine::RuntimeSceneCore` builds scene definitions, entity storage,
-structural commands and borrowed scene views. Consumers such as audio extraction
+`HoroEngine::RuntimeSceneDefinition` owns the detached immutable definition,
+its validation and the built-in component schema. Codecs can link this target
+without entity storage, frame scheduling, render data or save infrastructure.
+`HoroEngine::RuntimeSceneCore` owns entity storage, structural commands and
+borrowed scene views. It exposes the definition headers through its dependency
+on the definition target. Consumers such as audio extraction
 can link this target without pulling in Save storage or Scene service publication.
 Camera resolution and light extraction also use Core for scene reads.
 `HoroEngine::RuntimeScene` still exposes the same public headers and symbols
 through its dependency on Core. Consumers that construct or publish through
 `RuntimeSceneService` link `HoroEngine::RuntimeScene` explicitly.
+Consumers that only carry live entity references include `EntityIdentity.h`
+from `HoroEngine::SceneIdentity`. `RuntimeScene.h` still exposes those types to
+existing runtime consumers.
 
 - Editor documents and runtime scenes are separate models.
 - `RuntimeSceneDefinition` is the immutable handoff into runtime construction.
@@ -39,11 +46,12 @@ through its dependency on Core. Consumers that construct or publish through
 - Persistent files store stable logical IDs, never runtime addresses or handles.
 - Scene transitions are transactional and generation-aware.
 
-`HoroSceneAuthoring` owns the portable Scene component values, primitive
-descriptors and catalog, and authored Navigation component validation. The
-Scene source model uses that target to decode authored values independently of
-`HoroRuntimeScene`. Both receive Navigation authoring types through
-`HoroSceneAuthoring`. Consumers of navmesh data, baking and backend contracts
+`HoroSceneComponentValues` owns `Horo/Runtime/Scene/SceneComponents.h`.
+Consumers that use only portable values such as cameras, lights, and emitters
+link `HoroEngine::SceneComponentValues`. `HoroSceneAuthoring` continues to expose
+that header and owns Navigation scene component validation. The Scene source
+model uses `HoroSceneAuthoring` to decode authored values independently of
+`HoroRuntimeScene`. Consumers of navmesh data, baking and backend contracts
 link `HoroNavigationApi` explicitly. Scene canvas references use
 `HoroUiSceneContracts` for the stable IDs and canonical text codec shared with
 Runtime UI. `HoroSceneAuthoring`
@@ -51,9 +59,11 @@ and `HoroRuntimeScene` expose that contract to scene consumers. Consumers that
 run or inspect the UI service link `HoroRuntimeUi` explicitly. Source schema
 versions and representations stay the same.
 
-The `scene-source` profile builds authored Scene serialization and its Prefab
-authoring dependencies without live Scene, native Physics, or renderer targets.
-The full product and Editor Core use those same target definitions.
+The `scene-source` profile builds authored Scene serialization, Prefab
+authoring, and the canonical built-in Prefab codec without live Scene,
+native Physics, or renderer targets. The full product uses the same target
+definitions. Codec-only checks run with
+`python3 scripts/dev.py test --module scene-source --suite HoroPrefabComponentProjectionTests`.
 
 `HoroSceneModel` owns the property binding registry and uses component identities
 from `HoroGameplayAuthoringModel`. Consumers of the registry link `HoroSceneModel`.

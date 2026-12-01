@@ -2,7 +2,7 @@ add_library(HoroEditorPrefabHierarchy STATIC
     editor/core/prefab/hierarchy/PrefabHierarchyProjection.cpp
     editor/core/prefab/hierarchy/PrefabHierarchyCommand.cpp)
 target_compile_features(HoroEditorPrefabHierarchy PUBLIC cxx_std_20)
-target_link_libraries(HoroEditorPrefabHierarchy PUBLIC HoroEngine::ScenePrefabProjection)
+target_link_libraries(HoroEditorPrefabHierarchy PUBLIC HoroEngine::ScenePrefabProjectionModel)
 
 set(_horo_editor_prefab_hierarchy_headers "${CMAKE_CURRENT_BINARY_DIR}/internal/editor-prefab-hierarchy")
 foreach(header PrefabHierarchyProjection.h PrefabHierarchyCommand.h)

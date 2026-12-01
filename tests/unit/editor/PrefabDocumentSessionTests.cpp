@@ -1,4 +1,6 @@
 #include "../../support/NativePublicationFiles.h"
+#include "Horo/Editor/DocumentRecoveryService.h"
+#include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Editor/SourceDocumentService.h"
 #include "Horo/Editor/SourceFileOpenService.h"
@@ -410,9 +412,9 @@ namespace Horo::Editor {
         const auto observed = ComparePrefabExternal(firstWatch);
         REQUIRE(observed.HasValue());
         REQUIRE(observed.Value());
-        REQUIRE(observed.Value()->members.size() == 1);
-        CHECK(observed.Value()->members.front().draftName == "Draft");
-        CHECK(observed.Value()->members.front().diskName == "Disk version");
+        REQUIRE(observed.Value()->differences.members.size() == 1);
+        CHECK(observed.Value()->differences.members.front().draftName == "Draft");
+        CHECK(observed.Value()->differences.members.front().diskName == "Disk version");
 
         fixture.Rename("Current draft");
         CHECK_FALSE(fixture.document->ObserveExternal(firstWatch, observed.Value()));
@@ -482,9 +484,9 @@ namespace Horo::Editor {
         const auto compared = ComparePrefabExternal(newWatch);
         REQUIRE(compared.HasValue());
         REQUIRE(compared.Value());
-        REQUIRE(compared.Value()->members.size() == 1);
+        REQUIRE(compared.Value()->differences.members.size() == 1);
         CHECK(compared.Value()->observed == first.Value()->observed);
-        CHECK(compared.Value()->members.front().draftName == "Second draft");
+        CHECK(compared.Value()->differences.members.front().draftName == "Second draft");
         REQUIRE(fixture.document->ObserveExternal(newWatch, compared.Value()));
         CHECK(fixture.document->KeepExternalDraft(newWatch.fence, *first.Value()).HasError());
         REQUIRE(fixture.document->KeepExternalDraft(newWatch.fence, *compared.Value()).HasValue());
@@ -499,7 +501,7 @@ namespace Horo::Editor {
         const auto compared = ComparePrefabExternal(inspection);
         REQUIRE(compared.HasValue());
         REQUIRE(compared.Value());
-        CHECK(compared.Value()->diskError.has_value());
+        CHECK(compared.Value()->differences.diskError.has_value());
         REQUIRE(fixture.document->ObserveExternal(inspection, compared.Value()));
         CHECK(fixture.document->Snapshot().source == snapshot.source);
         CHECK(fixture.document->Snapshot().dirty);

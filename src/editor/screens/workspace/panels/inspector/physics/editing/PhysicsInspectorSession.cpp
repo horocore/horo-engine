@@ -1,41 +1,24 @@
 #include "editor/screens/workspace/panels/inspector/physics/editing/PhysicsInspectorSession.h"
+#include "editor/core/project_model/SceneObjectPresentation.h"
 
 #include <algorithm>
-#include <charconv>
 #include <limits>
 
 namespace Horo::Editor {
-    /** @copydoc PhysicsInspectorSession::Decimal */
-    PhysicsInspectorText PhysicsInspectorSession::Decimal(const std::uint64_t value) {
-        PhysicsInspectorText text;
-        const auto result = std::to_chars(text.bytes.data(), text.bytes.data() + text.bytes.size() - 1, value);
-        text.valid = result.ec == std::errc{} && value != 0;
-        return text;
-    }
-
-    /** @copydoc PhysicsInspectorSession::Identity */
-    PhysicsInspectorText PhysicsInspectorSession::Identity(const std::string_view value) {
-        PhysicsInspectorText text;
-        text.valid = value.size() == 36;
-        if (value.size() < text.bytes.size())
-            std::ranges::copy(value, text.bytes.begin());
-        return text;
-    }
-
     /** @copydoc PhysicsInspectorSession::CaptureCollider */
     PhysicsInspectorColliderDraft PhysicsInspectorSession::CaptureCollider(const Runtime::ColliderComponent &value) {
         PhysicsInspectorColliderDraft draft;
         draft.value = value;
-        draft.bodyObject = Decimal(value.body.object.value);
-        draft.bodySlot = Decimal(value.body.body.value);
-        draft.profile = Identity(value.collisionProfile.IsValid() ? value.collisionProfile.ToString() : "");
+        draft.bodyObject = PhysicsInspectorText::Decimal(value.body.object.value);
+        draft.bodySlot = PhysicsInspectorText::Decimal(value.body.body.value);
+        draft.profile = PhysicsInspectorText::Identity(value.collisionProfile.IsValid() ? value.collisionProfile.ToString() : "");
         if (const auto *asset = std::get_if<Runtime::PhysicsShapeAssetReference>(&value.source)) {
-            draft.shapeAsset = Identity(asset->asset.IsValid() ? asset->asset.ToString() : "");
-            draft.shapePart = Decimal(asset->subresource.value);
+            draft.shapeAsset = PhysicsInspectorText::Identity(asset->asset.IsValid() ? asset->asset.ToString() : "");
+            draft.shapePart = PhysicsInspectorText::Decimal(asset->subresource.value);
         }
         for (const auto &material : value.materials)
-            draft.materials.emplace_back(material, Decimal(material.slot.Value()),
-                                         Identity(material.material.IsValid() ? material.material.ToString() : ""));
+            draft.materials.emplace_back(material, PhysicsInspectorText::Decimal(material.slot.Value()),
+                                         PhysicsInspectorText::Identity(material.material.IsValid() ? material.material.ToString() : ""));
         return draft;
     }
 
@@ -43,11 +26,11 @@ namespace Horo::Editor {
     PhysicsInspectorConstraintDraft PhysicsInspectorSession::CaptureConstraint(const Runtime::PhysicsConstraintComponent &value) {
         PhysicsInspectorConstraintDraft draft;
         draft.value = value;
-        draft.firstObject = Decimal(value.first.body.object.value);
-        draft.firstBody = Decimal(value.first.body.body.value);
+        draft.firstObject = PhysicsInspectorText::Decimal(value.first.body.object.value);
+        draft.firstBody = PhysicsInspectorText::Decimal(value.first.body.body.value);
         if (const auto *second = std::get_if<Runtime::PhysicsConstraintBodyEndpoint>(&value.second)) {
-            draft.secondObject = Decimal(second->body.object.value);
-            draft.secondBody = Decimal(second->body.body.value);
+            draft.secondObject = PhysicsInspectorText::Decimal(second->body.object.value);
+            draft.secondBody = PhysicsInspectorText::Decimal(second->body.body.value);
         }
         return draft;
     }

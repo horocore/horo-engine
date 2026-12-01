@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../DecisionGraphDocumentFence.h"
 #include "Horo/AI/BehaviorTree.h"
 #include "Horo/AI/DecisionControl.h"
 #include "Horo/AI/StateMachine.h"
@@ -146,12 +147,6 @@ namespace Horo::Editor {
         double priority{1};
         double compensation{};
         std::optional<DecisionTaskPropertyEdit> property;
-    };
-
-    /** @brief Exact revision held by an outstanding Decision document close prompt. */
-    struct DecisionGraphDocumentFence final {
-        DocumentInstanceId instance;
-        std::uint64_t revision{};
     };
 
     /** @brief Stable owner of a provider-bound action within an authored state. */

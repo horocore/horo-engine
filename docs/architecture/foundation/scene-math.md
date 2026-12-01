@@ -19,6 +19,12 @@ foreign axes and units normalize at import.
 these conventions. Consumers must not maintain private vector, projection,
 inverse, ray, or intersection implementations.
 
+Value-only headers can include `Horo/Math/SceneVector.h` for `Vec2`, `Vec3`,
+`Vec4`, and their constexpr arithmetic. `SceneMath.h` continues to provide
+those types and owns the fallible vector and higher-level geometry APIs.
+Callers of those APIs include `SceneMath.h` directly when using
+`SceneComponents.h` or `PrimitiveMeshDescriptor.h`.
+
 ## Public Values
 
 The common value vocabulary is `Vec2`, `Vec3`, `Vec4`, `Quaternion`, `Mat4`,

@@ -1,6 +1,7 @@
 #include "DecisionGraphCanvas.h"
 
 #include "DecisionGraphCanvasModel.h"
+#include "DecisionGraphLayout.h"
 #include "Horo/AI/BlackboardUsageInspection.h"
 #include "Horo/AI/DecisionAssetValidation.h"
 #include "Horo/AI/DecisionGraphCompiler.h"
@@ -8,7 +9,7 @@
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "../DecisionGraphDocument.h"
 
 #include <algorithm>
 #include <array>

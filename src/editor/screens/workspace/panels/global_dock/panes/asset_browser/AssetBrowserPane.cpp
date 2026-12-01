@@ -4,8 +4,8 @@
 
 namespace Horo::Editor {
     /** @copydoc AssetBrowserPane::Attach */
-    void AssetBrowserPane::Attach(IEditorGuiRenderer *guiRenderer) noexcept {
-        m_cardRenderer.Attach(guiRenderer);
+    void AssetBrowserPane::Attach(IEditorUiTextures *textures) noexcept {
+        m_cardRenderer.Attach(textures);
     }
 
     /** @copydoc AssetBrowserPane::Detach */

@@ -6,6 +6,8 @@
 #include "Horo/Editor/WorkspacePanelContext.h"
 #include "ViewportPanelRenderSupport.h"
 #include "editor/renderer/EditorViewportRenderer.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/panels/viewport/ViewportOverlay.h"
 #include "editor/screens/workspace/panels/viewport/ViewportPanel.h"
 #include "editor/screens/workspace/panels/viewport/navigation/NavigationOverlayLayer.h"

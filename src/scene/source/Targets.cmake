@@ -10,6 +10,7 @@ target_link_libraries(HoroSceneSourceModel INTERFACE
         HoroEngine::AISceneModel
         HoroEngine::Prefab
         HoroEngine::SceneAuthoring
+        HoroEngine::ScenePrimitiveCatalog
 )
 
 add_library(HoroSceneSource STATIC

@@ -1,4 +1,5 @@
 #include "Horo/Editor/DefaultWorkspacePanels.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "Horo/Editor/EditorDataBus.h"
 #include "Horo/Editor/EditorSettingsService.h"
 #include "Horo/Editor/EditorTheme.h"
@@ -16,7 +17,7 @@
 #include "editor/screens/workspace/docking/WorkspacePathText.h"
 #include "editor/screens/workspace/panels/global_dock/GlobalDockPaneChrome.h"
 #include "editor/screens/workspace/panels/global_dock/GlobalDockPaneLayout.h"
-#include "editor/screens/workspace/panels/global_dock/GlobalDockPanel.h"
+#include "editor/screens/workspace/panels/global_dock/GlobalDockBuiltInPanes.h"
 #include "editor/screens/workspace/panels/global_dock/panes/platform/PlatformDiagnosticsPane.h"
 #include "editor/screens/workspace/panels/world_composition/WorldCompositionTab.h"
 #include "runtime/assets/importer/builtin/obj_mesh/ObjMeshImporter.h"
@@ -116,8 +117,8 @@ namespace {
         };
         REQUIRE((DefaultGlobalDockTabs() == expected));
 
-        GlobalDockPanel panel;
-        REQUIRE((panel.ActiveTab() == GlobalDockTab::Assets));
+        auto panel = MakeDefaultGlobalDockPanel();
+        REQUIRE((panel.ActivePaneId() == BuiltInGlobalDockPaneId(GlobalDockTab::Assets)));
         REQUIRE((panel.ActivePaneId() == "horo.global_dock.assets"));
         REQUIRE(panel.RegisterPane(std::make_unique<TestGlobalDockPane>()));
         REQUIRE_FALSE(panel.RegisterPane(std::make_unique<TestGlobalDockPane>()));
@@ -351,7 +352,7 @@ TEST_CASE("Content browser renders responsive layouts and every dock tab", "[uni
                                    .localization = localization,
                                    .theme = theme,
                                    .settings = settings};
-    GlobalDockPanel panel;
+    auto panel = MakeDefaultGlobalDockPanel();
 
     ImGui::NewFrame();
     RenderAtWidth(600.0F, "ContentBrowserWide", panel, context);
@@ -370,18 +371,18 @@ TEST_CASE("Content browser renders responsive layouts and every dock tab", "[uni
     ImGui::Render();
 
     for (const GlobalDockTab tab : DefaultGlobalDockTabs()) {
-        GlobalDockPanel tabPanel{tab};
+        auto tabPanel = MakeDefaultGlobalDockPanel(tab);
         ImGui::NewFrame();
         RenderAtWidth(900.0F, "GlobalDockTabMatrix", tabPanel, context);
         ImGui::Render();
         ImGui::NewFrame();
         RenderAtWidth(260.0F, "GlobalDockNarrowTabMatrix", tabPanel, context);
         ImGui::Render();
-        REQUIRE((tabPanel.ActiveTab() == tab));
+        REQUIRE((tabPanel.ActivePaneId() == BuiltInGlobalDockPaneId(tab)));
     }
 
     TestPlatformDiagnostics platformDiagnostics;
-    GlobalDockPanel platformPanel;
+    auto platformPanel = MakeDefaultGlobalDockPanel();
     REQUIRE(platformPanel.RegisterPane(std::make_unique<PlatformDiagnosticsPane>()));
     REQUIRE(platformPanel.ActivatePane("horo.global_dock.platform"));
     PanelContext platformContext{.dataBus = editorEvents, .platformDiagnostics = &platformDiagnostics};
@@ -412,7 +413,7 @@ TEST_CASE("Content browser renders responsive layouts and every dock tab", "[uni
             .message = "Live structured log row",
         });
     }
-    GlobalDockPanel liveConsole{GlobalDockTab::Console};
+    auto liveConsole = MakeDefaultGlobalDockPanel(GlobalDockTab::Console);
     PanelContext panelContext{.dataBus = editorEvents, .logQuery = &logStore};
     liveConsole.OnAttach(panelContext);
     ImGui::NewFrame();
@@ -490,9 +491,9 @@ TEST_CASE("Content browser renders responsive layouts and every dock tab", "[uni
         .source = DiagnosticSourceLocation{.absolutePath = WorkspacePathText(diagnosticPath), .line = 12, .column = 3},
     });
     PanelContext clickableActivityContext{.dataBus = editorEvents, .buildOutputQuery = &clickableBuildOutputStore};
-    GlobalDockPanel clickableBuild{GlobalDockTab::BuildOutput};
+    auto clickableBuild = MakeDefaultGlobalDockPanel(GlobalDockTab::BuildOutput);
     clickableBuild.OnAttach(clickableActivityContext);
-    GlobalDockPanel liveBuild{GlobalDockTab::BuildOutput};
+    auto liveBuild = MakeDefaultGlobalDockPanel(GlobalDockTab::BuildOutput);
     liveBuild.OnAttach(activityContext);
     const GlobalDockPaneMetrics buildMetrics = ResolveGlobalDockPaneMetrics();
     const float buildRowClickY = ImGui::GetStyle().WindowPadding.y + 36.0F + buildMetrics.toolbarHeight + buildMetrics.tableHeaderHeight +
@@ -549,7 +550,7 @@ TEST_CASE("Content browser renders responsive layouts and every dock tab", "[uni
     ImGui::Render();
     liveBuild.OnDetach();
 
-    GlobalDockPanel liveOperations{GlobalDockTab::Operations};
+    auto liveOperations = MakeDefaultGlobalDockPanel(GlobalDockTab::Operations);
     liveOperations.OnAttach(activityContext);
     ImGui::NewFrame();
     RenderAtWidth(900.0F, "LiveOperationRows", liveOperations, context);

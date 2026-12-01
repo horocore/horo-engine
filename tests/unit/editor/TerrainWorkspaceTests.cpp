@@ -1,4 +1,5 @@
 #include "../../helpers/editor_ui/HeadlessEditorGuiFixture.h"
+#include "Horo/Assets/AssetSourcePublication.h"
 #include "../runtime/terrain/FoliageAuthoringTestSupport.h"
 #include "EditorWorkspaceControllerFilesystemTestSupport.h"
 #include "Horo/Foundation/Platform.h"

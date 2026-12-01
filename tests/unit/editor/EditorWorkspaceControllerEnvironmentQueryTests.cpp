@@ -1,4 +1,5 @@
 #include "Horo/AI/AIErrors.h"
+#include "editor/screens/workspace/commands/WorkspaceAiDocumentCommands.h"
 
 #include "Horo/Foundation/Platform.h"
 #include "Horo/AI/EnvironmentQueryExecution.h"

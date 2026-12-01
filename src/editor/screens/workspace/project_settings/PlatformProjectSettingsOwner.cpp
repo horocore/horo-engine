@@ -1,4 +1,5 @@
 #include "PlatformProjectSettingsOwner.h"
+#include "Horo/Assets/AssetSourcePublication.h"
 
 #include "Horo/Editor/ProjectMutation.h"
 #include "Horo/PlatformServices/PlatformProjectSettings.h"

@@ -1,4 +1,5 @@
 #include "Horo/Editor/EditorDataBus.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "Horo/Editor/EditorSettingsService.h"
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Editor/Localization/LocalizationService.h"

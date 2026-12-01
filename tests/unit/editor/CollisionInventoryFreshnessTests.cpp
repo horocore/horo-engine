@@ -1,4 +1,5 @@
 #include "CollisionSettingsTestSupport.h"
+#include "Horo/Assets/AssetSourcePublication.h"
 
 namespace Horo::Tests::CollisionSettings {
     namespace {

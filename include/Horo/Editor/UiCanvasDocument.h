@@ -5,9 +5,10 @@
  * @brief Persistent editor-owned UI Canvas document and workspace lifecycle contracts.
  */
 
-#include "Horo/Editor/DocumentRecoveryService.h"
+#include "Horo/Editor/DocumentRecoveryRecord.h"
 #include "Horo/Editor/EditorSurfaceIdentity.h"
 #include "Horo/Editor/UiCanvasSource.h"
+#include "Horo/Foundation/CancellationToken.h"
 #include "Horo/Foundation/Sha256.h"
 #include "Horo/Runtime/Ui/UiDocument.h"
 #include "Horo/Runtime/Ui/UiElementCatalog.h"
@@ -28,6 +29,7 @@ namespace Horo {
 }
 
 namespace Horo::Editor {
+    class DocumentRecoveryService;
     class ProjectMutationCoordinator;
 
     /** @brief Canonical byte identity of one `.uicanvas` source file. */

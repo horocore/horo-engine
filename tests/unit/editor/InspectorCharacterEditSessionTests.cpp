@@ -1,4 +1,5 @@
 #include "editor/screens/workspace/panels/inspector/edits/InspectorEditSession.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 
 #include <array>
 #include <catch2/catch_test_macros.hpp>

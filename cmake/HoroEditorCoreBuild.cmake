@@ -8,6 +8,7 @@ horo_add_isolated_sources(
     runtime/animation/GraphCodecTargets.cmake
     audio/AuthoringModelTargets.cmake
     runtime/pcg/CoreTargets.cmake
+    runtime/pcg/SceneAdapterTargets.cmake
     scene/source/PrefabProjectionTargets.cmake
     editor/core/Targets.cmake)
 horo_configure_editor_core_build()

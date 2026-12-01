@@ -1,9 +1,12 @@
 #include "DecisionSaveJournal.h"
+#include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/Editor/ProjectMutation.h"
 #include "Horo/AI/DecisionPlanCodec.h"
 #include "Horo/Foundation/PathUtils.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "graph/DecisionGraphCanvasModel.h"
+#include "graph/DecisionGraphLayout.h"
+#include "graph/DecisionGraphLayoutStorage.h"
 
 #include <algorithm>
 #include <array>

@@ -9,6 +9,7 @@
 #include "Horo/Foundation/Result.h"
 #include "editor/core/project_model/EditorViewportCamera.h"
 #include "editor/core/project_model/SceneObjectPreview.h"
+#include "EditorViewportNavigationTypes.h"
 
 #include <optional>
 #include <span>
@@ -36,17 +37,6 @@ namespace Horo::Editor {
 
         ViewportRevision revision;
         ViewportChangeKind kind{ViewportChangeKind::CameraMoved};
-    };
-
-    /** @brief One frame of camera-relative editor navigation intent. */
-    struct EditorViewportNavigationDelta {
-        float yawRadians{0.0F};   /**< Rotation around scene up. */
-        float pitchRadians{0.0F}; /**< Rotation around current camera right. */
-        float moveRight{0.0F};    /**< Camera-local right translation in scene units. */
-        float moveUp{0.0F};       /**< Camera-local up translation in scene units. */
-        float moveForward{0.0F};  /**< Camera-local forward translation in scene units. */
-        float dollyScale{1.0F};   /**< Multiplicative target distance or orthographic-height scale. */
-        bool orbit{false};        /**< Keep the target fixed and rotate the camera position around it. */
     };
 
     /** @brief Immutable editor viewport state snapshot. */

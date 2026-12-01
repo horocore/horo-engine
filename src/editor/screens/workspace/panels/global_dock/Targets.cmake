@@ -1,6 +1,17 @@
 include(HoroEditorDockBoundary)
+include(editor/screens/workspace/ai/AssetPresentationTargets.cmake)
 
 set(_horo_global_dock_path editor/screens/workspace/panels/global_dock)
+
+add_library(HoroEditorGlobalDockContract INTERFACE)
+target_compile_features(HoroEditorGlobalDockContract INTERFACE cxx_std_20)
+target_link_libraries(HoroEditorGlobalDockContract INTERFACE HoroEngine::EditorLocalization HoroThirdParty::ImGui)
+
+add_library(HoroEditorGlobalDockHostInternal STATIC ${_horo_global_dock_path}/GlobalDockPanel.cpp)
+target_compile_features(HoroEditorGlobalDockHostInternal PUBLIC cxx_std_20)
+target_link_libraries(HoroEditorGlobalDockHostInternal
+    PUBLIC HoroEditorGlobalDockContract HoroEngine::EditorWorkspacePanelContract
+    PRIVATE HoroEditorGuiContext HoroEngine::EditorUiDockLayout)
 
 add_library(HoroEditorGlobalDockChromeInternal STATIC ${_horo_global_dock_path}/GlobalDockPaneChrome.cpp)
 target_compile_features(HoroEditorGlobalDockChromeInternal PUBLIC cxx_std_20)
@@ -10,17 +21,22 @@ add_library(HoroEditorGlobalDockAssetLayoutInternal STATIC ${_horo_global_dock_p
 target_compile_features(HoroEditorGlobalDockAssetLayoutInternal PUBLIC cxx_std_20)
 target_link_libraries(HoroEditorGlobalDockAssetLayoutInternal PUBLIC HoroEditorGlobalDockChromeInternal)
 
+add_library(HoroEditorGlobalDockAssetCardsInternal STATIC ${_horo_global_dock_path}/panes/asset_browser/grid/AssetBrowserCards.cpp)
+target_compile_features(HoroEditorGlobalDockAssetCardsInternal PUBLIC cxx_std_20)
+target_link_libraries(HoroEditorGlobalDockAssetCardsInternal
+    PRIVATE HoroEditorContentBrowserProjectionInternal HoroEngine::EditorTheme HoroEngine::EditorIcons)
+
 add_library(HoroEditorGlobalDockNetworkPaneInternal STATIC ${_horo_global_dock_path}/panes/network/GlobalDockNetworkPane.cpp)
 target_compile_features(HoroEditorGlobalDockNetworkPaneInternal PUBLIC cxx_std_20)
 target_link_libraries(HoroEditorGlobalDockNetworkPaneInternal
-    PUBLIC HoroEngine::NetworkDebuggerApplication HoroEngine::EditorLocalization HoroEngine::EditorDesignSystem
-    PRIVATE HoroEditorGlobalDockChromeInternal HoroEditorPresentationContracts)
+    PUBLIC HoroEngine::NetworkDebuggerApplication HoroEngine::EditorLocalization HoroEngine::EditorUiTable
+    PRIVATE HoroEngine::EditorDesignSystem HoroEditorGlobalDockChromeInternal HoroEditorGuiContext)
 
 add_library(HoroEditorGlobalDockMcpPaneInternal STATIC ${_horo_global_dock_path}/panes/mcp/GlobalDockMcpPane.cpp)
 target_compile_features(HoroEditorGlobalDockMcpPaneInternal PUBLIC cxx_std_20)
 target_link_libraries(HoroEditorGlobalDockMcpPaneInternal
     PUBLIC HoroEngine::WorkspaceCommandContracts HoroEngine::EditorLocalization
-    PRIVATE HoroEditorGlobalDockChromeInternal HoroEditorPresentationContracts HoroEngine::Foundation)
+    PRIVATE HoroEditorGlobalDockChromeInternal HoroEditorGuiContext HoroEngine::Foundation)
 
 add_library(HoroEditorGlobalDockBuildOutputInternal STATIC
     ${_horo_global_dock_path}/panes/build_output/GlobalDockBuildOutputPane.cpp
@@ -28,7 +44,7 @@ add_library(HoroEditorGlobalDockBuildOutputInternal STATIC
 target_compile_features(HoroEditorGlobalDockBuildOutputInternal PUBLIC cxx_std_20)
 target_link_libraries(HoroEditorGlobalDockBuildOutputInternal
     PUBLIC HoroEditorGlobalDockChromeInternal HoroEngine::EditorLocalization HoroEngine::Foundation HoroEngine::GameplayBuildContracts
-    PRIVATE HoroEditorPresentationContracts)
+    PRIVATE HoroEditorGuiContext)
 
 add_library(HoroEditorGlobalDockConsolePaneInternal STATIC ${_horo_global_dock_path}/panes/console/GlobalDockConsolePane.cpp)
 add_library(HoroEditorGlobalDockOperationsPaneInternal STATIC ${_horo_global_dock_path}/panes/operations/GlobalDockOperationsPane.cpp)
@@ -36,7 +52,7 @@ foreach(pane_target HoroEditorGlobalDockConsolePaneInternal HoroEditorGlobalDock
     target_compile_features(${pane_target} PUBLIC cxx_std_20)
     target_link_libraries(${pane_target}
         PUBLIC HoroEngine::EditorLocalization HoroEngine::Foundation HoroThirdParty::ImGui
-        PRIVATE HoroEditorGlobalDockChromeInternal HoroEditorPresentationContracts)
+        PRIVATE HoroEditorGlobalDockChromeInternal HoroEditorGuiContext)
 endforeach()
 
 add_library(HoroEditorGlobalDockAudioPaneInternal STATIC ${_horo_global_dock_path}/panes/audio/GlobalDockAudioPane.cpp)
@@ -46,15 +62,19 @@ foreach(pane_target HoroEditorGlobalDockAudioPaneInternal HoroEditorGlobalDockPe
     target_compile_features(${pane_target} PUBLIC cxx_std_20)
     target_link_libraries(${pane_target}
         PUBLIC HoroEngine::EditorLocalization
-        PRIVATE HoroEditorGlobalDockChromeInternal HoroEditorPresentationContracts)
+        PRIVATE HoroEditorGlobalDockChromeInternal HoroEditorGuiContext)
 endforeach()
 
 set(_horo_dock_Chrome_headers
     ${_horo_global_dock_path}/GlobalDockPaneChrome.h
     ${_horo_global_dock_path}/GlobalDockPaneLayout.h)
+set(_horo_dock_Host_headers ${_horo_global_dock_path}/GlobalDockPanel.h)
 set(_horo_dock_NetworkPane_headers ${_horo_global_dock_path}/panes/network/GlobalDockNetworkPane.h)
 set(_horo_dock_McpPane_headers ${_horo_global_dock_path}/panes/mcp/GlobalDockMcpPane.h)
 set(_horo_dock_AssetLayout_headers ${_horo_global_dock_path}/panes/asset_browser/AssetBrowserPaneLayout.h)
+set(_horo_dock_AssetCards_headers
+    ${_horo_global_dock_path}/panes/asset_browser/grid/AssetBrowserCards.h
+    editor/renderer/EditorUiTextures.h)
 set(_horo_dock_ConsolePane_headers ${_horo_global_dock_path}/panes/console/GlobalDockConsolePane.h)
 set(_horo_dock_OperationsPane_headers ${_horo_global_dock_path}/panes/operations/GlobalDockOperationsPane.h)
 set(_horo_dock_AudioPane_headers ${_horo_global_dock_path}/panes/audio/GlobalDockAudioPane.h)
@@ -63,10 +83,11 @@ set(_horo_dock_PhysicsPane_headers ${_horo_global_dock_path}/panes/physics/Globa
 set(_horo_dock_BuildOutput_headers
     ${_horo_global_dock_path}/panes/build_output/GlobalDockBuildOutputPane.h
     editor/screens/workspace/docking/BuildDiagnosticNavigation.h)
-foreach(pane IN ITEMS Chrome AssetLayout NetworkPane McpPane BuildOutput ConsolePane OperationsPane AudioPane PerformancePane PhysicsPane)
+foreach(pane IN ITEMS Host Chrome AssetLayout AssetCards NetworkPane McpPane BuildOutput ConsolePane OperationsPane AudioPane PerformancePane PhysicsPane)
     set(_horo_dock_headers "${CMAKE_CURRENT_BINARY_DIR}/internal/global-dock-${pane}")
     foreach(header IN LISTS _horo_dock_${pane}_headers)
         horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/${header}" "${_horo_dock_headers}/${header}")
     endforeach()
     target_include_directories(HoroEditorGlobalDock${pane}Internal INTERFACE "${_horo_dock_headers}")
 endforeach()
+target_include_directories(HoroEditorGlobalDockAssetCardsInternal PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/internal/global-dock-AssetCards")

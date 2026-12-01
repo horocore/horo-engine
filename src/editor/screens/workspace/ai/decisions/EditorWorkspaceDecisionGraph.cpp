@@ -1,4 +1,5 @@
 #include "../../docking/WorkspacePathText.h"
+#include "Horo/Assets/AssetSourcePublication.h"
 #include "../AuthoredAiSourceInventory.h"
 #include "../queries/EnvironmentQueryWorkspaceSource.h"
 #include "DecisionSaveJournal.h"
@@ -14,6 +15,8 @@
 #include "editor/gameplay/ProjectGameplayRegistry.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "graph/DecisionGraphCanvasModel.h"
+#include "graph/DecisionGraphLayout.h"
+#include "graph/DecisionGraphLayoutStorage.h"
 #include "panels/DecisionTreeSubtreeCatalog.h"
 #include "panels/UtilityGraphAuthoring.h"
 
@@ -31,6 +34,18 @@
 #include <utility>
 
 namespace Horo::Editor {
+    /** @copydoc DecisionGraphDocumentHistory::PrepareChange */
+    Result<DecisionGraphDocumentHistory::Prepared> DecisionGraphDocumentHistory::PrepareChange(
+        const DecisionGraphHistoryFence &current, DecisionGraphDocumentRoot candidate, std::size_t bytes,
+        std::uint64_t group) const {
+        if (!Valid(current) || !candidate.graph || !candidate.layout || (group != 0 && current.conflict))
+            return Result<Prepared>::Failure(MakeError(Application::DecisionCookErrors::Stale));
+        auto prepared = history_.Prepare({current.root, candidate, bytes, group});
+        if (!prepared)
+            return Result<Prepared>::Failure(MakeError(Assets::AssetSourceErrors::Limit));
+        return Result<Prepared>::Success(Prepared{this, serial_, current, std::move(candidate), std::move(prepared)});
+    }
+
     /** @copydoc CanEditStateMachineTopology */
     bool CanEditStateMachineTopology(const AI::StateMachineAssetDescriptor &machine) {
         return std::ranges::none_of(machine.states, [](const auto &state) {

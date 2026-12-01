@@ -1,4 +1,5 @@
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/panels/hierarchy/HierarchyPanel.h"
 #include "editor/screens/workspace/panels/inspector/InspectorPanel.h"
 #include "helpers/editor_ui/HeadlessEditorGuiFixture.h"

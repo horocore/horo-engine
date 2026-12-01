@@ -1,15 +1,44 @@
 #pragma once
 
 #include "Horo/Runtime/Input.h"
+#include "Horo/Scene/SceneObjectId.h"
 #include "TransformGizmoMath.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 
 #include <imgui.h>
 #include <optional>
 
 namespace Horo::Editor {
+    struct EditorViewportCamera;
     struct TransformGizmoFrameGeometry;
     class ViewportInteractionCapture;
+
+    /** @brief Source values for one transform target at the current frame. */
+    struct TransformGizmoTarget {
+        SceneSource::SceneObjectId id;
+        Math::Transform localTransform;
+        bool effectivelyLocked{};
+    };
+
+    /** @brief Render and selection data borrowed by one gizmo draw. */
+    struct TransformGizmoView {
+        const EditorViewportCamera &viewportCamera;
+        EditorTransformTool activeTransformTool{};
+        EditorTransformSpace activeTransformSpace{};
+        std::optional<TransformGizmoTarget> target;
+        std::optional<Math::Mat4> primarySelectionWorldTransform;
+        std::optional<Math::Mat4> primarySelectionPreviewWorldTransform;
+        std::optional<Math::Mat4> primarySelectionParentWorldTransform;
+    };
+
+    /** @brief One transform gesture for the owner to preview, commit or cancel. */
+    enum class TransformGizmoAction { None, Preview, Commit, Cancel };
+
+    /** @brief Target and local transform accompany preview and commit actions. */
+    struct TransformGizmoIntent {
+        TransformGizmoAction action{};
+        SceneSource::SceneObjectId object;
+        Math::Transform transform;
+    };
 
     /** @brief Frame-local inputs used to draw and advance a transform gizmo. */
     struct TransformGizmoDrawContext {
@@ -18,8 +47,8 @@ namespace Horo::Editor {
         float height{0.0F};
         bool hovered{false};
         const Input::RawInputSnapshot &input;
-        const EditorWorkspaceViewModel &viewModel;
-        EditorWorkspaceViewCommandData &command;
+        const TransformGizmoView &viewModel;
+        TransformGizmoIntent &intent;
         std::optional<int> contributedAxis; /**< Host-validated exact current provider pick. */
         Math::ClipDepthRange depthRange{Math::ClipDepthRange::NegativeOneToOne};
     };
@@ -37,7 +66,7 @@ namespace Horo::Editor {
 
         [[nodiscard]] bool IsActive() const noexcept;
         /** @brief Emits a pending cancellation without processing pointer input. */
-        [[nodiscard]] bool ConsumePendingCancellation(EditorWorkspaceViewCommandData &command) noexcept;
+        [[nodiscard]] bool ConsumePendingCancellation() noexcept;
 
         /**
          * @brief Draws the current gizmo and advances its pointer interaction.
@@ -47,7 +76,7 @@ namespace Horo::Editor {
 
     private:
         struct DragSession {
-            SceneObjectId object;
+            SceneSource::SceneObjectId object;
             EditorTransformTool tool{EditorTransformTool::Move};
             EditorTransformSpace space{EditorTransformSpace::Local};
             int axis{0}; /**< X/Y/Z, 3 for uniform scale, or 4-6 for move planes. */
@@ -61,11 +90,11 @@ namespace Horo::Editor {
         };
 
         [[nodiscard]] Result<void> TryBeginDrag(const TransformGizmoFrameGeometry &geometry, const Math::Mat4 &worldTransform,
-                                                const SceneObject &selectedObject, const TransformGizmoDrawContext &context,
+                                                const TransformGizmoTarget &selectedObject, const TransformGizmoDrawContext &context,
                                                 ViewportInteractionCapture &capture);
-        [[nodiscard]] bool HasInvalidDrag(const SceneObject *selectedObject, const EditorWorkspaceViewModel &viewModel) const noexcept;
+        [[nodiscard]] bool HasInvalidDrag(const TransformGizmoView &viewModel) const noexcept;
         /** @brief Reports a failed geometry projection and cancels any active drag. */
-        [[nodiscard]] bool HandleGeometryFailure(const Error &error, EditorWorkspaceViewCommandData &command,
+        [[nodiscard]] bool HandleGeometryFailure(const Error &error, TransformGizmoIntent &intent,
                                                  ViewportInteractionCapture &capture);
         void AdvanceDrag(const TransformGizmoDrawContext &context, ViewportInteractionCapture &capture);
 

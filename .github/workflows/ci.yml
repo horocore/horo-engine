@@ -516,26 +516,32 @@ jobs:
           import sys
 
           report = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-          files = report["files"]
+          documentation = set(report["documentation"])
+          files = [path for path in report["files"] if path not in documentation]
           contracts = {}
           for line in Path(sys.argv[2]).read_text(encoding="utf-8").splitlines():
               owner, suite = line.split("\t")
               contracts.setdefault(owner, set()).add(suite)
               contracts.setdefault(suite, set()).add(suite)
 
-          def contract_owner(path):
+          def contract_owners(path):
               owners = report["owners"].get(path, ())
-              if len(owners) != 1 or not path.endswith(".cpp"):
-                  return None
-              owner, = owners
-              prefix = "tests/unit/" if owner in contracts.get(owner, ()) else "src/"
-              if owner in contracts and path.startswith(prefix):
-                  return owner
-              return None
+              suffix = Path(path).suffix.lower()
+              if suffix == ".cpp" and len(owners) == 1:
+                  owner, = owners
+                  prefix = "tests/unit/" if owner in contracts.get(owner, ()) else "src/"
+                  if path.startswith(prefix):
+                      return owners
+              if suffix in {".h", ".hh", ".hpp", ".hxx", ".inl", ".ipp", ".tpp"}:
+                  if path.startswith(("src/", "include/Horo/", "tests/unit/")):
+                      return owners
+              return ()
 
-          owners = {contract_owner(path) for path in files}
+          owner_groups = [contract_owners(path) for path in files]
+          owners = {owner for group in owner_groups for owner in group}
+          registered = bool(owner_groups) and all(owner_groups) and owners <= contracts.keys()
           focused = False
-          if report["scope"] == "focused" and owners and None not in owners:
+          if report["scope"] == "focused" and registered:
               suites = set().union(*(contracts[owner] for owner in owners))
               focused = (
                   report["build_targets"] == sorted(owners | suites)
@@ -544,7 +550,8 @@ jobs:
               )
           print("### Windows PR build impact")
           print()
-          print(f"Changed paths reviewed: {len(files)}")
+          print(f"Changed build inputs reviewed: {len(files)}")
+          print(f"Architecture and ADR Markdown files: {len(documentation)}")
           if report["scope"] == "full-profile":
               print(f"Focused scope could not be confirmed for {len(report['reasons'])} inputs.")
           else:

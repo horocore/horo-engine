@@ -1,11 +1,15 @@
 #include "editor/screens/workspace/panels/inspector/InspectorPanel.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "Horo/Editor/WorkspacePanelContext.h"
+#include "editor/core/document/SceneDocumentValidation.h"
 #include "contributions/InspectorContributionView.h"
 #include "add_component/AddComponentMenu.h"
+#include "editor/screens/workspace/docking/DefaultWorkspacePanelFactories.h"
 #include "editor/screens/workspace/panels/inspector/InspectorPanelInternal.h"
 
 #include <algorithm>
@@ -18,9 +22,73 @@
 #include <variant>
 
 namespace Horo::Editor {
+    /** @copydoc CreateInspectorPanel */
+    std::shared_ptr<IWorkspacePanel> CreateInspectorPanel() {
+        return std::make_shared<InspectorPanel>();
+    }
+
     using namespace InspectorPanelDetail;
 
+    /** @copydoc InspectorPanelDetail::TryAdoptComponentRemoval */
+    bool InspectorPanelDetail::TryAdoptComponentRemoval(const bool removeRequested, const SceneObject &object,
+                                                        EditorWorkspaceViewCommandData &command, const ComponentType type) {
+        using enum EditorWorkspaceViewCommand;
+        if (!removeRequested || command.command != None)
+            return false;
+        command.command = RemoveComponentFromObject;
+        command.objectPayload = object.id;
+        command.componentTypePayload = type;
+        return true;
+    }
+
     namespace {
+        /** @brief Resolves the selected object without exposing iterator details to the panel flow. */
+        [[nodiscard]] const SceneObject *FindSelectedObject(const EditorWorkspaceViewModel &viewModel) noexcept {
+            if (!viewModel.primarySelection.has_value())
+                return nullptr;
+            const auto selected = std::ranges::find(viewModel.objects, *viewModel.primarySelection, &SceneObject::id);
+            return selected == viewModel.objects.end() ? nullptr : std::to_address(selected);
+        }
+
+        /** @brief Draws the object options trigger and dispatches its contextual commands. */
+        void DrawObjectOptions(const SceneObject &object, EditorWorkspaceViewCommandData &command, const EditorGuiContext &context,
+                                      const ObjectTitleLayout &layout, const ImVec2 rowOrigin, const float rowWidth, const char *tooltip) {
+            const ImVec2 position{rowOrigin.x + rowWidth - layout.optionsWidth, rowOrigin.y + (layout.rowHeight - layout.optionsWidth) * 0.5F};
+            ImGui::SetCursorScreenPos(position);
+            ImGui::PushID("object_options");
+            const bool pressed = ImGui::InvisibleButton("##button", {layout.optionsWidth, layout.optionsWidth});
+            const bool hovered = ImGui::IsItemHovered();
+            ImDrawList *drawList = ImGui::GetWindowDrawList();
+            if (hovered)
+                drawList->AddRectFilled(position, {position.x + layout.optionsWidth, position.y + layout.optionsWidth},
+                                        Theme::U32(Theme::Hover()), 4.0F);
+            const float iconInset = 6.0F * layout.uiScale;
+            const float iconSize = 18.0F * layout.uiScale;
+            Ui::DrawEditorIcon(drawList, Ui::UiIcon::MoreVertical, {position.x + iconInset, position.y + iconInset}, {iconSize, iconSize},
+                               Theme::U32(hovered ? Theme::Text() : Theme::Muted()), context.theme.fonts.icon);
+            if (hovered)
+                Ui::ShowTooltip(tooltip, &context.theme.fonts);
+            if (pressed)
+                ImGui::OpenPopup("##menu");
+            if (Ui::BeginMenuPopup("##menu")) {
+                using enum EditorWorkspaceViewCommand;
+                const bool canMutate = !object.effectivelyLocked && command.command == None;
+                if (Ui::ContextMenuItem(context.localization.Get("editor", "workspace.hierarchy.duplicate").c_str(), nullptr,
+                                        context.theme.fonts, Ui::ContextMenuItemTone::Normal, Ui::UiIconRegistry::Token(Ui::UiIcon::Duplicate),
+                                        canMutate)) {
+                    command.command = DuplicateObject;
+                    command.objectPayload = object.id;
+                }
+                if (Ui::ContextMenuItem(context.localization.Get("editor", "workspace.hierarchy.delete").c_str(), nullptr, context.theme.fonts,
+                                        Ui::ContextMenuItemTone::Danger, Ui::UiIconRegistry::Token(Ui::UiIcon::Delete), canMutate)) {
+                    command.command = DeleteObject;
+                    command.objectPayload = object.id;
+                }
+                Ui::EndMenuPopup();
+            }
+            ImGui::PopID();
+        }
+
         /** @brief Draws the localized multi-selection heading without borrowing panel state. */
         void DrawMultiSelectionTitle(const std::size_t selectedObjectCount, const EditorGuiContext &context) {
             ImGui::SetCursorPos({14.0F, ImGui::GetCursorPosY() + 14.0F});
@@ -194,8 +262,8 @@ namespace Horo::Editor {
                 synchronized.HasError()) {
                 Ui::ErrorText(synchronized.ErrorValue().message.c_str(), context.theme.fonts);
             } else {
-                const AddComponentContext state{object, m_physicsSession.Draft(), viewModel.physicsContext.canEdit,
-                                                !viewModel.projectRoot.empty(), command.command == EditorWorkspaceViewCommand::None};
+                const auto state = MakeAddComponentContext(object, m_physicsSession.Draft(), viewModel.physicsContext.canEdit,
+                                                          !viewModel.projectRoot.empty(), command.command == EditorWorkspaceViewCommand::None);
                 if (const auto action = DrawAddComponentMenu(m_addComponents, state, context))
                     ApplyAddComponentAction(*action, object, viewModel.projectRoot, m_physicsSession, command);
             }
@@ -319,35 +387,35 @@ namespace Horo::Editor {
 
     void InspectorPanel::ApplyCameraEdit(const InspectorCameraEdit &edit, const SceneObject &object,
                                          EditorWorkspaceViewCommandData &command) {
-        if (TryAdoptComponentRemoval(edit, object, command, ComponentType::Camera))
+        if (TryAdoptComponentRemoval(edit.removeRequested, object, command, ComponentType::Camera))
             return;
         AdoptCommand(command, m_editSession.ApplyCameraEdit(edit, object, command.command == EditorWorkspaceViewCommand::None));
     }
 
     void InspectorPanel::ApplyLightEdit(const InspectorLightEdit &edit, const SceneObject &object,
                                         EditorWorkspaceViewCommandData &command) {
-        if (TryAdoptComponentRemoval(edit, object, command, ComponentType::Light))
+        if (TryAdoptComponentRemoval(edit.removeRequested, object, command, ComponentType::Light))
             return;
         AdoptCommand(command, m_editSession.ApplyLightEdit(edit, object, command.command == EditorWorkspaceViewCommand::None));
     }
 
     void InspectorPanel::ApplyTriggerVolumeEdit(const InspectorTriggerVolumeEdit &edit, const SceneObject &object,
                                                 EditorWorkspaceViewCommandData &command) {
-        if (TryAdoptComponentRemoval(edit, object, command, ComponentType::TriggerVolume))
+        if (TryAdoptComponentRemoval(edit.removeRequested, object, command, ComponentType::TriggerVolume))
             return;
         AdoptCommand(command, m_editSession.ApplyTriggerVolumeEdit(edit, object, command.command == EditorWorkspaceViewCommand::None));
     }
 
     void InspectorPanel::ApplyAudioSourceEdit(const InspectorAudioSourceEdit &edit, const SceneObject &object,
                                               EditorWorkspaceViewCommandData &command) {
-        if (TryAdoptComponentRemoval(edit, object, command, ComponentType::AudioSource))
+        if (TryAdoptComponentRemoval(edit.removeRequested, object, command, ComponentType::AudioSource))
             return;
         AdoptCommand(command, m_editSession.ApplyAudioSourceEdit(edit, object, command.command == EditorWorkspaceViewCommand::None));
     }
 
     void InspectorPanel::ApplyAudioListenerEdit(const InspectorAudioListenerEdit &edit, const SceneObject &object,
                                                 EditorWorkspaceViewCommandData &command) {
-        if (TryAdoptComponentRemoval(edit, object, command, ComponentType::AudioListener))
+        if (TryAdoptComponentRemoval(edit.removeRequested, object, command, ComponentType::AudioListener))
             return;
         AdoptCommand(command, m_editSession.ApplyAudioListenerEdit(edit, object, command.command == EditorWorkspaceViewCommand::None));
     }

@@ -1,4 +1,14 @@
 # Included from apps/CMakeLists.txt; source and binary directories remain scoped to apps/.
+add_library(HoroProductSourceRevisionInternal STATIC shared/provenance/ProductSourceRevision.cpp)
+target_compile_features(HoroProductSourceRevisionInternal PUBLIC cxx_std_20)
+set(_horo_product_revision_headers "${CMAKE_CURRENT_BINARY_DIR}/product_revision_headers")
+horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/shared/provenance/ProductSourceRevision.h"
+    "${_horo_product_revision_headers}/ProductSourceRevision.h")
+target_include_directories(HoroProductSourceRevisionInternal
+    PRIVATE "${HORO_GENERATED_DIR}"
+    PUBLIC "$<BUILD_INTERFACE:${_horo_product_revision_headers}>")
+add_dependencies(HoroProductSourceRevisionInternal HoroSourceRevision)
+
 set(HORO_NPC_DIALOGUE_HOST_HEADERS "${CMAKE_CURRENT_BINARY_DIR}/npc_dialogue_host_headers")
 file(MAKE_DIRECTORY "${HORO_NPC_DIALOGUE_HOST_HEADERS}")
 horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/shared/ai/NpcDialogueHttpsProvider.h" "${HORO_NPC_DIALOGUE_HOST_HEADERS}/NpcDialogueHttpsProvider.h")

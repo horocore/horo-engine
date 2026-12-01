@@ -1,4 +1,5 @@
 #include "Horo/Editor/SettingsModal.h"
+#include "Horo/Editor/EditorUiComponents.h"
 #include "SettingsModalInternal.h"
 #include "editor/update/UpdateExperienceSession.h"
 

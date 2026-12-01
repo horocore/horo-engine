@@ -2,6 +2,7 @@
 
 #include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/EditorUiComponents.h"
+#include "Horo/Editor/EditorUiTable.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 
 #include <algorithm>

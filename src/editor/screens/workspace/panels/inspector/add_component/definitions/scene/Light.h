@@ -5,7 +5,7 @@
 namespace Horo::Editor::AddComponentDefinitions {
     /** @brief Reads only current selection and detached draft availability. */
     inline bool CanAddLight(const AddComponentContext &context) noexcept {
-        return !context.object.components.light;
+        return !context.hasLight;
     }
 
     /** @brief Inert label/category/action mapping for Light. */

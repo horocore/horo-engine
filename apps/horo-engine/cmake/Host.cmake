@@ -124,9 +124,7 @@ set_property(TARGET horo-engine PROPERTY HORO_NETWORK_PRODUCT_PACKAGED ${_horo_n
 set_property(SOURCE horo-engine/NetworkProductLaunch.cpp APPEND PROPERTY COMPILE_DEFINITIONS
     "HORO_NETWORK_PRODUCT_PACKAGED=${_horo_network_product_packaged}")
 
-add_dependencies(horo-engine HoroSourceRevision)
-set_property(SOURCE horo-engine/main.cpp horo-engine/NetworkProductLaunch.cpp
-    APPEND PROPERTY INCLUDE_DIRECTORIES "${HORO_GENERATED_DIR}")
+target_link_libraries(horo-engine PRIVATE HoroProductSourceRevisionInternal)
 
 target_link_libraries(horo-engine PRIVATE HoroNativeNavigationBakeHost HoroNativePrefabCookHost HoroEngine::PrefabCookHost)
 target_link_libraries(horo-engine PRIVATE HoroEngine::PlatformServicesAuthoring)
@@ -165,7 +163,8 @@ function(horo_verify_terminal_link_boundary root)
         if(current MATCHES "(HoroNetworkTransportNull|HoroNetworkChaosHarness|HoroGui|ImGui|HoroEditorViewport|HoroRender(OpenGL|Metal|Vulkan|D3D12)|HoroInputSdl|SDL|^HoroEditorServices$)")
             # The simulator extracts a CPU preview from the real Scene. Concrete
             # viewport/render backends and GUI peers remain forbidden for it too.
-            if(NOT (current STREQUAL "HoroEditorViewportScene" AND "${ARGV1}" STREQUAL "ALLOW_CPU_SCENE_PREVIEW"))
+            if(NOT (current MATCHES "^HoroEditorViewport(Scene|CameraInternal)$"
+                    AND "${ARGV1}" STREQUAL "ALLOW_CPU_SCENE_PREVIEW"))
                 message(FATAL_ERROR "${root} headless link boundary reaches ${current}")
             endif()
         endif()

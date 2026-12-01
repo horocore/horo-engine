@@ -1,23 +1,21 @@
 #pragma once
 /** @file PCGPreviewSession.h @brief Cancellable editor-only CPU preview with immutable capture and bounded overlays. */
-#include "Horo/Editor/PCGGraphDocument.h"
-#include "Horo/Foundation/JobSystem.h"
+#include "Horo/Editor/PCGDocumentTypes.h"
+#include "Horo/Editor/PCGPreviewSnapshot.h"
+#include "Horo/Foundation/Time.h"
 #include "Horo/PCG/PCGCpuEvaluator.h"
 
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <vector>
+
+namespace Horo {
+    class JobSystem;
+}
+
 namespace Horo::Editor {
-    /** @brief Exact document/provider fence; memory lifetime alone does not imply currentness. */
-    struct PCGPreviewFence final {
-        DocumentSessionId session;
-        std::uint64_t documentRevision{};
-        std::uint64_t catalogRevision{};
-        Sha256Digest sourceState{};
-        PCG::SpatialSnapshotId snapshot;
-        PCG::SpatialProviderId provider;
-        PCG::SpatialSourceId providerSource;
-        PCG::SpatialRevision providerRevision;
-        std::uint64_t originEpoch{};
-        auto operator<=>(const PCGPreviewFence &) const = default;
-    };
+    struct PCGPreviewFence;
 
     /** @brief Immutable worker input; no live document, provider, scene, backend or commit owner is borrowed. */
     struct PCGPreviewRequest final {
@@ -29,31 +27,6 @@ namespace Horo::Editor {
         PCG::PCGCpuEvaluationLimits evaluation;
         std::size_t maximumPointsPerOutput{65'536};
         CancellationToken cancellation;
-    };
-
-    /** @brief Owner-visible preview lifecycle; failures retain typed evaluator/cooker causes. */
-    enum class PCGPreviewPhase : std::uint8_t {
-        Idle,
-        Evaluating,
-        Ready,
-        Failed,
-        Cancelled,
-        Closed
-    };
-
-    /** @brief Disposable immutable overlay; generated outputs retain node/pin identities and point transforms/bounds. */
-    struct PCGPreviewOverlay final {
-        std::uint64_t request{};
-        PCGPreviewFence fence;
-        PCG::PCGCpuCandidate candidate;
-    };
-
-    /** @brief Bounded owner-thread projection safe for presentation without a session pointer. */
-    struct PCGPreviewSnapshot final {
-        PCGPreviewPhase phase{PCGPreviewPhase::Idle};
-        std::uint64_t request{};
-        std::shared_ptr<const PCGPreviewOverlay> overlay;
-        std::optional<Error> error;
     };
 
     /** @brief Session owner with at most one running and one coalesced pending capture.

@@ -1,4 +1,4 @@
-#include "Horo/Editor/PCGGraphDocument.h"
+#include "Horo/Editor/PCGDocumentTypes.h"
 
 #include <array>
 

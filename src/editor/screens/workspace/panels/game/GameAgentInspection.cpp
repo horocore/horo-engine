@@ -1,7 +1,10 @@
 #include "Horo/AI/AISceneActivation.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "Horo/Assets/AssetId.h"
 #include "Horo/Editor/EditorUiComponents.h"
+#include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/panels/game/GamePanel.h"
 
 #include <algorithm>

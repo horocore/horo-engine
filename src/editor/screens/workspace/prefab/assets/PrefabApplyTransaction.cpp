@@ -1,4 +1,5 @@
 #include "editor/screens/workspace/prefab/assets/PrefabApplyTransaction.h"
+#include "Horo/Assets/AssetSourcePublication.h"
 
 #include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Editor/DocumentRecoveryService.h"

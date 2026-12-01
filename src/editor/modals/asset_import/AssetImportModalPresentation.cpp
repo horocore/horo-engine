@@ -6,6 +6,7 @@
 #include "AssetImportModalPresentationDetails.h"
 #include "Horo/Editor/AssetImportModal.h"
 #include "Horo/Editor/EditorTheme.h"
+#include "Horo/Editor/EditorUiModal.h"
 #include "Horo/Editor/EditorUiComponents.h"
 
 #include <algorithm>

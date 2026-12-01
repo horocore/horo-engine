@@ -1,4 +1,5 @@
 #include "../../EditorWorkspaceController.h"
+#include "Horo/Assets/AssetSourcePublication.h"
 #include "../document/TerrainDocumentHost.h"
 #include "../TerrainToolSelection.h"
 

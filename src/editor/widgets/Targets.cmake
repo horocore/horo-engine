@@ -1,4 +1,5 @@
 include(editor/widgets/DesignSystemTargets.cmake)
+include(editor/widgets/TableTargets.cmake)
 
 add_library(HoroEditorSequenceTimeline STATIC "${CMAKE_CURRENT_LIST_DIR}/timeline/SequenceTimelineControl.cpp")
 add_library(HoroEngine::EditorSequenceTimeline ALIAS HoroEditorSequenceTimeline)

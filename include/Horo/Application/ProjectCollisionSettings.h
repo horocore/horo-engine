@@ -4,10 +4,12 @@
  * @brief The single portable Project collision document and immutable activation capture.
  */
 
-#include "Horo/Assets/AssetSourcePublication.h"
+#include "Horo/Assets/AssetSourceTypes.h"
+#include "Horo/Foundation/Result.h"
 #include "Horo/Physics/PhysicsCollisionSchema.h"
 #include "Horo/Physics/PhysicsWorldSimulationBinding.h"
 
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <string_view>

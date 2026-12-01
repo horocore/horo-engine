@@ -6,19 +6,14 @@
  */
 
 #include "Horo/Audio/AudioSoundReference.h"
-#include "Horo/Math/SceneMath.h"
+#include "Horo/Math/SceneVector.h"
+#include "Horo/Runtime/Scene/CameraProjection.h"
 #include "Horo/Runtime/Scene/ColliderShapeType.h"
 #include "Horo/Runtime/Ui/UiCanvasAssetReference.h"
 
 #include <cstdint>
 
 namespace Horo::Runtime {
-    /** @brief Camera projection authored on a core camera object. */
-    enum class CameraProjection : std::uint8_t {
-        Perspective,
-        Orthographic,
-    };
-
     /** @brief Backend-neutral authored camera values. */
     struct CameraComponent {
         CameraProjection projection{CameraProjection::Perspective};

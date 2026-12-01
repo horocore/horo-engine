@@ -1,4 +1,5 @@
 #include "editor/screens/workspace/panels/global_dock/panes/asset_browser/grid/AssetBrowserGrid.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 
 #include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/EditorIcons.h"
@@ -8,6 +9,7 @@
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "Horo/Prefab/PrefabErrors.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/ai/AiAssetPresentation.h"
 #include "editor/screens/workspace/assets/AssetSceneDrop.h"
 #include "editor/screens/workspace/panels/global_dock/GlobalDockPaneChrome.h"
 #include "editor/screens/workspace/panels/global_dock/panes/asset_browser/AssetBrowserPane.h"
@@ -255,6 +257,9 @@ namespace Horo::Editor {
                              context.viewModel.contentBrowserClipboard.absoluteSourcePath == entry.absolutePath;
             const std::optional<std::string> draggedAssetPath = AbsoluteAssetPathFromPayload(ImGui::GetDragDropPayload());
             const bool dragging = draggedAssetPath.has_value() && *draggedAssetPath == entry.absolutePath;
+            const auto *presentation = entry.kind != ContentBrowserEntryKind::Directory && entry.registeredType
+                                           ? FindAiAssetPresentation(entry.registeredType->Value())
+                                           : nullptr;
             context.cardRenderer.Draw({.drawList = &context.drawList,
                                        .font = context.font,
                                        .iconFont = context.gui.theme.fonts.icon,
@@ -268,7 +273,8 @@ namespace Horo::Editor {
                                        .listView = listView,
                                        .hovered = hovered,
                                        .selected = context.interactionSession.State().browse.SelectedPath() == entry.absolutePath,
-                                       .dimmed = cut || dragging},
+                                       .dimmed = cut || dragging,
+                                       .assetIcon = presentation ? std::optional{presentation->icon} : std::nullopt},
                                       entry);
             if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
                 if (entry.kind == ContentBrowserEntryKind::Directory) {

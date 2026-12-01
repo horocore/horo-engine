@@ -1,9 +1,21 @@
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 
+#include "Horo/Editor/PCGPreviewSession.h"
+
 #include <algorithm>
 #include <limits>
+#include <utility>
 
 namespace Horo::Editor {
+    EditorWorkspaceController::PCGPreviewOwner::PCGPreviewOwner(const DocumentInstanceId document,
+                                                                std::unique_ptr<PCGPreviewSession> session) noexcept
+        : document(document), session(std::move(session)) {}
+
+    EditorWorkspaceController::PCGPreviewOwner::~PCGPreviewOwner() = default;
+    EditorWorkspaceController::PCGPreviewOwner::PCGPreviewOwner(PCGPreviewOwner &&) noexcept = default;
+    EditorWorkspaceController::PCGPreviewOwner &EditorWorkspaceController::PCGPreviewOwner::operator=(PCGPreviewOwner &&) noexcept =
+        default;
+
     /** @copydoc EditorWorkspaceController::HasPCGPreviewGrant */
     bool EditorWorkspaceController::HasPCGPreviewGrant() const noexcept {
         return m_pcgPreviewCatalog.IsValid() && m_pcgPreviewCatalog.Capabilities().granted.Contains(PCG::PCGCapability::EditorPreview);
@@ -23,7 +35,7 @@ namespace Horo::Editor {
             if (m_pcgPreviews.size() >= 8 || m_nextPCGPreviewWorld == std::numeric_limits<std::uint64_t>::max())
                 return Result<void>::Failure(MakeError(PCGDocumentError(PCGDocumentCommandFailureReason::Limit)));
             auto session = std::make_unique<PCGPreviewSession>(*m_pcgPreviewJobs, PCG::PCGWorldId::Create(m_nextPCGPreviewWorld).Value());
-            m_pcgPreviews.push_back({instance, std::move(session)});
+            m_pcgPreviews.emplace_back(instance, std::move(session));
             ++m_nextPCGPreviewWorld;
             found = std::prev(m_pcgPreviews.end());
         }
@@ -40,6 +52,14 @@ namespace Horo::Editor {
             return Result<void>::Failure(submitted.ErrorValue());
         UpdatePCGPreviews();
         return Result<void>::Success();
+    }
+
+    /** @copydoc EditorWorkspaceController::CancelPCGPreview */
+    void EditorWorkspaceController::CancelPCGPreview(const DocumentInstanceId instance) {
+        const auto owner = std::ranges::find(m_pcgPreviews, instance, &PCGPreviewOwner::document);
+        if (owner != m_pcgPreviews.end())
+            static_cast<void>(owner->session->Cancel());
+        UpdatePCGPreviews();
     }
 
     /** @copydoc EditorWorkspaceController::UpdatePCGPreviews */

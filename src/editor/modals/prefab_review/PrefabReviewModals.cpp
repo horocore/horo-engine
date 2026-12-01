@@ -3,6 +3,9 @@
 #include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/EditorModalHost.h"
 #include "Horo/Editor/EditorUiComponents.h"
+#include "Horo/Editor/EditorUiModal.h"
+#include "Horo/Editor/EditorUiLayout.h"
+#include "Horo/Editor/EditorUiStack.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 
 #include <format>
@@ -52,14 +55,11 @@ namespace Horo::Editor {
                                             .footerHeight = footerHeight},
                                            fonts);
                 const bool keep = action_ == PrefabApplyRecoveryAction::KeepPublished;
-                ImGui::BeginChild("##PrefabApplyRecoveryReview", {0, modal.BodyHeight()});
-                Ui::WrappedText(ImGui::GetContentRegionAvail().x, Text(keep ? "keep_description" : "description"), Theme::Text(), fonts);
-                for (const auto &path : paths_)
-                    Ui::WrappedText(ImGui::GetContentRegionAvail().x, path, Theme::Muted(), fonts);
-                if (notice_ != PrefabApplyRecoveryNotice::None)
-                    Ui::WrappedText(ImGui::GetContentRegionAvail().x,
-                                    Text(notice_ == PrefabApplyRecoveryNotice::Blocked ? "blocked" : "failed"), Theme::Warn(), fonts);
-                ImGui::EndChild();
+                {
+                    const Ui::ScopedContentRegion body({.id = "##PrefabApplyRecoveryReview", .size = {0, modal.BodyHeight()}});
+                    if (body.IsVisible())
+                        DrawReview(ImGui::GetContentRegionAvail().x, keep);
+                }
                 modal.BeginFooter({16, 12});
                 bool restored = false;
                 if (Ui::Button({.label = Text(keep ? "keep" : "restore").c_str(),
@@ -80,6 +80,16 @@ namespace Horo::Editor {
             }
 
         private:
+            /** @brief Draws the selected recovery action, paths, and latest result. */
+            void DrawReview(const float width, const bool keep) const {
+                const auto &fonts = context_.theme.fonts;
+                Ui::WrappedText(width, Text(keep ? "keep_description" : "description"), Theme::Text(), fonts);
+                for (const auto &path : paths_)
+                    Ui::WrappedText(width, path, Theme::Muted(), fonts);
+                if (notice_ != PrefabApplyRecoveryNotice::None)
+                    Ui::WrappedText(width, Text(notice_ == PrefabApplyRecoveryNotice::Blocked ? "blocked" : "failed"), Theme::Warn(), fonts);
+            }
+
             [[nodiscard]] const std::string &Text(const char *key) const {
                 return LocalizedText(context_.localization, key);
             }
@@ -131,9 +141,7 @@ namespace Horo::Editor {
                     keep_();
                     return ModalFrameResult::RequestClose(ModalCloseReason::Completed);
                 }
-                ImGui::BeginChild("##PrefabCompareBody");
-                DrawDifferences();
-                ImGui::EndChild();
+                Ui::VerticalStack({.id = "##PrefabCompareBody", .fillHeight = true}, [&] { DrawDifferences(); });
                 return modal.CloseRequested() ? ModalFrameResult::RequestClose(ModalCloseReason::Cancelled) : ModalFrameResult::None();
             }
 

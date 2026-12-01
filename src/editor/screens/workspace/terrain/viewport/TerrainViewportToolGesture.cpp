@@ -1,8 +1,8 @@
-#include "Horo/Editor/EditorUiComponents.h"
 #include "TerrainViewportTool.h"
 #include "editor/renderer/EditorViewportProjection.h"
 
 #include <cmath>
+#include <imgui.h>
 #include <limits>
 
 namespace Horo::Editor {

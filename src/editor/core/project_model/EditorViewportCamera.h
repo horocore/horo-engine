@@ -6,7 +6,7 @@
  */
 
 #include "Horo/Math/SceneMath.h"
-#include "Horo/Runtime/Scene/SceneComponents.h"
+#include "Horo/Runtime/Scene/CameraProjection.h"
 
 #include <cstdint>
 

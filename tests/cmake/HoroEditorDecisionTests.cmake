@@ -1,0 +1,16 @@
+add_executable(HoroEditorDecisionGraphModelTests unit/editor/DecisionGraphModelTests.cpp)
+target_link_libraries(HoroEditorDecisionGraphModelTests PRIVATE HoroEditorDecisionGraphModelInternal)
+horo_register_catch_test(HoroEditorDecisionGraphModelTests LABELS "unit;editor;ai;headless;ci-windows;sonar-coverage"
+    WINDOWS_FOCUSED_OWNER HoroEditorDecisionGraphModelInternal)
+
+add_executable(HoroEditorDecisionLayoutStorageTests unit/editor/DecisionGraphLayoutStorageTests.cpp)
+target_link_libraries(HoroEditorDecisionLayoutStorageTests PRIVATE HoroEditorDecisionLayoutStorageInternal)
+horo_register_catch_test(HoroEditorDecisionLayoutStorageTests LABELS "unit;editor;ai;headless;ci-windows;sonar-coverage"
+    WINDOWS_FOCUSED_OWNER HoroEditorDecisionLayoutStorageInternal)
+
+add_executable(HoroEditorDecisionSaveJournalTests unit/editor/DecisionSaveJournalTests.cpp)
+target_include_directories(HoroEditorDecisionSaveJournalTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
+target_link_libraries(HoroEditorDecisionSaveJournalTests PRIVATE HoroEditorDecisionSaveJournalInternal
+    HoroEditorDecisionLayoutStorageInternal HoroEngine::PlatformFileStorage HoroEngine::ProjectMutationGuard)
+horo_register_catch_test(HoroEditorDecisionSaveJournalTests LABELS "unit;editor;ai;headless;ci-windows;sonar-coverage"
+    WINDOWS_FOCUSED_OWNER HoroEditorDecisionSaveJournalInternal)

@@ -1,4 +1,5 @@
 #include "../../support/NativePublicationFiles.h"
+#include "Horo/Assets/AssetSourcePublication.h"
 #include "../../support/project/PlatformServicesMigrationFixture.h"
 #include "Horo/Application/PlatformServicesProjectCook.h"
 

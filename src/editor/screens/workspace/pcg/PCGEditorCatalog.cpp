@@ -1,7 +1,9 @@
 #include "Horo/PCG/PCGPointFiltering.h"
 #include "Horo/PCG/PCGPointGeneration.h"
 #include "Horo/PCG/PCGPointTransformation.h"
-#include "editor/screens/workspace/pcg/PCGWorkspace.h"
+#include "PCGWorkspace.h"
+
+#include <array>
 
 namespace Horo::Editor {
     namespace {

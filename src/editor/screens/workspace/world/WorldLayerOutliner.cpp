@@ -1,10 +1,11 @@
 #include "editor/screens/workspace/world/WorldLayerOutliner.h"
 
+#include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 
 #include <array>
+#include <utility>
 
 namespace Horo::Editor {
     namespace {
@@ -19,8 +20,8 @@ namespace Horo::Editor {
 
         /** @brief Emits a canonical command from one stable row; ordinals refer to the full source order. */
         void DrawLayerRow(const PartitionedWorldSnapshot &snapshot, const std::size_t ordinal, const EditorGuiContext &context,
-                          WorldLayerOutlinerIntent &intent) {
-            using enum WorldLayerOutlinerAction;
+                          WorldLayerIntent &intent) {
+            using enum WorldLayerAction;
             const auto &layer = snapshot.document.layers[ordinal];
             const bool selected = snapshot.currentLayer == layer.id;
             ImGui::PushID(static_cast<int>(layer.id.Value()));
@@ -52,8 +53,8 @@ namespace Horo::Editor {
         }
 
         /** @brief Emits only one filter intent from shared text and ownership controls. */
-        void DrawLayerFilters(const PartitionedWorldSnapshot &snapshot, const EditorGuiContext &context, WorldLayerOutlinerIntent &intent) {
-            using enum WorldLayerOutlinerAction;
+        void DrawLayerFilters(const PartitionedWorldSnapshot &snapshot, const EditorGuiContext &context, WorldLayerIntent &intent) {
+            using enum WorldLayerAction;
             const auto &fonts = context.theme.fonts;
             std::string filter = snapshot.layerFilter.name;
             const auto hint = context.localization.Get("editor", "workspace.world_layers.filter");
@@ -82,7 +83,7 @@ namespace Horo::Editor {
         }
 
         /** @brief Projects admitted source rows without retargeting filtered authoring context. */
-        void DrawLayerRows(const PartitionedWorldSnapshot &snapshot, const EditorGuiContext &context, WorldLayerOutlinerIntent &intent) {
+        void DrawLayerRows(const PartitionedWorldSnapshot &snapshot, const EditorGuiContext &context, WorldLayerIntent &intent) {
             const auto &fonts = context.theme.fonts;
             bool any{};
             bool currentVisible{};
@@ -102,20 +103,10 @@ namespace Horo::Editor {
         }
     }  // namespace
 
-    /** @copydoc RouteWorldLayerOutlinerIntent */
-    void RouteWorldLayerOutlinerIntent(WorldLayerOutlinerIntent intent, EditorWorkspaceViewCommandData &command) {
-        using enum WorldLayerOutlinerAction;
-        if (intent.action == None)
-            return;
-        command.command =
-            intent.action == Create ? EditorWorkspaceViewCommand::OpenCreateWorldLayer : EditorWorkspaceViewCommand::WorldLayerAuthoring;
-        command.worldLayerIntent = std::move(intent);
-    }
-
     /** @copydoc DrawWorldLayerOutliner */
-    WorldLayerOutlinerIntent DrawWorldLayerOutliner(const PartitionedWorldSnapshot &snapshot, const EditorGuiContext &context) {
-        using enum WorldLayerOutlinerAction;
-        WorldLayerOutlinerIntent intent{.expected = snapshot.fence};
+    WorldLayerIntent DrawWorldLayerOutliner(const PartitionedWorldSnapshot &snapshot, const EditorGuiContext &context) {
+        using enum WorldLayerAction;
+        WorldLayerIntent intent{.expected = snapshot.fence};
         const auto &fonts = context.theme.fonts;
         const auto title = context.localization.Get("editor", "workspace.world_layers.title");
         Ui::SectionTitle(title.c_str(), fonts);

@@ -1,4 +1,4 @@
-#include "SourceDocumentInternal.h"
+#include "SourceDocumentRoot.h"
 
 namespace Horo::Editor {
     SourceDocumentSnapshot::SourceDocumentSnapshot(std::shared_ptr<const Detail::SourceDocumentRoot> root) noexcept

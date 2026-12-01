@@ -1,0 +1,4 @@
+add_executable(HoroExtensionEditorIconsTests unit/extensions/EditorSvgIconTests.cpp)
+target_link_libraries(HoroExtensionEditorIconsTests PRIVATE HoroEngine::ExtensionEditorIcons)
+add_dependencies(HoroExtensionEditorIconsTests HoroExtensionEditorIconsPublicHeaderConsumer)
+horo_register_catch_test(HoroExtensionEditorIconsTests LABELS "native;extensions;editor;headless")

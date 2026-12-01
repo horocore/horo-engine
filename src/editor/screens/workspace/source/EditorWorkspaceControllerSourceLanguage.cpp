@@ -1,5 +1,6 @@
 #include "../EditorWorkspaceController.h"
 #include "../docking/WorkspacePathText.h"
+#include "Horo/Editor/SourceEditingCommands.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "ScriptModuleHostServices.h"
 #include "editor/source_editor/HoroScriptModuleLanguage.h"

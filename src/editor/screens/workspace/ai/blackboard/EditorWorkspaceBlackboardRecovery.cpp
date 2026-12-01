@@ -1,4 +1,5 @@
 #include "Horo/AI/DecisionPlanCodec.h"
+#include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/Editor/DocumentRecoveryService.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"

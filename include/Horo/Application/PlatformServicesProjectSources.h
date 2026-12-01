@@ -6,13 +6,20 @@
 
 #include "Horo/Application/PlatformServicesAuthoring.h"
 #include "Horo/Application/PlatformServicesDefinitionCodec.h"
-#include "Horo/Assets/AssetSourcePublication.h"
+#include "Horo/Assets/AssetSourceTypes.h"
+#include "Horo/Foundation/CancellationToken.h"
+#include "Horo/Foundation/Result.h"
 
 #include <array>
 #include <filesystem>
 #include <functional>
 #include <memory>
 #include <vector>
+
+namespace Horo {
+    class DurableFileSystem;
+    class ExclusiveFileLock;
+}
 
 namespace Horo::Application {
     struct PlatformServicesProjectPolicyPublication;

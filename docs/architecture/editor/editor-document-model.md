@@ -24,6 +24,22 @@ changes, and conversion to runtime scenes.
 
 ## Ownership
 
+Read-only source consumers can link `HoroEngine::EditorSourceSnapshots`
+or the installed `HoroEditorCore::SourceSnapshots` target. Use
+`SourceDocumentTypes.h` for immutable text and revision evidence,
+`SourceFileOpenRequest.h` for open and close intents, and
+`SourceLanguageRequest.h` for language correlation values. Sources that
+construct a document service or file-open service include its owner header
+directly. The existing `SourceDocuments` target exposes `SourceSnapshots`
+to its consumers.
+
+Lexical and language-result consumers link the owner-independent
+`HoroEngine::EditorSourceInteraction` target and include `SourceEditingPlan.h`.
+The installed SDK exposes the same target as `HoroEditorCore::SourceInteraction`.
+Callers that apply plans still use `SourceEditingCommands.h` with
+`SourceDocuments`. Submission retains the document service as the sole
+owner of editing and history publication.
+
 `HoroEditorAnimationDocument` owns animation graph editing and its bounded
 history. `HoroEditorBlackboardDocument` owns Blackboard schema editing and
 source publication. They use the shared `HoroEditorSemanticHistory` header.
@@ -659,9 +675,9 @@ cannot target it. `DocumentKind::Prefab` appends the stable `prefab` wire spelli
 existing kind values and open keys retain their meanings. The shared source public
 consumer and document-identity round-trip coverage protect this additive change.
 The session header is a non-installed exact-header internal contract, staged by
-`HoroPrefabDocumentSessionInternal`; the pure hierarchy/model target does not
-inherit the stage host capability. No public ownership or repository-wide include
-root is added.
+`HoroPrefabDocumentSessionInternal`. Workspace presentation includes
+`PrefabDocumentPresentation.h` for detached snapshots and edit intents.
+The pure hierarchy/model target stays independent of the stage host.
 
 ## UI Canvas Persistence
 
@@ -912,6 +928,12 @@ shared background recovery writer. The checkpoint records both accepted
 disk identities and never writes the registered source or layout. A
 successful save or an explicit discard removes only the workspace's own
 matching checkpoint.
+
+Decision canvas commands use the placement and revision types independently
+of sidecar storage. `HoroEditorDecisionGraphModelInternal` projects the
+canvas and validates in-memory placement changes. The separate
+`HoroEditorDecisionLayoutStorageInternal` reads, encodes and merges sidecar
+data for the Decision document and save journal.
 
 Reopening a registered Decision graph offers to restore or discard its
 checkpoint. Restore validates the current graph and layout identities and
@@ -1241,6 +1263,29 @@ network state. Bake is a separate explicit aggregate target-owner transaction wh
 receipt records the exact graph revision. Graph saved/dirty and bake current/stale are
 independent state dimensions, and provenance-aware bake undo cannot remove hand-authored
 or adopted content.
+
+`HoroEditorPCGWorkspaceModelInternal` builds canvas validation, edit
+preparation and palette composition with the PCG source document target.
+Shared workspace projections and commands include `PCGWorkspaceTypes.h` for
+their data. Canvas edit and catalog call sites include `PCGWorkspace.h`.
+Use `Horo/Editor/PCGDocumentTypes.h` for detached snapshots, drafts and
+commands. Document owners include `Horo/Editor/PCGGraphDocument.h` for the
+source lifecycle and durable save operations.
+The session service and the scene bake contract can declare their API without
+including the document owner. Callers that construct or access that owner
+include `Horo/Editor/PCGGraphDocument.h` directly. Preview clients include
+`Horo/Editor/PCGPreviewOverlay.h` to inspect results and
+`Horo/Foundation/JobSystem.h` when composing a scheduler.
+The model carries `PCGPreviewSnapshot` as presentation data. The workspace host
+configures `PCGCpuEvaluationLimits` before starting a preview. The preview
+adapter owns session creation, cancellation and retirement. Overlay rendering
+reads `PCGPreviewOverlay` and its source fence through a separate header.
+`HoroPCGWorkspaceModelTests` checks the model without the Editor GUI.
+
+Views that display recovery candidates use `Horo/Editor/DocumentRecoveryRecord.h`.
+`HoroEngine::EditorDocumentRecoveryRecord` provides the detached envelope
+without the disk writer. Code that inspects or publishes recovery storage uses
+`Horo/Editor/DocumentRecoveryService.h` and `HoroEngine::EditorDocumentRecovery`.
 
 ## Runtime Conversion
 

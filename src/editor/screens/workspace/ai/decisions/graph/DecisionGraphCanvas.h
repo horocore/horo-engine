@@ -1,7 +1,8 @@
 #pragma once
 
 #include "Horo/Editor/EditorSurfaceIdentity.h"
-#include "editor/screens/workspace/ai/decisions/graph/DecisionGraphLayout.h"
+#include "DecisionGraphLayoutTypes.h"
+#include "../panels/DecisionStateMachineAuthoring.h"
 
 #include <memory>
 #include <optional>

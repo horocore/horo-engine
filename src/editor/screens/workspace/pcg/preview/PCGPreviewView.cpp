@@ -2,6 +2,7 @@
 
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
+#include "Horo/Editor/PCGPreviewOverlay.h"
 
 #include <algorithm>
 #include <cmath>

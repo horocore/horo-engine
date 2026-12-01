@@ -4,13 +4,14 @@
  * publication.
  */
 #include "Horo/Assets/AssetId.h"
+#include "Horo/Assets/AssetSourceTypes.h"
 #include "Horo/Foundation/CancellationToken.h"
 #include "Horo/Foundation/Platform.h"
 #include "Horo/Foundation/ProcessDataImport.h"
-#include "Horo/Foundation/Sha256.h"
 
-#include <optional>
-#include <vector>
+#include <cstdint>
+#include <filesystem>
+#include <span>
 
 namespace Horo::Assets {
     namespace AssetSourceErrors {
@@ -22,36 +23,6 @@ namespace Horo::Assets {
         extern const ErrorCodeDescriptor Cancelled;
         extern const ErrorCodeDescriptor DurabilityUnconfirmed;
     }  // namespace AssetSourceErrors
-
-    /** @brief Exact source byte identity; missing differs from an existing empty
-     * file. */
-    struct AssetSourceIdentity final {
-        bool exists{};
-        std::size_t bytes{};
-        Sha256Digest digest;
-        auto operator<=>(const AssetSourceIdentity &) const = default;
-    };
-
-    /** @brief One bounded owned source read; no format interpretation or source
-     * mutation. */
-    struct AssetSourceCapture final {
-        AssetSourceIdentity identity;
-        std::vector<std::byte> bytes;
-    };
-    /** @brief Reports irreversible replacement independently from later directory
-     * durability failure. */
-    enum class AssetSourcePublicationStatus : std::uint8_t {
-        Durable,
-        ReconciliationRequired
-    };
-
-    /** @brief Successful replacement receipt; uncertain durability never marks a
-     * document saved. */
-    struct AssetSourcePublication final {
-        AssetSourcePublicationStatus status{AssetSourcePublicationStatus::ReconciliationRequired};
-        AssetSourceIdentity identity;
-        std::optional<Error> durabilityError;
-    };
 
     /** @brief Reads an absolute physically contained regular file with finite
      * allocation and cancellation.

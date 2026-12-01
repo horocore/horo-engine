@@ -7,6 +7,25 @@ The package modal session lives in `src/editor/modals/packages/`. Its
 as the CLI and MCP adapters. The graphical Editor composes the session with
 its modal UI, and headless tests can link the session directly.
 
+The Build and Release views and shared activity projection are owned by
+`HoroEditorBuildReleasePresentationInternal`. The workspace host composes the
+views with its build service and status bar. Offscreen render tests link the
+presentation target and exercise the same views without linking the workspace
+host or renderer backends.
+
+`HoroEditorPlayTopologyModalInternal` presents project-scoped Play profiles
+through the application-owned store. The workspace composes the store and opens
+the modal. `HoroPlayTopologyModalTests` checks the same presentation, storage
+failures, and lifecycle in an offscreen context.
+
+`HoroEditorPrefabCreationModalInternal` owns the prefab destination form.
+It reads the captured selection identity through
+`HoroEditorPrefabCreationIntentInternal` and sends a confirmed destination
+back to the workspace through its submit callback. The workspace owns the
+transaction and presents its result. `HoroPrefabCreationModalTests` runs in the
+`editor-modals` profile and covers narrow, localized forms and explicit
+submission without linking the prefab transaction or the Editor host.
+
 This document defines editor modal workflow surfaces: temporary, screen-like
 interfaces rendered above the editor workspace that own exclusive interaction
 and focus while open.
@@ -738,6 +757,13 @@ Required coverage:
 
 GUI screenshot scenarios cover Settings, Build & Release, nested confirmation,
 validation errors, running progress, and disabled background interaction.
+
+The source document close modal takes a typed save or discard operation
+bound by the workspace to the exact document revision. The modal owns the
+confirmation and error presentation. Cancel needs no workspace access, and
+revoking the workspace lifetime prevents later save or discard callbacks.
+Its presentation target and focused tests build independently of the workspace
+controller and GUI host.
 
 ## File Mapping
 

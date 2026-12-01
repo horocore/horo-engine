@@ -2,13 +2,21 @@
 
 include("${PROJECT_SOURCE_DIR}/cmake/HoroCoreSourceSets.cmake")
 
-add_library(HoroFoundation STATIC ${HORO_FOUNDATION_SOURCES})
+add_library(HoroFoundationCore STATIC ${HORO_FOUNDATION_CORE_SOURCES})
+add_library(HoroEngine::FoundationCore ALIAS HoroFoundationCore)
+set_target_properties(HoroFoundationCore PROPERTIES EXPORT_NAME FoundationCore POSITION_INDEPENDENT_CODE ON)
+target_compile_features(HoroFoundationCore PUBLIC cxx_std_20)
+target_compile_definitions(HoroFoundationCore PUBLIC HORO_ENABLE_TELEMETRY=$<BOOL:${HORO_ENABLE_TELEMETRY}>)
+target_include_directories(HoroFoundationCore PRIVATE
+        $<TARGET_PROPERTY:nlohmann_json::nlohmann_json,INTERFACE_INCLUDE_DIRECTORIES>)
+
+add_library(HoroFoundation STATIC ${HORO_FOUNDATION_HOST_SOURCES})
 
 add_library(HoroEngine::Foundation ALIAS HoroFoundation)
 set_target_properties(HoroFoundation PROPERTIES EXPORT_NAME Foundation POSITION_INDEPENDENT_CODE ON)
 
 target_compile_features(HoroFoundation PUBLIC cxx_std_20)
-target_compile_definitions(HoroFoundation PUBLIC HORO_ENABLE_TELEMETRY=$<BOOL:${HORO_ENABLE_TELEMETRY}>)
+target_link_libraries(HoroFoundation PUBLIC HoroEngine::FoundationCore)
 target_include_directories(HoroFoundation
         PUBLIC
         ${PROJECT_SOURCE_DIR}/include

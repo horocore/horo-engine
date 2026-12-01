@@ -26,7 +26,11 @@ endfunction()
 
 function(horo_configure_source_revision)
     set(header "${HORO_GENERATED_DIR}/GeneratedSourceRevision.h")
+    set(stamp "${HORO_GENERATED_DIR}/SourceRevision.stamp")
+    set(depfile "${HORO_GENERATED_DIR}/SourceRevision.d")
     set(sdk "${HORO_EXTENSION_SDK_PACKAGE_DIR}/share/horo/extension-sdk")
+    set(dependency_script "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../scripts/source_revision_dependencies.py")
+    set(refresh_script "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/RefreshSourceRevision.cmake")
     horo_write_source_revision_header("${header}")
     set(arguments)
     foreach(variable IN ITEMS HORO_ENGINE_VERSION HORO_EXTENSION_SDK_VERSION
@@ -34,16 +38,21 @@ function(horo_configure_source_revision)
             HORO_EXTENSION_ABI_MIN_HOST_MINOR HORO_EXTENSION_ABI_MAX_HOST_MAJOR_EXCLUSIVE)
         list(APPEND arguments "-D${variable}=${${variable}}")
     endforeach()
-    # Read HEAD at build time so commits and branch switches need no CMake regen.
-    # Content-stable outputs let Ninja skip dependent work on an unchanged HEAD.
-    add_custom_target(HoroSourceRevision
-        COMMAND "${CMAKE_COMMAND}"
+    # Discover HEAD's active ref at build time, including worktrees and packed refs.
+    # Keep compiler and SDK outputs content-stable when the revision has not changed.
+    add_custom_command(OUTPUT "${stamp}"
+        COMMAND "${Python3_EXECUTABLE}" "${dependency_script}" "${PROJECT_SOURCE_DIR}" "${stamp}" "${depfile}" "${CMAKE_COMMAND}"
             "-DHORO_SOURCE_ROOT=${PROJECT_SOURCE_DIR}"
             "-DHORO_SOURCE_REVISION_HEADER=${header}"
             "-DHORO_EXTENSION_SDK_PACKAGE_DIR=${HORO_EXTENSION_SDK_PACKAGE_DIR}"
             ${arguments}
-            -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/RefreshSourceRevision.cmake"
+            -P "${refresh_script}"
         BYPRODUCTS "${header}" "${sdk}/CompatibilityMatrix.json" "${sdk}/MigrationGuide.md"
-        COMMENT "Checking Git revision for application and Extension SDK provenance"
+        DEPENDS "${dependency_script}" "${refresh_script}" "${CMAKE_CURRENT_FUNCTION_LIST_FILE}"
+            "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/HoroExtensionSdk.cmake"
+            "${PROJECT_SOURCE_DIR}/sdk/CompatibilityMatrix.json.in" "${PROJECT_SOURCE_DIR}/sdk/MigrationGuide.md.in"
+        DEPFILE "${depfile}"
+        COMMENT "Refreshing application and Extension SDK source revision"
         VERBATIM)
+    add_custom_target(HoroSourceRevision DEPENDS "${stamp}")
 endfunction()

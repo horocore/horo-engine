@@ -9,16 +9,22 @@ function(horo_add_android_foundation_core)
     horo_populate_json()
     set(source_root "${PROJECT_SOURCE_DIR}/src")
 
-    # The input-only qualification already owns Utf8.cpp; extend the same Foundation target.
-    foreach(source IN LISTS HORO_FOUNDATION_SOURCES)
+    set(core_sources ${HORO_FOUNDATION_CORE_SOURCES})
+    list(TRANSFORM core_sources PREPEND "${source_root}/")
+    add_library(HoroFoundationCore STATIC ${core_sources})
+    target_compile_features(HoroFoundationCore PUBLIC cxx_std_20)
+    target_compile_definitions(HoroFoundationCore PUBLIC HORO_ENABLE_TELEMETRY=0)
+
+    # The input-only qualification already owns Utf8.cpp.
+    foreach(source IN LISTS HORO_FOUNDATION_HOST_SOURCES)
         if(NOT source STREQUAL "foundation/text/Utf8.cpp")
             target_sources(HoroFoundation PRIVATE "${source_root}/${source}")
         endif()
     endforeach()
-    add_library(HoroEngine::Foundation ALIAS HoroFoundation)
-    target_compile_definitions(HoroFoundation PUBLIC HORO_ENABLE_TELEMETRY=0)
-    target_include_directories(HoroFoundation PRIVATE
-        "$<TARGET_PROPERTY:nlohmann_json::nlohmann_json,INTERFACE_INCLUDE_DIRECTORIES>")
+    foreach(target IN ITEMS HoroFoundationCore HoroFoundation)
+        target_include_directories(${target} PRIVATE
+            "$<TARGET_PROPERTY:nlohmann_json::nlohmann_json,INTERFACE_INCLUDE_DIRECTORIES>")
+    endforeach()
 endfunction()
 
 function(horo_add_android_renderer_core)
@@ -35,6 +41,7 @@ function(horo_add_android_renderer_core)
     target_link_libraries(HoroVfxSimulationData PUBLIC HoroEngine::Foundation)
 
     include("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/HoroMeshData.cmake")
+    include("${PROJECT_SOURCE_DIR}/src/cmake/RenderLightTargets.cmake")
 
     add_library(HoroRenderSurface STATIC)
     add_library(HoroEngine::RenderSurface ALIAS HoroRenderSurface)
@@ -48,7 +55,8 @@ function(horo_add_android_renderer_core)
     foreach(source IN LISTS HORO_RENDER_SCENE_DATA_SOURCES)
         target_sources(HoroRenderSceneData PRIVATE "${source_root}/${source}")
     endforeach()
-    target_link_libraries(HoroRenderSceneData PUBLIC HoroEngine::Foundation HoroEngine::MeshData HoroEngine::RenderSurface)
+    target_link_libraries(HoroRenderSceneData
+        PUBLIC HoroEngine::Foundation HoroEngine::MeshData HoroEngine::RenderSurface HoroEngine::RenderLightTypes)
 
     add_library(HoroShaderContracts STATIC)
     add_library(HoroEngine::ShaderContracts ALIAS HoroShaderContracts)

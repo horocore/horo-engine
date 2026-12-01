@@ -1,11 +1,13 @@
-#include "editor/modals/prefab_creation/PrefabCreationModal.h"
+#include "PrefabCreationModal.h"
 
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Editor/EditorUiComponents.h"
+#include "Horo/Editor/EditorUiModalStack.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "Horo/Foundation/Paths.h"
 
 #include <imgui.h>
+#include <utility>
 
 namespace Horo::Editor {
     /** @copydoc PrefabCreationModal::PrefabCreationModal */
@@ -58,16 +60,21 @@ namespace Horo::Editor {
                                     .showClose = true,
                                     .titleFontSize = Theme::TextPx::Title()},
                                    context_.theme.fonts);
-        ImGui::PushStyleColor(ImGuiCol_ChildBg, Theme::Bg1());
-        ImGui::BeginChild("##CreatePrefabBody", {0, modal.BodyHeight()});
-        ImGui::TextWrapped("%s", label("create.help").c_str());
-        Ui::FieldLabel(label("create.path").c_str(), context_.theme.fonts);
-        (void)Ui::InputTextControl("##PrefabDestination", relative_, 4096, context_.theme.fonts,
-                                   Ui::InputTextOptions{.error = error_.has_value()});
-        if (error_)
-            Ui::ErrorText(error_->c_str(), context_.theme.fonts);
-        ImGui::EndChild();
-        ImGui::PopStyleColor();
+        if (!modal.IsOpen())
+            return ModalFrameResult::None();
+
+        const auto &fonts = context_.theme.fonts;
+        Ui::ModalBodyStack(modal, {.id = "##CreatePrefabBody",
+                                  .padding = {Theme::Layout::CardPad, Theme::Layout::CardPad},
+                                  .background = Theme::Bg1()},
+                           [&] { ImGui::TextWrapped("%s", label("create.help").c_str()); },
+                           [&] {
+                               Ui::FieldLabel(label("create.path").c_str(), fonts);
+                               (void)Ui::InputTextControl("##PrefabDestination", relative_, 4096, fonts,
+                                                          {.error = error_.has_value()});
+                               if (error_)
+                                   Ui::ErrorText(error_->c_str(), fonts);
+                           });
         modal.BeginFooter({20, 12});
         const bool cancel = Ui::Button(
             {.label = label("create.cancel").c_str(), .variant = Ui::ButtonVariant::Secondary, .font = context_.theme.fonts.sans});

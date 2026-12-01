@@ -1,4 +1,6 @@
 #include "Horo/Editor/EditorConfiguration.h"
+#include "Horo/Editor/EditorMicrophoneControls.h"
+#include "Horo/Editor/EditorMicrophoneMonitorSettings.h"
 #include "Horo/Editor/EditorSettingsEvents.h"
 #include "Horo/Editor/EditorSettingsService.h"
 #include "Horo/Editor/EditorSettingsStore.h"

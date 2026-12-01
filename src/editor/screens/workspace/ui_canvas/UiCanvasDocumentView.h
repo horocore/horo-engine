@@ -8,6 +8,7 @@
 #include <optional>
 
 namespace Horo::Editor {
+    struct EditorWorkspaceViewCommandData;
     class UiCanvasInspectorPanel;
 
     /** @brief Value-owned Canvas widget adapter; canonical documents and async actions remain with their existing owners. */

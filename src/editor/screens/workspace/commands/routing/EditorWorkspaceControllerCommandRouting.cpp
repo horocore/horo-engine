@@ -2,6 +2,7 @@
 #include "Horo/Editor/EditorWorkspaceEvents.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/pcg/PCGWorkspace.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -111,8 +112,8 @@ namespace Horo::Editor {
     }
 
     /** @copydoc EditorWorkspaceController::ApplyWorldLayerIntent */
-    Result<PartitionedWorldSnapshotLease> EditorWorkspaceController::ApplyWorldLayerIntent(const WorldLayerOutlinerIntent &intent) {
-        using enum WorldLayerOutlinerAction;
+    Result<PartitionedWorldSnapshotLease> EditorWorkspaceController::ApplyWorldLayerIntent(const WorldLayerIntent &intent) {
+        using enum WorldLayerAction;
         switch (intent.action) {
             case Execute:
                 return intent.command ? m_worldDocuments.ExecuteLayerCommand(*intent.command, intent.expected)

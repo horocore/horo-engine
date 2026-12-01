@@ -1,6 +1,7 @@
 #include "editor/screens/workspace/panels/global_dock/panes/asset_browser/grid/AssetBrowserInteractionSession.h"
 
 #include "Horo/AI/DecisionPlanCodec.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "AssetBrowserPath.h"
 
 #include <algorithm>

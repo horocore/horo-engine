@@ -1,0 +1,3 @@
+add_executable(HoroEditorHierarchyProjectionTests unit/editor/HierarchyProjectionTests.cpp)
+target_link_libraries(HoroEditorHierarchyProjectionTests PRIVATE HoroEditorHierarchyProjectionInternal)
+horo_register_catch_test(HoroEditorHierarchyProjectionTests LABELS "editor;headless;sonar-coverage")

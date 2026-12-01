@@ -1,4 +1,8 @@
 #include "Horo/Editor/PCGGraphDocumentService.h"
+#include "Horo/Editor/DocumentRecoveryService.h"
+#include "Horo/Assets/AssetSourcePublication.h"
+
+#include "Horo/Editor/PCGGraphDocument.h"
 
 #include <algorithm>
 #include <bit>

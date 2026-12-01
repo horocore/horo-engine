@@ -1,0 +1,6 @@
+add_executable(HoroPhysicsInspectorFieldRenderTests unit/editor/PhysicsInspectorFieldRenderTests.cpp)
+target_include_directories(HoroPhysicsInspectorFieldRenderTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(HoroPhysicsInspectorFieldRenderTests PRIVATE HoroEditorPhysicsInspectorPresentationInternal
+    HoroEngine::EditorDataBus HoroEngine::EditorLocalization HoroEngine::EditorSettings
+    HoroEngine::EditorTheme HoroEngine::EditorUiLayout)
+horo_register_catch_test(HoroPhysicsInspectorFieldRenderTests LABELS "native;headless;editor;physics")

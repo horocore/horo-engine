@@ -1,6 +1,7 @@
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "PCGAuthoringInspector.h"
 #include "PCGDocumentTestSupport.h"
+#include "pcg/PCGGraphView.h"
 #include "pcg/PCGWorkspace.h"
 
 #include <algorithm>

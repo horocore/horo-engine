@@ -4,8 +4,16 @@ include(HoroEditorWidgetsBoundary)
 horo_add_isolated_sources(
     cmake/AuthoringCommonTargets.cmake
     cmake/SequenceTargets.cmake
+    cmake/HostErrorTargets.cmake
     cmake/InputPresentationTargets.cmake
     cmake/EditorWidgetContracts.cmake
+    editor/core/workspace/DataBusTargets.cmake
+    editor/core/workspace/GuiContextTargets.cmake
+    editor/NotificationTargets.cmake
+    editor/design_system/components/SnackbarTargets.cmake
+    editor/localization/Targets.cmake
+    editor/status_bar/ModelTargets.cmake
+    editor/status_bar/PresentationTargets.cmake
     editor/widgets/Targets.cmake)
 horo_configure_editor_widgets_build()
 horo_add_isolated_tests(cmake/HoroEditorWidgetsTests.cmake)

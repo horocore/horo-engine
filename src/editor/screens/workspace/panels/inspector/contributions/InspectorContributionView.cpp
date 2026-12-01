@@ -1,5 +1,9 @@
 #include "InspectorContributionView.h"
+#include "InspectorContributionSnapshot.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 
+#include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/EditorSettingsService.h"
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/GuiLiveReload.h"
@@ -14,6 +18,21 @@
 
 namespace Horo::Editor {
     using namespace Extensions;
+
+    /** @copydoc InspectorContributionView::Synchronize */
+    void InspectorContributionView::Synchronize(const EditorWorkspaceViewModel &model,
+                                                std::span<const SceneSource::SceneObjectId> selection) {
+        SynchronizeProjection({.objects = model.objects,
+                               .availableBehaviors = model.availableBehaviors,
+                               .approvals = model.inspectorApprovals,
+                               .primarySelection = model.primarySelection,
+                               .documentRevision = model.documentRevision.value,
+                               .documentGeneration = model.inspectorDocumentGeneration,
+                               .selectionRevision = model.selectionRevision,
+                               .behaviorRegistryRevision = model.inspectorBehaviorRegistryRevision,
+                               .approvalRevision = model.inspectorApprovalRevision},
+                              selection);
+    }
 
     /** @copydoc InspectorContributionView::Text */
     const char *InspectorContributionView::Text(const Entry &entry, const EditorUiText &text, const EditorGuiContext &context) const {

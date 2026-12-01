@@ -1,4 +1,5 @@
 #include "EnvironmentQueryWorkspaceSource.h"
+#include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/AI/EnvironmentQueryGenerators.h"
 #include "Horo/AI/EnvironmentQuerySourceCodec.h"
 #include "editor/document/AuthoringSourceMerge.h"

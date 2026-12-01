@@ -12,5 +12,6 @@ include(runtime/animation/ModelTargets.cmake)
 
 include(gameplay/api/AuthoringTargets.cmake)
 include(runtime/scene/AuthoringTargets.cmake)
+include(runtime/scene/PrimitiveCatalogTargets.cmake)
 include(runtime/prefab/AuthoringTargets.cmake)
 include(scene/source/Targets.cmake)

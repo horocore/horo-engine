@@ -1,4 +1,5 @@
 #include "../extension_pages/EditorPageView.h"
+#include "Horo/Editor/EditorMicrophoneControls.h"
 #include "Horo/Editor/EditorSettingsStore.h"
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Editor/EditorUiComponents.h"

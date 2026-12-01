@@ -8,12 +8,12 @@ function(horo_physics_state_json output value)
 endfunction()
 
 function(horo_collect_physics_state_dependencies output tool_root jolt_source jolt_binary_dir facts_root)
-    # Track a superset of the collector's inventories. The collector still
-    # defines which bytes participate in the digest.
+    # The collector depfile tracks public source headers and their owning
+    # include roots' membership files. This inventory covers the private inputs.
     file(GLOB_RECURSE sources LIST_DIRECTORIES false CONFIGURE_DEPENDS
         "${PROJECT_SOURCE_DIR}/src/physics/*"
         "${PROJECT_SOURCE_DIR}/src/foundation/*"
-        "${PROJECT_SOURCE_DIR}/include/Horo/*"
+        "${PROJECT_SOURCE_DIR}/src/runtime/scene/physics_validation/*"
         "${jolt_source}/Jolt/*")
     file(GLOB_RECURSE pch_sources LIST_DIRECTORIES false CONFIGURE_DEPENDS
         "${jolt_binary_dir}/CMakeFiles/Jolt.dir/cmake_pch.hxx"
@@ -30,8 +30,6 @@ function(horo_collect_physics_state_dependencies output tool_root jolt_source jo
         ${sources}
         "${inventory_path}"
         "${facts_root}/profile.json"
-        "${CMAKE_BINARY_DIR}/compile_commands.json"
-        "${PROJECT_SOURCE_DIR}/src/CMakeLists.txt"
         "${PROJECT_SOURCE_DIR}/src/runtime/scene/PhysicsSceneComponents.cpp"
         "${PROJECT_SOURCE_DIR}/src/runtime/scene/CharacterSceneComponents.cpp"
         "${PROJECT_SOURCE_DIR}/cmake/HoroPhysicsDependency.cmake"
@@ -110,12 +108,26 @@ function(horo_configure_physics_state_build_facts)
     set(facts_header "${facts_root}/HoroPhysicsStateBuildFacts.h")
     set(facts_manifest "${facts_root}/manifest.json")
     set(facts_report "${facts_root}/report.json")
+    set(facts_depfile "${facts_root}/inputs.d")
+    set(facts_recipes "${facts_root}/compile-recipes.json")
+    set(facts_collector "${tool_root}/collect_physics_state_build_facts.py")
+    set(compile_database "${CMAKE_BINARY_DIR}/compile_commands.json")
+    # Keep one stable recipe input so unrelated database changes stop at this edge.
+    add_custom_command(OUTPUT "${facts_recipes}"
+        COMMAND "${Python3_EXECUTABLE}" "${facts_collector}" select
+            --profile "${facts_root}/profile.json"
+            --compile-commands "${compile_database}" --recipes "${facts_recipes}"
+        DEPENDS "${compile_database}" "${facts_root}/profile.json" "${facts_collector}"
+            "${tool_root}/generate_physics_state_build_facts.py"
+        COMMENT "Selecting configured Physics and Jolt compiler recipes"
+        VERBATIM)
     # The stamp advances on success even if the content-addressed header does not.
     add_custom_command(OUTPUT "${facts_stamp}"
-        COMMAND "${Python3_EXECUTABLE}" "${tool_root}/collect_physics_state_build_facts.py"
+        COMMAND "${Python3_EXECUTABLE}" "${facts_collector}" collect
             --profile "${facts_root}/profile.json"
-            --compile-commands "${CMAKE_BINARY_DIR}/compile_commands.json"
+            --recipes "${facts_recipes}"
             --manifest "${facts_manifest}"
+            --depfile "${facts_depfile}" --depfile-target "${facts_stamp}"
             ${windows_argv_arguments}
         COMMAND "${Python3_EXECUTABLE}" "${tool_root}/generate_physics_state_build_facts.py"
             --manifest "${facts_manifest}"
@@ -123,7 +135,8 @@ function(horo_configure_physics_state_build_facts)
             --report "${facts_report}"
         COMMAND "${CMAKE_COMMAND}" -E touch "${facts_stamp}"
         BYPRODUCTS "${facts_header}" "${facts_manifest}" "${facts_report}"
-        DEPENDS ${facts_dependencies}
+        DEPENDS ${facts_dependencies} "${facts_recipes}"
+        DEPFILE "${facts_depfile}"
         COMMENT "Checking canonical Physics state compatibility inputs from configured recipes"
         VERBATIM)
     add_custom_target(HoroPhysicsStateBuildFacts DEPENDS "${facts_stamp}")

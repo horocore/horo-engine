@@ -8,7 +8,8 @@ struct ImVec2;
 
 namespace Horo::Editor {
     struct EditorGuiContext;
-    class IEditorGuiRenderer;
+    struct EditorWorkspaceViewModel;
+    class IEditorUiTextures;
 
     /** @brief Owns and draws the Assets story hosted by the global dock. */
     class AssetBrowserPane : public LocalizedGui {
@@ -25,7 +26,7 @@ namespace Horo::Editor {
         }
 
         /** @brief Binds renderer services required by generated previews. */
-        void Attach(IEditorGuiRenderer *guiRenderer) noexcept;
+        void Attach(IEditorUiTextures *textures) noexcept;
 
         /** @brief Releases every renderer-owned preview texture. */
         void Detach() noexcept;

@@ -1,4 +1,5 @@
 #include "../../../EditorWorkspaceView.h"
+#include "editor/screens/workspace/commands/WorkspaceAiDocumentCommands.h"
 #include "../../blackboard/BlackboardScalarInput.h"
 #include "../panels/DecisionProblemsView.h"
 #include "../panels/DecisionTaskPalette.h"

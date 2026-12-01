@@ -47,11 +47,14 @@ class PrefabHierarchyCiTests(unittest.TestCase):
         self.assertIn("PrefabHierarchyCommand.cpp", model)
         self.assertIn("PrefabHierarchySources.cpp", capture)
         tests = (ROOT / "tests/cmake/HoroEditorPrefabHierarchyTests.cmake").read_text(encoding="utf-8")
+        self.assertIn("add_executable(HoroEditorPrefabHierarchyModelTests unit/editor/PrefabHierarchyModelTests.cpp)", tests)
+        self.assertIn("target_link_libraries(HoroEditorPrefabHierarchyModelTests PRIVATE HoroEditorPrefabHierarchy)", tests)
         self.assertIn("add_executable(HoroEditorPrefabHierarchyTests unit/editor/PrefabHierarchyProjectionTests.cpp)", tests)
         self.assertIn("add_executable(HoroEditorPrefabSourceCaptureTests unit/editor/PrefabHierarchySourcesTests.cpp)", tests)
         windows = (ROOT / "tests/cmake/HoroCiSuites.cmake").read_text(encoding="utf-8")
         windows = windows.split("set(HORO_CI_WINDOWS_TARGETS", 1)[1].split(")", 1)[0]
-        for target in ("HoroEditorPrefabHierarchyTests", "HoroEditorPrefabSourceCaptureTests", "HoroAssetCookServiceTests",
+        for target in ("HoroEditorPrefabHierarchyModelTests", "HoroEditorPrefabHierarchyTests",
+                       "HoroEditorPrefabSourceCaptureTests", "HoroAssetCookServiceTests",
                        "HoroAssetsPublicHeaderConsumer"):
             self.assertIn(target, windows)
 

@@ -1,4 +1,7 @@
 #include "../docking/WorkspacePathText.h"
+#include "Horo/Editor/DocumentRecoveryService.h"
+#include "Horo/Assets/AssetSourcePublication.h"
+#include "Horo/Editor/SourceEditingCommands.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "Horo/Foundation/Platform.h"
 #include "editor/modals/settings/NavigationSettingsDraft.h"

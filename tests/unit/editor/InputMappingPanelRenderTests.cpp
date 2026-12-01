@@ -1,4 +1,5 @@
 #include "Horo/Application/ProjectCompatibility.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "Horo/Editor/WorkspacePanelContext.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/docking/WorkspacePathText.h"

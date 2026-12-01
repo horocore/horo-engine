@@ -1,5 +1,7 @@
-#include "Horo/PCG/PCGErrors.h"
 #include "Horo/PCGScene/SceneBake.h"
+
+#include "Horo/Editor/PCGGraphDocument.h"
+#include "Horo/PCG/PCGErrors.h"
 
 #include <algorithm>
 #include <limits>

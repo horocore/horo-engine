@@ -1,6 +1,7 @@
 #pragma once
 #include "PCGDocumentFileTestSupport.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/pcg/PCGWorkspace.h"
 
 namespace Horo::Editor::PCGCanvasTestSupport {
     using namespace PCGDocumentTestSupport;

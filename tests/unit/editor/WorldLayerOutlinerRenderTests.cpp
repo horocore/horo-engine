@@ -1,4 +1,5 @@
 #include "Horo/Editor/EditorDataBus.h"
+#include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/EditorSettingsService.h"
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Editor/Localization/LocalizationService.h"
@@ -82,7 +83,7 @@ TEST_CASE("World layer outliner renders narrow localized long names without muta
                     ImGui::SetNextWindowSize({300, 880});
                     ImGui::Begin("WorldLayerOutlinerTest", nullptr, ImGuiWindowFlags_NoResize);
                     const auto intent = DrawWorldLayerOutliner(source, harness.context);
-                    CHECK(intent.action == WorldLayerOutlinerAction::None);
+                    CHECK(intent.action == WorldLayerAction::None);
                     CHECK(intent.expected == source.fence);
                     CHECK_FALSE(intent.command.has_value());
                     const auto *window = ImGui::GetCurrentWindow();

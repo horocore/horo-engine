@@ -3,6 +3,7 @@
 #include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Editor/CollisionProjectSettingsSession.h"
 #include "Horo/Editor/NativeAssetRegistrySource.h"
+#include "Horo/Foundation/Platform.h"
 #include "Horo/Scene/SceneSource.h"
 #include "OwnedTestDirectory.h"
 

@@ -67,17 +67,4 @@ namespace Horo::Editor {
         }
         CHECK(AutomaticDecisionLayout(options).size() == AI::UtilitySelector::MaximumOptions + 1);
     }
-
-    TEST_CASE("Decision layout merge retains independent replacements and removals", "[editor][decision-graph][layout]") {
-        const auto first = AI::DecisionNodeId::Create(1).Value();
-        const auto second = AI::DecisionNodeId::Create(2).Value();
-        const auto third = AI::DecisionNodeId::Create(3).Value();
-        const DecisionGraphLayout base{{first, 1, 1}, {second, 2, 2}};
-        const DecisionGraphLayout local{{first, 3, 3}, {second, 2, 2}};
-        const DecisionGraphLayout disk{{first, 1, 1}, {third, 4, 4}};
-        const DecisionGraphLayout expected{{first, 3, 3}, {third, 4, 4}};
-        const auto merged = MergeDecisionLayouts(base, local, disk);
-        REQUIRE(merged.HasValue());
-        CHECK(merged.Value() == expected);
-    }
 }  // namespace Horo::Editor

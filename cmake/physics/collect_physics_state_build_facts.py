@@ -2,7 +2,8 @@
 
 The profile is emitted by the owning CMake integration. This collector never
 invents compiler/ABI/build facts, imports another build's recipes, or qualifies
-the loaded process image. It deliberately hashes a superset of owned headers.
+the loaded process image. It hashes the public headers visible to the native
+Physics compile recipes, including headers behind inactive preprocessor paths.
 """
 import argparse
 import json
@@ -19,6 +20,8 @@ PHYSICS_TARGETS = ('HoroPhysicsAuthoring', 'HoroPhysicsModel', 'HoroPhysicsColli
 TARGETS = (*PHYSICS_TARGETS, 'Jolt')
 MODEL_SCENE_SOURCES = {'src/runtime/scene/PhysicsSceneComponents.cpp',
                        'src/runtime/scene/CharacterSceneComponents.cpp'}
+INCLUDE_OPTIONS = ('-isystem', '-iquote', '-idirafter', '-I',
+                   '/external:I', '-external:I', '/I')
 
 
 def read_bounded(path, maximum=16 * 1024 * 1024):
@@ -69,6 +72,46 @@ def source_inventory(root, prefix):
 def required_input(path, identity):
     require(path.is_file(), 'Missing owning build input: ' + str(path))
     return {'identity': identity, 'path': str(path)}
+
+
+def include_directories(arguments, directory):
+    remaining = iter(arguments[1:])
+    for argument in remaining:
+        for option in INCLUDE_OPTIONS:
+            if not argument.startswith(option):
+                continue
+            value = argument[len(option):] or next(remaining, '')
+            require(bool(value), 'Truncated compiler include directory')
+            yield directory / value
+            break
+
+
+def public_header_inputs(include_dirs, source, build):
+    public = source / 'include/Horo'
+    staged = (build / 'target-includes').resolve()
+    files = {}
+    memberships = set()
+    for root in sorted(include_dirs):
+        if public.is_relative_to(root):
+            inventory = source_inventory(public, 'engine/include/Horo')
+            membership = staged / 'public-headers.txt'
+        elif root.is_relative_to(public):
+            inventory = source_inventory(root, 'engine/' + root.relative_to(source).as_posix())
+            membership = staged / 'public-headers.txt'
+        elif root.name == 'public' and root.parent.parent == staged:
+            visible = root / 'Horo'
+            inventory = [required_input(public / path.relative_to(visible),
+                                        'engine/include/Horo/' + path.relative_to(visible).as_posix())
+                         for path in sorted(visible.rglob('*')) if path.is_file() and path.suffix.lower() in SUFFIXES]
+            require(bool(inventory), 'Empty configured Horo include root: ' + str(root))
+            membership = root.parent / 'public-headers.txt'
+        else:
+            continue
+        require(membership.is_file(), 'Missing configured public header membership: ' + str(membership))
+        memberships.add(membership)
+        files.update((entry['identity'], entry) for entry in inventory)
+    require(bool(files), 'Missing public headers in configured Physics include roots')
+    return list(files.values()), memberships
 
 
 def effective_facts(profile, solver_recipes, physics_recipes, platform_recipes):
@@ -146,9 +189,15 @@ def unrelated_output(entry):
     return bool(entry.get('output')) and target_name(entry, []) is None
 
 
+def select_recipes(database):
+    """Keep candidates for native Physics without decoding any compiler command."""
+    return sorted((entry for entry in database if not unrelated_output(entry)), key=canonical)
+
+
 def collect_recipes(profile, database, exporter, source, build, jolt, roots):
     recipes = {name: [] for name in TARGETS}
     model_scene_files, generated_solver_files = {}, {}
+    include_flags = set()
     for entry in database:
         if unrelated_output(entry):
             continue
@@ -168,7 +217,9 @@ def collect_recipes(profile, database, exporter, source, build, jolt, roots):
             relative = path.relative_to(source).as_posix()
             model_scene_files[relative] = required_input(path, 'engine/' + relative)
         recipes[target].append(normalize_recipe(arguments, roots))
-    return recipes, model_scene_files, generated_solver_files
+        if target != 'Jolt':
+            include_flags.update(include_directories(arguments, build))
+    return recipes, model_scene_files, generated_solver_files, {path.resolve() for path in include_flags}
 
 
 def collect(profile, database, windows_argv_exporter=None):
@@ -183,7 +234,7 @@ def collect(profile, database, windows_argv_exporter=None):
                [('sourceRoot', '$SOURCE'), ('buildRoot', '$BUILD'), ('joltRoot', '$JOLT')]}
     aliases.update({(source, '$SOURCE'), (build, '$BUILD'), (jolt, '$JOLT')})
     roots = sorted(aliases, key=lambda item: (-len(str(item[0])), str(item[0])))
-    recipes, model_scene_files, generated_solver_files = collect_recipes(
+    recipes, model_scene_files, generated_solver_files, include_dirs = collect_recipes(
         profile, database, windows_argv_exporter, source, build, jolt, roots)
     require(all(recipes.values()), 'Missing actual native Physics, authoring, model, collision, or Jolt recipes')
     solver_files = source_inventory(jolt / 'Jolt', 'jolt/Jolt')
@@ -195,9 +246,13 @@ def collect(profile, database, windows_argv_exporter=None):
     physics_files = source_inventory(source / 'src/physics', 'engine/src/physics')
     physics_files += list(model_scene_files.values())
     physics_files += source_inventory(source / 'src/foundation', 'engine/src/foundation')
-    physics_files += source_inventory(source / 'include/Horo', 'engine/include/Horo')
-    for relative in ['src/CMakeLists.txt', 'src/physics/ModelTargets.cmake',
-                     'src/physics/CollisionTargets.cmake']:
+    validation = source / 'src/runtime/scene/physics_validation'
+    if validation in include_dirs:
+        physics_files += source_inventory(validation, 'engine/src/runtime/scene/physics_validation')
+    public_headers, memberships = public_header_inputs(include_dirs, source, build)
+    physics_files += public_headers
+    for relative in ['src/physics/RuntimeTargets.cmake', 'src/physics/ModelTargets.cmake',
+                     'src/physics/CollisionTargets.cmake', 'cmake/physics/HoroPhysicsState.cmake']:
         physics_files.append(required_input(source / relative, 'engine/' + relative))
     required_input(build / 'CMakeCache.txt', 'configured/CMakeCache.txt')
     # Cache bytes are not hashed as compatibility identity: cache contains local
@@ -208,27 +263,57 @@ def collect(profile, database, windows_argv_exporter=None):
     physics_recipes = [recipe for target in PHYSICS_TARGETS for recipe in recipes[target]]
     platform_recipes = recipes['HoroPhysics'] + recipes['HoroPhysicsAuthoring'] + recipes['HoroPhysicsCollision']
     solver_facts, physics_facts, platform_facts = effective_facts(profile, recipes['Jolt'], physics_recipes, platform_recipes)
-    return {
+    manifest = {
         'version': 1,
         'solver': {'facts': solver_facts, 'files': solver_files, 'recipes': recipes['Jolt']},
         'physics': {'facts': physics_facts, 'files': physics_files,
                     'recipes': physics_recipes},
         'platform': {'facts': platform_facts, 'files': platform_files, 'recipes': platform_recipes},
     }
+    return manifest, memberships
+
+
+def depfile_content(target, manifest, memberships):
+    def escape(path):
+        value = Path(path).as_posix()
+        require('\r' not in value and '\n' not in value, 'Invalid newline in Physics input path')
+        return value.replace('$', '$$').replace('#', r'\#').replace(' ', r'\ ')
+
+    dependencies = sorted({item['path'] for section in ('solver', 'physics', 'platform')
+                           for item in manifest[section]['files']} | {str(path) for path in memberships})
+    return (escape(target) + ': ' + ' '.join(map(escape, dependencies)) + '\n').encode()
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--profile', type=Path, required=True)
-    parser.add_argument('--compile-commands', type=Path, required=True)
-    parser.add_argument('--manifest', type=Path, required=True)
-    parser.add_argument('--windows-argv-exporter', type=Path)
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument('--profile', type=Path, required=True)
+    common.add_argument('--recipes', type=Path, required=True)
+    commands = parser.add_subparsers(dest='operation', required=True)
+    select = commands.add_parser('select', parents=[common], help='Select candidate recipes from the configured build')
+    select.add_argument('--compile-commands', type=Path, required=True)
+    collect_inputs = commands.add_parser('collect', parents=[common], help='Validate recipes and identify compatibility inputs')
+    collect_inputs.add_argument('--manifest', type=Path, required=True)
+    collect_inputs.add_argument('--depfile', type=Path, required=True)
+    collect_inputs.add_argument('--depfile-target', type=Path, required=True)
+    collect_inputs.add_argument('--windows-argv-exporter', type=Path)
     args = parser.parse_args()
     profile = read_bounded(args.profile, 1024 * 1024)
-    database = read_bounded(args.compile_commands, 128 * 1024 * 1024)
-    expected = Path(profile['buildRoot']).resolve(strict=True) / 'compile_commands.json'
-    require(args.compile_commands.resolve(strict=True) == expected, 'Compilation database is not from the configured build')
-    atomic_write(args.manifest, canonical(collect(profile, database, args.windows_argv_exporter)) + b'\n')
+    build = Path(profile['buildRoot']).resolve(strict=True)
+    recipe_path = args.recipes.resolve()
+    require(recipe_path.parent == args.profile.resolve().parent and recipe_path.is_relative_to(build),
+            'Selected recipes must be stored beside the configured profile')
+    if args.operation == 'select':
+        require(args.compile_commands.resolve(strict=True) == build / 'compile_commands.json',
+                'Compilation database is not from the configured build')
+        database = read_bounded(args.compile_commands, 128 * 1024 * 1024)
+        atomic_write(recipe_path, canonical(select_recipes(database)) + b'\n')
+        return
+
+    recipes = read_bounded(recipe_path, 128 * 1024 * 1024)
+    manifest, memberships = collect(profile, recipes, args.windows_argv_exporter)
+    atomic_write(args.manifest, canonical(manifest) + b'\n')
+    atomic_write(args.depfile, depfile_content(args.depfile_target, manifest, memberships))
 
 
 if __name__ == '__main__':

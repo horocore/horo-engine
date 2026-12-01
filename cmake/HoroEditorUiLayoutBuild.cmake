@@ -1,0 +1,9 @@
+include(HoroImGuiDependency)
+
+horo_add_isolated_sources(
+    cmake/FoundationJsonTargets.cmake
+    editor/widgets/LayoutTargets.cmake)
+horo_verify_isolated_links(HoroEditorUiLayout HoroEditorTheme HoroFoundationJsonInternal HoroThirdPartyImGui nlohmann_json)
+horo_verify_isolated_links(HoroEditorUiDockLayout HoroEditorUiLayout HoroEditorTheme
+    HoroFoundationJsonInternal HoroThirdPartyImGui nlohmann_json)
+horo_add_isolated_tests(cmake/HoroEditorUiLayoutTests.cmake)

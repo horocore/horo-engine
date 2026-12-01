@@ -5,6 +5,7 @@
 The [grid](grid/README.md) handles the cards and interaction state. The [command helpers](commands/README.md)
 handle actions and dialogs using admitted workspace operations.
 
-The Dock profile builds the grid geometry and the Content Browser's immutable
-entry filtering and sorting. The full workspace handles directory loading,
-thumbnail uploads, and commands that can change the project.
+The Dock profile builds the grid geometry, card renderer, and Content Browser's
+immutable entry filtering and sorting. The card renderer borrows the active
+renderer only through its UI texture capability. The full workspace supplies
+asset icon choices, loads directories, and handles commands that change the project.

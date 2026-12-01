@@ -1,6 +1,6 @@
 #include "ViewportNavigationController.h"
 
-#include "Horo/Editor/EditorSettingsService.h"
+#include "editor/core/project_model/EditorViewportCamera.h"
 #include "editor/input/EditorInputActions.h"
 #include "editor/screens/workspace/panels/viewport/interaction/ViewportInteractionCapture.h"
 
@@ -59,21 +59,21 @@ namespace Horo::Editor {
                                                               const float panSensitivity, EditorViewportNavigationDelta &navigation) const {
         using enum Mode;
         const Input::RawInputSnapshot &input = context.input;
-        const EditorWorkspaceViewModel &viewModel = context.viewModel;
         if (mode_ == Fly || mode_ == Orbit) {
             const float lookSensitivity = 0.003F * orbitSensitivity;
             navigation.yawRadians = -input.pointer.deltaX * lookSensitivity;
-            navigation.pitchRadians = -input.pointer.deltaY * lookSensitivity * (context.gui.settings.settings.invertOrbitY ? -1.0F : 1.0F);
+            navigation.pitchRadians = -input.pointer.deltaY * lookSensitivity * (context.preferences.invertOrbitY ? -1.0F : 1.0F);
             navigation.orbit = mode_ == Orbit;
             return;
         }
 
         const float viewportHeight = std::max(context.height, 1.0F);
-        const float targetDistance = Math::Length(viewModel.viewportCamera.target - viewModel.viewportCamera.position);
+        const auto &camera = context.camera;
+        const float targetDistance = Math::Length(camera.target - camera.position);
         const float worldUnitsPerPixel =
-            viewModel.viewportCamera.projection == Runtime::CameraProjection::Perspective
-                ? 2.0F * targetDistance * std::tan(viewModel.viewportCamera.verticalFovRadians * 0.5F) / viewportHeight
-                : viewModel.viewportCamera.orthographicHeight / viewportHeight;
+            camera.projection == Runtime::CameraProjection::Perspective
+                ? 2.0F * targetDistance * std::tan(camera.verticalFovRadians * 0.5F) / viewportHeight
+                : camera.orthographicHeight / viewportHeight;
         navigation.moveRight = -input.pointer.deltaX * worldUnitsPerPixel * panSensitivity;
         navigation.moveUp = input.pointer.deltaY * worldUnitsPerPixel * panSensitivity;
     }
@@ -96,10 +96,10 @@ namespace Horo::Editor {
         using enum Mode;
         EditorViewportNavigationDelta navigation;
         if (mode_ != None) {
-            ImGui::SetMouseCursor(ImGuiMouseCursor_None);
             const float orbitSensitivity =
-                std::clamp(static_cast<float>(context.gui.settings.settings.orbitSensitivity) / 100.0F, 0.1F, 3.0F);
-            const float panSensitivity = std::clamp(static_cast<float>(context.gui.settings.settings.panSensitivity) / 100.0F, 0.1F, 3.0F);
+                std::clamp(static_cast<float>(context.preferences.orbitSensitivity) / 100.0F, 0.1F, 3.0F);
+            const float panSensitivity =
+                std::clamp(static_cast<float>(context.preferences.panSensitivity) / 100.0F, 0.1F, 3.0F);
             ApplyPointerNavigation(context, orbitSensitivity, panSensitivity, navigation);
             ApplyFlyNavigation(context, navigation);
         }
@@ -108,36 +108,35 @@ namespace Horo::Editor {
         return navigation;
     }
 
-    void ViewportNavigationController::EmitNavigationCommand(const ViewportNavigationUpdateContext &context,
-                                                             const EditorViewportNavigationDelta &navigation,
-                                                             const ViewportInteractionCapture &capture) const {
+    /** @copydoc ViewportNavigationController::ResolveIntent */
+    ViewportNavigationIntent ViewportNavigationController::ResolveIntent(const ViewportNavigationUpdateContext &context,
+                                                                        const EditorViewportNavigationDelta &navigation,
+                                                                        const ViewportInteractionCapture &capture) const {
         using enum Mode;
         using enum Input::PointerButton;
         const Input::RawInputSnapshot &input = context.input;
-        const Input::InputContextToken *workspaceContext = capture.WorkspaceContext();
-        Input::InputRouter *router = capture.Router();
+        const auto *workspaceContext = capture.WorkspaceContext();
+        auto *router = capture.Router();
         if (mode_ == None && context.hovered && workspaceContext != nullptr && router != nullptr &&
             router->ReadAction(*workspaceContext, Input::ActionId{kActionViewportFocusSelected}).pressed &&
-            context.viewModel.primarySelectionWorldBounds.has_value()) {
-            context.command.command = EditorWorkspaceViewCommand::FocusViewportSelection;
-            context.command.floatPayload = context.width / context.height;
-        } else if (HasNavigation(navigation)) {
-            context.command.command = EditorWorkspaceViewCommand::NavigateViewport;
-            context.command.viewportNavigationPayload = navigation;
-        } else if (mode_ == None && context.hovered && !input.modifiers.alt && input.State(Primary).pressed) {
-            context.command.command = EditorWorkspaceViewCommand::PickViewport;
-            context.command.viewportPickPayload =
-                ViewportPickRequest{.normalizedX = std::clamp((input.pointer.x - context.origin.x) / context.width, 0.0F, 1.0F),
-                                    .normalizedY = std::clamp((input.pointer.y - context.origin.y) / context.height, 0.0F, 1.0F),
-                                    .aspect = context.width / context.height,
-                                    .depthRange = context.depthRange,
-                                    .toggleSelection = input.modifiers.control || input.modifiers.command};
-        }
+            context.hasSelectionBounds)
+            return ViewportFocusSelection{.aspect = context.width / context.height};
+        if (HasNavigation(navigation))
+            return navigation;
+        if (mode_ == None && context.hovered && !input.modifiers.alt && input.State(Primary).pressed)
+            return ViewportPickRequest{.normalizedX = std::clamp((input.pointer.x - context.origin.x) / context.width, 0.0F, 1.0F),
+                                       .normalizedY = std::clamp((input.pointer.y - context.origin.y) / context.height, 0.0F, 1.0F),
+                                       .aspect = context.width / context.height,
+                                       .depthRange = context.depthRange,
+                                       .toggleSelection = input.modifiers.control || input.modifiers.command};
+        return std::monostate{};
     }
 
-    void ViewportNavigationController::Update(const ViewportNavigationUpdateContext &context, ViewportInteractionCapture &capture) {
+    /** @copydoc ViewportNavigationController::Update */
+    ViewportNavigationIntent ViewportNavigationController::Update(const ViewportNavigationUpdateContext &context,
+                                                                  ViewportInteractionCapture &capture) {
         TryBeginNavigation(context, capture);
         EndReleasedNavigation(context.input, capture);
-        EmitNavigationCommand(context, BuildNavigationDelta(context), capture);
+        return ResolveIntent(context, BuildNavigationDelta(context), capture);
     }
 }  // namespace Horo::Editor

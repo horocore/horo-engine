@@ -4,9 +4,10 @@
  * @brief Bounded Inspector-owned draft and text buffers; document/history remain host-owned.
  */
 #include "PhysicsInspectorDraft.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/core/workspace/PhysicsInspectorRequest.h"
 
 namespace Horo::Editor {
+    struct SceneObject;
     /** @brief One transient exact-owner draft, invalidated by actual selection/document replacement or detach. */
     class PhysicsInspectorSession final {
     public:
@@ -29,11 +30,6 @@ namespace Horo::Editor {
         static PhysicsInspectorColliderDraft CaptureCollider(const Runtime::ColliderComponent &value);
         /** @brief Capture all text for a typed constraint once. */
         static PhysicsInspectorConstraintDraft CaptureConstraint(const Runtime::PhysicsConstraintComponent &value);
-        /** @brief Decimal text representation without floating-point conversion. */
-        static PhysicsInspectorText Decimal(std::uint64_t value);
-        /** @brief Bounded canonical UUID text representation; empty remains an invalid explicit input. */
-        static PhysicsInspectorText Identity(std::string_view value);
-
         /** @brief Access editable draft data; no document/history mutation occurs. @return The session-owned mutable draft. */
         [[nodiscard]] PhysicsInspectorDraft &Draft() noexcept {
             return draft_;

@@ -649,6 +649,11 @@ apps ---------------------------------------------------> runtime + adapters + p
 Required rules:
 
 - Foundation does not depend on platform, scene, terrain, renderer, editor, MCP, or UI.
+- `HoroEngine::FoundationCore` provides results, assertions, scene math, event
+  dispatch, and their logging and telemetry dependencies. Value-only clients
+  can link this target without building the Foundation job, module, file, and
+  configuration implementations. `HoroEngine::Foundation` re-exports the
+  core for clients that use both layers. Header paths remain the same.
 - SecurityEnvelope owns only detached signature data and depends only on Foundation.
   Packages may consume that data target for untrusted persisted evidence; it must
   not depend on the full Security verifier/provider target, PackageSecurity or apps.

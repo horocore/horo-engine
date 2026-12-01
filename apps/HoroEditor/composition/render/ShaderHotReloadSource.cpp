@@ -1,4 +1,5 @@
 #include "ShaderHotReloadSourceInternal.h"
+#include "Horo/Assets/AssetSourcePublication.h"
 
 #include <algorithm>
 #include <new>

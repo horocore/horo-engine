@@ -351,7 +351,7 @@ TEST_CASE("Background build status follows real lifecycle and progress without o
     CHECK_FALSE(BackgroundBuildStatus(nullptr, harness.localization, false).available);
     const auto active = BackgroundBuildStatus(&snapshot, harness.localization, false);
     CHECK(active.available);
-    CHECK(active.iconResourceId == Ui::BusyStatusIcon);
+    CHECK(active.iconResourceId == "horo.status.busy");
     CHECK(active.value == "38%");
     CHECK(active.label == harness.localization.Get("editor", "workspace.build_release.building"));
     snapshot.progress.reset();

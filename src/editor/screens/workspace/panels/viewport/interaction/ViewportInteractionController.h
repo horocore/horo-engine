@@ -13,7 +13,7 @@ namespace Horo::Editor {
         float width{0.0F};
         float height{0.0F};
         bool hovered{false};
-        const EditorWorkspaceViewModel &viewModel;
+        const ViewportInteractionView &view;
         EditorWorkspaceViewCommandData &command;
         const EditorGuiContext &gui;
         float deltaSeconds{0.0F};

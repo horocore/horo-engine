@@ -49,6 +49,7 @@ set(HORO_EXTENSION_ABI_MAX_HOST_MAJOR_EXCLUSIVE 2)
 
 option(HORO_BUILD_EDITOR_GUI "Build the graphical HoroEditor bootstrap" ON)
 option(HORO_EDITOR_LIVE_UI "Enable the local RCC++ development UI (Windows/MSVC or macOS/AppleClang Debug)" OFF)
+option(HORO_EDITOR_INCREMENTAL_LINK "Incrementally link the Windows MSVC Debug Editor executable" OFF)
 if(HORO_EDITOR_LIVE_UI AND NOT HORO_BUILD_EDITOR_GUI)
     message(FATAL_ERROR "HORO_EDITOR_LIVE_UI requires HORO_BUILD_EDITOR_GUI=ON")
 endif()
@@ -142,21 +143,22 @@ set_target_properties(HoroAI PROPERTIES EXPORT_NAME AI POSITION_INDEPENDENT_CODE
 set_target_properties(HoroVisualAccessibility PROPERTIES EXPORT_NAME VisualAccessibility POSITION_INDEPENDENT_CODE ON)
 set_target_properties(HoroCaptionTransport PROPERTIES EXPORT_NAME CaptionTransport)
 set_target_properties(HoroGameplayAccessibility PROPERTIES EXPORT_NAME GameplayAccessibility POSITION_INDEPENDENT_CODE ON)
-export(TARGETS HoroFoundation HoroSecurityEnvelope HoroNetworkApi HoroSaveApi HoroGameplayApi HoroGameplayAuthoringModel HoroGameplaySceneContracts HoroAI HoroAISceneModel
+export(TARGETS HoroFoundation HoroFoundationCore HoroSecurityEnvelope HoroNetworkApi HoroNetworkPreviewPreferences HoroSaveApi HoroGameplayApi HoroGameplayAuthoringModel HoroGameplaySceneContracts HoroAI HoroAISceneModel
        HoroVisualAccessibility HoroGameplayAccessibility HoroCaptionTransport HoroGameplayBuildFingerprint
        NAMESPACE HoroEngine::
        FILE "${HORO_GAMEPLAY_SDK_PACKAGE_DIR}/HoroEngineGameplayTargets.cmake")
 # Physics is an explicit SDK component. The minimal gameplay export remains solver-free;
 # opting in exports the reviewed private static-link closure, never repository-wide includes.
-set(HORO_GAMEPLAY_COMMON_SDK_TARGETS HoroSceneIdentity HoroAssetIdentity HoroAssetSourcePublication HoroAssetCatalog HoroAssetRuntime
-    HoroAssetCore HoroAssets HoroAssetPreviewContract HoroRuntimeFrame HoroRuntime HoroSaveCanonicalData
+set(HORO_GAMEPLAY_COMMON_SDK_TARGETS HoroSceneIdentity HoroAssetIdentity HoroAssetSourceTypes HoroAssetSourcePublication HoroAssetCatalog HoroAssetRuntime
+    HoroAssetCore HoroAssets HoroAssetImporterCatalog HoroAssetCookCache HoroAssetPreviewContract
+    HoroRuntimeFrame HoroRuntime HoroSaveCanonicalData
     HoroThirdPartyUfbx miniz utf8proc nlohmann_json)
 set(HORO_GAMEPLAY_PHYSICS_SDK_TARGETS HoroGameplayPhysicsIntegration HoroGameplayCharacterIntegration
     HoroPhysics HoroPhysicsCollision HoroPhysicsModel HoroPhysicsAuthoring)
 set(HORO_GAMEPLAY_UI_SDK_TARGETS HoroRuntimeUi HoroRuntimeUiCore HoroUiSceneContracts HoroUiAccessibilityTypes harfbuzz HoroThirdPartyUnicode)
 set(HORO_GAMEPLAY_VFX_SDK_TARGETS
     HoroGameplayVfxIntegration HoroVfxApi HoroVfxSimulationData HoroVfxFrameContracts
-    HoroRenderApi HoroRenderSurface HoroRenderSceneData HoroShaderContracts HoroRenderGraphData
+    HoroRenderApi HoroRenderSurface HoroRenderLightTypes HoroRenderSceneData HoroShaderContracts HoroRenderGraphData
     HoroRenderMaterialData HoroVfxRenderData HoroMeshData)
 set_target_properties(HoroRuntimeUi PROPERTIES EXPORT_NAME RuntimeUi)
 set_target_properties(HoroRuntimeUiCore PROPERTIES EXPORT_NAME RuntimeUiCore)
@@ -270,6 +272,10 @@ if(TARGET HoroEditorDesignSystem)
     include(HoroEditorWidgetsBoundary)
     horo_configure_editor_widgets_build()
 endif()
+if(TARGET HoroEditorGameplayBehaviorModalInternal)
+    include(HoroEditorModalBoundary)
+    horo_configure_editor_modals_build()
+endif()
 if(TARGET HoroEditorGlobalDockChromeInternal)
     include(HoroEditorDockBoundary)
     horo_configure_editor_dock_build()
@@ -329,6 +335,17 @@ foreach(target HoroRuntimeSceneCore HoroAudioSceneExtraction HoroCameraRuntime H
     endif()
 endforeach()
 
+foreach(target HoroRuntimeSceneDefinition HoroPrefabComponentProjection HoroEditorNavigationInspectorSessionInternal)
+    if(TARGET "${target}")
+        horo_collect_linked_targets(scene_definition_dependencies "${target}")
+        foreach(runtime_target HoroRuntimeSceneCore HoroRuntimeScene HoroRuntime HoroRuntimeFrame HoroSaveCanonicalData HoroRenderSurface)
+            if(runtime_target IN_LIST scene_definition_dependencies)
+                message(FATAL_ERROR "${target} reaches ${runtime_target}. Link Scene definition and authoring targets.")
+            endif()
+        endforeach()
+    endif()
+endforeach()
+
 foreach(target HoroVfxApi HoroRuntimeScene)
     horo_collect_linked_targets(scene_render_dependencies "${target}")
     if(HoroRenderApi IN_LIST scene_render_dependencies)
@@ -357,6 +374,31 @@ foreach(target HoroReleaseVerification HoroReleaseBuild HoroNavigationContentAdm
     horo_collect_linked_targets(release_dependencies "${target}")
     if(HoroApplication IN_LIST release_dependencies OR HoroSecurity IN_LIST release_dependencies)
         message(FATAL_ERROR "${target} reaches application or concrete security implementation. Compose that policy in the host.")
+    endif()
+endforeach()
+
+horo_collect_linked_targets(extension_host_dependencies HoroExtensions)
+_horo_canonical_target(extension_https_client CURL::libcurl)
+foreach(target HoroExtensionMarketplace "${extension_https_client}" miniz)
+    if(target IN_LIST extension_host_dependencies)
+        message(FATAL_ERROR "The extension host reaches marketplace dependency ${target}. Compose the marketplace in the application.")
+    endif()
+endforeach()
+
+if(HoroPlatform IN_LIST extension_host_dependencies OR HoroPlatformProcess IN_LIST extension_host_dependencies)
+    message(FATAL_ERROR "The extension host reaches platform composition or the native process runner. Link the loader and process contract.")
+endif()
+
+if(HoroAssets IN_LIST extension_host_dependencies OR HoroAssetCore IN_LIST extension_host_dependencies
+        OR HoroThirdPartyUfbx IN_LIST extension_host_dependencies)
+    message(FATAL_ERROR "The extension host reaches built-in asset import or cook execution. Link the contribution contracts.")
+endif()
+
+_horo_canonical_target(artifact_crypto_provider MbedTLS::mbedcrypto)
+foreach(root HoroPlatform HoroExtensions)
+    horo_collect_linked_targets(provider_dependencies "${root}")
+    if(HoroSecurity IN_LIST provider_dependencies OR "${artifact_crypto_provider}" IN_LIST provider_dependencies)
+        message(FATAL_ERROR "${root} reaches the concrete signature provider. Compose the provider in the application.")
     endif()
 endforeach()
 

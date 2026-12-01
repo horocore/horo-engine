@@ -1086,6 +1086,25 @@ and a qualified platform class. Tier 3 uses separate member fingerprints plus on
 explicit pairwise-evidenced compatibility group; enabling Jolt's cross-platform
 define locally creates no claim.
 
+The configured build fingerprint includes public headers visible to the native
+Physics, authoring, model and collision compiler recipes. It tracks the
+original source headers behind their staged include roots. All headers in those
+roots participate, regardless of which preprocessor branches the compiler used.
+The inventory also includes the Physics runtime, model, collision and state
+target definitions. The generated compiler recipes record changes in how the
+rest of the build configures those targets.
+The build selects candidate Physics and Jolt recipes before decoding compiler
+arguments. That selection keeps its timestamp when its contents match, so
+unrelated changes to the complete compilation database do not rerun
+fingerprint generation when the database records target outputs.
+Each staged include root publishes a content-stable list of its owned headers.
+The fingerprint step tracks the lists it can see through its compiler recipes,
+so adding or removing unrelated Editor headers leaves it current. A build
+with a direct repository include root tracks repository-wide membership.
+The inventory change replaces existing build fingerprints once. Exact-build
+artifacts and qualification evidence from the prior inventory must be generated
+again before use with the new fingerprint.
+
 Initial state and every mutation use stable Horo identity/order/seed and tick-indexed
 command frames. Included checkpoints, body/constraint state, events, writeback,
 origin and command results compare exact canonical encodings. Raw callback, native
@@ -1180,6 +1199,10 @@ must select an available solver, create a separate play-scene aggregate with thi
 Physics lifecycle, route fixed ticks and runtime transform publication, and stop
 the aggregate before returning to edit mode. This Physics-owned contract alone
 does not make editor Play simulate rigid bodies.
+
+The Inspector's Physics presentation target draws detached authored drafts.
+It borrows the project collision profile and material choices for the frame.
+The workspace publishes those choices and owns validation and commit.
 
 ## Floating Origin Rebasing
 

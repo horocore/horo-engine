@@ -1,4 +1,4 @@
-#include "editor/screens/workspace/pcg/PCGWorkspace.h"
+#include "PCGWorkspace.h"
 
 #include <algorithm>
 #include <cmath>

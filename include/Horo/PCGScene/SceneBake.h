@@ -3,9 +3,13 @@
 /** @file SceneBake.h
  * @brief Headless document integration that commits exact PCG output semantics through canonical Scene history.
  */
-#include "Horo/Editor/PCGGraphDocument.h"
+#include "Horo/Editor/PCGDocumentTypes.h"
 #include "Horo/Editor/SceneDocumentTransaction.h"
 #include "Horo/PCGScene/SceneOutputAdapter.h"
+
+namespace Horo::Editor {
+    class PCGGraphDocument;
+}
 
 namespace Horo::PCG {
     /** @brief Exact replacement scope; logical outputs are unique only within this lineage/set/cell. */

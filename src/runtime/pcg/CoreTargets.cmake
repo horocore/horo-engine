@@ -29,11 +29,3 @@ add_library(HoroPCG STATIC
 add_library(HoroEngine::PCG ALIAS HoroPCG)
 target_compile_features(HoroPCG PUBLIC cxx_std_20)
 target_link_libraries(HoroPCG PUBLIC HoroEngine::Foundation)
-
-add_library(HoroPCGSceneAdapter STATIC runtime/pcg/scene/SceneOutputAdapter.cpp)
-add_library(HoroEngine::PCGSceneAdapter ALIAS HoroPCGSceneAdapter)
-target_compile_features(HoroPCGSceneAdapter PUBLIC cxx_std_20)
-target_link_libraries(HoroPCGSceneAdapter
-        PUBLIC HoroEngine::PCG HoroEngine::SceneSource
-        PRIVATE nlohmann_json::nlohmann_json
-)

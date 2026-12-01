@@ -1,11 +1,22 @@
 #pragma once
 /** @file DocumentRecoveryService.h @brief Shared bounded recovery storage, independent from canonical source authority. */
 #include "Horo/Assets/AssetId.h"
-#include "Horo/Assets/AssetSourcePublication.h"
-#include "Horo/Editor/EditorSurfaceIdentity.h"
+#include "Horo/Assets/AssetSourceTypes.h"
+#include "Horo/Editor/DocumentRecoveryRecord.h"
+#include "Horo/Foundation/CancellationToken.h"
+#include "Horo/Foundation/Result.h"
+
+#include <cstddef>
+#include <filesystem>
+#include <optional>
+#include <span>
 
 namespace Horo {
     class DurableFileSystem;
+}
+
+namespace Horo::Assets {
+    struct AssetSourcePublicationAttempt;
 }
 
 namespace Horo::Editor {
@@ -16,20 +27,6 @@ namespace Horo::Editor {
         std::size_t maximumRecordBytes{8 * 1024 * 1024};
         std::size_t maximumRecords{64};
         std::size_t maximumTotalBytes{128 * 1024 * 1024};
-    };
-
-    /** @brief Shared checksum-protected recovery envelope; payload uses the document's sole source codec. */
-    struct DocumentRecoveryRecord final {
-        Assets::AssetId asset;
-        DocumentOpenKey document;
-        Assets::AssetId sessionOwner;
-        std::uint64_t sessionGeneration{};
-        std::uint64_t revision{};
-        std::uint64_t capturedAtUnixSeconds{};
-        Assets::AssetSourceIdentity acceptedSource;
-        Sha256Digest state;
-        std::vector<std::byte> payload;
-        [[nodiscard]] bool operator==(const DocumentRecoveryRecord &) const = default;
     };
 
     /** @brief Shared record owner; writes never target the canonical document path.

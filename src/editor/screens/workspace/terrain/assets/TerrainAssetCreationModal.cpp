@@ -1,6 +1,7 @@
 #include "TerrainAssetCreationModal.h"
 
 #include "Horo/Editor/EditorTheme.h"
+#include "Horo/Editor/EditorUiModal.h"
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "Horo/Foundation/Paths.h"

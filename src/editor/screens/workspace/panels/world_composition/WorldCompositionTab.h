@@ -1,12 +1,21 @@
 #pragma once
 
-#include "Horo/Editor/EditorUiComponents.h"
+#include "Horo/Editor/EditorUiTable.h"
 #include "Horo/Editor/IWorkspacePanel.h"
 #include "Horo/Editor/PartitionedWorldWorkspace.h"
 
 #include <array>
+#include <vector>
 
 namespace Horo::Editor {
+    struct WorldLayerIntent;
+
+    /** @brief Routes a layer presentation intent into the workspace command boundary.
+     * @param intent At most one captured outliner action.
+     * @param command Host output, unchanged for an empty intent.
+     */
+    void RouteWorldLayerOutlinerIntent(WorldLayerIntent intent, EditorWorkspaceViewCommandData &command);
+
     /** @brief Persistent World Composition tab; owns only disposable filter/table/path presentation.
      * The controller owns documents and query publication. No workspace or selection authority is retained here.
      */

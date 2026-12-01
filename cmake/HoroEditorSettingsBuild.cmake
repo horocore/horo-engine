@@ -1,0 +1,10 @@
+include(HoroEditorSettingsSources)
+horo_add_isolated_sources(${_horo_editor_settings_sources})
+
+horo_verify_isolated_links(HoroEditorSettings
+    HoroEditorSettingsStore HoroEditorDataBus HoroEditorLocalization HoroEditorInputActionsInternal
+    HoroEditorServiceErrorsInternal HoroInput HoroInputPresentation HoroNetworkPreviewPreferences
+    HoroPlatformFileStorage HoroPlatformErrors HoroPlatformProjectReadFiles HoroProjectReadFilesApi
+    HoroRootedFileNativeInternal HoroRootedStorageNativeInternal HoroRootedProjectOwnersInternal
+    HoroFoundation HoroFoundationJsonInternal nlohmann_json)
+horo_add_isolated_tests(cmake/HoroEditorSettingsTests.cmake)

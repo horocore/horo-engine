@@ -1,14 +1,11 @@
-add_library(HoroEditorProjectMetadataInternal STATIC
-    editor/project_model/ProjectMetadata.cpp
-    editor/project_model/RendererAvailability.cpp)
+include(editor/project_model/CreationControllerTargets.cmake)
+add_library(HoroEditorProjectMetadataInternal STATIC editor/project_model/ProjectMetadata.cpp)
 target_compile_features(HoroEditorProjectMetadataInternal PUBLIC cxx_std_20)
-target_link_libraries(HoroEditorProjectMetadataInternal PUBLIC HoroEngine::Application)
+target_link_libraries(HoroEditorProjectMetadataInternal PUBLIC HoroEngine::Application HoroEditorRendererAvailabilityInternal)
 
 set(_horo_editor_project_metadata_headers "${CMAKE_CURRENT_BINARY_DIR}/internal/editor-project-metadata")
-foreach(header ProjectMetadata.h RendererAvailability.h)
-    horo_forward_build_header("${CMAKE_CURRENT_LIST_DIR}/${header}"
-        "${_horo_editor_project_metadata_headers}/editor/project_model/${header}")
-endforeach()
+horo_forward_build_header("${CMAKE_CURRENT_LIST_DIR}/ProjectMetadata.h"
+    "${_horo_editor_project_metadata_headers}/editor/project_model/ProjectMetadata.h")
 target_include_directories(HoroEditorProjectMetadataInternal INTERFACE "${_horo_editor_project_metadata_headers}")
 
 add_library(HoroEditorProjectIntegrity STATIC editor/project_model/ProjectIntegrityValidatorService.cpp)
@@ -27,10 +24,11 @@ add_library(HoroEngine::EditorRouteContracts ALIAS HoroEditorRouteContracts)
 target_compile_features(HoroEditorRouteContracts PUBLIC cxx_std_20)
 target_link_libraries(HoroEditorRouteContracts PUBLIC HoroEngine::EditorProjectSessionIdentity)
 
+include(editor/project_model/StartupViewModelTargets.cmake)
 add_library(HoroEditorRecentProjects STATIC editor/project_model/RecentProject.cpp)
 add_library(HoroEngine::EditorRecentProjects ALIAS HoroEditorRecentProjects)
 target_compile_features(HoroEditorRecentProjects PUBLIC cxx_std_20)
-target_link_libraries(HoroEditorRecentProjects PUBLIC HoroEngine::Application)
+target_link_libraries(HoroEditorRecentProjects PUBLIC HoroEngine::Application HoroEngine::EditorStartupViewModel)
 
 add_library(HoroEditorWelcome STATIC editor/project_model/WelcomeController.cpp)
 add_library(HoroEngine::EditorWelcome ALIAS HoroEditorWelcome)
@@ -54,13 +52,11 @@ target_link_libraries(HoroEditorProjectOpen
         HoroEngine::PlatformFileStorage HoroEngine::ProjectMutationGuard
         HoroEditorProjectMetadataInternal HoroEditorServiceErrorsInternal nlohmann_json::nlohmann_json)
 
-add_library(HoroEditorProjectCreation STATIC
-    editor/project_model/ProjectCreationController.cpp
-    editor/project_model/ProjectCreationService.cpp)
+add_library(HoroEditorProjectCreation STATIC editor/project_model/ProjectCreationService.cpp)
 add_library(HoroEngine::EditorProjectCreation ALIAS HoroEditorProjectCreation)
 target_compile_features(HoroEditorProjectCreation PUBLIC cxx_std_20)
 target_link_libraries(HoroEditorProjectCreation
-    PUBLIC HoroEngine::Foundation
+    PUBLIC HoroEngine::Foundation HoroEngine::EditorProjectCreationController
     PRIVATE HoroEngine::Application HoroEngine::EditorCollisionSettings HoroEngine::Input
         HoroEngine::PlatformFileStorage HoroEngine::PlatformServicesAuthoring HoroEngine::ProjectSurfaceSettings
         HoroEngine::Security HoroEditorProjectMetadataInternal HoroEditorServiceErrorsInternal)

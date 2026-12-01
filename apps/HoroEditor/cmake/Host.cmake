@@ -53,6 +53,9 @@ if(HORO_BUILD_EDITOR_GUI)
         include(HoroEditorLiveUi)
     endif()
     horo_attach_gui_live_host(HoroEditor)
+    if(HORO_EDITOR_INCREMENTAL_LINK AND WIN32 AND NOT CMAKE_CROSSCOMPILING AND CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+        target_link_options(HoroEditor PRIVATE "$<$<CONFIG:Debug>:LINKER:/INCREMENTAL>")
+    endif()
 
     if(APPLE)
         # SDL_GetBasePath resolves to Contents/Resources for an application bundle.
@@ -154,7 +157,7 @@ if(HORO_BUILD_EDITOR_GUI)
     endif()
 
     target_compile_features(HoroEditor PRIVATE cxx_std_20)
-    add_dependencies(HoroEditor HoroSourceRevision)
+    target_link_libraries(HoroEditor PRIVATE HoroProductSourceRevisionInternal)
     # The desktop composition exceeds the standard COFF section limit in MSVC Debug.
     set_property(SOURCE HoroEditor/app/HoroEditorApp.cpp
         APPEND PROPERTY COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:MSVC>:/bigobj>")
@@ -172,7 +175,6 @@ if(HORO_BUILD_EDITOR_GUI)
             ${PROJECT_SOURCE_DIR}/src
             ${PROJECT_SOURCE_DIR}/vendor/stb
             ${PROJECT_SOURCE_DIR}/vendor/pfd
-            ${HORO_GENERATED_DIR}
     )
 
     target_compile_definitions(HoroEditor
@@ -210,6 +212,7 @@ if(HORO_BUILD_EDITOR_GUI)
             HoroEditorPlaySceneHostInternal
             HoroScenePhysicsHost
             HoroEngine::Extensions
+            HoroEngine::ExtensionMarketplace
             HoroEngine::Platform
             HoroEngine::ProjectMigrations
             HoroEditorUserStateMigrationInternal

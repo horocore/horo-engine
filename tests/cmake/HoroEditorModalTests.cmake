@@ -10,15 +10,33 @@ if(TARGET HoroEditorGameplayBehaviorModalInternal)
     add_executable(HoroGameplayBehaviorModalPresentationTests unit/editor/GameplayBehaviorModalPresentationTests.cpp)
     target_include_directories(HoroGameplayBehaviorModalPresentationTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     target_link_libraries(HoroGameplayBehaviorModalPresentationTests PRIVATE
-        HoroEditorGameplayBehaviorModalInternal HoroEngine::EditorSettings)
+        HoroEditorGameplayBehaviorModalInternal HoroEditorFormRowsInternal HoroEngine::EditorSettings)
     horo_register_catch_test(HoroGameplayBehaviorModalPresentationTests LABELS "native;headless;behavior")
 endif()
 
 if(TARGET HoroEditorPrefabReviewModalInternal)
     add_executable(HoroPrefabReviewModalTests unit/editor/PrefabReviewModalTests.cpp)
     target_include_directories(HoroPrefabReviewModalTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-    target_link_libraries(HoroPrefabReviewModalTests PRIVATE HoroEditorPrefabReviewModalInternal HoroEngine::EditorSettings)
+    target_link_libraries(HoroPrefabReviewModalTests PRIVATE HoroEditorPrefabReviewModalInternal
+        HoroEditorGuiContext HoroEngine::EditorDesignSystem HoroEngine::EditorSettings)
     horo_register_catch_test(HoroPrefabReviewModalTests LABELS "native;headless;prefab")
+endif()
+
+if(TARGET HoroEditorPrefabCreationModalInternal)
+    add_executable(HoroPrefabCreationModalTests unit/editor/PrefabCreationModalTests.cpp)
+    target_compile_definitions(HoroPrefabCreationModalTests PRIVATE
+        HORO_TEST_LOCALIZATION_DIR="${PROJECT_SOURCE_DIR}/assets/localization/editor")
+    target_link_libraries(HoroPrefabCreationModalTests PRIVATE HoroEditorPrefabCreationModalInternal
+        HoroEngine::EditorSettings HoroEngine::EditorTheme)
+    horo_register_catch_test(HoroPrefabCreationModalTests LABELS "native;headless;editor;prefab")
+endif()
+
+if(TARGET HoroEditorSourceDocumentCloseModalInternal)
+    add_executable(HoroSourceDocumentCloseModalPresentationTests unit/editor/SourceDocumentCloseModalPresentationTests.cpp)
+    target_include_directories(HoroSourceDocumentCloseModalPresentationTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(HoroSourceDocumentCloseModalPresentationTests PRIVATE HoroEditorSourceDocumentCloseModalInternal
+        HoroEngine::EditorSettings HoroEngine::EditorTheme)
+    horo_register_catch_test(HoroSourceDocumentCloseModalPresentationTests LABELS "native;headless;editor;source")
 endif()
 
 add_executable(HoroBuildReleaseModalSessionTests unit/editor/BuildReleaseModalSessionTests.cpp)

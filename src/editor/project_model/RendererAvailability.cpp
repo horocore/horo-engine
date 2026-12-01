@@ -1,4 +1,4 @@
-#include "editor/project_model/RendererAvailability.h"
+#include "RendererAvailability.h"
 
 #include <algorithm>
 #include <memory>

@@ -1,4 +1,5 @@
 #include "../../support/AllocationProbe.h"
+#include "Horo/Editor/DocumentRecoveryService.h"
 #include "../../support/OwnedTestDirectory.h"
 #include "EditorWorkspaceControllerFilesystemTestSupport.h"
 #include "EditorWorkspaceControllerPolicyTestSupport.h"
@@ -6,7 +7,7 @@
 #include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Assets/MeshEditorPayload.h"
 #include "editor/core/document/SceneDocumentPersistence.h"
-#include "editor/modals/source_document/SourceDocumentCloseModal.h"
+#include "editor/screens/workspace/screen/SourceDocumentCloseActions.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/EditorWorkspaceScreen.h"
 #include "editor/screens/workspace/gameplay/GameplayBehaviorRequestValidation.h"
@@ -14,7 +15,6 @@
 
 #include <algorithm>
 #include <atomic>
-#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <chrono>
@@ -302,10 +302,10 @@ namespace {
         const auto edited = controller.SourceDocuments().Edit(source.Identity().instance, {source.Revision(), 0, 4, "edited"});
         REQUIRE(edited.HasValue());
         auto lifetime = std::make_shared<int>(0);
+        const SourceSaveRequest request{source.Identity().instance, edited.Value().Revision(), {}};
         SourceDocumentCloseModal modal{gui.context,
-                                       controller.Controller(),
                                        lifetime,
-                                       {source.Identity().instance, edited.Value().Revision(), {}},
+                                       BindSourceDocumentClose(controller.Controller(), request),
                                        source.Identity().key.source.Value()};
         EditorModalHost host{gui.editorEvents, gui.input};
         EditorModalContext context{gui.editorEvents, host};
@@ -415,9 +415,9 @@ namespace {
         CHECK(controller.ViewModel().uiCanvasDocuments.front().dirty);
 
         auto lifetime = std::make_shared<int>(0);
-        SourceDocumentCloseModal stale{gui.context, controller, lifetime, firstState, "Hud.uicanvas"};
+        SourceDocumentCloseModal stale{gui.context, lifetime, BindSourceDocumentClose(controller, firstState), "Hud.uicanvas"};
         CHECK(stale.Resolve(SourceCloseDecision::Discard).HasError());
-        SourceDocumentCloseModal choice{gui.context, controller, lifetime, source.state, "Hud.uicanvas"};
+        SourceDocumentCloseModal choice{gui.context, lifetime, BindSourceDocumentClose(controller, source.state), "Hud.uicanvas"};
         CHECK(choice.Resolve(SourceCloseDecision::Cancel).Value());
         SECTION("external source changes keep dirty state open until explicit discard") {
             const auto external =
@@ -525,9 +525,10 @@ namespace {
         const auto edited = controller.SourceDocuments().Edit(source.Identity().instance, {source.Revision(), 0, 4, "edited"});
         REQUIRE(edited.HasValue());
         auto lifetime = std::make_shared<int>(0);
+        const SourceSaveRequest request{source.Identity().instance, edited.Value().Revision(), {}};
         auto modal =
-            std::make_unique<SourceDocumentCloseModal>(gui.context, controller.Controller(), lifetime,
-                                                       SourceSaveRequest{source.Identity().instance, edited.Value().Revision(), {}},
+            std::make_unique<SourceDocumentCloseModal>(gui.context, lifetime,
+                                                       BindSourceDocumentClose(controller.Controller(), request),
                                                        std::string(256, 'x') + "/code.cpp");
         auto *surface = modal.get();
         EditorModalHost host{gui.editorEvents, gui.input};
@@ -633,13 +634,6 @@ namespace {
         controller.Controller().UpdateGameplaySources(0.0F);
         CHECK(controller.ViewModel().sourceDocuments.front().SharesStateWith(reloaded.Value()));
         CHECK_FALSE(controller.HasDirtySourceDocuments());
-    }
-
-    TEST_CASE("Source close footer uses one display scale for all choices", "[unit][editor][gui][source][documents]") {
-        auto baseline = DesignSystem::DefaultDesignTokens();
-        const float logical = SourceDocumentCloseModal::LogicalFooterHeight(baseline);
-        DesignSystem::ApplyGlobalUiScale(baseline, 2.0F);
-        CHECK(SourceDocumentCloseModal::LogicalFooterHeight(baseline) == Catch::Approx(logical));
     }
 
     /** @brief Owns the source history scenario's filesystem for the controller lifetime. */

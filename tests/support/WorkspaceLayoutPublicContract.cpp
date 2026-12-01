@@ -1,6 +1,5 @@
 #include "Horo/Editor/WorkspaceLayoutPersistence.h"
 #include "Horo/Editor/WorkspacePanelHost.h"
-#include "Horo/Foundation/Platform.h"
 
 #include <type_traits>
 

@@ -3,7 +3,7 @@
 /** @file SourceEditorWidget.h
  * @brief GUI-private, replaceable source interaction boundary. All offsets are exact document UTF-8 bytes.
  */
-#include "Horo/Editor/SourceEditingCommands.h"
+#include "Horo/Editor/SourceEditingPlan.h"
 
 #include <memory>
 #include <optional>

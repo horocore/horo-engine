@@ -1,13 +1,22 @@
 #include "Horo/Editor/EditorTheme.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "Horo/Assets/AssetSourcePublication.h"
+#include "Horo/Editor/EditorUiLayout.h"
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/GuiLiveReload.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "../ViewportPanel.h"
+#include "editor/screens/workspace/docking/DefaultWorkspacePanelFactories.h"
 #include "editor/screens/workspace/terrain/viewport/TerrainViewportTool.h"
 
 #include <algorithm>
 
 namespace Horo::Editor {
+    /** @copydoc CreateViewportPanel */
+    std::shared_ptr<IWorkspacePanel> CreateViewportPanel() {
+        return std::make_shared<ViewportPanel>();
+    }
+
     /** @copydoc ViewportPanel::ViewportPanel */
     ViewportPanel::ViewportPanel() : IWorkspacePanel(kTextScope), terrainTool_(std::make_unique<TerrainViewportTool>()) {}
 

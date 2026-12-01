@@ -1,7 +1,8 @@
 #include "OwnedTestDirectory.h"
 #include "PartitionedWorldResidencyTestSupport.h"
+#include "editor/document/WorldLayerIntent.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
-#include "editor/screens/workspace/world/WorldLayerOutliner.h"
+#include "editor/screens/workspace/panels/world_composition/WorldCompositionTab.h"
 
 namespace Horo::Editor::WorldResidencyTests {
     TEST_CASE("Layer outliner routes through actual editor controller and preserves canonical page selection and payloads",
@@ -24,7 +25,7 @@ namespace Horo::Editor::WorldResidencyTests {
         auto current = Current(world);
         const auto created = current->document.layers.back().id;
         EditorWorkspaceViewCommandData command;
-        RouteWorldLayerOutlinerIntent({.action = WorldLayerOutlinerAction::Execute,
+        RouteWorldLayerOutlinerIntent({.action = WorldLayerAction::Execute,
                                        .expected = current->fence,
                                        .command = SetCurrentWorldLayer{created}},
                                       command);
@@ -43,7 +44,7 @@ namespace Horo::Editor::WorldResidencyTests {
         REQUIRE(controller.ViewModel().worldLayerFailure.has_value());
         CHECK(controller.ViewModel().worldLayerFailure->code.Value() == WorldDocumentErrors::Stale.code.Value());
         CHECK(Current(world) == retained);
-        RouteWorldLayerOutlinerIntent({.action = WorldLayerOutlinerAction::Undo, .expected = current->fence}, command);
+        RouteWorldLayerOutlinerIntent({.action = WorldLayerAction::Undo, .expected = current->fence}, command);
         controller.ProcessCommand(command);
         CHECK_FALSE(Current(world)->currentLayer.has_value());
         CHECK(Current(world)->selectedObjects == before->selectedObjects);
@@ -72,7 +73,7 @@ namespace Horo::Editor::WorldResidencyTests {
         RouteWorldLayerOutlinerIntent({}, command);
         CHECK(command.command == EditorWorkspaceViewCommand::None);
         WorldDocumentFence expected{.owner = Asset(9)};
-        RouteWorldLayerOutlinerIntent({.action = WorldLayerOutlinerAction::Create, .expected = expected}, command);
+        RouteWorldLayerOutlinerIntent({.action = WorldLayerAction::Create, .expected = expected}, command);
         CHECK(command.command == EditorWorkspaceViewCommand::OpenCreateWorldLayer);
         REQUIRE(command.worldLayerIntent.has_value());
         CHECK(command.worldLayerIntent->expected == expected);

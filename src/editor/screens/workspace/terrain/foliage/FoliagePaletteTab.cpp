@@ -1,4 +1,5 @@
 #include "FoliagePaletteTab.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Editor/EditorUiComponents.h"

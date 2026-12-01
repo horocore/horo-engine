@@ -8,6 +8,8 @@
 #include <span>
 
 namespace Horo::Editor {
+    using SceneObjectEditorState = SceneSource::SceneObjectEditorState;
+
     /** @brief Local and ancestor-resolved editor state for one object. */
     struct ResolvedSceneObjectEditorState {
         SceneSource::SceneObjectEditorState local;  /**< Authored local value retained independently of ancestors. */

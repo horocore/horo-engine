@@ -4,15 +4,19 @@
  * @brief Private shared-control adapters for bounded typed Physics drafts.
  */
 #include "Horo/Editor/EditorGuiContext.h"
-#include "Horo/Editor/EditorUiComponents.h"
-#include "Horo/Editor/Localization/ILocalizationService.h"
-#include "editor/screens/workspace/panels/inspector/physics/editing/PhysicsInspectorSession.h"
+#include "editor/core/workspace/PhysicsInspectorChoices.h"
+#include "PhysicsInspectorDraft.h"
 
-namespace Horo::Editor {
-    struct EditorWorkspaceViewModel;
-}
+#include <cstdint>
+#include <span>
 
 namespace Horo::Editor::PhysicsInspectorWidgets {
+    /** @brief Borrowed project references valid for one Inspector draw. */
+    struct ColliderReferences final {
+        std::span<const PhysicsProfileChoice> profiles;
+        std::span<const PhysicsMaterialChoice> materials;
+    };
+
     /** @brief Resolve only localized presentation text. */
     const char *Label(const EditorGuiContext &context, const char *key);
     /** @brief Begins a padded, full-width field group. Pair a true result with EndFields. */
@@ -46,7 +50,7 @@ namespace Horo::Editor::PhysicsInspectorWidgets {
     /** @brief Draw all authored body fields without creating a native body. */
     bool Body(const EditorGuiContext &context, Runtime::RigidBodyComponent &body);
     /** @brief Draw exact collider source, binding, local pose, scale and sensor properties. */
-    bool Collider(const EditorGuiContext &context, PhysicsInspectorColliderDraft &draft, const EditorWorkspaceViewModel &view);
+    bool Collider(const EditorGuiContext &context, PhysicsInspectorColliderDraft &draft, ColliderReferences references);
     /** @brief Draw the fixed/distance authored constraint profile with exact typed endpoints. */
     bool Constraint(const EditorGuiContext &context, PhysicsInspectorConstraintDraft &draft);
 }  // namespace Horo::Editor::PhysicsInspectorWidgets

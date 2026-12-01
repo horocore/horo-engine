@@ -1,7 +1,9 @@
 #include "editor/modals/build_release/BuildModal.h"
 
 #include "Horo/Editor/EditorUiComponents.h"
+#include "Horo/Editor/EditorUiModal.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
+#include "editor/design_system/components/EditorBusyIndicator.h"
 #include "editor/widgets/controls/EditorUiLabelWrap.h"
 #include "editor/modals/build_release/BuildActivity.h"
 

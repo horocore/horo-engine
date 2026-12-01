@@ -2,6 +2,7 @@
 
 #include "Horo/Editor/CollisionProjectSettingsSession.h"
 #include "Horo/Editor/EditorMenuModel.h"
+#include "Horo/Editor/GuiContentRegion.h"
 #include "Horo/Editor/GuiRoute.h"
 #include "Horo/Editor/Localization/LocalizedGui.h"
 #include "Horo/Foundation/Diagnostics.h"
@@ -54,14 +55,6 @@ namespace Horo::Editor {
     using ScreenInstanceId = std::uint64_t;
     using NavigationAttemptId = std::uint64_t;
     using ProjectCreationOperationId = std::uint64_t;
-
-    /** @brief Screen-space region reserved by the editor shell for active screen content. */
-    struct GuiContentRegion {
-        float x = 0.0F;
-        float y = 0.0F;
-        float width = 0.0F;
-        float height = 0.0F;
-    };
 
     /** @brief Description of a pending leave blocker requiring resolution. */
     struct LeaveRequirement {

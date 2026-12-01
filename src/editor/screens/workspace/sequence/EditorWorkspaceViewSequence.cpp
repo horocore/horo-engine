@@ -2,6 +2,7 @@
 #include "Horo/Editor/GuiLiveReload.h"
 #include "Horo/Editor/EditorSettingsService.h"
 #include "Horo/Editor/EditorUiComponents.h"
+#include "Horo/Editor/EditorUiLayout.h"
 #include "Horo/Editor/SequenceTimelineControl.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "editor/modals/settings/NavigationSettingsDraft.h"

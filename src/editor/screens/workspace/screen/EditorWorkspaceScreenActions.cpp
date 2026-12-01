@@ -1,5 +1,7 @@
 #include "../EditorWorkspaceScreen.h"
+#include "editor/screens/workspace/commands/WorkspaceAiDocumentCommands.h"
 #include "../docking/WorkspacePathText.h"
+#include "SourceDocumentCloseActions.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "Horo/Foundation/JobSystem.h"
 #include "Horo/Foundation/Logging/Logger.h"
@@ -11,9 +13,9 @@
 #include "editor/modals/prefab_review/PrefabReviewModals.h"
 #include "editor/modals/save_load/SaveLoadManagerModal.h"
 #include "editor/modals/scene_compare/SceneConflictCompareModal.h"
-#include "editor/modals/source_document/SourceDocumentCloseModal.h"
 #include "editor/modals/world_layer/CreateWorldLayerModal.h"
 #include "editor/screens/workspace/gameplay/GameplayBehaviorDestination.h"
+#include "editor/screens/workspace/prefab/assets/PrefabCreation.h"
 
 #include <algorithm>
 #include <format>
@@ -262,58 +264,47 @@ namespace Horo::Editor::WorkspaceScreenDetail {
                                                          const EditorGuiContext &context) {
         if (!command.documentInstance)
             return false;
+        const auto open = [&](SourceDocumentCloseModal::Close close, const std::string &name) {
+            static_cast<void>(modalHost.OpenRoot(
+                std::make_unique<SourceDocumentCloseModal>(context, closeLifetime_, std::move(close), name)));
+            return true;
+        };
         const auto snapshot = controller.SourceDocuments().Snapshot(*command.documentInstance);
         if (snapshot.HasValue() && snapshot.Value().Dirty()) {
-            static_cast<void>(modalHost.OpenRoot(
-                std::make_unique<SourceDocumentCloseModal>(context, controller, closeLifetime_,
-                                                           SourceSaveRequest{*command.documentInstance, snapshot.Value().Revision(), {}},
-                                                           snapshot.Value().Identity().key.source.Value())));
-            return true;
+            const SourceSaveRequest request{*command.documentInstance, snapshot.Value().Revision(), {}};
+            return open(BindSourceDocumentClose(controller, request), snapshot.Value().Identity().key.source.Value());
         }
         const auto &canvases = controller.ViewModel().uiCanvasDocuments;
         const auto canvas = std::ranges::find_if(canvases, [&](const auto &document) {
             return document.identity.instance == *command.documentInstance && document.dirty;
         });
-        if (canvas != canvases.end()) {
-            static_cast<void>(
-                modalHost.OpenRoot(std::make_unique<SourceDocumentCloseModal>(context, controller, closeLifetime_, canvas->state,
-                                                                              canvas->identity.key.source.Value())));
-            return true;
-        }
+        if (canvas != canvases.end())
+            return open(BindSourceDocumentClose(controller, canvas->state), canvas->identity.key.source.Value());
         const auto &queries = controller.ViewModel().environmentQueryDocuments;
         const auto query = std::ranges::find_if(queries, [&](const auto &entry) {
             return entry.identity.instance == *command.documentInstance && entry.dirty;
         });
         if (query != queries.end()) {
-            static_cast<void>(modalHost.OpenRoot(
-                std::make_unique<SourceDocumentCloseModal>(context, controller, closeLifetime_,
-                                                           EnvironmentQueryDocumentFence{query->identity.instance, query->revision},
-                                                           query->identity.key.source.Value())));
-            return true;
+            const EnvironmentQueryDocumentFence fence{query->identity.instance, query->revision};
+            return open(BindSourceDocumentClose(controller, fence), query->identity.key.source.Value());
         }
         const auto &blackboards = controller.ViewModel().blackboardDocuments;
         const auto blackboard = std::ranges::find_if(blackboards, [&](const auto &document) {
             return document.snapshot.document.instance == *command.documentInstance && document.snapshot.dirty;
         });
-        if (blackboard == blackboards.end()) {
-            const auto &graphs = controller.ViewModel().decisionGraphDocuments;
-            const auto graph = std::ranges::find_if(graphs, [&](const auto &document) {
-                return document.identity.instance == *command.documentInstance && document.dirty;
-            });
-            if (graph == graphs.end())
-                return false;
-            static_cast<void>(modalHost.OpenRoot(
-                std::make_unique<SourceDocumentCloseModal>(context, controller, closeLifetime_,
-                                                           DecisionGraphDocumentFence{graph->identity.instance, graph->revision},
-                                                           graph->identity.key.source.Value())));
-            return true;
+        if (blackboard != blackboards.end()) {
+            const auto &schema = blackboard->snapshot;
+            const BlackboardDocumentFence fence{schema.document.instance, schema.revision};
+            return open(BindSourceDocumentClose(controller, fence), schema.document.key.source.Value());
         }
-        const auto &schema = blackboard->snapshot;
-        static_cast<void>(modalHost.OpenRoot(
-            std::make_unique<SourceDocumentCloseModal>(context, controller, closeLifetime_,
-                                                       BlackboardDocumentFence{schema.document.instance, schema.revision},
-                                                       schema.document.key.source.Value())));
-        return true;
+        const auto &graphs = controller.ViewModel().decisionGraphDocuments;
+        const auto graph = std::ranges::find_if(graphs, [&](const auto &document) {
+            return document.identity.instance == *command.documentInstance && document.dirty;
+        });
+        if (graph == graphs.end())
+            return false;
+        const DecisionGraphDocumentFence fence{graph->identity.instance, graph->revision};
+        return open(BindSourceDocumentClose(controller, fence), graph->identity.key.source.Value());
     }
 
     /** @copydoc EditorWorkspaceScreen::OpenPackagesModal */

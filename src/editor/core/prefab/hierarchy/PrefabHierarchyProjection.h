@@ -5,7 +5,7 @@
  * @brief Workspace-owned immutable prefab hierarchy presentation and selection provenance.
  */
 #include "Horo/Prefab/PrefabSceneIdentityRemap.h"
-#include "Horo/Scene/ScenePrefabProjection.h"
+#include "Horo/Scene/ScenePrefabProjectionModel.h"
 
 #include <memory>
 #include <optional>

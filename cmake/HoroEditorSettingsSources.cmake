@@ -1,0 +1,13 @@
+set(_horo_editor_settings_sources
+    cmake/FoundationJsonTargets.cmake
+    cmake/PlatformFileApiPathTarget.cmake
+    cmake/InputPresentationTargets.cmake
+    cmake/InputTargets.cmake
+    platform/code_query/Targets.cmake
+    platform/file_storage/Targets.cmake
+    runtime/networking/PreviewPreferenceTargets.cmake
+    editor/core/workspace/DataBusTargets.cmake
+    editor/localization/Targets.cmake
+    editor/ServiceErrorsTargets.cmake
+    editor/input/Targets.cmake
+    editor/settings/Targets.cmake)

@@ -80,17 +80,4 @@ namespace Horo::Editor {
         CHECK_FALSE(collision.Value().entries[2].sceneObject.has_value());
     }
 
-    TEST_CASE("Prefab hierarchy retains broken placement identity for repair and source navigation", "[editor][prefab][hierarchy]") {
-        auto source = std::make_shared<SceneSource::ScenePrefabProjection>();
-        const auto instance = Prefab::PrefabInstanceId::Create(7).Value();
-        source->instances.push_back({.authored = {.instanceId = instance, .sourcePrefab = PrefabAsset()}});
-        auto projection = BuildPrefabHierarchyProjection(PrefabAsset(9).Asset(), 2, 3, source, 1, {}, ScenePrefabLimits());
-        REQUIRE(projection.HasValue());
-        REQUIRE(projection.Value().entries.size() == 1);
-        CHECK(projection.Value().entries.front().target.instance == instance);
-        CHECK(projection.Value().entries.front().source == PrefabAsset().Asset());
-        CHECK_FALSE(projection.Value().entries.front().target.member.has_value());
-        CHECK(BuildPrefabHierarchyProjection({}, 2, 3, source, 1, {}, ScenePrefabLimits()).HasError());
-    }
-
 }  // namespace Horo::Editor

@@ -21,6 +21,6 @@ if(TARGET HoroAudioSdl3)
         "${monitor_headers}/EditorMicrophoneMonitor.h")
     target_include_directories(HoroEditorMicrophoneMonitorInternal PUBLIC "$<BUILD_INTERFACE:${monitor_headers}>")
     target_link_libraries(HoroEditorMicrophoneMonitorInternal
-        PUBLIC HoroEditorPresentationContracts HoroEngine::AudioApi HoroEngine::Foundation
+        PUBLIC HoroEditorMicrophoneControls HoroEngine::AudioApi HoroEngine::Foundation
         PRIVATE HoroEditorAudioPreviewInternal HoroEngine::AudioSdl3)
 endif()

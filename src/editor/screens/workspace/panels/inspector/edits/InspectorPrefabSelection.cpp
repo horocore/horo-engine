@@ -1,4 +1,6 @@
 #include "Horo/Editor/EditorUiComponents.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "editor/screens/workspace/panels/inspector/InspectorPanel.h"
 

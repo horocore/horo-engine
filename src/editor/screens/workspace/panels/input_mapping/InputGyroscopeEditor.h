@@ -3,7 +3,7 @@
 /** @file InputGyroscopeEditor.h @brief Target-private gyro draft and exclusive modal over the canonical Input profile. */
 #include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/EditorModalHost.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "GyroscopeBindingEditRequest.h"
 
 #include <array>
 

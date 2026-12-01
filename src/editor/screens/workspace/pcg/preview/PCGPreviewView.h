@@ -1,7 +1,8 @@
 #pragma once
 /** @file PCGPreviewView.h @brief Bounded point/output overlay rendering for the registered PCG surface. */
 #include "Horo/Editor/EditorTheme.h"
-#include "Horo/Editor/PCGPreviewSession.h"
+#include "Horo/Editor/PCGPreviewSnapshot.h"
+#include "Horo/Math/SceneMath.h"
 
 namespace Horo::Editor {
     class ILocalizationService;

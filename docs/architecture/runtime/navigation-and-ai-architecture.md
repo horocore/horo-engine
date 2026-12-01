@@ -2872,6 +2872,9 @@ Horo 1.0 standardizes on three complementary decision paradigms:
 #### 2. Hierarchical State Machines (HSM)
 
 - `StateMachineAsset` is the canonical asset family for both flat and hierarchical state topology. HSM is the execution paradigm, not a separate persisted asset type.
+- Consumers that only classify authored AI assets can include `Horo/AI/AiAssetTypes.h`
+  and link `HoroEngine::AISceneModel`. The decision identity, decision codec, and
+  environment query codec headers still expose the existing constants and plan family.
 - Hierarchical states with nested sub-state machines.
 - Explicit entry actions, update actions, and exit actions.
 - Event-triggered and condition-triggered transitions evaluated against blackboard state.

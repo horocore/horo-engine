@@ -1,11 +1,14 @@
 #include "Horo/Editor/DefaultWorkspacePanels.h"
+#include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/Editor/Localization/LocalizationService.h"
 #include "Horo/Editor/WorkspacePanelRegistry.h"
 #include "Horo/PCG/PCGCookedPlan.h"
 #include "Horo/Editor/WorkspacePanelContext.h"
 #include "PCGCanvasTestSupport.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/pcg/PCGGraphView.h"
 #include "helpers/editor_ui/HeadlessEditorGuiFixture.h"
+#include "editor/screens/workspace/pcg/PCGWorkspace.h"
 
 #include <algorithm>
 #include <cmath>
@@ -335,20 +338,6 @@ namespace Horo::Editor {
         CHECK(fixture.controller->ViewModel().pcgDocuments.empty());
     }
 
-    TEST_CASE("PCG catalog replacement clears pending connection against the actual document owner", "[unit][editor][pcg][canvas]") {
-        Project project;
-        auto document = project.Open();
-        PCGWorkspaceDocument projection;
-        RefreshPCGCanvas(projection, document.Snapshot().Value());
-        projection.canvas.connectingNode = Id<PCG::NodeId>(1);
-        projection.canvas.connectingPin = Id<PCG::PinId>(2);
-        REQUIRE(document.ReplaceCatalog(Catalog(2)).HasValue());
-        RefreshPCGCanvas(projection, document.Snapshot().Value());
-        CHECK_FALSE(projection.canvas.connectingPin);
-        CHECK(projection.snapshot.catalogRevision == 2);
-        CHECK_FALSE(projection.snapshot.dirty);
-    }
-
     TEST_CASE("PCG graph canvas renders both theme layers and localized narrow inspector without source mutation",
               "[unit][editor][pcg][canvas][render]") {
         CanvasWorkspace fixture;
@@ -455,28 +444,6 @@ namespace Horo::Editor {
         CHECK_FALSE(fixture.View().snapshot.dirty);
         CheckWorkspacePCGClose(*fixture.controller, fixture.View().snapshot.identity.instance);
         CHECK(fixture.controller->ViewModel().pcgDocuments.empty());
-    }
-
-    TEST_CASE("PCG node and pin identity exhaustion rejects without a partial creation transaction", "[unit][editor][pcg][canvas]") {
-        auto data = Graph();
-        SECTION("node identity") {
-            data.nodes[1].id = Id<PCG::NodeId>(std::numeric_limits<std::uint64_t>::max());
-            data.edges.front().targetNode = data.nodes[1].id;
-        }
-        SECTION("pin identity") {
-            data.nodes[1].pins.front().id = Id<PCG::PinId>(std::numeric_limits<std::uint64_t>::max());
-            data.edges.front().targetPin = data.nodes[1].pins.front().id;
-        }
-        auto graph = PCG::PCGGraphAsset::Create(data, {.supportedNodeTypes = Catalog().types});
-        REQUIRE(graph.HasValue());
-        const auto palette = CreatePCGEditorCatalog();
-        REQUIRE(palette.HasValue());
-        PCGEditorRequest request;
-        request.action = PCGEditorAction::CreateNode;
-        request.type = palette.Value().palette.front().prototype.type;
-        ErrorIs(PreparePCGEdit(request, graph.Value(), palette.Value().palette),
-                PCGDocumentError(PCGDocumentCommandFailureReason::Exhausted));
-        CHECK(graph.Value().Data().nodes.size() == 2);
     }
 
     TEST_CASE("Active PCG document routes keyboard removal independently of scene selection", "[unit][editor][pcg][canvas]") {

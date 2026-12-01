@@ -1117,6 +1117,16 @@ device-loss recovery authority.
 
 ## Source-authoring palettes and tools (TRF-006.5 / TRF-006.6)
 
+The standalone `terrain-authoring` build profile builds the terrain API,
+source codecs, importer, and document without the graphics host. Import uses
+the asset identity contract. Asset publication and renderer integration stay
+with their composing hosts.
+
+The `terrain-cook` profile builds the portable tile, source artifact, foliage,
+and manifest producers. Foliage placement and clustering have their own
+target, which the manifest consumes. Foliage tests can run without building the
+tile and manifest producers.
+
 The workspace edits one `TerrainAuthoringDocument` through its owning
 `TerrainDocumentHost`. The graphical Editor and headless terrain tests share
 the document host and brush targets declared in the terrain workspace

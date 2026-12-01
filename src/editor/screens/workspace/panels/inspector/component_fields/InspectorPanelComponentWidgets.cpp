@@ -1,4 +1,6 @@
 #include "definitions/scene/CameraFields.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "definitions/scene/LightFields.h"
 #include "definitions/physics/TriggerVolumeFields.h"
 #include "editor/screens/workspace/panels/inspector/InspectorPanelInternal.h"
@@ -36,7 +38,7 @@ namespace Horo::Editor {
         }
         if (object.components.characterController) {
             if (const auto edit = DrawCharacterWidgets(context);
-                !TryAdoptComponentRemoval(edit, object, command, ComponentType::CharacterController))
+                !TryAdoptComponentRemoval(edit.removeRequested, object, command, ComponentType::CharacterController))
                 AdoptCommand(command, m_editSession.ApplyCharacterEdit(edit, object, command.command == EditorWorkspaceViewCommand::None));
             DrawValidationMessageIfInvalid(m_editSession.IsCharacterValid(),
                                            InspectorPanel::kTextScope.Text(context.localization, "inspector.character.invalid"),

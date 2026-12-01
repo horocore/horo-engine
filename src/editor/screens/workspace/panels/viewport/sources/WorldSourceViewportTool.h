@@ -6,6 +6,7 @@
 #include <imgui.h>
 
 namespace Horo::Editor {
+    struct EditorWorkspaceViewCommandData;
     /** @brief Transient viewport gesture/popup only; publication and history belong to the composed world owner. */
     class WorldSourceViewportTool final {
     public:

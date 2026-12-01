@@ -1,6 +1,8 @@
 #pragma once
 
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/core/document/EditorDocumentRevision.h"
+#include "editor/core/project_model/SceneObjectPresentation.h"
+#include "editor/core/project_model/SceneObjectPreview.h"
 
 #include <array>
 #include <optional>
@@ -9,6 +11,8 @@
 #include <vector>
 
 namespace Horo::Editor {
+    struct EditorWorkspaceViewCommandData;
+    struct SceneObjectTransformUpdate;
     /** @brief Per-axis mixed-value state projected from the selected object set. */
     struct InspectorTransformMixedValues {
         std::array<bool, 3> position{};

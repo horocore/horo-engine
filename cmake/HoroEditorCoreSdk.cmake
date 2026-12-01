@@ -37,6 +37,8 @@ function(horo_install_editor_core_sdk)
     set_target_properties(HoroEditorScenePersistence PROPERTIES EXPORT_NAME ScenePersistence)
     set_target_properties(HoroEditorDocumentRecovery PROPERTIES EXPORT_NAME DocumentRecovery)
     set_target_properties(HoroEditorSourceDocuments PROPERTIES EXPORT_NAME SourceDocuments)
+    set_target_properties(HoroEditorSourceSnapshots PROPERTIES EXPORT_NAME SourceSnapshots)
+    set_target_properties(HoroEditorSourceInteraction PROPERTIES EXPORT_NAME SourceInteraction)
     set_target_properties(HoroEditorChangeProposals PROPERTIES EXPORT_NAME ChangeProposals)
     set_target_properties(HoroWorkspaceCommandContracts PROPERTIES EXPORT_NAME WorkspaceCommandContracts)
 

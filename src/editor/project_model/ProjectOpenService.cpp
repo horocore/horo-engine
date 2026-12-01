@@ -1,4 +1,5 @@
 #include "Horo/Editor/ProjectOpenService.h"
+#include "Horo/Assets/AssetSourcePublication.h"
 
 #include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Application/ProjectCompatibility.h"

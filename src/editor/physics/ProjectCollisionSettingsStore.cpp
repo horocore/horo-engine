@@ -1,4 +1,5 @@
 #include "Horo/Editor/ProjectCollisionSettingsStore.h"
+#include "Horo/Assets/AssetSourcePublication.h"
 
 #include "Horo/Editor/ProjectMutation.h"
 #include "review/CollisionSourceInventory.h"

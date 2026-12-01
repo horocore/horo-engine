@@ -136,5 +136,13 @@ get_property(links GLOBAL PROPERTY HORO_GUI_LIVE_LINKS)
 file(GENERATE OUTPUT "${HORO_GUI_LIVE_DIR}/GuiModules.cpp" CONTENT
     "#include \"GuiRuntimeBridge.h\"\n${declarations}\nvoid Horo::Editor::Development::LinkGuiModules() {\n${links}}\n")
 target_sources(HoroGuiLiveAdaptersInternal PRIVATE "${HORO_GUI_LIVE_DIR}/GuiModules.cpp")
+
+# RCC++ compiles the registered owners together. Carry their real include
+# roots into the development compiler without changing any target's visibility.
+get_target_property(live_owners HoroGui HORO_GUI_LIVE_SOURCE_OWNERS)
+set(live_include_directories "")
+foreach(owner IN LISTS live_owners)
+    list(APPEND live_include_directories "$<TARGET_GENEX_EVAL:${owner},$<TARGET_PROPERTY:${owner},INCLUDE_DIRECTORIES>>")
+endforeach()
 file(GENERATE OUTPUT "${HORO_GUI_LIVE_DIR}/includes.txt" CONTENT
-    "$<JOIN:$<TARGET_PROPERTY:HoroGui,INCLUDE_DIRECTORIES>,\n>\n${HORO_RCCPP_ROOT}/RuntimeCompiler\n${HORO_RCCPP_ROOT}/RuntimeObjectSystem\n")
+    "$<JOIN:$<REMOVE_DUPLICATES:${live_include_directories}>,\n>\n${HORO_RCCPP_ROOT}/RuntimeCompiler\n${HORO_RCCPP_ROOT}/RuntimeObjectSystem\n")

@@ -1,4 +1,5 @@
 #include "../docking/WorkspacePathText.h"
+#include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "Horo/Prefab/PrefabErrors.h"

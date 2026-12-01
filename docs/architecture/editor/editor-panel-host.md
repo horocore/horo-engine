@@ -34,6 +34,30 @@ The editor workspace shown in the screenshots is structured as:
 
 Each visible region has a clear architectural owner.
 
+Workspace views read `EditorWorkspaceViewModel.h` for current presentation.
+Command producers such as asset drag and drop and source review include
+`EditorWorkspaceViewCommandData.h` for their typed requests. A declaration
+that only receives or returns a command can forward-declare the command type.
+Both workspace contracts use detached Scene identity and revision types.
+The controller includes the authoritative Scene document where it owns that
+state. Presentation features that validate an authored value include its
+validation contract directly.
+AI document actions derived from a view snapshot use
+`WorkspaceAiDocumentCommands.h`. The presentation model carries source code
+action intent through `SourceCodeActionIntent.h`.
+Physics Inspector drafts use the detached request in `PhysicsInspectorRequest.h`.
+The Inspector contribution view passes a borrowed snapshot of authoring objects,
+behavior schemas, approvals and revisions to
+`HoroEditorInspectorContributionProjectionInternal`. This target validates and
+caches contributed fields. The workspace adapter handles the full view model,
+then the GUI prepares geometry, draws controls and emits typed edits.
+The Game panel adapts the current Play state and texture availability to
+`HoroEditorGameViewportPresentationInternal`. That target owns frame admission,
+placeholder selection and framebuffer extent conversion. The panel queries
+the bound renderer when needed, translates placeholders and draws the image.
+The isolated Editor viewport profile can build and test the frame policy without
+the GUI, a renderer backend or an XR runtime.
+
 ## Top-Level Owners
 
 ```text
@@ -839,6 +863,12 @@ pointer is captured. Releasing the pointer submits one transform command through
 `EditorHistory`; cancelling restores the committed document snapshot. Preview
 frames increment viewport revision but do not increment document revision,
 publish document-change events, dirty the scene, or create undo entries.
+The viewport projects the selected transform target and collider state into
+frame-local values before routing input. The transform controller emits a
+detached preview, commit, or cancel intent. The viewport converts that intent
+to the existing workspace dispatch command. The collider uses the same
+controller with a frame-local pivot. Test the controller in isolation with
+`python3 scripts/dev.py test --module editor-viewport-markers --suite HoroTransformGizmoControllerTests`.
 Linear move and scale axes whose direction is nearly parallel to the camera view
 use a colored end-on ring around the hub. Their perspective projection has no
 stable screen-space arrow direction. Dragging this ring uses vertical pointer
@@ -926,8 +956,9 @@ Viewport implementation responsibilities are split by lifetime and authority:
   navigation sessions and emits typed workspace commands;
 - `ViewportInteractionCapture` owns routed pointer-capture tokens and guarantees
   deterministic cancellation before panel detachment;
-- `ViewportNavigationController` maps input snapshots to camera, focus, and
-  picking commands without mutating viewport state;
+- `ViewportNavigationController` takes the camera, editor settings, selection
+  bounds availability, and routed input. It returns a camera, focus, or picking
+  intent for `ViewportInteractionController` to translate into a workspace command;
 - `TransformGizmoGeometry` owns screen projection, handle drawing, and hit
   testing;
 - `TransformGizmoController` owns only pointer-derived transient drag state and

@@ -1,4 +1,5 @@
 #include "Horo/Foundation/Platform.h"
+#include "Horo/Editor/DocumentRecoveryService.h"
 #include "UiInspectorDraft.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 

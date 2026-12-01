@@ -1,4 +1,5 @@
 #include "Horo/Editor/EditorConfiguration.h"
+#include "Horo/Editor/EditorUiComponents.h"
 #include "SettingsModalInternal.h"
 
 #include <algorithm>

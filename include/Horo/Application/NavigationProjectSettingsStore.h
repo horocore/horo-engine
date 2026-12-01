@@ -3,11 +3,16 @@
  * @brief Explicit host-owned per-file durable publication of navigation project policy.
  */
 #include "Horo/Application/NavigationProjectSettings.h"
-#include "Horo/Assets/AssetSourcePublication.h"
-#include "Horo/Foundation/Platform.h"
+#include "Horo/Assets/AssetSourceTypes.h"
+#include "Horo/Foundation/Result.h"
 
 #include <filesystem>
 #include <memory>
+#include <optional>
+
+namespace Horo {
+    class DurableFileSystem;
+}
 
 namespace Horo::Application {
     /** @brief Owned policy plus exact file bytes used for external-conflict admission. */

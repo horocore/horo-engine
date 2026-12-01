@@ -1,4 +1,5 @@
 #include "SettingsModalInternal.h"
+#include "Horo/Editor/EditorUiComponents.h"
 
 #include <charconv>
 #include <format>

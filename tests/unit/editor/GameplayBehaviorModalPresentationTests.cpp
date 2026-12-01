@@ -1,7 +1,9 @@
-#include "Horo/Editor/EditorUiComponents.h"
+#include "editor/widgets/controls/EditorUiFormRows.h"
+#include "Horo/Editor/EditorUiLayout.h"
 #include "Horo/Foundation/Paths.h"
 #include "editor/modals/gameplay_behavior/GameplayBehaviorFilenameModal.h"
 #include "helpers/editor_ui/HeadlessEditorGuiFixture.h"
+#include "helpers/editor_ui/ComponentImGuiFixture.h"
 #include "support/OwnedTestDirectory.h"
 
 #include <catch2/catch_approx.hpp>
@@ -13,6 +15,14 @@
 #include <string_view>
 
 namespace {
+    /** @brief Uses product labels instead of missing-message placeholders for interaction geometry. */
+    void UseBehaviorLocale(Horo::Editor::Tests::EditorGuiContextFixture &gui, const std::string_view locale) {
+        REQUIRE(gui.localization.LoadCatalogFile(std::filesystem::path{HORO_PROJECT_SOURCE_DIR} / "assets/localization/editor" /
+                                                 (std::string{locale} + ".json")));
+        REQUIRE(gui.localization.Prepare(Horo::Editor::LocaleTag{std::string{locale}}));
+        REQUIRE(gui.localization.ActivatePrepared());
+    }
+
     /** @brief Serializes the expected picker path as UTF-8 test text. */
     std::string Utf8Path(const std::filesystem::path &path) {
         const auto encoded = path.u8string();
@@ -29,6 +39,101 @@ namespace {
     }
 }  // namespace
 
+TEST_CASE("Shared suffix row keeps the text field and suffix within wide and narrow bounds", "[unit][editor][gui][behavior]") {
+    using namespace Horo::Editor;
+    Tests::ImGuiTestContext gui{{640, 480}};
+    const float hostWidth = GENERATE(52.0F, 140.0F, 280.0F);
+    std::string name = "Behavior";
+    ImVec2 origin{};
+    float contentRight = 0.0F;
+    const auto draw = [&] {
+        ImGui::SetNextWindowSize({540.0F, 360.0F}, ImGuiCond_Always);
+        ImGui::Begin("Suffix row test");
+        {
+            const Ui::ScopedContentRegion host({.id = "suffix_host", .size = {hostWidth, 190.0F}});
+            origin = ImGui::GetCursorScreenPos();
+            contentRight = origin.x + ImGui::GetContentRegionAvail().x;
+            static_cast<void>(Ui::InputTextWithSuffix({.id = "##name", .suffixId = "suffix_test_label", .suffix = ".horoasset"},
+                                                      name, 64, gui.fonts));
+        }
+        ImGui::End();
+    };
+    Tests::RenderImGuiFrame(draw);
+    Tests::RenderImGuiFrame(draw);
+
+    const auto *suffix = FindModalChild("suffix_test_label");
+    REQUIRE(suffix != nullptr);
+    CHECK(suffix->Pos.x + suffix->Size.x <= contentRight + 1.0F);
+    if (hostWidth < 200.0F) {
+        CHECK(suffix->Pos.x == Catch::Approx(origin.x));
+        CHECK(suffix->Pos.y > origin.y);
+    } else {
+        CHECK(suffix->Pos.x > origin.x);
+        CHECK(suffix->Pos.y == Catch::Approx(origin.y));
+    }
+    if (hostWidth == 52.0F)
+        CHECK(suffix->ContentSize.y > Theme::TextPx::Body());
+}
+
+TEST_CASE("Shared read-only field keeps its action usable in wide and stacked layouts", "[unit][editor][gui][behavior]") {
+    using namespace Horo::Editor;
+    Tests::ImGuiTestContext gui{{640, 480}};
+    const bool narrow = GENERATE(false, true);
+    const bool enabled = GENERATE(false, true);
+    const float hostWidth = narrow ? 125.0F : 280.0F;
+    int clicks = 0;
+    const auto draw = [&] {
+        ImGui::SetNextWindowPos({0, 0}, ImGuiCond_Always);
+        ImGui::SetNextWindowSize({540.0F, 360.0F}, ImGuiCond_Always);
+        ImGui::Begin("Action row test");
+        {
+            const Ui::ScopedContentRegion host({.id = "action_host", .size = {hostWidth, 190.0F}});
+            if (Ui::ReadOnlyTextWithAction({.id = "action_test_path", .text = "assets / scripts",
+                                            .actionLabel = "Browse##action", .actionEnabled = enabled},
+                                           gui.fonts))
+                ++clicks;
+        }
+        ImGui::End();
+    };
+    Tests::RenderImGuiFrame(draw);
+    Tests::RenderImGuiFrame(draw);
+
+    const auto *path = FindModalChild("action_test_path");
+    REQUIRE(path != nullptr);
+    const auto &metrics = DesignSystem::MetricsFor(Theme::GetActiveTokens(), Ui::ComponentSize::Medium);
+    const float x = narrow ? path->Pos.x : path->Pos.x + path->Size.x + Ui::ScaledLayoutValue(10.0F);
+    const float y = narrow ? path->Pos.y + path->Size.y + ImGui::GetStyle().ItemSpacing.y : path->Pos.y;
+    gui.io->AddMousePosEvent(x + 6.0F, y + metrics.minimumHeight * 0.5F);
+    gui.io->AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    Tests::RenderImGuiFrame(draw);
+    gui.io->AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    Tests::RenderImGuiFrame(draw);
+    CHECK(clicks == (enabled ? 1 : 0));
+}
+
+TEST_CASE("Shared end-aligned button stays within the available footer width", "[unit][editor][gui][behavior]") {
+    using namespace Horo::Editor;
+    Tests::ImGuiTestContext gui{{640, 480}};
+    const float hostWidth = GENERATE(80.0F, 360.0F);
+    const auto draw = [&] {
+        ImGui::SetNextWindowSize({540.0F, 360.0F}, ImGuiCond_Always);
+        ImGui::Begin("Action alignment test");
+        {
+            const Ui::ScopedContentRegion host({.id = "alignment_host", .size = {hostWidth, 120.0F}});
+            const float left = ImGui::GetCursorScreenPos().x;
+            const float right = left + ImGui::GetContentRegionAvail().x;
+            static_cast<void>(Ui::EndAlignedButton({.label = "Create gameplay behavior", .font = gui.fonts.sans}));
+            CHECK(ImGui::GetItemRectMin().x >= left - 1.0F);
+            CHECK(ImGui::GetItemRectMax().x == Catch::Approx(right).margin(1.0F));
+            if (hostWidth == 360.0F)
+                CHECK(ImGui::GetItemRectMin().x > left);
+        }
+        ImGui::End();
+    };
+    Tests::RenderImGuiFrame(draw);
+    Tests::RenderImGuiFrame(draw);
+}
+
 TEST_CASE("Behavior folder picker starts at its destination or project root without changing cancelled requests",
           "[unit][editor][gui][behavior]") {
     using namespace Horo::Editor;
@@ -38,6 +143,7 @@ TEST_CASE("Behavior folder picker starts at its destination or project root with
     std::filesystem::create_directories(project / "assets");
     const auto destination = project / (destinationExists ? "assets" : "missing-behavior-picker-directory");
     Tests::EditorGuiContextFixture gui;
+    UseBehaviorLocale(gui, "en-US");
     unsigned browsed{};
     GameplayBehaviorFilenameModal modal{gui.context,
                                         GameplayBehaviorKind::Lua,
@@ -82,6 +188,7 @@ TEST_CASE("Behavior folder picker retains selected Unicode native destinations",
     const auto chosen = scripts / std::filesystem::path{u8"\u56fe behaviors"};
     std::filesystem::create_directories(chosen);
     Tests::EditorGuiContextFixture gui;
+    UseBehaviorLocale(gui, "en-US");
     unsigned browsed{};
     GameplayBehaviorFilenameModal modal{gui.context,
                                         GameplayBehaviorKind::Lua,
@@ -123,10 +230,7 @@ TEST_CASE("Gameplay behavior form keeps validation below an equal-height filenam
     const bool validName = GENERATE(true, false);
     const float viewportWidth = GENERATE(688.0F, 520.0F);
     Tests::EditorGuiContextFixture gui{{viewportWidth, 660.0F}};
-    REQUIRE(gui.localization.LoadCatalogFile(std::filesystem::path{HORO_PROJECT_SOURCE_DIR} / "assets/localization/editor" /
-                                             (std::string{locale} + ".json")));
-    REQUIRE(gui.localization.Prepare(LocaleTag{locale}));
-    REQUIRE(gui.localization.ActivatePrepared());
+    UseBehaviorLocale(gui, locale);
     const auto project = std::filesystem::temp_directory_path() / "horo-behavior-presentation";
     GameplayBehaviorFilenameModal
         modal{gui.context, kind, (project / "Assets/Scripts").string(), validName ? "NewBehavior" : "bad/name", project, {}, {}};

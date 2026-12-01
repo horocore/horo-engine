@@ -1,4 +1,5 @@
 #include "Horo/Editor/EditorUiComponents.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "UiCanvasDocumentView.h"
 #include "editor/screens/workspace/panels/inspector/ui_canvas/UiCanvasInspectorPanel.h"

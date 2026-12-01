@@ -5,6 +5,16 @@
 #include "editor/screens/workspace/panels/inspector/physics/editing/PhysicsInspectorSession.h"
 
 namespace Horo::Editor {
+    struct EditorWorkspaceViewCommandData;
+
+    /** @brief Projects current scene and draft state into the component registry's availability inputs.
+     * @param object Selected scene object whose behavior list is borrowed.
+     * @param physics Current detached physics draft. @param physicsEditable Whether physics edits are allowed.
+     * @param hasProject Whether a workspace project is open. @param canIssueCommand Whether another action reserved the command.
+     * @return Menu state for this draw, valid while the selected object's behavior list stays unchanged. */
+    [[nodiscard]] AddComponentContext MakeAddComponentContext(const SceneObject &object, const PhysicsInspectorDraft &physics,
+                                                              bool physicsEditable, bool hasProject, bool canIssueCommand = true);
+
     /** @brief Draws current registered categories and entries; invokes no source/draft mutations.
      * @param registry Successfully synchronized catalog. @param state Current selection and draft.
      * @param context Borrowed presentation services. @return Selected allowed intent or no selection. */

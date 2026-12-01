@@ -5,7 +5,7 @@
 namespace Horo::Editor::AddComponentDefinitions {
     /** @brief Reads only current selection and detached draft availability. */
     inline bool CanAddCharacterController(const AddComponentContext &context) noexcept {
-        return context.physicsEditable && !context.object.components.characterController;
+        return context.physicsEditable && !context.hasCharacterController;
     }
 
     /** @brief Inert label/category/action mapping for CharacterController. */

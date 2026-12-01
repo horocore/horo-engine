@@ -10,13 +10,13 @@
 #include "EditorLocalAgentPanel.h"
 #include "EditorMcpCommandPanel.h"
 #include "EditorMcpWorkspaceHost.h"
-#include "GeneratedSourceRevision.h"
 #include "Horo/AI/EnvironmentQueryGenerators.h"
 #include "Horo/Accessibility/VisualAccessibility.h"
 #include "Horo/Accessibility/VisualSafety.h"
 #include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Editor/XRSimulatorModel.h"
 #include "Horo/Platform/NativeProjectIoOwners.h"
+#include "ProductSourceRevision.h"
 #include "SimulatorPlayHost.h"
 #include "SimulatorProjectArtifacts.h"
 #if defined(HORO_HAS_RENDER_METAL) || defined(HORO_HAS_RENDER_VULKAN)
@@ -661,6 +661,7 @@ namespace Horo::Editor {
 
         /** @brief Composes the editor's single local logging, metrics and profiler runtime. */
         [[nodiscard]] std::unique_ptr<Application::HostObservabilitySession> InitializeEditorObservability() {
+            const char *sourceRevision = Application::Internal::ProductSourceRevision();
             Application::HostObservabilityConfiguration hostConfiguration{.logging = {.logDirectory = "~/.horo/logs",
                                                                                       .baseName = "horo-editor",
                                                                                       .hostName = "HoroEditor",
@@ -669,7 +670,7 @@ namespace Horo::Editor {
                                                                           .identity = {.processRole = "editor",
                                                                                        .engineVersion = HORO_ENGINE_VERSION_STRING,
                                                                                        .buildConfiguration = HORO_BUILD_CONFIGURATION,
-                                                                                       .sourceRevision = HORO_SOURCE_REVISION}};
+                                                                                       .sourceRevision = sourceRevision}};
             hostConfiguration.summaries.push_back(&Runtime::SummarizeSaveTelemetry);
             hostConfiguration.summaryOnlyNamespaces.emplace_back(Runtime::SaveTelemetryDiagnosticNamespace);
             hostConfiguration.summaryOnlyNamespaces.emplace_back(Runtime::SaveDiagnosticErrorDomain);

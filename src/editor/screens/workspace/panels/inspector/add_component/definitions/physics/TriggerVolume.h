@@ -5,7 +5,7 @@
 namespace Horo::Editor::AddComponentDefinitions {
     /** @brief Reads only current selection and detached draft availability. */
     inline bool CanAddTriggerVolume(const AddComponentContext &context) noexcept {
-        return !context.object.components.triggerVolume;
+        return !context.hasTriggerVolume;
     }
 
     /** @brief Inert label/category/action mapping for TriggerVolume. */

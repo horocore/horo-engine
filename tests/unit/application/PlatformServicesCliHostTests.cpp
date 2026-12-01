@@ -1,4 +1,5 @@
 #include "../../support/NativePublicationFiles.h"
+#include "Horo/Assets/AssetSourcePublication.h"
 #include "../../support/project/PlatformServicesMigrationFixture.h"
 #include "CliHostErrorTranslation.h"
 #include "Horo/Foundation/Platform.h"

@@ -1,12 +1,31 @@
 #include "editor/screens/workspace/panels/world_composition/WorldCompositionTab.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 
+#include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/docking/DefaultWorkspacePanelFactories.h"
 #include "editor/screens/workspace/world/WorldLayerOutliner.h"
 
 #include <array>
+#include <utility>
 
 namespace Horo::Editor {
+    /** @copydoc RouteWorldLayerOutlinerIntent */
+    void RouteWorldLayerOutlinerIntent(WorldLayerIntent intent, EditorWorkspaceViewCommandData &command) {
+        using enum WorldLayerAction;
+        if (intent.action == None)
+            return;
+        command.command =
+            intent.action == Create ? EditorWorkspaceViewCommand::OpenCreateWorldLayer : EditorWorkspaceViewCommand::WorldLayerAuthoring;
+        command.worldLayerIntent = std::move(intent);
+    }
+
+    /** @copydoc CreateWorldCompositionPanel */
+    std::shared_ptr<IWorkspacePanel> CreateWorldCompositionPanel() {
+        return std::make_shared<WorldCompositionTab>();
+    }
+
     /** @copydoc WorldCompositionTab::OnDetach */
     void WorldCompositionTab::OnDetach() {
         source_.reset();

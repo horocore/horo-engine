@@ -6,7 +6,10 @@ include(HoroDependencyDirection)
 function(horo_verify_editor_scene_document_boundary root)
     horo_collect_linked_targets(targets "${root}")
     foreach(target IN LISTS targets)
-        if(target MATCHES "^Horo(Render.*|RuntimeScene.*|RuntimeUi(Core)?|WorldStreaming|Gui|Editor|EditorModel|EditorServices)$"
+        if(target MATCHES "^Horo(Editor(DesignSystem|ControlMetadataInternal|Gui.*|PresentationContracts|ModalHost|GlobalDock.*|SequenceTimeline)|ThirdPartyImGui.*)$")
+            message(FATAL_ERROR "Editor scene document dependency violation: ${root} reaches UI target ${target}")
+        elseif(target IN_LIST ARGN
+                OR target MATCHES "^Horo(Render.*|RuntimeScene.*|RuntimeUi(Core)?|WorldStreaming|Gui|Editor|EditorModel|EditorServices)$"
                 OR target MATCHES "^Horo(AI|AISceneIntegration|GameplayApi|GameplayRuntime|NetworkApi|NetworkRuntime|Application|Security|Assets|ThirdPartyUfbx|AudioApi|NavigationApi)$"
                 OR target MATCHES "^Horo(CliHost|Mcp.*|Platform|PrimitiveMesh|XR.*)$"
                 OR target STREQUAL "horo-engine" OR target STREQUAL "mbedcrypto")
@@ -22,6 +25,8 @@ function(horo_configure_editor_core_build)
         HoroEditorSceneDocument
         HoroEditorScenePersistence
         HoroEditorDocumentRecovery
+        HoroEditorSourceSnapshots
+        HoroEditorSourceInteraction
         HoroEditorSourceDocuments
         HoroEditorChangeProposals
         HoroEditorNavigationSettingsWorkflow
@@ -37,7 +42,7 @@ function(horo_configure_editor_core_build)
         endif()
         horo_verify_editor_scene_document_boundary("${target}")
     endforeach()
-    horo_verify_editor_scene_document_boundary(HoroEditorPrefabHierarchy)
+    horo_verify_editor_scene_document_boundary(HoroEditorPrefabHierarchy HoroScenePrefabProjection HoroSceneSource)
     add_custom_target(HoroEditorCore DEPENDS ${core_targets} HoroEditorPrefabHierarchy)
     if(HORO_INSTALL_EDITOR_CORE_SDK)
         include(HoroEditorCoreSdk)
@@ -58,7 +63,7 @@ function(horo_verify_editor_render_extraction_boundary)
 
     horo_collect_linked_targets(targets HoroEditorRenderExtraction)
     set(product_targets
-        HoroAI HoroGameplayApi HoroNetworkApi HoroRuntimeUi HoroRuntimeUiCore
+        HoroAI HoroGameplayApi HoroNetworkApi HoroNetworkPreviewPreferences HoroRuntimeUi HoroRuntimeUiCore
         HoroAudioApi HoroAudioSceneExtraction HoroNavigationApi
         HoroWorldStreaming HoroWorldRenderOrigin HoroSceneModel HoroRenderGraphInspection HoroShaderCompilation
         HoroSaveAutomation HoroSaveInteraction HoroSaveTestCompositions HoroAssets HoroThirdPartyUfbx)

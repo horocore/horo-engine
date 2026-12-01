@@ -1,4 +1,5 @@
 #include "editor/screens/workspace/panels/input_mapping/InputMappingPanel.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 
 #include "Horo/Application/ProjectCompatibility.h"
 #include "Horo/Editor/EditorSettingsStore.h"

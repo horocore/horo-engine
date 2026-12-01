@@ -1,9 +1,20 @@
 #pragma once
 /** @file PCGGraphDocumentService.h @brief Workspace-owned graph sessions, source publication and shared recovery lifecycle. */
-#include "Horo/Editor/DocumentRecoveryService.h"
-#include "Horo/Editor/PCGGraphDocument.h"
+#include "Horo/Editor/DocumentRecoveryRecord.h"
+#include "Horo/Editor/PCGDocumentTypes.h"
+
+#include <filesystem>
+#include <memory>
+#include <optional>
+#include <vector>
+
+namespace Horo {
+    class DurableFileSystem;
+}
 
 namespace Horo::Editor {
+    class ProjectMutationCoordinator;
+
     /** @brief Read-only recovery candidate; accepting it requires a separate exact live command fence. */
     struct PCGRecoveryCandidate final {
         DocumentRecoveryRecord record;

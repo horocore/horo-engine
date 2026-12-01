@@ -1,5 +1,6 @@
 #pragma once
 #include "Horo/Assets/NavMeshAssetType.h"
+#include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/Editor/NavigationProjectSettingsSession.h"
 #include "Horo/Scene/SceneSource.h"
 

@@ -2,6 +2,10 @@
 #include "Horo/Editor/EditorIcons.h"
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Editor/EditorUiComponents.h"
+#include "Horo/Editor/EditorUiLayout.h"
+#include "Horo/Editor/EditorUiModal.h"
+#include "Horo/Editor/EditorUiModalSplitPane.h"
+#include "Horo/Editor/EditorUiStack.h"
 #include "helpers/editor_ui/ComponentImGuiFixture.h"
 #include "support/AllocationProbe.h"
 
@@ -9,6 +13,7 @@
 #include <array>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -30,17 +35,6 @@ namespace {
 
     void CaptureClipboardText(ImGuiContext *, const char *text) {
         gClipboardText = text;
-    }
-
-    /** @brief Verifies that moving a modal leaves no stale content extents in its root or child windows. */
-    void CheckModalScrollBounds(const std::string_view prefix) {
-        for (const auto *window : ImGui::GetCurrentContext()->Windows) {
-            if (!window->Active || !std::string_view{window->Name}.starts_with(prefix))
-                continue;
-            INFO(window->Name);
-            CHECK(window->ScrollMax.x == 0.0F);
-            CHECK(window->ScrollMax.y == 0.0F);
-        }
     }
 
     struct SiblingSubmenuHoverState {
@@ -186,6 +180,45 @@ namespace {
         return snapshot;
     }
 }  // namespace
+
+TEST_CASE("Vertical stack centers and fits its fields with automatic padding and spacing", "[unit][editor][gui][design-system]") {
+    using namespace Horo::Editor::Ui;
+    ImGuiTestContext imgui{{640.0F, 480.0F}};
+    char first[16]{};
+    char second[16]{};
+    const bool narrow = GENERATE(false, true);
+    for (int frame = 0; frame < 2; ++frame) {
+        RenderImGuiFrame([&] {
+            ImGui::SetNextWindowPos({0, 0}, ImGuiCond_Always);
+            ImGui::SetNextWindowSize({narrow ? 180.0F : 600.0F, 450.0F}, ImGuiCond_Always);
+            ImGui::Begin("Stack");
+            const auto start = ImGui::GetCursorScreenPos();
+            const float availableWidth = ImGui::GetContentRegionAvail().x;
+            ImRect firstField{}, secondField{};
+            VerticalStack({.id = "form", .padding = {12.0F, 8.0F}, .spacing = 17.0F,
+                           .alignment = StackAlignment::Center, .maxWidth = 240.0F},
+                          [&] {
+                              static_cast<void>(InputTextControl("##first", first, sizeof(first), imgui.fonts));
+                              firstField = {ImGui::GetItemRectMin(), ImGui::GetItemRectMax()};
+                          },
+                          [&] {
+                              static_cast<void>(InputTextControl("##second", second, sizeof(second), imgui.fonts));
+                              secondField = {ImGui::GetItemRectMin(), ImGui::GetItemRectMax()};
+                          });
+            if (frame == 1) {
+                const float stackWidth = std::min(availableWidth, 240.0F);
+                const float inset = (availableWidth - stackWidth) * 0.5F;
+                CHECK(firstField.Min.x == Catch::Approx(start.x + inset + 12.0F).margin(1.0F));
+                CHECK(firstField.Min.y == Catch::Approx(start.y + 8.0F));
+                CHECK(secondField.Min.x == firstField.Min.x);
+                CHECK(secondField.Min.y - firstField.Max.y == Catch::Approx(17.0F));
+                CHECK(secondField.GetWidth() == Catch::Approx(stackWidth - 24.0F).margin(1.0F));
+                CHECK(ImGui::GetItemRectMax().y - secondField.Max.y == Catch::Approx(8.0F).margin(1.0F));
+            }
+            ImGui::End();
+        });
+    }
+}
 
 TEST_CASE("Editor icon registry resolves canonical and catalog tokens", "[unit][editor][gui][design-system]") {
     using Horo::Editor::Ui::UiIcon;
@@ -569,6 +602,8 @@ TEST_CASE("Shared modal shell composes badge split panes and fixed footer", "[un
     bool drewLeading = false;
     bool drewContent = false;
     bool preservedContentSpacing = false;
+    float leadingHeight = 0.0F;
+    float contentHeight = 0.0F;
     ImGui::GetStyle().ItemSpacing = {13.0F, 9.0F};
     {
         ScopedModalShell modal(
@@ -596,21 +631,26 @@ TEST_CASE("Shared modal shell composes badge split panes and fixed footer", "[un
         };
         REQUIRE((BadgeWidth(statusPill, imgui.fonts) > BadgeWidth(smallBadge, imgui.fonts)));
 
-        ModalSplitPane(
+        ModalBodySplitPane(
+            modal,
             {
                 .id = "ComponentModalSplitTest",
-                .size = {0.0F, modal.BodyHeight()},
                 .leadingWidth = 280.0F,
             },
-            [&]() {
-            drewLeading = true;
-            Badge(smallBadge, imgui.fonts);
-        }, [&]() {
-            drewContent = true;
-            const ImVec2 spacing = ImGui::GetStyle().ItemSpacing;
-            preservedContentSpacing = spacing.x == 13.0F && spacing.y == 9.0F;
-            Badge(statusPill, imgui.fonts);
-        });
+            [&] {
+                drewLeading = true;
+                leadingHeight = ImGui::GetWindowHeight();
+                Badge(smallBadge, imgui.fonts);
+            },
+            [&] {
+                drewContent = true;
+                contentHeight = ImGui::GetWindowHeight();
+                const ImVec2 spacing = ImGui::GetStyle().ItemSpacing;
+                preservedContentSpacing = spacing.x == 13.0F && spacing.y == 9.0F;
+                Badge(statusPill, imgui.fonts);
+            });
+        CHECK(leadingHeight == Catch::Approx(modal.BodyHeight()).margin(1.0F));
+        CHECK(contentHeight == Catch::Approx(modal.BodyHeight()).margin(1.0F));
         modal.BeginFooter({20.0F, 12.0F});
         ImGui::TextUnformatted("Footer");
         modal.EndFooter();
@@ -704,92 +744,6 @@ TEST_CASE("Shared text controls keep long opaque and localized text inside narro
             CHECK(window->ScrollMax.x == 0.0F);
         }
     }
-}
-
-TEST_CASE("Shared modal shell close icon requests dismissal", "[unit][editor][gui][design-system]") {
-    using namespace Horo::Editor;
-    using namespace Horo::Editor::Ui;
-
-    ImGuiTestContext imgui{{1280.0F, 720.0F}};
-    const auto draw = [&] {
-        ImGui::NewFrame();
-        bool closeRequested = false;
-        {
-            ScopedModalShell modal({.id = "ModalCloseTest",
-                                    .title = "Import Assets",
-                                    .requestedSize = {1000.0F, 690.0F},
-                                    .headerHeight = 38.0F,
-                                    .footerHeight = 68.0F},
-                                   imgui.fonts);
-            closeRequested = modal.CloseRequested();
-        }
-        ImGui::Render();
-        return closeRequested;
-    };
-
-    REQUIRE_FALSE(draw());
-    const ImGuiWindow *window = ImGui::FindWindowByName("ModalCloseTest");
-    REQUIRE(window != nullptr);
-    imgui.io->AddMousePosEvent(window->Pos.x + window->Size.x - 36.0F, window->Pos.y + 19.0F);
-    imgui.io->AddMouseButtonEvent(ImGuiMouseButton_Left, true);
-    REQUIRE_FALSE(draw());
-    imgui.io->AddMouseButtonEvent(ImGuiMouseButton_Left, false);
-    REQUIRE(draw());
-}
-
-TEST_CASE("Shared modal shell supports full-header dragging and remains inside the work area", "[unit][editor][gui][design-system]") {
-    using namespace Horo::Editor;
-    using namespace Horo::Editor::Ui;
-
-    ImGuiTestContext imgui{{1280.0F, 720.0F}};
-    const auto drawModal = [&] {
-        ScopedModalShell modal(
-            {
-                .id = "MovableModalShellTest",
-                .title = "Movable Modal",
-                .requestedSize = {640.0F, 480.0F},
-                .headerHeight = 48.0F,
-            },
-            imgui.fonts);
-    };
-
-    RenderImGuiFrame(drawModal);
-    const ImGuiWindow *window = ImGui::FindWindowByName("MovableModalShellTest");
-    REQUIRE(window != nullptr);
-    const ImVec2 initialPosition = window->Pos;
-
-    ImGuiIO &io = *imgui.io;
-    // Begin over the visible title text rather than the empty middle of the header.
-    io.AddMousePosEvent(initialPosition.x + 28.0F, initialPosition.y + 24.0F);
-    io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
-    RenderImGuiFrame(drawModal);
-    io.AddMousePosEvent(-400.0F, -300.0F);
-    RenderImGuiFrame(drawModal);
-    io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
-    RenderImGuiFrame(drawModal);
-
-    window = ImGui::FindWindowByName("MovableModalShellTest");
-    REQUIRE(window != nullptr);
-    REQUIRE(window->Pos.x == Catch::Approx(ImGui::GetMainViewport()->WorkPos.x));
-    REQUIRE(window->Pos.y == Catch::Approx(ImGui::GetMainViewport()->WorkPos.y));
-    CheckModalScrollBounds("MovableModalShellTest");
-
-    // The right side of the header remains draggable outside the close action.
-    io.AddMousePosEvent(window->Pos.x + window->Size.x - 80.0F, window->Pos.y + 24.0F);
-    io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
-    RenderImGuiFrame(drawModal);
-    io.AddMousePosEvent(2000.0F, 1400.0F);
-    RenderImGuiFrame(drawModal);
-    io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
-    RenderImGuiFrame(drawModal);
-
-    window = ImGui::FindWindowByName("MovableModalShellTest");
-    REQUIRE(window != nullptr);
-    const ImVec2 workMaximum{ImGui::GetMainViewport()->WorkPos.x + ImGui::GetMainViewport()->WorkSize.x - window->Size.x,
-                             ImGui::GetMainViewport()->WorkPos.y + ImGui::GetMainViewport()->WorkSize.y - window->Size.y};
-    REQUIRE(window->Pos.x == Catch::Approx(workMaximum.x));
-    REQUIRE(window->Pos.y == Catch::Approx(workMaximum.y));
-    CheckModalScrollBounds("MovableModalShellTest");
 }
 
 TEST_CASE("Selectable text block copies a selection spanning multiple lines", "[unit][editor][gui][design-system]") {

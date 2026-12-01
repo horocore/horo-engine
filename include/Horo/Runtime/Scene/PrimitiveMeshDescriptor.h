@@ -6,7 +6,7 @@
  */
 
 #include "Horo/Foundation/Result.h"
-#include "Horo/Math/SceneMath.h"
+#include "Horo/Math/SceneVector.h"
 #include "Horo/Runtime/Scene/PrimitiveCatalog.h"
 
 #include <cstdint>

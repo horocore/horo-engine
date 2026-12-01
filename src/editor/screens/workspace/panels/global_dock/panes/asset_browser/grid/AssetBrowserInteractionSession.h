@@ -1,16 +1,22 @@
 #pragma once
 
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "Horo/AI/EnvironmentQuerySchema.h"
+#include "editor/screens/workspace/ai/AiAssetCreationRequests.h"
 #include "editor/screens/workspace/ai/decisions/panels/DecisionTaskPalette.h"
 #include "AssetBrowserBrowseState.h"
 
 #include <array>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace Horo::Editor {
+    enum class ContentBrowserTransferMode : std::uint8_t;
+    enum class EditorWorkspaceViewCommand;
+    struct EditorWorkspaceViewCommandData;
+
     /** @brief Asset Browser layout selected by the grid/list switch. */
     enum class AssetBrowserViewMode : std::uint8_t {
         Grid,

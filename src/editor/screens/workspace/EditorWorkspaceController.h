@@ -17,6 +17,7 @@
 #include "Horo/Editor/NotificationService.h"
 #include "Horo/Editor/PCGGraphDocumentService.h"
 #include "Horo/Editor/PrefabProjectSettingsSession.h"
+#include "Horo/Editor/SourceFileOpenService.h"
 #include "Horo/Editor/SemanticDocumentHistory.h"
 #include "Horo/Editor/UiCanvasDocument.h"
 #include "Horo/Editor/UiInspectorResources.h"
@@ -25,6 +26,7 @@
 #include "ai/queries/preview/EnvironmentQueryPreviewNavigation.h"
 #include "editor/document/EditorAssetMeshCache.h"
 #include "editor/document/EditorViewportSceneExtractor.h"
+#include "editor/core/document/SceneDocument.h"
 #include "editor/core/document/SceneDocumentComparison.h"
 #include "editor/core/document/SceneDocumentPersistence.h"
 #include "editor/core/document/SceneFileWatchService.h"
@@ -37,6 +39,7 @@
 #include "editor/project_model/EditorWorldSelection.h"
 #include "editor/renderer/xr/EditorXrSceneGeometry.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/ai/decisions/DecisionGraphDocumentHistory.h"
 #include "editor/screens/workspace/ai/queries/EnvironmentQueryWorkspaceSource.h"
 #include "editor/screens/workspace/assets/AssetViewportPlacement.h"
@@ -81,6 +84,7 @@ namespace Horo::Application {
 }  // namespace Horo::Application
 
 namespace Horo::Editor {
+    class PCGPreviewSession;
     class ProjectMutationCoordinator;
     class ProjectMutationLease;
 
@@ -577,7 +581,7 @@ namespace Horo::Editor {
         /** @brief Executes one world-layer intent against the canonical residency/selection owner.
          * @param intent Captured typed action and exact document fence. @return Complete immutable result or typed atomic rejection.
          */
-        [[nodiscard]] Result<PartitionedWorldSnapshotLease> ApplyWorldLayerIntent(const WorldLayerOutlinerIntent &intent);
+        [[nodiscard]] Result<PartitionedWorldSnapshotLease> ApplyWorldLayerIntent(const WorldLayerIntent &intent);
 
         /** @brief Includes dirty loaded page content in the ordinary workspace leave guard. @return Whether unsaved content is owned. */
         [[nodiscard]] bool HasDirtyWorldDocuments() const {
@@ -1021,7 +1025,13 @@ namespace Horo::Editor {
         PCG::PCGNodeCatalogSnapshot m_pcgPreviewCatalog;
         std::optional<PCGPreviewInputs> m_pcgPreviewInputs;
 
+        /** @brief Keeps a document's preview session alive independently of its panel. */
         struct PCGPreviewOwner final {
+            PCGPreviewOwner(DocumentInstanceId document, std::unique_ptr<PCGPreviewSession> session) noexcept;
+            ~PCGPreviewOwner();
+            PCGPreviewOwner(PCGPreviewOwner &&) noexcept;
+            PCGPreviewOwner &operator=(PCGPreviewOwner &&) noexcept;
+
             DocumentInstanceId document;
             std::unique_ptr<PCGPreviewSession> session;
         };
@@ -1849,6 +1859,8 @@ namespace Horo::Editor {
                                              const PCGDocumentSnapshot &snapshot);
         /** @brief Captures the current canonical source into its isolated preview owner. */
         [[nodiscard]] Result<void> RequestPCGPreview(DocumentInstanceId instance, CancellationToken cancellation);
+        /** @brief Cancels the document's current preview capture and refreshes its presentation. */
+        void CancelPCGPreview(DocumentInstanceId instance);
         /** @brief Checks the canonical catalog's explicit preview grant without granting or composing capabilities. */
         [[nodiscard]] bool HasPCGPreviewGrant() const noexcept;
         /** @brief Cancels one session and synchronously retires only on explicit canonical close/shutdown. */

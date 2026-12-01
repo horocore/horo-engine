@@ -2,8 +2,13 @@ include(cmake/FoundationJsonTargets.cmake)
 
 include(cmake/AssetIdentityTargets.cmake)
 
+add_library(HoroAssetSourceTypes INTERFACE)
+add_library(HoroEngine::AssetSourceTypes ALIAS HoroAssetSourceTypes)
+set_target_properties(HoroAssetSourceTypes PROPERTIES EXPORT_NAME AssetSourceTypes)
+target_link_libraries(HoroAssetSourceTypes INTERFACE HoroEngine::Foundation)
+
 add_library(HoroAssetSourcePublication STATIC runtime/assets/AssetSourcePublication.cpp)
 add_library(HoroEngine::AssetSourcePublication ALIAS HoroAssetSourcePublication)
 set_target_properties(HoroAssetSourcePublication PROPERTIES EXPORT_NAME AssetSourcePublication)
 target_compile_features(HoroAssetSourcePublication PUBLIC cxx_std_20)
-target_link_libraries(HoroAssetSourcePublication PUBLIC HoroEngine::Foundation HoroEngine::AssetIdentity)
+target_link_libraries(HoroAssetSourcePublication PUBLIC HoroEngine::Foundation HoroEngine::AssetIdentity HoroEngine::AssetSourceTypes)

@@ -2,8 +2,10 @@
 
 Syntax projection and source color mapping are built by
 `HoroEditorSourcePresentationInternal` in `src/editor/source_editor/`.
-The GUI composes that library with its widget. Syntax and palette tests
-can link it directly without building the workspace UI or Zep.
+It uses `HoroEditorSourceLexingInternal` to classify text for presentation.
+Lua diagnostics and script import validation belong to
+`HoroEditorScriptAuthoringInternal`. The presentation target can be built
+without building the workspace UI, Zep, or the Lua interpreter.
 
 `SourceDocumentService` remains the canonical owner of exact source bytes,
 revisions, persistence and document history. The workspace owns view lifetime and
@@ -17,7 +19,9 @@ boundary.
 `HoroEditorSourceWidgetInternal` owns the widget, view session and review overlay.
 It owns the production Zep dependency. The workspace composes this library
 with the separate review application and screen routing.
-`HoroSourceEditorWidgetTests` links the widget directly.
+`HoroSourceEditorWidgetTests` links the widget directly. Run it in the
+`editor-source-widget` profile for offscreen interaction, highlighting and
+review overlay checks with the production adapter.
 `HoroSourceEditorWorkspaceTests` covers the full workspace host integration.
 
 `Publish` accepts an immutable authoritative source lease. `Draw`

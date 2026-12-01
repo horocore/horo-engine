@@ -4,9 +4,10 @@
 
 #include "Horo/AI/EnvironmentQueryAuthoring.h"
 #include "Horo/Assets/AssetCookInputSnapshot.h"
-#include "Horo/Assets/AssetSourcePublication.h"
+#include "Horo/Assets/AssetSourceTypes.h"
 
 #include <cstdint>
+#include <filesystem>
 #include <variant>
 
 namespace Horo::AI {

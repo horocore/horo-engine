@@ -11,7 +11,9 @@ set(test_component "${HORO_TEST_ROOT}")
 if(HORO_TEST_ROOT STREQUAL "HoroEditorCore")
     set(test_component HoroEditorChangeProposals)
     foreach(component HoroEditorSceneDocument HoroEditorScenePersistence
-            HoroEditorSourceDocuments HoroWorkspaceCommandContracts)
+            HoroEditorDocumentRecovery HoroEditorSourceDocuments HoroEditorNavigationSettingsWorkflow
+            HoroEditorAnimationDocument HoroEditorMixerDocument HoroEditorPCGDocumentSessions
+            HoroPCGSceneBake HoroScenePrefabProjection HoroWorkspaceCommandContracts HoroEditorPrefabHierarchy)
         add_library(${component} INTERFACE)
     endforeach()
 endif()

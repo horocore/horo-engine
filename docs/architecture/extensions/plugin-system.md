@@ -447,7 +447,11 @@ and `editor.panel` contribution-point claims; it grants neither arbitrary GUI
 access nor additional permissions. Headless and uncomposed hosts do not advertise
 it. Manifest capability grammar remains unchanged. The explicit editor host
 copies declared activity/panel pairs, bounded standard forms, package messages
-and static SVG resources before transactional publication. Its version-1 node
+and static SVG resources before transactional publication.
+`HoroEngine::ExtensionEditorIcons` owns the bounded SVG rasterizer and
+`EditorSvgIcon.h`. Callers that only decode icons link this target directly.
+The activity host receives it through `HoroEngine::Extensions`.
+The version-1 node
 mask admits text, label, action, stack and group only; unsupported form controls
 are rejected rather than silently interpreted. Host scheduling owns action
 cancellation and native-code leases; packages receive no native GUI types or
@@ -1321,11 +1325,22 @@ During disable, update, shutdown, or future live unload, contributed surfaces ar
 detached before module shutdown and all subscriptions, callbacks, jobs, and
 queued continuations into module code are drained or rejected.
 
+The native extension host links the dynamic-library loader directly and uses
+the native file storage target to publish inventory state durably. The
+toolchain provider registry consumes the process request and runner interface
+from `HoroEngine::PlatformProcessContract`. The application supplies the runner
+and resolves each request through the existing invocation policy. Callers that
+construct `NativeExternalProcessRunner` include `ExternalProcess.h` and link
+`HoroEngine::PlatformProcess` or the full Platform target.
+
 ## Marketplace And GitHub Registry
 
-The marketplace is a package discovery and trust-assistance layer, not a hard
-runtime dependency. The first implementation should be registry-as-code hosted on
-GitHub:
+The optional marketplace provides package discovery and trust assistance.
+`HoroEngine::ExtensionMarketplace` owns the registry client, package download
+and ZIP staging. Consumers of `ExtensionMarketplace.h` link that target
+directly. It publishes verified staging through the existing extension inventory.
+The native extension host builds independently of marketplace transport and ZIP
+staging. The registry uses a GitHub-hosted layout.
 
 ```text
 github.com/horo-engine/extension-registry

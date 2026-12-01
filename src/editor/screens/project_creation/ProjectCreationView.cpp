@@ -2,14 +2,14 @@
 
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Editor/EditorUiComponents.h"
-#include "Horo/Editor/GuiScreenHost.h"
+#include "Horo/Editor/GuiContentRegion.h"
 #include "Horo/Foundation/Logging/Logger.h"
-#include "editor/screens/project_creation/ProjectCreationView.h"
 
 #include <Horo/Editor/Localization/ILocalizationService.h>
 #include <algorithm>
 #include <array>
 #include <cfloat>
+#include <cstdlib>
 #include <filesystem>
 #include <imgui.h>
 #include <optional>

@@ -3,17 +3,11 @@
 #include "Horo/Prefab/PrefabErrors.h"
 #include "ScenePrefabProjectionContext.h"
 
-#include <algorithm>
 #include <new>
 #include <utility>
 
 namespace Horo::SceneSource {
     using Detail::AddInstanceContext;
-
-    /** @copydoc ScenePrefabProjection::HasBrokenInstances */
-    bool ScenePrefabProjection::HasBrokenInstances() const noexcept {
-        return std::ranges::any_of(instances, &ScenePrefabInstanceProjection::IsBroken);
-    }
 
     /** @copydoc BuildScenePrefabProjection */
     Result<ScenePrefabProjection> BuildScenePrefabProjection(const SceneSourceView &document,

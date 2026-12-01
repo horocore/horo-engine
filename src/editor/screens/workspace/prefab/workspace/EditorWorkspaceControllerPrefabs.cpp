@@ -1,10 +1,12 @@
 #include "Horo/Application/ProjectCompatibility.h"
+#include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "Horo/Foundation/Utf8.h"
 #include "Horo/Prefab/PrefabErrors.h"
 #include "Horo/Scene/ScenePrefabProjection.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/assets/browser/EditorWorkspaceControllerContentBrowserInternal.h"
+#include "editor/screens/workspace/prefab/assets/PrefabCreation.h"
 
 #include <algorithm>
 #include <array>

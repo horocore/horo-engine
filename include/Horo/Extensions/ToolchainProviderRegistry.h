@@ -7,7 +7,7 @@
 
 #include "Horo/Foundation/CancellationToken.h"
 #include "Horo/Foundation/Result.h"
-#include "Horo/Platform/ExternalProcess.h"
+#include "Horo/Platform/ExternalProcessContract.h"
 
 #include <cstddef>
 #include <cstdint>

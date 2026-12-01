@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Horo/Network/NetworkProjectSettings.h"
+#include "Horo/Network/NetworkPreviewPreferences.h"
 #include "Horo/Runtime/Input.h"
 
 #include <algorithm>

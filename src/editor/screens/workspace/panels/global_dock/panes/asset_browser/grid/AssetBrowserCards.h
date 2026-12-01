@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -12,8 +13,12 @@ struct ImDrawList;
 struct ImFont;
 struct ImVec2;
 
+namespace Horo::Editor::Ui {
+    enum class UiIcon : std::uint8_t;
+}
+
 namespace Horo::Editor {
-    class IEditorGuiRenderer;
+    class IEditorUiTextures;
     struct ContentBrowserDirectory;
     struct ContentBrowserEntry;
 
@@ -32,13 +37,14 @@ namespace Horo::Editor {
         bool hovered;
         bool selected;
         bool dimmed;
+        std::optional<Ui::UiIcon> assetIcon;
     };
 
     /** @brief Owns preview textures and renders Asset Browser cards. */
     class AssetBrowserCardRenderer {
     public:
         /** @brief Binds the renderer used to create preview textures. */
-        void Attach(IEditorGuiRenderer *renderer) noexcept;
+        void Attach(IEditorUiTextures *renderer) noexcept;
 
         /** @brief Destroys every owned preview texture and releases the renderer binding. */
         void Detach() noexcept;
@@ -56,7 +62,7 @@ namespace Horo::Editor {
     private:
         [[nodiscard]] std::uintptr_t ResolvePreview(const ContentBrowserEntry &entry);
 
-        IEditorGuiRenderer *m_renderer{nullptr};
+        IEditorUiTextures *m_renderer{nullptr};
 
         struct TransparentStringHash {
             using is_transparent = void;

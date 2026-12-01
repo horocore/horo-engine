@@ -1,4 +1,5 @@
 #include "CliHostErrorTranslation.h"
+#include "Horo/Assets/AssetSourcePublication.h"
 
 #include "Horo/AI/AIErrors.h"
 #include "Horo/Animation/AnimationCookedAssets.h"

@@ -1,5 +1,6 @@
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/panels/hierarchy/HierarchyPanel.h"
 
 namespace Horo::Editor {

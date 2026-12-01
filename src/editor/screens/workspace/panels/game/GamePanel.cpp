@@ -1,12 +1,17 @@
 #include "editor/screens/workspace/panels/game/GamePanel.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+
+#include "GameViewportPresentation.h"
 
 #include "Horo/Editor/EditorUiComponents.h"
+#include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "Horo/Editor/WorkspacePanelContext.h"
+#include "editor/renderer/EditorViewportRenderer.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/panels/input_mapping/InputMappingPanel.h"
 
 #include <algorithm>
-#include <cstdint>
 #include <format>
 
 namespace Horo::Editor {
@@ -115,25 +120,15 @@ namespace Horo::Editor {
         if (!viewportRenderer_)
             return;
         const auto scale = ImGui::GetIO().DisplayFramebufferScale;
-        viewportRenderer_->RequestExtent(width > 0 && height > 0
-                                             ? EditorViewportExtent{static_cast<std::uint32_t>(std::max(1.0F, width * scale.x)),
-                                                                    static_cast<std::uint32_t>(std::max(1.0F, height * scale.y))}
-                                             : EditorViewportExtent{});
+        const auto pixels = RequestGameViewportPixels(width, height, scale.x, scale.y);
+        viewportRenderer_->RequestExtent({pixels.width, pixels.height});
         viewportRenderer_->RequestGrid({.visible = false});
         viewportRenderer_->RequestLightVisualizer({});
     }
 
-    bool GamePanel::CanDraw(const EditorWorkspaceViewModel &viewModel, const EditorViewportTextureView &texture) const {
-        if (viewModel.playViewSource == EditorPlayViewSource::Simulator && !viewModel.simulatorPreviewAvailable)
-            return false;
-        const bool playing = viewModel.playState == EditorPlayState::Playing || viewModel.playState == EditorPlayState::Paused;
-        return viewportRenderer_ && texture.IsValid() && playing &&
-               (viewModel.playViewSource == EditorPlayViewSource::SelectedXr || viewportRenderer_->IsReady());
-    }
-
     void GamePanel::DrawUnavailable(const ImVec2 &origin, const float width, const float height, const EditorWorkspaceViewModel &viewModel,
                                     const EditorGuiContext &context) const {
-        const auto fallback = viewModel.playViewSource == EditorPlayViewSource::Simulator ? "simulator_unavailable" : "idle";
+        const auto fallback = GameViewportPlaceholder(viewModel.playViewSource);
         const std::string message = !viewModel.playError.empty() ? viewModel.playError : kTextScope.Text(context.localization, fallback);
         const ImVec2 extent = ImGui::CalcTextSize(message.c_str());
         ImGui::SetCursorScreenPos(
@@ -162,8 +157,14 @@ namespace Horo::Editor {
         const auto origin = ImGui::GetCursorScreenPos();
         const float height = std::max(0.0F, ImGui::GetContentRegionAvail().y);
         RequestViewport(size.x, height);
-        if (const auto texture = viewportRenderer_ ? viewportRenderer_->TextureView() : EditorViewportTextureView{};
-            CanDraw(viewModel, texture)) {
+        const auto texture = viewportRenderer_ ? viewportRenderer_->TextureView() : EditorViewportTextureView{};
+        const auto imageRoute = ResolveGameViewportImage({.state = viewModel.playState,
+                                                         .source = viewModel.playViewSource,
+                                                         .simulatorAvailable = viewModel.simulatorPreviewAvailable,
+                                                         .hasRenderer = viewportRenderer_ != nullptr,
+                                                         .hasTexture = texture.IsValid()});
+        if (imageRoute == GameViewportImageRoute::SelectedXr ||
+            (imageRoute == GameViewportImageRoute::NeedsReadyRenderer && viewportRenderer_->IsReady())) {
             ImGui::GetWindowDrawList()->AddImage(static_cast<ImTextureID>(texture.textureId), origin,
                                                  ImVec2(origin.x + size.x, origin.y + height), ImVec2(texture.u0, texture.v0),
                                                  ImVec2(texture.u1, texture.v1));

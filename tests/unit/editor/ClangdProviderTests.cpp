@@ -1,6 +1,7 @@
 #include "../../support/SourceDocumentTestProject.h"
 #include "ClangdProvider.h"
 #include "Horo/Application/GameplayBuildRequest.h"
+#include "Horo/Editor/SourceEditingCommands.h"
 #include "Horo/Editor/SourceFileOpenService.h"
 #include "Horo/Platform/ExternalProcess.h"
 

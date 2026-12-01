@@ -3,8 +3,8 @@ add_library(HoroEditorSourcePresentationInternal STATIC
     editor/source_editor/SourceEditorTheme.cpp)
 target_compile_features(HoroEditorSourcePresentationInternal PUBLIC cxx_std_20)
 target_link_libraries(HoroEditorSourcePresentationInternal
-    PUBLIC HoroEditorScriptAuthoringInternal HoroEngine::EditorSourceDocuments
-    PRIVATE HoroEngine::EditorDesignSystem)
+    PUBLIC HoroEditorSourceLexingInternal
+    PRIVATE HoroEngine::EditorTheme)
 
 set(_horo_source_presentation_headers "${CMAKE_CURRENT_BINARY_DIR}/internal/editor-source-presentation")
 foreach(header SourceSyntaxProjection.h SourceSyntaxCache.h SourceEditorTheme.h)

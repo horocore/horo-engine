@@ -1,4 +1,5 @@
 #include "../CollisionProjectSettingsSessionState.h"
+#include "Horo/Assets/AssetSourcePublication.h"
 #include "CollisionSourceInventory.h"
 
 namespace Horo::Editor {

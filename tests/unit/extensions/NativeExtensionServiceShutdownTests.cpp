@@ -4,6 +4,7 @@
 #include "Horo/Extensions/HeadlessExtensionHost.h"
 #include "Horo/Extensions/NativeExtensionServiceHost.h"
 #include "Horo/Platform/DynamicLibrary.h"
+#include "Horo/Platform/ExternalProcess.h"
 #include "SecurityTestSupport.h"
 
 #include <array>

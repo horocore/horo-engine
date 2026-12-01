@@ -1,4 +1,5 @@
 #include "editor/screens/workspace/prefab/document/PrefabDocumentSession.h"
+#include "Horo/Assets/AssetSourcePublication.h"
 
 #include "Horo/Editor/SourceDocumentService.h"
 #include "Horo/Editor/WorkspacePanelHost.h"

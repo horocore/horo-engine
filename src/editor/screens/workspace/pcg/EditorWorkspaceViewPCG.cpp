@@ -3,7 +3,9 @@
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "editor/pcg/PCGAuthoringInspector.h"
 #include "editor/screens/workspace/EditorWorkspaceView.h"
+#include "editor/screens/workspace/pcg/PCGGraphView.h"
 #include "editor/screens/workspace/pcg/preview/PCGPreviewView.h"
+#include "PCGWorkspace.h"
 
 #include <algorithm>
 #include <array>

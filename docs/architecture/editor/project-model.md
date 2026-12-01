@@ -2,6 +2,14 @@
 
 ## Project-open ownership
 
+The Welcome and Project Loading renderers link the startup view target with
+`GuiContentRegion.h` for their bounds and `WelcomeViewModel.h` for the
+display projection. `RecentProjectTypes.h` carries recent-project values and
+the compatibility classification from `ProjectCompatibilityStatus.h`.
+Existing host and controller headers continue to expose the corresponding
+types. Route lifecycle and writable project operations are composed by the
+screen host.
+
 `ProjectLoading` is a presentation route over the host-owned, GUI-neutral
 `ProjectOpenService`; it does not simulate progress or mutate project metadata.
 The service runs cleanup/recovery before compatibility inspection, resolves an

@@ -1,5 +1,7 @@
-#include "Horo/Extensions/ExtensionErrors.h"
+#include "InspectorContributionSnapshot.h"
 #include "InspectorContributionView.h"
+#include "editor/core/project_model/SceneObjectPresentation.h"
+#include "editor/screens/workspace/extensions/InspectorProviderApproval.h"
 
 #include <algorithm>
 #include <charconv>
@@ -100,7 +102,7 @@ namespace Horo::Editor {
     /** @copydoc InspectorContributionView::CaptureValues */
     bool InspectorContributionView::CaptureValues(Entry &entry, const Gameplay::BehaviorDescriptor &descriptor,
                                                   const Gameplay::BehaviorComponent &behavior,
-                                                  const EditorWorkspaceViewModel &model) const {
+                                                  const InspectorContributionSnapshot &snapshot) const {
         for (const auto &field : entry.contribution.definition->fields) {
             const auto declared = std::ranges::find(descriptor.fields, field.field, &Gameplay::BehaviorFieldDescriptor::name);
             const auto source = std::ranges::find(behavior.fields, field.field, &Gameplay::BehaviorField::name);
@@ -121,7 +123,7 @@ namespace Horo::Editor {
                     return false;
             } else {
                 const auto &first = entry.targets.front();
-                const auto firstObject = std::ranges::find(model.objects, first.object, &SceneObject::id);
+                const auto firstObject = std::ranges::find(snapshot.objects, first.object, &SceneObject::id);
                 const auto firstBehavior =
                     std::ranges::find(firstObject->components.behaviors, first.attachment, &Gameplay::BehaviorComponent::instanceId);
                 const auto firstField = std::ranges::find(firstBehavior->fields, field.field, &Gameplay::BehaviorField::name);
@@ -135,8 +137,8 @@ namespace Horo::Editor {
     std::optional<InspectorContributionView::Entry> InspectorContributionView::Capture(const EditorInspectorContribution &contribution,
                                                                                        const Gameplay::BehaviorDescriptor &descriptor,
                                                                                        const Gameplay::BehaviorComponent &primary,
-                                                                                       const EditorWorkspaceViewModel &model,
-                                                                                       std::span<const SceneObjectId> selection) const {
+                                                                                       const InspectorContributionSnapshot &snapshot,
+                                                                                       std::span<const SceneSource::SceneObjectId> selection) const {
         if (!contribution.context.IsUsable() || selection.empty() || selection.size() > MaximumInspectorBehaviorSelection)
             return std::nullopt;
         Entry entry{.contribution = contribution,
@@ -145,25 +147,25 @@ namespace Horo::Editor {
                     .form = contribution.definition->form,
                     .enabled = true};
         for (const auto id : selection) {
-            const auto object = std::ranges::find(model.objects, id, &SceneObject::id);
-            if (object == model.objects.end())
+            const auto object = std::ranges::find(snapshot.objects, id, &SceneObject::id);
+            if (object == snapshot.objects.end())
                 return std::nullopt;
-            const auto *behavior = Unique(*object, primary, model.primarySelection == id);
+            const auto *behavior = Unique(*object, primary, snapshot.primarySelection == id);
             if (!behavior || Gameplay::ValidateBehaviorComponent(*behavior).HasError())
                 return std::nullopt;
             entry.targets.push_back({id, behavior->instanceId});
             entry.enabled = entry.enabled && behavior->enabled;
-            if (!CaptureValues(entry, descriptor, *behavior, model))
+            if (!CaptureValues(entry, descriptor, *behavior, snapshot))
                 return std::nullopt;
         }
         for (const auto &field : contribution.definition->fields)
             entry.covered.push_back(field.field);
         entry.primaryAttachment = primary.instanceId;
-        entry.approved = std::ranges::any_of(model.inspectorApprovals, [&](const auto &approval) {
+        entry.approved = std::ranges::any_of(snapshot.approvals, [&](const auto &approval) {
             return approval.provider == contribution.context.Provider() && approval.surface == contribution.context.Surface().id &&
                    approval.behavior == descriptor.typeId && approval.schemaVersion == descriptor.schemaVersion &&
-                   approval.documentGeneration == model.inspectorDocumentGeneration &&
-                   approval.behaviorRegistryRevision == model.inspectorBehaviorRegistryRevision &&
+                   approval.documentGeneration == snapshot.documentGeneration &&
+                   approval.behaviorRegistryRevision == snapshot.behaviorRegistryRevision &&
                    approval.declaration == contribution.definition && approval.fields == entry.covered;
         });
         for (std::size_t index = 0; index < entry.form.nodes.size(); ++index) {
@@ -174,29 +176,30 @@ namespace Horo::Editor {
         return entry;
     }
 
-    /** @copydoc InspectorContributionView::Synchronize */
-    void InspectorContributionView::Synchronize(const EditorWorkspaceViewModel &model, std::span<const SceneObjectId> selection) {
+    /** @copydoc InspectorContributionView::SynchronizeProjection */
+    void InspectorContributionView::SynchronizeProjection(const InspectorContributionSnapshot &snapshot,
+                                                          std::span<const SceneSource::SceneObjectId> selection) {
         const auto registry = host_.Revision();
-        if (documentRevision_ == model.documentRevision.value && documentGeneration_ == model.inspectorDocumentGeneration &&
-            selectionRevision_ == model.selectionRevision && registryRevision_ == registry &&
-            behaviorRegistryRevision_ == model.inspectorBehaviorRegistryRevision && approvalRevision_ == model.inspectorApprovalRevision)
+        if (documentRevision_ == snapshot.documentRevision && documentGeneration_ == snapshot.documentGeneration &&
+            selectionRevision_ == snapshot.selectionRevision && registryRevision_ == registry &&
+            behaviorRegistryRevision_ == snapshot.behaviorRegistryRevision && approvalRevision_ == snapshot.approvalRevision)
             return;
         entries_.clear();
         coverage_.clear();
-        documentRevision_ = model.documentRevision.value;
-        documentGeneration_ = model.inspectorDocumentGeneration;
-        selectionRevision_ = model.selectionRevision;
+        documentRevision_ = snapshot.documentRevision;
+        documentGeneration_ = snapshot.documentGeneration;
+        selectionRevision_ = snapshot.selectionRevision;
         registryRevision_ = registry;
-        behaviorRegistryRevision_ = model.inspectorBehaviorRegistryRevision;
-        approvalRevision_ = model.inspectorApprovalRevision;
-        if (!documentGeneration_ || !selectionRevision_ || !model.primarySelection || selection.empty())
+        behaviorRegistryRevision_ = snapshot.behaviorRegistryRevision;
+        approvalRevision_ = snapshot.approvalRevision;
+        if (!documentGeneration_ || !selectionRevision_ || !snapshot.primarySelection || selection.empty())
             return;
-        const auto primary = std::ranges::find(model.objects, *model.primarySelection, &SceneObject::id);
-        if (primary == model.objects.end())
+        const auto primary = std::ranges::find(snapshot.objects, *snapshot.primarySelection, &SceneObject::id);
+        if (primary == snapshot.objects.end())
             return;
         for (const auto &behavior : primary->components.behaviors) {
-            const auto descriptor = std::ranges::find(model.availableBehaviors, behavior.typeId, &Gameplay::BehaviorDescriptor::typeId);
-            if (descriptor == model.availableBehaviors.end() || descriptor->schemaVersion != behavior.schemaVersion)
+            const auto descriptor = std::ranges::find(snapshot.availableBehaviors, behavior.typeId, &Gameplay::BehaviorDescriptor::typeId);
+            if (descriptor == snapshot.availableBehaviors.end() || descriptor->schemaVersion != behavior.schemaVersion)
                 continue;
             auto available = host_.Contributions(behavior.typeId.Value(), behavior.schemaVersion);
             if (available.HasError())
@@ -205,7 +208,7 @@ namespace Horo::Editor {
             for (const auto &contribution : available.Value()) {
                 if (entries_.size() >= 16)
                     break;
-                auto captured = Capture(contribution, *descriptor, behavior, model, selection);
+                auto captured = Capture(contribution, *descriptor, behavior, snapshot, selection);
                 if (!captured)
                     continue;
                 if (captured->approved)

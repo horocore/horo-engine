@@ -1,8 +1,8 @@
 #include "../component_fields/definitions/physics/BoxColliderFields.h"
+#include "Horo/Editor/EditorUiComponents.h"
 #include "../component_fields/definitions/physics/CapsuleColliderFields.h"
 #include "../component_fields/definitions/physics/PlaneColliderFields.h"
 #include "../component_fields/definitions/physics/SphereColliderFields.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/panels/inspector/physics/editing/PhysicsInspectorWidgets.h"
 
 #include <algorithm>
@@ -13,7 +13,7 @@ namespace Horo::Editor::PhysicsInspectorWidgets {
         /** @brief Selects only named, owner-published references while retaining unresolved typed values. */
         template <typename Choice, typename Id>
         bool Reference(const EditorGuiContext &context, const char *key, PhysicsInspectorText &text, Id &value,
-                       const std::vector<Choice> &choices, const char *emptyKey) {
+                       std::span<const Choice> choices, const char *emptyKey) {
             Field(context, key);
             int selected = 0;
             for (std::size_t index = 0; index < choices.size(); ++index)
@@ -37,7 +37,7 @@ namespace Horo::Editor::PhysicsInspectorWidgets {
             if (!changed || selected == 0)
                 return false;
             value = choices[static_cast<std::size_t>(selected - 1)].id;
-            text = PhysicsInspectorSession::Identity(value.ToString());
+            text = PhysicsInspectorText::Identity(value.ToString());
             return true;
         }
 
@@ -65,8 +65,8 @@ namespace Horo::Editor::PhysicsInspectorWidgets {
                     break;
                 default:
                     draft.value.source = Runtime::PhysicsShapeAssetReference{};
-                    draft.shapeAsset = PhysicsInspectorSession::Identity("");
-                    draft.shapePart = PhysicsInspectorSession::Decimal(0);
+                    draft.shapeAsset = PhysicsInspectorText::Identity("");
+                    draft.shapePart = PhysicsInspectorText::Decimal(0);
                     break;
             }
             return true;
@@ -80,7 +80,7 @@ namespace Horo::Editor::PhysicsInspectorWidgets {
         }
 
         /** @brief Draw the complete slot mapping; no material lookup or implicit default is performed. */
-        bool Materials(const EditorGuiContext &context, PhysicsInspectorColliderDraft &draft, const EditorWorkspaceViewModel &view) {
+        bool Materials(const EditorGuiContext &context, PhysicsInspectorColliderDraft &draft, ColliderReferences references) {
             bool changed = false;
             const bool assetShape = std::holds_alternative<Runtime::PhysicsShapeAssetReference>(draft.value.source);
             for (std::size_t index = 0; index < draft.materials.size(); ++index) {
@@ -94,7 +94,7 @@ namespace Horo::Editor::PhysicsInspectorWidgets {
                     }
                 }
                 changed = Reference(context, "workspace.physics.material_asset", material.asset, material.value.material,
-                                    view.physicsMaterials, "workspace.physics.no_materials") ||
+                                    references.materials, "workspace.physics.no_materials") ||
                           changed;
                 const bool remove = draft.materials.size() > 1 && Action(context, "workspace.physics.remove_material");
                 ImGui::PopID();
@@ -110,8 +110,8 @@ namespace Horo::Editor::PhysicsInspectorWidgets {
                                      draft.materials.size() < Runtime::MaximumPhysicsColliderMaterialBindings &&
                                          nextSlot != std::numeric_limits<std::uint64_t>::max())) {
                 draft.materials.push_back({{Physics::PhysicsMaterialSlotId::FromValue(nextSlot + 1), {}},
-                                           PhysicsInspectorSession::Decimal(nextSlot + 1),
-                                           PhysicsInspectorSession::Identity("")});
+                                           PhysicsInspectorText::Decimal(nextSlot + 1),
+                                           PhysicsInspectorText::Identity("")});
                 return true;
             }
             return changed;
@@ -129,17 +129,17 @@ namespace Horo::Editor::PhysicsInspectorWidgets {
     }  // namespace
 
     /** @copydoc Collider */
-    bool Collider(const EditorGuiContext &context, PhysicsInspectorColliderDraft &draft, const EditorWorkspaceViewModel &view) {
+    bool Collider(const EditorGuiContext &context, PhysicsInspectorColliderDraft &draft, ColliderReferences references) {
         auto &value = draft.value;
         bool changed = Toggle(context, "workspace.physics.enabled", value.enabled);
         changed = Toggle(context, "workspace.physics.sensor", value.sensor) || changed;
         changed = Source(context, draft) || changed;
         changed = Pose(context, value.localPose) || changed;
         changed = Vector(context, "workspace.physics.scale", value.scale) || changed;
-        changed = Reference(context, "workspace.physics.profile", draft.profile, value.collisionProfile, view.physicsProfiles,
+        changed = Reference(context, "workspace.physics.profile", draft.profile, value.collisionProfile, references.profiles,
                             "workspace.physics.no_profiles") ||
                   changed;
-        changed = Materials(context, draft, view) || changed;
+        changed = Materials(context, draft, references) || changed;
         Details(context, value.id.value);
         return changed;
     }

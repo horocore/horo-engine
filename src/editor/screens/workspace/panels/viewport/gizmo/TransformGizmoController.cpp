@@ -5,8 +5,7 @@
 #include "editor/screens/workspace/panels/viewport/interaction/ViewportInteractionCapture.h"
 
 #include <algorithm>
-#include <memory>
-#include <ranges>
+#include <utility>
 
 namespace Horo::Editor {
     namespace {
@@ -15,15 +14,8 @@ namespace Horo::Editor {
             return tool == Move || tool == Rotate || tool == Scale;
         }
 
-        [[nodiscard]] const SceneObject *FindSelectedObject(const EditorWorkspaceViewModel &viewModel) noexcept {
-            if (!viewModel.primarySelection.has_value())
-                return nullptr;
-            const auto selected = std::ranges::find(viewModel.objects, *viewModel.primarySelection, &SceneObject::id);
-            return selected == viewModel.objects.end() ? nullptr : std::to_address(selected);
-        }
-
-        [[nodiscard]] bool CanDrawTransformGizmo(const EditorWorkspaceViewModel &viewModel, const SceneObject *selectedObject) noexcept {
-            return IsTransformTool(viewModel.activeTransformTool) && selectedObject != nullptr && !selectedObject->effectivelyLocked &&
+        [[nodiscard]] bool CanDrawTransformGizmo(const TransformGizmoView &viewModel) noexcept {
+            return IsTransformTool(viewModel.activeTransformTool) && viewModel.target && !viewModel.target->effectivelyLocked &&
                    viewModel.primarySelectionWorldTransform.has_value() && viewModel.primarySelectionParentWorldTransform.has_value();
         }
     }  // namespace
@@ -44,25 +36,20 @@ namespace Horo::Editor {
         return drag_.has_value();
     }
 
-    bool TransformGizmoController::ConsumePendingCancellation(EditorWorkspaceViewCommandData &command) noexcept {
-        if (!cancelPreviewOnNextDraw_)
-            return false;
-        cancelPreviewOnNextDraw_ = false;
-        command.command = EditorWorkspaceViewCommand::CancelObjectTransformPreview;
-        return true;
+    bool TransformGizmoController::ConsumePendingCancellation() noexcept {
+        return std::exchange(cancelPreviewOnNextDraw_, false);
     }
 
-    bool TransformGizmoController::HasInvalidDrag(const SceneObject *selectedObject,
-                                                  const EditorWorkspaceViewModel &viewModel) const noexcept {
+    bool TransformGizmoController::HasInvalidDrag(const TransformGizmoView &viewModel) const noexcept {
         if (!drag_.has_value())
             return false;
-        return selectedObject == nullptr || selectedObject->id != drag_->object || !IsTransformTool(viewModel.activeTransformTool) ||
-               selectedObject->effectivelyLocked || viewModel.activeTransformTool != drag_->tool ||
+        return !viewModel.target || viewModel.target->id != drag_->object || !IsTransformTool(viewModel.activeTransformTool) ||
+               viewModel.target->effectivelyLocked || viewModel.activeTransformTool != drag_->tool ||
                viewModel.activeTransformSpace != drag_->space;
     }
 
     /** @copydoc TransformGizmoController::HandleGeometryFailure */
-    bool TransformGizmoController::HandleGeometryFailure(const Error &error, EditorWorkspaceViewCommandData &command,
+    bool TransformGizmoController::HandleGeometryFailure(const Error &error, TransformGizmoIntent &intent,
                                                          ViewportInteractionCapture &capture) {
         if (!geometryFailureReported_) {
             LOG_ERROR("editor.viewport_gizmo", "Gizmo geometry failed: %s", error.message.c_str());
@@ -72,26 +59,27 @@ namespace Horo::Editor {
             return false;
         capture.Cancel(Input::CaptureCancellationReason::Explicit);
         cancelPreviewOnNextDraw_ = false;
-        command.command = EditorWorkspaceViewCommand::CancelObjectTransformPreview;
+        intent.action = TransformGizmoAction::Cancel;
         return true;
     }
 
     bool TransformGizmoController::Draw(ImDrawList &drawList, const TransformGizmoDrawContext &context,
                                         ViewportInteractionCapture &capture) {
-        if (ConsumePendingCancellation(context.command))
+        if (ConsumePendingCancellation()) {
+            context.intent.action = TransformGizmoAction::Cancel;
             return true;
+        }
 
-        const EditorWorkspaceViewModel &viewModel = context.viewModel;
-        const SceneObject *selectedObject = FindSelectedObject(viewModel);
-        if (HasInvalidDrag(selectedObject, viewModel)) {
+        const auto &viewModel = context.viewModel;
+        if (HasInvalidDrag(viewModel)) {
             capture.Cancel(Input::CaptureCancellationReason::Explicit);
             cancelPreviewOnNextDraw_ = false;
-            context.command.command = EditorWorkspaceViewCommand::CancelObjectTransformPreview;
+            context.intent.action = TransformGizmoAction::Cancel;
             return true;
         }
 
         std::optional<ImVec2> rotationCenter;
-        if (CanDrawTransformGizmo(viewModel, selectedObject)) {
+        if (CanDrawTransformGizmo(viewModel)) {
             const Math::Mat4 &worldTransform = viewModel.primarySelectionPreviewWorldTransform.has_value()
                                                    ? *viewModel.primarySelectionPreviewWorldTransform
                                                    : *viewModel.primarySelectionWorldTransform;
@@ -112,13 +100,13 @@ namespace Horo::Editor {
                                                          .hovered = context.hovered,
                                                      });
             if (geometry.HasError())
-                return HandleGeometryFailure(geometry.ErrorValue(), context.command, capture);
+                return HandleGeometryFailure(geometry.ErrorValue(), context.intent, capture);
             geometryFailureReported_ = false;
             auto frameGeometry = std::move(geometry).Value();
             rotationCenter = frameGeometry.center;
             if (context.hovered && context.contributedAxis.has_value())
                 frameGeometry.hoveredAxis = context.contributedAxis;
-            const Result<void> begun = TryBeginDrag(frameGeometry, worldTransform, *selectedObject, context, capture);
+            const Result<void> begun = TryBeginDrag(frameGeometry, worldTransform, *viewModel.target, context, capture);
             if (begun.HasError()) {
                 LOG_ERROR("editor.viewport_gizmo", "Gizmo drag rejected: %s", begun.ErrorValue().message.c_str());
             }
@@ -142,10 +130,10 @@ namespace Horo::Editor {
     }
 
     Result<void> TransformGizmoController::TryBeginDrag(const TransformGizmoFrameGeometry &geometry, const Math::Mat4 &worldTransform,
-                                                        const SceneObject &selectedObject, const TransformGizmoDrawContext &context,
+                                                        const TransformGizmoTarget &selectedObject, const TransformGizmoDrawContext &context,
                                                         ViewportInteractionCapture &capture) {
         const Input::RawInputSnapshot &input = context.input;
-        const EditorWorkspaceViewModel &viewModel = context.viewModel;
+        const auto &viewModel = context.viewModel;
         if (drag_.has_value() || !geometry.hoveredAxis.has_value() || !input.State(Input::PointerButton::Primary).pressed ||
             !capture.Begin(Input::PointerButton::Primary))
             return Result<void>::Success();
@@ -235,15 +223,13 @@ namespace Horo::Editor {
         const Input::ButtonState primary = input.State(Input::PointerButton::Primary);
         if (input.State(Input::Key::Escape).pressed) {
             capture.Cancel(Input::CaptureCancellationReason::Escape);
-            context.command.command = EditorWorkspaceViewCommand::CancelObjectTransformPreview;
+            context.intent.action = TransformGizmoAction::Cancel;
             cancelPreviewOnNextDraw_ = false;
             return;
         }
         if (primary.released) {
             if (drag_->draftTransform != drag_->math.initialLocalTransform) {
-                context.command.command = EditorWorkspaceViewCommand::CommitObjectTransform;
-                context.command.objectPayload = drag_->object;
-                context.command.transformPayload = drag_->draftTransform;
+                context.intent = {TransformGizmoAction::Commit, drag_->object, drag_->draftTransform};
             }
             drag_.reset();
             capture.Finish();
@@ -271,7 +257,7 @@ namespace Horo::Editor {
                 LOG_ERROR("editor.viewport_gizmo", "Gizmo rotation projection failed: %s", projected.ErrorValue().message.c_str());
                 capture.Cancel(Input::CaptureCancellationReason::Explicit);
                 cancelPreviewOnNextDraw_ = false;
-                context.command.command = EditorWorkspaceViewCommand::CancelObjectTransformPreview;
+                context.intent.action = TransformGizmoAction::Cancel;
                 return;
             }
             if (!projected.Value().has_value())
@@ -290,7 +276,7 @@ namespace Horo::Editor {
                 LOG_ERROR("editor.viewport_gizmo", "Gizmo plane projection failed: %s", projected.ErrorValue().message.c_str());
                 capture.Cancel(Input::CaptureCancellationReason::Explicit);
                 cancelPreviewOnNextDraw_ = false;
-                context.command.command = EditorWorkspaceViewCommand::CancelObjectTransformPreview;
+                context.intent.action = TransformGizmoAction::Cancel;
                 return;
             }
             if (!projected.Value().has_value())
@@ -308,7 +294,7 @@ namespace Horo::Editor {
             LOG_ERROR("editor.viewport_gizmo", "Gizmo update failed: %s", outcome.ErrorValue().message.c_str());
             capture.Cancel(Input::CaptureCancellationReason::Explicit);
             cancelPreviewOnNextDraw_ = false;
-            context.command.command = EditorWorkspaceViewCommand::CancelObjectTransformPreview;
+            context.intent.action = TransformGizmoAction::Cancel;
             return;
         }
 
@@ -317,9 +303,7 @@ namespace Horo::Editor {
             drag_->currentRotationVector = *currentRotationVector;
         if (outcome.Value().localTransform != drag_->draftTransform) {
             drag_->draftTransform = outcome.Value().localTransform;
-            context.command.command = EditorWorkspaceViewCommand::PreviewObjectTransform;
-            context.command.objectPayload = drag_->object;
-            context.command.transformPayload = outcome.Value().localTransform;
+            context.intent = {TransformGizmoAction::Preview, drag_->object, outcome.Value().localTransform};
         }
     }
 }  // namespace Horo::Editor

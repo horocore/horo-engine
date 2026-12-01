@@ -5,13 +5,14 @@
 #include "Horo/Foundation/Result.h"
 #include "Horo/Gameplay/BehaviorTypes.h"
 #include "editor/core/document/SceneComponentType.h"
-#include "editor/core/project_model/SceneObjectPresentation.h"
-#include "editor/screens/workspace/panels/inspector/physics/editing/PhysicsInspectorDraft.h"
 
 #include <array>
+#include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <variant>
 #include <vector>
 
@@ -41,9 +42,18 @@ namespace Horo::Editor {
 
     /** @brief Read-only owner state used to evaluate menu availability without mutations or native activation. */
     struct AddComponentContext {
-        const SceneObject &object;
-        const PhysicsInspectorDraft &physics;
+        std::span<const Gameplay::BehaviorComponent> behaviors{};
+        bool objectLocked{};
+        bool hasCamera{};
+        bool hasLight{};
+        bool hasAudioListener{};
+        bool hasAudioSource{};
+        bool hasTriggerVolume{};
+        bool hasCharacterController{};
         bool physicsEditable{};
+        bool hasPhysicsBody{};
+        bool hasColliderCapacity{};
+        bool hasConstraintCapacity{};
         bool hasProject{};
         bool canIssueCommand{true};
     };

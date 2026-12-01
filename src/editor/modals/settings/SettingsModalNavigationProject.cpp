@@ -1,4 +1,5 @@
 #include "Horo/Editor/GuiLiveReload.h"
+#include "Horo/Editor/EditorUiComponents.h"
 #include "NavigationSettingsDraft.h"
 
 #include <algorithm>

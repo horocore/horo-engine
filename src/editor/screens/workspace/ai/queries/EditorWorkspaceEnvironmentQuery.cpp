@@ -1,4 +1,5 @@
 #include "../../docking/WorkspacePathText.h"
+#include "editor/screens/workspace/commands/WorkspaceAiDocumentCommands.h"
 #include "../AuthoredAiSourceInventory.h"
 #include "EnvironmentQueryWorkspaceSource.h"
 #include "Horo/AI/AIErrors.h"

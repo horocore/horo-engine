@@ -1,5 +1,18 @@
+include(cmake/HoroEditorUiLayoutTests.cmake)
+
+add_executable(HoroEditorUiTableTests unit/editor/EditorUiTableTests.cpp)
+target_include_directories(HoroEditorUiTableTests PRIVATE "${PROJECT_SOURCE_DIR}/tests")
+target_link_libraries(HoroEditorUiTableTests PRIVATE HoroEngine::EditorUiTable)
+add_dependencies(HoroEditorUiTableTests HoroEditorUiTablePublicHeaderConsumer)
+horo_register_catch_test(HoroEditorUiTableTests LABELS "native;headless;editor")
+
 add_executable(HoroEditorWidgetTests unit/editor/ActivityButtonIdentityTests.cpp)
 target_link_libraries(HoroEditorWidgetTests PRIVATE HoroEngine::EditorDesignSystem)
+
+add_executable(HoroEditorSnackbarTests unit/editor/EditorSnackbarHostTests.cpp)
+target_link_libraries(HoroEditorSnackbarTests PRIVATE HoroEngine::EditorSnackbar)
+add_dependencies(HoroEditorSnackbarTests HoroEditorSnackbarPublicHeaderConsumer)
+horo_register_catch_test(HoroEditorSnackbarTests LABELS "editor;headless;sonar-coverage")
 
 add_executable(HoroEditorSequenceTimelineTests unit/editor/SequenceTimelineRenderTests.cpp)
 target_link_libraries(HoroEditorSequenceTimelineTests PRIVATE HoroEngine::EditorSequenceTimeline)
@@ -21,4 +34,5 @@ horo_register_catch_test(HoroEditorUiComponentsRenderTests LABELS "native")
 
 if(HORO_EDITOR_WIDGETS_ONLY)
     include(cmake/HoroInputPresentationTests.cmake)
+    include(cmake/HoroEditorStatusBarTests.cmake)
 endif()

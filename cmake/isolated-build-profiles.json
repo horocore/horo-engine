@@ -24,7 +24,63 @@
     "flag": "HORO_EDITOR_VIEWPORT_ONLY",
     "configure": "HoroEditorViewportBuild.cmake",
     "target": "HoroEditorViewportCore",
-    "description": "Configure only viewport transform mathematics and pointer capture"
+    "description": "Configure viewport transform mathematics, projection, capture, and navigation without the GUI"
+  },
+  {
+    "name": "editor-viewport-markers",
+    "flag": "HORO_EDITOR_VIEWPORT_MARKERS_ONLY",
+    "configure": "HoroEditorViewportMarkersBuild.cmake",
+    "target": "HoroEditorViewportLightMarkersInternal",
+    "description": "Configure the viewport light markers and gizmo geometry with offscreen tests"
+  },
+  {
+    "name": "editor-inspector",
+    "flag": "HORO_EDITOR_INSPECTOR_ONLY",
+    "configure": "HoroEditorInspectorBuild.cmake",
+    "target": "HoroEditorInspectorRegistryInternal",
+    "description": "Configure the Inspector component registry and its headless tests"
+  },
+  {
+    "name": "editor-hierarchy",
+    "flag": "HORO_EDITOR_HIERARCHY_ONLY",
+    "configure": "HoroEditorHierarchyBuild.cmake",
+    "target": "HoroEditorHierarchyProjectionInternal",
+    "description": "Configure headless workspace hierarchy projection and its tests"
+  },
+  {
+    "name": "editor-physics-inspector",
+    "flag": "HORO_EDITOR_PHYSICS_INSPECTOR_ONLY",
+    "configure": "HoroEditorPhysicsInspectorBuild.cmake",
+    "target": "HoroEditorPhysicsInspectorPresentationInternal",
+    "description": "Configure the Physics Inspector fields and offscreen tests"
+  },
+  {
+    "name": "editor-prefab-hierarchy",
+    "flag": "HORO_EDITOR_PREFAB_HIERARCHY_ONLY",
+    "configure": "HoroEditorPrefabHierarchyBuild.cmake",
+    "target": "HoroEditorPrefabHierarchy",
+    "description": "Configure the prefab hierarchy projection and its scene document tests"
+  },
+  {
+    "name": "editor-pcg",
+    "flag": "HORO_EDITOR_PCG_ONLY",
+    "configure": "HoroEditorPCGBuild.cmake",
+    "target": "HoroEditorPCG",
+    "description": "Configure headless PCG evaluation, editor documents, preview sessions and canvas model tests"
+  },
+  {
+    "name": "editor-decision",
+    "flag": "HORO_EDITOR_DECISION_ONLY",
+    "configure": "HoroEditorDecisionBuild.cmake",
+    "target": "HoroEditorDecision",
+    "description": "Configure headless Decision canvas projection, sidecar storage and save recovery"
+  },
+  {
+    "name": "editor-source-interaction",
+    "flag": "HORO_EDITOR_SOURCE_INTERACTION_ONLY",
+    "configure": "HoroEditorSourceInteractionBuild.cmake",
+    "target": "HoroEditorSourceInteractionTools",
+    "description": "Configure headless source edit planning, syntax and language results"
   },
   {
     "name": "editor-dock",
@@ -41,11 +97,60 @@
     "description": "Configure only the editor widgets and their headless tests"
   },
   {
+    "name": "editor-ui-layout",
+    "flag": "HORO_EDITOR_UI_LAYOUT_ONLY",
+    "configure": "HoroEditorUiLayoutBuild.cmake",
+    "target": "HoroEditorUiLayout",
+    "description": "Configure the common Editor layout and modal shell with offscreen tests"
+  },
+  {
+    "name": "extension-editor-forms",
+    "flag": "HORO_EXTENSION_EDITOR_FORMS_ONLY",
+    "configure": "HoroExtensionEditorFormsBuild.cmake",
+    "target": "HoroExtensionEditorForms",
+    "description": "Configure declarative editor forms and theme token tests without the extension host"
+  },
+  {
+    "name": "extension-editor-icons",
+    "flag": "HORO_EXTENSION_EDITOR_ICONS_ONLY",
+    "configure": "HoroExtensionEditorIconsBuild.cmake",
+    "target": "HoroExtensionEditorIcons",
+    "description": "Configure only extension SVG icon rasterization and its headless tests"
+  },
+  {
+    "name": "extension-host",
+    "flag": "HORO_EXTENSION_HOST_ONLY",
+    "configure": "HoroExtensionHostBuild.cmake",
+    "target": "HoroExtensions",
+    "description": "Configure the native extension host and its service lifecycle tests"
+  },
+  {
     "name": "editor-modals",
     "flag": "HORO_EDITOR_MODALS_ONLY",
     "configure": "HoroEditorModalsBuild.cmake",
     "target": "HoroEditorModals",
     "description": "Configure only the editor modal stack and headless workflow tests"
+  },
+  {
+    "name": "editor-settings",
+    "flag": "HORO_EDITOR_SETTINGS_ONLY",
+    "configure": "HoroEditorSettingsBuild.cmake",
+    "target": "HoroEditorSettings",
+    "description": "Configure the Editor settings authority and persistence tests without a GUI or runtime console"
+  },
+  {
+    "name": "editor-source-widget",
+    "flag": "HORO_EDITOR_SOURCE_WIDGET_ONLY",
+    "configure": "HoroEditorSourceWidgetBuild.cmake",
+    "target": "HoroEditorSourceWidgetInternal",
+    "description": "Configure the Editor source widget and offscreen interaction tests"
+  },
+  {
+    "name": "editor-startup-views",
+    "flag": "HORO_EDITOR_STARTUP_VIEWS_ONLY",
+    "configure": "HoroEditorStartupViewsBuild.cmake",
+    "target": "HoroEditorStartupViews",
+    "description": "Configure the Welcome, Project Loading and Project Creation screens with offscreen tests"
   },
   {
     "name": "runtime-ui-core",
@@ -130,6 +235,20 @@
     "configure": "HoroAnimationCoreBuild.cmake",
     "target": "HoroAnimationCore",
     "description": "Configure only portable animation runtime, codecs, and tests"
+  },
+  {
+    "name": "terrain-authoring",
+    "flag": "HORO_TERRAIN_AUTHORING_ONLY",
+    "configure": "HoroTerrainAuthoringBuild.cmake",
+    "target": "HoroTerrainAuthoring",
+    "description": "Configure only portable terrain authoring, import, and source codecs"
+  },
+  {
+    "name": "terrain-cook",
+    "flag": "HORO_TERRAIN_COOK_ONLY",
+    "configure": "HoroTerrainCookBuild.cmake",
+    "target": "HoroTerrainCook",
+    "description": "Configure only portable terrain tile, manifest, and foliage cooking"
   },
   {
     "name": "scene-source",

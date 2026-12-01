@@ -1,5 +1,4 @@
 #include "EditorSettingsStoreInternal.h"
-#include "Horo/Network/NetworkProjectSettings.h"
 
 #include <algorithm>
 #include <cmath>

@@ -13,6 +13,10 @@ target_include_directories(HoroInputTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(HoroInputTests PRIVATE HoroEngine::Input)
 horo_register_catch_test(HoroInputTests LABELS "native")
 
+add_executable(HoroWorkspaceHistoryShortcutTests unit/editor/WorkspaceHistoryShortcutTests.cpp)
+target_link_libraries(HoroWorkspaceHistoryShortcutTests PRIVATE HoroEditorInputActionsInternal)
+horo_register_catch_test(HoroWorkspaceHistoryShortcutTests LABELS "unit;editor;input;headless")
+
 add_executable(HoroInputAccessibilityTests
     unit/runtime/InputAccessibilityTests.cpp
     unit/runtime/InputGyroscopeTests.cpp

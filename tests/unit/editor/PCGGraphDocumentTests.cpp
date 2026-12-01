@@ -1,4 +1,5 @@
 #include "Horo/PCG/PCGErrors.h"
+#include "Horo/Assets/AssetSourcePublication.h"
 
 #include "Horo/Editor/ProjectMutation.h"
 #include "PCGDocumentFileTestSupport.h"

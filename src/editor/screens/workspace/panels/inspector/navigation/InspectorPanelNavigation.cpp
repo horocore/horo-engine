@@ -1,6 +1,8 @@
 #include "Horo/Editor/EditorUiComponents.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
-#include "../physics/editing/PhysicsInspectorWidgets.h"
+#include "../component_fields/InspectorAction.h"
 #include "editor/screens/workspace/panels/inspector/InspectorPanel.h"
 
 #include <algorithm>
@@ -338,7 +340,13 @@ namespace Horo::Editor {
     /** @copydoc DrawNavigationInspector */
     void DrawNavigationInspector(NavigationInspectorSession &session, const EditorWorkspaceViewModel &view,
                                  EditorWorkspaceViewCommandData &command, const EditorGuiContext &context) {
-        session.Begin(view);
+        session.Begin({.context = view.physicsContext,
+                       .selectionRevision = view.selectionRevision,
+                       .selection = view.selectedObjects,
+                       .objects = view.objects,
+                       .prefab = view.prefabSelection,
+                       .publication = view.prefabHierarchy,
+                       .definitions = view.navigationDefinitions});
         if (session.Drafts().empty())
             return;
         bool canEdit = view.physicsContext.canEdit && !view.sceneExternalConflict && view.playState == EditorPlayState::Idle &&
@@ -351,11 +359,11 @@ namespace Horo::Editor {
         ImGui::BeginDisabled(!canEdit);
         const bool valid = DrawCards(session, view, context);
         const bool dirty = session.Dirty();
-        const bool apply = PhysicsInspectorWidgets::Action(context, "workspace.navigation_inspector.apply",
-                                                           dirty && valid && !view.navigationDefinitions.empty() &&
-                                                               command.command == EditorWorkspaceViewCommand::None);
+        const bool apply = InspectorFields::DrawAction(Label(context, "workspace.navigation_inspector.apply"), context.theme.fonts,
+                                                       dirty && valid && !view.navigationDefinitions.empty() &&
+                                                           command.command == EditorWorkspaceViewCommand::None);
         if (const bool cancel =
-                PhysicsInspectorWidgets::Action(context, "workspace.navigation_inspector.cancel", dirty) ||
+                InspectorFields::DrawAction(Label(context, "workspace.navigation_inspector.cancel"), context.theme.fonts, dirty) ||
                 (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && ImGui::IsKeyPressed(ImGuiKey_Escape, false));
             cancel)
             session.Cancel();

@@ -4,11 +4,14 @@
  * @brief Transient Runtime UI inspector surface; canonical source/history stay in UiCanvasDocument.
  */
 #include "Horo/Editor/Localization/LocalizedGui.h"
+#include "Horo/Editor/UiCanvasDocument.h"
 #include "UiInspectorAuthoringWidgets.h"
 #include "UiInspectorWidgets.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 
 namespace Horo::Editor {
+    struct EditorGuiContext;
+    struct EditorWorkspaceViewCommandData;
+    struct UiCanvasWorkspaceDocument;
     /** @brief Detached ID text; no string is used as an authored property key. */
     struct UiInspectorIdText final {
         std::array<char, 37> bytes{};

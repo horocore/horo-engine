@@ -1,4 +1,5 @@
 #include "../blackboard/BlackboardScalarInput.h"
+#include "editor/screens/workspace/commands/WorkspaceAiDocumentCommands.h"
 #include "Horo/Application/DecisionAssetCookHost.h"
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"

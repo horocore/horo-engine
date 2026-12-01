@@ -17,6 +17,7 @@ horo_add_isolated_sources(
     cmake/FoundationJsonTargets.cmake
     cmake/AssetIdentityTargets.cmake
     cmake/AssetPreviewContractTargets.cmake
+    runtime/ai/SceneModelTargets.cmake
     cmake/InputPresentationTargets.cmake
     cmake/InputTargets.cmake
     cmake/EditorWidgetContracts.cmake
@@ -28,6 +29,7 @@ horo_add_isolated_sources(
     editor/core/workspace/PresentationTargets.cmake
     editor/localization/Targets.cmake
     editor/widgets/DesignSystemTargets.cmake
+    editor/widgets/TableTargets.cmake
     editor/screens/workspace/assets/browser/ProjectionTargets.cmake
     editor/screens/workspace/panels/global_dock/Targets.cmake
     ${_horo_dock_test_sources})

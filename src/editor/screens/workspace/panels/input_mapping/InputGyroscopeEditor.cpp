@@ -1,6 +1,7 @@
 #include "InputGyroscopeEditor.h"
 
 #include "Horo/Editor/EditorUiComponents.h"
+#include "Horo/Editor/EditorUiModal.h"
 #include "Horo/Runtime/InputAccessibility.h"
 #include "InputMappingPanel.h"
 #include "editor/ui/EditorNumberParsing.h"

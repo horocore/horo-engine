@@ -1,4 +1,8 @@
 #include "editor/screens/workspace/panels/inspector/InspectorPanel.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "Horo/Editor/EditorUiComponents.h"
+#include "editor/core/document/SceneDocumentValidation.h"
 #include "editor/screens/workspace/panels/inspector/physics/editing/PhysicsInspectorWidgets.h"
 
 #include <algorithm>
@@ -104,7 +108,7 @@ namespace Horo::Editor {
                                    .fonts = context.theme.fonts});
                 bool remove = false;
                 if (card.BeginBody() && BeginFields()) {
-                    session.Draft().dirty = Collider(context, session.Draft().colliders[index], view) || session.Draft().dirty;
+                    session.Draft().dirty = Collider(context, session.Draft().colliders[index], {view.physicsProfiles, view.physicsMaterials}) || session.Draft().dirty;
                     remove = Action(context, "workspace.physics.remove_collider");
                     EndFields();
                 }

@@ -1,4 +1,5 @@
 #include "CollisionSettingsTestSupport.h"
+#include "Horo/Assets/AssetSourcePublication.h"
 
 #include <catch2/catch_test_macros.hpp>
 

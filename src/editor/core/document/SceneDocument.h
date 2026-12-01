@@ -6,6 +6,7 @@
  */
 
 #include "SceneComponentType.h"
+#include "SceneObjectTransformUpdate.h"
 #include "Horo/AI/AISceneModel.h"
 #include "Horo/Assets/AssetId.h"
 #include "Horo/Foundation/Result.h"
@@ -33,31 +34,6 @@
 #include <vector>
 
 namespace Horo::Editor {
-    inline constexpr std::size_t MaximumSceneObjectNameBytes = 128;
-
-    /**
-     * @brief Reports whether a scene object name satisfies the authored document contract.
-     * @param name UTF-8 name measured in persisted bytes.
-     * @return True when the name is non-empty and fits the bounded document field.
-     */
-    [[nodiscard]] bool IsValidSceneObjectName(std::string_view name) noexcept;
-
-    /**
-     * @brief Reports whether authored camera values satisfy document and runtime conversion constraints.
-     * @param camera Camera component value to validate.
-     * @return True when projection-specific values and clipping planes are finite and ordered.
-     */
-    [[nodiscard]] bool IsValidCameraComponent(const Runtime::CameraComponent &camera) noexcept;
-
-    /**
-     * @brief Reports whether authored audio source values satisfy document constraints.
-     * @param audioSource Audio source component value to validate.
-     * @return True when gain is finite and non-negative.
-     */
-    [[nodiscard]] bool IsValidAudioSourceComponent(const Runtime::AudioSourceComponent &audioSource) noexcept;
-    /** @brief Validates authored listener selection/weight. @param listener Candidate. @return Whether runtime bounds hold. */
-    [[nodiscard]] bool IsValidAudioListenerComponent(const Runtime::AudioListenerComponent &listener) noexcept;
-
     /** @brief Immutable identity of one committed authored content state. */
     struct DocumentStateId {
         std::uint64_t value{0};
@@ -71,8 +47,6 @@ namespace Horo::Editor {
     };
 
     using PrimitiveMeshDescriptor = Runtime::PrimitiveMeshDescriptor;
-
-    using SceneObjectEditorState = SceneSource::SceneObjectEditorState;
 
     using SceneObjectComponentSet = SceneSource::SceneObjectComponentSet;
     using SceneObjectSnapshot = SceneSource::SceneObjectSnapshot;
@@ -170,14 +144,6 @@ namespace Horo::Editor {
     struct SetSceneObjectTransformCommand {
         SceneObjectId object;
         Math::Transform localTransform;
-    };
-
-    /** @brief One object-local transform replacement inside a batch edit. */
-    struct SceneObjectTransformUpdate {
-        SceneObjectId object;
-        Math::Transform localTransform;
-
-        [[nodiscard]] constexpr bool operator==(const SceneObjectTransformUpdate &) const noexcept = default;
     };
 
     /**

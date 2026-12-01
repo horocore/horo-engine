@@ -10,6 +10,7 @@
 #include "Horo/Physics/PhysicsErrors.h"
 #include "Horo/Runtime/Scene/PrimitiveMeshDescriptor.h"
 #include "editor/core/document/SceneDocument.h"
+#include "editor/core/document/SceneDocumentValidation.h"
 #include "editor/core/document/SceneNavigationValidation.h"
 #include "editor/core/document/SceneObjectEditorState.h"
 #include "editor/core/project_model/EditorModelErrors.h"

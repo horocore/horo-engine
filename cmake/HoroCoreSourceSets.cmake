@@ -2,10 +2,25 @@
 # Paths are relative to src; neither profile substitutes stub implementations.
 include_guard(GLOBAL)
 
-set(HORO_FOUNDATION_SOURCES
+set(HORO_FOUNDATION_CORE_SOURCES
     foundation/assertions/Assertions.cpp
-    foundation/AssetCookTargetId.cpp
     foundation/FoundationErrors.cpp
+    foundation/error/ErrorCode.cpp
+    foundation/math/SceneMath.cpp
+    foundation/math/WorldCoordinate64.cpp
+    foundation/logging/Logger.cpp
+    foundation/logging/ProcessFaultMarker.cpp
+    foundation/logging/LogContext.cpp
+    foundation/logging/StructuredLogStore.cpp
+    foundation/telemetry/Telemetry.cpp
+    foundation/telemetry/Operation.cpp
+    foundation/diagnostics/OperationStore.cpp
+    foundation/diagnostics/OperationHistory.cpp
+    foundation/data_bus/DataBus.cpp
+)
+
+set(HORO_FOUNDATION_HOST_SOURCES
+    foundation/AssetCookTargetId.cpp
     foundation/ImmutableFileStorage.cpp
     foundation/PublicationReads.cpp
     foundation/PublicationLock.cpp
@@ -14,27 +29,15 @@ set(HORO_FOUNDATION_SOURCES
     foundation/modules/ModuleHost.cpp
     foundation/modules/ModuleHostLifecycle.cpp
     foundation/modules/ModuleHostRegistration.cpp
-    foundation/error/ErrorCode.cpp
     foundation/error/ErrorCodeRegistry.cpp
     foundation/error/FoundationErrorDomains.cpp
     foundation/error/ValidationResult.cpp
     foundation/diagnostics/DiagnosticBundle.cpp
     foundation/diagnostics/DiagnosticBundleErrors.cpp
     foundation/hashing/Sha256.cpp
-    foundation/math/SceneMath.cpp
-    foundation/math/WorldCoordinate64.cpp
     foundation/text/String.cpp
     foundation/text/Utf8.cpp
-    foundation/logging/Logger.cpp
-    foundation/logging/ProcessFaultMarker.cpp
-    foundation/logging/LogContext.cpp
-    foundation/logging/StructuredLogStore.cpp
-    foundation/telemetry/Telemetry.cpp
-    foundation/telemetry/Operation.cpp
     foundation/diagnostics/BuildOutputStore.cpp
-    foundation/diagnostics/OperationStore.cpp
-    foundation/diagnostics/OperationHistory.cpp
-    foundation/data_bus/DataBus.cpp
     foundation/jobs/JobSystem.cpp
     foundation/jobs/JobAdmission.cpp
     foundation/config/Configuration.cpp

@@ -121,30 +121,7 @@ if(HORO_BUILD_XR_OPENXR)
     horo_add_openxr_headers_dependency()
 endif()
 
-# Editor extension icons are decoded on activation, never by the render backend.
-# This reviewed source revision vendors PlutoVG 1.3.1 in the same pinned tree.
-set(HORO_LUNASVG_REVISION "83c58df8103dc7dca423dfd824992af94d49bed6") # v3.5.0
-set(LUNASVG_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
-set(PLUTOVG_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
-set(LUNASVG_DISABLE_LOAD_SYSTEM_FONTS ON CACHE BOOL "" FORCE)
-set(PLUTOVG_DISABLE_FONT_FACE_CACHE_LOAD ON CACHE BOOL "" FORCE)
-set(USE_SYSTEM_PLUTOVG OFF CACHE BOOL "" FORCE)
-FetchContent_Declare(horo_lunasvg
-    BINARY_DIR "${CMAKE_BINARY_DIR}/_deps/horo_lunasvg-build"
-    GIT_REPOSITORY https://github.com/sammycage/lunasvg.git
-    GIT_TAG "${HORO_LUNASVG_REVISION}"
-    GIT_SHALLOW FALSE)
-FetchContent_MakeAvailable(horo_lunasvg)
-file(READ "${horo_lunasvg_SOURCE_DIR}/LICENSE" horo_lunasvg_notice)
-string(REPLACE "\r\n" "\n" horo_lunasvg_notice "${horo_lunasvg_notice}")
-string(SHA256 horo_lunasvg_notice_digest "${horo_lunasvg_notice}")
-if(NOT horo_lunasvg_notice_digest STREQUAL "e008ab9f8b36ec517cc47be20e776e68d69f5ba75f8f774d506ae4696d0e50c4")
-    message(FATAL_ERROR "Pinned LunaSVG notice differs from the reviewed MIT notice")
-endif()
-install(FILES "${horo_lunasvg_SOURCE_DIR}/LICENSE"
-    DESTINATION "${CMAKE_INSTALL_DATADIR}/horo-engine/licenses" RENAME "LunaSVG.txt")
-install(FILES "${PROJECT_SOURCE_DIR}/docs/licenses/LunaSVG-third-party-notices.txt"
-    DESTINATION "${CMAKE_INSTALL_DATADIR}/horo-engine/licenses")
+include("${CMAKE_CURRENT_LIST_DIR}/HoroEditorSvgDependency.cmake")
 
 include("${CMAKE_CURRENT_LIST_DIR}/HoroRendererCoreDependencies.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/HoroJsonDependency.cmake")
@@ -364,30 +341,7 @@ if(HORO_BUILD_EDITOR_GUI OR BUILD_TESTING)
     target_link_libraries(HoroThirdPartySQLite PRIVATE Threads::Threads)
 endif()
 
-if(BUILD_TESTING)
-    set(HORO_CATCH2_REVISION "6ee0826dcae55ed1e06b2c5701981221e979e1e6")
-    set(CATCH_INSTALL_DOCS OFF CACHE BOOL "" FORCE)
-    set(CATCH_INSTALL_EXTRAS OFF CACHE BOOL "" FORCE)
-    FetchContent_Declare(
-        Catch2
-        BINARY_DIR "${CMAKE_BINARY_DIR}/_deps/catch2-build"
-        GIT_REPOSITORY https://github.com/catchorg/Catch2.git
-        GIT_TAG "${HORO_CATCH2_REVISION}"
-        GIT_SHALLOW TRUE
-    )
-    FetchContent_MakeAvailable(Catch2)
-    list(APPEND CMAKE_MODULE_PATH "${catch2_SOURCE_DIR}/extras")
-    # Ensure Catch2 sees the same C++ standard as the rest of the project.
-    # Without this the library defaults to C++14 on AppleClang/MSVC and
-    # misses StringMaker<std::string_view>, while tests built with cxx_std_20
-    # expect it — linker error on macOS/Windows.
-    if(TARGET Catch2)
-        target_compile_features(Catch2 PRIVATE cxx_std_20)
-    endif()
-    if(TARGET Catch2WithMain)
-        target_compile_features(Catch2WithMain PRIVATE cxx_std_20)
-    endif()
-endif()
+include("${CMAKE_CURRENT_LIST_DIR}/HoroCatchDependency.cmake")
 
 if(HORO_BUILD_RENDER_OPENGL)
     find_package(OpenGL REQUIRED)
@@ -443,142 +397,8 @@ if(HORO_BUILD_EDITOR_GUI OR HORO_BUILD_AUDIO_SDL3 OR HORO_BUILD_INPUT_SDL3 OR
 endif()
 
 if(HORO_BUILD_EDITOR_GUI)
-    set(HORO_IMGUI_REVISION
-        "993fa347495860ed44b83574254ef2a317d0c14f"
-    )
-
-    FetchContent_Declare(
-        imgui
-        BINARY_DIR "${CMAKE_BINARY_DIR}/_deps/imgui-build"
-        URL https://codeload.github.com/ocornut/imgui/tar.gz/${HORO_IMGUI_REVISION}
-        URL_HASH SHA256=a543367a7b45959d7ea21eeac808e26d3b2264ebc6d59b5046135791e97f4ca9
-    )
-    FetchContent_MakeAvailable(imgui)
-    include(${CMAKE_CURRENT_LIST_DIR}/SourceEditorWidgetDependency.cmake)
-
-    if(HORO_ENABLE_IMGUI_UI_TESTS)
-        set(HORO_IMGUI_TEST_ENGINE_REVISION
-            "4018a79b61da483544ccbfbc2f6e8e85a35c2cbc"
-        )
-        FetchContent_Declare(
-            imgui_test_engine
-            BINARY_DIR "${CMAKE_BINARY_DIR}/_deps/imgui_test_engine-build"
-            GIT_REPOSITORY https://github.com/ocornut/imgui_test_engine.git
-            GIT_TAG "${HORO_IMGUI_TEST_ENGINE_REVISION}"
-            GIT_SHALLOW TRUE
-        )
-        FetchContent_MakeAvailable(imgui_test_engine)
-    endif()
-
-    add_library(HoroThirdPartyImGui STATIC
-        ${imgui_SOURCE_DIR}/imgui.cpp
-        ${imgui_SOURCE_DIR}/imgui_draw.cpp
-        ${imgui_SOURCE_DIR}/imgui_tables.cpp
-        ${imgui_SOURCE_DIR}/imgui_widgets.cpp
-    )
-
-    if(HORO_ENABLE_IMGUI_UI_TESTS)
-        target_sources(HoroThirdPartyImGui PRIVATE
-            ${imgui_test_engine_SOURCE_DIR}/imgui_test_engine/imgui_capture_tool.cpp
-            ${imgui_test_engine_SOURCE_DIR}/imgui_test_engine/imgui_te_context.cpp
-            ${imgui_test_engine_SOURCE_DIR}/imgui_test_engine/imgui_te_coroutine.cpp
-            ${imgui_test_engine_SOURCE_DIR}/imgui_test_engine/imgui_te_engine.cpp
-            ${imgui_test_engine_SOURCE_DIR}/imgui_test_engine/imgui_te_exporters.cpp
-            ${imgui_test_engine_SOURCE_DIR}/imgui_test_engine/imgui_te_perftool.cpp
-            ${imgui_test_engine_SOURCE_DIR}/imgui_test_engine/imgui_te_ui.cpp
-            ${imgui_test_engine_SOURCE_DIR}/imgui_test_engine/imgui_te_utils.cpp
-        )
-        target_include_directories(HoroThirdPartyImGui PRIVATE
-            ${imgui_test_engine_SOURCE_DIR}
-            ${imgui_test_engine_SOURCE_DIR}/imgui_test_engine
-        )
-    endif()
-    add_library(HoroThirdParty::ImGui ALIAS HoroThirdPartyImGui)
-    include(${CMAKE_CURRENT_LIST_DIR}/DecisionNodeEditorDependency.cmake)
-
-    target_compile_features(HoroThirdPartyImGui PUBLIC cxx_std_20)
-    # Committed IME input must retain Unicode scalars above U+FFFF in every ImGui consumer.
-    target_compile_definitions(HoroThirdPartyImGui PUBLIC IMGUI_USE_WCHAR32)
-    target_include_directories(HoroThirdPartyImGui
-        PUBLIC
-            ${imgui_SOURCE_DIR}
-    )
-    target_compile_definitions(HoroThirdPartyImGui
-        PUBLIC
-            GL_SILENCE_DEPRECATION
-    )
-    if(HORO_ENABLE_IMGUI_UI_TESTS)
-        target_compile_definitions(HoroThirdPartyImGui
-            PUBLIC
-                IMGUI_ENABLE_TEST_ENGINE
-                IMGUI_TEST_ENGINE_ENABLE_COROUTINE_STDTHREAD_IMPL=1
-                IMGUI_TEST_ENGINE_ENABLE_STD_FUNCTION=1
-        )
-    endif()
-    # SDL is the interactive host's platform adapter. Core widget consumers
-    # and the headless test engine do not own a native window or input backend.
-    add_library(HoroThirdPartyImGuiSdl3 STATIC
-        ${imgui_SOURCE_DIR}/backends/imgui_impl_sdl3.cpp
-    )
-    add_library(HoroThirdParty::ImGuiSdl3 ALIAS HoroThirdPartyImGuiSdl3)
-    target_include_directories(HoroThirdPartyImGuiSdl3 PUBLIC ${imgui_SOURCE_DIR}/backends)
-    target_link_libraries(HoroThirdPartyImGuiSdl3 PUBLIC HoroThirdPartyImGui ${HORO_SDL3_TARGET})
-
-    if(HORO_BUILD_RENDER_OPENGL)
-        add_library(HoroThirdPartyImGuiOpenGL STATIC
-            ${imgui_SOURCE_DIR}/backends/imgui_impl_opengl3.cpp
-        )
-        add_library(HoroThirdParty::ImGuiOpenGL ALIAS HoroThirdPartyImGuiOpenGL)
-        target_compile_features(HoroThirdPartyImGuiOpenGL PUBLIC cxx_std_20)
-        target_include_directories(HoroThirdPartyImGuiOpenGL PUBLIC
-            ${imgui_SOURCE_DIR}
-            ${imgui_SOURCE_DIR}/backends
-        )
-        target_compile_definitions(HoroThirdPartyImGuiOpenGL PUBLIC GL_SILENCE_DEPRECATION)
-        target_link_libraries(HoroThirdPartyImGuiOpenGL PUBLIC HoroThirdPartyImGui OpenGL::GL)
-    endif()
-
-    # The native encoder borrows Horo's command buffer and exact retired frame slot.
-    # Transform a pinned copy in BUILD; never patch FetchContent's shared source.
-    if(HORO_BUILD_RENDER_VULKAN AND (WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
-        find_package(Python3 REQUIRED COMPONENTS Interpreter)
-        set(_horo_imgui_vulkan_slots
-            "${CMAKE_CURRENT_BINARY_DIR}/generated/imgui-vulkan/imgui_impl_vulkan_horo.cpp")
-        add_custom_command(
-            OUTPUT "${_horo_imgui_vulkan_slots}"
-            COMMAND "${Python3_EXECUTABLE}"
-                "${PROJECT_SOURCE_DIR}/scripts/project.py" imgui-vulkan-slots
-                --source "${imgui_SOURCE_DIR}/backends/imgui_impl_vulkan.cpp"
-                --output "${_horo_imgui_vulkan_slots}"
-            DEPENDS
-                "${PROJECT_SOURCE_DIR}/scripts/project.py"
-                "${imgui_SOURCE_DIR}/backends/imgui_impl_vulkan.cpp"
-            COMMENT "Prepare pinned ImGui Vulkan encoder for canonical Horo slots"
-            VERBATIM
-        )
-        add_library(HoroThirdPartyImGuiVulkan STATIC "${_horo_imgui_vulkan_slots}")
-        add_library(HoroThirdParty::ImGuiVulkan ALIAS HoroThirdPartyImGuiVulkan)
-        target_compile_features(HoroThirdPartyImGuiVulkan PUBLIC cxx_std_20)
-        target_include_directories(HoroThirdPartyImGuiVulkan PUBLIC ${imgui_SOURCE_DIR}/backends)
-        target_compile_definitions(HoroThirdPartyImGuiVulkan PUBLIC IMGUI_IMPL_VULKAN_NO_PROTOTYPES)
-        target_link_libraries(HoroThirdPartyImGuiVulkan PUBLIC HoroThirdPartyImGui Vulkan::Headers)
-    endif()
-
-    if(HORO_BUILD_RENDER_METAL)
-        add_library(HoroThirdPartyImGuiMetal STATIC
-            ${imgui_SOURCE_DIR}/backends/imgui_impl_metal.mm
-        )
-        add_library(HoroThirdParty::ImGuiMetal ALIAS HoroThirdPartyImGuiMetal)
-        target_compile_features(HoroThirdPartyImGuiMetal PUBLIC cxx_std_20)
-        target_compile_options(HoroThirdPartyImGuiMetal PRIVATE -fobjc-arc)
-        target_include_directories(HoroThirdPartyImGuiMetal PUBLIC
-            ${imgui_SOURCE_DIR}
-            ${imgui_SOURCE_DIR}/backends
-        )
-        target_link_libraries(HoroThirdPartyImGuiMetal PUBLIC
-            HoroThirdPartyImGui
-            "-framework Metal"
-            "-framework QuartzCore"
-        )
-    endif()
+    include("${CMAKE_CURRENT_LIST_DIR}/HoroImGuiDependency.cmake")
+    include("${CMAKE_CURRENT_LIST_DIR}/SourceEditorWidgetDependency.cmake")
+    include("${CMAKE_CURRENT_LIST_DIR}/DecisionNodeEditorDependency.cmake")
+    include("${CMAKE_CURRENT_LIST_DIR}/HoroImGuiBackends.cmake")
 endif()

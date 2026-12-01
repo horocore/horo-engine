@@ -1,3 +1,5 @@
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/panels/hierarchy/HierarchyEditSession.h"
 #include "editor/screens/workspace/panels/hierarchy/HierarchyRowLayout.h"
 

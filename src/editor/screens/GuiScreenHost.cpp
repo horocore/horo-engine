@@ -10,9 +10,12 @@
 #include "Horo/Editor/AudioComponentPreview.h"
 #include "Horo/Editor/DefaultScreenFactories.h"
 #include "Horo/Editor/EditorGuiContext.h"
+#include "Horo/Editor/EditorMicrophoneControls.h"
 #include "Horo/Editor/EditorModalHost.h"
 #include "Horo/Editor/EditorSettingsService.h"
 #include "Horo/Editor/EditorUiComponents.h"
+#include "Horo/Editor/EditorUiLayout.h"
+#include "Horo/Editor/EditorUiModal.h"
 #include "Horo/Editor/GuiLiveReload.h"
 #include "Horo/Editor/Localization/LocalizationService.h"
 #include "Horo/Editor/ProjectCreationService.h"
@@ -198,7 +201,7 @@ namespace Horo::Editor {
                                                                : std::make_shared<Gameplay::GameModuleRetirementQueue>();
         RegisterApplicationServices(composition);
         InitializeExtensions(composition);
-        statusBar_ = std::make_unique<EditorStatusBar>(context, statusItemRegistry_);
+        statusBar_ = std::make_unique<EditorStatusBar>(context.theme.fonts, context.localization, statusItemRegistry_);
         activeStatusPanelIds_.reserve(16);
         InitializeStatusItems(composition.rendererAvailability);
     }

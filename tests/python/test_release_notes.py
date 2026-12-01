@@ -6,6 +6,7 @@ import io
 import os
 import re
 from contextlib import redirect_stderr
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -15,9 +16,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
-from dev import NotesError as NotesError, notes_main as parse_main, make_snapshot as make_snapshot, parse_changelog as parse_changelog, render_header as render_header, select_range as select_range, select_version as select_version, snapshot_bytes as snapshot_bytes, version_parts as version_parts
-from dev import release_body as release_body, verify as verify
-from dev import verify_archive as verify_archive
+from release_notes import (
+    NotesError, make_snapshot, notes_main as parse_main, parse_changelog, release_body,
+    render_header, select_range, select_version, snapshot_bytes, verify, verify_archive, version_parts,
+)
 
 
 SOURCE = """# Changelog
@@ -58,6 +60,24 @@ def write_archive_fixture(root: Path, snapshot: bytes) -> tuple[Path, Path]:
 
 
 class ReleaseNotesTests(unittest.TestCase):
+    def test_build_generator_and_dev_command_emit_the_same_artifacts(self):
+        scripts = Path(__file__).resolve().parents[2] / "scripts"
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "CHANGELOG.md"
+            source.write_text(SOURCE, encoding="utf-8")
+            args = ["--source", str(source), "--version", "0.2.0", "--product", "horo-editor"]
+            direct, delegated = root / "direct", root / "delegated"
+            for output, command in (
+                (direct, [scripts / "release_notes.py"]),
+                (delegated, [scripts / "dev.py", "release-notes"]),
+            ):
+                output.mkdir()
+                subprocess.run([sys.executable, *map(str, command), *args], cwd=output, check=True, capture_output=True)
+            for artifact in ("ReleaseNotesSnapshot.json", "GeneratedBuildInfo.h"):
+                self.assertEqual((direct / "generated" / artifact).read_bytes(),
+                                 (delegated / "generated" / artifact).read_bytes())
+
     def test_repository_candidate_can_freeze_its_exact_release_notes(self):
         repository = Path(__file__).resolve().parents[2]
         cmake = (repository / "CMakeLists.txt").read_text(encoding="utf-8")
@@ -303,8 +323,8 @@ class ReleaseNotesTests(unittest.TestCase):
         verify(snapshot, "v0.2.0", cmake, markdown.replace("\n", (chr(13) + chr(10))))
 
     def test_release_body_fetch_uses_bounded_authenticated_api_request(self):
-        with patch.dict("os.environ", {"GITHUB_REPOSITORY": "horocore/horo-engine", "GH_TOKEN": str(id(self))}):
-            with patch('dev.http.client.HTTPSConnection') as constructor:
+        with patch("release_notes.os.environ", {"GITHUB_REPOSITORY": "horocore/horo-engine", "GH_TOKEN": str(id(self))}):
+            with patch('release_notes.http.client.HTTPSConnection') as constructor:
                 connection = constructor.return_value
                 connection.getresponse.return_value.status = 200
                 connection.getresponse.return_value.read.return_value = b'{"body":"Reviewed"}'
@@ -317,11 +337,11 @@ class ReleaseNotesTests(unittest.TestCase):
                 connection.close.assert_called_once()
 
     def test_release_body_fetch_rejects_untrusted_responses(self):
-        with patch.dict("os.environ", {"GITHUB_REPOSITORY": "../escape", "GH_TOKEN": str(id(self))}):
+        with patch("release_notes.os.environ", {"GITHUB_REPOSITORY": "../escape", "GH_TOKEN": str(id(self))}):
             with self.assertRaisesRegex(NotesError, "GITHUB_REPOSITORY"):
                 release_body("v0.2.0")
-        with patch.dict("os.environ", {"GITHUB_REPOSITORY": "horocore/horo-engine", "GH_TOKEN": str(id(self))}):
-            with patch('dev.http.client.HTTPSConnection') as constructor:
+        with patch("release_notes.os.environ", {"GITHUB_REPOSITORY": "horocore/horo-engine", "GH_TOKEN": str(id(self))}):
+            with patch('release_notes.http.client.HTTPSConnection') as constructor:
                 connection = constructor.return_value
                 connection.getresponse.return_value.status = 404
                 with self.assertRaisesRegex(NotesError, "HTTP 404"):

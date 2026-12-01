@@ -3,6 +3,7 @@
  * @brief Bounded authored EQS transport for the existing typed query model.
  */
 
+#include "Horo/AI/AiAssetTypes.h"
 #include "Horo/AI/EnvironmentQuerySchema.h"
 
 #include <cstddef>
@@ -12,10 +13,6 @@
 #include <vector>
 
 namespace Horo::AI {
-    /** @brief Asset Registry type identity for an authored EQS source with a .horo_eqs file extension. */
-    inline constexpr std::string_view EnvironmentQuerySourceAssetType = "core.environment_query";
-    inline constexpr std::string_view EnvironmentQuerySourceExtension = ".horo_eqs"; /**< Native authored query source suffix. */
-
     /** @brief Canonical versioned source owned independently from project sidecars and cooked plans. */
     class EnvironmentQuerySourceCodec final {
     public:

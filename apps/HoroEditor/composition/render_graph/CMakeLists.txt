@@ -7,4 +7,4 @@ horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/RenderGraphInspectionPane
 target_include_directories(HoroEditorRenderGraphPaneInternal PUBLIC "$<BUILD_INTERFACE:${render_graph_headers}>")
 target_link_libraries(HoroEditorRenderGraphPaneInternal
     PUBLIC HoroEditorGlobalDockContract HoroEngine::RenderGraphInspection
-    PRIVATE HoroEditorPresentationContracts HoroEngine::EditorDesignSystem)
+    PRIVATE HoroEditorPresentationContracts HoroEngine::EditorDesignSystem HoroEngine::EditorUiTable)

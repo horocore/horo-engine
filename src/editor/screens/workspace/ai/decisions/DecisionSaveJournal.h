@@ -1,8 +1,18 @@
 #pragma once
 
-#include "Horo/Assets/AssetSourcePublication.h"
+#include "Horo/Assets/AssetId.h"
+#include "Horo/Assets/AssetSourceTypes.h"
+#include "Horo/Foundation/Result.h"
 
+#include <cstddef>
+#include <filesystem>
+#include <optional>
+#include <span>
 #include <string_view>
+
+namespace Horo {
+    class DurableFileSystem;
+}
 
 namespace Horo::Editor {
     /** @brief Exact pair paths and identity of its registered semantic asset. */

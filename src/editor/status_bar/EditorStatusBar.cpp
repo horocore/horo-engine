@@ -1,6 +1,5 @@
 #include "EditorStatusBar.h"
 
-#include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
@@ -44,8 +43,9 @@ namespace Horo::Editor {
         }
     }  // namespace
 
-    EditorStatusBar::EditorStatusBar(const EditorGuiContext &context, EditorStatusItemRegistry &registry)
-        : context_(context), registry_(registry) {
+    /** @copydoc EditorStatusBar::EditorStatusBar */
+    EditorStatusBar::EditorStatusBar(const Theme::Fonts &fonts, const ILocalizationService &localization, EditorStatusItemRegistry &registry)
+        : fonts_(fonts), localization_(localization), registry_(registry) {
         visibleItems_.reserve(EditorStatusItemLimits::MaxItems);
         measuredItems_.reserve(EditorStatusItemLimits::MaxItems);
         rankedItems_.reserve(EditorStatusItemLimits::MaxItems);
@@ -55,7 +55,7 @@ namespace Horo::Editor {
     float EditorStatusBar::MeasureItem(const EditorStatusItem &item) const {
         const std::string &label = item.descriptor.labelKey.empty()
                                        ? item.content.label
-                                       : context_.localization.Get(item.descriptor.localizationNamespace, item.descriptor.labelKey);
+                                       : localization_.Get(item.descriptor.localizationNamespace, item.descriptor.labelKey);
         float width = kInnerPadding * 2.0F;
         if (!item.content.iconResourceId.empty()) {
             width += (item.content.iconResourceId == Ui::BusyStatusIcon ? 12.0F : kIconDiameter) + 6.0F;
@@ -107,7 +107,7 @@ namespace Horo::Editor {
 
         const std::string &label = item.descriptor.labelKey.empty()
                                        ? item.content.label
-                                       : context_.localization.Get(item.descriptor.localizationNamespace, item.descriptor.labelKey);
+                                       : localization_.Get(item.descriptor.localizationNamespace, item.descriptor.labelKey);
         float cursorX = position.x + kInnerPadding;
         const float centerY = position.y + itemSize.y * 0.5F;
         if (!item.content.iconResourceId.empty()) {
@@ -140,7 +140,7 @@ namespace Horo::Editor {
         drawList->PopClipRect();
 
         if (hovered && (MeasureItem(item) >= item.descriptor.maxWidth || item.descriptor.interactive)) {
-            Ui::ScopedTooltip tooltip(&context_.theme.fonts);
+            Ui::ScopedTooltip tooltip(&fonts_);
             if (!label.empty()) {
                 ImGui::TextUnformatted(label.c_str());
             }
@@ -171,7 +171,7 @@ namespace Horo::Editor {
 
         std::optional<EditorStatusItemInvokedEvent> invocation;
         {
-            Theme::ScopedTextStyle textStyle(context_.theme.fonts.sansCompact, Theme::TextPx::Caption(), Theme::FontPx::SansCompact);
+            Theme::ScopedTextStyle textStyle(fonts_.sansCompact, Theme::TextPx::Caption(), Theme::FontPx::SansCompact);
             registry_.CollectVisibleItems(context, visibleItems_);
             measuredItems_.clear();
             for (const EditorStatusItem *item : visibleItems_) {
@@ -215,10 +215,10 @@ namespace Horo::Editor {
                 ImGui::TextDisabled("%s", overflowLabel.c_str());
 
                 if (ImGui::IsItemHovered()) {
-                    Ui::ScopedTooltip tooltip(&context_.theme.fonts);
+                    Ui::ScopedTooltip tooltip(&fonts_);
                     ImGui::Text("%zu", layout_.hiddenCount);
                     ImGui::SameLine(0.0F, 4.0F);
-                    ImGui::TextUnformatted(context_.localization.Get("editor", "status.overflow.hidden").c_str());
+                    ImGui::TextUnformatted(localization_.Get("editor", "status.overflow.hidden").c_str());
                 }
             }
         }

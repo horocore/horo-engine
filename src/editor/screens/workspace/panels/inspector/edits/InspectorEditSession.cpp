@@ -1,4 +1,7 @@
 #include "editor/screens/workspace/panels/inspector/edits/InspectorEditSession.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/core/document/SceneDocumentValidation.h"
+#include "editor/core/project_model/SceneLightValidation.h"
 
 #include <algorithm>
 #include <cmath>

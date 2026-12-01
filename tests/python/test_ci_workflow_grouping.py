@@ -72,7 +72,7 @@ WINDOWS_NON_AUDIO_TARGETS = frozenset({
     "HoroRuntimeUiAccessibilityTests", "HoroUiTemplateGraphTests",
     "HoroFoundationConfigurationTests", "HoroFoundationModuleDescriptorTests",
     "HoroFoundationModuleHostCompositionTests", "HoroSecurityBaselineTests", "HoroEditorSettingsStoreTests",
-    "HoroFoundationPublicHeaderConsumer", "HoroSecurityPublicHeaderConsumer", "HoroPlatformPublicHeaderConsumer",
+    "HoroFoundationPublicHeaderConsumer", "HoroSecurityCorePublicHeaderConsumer", "HoroPlatformPublicHeaderConsumer",
     # Reduced Windows builds own these allocation and native-image regressions.
     "HoroDynamicLibraryTests",
     "HoroFoundationResultTests",
@@ -89,13 +89,17 @@ WINDOWS_NON_AUDIO_TARGETS = frozenset({
     "HoroUiStyleWorkspaceTests",
     "HoroFoundationJobSystemTests", "HoroRuntimeSceneAssetDiscoveryTests", "HoroAssetLoadResultAllocationTests",
     "HoroFoundationJsonTests", "HoroAssetIdAllocationTests", "HoroOperationIdentityAllocationTests",
-    "HoroSceneSourceTests", "HoroColorPipelineTests", "HoroColorCreativeLookPackageTests", "HoroPrefabMetricsTests",
+    "HoroSceneSourceTests", "HoroPrefabComponentProjectionTests", "HoroColorPipelineTests",
+    "HoroColorCreativeLookPackageTests", "HoroPrefabMetricsTests",
     "HoroVisualAccessibilityTests", "HoroVisualAccessibilityContractConsumer", "HoroContrastContractConsumer",
     "HoroWorkspaceLayoutPersistenceTests", "HoroWorkspaceRecoveryPublicHeaderConsumer",
     "HoroWorkspaceLiveProtocolTests", "HoroWorkspaceLiveCliTests",
-    "HoroEditorNavigationDocumentTests", "HoroNavigationProjectPolicyTests", "HoroNavigationProjectSettingsTests",
+    "HoroEditorNavigationDocumentTests", "HoroNavigationInspectorSessionTests",
+    "HoroNavigationProjectPolicyTests", "HoroNavigationProjectSettingsTests",
     "HoroNavigationProjectSettingsPublicConsumer",
     "HoroEditorDecisionGraphModelTests",
+    "HoroEditorDecisionLayoutStorageTests",
+    "HoroEditorDecisionSaveJournalTests",
     "HoroPrefabSceneCookHostTests",
     "HoroPrefabAIGroupTests", "HoroPrefabBuiltinProjectionPublicConsumer",
     "HoroCharacterSceneProductTests", "HoroEditorPlaySessionControllerTests", "HoroProjectPhysicsCaptureBoundaryConsumer",
@@ -137,11 +141,16 @@ WINDOWS_NON_AUDIO_TARGETS = frozenset({
     "HoroPCGTests", "HoroPCGTerrainAdapterTests",
     "HoroPCGSceneAdapterTests", "HoroPCGSceneAdapterPublicHeaderConsumer",
     "HoroPCGSceneOutputContractConsumer",
-    "HoroPCGDocumentTests", "HoroPCGDocumentPublicHeaderConsumer",
+    "HoroPCGDocumentTests", "HoroPCGWorkspaceModelTests", "HoroPCGDocumentPublicHeaderConsumer",
     "HoroPCGSceneBakeTests", "HoroPCGSceneBakeContractConsumer", "HoroPCGSceneBakePublicHeaderConsumer",
     "HoroEditorNavigationSettingsWorkflowPublicHeaderConsumer",
     "HoroWorldBakeApplicationTests", "HoroWorldBakeApplicationPublicHeaderConsumer",
     "HoroPartitionedWorldWorkspaceTests",
+    "HoroTransformGizmoMathTests",
+    "HoroEditorViewportCaptureTests",
+    "HoroGameViewportPresentationTests",
+    "HoroEditorViewportNavigationTests",
+    "HoroEditorInspectorRegistryTests",
     "HoroInspectorBehaviorBindingTests", "HoroInspectorBehaviorPublicHeaderConsumer",
     "HoroPCGPublicHeaderConsumer", "HoroPCGTerrainAdapterPublicHeaderConsumer",
     "HoroCliCommandRegistryTests", "HoroPlatformTests", "HoroUpdateZipPackageProducerTests",
@@ -159,6 +168,7 @@ WINDOWS_NON_AUDIO_TARGETS = frozenset({
     "HoroFractureDocumentTests", "HoroFractureDocumentPublicHeaderConsumer",
     "HoroCinematicPropertyIntegrationTests", "HoroCinematicModelPublicHeaderConsumer",
     "HoroCinematicRuntimePublicHeaderConsumer", "HoroEditorServicesPublicHeaderConsumer",
+    "HoroEditorMicrophoneControlsPublicHeaderConsumer",
     "HoroWorkspaceCommandContractsPublicHeaderConsumer", "HoroGameplayBuildContractsPublicHeaderConsumer",
     "HoroEditorSurfaceIdentityTests", "HoroSourceFileOpenServiceTests",
     "HoroCameraCutRuntimeTests", "HoroCameraCutPublicHeaderConsumer",
@@ -168,7 +178,7 @@ WINDOWS_NON_AUDIO_TARGETS = frozenset({
     "HoroSceneRuntimeConversionPublicHeaderConsumer", "HoroSceneRuntimeConversionTests", "HoroSceneDocumentTests",
     "HoroEditorPrefabCreationTests", "HoroEditorPrefabAssetPreviewTests", "HoroEditorPrefabApplyTests",
     "HoroEditorPrefabDocumentSessionTests",
-    "HoroEditorPrefabHierarchyTests", "HoroEditorPrefabSourceCaptureTests",
+    "HoroEditorPrefabHierarchyModelTests", "HoroEditorPrefabHierarchyTests", "HoroEditorPrefabSourceCaptureTests",
     "HoroSceneDocumentCoreTests",
     "HoroAssetCookServiceTests", "HoroAssetsPublicHeaderConsumer",
     "HoroAssetIdentityTests", "HoroAssetSourcePublicationTests", "HoroAssetRegistryTests",
@@ -229,7 +239,8 @@ WINDOWS_NON_AUDIO_TARGETS = frozenset({
     "HoroGameplayRuntimePublicHeaderConsumer", "HoroGameplayModuleHostPublicHeaderConsumer",
     "HoroGameplayLuaPublicHeaderConsumer", "HoroNavigationRuntimePublicHeaderConsumer",
     # Existing module/prefab delivery owners retain exact reduced-build membership.
-    "HoroScriptModuleRuntimeAdapterTests", "HoroModuleScriptProductHostTests",
+    "HoroScriptModuleRuntimeAdapterTests", "HoroModuleScriptHeadlessTests",
+    "HoroModuleScriptProductHostTests", "HoroModuleScriptCliTests",
     "HoroScriptModuleRuntimePublicHeaderConsumer", "HoroLuaScriptModuleRuntimePublicHeaderConsumer",
     "HoroJavaScriptModuleRuntimePublicHeaderConsumer",
     "HoroPrefabPersistenceTests", "HoroEditorPlaySavePrefabTests", "HoroPrefabPersistencePublicConsumer",
@@ -273,8 +284,13 @@ def test_windows_pr_impact_routes_only_the_selected_debug_scope_and_uses_the_eve
 @pytest.mark.parametrize("case,focus", [
     ("cli test only", True),
     ("production modules", True),
+    ("test with architecture documentation", True),
     ("implementation with its regression test", True),
     ("two suites for one owner", True),
+    ("header with registered consumers", True),
+    ("header with its implementation", True),
+    ("header with unregistered consumer", False),
+    ("header outside contract", False),
     ("unregistered production source", False),
     ("path outside contract", False),
     ("multiple consumers", False),
@@ -308,11 +324,22 @@ def test_windows_pr_impact_plan_selects_only_qualified_direct_suites(tmp_path, c
         owners = {"src/cli/CommandRegistry.cpp": ["HoroCliHost"]}
     elif case == "path outside contract":
         owners = {"src/cli/CommandRegistry.cpp": [target]}
+    elif case.startswith("header"):
+        root = "vendor" if case == "header outside contract" else "include/Horo"
+        consumers = ["HoroFractureDocument", "HoroFractureDocumentTests"]
+        if case == "header with unregistered consumer":
+            consumers.append("HoroEditorRuntime")
+        owners = {f"{root}/Fracture/FractureDocument.h": consumers}
+        if case == "header with its implementation":
+            owners["src/editor/fracture/FractureAssetDocument.cpp"] = ["HoroFractureDocument"]
+        suites = ["HoroFractureDocumentTests"]
     if case == "multiple owners":
         owners[path].append("OtherOwner")
+    documentation = ["docs/architecture/editor/editor-panel-host.md"] if case == "test with architecture documentation" else []
     report = {
         "scope": "full-profile" if case == "unresolved" else "focused",
-        "files": [] if case == "empty" else list(owners),
+        "files": [] if case == "empty" else [*owners, *documentation],
+        "documentation": documentation,
         "reasons": ["profile input"] if case == "unresolved" else [],
         "build_targets": sorted(set(suites).union(*owners.values())),
         "executable_consumers": [*suites, "horo-engine"] if case == "multiple consumers" else suites,
@@ -508,7 +535,9 @@ def test_ai_foundation_qualification_keeps_its_owner_header_private() -> None:
 
 
 def test_windows_manifest_tests_and_consumer_share_the_build_closure() -> None:
-    tests_cmake = (ROOT / "tests/CMakeLists.txt").read_text(encoding="utf-8")
+    root_tests = (ROOT / "tests/CMakeLists.txt").read_text(encoding="utf-8")
+    assert "include(cmake/HoroTerrainCookTests.cmake)" in root_tests
+    tests_cmake = (ROOT / "tests/cmake/HoroTerrainCookTests.cmake").read_text(encoding="utf-8")
     for target in ("HoroTerrainPayloadManifestTests", "HoroTerrainPayloadManifestPublicHeaderConsumer"):
         assert target in targets("HORO_CI_WINDOWS_TARGETS")
         assert f"add_executable({target} " in tests_cmake

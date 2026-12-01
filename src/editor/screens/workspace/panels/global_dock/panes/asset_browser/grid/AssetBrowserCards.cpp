@@ -1,13 +1,10 @@
-#include "editor/screens/workspace/panels/global_dock/panes/asset_browser/grid/AssetBrowserCards.h"
+#include "AssetBrowserCards.h"
 
 #include "Horo/Editor/EditorIcons.h"
 #include "Horo/Editor/EditorTheme.h"
-#include "editor/renderer/EditorGuiRenderer.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
-#include "editor/screens/workspace/ai/AiAssetPresentation.h"
-#include "editor/screens/workspace/panels/global_dock/panes/asset_browser/AssetBrowserPaneLayout.h"
+#include "editor/renderer/EditorUiTextures.h"
+#include "editor/screens/workspace/assets/browser/ContentBrowserProjection.h"
 
-#include <algorithm>
 #include <string_view>
 #include <unordered_set>
 
@@ -16,17 +13,14 @@ namespace Horo::Editor {
         constexpr float CardRadius = 6.0F;
 
         struct AssetCardPresentation {
-            std::string_view name;
             ImU32 gradientStart;
             ImU32 gradientMid;
             ImU32 gradientEnd;
             Ui::UiIcon icon;
         };
 
-        [[nodiscard]] AssetCardPresentation TintedPresentation(const std::string_view name, const ImVec4 tint, const float amount,
-                                                               const Ui::UiIcon icon) {
+        [[nodiscard]] AssetCardPresentation TintedPresentation(const ImVec4 tint, const float amount, const Ui::UiIcon icon) {
             return {
-                name,
                 Theme::U32(Theme::Mix(Theme::Bg1(), tint, amount * 0.55F)),
                 Theme::U32(Theme::Mix(Theme::Bg1(), tint, amount * 0.78F)),
                 Theme::U32(Theme::Mix(Theme::Bg1(), tint, amount)),
@@ -34,42 +28,40 @@ namespace Horo::Editor {
             };
         }
 
-        [[nodiscard]] AssetCardPresentation PresentEntry(const ContentBrowserEntry &entry) {
+        [[nodiscard]] AssetCardPresentation PresentEntry(const ContentBrowserEntry &entry, const std::optional<Ui::UiIcon> assetIcon) {
             if (entry.kind == ContentBrowserEntryKind::Directory) {
                 if (entry.displayName == "materials" || entry.displayName == "Materials") {
-                    return TintedPresentation(entry.displayName, Theme::Accent(), 0.10F, Ui::UiIcon::Folder);
+                    return TintedPresentation(Theme::Accent(), 0.10F, Ui::UiIcon::Folder);
                 }
                 if (entry.displayName == "models" || entry.displayName == "Models") {
-                    return TintedPresentation(entry.displayName, Theme::Accent(), 0.16F, Ui::UiIcon::Folder);
+                    return TintedPresentation(Theme::Accent(), 0.16F, Ui::UiIcon::Folder);
                 }
                 if (entry.displayName == "scenes" || entry.displayName == "Scenes") {
-                    return TintedPresentation(entry.displayName, Theme::Ok(), 0.12F, Ui::UiIcon::Folder);
+                    return TintedPresentation(Theme::Ok(), 0.12F, Ui::UiIcon::Folder);
                 }
                 if (entry.displayName == "shaders" || entry.displayName == "Shaders") {
-                    return TintedPresentation(entry.displayName, Theme::Muted(), 0.09F, Ui::UiIcon::Folder);
+                    return TintedPresentation(Theme::Muted(), 0.09F, Ui::UiIcon::Folder);
                 }
                 if (entry.displayName == "textures" || entry.displayName == "Textures") {
-                    return TintedPresentation(entry.displayName, Theme::Warn(), 0.11F, Ui::UiIcon::Folder);
+                    return TintedPresentation(Theme::Warn(), 0.11F, Ui::UiIcon::Folder);
                 }
-                return TintedPresentation(entry.displayName, Theme::Accent(), 0.08F, Ui::UiIcon::Folder);
+                return TintedPresentation(Theme::Accent(), 0.08F, Ui::UiIcon::Folder);
             }
-            if (entry.registeredType) {
-                if (const auto *presentation = FindAiAssetPresentation(entry.registeredType->Value()))
-                    return TintedPresentation(entry.displayName, Theme::Accent(), 0.09F, presentation->icon);
-            }
+            if (assetIcon)
+                return TintedPresentation(Theme::Accent(), 0.09F, *assetIcon);
             if (entry.previewFallback == Assets::AssetPreviewFallback::Image) {
-                return TintedPresentation(entry.displayName, Theme::Err(), 0.09F, Ui::UiIcon::Image);
+                return TintedPresentation(Theme::Err(), 0.09F, Ui::UiIcon::Image);
             }
             if (entry.previewFallback == Assets::AssetPreviewFallback::Audio) {
-                return TintedPresentation(entry.displayName, Theme::Warn(), 0.10F, Ui::UiIcon::AudioFile);
+                return TintedPresentation(Theme::Warn(), 0.10F, Ui::UiIcon::AudioFile);
             }
             if (entry.IsPrefab()) {
-                return TintedPresentation(entry.displayName, Theme::Accent(), 0.09F, Ui::UiIcon::HierarchyGeneric);
+                return TintedPresentation(Theme::Accent(), 0.09F, Ui::UiIcon::HierarchyGeneric);
             }
             if (entry.previewFallback == Assets::AssetPreviewFallback::Mesh) {
-                return TintedPresentation(entry.displayName, Theme::Ok(), 0.11F, Ui::UiIcon::HierarchyMesh);
+                return TintedPresentation(Theme::Ok(), 0.11F, Ui::UiIcon::HierarchyMesh);
             }
-            return TintedPresentation(entry.displayName, Theme::Accent(), 0.09F, Ui::UiIcon::Description);
+            return TintedPresentation(Theme::Accent(), 0.09F, Ui::UiIcon::Description);
         }
 
         [[nodiscard]] std::uint64_t PreviewFingerprint(const Assets::AssetPreviewImage &image) {
@@ -89,7 +81,7 @@ namespace Horo::Editor {
     }  // namespace
 
     /** @copydoc AssetBrowserCardRenderer::Attach */
-    void AssetBrowserCardRenderer::Attach(IEditorGuiRenderer *renderer) noexcept {
+    void AssetBrowserCardRenderer::Attach(IEditorUiTextures *renderer) noexcept {
         m_renderer = renderer;
     }
 
@@ -148,8 +140,8 @@ namespace Horo::Editor {
     /** @copydoc AssetBrowserCardRenderer::Draw */
     void AssetBrowserCardRenderer::Draw(const AssetBrowserCardDrawContext &drawContext, const ContentBrowserEntry &entry) {
         const auto &[drawList, font, iconFont, fontSize, cardMin, cardWidth, cardHeight, previewWidth, previewHeight, secondaryText,
-                     listView, hovered, selected, dimmed] = drawContext;
-        const AssetCardPresentation asset = PresentEntry(entry);
+                     listView, hovered, selected, dimmed, assetIcon] = drawContext;
+        const AssetCardPresentation asset = PresentEntry(entry, assetIcon);
         const ImVec2 cardMax{cardMin.x + cardWidth, cardMin.y + cardHeight};
         const ImVec2 thumbMax{cardMin.x + previewWidth, cardMin.y + previewHeight};
         drawList->AddRectFilled(cardMin, cardMax, Theme::U32(Theme::CardSurface()), CardRadius);
@@ -189,12 +181,11 @@ namespace Horo::Editor {
         else if (hovered)
             outlineColor = Theme::U32(Theme::BorderStrong());
         drawList->AddRect(cardMin, cardMax, outlineColor, CardRadius, ImDrawFlags_RoundCornersAll, selected ? 1.5F : 1.0F);
-        const std::string name{asset.name};
         const float metaX = listView ? thumbMax.x + 12.0F : cardMin.x + 8.0F;
         const float metaY = listView ? cardMin.y + 7.0F : thumbMax.y + 6.0F;
         const ImVec4 clipRect{metaX, cardMin.y, cardMax.x - 8.0F, cardMax.y};
-        drawList->AddText(font, fontSize, {metaX, metaY}, Theme::U32(Theme::Text()), name.c_str(), nullptr, 0.0F, &clipRect);
-        drawList->AddText(font, AssetBrowserLayout::SecondaryFontSize(), {metaX, metaY + fontSize + 2.0F}, Theme::U32(Theme::Dim()),
+        drawList->AddText(font, fontSize, {metaX, metaY}, Theme::U32(Theme::Text()), entry.displayName.c_str(), nullptr, 0.0F, &clipRect);
+        drawList->AddText(font, Theme::TextPx::Caption(), {metaX, metaY + fontSize + 2.0F}, Theme::U32(Theme::Dim()),
                           secondaryText.data(), secondaryText.data() + secondaryText.size(), 0.0F, &clipRect);
     }
 }  // namespace Horo::Editor

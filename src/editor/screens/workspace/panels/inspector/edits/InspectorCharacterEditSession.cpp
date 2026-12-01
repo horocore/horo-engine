@@ -1,4 +1,5 @@
 #include "InspectorEditSession.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 
 #include <charconv>
 #include <string_view>

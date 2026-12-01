@@ -3,10 +3,15 @@
 /** @file EditorWorkspaceInputRouting.h
  * @brief Workspace shortcut policy, shared by the actual screen and its input regressions.
  */
-#include "../EditorWorkspaceViewModel.h"
-#include "Horo/Runtime/Input.h"
+namespace Horo::Input {
+    class InputRouter;
+    class InputContextToken;
+}
 
 namespace Horo::Editor {
+    struct EditorWorkspaceViewModel;
+    struct EditorWorkspaceViewCommandData;
+
     /** @brief Frame-local native GUI capture facts, independent from the source surface's explicit ownership carrier. */
     struct WorkspaceInputCapture final {
         bool textInputRequested{};

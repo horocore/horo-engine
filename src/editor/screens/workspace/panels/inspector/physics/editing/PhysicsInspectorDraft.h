@@ -3,6 +3,8 @@
 #include "Horo/Runtime/Scene/PhysicsSceneComponents.h"
 
 #include <array>
+#include <cstdint>
+#include <string_view>
 #include <optional>
 #include <vector>
 
@@ -11,6 +13,11 @@ namespace Horo::Editor {
     struct PhysicsInspectorText final {
         std::array<char, 37> bytes{};
         bool valid{true};
+
+        /** @brief Formats a nonzero stable ID without floating-point conversion. */
+        static PhysicsInspectorText Decimal(std::uint64_t value);
+        /** @brief Preserves bounded identity text for validation by the typed editor. */
+        static PhysicsInspectorText Identity(std::string_view value);
     };
 
     /** @brief One explicit material mapping with no invented project identity. */

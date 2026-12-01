@@ -1,10 +1,16 @@
+add_library(HoroScenePrefabProjectionModel STATIC scene/source/ScenePrefabProjectionModel.cpp)
+add_library(HoroEngine::ScenePrefabProjectionModel ALIAS HoroScenePrefabProjectionModel)
+set_target_properties(HoroScenePrefabProjectionModel PROPERTIES EXPORT_NAME ScenePrefabProjectionModel)
+target_compile_features(HoroScenePrefabProjectionModel PUBLIC cxx_std_20)
+target_link_libraries(HoroScenePrefabProjectionModel PUBLIC HoroEngine::SceneSourceModel HoroEngine::PrefabAuthoring)
+
 add_library(HoroScenePrefabProjection STATIC
     scene/source/ScenePrefabProjection.cpp
     scene/source/ScenePrefabValueProjection.cpp)
 add_library(HoroEngine::ScenePrefabProjection ALIAS HoroScenePrefabProjection)
 set_target_properties(HoroScenePrefabProjection PROPERTIES EXPORT_NAME ScenePrefabProjection)
 target_compile_features(HoroScenePrefabProjection PUBLIC cxx_std_20)
-target_link_libraries(HoroScenePrefabProjection PUBLIC HoroEngine::SceneSource HoroEngine::PrefabAuthoring)
+target_link_libraries(HoroScenePrefabProjection PUBLIC HoroEngine::ScenePrefabProjectionModel HoroEngine::SceneSource)
 
 add_library(HoroScenePrefabProjectionInternal INTERFACE)
 set(_horo_prefab_projection_headers "${CMAKE_CURRENT_BINARY_DIR}/internal/scene-prefab-projection")

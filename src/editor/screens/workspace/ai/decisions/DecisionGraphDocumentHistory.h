@@ -4,7 +4,7 @@
 #include "Horo/AI/DecisionGraphCompiler.h"
 #include "Horo/Application/DecisionAssetCookHost.h"
 #include "Horo/Editor/SemanticDocumentHistory.h"
-#include "graph/DecisionGraphLayout.h"
+#include "graph/DecisionGraphLayoutTypes.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -77,14 +77,7 @@ namespace Horo::Editor {
          * @return Detached reservation or typed stale or budget refusal.
          */
         [[nodiscard]] Result<Prepared> PrepareChange(const DecisionGraphHistoryFence &current, DecisionGraphDocumentRoot candidate,
-                                                     std::size_t bytes, std::uint64_t group = 0) const {
-            if (!Valid(current) || !candidate.graph || !candidate.layout || (group != 0 && current.conflict))
-                return Result<Prepared>::Failure(MakeError(Application::DecisionCookErrors::Stale));
-            auto prepared = history_.Prepare({current.root, candidate, bytes, group});
-            if (!prepared)
-                return Result<Prepared>::Failure(MakeError(Assets::AssetSourceErrors::Limit));
-            return Result<Prepared>::Success(Prepared{this, serial_, current, std::move(candidate), std::move(prepared)});
-        }
+                                                     std::size_t bytes, std::uint64_t group = 0) const;
 
         /** @brief Reserves the exact next replay without moving the current root or history cursor.
          * @param current Live participant state. @param redo Replay direction.

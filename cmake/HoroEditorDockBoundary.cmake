@@ -3,11 +3,12 @@ include("${CMAKE_CURRENT_LIST_DIR}/HoroDependencyDirection.cmake")
 
 function(horo_editor_dock_targets output)
     set(${output}
-        HoroEditorGlobalDockChromeInternal HoroEditorGlobalDockBuildOutputInternal
+        HoroEditorGlobalDockHostInternal HoroEditorGlobalDockChromeInternal HoroEditorGlobalDockBuildOutputInternal
         HoroEditorGlobalDockConsolePaneInternal HoroEditorGlobalDockMcpPaneInternal
         HoroEditorGlobalDockNetworkPaneInternal HoroEditorGlobalDockOperationsPaneInternal
         HoroEditorGlobalDockAudioPaneInternal HoroEditorGlobalDockPerformancePaneInternal HoroEditorGlobalDockPhysicsPaneInternal
-        HoroEditorGlobalDockAssetLayoutInternal HoroEditorContentBrowserProjectionInternal
+        HoroEditorGlobalDockAssetLayoutInternal HoroEditorGlobalDockAssetCardsInternal HoroEditorContentBrowserProjectionInternal
+        HoroEditorAiAssetPresentationInternal
         PARENT_SCOPE)
 endfunction()
 
@@ -15,11 +16,14 @@ function(horo_verify_editor_dock_links root)
     horo_editor_dock_targets(panes)
     horo_verify_isolated_links("${root}"
         ${panes}
-        HoroEditorDesignSystem HoroEditorControlMetadataInternal HoroEditorGuiLiveApi HoroEditorLocalization
-        HoroEditorPresentationContracts HoroEditorWorkspacePanelContract HoroWorkspaceCommandContracts HoroEditorDataBus
-        HoroGameplayBuildContracts HoroNetworkDebuggerApplication HoroNetworkApi HoroAssetIdentity HoroAssetPreviewContract HoroInput
+        HoroEditorDesignSystem HoroEditorUiDockLayout HoroEditorUiLayout HoroEditorUiTable HoroEditorTheme HoroEditorIcons
+        HoroEditorControlMetadataInternal HoroEditorGuiLiveApi HoroEditorLocalization
+        HoroEditorGlobalDockContract HoroEditorGuiContext HoroEditorPresentationContracts
+        HoroEditorWorkspacePanelContract HoroWorkspaceCommandContracts HoroEditorDataBus
+        HoroGameplayBuildContracts HoroNetworkDebuggerApplication HoroNetworkApi HoroNetworkPreviewPreferences
+        HoroAssetIdentity HoroAssetPreviewContract HoroInput
         HoroInputPresentation HoroUiAccessibilityTypes HoroFoundation HoroFoundationJsonInternal
-        HoroThirdPartyImGui nlohmann_json ${ARGN})
+        HoroAISceneModel HoroThirdPartyImGui nlohmann_json ${ARGN})
 endfunction()
 
 function(horo_configure_editor_dock_build)

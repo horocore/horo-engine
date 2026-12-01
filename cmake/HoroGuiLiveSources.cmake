@@ -1,8 +1,13 @@
 # Register drawing here; common host call sites dispatch without guards in GUI bodies.
 # Headers/state layouts remain host ABI: rebuild the editor after changing them.
 horo_editor_dock_targets(horo_dock_live_owners)
-set(horo_gui_live_owners HoroGui HoroEditorDesignSystem HoroEditorSequenceTimeline
-    HoroEditorGameplayBehaviorModalInternal ${horo_dock_live_owners})
+set(horo_gui_live_owners HoroGui HoroEditorDesignSystem HoroEditorFormRowsInternal HoroEditorUiLayout HoroEditorUiDockLayout HoroEditorUiTable
+    HoroEditorSequenceTimeline HoroEditorSnackbar
+    HoroEditorStatusBarInternal HoroEditorHierarchyProjectionInternal HoroEditorViewportLightMarkersInternal HoroEditorStartupViewsInternal
+    HoroEditorProjectCreationViewInternal
+    HoroEditorGameplayBehaviorModalInternal HoroEditorBuildReleasePresentationInternal HoroEditorWorldLayerPresentationInternal
+    HoroEditorPlayTopologyModalInternal HoroEditorSourceDocumentCloseModalInternal HoroEditorPrefabCreationModalInternal
+    HoroEditorPhysicsInspectorPresentationInternal HoroEditorNavigationInspectorSessionInternal ${horo_dock_live_owners})
 set_property(TARGET HoroGui PROPERTY HORO_GUI_LIVE_SOURCE_OWNERS "${horo_gui_live_owners}")
 set(horo_gui_owned_sources "")
 foreach(owner IN LISTS horo_gui_live_owners)

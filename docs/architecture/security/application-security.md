@@ -41,11 +41,16 @@ editor and CLI hosts.
 [ADR-178](../../adr/178-application-security-primitive-and-signature-baseline.md)
 defines the shared executable baseline. `HoroSecureMemory` owns move-only
 zeroizing secret values and the injected entropy contract. `HoroAgentPolicy`
-owns agent context admission and tool authorization rules. `HoroSecurity`
-owns typed security errors, credentials, trusted signing roots and
-exact-artifact signature evidence. It publicly links both narrower
-libraries so existing Security consumers retain their headers and types.
-The public contracts do not expose MbedTLS or native OS types.
+owns agent context admission and tool authorization rules.
+`HoroEngine::SecurityCore` owns typed security errors, credentials, trusted
+signing roots and exact-artifact signature evidence. The verifier takes an
+explicit signature provider. The Platform and extension host targets link the
+core to use credential and verification contracts.
+
+`HoroEngine::Security` continues to provide the core contracts and owns
+`CreateMbedTlsSignatureProvider`. Hosts that call that factory link
+`HoroEngine::Security` directly. Both targets expose the same existing header
+paths and public types. MbedTLS remains private to the concrete provider.
 
 Secure random bytes come only from the host-composed OS entropy provider. A
 missing or failed entropy, credential, trust, or signature provider is a typed

@@ -2,6 +2,7 @@
  * @brief Shared actual-widget fixture for interaction and lexical rendering regression coverage.
  */
 #pragma once
+#include "Horo/Editor/SourceEditingCommands.h"
 #include "Horo/Editor/SourceFileOpenService.h"
 #include "SourceEditorWidget.h"
 #include "helpers/editor_ui/HeadlessEditorGuiFixture.h"

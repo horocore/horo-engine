@@ -28,7 +28,7 @@ set(HORO_CI_WINDOWS_TARGETS
     HoroSecurityBaselineTests
     HoroEditorSettingsStoreTests
     HoroFoundationPublicHeaderConsumer
-    HoroSecurityPublicHeaderConsumer
+    HoroSecurityCorePublicHeaderConsumer
     HoroPlatformPublicHeaderConsumer
     HoroFoundationResultTests
     HoroDynamicLibraryTests
@@ -59,12 +59,15 @@ set(HORO_CI_WINDOWS_TARGETS
     HoroPrefabOverridesPublicHeaderConsumer
     HoroPrefabPersistencePublicHeaderConsumer
     HoroScriptModuleRuntimeAdapterTests
+    HoroModuleScriptHeadlessTests
     HoroModuleScriptProductHostTests
+    HoroModuleScriptCliTests
     HoroScriptModuleRuntimePublicHeaderConsumer
     HoroLuaScriptModuleRuntimePublicHeaderConsumer
     HoroJavaScriptModuleRuntimePublicHeaderConsumer
     HoroFoundationJsonTests
     HoroSceneSourceTests
+    HoroPrefabComponentProjectionTests
     HoroColorPipelineTests
     HoroColorCreativeLookPackageTests
     HoroVisualAccessibilityTests
@@ -80,6 +83,7 @@ set(HORO_CI_WINDOWS_TARGETS
     HoroWorkspaceLiveCliTests
     HoroWorkspaceRecoveryPublicHeaderConsumer
     HoroEditorNavigationDocumentTests
+    HoroNavigationInspectorSessionTests
     HoroNavigationProjectPolicyTests
     HoroNavigationProjectSettingsTests
     HoroNavigationProjectSettingsPublicConsumer
@@ -89,6 +93,8 @@ set(HORO_CI_WINDOWS_TARGETS
     HoroEditorPlaySessionControllerTests
     HoroProjectPhysicsCaptureBoundaryConsumer
     HoroEditorDecisionGraphModelTests
+    HoroEditorDecisionLayoutStorageTests
+    HoroEditorDecisionSaveJournalTests
     HoroPrefabSceneCookHostTests
     HoroPrefabAIGroupTests
     HoroPrefabBuiltinProjectionPublicConsumer
@@ -184,9 +190,15 @@ set(HORO_CI_WINDOWS_TARGETS
     HoroWorldBakeApplicationTests
     HoroWorldBakeApplicationPublicHeaderConsumer
     HoroPartitionedWorldWorkspaceTests
+    HoroTransformGizmoMathTests
+    HoroEditorViewportCaptureTests
+    HoroGameViewportPresentationTests
+    HoroEditorViewportNavigationTests
+    HoroEditorInspectorRegistryTests
     HoroInspectorBehaviorBindingTests
     HoroInspectorBehaviorPublicHeaderConsumer
     HoroPCGDocumentTests
+    HoroPCGWorkspaceModelTests
     HoroPCGDocumentPublicHeaderConsumer
     HoroMixerDocumentTests
     HoroAudioApiTests
@@ -223,6 +235,7 @@ set(HORO_CI_WINDOWS_TARGETS
     HoroCinematicModelPublicHeaderConsumer
     HoroCinematicRuntimePublicHeaderConsumer
     HoroEditorServicesPublicHeaderConsumer
+    HoroEditorMicrophoneControlsPublicHeaderConsumer
     HoroWorkspaceCommandContractsPublicHeaderConsumer
     HoroGameplayBuildContractsPublicHeaderConsumer
     HoroEditorSurfaceIdentityTests
@@ -239,6 +252,7 @@ set(HORO_CI_WINDOWS_TARGETS
     HoroEditorPrefabAssetPreviewTests
     HoroEditorPrefabApplyTests
     HoroEditorPrefabDocumentSessionTests
+    HoroEditorPrefabHierarchyModelTests
     HoroEditorPrefabHierarchyTests
     HoroEditorPrefabSourceCaptureTests
     HoroSceneDocumentCoreTests

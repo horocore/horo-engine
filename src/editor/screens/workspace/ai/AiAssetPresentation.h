@@ -1,15 +1,17 @@
 #pragma once
 
-#include "Horo/AI/DecisionIdentity.h"
-#include "Horo/AI/DecisionPlanCodec.h"
-#include "Horo/AI/EnvironmentQuerySourceCodec.h"
-#include "Horo/Editor/EditorIcons.h"
-#include "Horo/Editor/EditorSurfaceIdentity.h"
+/** @file AiAssetPresentation.h @brief Document route and icon lookup for registered AI asset types. */
 
-#include <algorithm>
-#include <array>
+#include <cstdint>
+#include <string_view>
+
+namespace Horo::Editor::Ui {
+    enum class UiIcon : std::uint8_t;
+}
 
 namespace Horo::Editor {
+    enum class DocumentKind : std::uint8_t;
+
     /** @brief Document route and presentation for a registered AI source family. */
     struct AiAssetPresentation final {
         std::string_view type;
@@ -18,17 +20,5 @@ namespace Horo::Editor {
     };
 
     /** @brief Resolves the presentation record for a canonical registered AI asset type. */
-    [[nodiscard]] inline const AiAssetPresentation *FindAiAssetPresentation(std::string_view type) noexcept {
-        static constexpr std::array families{
-            AiAssetPresentation{AI::BlackboardSchemaAssetType, DocumentKind::BlackboardSchema, Ui::UiIcon::AiBlackboard},
-            AiAssetPresentation{AI::DecisionAssetType(AI::DecisionPlanKind::BehaviorTree), DocumentKind::DecisionGraph,
-                                Ui::UiIcon::AiBehaviorTree},
-            AiAssetPresentation{AI::DecisionAssetType(AI::DecisionPlanKind::StateMachine), DocumentKind::DecisionGraph,
-                                Ui::UiIcon::AiStateMachine},
-            AiAssetPresentation{AI::DecisionAssetType(AI::DecisionPlanKind::Utility), DocumentKind::DecisionGraph, Ui::UiIcon::AiUtility},
-            AiAssetPresentation{AI::EnvironmentQuerySourceAssetType, DocumentKind::EnvironmentQuery, Ui::UiIcon::AiEnvironmentQuery},
-        };
-        const auto found = std::ranges::find(families, type, &AiAssetPresentation::type);
-        return found == families.end() ? nullptr : &*found;
-    }
+    [[nodiscard]] const AiAssetPresentation *FindAiAssetPresentation(std::string_view type) noexcept;
 }  // namespace Horo::Editor

@@ -3,7 +3,9 @@ add_library(HoroEngine::EditorWorkspacePanelContract ALIAS HoroEditorWorkspacePa
 target_compile_features(HoroEditorWorkspacePanelContract INTERFACE cxx_std_20)
 target_link_libraries(HoroEditorWorkspacePanelContract INTERFACE HoroEngine::EditorLocalization)
 
+include(editor/core/workspace/GuiContextTargets.cmake)
+
 add_library(HoroEditorPresentationContracts INTERFACE)
 target_compile_features(HoroEditorPresentationContracts INTERFACE cxx_std_20)
-target_link_libraries(HoroEditorPresentationContracts INTERFACE HoroEngine::AssetIdentity HoroEngine::EditorDataBus
+target_link_libraries(HoroEditorPresentationContracts INTERFACE HoroEditorGuiContext HoroEngine::EditorDataBus
         HoroEngine::EditorWorkspacePanelContract HoroEngine::Input HoroEngine::WorkspaceCommandContracts)

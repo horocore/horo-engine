@@ -18,8 +18,13 @@ action. The same form can contain standard Horo controls and custom presenters.
 Stack, Group, Row and Grid use the common validated layout model. The host owns
 node bounds, clipping, typography, hit testing and focus traversal.
 
-The Extensions target remains the sole public-header owner. No new public header
-or repository-wide include path is introduced. Existing schema1 activity snapshots
+`HoroEngine::ExtensionEditorForms` owns `EditorUiForm.h`, `EditorThemeTokens.h`,
+form validation, layout, and theme token resolution. Consumers that only compose
+or validate forms can link this target directly. Existing `HoroEngine::Extensions`
+consumers receive it through their current link. The `extension-editor-forms`
+profile exercises the production form model and theme tokens in isolation.
+
+Existing schema1 activity snapshots
 retain their original outer size, offsets and node stride. Snapshot schema2 uses
 `HoroEditorActivityNodeV2` for every array element, passed through the unchanged
 node pointer. The receiver checks the version before recovering that stride.

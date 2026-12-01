@@ -1,6 +1,8 @@
 #include "EditorWorkspaceInputRouting.h"
+#include "editor/screens/workspace/commands/WorkspaceAiDocumentCommands.h"
 
-#include "editor/input/EditorInputActions.h"
+#include "editor/input/WorkspaceHistoryShortcut.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 
 #include <algorithm>
 #include <array>
@@ -8,20 +10,29 @@
 
 namespace Horo::Editor {
     namespace {
+        /** @brief Projects a shared history shortcut into the active document's operation type. */
+        template <typename Operation>
+        std::optional<Operation> DocumentHistoryOperation(const std::optional<WorkspaceHistoryShortcut> shortcut) {
+            if (!shortcut)
+                return {};
+            using enum WorkspaceHistoryShortcut;
+            switch (*shortcut) {
+                case Save:
+                    return Operation::Save;
+                case Redo:
+                    return Operation::Redo;
+                case Undo:
+                    return Operation::Undo;
+            }
+            return {};
+        }
+
         /** @brief Runs scene shortcuts only after the workspace's application/text/popup priority has admitted them. */
         void RouteSceneInput(Input::InputRouter &router, const Input::InputContextToken &context, const EditorWorkspaceViewModel &model,
                              EditorWorkspaceViewCommandData &command, const bool activePCGDocument) {
             const auto pressed = [&](const char *id) {
                 return router.ReadAction(context, Input::ActionId{id}).pressed;
             };
-            if (pressed(kActionRedo)) {
-                command.command = EditorWorkspaceViewCommand::RedoScene;
-                return;
-            }
-            if (pressed(kActionUndo)) {
-                command.command = EditorWorkspaceViewCommand::UndoScene;
-                return;
-            }
             if (activePCGDocument) {
                 if (pressed(kActionDelete))
                     command.command = EditorWorkspaceViewCommand::DeleteSelectedObjects;
@@ -54,23 +65,17 @@ namespace Horo::Editor {
     void RouteWorkspaceInputAction(Input::InputRouter &router, const Input::InputContextToken &context,
                                    const EditorWorkspaceViewModel &model, EditorWorkspaceViewCommandData &command,
                                    const bool activePCGDocument, const WorkspaceInputCapture capture) {
+        const bool allowHistory = !command.sourceTextInputOwned && !capture.textInputRequested && !capture.popupOpen;
+        const auto readHistory = [&] { return ReadWorkspaceHistoryShortcut(router, context, allowHistory); };
         const auto blackboard = std::ranges::find_if(model.blackboardDocuments, [&](const auto &entry) {
             return entry.snapshot.document.instance == model.workspacePanelHost.ActiveDocument();
         });
         if (blackboard != model.blackboardDocuments.end()) {
             const auto &snapshot = blackboard->snapshot;
-            const auto route = [&](BlackboardDocumentOperation operation) {
+            if (const auto operation = DocumentHistoryOperation<BlackboardDocumentOperation>(readHistory())) {
                 command.command = EditorWorkspaceViewCommand::BlackboardDocument;
                 command.blackboard =
-                    BlackboardWorkspaceRequest{.fence = {snapshot.document.instance, snapshot.revision}, .operation = operation};
-            };
-            if (router.ReadAction(context, Input::ActionId{kActionSave}).pressed)
-                route(BlackboardDocumentOperation::Save);
-            else if (!command.sourceTextInputOwned && !capture.textInputRequested && !capture.popupOpen) {
-                if (router.ReadAction(context, Input::ActionId{kActionRedo}).pressed)
-                    route(BlackboardDocumentOperation::Redo);
-                else if (router.ReadAction(context, Input::ActionId{kActionUndo}).pressed)
-                    route(BlackboardDocumentOperation::Undo);
+                    BlackboardWorkspaceRequest{.fence = {snapshot.document.instance, snapshot.revision}, .operation = *operation};
             }
             return;
         }
@@ -78,39 +83,24 @@ namespace Horo::Editor {
             return entry.identity.instance == model.workspacePanelHost.ActiveDocument();
         });
         if (query != model.environmentQueryDocuments.end()) {
-            using enum EnvironmentQueryEditAction;
             if (!query->settings && !query->perception)
                 return;
-            if (router.ReadAction(context, Input::ActionId{kActionSave}).pressed)
-                command = MakeEnvironmentQueryEditCommand(*query, Save);
-            else if (!command.sourceTextInputOwned && !capture.textInputRequested && !capture.popupOpen) {
-                if (router.ReadAction(context, Input::ActionId{kActionRedo}).pressed)
-                    command = MakeEnvironmentQueryEditCommand(*query, Redo);
-                else if (router.ReadAction(context, Input::ActionId{kActionUndo}).pressed)
-                    command = MakeEnvironmentQueryEditCommand(*query, Undo);
-            }
+            if (const auto operation = DocumentHistoryOperation<EnvironmentQueryEditAction>(readHistory()))
+                command = MakeEnvironmentQueryEditCommand(*query, *operation);
             return;
         }
         const auto decision = std::ranges::find_if(model.decisionGraphDocuments, [&](const auto &entry) {
             return entry.identity.instance == model.workspacePanelHost.ActiveDocument();
         });
         if (decision != model.decisionGraphDocuments.end()) {
-            const auto route = [&](const DecisionHistoryAction operation) {
-                command = MakeDecisionHistoryCommand(*decision, operation);
-            };
             if (!decision->editable)
                 return;
-            if (router.ReadAction(context, Input::ActionId{kActionSave}).pressed)
-                route(DecisionHistoryAction::Save);
-            else if (!command.sourceTextInputOwned && !capture.textInputRequested && !capture.popupOpen) {
-                if (router.ReadAction(context, Input::ActionId{kActionRedo}).pressed)
-                    route(DecisionHistoryAction::Redo);
-                else if (router.ReadAction(context, Input::ActionId{kActionUndo}).pressed)
-                    route(DecisionHistoryAction::Undo);
-            }
+            if (const auto operation = DocumentHistoryOperation<DecisionHistoryAction>(readHistory()))
+                command = MakeDecisionHistoryCommand(*decision, *operation);
             return;
         }
-        if (router.ReadAction(context, Input::ActionId{kActionSave}).pressed) {
+        const auto history = readHistory();
+        if (history == WorkspaceHistoryShortcut::Save) {
             command.command = EditorWorkspaceViewCommand::SaveScene;
             for (const auto &source : model.sourceDocuments) {
                 if (source.Identity().instance == model.workspacePanelHost.ActiveDocument()) {
@@ -121,8 +111,12 @@ namespace Horo::Editor {
             }
             return;
         }
-        // Text owners route their own edit shortcuts; application save remains available above.
-        if (command.sourceTextInputOwned || capture.textInputRequested || capture.popupOpen)
+        if (history) {
+            command.command = history == WorkspaceHistoryShortcut::Redo ? EditorWorkspaceViewCommand::RedoScene
+                                                                       : EditorWorkspaceViewCommand::UndoScene;
+            return;
+        }
+        if (!allowHistory)
             return;
         RouteSceneInput(router, context, model, command, activePCGDocument);
     }

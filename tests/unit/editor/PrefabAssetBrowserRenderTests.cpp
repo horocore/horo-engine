@@ -1,7 +1,7 @@
 #include "../../helpers/editor_ui/HeadlessEditorGuiFixture.h"
 #include "SceneDocumentTestSupport.h"
-#include "editor/renderer/EditorGuiRenderer.h"
-#include "editor/screens/workspace/assets/browser/ContentBrowserModel.h"
+#include "editor/renderer/EditorUiTextures.h"
+#include "editor/screens/workspace/assets/browser/ContentBrowserProjection.h"
 #include "editor/screens/workspace/panels/global_dock/panes/asset_browser/grid/AssetBrowserCards.h"
 #include "editor/screens/workspace/prefab/assets/PrefabAssetPreview.h"
 
@@ -12,20 +12,8 @@
 namespace Horo::Editor {
     namespace {
         /** @brief Consumes actual produced RGBA bytes while recording selected-renderer resource ownership. */
-        class CardBridge final : public IEditorGuiRenderer {
+        class CardBridge final : public IEditorUiTextures {
         public:
-            Result<void> Initialize() override {
-                return Result<void>::Success();
-            }
-
-            Result<void> BeginFrame() override {
-                return Result<void>::Success();
-            }
-
-            Result<void> RenderDrawData(const Render::GuiCompositionRequest &) override {
-                return Result<void>::Success();
-            }
-
             Result<std::uintptr_t> CreateTexture(const EditorRgba8ImageView &image) override {
                 REQUIRE(image.IsValid());
                 REQUIRE(std::ranges::any_of(image.pixels, [](auto byte) {
@@ -37,8 +25,6 @@ namespace Horo::Editor {
             void DestroyTexture(std::uintptr_t) noexcept override {
                 ++destroyed;
             }
-
-            void Shutdown() noexcept override {}
 
             std::uintptr_t uploads{};
             std::size_t destroyed{};

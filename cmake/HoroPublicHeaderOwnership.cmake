@@ -28,6 +28,7 @@ horo_configure_target_header_boundary(HoroRuntimeConsoleScene PUBLIC_HEADERS
 )
 
 horo_configure_target_header_boundary(HoroSceneIdentity PUBLIC_HEADERS
+    Horo/Runtime/Scene/EntityIdentity.h
     Horo/Runtime/Scene/SceneIdentity.h
     Horo/Scene/SceneObjectId.h
 )
@@ -43,8 +44,13 @@ horo_configure_target_header_boundary(HoroSceneTriggerBinding PUBLIC_HEADERS Hor
 horo_configure_target_header_boundary(HoroScenePrefabProjection PUBLIC_HEADERS
     Horo/Scene/ScenePrefabProjection.h
 )
-horo_configure_target_header_boundary(HoroSceneRuntimeConversion PUBLIC_HEADERS
+horo_configure_target_header_boundary(HoroScenePrefabProjectionModel PUBLIC_HEADERS
+    Horo/Scene/ScenePrefabProjectionModel.h
+)
+horo_configure_target_header_boundary(HoroPrefabComponentProjection PUBLIC_HEADERS
     Horo/Scene/PrefabComponentProjection.h
+)
+horo_configure_target_header_boundary(HoroSceneRuntimeConversion PUBLIC_HEADERS
     Horo/Scene/SceneRuntimeConversion.h
     Horo/Scene/ScenePrefabExpansionOwner.h
 )
@@ -75,55 +81,59 @@ horo_configure_target_header_boundary(HoroPlatformAccessibility PUBLIC_HEADERS
     Horo/Platform/AccessibilitySettings.h
 )
 
-horo_configure_target_header_boundary(HoroFoundation PUBLIC_HEADERS
-    Horo/Foundation/FoundationErrorDomains.h
-    Horo/Foundation/AssetCookTargetId.h
+horo_configure_target_header_boundary(HoroFoundationCore PUBLIC_HEADERS
     Horo/Foundation/Assertions.h
-    Horo/Foundation/BorrowedCallbackContext.h
-    Horo/Foundation/BuildOutputStore.h
     Horo/Foundation/CancellationToken.h
-    Horo/Foundation/Configuration.h
-    Horo/Foundation/CredentialReference.h
     Horo/Foundation/DataBus.h
     Horo/Foundation/EditorEventTypes.h
     Horo/Foundation/Diagnostics.h
-    Horo/Foundation/Diagnostics/DiagnosticBundle.h
     Horo/Foundation/Diagnostics/OperationHistory.h
-    Horo/Foundation/DiagnosticsEngine.h
     Horo/Foundation/ErrorCode.h
-    Horo/Foundation/ErrorCodeRegistry.h
-    Horo/Foundation/ProcessDataImport.h
-    Horo/Foundation/ValidationResult.h
     Horo/Foundation/Handles.h
-    Horo/Foundation/ImmutableFileStorage.h
-    Horo/Foundation/JobAdmission.h
-    Horo/Foundation/JobSystem.h
     Horo/Foundation/Logging/LogContext.h
     Horo/Foundation/Logging/LogLevel.h
     Horo/Foundation/Logging/Logger.h
     Horo/Foundation/Logging/StructuredLogStore.h
+    Horo/Foundation/OperationStore.h
+    Horo/Foundation/Result.h
+    Horo/Foundation/StableHash.h
+    Horo/Foundation/StableIdentity.h
+    Horo/Foundation/StrongId.h
+    Horo/Foundation/Telemetry/Operation.h
+    Horo/Foundation/Telemetry/Telemetry.h
+    Horo/Foundation/Time.h
+    Horo/Math/SceneMath.h
+    Horo/Math/SceneVector.h
+    Horo/Math/WorldCoordinate64.h
+)
+
+horo_configure_target_header_boundary(HoroFoundation PUBLIC_HEADERS
+    Horo/Foundation/FoundationErrorDomains.h
+    Horo/Foundation/AssetCookTargetId.h
+    Horo/Foundation/BorrowedCallbackContext.h
+    Horo/Foundation/BuildOutputStore.h
+    Horo/Foundation/Configuration.h
+    Horo/Foundation/CredentialReference.h
+    Horo/Foundation/Diagnostics/DiagnosticBundle.h
+    Horo/Foundation/DiagnosticsEngine.h
+    Horo/Foundation/ErrorCodeRegistry.h
+    Horo/Foundation/ProcessDataImport.h
+    Horo/Foundation/ValidationResult.h
+    Horo/Foundation/ImmutableFileStorage.h
+    Horo/Foundation/JobAdmission.h
+    Horo/Foundation/JobSystem.h
     Horo/Foundation/MathUtils.h
     Horo/Foundation/ModuleDescriptor.h
     Horo/Foundation/ModuleHost.h
-    Horo/Foundation/OperationStore.h
     Horo/Foundation/ProcessEvents.h
     Horo/Foundation/PathUtils.h
     Horo/Foundation/Paths.h
     Horo/Foundation/Platform.h # PlatformHostServices stays Foundation-owned; online providers use a separate namespace.
     Horo/Foundation/Progress.h
-    Horo/Foundation/Result.h
     Horo/Foundation/Sha256.h
-    Horo/Foundation/StableHash.h
-    Horo/Foundation/StableIdentity.h
-    Horo/Foundation/StrongId.h
     Horo/Foundation/String.h
-    Horo/Foundation/Telemetry/Operation.h
-    Horo/Foundation/Telemetry/Telemetry.h
-    Horo/Foundation/Time.h
     Horo/Foundation/TransparentString.h
     Horo/Foundation/Utf8.h
-    Horo/Math/SceneMath.h
-    Horo/Math/WorldCoordinate64.h
 )
 
 horo_configure_target_header_boundary(HoroSecurityEnvelope PUBLIC_HEADERS
@@ -133,11 +143,12 @@ horo_configure_target_header_boundary(HoroSecurityEnvelope PUBLIC_HEADERS
 horo_configure_target_header_boundary(HoroSecureMemory PUBLIC_HEADERS Horo/Security/SecureMemory.h)
 horo_configure_target_header_boundary(HoroAgentPolicy PUBLIC_HEADERS Horo/Security/AgentPolicy.h)
 
-horo_configure_target_header_boundary(HoroSecurity PUBLIC_HEADERS
+horo_configure_target_header_boundary(HoroSecurityCore PUBLIC_HEADERS
     Horo/Security/ArtifactSignature.h
     Horo/Security/CredentialStore.h
     Horo/Security/SecurityErrors.h
 )
+horo_configure_target_header_boundary(HoroSecurity)
 
 horo_configure_target_header_boundary(HoroCliHost PUBLIC_HEADERS
     Horo/Cli/CliCommandDescriptor.h
@@ -186,11 +197,12 @@ horo_configure_target_header_boundary(HoroPlatformFileStorage PUBLIC_HEADERS
     Horo/Platform/NativeFileSystemErrors.h
 )
 horo_configure_target_header_boundary(HoroPlatformProcess PUBLIC_HEADERS Horo/Platform/ExternalProcess.h)
+horo_configure_target_header_boundary(HoroPlatformProcessContract PUBLIC_HEADERS Horo/Platform/ExternalProcessContract.h)
+horo_configure_target_header_boundary(HoroPlatformDynamicLibrary PUBLIC_HEADERS Horo/Platform/DynamicLibrary.h)
 horo_configure_target_header_boundary(HoroPlatformErrors PUBLIC_HEADERS Horo/Platform/PlatformErrors.h)
 horo_configure_target_header_boundary(HoroPlatform PUBLIC_HEADERS
     Horo/Platform/AndroidLifecycle.h
     Horo/Platform/AndroidStorage.h
-    Horo/Platform/DynamicLibrary.h
     Horo/Platform/NativeCredentialBackend.h
     Horo/Platform/SecureRandom.h
 )
@@ -242,6 +254,7 @@ horo_configure_target_header_boundary(HoroPlatformServicesExtension PUBLIC_HEADE
 )
 
 horo_configure_target_header_boundary(HoroProjectVersion PUBLIC_HEADERS
+    Horo/Application/ProjectCompatibilityStatus.h
     Horo/Application/ProjectVersion.h)
 
 horo_configure_target_header_boundary(HoroReleaseVerification PUBLIC_HEADERS
@@ -554,6 +567,9 @@ horo_configure_target_header_boundary(HoroNetworkDebuggerApplication PUBLIC_HEAD
     Horo/Application/NetworkDebugger.h
 )
 
+horo_configure_target_header_boundary(HoroNetworkPreviewPreferences PUBLIC_HEADERS
+    Horo/Network/NetworkPreviewPreferences.h
+)
 horo_configure_target_header_boundary(HoroNetworkApi PUBLIC_HEADERS
     Horo/Network/NetworkDebugger.h
     Horo/Network/MessageCodecRegistry.h
@@ -650,19 +666,20 @@ horo_configure_target_header_boundary(HoroGameplayApi PUBLIC_HEADERS
     Horo/Gameplay/NativeBehavior.h
     Horo/Gameplay/SystemRegistry.h
 )
-horo_configure_target_header_boundary(HoroSceneAuthoring PUBLIC_HEADERS
-    Horo/Runtime/Scene/NavigationSceneComponents.h
-    Horo/Runtime/Scene/SceneComponents.h
-)
+horo_configure_target_header_boundary(HoroSceneCameraContract PUBLIC_HEADERS Horo/Runtime/Scene/CameraProjection.h)
+horo_configure_target_header_boundary(HoroSceneComponentValues PUBLIC_HEADERS Horo/Runtime/Scene/SceneComponents.h)
+horo_configure_target_header_boundary(HoroSceneAuthoring PUBLIC_HEADERS Horo/Runtime/Scene/NavigationSceneComponents.h)
+horo_configure_target_header_boundary(HoroSceneColliderShapeContract PUBLIC_HEADERS Horo/Runtime/Scene/ColliderShapeType.h)
 horo_configure_target_header_boundary(HoroScenePrimitiveCatalog PUBLIC_HEADERS
-    Horo/Runtime/Scene/ColliderShapeType.h
     Horo/Runtime/Scene/PrimitiveCatalog.h
     Horo/Runtime/Scene/PrimitiveMeshDescriptor.h
 )
-horo_configure_target_header_boundary(HoroRuntimeSceneCore PUBLIC_HEADERS
+horo_configure_target_header_boundary(HoroRuntimeSceneDefinition PUBLIC_HEADERS
     Horo/Runtime/Scene/BuiltinSceneComponents.h
-    Horo/Runtime/Scene/RuntimeScene.h
     Horo/Runtime/Scene/RuntimeSceneDefinition.h
+)
+horo_configure_target_header_boundary(HoroRuntimeSceneCore PUBLIC_HEADERS
+    Horo/Runtime/Scene/RuntimeScene.h
 )
 horo_configure_target_header_boundary(HoroRuntimeScene PUBLIC_HEADERS
     Horo/Runtime/Scene/PersistentEntityIdentity.h
@@ -735,6 +752,7 @@ horo_configure_target_header_boundary(HoroAssetIdentity PUBLIC_HEADERS
 horo_configure_target_header_boundary(HoroAssetSourcePublication PUBLIC_HEADERS
     Horo/Assets/AssetSourcePublication.h
 )
+horo_configure_target_header_boundary(HoroAssetSourceTypes PUBLIC_HEADERS Horo/Assets/AssetSourceTypes.h)
 horo_configure_target_header_boundary(HoroAssetCatalog PUBLIC_HEADERS
     Horo/Assets/AssetErrorDomain.h
     Horo/Assets/NavMeshAssetType.h
@@ -751,18 +769,20 @@ horo_configure_target_header_boundary(HoroAssetRuntime PUBLIC_HEADERS
     Horo/Assets/AssetProvider.h
     Horo/Assets/MeshEditorPayload.h
 )
-horo_configure_target_header_boundary(HoroAssetCore PUBLIC_HEADERS
+horo_configure_target_header_boundary(HoroAssetCookCache PUBLIC_HEADERS
     Horo/Assets/AssetCookCache.h
+)
+horo_configure_target_header_boundary(HoroAssetCore PUBLIC_HEADERS
     Horo/Assets/AssetCookOutput.h
     Horo/Assets/AssetCookService.h
     Horo/Assets/AssetCookInputSnapshot.h
     Horo/Assets/AssetCookTransaction.h
 )
 horo_configure_target_header_boundary(HoroAssetPreviewContract PUBLIC_HEADERS Horo/Assets/AssetPreview.h)
+horo_configure_target_header_boundary(HoroAssetImporterCatalog PUBLIC_HEADERS Horo/Assets/AssetImporter.h)
 horo_configure_target_header_boundary(HoroAssets PUBLIC_HEADERS
     Horo/Assets/AssetImportMetadata.h
     Horo/Assets/AssetImportOperation.h
-    Horo/Assets/AssetImporter.h
     Horo/Assets/AssetPreviewService.h
     Horo/Assets/AssetReimport.h
     Horo/Assets/PreFracturedSource.h
@@ -938,6 +958,7 @@ horo_configure_target_header_boundary(HoroCharacterInput PUBLIC_HEADERS
 horo_configure_target_header_boundary(HoroAISceneModel PUBLIC_HEADERS
     Horo/AI/AISceneModel.h
     Horo/AI/AIIdentity.h
+    Horo/AI/AiAssetTypes.h
     Horo/AI/AIErrors.h
     Horo/AI/DecisionIdentity.h
 )
@@ -1056,6 +1077,7 @@ horo_configure_target_header_boundary(HoroPCG PUBLIC_HEADERS
     Horo/PCG/PCGPointTransformation.h
     Horo/PCG/PCGPointFiltering.h
     Horo/PCG/PCGCpuEvaluator.h
+    Horo/PCG/PCGCpuEvaluationLimits.h
     Horo/PCG/PCGCookedPlan.h
     Horo/PCG/PCGErrors.h
     Horo/PCG/PCGGenerationPlan.h
@@ -1324,10 +1346,12 @@ horo_configure_target_header_boundary(HoroTerrainImport PUBLIC_HEADERS
 horo_configure_target_header_boundary(HoroTerrainAuthoring PUBLIC_HEADERS
     Horo/Editor/TerrainAuthoringDocument.h
 )
-horo_configure_target_header_boundary(HoroTerrainCook PUBLIC_HEADERS
-    Horo/Terrain/TerrainPayloadManifest.h
+horo_configure_target_header_boundary(HoroTerrainFoliageCook PUBLIC_HEADERS
     Horo/Terrain/FoliageClusterCook.h
     Horo/Terrain/FoliagePlacementCook.h
+)
+horo_configure_target_header_boundary(HoroTerrainCook PUBLIC_HEADERS
+    Horo/Terrain/TerrainPayloadManifest.h
     Horo/Terrain/TerrainSourceArtifacts.h
     Horo/Terrain/TerrainTileCook.h
 )
@@ -1482,6 +1506,7 @@ horo_configure_target_header_boundary(HoroRenderSurface PUBLIC_HEADERS
     Horo/Runtime/Render/RenderResourceDescriptorErrors.h
     Horo/Runtime/Render/RenderResourceDescriptors.h
 )
+horo_configure_target_header_boundary(HoroRenderLightTypes PUBLIC_HEADERS Horo/Runtime/Render/RenderLight.h)
 horo_configure_target_header_boundary(HoroRenderSceneData PUBLIC_HEADERS
     Horo/Runtime/Render/Mesh.h
     Horo/Runtime/Render/RenderScene.h
@@ -1639,8 +1664,10 @@ horo_configure_target_header_boundary(HoroEditorSceneEditPreparation PUBLIC_HEAD
 horo_configure_target_header_boundary(HoroEditorPhysicsEditPreparation PUBLIC_HEADERS Horo/Editor/PhysicsInspector.h)
 horo_configure_target_header_boundary(HoroEditorNavigationEditPreparation PUBLIC_HEADERS Horo/Editor/NavigationInspector.h)
 horo_configure_target_header_boundary(HoroEditorSceneDocument PUBLIC_HEADERS Horo/Editor/SceneDocumentTransaction.h)
+horo_configure_target_header_boundary(HoroEditorSceneDocumentValidationInternal)
 horo_configure_target_header_boundary(HoroEditorScenePersistence)
 horo_configure_target_header_boundary(HoroEditorDocumentRecovery PUBLIC_HEADERS Horo/Editor/DocumentRecoveryService.h)
+horo_configure_target_header_boundary(HoroEditorDocumentRecoveryRecord PUBLIC_HEADERS Horo/Editor/DocumentRecoveryRecord.h)
 horo_configure_target_header_boundary(HoroEditorWorldWorkspace PUBLIC_HEADERS Horo/Editor/PartitionedWorldWorkspace.h)
 horo_configure_target_header_boundary(HoroEditorWorldStreamingPreview PUBLIC_HEADERS
     Horo/Editor/WorldStreamingPreview.h
@@ -1653,11 +1680,20 @@ horo_configure_target_header_boundary(HoroEditorNavigationSettingsWorkflow PUBLI
     Horo/Editor/NavigationSettingsWorkflow.h
 )
 horo_configure_target_header_boundary(HoroEditorViewportProjectionInternal)
+horo_configure_target_header_boundary(HoroEditorGameViewportPresentationInternal)
+horo_configure_target_header_boundary(HoroEditorInspectorContributionProjectionInternal)
+horo_configure_target_header_boundary(HoroEditorViewportCameraInternal)
+horo_configure_target_header_boundary(HoroEditorViewportLightMarkersInternal)
 horo_configure_target_header_boundary(HoroEditorTransformGizmoMathInternal)
 horo_configure_target_header_boundary(HoroEditorInspectorRegistryInternal)
 horo_configure_target_header_boundary(HoroEditorInspectorFieldsInternal)
+horo_configure_target_header_boundary(HoroEditorInspectorPhysicsFieldsInternal)
+horo_configure_target_header_boundary(HoroEditorPhysicsInspectorPresentationInternal)
+horo_configure_target_header_boundary(HoroEditorNavigationInspectorSessionInternal)
 horo_configure_target_header_boundary(HoroEditorTransformGizmoGeometryInternal)
+horo_configure_target_header_boundary(HoroEditorTransformGizmoControllerInternal)
 horo_configure_target_header_boundary(HoroEditorViewportCaptureInternal)
+horo_configure_target_header_boundary(HoroEditorViewportNavigationInternal)
 horo_configure_target_header_boundary(HoroEditorViewportPickingInternal)
 horo_configure_target_header_boundary(HoroEditorAssetDropPolicyInternal)
 horo_configure_target_header_boundary(HoroEditorAssetViewportPlacementInternal)
@@ -1687,10 +1723,16 @@ horo_configure_target_header_boundary(HoroEditorLocalization PUBLIC_HEADERS
 horo_configure_target_header_boundary(HoroEditorGuiLiveApi PUBLIC_HEADERS
     Horo/Editor/GuiLiveReload.h
 )
+horo_configure_target_header_boundary(HoroEditorGuiContext PUBLIC_HEADERS
+    Horo/Editor/GuiContentRegion.h
+    Horo/Editor/EditorGuiContext.h
+)
+horo_configure_target_header_boundary(HoroEditorMicrophoneControls PUBLIC_HEADERS
+    Horo/Editor/EditorMicrophoneControls.h
+    Horo/Editor/EditorMicrophoneMonitorSettings.h
+)
 horo_configure_target_header_boundary(HoroEditorPresentationContracts PUBLIC_HEADERS
     Horo/Editor/AgentEditorDiagnosticsSnapshot.h
-    Horo/Editor/EditorGuiContext.h
-    Horo/Editor/EditorMicrophoneMonitorSettings.h
     Horo/Editor/WorkspacePanelContext.h
 )
 horo_configure_target_header_boundary(HoroEditorWorkspacePanelContract PUBLIC_HEADERS
@@ -1699,12 +1741,21 @@ horo_configure_target_header_boundary(HoroEditorWorkspacePanelContract PUBLIC_HE
 )
 horo_configure_target_header_boundary(HoroEditorMenuModel PUBLIC_HEADERS Horo/Editor/EditorMenuModel.h)
 horo_configure_target_header_boundary(HoroEditorStatusBarModel PUBLIC_HEADERS Horo/Editor/EditorStatusBarModel.h)
+horo_configure_target_header_boundary(HoroEditorStatusBarInternal)
 horo_configure_target_header_boundary(HoroEditorNotifications PUBLIC_HEADERS Horo/Editor/NotificationService.h)
+horo_configure_target_header_boundary(HoroEditorSnackbar PUBLIC_HEADERS Horo/Editor/EditorSnackbarHost.h)
 horo_configure_target_header_boundary(HoroEditorHierarchyModel PUBLIC_HEADERS Horo/Editor/HierarchyModel.h)
+horo_configure_target_header_boundary(HoroEditorHierarchyProjectionInternal)
 horo_configure_target_header_boundary(HoroUiCanvasSourceHostInternal PUBLIC_HEADERS Horo/Editor/UiCanvasSource.h)
 horo_configure_target_header_boundary(HoroEditorUiCanvasDocument PUBLIC_HEADERS Horo/Editor/UiCanvasDocument.h)
 horo_configure_target_header_boundary(HoroEditorUiInspectorResources PUBLIC_HEADERS Horo/Editor/UiInspectorResources.h)
 horo_configure_target_header_boundary(HoroUiInspectorInternal)
+horo_configure_target_header_boundary(HoroEditorSourceSnapshots PUBLIC_HEADERS
+    Horo/Editor/SourceDocumentTypes.h
+    Horo/Editor/SourceFileOpenRequest.h
+    Horo/Editor/SourceLanguageRequest.h
+)
+horo_configure_target_header_boundary(HoroEditorSourceInteraction PUBLIC_HEADERS Horo/Editor/SourceEditingPlan.h)
 horo_configure_target_header_boundary(HoroEditorSourceDocuments PUBLIC_HEADERS
     Horo/Editor/SourceFileOpenService.h
     Horo/Editor/SourceDocumentService.h
@@ -1728,12 +1779,17 @@ horo_configure_target_header_boundary(HoroEditorBlackboardDocument PUBLIC_HEADER
     Horo/Editor/BlackboardSchemaDocument.h
 )
 horo_configure_target_header_boundary(HoroEditorPCGDocument PUBLIC_HEADERS
+    Horo/Editor/PCGDocumentSessionId.h
+    Horo/Editor/PCGDocumentTypes.h
     Horo/Editor/PCGGraphDocument.h
+    Horo/Editor/PCGPreviewSnapshot.h
 )
 horo_configure_target_header_boundary(HoroEditorPCGDocumentSessions PUBLIC_HEADERS
     Horo/Editor/PCGGraphDocumentService.h
+    Horo/Editor/PCGPreviewOverlay.h
     Horo/Editor/PCGPreviewSession.h
 )
+horo_configure_target_header_boundary(HoroEditorPCGWorkspaceModelInternal)
 horo_configure_target_header_boundary(HoroEditorAudioPreview PUBLIC_HEADERS
     Horo/Editor/AudioEditorDocument.h
     Horo/Editor/AudioComponentPreview.h
@@ -1758,14 +1814,19 @@ horo_configure_target_header_boundary(HoroEditorProjectIntegrity PUBLIC_HEADERS
 horo_configure_target_header_boundary(HoroEditorProjectSessionIdentity PUBLIC_HEADERS Horo/Editor/ProjectSessionIdentity.h)
 horo_configure_target_header_boundary(HoroEditorRouteContracts PUBLIC_HEADERS Horo/Editor/GuiRoute.h)
 horo_configure_target_header_boundary(HoroEditorRecentProjects PUBLIC_HEADERS Horo/Editor/RecentProject.h)
+horo_configure_target_header_boundary(HoroEditorStartupViewModel PUBLIC_HEADERS
+    Horo/Editor/RecentProjectTypes.h
+    Horo/Editor/WelcomeViewModel.h
+)
 horo_configure_target_header_boundary(HoroEditorWelcome PUBLIC_HEADERS Horo/Editor/WelcomeController.h)
 horo_configure_target_header_boundary(HoroEditorProjectOpen PUBLIC_HEADERS
     Horo/Editor/ProjectOpenService.h
     Horo/Editor/ProjectSession.h
     Horo/Editor/RecentProjectInspectionService.h
 )
+horo_configure_target_header_boundary(HoroEditorProjectCreationController PUBLIC_HEADERS
+    Horo/Editor/ProjectCreationController.h)
 horo_configure_target_header_boundary(HoroEditorProjectCreation PUBLIC_HEADERS
-    Horo/Editor/ProjectCreationController.h
     Horo/Editor/ProjectCreationService.h
 )
 horo_configure_target_header_boundary(HoroEditorModalHost PUBLIC_HEADERS Horo/Editor/EditorModalHost.h)
@@ -1774,6 +1835,10 @@ horo_configure_target_header_boundary(HoroEditorNavigationProjectSettings PUBLIC
 horo_configure_target_header_boundary(HoroEditorPrefabProjectSettings PUBLIC_HEADERS
     Horo/Editor/PrefabProjectSettingsSession.h)
 horo_configure_target_header_boundary(HoroEditorBuildReleaseModalSessionInternal)
+horo_configure_target_header_boundary(HoroEditorBuildReleasePresentationInternal)
+horo_configure_target_header_boundary(HoroEditorWorldLayerPresentationInternal)
+horo_configure_target_header_boundary(HoroEditorPlayTopologyModalInternal)
+horo_configure_target_header_boundary(HoroEditorSourceDocumentCloseModalInternal)
 horo_configure_target_header_boundary(HoroEditorGameplayBehaviorAuthoringInternal)
 horo_configure_target_header_boundary(HoroEditorNavigationViewport PUBLIC_HEADERS Horo/Editor/NavigationViewportSnapshot.h)
 horo_configure_target_header_boundary(HoroEditorNavigationBakeWorkspace PUBLIC_HEADERS Horo/Editor/NavigationBakeWorkspace.h)
@@ -1786,14 +1851,17 @@ horo_configure_target_header_boundary(HoroEditorServices PUBLIC_HEADERS
     Horo/Editor/EditorWorkspaceEvents.h
 )
 horo_configure_target_header_boundary(HoroEditorDecisionGraphModelInternal)
+horo_configure_target_header_boundary(HoroEditorDecisionLayoutStorageInternal)
 horo_configure_target_header_boundary(HoroEditorDecisionSaveJournalInternal)
 horo_configure_target_header_boundary(HoroEditorDecisionSubtreeInternal)
+horo_configure_target_header_boundary(HoroEditorSourceLexingInternal)
 horo_configure_target_header_boundary(HoroEditorSourcePresentationInternal)
 horo_configure_target_header_boundary(HoroEditorSourceWidgetInternal)
 horo_configure_target_header_boundary(HoroEditorTerrainBrushesInternal)
 horo_configure_target_header_boundary(HoroEditorTerrainDocumentHostInternal)
 horo_configure_target_header_boundary(HoroPrefabDocumentSessionInternal)
 horo_configure_target_header_boundary(HoroEditorPrefabCreationInternal)
+horo_configure_target_header_boundary(HoroEditorPrefabCreationModalInternal)
 horo_configure_target_header_boundary(HoroEditorPrefabAssetPreviewInternal)
 horo_configure_target_header_boundary(HoroEditorPrefabApplyInternal)
 horo_configure_target_header_boundary(HoroEditorContentBrowserModelInternal)
@@ -1821,12 +1889,26 @@ horo_configure_target_header_boundary(HoroRuntimeUiInput PUBLIC_HEADERS
     Horo/Runtime/Ui/UiInputDebugger.h
     Horo/Runtime/Ui/UiPointerInput.h
 )
-horo_configure_target_header_boundary(HoroEditorDesignSystem PUBLIC_HEADERS
+horo_configure_target_header_boundary(HoroEditorTheme PUBLIC_HEADERS
     Horo/Editor/DesignSystem/DesignTokens.h
-    Horo/Editor/EditorIcons.h
     Horo/Editor/EditorTheme.h
+)
+horo_configure_target_header_boundary(HoroEditorUiLayout PUBLIC_HEADERS
+    Horo/Editor/EditorUiLayout.h
+    Horo/Editor/EditorUiModal.h
+    Horo/Editor/EditorUiModalSplitPane.h
+    Horo/Editor/EditorUiStack.h
+    Horo/Editor/EditorUiModalStack.h
+)
+horo_configure_target_header_boundary(HoroEditorUiDockLayout PUBLIC_HEADERS Horo/Editor/EditorUiDockLayout.h)
+horo_configure_target_header_boundary(HoroEditorIcons PUBLIC_HEADERS
+    Horo/Editor/EditorIcons.h
+)
+horo_configure_target_header_boundary(HoroEditorUiTable PUBLIC_HEADERS Horo/Editor/EditorUiTable.h)
+horo_configure_target_header_boundary(HoroEditorDesignSystem PUBLIC_HEADERS
     Horo/Editor/EditorUiComponents.h
 )
+horo_configure_target_header_boundary(HoroEditorFormRowsInternal)
 horo_configure_target_header_boundary(HoroEditorSequenceTimelineModel PUBLIC_HEADERS
     Horo/Editor/SequenceTimelineModel.h
 )
@@ -1843,7 +1925,6 @@ horo_configure_target_header_boundary(HoroGui PUBLIC_HEADERS
     Horo/Editor/AssetImportModal.h
     Horo/Editor/DefaultScreenFactories.h
     Horo/Editor/DefaultWorkspacePanels.h
-    Horo/Editor/EditorSnackbarHost.h
     Horo/Editor/GuiScreen.h
     Horo/Editor/GuiScreenHost.h
     Horo/Editor/ScreenRegistry.h
@@ -1859,6 +1940,16 @@ horo_configure_target_header_boundary(HoroExtensionSchema PUBLIC_HEADERS
     Horo/Extensions/ExtensionCapabilityAdmission.h
     Horo/Extensions/ExtensionErrors.h
     Horo/Extensions/ScriptExportDescriptor.h
+)
+horo_configure_target_header_boundary(HoroExtensionEditorForms PUBLIC_HEADERS
+    Horo/Extensions/EditorThemeTokens.h
+    Horo/Extensions/EditorUiForm.h
+)
+horo_configure_target_header_boundary(HoroExtensionEditorIcons PUBLIC_HEADERS
+    Horo/Extensions/EditorSvgIcon.h
+)
+horo_configure_target_header_boundary(HoroExtensionMarketplace PUBLIC_HEADERS
+    Horo/Extensions/ExtensionMarketplace.h
 )
 horo_configure_target_header_boundary(HoroExtensions PUBLIC_HEADERS
     Horo/Extensions/ExtensionServiceAbi.h
@@ -1879,13 +1970,10 @@ horo_configure_target_header_boundary(HoroExtensions PUBLIC_HEADERS
     Horo/Extensions/EditorInspectorAbi.h
     Horo/Extensions/ExtensionAbiConformance.h
     Horo/Extensions/ExtensionActivationState.h
-    Horo/Extensions/EditorThemeTokens.h
     Horo/Extensions/EditorSurfaceDescriptor.h
-    Horo/Extensions/EditorSvgIcon.h
     Horo/Extensions/EditorSurfaceContext.h
     Horo/Extensions/EditorSurfaceRegistry.h
     Horo/Extensions/EditorCommandRegistry.h
-    Horo/Extensions/EditorUiForm.h
     Horo/Extensions/ExtensionDiscovery.h
     Horo/Extensions/ExtensionInventory.h
     Horo/Extensions/ExtensionManager.h
@@ -1893,7 +1981,6 @@ horo_configure_target_header_boundary(HoroExtensions PUBLIC_HEADERS
     Horo/Extensions/ExtensionManifest.h
     Horo/Extensions/ExtensionModuleResolution.h
     Horo/Extensions/ExtensionPlatformProvider.h
-    Horo/Extensions/ExtensionMarketplace.h
     Horo/Extensions/HeadlessExtensionHost.h
     Horo/Extensions/PipelineStepRegistry.h
     Horo/Extensions/ProcessObserverRegistry.h

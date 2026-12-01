@@ -1,4 +1,5 @@
 #include "ViewportPanel.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 
 #include "Horo/Editor/EditorSettingsService.h"
 #include "Horo/Editor/EditorTheme.h"
@@ -20,6 +21,32 @@
 
 namespace Horo::Editor {
     namespace {
+        /** @brief Projects only the current-frame values used by pointer interactions. */
+        ViewportInteractionView MakeViewportInteractionView(const EditorWorkspaceViewModel &view) {
+            std::optional<TransformGizmoTarget> target;
+            if (view.primarySelection) {
+                const auto selected = std::ranges::find(view.objects, *view.primarySelection, &SceneObject::id);
+                if (selected != view.objects.end())
+                    target = TransformGizmoTarget{selected->id, selected->localTransform, selected->effectivelyLocked};
+            }
+            return {
+                .transform = {.viewportCamera = view.viewportCamera,
+                              .activeTransformTool = view.activeTransformTool,
+                              .activeTransformSpace = view.activeTransformSpace,
+                              .target = target,
+                              .primarySelectionWorldTransform = view.primarySelectionWorldTransform,
+                              .primarySelectionPreviewWorldTransform = view.primarySelectionPreviewWorldTransform,
+                              .primarySelectionParentWorldTransform = view.primarySelectionParentWorldTransform},
+                .primarySelection = view.primarySelection,
+                .viewportColliders = view.viewportColliders,
+                .selectedColliders = view.selectedColliders,
+                .physicsContext = view.physicsContext,
+                .colliderSelectionRevision = view.colliderSelectionRevision,
+                .playState = view.playState,
+                .hasSelectionBounds = view.primarySelectionWorldBounds.has_value(),
+            };
+        }
+
         /** @brief Presents captions only over the active desktop Play camera. */
         void DrawDesktopPlayCaptions(ImDrawList &draw, ImVec2 origin, ImVec2 extent, const EditorWorkspaceViewModel &view,
                                      const EditorGuiContext &context) {
@@ -561,12 +588,13 @@ namespace Horo::Editor {
             static_cast<void>(interaction_.ConsumePendingCancellation(command));
         if (ResolveLightMarkerInteraction(clickedLight, lightMarkerFailureReported_, command) && inputEligible && surfaceInteractive &&
             !assetDragActive && !sourceToolActive) {
+            const auto interactionView = MakeViewportInteractionView(viewModel);
             interaction_.Draw({.drawList = drawList,
                                .origin = layout.origin,
                                .width = layout.width,
                                .height = layout.height,
                                .hovered = surfaceHovered,
-                               .viewModel = viewModel,
+                               .view = interactionView,
                                .command = command,
                                .gui = context,
                                .deltaSeconds = ImGui::GetIO().DeltaTime,

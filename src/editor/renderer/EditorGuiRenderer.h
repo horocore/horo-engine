@@ -6,24 +6,12 @@
  */
 
 #include "Horo/Runtime/Render/RenderBackend.h"
+#include "EditorUiTextures.h"
 #include "editor/renderer/EditorViewportRenderer.h"
 
-#include <span>
 #include <utility>
 
 namespace Horo::Editor {
-    /** @brief Borrowed RGBA8 source pixels for one immutable editor UI texture upload. */
-    struct EditorRgba8ImageView {
-        std::uint32_t width{0};
-        std::uint32_t height{0};
-        std::span<const std::uint8_t> pixels{};
-
-        /** @brief Returns true when the dimensions and tightly packed pixel payload agree. */
-        [[nodiscard]] bool IsValid() const noexcept {
-            return width > 0 && height > 0 && pixels.size() == static_cast<std::size_t>(width) * height * 4U;
-        }
-    };
-
     /**
      * @brief Owns Dear ImGui platform/renderer bridges and editor UI texture resources.
      *
@@ -31,7 +19,7 @@ namespace Horo::Editor {
      * serialized on the editor UI/render thread. No native graphics type crosses
      * this contract.
      */
-    class IEditorGuiRenderer : public Render::IGuiPassExecutor {
+    class IEditorGuiRenderer : public Render::IGuiPassExecutor, public IEditorUiTextures {
     public:
         virtual ~IEditorGuiRenderer() = default;
 
@@ -53,9 +41,6 @@ namespace Horo::Editor {
         /** @brief Encodes current Dear ImGui draw data into the active backend frame. */
         [[nodiscard]] Result<void> RenderDrawData(const Render::GuiCompositionRequest &request) override = 0;
 
-        /** @brief Uploads one immutable tightly packed RGBA8 UI texture. */
-        [[nodiscard]] virtual Result<std::uintptr_t> CreateTexture(const EditorRgba8ImageView &image) = 0;
-
         /** @brief Reserves the replacement font image before retiring the previous canonical font image.
          * @param image Complete candidate RGBA pixels. @return Image identity or failure preserving the active image.
          * @pre The owner has prepared the GUI backend outside an active ImGui frame.
@@ -66,9 +51,6 @@ namespace Horo::Editor {
                 AdoptFontTexture(replacement.Value());
             return replacement;
         }
-
-        /** @brief Releases one texture previously created by this renderer. */
-        virtual void DestroyTexture(std::uintptr_t textureId) noexcept = 0;
 
         /** @brief Releases all GUI backend and texture resources; repeated calls are safe. */
         virtual void Shutdown() noexcept = 0;

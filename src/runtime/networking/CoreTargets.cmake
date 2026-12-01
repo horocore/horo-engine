@@ -1,3 +1,5 @@
+include(runtime/networking/PreviewPreferenceTargets.cmake)
+
 add_library(HoroNetworkApi STATIC
         ${CMAKE_CURRENT_LIST_DIR}/api/NetworkDebugger.cpp
         ${CMAKE_CURRENT_LIST_DIR}/api/MessageCodecRegistry.cpp
@@ -38,7 +40,7 @@ add_library(HoroNetworkApi STATIC
 )
 add_library(HoroEngine::NetworkApi ALIAS HoroNetworkApi)
 target_compile_features(HoroNetworkApi PUBLIC cxx_std_20)
-target_link_libraries(HoroNetworkApi PUBLIC HoroEngine::Foundation)
+target_link_libraries(HoroNetworkApi PUBLIC HoroEngine::Foundation HoroEngine::NetworkPreviewPreferences)
 target_include_directories(HoroNetworkApi PRIVATE $<TARGET_PROPERTY:nlohmann_json::nlohmann_json,INTERFACE_INCLUDE_DIRECTORIES>)
 
 add_library(HoroNetworkTransportPolicy STATIC

@@ -5,7 +5,7 @@
 namespace Horo::Editor::AddComponentDefinitions {
     /** @brief Reads only current selection and detached draft availability. */
     inline bool CanAddCamera(const AddComponentContext &context) noexcept {
-        return !context.object.components.camera;
+        return !context.hasCamera;
     }
 
     /** @brief Inert label/category/action mapping for Camera. */

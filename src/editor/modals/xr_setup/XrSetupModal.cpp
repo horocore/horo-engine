@@ -1,6 +1,7 @@
 #include "XrSetupModal.h"
 
 #include "Horo/Editor/EditorUiComponents.h"
+#include "Horo/Editor/EditorUiModal.h"
 #include "Horo/XR/XRFeatureNegotiation.h"
 #include "Horo/XR/XRInteraction.h"
 #include "Horo/XR/XRSessionLifecycle.h"

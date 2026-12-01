@@ -1,11 +1,14 @@
 #include "editor/screens/workspace/panels/hierarchy/HierarchyPanel.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 
 #include "Horo/Editor/EditorIcons.h"
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "Horo/Editor/WorkspacePanelContext.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/assets/AssetSceneDrop.h"
+#include "editor/screens/workspace/docking/DefaultWorkspacePanelFactories.h"
 #include "editor/screens/workspace/panels/hierarchy/HierarchyRowLayout.h"
 
 #include <algorithm>
@@ -17,6 +20,11 @@
 #include <string_view>
 
 namespace Horo::Editor {
+    /** @copydoc CreateHierarchyPanel */
+    std::shared_ptr<IWorkspacePanel> CreateHierarchyPanel() {
+        return std::make_shared<HierarchyPanel>();
+    }
+
     namespace {
         constexpr float kTabHeight = 36.0F;
         constexpr float kToolbarHeight = 42.0F;

@@ -1,6 +1,10 @@
 #pragma once
 /** @file PCGPreviewWorkspace.h @brief Explicit host preview input composition, separate from authoritative Scene state. */
-#include "Horo/Editor/PCGPreviewSession.h"
+#include "Horo/PCG/PCGCpuEvaluationLimits.h"
+#include "Horo/PCG/PCGSpatialSnapshot.h"
+
+#include <cstddef>
+#include <memory>
 
 namespace Horo::Editor {
     /** @brief Immutable provider capture and finite CPU admission supplied on the workspace owner thread. */

@@ -1,4 +1,5 @@
 #include "editor/screens/workspace/panels/inspector/physics/editing/PhysicsInspectorSession.h"
+#include "editor/core/project_model/SceneObjectPresentation.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <limits>
@@ -56,7 +57,7 @@ TEST_CASE("Physics Inspector invalid identity text and exact selection revisions
     const SceneObject object{.id = {7}, .name = "Physical object"};
     REQUIRE(session.Begin(object, Context(), 1));
     session.AddBody();
-    session.Draft().colliders.front().profile = PhysicsInspectorSession::Identity("invalid");
+    session.Draft().colliders.front().profile = PhysicsInspectorText::Identity("invalid");
     CHECK_FALSE(session.Begin(object, Context(), 1));
     CHECK_FALSE(session.Draft().colliders.front().profile.valid);
     REQUIRE(session.Begin(object, Context(), 3));
@@ -69,10 +70,10 @@ TEST_CASE("Physics Inspector invalid identity text and exact selection revisions
 }
 
 TEST_CASE("Physics Inspector decimal identities preserve the complete uint64 range", "[unit][editor][physics][inspector]") {
-    const auto maximum = PhysicsInspectorSession::Decimal(std::numeric_limits<std::uint64_t>::max());
+    const auto maximum = PhysicsInspectorText::Decimal(std::numeric_limits<std::uint64_t>::max());
     CHECK(maximum.valid);
     CHECK(std::string_view(maximum.bytes.data()) == "18446744073709551615");
-    CHECK_FALSE(PhysicsInspectorSession::Decimal(0).valid);
+    CHECK_FALSE(PhysicsInspectorText::Decimal(0).valid);
 }
 
 TEST_CASE("Physics Inspector exhausted local identities cannot leave a partial staged body", "[unit][editor][physics][inspector]") {

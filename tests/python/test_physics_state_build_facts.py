@@ -138,8 +138,11 @@ class CollectorTests(unittest.TestCase):
             self.source / "src/foundation/Invariant.h": "synthetic foundation",
             self.source / "include/Horo/Physics/World.h": "synthetic public contract",
             self.source / "src/CMakeLists.txt": "synthetic target composition",
+            self.source / "src/physics/RuntimeTargets.cmake": "synthetic runtime composition",
             self.source / "src/physics/ModelTargets.cmake": "synthetic model composition",
             self.source / "src/physics/CollisionTargets.cmake": "synthetic collision composition",
+            self.source / "cmake/physics/HoroPhysicsState.cmake": "synthetic state composition",
+            self.build / "target-includes/public-headers.txt": "Horo/Physics/World.h\n",
             self.source / "cmake/HoroPhysicsDependency.cmake": "synthetic pin",
             self.source / "cmake/patches/HoroJoltConstraintReservation.cmake": "synthetic patch",
             self.jolt / "Jolt/Solver.cpp": "synthetic solver",
@@ -170,7 +173,7 @@ class CollectorTests(unittest.TestCase):
                               "-o", str(output), "-MF", str(output) + ".d", "-c", str(source)]}
 
     def manifest(self):
-        return collector.collect(self.profile, self.database)
+        return collector.collect(self.profile, self.database)[0]
 
     def digests(self):
         generator.generate(self.manifest(), self.root / "facts.h", self.root / "facts.json")
@@ -188,6 +191,17 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(manifest["physics"]["facts"]["snapshotSchema"], self.profile["physics"]["snapshotSchema"])
         self.assertEqual(manifest["physics"]["facts"]["compilePolicy"]["recipes"],
                          sorted(manifest["physics"]["recipes"]))
+
+    def test_selecting_recipes_ignores_unrelated_targets_and_database_order(self):
+        baseline = collector.select_recipes(self.database)
+        irrelevant = self.recipe("HoroEditor", self.source / "src/editor/View.cpp")
+        self.assertEqual(baseline, collector.select_recipes([irrelevant, *reversed(self.database)]))
+        unknown = dict(irrelevant)
+        del unknown["output"]
+        self.assertIn(unknown, collector.select_recipes([unknown, *self.database]))
+        physics = self.database[0]
+        changed = dict(physics, arguments=[*physics["arguments"], "-fno-fast-math"])
+        self.assertNotEqual(baseline, collector.select_recipes([changed, *self.database[1:]]))
 
     def add_model_scene_recipe(self, name):
         path = self.source / "src/runtime/scene" / name
@@ -284,6 +298,34 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(before["solver"], after["solver"])
         self.assertEqual(before["platform"], after["platform"])
 
+    def test_only_public_roots_visible_to_physics_affect_its_fingerprint(self):
+        physics = self.source / "include/Horo/Physics/World.h"
+        editor = self.source / "include/Horo/Editor/Settings.h"
+        editor.parent.mkdir(parents=True)
+        editor.write_text("editor fixture")
+        for owner, header in (("HoroPhysics", physics), ("HoroGui", editor)):
+            root = self.build / "target-includes" / owner / "public"
+            staged = root / header.relative_to(self.source / "include")
+            staged.parent.mkdir(parents=True)
+            staged.write_text(f'#include "{header.as_posix()}"\n')
+            (root.parent / "public-headers.txt").write_text(header.relative_to(self.source / "include").as_posix() + "\n")
+            if owner == "HoroPhysics":
+                for entry in self.database:
+                    entry["arguments"][1:2] = ["-isystem", str(root)]
+
+        before = self.digests()
+        editor.write_text("edited unrelated public header")
+        self.assertEqual(before, self.digests())
+        manifest, memberships = collector.collect(self.profile, self.database)
+        dependencies = collector.depfile_content(self.build / "checked.stamp", manifest, memberships).decode()
+        self.assertIn("include/Horo/Physics/World.h", dependencies)
+        self.assertNotIn("include/Horo/Editor/Settings.h", dependencies)
+        self.assertIn("target-includes/HoroPhysics/public-headers.txt", dependencies)
+        self.assertNotIn("target-includes/HoroGui/public-headers.txt", dependencies)
+        self.assertNotIn("target-includes/public-headers.txt", dependencies)
+        physics.write_text("edited visible public header")
+        self.assertNotEqual(before["physics"], self.digests()["physics"])
+
     def test_collision_compiler_policy_invalidates_physics_and_platform(self):
         before = self.digests()
         self.database[4]["arguments"].append("-fno-fast-math")
@@ -291,6 +333,17 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(before["solver"], after["solver"])
         self.assertNotEqual(before["physics"], after["physics"])
         self.assertNotEqual(before["platform"], after["platform"])
+
+    def test_only_owned_target_composition_changes_the_physics_digest(self):
+        before = self.digests()
+        (self.source / "src/CMakeLists.txt").write_text("unrelated target change")
+        self.assertEqual(before, self.digests())
+
+        (self.source / "src/physics/RuntimeTargets.cmake").write_text("changed Physics target composition")
+        after = self.digests()
+        self.assertNotEqual(before["physics"], after["physics"])
+        self.assertEqual(before["solver"], after["solver"])
+        self.assertEqual(before["platform"], after["platform"])
 
     def test_foreign_build_source_and_missing_native_target_are_rejected(self):
         original = copy.deepcopy(self.database)
@@ -382,7 +435,8 @@ class CollectorTests(unittest.TestCase):
             decoded.append(args)
         with patch.object(collector, 'os', types.SimpleNamespace(name='nt')):
             with patch.object(collector, 'windows_arguments', side_effect=decoded):
-                self.assertEqual(len(collector.collect(self.profile, self.database, self.exporter())['solver']['recipes']), 1)
+                manifest, _ = collector.collect(self.profile, self.database, self.exporter())
+                self.assertEqual(len(manifest['solver']['recipes']), 1)
             decoded[0].append('@unadmitted.rsp')
             with patch.object(collector, 'windows_arguments', side_effect=decoded):
                 with self.assertRaisesRegex(ValueError, 'Response-file'):

@@ -1,4 +1,5 @@
 #include "Horo/Editor/PCGGraphDocument.h"
+#include "Horo/Assets/AssetSourcePublication.h"
 
 #include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Foundation/Platform.h"

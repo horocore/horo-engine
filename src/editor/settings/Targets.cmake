@@ -4,7 +4,7 @@ add_library(HoroEditorSettingsStore STATIC
 add_library(HoroEngine::EditorSettingsStore ALIAS HoroEditorSettingsStore)
 target_compile_features(HoroEditorSettingsStore PUBLIC cxx_std_20)
 target_link_libraries(HoroEditorSettingsStore
-    PUBLIC HoroEngine::Input HoroEngine::NetworkApi
+    PUBLIC HoroEngine::Input HoroEngine::NetworkPreviewPreferences
     PRIVATE HoroEngine::PlatformFileStorage HoroEngine::EditorLocalization
         HoroEditorInputActionsInternal HoroFoundationJsonInternal)
 

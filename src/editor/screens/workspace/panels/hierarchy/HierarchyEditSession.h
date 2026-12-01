@@ -1,16 +1,45 @@
 #pragma once
 
 #include "Horo/Editor/HierarchyModel.h"
-#include "Horo/Runtime/Input.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "Horo/Scene/SceneObjectId.h"
+#include "editor/core/document/EditorDocumentRevision.h"
+#include "editor/core/prefab/hierarchy/PrefabHierarchyCommand.h"
+#include "editor/core/project_model/SceneObjectPresentation.h"
 
+#include <cstdint>
 #include <map>
+#include <memory>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <unordered_map>
 #include <vector>
 
+namespace Horo::Input {
+    enum class Key : std::uint16_t;
+    struct ModifierState;
+}
+
+namespace Horo::Runtime {
+    struct PrimitiveId;
+}
+
 namespace Horo::Editor {
+    struct EditorWorkspaceViewCommandData;
+    struct EditorWorkspaceViewModel;
+
+    /** @brief Frame data borrowed by the hierarchy; the prefab snapshot is retained with the projected rows. */
+    struct HierarchySessionView {
+        std::span<const SceneObject> objects;
+        DocumentRevision documentRevision;
+        std::optional<SceneSource::SceneObjectId> hierarchyRevealObject;
+        DocumentRevision hierarchyRevealRevision;
+        std::optional<SceneSource::SceneObjectId> primarySelection;
+        std::span<const SceneSource::SceneObjectId> selectedObjects;
+        const std::shared_ptr<const PrefabHierarchyProjection> &prefabHierarchy;
+        const std::optional<PrefabHierarchyTarget> &prefabSelection;
+    };
+
     /**
      * @brief Resolves the deterministic hierarchy presentation type from authored object components.
      * @param object Current read-only scene-object projection.
@@ -34,6 +63,8 @@ namespace Horo::Editor {
     class HierarchyEditSession {
     public:
         /** @brief Reconciles the derived tree, reveal request, and selection. */
+        void Synchronize(const HierarchySessionView &viewModel);
+        /** @brief Adapts the desktop workspace view to the hierarchy frame data. */
         void Synchronize(const EditorWorkspaceViewModel &viewModel);
         /** @brief Releases all borrowed source cache state at panel detach; later synchronization starts a fresh projection. */
         void Close() noexcept;
@@ -69,7 +100,7 @@ namespace Horo::Editor {
 
         /** @brief Creates a typed primitive-creation command. */
         [[nodiscard]] static EditorWorkspaceViewCommandData CreateCommand(Runtime::PrimitiveId primitive,
-                                                                          std::optional<SceneObjectId> parent);
+                                                                          std::optional<SceneSource::SceneObjectId> parent);
 
         /** @brief Creates a typed object-duplication command. */
         [[nodiscard]] static EditorWorkspaceViewCommandData DuplicateCommand(HierarchyNodeId id);
@@ -100,16 +131,16 @@ namespace Horo::Editor {
         /** @brief Returns the same inclusive visible range while excluding source-owned Prefab aliases.
          * @param id Current ordinary target. @return Authored Scene identities in visible order; empty if either endpoint is unavailable.
          */
-        [[nodiscard]] std::vector<SceneObjectId> RangeSelection(HierarchyNodeId id) const;
+        [[nodiscard]] std::vector<SceneSource::SceneObjectId> RangeSelection(HierarchyNodeId id) const;
         /** @brief Expands projected ancestors for a new controller reveal request. */
-        void RevealObjectAncestors(const EditorWorkspaceViewModel &viewModel);
+        void RevealObjectAncestors(const HierarchySessionView &viewModel);
 
         /** @brief Adds cached immutable prefab rows using collision-checked presentation aliases, never SceneObject IDs. */
-        void AppendPrefabRows(const EditorWorkspaceViewModel &viewModel);
+        void AppendPrefabRows(const HierarchySessionView &viewModel);
         /** @brief Preserves surviving row aliases before assigning collision-free aliases to new source keys. */
-        void PreparePrefabAliases(const EditorWorkspaceViewModel &viewModel);
+        void PreparePrefabAliases(const HierarchySessionView &viewModel);
         /** @brief Reconciles source-qualified selection after a cache refresh. */
-        void SynchronizePrefabSelection(const EditorWorkspaceViewModel &viewModel);
+        void SynchronizePrefabSelection(const HierarchySessionView &viewModel);
         HierarchyModel m_model;
         std::shared_ptr<const PrefabHierarchyProjection> m_prefabProjection;
         std::map<PrefabHierarchyTarget, HierarchyNodeId> m_prefabNodeByTarget;
@@ -121,7 +152,7 @@ namespace Horo::Editor {
         DocumentRevision m_projectedRevision{};
         DocumentRevision m_handledRevealRevision{};
         bool m_projectionInitialized{false};
-        std::vector<SceneObjectId> m_selectedObjects;
+        std::vector<SceneSource::SceneObjectId> m_selectedObjects;
         std::optional<HierarchyNodeId> m_selectionAnchor;
     };
 }  // namespace Horo::Editor

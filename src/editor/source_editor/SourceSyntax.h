@@ -3,7 +3,7 @@
  */
 #pragma once
 
-#include "Horo/Editor/SourceEditingCommands.h"
+#include "Horo/Editor/SourceEditingPlan.h"
 
 #include <cstddef>
 #include <cstdint>

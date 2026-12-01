@@ -3,6 +3,7 @@
 #include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Editor/GuiLiveReload.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
+#include "Horo/Editor/EditorMicrophoneControls.h"
 #include "Horo/Editor/ScreenRegistry.h"
 #include "Horo/Editor/XRSimulatorModel.h"
 #include "Horo/Extensions/EditorActivityHost.h"
@@ -11,7 +12,7 @@
 #include "Horo/PlatformServices/PlatformDiagnostics.h"
 #include "docking/WorkspacePathText.h"
 #include "editor/screens/NavigationErrors.h"
-#include "editor/screens/workspace/panels/global_dock/GlobalDockPanel.h"
+#include "editor/screens/workspace/panels/global_dock/GlobalDockBuiltInPanes.h"
 #include "editor/screens/workspace/panels/input_mapping/InputGyroscopeEditor.h"
 #include "editor/source_editor/SourceReviewOverlay.h"
 #include "screen/EditorWorkspaceInputRouting.h"
@@ -150,7 +151,7 @@ namespace Horo::Editor::WorkspaceScreenDetail {
             auto *dock = dynamic_cast<GlobalDockPanel *>(panel.get());
             if (!dock)
                 continue;
-            if (const auto path = controller_->RevealRecordedAsset(*id); path && dock->RevealAsset(*path)) {
+            if (const auto path = controller_->RevealRecordedAsset(*id); path && RevealGlobalDockAsset(*dock, *path)) {
                 EditorWorkspaceViewCommandData command;
                 controller_->StagePanelActivation(dock->GetId(), dock->GetDefaultDockArea(), command);
                 controller_->ProcessCommand(command);
