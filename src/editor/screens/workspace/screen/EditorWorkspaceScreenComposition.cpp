@@ -1,8 +1,12 @@
 #include "../EditorWorkspaceScreen.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "../EditorWorkspaceController.h"
+#include "EditorWorkspaceDependencies.h"
 #include "editor/gameplay/EditorPlaySaveRetirement.h"
+#include "editor/language/ClangdProvider.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "Horo/Editor/WorkspaceLayout.h"
+#include "editor/screens/workspace/source/SourceWorkspacePresentation.h"
 #include "editor/core/project_model/SceneObjectPresentation.h"
 #include "../ai/decisions/DecisionGraphDocument.h"
 #include "../ai/queries/preview/EnvironmentQueryPreviewNavigation.h"
@@ -69,7 +73,7 @@ namespace Horo::Editor::WorkspaceScreenDetail {
     namespace {
         /** @brief Borrows the active Decision Graph projection only for the current owner-lane call. */
         const DecisionGraphWorkspaceDocument *ActiveDecisionDocument(const EditorWorkspaceViewModel &model) {
-            const auto active = model.workspacePanelHost.ActiveDocument();
+            const auto active = model.ActiveDocument();
             const auto found = std::ranges::find_if(model.decisionGraphDocuments, [active](const auto &document) {
                 return document.identity.instance == active;
             });
@@ -206,13 +210,14 @@ namespace Horo::Editor::WorkspaceScreenDetail {
     void EditorWorkspaceScreen::AttachWorkspacePanels(std::string_view projectIdentity) {
         const auto activeSource = [this](SourceDocumentSnapshot &output) {
             const auto &model = controller_->ViewModel();
-            const auto active = model.workspacePanelHost.ActiveDocument();
+            const auto active = model.ActiveDocument();
             if (!active)
                 return false;
-            const auto found = std::ranges::find_if(model.sourceDocuments, [active](const SourceDocumentSnapshot &source) {
+            const auto &documents = model.Source().documents;
+            const auto found = std::ranges::find_if(documents, [active](const SourceDocumentSnapshot &source) {
                 return source.Revision() != 0 && source.Identity().instance == *active;
             });
-            if (found == model.sourceDocuments.end())
+            if (found == documents.end())
                 return false;
             output = *found;
             return true;
@@ -263,7 +268,7 @@ namespace Horo::Editor::WorkspaceScreenDetail {
             return true;
         },
             .openSourceSnapshots = [this]() -> std::span<const SourceDocumentSnapshot> {
-            return controller_->ViewModel().sourceDocuments;
+            return controller_->ViewModel().Source().documents;
         },
             .captureSceneSelection =
                 [this](const AgentSceneSelectionPurpose purpose) {
@@ -614,7 +619,7 @@ namespace Horo::Editor::WorkspaceScreenDetail {
         auto *const activities = services_.TryGet<Extensions::EditorActivityHost>();
         if (!activities || !controller_ || !contributions_.workspacePersistenceAdmitted)
             return;
-        auto layout = controller_->ViewModel().workspacePanelHost.Layout();
+        auto layout = controller_->ViewModel().Layout();
         layout.surfaces.clear();
         for (const auto &surface : activities->Registry().Save().surfaces) {
             std::optional<WorkspaceActivityPlacement> placement;

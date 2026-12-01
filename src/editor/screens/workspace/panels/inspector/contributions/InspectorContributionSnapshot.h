@@ -1,12 +1,15 @@
 #pragma once
 
 /** @file InspectorContributionSnapshot.h @brief Borrowed authoring data for Inspector contribution preparation. */
-#include "Horo/Gameplay/BehaviorTypes.h"
 #include "Horo/Scene/SceneObjectId.h"
 
 #include <cstdint>
 #include <optional>
 #include <span>
+
+namespace Horo::Gameplay {
+    struct BehaviorDescriptor;
+}
 
 namespace Horo::Editor {
     struct InspectorProviderApproval;

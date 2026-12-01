@@ -2,8 +2,9 @@
 
 /** @file SourceLanguageIntents.h @brief User actions against the presented source and language results. */
 
-#include "Horo/Editor/SourceDocumentTypes.h"
-#include "Horo/Editor/SourceLanguageRequest.h"
+#include "Horo/Editor/SourceDocumentPublicationFence.h"
+#include "Horo/Editor/SourceEditingTypes.h"
+#include "Horo/Editor/SourceLanguageRequestKind.h"
 
 #include <cstddef>
 #include <memory>
@@ -13,9 +14,9 @@ namespace Horo::Editor {
     struct SourceLanguageReferences;
     struct SourceLanguageSymbols;
 
-    /** @brief UI request carrying the exact source presented when the user chose an action. */
+    /** @brief UI request fenced to the exact source publication presented when the user chose an action. */
     struct SourceLanguageIntent final {
-        SourceDocumentSnapshot source;
+        SourceDocumentPublicationFence publication;
         SourceLanguageRequestKind kind{};
         SourceEditingView view;
     };

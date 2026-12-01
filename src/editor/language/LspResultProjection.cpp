@@ -1,5 +1,6 @@
 #include "LspResultProjection.h"
 
+#include "Horo/Editor/SourceDocumentErrors.h"
 #include "Horo/Foundation/Utf8.h"
 #include "LspConnection.h"
 #include "LspDocumentSync.h"

@@ -4,6 +4,7 @@
  * @brief Bounded Inspector-owned draft and text buffers; document/history remain host-owned.
  */
 #include "PhysicsInspectorDraft.h"
+#include "Horo/Editor/PhysicsInspectorTypes.h"
 #include "editor/core/workspace/PhysicsInspectorRequest.h"
 
 namespace Horo::Editor {

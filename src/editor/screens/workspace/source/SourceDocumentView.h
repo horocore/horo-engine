@@ -2,14 +2,19 @@
 
 /** @file SourceDocumentView.h @brief Embedded source toolbar, language results and editor presentation. */
 
-#include "Horo/Editor/SourceDocumentTypes.h"
-#include "Horo/Editor/SourceEditingPlan.h"
+#include "Horo/Editor/SourceDocumentSnapshot.h"
+#include "Horo/Editor/SourceEditingCommand.h"
+#include "Horo/Editor/SourceEditingPublication.h"
+#include "Horo/Editor/SourceEditingTypes.h"
+#include "Horo/Editor/SourceSaveRequest.h"
+#include "Horo/Foundation/Result.h"
 #include "SourceCodeActionIntent.h"
 #include "SourceLanguageIntents.h"
 #include "editor/source_editor/SourceSyntax.h"
 
 #include <memory>
 #include <optional>
+#include <span>
 #include <variant>
 
 namespace Horo::Editor {
@@ -17,6 +22,8 @@ namespace Horo::Editor {
     class SourceEditorSession;
     struct SourceLanguageHover;
     struct SourceLanguageStatus;
+    struct SourceWorkspacePresentation;
+    struct WorkspaceDocumentTab;
 
     namespace Language {
         struct LanguageResult;
@@ -71,4 +78,17 @@ namespace Horo::Editor {
      */
     [[nodiscard]] SourceDocumentViewOutput DrawSourceDocumentView(SourceEditorSession &session, const SourceDocumentViewFrame &frame,
                                                                   const EditorGuiContext &context, bool workspaceCommandPending);
+
+    /** @brief Retains open editor sessions and presents the focused source, if any.
+     * @param session Transient widget and tool state for the current project.
+     * @param tabs Current workspace tab order and exact identities.
+     * @param active Current focused tab, if one owns the document area.
+     * @param sourceWorkspace Current source leases, history and language publications in source tab order.
+     * @param context Borrowed GUI settings, resources and localization.
+     * @param workspaceCommandPending Whether the workspace has already emitted a command.
+     * @return Typed output when a source tab owns the area, including its unavailable state, or an empty optional for another surface.
+     */
+    [[nodiscard]] std::optional<SourceDocumentViewOutput> DrawFocusedSourceDocument(
+        SourceEditorSession &session, std::span<const WorkspaceDocumentTab> tabs, std::optional<DocumentInstanceId> active,
+        const SourceWorkspacePresentation &sourceWorkspace, const EditorGuiContext &context, bool workspaceCommandPending);
 }  // namespace Horo::Editor

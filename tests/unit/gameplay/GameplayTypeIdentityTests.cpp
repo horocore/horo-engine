@@ -1,15 +1,20 @@
+#include "Horo/Gameplay/BehaviorInstanceId.h"
 #include "Horo/Gameplay/GameplayTypeIdentityErrors.h"
 #include "Horo/Runtime/Scene/SceneCellSchemas.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
-#if __has_include("Horo/Gameplay/BehaviorTypes.h") || __has_include("Horo/Gameplay/SerializedComponent.h") ||                              \
-                                                                    __has_include("Horo/Gameplay/ComponentRegistry.h")
+#if __has_include("Horo/Gameplay/BehaviorTypes.h") || __has_include("Horo/Gameplay/BehaviorComponent.h") ||                             \
+    __has_include("Horo/Gameplay/BehaviorDescriptor.h") || __has_include("Horo/Gameplay/BehaviorField.h") ||                             \
+    __has_include("Horo/Gameplay/SerializedComponent.h") || __has_include("Horo/Gameplay/ComponentRegistry.h")
 #error "Scene cell schemas expose gameplay authoring payloads or registries."
 #endif
 
 namespace Horo::Gameplay::Tests {
+    static_assert(!BehaviorInstanceId{}.IsValid());
+    static_assert(BehaviorInstanceId{1}.IsValid());
+
     TEST_CASE("Scene cell schemas carry standalone gameplay type identities", "[gameplay][scene][identity]") {
         const auto componentType = ComponentTypeId::Parse("game.sample.health");
         const auto behaviorType = BehaviorTypeId::Parse("game.sample.movement");

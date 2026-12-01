@@ -4,7 +4,9 @@
 #include "EditorWorkspaceControllerPolicyTestSupport.h"
 #include "Horo/Assets/MeshEditorPayload.h"
 #include "editor/core/document/SceneDocumentPersistence.h"
+#include "editor/document/EditorViewportSceneSnapshot.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/project_model/EditorViewportModel.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/gameplay/GameplayBehaviorRequestValidation.h"
 

@@ -1,7 +1,8 @@
 #pragma once
 
 #include "TransformGizmoController.h"
-#include "editor/core/workspace/PhysicsInspectorRequest.h"
+#include "Horo/Editor/PhysicsInspectorTypes.h"
+#include "editor/core/workspace/ColliderViewportRequest.h"
 
 #include <cstdint>
 #include <optional>

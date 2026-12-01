@@ -1,5 +1,7 @@
 #include "Horo/Editor/SourceEditingPlan.h"
 
+#include "Horo/Editor/SourceDocumentErrors.h"
+#include "Horo/Editor/SourceDocumentLimits.h"
 #include "Horo/Foundation/Utf8.h"
 
 #include <algorithm>

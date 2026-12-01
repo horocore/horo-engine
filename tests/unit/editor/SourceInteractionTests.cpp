@@ -1,3 +1,4 @@
+#include "Horo/Editor/SourceDocumentErrors.h"
 #include "Horo/Editor/SourceEditingPlan.h"
 #include "editor/language/LanguageResult.h"
 #include "editor/source_editor/SourceSyntax.h"

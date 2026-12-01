@@ -7,7 +7,7 @@
 #include "Horo/Assets/AssetArchive.h"
 #include "Horo/Assets/AssetCookService.h"
 #include "Horo/Editor/ProjectMigrationTransaction.h"
-#include "Horo/Gameplay/BehaviorTypes.h"
+#include "Horo/Gameplay/BehaviorDescriptor.h"
 #include "Horo/Gameplay/ComponentRegistry.h"
 #include "Horo/Packages/PackageRestore.h"
 #include "Horo/Prefab/PrefabLimits.h"
@@ -19,6 +19,10 @@
 
 #include <span>
 #include <vector>
+
+namespace Horo::Gameplay {
+    struct BehaviorComponent;
+}
 
 namespace Horo::Editor {
     class ProjectMutationCoordinator;

@@ -2,8 +2,10 @@
 
 /** @file LanguageResult.h @brief Revision-bound results and edit plans shared by language providers. */
 
-#include "Horo/Editor/SourceEditingPlan.h"
+#include "Horo/Editor/SourceDocumentSnapshot.h"
+#include "Horo/Editor/SourceEditingCommand.h"
 #include "Horo/Editor/SourceLanguageRequest.h"
+#include "Horo/Foundation/Result.h"
 
 #include <compare>
 #include <cstddef>

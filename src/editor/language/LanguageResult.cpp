@@ -1,5 +1,8 @@
 #include "LanguageResult.h"
 
+#include "Horo/Editor/SourceDocumentErrors.h"
+#include "Horo/Editor/SourceEditingPlan.h"
+
 #include <algorithm>
 #include <new>
 #include <span>

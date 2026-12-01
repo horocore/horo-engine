@@ -3,7 +3,8 @@
 /** @file EnvironmentQueryWorkspaceIntents.h @brief Revision-fenced preview and editing requests for authored queries. */
 
 #include "EnvironmentQueryDocumentFence.h"
-#include "Horo/AI/EnvironmentQueryAuthoring.h"
+#include "Horo/AI/EnvironmentQueryAuthoringValues.h"
+#include "Horo/AI/EnvironmentQueryValues.h"
 #include "Horo/Foundation/Sha256.h"
 #include "Horo/Scene/SceneObjectId.h"
 #include "editor/core/document/EditorDocumentRevision.h"

@@ -4,32 +4,38 @@
 
 #include "editor/gameplay/EditorPlayDecisionDebugCommand.h"
 #include "Horo/Assets/AssetRegistryRevision.h"
-#include "Horo/Editor/ActivityBarLayout.h"
+#include "Horo/Editor/ActivityBarSlot.h"
 #include "Horo/Editor/AudioComponentPreviewState.h"
 #include "Horo/Editor/EditorMenuModel.h"
 #include "Horo/Editor/EditorWorkspaceEvents.h"
 #include "Horo/Editor/WorldDocumentTypes.h"
 #include "Horo/Editor/SequenceTimelineState.h"
-#include "Horo/Editor/SourceEditingPlan.h"
+#include "Horo/Editor/SourceEditingCommand.h"
 #include "Horo/Editor/SourceFileOpenRequest.h"
-#include "Horo/Editor/SourceLanguageRequest.h"
-#include "Horo/Editor/UiCanvasEditTypes.h"
+#include "Horo/Editor/SourceSaveRequest.h"
 #include "Horo/Editor/WorkspacePanelDropKind.h"
+#include "Horo/Foundation/OperationId.h"
+#include "Horo/Gameplay/BehaviorComponent.h"
+#include "Horo/Runtime/Scene/AudioSceneComponents.h"
+#include "Horo/Runtime/Scene/CameraComponent.h"
 #include "Horo/Runtime/Scene/CharacterSceneComponents.h"
 #include "Horo/Runtime/Scene/EntityIdentity.h"
-#include "Horo/Runtime/Ui/UiStyle.h"
+#include "Horo/Runtime/Scene/LightComponent.h"
+#include "Horo/Runtime/Scene/PrimitiveCatalog.h"
+#include "Horo/Runtime/Scene/TriggerVolumeComponent.h"
 #include "editor/core/document/EditorDocumentRevision.h"
 #include "editor/core/document/SceneComponentType.h"
 #include "editor/core/document/SceneObjectEditorState.h"
 #include "editor/core/document/SceneObjectTransformUpdate.h"
 #include "editor/core/prefab/hierarchy/PrefabHierarchyCommand.h"
-#include "editor/core/project_model/SceneObjectPreview.h"
-#include "editor/core/workspace/NavigationInspectorRequest.h"
+#include "editor/core/project_model/EditorSceneObjectId.h"
+#include "editor/core/project_model/EditorViewportAxisView.h"
+#include "editor/core/workspace/ColliderViewportRequest.h"
 #include "editor/core/workspace/PhysicsInspectorRequest.h"
 #include "editor/core/workspace/WorkspaceDockPlacement.h"
+#include "editor/core/workspace/EditorViewportNavigationTypes.h"
 #include "editor/document/WorldLayerIntent.h"
 #include "editor/project_model/EditorTransformTool.h"
-#include "editor/project_model/EditorViewportModel.h"
 #include "editor/screens/workspace/ai/AiAssetCreationRequests.h"
 #include "editor/screens/workspace/ai/blackboard/BlackboardDocumentIntent.h"
 #include "editor/screens/workspace/ai/decisions/DecisionExternalIntent.h"
@@ -52,7 +58,6 @@
 #include "editor/screens/workspace/source/SourceLanguageIntents.h"
 #include "editor/screens/workspace/viewport/WorldSourceToolCommand.h"
 #include "editor/source_editor/SourceReviewCommand.h"
-#include "editor/ui/UiCanvasPreviewTypes.h"
 
 #include <array>
 #include <cstddef>
@@ -122,20 +127,7 @@ namespace Horo::Editor {
         SaveSourceDocumentAs,
         SaveAllSourceDocuments,
         CloseSourceDocument,
-        UiCanvasSelect,
-        UiCanvasCreate,
-        UiCanvasMove,
-        UiCanvasSearch,
-        UiCanvasUndo,
-        UiCanvasRedo,
-        UiCanvasSave,
-        UiCanvasApplyPresentation,
-        UiCanvasSelectTheme,
-        UiCanvasUpdatePreview,
-        UiCanvasCommitLayout,
-        UiCanvasReload,
-        UiCanvasRecover,
-        UiCanvasDiscardRecovery,
+        UiCanvas,
         SaveScene,
         SaveSceneAs,
         SaveSceneCopyAs,
@@ -299,20 +291,6 @@ namespace Horo::Editor {
         bool sourceTextInputOwned{}; /**< Current-frame ownership, independent of whether text changed. */
         std::optional<SourceSaveRequest> sourceSave;
         SourceCloseDecision sourceCloseDecision{SourceCloseDecision::Cancel};
-        UiCanvasDocumentStateId uiCanvasState;
-        std::shared_ptr<const DocumentRecoveryRecord> uiCanvasRecovery;
-        Runtime::Ui::UiElementId uiCanvasElement;
-        Runtime::Ui::UiElementKind uiCanvasKind{Runtime::Ui::UiElementKind::Panel};
-        std::optional<UiCanvasPreviewState> uiCanvasPreviewState;
-        Runtime::Ui::UiLogicalPoint uiCanvasLayoutDelta;
-        std::optional<UiCanvasMoveElement> uiCanvasMove;
-        std::optional<UiCanvasSetPresentation> uiCanvasPresentation;
-        std::uint64_t uiCanvasSelectionRevision{};
-        Runtime::Ui::UiDocumentRevision uiCanvasDocumentRevision;
-        Assets::AssetRegistryRevision uiCanvasInspectorAssets;
-        Runtime::Ui::RuntimeStyleGeneration uiCanvasInspectorStyles;
-        std::uint64_t uiCanvasInspectorResourcePublication{};
-        Runtime::Ui::RuntimeStyleAssetId uiCanvasTheme;
         std::optional<BlackboardWorkspaceRequest> blackboard;
         std::optional<EnvironmentQueryCreationRequest> newEnvironmentQuery;
         std::optional<BlackboardCreationRequest> newBlackboard;
@@ -340,7 +318,6 @@ namespace Horo::Editor {
         std::optional<Runtime::LightComponent> lightPayload = std::nullopt;
         std::optional<Runtime::TriggerVolumeComponent> triggerVolumePayload = std::nullopt;
         std::optional<PhysicsInspectorRequest> physicsPayload;
-        std::optional<NavigationInspectorRequest> navigationPayload;
         std::optional<ColliderViewportRequest> colliderPayload;
         std::optional<Runtime::AudioSourceComponent> audioSourcePayload = std::nullopt;
         std::optional<Runtime::CharacterControllerComponent> characterPayload = std::nullopt;

@@ -2,7 +2,7 @@
 
 /** @file EnvironmentQueryCreationRequest.h @brief Initial authored query data. */
 
-#include "Horo/AI/EnvironmentQueryAuthoring.h"
+#include "Horo/AI/EnvironmentQueryAuthoringValues.h"
 
 #include <cstdint>
 #include <optional>

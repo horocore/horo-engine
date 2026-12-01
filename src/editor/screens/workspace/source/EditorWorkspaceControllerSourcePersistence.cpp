@@ -1,8 +1,11 @@
 #include "../docking/WorkspacePathText.h"
+#include "Horo/Editor/WorkspacePanelHost.h"
 #include "editor/screens/workspace/ui_canvas/UiCanvasWorkspaceDocument.h"
 #include "Horo/Editor/UiCanvasDocument.h"
 #include "EditorSourceReviewCommands.h"
-#include "EditorWorkspaceSourceReviewSession.h"
+#include "EditorWorkspaceSourceState.h"
+#include "SourceTabProjection.h"
+#include "SourceWorkspacePresentation.h"
 #include "Horo/Editor/DocumentRecoveryService.h"
 #include "Horo/Editor/BlackboardSchemaDocument.h"
 #include "Horo/Assets/AssetSourcePublication.h"
@@ -14,26 +17,42 @@
 #include "editor/modals/settings/NavigationSettingsDraft.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "Horo/Editor/WorkspaceDocumentTab.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/sequence/SequenceWorkspaceDocument.h"
 
 #include <algorithm>
 
 namespace Horo::Editor {
+    /** @copydoc EditorWorkspaceController::SourceSaveOutcome */
+    const std::optional<Result<SourceSaveResult>> &EditorWorkspaceController::SourceSaveOutcome() const noexcept {
+        return m_sourceState->saveOutcome;
+    }
+
+    /** @copydoc EditorWorkspaceController::SourceSaveAllOutcome */
+    const std::optional<Result<std::vector<SourceSaveAllItem>>> &EditorWorkspaceController::SourceSaveAllOutcome() const noexcept {
+        return m_sourceState->saveAllOutcome;
+    }
+
+    /** @copydoc EditorWorkspaceController::SourceCloseOutcome */
+    const std::optional<Result<bool>> &EditorWorkspaceController::SourceCloseOutcome() const noexcept {
+        return m_sourceState->closeOutcome;
+    }
+
     /** @copydoc EditorWorkspaceController::UpdateSourceAutosave */
     void EditorWorkspaceController::UpdateSourceAutosave(const float elapsedSeconds, const int delaySeconds) {
-        auto &transactions = m_sourceReview->transactions;
+        auto &transactions = m_sourceState->transactions;
         transactions.UpdateAuditHistory(m_sourceRecoveryJobs, ProjectRoot(), m_mutations, m_durableFiles);
-        if (transactions.Poll(SourceDocuments(), m_durableFiles, m_sourceOpenService.get(), &m_viewModel->workspacePanelHost,
+        if (transactions.Poll(SourceDocuments(), m_durableFiles, m_sourceOpenService.get(), m_workspacePanelHost.get(),
                               m_mutations)) {
             transactions.RecordAppliedAudit(m_sourceRecoveryJobs, ProjectRoot(), m_mutations, m_durableFiles);
             RefreshSourceDocumentProjection();
         }
         NativeDurableFileSystem files;
         if (auto outcome = SourceDocuments().UpdateAutosave(elapsedSeconds, delaySeconds, files)) {
-            m_sourceSaveOutcome = std::move(*outcome);
-            if (m_sourceSaveOutcome->HasError())
-                LOG_ERROR("editor.source.autosave", "%s", m_sourceSaveOutcome->ErrorValue().message.c_str());
+            m_sourceState->saveOutcome = std::move(*outcome);
+            if (m_sourceState->saveOutcome->HasError())
+                LOG_ERROR("editor.source.autosave", "%s", m_sourceState->saveOutcome->ErrorValue().message.c_str());
             RefreshSourceDocumentProjection();
         }
     }
@@ -44,11 +63,11 @@ namespace Horo::Editor {
         RefreshTerrainDocuments();
         for (const auto &[instance, revision] : TerrainDocumentRevisions()) {
             static_cast<void>(revision);
-            for (const auto &tab : m_viewModel->workspacePanelHost.DocumentTabs())
+            for (const auto &tab : m_viewModel->DocumentTabs())
                 if (tab.identity.instance == instance && tab.dirty)
                     return true;
         }
-        return std::ranges::any_of(m_viewModel->workspacePanelHost.DocumentTabs(), [](const WorkspaceDocumentTab &tab) {
+        return std::ranges::any_of(m_viewModel->DocumentTabs(), [](const WorkspaceDocumentTab &tab) {
             const auto kind = tab.identity.key.kind;
             return tab.dirty && (kind == DocumentKind::Source || kind == DocumentKind::UiCanvas || kind == DocumentKind::BlackboardSchema ||
                                  kind == DocumentKind::DecisionGraph || kind == DocumentKind::EnvironmentQuery);
@@ -62,11 +81,11 @@ namespace Horo::Editor {
         if (auto drained = DrainUiCanvasRecovery(); drained.HasError())
             return drained;
         NativeDurableFileSystem files;
-        m_sourceSaveAllOutcome = SourceDocuments().SaveAll(files);
+        m_sourceState->saveAllOutcome = SourceDocuments().SaveAll(files);
         RefreshSourceDocumentProjection();
-        if (m_sourceSaveAllOutcome->HasError())
-            return Result<void>::Failure(m_sourceSaveAllOutcome->ErrorValue());
-        for (const auto &item : m_sourceSaveAllOutcome->Value()) {
+        if (m_sourceState->saveAllOutcome->HasError())
+            return Result<void>::Failure(m_sourceState->saveAllOutcome->ErrorValue());
+        for (const auto &item : m_sourceState->saveAllOutcome->Value()) {
             if (item.result.HasError())
                 return Result<void>::Failure(item.result.ErrorValue());
             if (item.result.Value().disposition != SourceSaveDisposition::Durable)
@@ -99,53 +118,12 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::RefreshSourceDocumentProjection */
     void EditorWorkspaceController::RefreshSourceDocumentProjection() {
-        auto &host = m_viewModel->workspacePanelHost;
+        auto &host = *m_workspacePanelHost;
         host.RefreshDocuments();
         RefreshUiCanvasProjection();
-        auto &sources = m_viewModel->sourceDocuments;
-        m_viewModel->appliedReviewSource = {};
-        const auto active = host.ActiveDocument();
-        std::size_t index = 0;
-        for (const auto &tab : host.DocumentTabs()) {
-            if (tab.identity.key.kind != DocumentKind::Source)
-                continue;
-            const auto slot = index++;
-            const auto source = SourceDocuments().Snapshot(tab.identity.instance);
-            if (source.HasError()) {
-                if (slot < sources.size())
-                    sources[slot] = {};
-                else
-                    sources.emplace_back();
-                continue;
-            }
-            if (active == tab.identity.instance && m_sourceReview->transactions.IsAppliedSource(source.Value()))
-                m_viewModel->appliedReviewSource = source.Value();
-            const auto first = sources.begin() + static_cast<std::ptrdiff_t>(slot);
-            if (const auto cached = std::find_if(first, sources.end(),
-                                                 [&](const SourceDocumentSnapshot &candidate) {
-                return candidate.SharesStateWith(source.Value());
-            });
-                cached != sources.end()) {
-                // Reorder leases without recomputing byte-derived dirty state for unchanged publications.
-                std::rotate(first, cached, cached + 1);
-                continue;
-            }
-            static_cast<void>(host.SetDocumentDirty(tab.identity.instance, source.Value().Dirty()));
-            if (slot < sources.size() && sources[slot].Identity().instance == tab.identity.instance)
-                sources[slot] = source.Value();
-            else
-                sources.insert(first, source.Value());
-        }
-        sources.resize(index);
-        auto &history = m_viewModel->sourceHistory;
-        history.clear();
-        history.reserve(sources.size());
-        for (const auto &tab : host.DocumentTabs()) {
-            if (tab.identity.key.kind != DocumentKind::Source)
-                continue;
-            const auto state = SourceDocuments().History(tab.identity.instance);
-            history.push_back(state.HasValue() ? state.Value() : SourceHistoryState{});
-        }
+        auto &presentation = m_viewModel->Source();
+        auto active = RefreshSourceTabProjection(host, SourceDocuments(), presentation.documents, presentation.history);
+        presentation.appliedReview = m_sourceState->transactions.IsAppliedSource(active) ? std::move(active) : SourceDocumentSnapshot{};
     }
 
     /** @copydoc EditorWorkspaceController::ResolveUiCanvasClose */
@@ -171,7 +149,7 @@ namespace Horo::Editor {
             if (auto discarded = canvas->DiscardRecovery(m_workspaceSession, recovery); discarded.HasError())
                 return Result<bool>::Failure(discarded.ErrorValue());
         }
-        auto &host = m_viewModel->workspacePanelHost;
+        auto &host = *m_workspacePanelHost;
         if (const auto tab = host.CloseDocument(state.instance, WorkspaceDocumentClosePolicy::DiscardChanges); tab.HasError())
             return Result<bool>::Failure(tab.ErrorValue());
         static_cast<void>(canvas->Close(UiCanvasClosePolicy::DiscardChanges));
@@ -231,7 +209,7 @@ namespace Horo::Editor {
                     return Result<void>::Failure(closed.ErrorValue());
                 continue;
             }
-            auto &host = m_viewModel->workspacePanelHost;
+            auto &host = *m_workspacePanelHost;
             if (auto closed = host.CloseDocument(state.instance, WorkspaceDocumentClosePolicy::DiscardChanges); closed.HasError())
                 return closed;
             static_cast<void>(m_uiCanvasDocuments.back().Close(UiCanvasClosePolicy::DiscardChanges));
@@ -249,7 +227,7 @@ namespace Horo::Editor {
             return false;
         if (!command.documentInstance)
             return true;
-        auto &host = m_viewModel->workspacePanelHost;
+        auto &host = *m_workspacePanelHost;
         const auto instance = *command.documentInstance;
         if (command.command == FocusWorkspaceDocument) {
             static_cast<void>(host.FocusDocument(instance));
@@ -257,10 +235,10 @@ namespace Horo::Editor {
             static_cast<void>(host.MoveDocument(instance, command.documentMoveBefore));
         } else if (const auto source = SourceDocuments().Snapshot(instance); source.HasValue()) {
             if (source.Value().Dirty()) {
-                m_sourceCloseOutcome = Result<bool>::Failure(MakeError(WorkspaceDocumentErrors::DirtyDocument));
+                m_sourceState->closeOutcome = Result<bool>::Failure(MakeError(WorkspaceDocumentErrors::DirtyDocument));
             } else {
                 NativeDurableFileSystem files;
-                m_sourceCloseOutcome =
+                m_sourceState->closeOutcome =
                     m_sourceOpenService->ResolveClose({instance, source.Value().Revision(), {}}, SourceCloseDecision::Save, files);
             }
         } else if (const auto sequence = std::ranges::find_if(m_viewModel->sequenceDocuments,
@@ -302,9 +280,9 @@ namespace Horo::Editor {
     /** @copydoc EditorWorkspaceController::ProcessSourceDocumentCommand */
     bool EditorWorkspaceController::ProcessSourceDocumentCommand(const EditorWorkspaceViewCommandData &command) {
         using Feedback = Proposals::SourceTransactionFeedback;
-        auto &transactions = m_sourceReview->transactions;
+        auto &transactions = m_sourceState->transactions;
         const bool undo = command.command == EditorWorkspaceViewCommand::UndoSourceReview;
-        const bool validationMayRetire = undo && m_sourceReview->validation && transactions.Status().feedback != Feedback::Preparing;
+        const bool validationMayRetire = undo && m_sourceState->validation && transactions.Status().feedback != Feedback::Preparing;
         if (ProcessSourceReviewCommand(transactions, command, SourceDocuments(), m_sourceRecoveryJobs, ProjectRoot(), m_durableFiles,
                                        m_sourceOpenService.get(), m_mutations)) {
             if (undo) {
@@ -345,31 +323,31 @@ namespace Horo::Editor {
                     ReviewSourceCodeAction(*command.sourceCodeActionIntent);
                 return true;
             case EditorWorkspaceViewCommand::SourceDocumentInteraction:
-                m_viewModel->sourceEditingResult =
+                m_viewModel->Source().editingResult =
                     command.sourceInteraction ? SubmitSourceEditingCommand(SourceDocuments(), *command.sourceInteraction)
                                               : Result<SourceEditingPublication>::Failure(MakeError(SourceDocumentErrors::Invalid));
                 return true;
             case EditorWorkspaceViewCommand::SaveSourceDocument:
                 if (command.sourceSave)
-                    m_sourceSaveOutcome = SourceDocuments().Save(*command.sourceSave, files);
+                    m_sourceState->saveOutcome = SourceDocuments().Save(*command.sourceSave, files);
                 else
-                    m_sourceSaveOutcome = Result<SourceSaveResult>::Failure(MakeError(SourceDocumentErrors::Invalid));
+                    m_sourceState->saveOutcome = Result<SourceSaveResult>::Failure(MakeError(SourceDocumentErrors::Invalid));
                 return true;
             case EditorWorkspaceViewCommand::SaveSourceDocumentAs:
                 if (command.sourceSave && command.stringPayload)
-                    m_sourceSaveOutcome =
+                    m_sourceState->saveOutcome =
                         m_sourceOpenService->SaveAs(*command.sourceSave, WorkspaceNativePath(*command.stringPayload), files);
                 else
-                    m_sourceSaveOutcome = Result<SourceSaveResult>::Failure(MakeError(SourceDocumentErrors::Invalid));
+                    m_sourceState->saveOutcome = Result<SourceSaveResult>::Failure(MakeError(SourceDocumentErrors::Invalid));
                 return true;
             case EditorWorkspaceViewCommand::SaveAllSourceDocuments:
-                m_sourceSaveAllOutcome = SourceDocuments().SaveAll(files);
+                m_sourceState->saveAllOutcome = SourceDocuments().SaveAll(files);
                 return true;
             case EditorWorkspaceViewCommand::CloseSourceDocument:
                 if (command.sourceSave)
-                    m_sourceCloseOutcome = m_sourceOpenService->ResolveClose(*command.sourceSave, command.sourceCloseDecision, files);
+                    m_sourceState->closeOutcome = m_sourceOpenService->ResolveClose(*command.sourceSave, command.sourceCloseDecision, files);
                 else
-                    m_sourceCloseOutcome = Result<bool>::Failure(MakeError(SourceDocumentErrors::Invalid));
+                    m_sourceState->closeOutcome = Result<bool>::Failure(MakeError(SourceDocumentErrors::Invalid));
                 return true;
             default:
                 return false;

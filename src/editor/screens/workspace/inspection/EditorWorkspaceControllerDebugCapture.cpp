@@ -4,6 +4,7 @@
 #include "editor/document/EditorViewportSceneExtractor.h"
 #include "editor/renderer/EditorViewportRenderer.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/project_model/EditorViewportModel.h"
 #include "editor/gameplay/EditorPlaySessionController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 

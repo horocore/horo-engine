@@ -1,5 +1,7 @@
 #include "WorkspaceLiveProtocol.h"
 
+#include "WorkspaceLiveClientProtocol.h"
+
 #include <cstddef>
 #include <utility>
 

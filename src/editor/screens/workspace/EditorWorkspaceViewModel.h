@@ -8,13 +8,9 @@
 #include "Horo/Editor/EditorSurfaceIdentity.h"
 #include "Horo/Editor/WorldDocumentTypes.h"
 #include "Horo/Editor/SceneTransactionContext.h"
-#include "Horo/Editor/SourceDocumentTypes.h"
-#include "Horo/Editor/SourceEditingPlan.h"
-#include "Horo/Editor/WorkspacePanelHost.h"
 #include "Horo/Foundation/OperationId.h"
 #include "Horo/Foundation/Result.h"
 #include "Horo/Foundation/Sha256.h"
-#include "Horo/Gameplay/BehaviorTypes.h"
 #include "Horo/Math/SceneMath.h"
 #include "Horo/Physics/PhysicsFilterIdentity.h"
 #include "Horo/Runtime/Scene/EntityIdentity.h"
@@ -23,7 +19,6 @@
 #include "editor/core/prefab/hierarchy/PrefabHierarchyTarget.h"
 #include "editor/core/project_model/EditorViewportCamera.h"
 #include "editor/core/workspace/PhysicsInspectorChoices.h"
-#include "editor/core/workspace/WorkspaceDockLayoutState.h"
 #include "editor/project_model/EditorTransformTool.h"
 #include "editor/screens/workspace/ai/decisions/DecisionGraphDocumentFence.h"
 #include "editor/screens/workspace/ai/queries/EnvironmentQueryChannelChoice.h"
@@ -36,16 +31,14 @@
 #include "panels/viewport/ViewportSceneReview.h"
 #include "editor/screens/workspace/prefab/PrefabReviewState.h"
 #include "editor/screens/workspace/prefab/document/PrefabDocumentPresentation.h"
-#include "editor/screens/workspace/source/SourceCodeActionIntent.h"
-#include "editor/screens/workspace/source/SourceLanguageStatus.h"
 
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
-#include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -65,11 +58,9 @@ namespace Horo::Application {
     struct BlackboardUsageReview;
 }  // namespace Horo::Application
 
-namespace Horo::Editor::Language {
-    struct LanguageResult;
-    struct LanguageSourceFocus;
-    struct ScriptModuleSourceBinding;
-}  // namespace Horo::Editor::Language
+namespace Horo::Gameplay {
+    struct BehaviorDescriptor;
+}
 
 namespace Horo::Editor {
     struct PCGEditorCatalog;
@@ -88,24 +79,19 @@ namespace Horo::Editor {
     struct PrefabCreationOutcome;
     struct PrefabHierarchyProjection;
     struct SequenceWorkspaceDocument;
-    struct SourceLanguageCodeActions;
-    struct SourceLanguageCompletions;
-    struct SourceLanguageReferences;
-    struct SourceLanguageSymbols;
-    class SourceReviewOverlay;
-    struct SourceReviewApplication;
+    struct SourceWorkspacePresentation;
     struct UiCanvasWorkspaceDocument;
     struct WorldStreamingPreviewGeometry;
+    struct WorkspaceDocumentTab;
+    struct WorkspaceDockLayoutState;
+    struct WorkspaceLayout;
+    class WorkspacePanelPresentation;
 
-    namespace Proposals {
-        struct SourceReviewAudit;
-    }
     class TerrainDocumentHost;
     struct PrefabApplyRecoveryCandidate;
 
     struct TerrainToolCommand;
     struct TerrainToolSelection;
-    /** @brief Workspace-owned source lease and separate transient presentation state. */
     /** @brief Requests the exact Blackboard target from a published Decision validation finding. */
     struct PlayDecisionGraphFocus final {
         DecisionGraphDocumentFence fence;
@@ -128,6 +114,32 @@ namespace Horo::Editor {
         EditorWorkspaceViewModel(EditorWorkspaceViewModel &&);
         EditorWorkspaceViewModel &operator=(const EditorWorkspaceViewModel &);
         EditorWorkspaceViewModel &operator=(EditorWorkspaceViewModel &&);
+
+        /** @brief Borrows this model's source presentation for workspace publication. */
+        [[nodiscard]] SourceWorkspacePresentation &Source() noexcept;
+
+        /** @brief Borrows this model's source presentation for a synchronous read. */
+        [[nodiscard]] const SourceWorkspacePresentation &Source() const noexcept;
+
+        /** @brief Returns the focused document instance, or empty for panel focus. */
+        [[nodiscard]] std::optional<DocumentInstanceId> ActiveDocument() const noexcept;
+
+        /** @brief Borrows ordered document tabs until the next panel host mutation.
+         * @details Include WorkspaceDocumentTab.h when consuming the span.
+         */
+        [[nodiscard]] std::span<const WorkspaceDocumentTab> DocumentTabs() const noexcept;
+
+        /** @brief Borrows the current dock layout for read-only inspection. */
+        [[nodiscard]] const WorkspaceLayout &Layout() const noexcept;
+
+        /** @brief Supplies stable presentation storage when composing its sole panel host. */
+        [[nodiscard]] WorkspacePanelPresentation &PanelPresentation() noexcept;
+
+        /** @brief Borrows the dock projection for updates on the workspace lane. */
+        [[nodiscard]] WorkspaceDockLayoutState &DockLayout() noexcept;
+
+        /** @brief Borrows the dock projection used by the workspace presenter. */
+        [[nodiscard]] const WorkspaceDockLayoutState &DockLayout() const noexcept;
 
         WorldViewportBinding worldViewport;
         std::shared_ptr<const WorldStreamingPreviewGeometry> worldStreamingPreview;
@@ -239,20 +251,6 @@ namespace Horo::Editor {
         std::vector<DecisionGraphWorkspaceDocument> decisionGraphDocuments;
         std::vector<PCGWorkspaceDocument> pcgDocuments;
         std::shared_ptr<const PCGEditorCatalog> pcgCatalog;
-        std::vector<SourceDocumentSnapshot> sourceDocuments;
-        SourceDocumentSnapshot appliedReviewSource; /**< Exact active buffer from the latest live source review receipt. */
-        std::map<DocumentInstanceId, std::shared_ptr<const Language::LanguageResult>> sourceLanguageDiagnostics;
-        std::shared_ptr<const Language::LanguageSourceFocus> sourceLanguageFocus;
-        std::shared_ptr<const SourceLanguageCompletions> sourceCompletions;
-        std::shared_ptr<const SourceLanguageReferences> sourceReferences;
-        std::shared_ptr<const SourceLanguageSymbols> sourceSymbols;
-        std::shared_ptr<const SourceLanguageCodeActions> sourceCodeActions;
-        std::optional<SourceCodeActionIntent> sourceCodeActionPreview;
-        std::vector<Language::ScriptModuleSourceBinding> sourceScriptBindings;
-        std::optional<SourceLanguageHover> sourceLanguageHover;
-        std::optional<SourceLanguageStatus> sourceLanguageStatus;
-        bool sourceLanguageConfigured{};
-        bool sourceLanguageUnavailable{}; /**< Native source editing remains available. */
         std::vector<UiCanvasWorkspaceDocument> uiCanvasDocuments;
         std::vector<std::shared_ptr<const TerrainDocumentHost>> terrainDocuments;
         std::shared_ptr<const TerrainDocumentHost> terrainPaletteDocument;
@@ -272,11 +270,23 @@ namespace Horo::Editor {
         bool prefabApplyAvailable{};
         bool prefabRecoveryAvailable{};
         std::shared_ptr<const DocumentRecoveryRecord> prefabRecovery;
-        std::vector<SourceHistoryState> sourceHistory;
-        std::optional<Result<SourceEditingPublication>> sourceEditingResult;
 
-        WorkspaceDockLayoutState dockLayout;
-        WorkspacePanelHost workspacePanelHost;
+    private:
+        struct PresentationData;
+
+        /** @brief Keeps independently copied or moved presentation storage engaged for the model's lifetime. */
+        struct PresentationStorage final {
+            PresentationStorage();
+            ~PresentationStorage();
+            PresentationStorage(const PresentationStorage &);
+            PresentationStorage(PresentationStorage &&);
+            PresentationStorage &operator=(const PresentationStorage &);
+            PresentationStorage &operator=(PresentationStorage &&);
+
+            std::unique_ptr<PresentationData> value;
+        };
+
+        PresentationStorage m_presentation;
     };
 
 }  // namespace Horo::Editor

@@ -510,7 +510,7 @@ horo_allow_target_dependencies(TARGET HoroEditorPrefabCreationModalInternal
 horo_allow_target_dependencies(TARGET HoroPrefabDocumentSessionInternal
     DEPENDENCIES HoroEditorPlaySceneCompositionInternal HoroEditorPlaySceneHostInternal HoroAssetSourcePublication
         HoroEditorDocumentRecovery HoroEditorSemanticHistory HoroRuntimeScene
-        HoroPrefabAuthoring HoroEditorSourceDocuments HoroEditorWorkspaceLayout HoroProjectMutationGuard
+        HoroPrefabAuthoring HoroEditorSourceDocuments HoroWorkspaceCommandContracts HoroProjectMutationGuard
         HoroPrefabSceneExpansion HoroSceneRuntimeConversion HoroEditorPrefabReviewContractsInternal)
 horo_allow_target_dependencies(TARGET HoroEditorPrefabCreationInternal
     DEPENDENCIES HoroEditorPrefabCreationIntentInternal HoroAssetSourcePublication HoroEditorSceneDocument HoroGameplayRuntime HoroPrefabAuthoring
@@ -607,11 +607,12 @@ horo_allow_target_dependencies(TARGET HoroEditorWorldDocumentTypes
     DEPENDENCIES HoroWorldPartitionModel HoroFoundationCore HoroAssetIdentity)
 horo_allow_target_dependencies(TARGET HoroEditorWorldSourceGeometry
     DEPENDENCIES HoroEditorWorldDocumentTypes HoroWorldPartitionModel)
+horo_allow_target_dependencies(TARGET HoroEditorWorldBrowserInternal
+    DEPENDENCIES HoroEditorWorldDocumentTypes HoroWorldPartitionModel HoroFoundationCore)
 horo_allow_target_dependencies(TARGET HoroEditorWorldWorkspace
-    DEPENDENCIES HoroEditorWorldDocumentTypes HoroEditorWorldSourceGeometry HoroSceneSourceModel HoroWorldStreaming
-        HoroEditorSceneDocument HoroSceneSource)
+    DEPENDENCIES HoroEditorWorldDocumentTypes HoroEditorWorldBrowserInternal HoroEditorSceneDocument HoroSceneSource HoroSceneSourceModel)
 horo_allow_target_dependencies(TARGET HoroEditorWorldStreamingPreview
-    DEPENDENCIES HoroEditorWorldWorkspace HoroWorldStreaming)
+    DEPENDENCIES HoroEditorWorldDocumentTypes HoroWorldStreaming HoroEditorWorldWorkspace HoroEditorWorldSourceGeometry)
 horo_allow_target_dependencies(TARGET HoroEditorUpdateSessionInternal DEPENDENCIES HoroFoundation)
 horo_allow_target_dependencies(TARGET HoroEditorUpdateHostInternal
     DEPENDENCIES HoroEditorUpdateSessionInternal HoroUpdateDiscovery HoroUpdateDownload)
@@ -666,7 +667,7 @@ horo_allow_target_dependencies(TARGET HoroEditorViewportProjectionInternal
 horo_allow_target_dependencies(TARGET HoroEditorViewportLightMarkersInternal
     DEPENDENCIES HoroFoundationCore HoroSceneIdentity HoroRenderLightTypes HoroEditorViewportProjectionInternal HoroEditorIcons HoroEditorTheme)
 horo_allow_target_dependencies(TARGET HoroEditorViewportScene
-    DEPENDENCIES HoroRenderSceneData HoroSceneIdentity HoroEditorScenePresentationValuesInternal)
+    DEPENDENCIES HoroRenderSceneData HoroSceneIdentity HoroEditorViewportCameraInternal)
 horo_allow_target_dependencies(TARGET HoroEditorViewportPickingInternal
     DEPENDENCIES HoroEditorViewportScene HoroEditorViewportProjectionInternal)
 horo_allow_target_dependencies(TARGET HoroEditorViewportResources
@@ -923,7 +924,7 @@ horo_allow_target_dependencies(TARGET HoroEditorSourceReviewInternal
     DEPENDENCIES HoroEditorChangeProposals HoroFoundation HoroAssetSourcePublication HoroEditorWorkspaceLayout HoroProjectMutationGuard)
 horo_allow_target_dependencies(TARGET HoroEditorSourceWidgetInternal
     DEPENDENCIES HoroEditorSourcePresentationInternal HoroEditorPresentationContracts HoroEditorChangeProposals
-        HoroEditorSourceDocuments HoroEditorWorkspaceLayout HoroEditorInputActionsInternal HoroEditorLanguageResultInternal
+        HoroEditorSourceDocuments HoroWorkspaceCommandContracts HoroEditorInputActionsInternal HoroEditorLanguageResultInternal
         HoroEditorDesignSystem HoroEditorLocalization HoroEditorSettings HoroEditorSettingsStore HoroFoundation)
 horo_allow_target_dependencies(TARGET HoroEditorSourceDocumentViewInternal
     DEPENDENCIES HoroEditorSourceLexingInternal HoroEditorLanguageResultInternal HoroEditorSourceWidgetInternal
@@ -939,6 +940,11 @@ horo_allow_target_dependencies(TARGET HoroEditorGamePanelPresentationInternal
     DEPENDENCIES HoroEditorGameViewportPresentationInternal HoroEditorGameInspectionInternal HoroEditorDesignSystem)
 horo_allow_target_dependencies(TARGET HoroEditorSourceNavigationInternal
     DEPENDENCIES HoroEditorSourceDocuments HoroEditorWorkspaceLayout HoroEditorLanguageResultInternal HoroEditorLanguageToolsInternal)
+horo_allow_target_dependencies(TARGET HoroEditorSourceWorkspaceProjectionInternal
+    DEPENDENCIES HoroEditorSourceSnapshots HoroEditorSourceDocuments HoroEditorWorkspaceLayout)
+horo_allow_target_dependencies(TARGET HoroEditorWorkspaceViewportPublicationInternal
+    DEPENDENCIES HoroPrimitiveMesh HoroEditorRenderExtraction HoroEditorViewportSnapshotInternal
+        HoroEditorViewportStateInternal HoroEditorXrSceneInternal)
 horo_allow_target_dependencies(TARGET HoroEditorTerrainAssetFormatInternal DEPENDENCIES HoroAssets HoroTerrainImport)
 horo_allow_target_dependencies(TARGET HoroEditorTerrainDocumentHostInternal
     DEPENDENCIES HoroEditorTerrainBrushesInternal HoroEditorTerrainAssetFormatInternal HoroAssetSourcePublication HoroAssets HoroWorkspaceCommandContracts
@@ -1042,12 +1048,13 @@ horo_allow_target_dependencies(TARGET HoroGui
         HoroEditorSceneConflictCompareModalInternal
         HoroEditorSettingsPresentationInternal HoroEditorWorldCompositionPresentationInternal HoroEditorAiAuthoringWidgetsInternal
         HoroEditorNumberParsingInternal
-        HoroEditorSourceDocumentViewInternal HoroEditorSourceNavigationInternal HoroEditorUiCanvasPresentationInternal HoroEditorDecisionCanvasInternal
+        HoroEditorSourceDocumentViewInternal HoroEditorSourceNavigationInternal HoroEditorSourceWorkspaceProjectionInternal
+        HoroEditorUiCanvasPresentationInternal HoroEditorDecisionCanvasInternal
         HoroEditorDecisionAuthoringViewInternal HoroEditorBlackboardPresentationInternal
         HoroEditorEnvironmentQueryAuthoringInternal HoroEditorEnvironmentQuerySourceInternal
         HoroEditorSequenceDocumentViewInternal
         HoroEditorScenePersistenceValuesInternal HoroEditorSceneFileWatchInternal
-        HoroEditorSceneDocument HoroEditorXrSceneInternal
+        HoroEditorSceneDocument HoroEditorXrSceneInternal HoroEditorWorkspaceViewportPublicationInternal
         HoroEditorInputMappingPresentationInternal
         HoroEditorInspectorComponentViewInternal HoroEditorNavigationInspectorPresentationInternal
         HoroEditorWorkspaceDockRoutingInternal HoroEditorViewportInteractionInternal HoroEditorInputActionsInternal
@@ -1134,7 +1141,7 @@ horo_allow_target_dependencies(TARGET HoroEditorUiPaintShaderCook
     DEPENDENCIES HoroEditorShaderCookHostInternal HoroHostSignatureDocuments HoroUiPaintShaderPackage HoroPlatform)
 horo_allow_target_dependencies(TARGET HoroRuntimeUiPaintHost
     DEPENDENCIES HoroUiAnimationRuntimeIntegration HoroRenderFrontend HoroRuntimeScene HoroShaderBuild HoroUiPaintShaderPackage)
-horo_allow_target_dependencies(TARGET HoroWorkspaceLivePipeInternal DEPENDENCIES HoroFoundation)
+horo_allow_target_dependencies(TARGET HoroWorkspaceLivePipeInternal DEPENDENCIES HoroFoundationCore)
 horo_allow_target_dependencies(TARGET HoroWorkspaceLiveProtocolInternal)
 horo_allow_target_dependencies(TARGET HoroWorkspaceLiveCliInternal
     DEPENDENCIES HoroCliHost HoroWorkspaceLivePipeInternal HoroWorkspaceLiveProtocolInternal)

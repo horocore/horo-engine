@@ -2,7 +2,7 @@
  * @brief View-owner lexical projection cache, separate from widget interaction and language intelligence.
  */
 #pragma once
-#include "Horo/Editor/SourceDocumentTypes.h"
+#include "Horo/Editor/SourceDocumentSnapshot.h"
 #include "SourceSyntax.h"
 
 namespace Horo::Editor {

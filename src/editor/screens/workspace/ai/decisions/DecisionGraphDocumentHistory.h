@@ -1,9 +1,10 @@
 #pragma once
 
 /** @file DecisionGraphDocumentHistory.h @brief Prepared in-memory publication for one authored Decision document. */
-#include "Horo/AI/DecisionGraphCompiler.h"
 #include "Horo/Application/DecisionCookErrors.h"
 #include "Horo/Editor/SemanticDocumentHistory.h"
+#include "Horo/Foundation/Result.h"
+#include "Horo/Foundation/Sha256.h"
 #include "graph/DecisionGraphLayoutTypes.h"
 
 #include <cstddef>
@@ -12,6 +13,10 @@
 #include <memory>
 #include <optional>
 #include <utility>
+
+namespace Horo::AI {
+    struct DecisionGraphSource;
+}
 
 namespace Horo::Editor {
     /** @brief Immutable graph/layout pair and canonical semantic digest retained in history. */

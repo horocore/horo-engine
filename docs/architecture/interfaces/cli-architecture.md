@@ -56,8 +56,11 @@ this route.
 
 `HoroWorkspaceLiveCliInternal` supplies the two command descriptors and their
 dispatcher adapters. The terminal host composes them with the other command
-families. `HoroWorkspaceLiveCliTests` exercises the real registry, parser and
-dispatcher independently of the complete terminal and Editor executables.
+families. The adapter sends and receives serialized packets through
+`WorkspaceLiveClientProtocol.h`. The codec and the Editor-side protocol retain
+the typed JSON model. The `host-protocols` build profile compiles the same adapter,
+codec and pipe used by both products. `HoroWorkspaceLiveCliTests` exercises the
+real registry, parser and dispatcher in that profile.
 
 Horo Engine partitions command-line and automation tasks across three dedicated
 composition roots:

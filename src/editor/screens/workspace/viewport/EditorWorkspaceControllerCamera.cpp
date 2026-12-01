@@ -3,6 +3,7 @@
 #include "Horo/Runtime/Camera/CameraErrors.h"
 #include "EditorWorkspaceCameraPreviewState.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/project_model/EditorViewportModel.h"
 #include "editor/gameplay/EditorPlaySessionController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 

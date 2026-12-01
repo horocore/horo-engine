@@ -9,6 +9,7 @@ set(_horo_world_composition_sources
     runtime/scene/CameraContractTargets.cmake
     runtime/world_streaming/PartitionModelTargets.cmake
     editor/document/WorldDocumentTypesTargets.cmake
+    editor/document/WorldCompositionBrowserTargets.cmake
     editor/document/WorldSourceGeometryTargets.cmake
     editor/core/project_model/ViewportCameraTargets.cmake
     editor/renderer/ViewportProjectionTargets.cmake

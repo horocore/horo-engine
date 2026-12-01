@@ -1,4 +1,5 @@
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/core/workspace/WorkspaceDockLayoutState.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "Horo/Editor/UiCanvasDocument.h"
 
@@ -10,6 +11,7 @@
 #include "Horo/Editor/PartitionedWorldWorkspace.h"
 #include "Horo/Editor/ProjectIntegrityValidatorService.h"
 #include "Horo/Editor/SourceFileOpenService.h"
+#include "Horo/Editor/WorkspacePanelHost.h"
 #include "Horo/Editor/WorkspacePanelRegistry.h"
 #include "Horo/Editor/WorldStreamingPreviewRuntime.h"
 #include "Horo/Foundation/Logging/Logger.h"
@@ -33,8 +35,10 @@
 #include "pcg/PCGWorkspaceState.h"
 #include "prefab/workspace/EditorWorkspacePrefabHierarchyState.h"
 #include "scene/EditorWorkspaceSceneDocumentState.h"
-#include "source/EditorWorkspaceSourceReviewSession.h"
+#include "screen/EditorWorkspaceDependencies.h"
+#include "source/EditorWorkspaceSourceState.h"
 #include "viewport/EditorWorkspaceCameraPreviewState.h"
+#include "viewport/EditorWorkspaceViewportPublication.h"
 #include "world/EditorWorkspaceWorldBakeState.h"
 
 #include <algorithm>
@@ -127,12 +131,18 @@ namespace Horo::Editor {
 
     EditorWorkspaceController::EditorWorkspaceController(const std::filesystem::path &projectRoot,
                                                          Runtime::RuntimeSceneService &runtimeScene,
+                                                         const Assets::AssetRegistrySnapshot &assetRegistry)
+        : EditorWorkspaceController(projectRoot, runtimeScene, assetRegistry, EditorWorkspaceDependencies{}) {}
+
+    EditorWorkspaceController::EditorWorkspaceController(const std::filesystem::path &projectRoot,
+                                                         Runtime::RuntimeSceneService &runtimeScene,
                                                          const Assets::AssetRegistrySnapshot &assetRegistry,
                                                          const EditorWorkspaceDependencies &dependencies)
         : m_partitionedWorld(dependencies.world.partitionedWorld), m_runtimeScene(runtimeScene),
           m_triggerBinding(dependencies.triggerBinding), m_playSceneFactory(dependencies.gameplay.sceneFactory),
-          m_assetRegistry(assetRegistry), m_sourceReview(std::make_unique<SourceReviewSession>()), m_projectRoot(projectRoot),
+          m_assetRegistry(assetRegistry), m_projectRoot(projectRoot),
           m_sourceOpenService(std::make_unique<SourceFileOpenService>(projectRoot, m_documentRegistry)),
+          m_sourceState(std::make_unique<SourceState>()),
           m_pcg(std::make_unique<PCGWorkspaceState>(ValidatedDocumentProjectRoot(), dependencies.world.documentSessionOwner,
                                                     dependencies.procedural, dependencies.jobs, dependencies.mutations,
                                                     dependencies.durableFiles)),
@@ -140,7 +150,11 @@ namespace Horo::Editor {
           m_prefabSourceCapture(dependencies.prefab.sources), m_workspaceSession(dependencies.world.documentSessionOwner),
           m_streamingPreviewPolicy(dependencies.world.streamingPreviewPolicy), m_streamingPreview(dependencies.world.streamingPreview),
           m_worldSourceFiles(dependencies.world.sourceFiles), m_mutableAssetRegistry(dependencies.assets.mutableAssetRegistry),
-          m_querySchema(dependencies.querySchema), m_environmentQuery(std::make_unique<EnvironmentQueryWorkspaceState>(dependencies)),
+          m_querySchema(dependencies.querySchema),
+          m_environmentQuery(std::make_unique<EnvironmentQueryWorkspaceState>(dependencies.latticeQueryFactory,
+                                                                             dependencies.queryContextAccess,
+                                                                             dependencies.queryPreviewPhysics,
+                                                                             dependencies.queryPreviewNavigation)),
           m_inspectionPhysics(dependencies.inspectionPhysics),
           m_uiInspectorResources(dependencies.uiInspectorResources), m_sourceRecoveryJobs(dependencies.jobs),
           m_collisionInventory(dependencies.collision.inventory), m_collisionActivation(dependencies.collision.activation),
@@ -156,10 +170,12 @@ namespace Horo::Editor {
           m_gameplayTestEnvironment(dependencies.gameplay.testEnvironment), m_localization(dependencies.localization),
           m_sceneFileWatch(dependencies.jobs != nullptr ? std::make_unique<SceneFileWatchService>(*dependencies.jobs) : nullptr),
           m_viewModel(std::make_unique<EditorWorkspaceViewModel>()),
+          m_workspacePanelHost(std::make_unique<WorkspacePanelHost>(m_viewModel->PanelPresentation(), m_documentRegistry)),
           m_worldDocuments(std::make_unique<PartitionedWorldWorkspace>(dependencies.world.documentSessionOwner)),
           m_sceneDocumentState(std::make_unique<SceneDocumentState>()),
           m_selection(SceneState().document, m_dataBus),
-          m_xrSceneSource(SceneState().document, m_primitiveMeshCache, m_assetMeshCache),
+          m_viewportPublication(std::make_unique<EditorWorkspaceViewportPublication>(SceneState().document, m_dataBus)),
+          m_viewport(m_viewportPublication->model),
           m_prefabHierarchy(std::make_unique<PrefabHierarchyState>()),
           m_gameplayRetirements(dependencies.gameplay.retirements ? dependencies.gameplay.retirements
                                                                 : std::make_shared<Gameplay::GameModuleRetirementQueue>()),
@@ -186,7 +202,6 @@ namespace Horo::Editor {
         m_inspectorHost = dependencies.inspectorHost;
         m_physicsDocumentOwner = dependencies.world.documentSessionOwner;
         m_engineEventBridge = CreateEngineEventBridge(dependencies.engineEvents, m_dataBus);
-        m_viewModel->workspacePanelHost.AttachDocumentIdentityRegistry(m_documentRegistry);
         const std::filesystem::path absoluteProjectRoot = ResolveProjectRoot(projectRoot);
         InitializeProjectState(absoluteProjectRoot);
         ConfigureScriptLanguage(dependencies.gameplay.moduleScripts);
@@ -226,25 +241,25 @@ namespace Horo::Editor {
     }
 
     void EditorWorkspaceController::InitializeWorkspaceLayout() {
-        m_viewModel->dockLayout.panelDockAreas = {{"horo.hierarchy", WorkspaceDockArea::Left},
+        m_viewModel->DockLayout().panelDockAreas = {{"horo.hierarchy", WorkspaceDockArea::Left},
                                       {"horo.viewport", WorkspaceDockArea::Document},
                                       {"horo.game", WorkspaceDockArea::Document},
                                       {"horo.world_composition", WorkspaceDockArea::Document},
                                       {"horo.global_dock", WorkspaceDockArea::Bottom},
                                       {"horo.navigation", WorkspaceDockArea::Bottom},
                                       {"horo.inspector", WorkspaceDockArea::Right}};
-        m_viewModel->dockLayout.panelDockAreas.emplace("horo.foliage_palette", WorkspaceDockArea::Right);
-        m_viewModel->dockLayout.panelDockAreas.emplace("horo.input_mapping", WorkspaceDockArea::Right);
-        static_cast<void>(m_viewModel->dockLayout.activityBarLayout.Insert("horo.hierarchy", ActivityBarSlot{ActivityBarRail::Left, 0, 0}));
-        static_cast<void>(m_viewModel->dockLayout.activityBarLayout.Insert("horo.viewport", ActivityBarSlot{ActivityBarRail::DocumentTop, 0, 0}));
-        static_cast<void>(m_viewModel->dockLayout.activityBarLayout.Insert("horo.game", ActivityBarSlot{ActivityBarRail::DocumentTop, 0, 1}));
+        m_viewModel->DockLayout().panelDockAreas.emplace("horo.foliage_palette", WorkspaceDockArea::Right);
+        m_viewModel->DockLayout().panelDockAreas.emplace("horo.input_mapping", WorkspaceDockArea::Right);
+        static_cast<void>(m_viewModel->DockLayout().activityBarLayout.Insert("horo.hierarchy", ActivityBarSlot{ActivityBarRail::Left, 0, 0}));
+        static_cast<void>(m_viewModel->DockLayout().activityBarLayout.Insert("horo.viewport", ActivityBarSlot{ActivityBarRail::DocumentTop, 0, 0}));
+        static_cast<void>(m_viewModel->DockLayout().activityBarLayout.Insert("horo.game", ActivityBarSlot{ActivityBarRail::DocumentTop, 0, 1}));
         static_cast<void>(
-            m_viewModel->dockLayout.activityBarLayout.Insert("horo.world_composition", ActivityBarSlot{ActivityBarRail::DocumentTop, 0, 2}));
-        static_cast<void>(m_viewModel->dockLayout.activityBarLayout.Insert("horo.global_dock", ActivityBarSlot{ActivityBarRail::Left, 2, 0}));
-        static_cast<void>(m_viewModel->dockLayout.activityBarLayout.Insert("horo.navigation", ActivityBarSlot{ActivityBarRail::Left, 3, 0}));
-        static_cast<void>(m_viewModel->dockLayout.activityBarLayout.Insert("horo.inspector", ActivityBarSlot{ActivityBarRail::Right, 0, 0}));
-        static_cast<void>(m_viewModel->dockLayout.activityBarLayout.Insert("horo.foliage_palette", ActivityBarSlot{ActivityBarRail::Right, 1, 0}));
-        static_cast<void>(m_viewModel->dockLayout.activityBarLayout.Insert("horo.input_mapping", ActivityBarSlot{ActivityBarRail::Right, 2, 0}));
+            m_viewModel->DockLayout().activityBarLayout.Insert("horo.world_composition", ActivityBarSlot{ActivityBarRail::DocumentTop, 0, 2}));
+        static_cast<void>(m_viewModel->DockLayout().activityBarLayout.Insert("horo.global_dock", ActivityBarSlot{ActivityBarRail::Left, 2, 0}));
+        static_cast<void>(m_viewModel->DockLayout().activityBarLayout.Insert("horo.navigation", ActivityBarSlot{ActivityBarRail::Left, 3, 0}));
+        static_cast<void>(m_viewModel->DockLayout().activityBarLayout.Insert("horo.inspector", ActivityBarSlot{ActivityBarRail::Right, 0, 0}));
+        static_cast<void>(m_viewModel->DockLayout().activityBarLayout.Insert("horo.foliage_palette", ActivityBarSlot{ActivityBarRail::Right, 1, 0}));
+        static_cast<void>(m_viewModel->DockLayout().activityBarLayout.Insert("horo.input_mapping", ActivityBarSlot{ActivityBarRail::Right, 2, 0}));
     }
 
     void EditorWorkspaceController::InitializeInitialScene(const std::filesystem::path &absoluteProjectRoot) {
@@ -349,6 +364,21 @@ namespace Horo::Editor {
         }
     }
 
+    /** @copydoc EditorWorkspaceController::XrSceneSource */
+    EditorXrSceneSourcePort EditorWorkspaceController::XrSceneSource() const noexcept {
+        return m_viewportPublication->xrSource.Port();
+    }
+
+    /** @copydoc EditorWorkspaceController::CurrentViewportRevision */
+    ViewportRevision EditorWorkspaceController::CurrentViewportRevision() const noexcept {
+        return m_viewport.Current().revision;
+    }
+
+    /** @copydoc EditorWorkspaceController::ViewportScene */
+    const EditorViewportSceneSnapshot &EditorWorkspaceController::ViewportScene() const noexcept {
+        return m_activePrefabDocument ? m_viewportPublication->prefabScene : m_viewportPublication->scene;
+    }
+
     EditorWorkspaceController::~EditorWorkspaceController() {
         RevokeWorkspaceCommands();
         InvalidateAgentSceneSelection();
@@ -357,7 +387,7 @@ namespace Horo::Editor {
         static_cast<void>(DrainUiCanvasRecovery());
         JoinAiDocumentRecovery();
         static_cast<void>(DrainPrefabRecovery());
-        if (!m_sourceReview->transactions.DrainAuditHistory(m_sourceRecoveryJobs, ProjectRoot(), m_mutations, m_durableFiles))
+        if (!m_sourceState->transactions.DrainAuditHistory(m_sourceRecoveryJobs, ProjectRoot(), m_mutations, m_durableFiles))
             LOG_ERROR("editor.source.review", "%s", "Source review history did not finish writing.");
         StopPrefabExternalWatch();
         static_cast<void>(ShutdownTerrainDocuments(true));

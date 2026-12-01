@@ -2,7 +2,8 @@
 
 /** @file SourceLanguageStatus.h @brief Source-bound language notices stored by the workspace. */
 
-#include "Horo/Editor/SourceDocumentTypes.h"
+#include "Horo/Editor/SourceDocumentSnapshot.h"
+#include "Horo/Editor/SourceEditingTypes.h"
 
 #include <cstdint>
 #include <string>

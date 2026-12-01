@@ -2,7 +2,7 @@
 #include "Horo/Assets/AssetSourcePublication.h"
 
 #include "Horo/Editor/SourceDocumentService.h"
-#include "Horo/Editor/WorkspacePanelHost.h"
+#include "Horo/Editor/WorkspaceDocumentErrors.h"
 #include "Horo/Prefab/PrefabErrors.h"
 
 #include <algorithm>

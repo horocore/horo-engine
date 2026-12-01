@@ -1,4 +1,5 @@
 #include "../docking/WorkspacePathText.h"
+#include "editor/screens/workspace/viewport/EditorWorkspaceViewportPublication.h"
 
 #include "editor/gameplay/EditorPlayInspection.h"
 #include "EditorPlayXrHost.h"
@@ -12,8 +13,10 @@
 #include "editor/document/RuntimeSceneConversion.h"
 #include "editor/gameplay/ProjectGameplayRegistry.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/project_model/EditorViewportModel.h"
 #include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
 #include "editor/gameplay/EditorPlaySessionController.h"
+#include "editor/core/workspace/WorkspaceDockLayoutState.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/docking/BuildDiagnosticNavigation.h"
@@ -104,8 +107,8 @@ namespace Horo::Editor {
         m_playAfterGameplayBuild = m_playAfterGameplayBuild || playWhenReady;
         if (playWhenReady) {
             InvalidateAgentViewport();
-            m_prePlayDocumentPanelId = m_viewModel->dockLayout.activeDocumentPanelId;
-            m_viewModel->dockLayout.activeDocumentPanelId = "horo.game";
+            m_prePlayDocumentPanelId = m_viewModel->DockLayout().activeDocumentPanelId;
+            m_viewModel->DockLayout().activeDocumentPanelId = "horo.game";
             SyncPanelHost(WorkspaceDockArea::Document, "horo.game");
             m_viewModel->playState = EditorPlayState::Starting;
             m_viewModel->playError.clear();
@@ -189,15 +192,15 @@ namespace Horo::Editor {
             LOG_ERROR("editor.play_session", "Play session blocked by gameplay diagnostic: %s", diagMsg.c_str());
             m_viewModel->playState = EditorPlayState::Failed;
             m_viewModel->playError = diagMsg;
-            m_prePlayDocumentPanelId = m_viewModel->dockLayout.activeDocumentPanelId;
-            m_viewModel->dockLayout.activeDocumentPanelId = "horo.game";
+            m_prePlayDocumentPanelId = m_viewModel->DockLayout().activeDocumentPanelId;
+            m_viewModel->DockLayout().activeDocumentPanelId = "horo.game";
             SyncPanelHost(WorkspaceDockArea::Document, "horo.game");
             m_notifications.Publish("gameplay", NotificationSeverity::Error, diagMsg, "Play session blocked", "play_blocked", 0.0F,
                                     {{"Open logs", "open_logs"}});
             return;
         }
 
-        m_prePlayDocumentPanelId = m_viewModel->dockLayout.activeDocumentPanelId;
+        m_prePlayDocumentPanelId = m_viewModel->DockLayout().activeDocumentPanelId;
         LoadDocumentAssetMeshes();  // Cold SAME cache preparation before the XR Scene participant captures exact leases.
         BindPlaySaveSources();
         const auto desktopView = m_mountedWorldPlaySelected ? EditorPlayViewSource::MountedWorld : EditorPlayViewSource::AuthoredCamera;
@@ -206,14 +209,14 @@ namespace Horo::Editor {
                                  m_playSceneFactory, m_triggerBinding,
                                  m_selectedXrPlayHost ? m_selectedXrPlayHost->ViewSource() : desktopView, m_selectedXrPlayHost,
                                  m_defaultScenePath ? m_defaultScenePath->lexically_relative(ProjectRoot()) : std::filesystem::path{},
-                                 &m_primitiveMeshCache, {.decision = [this] {
+                                 &m_viewportPublication->primitiveMeshes, {.decision = [this] {
             return m_gameplayRegistry->AcquireDecisionAuthoringGeneration();
         }, .perception = [this] {
             return m_gameplayRegistry->AcquirePlayPerceptionGeneration();
         }, .queryTests = [this] {
             return m_gameplayRegistry->AcquirePlayQueryTests();
         }});
-        m_viewModel->dockLayout.activeDocumentPanelId = "horo.game";
+        m_viewModel->DockLayout().activeDocumentPanelId = "horo.game";
         SyncPanelHost(WorkspaceDockArea::Document, "horo.game");
         if (started.HasError())
             LOG_ERROR("editor.play_mode", "Play Mode failed to start: %s", started.ErrorValue().message.c_str());
@@ -240,8 +243,8 @@ namespace Horo::Editor {
         m_nativeGameplayReloadPending = false;
         FinishStoppedGameplayRegistry();
         RefreshPlayStateProjection();
-        m_viewModel->dockLayout.activeDocumentPanelId = m_prePlayDocumentPanelId.empty() ? "horo.viewport" : m_prePlayDocumentPanelId;
-        SyncPanelHost(WorkspaceDockArea::Document, m_viewModel->dockLayout.activeDocumentPanelId);
+        m_viewModel->DockLayout().activeDocumentPanelId = m_prePlayDocumentPanelId.empty() ? "horo.viewport" : m_prePlayDocumentPanelId;
+        SyncPanelHost(WorkspaceDockArea::Document, m_viewModel->DockLayout().activeDocumentPanelId);
         m_activeRuntimeRevision = {};
     }
 
@@ -487,7 +490,7 @@ namespace Horo::Editor {
 
     void EditorWorkspaceController::ExtractPlayViewportScene() {
         if (m_playSession->UsesMountedViewport()) {
-            if (m_viewportScene.runtimeSceneId.IsValid())
+            if (m_viewportPublication->scene.runtimeSceneId.IsValid())
                 ClearSimulatorViewport();
             return;
         }
@@ -522,7 +525,7 @@ namespace Horo::Editor {
 
     void EditorWorkspaceController::ClearSimulatorViewport() {
         m_viewModel->simulatorPreviewAvailable = false;
-        m_viewportScene = {};
+        m_viewportPublication->scene = {};
         AdvanceViewportSceneRevision();
     }
 
@@ -530,15 +533,16 @@ namespace Horo::Editor {
                                                                   const EditorViewportCamera &camera) {
         LoadDocumentAssetMeshes();
         const SceneDocumentSnapshot document = SceneState().document.Snapshot();
-        auto extracted = ExtractEditorViewportScene(runtimeView, m_playSession->AuthoringRevision(), camera, m_primitiveMeshCache, &document,
-                                                    &m_assetMeshCache, false);
+        auto &publication = *m_viewportPublication;
+        auto extracted = ExtractEditorViewportScene(runtimeView, m_playSession->AuthoringRevision(), camera, publication.primitiveMeshes,
+                                                    &document, &publication.assetMeshes, false);
         if (extracted.HasError()) {
             if (m_selectedXrPlayHost)
                 ClearSimulatorViewport();
             LOG_ERROR("editor.play_mode", "Game viewport extraction failed: %s", extracted.ErrorValue().message.c_str());
             return;
         }
-        m_viewportScene = std::move(extracted).Value();
+        publication.scene = std::move(extracted).Value();
         AdvanceViewportSceneRevision();
         m_viewModel->viewportCamera = camera;
         m_viewModel->simulatorPreviewAvailable =
@@ -548,6 +552,7 @@ namespace Horo::Editor {
 
     void EditorWorkspaceController::RefreshSelectionProjection() {
         ReconcileAudioPreview();
+        auto &viewportScene = m_viewportPublication->scene;
         if (m_viewModel->physicsSelectionRevision != m_selection.Current().revision.value)
             m_viewModel->physicsEditError.clear();
         m_viewModel->physicsSelectionRevision = m_selection.Current().revision.value;
@@ -559,13 +564,13 @@ namespace Horo::Editor {
         m_viewModel->primarySelection = selection.primary;
         m_viewModel->selectedObjects = selection.objects;
         m_viewModel->selectionRevision = selection.revision.value;
-        m_viewModel->viewportCamera = m_viewportScene.camera;
+        m_viewModel->viewportCamera = viewportScene.camera;
         m_viewModel->primarySelectionWorldTransform.reset();
         m_viewModel->primarySelectionPreviewWorldTransform.reset();
         m_viewModel->primarySelectionParentWorldTransform.reset();
         m_viewModel->primarySelectionWorldBounds.reset();
         if (const std::optional<Runtime::RuntimeSceneView> active = m_runtimeScene.ActiveScene();
-            selection.primary && active && m_viewportScene.runtimeSceneId == active->RuntimeId()) {
+            selection.primary && active && viewportScene.runtimeSceneId == active->RuntimeId()) {
             const Result<SceneObjectWorldTransforms> transforms = ResolveSceneObjectWorldTransforms(*active, *selection.primary);
             if (transforms.HasValue()) {
                 m_viewModel->primarySelectionWorldTransform = transforms.Value().localToWorld;
@@ -574,18 +579,19 @@ namespace Horo::Editor {
                 LOG_ERROR("editor.viewport", "Selected object transform projection failed: %s", transforms.ErrorValue().message.c_str());
             }
         }
-        if (m_viewportScene.instances.size() != m_viewportScene.instanceObjects.size()) {
+        if (viewportScene.instances.size() != viewportScene.instanceObjects.size()) {
             return;
         }
-        for (std::size_t index = 0; index < m_viewportScene.instances.size(); ++index) {
-            if (!m_viewportScene.instanceObjects[index].IsValid())
+        for (std::size_t index = 0; index < viewportScene.instances.size(); ++index) {
+            if (!viewportScene.instanceObjects[index].IsValid())
                 continue;
-            m_viewportScene.instances[index].presentation.tint = {0.12F, 0.72F, 1.0F};
-            m_viewportScene.instances[index].presentation.tintStrength =
-                std::ranges::find(selection.objects, m_viewportScene.instanceObjects[index]) != selection.objects.end() ? 0.65F : 0.0F;
-            if (selection.primary == m_viewportScene.instanceObjects[index]) {
+            auto &instance = viewportScene.instances[index];
+            instance.presentation.tint = {0.12F, 0.72F, 1.0F};
+            instance.presentation.tintStrength =
+                std::ranges::find(selection.objects, viewportScene.instanceObjects[index]) != selection.objects.end() ? 0.65F : 0.0F;
+            if (selection.primary == viewportScene.instanceObjects[index]) {
                 const Result<Math::Aabb> bounds =
-                    Math::TransformAabb(m_viewportScene.instances[index].localBounds, m_viewportScene.instances[index].localToWorld);
+                    Math::TransformAabb(instance.localBounds, instance.localToWorld);
                 if (bounds.HasValue())
                     m_viewModel->primarySelectionWorldBounds = bounds.Value();
                 else
@@ -595,12 +601,13 @@ namespace Horo::Editor {
     }
 
     void EditorWorkspaceController::RefreshViewportLightProjection() {
+        const auto &viewportScene = m_viewportPublication->scene;
         m_viewModel->viewportLights.clear();
-        if (m_viewportScene.lights.size() != m_viewportScene.lightObjects.size())
+        if (viewportScene.lights.size() != viewportScene.lightObjects.size())
             return;
-        m_viewModel->viewportLights.reserve(m_viewportScene.lights.size());
-        for (std::size_t index = 0; index < m_viewportScene.lights.size(); ++index) {
-            m_viewModel->viewportLights.emplace_back(m_viewportScene.lightObjects[index], m_viewportScene.lights[index]);
+        m_viewModel->viewportLights.reserve(viewportScene.lights.size());
+        for (std::size_t index = 0; index < viewportScene.lights.size(); ++index) {
+            m_viewModel->viewportLights.emplace_back(viewportScene.lightObjects[index], viewportScene.lights[index]);
         }
     }
 }  // namespace Horo::Editor

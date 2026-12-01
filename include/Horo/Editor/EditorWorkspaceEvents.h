@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Horo/Editor/ActivityBarLayout.h"
+#include "Horo/Editor/ActivityBarSlot.h"
 #include "Horo/Editor/WorkspaceDockArea.h"
 #include "Horo/Editor/WorkspacePanelDropKind.h"
 

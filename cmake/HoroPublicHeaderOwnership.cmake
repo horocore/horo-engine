@@ -650,11 +650,15 @@ horo_configure_target_header_boundary(HoroNetworkChaosHarness PUBLIC_HEADERS
 )
 
 horo_configure_target_header_boundary(HoroGameplayTypeIdentity PUBLIC_HEADERS
+    Horo/Gameplay/BehaviorInstanceId.h
     Horo/Gameplay/BehaviorTypeId.h
     Horo/Gameplay/ComponentTypeId.h
     Horo/Gameplay/GameplayTypeIdentityErrors.h
 )
 horo_configure_target_header_boundary(HoroGameplayAuthoringModel PUBLIC_HEADERS
+    Horo/Gameplay/BehaviorComponent.h
+    Horo/Gameplay/BehaviorDescriptor.h
+    Horo/Gameplay/BehaviorField.h
     Horo/Gameplay/BehaviorTypes.h
     Horo/Gameplay/Component.h
     Horo/Gameplay/ComponentInspectionStatus.h
@@ -667,6 +671,7 @@ horo_configure_target_header_boundary(HoroGameplayAuthoringModel PUBLIC_HEADERS
 horo_configure_target_header_boundary(HoroGameplaySceneContracts PUBLIC_HEADERS
     Horo/Gameplay/Behavior.h
     Horo/Gameplay/GameplayAssistPreferences.h
+    Horo/Gameplay/GameplayInputAction.h
     Horo/Gameplay/PersistenceSource.h
     Horo/Gameplay/PersistenceRegistration.h
     Horo/Gameplay/PersistenceInstallation.h
@@ -684,8 +689,11 @@ horo_configure_target_header_boundary(HoroGameplayApi PUBLIC_HEADERS
     Horo/Gameplay/NativeBehavior.h
     Horo/Gameplay/SystemRegistry.h
 )
-horo_configure_target_header_boundary(HoroSceneCameraContract PUBLIC_HEADERS Horo/Runtime/Scene/CameraProjection.h)
-horo_configure_target_header_boundary(HoroSceneComponentValues PUBLIC_HEADERS Horo/Runtime/Scene/SceneComponents.h)
+horo_configure_target_header_boundary(HoroSceneCameraContract PUBLIC_HEADERS
+    Horo/Runtime/Scene/CameraComponent.h Horo/Runtime/Scene/CameraProjection.h)
+horo_configure_target_header_boundary(HoroSceneComponentValues PUBLIC_HEADERS
+    Horo/Runtime/Scene/AudioSceneComponents.h Horo/Runtime/Scene/LightComponent.h
+    Horo/Runtime/Scene/SceneComponents.h Horo/Runtime/Scene/TriggerVolumeComponent.h)
 horo_configure_target_header_boundary(HoroSceneAuthoring PUBLIC_HEADERS
     Horo/Runtime/Scene/NavigationSceneComponents.h
     Horo/Scene/SceneObjectEditorState.h
@@ -928,6 +936,8 @@ horo_configure_target_header_boundary(HoroPhysicsModel PUBLIC_HEADERS
     Horo/Physics/CharacterPolicies.h
     Horo/Runtime/Scene/CharacterSceneComponents.h
     Horo/Physics/PhysicsFilterIdentity.h
+    Horo/Runtime/Scene/PhysicsColliderValues.h
+    Horo/Runtime/Scene/PhysicsComponentIdentity.h
     Horo/Runtime/Scene/PhysicsSceneComponents.h
 )
 horo_configure_target_header_boundary(HoroPhysicsCollision PUBLIC_HEADERS
@@ -1596,6 +1606,7 @@ horo_configure_target_header_boundary(HoroEditorSceneEditPreparation PUBLIC_HEAD
     Horo/Editor/SceneTransactionTypes.h
 )
 horo_configure_target_header_boundary(HoroEditorPhysicsEditPreparation PUBLIC_HEADERS
+    Horo/Editor/ColliderEditTypes.h
     Horo/Editor/PhysicsInspector.h
     Horo/Editor/PhysicsInspectorTypes.h
 )
@@ -1610,6 +1621,7 @@ horo_configure_target_header_boundary(HoroEditorDocumentRecovery PUBLIC_HEADERS 
 horo_configure_target_header_boundary(HoroEditorDocumentRecoveryRecord PUBLIC_HEADERS Horo/Editor/DocumentRecoveryRecord.h)
 horo_configure_target_header_boundary_from_manifest(HoroEditorWorldDocumentTypes
     "${CMAKE_CURRENT_LIST_DIR}/public-headers/HoroEditorWorldDocumentTypes.txt")
+horo_configure_target_header_boundary(HoroEditorWorldBrowserInternal)
 horo_configure_target_header_boundary_from_manifest(HoroEditorWorldSourceGeometry
     "${CMAKE_CURRENT_LIST_DIR}/public-headers/HoroEditorWorldSourceGeometry.txt")
 horo_configure_target_header_boundary_from_manifest(HoroEditorWorldWorkspace
@@ -1650,6 +1662,7 @@ horo_configure_target_header_boundary(HoroEditorViewportNavigationInternal)
 horo_configure_target_header_boundary(HoroEditorViewportPickingInternal)
 horo_configure_target_header_boundary(HoroEditorAssetDropPolicyInternal)
 horo_configure_target_header_boundary(HoroEditorViewportSnapshotInternal)
+horo_configure_target_header_boundary(HoroEditorWorkspaceViewportPublicationInternal)
 horo_configure_target_header_boundary(HoroEditorAssetViewportPlacementInternal)
 horo_configure_target_header_boundary(HoroEditorPrefabDropGeometryInternal)
 horo_configure_target_header_boundary(HoroEditorViewportScene)
@@ -1664,9 +1677,12 @@ horo_configure_target_header_boundary(HoroModelProviderAdapters PUBLIC_HEADERS
 )
 
 horo_configure_target_header_boundary(HoroWorkspaceCommandContracts PUBLIC_HEADERS
+    Horo/Editor/ActivityBarSlot.h
     Horo/Editor/AgentSceneSelectionSnapshot.h
     Horo/Editor/EditorSurfaceIdentity.h
     Horo/Editor/WorkspaceDockArea.h
+    Horo/Editor/WorkspaceDocumentErrors.h
+    Horo/Editor/WorkspaceDocumentTab.h
     Horo/Editor/WorkspaceMcpControls.h
 )
 
@@ -1711,11 +1727,24 @@ horo_configure_target_header_boundary(HoroEditorNumberParsingInternal)
 horo_configure_target_header_boundary(HoroEditorUiCanvasPresentationModelInternal)
 horo_configure_target_header_boundary(HoroEditorUiCanvasPresentationInternal)
 horo_configure_target_header_boundary(HoroEditorSourceSnapshots PUBLIC_HEADERS
+    Horo/Editor/SourceDocumentErrors.h
+    Horo/Editor/SourceDocumentLimits.h
+    Horo/Editor/SourceDocumentPublicationFence.h
+    Horo/Editor/SourceDocumentSnapshot.h
     Horo/Editor/SourceDocumentTypes.h
+    Horo/Editor/SourceEditBatch.h
+    Horo/Editor/SourceEditingTypes.h
     Horo/Editor/SourceFileOpenRequest.h
     Horo/Editor/SourceLanguageRequest.h
+    Horo/Editor/SourceLanguageRequestKind.h
+    Horo/Editor/SourceSaveRequest.h
+    Horo/Editor/SourceSaveResult.h
 )
-horo_configure_target_header_boundary(HoroEditorSourceInteraction PUBLIC_HEADERS Horo/Editor/SourceEditingPlan.h)
+horo_configure_target_header_boundary(HoroEditorSourceInteraction PUBLIC_HEADERS
+    Horo/Editor/SourceEditingCommand.h
+    Horo/Editor/SourceEditingPlan.h
+    Horo/Editor/SourceEditingPublication.h
+)
 horo_configure_target_header_boundary(HoroEditorSourceDocuments PUBLIC_HEADERS
     Horo/Editor/SourceFileOpenService.h
     Horo/Editor/SourceDocumentService.h
@@ -1835,6 +1864,7 @@ horo_configure_target_header_boundary(HoroEditorSourceReviewInternal)
 horo_configure_target_header_boundary(HoroEditorSourceWidgetInternal)
 horo_configure_target_header_boundary(HoroEditorSourceDocumentViewInternal)
 horo_configure_target_header_boundary(HoroEditorSourceNavigationInternal)
+horo_configure_target_header_boundary(HoroEditorSourceWorkspaceProjectionInternal)
 horo_configure_target_header_boundary(HoroEditorTerrainBrushesInternal)
 horo_configure_target_header_boundary(HoroEditorTerrainViewportGeometryInternal)
 horo_configure_target_header_boundary(HoroEditorTerrainViewportToolInternal)
@@ -1863,6 +1893,8 @@ horo_configure_target_header_boundary(HoroEditorWorkspaceLayoutModel PUBLIC_HEAD
     Horo/Editor/ActivityBarLayout.h
     Horo/Editor/WorkspaceLayout.h
     Horo/Editor/WorkspacePanelDropKind.h
+    Horo/Editor/WorkspacePanelId.h
+    Horo/Editor/WorkspacePanelPresentation.h
 )
 horo_configure_target_header_boundary(HoroEditorWorkspaceLayout PUBLIC_HEADERS
     Horo/Editor/WorkspaceLayoutPersistence.h

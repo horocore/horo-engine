@@ -11,7 +11,7 @@
 #include "Horo/Assets/AssetId.h"
 #include "Horo/Foundation/CancellationToken.h"
 #include "Horo/Foundation/Result.h"
-#include "Horo/Gameplay/BehaviorTypes.h"
+#include "Horo/Gameplay/BehaviorComponent.h"
 #include "Horo/Gameplay/SerializedComponent.h"
 #include "Horo/Math/SceneMath.h"
 #include "Horo/Prefab/PrefabIdentity.h"
@@ -24,8 +24,8 @@
 #include "editor/core/document/EditorDocumentRevision.h"
 #include "editor/core/document/SceneDocumentSnapshot.h"
 #include "editor/core/document/SceneObjectEditorState.h"
+#include "editor/core/project_model/EditorSceneObjectId.h"
 #include "editor/core/project_model/SceneLightValidation.h"
-#include "editor/core/project_model/SceneObjectPreview.h"
 
 #include <memory>
 #include <optional>

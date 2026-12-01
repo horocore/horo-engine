@@ -2,8 +2,10 @@
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "../EditorWorkspaceController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/source/SourceWorkspacePresentation.h"
 #include "editor/screens/workspace/commands/WorkspaceAiDocumentCommands.h"
 #include "editor/screens/workspace/ai/blackboard/BlackboardWorkspaceDocument.h"
+#include "editor/screens/workspace/ui_canvas/UiCanvasWorkspaceAction.h"
 #include "editor/screens/workspace/ui_canvas/UiCanvasWorkspaceDocument.h"
 #include "../docking/WorkspacePathText.h"
 #include "SourceDocumentCloseActions.h"
@@ -66,8 +68,8 @@ namespace Horo::Editor::WorkspaceScreenDetail {
     bool WorkspaceSourceDocumentCommands::HandleMenuAction(EditorWorkspaceController *controller, const EditorMenuAction action) const {
         if (controller && (action == EditorMenuAction::SaveScene || action == EditorMenuAction::Undo || action == EditorMenuAction::Redo)) {
             const auto &model = controller->ViewModel();
-            for (const auto &source : model.sourceDocuments) {
-                if (source.Identity().instance != model.workspacePanelHost.ActiveDocument())
+            for (const auto &source : model.Source().documents) {
+                if (source.Identity().instance != model.ActiveDocument())
                     continue;
                 EditorWorkspaceViewCommandData command;
                 if (action == EditorMenuAction::SaveScene) {
@@ -83,25 +85,22 @@ namespace Horo::Editor::WorkspaceScreenDetail {
                 return true;
             }
             const auto canvas = std::ranges::find_if(model.uiCanvasDocuments, [&](const auto &entry) {
-                return entry.identity.instance == model.workspacePanelHost.ActiveDocument();
+                return entry.identity.instance == model.ActiveDocument();
             });
             if (canvas != model.uiCanvasDocuments.end()) {
-                EditorWorkspaceViewCommandData command;
-                command.documentInstance = canvas->identity.instance;
-                command.uiCanvasState = canvas->state;
-                if (action == EditorMenuAction::SaveScene) {
-                    if (!canvas->dirty)
-                        return true;
-                    command.command = EditorWorkspaceViewCommand::UiCanvasSave;
-                } else {
-                    command.command = action == EditorMenuAction::Undo ? EditorWorkspaceViewCommand::UiCanvasUndo
-                                                                       : EditorWorkspaceViewCommand::UiCanvasRedo;
-                }
-                controller->ProcessCommand(command);
+                if (action == EditorMenuAction::SaveScene && !canvas->dirty)
+                    return true;
+                UiCanvasActionKind kind = UiCanvasActionKind::Save;
+                if (action == EditorMenuAction::Undo)
+                    kind = UiCanvasActionKind::Undo;
+                else if (action == EditorMenuAction::Redo)
+                    kind = UiCanvasActionKind::Redo;
+                const UiCanvasWorkspaceAction canvasAction{.kind = kind, .document = canvas->identity.instance, .state = canvas->state};
+                controller->ProcessCommand({.command = EditorWorkspaceViewCommand::UiCanvas}, &canvasAction);
                 return true;
             }
             const auto blackboard = std::ranges::find_if(model.blackboardDocuments, [&](const auto &entry) {
-                return entry.snapshot.document.instance == model.workspacePanelHost.ActiveDocument();
+                return entry.snapshot.document.instance == model.ActiveDocument();
             });
             if (blackboard != model.blackboardDocuments.end()) {
                 const auto &snapshot = blackboard->snapshot;
@@ -117,7 +116,7 @@ namespace Horo::Editor::WorkspaceScreenDetail {
                 return true;
             }
             const auto query = std::ranges::find_if(model.environmentQueryDocuments, [&](const auto &entry) {
-                return entry.identity.instance == model.workspacePanelHost.ActiveDocument();
+                return entry.identity.instance == model.ActiveDocument();
             });
             if (query != model.environmentQueryDocuments.end()) {
                 using enum EnvironmentQueryEditAction;
@@ -128,7 +127,7 @@ namespace Horo::Editor::WorkspaceScreenDetail {
                 return true;
             }
             const auto graph = std::ranges::find_if(model.decisionGraphDocuments, [&](const auto &entry) {
-                return entry.identity.instance == model.workspacePanelHost.ActiveDocument();
+                return entry.identity.instance == model.ActiveDocument();
             });
             if (graph != model.decisionGraphDocuments.end()) {
                 if (graph->editable) {

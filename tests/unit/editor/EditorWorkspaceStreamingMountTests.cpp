@@ -1,10 +1,12 @@
 #include "../runtime/world_streaming/WorldArtifactCodecTestSupport.h"
 #include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "Horo/Editor/WorldStreamingPreviewRuntime.h"
+#include "Horo/Editor/PartitionedWorldWorkspace.h"
 #include "Horo/Platform/NativeProjectReadFiles.h"
 #include "OwnedTestDirectory.h"
 #include "WorldCompositionSourceTestSupport.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 

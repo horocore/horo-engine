@@ -10,7 +10,7 @@ target_link_libraries(HoroEditorViewportInteractionInternal
 
 set(_horo_viewport_interaction_headers "${CMAKE_CURRENT_BINARY_DIR}/internal/editor-viewport-interaction")
 foreach(_header IN ITEMS
-        editor/core/workspace/PhysicsInspectorRequest.h
+        editor/core/workspace/ColliderViewportRequest.h
         "${_horo_viewport_panel}/gizmo/ColliderGizmoController.h"
         "${_horo_viewport_panel}/interaction/ViewportInteractionController.h")
     horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/${_header}"

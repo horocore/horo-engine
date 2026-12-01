@@ -1,5 +1,8 @@
 #include "Horo/Editor/SourceLanguageSession.h"
 
+#include "Horo/Editor/SourceDocumentErrors.h"
+#include "Horo/Editor/SourceDocumentLimits.h"
+
 #include <limits>
 #include <new>
 #include <utility>

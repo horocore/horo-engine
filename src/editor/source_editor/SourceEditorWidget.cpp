@@ -3,6 +3,7 @@
 #include "Horo/Editor/EditorSettingsStore.h"
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Editor/EditorUiComponents.h"
+#include "Horo/Editor/SourceEditingPlan.h"
 #include "SourceReviewOverlay.h"
 #include "SourceSyntax.h"
 #include "SourceSyntaxProjection.h"

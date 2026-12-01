@@ -112,7 +112,7 @@ namespace Horo::Editor {
         });
         if (view.workspace != m_workspaceSession || found == m_terrainDocuments.end() || m_viewModel->playState != EditorPlayState::Idle)
             return Result<TerrainDocumentHost *>::Failure(MakeError(TerrainEditErrors::WrongDocument));
-        if (requireFocus && m_viewModel->workspacePanelHost.ActiveDocument() != view.instance)
+        if (requireFocus && m_viewModel->ActiveDocument() != view.instance)
             return Result<TerrainDocumentHost *>::Failure(MakeError(TerrainEditErrors::WrongDocument));
         if (const auto current = (*found)->View(); current.closed || !SameFence(current.fence, view.fence))
             return Result<TerrainDocumentHost *>::Failure(MakeError(TerrainEditErrors::StaleRevision));

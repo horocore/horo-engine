@@ -37,7 +37,7 @@ namespace Horo::Editor {
         Count
     };
 
-    /** @brief Owned action payload written during a draw and translated by the workspace adapter. */
+    /** @brief Owned action payload written during a draw and borrowed during synchronous workspace dispatch. */
     struct UiCanvasWorkspaceAction final {
         UiCanvasActionKind kind{UiCanvasActionKind::None};
         DocumentInstanceId document;

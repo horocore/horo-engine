@@ -9,10 +9,13 @@
 
 namespace Horo::Editor {
 
-    bool EditorWorkspaceController::ProcessObjectPropertyCommand(const EditorWorkspaceViewCommandData &cmd) {
+    bool EditorWorkspaceController::ProcessObjectPropertyCommand(const EditorWorkspaceViewCommandData &cmd,
+                                                                   const NavigationInspectorRequest *navigationRequest) {
         switch (cmd.command) {
             case EditorWorkspaceViewCommand::UpdateNavigationComponents:
-                ApplyNavigationInspectorCommand(cmd);
+                if (navigationRequest)
+                    ApplyNavigationInspectorCommand(*navigationRequest);
+                [[fallthrough]];
             case EditorWorkspaceViewCommand::SelectPhysicsColliders:
             case EditorWorkspaceViewCommand::CommitPhysicsColliders:
                 ApplyColliderViewportCommand(cmd);

@@ -4,6 +4,7 @@
  * @brief Explicit mounted index-inspection lifecycle using canonical runtime registry, planner and residency authorities.
  */
 #include "Horo/Editor/WorldStreamingPreview.h"
+#include "Horo/Editor/WorldSourceEdit.h"
 #include "Horo/WorldStreaming/WorldIndexArtifact.h"
 
 #include <chrono>

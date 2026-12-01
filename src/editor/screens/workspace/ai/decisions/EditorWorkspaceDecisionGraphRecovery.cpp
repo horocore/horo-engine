@@ -390,7 +390,7 @@ namespace Horo::Editor {
                                                             DecisionRecoveryAction action) {
         if (!m_mutations || !m_durableFiles)
             return;
-        if (m_viewModel->workspacePanelHost.ActiveDocument() != fence.instance)
+        if (m_viewModel->ActiveDocument() != fence.instance)
             return;
         auto &documents = m_viewModel->decisionGraphDocuments;
         const auto document = std::ranges::find_if(documents, [fence](const auto &entry) {

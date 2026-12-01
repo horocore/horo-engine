@@ -1,4 +1,5 @@
 #include "Horo/Editor/WorldStreamingPreviewRuntime.h"
+#include "Horo/Editor/PartitionedWorldSnapshot.h"
 #include "Horo/Platform/ProjectReadFiles.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"

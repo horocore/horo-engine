@@ -26,7 +26,14 @@ changes, and conversion to runtime scenes.
 
 Read-only source consumers can link `HoroEngine::EditorSourceSnapshots`
 or the installed `HoroEditorCore::SourceSnapshots` target. Use
-`SourceDocumentTypes.h` for immutable text, revision evidence and save receipts,
+`SourceDocumentSnapshot.h` for immutable text and revision evidence,
+`SourceEditingTypes.h` for positions, edit values and history state,
+`SourceEditBatch.h` for atomic edit and review receipts,
+`SourceSaveRequest.h` for exact revision and overwrite consent,
+`SourceSaveResult.h` for durability and per-document outcomes, and
+`SourceDocumentLimits.h` for the owner limits. `SourceDocumentErrors.h`
+provides error descriptors. `SourceDocumentTypes.h` still exposes these
+headers to existing callers. Use
 `SourceFileOpenRequest.h` for open and close intents, and
 `SourceLanguageRequest.h` for language correlation values. Sources that
 construct a document service or file-open service include its owner header
@@ -36,10 +43,27 @@ existing `SourceDocumentService.h` include.
 
 Lexical and language-result consumers link the owner-independent
 `HoroEngine::EditorSourceInteraction` target and include `SourceEditingPlan.h`.
+Command producers use `SourceEditingCommand.h` for the edit or replay value.
+Projection consumers use `SourceEditingPublication.h` for the result.
 The installed SDK exposes the same target as `HoroEditorCore::SourceInteraction`.
 Callers that apply plans still use `SourceEditingCommands.h` with
 `SourceDocuments`. Submission retains the document service as the sole
 owner of editing and history publication.
+
+`HoroEditorSourceWorkspaceProjectionInternal` maintains the source tab order,
+snapshot leases and history values used by the Editor. Its focused tests build
+with the `editor-source-interaction` profile. The workspace controller composes
+the projection with the applied review and holds save results, review validation
+and pending language requests in its private Source state.
+
+The Source presentation has its own value inside the workspace model. A copied
+model keeps its own tab order, history and language results and shares immutable
+source leases. The focused presenter uses the current tab order, active identity
+and Source value in the `editor-source-widget` profile.
+Language actions carry a `SourceDocumentPublicationFence` for the exact
+publication shown to the user. The controller resolves the current active source
+and validates the fence before it updates the language results or submits work.
+Only the admitted request retains a source lease for its reply.
 
 `HoroEditorAnimationDocument` owns animation graph editing and its bounded
 history. `HoroEditorBlackboardDocument` owns Blackboard schema editing and
@@ -152,8 +176,11 @@ Working-set changes never delete source metadata or mark it saved. Dirty-preserv
 close/replacement/shutdown, cancellation and immutable reader lifetimes are explicit.
 The workspace controller owns its partitioned world session behind a forward
 declaration. Common screens use the fence and immutable lease from
-`WorldDocumentTypes.h`. World authoring, selection publication and persistence
-implementation files include the document service where they use it.
+`WorldDocumentTypes.h`. Metadata readers include `PartitionedWorldDocument.h`.
+Readers that inspect a published working set add `PartitionedWorldSnapshot.h`.
+Page readers include `SceneSourceModel.h` where they consume an object or prefab
+span. World authoring, selection publication and persistence implementations
+include `PartitionedWorldWorkspace.h` where they call the document owner.
 World Bake borrows its optional host inputs during workspace construction.
 Its private workspace state copies those inputs and owns the bake facade and
 the current source reservation. The Prefab hierarchy likewise retains its
@@ -774,6 +801,18 @@ The build-only `HoroEditorViewportStateInternal` target owns live viewport
 state and its event publication. It shares camera, transform preview and light
 preview values with the document. The viewport and document apply the same
 authored light validation.
+
+Viewport navigation and picking surface inputs use the value headers staged by
+`HoroEditorViewportCameraInternal`. The workspace command uses those inputs
+directly. The owning draw snapshot carries only the light preview value, and
+the extraction interface also consumes transform overrides.
+
+The workspace binds its live Scene document and canonical mesh caches to
+`HoroEditorWorkspaceViewportPublicationInternal` for the workspace lifetime.
+That owner also retains the Scene and isolated Prefab draw snapshots. XR
+composition borrows the weak `EditorXrSceneSourcePort`; the fence closes before
+the underlying cache or document owners retire. The workspace controller still
+selects the active draw publication and advances viewport interaction revisions.
 
 Continuous tools may maintain preview state during an interaction. Preview state
 is either:
@@ -1531,8 +1570,10 @@ controller's canonical `PartitionedWorldWorkspace`, never another source or
 selection authority. Project-relative `.horoworld` source admission is an explicit
 bounded command-phase operation through the Platform read capability and the
 existing Open/Replace dirty/revision guards. `Browse` derives bounded cell coverage
-through the ordinary authoring spatial-assignment kernel and publishes complete
-immutable source-fenced cell/layer results. Search/status/layer filters change
+through `HoroEditorWorldBrowserInternal` using the ordinary spatial-assignment
+kernel in `HoroWorldPartitionModel`. The pure query returns complete cell and
+layer rows from metadata and the working set. The workspace checks the requested
+fence and attaches the exact retained source lease. Search/status/layer filters change
 presentation only. Authoring working-set, loaded payload, cooked availability and
 runtime residency remain independent. See the partitioned-world document migration
 guide for schema, ownership, rejection and lifecycle details.

@@ -1,4 +1,5 @@
 #include "../../docking/WorkspacePathText.h"
+#include "Horo/Editor/WorkspacePanelHost.h"
 #include "../AiAssetCreationRequests.h"
 #include "BlackboardDocumentIntent.h"
 #include "Horo/Assets/AssetRegistry.h"
@@ -137,7 +138,7 @@ namespace Horo::Editor {
     /** @copydoc EditorWorkspaceController::OpenEmbeddedBlackboardSource */
     void EditorWorkspaceController::OpenEmbeddedBlackboardSource(const SourceOpenResult &result) {
         const auto &opened = *result.document;
-        auto &host = m_viewModel->workspacePanelHost;
+        auto &host = *m_workspacePanelHost;
         if (FindBlackboardDocument(opened.identity.instance)) {
             static_cast<void>(host.FocusDocument(opened.identity.instance));
             return;
@@ -224,7 +225,7 @@ namespace Horo::Editor {
                 if (m_blackboardUsageWork && m_blackboardUsageWork->fence.instance == document.Identity().instance)
                     static_cast<void>(m_blackboardUsageWork->job.RequestCancel());
             }
-            static_cast<void>(m_viewModel->workspacePanelHost.SetDocumentDirty(document.Identity().instance, snapshot.Value().dirty));
+            static_cast<void>(m_workspacePanelHost->SetDocumentDirty(document.Identity().instance, snapshot.Value().dirty));
             found->snapshot = std::move(snapshot).Value();
             found->referenceEditStaged = HasPendingBlackboardReferenceEdit(document.Identity().instance);
         }
@@ -483,7 +484,7 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::ProcessBlackboardDocumentCommand */
     void EditorWorkspaceController::ProcessBlackboardDocumentCommand(const BlackboardWorkspaceRequest &request) {
-        if (m_viewModel->workspacePanelHost.ActiveDocument() != request.fence.instance)
+        if (m_viewModel->ActiveDocument() != request.fence.instance)
             return;
         auto *document = FindBlackboardDocument(request.fence.instance);
         if (!document)
@@ -718,7 +719,7 @@ namespace Horo::Editor {
         }
         if (const auto cleared = ClearBlackboardRecovery(current.Value()); cleared.HasError())
             return Result<bool>::Failure(cleared.ErrorValue());
-        const auto closed = m_viewModel->workspacePanelHost.CloseDocument(fence.instance, WorkspaceDocumentClosePolicy::DiscardChanges);
+        const auto closed = m_workspacePanelHost->CloseDocument(fence.instance, WorkspaceDocumentClosePolicy::DiscardChanges);
         if (closed.HasError())
             return Result<bool>::Failure(closed.ErrorValue());
         if (m_blackboardReferenceGroup && m_blackboardReferenceGroup->schema == fence.instance)

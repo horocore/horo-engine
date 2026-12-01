@@ -7,7 +7,9 @@
 #include "Horo/Editor/WorkspacePanelContext.h"
 #include "PCGCanvasTestSupport.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "Horo/Editor/WorkspaceDocumentTab.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/pcg/PCGGraphView.h"
 #include "helpers/editor_ui/HeadlessEditorGuiFixture.h"
@@ -37,7 +39,7 @@ namespace Horo::Editor {
             close.documentInstance = instance;
             controller.ProcessCommand(close);
             CHECK(controller.PCGDocuments().Snapshots().Value().empty());
-            CHECK(controller.ViewModel().workspacePanelHost.DocumentTabs().empty());
+            CHECK(controller.ViewModel().DocumentTabs().empty());
         }
     }  // namespace
 
@@ -62,12 +64,12 @@ namespace Horo::Editor {
         REQUIRE(documents.HasValue());
         REQUIRE(documents.Value().size() == 1);
         const auto initial = documents.Value().front();
-        REQUIRE(controller.ViewModel().workspacePanelHost.DocumentTabs().size() == 1);
-        CHECK(controller.ViewModel().workspacePanelHost.ActiveDocument() == initial.identity.instance);
+        REQUIRE(controller.ViewModel().DocumentTabs().size() == 1);
+        CHECK(controller.ViewModel().ActiveDocument() == initial.identity.instance);
         REQUIRE(controller.ExecutePCGDocument(initial.identity.instance, Edit(initial, 42)).HasValue());
         CHECK(controller.HasDirtyPCGDocuments());
         CHECK_FALSE(controller.ViewModel().isDirty);
-        CHECK(controller.ViewModel().workspacePanelHost.DocumentTabs().front().dirty);
+        CHECK(controller.ViewModel().DocumentTabs().front().dirty);
         controller.ProcessCommand(open);
         CHECK(controller.PCGDocuments().Snapshots().Value().size() == 1);
         controller.UpdateAutosave(61, 1);
@@ -77,11 +79,11 @@ namespace Horo::Editor {
         project.files.failWrite = true;
         REQUIRE(controller.SavePCGDocuments().HasError());
         CHECK(controller.HasDirtyPCGDocuments());
-        CHECK(controller.ViewModel().workspacePanelHost.DocumentTabs().front().dirty);
+        CHECK(controller.ViewModel().DocumentTabs().front().dirty);
         project.files.failWrite = false;
         REQUIRE(controller.SavePCGDocuments().HasValue());
         CHECK_FALSE(controller.HasDirtyPCGDocuments());
-        CHECK_FALSE(controller.ViewModel().workspacePanelHost.DocumentTabs().front().dirty);
+        CHECK_FALSE(controller.ViewModel().DocumentTabs().front().dirty);
         CheckWorkspacePCGClose(controller, initial.identity.instance);
         controller.ProcessCommand(open);
         auto reopened = controller.PCGDocuments().Snapshots().Value().front();
@@ -130,7 +132,7 @@ namespace Horo::Editor {
         }
         CHECK(fixture.View().snapshot.source->Data().nodes.size() == before.source->Data().nodes.size() + 17);
         CHECK(fixture.View().snapshot.dirty);
-        CHECK(fixture.controller->ViewModel().workspacePanelHost.DocumentTabs().front().dirty);
+        CHECK(fixture.controller->ViewModel().DocumentTabs().front().dirty);
         CHECK_FALSE(fixture.controller->ViewModel().isDirty);
         const auto after = fixture.View().snapshot;
         fixture.Send(fixture.Request(PCGEditorAction::Undo));

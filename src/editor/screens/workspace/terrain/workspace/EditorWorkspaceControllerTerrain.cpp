@@ -1,4 +1,6 @@
 #include "../../EditorWorkspaceController.h"
+#include "editor/project_model/EditorViewportModel.h"
+#include "Horo/Editor/WorkspacePanelHost.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "Horo/Assets/AssetSourcePublication.h"
@@ -33,7 +35,7 @@ namespace Horo::Editor {
     bool EditorWorkspaceController::FocusTerrainDocument(std::string_view path) {
         for (const auto &document : m_terrainDocuments)
             if (document->Identity().key.source.Value() == path) {
-                static_cast<void>(m_viewModel->workspacePanelHost.FocusDocument(document->Identity().instance));
+                static_cast<void>(m_workspacePanelHost->FocusDocument(document->Identity().instance));
                 RefreshTerrainDocuments();
                 return true;
             }
@@ -102,7 +104,7 @@ namespace Horo::Editor {
         auto selection = PrepareTerrainSelection(*opened.Value());
         if (selection.HasError())
             return Result<void>::Failure(selection.ErrorValue());
-        if (auto tab = m_viewModel->workspacePanelHost.OpenDocument(key); tab.HasError())
+        if (auto tab = m_workspacePanelHost->OpenDocument(key); tab.HasError())
             return Result<void>::Failure(tab.ErrorValue());
         m_terrainToolSelections.emplace_back(identity.Value().identity.instance, std::move(selection).Value());
         m_terrainDocuments.push_back(std::move(opened).Value());
@@ -153,7 +155,7 @@ namespace Horo::Editor {
                 state->selection.Observe(*source);
         if (m_terrainCookDocument == view.instance && m_terrainCookAdoption && !TerrainCookFenceMatches())
             CancelTerrainCook(view.instance);
-        static_cast<void>(m_viewModel->workspacePanelHost.SetDocumentDirty(view.instance, view.dirty));
+        static_cast<void>(m_workspacePanelHost->SetDocumentDirty(view.instance, view.dirty));
     }
 
     /** @brief Enter isolated asset framing while preserving the prior Scene camera for focus restoration. */
@@ -193,7 +195,7 @@ namespace Horo::Editor {
         auto &model = m_viewModel->terrainDocuments;
         model.clear();
         model.reserve(4);
-        const auto active = m_viewModel->workspacePanelHost.ActiveDocument();
+        const auto active = m_viewModel->ActiveDocument();
         std::optional<DocumentInstanceId> terrain;
         for (const auto &document : m_terrainDocuments) {
             const auto view = document->View();
@@ -256,7 +258,7 @@ namespace Horo::Editor {
         if (auto closed = (*found)->Close(); closed.HasError())
             return closed;
         CancelTerrainCook(instance);
-        static_cast<void>(m_viewModel->workspacePanelHost.CloseDocument(instance, WorkspaceDocumentClosePolicy::DiscardChanges));
+        static_cast<void>(m_workspacePanelHost->CloseDocument(instance, WorkspaceDocumentClosePolicy::DiscardChanges));
         static_cast<void>(m_documentRegistry.Close(instance));
         if (auto state = TerrainSelection(instance)) {
             state->selection.Clear();

@@ -1,5 +1,4 @@
 #include "Horo/Runtime/Scene/PrimitiveMesh.h"
-#include "editor/renderer/EditorViewportRenderer.h"
 #include "editor/renderer/EditorViewportScene.h"
 #include "editor/renderer/grid/EditorViewportGridGeometry.h"
 #include "editor/screens/workspace/panels/viewport/visualizers/light/LightVisualizerGeometry.h"

@@ -1,5 +1,5 @@
 #include "Horo/Editor/DesignSystem/DesignTokens.h"
-#include "Horo/Editor/SourceDocumentTypes.h"
+#include "Horo/Editor/SourceDocumentErrors.h"
 #include "editor/modals/source_document/SourceDocumentCloseModal.h"
 #include "helpers/editor_ui/HeadlessEditorGuiFixture.h"
 

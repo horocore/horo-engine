@@ -51,10 +51,13 @@ existing runtime consumers.
 - Persistent files store stable logical IDs, never runtime addresses or handles.
 - Scene transitions are transactional and generation-aware.
 
-`HoroSceneComponentValues` owns `Horo/Runtime/Scene/SceneComponents.h`.
-Consumers that use only portable values such as cameras, lights, and emitters
-link `HoroEngine::SceneComponentValues`. `HoroSceneAuthoring` continues to expose
-that header and owns Navigation scene component validation. The Scene source
+`SceneComponents.h` remains the aggregate include for authored component values.
+Consumers of only authored camera values link `HoroEngine::SceneCameraContract`
+and include `CameraComponent.h`. Consumers of lights, triggers, and audio
+components link `HoroEngine::SceneComponentValues` and include
+`LightComponent.h`, `TriggerVolumeComponent.h`, or `AudioSceneComponents.h`
+directly. `HoroSceneAuthoring` exposes the aggregate and owns Navigation scene
+component validation. The Scene source
 model uses `HoroSceneAuthoring` to decode authored values independently of
 `HoroRuntimeScene`. Consumers of navmesh data, baking and backend contracts
 link `HoroNavigationApi` explicitly. Scene canvas references use

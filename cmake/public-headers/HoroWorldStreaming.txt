@@ -28,7 +28,6 @@ Horo/WorldStreaming/StreamingSchedulerAdmission.h
 Horo/WorldStreaming/StreamingSourcePlanner.h
 Horo/WorldStreaming/StreamingSourcePrefetch.h
 Horo/WorldStreaming/WorldArtifactErrors.h
-Horo/WorldStreaming/WorldAuthoringContract.h
 Horo/WorldStreaming/WorldDependencyArtifact.h
 Horo/WorldStreaming/WorldDependencyPlan.h
 Horo/WorldStreaming/WorldEntityReferenceFixup.h
@@ -40,9 +39,6 @@ Horo/WorldStreaming/WorldObjectOwnership.h
 Horo/WorldStreaming/WorldPackageChunkAssignment.h
 Horo/WorldStreaming/WorldPartitionCapabilityProfile.h
 Horo/WorldStreaming/WorldPartitionRegistry.h
-Horo/WorldStreaming/WorldSpanningObjectPlan.h
-Horo/WorldStreaming/WorldSpatialAssignment.h
-Horo/WorldStreaming/WorldSpatialObjectDescriptor.h
 Horo/WorldStreaming/WorldStreamingDiagnosticSnapshot.h
 Horo/WorldStreaming/WorldStreamingMetrics.h
 Horo/WorldStreaming/WorldStreamingRuntimeComposition.h

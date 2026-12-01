@@ -2,54 +2,16 @@
 
 /** @file SourceEditingPlan.h @brief Owner-independent source edit planning over exact UTF-8 snapshots. */
 
-#include "Horo/Editor/SourceDocumentTypes.h"
+#include "Horo/Editor/SourceDocumentSnapshot.h"
+#include "Horo/Editor/SourceEditingCommand.h"
+#include "Horo/Editor/SourceEditingPublication.h"
+#include "Horo/Foundation/Result.h"
 
-#include <variant>
+#include <cstddef>
+#include <optional>
+#include <string_view>
 
 namespace Horo::Editor {
-    /** @brief Owning atomic edit proposal; apply through the document service with its captured revision. */
-    struct SourceEditingPlan final {
-        std::uint64_t revision{};
-        std::size_t offset{};
-        std::size_t eraseBytes{};
-        std::string insert;
-        SourceEditingView before;
-        SourceEditingView after;
-        /** @brief Borrows this plan synchronously. @return Revision-fenced patch including history view states. */
-        [[nodiscard]] SourceTextEdit Edit() const noexcept;
-    };
-
-    /** @brief Owning semantic edit submission from any presentation or service client. */
-    struct SourceEditSubmission final {
-        DocumentInstanceId instance;
-        SourceEditingPlan plan;
-    };
-    /** @brief History replay direction, owned by the document service rather than a widget. */
-    enum class SourceHistoryDirection {
-        Undo,
-        Redo
-    };
-
-    /** @brief Exact document and revision fence for a history command. */
-    struct SourceHistoryRequest final {
-        DocumentInstanceId instance;
-        std::uint64_t expectedRevision{};
-        SourceHistoryDirection direction{SourceHistoryDirection::Undo};
-    };
-
-    /** @brief Closed set of owning source mutations routed through the workspace controller. */
-    using SourceEditingCommand = std::variant<SourceEditSubmission, SourceHistoryRequest>;
-
-    /** @brief Authoritative successful publication, with optional originating-view restoration metadata.
-     * @details Consume a restoration only once for this snapshot revision and matching live view ID.
-     * Errors retain the prior document publication; the host displays them without assuming success.
-     */
-    struct SourceEditingPublication final {
-        SourceDocumentSnapshot snapshot;
-        std::optional<SourceEditingView> restoration;
-        SourceHistoryState history;
-    };
-
     /** @brief Literal UTF-8 search direction; wrap searches the complementary document interval once. */
     enum class SourceSearchDirection {
         Forward,

@@ -2,7 +2,7 @@
 
 #include "editor/renderer/EditorViewportScene.h"
 
-#include "editor/renderer/EditorRendererErrors.h"
+#include "EditorRendererErrors.h"
 
 #include <algorithm>
 #include <cmath>

@@ -2,7 +2,8 @@
 /** @file InspectorExtensionEdit.h @brief Owner-fenced user intent from a validated restricted inspector projection. */
 #include "Horo/Editor/InspectorBehaviorTarget.h"
 #include "Horo/Extensions/EditorSurfaceDescriptor.h"
-#include "Horo/Gameplay/BehaviorTypes.h"
+#include "Horo/Gameplay/BehaviorField.h"
+#include "Horo/Gameplay/BehaviorTypeId.h"
 
 #include <cstdint>
 #include <string>

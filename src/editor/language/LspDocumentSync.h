@@ -2,7 +2,8 @@
 
 /** @file LspDocumentSync.h @brief Encoding of source-document synchronization notifications. */
 
-#include "Horo/Editor/SourceDocumentTypes.h"
+#include "Horo/Editor/SourceDocumentSnapshot.h"
+#include "Horo/Foundation/Result.h"
 #include "LspLifecycle.h"
 
 namespace Horo::Editor::Language {

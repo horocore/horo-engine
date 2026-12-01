@@ -9,6 +9,7 @@
 #include "editor/core/prefab/hierarchy/PrefabHierarchyProjection.h"
 #include "editor/gameplay/ProjectGameplayRegistry.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/project_model/EditorViewportModel.h"
 #include "editor/screens/workspace/prefab/workspace/EditorWorkspacePrefabHierarchyState.h"
 #include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
 #include "editor/gameplay/EditorPlaySessionController.h"
@@ -138,7 +139,7 @@ namespace Horo::Editor {
     /** @copydoc EditorWorkspaceController::CapturePrefabCreationIntent */
     Result<PrefabCreationIntent> EditorWorkspaceController::CapturePrefabCreationIntent(const SceneObjectId root) const {
         const auto object = std::ranges::find(SceneState().document.Objects(), root, &SceneObjectSnapshot::id);
-        const auto activeDocument = m_viewModel->workspacePanelHost.ActiveDocument();
+        const auto activeDocument = m_viewModel->ActiveDocument();
         if (const bool prefabFocused = m_activePrefabDocument || std::ranges::any_of(m_prefabDocuments,
                                                                                      [activeDocument](const auto &document) {
             return document->Instance() == activeDocument;

@@ -1,4 +1,5 @@
 #include "../../docking/WorkspacePathText.h"
+#include "editor/screens/workspace/viewport/EditorWorkspaceViewportPublication.h"
 #include "Horo/Editor/EditorWorkspaceEvents.h"
 #include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "Horo/Foundation/Logging/Logger.h"
@@ -31,7 +32,7 @@ namespace Horo::Editor {
             .aspect = request.aspect,
             .depthRange = request.depthRange,
         };
-        const auto picked = PickEditorViewportScene(m_viewportScene.PickingView(), query);
+        const auto picked = PickEditorViewportScene(m_viewportPublication->scene.PickingView(), query);
         if (picked.HasError()) {
             LOG_ERROR("editor.viewport_picking", "Viewport pick failed: %s", picked.ErrorValue().message.c_str());
             return;
@@ -128,8 +129,9 @@ namespace Horo::Editor {
         return true;
     }
 
-    bool EditorWorkspaceController::ProcessComponentCommand(const EditorWorkspaceViewCommandData &cmd) {
-        return ProcessObjectPropertyCommand(cmd) || ProcessBehaviorCommand(cmd);
+    bool EditorWorkspaceController::ProcessComponentCommand(const EditorWorkspaceViewCommandData &cmd,
+                                                              const NavigationInspectorRequest *navigationRequest) {
+        return ProcessObjectPropertyCommand(cmd, navigationRequest) || ProcessBehaviorCommand(cmd);
     }
 
     bool EditorWorkspaceController::ProcessContentBrowserCommand(const EditorWorkspaceViewCommandData &cmd) {

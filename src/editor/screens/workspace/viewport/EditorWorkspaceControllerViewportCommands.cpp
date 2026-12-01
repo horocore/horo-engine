@@ -1,5 +1,7 @@
 #include "Horo/Foundation/Logging/Logger.h"
+#include "editor/screens/workspace/viewport/EditorWorkspaceViewportPublication.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/project_model/EditorViewportModel.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 
@@ -16,7 +18,7 @@ namespace Horo::Editor {
             SynchronizeRuntimeScenePreview();
             return;
         }
-        m_viewportScene.camera = m_viewport.Current().camera;
+        m_viewportPublication->scene.camera = m_viewport.Current().camera;
         m_viewModel->viewportCamera = m_viewport.Current().camera;
     }
 

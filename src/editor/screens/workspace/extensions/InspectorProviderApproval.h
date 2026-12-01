@@ -2,7 +2,7 @@
 
 /** @file InspectorProviderApproval.h @brief Document-owned approval for a contributed Inspector surface. */
 #include "Horo/Extensions/EditorSurfaceDescriptor.h"
-#include "Horo/Gameplay/BehaviorTypes.h"
+#include "Horo/Gameplay/BehaviorTypeId.h"
 
 #include <cstdint>
 #include <memory>

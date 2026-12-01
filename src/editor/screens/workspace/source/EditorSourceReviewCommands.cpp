@@ -33,7 +33,7 @@ namespace Horo::Editor {
         const bool apply = command.command == EditorWorkspaceViewCommand::ApplySourceReview &&
                            std::holds_alternative<std::shared_ptr<const SourceReviewApplication>>(review.request);
         const bool undo = command.command == EditorWorkspaceViewCommand::UndoSourceReview &&
-                          std::holds_alternative<SourceReviewUndoRequest>(review.request);
+                          std::holds_alternative<std::shared_ptr<const SourceReviewUndoRequest>>(review.request);
         return (apply || undo) && transactions.Process(review, documents, jobs, root, files, open, mutations);
     }
 }  // namespace Horo::Editor

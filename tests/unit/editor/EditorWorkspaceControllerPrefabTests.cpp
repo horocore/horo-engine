@@ -226,10 +226,10 @@ namespace Horo::Editor {
         const auto &model = owner.ViewModel();
         workspace.OpenPrefab();
         const auto prefabTab = model.prefabDocuments.front().identity.instance;
-        REQUIRE(model.workspacePanelHost.ActiveDocument() == prefabTab);
+        REQUIRE(model.ActiveDocument() == prefabTab);
         owner.ProcessCommand(
             {.command = EditorWorkspaceViewCommand::ChangeActivePanel, .targetIndex = 3, .stringPayload = "horo.viewport"});
-        REQUIRE_FALSE(model.workspacePanelHost.ActiveDocument());
+        REQUIRE_FALSE(model.ActiveDocument());
         REQUIRE(model.prefabApplyAvailable);
         const auto projection = model.prefabHierarchy;
         REQUIRE(projection);
@@ -391,7 +391,7 @@ namespace Horo::Editor {
         owner.ProcessCommand({.command = EditorWorkspaceViewCommand::CloseWorkspaceDocument,
                               .documentInstance = model.prefabDocuments.front().identity.instance});
         REQUIRE(model.prefabDocuments.empty());
-        CHECK_FALSE(model.workspacePanelHost.ActiveDocument().has_value());
+        CHECK_FALSE(model.ActiveDocument().has_value());
         CHECK(model.prefabSelection == member);
         CHECK(model.documentRevision == revision);
         owner.ProcessCommand(Intent(model, member, PrefabHierarchyAction::LocateInstance));

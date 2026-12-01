@@ -10,18 +10,18 @@
 #include "Horo/Editor/GuiScreen.h"
 #include "Horo/Editor/Localization/LocalizedGui.h"
 #include "Horo/Editor/PCGDocumentSessionId.h"
-#include "Horo/Editor/SourceDocumentTypes.h"
+#include "Horo/Editor/SourceDocumentSnapshot.h"
 #include "Horo/Editor/UiCanvasDocument.h"
 #include "Horo/Editor/WorldDocumentTypes.h"
 #include "Horo/Foundation/CancellationToken.h"
-#include "Horo/Gameplay/Behavior.h"
+#include "Horo/Gameplay/GameplayInputAction.h"
 #include "Horo/Runtime/Input.h"
 #include "ai/queries/EnvironmentQueryDocumentFence.h"
 #include "editor/core/document/EditorDocumentRevision.h"
-#include "editor/core/project_model/SceneObjectPreview.h"
+#include "editor/core/project_model/EditorSceneObjectId.h"
 #include "editor/input/EditorInputActions.h"
 #include "editor/project_model/EditorSelectionModel.h"
-#include "editor/project_model/EditorViewportModel.h"
+#include "editor/project_model/EditorViewportRevision.h"
 #include "prefab/document/PrefabDocumentPresentation.h"
 
 #include <array>
@@ -91,6 +91,8 @@ namespace Horo::Editor {
     class EditorWorkspaceController;
     struct EditorWorkspaceDependencies;
     struct EditorWorkspaceViewCommandData;
+    struct NavigationInspectorRequest;
+    struct UiCanvasWorkspaceAction;
     struct EditorXrInputPlayerSelection;
     enum class GameplayBehaviorKind;
     class GuiScreenHost;
@@ -354,7 +356,8 @@ namespace Horo::Editor::WorkspaceScreenDetail {
         void OpenPrefabCreationModal(const SceneObjectId root);
         bool TryOpenCreationModal(const EditorWorkspaceViewCommandData &command);
         bool TryOpenDocumentModal(const EditorWorkspaceViewCommandData &command);
-        void DispatchWorkspaceCommand(const EditorWorkspaceViewCommandData &command);
+        void DispatchWorkspaceCommand(const EditorWorkspaceViewCommandData &command, const UiCanvasWorkspaceAction *canvasAction,
+                                      const NavigationInspectorRequest *navigationRequest);
         void DrawWorkspaceSnackbar();
         void OpenTerrainAssetCreationModal(const EditorWorkspaceViewCommandData &command);
         /** @brief Resolves a contained destination before opening behavior creation. */

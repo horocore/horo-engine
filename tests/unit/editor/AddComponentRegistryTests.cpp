@@ -1,3 +1,5 @@
+#include "Horo/Gameplay/BehaviorComponent.h"
+#include "Horo/Gameplay/BehaviorDescriptor.h"
 #include "editor/screens/workspace/panels/inspector/add_component/AddComponentRegistry.h"
 
 #include <algorithm>

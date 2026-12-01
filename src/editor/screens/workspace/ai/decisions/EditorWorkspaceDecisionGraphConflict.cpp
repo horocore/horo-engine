@@ -230,7 +230,7 @@ namespace Horo::Editor {
             return entry.identity.instance == fence.instance && entry.revision == fence.revision;
         });
         if (document == documents.end() || !document->conflict || !document->dirty || document->interruptedSave ||
-            m_viewModel->workspacePanelHost.ActiveDocument() != fence.instance)
+            m_viewModel->ActiveDocument() != fence.instance)
             return;
         if (!document->externalReview)
             ProcessDecisionExternalChange({fence, DecisionExternalAction::Review});
@@ -240,7 +240,7 @@ namespace Horo::Editor {
 
     void EditorWorkspaceController::ProcessDecisionExternalChange(const DecisionExternalRequest &request) {
         const auto [instance, revision] = request.fence;
-        if (m_viewModel->workspacePanelHost.ActiveDocument() != instance || !m_mutations || !m_durableFiles)
+        if (m_viewModel->ActiveDocument() != instance || !m_mutations || !m_durableFiles)
             return;
         auto &documents = m_viewModel->decisionGraphDocuments;
         const auto document = std::ranges::find_if(documents, [instance, revision](const auto &entry) {

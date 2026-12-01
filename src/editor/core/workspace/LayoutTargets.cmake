@@ -2,7 +2,8 @@
 
 add_library(HoroEditorWorkspaceLayoutModel STATIC
         editor/core/workspace/layout/ActivityBarLayout.cpp
-        editor/core/workspace/layout/WorkspaceLayout.cpp)
+        editor/core/workspace/layout/WorkspaceLayout.cpp
+        editor/core/workspace/layout/WorkspacePanelPresentation.cpp)
 add_library(HoroEngine::EditorWorkspaceLayoutModel ALIAS HoroEditorWorkspaceLayoutModel)
 target_compile_features(HoroEditorWorkspaceLayoutModel PUBLIC cxx_std_20)
 target_link_libraries(HoroEditorWorkspaceLayoutModel PUBLIC HoroEngine::WorkspaceCommandContracts)

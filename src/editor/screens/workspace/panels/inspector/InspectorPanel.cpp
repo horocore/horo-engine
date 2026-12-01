@@ -7,6 +7,7 @@
 #include "Horo/Editor/GuiLiveReload.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "Horo/Editor/WorkspacePanelContext.h"
+#include "Horo/Gameplay/BehaviorDescriptor.h"
 #include "editor/core/document/SceneDocumentValidation.h"
 #include "editor/core/prefab/hierarchy/PrefabHierarchyProjection.h"
 #include "editor/core/project_model/SceneObjectPresentation.h"
@@ -229,6 +230,7 @@ namespace Horo::Editor {
         m_physicsSession.Clear();
         m_addComponents.ClearProjectBehaviors();
         m_navigationSession.Clear();
+        m_navigationRequest.reset();
         m_inputRouter = nullptr;
         m_workspaceInputContext = nullptr;
     }
@@ -236,6 +238,7 @@ namespace Horo::Editor {
     /** @copydoc InspectorPanel::OnPresentationHidden */
     void InspectorPanel::OnPresentationHidden(EditorWorkspaceViewCommandData &) {
         m_nameInputContext.Reset();
+        m_navigationRequest.reset();
     }
 
     void InspectorPanel::DrawIcon(ImDrawList *dl, const ImVec2 &pos, const ImVec2 &size, const ImU32 color) {
@@ -250,6 +253,7 @@ namespace Horo::Editor {
 
     void InspectorPanel::DrawPanel([[maybe_unused]] const ImVec2 &pos, const ImVec2 &size, const EditorWorkspaceViewModel &vm,
                                    EditorWorkspaceViewCommandData &cmd, const EditorGuiContext &ctx) {
+        m_navigationRequest.reset();
         const float tabHeight = 36.0F * Theme::GetActiveTokens().sizes.uiScale;
         const std::array tabNames{
             InspectorPanel::kTextScope.Text(ctx.localization, "panel.inspector").c_str(),
@@ -438,9 +442,17 @@ namespace Horo::Editor {
             .canSubmit = command.command == EditorWorkspaceViewCommand::None,
         };
         if (auto request = DrawNavigationInspectorView(m_navigationSession, frame, context)) {
+            m_navigationRequest = StagedNavigationRequest{ImGui::GetCurrentContext(), ImGui::GetFrameCount(), std::move(*request)};
             command.command = EditorWorkspaceViewCommand::UpdateNavigationComponents;
-            command.navigationPayload = std::move(request);
         }
+    }
+
+    /** @copydoc InspectorPanel::TakeNavigationInspectorRequest */
+    std::optional<NavigationInspectorRequest> InspectorPanel::TakeNavigationInspectorRequest() {
+        auto staged = std::exchange(m_navigationRequest, std::nullopt);
+        if (!staged || staged->context != ImGui::GetCurrentContext() || staged->frame != ImGui::GetFrameCount())
+            return std::nullopt;
+        return std::move(staged->request);
     }
 
     void InspectorPanel::DrawAddComponent(const SceneObject &object, const EditorWorkspaceViewModel &viewModel,

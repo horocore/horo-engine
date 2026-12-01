@@ -12,7 +12,6 @@ namespace Horo::Editor {
     struct EditorGuiContext;
     struct UiCanvasWorkspaceAction;
     struct UiCanvasWorkspaceDocument;
-    class UiCanvasInspectorPanel;
 
     /** @brief Value-owned Canvas widget adapter; canonical documents and async actions remain with their existing owners. */
     class UiCanvasDocumentView final {
@@ -27,6 +26,14 @@ namespace Horo::Editor {
          * @return True when the active document belongs to the Canvas view.
          */
         bool Draw(const UiCanvasWorkspaceDocument *document, UiCanvasWorkspaceAction &output) const;
+        /** @brief Retains the selected action until the workspace completes this draw.
+         * @param action Owned action with the evidence captured when the gesture was selected.
+         */
+        void StageWorkspaceAction(UiCanvasWorkspaceAction &&action) const;
+        /** @brief Moves the staged action into the caller's synchronous command scope.
+         * @return The selected action or an empty action if the draw emitted none.
+         */
+        [[nodiscard]] UiCanvasWorkspaceAction TakeWorkspaceAction();
         /** @brief Revoke only the held pointer gesture when input admission is cancelled. */
         void CancelGesture() const noexcept;
         /** @brief Clear source-bound widget drafts and gesture state when the source session leaves. */
@@ -47,7 +54,8 @@ namespace Horo::Editor {
         };
 
         const EditorGuiContext &m_context;
-        std::unique_ptr<UiCanvasInspectorPanel> m_inspector;
+        struct PresentationState;
+        std::unique_ptr<PresentationState> m_presentation;
         mutable std::optional<Gesture> m_gesture;
 
         /** @brief Emits preview gestures and returns an inline override only for an explicit diagnostic click. */

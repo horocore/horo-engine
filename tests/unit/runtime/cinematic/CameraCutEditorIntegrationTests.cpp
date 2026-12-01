@@ -1,4 +1,5 @@
 #include "Horo/Runtime/Camera/CameraErrors.h"
+#include "editor/document/EditorViewportSceneSnapshot.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "support/CameraCutTestSupport.h"

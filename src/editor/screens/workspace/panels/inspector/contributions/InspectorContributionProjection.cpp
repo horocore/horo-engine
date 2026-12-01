@@ -1,5 +1,6 @@
 #include "InspectorContributionSnapshot.h"
 #include "InspectorContributionView.h"
+#include "Horo/Gameplay/BehaviorDescriptor.h"
 #include "editor/core/project_model/SceneObjectPresentation.h"
 #include "editor/screens/workspace/extensions/InspectorProviderApproval.h"
 

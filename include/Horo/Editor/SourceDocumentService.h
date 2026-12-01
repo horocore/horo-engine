@@ -4,8 +4,15 @@
  * @brief Widget-independent editable source ownership and immutable UTF-8 snapshots.
  */
 
-#include "Horo/Editor/SourceDocumentTypes.h"
+#include "Horo/Editor/SourceDocumentErrors.h"
+#include "Horo/Editor/SourceDocumentLimits.h"
+#include "Horo/Editor/SourceDocumentSnapshot.h"
+#include "Horo/Editor/SourceEditBatch.h"
+#include "Horo/Editor/SourceEditingTypes.h"
+#include "Horo/Editor/SourceSaveRequest.h"
+#include "Horo/Editor/SourceSaveResult.h"
 #include "Horo/Foundation/CancellationToken.h"
+#include "Horo/Foundation/Result.h"
 
 #include <cstddef>
 #include <cstdint>

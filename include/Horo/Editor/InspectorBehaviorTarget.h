@@ -2,7 +2,7 @@
 
 /** @file InspectorBehaviorTarget.h @brief Exact attachment selection for Inspector behavior edits. */
 
-#include "Horo/Gameplay/BehaviorTypes.h"
+#include "Horo/Gameplay/BehaviorInstanceId.h"
 #include "Horo/Scene/SceneObjectId.h"
 
 #include <cstddef>

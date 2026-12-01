@@ -56,6 +56,14 @@ endfunction()
 # Viewport extraction projects scene values. Hosts own simulation, devices and
 # committed World origin, so those modules must stay outside its build closure.
 function(horo_verify_editor_render_extraction_boundary)
+    horo_collect_linked_targets(publication_dependencies HoroEditorWorkspaceViewportPublicationInternal)
+    foreach(forbidden HoroGui HoroGuiScreenHost HoroEditorGuiContext HoroThirdPartyImGui HoroPlatformDesktop
+            HoroEditorViewportOpenGL HoroEditorViewportMetal HoroEditorViewportVulkan HoroXROpenXR)
+        if(forbidden IN_LIST publication_dependencies)
+            message(FATAL_ERROR "Workspace viewport publication reaches host or backend target ${forbidden}")
+        endif()
+    endforeach()
+
     foreach(target HoroEditorViewportSnapshotInternal HoroEditorAssetViewportPlacementInternal HoroEditorPrefabDropGeometryInternal)
         horo_collect_linked_targets(placement_dependencies "${target}")
         foreach(forbidden HoroRuntimeScene HoroRuntimeSceneService HoroRuntimeSceneCore HoroEditorSceneDocument

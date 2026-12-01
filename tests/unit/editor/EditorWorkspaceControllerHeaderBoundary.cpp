@@ -1,8 +1,11 @@
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 
 namespace Horo::AI {
+    struct AiCapabilitySet;
     struct BuiltinPerceptionQuerySettings;
     struct BuiltinPointQuerySettings;
+    struct QueryContextProviderAccess;
+    class QueryContextProviderRegistry;
     class QueryContextSnapshot;
 }
 
@@ -20,6 +23,7 @@ namespace Horo::Gameplay {
 
 namespace Horo::Editor {
     class CreateSceneObjectUseCase;
+    class EditorAssetMeshCache;
     class EditorHistory;
     class InstantiateSceneAssetUseCase;
     class SceneDocument;
@@ -36,6 +40,8 @@ namespace Horo::Editor {
 }
 
 namespace Horo::Runtime {
+    struct LightComponent;
+    class PrimitiveMeshCache;
     struct SceneCellComponentSchema;
 }
 
@@ -48,6 +54,7 @@ namespace {
     concept CompleteType = requires { sizeof(T); };
 
     static_assert(!CompleteType<Horo::JobSystem>);
+    static_assert(!CompleteType<Horo::Editor::EditorWorkspaceDependencies>);
     static_assert(!CompleteType<Horo::Editor::EditorWorkspaceViewModel>);
     static_assert(!CompleteType<Horo::Editor::EditorPlaySceneHost>);
     static_assert(!CompleteType<Horo::Editor::EnvironmentQueryHistoryEntry>);
@@ -57,10 +64,13 @@ namespace {
     static_assert(!CompleteType<Horo::Editor::EnvironmentQueryWorkspaceDocument>);
     static_assert(!CompleteType<Horo::AI::BuiltinPerceptionQuerySettings>);
     static_assert(!CompleteType<Horo::AI::BuiltinPointQuerySettings>);
+    static_assert(!CompleteType<Horo::AI::DecisionGraphSource>);
+    static_assert(!CompleteType<Horo::AI::DecisionNodeGeneration>);
     static_assert(!CompleteType<Horo::AI::EnvironmentQueryAsset>);
+    static_assert(!CompleteType<Horo::AI::AiCapabilitySet>);
     static_assert(!CompleteType<Horo::AI::QueryContextProviderRegistry>);
     static_assert(!CompleteType<Horo::AI::QueryContextSnapshot>);
-    static_assert(CompleteType<Horo::AI::QueryContextProviderAccess>);
+    static_assert(!CompleteType<Horo::AI::QueryContextProviderAccess>);
     static_assert(!CompleteType<Horo::Editor::PartitionedWorldWorkspace>);
     static_assert(!CompleteType<Horo::Editor::PCGGraphDocumentService>);
     static_assert(!CompleteType<Horo::Editor::PCGEditorCatalog>);
@@ -73,6 +83,19 @@ namespace {
     static_assert(!CompleteType<Horo::Editor::Proposals::SourceReviewAudit>);
     static_assert(!CompleteType<Horo::Editor::Proposals::SourceTransactionStatus>);
     static_assert(!CompleteType<Horo::Editor::SourceFileOpenService>);
+    static_assert(!CompleteType<Horo::Editor::SourceSaveResult>);
+    static_assert(!CompleteType<Horo::Editor::SourceSaveAllItem>);
+    static_assert(!CompleteType<Horo::Editor::SourceLanguageIntent>);
+    static_assert(!CompleteType<Horo::Editor::Language::ClangdSettings>);
+    static_assert(!CompleteType<Horo::Editor::UiCanvasWorkspaceAction>);
+    static_assert(!CompleteType<Horo::Editor::EditorWorkspaceViewportPublication>);
+    static_assert(!CompleteType<Horo::Editor::EditorViewportModel>);
+    static_assert(!CompleteType<Horo::Editor::EditorViewportSceneSnapshot>);
+    static_assert(!CompleteType<Horo::Runtime::LightComponent>);
+    static_assert(CompleteType<Horo::Editor::ViewportRevision>);
+    static_assert(!CompleteType<Horo::Editor::EditorAssetMeshCache>);
+    static_assert(!CompleteType<Horo::Editor::EditorXrSceneSourcePort>);
+    static_assert(!CompleteType<Horo::Runtime::PrimitiveMeshCache>);
     static_assert(!CompleteType<Horo::Editor::CreateSceneObjectUseCase>);
     static_assert(!CompleteType<Horo::Editor::EditorHistory>);
     static_assert(!CompleteType<Horo::Editor::InstantiateSceneAssetUseCase>);

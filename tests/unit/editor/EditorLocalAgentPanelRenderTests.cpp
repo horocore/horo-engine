@@ -13,6 +13,7 @@
 #include "Horo/Editor/SourceFileOpenService.h"
 #include "Horo/Editor/WorkspaceMcpControls.h"
 #include "Horo/Editor/WorkspacePanelRegistry.h"
+#include "Horo/Editor/WorkspacePanelHost.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "Horo/Foundation/Logging/StructuredLogStore.h"
 #include "Horo/Foundation/Platform.h"
@@ -52,6 +53,8 @@ namespace {
             gui.input.PushContext(Input::InputContextId{"workspace"}, Input::InputContextKind::EditorWorkspace)};
         Input::RawInputCollector collector;
         EditorWorkspaceViewModel model;
+        DocumentIdentityRegistry documents;
+        WorkspacePanelHost tabHost{model.PanelPresentation(), documents};
         EditorWorkspaceViewCommandData command;
         EditorLocalAgentPanelHost agent;
 
@@ -403,7 +406,7 @@ namespace {
 
     TEST_CASE("Local chat can move, close and restore as a workspace dock tab", "[editor][agent][gui]") {
         LocalAgentFixture fixture{"en-US"};
-        auto &host = fixture.model.workspacePanelHost;
+        auto &host = fixture.tabHost;
         const auto id = fixture.agent.panel->GetId();
         REQUIRE(host.OpenPanel(id, "workspace.right").Succeeded());
         REQUIRE(host.MovePanel(id, {"workspace.left", 0}).Succeeded());
@@ -786,7 +789,7 @@ namespace {
         REQUIRE(std::filesystem::is_directory(gate));
 
         LocalAgentFixture fixture{"en-US"};
-        auto &host = fixture.model.workspacePanelHost;
+        auto &host = fixture.tabHost;
         const auto id = fixture.agent.panel->GetId();
         REQUIRE(host.OpenPanel(id, "workspace.right").Succeeded());
         fixture.Draw(420);

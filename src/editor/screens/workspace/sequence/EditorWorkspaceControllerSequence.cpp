@@ -1,4 +1,5 @@
 #include "Horo/Editor/SequenceDocument.h"
+#include "Horo/Editor/WorkspacePanelHost.h"
 #include "Horo/Editor/SourceFileOpenService.h"
 #include "SequenceWorkspaceDocument.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
@@ -40,7 +41,7 @@ namespace Horo::Editor {
                 m_viewModel->contentBrowserOperationError = "workspace.sequence.conflict";
                 return;
             }
-            static_cast<void>(m_viewModel->workspacePanelHost.FocusDocument(sameAsset->source->identity.instance));
+            static_cast<void>(m_workspacePanelHost->FocusDocument(sameAsset->source->identity.instance));
             return;
         }
         // Source leases are load-time state; bound aggregate residency independently of per-file parser limits.
@@ -49,7 +50,7 @@ namespace Horo::Editor {
             m_viewModel->contentBrowserOperationError = "workspace.sequence.limit";
             return;
         }
-        if (const auto tab = m_viewModel->workspacePanelHost.OpenDocument(opened.identity.key); tab.HasError()) {
+        if (const auto tab = m_workspacePanelHost->OpenDocument(opened.identity.key); tab.HasError()) {
             static_cast<void>(m_documentRegistry.Close(opened.identity.instance));
             m_viewModel->contentBrowserOperationError = "workspace.source_open.unavailable";
             return;
@@ -103,11 +104,11 @@ namespace Horo::Editor {
         if (found == sessions.end())
             return true;
         if (cmd.command == FocusSequenceDocument) {
-            static_cast<void>(m_viewModel->workspacePanelHost.FocusDocument(*cmd.documentInstance));
+            static_cast<void>(m_workspacePanelHost->FocusDocument(*cmd.documentInstance));
         } else if (cmd.command == CloseSequenceDocument) {
-            if (!m_viewModel->workspacePanelHost.CloseDocument(*cmd.documentInstance).HasError())
+            if (!m_workspacePanelHost->CloseDocument(*cmd.documentInstance).HasError())
                 sessions.erase(found);
-        } else if (cmd.sequenceTimeline && m_viewModel->workspacePanelHost.ActiveDocument() == cmd.documentInstance) {
+        } else if (cmd.sequenceTimeline && m_viewModel->ActiveDocument() == cmd.documentInstance) {
             found->timeline = *cmd.sequenceTimeline;
             found->timeline.Clamp(found->source->asset.Data().durationFrames);
         }

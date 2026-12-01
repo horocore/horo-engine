@@ -1,9 +1,12 @@
-#include "Horo/Editor/PartitionedWorldWorkspace.h"
+#include "WorldCompositionBrowser.h"
+
+#include "Horo/Editor/PartitionedWorldDocument.h"
 #include "Horo/Foundation/Utf8.h"
 #include "Horo/WorldStreaming/WorldSpatialAssignment.h"
 
 #include <algorithm>
 #include <map>
+#include <utility>
 
 namespace Horo::Editor {
     namespace {
@@ -48,14 +51,15 @@ namespace Horo::Editor {
         }
 
         /** @brief Captures per-layer source counts and spatial candidates without mutating working-set membership. */
-        Result<CoverageInput> PrepareCoverage(const PartitionedWorldSnapshot &source, const std::stop_token cancellation) {
+        Result<CoverageInput> PrepareCoverage(const PartitionedWorldDocument &document, const std::span<const Assets::AssetId> openPages,
+                                              const std::stop_token cancellation) {
             CoverageInput input;
-            for (const auto &layer : source.document.layers)
+            for (const auto &layer : document.layers)
                 input.layers.emplace(layer.id, WorldBrowserLayer{.descriptor = layer});
-            for (const auto &page : source.document.pages) {
+            for (const auto &page : document.pages) {
                 if (cancellation.stop_requested())
                     return Failure<CoverageInput>(WorldDocumentErrors::Cancelled);
-                const bool open = std::ranges::find(source.openPages, page.head.sourceAsset) != source.openPages.end();
+                const bool open = std::ranges::find(openPages, page.head.sourceAsset) != openPages.end();
                 for (const auto &object : page.objects) {
                     auto &layer = input.layers.at(object.layer);
                     ++layer.objects;
@@ -76,16 +80,16 @@ namespace Horo::Editor {
         }
 
         /** @brief Counts canonical source coverage through the ordinary bounded spatial-assignment kernel. */
-        Result<CellRows> DeriveCells(const PartitionedWorldSnapshot &source, const CoverageInput &input,
+        Result<CellRows> DeriveCells(const PartitionedWorldDocument &document, const CoverageInput &input,
                                      const std::stop_token cancellation) {
             CellRows cells;
             if (input.candidates.empty())
                 return Result<CellRows>::Success(std::move(cells));
-            const auto &settings = source.document.settings;
+            const auto &settings = document.settings;
             const auto coverage = WS::WorldSpatialAssignment::CreateForAuthoring({.partition = settings.partition,
                                                                                   .bounds = settings.bounds,
                                                                                   .grid = settings.grid,
-                                                                                  .layers = source.document.layers},
+                                                                                  .layers = document.layers},
                                                                                  input.candidates,
                                                                                  {.maximumObjects = 65536,
                                                                                   .maximumCellsPerObject = 65536,
@@ -112,9 +116,9 @@ namespace Horo::Editor {
         }
 
         /** @brief Applies presentation filters and rejects overflow instead of publishing truncated rows. */
-        Result<WorldBrowserSnapshot> FilterRows(PartitionedWorldSnapshotLease source, const LayerRows &layers, const CellRows &cells,
-                                                const WorldBrowserQuery &query, const std::stop_token cancellation) {
-            WorldBrowserSnapshot output{.source = std::move(source)};
+        Result<WorldBrowserRows> FilterRows(const LayerRows &layers, const CellRows &cells, const WorldBrowserQuery &query,
+                                            const std::stop_token cancellation) {
+            WorldBrowserRows output;
             const auto search = SearchKey(query.search);
             for (const auto &[id, layer] : layers) {
                 if (query.layer && *query.layer != id)
@@ -130,47 +134,38 @@ namespace Horo::Editor {
                     CellSearchText(id, layers).find(search) == std::string::npos)
                     continue;
                 if (output.cells.size() == query.maximumCells)
-                    return Failure<WorldBrowserSnapshot>(WorldDocumentErrors::Capacity);
+                    return Failure<WorldBrowserRows>(WorldDocumentErrors::Capacity);
                 output.cells.push_back(cell);
             }
             if (cancellation.stop_requested())
-                return Failure<WorldBrowserSnapshot>(WorldDocumentErrors::Cancelled);
-            return Result<WorldBrowserSnapshot>::Success(std::move(output));
+                return Failure<WorldBrowserRows>(WorldDocumentErrors::Cancelled);
+            return Result<WorldBrowserRows>::Success(std::move(output));
         }
     }  // namespace
 
-    /** @copydoc PartitionedWorldWorkspace::Browse */
-    Result<WorldBrowserSnapshot> PartitionedWorldWorkspace::Browse(const WorldBrowserQuery &query, const WorldDocumentFence expected,
-                                                                   const std::stop_token cancellation) const {
-        const auto captured = Snapshot();
-        if (captured.HasError())
-            return Result<WorldBrowserSnapshot>::Failure(captured.ErrorValue());
-        const auto fail = [](const ErrorCodeDescriptor &error) {
-            return Result<WorldBrowserSnapshot>::Failure(MakeError(error));
-        };
-        if (captured.Value()->fence != expected)
-            return fail(WorldDocumentErrors::Stale);
+    /** @copydoc BuildWorldBrowserRows */
+    Result<WorldBrowserRows> BuildWorldBrowserRows(const PartitionedWorldDocument &document, const std::span<const Assets::AssetId> openPages,
+                                                  const WorldBrowserQuery &query, const std::stop_token cancellation) {
         if (cancellation.stop_requested())
-            return fail(WorldDocumentErrors::Cancelled);
+            return Failure<WorldBrowserRows>(WorldDocumentErrors::Cancelled);
         if (query.search.size() > 256 || query.maximumCells == 0 || query.maximumCells > 65536)
-            return fail(WorldDocumentErrors::Capacity);
+            return Failure<WorldBrowserRows>(WorldDocumentErrors::Capacity);
         if (!IsValidUtf8ScalarSequence(query.search) || query.search.find('\0') != std::string::npos ||
             (query.layer && !query.layer->IsValid()))
-            return fail(WorldDocumentErrors::Invalid);
+            return Failure<WorldBrowserRows>(WorldDocumentErrors::Invalid);
         if (query.status > WorldBrowserStatus::Mixed)
-            return fail(WorldDocumentErrors::Unsupported);
-        const auto &source = *captured.Value();
-        if (query.layer && std::ranges::none_of(source.document.layers, [&](const auto &layer) {
+            return Failure<WorldBrowserRows>(WorldDocumentErrors::Unsupported);
+        if (query.layer && std::ranges::none_of(document.layers, [&](const auto &layer) {
             return layer.id == *query.layer;
         }))
-            return fail(WorldDocumentErrors::Conflict);
+            return Failure<WorldBrowserRows>(WorldDocumentErrors::Conflict);
 
-        auto input = PrepareCoverage(source, cancellation);
+        auto input = PrepareCoverage(document, openPages, cancellation);
         if (input.HasError())
-            return Result<WorldBrowserSnapshot>::Failure(input.ErrorValue());
-        auto coverage = DeriveCells(source, input.Value(), cancellation);
+            return Result<WorldBrowserRows>::Failure(input.ErrorValue());
+        auto coverage = DeriveCells(document, input.Value(), cancellation);
         if (coverage.HasError())
-            return Result<WorldBrowserSnapshot>::Failure(coverage.ErrorValue());
-        return FilterRows(captured.Value(), input.Value().layers, coverage.Value(), query, cancellation);
+            return Result<WorldBrowserRows>::Failure(coverage.ErrorValue());
+        return FilterRows(input.Value().layers, coverage.Value(), query, cancellation);
     }
 }  // namespace Horo::Editor

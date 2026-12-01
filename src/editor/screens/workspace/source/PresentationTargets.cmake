@@ -7,7 +7,8 @@ target_link_libraries(HoroEditorSourceDocumentViewInternal
         HoroEngine::EditorSettings HoroEngine::Input HoroThirdParty::ImGui)
 
 set(_horo_source_document_view_headers "${CMAKE_CURRENT_BINARY_DIR}/internal/editor-source-document-view")
-foreach(header SourceCodeActionIntent.h SourceDocumentView.h SourceLanguageIntents.h SourceLanguageProjection.h SourceLanguageStatus.h)
+foreach(header SourceCodeActionIntent.h SourceDocumentView.h SourceLanguageIntents.h SourceLanguageProjection.h SourceLanguageStatus.h
+        SourceWorkspacePresentation.h)
     horo_forward_build_header("${CMAKE_CURRENT_LIST_DIR}/${header}"
         "${_horo_source_document_view_headers}/editor/screens/workspace/source/${header}")
 endforeach()

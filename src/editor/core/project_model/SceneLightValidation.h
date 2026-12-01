@@ -2,7 +2,7 @@
 
 /** @file SceneLightValidation.h @brief Authored light validation shared by the document and preview. */
 #include "Horo/Math/SceneMath.h"
-#include "Horo/Runtime/Scene/SceneComponents.h"
+#include "Horo/Runtime/Scene/LightComponent.h"
 
 #include <cmath>
 

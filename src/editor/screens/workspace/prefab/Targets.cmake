@@ -7,7 +7,7 @@ target_compile_features(HoroPrefabDocumentSessionInternal PUBLIC cxx_std_20)
 target_link_libraries(HoroPrefabDocumentSessionInternal
     PUBLIC HoroEditorPlaySceneCompositionInternal HoroEngine::AssetSourcePublication HoroEngine::EditorDocumentRecovery
         HoroEngine::EditorSemanticHistory HoroEngine::PrefabAuthoring HoroEditorPrefabReviewContractsInternal HoroEngine::RuntimeScene
-    PRIVATE HoroEditorPlaySceneHostInternal HoroEngine::EditorSourceDocuments HoroEngine::EditorWorkspaceLayout
+    PRIVATE HoroEditorPlaySceneHostInternal HoroEngine::EditorSourceDocuments HoroEngine::WorkspaceCommandContracts
         HoroEngine::ProjectMutationGuard HoroEngine::PrefabSceneExpansion HoroEngine::SceneRuntimeConversion)
 
 set(_horo_prefab_document_headers "${CMAKE_CURRENT_BINARY_DIR}/prefab_document_internal")

@@ -7,6 +7,7 @@
 
 #include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/EditorSettingsService.h"
+#include "Horo/Gameplay/BehaviorDescriptor.h"
 
 #include <algorithm>
 #include <functional>

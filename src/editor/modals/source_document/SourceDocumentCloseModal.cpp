@@ -5,7 +5,7 @@
 #include "Horo/Editor/EditorUiModal.h"
 #include "Horo/Editor/GuiLiveReload.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
-#include "Horo/Editor/SourceDocumentTypes.h"
+#include "Horo/Editor/SourceDocumentErrors.h"
 
 #include <utility>
 

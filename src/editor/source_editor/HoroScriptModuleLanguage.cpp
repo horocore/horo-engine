@@ -1,5 +1,6 @@
 #include "HoroScriptModuleLanguage.h"
 
+#include "Horo/Editor/SourceDocumentErrors.h"
 #include "LuaModuleHostApi.h"
 #include "ScriptModuleApiMetadata.h"
 #include "SourceSyntax.h"

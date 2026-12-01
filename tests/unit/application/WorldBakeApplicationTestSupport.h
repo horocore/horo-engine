@@ -2,6 +2,7 @@
 
 #include "../editor/PartitionedWorldResidencyTestSupport.h"
 #include "Horo/Application/WorldBakeApplication.h"
+#include "Horo/Editor/PartitionedWorldWorkspace.h"
 
 #include <condition_variable>
 #include <filesystem>

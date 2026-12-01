@@ -1,4 +1,6 @@
 #include "../commands/EditorInspectionCommandEndpoint.h"
+#include "editor/screens/workspace/viewport/EditorWorkspaceViewportPublication.h"
+#include "editor/screens/workspace/viewport/EditorWorkspaceCameraPreviewState.h"
 #include "editor/renderer/EditorViewportProjection.h"
 #include "../commands/EditorInspectionMath.h"
 #include "EditorInspectionPhysics.h"
@@ -10,6 +12,7 @@
 #include "editor/document/EditorViewportSceneExtractor.h"
 #include "editor/document/RuntimeSceneConversion.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/project_model/EditorViewportModel.h"
 #include "editor/screens/workspace/prefab/workspace/EditorWorkspacePrefabHierarchyState.h"
 #include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
 #include "editor/gameplay/EditorPlaySessionController.h"
@@ -1019,7 +1022,7 @@ namespace Horo::Editor {
                                                         [this, &active, current](const SceneObject &object) {
             if (!current)
                 return Result<InspectedBounds>::Failure(MakeError(InspectionBoundsUnavailable));
-            return WorldBounds(m_viewportScene, *active, object);
+            return WorldBounds(m_viewportPublication->scene, *active, object);
         });
     }
 
@@ -1037,7 +1040,7 @@ namespace Horo::Editor {
         const bool current = active && HasCurrentInspectionGeometry(*active);
         return ReadInspectionPage<GeometryInspectionPage>(InspectSceneRevision(), request, m_viewModel->objects,
                                                           [this, current](const SceneObject &object) {
-            return current ? GeometryCounts(m_viewportScene, object.id)
+            return current ? GeometryCounts(m_viewportPublication->scene, object.id)
                            : Result<InspectedGeometry>::Failure(MakeError(InspectionGeometryUnavailable));
         });
     }
@@ -1058,12 +1061,12 @@ namespace Horo::Editor {
                 const auto owner = ResolveInspectionObjects(m_viewModel->objects, std::span{&*request.referenceObject, 1});
                 if (owner.HasError())
                     return Output::Failure(owner.ErrorValue());
-                auto sample = SampleDistance(m_viewportScene, *active, *owner.Value().front());
+                auto sample = SampleDistance(m_viewportPublication->scene, *active, *owner.Value().front());
                 if (sample.HasError())
                     return Output::Failure(sample.ErrorValue());
                 reference = std::move(sample).Value();
             }
-            const auto target = SampleDistance(m_viewportScene, *active, object);
+            const auto target = SampleDistance(m_viewportPublication->scene, *active, object);
             if (target.HasError())
                 return Output::Failure(target.ErrorValue());
             const double dot = Math::Dot(reference->forward, target.Value().forward);
@@ -1106,7 +1109,7 @@ namespace Horo::Editor {
             const auto pose = ReadInspectionPose(active, current, object.id);
             if (pose.HasError())
                 return Output::Failure(pose.ErrorValue());
-            return SampleSurface(m_viewportScene, object.id, pose.Value(), *ray, remainingTriangles);
+            return SampleSurface(m_viewportPublication->scene, object.id, pose.Value(), *ray, remainingTriangles);
         });
     }
 
@@ -1168,7 +1171,8 @@ namespace Horo::Editor {
         if (!active || !HasCurrentInspectionGeometry(*active))
             return Output::Failure(MakeError(InspectionGeometryUnavailable));
         const auto &region = *request.viewportRegion;
-        const auto projection = BuildEditorViewportViewProjection(m_viewportScene.camera, region.aspect, Math::ClipDepthRange::ZeroToOne);
+        const auto projection =
+            BuildEditorViewportViewProjection(m_viewportPublication->scene.camera, region.aspect, Math::ClipDepthRange::ZeroToOne);
         if (projection.HasError())
             return Output::Failure(projection.ErrorValue());
         auto page = ReadInspectionPage<VisualInspectionPage>(InspectSceneRevision(), request, m_viewModel->objects,
@@ -1176,7 +1180,7 @@ namespace Horo::Editor {
             const auto pose = ResolveSceneObjectWorldTransforms(*active, object.id);
             if (pose.HasError())
                 return Result<InspectedVisualIssues>::Failure(MakeError(InspectionBoundsUnavailable));
-            const auto bounds = BoundsAtPose(m_viewportScene, object.id, pose.Value().localToWorld, false);
+            const auto bounds = BoundsAtPose(m_viewportPublication->scene, object.id, pose.Value().localToWorld, false);
             if (bounds.HasError())
                 return Result<InspectedVisualIssues>::Failure(bounds.ErrorValue());
             return ProjectInspectionVisualIssues(bounds.Value(), projection.Value(), region.rect);
@@ -1190,10 +1194,10 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::HasCurrentInspectionGeometry */
     bool EditorWorkspaceController::HasCurrentInspectionGeometry(const Runtime::RuntimeSceneView &active) const noexcept {
-        return active.RuntimeId() == m_viewportScene.runtimeSceneId &&
+        return active.RuntimeId() == m_viewportPublication->scene.runtimeSceneId &&
                active.DefinitionRevision().value == SceneState().document.State().value &&
-               m_viewportScene.documentRevision == SceneState().document.Revision() &&
-               m_viewportScene.instances.size() == m_viewportScene.instanceObjects.size();
+               m_viewportPublication->scene.documentRevision == SceneState().document.Revision() &&
+               m_viewportPublication->scene.instances.size() == m_viewportPublication->scene.instanceObjects.size();
     }
 
     /** @copydoc EditorWorkspaceController::InspectSceneRevision */
@@ -1369,27 +1373,27 @@ namespace Horo::Editor {
         auto camera = ResolveCameraCutPreview(*active, capacity);
         if (camera.HasError())
             return Result<void>::Failure(std::move(camera).ErrorValue());
-        Result<EditorViewportSceneSnapshot> extracted =
-            ExtractEditorViewportScene(*active, m_queuedRuntimeRevision, camera.Value().destination, m_primitiveMeshCache, &document,
-                                       &m_assetMeshCache);
+        auto &publication = *m_viewportPublication;
+        Result<EditorViewportSceneSnapshot> extracted = ExtractEditorViewportScene(
+            *active, m_queuedRuntimeRevision, camera.Value().destination, publication.primitiveMeshes, &document, &publication.assetMeshes);
         if (extracted.HasError()) {
             LOG_ERROR("editor.viewport", "Runtime scene extraction failed: %s", extracted.ErrorValue().message.c_str());
             return Result<void>::Success();
         }
         if (SceneState().agentReview && CancelAgentSceneReview(SceneState().agentReview->id))
             NotifyAgentSceneReviewWithdrawn();
-        m_viewportScene = std::move(extracted).Value();
-        m_viewportScene.cameraCrossFade = camera.Value().crossFade;
+        publication.scene = std::move(extracted).Value();
+        publication.scene.cameraCrossFade = camera.Value().crossFade;
         m_viewModel->viewportCamera = camera.Value().destination;
         AdvanceViewportSceneRevision();
         if (!m_viewport.Current().transformPreviews.empty()) {
             const Result<void> reapplied =
-                ApplyEditorViewportTransformPreview(*active, m_viewport.Current().transformPreviews, m_viewportScene);
+                ApplyEditorViewportTransformPreview(*active, m_viewport.Current().transformPreviews, publication.scene);
             if (reapplied.HasError())
                 LOG_ERROR("editor.viewport", "Transform preview reapply failed: %s", reapplied.ErrorValue().message.c_str());
         }
         if (m_viewport.Current().lightPreview.has_value()) {
-            const Result<void> reapplied = ApplyEditorViewportLightPreview(*active, &*m_viewport.Current().lightPreview, m_viewportScene);
+            const Result<void> reapplied = ApplyEditorViewportLightPreview(*active, &*m_viewport.Current().lightPreview, publication.scene);
             if (reapplied.HasError())
                 LOG_ERROR("editor.viewport", "Light preview reapply failed: %s", reapplied.ErrorValue().message.c_str());
         }

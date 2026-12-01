@@ -1,4 +1,5 @@
 #include "editor/screens/workspace/panels/inspector/physics/editing/PhysicsInspectorSession.h"
+#include "Horo/Editor/PhysicsInspectorTypes.h"
 #include "editor/core/project_model/SceneObjectPresentation.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -118,9 +119,11 @@ TEST_CASE("Physics Inspector preserves complete existing bindings and both const
     REQUIRE(session.Begin(object, Context(), 1));
     const auto request = session.Request();
     REQUIRE(request.HasValue());
-    CHECK(request.Value().values.body == object.components.rigidBody);
-    CHECK(request.Value().values.colliders == object.components.colliders);
-    CHECK(request.Value().values.constraints == object.components.physicsConstraints);
+    const auto *values = request.Value().Values();
+    REQUIRE(values);
+    CHECK(values->body == object.components.rigidBody);
+    CHECK(values->colliders == object.components.colliders);
+    CHECK(values->constraints == object.components.physicsConstraints);
     CHECK(request.Value().selectionRevision == 1);
     const auto &captured = static_cast<const PhysicsInspectorSession &>(session).Draft();
     CHECK_FALSE(captured.dirty);
@@ -147,8 +150,10 @@ TEST_CASE("Physics Inspector refuses invalid material and endpoint text without 
     session.Cancel();
     const auto restored = session.Request();
     REQUIRE(restored.HasValue());
-    CHECK(restored.Value().values.constraints == object.components.physicsConstraints);
-    CHECK(restored.Value().values.colliders == object.components.colliders);
+    const auto *values = restored.Value().Values();
+    REQUIRE(values);
+    CHECK(values->constraints == object.components.physicsConstraints);
+    CHECK(values->colliders == object.components.colliders);
     CHECK_FALSE(session.Draft().dirty);
 }
 

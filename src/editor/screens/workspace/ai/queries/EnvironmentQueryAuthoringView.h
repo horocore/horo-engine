@@ -4,6 +4,7 @@
 
 #include "EnvironmentQueryChannelChoice.h"
 #include "EnvironmentQueryWorkspaceIntents.h"
+#include "Horo/AI/EnvironmentQuerySchema.h"
 
 #include <array>
 #include <cstdint>

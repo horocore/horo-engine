@@ -1,4 +1,5 @@
 #include "Horo/Editor/PartitionedWorldWorkspace.h"
+#include "Horo/Editor/WorldSourceGeometry.h"
 #include "Horo/Editor/WorldStreamingPreview.h"
 #include "Horo/Editor/WorldStreamingPreviewRuntime.h"
 

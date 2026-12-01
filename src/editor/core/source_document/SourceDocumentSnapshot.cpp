@@ -14,6 +14,18 @@ namespace Horo::Editor {
         return root_ == other.root_;
     }
 
+    /** @copydoc SourceDocumentSnapshot::PublicationFence */
+    SourceDocumentPublicationFence SourceDocumentSnapshot::PublicationFence() const noexcept {
+        SourceDocumentPublicationFence fence;
+        fence.root_ = root_;
+        return fence;
+    }
+
+    /** @copydoc SourceDocumentSnapshot::MatchesPublicationFence */
+    bool SourceDocumentSnapshot::MatchesPublicationFence(const SourceDocumentPublicationFence &fence) const noexcept {
+        return root_ && !root_.owner_before(fence.root_) && !fence.root_.owner_before(root_);
+    }
+
     /** @copydoc SourceDocumentSnapshot::IsCurrent */
     bool SourceDocumentSnapshot::IsCurrent() const noexcept {
         return root_ && root_->currentRevision->load() == root_->revision;

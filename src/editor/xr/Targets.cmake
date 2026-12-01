@@ -8,6 +8,8 @@ horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/editor/renderer/xr/Editor
     "${HORO_EDITOR_XR_SCENE_HEADERS}/editor/renderer/xr/EditorXrTrackingRoot.h")
 horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/editor/renderer/xr/EditorXrSceneGeometry.h"
     "${HORO_EDITOR_XR_SCENE_HEADERS}/editor/renderer/xr/EditorXrSceneGeometry.h")
+horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/editor/renderer/xr/EditorXrSceneSourcePort.h"
+    "${HORO_EDITOR_XR_SCENE_HEADERS}/editor/renderer/xr/EditorXrSceneSourcePort.h")
 horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/editor/xr/EditorSimulatorSceneSource.h" "${HORO_EDITOR_XR_SCENE_HEADERS}/EditorSimulatorSceneSource.h")
 add_library(HoroEditorXrSceneInternal STATIC editor/xr/EditorSimulatorSceneSource.cpp editor/xr/EditorXrSceneGeometry.cpp)
 target_compile_features(HoroEditorXrSceneInternal PUBLIC cxx_std_20)

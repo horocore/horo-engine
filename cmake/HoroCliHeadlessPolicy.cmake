@@ -24,5 +24,11 @@ function(horo_configure_host_protocol_build)
     horo_verify_cli_headless_dependencies(HoroMcpController)
     horo_verify_isolated_links(HoroMcpController
         HoroMcpRegistry HoroMcpSession HoroSecureMemory HoroFoundationCore nlohmann_json)
-    add_custom_target(HoroHostProtocols DEPENDS HoroCliHost HoroMcpController)
+    horo_verify_isolated_links(HoroWorkspaceLivePipeInternal HoroFoundationCore)
+    horo_verify_isolated_links(HoroWorkspaceLiveProtocolInternal nlohmann_json)
+    horo_verify_isolated_links(HoroWorkspaceLiveCliInternal HoroCliHost HoroHostErrors HoroFoundation
+        HoroWorkspaceLivePipeInternal HoroWorkspaceLiveProtocolInternal nlohmann_json)
+    add_custom_target(HoroHostProtocols DEPENDS HoroCliHost HoroMcpController HoroWorkspaceLiveCliInternal)
+    # App-owned client and transport headers are staged after the source inventory.
+    horo_write_forwarded_header_inventory()
 endfunction()

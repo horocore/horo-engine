@@ -5,6 +5,7 @@
 #include "editor/input/WorkspaceSceneShortcut.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/ai/blackboard/BlackboardWorkspaceDocument.h"
+#include "editor/screens/workspace/source/SourceWorkspacePresentation.h"
 
 #include <algorithm>
 
@@ -59,7 +60,7 @@ namespace Horo::Editor {
         const bool allowHistory = !command.sourceTextInputOwned && !capture.textInputRequested && !capture.popupOpen;
         const auto readHistory = [&] { return ReadWorkspaceHistoryShortcut(router, context, allowHistory); };
         const auto blackboard = std::ranges::find_if(model.blackboardDocuments, [&](const auto &entry) {
-            return entry.snapshot.document.instance == model.workspacePanelHost.ActiveDocument();
+            return entry.snapshot.document.instance == model.ActiveDocument();
         });
         if (blackboard != model.blackboardDocuments.end()) {
             const auto &snapshot = blackboard->snapshot;
@@ -71,7 +72,7 @@ namespace Horo::Editor {
             return;
         }
         const auto query = std::ranges::find_if(model.environmentQueryDocuments, [&](const auto &entry) {
-            return entry.identity.instance == model.workspacePanelHost.ActiveDocument();
+            return entry.identity.instance == model.ActiveDocument();
         });
         if (query != model.environmentQueryDocuments.end()) {
             if (!query->settings && !query->perception)
@@ -81,7 +82,7 @@ namespace Horo::Editor {
             return;
         }
         const auto decision = std::ranges::find_if(model.decisionGraphDocuments, [&](const auto &entry) {
-            return entry.identity.instance == model.workspacePanelHost.ActiveDocument();
+            return entry.identity.instance == model.ActiveDocument();
         });
         if (decision != model.decisionGraphDocuments.end()) {
             if (!decision->editable)
@@ -93,8 +94,8 @@ namespace Horo::Editor {
         const auto history = readHistory();
         if (history == WorkspaceHistoryShortcut::Save) {
             command.command = EditorWorkspaceViewCommand::SaveScene;
-            for (const auto &source : model.sourceDocuments) {
-                if (source.Identity().instance == model.workspacePanelHost.ActiveDocument()) {
+            for (const auto &source : model.Source().documents) {
+                if (source.Identity().instance == model.ActiveDocument()) {
                     command.command = EditorWorkspaceViewCommand::SaveSourceDocument;
                     command.sourceSave = SourceSaveRequest{source.Identity().instance, source.Revision(), {}};
                     break;

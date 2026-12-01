@@ -3,10 +3,12 @@
 #include "editor/core/document/SceneDocument.h"
 #include "editor/core/project_model/SceneObjectPresentation.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <utility>
 
 namespace {
     using namespace Horo;
@@ -47,11 +49,12 @@ namespace {
     void CreateCompound(EditorWorkspaceController &controller) {
         Select(controller, controller.ViewModel().objects.front().id);
         auto creation = Creation(controller.ViewModel());
-        auto second = creation.physicsPayload->values.colliders.front();
+        auto &colliders = creation.physicsPayload->Values()->colliders;
+        auto second = colliders.front();
         second.id = {3};
         second.collider = {21};
         second.localPose.translation.x = 2;
-        creation.physicsPayload->values.colliders.push_back(second);
+        colliders.push_back(second);
         controller.ProcessCommand(creation);
         REQUIRE(controller.ViewModel().physicsEditError.empty());
         REQUIRE(controller.ViewModel().viewportColliders.size() == 2);
@@ -103,6 +106,33 @@ TEST_CASE("Physics Inspector rejects an expired selection even if the same objec
     controller.ProcessCommand(stale);
     CHECK_FALSE(controller.ViewModel().physicsEditError.empty());
     CHECK_FALSE(controller.ViewModel().objects.front().components.rigidBody.has_value());
+}
+
+TEST_CASE("Copied Physics inspector commands retain independent drafts and moved-from commands cannot commit",
+          "[unit][editor][physics][inspector]") {
+    Runtime::RuntimeSceneService runtime;
+    EditorWorkspaceController controller{"test-project", runtime, {}, {.world = {.documentSessionOwner = Identity(1)}}};
+    Select(controller, controller.ViewModel().objects.front().id);
+    const auto original = Creation(controller.ViewModel());
+    auto copied = original;
+    copied.physicsPayload->Values()->colliders.front().localPose.translation.x = 2.0F;
+    CHECK(original.physicsPayload->Values()->colliders.front().localPose.translation.x == 0.0F);
+
+    auto assigned = original;
+    assigned = copied;
+    copied.physicsPayload->Values()->colliders.front().localPose.translation.x = 3.0F;
+    const auto ready = std::move(assigned);
+    REQUIRE(assigned.physicsPayload);
+    CHECK_FALSE(assigned.physicsPayload->Values());
+    const auto revision = controller.ViewModel().documentRevision;
+    controller.ProcessCommand(assigned);
+    CHECK(controller.ViewModel().documentRevision == revision);
+    CHECK_FALSE(controller.ViewModel().objects.front().components.rigidBody);
+
+    controller.ProcessCommand(ready);
+    const auto &published = controller.ViewModel().objects.front().components.colliders;
+    REQUIRE(published.size() == 1);
+    CHECK(published.front().localPose.translation.x == 2.0F);
 }
 
 TEST_CASE("Physics Inspector requires the explicit host document opening identity", "[unit][editor][physics][inspector]") {

@@ -1,5 +1,7 @@
 #include "WorldBakeInternal.h"
 
+#include "Horo/Scene/SceneSourceModel.h"
+
 #include <algorithm>
 
 namespace Horo::Application::WorldBakeDetail {

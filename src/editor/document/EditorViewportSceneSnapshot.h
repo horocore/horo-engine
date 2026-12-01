@@ -9,7 +9,7 @@
 #include "Horo/Runtime/Scene/PrimitiveMesh.h"
 #include "Horo/Runtime/Scene/SceneIdentity.h"
 #include "editor/core/document/EditorDocumentRevision.h"
-#include "editor/core/project_model/SceneObjectPreview.h"
+#include "editor/core/project_model/SceneObjectLightPreview.h"
 #include "editor/renderer/EditorViewportPickingView.h"
 
 #include <array>

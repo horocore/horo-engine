@@ -3,6 +3,7 @@
 #include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Editor/NativeAssetRegistrySource.h"
 #include "Horo/Editor/WorkspaceReadSources.h"
+#include "Horo/Scene/SceneSourceModel.h"
 #include "Horo/Foundation/BuildOutputStore.h"
 #include "Horo/Foundation/OperationStore.h"
 #include "Horo/Platform/NativeProjectReadFiles.h"
@@ -11,7 +12,9 @@
 #include "PartitionedWorldResidencyTestSupport.h"
 #include "WorldCompositionSourceTestSupport.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/core/workspace/WorkspaceDockLayoutState.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -112,7 +115,7 @@ namespace Horo::Editor::WorldCompositionTests {
         REQUIRE(controller.ViewModel().worldDocument == current);
         REQUIRE(controller.ViewModel().worldBrowser);
         CHECK(controller.ViewModel().worldBrowser->cells.size() == 3);
-        CHECK(controller.ViewModel().dockLayout.activeDocumentPanelId == "horo.world_composition");
+        CHECK(controller.ViewModel().DockLayout().activeDocumentPanelId == "horo.world_composition");
         CHECK(controller.ViewModel().worldDocumentSource == "world ü space.horoworld");
         CHECK(controller.ViewModel().worldViewport.snapshot == current);
         CHECK(controller.ViewModel().worldViewport.globalOrigin == current->document.settings.grid.Origin());
@@ -136,7 +139,7 @@ namespace Horo::Editor::WorldCompositionTests {
             CHECK(controller.ViewModel().worldViewport.snapshot == reopened);
             REQUIRE(controller.ViewModel().worldBrowser);
             CHECK(controller.ViewModel().worldBrowser->source == reopened);
-            CHECK(controller.ViewModel().dockLayout.activeDocumentPanelId == "horo.world_composition");
+            CHECK(controller.ViewModel().DockLayout().activeDocumentPanelId == "horo.world_composition");
             controller.ProcessCommand(open);
             REQUIRE(controller.ViewModel().worldDocumentError);
             CHECK(controller.ViewModel().worldDocumentError->code.Value() == WorldDocumentErrors::Stale.code.Value());
@@ -189,7 +192,7 @@ namespace Horo::Editor::WorldCompositionTests {
         CHECK(reopened->fence.generation != current->fence.generation);
         CHECK(controller.ViewModel().worldViewport.snapshot == reopened);
         CHECK(controller.ViewModel().worldViewport.viewRevision > 1);
-        CHECK(controller.ViewModel().dockLayout.activeDocumentPanelId == "horo.world_composition");
+        CHECK(controller.ViewModel().DockLayout().activeDocumentPanelId == "horo.world_composition");
     }
 
     TEST_CASE("Failed malformed stale and unsafe world source replacement preserve owner and focus",
@@ -214,7 +217,7 @@ namespace Horo::Editor::WorldCompositionTests {
             REQUIRE(controller.OpenWorldCompositionSource("missing.horoworld", current->fence).HasError());
         }
         CHECK(controller.WorldDocuments().Snapshot().Value() == current);
-        CHECK(controller.ViewModel().dockLayout.activeDocumentPanelId == "horo.world_composition");
+        CHECK(controller.ViewModel().DockLayout().activeDocumentPanelId == "horo.world_composition");
     }
 
     TEST_CASE("World browser filter and close commands enforce exact revision fences", "[editor][world_browser][controller]") {

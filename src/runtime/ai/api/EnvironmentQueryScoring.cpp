@@ -1,7 +1,7 @@
 #include "Horo/AI/EnvironmentQueryScoring.h"
 
 #include "Horo/AI/AIErrors.h"
-#include "Horo/AI/EnvironmentQueryAuthoring.h"
+#include "Horo/AI/EnvironmentQueryAuthoringValues.h"
 
 #include <algorithm>
 #include <bitset>

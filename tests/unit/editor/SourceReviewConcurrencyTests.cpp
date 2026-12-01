@@ -13,6 +13,7 @@
 #include <chrono>
 #include <fstream>
 #include <iterator>
+#include <memory>
 #include <thread>
 
 namespace {
@@ -48,6 +49,14 @@ namespace {
             REQUIRE(workspace.Process(undo));
             CHECK_FALSE(workspace.reviews.IsAppliedSource(applied[0]));
             CHECK_FALSE(workspace.reviews.IsAppliedSource(workspace.Snapshots()[0]));
+        }
+        SECTION("An empty deferred undo receipt preserves the applied review") {
+            const SourceReviewCommand missing{std::shared_ptr<const SourceReviewUndoRequest>{}, workspace.lifetime.Token()};
+            CHECK_FALSE(workspace.Process(missing));
+            CHECK(workspace.reviews.Status().feedback == SourceTransactionFeedback::Applied);
+            CHECK(workspace.reviews.Status().canUndo);
+            CHECK(applied[0].IsCurrent());
+            CHECK(applied[1].IsCurrent());
         }
     }
 

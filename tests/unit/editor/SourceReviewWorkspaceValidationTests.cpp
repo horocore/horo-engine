@@ -10,8 +10,10 @@
 #include "Horo/Foundation/Platform.h"
 #include "Horo/Platform/ExternalProcess.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/source/SourceWorkspacePresentation.h"
 #include "editor/screens/workspace/source/EditorSourceReviewCommands.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -168,8 +170,8 @@ namespace {
             workspace->ProcessCommand(
                 {.command = Command::OpenSourceFile,
                  .sourceOpenRequest = SourceOpenRequest{.path = project.directory / "source.cpp", .mode = SourceOpenMode::EmbeddedOnly}});
-            REQUIRE(workspace->ViewModel().sourceDocuments.size() == 1);
-            const auto source = workspace->ViewModel().sourceDocuments.front();
+            REQUIRE(workspace->ViewModel().Source().documents.size() == 1);
+            const auto source = workspace->ViewModel().Source().documents.front();
             auto proposal = PrepareEditorLocalPatchReview(patch, {{source}, "test", 1}, "validation-workspace", 1, destination);
             REQUIRE(proposal.HasValue());
             auto review = std::move(proposal).Value();
@@ -269,7 +271,7 @@ namespace {
         fixture.AwaitValidation(Validation::BuildFailed);
         CHECK(process.Calls() == 1U);
         CHECK_FALSE(workspace.ReadSourceReviewStatus().canRunTests);
-        CHECK(workspace.ViewModel().sourceDocuments.front().Text() == "int value = 2;\n");
+        CHECK(workspace.ViewModel().Source().documents.front().Text() == "int value = 2;\n");
     }
 
     TEST_CASE("Failed approved workspace build preserves a newer dirty review buffer", "[editor][source][review][validation]") {
@@ -279,7 +281,7 @@ namespace {
         auto &workspace = *fixture.workspace;
         auto &process = fixture.process;
         auto approved = fixture.ApplyReview();
-        const auto instance = workspace.ViewModel().sourceDocuments.front().Identity().instance;
+        const auto instance = workspace.ViewModel().Source().documents.front().Identity().instance;
         REQUIRE(workspace.SaveSourceDocuments().HasValue());
         fixture.AwaitValidation(Validation::Ready);
         workspace.ProcessCommand(approved);
@@ -328,7 +330,7 @@ namespace {
         auto approved = fixture.ApplyReview(patch, &destination, Validation::Ready);
         REQUIRE(workspace.ReadSourceReviewStatus().disposition == SourceReviewDisposition::Saved);
         REQUIRE_FALSE(std::filesystem::exists(original));
-        const auto renamedSource = workspace.ViewModel().sourceDocuments.front();
+        const auto renamedSource = workspace.ViewModel().Source().documents.front();
         REQUIRE(renamedSource.Identity().key.source == destination.path);
         REQUIRE_FALSE(renamedSource.Dirty());
         {

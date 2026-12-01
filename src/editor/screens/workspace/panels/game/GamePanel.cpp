@@ -5,6 +5,7 @@
 #include "Horo/Editor/WorkspacePanelContext.h"
 #include "editor/renderer/EditorViewportRenderer.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/core/workspace/WorkspaceDockLayoutState.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/panels/input_mapping/InputMappingIdentity.h"
 
@@ -42,7 +43,7 @@ namespace Horo::Editor {
         std::optional<WorkspaceDockArea> PausedInputMappingDock(const EditorWorkspaceViewModel &viewModel) {
             if (viewModel.playState != EditorPlayState::Paused)
                 return std::nullopt;
-            const auto &areas = viewModel.dockLayout.panelDockAreas;
+            const auto &areas = viewModel.DockLayout().panelDockAreas;
             const auto placement = areas.find(kInputMappingPanelId);
             return placement == areas.end() ? std::nullopt : std::optional{placement->second};
         }

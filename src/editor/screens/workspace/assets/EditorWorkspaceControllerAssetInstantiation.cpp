@@ -1,4 +1,5 @@
 #include "../docking/WorkspacePathText.h"
+#include "editor/screens/workspace/viewport/EditorWorkspaceViewportPublication.h"
 #include "Horo/Assets/AssetRegistrySnapshot.h"
 #include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "Horo/Assets/AssetSourcePublication.h"
@@ -76,7 +77,7 @@ namespace Horo::Editor {
             return true;
 
         const Result<AssetViewportPlacement> placement = ResolveAssetViewportPlacement(AssetViewportPlacementRequest{
-            .scene = m_viewportScene,
+            .scene = m_viewportPublication->scene,
             .normalizedX = request.normalizedX,
             .normalizedY = request.normalizedY,
             .aspect = request.aspect,
@@ -123,7 +124,7 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::AdmitPrefabDrop */
     bool EditorWorkspaceController::AdmitPrefabDrop(const AssetSceneDropRequest &request) const {
-        const auto active = m_viewModel->workspacePanelHost.ActiveDocument();
+        const auto active = m_viewModel->ActiveDocument();
         const bool prefabFocused = m_activePrefabDocument || std::ranges::any_of(m_prefabDocuments, [active](const auto &document) {
             return document->Instance() == active;
         });
@@ -163,7 +164,7 @@ namespace Horo::Editor {
                                                         nullptr, m_triggerBinding);
         if (definition.HasError())
             return Result<void>::Failure(definition.ErrorValue());
-        auto geometry = PreparePrefabDropGeometry(definition.Value(), m_primitiveMeshCache);
+        auto geometry = PreparePrefabDropGeometry(definition.Value(), m_viewportPublication->primitiveMeshes);
         if (geometry.HasError())
             return Result<void>::Failure(geometry.ErrorValue());
         auto projectMetadata =
@@ -239,7 +240,7 @@ namespace Horo::Editor {
         if (request.target != AssetSceneDropTarget::Viewport && request.assetType != "core.prefab")
             return;
         if (m_assetPlacementPreviewActive) {
-            static_cast<void>(ClearAssetViewportPlacementPreview(m_viewportScene));
+            static_cast<void>(ClearAssetViewportPlacementPreview(m_viewportPublication->scene));
             m_assetPlacementPreviewActive = false;
         }
         const Assets::AssetRecord *record = ResolveAssetDropRecord(request, false);
@@ -254,20 +255,21 @@ namespace Horo::Editor {
             if (!ApplyAssetViewportPlacement(request, m_prefabHierarchy->drop->geometry.bounds, placement, false))
                 return;
             // Viewport drops are world-root placements; hierarchy uses the same identity-local policy as final commit.
-            if (const auto shown = ApplyPrefabDropPreview(m_viewportScene, m_prefabHierarchy->drop->geometry, placement); shown.HasError())
+            if (const auto shown = ApplyPrefabDropPreview(m_viewportPublication->scene, m_prefabHierarchy->drop->geometry, placement);
+                shown.HasError())
                 return;
             m_assetPlacementPreviewActive = true;
             AdvanceViewportSceneRevision();
             return;
         }
         const std::filesystem::path source = ResolveAssetSourcePath(ProjectRoot(), request, *record);
-        const auto loaded = m_assetMeshCache.Load(record->id, source);
+        const auto loaded = m_viewportPublication->assetMeshes.Load(record->id, source);
         if (loaded.HasError())
             return;
         Math::Transform transform;
         if (!ApplyAssetViewportPlacement(request, loaded.Value().mesh->localBounds, transform, false))
             return;
-        if (const Result<void> applied = ApplyAssetViewportPlacementPreview(m_viewportScene, loaded.Value(),
+        if (const Result<void> applied = ApplyAssetViewportPlacementPreview(m_viewportPublication->scene, loaded.Value(),
                                                                             AssetViewportPlacement{.worldPosition = transform.translation});
             applied.HasError()) {
             LOG_ERROR("editor.viewport", "Asset placement preview failed: %s", applied.ErrorValue().message.c_str());
@@ -281,14 +283,14 @@ namespace Horo::Editor {
         m_prefabHierarchy->drop.reset();
         if (!m_assetPlacementPreviewActive)
             return;
-        static_cast<void>(ClearAssetViewportPlacementPreview(m_viewportScene));
+        static_cast<void>(ClearAssetViewportPlacementPreview(m_viewportPublication->scene));
         m_assetPlacementPreviewActive = false;
         AdvanceViewportSceneRevision();
     }
 
     void EditorWorkspaceController::HandleInstantiateAsset(const AssetSceneDropRequest &request) {
         // Retain source evidence until final revalidation; remove only the disposable render overlay.
-        if (ClearAssetViewportPlacementPreview(m_viewportScene))
+        if (ClearAssetViewportPlacementPreview(m_viewportPublication->scene))
             AdvanceViewportSceneRevision();
         m_assetPlacementPreviewActive = false;
         const Assets::AssetRecord *record = ResolveAssetDropRecord(request);
@@ -302,7 +304,7 @@ namespace Horo::Editor {
         }
 
         const std::filesystem::path source = ResolveAssetSourcePath(ProjectRoot(), request, *record);
-        const auto loaded = m_assetMeshCache.Load(record->id, source);
+        const auto loaded = m_viewportPublication->assetMeshes.Load(record->id, source);
         if (loaded.HasError()) {
             m_notifications.Publish("asset", NotificationSeverity::Error, loaded.ErrorValue().message,
                                     Localized("workspace.asset_drop.load_failed_title", "Asset could not be loaded"),

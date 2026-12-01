@@ -1,1 +1,3 @@
+Horo/Editor/PartitionedWorldDocument.h
 Horo/Editor/WorldDocumentTypes.h
+Horo/Editor/WorldSourceEdit.h

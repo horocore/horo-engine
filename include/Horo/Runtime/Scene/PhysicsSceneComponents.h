@@ -10,6 +10,8 @@
 #include "Horo/Foundation/Result.h"
 #include "Horo/Math/SceneMath.h"
 #include "Horo/Physics/PhysicsFilterIdentity.h"
+#include "Horo/Runtime/Scene/PhysicsColliderValues.h"
+#include "Horo/Runtime/Scene/PhysicsComponentIdentity.h"
 #include "Horo/Runtime/Scene/SceneIdentity.h"
 
 #include <compare>
@@ -25,40 +27,11 @@ namespace Horo::Runtime {
     inline constexpr std::size_t MaximumPhysicsColliderMaterialBindings = 4'096; /**< Maximum authored slot mappings. */
     inline constexpr std::size_t MaximumPhysicsConstraintsPerObject = 4'096;     /**< Maximum constraints authored by one object. */
 
-    /** @brief Non-interchangeable persistent scalar identity used by an authored Physics component schema. */
-    template <typename Tag> struct AuthoredPhysicsId final {
-        std::uint64_t value{};
-
-        [[nodiscard]] constexpr bool IsValid() const noexcept {
-            return value != 0;
-        }
-
-        [[nodiscard]] constexpr auto operator<=>(const AuthoredPhysicsId &) const noexcept = default;
-    };
-
-    struct PhysicsComponentIdentityTag;
-    struct PhysicsBodySlotIdentityTag;
-    struct PhysicsColliderSlotIdentityTag;
-    struct PhysicsConstraintSlotIdentityTag;
-    struct PhysicsShapeSubresourceIdentityTag;
-    using PhysicsComponentId = AuthoredPhysicsId<PhysicsComponentIdentityTag>;
-    using PhysicsBodySlotId = AuthoredPhysicsId<PhysicsBodySlotIdentityTag>;
-    using PhysicsColliderSlotId = AuthoredPhysicsId<PhysicsColliderSlotIdentityTag>;
-    using PhysicsConstraintSlotId = AuthoredPhysicsId<PhysicsConstraintSlotIdentityTag>;
-    using PhysicsShapeSubresourceId = AuthoredPhysicsId<PhysicsShapeSubresourceIdentityTag>;
-
     /** @brief Owned scale-free pose in body-local or explicit world space. */
     struct AuthoredPhysicsPose final {
         Math::Vec3 translation{};
         Math::Quaternion rotation{};
         [[nodiscard]] constexpr bool operator==(const AuthoredPhysicsPose &) const noexcept = default;
-    };
-
-    /** @brief Exact authored body reference; never resolves by hierarchy, display name, or runtime handle. */
-    struct PhysicsBodyReference final {
-        SceneObjectId object;
-        PhysicsBodySlotId body;
-        [[nodiscard]] constexpr auto operator<=>(const PhysicsBodyReference &) const noexcept = default;
     };
 
     /** @brief Durable authored body motion policy independent of a native solver. */
@@ -106,35 +79,6 @@ namespace Horo::Runtime {
         [[nodiscard]] bool operator==(const RigidBodyComponent &) const noexcept = default;
     };
 
-    /** @brief Body-local analytic box geometry. */
-    struct PhysicsBoxCollider final {
-        Math::Vec3 halfExtentsMeters{0.5F, 0.5F, 0.5F};
-        [[nodiscard]] constexpr bool operator==(const PhysicsBoxCollider &) const noexcept = default;
-    };
-
-    /** @brief Body-local analytic sphere geometry. */
-    struct PhysicsSphereCollider final {
-        float radiusMeters{0.5F};
-        [[nodiscard]] constexpr bool operator==(const PhysicsSphereCollider &) const noexcept = default;
-    };
-
-    /** @brief Body-local analytic capsule geometry aligned to the canonical vertical axis. */
-    struct PhysicsCapsuleCollider final {
-        float radiusMeters{0.5F};
-        float cylindricalHalfHeightMeters{0.5F};
-        [[nodiscard]] constexpr bool operator==(const PhysicsCapsuleCollider &) const noexcept = default;
-    };
-
-    /** @brief Infinite analytic plane supported only by explicitly static bodies. */
-    struct PhysicsStaticPlaneCollider final {
-        Math::Vec3 normal{0.0F, 1.0F, 0.0F};
-        float signedDistanceMeters{};
-        [[nodiscard]] constexpr bool operator==(const PhysicsStaticPlaneCollider &) const noexcept = default;
-    };
-
-    using PhysicsAnalyticCollider =
-        std::variant<PhysicsBoxCollider, PhysicsSphereCollider, PhysicsCapsuleCollider, PhysicsStaticPlaneCollider>;
-
     /** @brief Exact cooked shape-asset source; loading and solver realization remain outside this inert value. */
     struct PhysicsShapeAssetReference final {
         Assets::AssetId asset;
@@ -143,13 +87,6 @@ namespace Horo::Runtime {
     };
 
     using PhysicsColliderSource = std::variant<PhysicsAnalyticCollider, PhysicsShapeAssetReference>;
-
-    /** @brief Stable shape material-slot to physical-material asset mapping. */
-    struct PhysicsColliderMaterialBinding final {
-        Physics::PhysicsMaterialSlotId slot;
-        Assets::AssetId material;
-        [[nodiscard]] constexpr auto operator<=>(const PhysicsColliderMaterialBinding &) const noexcept = default;
-    };
 
     inline constexpr std::size_t MaximumPhysicsColliderSurfaceBindings =
         64; /**< Independent semantic binding capacity; legacy physical bounds remain unchanged. */

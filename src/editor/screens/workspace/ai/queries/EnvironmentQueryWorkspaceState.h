@@ -55,10 +55,15 @@ namespace Horo::Editor {
 
     /** @brief Owns workspace EQS drafts and preview state on the controller's owner thread. */
     struct EditorWorkspaceController::EnvironmentQueryWorkspaceState final {
-        /** @brief Retains the configured EQS capabilities once. @param dependencies Host borrows that outlive the workspace. */
-        explicit EnvironmentQueryWorkspaceState(const EditorWorkspaceDependencies &dependencies)
-            : latticeFactory(dependencies.latticeQueryFactory), contextAccess(dependencies.queryContextAccess),
-              previewPhysics(dependencies.queryPreviewPhysics), previewNavigation(dependencies.queryPreviewNavigation) {}
+        /** @brief Captures the configured EQS capabilities once.
+         * @param factory Native lattice authoring factory.
+         * @param contexts Host context registry access retained through the workspace lifetime.
+         * @param physics Borrowed Physics preview service, when configured.
+         * @param navigation Borrowed Navigation preview service, when configured.
+         */
+        EnvironmentQueryWorkspaceState(AI::LatticeQueryAuthoringFactory factory, AI::QueryContextProviderAccess contexts,
+                                       const EnvironmentQueryPreviewPhysics *physics, const EnvironmentQueryPreviewNavigation *navigation)
+            : latticeFactory(factory), contextAccess(contexts), previewPhysics(physics), previewNavigation(navigation) {}
 
         /** @brief Captures detached path evaluation for one exact authoring Scene and query stage.
          * @param workspace Controller owning the matching document and registry pin.

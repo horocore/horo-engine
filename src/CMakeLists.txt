@@ -1911,7 +1911,6 @@ add_library(HoroWorldStreaming STATIC
         runtime/world_streaming/StreamingCellState.cpp
         runtime/world_streaming/StreamingSchedulerAdmission.cpp
         runtime/world_streaming/WorldDependencyPlan.cpp
-        runtime/world_streaming/WorldAuthoringContract.cpp
         runtime/world_streaming/StreamingDesiredStateReduction.cpp
         runtime/world_streaming/StreamingPriorityPolicy.cpp
         runtime/world_streaming/StreamingEvictionPolicy.cpp
@@ -1927,9 +1926,6 @@ add_library(HoroWorldStreaming STATIC
         runtime/world_streaming/WorldObjectOwnership.cpp
         runtime/world_streaming/WorldPartitionCapabilityProfile.cpp
         runtime/world_streaming/WorldPartitionRegistry.cpp
-        runtime/world_streaming/WorldSpatialAssignment.cpp
-        runtime/world_streaming/WorldSpatialObjectDescriptor.cpp
-        runtime/world_streaming/WorldSpanningObjectPlan.cpp
         runtime/world_streaming/WorldStreamingRuntimeComposition.cpp
         runtime/world_streaming/WorldStreamingDiagnosticSnapshot.cpp
         runtime/world_streaming/WorldStreamingMetrics.cpp
@@ -2015,12 +2011,7 @@ include(HoroMeshData)
 
 include(cmake/RenderGraphTargets.cmake)
 include(cmake/RenderLightTargets.cmake)
-
-add_library(HoroRenderSceneData STATIC ${HORO_RENDER_SCENE_DATA_SOURCES})
-add_library(HoroEngine::RenderSceneData ALIAS HoroRenderSceneData)
-target_compile_features(HoroRenderSceneData PUBLIC cxx_std_20)
-target_link_libraries(HoroRenderSceneData
-    PUBLIC HoroEngine::Foundation HoroEngine::MeshData HoroEngine::RenderSurface HoroEngine::RenderLightTypes)
+include(cmake/RenderSceneDataTargets.cmake)
 
 add_library(HoroShaderContracts STATIC ${HORO_SHADER_CONTRACT_SOURCES})
 add_library(HoroEngine::ShaderContracts ALIAS HoroShaderContracts)
@@ -2324,12 +2315,7 @@ target_compile_features(HoroWorldRenderOrigin PUBLIC cxx_std_20)
 target_link_libraries(HoroWorldRenderOrigin PUBLIC HoroEngine::RenderSceneData HoroEngine::WorldStreaming)
 
 # Procedural geometry and caching consume the authored primitive contract.
-add_library(HoroPrimitiveMesh STATIC
-        runtime/scene/primitive/PrimitiveMesh.cpp
-)
-add_library(HoroEngine::PrimitiveMesh ALIAS HoroPrimitiveMesh)
-target_compile_features(HoroPrimitiveMesh PUBLIC cxx_std_20)
-target_link_libraries(HoroPrimitiveMesh PUBLIC HoroEngine::MeshData HoroEngine::ScenePrimitiveCatalog)
+include(runtime/scene/PrimitiveMeshTargets.cmake)
 
 add_library(HoroSceneModel STATIC
         runtime/scene/PropertyBindingErrors.cpp
@@ -2615,6 +2601,7 @@ include(editor/core/workspace/SessionTargets.cmake)
 include(editor/core/workspace/DockRoutingTargets.cmake)
 
 add_library(HoroEditorPhysicsEditPreparation STATIC
+        editor/core/workspace/PhysicsInspectorRequest.cpp
         editor/document/PhysicsInspector.cpp
         editor/document/ColliderEditing.cpp
         editor/document/ColliderGeometry.cpp)
@@ -2623,12 +2610,16 @@ target_compile_features(HoroEditorPhysicsEditPreparation PUBLIC cxx_std_20)
 target_link_libraries(HoroEditorPhysicsEditPreparation
         PUBLIC HoroEngine::EditorSceneEditPreparation HoroEngine::PhysicsModel
         PRIVATE HoroEngine::PhysicsAuthoring)
+set(_horo_physics_edit_headers "${CMAKE_CURRENT_BINARY_DIR}/internal/editor-physics-edit-preparation")
+horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/editor/core/workspace/PhysicsInspectorRequest.h"
+        "${_horo_physics_edit_headers}/editor/core/workspace/PhysicsInspectorRequest.h")
+target_include_directories(HoroEditorPhysicsEditPreparation INTERFACE "$<BUILD_INTERFACE:${_horo_physics_edit_headers}>")
 
 include(editor/document/WorldDocumentTypesTargets.cmake)
 include(editor/document/WorldSourceGeometryTargets.cmake)
+include(editor/document/WorldCompositionBrowserTargets.cmake)
 
 add_library(HoroEditorWorldWorkspace STATIC
-        editor/document/WorldCompositionBrowser.cpp
         editor/document/PartitionedWorldSource.cpp
         editor/document/PartitionedWorldWorkspace.cpp
         editor/document/PartitionedWorldSourceAuthoring.cpp
@@ -2640,8 +2631,8 @@ add_library(HoroEditorWorldWorkspace STATIC
 add_library(HoroEngine::EditorWorldWorkspace ALIAS HoroEditorWorldWorkspace)
 target_compile_features(HoroEditorWorldWorkspace PUBLIC cxx_std_20)
 target_link_libraries(HoroEditorWorldWorkspace
-    PUBLIC HoroEngine::EditorWorldDocumentTypes HoroEngine::EditorWorldSourceGeometry HoroEngine::SceneSourceModel HoroEngine::WorldStreaming
-    PRIVATE HoroEngine::EditorSceneDocument HoroEngine::SceneSource nlohmann_json::nlohmann_json)
+    PUBLIC HoroEngine::EditorWorldDocumentTypes HoroEngine::SceneSourceModel
+    PRIVATE HoroEditorWorldBrowserInternal HoroEngine::EditorSceneDocument HoroEngine::SceneSource nlohmann_json::nlohmann_json)
 
 add_library(HoroEditorWorldStreamingPreview STATIC
         editor/document/WorldStreamingPreview.cpp
@@ -2650,7 +2641,9 @@ add_library(HoroEditorWorldStreamingPreview STATIC
 )
 add_library(HoroEngine::EditorWorldStreamingPreview ALIAS HoroEditorWorldStreamingPreview)
 target_compile_features(HoroEditorWorldStreamingPreview PUBLIC cxx_std_20)
-target_link_libraries(HoroEditorWorldStreamingPreview PUBLIC HoroEngine::EditorWorldWorkspace HoroEngine::WorldStreaming)
+target_link_libraries(HoroEditorWorldStreamingPreview
+    PUBLIC HoroEngine::EditorWorldDocumentTypes HoroEngine::WorldStreaming
+    PRIVATE HoroEngine::EditorWorldWorkspace HoroEngine::EditorWorldSourceGeometry)
 
 include(editor/document/RuntimeSceneConversionTargets.cmake)
 include(editor/core/document/GameplayInspectionTargets.cmake)
@@ -2742,34 +2735,9 @@ include(editor/screens/workspace/panels/game/Targets.cmake)
 
 include(editor/screens/workspace/panels/viewport/Targets.cmake)
 
-add_library(HoroEditorViewportScene STATIC
-        editor/renderer/EditorViewportScene.cpp
-        editor/renderer/EditorViewportLightRevision.cpp
-        editor/renderer/grid/EditorViewportGridGeometry.cpp
-        editor/renderer/grid/ViewportOverlayTriangles.cpp
-        editor/screens/workspace/panels/viewport/visualizers/light/LightVisualizerGeometry.cpp
-)
-add_library(HoroEngine::EditorViewportScene ALIAS HoroEditorViewportScene)
-
-target_compile_features(HoroEditorViewportScene PUBLIC cxx_std_20)
-target_link_libraries(HoroEditorViewportScene PUBLIC
-        HoroEngine::RenderSceneData HoroEngine::SceneIdentity HoroEditorScenePresentationValuesInternal)
-set(_horo_viewport_scene_headers "${CMAKE_CURRENT_BINARY_DIR}/internal/editor-viewport-scene")
-foreach(header EditorViewportScene.h EditorViewportPickingView.h)
-    horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/editor/renderer/${header}"
-        "${_horo_viewport_scene_headers}/editor/renderer/${header}")
-endforeach()
-target_include_directories(HoroEditorViewportScene PUBLIC "${_horo_viewport_scene_headers}")
+include(editor/renderer/ViewportSceneTargets.cmake)
 include(editor/document/ViewportSnapshotTargets.cmake)
-
-add_library(HoroEditorViewportPickingInternal STATIC editor/document/EditorViewportPicking.cpp)
-target_compile_features(HoroEditorViewportPickingInternal PUBLIC cxx_std_20)
-target_link_libraries(HoroEditorViewportPickingInternal
-        PUBLIC HoroEngine::EditorViewportScene PRIVATE HoroEditorViewportProjectionInternal)
-set(_horo_viewport_picking_headers "${CMAKE_CURRENT_BINARY_DIR}/internal/editor-viewport-picking")
-horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/editor/document/EditorViewportPicking.h"
-    "${_horo_viewport_picking_headers}/editor/document/EditorViewportPicking.h")
-target_include_directories(HoroEditorViewportPickingInternal PUBLIC "${_horo_viewport_picking_headers}")
+include(editor/document/ViewportPickingTargets.cmake)
 
 add_library(HoroEditorViewportResources STATIC
         editor/renderer/EditorViewportResources.cpp
@@ -2850,8 +2818,10 @@ target_link_libraries(HoroEditorRenderExtraction
 include(editor/screens/workspace/assets/DropPolicyTargets.cmake)
 
 include(editor/screens/workspace/assets/ViewportPlacementTargets.cmake)
+include(editor/screens/workspace/assets/PrefabDropGeometryTargets.cmake)
 
 include(editor/xr/Targets.cmake)
+include(editor/screens/workspace/viewport/PublicationTargets.cmake)
 
 if (HORO_BUILD_EDITOR_GUI AND HORO_BUILD_RENDER_METAL)
     # Window presentation is shared by the viewport and focused native products.
@@ -2979,6 +2949,7 @@ include(editor/ui/Targets.cmake)
 
 include(editor/language/ResultTargets.cmake)
 include(editor/screens/workspace/source/NavigationTargets.cmake)
+include(editor/screens/workspace/source/SourceTabProjectionTargets.cmake)
 
 add_library(HoroEditorLanguageToolsInternal STATIC
     editor/language/LspConnection.cpp
@@ -3353,12 +3324,12 @@ if (HORO_BUILD_EDITOR_GUI)
             HoroEditorGameInspectionInternal HoroEditorGamePanelPresentationInternal HoroEditorGlobalDockAssetViewInternal
             HoroEditorWorldCompositionPresentationInternal HoroEditorAiAuthoringWidgetsInternal HoroEditorNumberParsingInternal
             HoroEditorSourceDocumentViewInternal HoroEditorUiCanvasPresentationInternal HoroEditorDecisionCanvasInternal
-            HoroEditorSourceNavigationInternal
+            HoroEditorSourceNavigationInternal HoroEditorSourceWorkspaceProjectionInternal
             HoroEditorDecisionAuthoringViewInternal HoroEditorBlackboardPresentationInternal
             HoroEditorEnvironmentQueryAuthoringInternal HoroEditorEnvironmentQuerySourceInternal
             HoroEditorSequenceDocumentViewInternal
             HoroEditorScenePersistenceValuesInternal HoroEditorSceneFileWatchInternal
-            HoroEngine::EditorSceneDocument HoroEditorXrSceneInternal
+            HoroEngine::EditorSceneDocument HoroEditorXrSceneInternal HoroEditorWorkspaceViewportPublicationInternal
             HoroEditorInputMappingPresentationInternal
             HoroEditorWorkspaceDockRoutingInternal HoroEditorViewportInteractionInternal HoroEditorInputActionsInternal
             HoroEditorTransformGizmoGeometryInternal HoroEditorTransformGizmoControllerInternal

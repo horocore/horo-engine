@@ -1,1 +1,2 @@
+Horo/Editor/PartitionedWorldSnapshot.h
 Horo/Editor/PartitionedWorldWorkspace.h

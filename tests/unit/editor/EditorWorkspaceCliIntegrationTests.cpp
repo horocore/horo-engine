@@ -1,4 +1,5 @@
 #include "EditorMcpCommandPanelTestSupport.h"
+#include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
 #include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "EditorWorkspaceController.h"
 #include "editor/core/project_model/SceneObjectPresentation.h"

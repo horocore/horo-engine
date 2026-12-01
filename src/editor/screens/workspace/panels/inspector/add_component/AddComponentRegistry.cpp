@@ -1,5 +1,8 @@
 #include "AddComponentRegistry.h"
 
+#include "Horo/Gameplay/BehaviorComponent.h"
+#include "Horo/Gameplay/BehaviorDescriptor.h"
+
 #include <algorithm>
 #include <unordered_set>
 

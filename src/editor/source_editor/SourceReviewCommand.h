@@ -2,7 +2,6 @@
 
 /** @file SourceReviewCommand.h @brief Deferred source review requests for the workspace source owner. */
 
-#include "Horo/Editor/SourceDocumentTypes.h"
 #include "Horo/Foundation/CancellationToken.h"
 
 #include <memory>
@@ -10,19 +9,12 @@
 
 namespace Horo::Editor {
     struct SourceReviewApplication;
-
-    /** @brief The exact source receipts captured when the workspace requested undo. */
-    struct SourceReviewUndoRequest final {
-        SourceEditBatch edits;
-        SourceDocumentSnapshot draft;
-        std::shared_ptr<const SourceFileReviewBatch> fileGroup;
-        SourceDocumentSnapshot rename;
-        SourceDocumentSnapshot deletion;
-    };
+    struct SourceReviewUndoRequest;
 
     /** @brief One deferred review transaction and the lifetime of the requesting workspace. */
     struct SourceReviewCommand final {
-        std::variant<std::monostate, std::shared_ptr<const SourceReviewApplication>, SourceReviewUndoRequest> request;
+        std::variant<std::monostate, std::shared_ptr<const SourceReviewApplication>, std::shared_ptr<const SourceReviewUndoRequest>>
+            request;
         CancellationToken lifetime;
     };
 }  // namespace Horo::Editor

@@ -3,7 +3,7 @@
  * @brief Inert menu contributions over canonical scene components and project behavior identities.
  */
 #include "Horo/Foundation/Result.h"
-#include "Horo/Gameplay/BehaviorTypes.h"
+#include "Horo/Gameplay/BehaviorTypeId.h"
 #include "editor/core/document/SceneComponentType.h"
 
 #include <array>
@@ -15,6 +15,11 @@
 #include <string_view>
 #include <variant>
 #include <vector>
+
+namespace Horo::Gameplay {
+    struct BehaviorComponent;
+    struct BehaviorDescriptor;
+}
 
 namespace Horo::Editor {
     /** @brief Stable grouping independent of translated labels. */

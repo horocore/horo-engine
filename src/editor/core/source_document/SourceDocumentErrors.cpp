@@ -1,4 +1,4 @@
-#include "Horo/Editor/SourceDocumentTypes.h"
+#include "Horo/Editor/SourceDocumentErrors.h"
 
 namespace Horo::Editor {
     namespace {

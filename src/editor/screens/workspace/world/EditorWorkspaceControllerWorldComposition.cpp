@@ -125,6 +125,12 @@ namespace Horo::Editor {
         return Result<void>::Success();
     }
 
+    /** @copydoc EditorWorkspaceController::OpenWorldCompositionSourceFromBrowser */
+    Result<void> EditorWorkspaceController::OpenWorldCompositionSourceFromBrowser(const std::string_view relativePath) {
+        const auto current = WorldDocuments().Snapshot();
+        return OpenWorldCompositionSource(relativePath, current.HasValue() ? std::optional{current.Value()->fence} : std::nullopt);
+    }
+
     /** @copydoc EditorWorkspaceController::ProcessWorldCompositionCommand */
     bool EditorWorkspaceController::ProcessWorldCompositionCommand(const EditorWorkspaceViewCommandData &command) {
         if (command.command == EditorWorkspaceViewCommand::OpenWorldCompositionSource) {

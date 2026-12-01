@@ -9,6 +9,7 @@
 
 #include <imgui.h>
 #include <memory>
+#include <optional>
 
 namespace Horo::Editor {
     class InspectorContributionView;
@@ -51,6 +52,11 @@ namespace Horo::Editor {
 
         void DrawPanel(const ImVec2 &pos, const ImVec2 &size, const EditorWorkspaceViewModel &vm, EditorWorkspaceViewCommandData &cmd,
                        const EditorGuiContext &ctx) override;
+
+        /** @brief Consumes the exact Navigation gesture emitted by the current panel draw.
+         * @return The owned request if this frame emitted one that has not been consumed.
+         */
+        [[nodiscard]] std::optional<NavigationInspectorRequest> TakeNavigationInspectorRequest();
 
     private:
         void DrawSelection(const EditorWorkspaceViewModel &viewModel, std::span<const SceneSource::SceneObjectId> selectedObjects,
@@ -105,6 +111,14 @@ namespace Horo::Editor {
         std::optional<PrefabHierarchyTarget> m_prefabPresentedTarget;
         const PrefabHierarchyEntry *m_prefabEntry{}; /**< Borrowed only while m_prefabPresentation pins this exact cache. */
         NavigationInspectorSession m_navigationSession;
+
+        /** @brief Keeps a losing command from carrying a staged request into another frame or context. */
+        struct StagedNavigationRequest final {
+            ImGuiContext *context;
+            int frame;
+            NavigationInspectorRequest request;
+        };
+        std::optional<StagedNavigationRequest> m_navigationRequest;
         PhysicsInspectorSession m_physicsSession;
         bool m_physicsInputError{};
         int m_activeTab{0};

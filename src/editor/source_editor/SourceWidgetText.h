@@ -3,7 +3,7 @@
 /** @file SourceWidgetText.h
  * @brief Private conversion between exact authored bytes and the widget's LF presentation mirror.
  */
-#include "Horo/Editor/SourceDocumentTypes.h"
+#include "Horo/Editor/SourceDocumentSnapshot.h"
 
 namespace Horo::Editor::SourceWidgetText {
     /** @brief Scalar-aligned unchanged prefix/suffix lengths in two LF mirrors. */

@@ -14,6 +14,7 @@
 #include <cstring>
 #include <limits>
 #include <span>
+#include <utility>
 
 namespace Horo::Editor {
     namespace {
@@ -333,11 +334,31 @@ namespace Horo::Editor {
         }
     }  // namespace
 
+    /** @brief Holds the pending frame result alongside the inspector in one view allocation. */
+    struct UiCanvasDocumentView::PresentationState final {
+        UiCanvasInspectorPanel inspector;
+        std::optional<UiCanvasWorkspaceAction> action;
+    };
+
     /** @copydoc UiCanvasDocumentView::UiCanvasDocumentView */
     UiCanvasDocumentView::UiCanvasDocumentView(const EditorGuiContext &context)
-        : m_context(context), m_inspector(std::make_unique<UiCanvasInspectorPanel>()) {}
+        : m_context(context), m_presentation(std::make_unique<PresentationState>()) {}
 
     UiCanvasDocumentView::~UiCanvasDocumentView() = default;
+
+    /** @copydoc UiCanvasDocumentView::StageWorkspaceAction */
+    void UiCanvasDocumentView::StageWorkspaceAction(UiCanvasWorkspaceAction &&action) const {
+        m_presentation->action.emplace(std::move(action));
+    }
+
+    /** @copydoc UiCanvasDocumentView::TakeWorkspaceAction */
+    UiCanvasWorkspaceAction UiCanvasDocumentView::TakeWorkspaceAction() {
+        if (!m_presentation->action)
+            return {};
+        auto action = std::move(*m_presentation->action);
+        m_presentation->action.reset();
+        return action;
+    }
 
     /** @copydoc UiCanvasDocumentView::CancelGesture */
     void UiCanvasDocumentView::CancelGesture() const noexcept {
@@ -347,7 +368,8 @@ namespace Horo::Editor {
     /** @copydoc UiCanvasDocumentView::Reset */
     void UiCanvasDocumentView::Reset() const noexcept {
         CancelGesture();
-        m_inspector->Clear();
+        m_presentation->inspector.Clear();
+        m_presentation->action.reset();
     }
 
     /** @copydoc UiCanvasDocumentView::HandlePress */
@@ -502,18 +524,18 @@ namespace Horo::Editor {
             DrawHierarchy(m_context, *document, outCommand);
             ImGui::TableNextColumn();
             if (ImGui::BeginChild("ui_inspector"))
-                m_inspector->Draw(*document, m_context, outCommand);
+                m_presentation->inspector.Draw(*document, m_context, outCommand);
             ImGui::EndChild();
             ImGui::EndTable();
         } else {
             DrawHierarchy(m_context, *document, outCommand, ImGui::GetContentRegionAvail().y * 0.35F);
             if (ImGui::BeginChild("ui_inspector"))
-                m_inspector->Draw(*document, m_context, outCommand);
+                m_presentation->inspector.Draw(*document, m_context, outCommand);
             ImGui::EndChild();
         }
         ImGui::PopID();
         if (problemProperty.IsValid() && outCommand.kind == UiCanvasActionKind::Select && outCommand.element == problemElement)
-            m_inspector->QueueStyleProblemFocus(*document, problemElement, problemProperty);
+            m_presentation->inspector.QueueStyleProblemFocus(*document, problemElement, problemProperty);
         if (outCommand.kind != UiCanvasActionKind::None) {
             outCommand.document = document->identity.instance;
             outCommand.state = document->state;

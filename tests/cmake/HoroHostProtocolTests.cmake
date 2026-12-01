@@ -31,6 +31,16 @@ target_include_directories(HoroCliHostLifecycleTests PRIVATE "${PROJECT_SOURCE_D
 target_link_libraries(HoroCliHostLifecycleTests PRIVATE HoroEngine::CliHost Threads::Threads nlohmann_json::nlohmann_json)
 horo_register_catch_test(HoroCliHostLifecycleTests LABELS "unit;cli;headless;ci-windows;sonar-coverage")
 
+add_executable(HoroWorkspaceLiveProtocolTests unit/editor/WorkspaceLiveProtocolTests.cpp)
+target_link_libraries(HoroWorkspaceLiveProtocolTests PRIVATE HoroWorkspaceLiveProtocolInternal nlohmann_json::nlohmann_json)
+horo_register_catch_test(HoroWorkspaceLiveProtocolTests LABELS "unit;mcp;headless;ci-windows"
+    WINDOWS_FOCUSED_OWNER HoroWorkspaceLiveProtocolTests)
+
+add_executable(HoroWorkspaceLiveCliTests unit/cli/WorkspaceLiveCliTests.cpp)
+target_link_libraries(HoroWorkspaceLiveCliTests PRIVATE HoroWorkspaceLiveCliInternal)
+horo_register_catch_test(HoroWorkspaceLiveCliTests LABELS "unit;cli;headless;ci-windows"
+    WINDOWS_FOCUSED_OWNER HoroWorkspaceLiveCliTests)
+
 add_executable(HoroMcpSessionTests
         unit/mcp/McpSessionTests.cpp
         unit/mcp/McpLocalTransportTests.cpp

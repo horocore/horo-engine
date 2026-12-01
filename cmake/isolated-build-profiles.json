@@ -29,6 +29,14 @@
     "description": "Configure viewport transform mathematics, projection, capture, and navigation without the GUI"
   },
   {
+    "name": "editor-viewport-scene",
+    "flag": "HORO_EDITOR_VIEWPORT_SCENE_ONLY",
+    "configure": "HoroEditorViewportSceneBuild.cmake",
+    "target": "HoroEditorViewportSceneChecks",
+    "impact_owners": ["HoroEditorViewportScene", "HoroEditorViewportSnapshotInternal", "HoroEditorViewportPickingInternal", "HoroEditorAssetViewportPlacementInternal"],
+    "description": "Configure the viewport scene, picking and placement without the Editor or a render backend"
+  },
+  {
     "name": "editor-viewport-presentation",
     "flag": "HORO_EDITOR_VIEWPORT_PRESENTATION_ONLY",
     "configure": "HoroEditorViewportPresentationBuild.cmake",
@@ -178,7 +186,7 @@
     "flag": "HORO_EDITOR_WORLD_COMPOSITION_ONLY",
     "configure": "HoroEditorWorldCompositionBuild.cmake",
     "target": "HoroEditorWorldCompositionPresentationInternal",
-    "impact_owners": ["HoroEditorWorldLayerPresentationInternal", "HoroEditorWorldSourceGeometry", "HoroEditorWorldSourceViewportInternal"],
+    "impact_owners": ["HoroEditorWorldBrowserInternal", "HoroEditorWorldLayerPresentationInternal", "HoroEditorWorldSourceGeometry", "HoroEditorWorldSourceViewportInternal"],
     "description": "Configure World Composition, World Layers, and standalone streaming source geometry and viewport tools"
   },
   {
@@ -222,7 +230,7 @@
     "flag": "HORO_HOST_PROTOCOLS_ONLY",
     "configure": "HoroHostProtocolBuild.cmake",
     "target": "HoroHostProtocols",
-    "description": "Configure only the CLI and MCP protocol libraries"
+    "description": "Configure the CLI and MCP protocol libraries and the live Workspace terminal adapter"
   },
   {
     "name": "render-graph",

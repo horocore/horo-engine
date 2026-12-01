@@ -29,10 +29,30 @@ namespace Horo::Platform {
     class IProjectReadFiles;
 }
 
+namespace Horo::PCG {
+    class IPCGGraphSourceMigrator;
+}
+
 namespace Horo::Editor {
+    struct DiagnosticSourceRequest;
     class PartitionedWorldWorkspace;
+    struct PCGEditorCatalog;
+    struct PCGPreviewInputs;
+    struct SourceOpenResult;
     struct WorldStreamingPreviewRuntimePolicy;
     class WorldStreamingPreviewHost;
+
+    /** @brief Host presentation adapter for one already-validated source-open result. */
+    using SourceOpenNavigator = std::function<bool(const SourceOpenResult &)>;
+    /** @brief Platform navigation capability for one validated diagnostic source location. */
+    using DiagnosticSourceNavigator = std::function<bool(const DiagnosticSourceRequest &)>;
+
+    /** @brief Explicit procedural source catalog, optional migrator and detached preview inputs. */
+    struct EditorWorkspaceProceduralServices {
+        const PCG::IPCGGraphSourceMigrator *migrator{};
+        std::shared_ptr<const PCGEditorCatalog> catalog;
+        const PCGPreviewInputs *previewInputs{}; /**< Borrowed until the workspace copies the recipe during construction. */
+    };
 
     /** @brief Host asset catalog inputs; the registry and importer publisher outlive the workspace. */
     struct EditorWorkspaceAssetServices {

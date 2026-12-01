@@ -1,4 +1,6 @@
 #include "Horo/Editor/SourceFileOpenService.h"
+#include "editor/screens/workspace/viewport/EditorWorkspaceViewportPublication.h"
+#include "Horo/Editor/WorkspacePanelHost.h"
 #include "Horo/Editor/DocumentRecoveryService.h"
 #include "Horo/Assets/AssetRegistrySnapshot.h"
 #include "Horo/Assets/AssetSourcePublication.h"
@@ -25,7 +27,7 @@ namespace Horo::Editor {
             return entry->HasPresentation() && entry->Instance() == opened.identity.instance;
         });
             existing != m_prefabDocuments.end()) {
-            static_cast<void>(m_viewModel->workspacePanelHost.FocusDocument(opened.identity.instance));
+            static_cast<void>(m_workspacePanelHost->FocusDocument(opened.identity.instance));
             return;
         }
         const auto fail = [&](const Error &error) {
@@ -54,7 +56,7 @@ namespace Horo::Editor {
             }
             if (!source.Snapshot().externalConflict) {
                 auto identity = opened.identity;
-                if (auto tab = m_viewModel->workspacePanelHost.OpenDocument(opened.identity.key); tab.HasError()) {
+                if (auto tab = m_workspacePanelHost->OpenDocument(opened.identity.key); tab.HasError()) {
                     fail(tab.ErrorValue());
                     return;
                 }
@@ -76,7 +78,7 @@ namespace Horo::Editor {
         }
         // Reserve before publishing the tab so an allocation cannot strand an unowned persistent surface.
         m_prefabDocuments.reserve(m_prefabDocuments.size() + 1);
-        if (auto tab = m_viewModel->workspacePanelHost.OpenDocument(opened.identity.key); tab.HasError()) {
+        if (auto tab = m_workspacePanelHost->OpenDocument(opened.identity.key); tab.HasError()) {
             fail(tab.ErrorValue());
             return;
         }
@@ -89,7 +91,7 @@ namespace Horo::Editor {
         const auto snapshot = document.Snapshot();
         m_prefabStageAttemptRevision = snapshot.fence.revision;
         m_prefabStageExtractedRevision = 0;
-        m_prefabViewportScene = {};
+        m_viewportPublication->prefabScene = {};
         AdvanceViewportSceneRevision();
         auto limits = PrefabLimits();
         if (limits.HasError()) {
@@ -144,14 +146,14 @@ namespace Horo::Editor {
         const auto snapshot = document.Snapshot();
         if (m_prefabStageExtractedRevision == snapshot.previewRevision)
             return;
-        auto extracted =
-            ExtractEditorViewportScene(*document.StageView(), {snapshot.fence.revision}, m_viewModel->viewportCamera, m_primitiveMeshCache);
+        auto extracted = ExtractEditorViewportScene(*document.StageView(), {snapshot.fence.revision}, m_viewModel->viewportCamera,
+                                                    m_viewportPublication->primitiveMeshes);
         if (extracted.HasError()) {
             document.ReleaseStage();
             m_viewModel->prefabDocumentError = extracted.ErrorValue();
             return;
         }
-        m_prefabViewportScene = std::move(extracted).Value();
+        m_viewportPublication->prefabScene = std::move(extracted).Value();
         m_prefabStageExtractedRevision = snapshot.previewRevision;
         AdvanceViewportSceneRevision();
     }
@@ -179,7 +181,7 @@ namespace Horo::Editor {
         RefreshGuard guard(m_prefabRefreshing);
         ReconcilePrefabApplyHistory();
 
-        const auto active = m_viewModel->workspacePanelHost.ActiveDocument();
+        const auto active = m_viewModel->ActiveDocument();
         auto found = std::ranges::find_if(m_prefabDocuments, [active](const auto &entry) {
             return entry->HasPresentation() && entry->Instance() == active;
         });
@@ -188,7 +190,7 @@ namespace Horo::Editor {
             if (entry->Snapshot().identity.instance != next)
                 entry->ReleaseStage();
         if (next != m_activePrefabDocument) {
-            m_prefabViewportScene = {};
+            m_viewportPublication->prefabScene = {};
             m_activePrefabDocument = next;
             m_prefabStageAttemptRevision = 0;
             m_prefabStageExtractedRevision = 0;
@@ -209,7 +211,7 @@ namespace Horo::Editor {
             if (!entry->HasPresentation())
                 continue;
             auto snapshot = entry->Snapshot();
-            static_cast<void>(m_viewModel->workspacePanelHost.SetDocumentDirty(snapshot.identity.instance, snapshot.dirty));
+            static_cast<void>(m_workspacePanelHost->SetDocumentDirty(snapshot.identity.instance, snapshot.dirty));
             m_viewModel->prefabDocuments.push_back(std::move(snapshot));
         }
     }
@@ -231,14 +233,14 @@ namespace Horo::Editor {
                 return discarded;
         }
         if (!discard && (*found)->HasApplyHistory()) {
-            auto closedTab = m_viewModel->workspacePanelHost.CloseDocument(instance);
+            auto closedTab = m_workspacePanelHost->CloseDocument(instance);
             if (closedTab.HasValue())
                 (*found)->SuspendPresentation();
             return closedTab;
         }
         if (auto closed = (*found)->Close(snapshot.fence, discard); closed.HasError())
             return closed;
-        auto closedTab = m_viewModel->workspacePanelHost.CloseDocument(instance, WorkspaceDocumentClosePolicy::DiscardChanges);
+        auto closedTab = m_workspacePanelHost->CloseDocument(instance, WorkspaceDocumentClosePolicy::DiscardChanges);
         m_prefabDocuments.erase(found);
         return closedTab;
     }
@@ -422,7 +424,7 @@ namespace Horo::Editor {
         if (m_activePrefabDocument == instance) {
             m_prefabStagePending = !snapshot.externalConflict && (*owner)->HasStage();
             m_prefabStageExtractedRevision = 0;
-            m_prefabViewportScene = {};
+            m_viewportPublication->prefabScene = {};
             AdvanceViewportSceneRevision();
             if (!snapshot.externalConflict)
                 m_prefabStageAttemptRevision = 0;
@@ -635,7 +637,7 @@ namespace Horo::Editor {
         }
         ReconcilePrefabApplyHistory();
         m_activePrefabDocument.reset();
-        m_prefabViewportScene = {};
+        m_viewportPublication->prefabScene = {};
         m_viewModel->prefabDocuments.clear();
         AdvanceViewportSceneRevision();
         return Result<void>::Success();

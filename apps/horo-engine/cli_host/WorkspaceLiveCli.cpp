@@ -1,8 +1,8 @@
 #include "WorkspaceLiveCli.h"
 
 #include "Horo/Cli/CliErrors.h"
+#include "WorkspaceLiveClientProtocol.h"
 #include "WorkspaceLivePipe.h"
-#include "WorkspaceLiveProtocol.h"
 
 #include <algorithm>
 #include <chrono>

@@ -2,22 +2,12 @@
 
 /** @file SourceLanguageRequest.h @brief Language request identity and correlated source evidence. */
 
-#include "Horo/Editor/SourceDocumentTypes.h"
+#include "Horo/Editor/SourceDocumentSnapshot.h"
+#include "Horo/Editor/SourceLanguageRequestKind.h"
 
 #include <cstdint>
 
 namespace Horo::Editor {
-    /** @brief Language work admitted by the workspace, independent of the transport. */
-    enum class SourceLanguageRequestKind : std::uint8_t {
-        Diagnostics,
-        Completion,
-        Hover,
-        Definition,
-        References,
-        Symbols,
-        CodeActions
-    };
-
     /** @brief The correlation key scoped to one transport incarnation. Neither field is persisted. */
     struct SourceLanguageRequestId final {
         std::uint64_t session{};

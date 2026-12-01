@@ -5,13 +5,13 @@
 #include "Horo/Scene/PrefabComponentProjection.h"
 #include "Horo/Scene/ScenePrefabProjectionModel.h"
 #include "editor/core/prefab/hierarchy/PrefabHierarchyProjection.h"
+#include "editor/core/workspace/NavigationInspectorRequest.h"
 #include "editor/document/RuntimeSceneConversion.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/prefab/workspace/EditorWorkspacePrefabHierarchyState.h"
 #include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
 #include "editor/gameplay/EditorPlaySessionController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
-#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 
 #include <algorithm>
 #include <array>
@@ -278,10 +278,9 @@ namespace Horo::Editor {
     }
 
     /** @copydoc EditorWorkspaceController::ApplyNavigationInspectorCommand */
-    void EditorWorkspaceController::ApplyNavigationInspectorCommand(const EditorWorkspaceViewCommandData &command) {
-        if (!command.navigationPayload || std::this_thread::get_id() != m_physicsOwnerThread)
+    void EditorWorkspaceController::ApplyNavigationInspectorCommand(const NavigationInspectorRequest &request) {
+        if (std::this_thread::get_id() != m_physicsOwnerThread)
             return;
-        const auto &request = *command.navigationPayload;
         const auto reject = [this](SceneTransactionFailure failure) {
             m_viewModel->navigationEditError = MakeError(SceneTransactionError(failure)).message;
         };

@@ -1,8 +1,10 @@
 #include "Horo/Assets/AssetRegistrySnapshot.h"
+#include "Horo/Editor/WorkspacePanelHost.h"
 #include "Horo/Editor/SourceFileOpenService.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "Horo/Editor/WorkspaceDocumentTab.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "PCGWorkspace.h"
 #include "PCGWorkspaceState.h"
@@ -55,10 +57,10 @@ namespace Horo::Editor {
         const auto &snapshot = document.Value();
         if (snapshot.identity.instance != opened.identity.instance) {
             static_cast<void>(m_documentRegistry.Close(opened.identity.instance));
-            static_cast<void>(m_viewModel->workspacePanelHost.FocusDocument(snapshot.identity.instance));
+            static_cast<void>(m_workspacePanelHost->FocusDocument(snapshot.identity.instance));
             return;
         }
-        if (const auto tab = m_viewModel->workspacePanelHost.OpenDocument(snapshot.identity.key); tab.HasError()) {
+        if (const auto tab = m_workspacePanelHost->OpenDocument(snapshot.identity.key); tab.HasError()) {
             if (opened.disposition == DocumentOpenDisposition::Opened) {
                 static_cast<void>(m_pcg->documents.Close(opened.identity.instance, true));
                 static_cast<void>(m_documentRegistry.Close(opened.identity.instance));
@@ -74,7 +76,7 @@ namespace Horo::Editor {
         const auto snapshot = m_pcg->documents.Snapshot(instance);
         if (snapshot.HasError())
             return;
-        static_cast<void>(m_viewModel->workspacePanelHost.SetDocumentDirty(instance, snapshot.Value().dirty));
+        static_cast<void>(m_workspacePanelHost->SetDocumentDirty(instance, snapshot.Value().dirty));
         auto &documents = m_viewModel->pcgDocuments;
         auto found = std::ranges::find(documents, instance, [](const auto &entry) {
             return entry.snapshot.identity.instance;
@@ -114,7 +116,7 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::ClosePCGDocument */
     Result<void> EditorWorkspaceController::ClosePCGDocument(DocumentInstanceId instance, bool discardDirty) {
-        if (const auto tabs = m_viewModel->workspacePanelHost.DocumentTabs();
+        if (const auto tabs = m_viewModel->DocumentTabs();
             std::ranges::none_of(tabs, [instance](const WorkspaceDocumentTab &tab) {
             return tab.identity.instance == instance;
         }))
@@ -125,7 +127,7 @@ namespace Horo::Editor {
         std::erase_if(m_viewModel->pcgDocuments, [instance](const auto &entry) {
             return entry.snapshot.identity.instance == instance;
         });
-        return m_viewModel->workspacePanelHost.CloseDocument(instance, WorkspaceDocumentClosePolicy::DiscardChanges);
+        return m_workspacePanelHost->CloseDocument(instance, WorkspaceDocumentClosePolicy::DiscardChanges);
     }
 
     /** @copydoc EditorWorkspaceController::HasDirtyPCGDocuments */
@@ -208,7 +210,7 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::HasActivePCGDocument */
     bool EditorWorkspaceController::HasActivePCGDocument() const noexcept {
-        const auto active = m_viewModel->workspacePanelHost.ActiveDocument();
+        const auto active = m_viewModel->ActiveDocument();
         return std::ranges::any_of(m_viewModel->pcgDocuments, [active](const auto &entry) {
             return active == entry.snapshot.identity.instance;
         });
@@ -220,7 +222,7 @@ namespace Horo::Editor {
         if (command.command != UndoScene && command.command != RedoScene && command.command != SaveScene &&
             command.command != DeleteSelectedObjects)
             return false;
-        const auto active = m_viewModel->workspacePanelHost.ActiveDocument();
+        const auto active = m_viewModel->ActiveDocument();
         const auto found = std::ranges::find_if(m_viewModel->pcgDocuments, [active](const auto &entry) {
             return active == entry.snapshot.identity.instance;
         });
@@ -250,7 +252,7 @@ namespace Horo::Editor {
             return Result<void>::Failure(current.ErrorValue());
         const auto &snapshot = current.Value();
         const auto &fence = request.fence;
-        if (m_viewModel->workspacePanelHost.ActiveDocument() != instance || snapshot.session != fence.session ||
+        if (m_viewModel->ActiveDocument() != instance || snapshot.session != fence.session ||
             snapshot.revision != fence.expectedRevision || snapshot.catalogRevision != fence.catalogRevision)
             return Result<void>::Failure(MakeError(PCGDocumentError(Stale)));
         if (fence.cancellation.IsCancellationRequested())

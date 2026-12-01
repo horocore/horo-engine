@@ -1,15 +1,27 @@
 #include "SourceReviewApplication.h"
 
-#include "Horo/Foundation/Platform.h"
 #include "Horo/Editor/ProjectMutation.h"
+#include "Horo/Editor/SourceDocumentErrors.h"
 #include "Horo/Editor/SourceFileOpenService.h"
 #include "Horo/Editor/WorkspacePanelHost.h"
+#include "Horo/Foundation/Platform.h"
 #include "SourceReviewHistory.h"
 
 #include <algorithm>
 #include <chrono>
+#include <new>
+#include <utility>
 
 namespace Horo::Editor {
+    /** @brief Immutable receipts captured when the workspace requested undo. */
+    struct SourceReviewUndoRequest final {
+        SourceEditBatch edits;
+        SourceDocumentSnapshot draft;
+        std::shared_ptr<const SourceFileReviewBatch> fileGroup;
+        SourceDocumentSnapshot rename;
+        SourceDocumentSnapshot deletion;
+    };
+
     namespace {
         using Feedback = Proposals::SourceTransactionFeedback;
 
@@ -463,12 +475,17 @@ namespace Horo::Editor {
     bool SourceReviewTransactions::QueueUndo(const CancellationToken &lifetime, SourceReviewCommand &command) const {
         if (!std::holds_alternative<std::monostate>(command.request) || !Status().canUndo || lifetime.IsCancellationRequested())
             return false;
-        command = {SourceReviewUndoRequest{.edits = batch_,
-                                           .draft = draft_,
-                                           .fileGroup = fileGroup_,
-                                           .rename = renamed_,
-                                           .deletion = deleted_ ? deleted_->source : SourceDocumentSnapshot{}},
-                   lifetime};
+        try {
+            auto receipt = std::make_shared<const SourceReviewUndoRequest>(
+                SourceReviewUndoRequest{.edits = batch_,
+                                        .draft = draft_,
+                                        .fileGroup = fileGroup_,
+                                        .rename = renamed_,
+                                        .deletion = deleted_ ? deleted_->source : SourceDocumentSnapshot{}});
+            command = {std::move(receipt), lifetime};
+        } catch (const std::bad_alloc &) {
+            return false;
+        }
         return true;
     }
 
@@ -480,24 +497,25 @@ namespace Horo::Editor {
             Start(*apply, jobs, root, files, command.lifetime);
             return true;
         }
-        const auto *undo = std::get_if<SourceReviewUndoRequest>(&command.request);
-        if (!undo)
+        const auto *request = std::get_if<std::shared_ptr<const SourceReviewUndoRequest>>(&command.request);
+        if (!request || !*request)
             return false;
         if (preparing_)
             return true;
-        if (const auto &group = undo->fileGroup) {
+        const auto &undo = **request;
+        if (const auto &group = undo.fileGroup) {
             if (group->renames.empty() && !group->deletions)
                 UndoDraftGroup(group, open, command.lifetime);
             else
                 StartGroupRestore(group, jobs, root, files, command.lifetime);
-        } else if (undo->draft.Revision())
-            UndoDraft(undo->draft, open, command.lifetime);
-        else if (undo->rename.Revision())
-            StartRenameRestore(undo->rename, jobs, root, files, command.lifetime);
-        else if (undo->deletion.Revision())
-            UndoDelete(undo->deletion, open, files, mutations, command.lifetime);
+        } else if (undo.draft.Revision())
+            UndoDraft(undo.draft, open, command.lifetime);
+        else if (undo.rename.Revision())
+            StartRenameRestore(undo.rename, jobs, root, files, command.lifetime);
+        else if (undo.deletion.Revision())
+            UndoDelete(undo.deletion, open, files, mutations, command.lifetime);
         else
-            Undo(undo->edits, documents, command.lifetime);
+            Undo(undo.edits, documents, command.lifetime);
         return true;
     }
 

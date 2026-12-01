@@ -10,7 +10,7 @@ add_library(HoroEditorSourceWidgetInternal STATIC
 target_compile_features(HoroEditorSourceWidgetInternal PUBLIC cxx_std_20)
 target_link_libraries(HoroEditorSourceWidgetInternal
     PUBLIC HoroEditorSourcePresentationInternal HoroEditorPresentationContracts
-        HoroEngine::EditorSourceDocuments HoroEngine::EditorWorkspaceLayout
+        HoroEngine::EditorSourceDocuments HoroEngine::WorkspaceCommandContracts
     PRIVATE HoroEditorInputActionsInternal HoroEditorLanguageResultInternal HoroEngine::EditorChangeProposals HoroEngine::EditorDesignSystem
         HoroEngine::EditorLocalization HoroEngine::EditorSettings HoroEngine::EditorSettingsStore
         HoroEngine::Foundation HoroThirdParty::ImGui HoroThirdParty::Zep)

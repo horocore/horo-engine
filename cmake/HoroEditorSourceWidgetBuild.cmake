@@ -9,7 +9,6 @@ horo_add_isolated_sources(
     cmake/EditorWidgetContracts.cmake
     editor/core/workspace/CommandContractTargets.cmake
     editor/core/workspace/PresentationTargets.cmake
-    editor/core/workspace/LayoutTargets.cmake
     editor/core/source_document/Targets.cmake
     editor/core/proposals/Targets.cmake
     editor/language/ResultTargets.cmake
@@ -23,7 +22,7 @@ set(source_widget_dependencies
     HoroEditorSourcePresentationInternal HoroEditorSourceLexingInternal HoroEditorLanguageResultInternal
     HoroEditorSourceDocuments HoroEditorSourceSnapshots HoroEditorChangeProposals HoroEditorSequenceTimelineModel HoroCinematicSequenceAsset
     HoroEditorSourceInteraction
-    HoroWorkspaceCommandContracts HoroEditorWorkspaceLayout HoroEditorWorkspaceLayoutModel HoroEditorPresentationContracts
+    HoroWorkspaceCommandContracts HoroEditorPresentationContracts
     HoroEditorWorkspacePanelContract HoroEditorGuiContext HoroAssetIdentity HoroEditorDataBus
     HoroEditorDesignSystem HoroEditorUiLayout HoroEditorTheme HoroEditorIcons
     HoroEditorControlMetadataInternal HoroEditorGuiLiveApi HoroUiAccessibilityTypes

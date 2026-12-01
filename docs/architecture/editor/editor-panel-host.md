@@ -38,6 +38,14 @@ The workspace controller owns one presentation model for the lifetime of the
 workspace. Readers include `EditorWorkspaceViewModel.h` where they access the
 borrowed projection. The controller declaration uses a forward declaration
 so operations that only use the controller avoid its presentation dependencies.
+The controller composes a `WorkspacePanelHost` with the model's
+`WorkspacePanelPresentation` and the session's document identity registry.
+The host updates layout, tab order, dirty flags and focus in place on the
+workspace thread. A presentation copy owns its layout and tab values and can
+outlive the host. Use `EditorWorkspaceViewModel::ActiveDocument()` to check
+focus. Code that reads tabs includes `WorkspaceDocumentTab.h` and takes a fresh
+span through `DocumentTabs()` after host mutations. Include `WorkspaceLayout.h`
+where the dock tree is inspected through `Layout()`.
 Command producers such as asset drag and drop and source review include
 `EditorWorkspaceViewCommandData.h` for their typed requests. A declaration
 that only receives or returns a command can forward-declare the command type.
@@ -73,8 +81,11 @@ state. Presentation features that validate an authored value include its
 validation contract directly.
 The workspace controller and view declarations borrow the frame command by
 reference. Frame producers and command handlers include its definition in
-their implementation files. Source language actions and Environment Query
-actions also have typed feature headers for consumers of just those requests.
+their implementation files. Source language actions use typed feature request
+headers. Environment Query creation and editing requests carry detached
+settings from `Horo/AI/EnvironmentQueryAuthoringValues.h` and property values
+from `Horo/AI/EnvironmentQueryValues.h`. The authoring and composition owners
+validate the schema and install the source factory.
 `HoroEditorEnvironmentQueryAuthoringInternal` draws authoring and recovery
 controls from the current query publication. The workspace owns preview
 execution, cancellation and admission of the returned edit request.
@@ -111,7 +122,10 @@ dependency directly.
 AI document actions derived from a view snapshot use
 `WorkspaceAiDocumentCommands.h`. The presentation model carries source code
 action intent through `SourceCodeActionIntent.h`.
-Physics Inspector drafts use the detached request in `PhysicsInspectorRequest.h`.
+Physics Inspector drafts produce an owned `PhysicsInspectorRequest.h` payload
+after explicit Apply. A copied command owns independent authored draft values.
+Collider selection and transforms travel through `ColliderViewportRequest.h`
+using the IDs and transforms in `ColliderEditTypes.h`.
 `HoroEditorInspectorComponentViewInternal` draws built-in Scene, Audio and
 Character fields from component drafts. The panel stages their edits through
 the Inspector session. `HoroEditorNavigationInspectorPresentationInternal`
@@ -175,8 +189,9 @@ The view owns its drafts and cached rows and returns at most one action with the
 displayed revision. The tab sends that action through the existing workspace
 route. The view and layer outliner consume the portable document fences and
 browser rows in `Horo/Editor/WorldDocumentTypes.h`. The tab pins the canonical
-layer publication while drawing. Code that edits or queries the world owner
-includes `Horo/Editor/PartitionedWorldWorkspace.h`. Settings and contributed Settings pages draw through
+layer publication from `Horo/Editor/PartitionedWorldSnapshot.h` while drawing.
+Code that edits or queries the world owner includes
+`Horo/Editor/PartitionedWorldWorkspace.h`. Settings and contributed Settings pages draw through
 `HoroEditorSettingsPresentationInternal`, which uses the existing modal host
 for interaction ownership.
 `HoroEditorAssetBrowserInteractionInternal` owns path checks, popup drafts and
@@ -289,8 +304,17 @@ See [Editor Modal Host](./editor-modal-host.md).
 
 The implemented workspace uses `WorkspacePanelHost` and a validated
 `WorkspaceLayout` tree containing `SplitNode`, `TabStackNode`, and `PanelNode`
-values. `HoroEngine::EditorWorkspaceLayoutModel` owns the tree, activity bar
-order, and workspace events. The headless dock router links that model.
+values. `HoroEngine::EditorWorkspaceLayoutModel` owns the tree, default panel
+presentation, activity bar order, and workspace events. Slot coordinates come
+from `ActivityBarSlot.h` in the workspace command contract. The layout model
+includes the same coordinates and obtains panel identities from `WorkspacePanelId.h`.
+The headless dock router links that model. The workspace presentation owns the
+dock state in its existing storage and exposes it to dock readers through
+`DockLayout()`. Presentation copies retain independent placements and rail order.
+Source widgets consume `WorkspaceDocumentTab.h`
+through `HoroEngine::WorkspaceCommandContracts` to retire views as tabs close.
+The same contract target supplies `WorkspaceDocumentErrors.h` to Prefab
+documents and viewport presenters that report dirty or missing tabs.
 Dock events and commands share `WorkspacePanelDropKind`. Host callers can
 continue to spell it `WorkspacePanelHost::DropKind`.
 `HoroEngine::EditorWorkspaceLayout` owns the panel host and layout persistence,
@@ -303,8 +327,8 @@ commands for tab activation, panel docking, activity-bar reordering, and seam
 resizing. `WorkspaceDockArea` remains placement metadata and a command boundary;
 it is not the authoritative layout representation.
 
-The central document strip renders `WorkspacePanelHost::DocumentTabs()` in its
-host-owned order. Source, sequence and navigation instances share focus, close and
+The central document strip renders `WorkspacePanelPresentation::DocumentTabs()`
+in host-owned order. Source, sequence and navigation instances share focus, close and
 move commands rather than keeping per-kind tab lists in the view. Viewport stays
 pinned; Game continues to be composed by the Play lifecycle. Moving a document
 updates the persisted open-key order without changing its instance, owner, dirty
@@ -1042,10 +1066,10 @@ play transitions discard the transient preview. Hidden, disabled, generated or
 locked contributors cannot grant edit
 permission; an explicit body's inherited lock also protects its contributors.
 
-The additive `PhysicsInspector.h` collider contracts keep the existing owner and
-callers intact; no persisted schema or public-header ownership migration is needed.
-Existing Inspector callers continue using `PreparePhysicsInspectorEdit`; viewport
-callers prepare `ColliderTransformEdit` batches against that same document owner.
+`PhysicsInspector.h` continues to expose the existing Inspector and collider
+contracts. Viewport callers that only carry identity or transform values include
+`ColliderEditTypes.h`. Complete Inspector values use `PreparePhysicsInspectorEdit`,
+and the same document owner prepares viewport `ColliderTransformEdit` batches.
 Cooked asset interiors have no editable source document in this composition and
 return `physics.operation.unsupported`; no mesh-derived or fabricated children are
 substituted. Nonuniform sphere/capsule scale, unsupported body scale and affine
@@ -1338,8 +1362,8 @@ through `EditorHistory`.
 
 ## Layout Persistence
 
-`HoroEngine::EditorWorkspaceLayout` owns the layout tree, panel host, activity-bar
-layout, codec and durable file publication. It uses the workspace identity contract and receives
+`HoroEngine::EditorWorkspaceLayout` owns the panel host, layout codec and
+durable file publication. It exports the layout model and receives
 the filesystem authority from its caller. Editor services publish the layout
 target to existing callers. Layout validation and persistence tests can build
 independently of Scene, extension discovery and GUI composition.

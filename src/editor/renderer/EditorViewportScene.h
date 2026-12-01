@@ -5,6 +5,7 @@
  * @brief Editor-private generic mesh resource views and instances consumed by viewport adapters.
  */
 
+#include "EditorViewportCrossFadeCapacity.h"
 #include "Horo/Math/SceneMath.h"
 #include "Horo/Runtime/Render/DirectionalShadow.h"
 #include "Horo/Runtime/Render/Mesh.h"
@@ -27,12 +28,6 @@ namespace Horo::Editor {
         Render::RenderCameraView source;
         float destinationWeight{};
         std::uint64_t admissionGeneration{};
-    };
-
-    /** @brief Observable reserved-view capacity from the selected private viewport owner. */
-    struct EditorViewportCrossFadeCapacity final {
-        std::uint64_t generation{};
-        std::uint8_t availableViews{};
     };
 
     /** @brief Runtime-scene identity and generational identities for the tracked prefix of the draw list. */

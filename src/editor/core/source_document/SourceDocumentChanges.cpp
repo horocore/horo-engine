@@ -251,21 +251,18 @@ namespace Horo::Editor {
 
     /** @copydoc SourceDocumentService::Storage::MakeBatchReceipt */
     SourceEditBatch SourceDocumentService::Storage::MakeBatchReceipt(const std::span<const StagedBatchEdit> edits) const {
-        auto data = std::make_shared<SourceEditBatch::Data>();
-        data->items.reserve(edits.size());
+        std::vector<SourceBatchItem> items;
+        items.reserve(edits.size());
         bool retainsAll = limits.maximumHistoryEntries != 0;
         bool hasChange = false;
         for (const auto &item : edits) {
-            data->items.push_back({SourceDocumentSnapshot{item.next}, item.history.has_value()});
+            items.push_back({SourceDocumentSnapshot{item.next}, item.history.has_value()});
             if (item.history) {
                 hasChange = true;
                 retainsAll &= item.history->Bytes() <= limits.maximumHistoryBytes;
             }
         }
-        data->undoable = hasChange && retainsAll;
-        SourceEditBatch receipt;
-        receipt.data_ = std::move(data);
-        return receipt;
+        return SourceEditBatch{std::move(items), hasChange && retainsAll};
     }
 
     /** @copydoc SourceDocumentService::Storage::VerifyBatchBases */

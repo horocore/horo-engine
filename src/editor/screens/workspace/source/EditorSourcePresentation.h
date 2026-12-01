@@ -3,11 +3,16 @@
 /** @file EditorSourcePresentation.h @brief Shared embedded text navigation over the current source and tab owners. */
 
 #include "../commands/EditorSourceCommandEndpoint.h"
-#include "Horo/Editor/WorkspacePanelHost.h"
+#include "Horo/Foundation/Result.h"
 #include "editor/language/LanguageResult.h"
+
+#include <functional>
+#include <memory>
+#include <optional>
 
 namespace Horo::Editor {
     class SourceFileOpenService;
+    class WorkspacePanelHost;
     struct SourceOpenResult;
 
     /** @brief Converts an optional source command point into the shared embedded source range. */

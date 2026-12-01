@@ -3,6 +3,7 @@
 /** @file EditorWorkspaceCameraPreviewState.h @brief Lifecycle storage for one admitted editor camera preview. */
 
 #include "Horo/Cinematic/CameraCutRuntime.h"
+#include "editor/renderer/EditorViewportScene.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 
 #include <cstdint>
@@ -10,6 +11,12 @@
 #include <vector>
 
 namespace Horo::Editor {
+    /** @brief Detached camera outcome for an extracted viewport publication. */
+    struct EditorWorkspaceController::CameraPreviewFrame final {
+        EditorViewportCamera destination;
+        std::optional<EditorViewportCameraCrossFade> crossFade;
+    };
+
     /** @brief Keeps a playback binding and its owners alive for the lifetime of the preview.
      * @details Playback borrows the runtime and camera. Member order retires playback before either owner.
      */

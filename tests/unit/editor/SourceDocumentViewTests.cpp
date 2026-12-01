@@ -3,12 +3,15 @@
 #include "Horo/Editor/EditorSettingsService.h"
 #include "Horo/Editor/Localization/LocalizationService.h"
 #include "Horo/Editor/SourceEditingCommands.h"
+#include "Horo/Editor/WorkspaceDocumentTab.h"
 #include "Horo/Foundation/DataBus.h"
 #include "editor/language/LanguageResult.h"
 #include "editor/screens/workspace/source/SourceDocumentView.h"
+#include "editor/screens/workspace/source/SourceWorkspacePresentation.h"
 #include "editor/source_editor/SourceEditorSession.h"
 #include "helpers/editor_ui/SourceEditorWidgetFixture.h"
 
+#include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <memory>
 #include <optional>
@@ -104,4 +107,46 @@ TEST_CASE("Source document presentation keeps exact language evidence and offers
     CHECK(std::holds_alternative<std::monostate>(published.action));
     CHECK_FALSE(view->CurrentDiagnostics(updated));
     CHECK_FALSE(fixture.session.ReadSelection(updated));
+}
+
+TEST_CASE("Focused Source presentation aligns only Source slots and distinguishes unavailable tabs",
+          "[editor][source][widget][presentation]") {
+    SourceViewFixture fixture;
+    const auto first = fixture.owner.Open("first.cpp", "unavailable");
+    const auto current = fixture.owner.Open("second.cpp", "alpha beta");
+    const auto currentId = current.Identity().instance;
+    const auto sceneId = DocumentInstanceId::Create(20).Value();
+    const auto scenePath = SourceDocumentId::Parse("main.horo_scene").Value();
+    const std::array tabs{WorkspaceDocumentTab{.identity = first.Identity()},
+                          WorkspaceDocumentTab{.identity = {{DocumentKind::Scene, scenePath}, sceneId}},
+                          WorkspaceDocumentTab{.identity = current.Identity()}};
+    SourceWorkspacePresentation presentation;
+    presentation.documents = {SourceDocumentSnapshot{}, current};
+    presentation.focus = std::make_shared<const Language::LanguageSourceFocus>(Language::LanguageSourceFocus{current, {6, 10}});
+
+    const auto draw = [&](const DocumentInstanceId active) {
+        fixture.owner.gui.BeginFrame();
+        ImGui::SetNextWindowPos({0, 0});
+        ImGui::SetNextWindowSize({700, 500});
+        ImGui::Begin("Focused source document", nullptr, ImGuiWindowFlags_NoSavedSettings);
+        auto output = DrawFocusedSourceDocument(fixture.session, tabs, active, presentation, fixture.context, false);
+        ImGui::End();
+        fixture.owner.gui.EndFrame();
+        return output;
+    };
+
+    const auto activeSource = draw(currentId);
+    REQUIRE(activeSource);
+    CHECK(activeSource->textInputOwned == true);
+    REQUIRE(fixture.session.ReadSelection(current));
+    CHECK(*fixture.session.ReadSelection(current) == SourceContextRange{6, 4});
+    CHECK_FALSE(fixture.session.NeedsFocus(currentId));
+
+    CHECK_FALSE(draw(sceneId));
+    CHECK(fixture.session.NeedsFocus(currentId));
+
+    const auto unavailable = draw(first.Identity().instance);
+    REQUIRE(unavailable);
+    CHECK_FALSE(unavailable->textInputOwned);
+    CHECK(std::holds_alternative<std::monostate>(unavailable->action));
 }

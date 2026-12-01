@@ -1,7 +1,7 @@
 #pragma once
 
-#include "Horo/Editor/ActivityBarLayout.h"
 #include "Horo/Editor/EditorGuiContext.h"
+#include "Horo/Editor/SourceEditingTypes.h"
 #include "Horo/Editor/WorkspacePanelDropKind.h"
 #include "Horo/Editor/WorkspacePanelRegistry.h"
 #include "Horo/Prefab/PrefabLimits.h"
@@ -11,8 +11,6 @@
 #include "editor/screens/workspace/ai/decisions/graph/DecisionGraphCanvas.h"
 #include "editor/screens/workspace/ai/decisions/panels/DecisionGraphAuthoringView.h"
 #include "editor/screens/workspace/prefab/document/PrefabDocumentPresentation.h"
-#include "editor/source_editor/SourceEditorSession.h"
-#include "editor/source_editor/SourceEditorWidget.h"
 #include "extensions/ExtensionRecoveryView.h"
 #include "extensions/activity/ExtensionActivityView.h"
 #include "layout/WorkspaceSplitterInteraction.h"
@@ -34,13 +32,18 @@ namespace Horo::Assets {
 namespace Horo::Editor {
     struct ActiveNavigationDocument;
     struct ActivePrefabDocument;
+    struct ActivityBarGroup;
+    struct ActivityBarSlot;
     struct BlackboardWorkspaceDocument;
     struct DecisionGraphWorkspaceDocument;
     struct EditorWorkspaceViewCommandData;
     struct EditorWorkspaceViewModel;
     struct GuiContentRegion;
     struct SequenceWorkspaceDocument;
-    struct SourceDocumentViewFrame;
+    class SourceDocumentSnapshot;
+    class SourceEditorSession;
+    class SourceReviewOverlay;
+    struct UiCanvasWorkspaceAction;
     struct UiCanvasWorkspaceDocument;
 
     class EditorWorkspaceView final : public Input::IInputCaptureOwner {
@@ -109,14 +112,13 @@ namespace Horo::Editor {
         void ResetSourceSession() noexcept;
 
         /** @brief Queues a review for its exact source tab on the next draw. */
-        [[nodiscard]] bool StageSourceReview(std::shared_ptr<const SourceReviewOverlay> overlay) {
-            return m_sourceSession.StageReview(std::move(overlay));
-        }
+        [[nodiscard]] bool StageSourceReview(std::shared_ptr<const SourceReviewOverlay> overlay);
 
         /** @brief Reads the exact selected range from the active source's existing presentation. */
-        [[nodiscard]] std::optional<SourceContextRange> ReadSourceSelection(const SourceDocumentSnapshot &snapshot) const {
-            return m_sourceSession.ReadSelection(snapshot);
-        }
+        [[nodiscard]] std::optional<SourceContextRange> ReadSourceSelection(const SourceDocumentSnapshot &snapshot) const;
+
+        /** @brief Consumes the owned Canvas action staged by the current workspace draw. */
+        [[nodiscard]] UiCanvasWorkspaceAction TakeUiCanvasWorkspaceAction();
 
     private:
         ExtensionActivityView m_extensions;
@@ -165,11 +167,9 @@ namespace Horo::Editor {
         void DrawWorkspaceDocumentTabs(const EditorWorkspaceViewModel &viewModel, EditorWorkspaceViewCommandData &outCommand);
         /** @brief Resolves the Source publication in document tab order and retires closed input sessions. */
         bool DrawFocusedSourceDocument(const EditorWorkspaceViewModel &viewModel, EditorWorkspaceViewCommandData &outCommand) const;
-        /** @brief Presents the focused Source frame or its unavailable state, and clears focus on departure. */
-        bool DrawSourceDocument(bool active, const SourceDocumentViewFrame *frame, EditorWorkspaceViewCommandData &outCommand) const;
         std::optional<DocumentInstanceId> m_lastPresentedDocument;
 
-        mutable SourceEditorSession m_sourceSession;
+        const std::unique_ptr<SourceEditorSession> m_sourceSession;
         /** @brief Resolves theme-sized document chrome, including its overflow affordance. */
         [[nodiscard]] float DocumentTabHeight(WorkspaceDockArea area) const;
         /** @brief Draws either the active document or its explicitly focused native panel. */

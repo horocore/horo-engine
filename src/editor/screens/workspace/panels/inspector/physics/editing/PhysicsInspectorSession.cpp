@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <new>
 
 namespace Horo::Editor {
     /** @copydoc PhysicsInspectorSession::CaptureCollider */
@@ -74,9 +75,9 @@ namespace Horo::Editor {
     }
 
     /** @copydoc PhysicsInspectorSession::Request */
-    Result<PhysicsInspectorRequest> PhysicsInspectorSession::Request() const {
+    Result<PhysicsInspectorRequest> PhysicsInspectorSession::Request() const try {
         using Return = Result<PhysicsInspectorRequest>;
-        PhysicsInspectorRequest request{context_, selectionRevision_, {draft_.body, {}, {}}};
+        PhysicsInspectorValues values{draft_.body, {}, {}};
         for (const auto &draft : draft_.colliders) {
             if (const bool assetShape = std::holds_alternative<Runtime::PhysicsShapeAssetReference>(draft.value.source);
                 !draft.bodyObject.valid || !draft.bodySlot.valid || !draft.profile.valid ||
@@ -89,16 +90,18 @@ namespace Horo::Editor {
                     return Return::Failure(MakeError(SceneTransactionError(SceneTransactionFailure::Invalid)));
                 value.materials.push_back(material.value);
             }
-            request.values.colliders.push_back(std::move(value));
+            values.colliders.push_back(std::move(value));
         }
         for (const auto &draft : draft_.constraints) {
             if (const bool secondBody = std::holds_alternative<Runtime::PhysicsConstraintBodyEndpoint>(draft.value.second);
                 !draft.firstObject.valid || !draft.firstBody.valid ||
                 (secondBody && (!draft.secondObject.valid || !draft.secondBody.valid)))
                 return Return::Failure(MakeError(SceneTransactionError(SceneTransactionFailure::Invalid)));
-            request.values.constraints.push_back(draft.value);
+            values.constraints.push_back(draft.value);
         }
-        return Return::Success(std::move(request));
+        return Return::Success({context_, selectionRevision_, std::move(values)});
+    } catch (const std::bad_alloc &) {
+        return Result<PhysicsInspectorRequest>::Failure(MakeError(SceneTransactionError(SceneTransactionFailure::Capacity)));
     }
 
     /** @copydoc PhysicsInspectorSession::NextComponentId */

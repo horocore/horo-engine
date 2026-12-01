@@ -1,6 +1,6 @@
 #include "editor/screens/workspace/panels/world_composition/WorldCompositionTab.h"
 
-#include "Horo/Editor/PartitionedWorldWorkspace.h"
+#include "Horo/Editor/PartitionedWorldSnapshot.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/docking/DefaultWorkspacePanelFactories.h"

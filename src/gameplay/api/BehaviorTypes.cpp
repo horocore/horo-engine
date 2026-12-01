@@ -1,4 +1,4 @@
-#include "Horo/Gameplay/BehaviorTypes.h"
+#include "Horo/Gameplay/BehaviorComponent.h"
 
 #include "Horo/Gameplay/GameplayErrors.h"
 

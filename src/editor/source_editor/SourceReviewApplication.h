@@ -2,6 +2,8 @@
 
 /** @file SourceReviewApplication.h @brief Deferred, explicitly requested application of a reviewed proposal. */
 #include "Horo/Editor/ProposedChangeSet.h"
+#include "Horo/Editor/SourceDocumentSnapshot.h"
+#include "Horo/Editor/SourceEditBatch.h"
 #include "Horo/Foundation/JobSystem.h"
 #include "Horo/Foundation/Platform.h"
 #include "SourceReviewCommand.h"
@@ -116,7 +118,7 @@ namespace Horo::Editor {
         [[nodiscard]] Result<SavedSourceReview> CaptureSavedReview(const SourceDocumentService &documents) const;
         /** @brief Stages one grouped undo when its receipt remains current.
          * @param lifetime Lifetime of the requesting workspace. @param command Slot for the deferred transaction.
-         * @return True when undo was queued.
+         * @return True when undo was queued. An unsuccessful request leaves the command untouched.
          */
         [[nodiscard]] bool QueueUndo(const CancellationToken &lifetime, SourceReviewCommand &command) const;
 

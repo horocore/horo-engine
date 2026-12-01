@@ -3,6 +3,7 @@
 #include "InspectorContributionPresentation.h"
 #include "Horo/Editor/InspectorBehaviorTarget.h"
 #include "Horo/Extensions/EditorInspectorHost.h"
+#include "Horo/Gameplay/BehaviorTypeId.h"
 
 #include <cstdint>
 #include <optional>
@@ -11,6 +12,11 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+
+namespace Horo::Gameplay {
+    struct BehaviorComponent;
+    struct BehaviorDescriptor;
+}
 
 namespace Horo::Editor {
     struct EditorGuiContext;

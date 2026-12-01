@@ -4,9 +4,13 @@
  * @brief View-local controls translating source editing, search and navigation into canonical commands.
  */
 #include "Horo/Editor/EditorGuiContext.h"
+#include "Horo/Editor/SourceEditingPublication.h"
+#include "Horo/Foundation/Result.h"
 #include "SourceEditorWidget.h"
 
 namespace Horo::Editor {
+    enum class SourceSearchDirection;
+
     /** @brief Owns only one view's search drafts and transient status, never document or language state. */
     class SourceEditorTools final {
     public:

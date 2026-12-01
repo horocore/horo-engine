@@ -2,7 +2,10 @@
 
 #include "EditorWorkspaceActiveDocument.h"
 #include "EditorWorkspaceViewCommandData.h"
+#include "editor/core/workspace/WorkspaceDockLayoutState.h"
 #include "EditorWorkspaceViewModel.h"
+#include "Horo/Editor/WorkspaceDocumentTab.h"
+#include "Horo/Editor/WorkspaceLayout.h"
 #include "Horo/Editor/EditorIcons.h"
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Editor/EditorUiLayout.h"
@@ -10,10 +13,8 @@
 #include "Horo/Editor/GuiScreenHost.h"
 #include "Horo/Editor/GuiLiveReload.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
-#include "Horo/Editor/WorkspacePanelHost.h"
 #include "editor/menu/EditorMenuPlatform.h"
-#include "editor/source_editor/HoroScriptAuthoringConfig.h"
-#include "source/SourceDocumentView.h"
+#include "editor/source_editor/SourceEditorSession.h"
 
 #include <algorithm>
 #include <array>
@@ -59,23 +60,25 @@ namespace Horo::Editor {
         }
 
         [[nodiscard]] bool IsActivityItemActive(const std::string_view panelId, const EditorWorkspaceViewModel &viewModel) {
-            return panelId == viewModel.dockLayout.left.full || panelId == viewModel.dockLayout.right.full ||
-                   panelId == viewModel.dockLayout.left.first || panelId == viewModel.dockLayout.left.second ||
-                   panelId == viewModel.dockLayout.right.first || panelId == viewModel.dockLayout.right.second ||
-                   panelId == viewModel.dockLayout.bottom.first || panelId == viewModel.dockLayout.bottom.second ||
-                   panelId == viewModel.dockLayout.bottom.full || panelId == viewModel.dockLayout.activeDocumentPanelId;
+            const auto &dock = viewModel.DockLayout();
+            const auto contains = [panelId](const WorkspaceSplitDock &area) {
+                return panelId == area.full || panelId == area.first || panelId == area.second;
+            };
+            return contains(dock.left) || contains(dock.right) || contains(dock.bottom) || panelId == dock.activeDocumentPanelId;
+        }
+
+        /** @brief Checks whether the panel is shown in either slot of a split area. */
+        [[nodiscard]] bool IsActiveInSplit(const std::string_view panelId, const WorkspaceSplitDock &area) {
+            return area.mode == WorkspaceDockMode::Split && (panelId == area.first || panelId == area.second);
         }
 
         [[nodiscard]] bool IsActiveInBottomSplit(const std::string_view panelId, const EditorWorkspaceViewModel &viewModel) {
-            return viewModel.dockLayout.bottom.mode == WorkspaceDockMode::Split &&
-                   (panelId == viewModel.dockLayout.bottom.first || panelId == viewModel.dockLayout.bottom.second);
+            return IsActiveInSplit(panelId, viewModel.DockLayout().bottom);
         }
 
         [[nodiscard]] bool IsActiveInSideSplit(const std::string_view panelId, const EditorWorkspaceViewModel &viewModel) {
-            return (viewModel.dockLayout.left.mode == WorkspaceDockMode::Split &&
-                    (panelId == viewModel.dockLayout.left.first || panelId == viewModel.dockLayout.left.second)) ||
-                   (viewModel.dockLayout.right.mode == WorkspaceDockMode::Split &&
-                    (panelId == viewModel.dockLayout.right.first || panelId == viewModel.dockLayout.right.second));
+            const auto &dock = viewModel.DockLayout();
+            return IsActiveInSplit(panelId, dock.left) || IsActiveInSplit(panelId, dock.right);
         }
 
         [[nodiscard]] int ActivityBarAreaIndex(const WorkspaceDockArea area) {
@@ -142,7 +145,7 @@ namespace Horo::Editor {
                     outCommand.command = EditorWorkspaceViewCommand::ChangeActivePanel;
                     outCommand.targetIndex = static_cast<int>(target.area);
                     outCommand.stringPayload = panelId;
-                    if (const std::optional<ActivityBarSlot> currentSlot = viewModel.dockLayout.activityBarLayout.FindSlot(panelId);
+                    if (const std::optional<ActivityBarSlot> currentSlot = viewModel.DockLayout().activityBarLayout.FindSlot(panelId);
                         !target.preserveActivitySlotWithinArea || !currentSlot.has_value() ||
                         !SlotBelongsToArea(*currentSlot, target.area)) {
                         outCommand.activityBarSlot = target.appendSlot;
@@ -226,17 +229,18 @@ namespace Horo::Editor {
                 return;
             }
 
+            const auto &dock = viewModel.DockLayout();
             const float retainedBottomH =
-                (std::min)((std::max)(0.0F, viewModel.dockLayout.bottomPanelHeight), (std::max)(0.0F, geo.activityBarH - kMinimumMainH));
+                (std::min)((std::max)(0.0F, dock.bottomPanelHeight), (std::max)(0.0F, geo.activityBarH - kMinimumMainH));
             const float retainedMainH = (std::max)(0.0F, geo.activityBarH - retainedBottomH);
             const float retainedLeftW =
-                (std::min)((std::max)(0.0F, viewModel.dockLayout.leftPanelWidth), (std::max)(0.0F, geo.availableDockW - kMinimumDocumentW));
-            const float retainedRightW = (std::min)((std::max)(0.0F, viewModel.dockLayout.rightPanelWidth),
+                (std::min)((std::max)(0.0F, dock.leftPanelWidth), (std::max)(0.0F, geo.availableDockW - kMinimumDocumentW));
+            const float retainedRightW = (std::min)((std::max)(0.0F, dock.rightPanelWidth),
                                                     (std::max)(0.0F, geo.availableDockW - retainedLeftW - kMinimumDocumentW));
             const float retainedDocumentW = (std::max)(0.0F, geo.availableDockW - retainedLeftW - retainedRightW);
 
-            const auto appendIndex = [&viewModel](const ActivityBarRail rail, const std::size_t groupIndex) {
-                return viewModel.dockLayout.activityBarLayout.Groups(rail)[groupIndex].items.size();
+            const auto appendIndex = [&dock](const ActivityBarRail rail, const std::size_t groupIndex) {
+                return dock.activityBarLayout.Groups(rail)[groupIndex].items.size();
             };
             const float retainedBottomHalfW = geo.availableDockW * 0.5F;
             const float retainedMainHalfH = retainedMainH * 0.5F;
@@ -313,7 +317,7 @@ namespace Horo::Editor {
                 outCommand.targetIndex = 0;
                 outCommand.floatPayload =
                     std::max(100.0f, std::min(geo.display.x - geo.leftActivityW - geo.rightActivityW - geo.inspectorW - 100.0f,
-                                              viewModel.dockLayout.leftPanelWidth + splitter.delta));
+                                              viewModel.DockLayout().leftPanelWidth + splitter.delta));
                 outCommand.layoutPayload =
                     WorkspaceLayoutSize{.leftWidth = *outCommand.floatPayload,
                                         .leftHeight = geo.mainH,
@@ -329,7 +333,7 @@ namespace Horo::Editor {
                 outCommand.targetIndex = 1;
                 outCommand.floatPayload =
                     std::max(100.0f, std::min(geo.display.x - geo.leftActivityW - geo.rightActivityW - geo.hierarchyW - 100.0f,
-                                              viewModel.dockLayout.rightPanelWidth - splitter.delta));
+                                              viewModel.DockLayout().rightPanelWidth - splitter.delta));
                 outCommand.layoutPayload = WorkspaceLayoutSize{.leftWidth = geo.hierarchyW,
                                                                .leftHeight = geo.mainH,
                                                                .rightWidth = *outCommand.floatPayload,
@@ -343,7 +347,7 @@ namespace Horo::Editor {
                 outCommand.command = EditorWorkspaceViewCommand::ResizePanel;
                 outCommand.targetIndex = 2;
                 outCommand.floatPayload =
-                    std::max(100.0f, std::min(geo.activityBarH - 100.0f, viewModel.dockLayout.bottomPanelHeight - splitter.delta));
+                    std::max(100.0f, std::min(geo.activityBarH - 100.0f, viewModel.DockLayout().bottomPanelHeight - splitter.delta));
                 const float newMainH = geo.activityBarH - *outCommand.floatPayload;
                 outCommand.layoutPayload = WorkspaceLayoutSize{.leftWidth = geo.hierarchyW,
                                                                .leftHeight = newMainH,
@@ -366,7 +370,8 @@ namespace Horo::Editor {
                                              IEditorGuiRenderer *renderer)
         : m_extensions(context, activityHost, renderer), m_extensionRecovery(context, activityHost ? &activityHost->Registry() : nullptr),
           m_context(context), m_uiCanvasView(context), m_panelRegistry(panelRegistry), m_logoTexture(logoTexture),
-          m_inputRouter(inputRouter), m_workspaceInputContext(workspaceInputContext) {}
+          m_inputRouter(inputRouter), m_workspaceInputContext(workspaceInputContext),
+          m_sourceSession(std::make_unique<SourceEditorSession>()) {}
 
     bool EditorWorkspaceView::EnsurePanelDragCapture() {
         if (m_panelDragCapture.IsActive()) {
@@ -414,13 +419,14 @@ namespace Horo::Editor {
                                                                                                  const ImVec2 &display,
                                                                                                  const float activityBarH,
                                                                                                  const float curY) const {
-        const bool bottomDockActive = m_extensions.HasDrawer(Extensions::EditorActivitySide::Bottom) ||
-                                      (viewModel.dockLayout.bottom.mode == WorkspaceDockMode::Full
-                                           ? !viewModel.dockLayout.bottom.full.empty()
-                                           : !viewModel.dockLayout.bottom.first.empty() || !viewModel.dockLayout.bottom.second.empty());
+        const auto &dock = viewModel.DockLayout();
+        const auto hasPanel = [](const WorkspaceSplitDock &area) {
+            return area.mode == WorkspaceDockMode::Full ? !area.full.empty() : !area.first.empty() || !area.second.empty();
+        };
+        const bool bottomDockActive = m_extensions.HasDrawer(Extensions::EditorActivitySide::Bottom) || hasPanel(dock.bottom);
         const float contentH =
             !bottomDockActive ? 0.0F
-                              : (std::max)(0.0F, (std::min)(viewModel.dockLayout.bottomPanelHeight, (std::max)(0.0F, activityBarH - kMinimumMainH)));
+                              : (std::max)(0.0F, (std::min)(dock.bottomPanelHeight, (std::max)(0.0F, activityBarH - kMinimumMainH)));
 
         // Main row height (Hierarchy, Viewport, Inspector)
         const float mainH = (std::max)(0.0F, activityBarH - contentH);
@@ -428,17 +434,13 @@ namespace Horo::Editor {
         constexpr float leftActivityW = kActivityBarW;
         constexpr float rightActivityW = kActivityBarW;
         const float availableDockW = (std::max)(0.0F, display.x - leftActivityW - rightActivityW);
-        const bool leftDockActive = viewModel.dockLayout.left.mode == WorkspaceDockMode::Full
-                                        ? !viewModel.dockLayout.left.full.empty()
-                                        : !viewModel.dockLayout.left.first.empty() || !viewModel.dockLayout.left.second.empty();
-        const bool rightDockActive = viewModel.dockLayout.right.mode == WorkspaceDockMode::Full
-                                         ? !viewModel.dockLayout.right.full.empty()
-                                         : !viewModel.dockLayout.right.first.empty() || !viewModel.dockLayout.right.second.empty();
+        const bool leftDockActive = hasPanel(dock.left);
+        const bool rightDockActive = hasPanel(dock.right);
         float hierarchyW = (leftDockActive || m_extensions.HasDrawer(Extensions::EditorActivitySide::Left))
-                               ? (std::max)(0.0F, viewModel.dockLayout.leftPanelWidth)
+                               ? (std::max)(0.0F, dock.leftPanelWidth)
                                : 0.0F;
         float inspectorW = (rightDockActive || m_extensions.HasDrawer(Extensions::EditorActivitySide::Right))
-                               ? (std::max)(0.0F, viewModel.dockLayout.rightPanelWidth)
+                               ? (std::max)(0.0F, dock.rightPanelWidth)
                                : 0.0F;
 
         hierarchyW = (std::min)(hierarchyW, (std::max)(0.0F, availableDockW - kMinimumDocumentW));
@@ -1003,7 +1005,7 @@ namespace Horo::Editor {
     }
 
     void EditorWorkspaceView::DrawDocumentTabs(const EditorWorkspaceViewModel &viewModel, EditorWorkspaceViewCommandData &outCommand) {
-        const TabStackNode *stack = viewModel.workspacePanelHost.Layout().FindTabStack("workspace.document");
+        const TabStackNode *stack = viewModel.Layout().FindTabStack("workspace.document");
         if (stack == nullptr)
             return;
 
@@ -1015,7 +1017,7 @@ namespace Horo::Editor {
         ImGui::SetCursorPos({tokens.spacing.sidebarPaddingX, 0.0F});
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0F, 0.0F));
         for (const std::string &panelId : stack->tabs)
-            DrawDocumentTab(panelId, outCommand, !viewModel.workspacePanelHost.ActiveDocument().has_value() && stack->activeTab == panelId);
+            DrawDocumentTab(panelId, outCommand, !viewModel.ActiveDocument().has_value() && stack->activeTab == panelId);
         DrawWorkspaceDocumentTabs(viewModel, outCommand);
         ImGui::PopStyleVar();
         ImGui::EndChild();
@@ -1026,8 +1028,8 @@ namespace Horo::Editor {
     /** @copydoc EditorWorkspaceView::DrawWorkspaceDocumentTabs */
     void EditorWorkspaceView::DrawWorkspaceDocumentTabs(const EditorWorkspaceViewModel &viewModel,
                                                         EditorWorkspaceViewCommandData &outCommand) {
-        const auto tabs = viewModel.workspacePanelHost.DocumentTabs();
-        const auto active = viewModel.workspacePanelHost.ActiveDocument();
+        const auto tabs = viewModel.DocumentTabs();
+        const auto active = viewModel.ActiveDocument();
         for (std::size_t index = 0; index < tabs.size(); ++index) {
             const auto &tab = tabs[index];
             const auto instance = tab.identity.instance;
@@ -1082,54 +1084,6 @@ namespace Horo::Editor {
                                                                 ImGui::GetWindowSize(), viewModel, outCommand, m_context);
     }
 
-    /** @copydoc EditorWorkspaceView::DrawFocusedSourceDocument */
-    bool EditorWorkspaceView::DrawFocusedSourceDocument(const EditorWorkspaceViewModel &viewModel,
-                                                        EditorWorkspaceViewCommandData &outCommand) const {
-        const auto active = viewModel.workspacePanelHost.ActiveDocument();
-        const auto tabs = viewModel.workspacePanelHost.DocumentTabs();
-        m_sourceSession.Retain(tabs);
-        const auto tab = std::ranges::find_if(tabs, [active](const WorkspaceDocumentTab &candidate) {
-            return candidate.identity.instance == active;
-        });
-        if (tab == tabs.end() || tab->identity.key.kind != DocumentKind::Source)
-            return DrawSourceDocument(false, nullptr, outCommand);
-
-        const auto index = static_cast<std::size_t>(std::count_if(tabs.begin(), tab, [](const WorkspaceDocumentTab &candidate) {
-            return candidate.identity.key.kind == DocumentKind::Source;
-        }));
-        if (index >= viewModel.sourceDocuments.size() || viewModel.sourceDocuments[index].Revision() == 0)
-            return DrawSourceDocument(true, nullptr, outCommand);
-
-        const auto &source = viewModel.sourceDocuments[index];
-        const auto identity = source.Identity();
-        const auto &path = identity.key.source;
-        const auto family = ClassifySourceLanguage(path.Value());
-        const auto diagnostics = viewModel.sourceLanguageDiagnostics.find(tab->identity.instance);
-        const SourceDocumentViewFrame frame{
-            .source = source,
-            .editingResult = viewModel.sourceEditingResult,
-            .focus = viewModel.sourceLanguageFocus,
-            .diagnostics = diagnostics == viewModel.sourceLanguageDiagnostics.end() ? nullptr : diagnostics->second,
-            .language = {.completions = viewModel.sourceCompletions,
-                         .references = viewModel.sourceReferences,
-                         .symbols = viewModel.sourceSymbols,
-                         .codeActions = viewModel.sourceCodeActions,
-                         .codeActionPreview = viewModel.sourceCodeActionPreview ? &*viewModel.sourceCodeActionPreview : nullptr,
-                         .hover = viewModel.sourceLanguageHover ? &*viewModel.sourceLanguageHover : nullptr,
-                         .status = viewModel.sourceLanguageStatus ? &*viewModel.sourceLanguageStatus : nullptr,
-                         .family = family,
-                         .scriptModuleBound = family == SourceLanguage::HoroScript &&
-                                              Language::FindScriptModuleSourceBinding(viewModel.sourceScriptBindings, path),
-                         .configured = viewModel.sourceLanguageConfigured,
-                         .unavailable = viewModel.sourceLanguageUnavailable},
-            .instance = tab->identity.instance,
-            .history = index < viewModel.sourceHistory.size() ? viewModel.sourceHistory[index] : SourceHistoryState{},
-            .dirty = tab->dirty,
-            .appliedReview = source.IsCurrent() && source.SharesStateWith(viewModel.appliedReviewSource),
-        };
-        return DrawSourceDocument(true, &frame, outCommand);
-    }
-
     void EditorWorkspaceView::DrawMiddleAndBottomDocks(const WorkspaceLayoutGeometry &geo, const EditorWorkspaceViewModel &viewModel,
                                                        EditorWorkspaceViewCommandData &outCommand) {
         using enum Horo::Editor::WorkspaceDockArea;
@@ -1139,37 +1093,37 @@ namespace Horo::Editor {
         if (geo.hierarchyW > 0.0F) {
             if (m_extensions.HasDrawer(Extensions::EditorActivitySide::Left)) {
                 m_extensions.DrawDrawer(Extensions::EditorActivitySide::Left, {curX, geo.curY}, {geo.hierarchyW, geo.mainH});
-            } else if (viewModel.dockLayout.left.mode == WorkspaceDockMode::Full) {
+            } else if (viewModel.DockLayout().left.mode == WorkspaceDockMode::Full) {
                 DrawDockArea(WorkspaceDockArea::Left, "##DockLeft", ImVec2(curX, geo.curY), ImVec2(geo.hierarchyW, geo.mainH),
-                             viewModel.dockLayout.left.full, viewModel, outCommand);
+                             viewModel.DockLayout().left.full, viewModel, outCommand);
             } else {
                 const float halfHeight = geo.mainH * 0.5F;
                 DrawDockArea(WorkspaceDockArea::Left, "##DockLeftTop", ImVec2(curX, geo.curY), ImVec2(geo.hierarchyW, halfHeight),
-                             viewModel.dockLayout.left.first, viewModel, outCommand);
+                             viewModel.DockLayout().left.first, viewModel, outCommand);
                 DrawDockArea(WorkspaceDockArea::Left, "##DockLeftBottom", ImVec2(curX, geo.curY + halfHeight),
-                             ImVec2(geo.hierarchyW, geo.mainH - halfHeight), viewModel.dockLayout.left.second, viewModel, outCommand);
+                             ImVec2(geo.hierarchyW, geo.mainH - halfHeight), viewModel.DockLayout().left.second, viewModel, outCommand);
             }
             curX += geo.hierarchyW;
         }
 
         // Document Dock
         DrawDockArea(WorkspaceDockArea::Document, "##DockDocument", ImVec2(curX, geo.curY), ImVec2(geo.centerW, geo.mainH),
-                     viewModel.dockLayout.activeDocumentPanelId, viewModel, outCommand);
+                     viewModel.DockLayout().activeDocumentPanelId, viewModel, outCommand);
         curX += geo.centerW;
 
         // Right Dock
         if (geo.inspectorW > 0.0F) {
             if (m_extensions.HasDrawer(Extensions::EditorActivitySide::Right)) {
                 m_extensions.DrawDrawer(Extensions::EditorActivitySide::Right, {curX, geo.curY}, {geo.inspectorW, geo.mainH});
-            } else if (viewModel.dockLayout.right.mode == WorkspaceDockMode::Full) {
+            } else if (viewModel.DockLayout().right.mode == WorkspaceDockMode::Full) {
                 DrawDockArea(WorkspaceDockArea::Right, "##DockRight", ImVec2(curX, geo.curY), ImVec2(geo.inspectorW, geo.mainH),
-                             viewModel.dockLayout.right.full, viewModel, outCommand);
+                             viewModel.DockLayout().right.full, viewModel, outCommand);
             } else {
                 const float halfHeight = geo.mainH * 0.5F;
                 DrawDockArea(WorkspaceDockArea::Right, "##DockRightTop", ImVec2(curX, geo.curY), ImVec2(geo.inspectorW, halfHeight),
-                             viewModel.dockLayout.right.first, viewModel, outCommand);
+                             viewModel.DockLayout().right.first, viewModel, outCommand);
                 DrawDockArea(WorkspaceDockArea::Right, "##DockRightBottom", ImVec2(curX, geo.curY + halfHeight),
-                             ImVec2(geo.inspectorW, geo.mainH - halfHeight), viewModel.dockLayout.right.second, viewModel, outCommand);
+                             ImVec2(geo.inspectorW, geo.mainH - halfHeight), viewModel.DockLayout().right.second, viewModel, outCommand);
             }
         }
 
@@ -1184,18 +1138,18 @@ namespace Horo::Editor {
             const ImVec2 bottomPos(geo.leftActivityW, geo.curY + geo.mainH);
             if (m_extensions.HasDrawer(Extensions::EditorActivitySide::Bottom)) {
                 m_extensions.DrawDrawer(Extensions::EditorActivitySide::Bottom, bottomPos, {geo.bottomDockW, geo.contentH});
-            } else if (viewModel.dockLayout.bottom.mode == WorkspaceDockMode::Full) {
+            } else if (viewModel.DockLayout().bottom.mode == WorkspaceDockMode::Full) {
                 DrawDockArea(WorkspaceDockArea::Bottom, "##DockBottom", bottomPos, ImVec2(geo.bottomDockW, geo.contentH),
-                             viewModel.dockLayout.bottom.full, viewModel, outCommand);
+                             viewModel.DockLayout().bottom.full, viewModel, outCommand);
             } else {
                 const float halfWidth = geo.bottomDockW * 0.5F;
-                if (!viewModel.dockLayout.bottom.first.empty()) {
+                if (!viewModel.DockLayout().bottom.first.empty()) {
                     DrawDockArea(WorkspaceDockArea::Bottom, "##DockBottomLeft", bottomPos, ImVec2(halfWidth, geo.contentH),
-                                 viewModel.dockLayout.bottom.first, viewModel, outCommand);
+                                 viewModel.DockLayout().bottom.first, viewModel, outCommand);
                 }
-                if (!viewModel.dockLayout.bottom.second.empty()) {
+                if (!viewModel.DockLayout().bottom.second.empty()) {
                     DrawDockArea(WorkspaceDockArea::Bottom, "##DockBottomRight", ImVec2(bottomPos.x + halfWidth, bottomPos.y),
-                                 ImVec2(geo.bottomDockW - halfWidth, geo.contentH), viewModel.dockLayout.bottom.second, viewModel,
+                                 ImVec2(geo.bottomDockW - halfWidth, geo.contentH), viewModel.DockLayout().bottom.second, viewModel,
                                  outCommand);
                 }
             }
@@ -1314,7 +1268,7 @@ namespace Horo::Editor {
         const auto geometry = MakeActivityBarGeometry(pos, size);
         const ImVec2 contentMin = ImGui::GetWindowContentRegionMin();
         const auto &groups =
-            viewModel.dockLayout.activityBarLayout.Groups(options.area == WorkspaceDockArea::Right ? ActivityBarRail::Right : ActivityBarRail::Left);
+            viewModel.DockLayout().activityBarLayout.Groups(options.area == WorkspaceDockArea::Right ? ActivityBarRail::Right : ActivityBarRail::Left);
         const auto *dragPayload = ImGui::GetDragDropPayload();
         const bool draggingActivityItem = dragPayload && dragPayload->IsDataType("HORO_ACTIVITY_BAR_PANEL");
         const bool draggingExtensionItem = dragPayload && dragPayload->IsDataType("HORO_EXTENSION_ACTIVITY");
@@ -1391,7 +1345,7 @@ namespace Horo::Editor {
                                                 const EditorWorkspaceViewModel &viewModel, EditorWorkspaceViewCommandData &outCommand,
                                                 const ActivityBarOptions options, const std::shared_ptr<IWorkspacePanel> &panel) {
         WorkspaceDockArea panelArea = panel->GetDefaultDockArea();
-        if (const auto placement = viewModel.dockLayout.panelDockAreas.find(panelId); placement != viewModel.dockLayout.panelDockAreas.end()) {
+        if (const auto placement = viewModel.DockLayout().panelDockAreas.find(panelId); placement != viewModel.DockLayout().panelDockAreas.end()) {
             panelArea = placement->second;
         }
 

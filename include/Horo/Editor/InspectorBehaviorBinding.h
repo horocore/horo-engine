@@ -2,7 +2,12 @@
 /** @file InspectorBehaviorBinding.h @brief Host-owned typed behavior drafts prepared for the canonical Scene transaction owner. */
 #include "Horo/Editor/InspectorBehaviorTarget.h"
 #include "Horo/Editor/SceneTransactionTypes.h"
-#include "Horo/Gameplay/BehaviorTypes.h"
+#include "Horo/Gameplay/BehaviorField.h"
+#include "Horo/Gameplay/BehaviorTypeId.h"
+
+namespace Horo::Gameplay {
+    struct BehaviorDescriptor;
+}
 
 namespace Horo::Editor {
     /** @brief One copied declared value; mixed is presentation evidence, never a value to serialize. */

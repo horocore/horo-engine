@@ -1,6 +1,7 @@
 #include "Horo/Editor/SequenceDocument.h"
 #include "Horo/Editor/SourceDocumentService.h"
 #include "Horo/Editor/SourceEditingCommands.h"
+#include "Horo/Editor/SourceEditingPlan.h"
 #include "Horo/Editor/SourceFileOpenService.h"
 
 #include <type_traits>

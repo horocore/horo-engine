@@ -101,7 +101,8 @@ namespace Horo::Editor {
         };
         if (std::this_thread::get_id() != m_physicsOwnerThread)
             return;
-        if (!command.objectPayload || !command.physicsPayload)
+        const auto *values = command.physicsPayload ? command.physicsPayload->Values() : nullptr;
+        if (!command.objectPayload || !values)
             return;
         RefreshPhysicsInspectorPort();
         if (!SceneState().physicsTransactions) {
@@ -114,7 +115,7 @@ namespace Horo::Editor {
             return;
         }
         const auto &request = *command.physicsPayload;
-        auto replacement = PreparePhysicsInspectorEdit(snapshot.Value(), *command.objectPayload, request.values);
+        auto replacement = PreparePhysicsInspectorEdit(snapshot.Value(), *command.objectPayload, *values);
         if (replacement.HasError()) {
             reject(replacement.ErrorValue());
             return;

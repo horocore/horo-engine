@@ -14,7 +14,7 @@ if(HORO_BUILD_EDITOR_GUI)
     target_link_libraries(HoroMcpEditorCommandPanelInternal
         PUBLIC HoroEditorPresentationContracts HoroMcpEditorCommandsInternal
         PRIVATE HoroEngine::EditorDesignSystem HoroWorkspaceLivePipeInternal HoroWorkspaceLiveProtocolInternal
-            HoroEngine::Platform HoroEngine::Security)
+            HoroEngine::Platform HoroEngine::Security nlohmann_json::nlohmann_json)
 
     add_executable(HoroEditor
         HoroEditor/main.cpp

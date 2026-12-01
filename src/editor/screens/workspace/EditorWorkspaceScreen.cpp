@@ -4,7 +4,10 @@
 #include "EditorPlaySceneHost.h"
 #include "EditorPlayXrHost.h"
 #include "EditorWorkspaceController.h"
+#include "editor/core/workspace/WorkspaceDockLayoutState.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/source/SourceWorkspacePresentation.h"
+#include "editor/screens/workspace/ui_canvas/UiCanvasWorkspaceAction.h"
 #include "Horo/Application/GameplayBuildService.h"
 #include "Horo/Application/GameplayTestService.h"
 #include "Horo/Editor/CollisionProjectSettingsSession.h"
@@ -44,14 +47,26 @@
 #include "editor/screens/NavigationErrors.h"
 #include "editor/screens/workspace/panels/global_dock/GlobalDockBuiltInPanes.h"
 #include "editor/screens/workspace/panels/input_mapping/InputGyroscopeEditor.h"
+#include "editor/screens/workspace/panels/inspector/InspectorPanel.h"
 #include "editor/source_editor/SourceReviewOverlay.h"
 #include "screen/EditorWorkspaceInputRouting.h"
 
 #include <algorithm>
 #include <imgui.h>
+#include <optional>
 #include <utility>
 
 namespace Horo::Editor::WorkspaceScreenDetail {
+    namespace {
+        /** @brief Retrieves the built-in Inspector's request only when its command won the current draw. */
+        std::optional<NavigationInspectorRequest> TakeNavigationInspectorRequest(const WorkspacePanelRegistry &registry) {
+            for (const auto &panel : registry.GetAllPanels())
+                if (auto *inspector = dynamic_cast<InspectorPanel *>(panel.get()))
+                    return inspector->TakeNavigationInspectorRequest();
+            return std::nullopt;
+        }
+    }  // namespace
+
     /** @copydoc WorkspaceInputState::ConsumeGameplay */
     std::span<const Gameplay::GameplayInputAction> WorkspaceInputState::ConsumeGameplay(Input::SimulationTick tick) noexcept {
         const auto command = gameplayFrames.Consume(tick);
@@ -324,6 +339,7 @@ namespace Horo::Editor::WorkspaceScreenDetail {
         controller_->RefreshWorldDocumentProjection();
         ReconcileEditorDiagnostics();
         GuiLive::Invoke<&EditorWorkspaceView::Draw>(context_.theme.liveReload, view_, controller_->ViewModel(), command, contentRegion);
+        const auto canvasAction = view_.TakeUiCanvasWorkspaceAction();
         controller_->SetPlayDecisionInspectorVisibility(command.visiblePlayDecisionInspector);
 
         if (command.command == None && !command.menuInvocation.has_value()) {
@@ -334,7 +350,10 @@ namespace Horo::Editor::WorkspaceScreenDetail {
             host_.DispatchMenuInvocation(*command.menuInvocation);
         }
 
-        DispatchWorkspaceCommand(command);
+        const auto navigationRequest = command.command == UpdateNavigationComponents ? TakeNavigationInspectorRequest(contributions_.panels)
+                                                                                    : std::nullopt;
+        DispatchWorkspaceCommand(command, command.command == UiCanvas ? &canvasAction : nullptr,
+                                 navigationRequest ? &*navigationRequest : nullptr);
         PublishViewportSceneIfChanged();
         DrawWorkspaceSnackbar();
 
@@ -401,12 +420,14 @@ namespace Horo::Editor::WorkspaceScreenDetail {
     }
 
     /** @brief Preserve controller command authority and navigate only after the requested workspace transition. */
-    void EditorWorkspaceScreen::DispatchWorkspaceCommand(const EditorWorkspaceViewCommandData &command) {
+    void EditorWorkspaceScreen::DispatchWorkspaceCommand(const EditorWorkspaceViewCommandData &command,
+                                                          const UiCanvasWorkspaceAction *canvasAction,
+                                                          const NavigationInspectorRequest *navigationRequest) {
         using enum EditorWorkspaceViewCommand;
         if (command.command == None)
             return;
         if (command.command == ReviewSourceProposal) {
-            const auto &documents = controller_->ViewModel().sourceDocuments;
+            const auto &documents = controller_->ViewModel().Source().documents;
             if (command.sourceReview &&
                 std::ranges::any_of(documents,
                                     [&](const auto &source) {
@@ -418,7 +439,7 @@ namespace Horo::Editor::WorkspaceScreenDetail {
             return;
         }
         if (!TryOpenDocumentModal(command) && !TryOpenCreationModal(command))
-            controller_->ProcessCommand(command);
+            controller_->ProcessCommand(command, canvasAction, navigationRequest);
         ReconcileEditorDiagnostics();
         if (command.command == ReturnToWelcome)
             static_cast<void>(host_.Navigate(GuiRoute{GuiRouteKind::Welcome, WelcomeRouteParameters{}}));
@@ -440,22 +461,22 @@ namespace Horo::Editor::WorkspaceScreenDetail {
         if (!controller_) {
             return;
         }
-        const EditorWorkspaceViewModel &viewModel = controller_->ViewModel();
+        const auto &dock = controller_->ViewModel().DockLayout();
         const auto append = [&output](const std::string &panelId) {
             if (!panelId.empty()) {
                 output.push_back(panelId);
             }
         };
-        append(viewModel.dockLayout.left.full);
-        append(viewModel.dockLayout.right.full);
-        append(viewModel.dockLayout.left.first);
-        append(viewModel.dockLayout.left.second);
-        append(viewModel.dockLayout.right.first);
-        append(viewModel.dockLayout.right.second);
-        append(viewModel.dockLayout.bottom.full);
-        append(viewModel.dockLayout.bottom.first);
-        append(viewModel.dockLayout.bottom.second);
-        append(viewModel.dockLayout.activeDocumentPanelId);
+        append(dock.left.full);
+        append(dock.right.full);
+        append(dock.left.first);
+        append(dock.left.second);
+        append(dock.right.first);
+        append(dock.right.second);
+        append(dock.bottom.full);
+        append(dock.bottom.first);
+        append(dock.bottom.second);
+        append(dock.activeDocumentPanelId);
     }
 
     /** @copydoc EditorWorkspaceScreen::CollisionSettings */

@@ -22,7 +22,10 @@
 #include "editor/screens/workspace/ai/decisions/graph/DecisionGraphLayoutStorage.h"
 #include "assets/AssetCookPublicationFixture.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "Horo/Editor/WorkspaceDocumentTab.h"
+#include "Horo/Editor/WorkspaceLayout.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/ai/AiAssetPresentation.h"
 #include "editor/screens/workspace/ai/blackboard/BlackboardScalarInput.h"
@@ -784,9 +787,9 @@ TEST_CASE("Recent AI assets resolve current registered identity after an ordinar
     SECTION("an open entry focuses its existing instance and does not duplicate history") {
         controller.ProcessCommand(recent);
         REQUIRE(controller.ViewModel().contentBrowserOperationError.empty());
-        CHECK(controller.ViewModel().workspacePanelHost.ActiveDocument() == instance);
+        CHECK(controller.ViewModel().ActiveDocument() == instance);
         CHECK(history.size() == 1);
-        CHECK(controller.ViewModel().workspacePanelHost.DocumentTabs().size() == 1);
+        CHECK(controller.ViewModel().DocumentTabs().size() == 1);
     }
 
     controller.ProcessCommand({.command = EditorWorkspaceViewCommand::CloseWorkspaceDocument, .documentInstance = instance});
@@ -828,7 +831,7 @@ TEST_CASE("Recent AI assets resolve current registered identity after an ordinar
         REQUIRE(project.registry.Snapshot().Find(project.asset));
         controller.ProcessCommand(recent);
         CHECK(controller.ViewModel().contentBrowserOperationError == "workspace.source_open.unavailable");
-        CHECK(controller.ViewModel().workspacePanelHost.DocumentTabs().empty());
+        CHECK(controller.ViewModel().DocumentTabs().empty());
         CHECK(controller.ViewModel().blackboardDocuments.empty());
     }
     SECTION("missing identity leaves the visible untyped source unchanged") {
@@ -2422,7 +2425,7 @@ TEST_CASE_METHOD(StateMachineWorkspaceFixture, "State Machine durable save recei
         REQUIRE(controller.ViewModel().blackboardDocuments.size() == 1);
         controller.ProcessCommand(*command);
         REQUIRE(controller.ViewModel().contentBrowserOperationError.empty());
-        REQUIRE(controller.ViewModel().workspacePanelHost.DocumentTabs().size() == 2);
+        REQUIRE(controller.ViewModel().DocumentTabs().size() == 2);
         const auto registry = project.registry.Snapshot();
         const auto *record = registry.FindByPath(path);
         REQUIRE(record);
@@ -2452,7 +2455,7 @@ TEST_CASE_METHOD(StateMachineWorkspaceFixture, "State Machine durable save recei
             {.command = EditorWorkspaceViewCommand::OpenSourceFile,
              .sourceOpenRequest = SourceOpenRequest{.path = "assets/Relocated.horo_sm", .origin = SourceOpenOrigin::AssetActivation}});
         REQUIRE(controller.ViewModel().decisionGraphDocuments.size() == 1);
-        REQUIRE(controller.ViewModel().workspacePanelHost.DocumentTabs().size() == 2);
+        REQUIRE(controller.ViewModel().DocumentTabs().size() == 2);
         const auto &moved = controller.ViewModel().decisionGraphDocuments.front();
         CHECK(moved.asset == record->id);
         CHECK(moved.graph->asset == graph);
@@ -2660,7 +2663,7 @@ TEST_CASE("Behavior Tree and Utility New use the current registered native task 
         REQUIRE(controller.ViewModel().contentBrowserOperationError.empty());
         const auto &graphs = controller.ViewModel().decisionGraphDocuments;
         REQUIRE(graphs.size() == 2);
-        CHECK(controller.ViewModel().workspacePanelHost.DocumentTabs().size() == 3);
+        CHECK(controller.ViewModel().DocumentTabs().size() == 3);
         const auto &tree = std::get<std::shared_ptr<const AI::BehaviorTreeAsset>>(graphs[0].graph->body);
         REQUIRE(tree->Nodes().size() == 2);
         const auto task = std::ranges::find(tree->Nodes(), AI::BehaviorTreeNodeKind::Task, &AI::BehaviorTreeNode::kind);
@@ -2731,12 +2734,12 @@ TEST_CASE("Behavior Tree and Utility New use the current registered native task 
         REQUIRE(controller.ViewModel().contentBrowserOperationError.empty());
 
         const auto &view = controller.ViewModel();
-        CHECK(view.workspacePanelHost.DocumentTabs().size() == 5);
+        CHECK(view.DocumentTabs().size() == 5);
         CHECK(view.blackboardDocuments.size() == 1);
         CHECK(view.decisionGraphDocuments.size() == 3);
         REQUIRE(view.environmentQueryDocuments.size() == 1);
         CHECK(view.environmentQueryDocuments.front().asset == queryAsset);
-        const auto *central = view.workspacePanelHost.Layout().FindTabStack("workspace.document");
+        const auto *central = view.Layout().FindTabStack("workspace.document");
         REQUIRE(central);
         CHECK(std::ranges::find(central->tabs, "horo.viewport") != central->tabs.end());
         CHECK(std::ranges::find(central->tabs, "horo.game") != central->tabs.end());
@@ -3130,7 +3133,7 @@ TEST_CASE("Behavior Tree and Utility New use the current registered native task 
         using enum BehaviorTreeEditOperation;
         const auto &documents = controller.ViewModel().decisionGraphDocuments;
         const auto active = [&]() -> const DecisionGraphWorkspaceDocument & {
-            const auto selected = controller.ViewModel().workspacePanelHost.ActiveDocument();
+            const auto selected = controller.ViewModel().ActiveDocument();
             const auto result = std::ranges::find_if(documents, [&](const auto &doc) {
                 return doc.identity.instance == selected;
             });
@@ -3382,27 +3385,27 @@ TEST_CASE("Behavior Tree and Utility New use the current registered native task 
                                        .decisionDiagnosticKey = DecisionDiagnosticKeyRequest{{instance, revision}, project.schema, key}});
         };
         navigate(view.revision, project.key);
-        CHECK(controller.ViewModel().workspacePanelHost.ActiveDocument() == instance);
+        CHECK(controller.ViewModel().ActiveDocument() == instance);
         CHECK(controller.ViewModel().contentBrowserOperationError == "workspace.decision_graph.diagnostic_key_unavailable");
         navigate(view.revision + 1, wrongKind);
-        CHECK(controller.ViewModel().workspacePanelHost.ActiveDocument() == instance);
+        CHECK(controller.ViewModel().ActiveDocument() == instance);
         navigate(view.revision, wrongKind);
         const auto &blackboard = controller.ViewModel().blackboardDocuments.front();
         CHECK(controller.ViewModel().contentBrowserOperationError.empty());
-        CHECK(controller.ViewModel().workspacePanelHost.ActiveDocument() == blackboard.snapshot.document.instance);
+        CHECK(controller.ViewModel().ActiveDocument() == blackboard.snapshot.document.instance);
         CHECK(blackboard.diagnosticKey == wrongKind);
         CHECK(blackboard.diagnosticKeyRequest == 1);
         CHECK(view.graph == original);
         controller.ProcessCommand({.command = EditorWorkspaceViewCommand::OpenSourceFile,
                                    .sourceOpenRequest = SourceOpenRequest{.path = "assets/Working utility.horo_utility",
                                                                           .origin = SourceOpenOrigin::AssetActivation}});
-        REQUIRE(controller.ViewModel().workspacePanelHost.ActiveDocument() == instance);
+        REQUIRE(controller.ViewModel().ActiveDocument() == instance);
         const auto missingKey = AI::BlackboardKeyId::Create(99).Value();
         invalid.score.key = missingKey;
         edit({.operation = AddConsideration, .option = firstId, .score = invalid});
         REQUIRE(view.validation);
         navigate(view.revision, missingKey);
-        CHECK(controller.ViewModel().workspacePanelHost.ActiveDocument() == instance);
+        CHECK(controller.ViewModel().ActiveDocument() == instance);
         CHECK(controller.ViewModel().contentBrowserOperationError == "workspace.decision_graph.diagnostic_key_missing");
         invalid = risk;
         invalid.schemaSource = {};
@@ -3627,7 +3630,7 @@ TEST_CASE("Decision assets open canonical family tabs even with unavailable task
     open("assets/wrong.horo_sm");
     CHECK(controller.ViewModel().contentBrowserOperationError == "workspace.decision_graph.invalid");
     CHECK(documents.size() == 3);
-    CHECK(controller.ViewModel().workspacePanelHost.DocumentTabs().size() == 3);
+    CHECK(controller.ViewModel().DocumentTabs().size() == 3);
 }
 
 TEST_CASE("Blackboard asset activation saves, reloads and reopens its real workspace tab", "[unit][editor][blackboard][workspace]") {
@@ -3636,9 +3639,9 @@ TEST_CASE("Blackboard asset activation saves, reloads and reopens its real works
                                          {.mutations = &project.mutations, .durableFiles = &project.files});
     controller.ProcessCommand(project.Open());
     const auto initial = project.Current(controller);
-    CHECK(controller.ViewModel().workspacePanelHost.ActiveDocument() == initial.instance);
-    REQUIRE(controller.ViewModel().workspacePanelHost.DocumentTabs().size() == 1);
-    CHECK(controller.ViewModel().workspacePanelHost.DocumentTabs().front().identity.key.kind == DocumentKind::BlackboardSchema);
+    CHECK(controller.ViewModel().ActiveDocument() == initial.instance);
+    REQUIRE(controller.ViewModel().DocumentTabs().size() == 1);
+    CHECK(controller.ViewModel().DocumentTabs().front().identity.key.kind == DocumentKind::BlackboardSchema);
 
     project.Rename(controller, initial, "Saved");
     const auto edited = project.Current(controller);
@@ -3664,7 +3667,7 @@ TEST_CASE("Blackboard asset activation saves, reloads and reopens its real works
     REQUIRE(closed.HasValue());
     REQUIRE(closed.Value());
     CHECK(controller.ViewModel().blackboardDocuments.empty());
-    CHECK(controller.ViewModel().workspacePanelHost.DocumentTabs().empty());
+    CHECK(controller.ViewModel().DocumentTabs().empty());
 
     controller.ProcessCommand(project.Open());
     CHECK(project.Current(controller).instance != initial.instance);

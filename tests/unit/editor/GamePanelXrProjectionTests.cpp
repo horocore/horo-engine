@@ -8,6 +8,7 @@
 #include "editor/renderer/EditorRendererErrors.h"
 #include "editor/renderer/EditorViewportRenderer.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/core/workspace/WorkspaceDockLayoutState.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/panels/game/GamePanel.h"
 #include "editor/screens/workspace/panels/input_mapping/InputMappingIdentity.h"
@@ -166,7 +167,7 @@ namespace Horo::Editor::Tests {
         EditorWorkspaceViewModel model;
         constexpr auto placement = WorkspaceDockArea::Left;
         const std::string panelId{kInputMappingPanelId};
-        model.dockLayout.panelDockAreas.emplace(panelId, placement);
+        model.DockLayout().panelDockAreas.emplace(panelId, placement);
         const auto draw = [&](const EditorPlayState state, const EditorWorkspaceViewCommand current = EditorWorkspaceViewCommand::None) {
             model.playState = state;
             EditorWorkspaceViewCommandData command;

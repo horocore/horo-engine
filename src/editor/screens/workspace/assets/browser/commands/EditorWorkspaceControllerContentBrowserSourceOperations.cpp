@@ -1,12 +1,13 @@
 #include "../../../docking/WorkspacePathText.h"
+#include "Horo/Editor/WorkspacePanelHost.h"
 #include "Horo/Assets/AssetRegistry.h"
-#include "Horo/Editor/PartitionedWorldWorkspace.h"
 #include "editor/screens/workspace/ui_canvas/UiCanvasWorkspaceDocument.h"
 #include "Horo/Editor/UiCanvasDocument.h"
 #include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Editor/SourceFileOpenService.h"
 #include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/Foundation/PathUtils.h"
+#include "Horo/Foundation/Utf8.h"
 #include "editor/menu/EditorMenuPlatform.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
@@ -38,7 +39,7 @@ namespace Horo::Editor {
             m_uiCanvasDocuments.push_back(std::move(loaded).Value());
             addedSession = true;
         }
-        const Result<DocumentOpenResult> workspaceDocument = m_viewModel->workspacePanelHost.OpenDocument(document.identity.key);
+        const Result<DocumentOpenResult> workspaceDocument = m_workspacePanelHost->OpenDocument(document.identity.key);
         if (workspaceDocument.HasError()) {
             if (document.disposition == DocumentOpenDisposition::Opened)
                 static_cast<void>(m_documentRegistry.Close(document.identity.instance));
@@ -77,9 +78,7 @@ namespace Horo::Editor {
             const auto relative = request.path.is_absolute() ? request.path.lexically_relative(ProjectRoot()) : request.path;
             const auto spelling = relative.generic_u8string();
             const std::string portable{spelling.begin(), spelling.end()};
-            const auto current = WorldDocuments().Snapshot();
-            const auto opened =
-                OpenWorldCompositionSource(portable, current.HasValue() ? std::optional{current.Value()->fence} : std::nullopt);
+            const auto opened = OpenWorldCompositionSourceFromBrowser(portable);
             if (opened.HasError()) {
                 m_viewModel->worldDocumentError = opened.ErrorValue();
                 m_viewModel->contentBrowserOperationError = "workspace.world.error";
@@ -120,7 +119,7 @@ namespace Horo::Editor {
             });
         }
         if (navigated && result.route == SourceOpenRoute::EmbeddedWorkspace && result.sourceSnapshot) {
-            navigated = m_viewModel->workspacePanelHost.OpenDocument(result.document->identity.key).HasValue();
+            navigated = m_workspacePanelHost->OpenDocument(result.document->identity.key).HasValue();
         }
         if (!navigated) {
             // SourceFileOpenService opens an identity before dispatching the validated
@@ -135,7 +134,7 @@ namespace Horo::Editor {
     /** @copydoc EditorWorkspaceController::RememberRecentAiAsset */
     void EditorWorkspaceController::RememberRecentAiAsset(const SourceOpenResult &result) {
         if (!m_viewModel->contentBrowserOperationError.empty() || !result.document ||
-            m_viewModel->workspacePanelHost.ActiveDocument() != result.document->identity.instance)
+            m_viewModel->ActiveDocument() != result.document->identity.instance)
             return;
         const auto *record = m_assetRegistry.FindByPath(result.document->identity.key.source.Value());
         const auto *presentation = record ? FindAiAssetPresentation(record->type.Value()) : nullptr;

@@ -6,6 +6,7 @@
  */
 
 #include "EditorViewportSceneSnapshot.h"
+#include "editor/core/project_model/SceneObjectTransformPreview.h"
 
 #include <span>
 

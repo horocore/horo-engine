@@ -25,10 +25,12 @@ Horo/AI/DecisionPlanCodec.h
 Horo/AI/DecisionStepTrace.h
 Horo/AI/DecisionWakePolicy.h
 Horo/AI/EnvironmentQueryAuthoring.h
+Horo/AI/EnvironmentQueryAuthoringValues.h
 Horo/AI/EnvironmentQueryGameplayRegistry.h
 Horo/AI/EnvironmentQuerySchema.h
 Horo/AI/EnvironmentQueryScoring.h
 Horo/AI/EnvironmentQuerySourceCodec.h
+Horo/AI/EnvironmentQueryValues.h
 Horo/AI/LatticeQueryAuthoringFactory.h
 Horo/AI/LocalLearnedPolicy.h
 Horo/AI/NpcDialogue.h

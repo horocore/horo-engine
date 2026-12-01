@@ -2,8 +2,10 @@
 
 /** @file SourceEditingCommands.h @brief Submission of a source plan through the owning document service. */
 
-#include "Horo/Editor/SourceEditingPlan.h"
+#include "Horo/Editor/SourceEditingCommand.h"
+#include "Horo/Editor/SourceEditingPublication.h"
 #include "Horo/Foundation/CancellationToken.h"
+#include "Horo/Foundation/Result.h"
 
 namespace Horo::Editor {
     class SourceDocumentService;

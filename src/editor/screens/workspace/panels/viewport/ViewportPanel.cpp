@@ -1,6 +1,6 @@
 #include "ViewportPanel.h"
 #include "Horo/Editor/EditorGuiContext.h"
-#include "Horo/Editor/PartitionedWorldWorkspace.h"
+#include "Horo/Editor/PartitionedWorldSnapshot.h"
 #include "editor/core/project_model/SceneObjectPresentation.h"
 #include "editor/renderer/EditorViewportRenderer.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
@@ -270,7 +270,7 @@ namespace Horo::Editor {
 
         if (DrawTerrainSource(drawList, surfaceLayout, viewModel, command, context))
             return;
-        const auto activeDocument = viewModel.workspacePanelHost.ActiveDocument();
+        const auto activeDocument = viewModel.ActiveDocument();
         const bool prefabActive = std::ranges::any_of(viewModel.prefabDocuments, [&](const auto &entry) {
             return entry.identity.instance == activeDocument;
         });

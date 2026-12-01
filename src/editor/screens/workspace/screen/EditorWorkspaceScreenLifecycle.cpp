@@ -2,6 +2,7 @@
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "../EditorWorkspaceController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/source/SourceWorkspacePresentation.h"
 #include "../project_settings/PlatformProjectSettingsOwner.h"
 #include "Horo/Editor/CollisionProjectSettingsSession.h"
 #include "Horo/Editor/EditorSettingsService.h"
@@ -23,7 +24,7 @@ namespace Horo::Editor::WorkspaceScreenDetail {
         if (HasDirtyDocuments()) {
             leaveCapture_.prefabSettingsRevision = controller_->PrefabSettingsRevision();
             static_cast<void>(controller_->HasDirtySourceDocuments());
-            leaveCapture_.sourceDocuments = controller_->ViewModel().sourceDocuments;
+            leaveCapture_.sourceDocuments = controller_->ViewModel().Source().documents;
             leaveCapture_.uiCanvasStates = controller_->UiCanvasStates();
             leaveCapture_.terrainRevisions = controller_->TerrainDocumentRevisions();
             leaveCapture_.decisionGraphRevisions = controller_->DecisionGraphRevisions();
@@ -124,7 +125,7 @@ namespace Horo::Editor::WorkspaceScreenDetail {
             if (controller_->PrefabSettingsRevision() != leaveCapture_.prefabSettingsRevision)
                 return Result<LeaveDecision>::Failure(MakeError(NavigationErrors::WorkspaceStaleLeaveSubject));
             static_cast<void>(controller_->HasDirtySourceDocuments());
-            if (controller_->ViewModel().sourceDocuments.size() != leaveCapture_.sourceDocuments.size() ||
+            if (controller_->ViewModel().Source().documents.size() != leaveCapture_.sourceDocuments.size() ||
                 controller_->UiCanvasStates() != leaveCapture_.uiCanvasStates)
                 return Result<LeaveDecision>::Failure(MakeError(NavigationErrors::WorkspaceStaleLeaveSubject));
             for (const auto &captured : leaveCapture_.sourceDocuments) {

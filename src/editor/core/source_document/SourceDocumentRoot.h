@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Horo/Editor/SourceDocumentTypes.h"
+#include "Horo/Editor/SourceDocumentSnapshot.h"
 
 #include <atomic>
 

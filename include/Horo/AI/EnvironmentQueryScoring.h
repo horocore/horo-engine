@@ -6,6 +6,7 @@
  */
 
 #include "Horo/AI/EnvironmentQuerySchema.h"
+#include "Horo/AI/EnvironmentQueryValues.h"
 #include "Horo/Math/WorldCoordinate64.h"
 
 #include <cstddef>
@@ -15,21 +16,6 @@
 #include <vector>
 
 namespace Horo::AI {
-    /** @brief Response shape applied after mapping a finite metric into the declared range. */
-    enum class QueryScoreCurve : std::uint8_t {
-        Linear,
-        SmoothStep,
-        Threshold,
-        Count
-    };
-
-    /** @brief Metric preference before applying the response curve. */
-    enum class QueryScoreDirection : std::uint8_t {
-        Higher,
-        Lower,
-        Count
-    };
-
     /** @brief Optional secondary ordering after the total score. Stable candidate index always breaks the final tie. */
     enum class QueryScoreTieBreak : std::uint8_t {
         StableIndex,

@@ -1,4 +1,5 @@
 #include "Horo/Editor/WorldStreamingPreviewRuntime.h"
+#include "Horo/Editor/PartitionedWorldSnapshot.h"
 
 #include <algorithm>
 #include <limits>

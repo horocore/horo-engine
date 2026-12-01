@@ -12,7 +12,7 @@
 #include "Horo/Animation/AnimationComponents.h"
 #include "Horo/Assets/AssetId.h"
 #include "Horo/Foundation/Sha256.h"
-#include "Horo/Gameplay/BehaviorTypes.h"
+#include "Horo/Gameplay/BehaviorComponent.h"
 #include "Horo/Gameplay/SerializedComponent.h"
 #include "Horo/Math/SceneMath.h"
 #include "Horo/Prefab/PrefabIdentity.h"

@@ -2,7 +2,7 @@
  * @brief Exact document-to-display lexical projection at the private widget boundary.
  */
 #pragma once
-#include "Horo/Editor/SourceDocumentTypes.h"
+#include "Horo/Editor/SourceDocumentSnapshot.h"
 #include "SourceSyntax.h"
 
 #include <cstdint>

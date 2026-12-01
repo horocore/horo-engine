@@ -7,6 +7,7 @@
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/GuiLiveReload.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
+#include "Horo/Editor/WorkspaceDocumentErrors.h"
 #include "../ViewportOverlay.h"
 #include "../ViewportPanel.h"
 #include "../ViewportSurfacePresentation.h"
@@ -30,7 +31,7 @@ namespace Horo::Editor {
     /** @copydoc ViewportPanel::DrawTerrainSource */
     bool ViewportPanel::DrawTerrainSource(ImDrawList &draw, const ViewportSurfaceLayout &layout, const EditorWorkspaceViewModel &model,
                                           EditorWorkspaceViewCommandData &command, const EditorGuiContext &context) {
-        const auto active = model.workspacePanelHost.ActiveDocument();
+        const auto active = model.ActiveDocument();
         const auto found = std::ranges::find_if(model.terrainDocuments, [&](const auto &document) {
             return document->Identity().instance == active;
         });

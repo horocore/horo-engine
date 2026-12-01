@@ -1,4 +1,5 @@
 #include "Horo/Assets/AssetRegistrySnapshot.h"
+#include "editor/screens/workspace/viewport/EditorWorkspaceViewportPublication.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "Horo/Foundation/PathUtils.h"
 #include "editor/core/project_model/SceneObjectPresentation.h"
@@ -19,7 +20,7 @@ namespace Horo::Editor {
             if (record == nullptr || record->type.Value() != "core.mesh")
                 continue;
             const std::filesystem::path source = Foundation::Paths::Resolve(ProjectRoot(), record->sourcePath).lexically_normal();
-            const auto loaded = m_assetMeshCache.Load(record->id, source);
+            const auto loaded = m_viewportPublication->assetMeshes.Load(record->id, source);
             if (loaded.HasError())
                 LOG_WARN("editor.asset", "Unable to load scene mesh asset: %s", loaded.ErrorValue().message.c_str());
         }

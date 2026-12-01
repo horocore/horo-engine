@@ -1,7 +1,7 @@
 #pragma once
 
 /** @file SourceReviewOverlay.h @brief Bounded source-review projection for one exact document publication. */
-#include "Horo/Editor/SourceDocumentTypes.h"
+#include "Horo/Editor/SourceDocumentSnapshot.h"
 #include "Horo/Foundation/Result.h"
 #include "Horo/Foundation/Sha256.h"
 

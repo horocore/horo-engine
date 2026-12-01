@@ -1,12 +1,14 @@
 #include "Horo/Editor/PartitionedWorldWorkspace.h"
 
 #include "Horo/Foundation/Utf8.h"
+#include "WorldCompositionBrowser.h"
 #include "WorldSourceValidation.h"
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
 #include <set>
+#include <utility>
 
 namespace Horo::Editor {
     namespace {
@@ -497,5 +499,22 @@ namespace Horo::Editor {
         if (!snapshot_)
             return Failure<PartitionedWorldSnapshotLease>(WorldDocumentErrors::Lifecycle);
         return Result<PartitionedWorldSnapshotLease>::Success(snapshot_);
+    }
+
+    /** @copydoc PartitionedWorldWorkspace::Browse */
+    Result<WorldBrowserSnapshot> PartitionedWorldWorkspace::Browse(const WorldBrowserQuery &query, const WorldDocumentFence expected,
+                                                                   const std::stop_token cancellation) const {
+        const auto captured = Snapshot();
+        if (captured.HasError())
+            return Result<WorldBrowserSnapshot>::Failure(captured.ErrorValue());
+        const auto &source = *captured.Value();
+        if (source.fence != expected)
+            return Failure<WorldBrowserSnapshot>(WorldDocumentErrors::Stale);
+        auto rows = BuildWorldBrowserRows(source.document, source.openPages, query, cancellation);
+        if (rows.HasError())
+            return Result<WorldBrowserSnapshot>::Failure(rows.ErrorValue());
+        return Result<WorldBrowserSnapshot>::Success({.source = captured.Value(),
+                                                       .layers = std::move(rows.Value().layers),
+                                                       .cells = std::move(rows.Value().cells)});
     }
 }  // namespace Horo::Editor

@@ -21,6 +21,7 @@
 #include "Horo/Foundation/JobSystem.h"
 #include "editor/document/EditorViewportSceneExtractor.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/project_model/EditorViewportModel.h"
 #include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
 #include "editor/gameplay/EditorPlaySessionController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
@@ -718,7 +719,7 @@ namespace Horo::Editor {
         if (!command.environmentQueryPreview)
             return true;
         const auto &request = *command.environmentQueryPreview;
-        if (m_viewModel->workspacePanelHost.ActiveDocument() != request.instance)
+        if (m_viewModel->ActiveDocument() != request.instance)
             return true;
         auto &documents = m_viewModel->environmentQueryDocuments;
         const auto document = std::ranges::find_if(documents, [&](const auto &entry) {
@@ -765,7 +766,7 @@ namespace Horo::Editor {
         if (owner && m_playSession->AuthoringRevision() == SceneState().document.Revision() &&
             m_viewModel->playViewSource != EditorPlayViewSource::MountedWorld &&
             (m_viewModel->playState == EditorPlayState::Playing || m_viewModel->playState == EditorPlayState::Paused)) {
-            const auto active = m_viewModel->workspacePanelHost.ActiveDocument();
+            const auto active = m_viewModel->ActiveDocument();
             const auto &documents = m_viewModel->environmentQueryDocuments;
             const auto found = std::ranges::find_if(documents, [active](const auto &document) {
                 return document.identity.instance == active;
@@ -937,7 +938,7 @@ namespace Horo::Editor {
     bool EditorWorkspaceView::DrawEnvironmentQueryDocument(const EditorWorkspaceViewModel &viewModel,
                                                            EditorWorkspaceViewCommandData &outCommand) const {
         const auto opened = std::ranges::find_if(viewModel.environmentQueryDocuments, [&](const auto &document) {
-            return document.identity.instance == viewModel.workspacePanelHost.ActiveDocument();
+            return document.identity.instance == viewModel.ActiveDocument();
         });
         if (opened == viewModel.environmentQueryDocuments.end())
             return false;

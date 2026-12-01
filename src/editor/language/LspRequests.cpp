@@ -1,5 +1,6 @@
 #include "LspRequests.h"
 
+#include "Horo/Editor/SourceDocumentErrors.h"
 #include "LspDocumentSync.h"
 
 #include <array>

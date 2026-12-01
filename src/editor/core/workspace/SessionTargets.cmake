@@ -12,6 +12,8 @@ target_link_libraries(HoroEditorViewportStateInternal PUBLIC
 set(_horo_viewport_state_headers "${CMAKE_CURRENT_BINARY_DIR}/internal/editor-viewport-state")
 horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/editor/core/workspace/EditorViewportModel.h"
     "${_horo_viewport_state_headers}/editor/project_model/EditorViewportModel.h")
+horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/editor/core/workspace/EditorViewportRevision.h"
+    "${_horo_viewport_state_headers}/editor/project_model/EditorViewportRevision.h")
 target_include_directories(HoroEditorViewportStateInternal PUBLIC "${_horo_viewport_state_headers}")
 
 add_library(HoroEditorSelectionStateInternal STATIC

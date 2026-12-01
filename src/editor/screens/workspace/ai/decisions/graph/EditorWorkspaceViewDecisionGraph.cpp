@@ -309,7 +309,7 @@ namespace Horo::Editor {
                                                         EditorWorkspaceViewCommandData &outCommand) const {
         m_decisionGraphCanvas.Retain(viewModel.decisionGraphDocuments);
         const auto opened = std::ranges::find_if(viewModel.decisionGraphDocuments, [&](const auto &document) {
-            return document.identity.instance == viewModel.workspacePanelHost.ActiveDocument();
+            return document.identity.instance == viewModel.ActiveDocument();
         });
         if (opened == viewModel.decisionGraphDocuments.end())
             return false;

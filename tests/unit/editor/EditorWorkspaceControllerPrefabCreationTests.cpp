@@ -8,6 +8,7 @@
 #include "editor/core/prefab/hierarchy/PrefabHierarchyProjection.h"
 #include "editor/core/project_model/SceneObjectPresentation.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/prefab/assets/PrefabCreation.h"
@@ -159,10 +160,10 @@ namespace Horo::Editor {
             owner.ProcessCommand(rename);
             REQUIRE(owner.ViewModel().isDirty);
         }
-        const auto sceneFocus = owner.ViewModel().workspacePanelHost.ActiveDocument();
+        const auto sceneFocus = owner.ViewModel().ActiveDocument();
         fixture.Create();
         const auto &view = owner.ViewModel();
-        CHECK(view.workspacePanelHost.ActiveDocument() == sceneFocus);
+        CHECK(view.ActiveDocument() == sceneFocus);
         CHECK(view.prefabDocuments.empty());
         REQUIRE(view.prefabCreationOutcome);
         INFO((view.prefabCreationOutcome->error ? view.prefabCreationOutcome->error->message : "committed"));
@@ -205,7 +206,7 @@ namespace Horo::Editor {
              .sourceOpenRequest = SourceOpenRequest{.path = fixture.root / "assets/Created.prefab", .origin = SourceOpenOrigin::Command}});
         REQUIRE(owner.ViewModel().prefabDocuments.size() == 1);
         const auto &prefab = owner.ViewModel().prefabDocuments.front();
-        REQUIRE(owner.ViewModel().workspacePanelHost.ActiveDocument() == prefab.identity.instance);
+        REQUIRE(owner.ViewModel().ActiveDocument() == prefab.identity.instance);
         CHECK(owner.CapturePrefabCreationIntent(fixture.selected).HasError());
         const auto sceneRevision = owner.ViewModel().documentRevision;
         const auto prefabRevision = prefab.fence.revision;

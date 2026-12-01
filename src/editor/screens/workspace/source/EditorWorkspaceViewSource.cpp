@@ -1,8 +1,9 @@
-#include "Horo/Editor/EditorUiComponents.h"
-#include "Horo/Editor/Localization/ILocalizationService.h"
 #include "SourceDocumentView.h"
+#include "Horo/Editor/WorkspaceDocumentTab.h"
 #include "editor/screens/workspace/EditorWorkspaceView.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/source_editor/SourceEditorSession.h"
 
 #include <utility>
 #include <variant>
@@ -55,24 +56,30 @@ namespace Horo::Editor {
     /** @copydoc EditorWorkspaceView::ResetSourceSession */
     void EditorWorkspaceView::ResetSourceSession() noexcept {
         m_uiCanvasView.Reset();
-        m_sourceSession.Reset();
+        m_sourceSession->Reset();
     }
 
-    /** @copydoc EditorWorkspaceView::DrawSourceDocument */
-    bool EditorWorkspaceView::DrawSourceDocument(const bool active, const SourceDocumentViewFrame *frame,
-                                                 EditorWorkspaceViewCommandData &outCommand) const {
-        if (!active) {
-            m_sourceSession.ClearFocus();
+    /** @copydoc EditorWorkspaceView::StageSourceReview */
+    bool EditorWorkspaceView::StageSourceReview(std::shared_ptr<const SourceReviewOverlay> overlay) {
+        return m_sourceSession->StageReview(std::move(overlay));
+    }
+
+    /** @copydoc EditorWorkspaceView::ReadSourceSelection */
+    std::optional<SourceContextRange> EditorWorkspaceView::ReadSourceSelection(const SourceDocumentSnapshot &snapshot) const {
+        return m_sourceSession->ReadSelection(snapshot);
+    }
+
+    /** @copydoc EditorWorkspaceView::DrawFocusedSourceDocument */
+    bool EditorWorkspaceView::DrawFocusedSourceDocument(const EditorWorkspaceViewModel &viewModel,
+                                                        EditorWorkspaceViewCommandData &outCommand) const {
+        auto output = Horo::Editor::DrawFocusedSourceDocument(*m_sourceSession, viewModel.DocumentTabs(), viewModel.ActiveDocument(),
+                                                              viewModel.Source(), m_context,
+                                                              outCommand.command != EditorWorkspaceViewCommand::None);
+        if (!output)
             return false;
-        }
-        if (!frame) {
-            Ui::ErrorText(m_context.localization.Get("editor", "workspace.source_open.unavailable").c_str(), m_context.theme.fonts);
-            return true;
-        }
-        auto output = DrawSourceDocumentView(m_sourceSession, *frame, m_context, outCommand.command != EditorWorkspaceViewCommand::None);
-        if (output.textInputOwned)
-            outCommand.sourceTextInputOwned = *output.textInputOwned;
-        std::visit(SourceRequestWriter{outCommand}, std::move(output.action));
+        if (output->textInputOwned)
+            outCommand.sourceTextInputOwned = *output->textInputOwned;
+        std::visit(SourceRequestWriter{outCommand}, std::move(output->action));
         return true;
     }
 }  // namespace Horo::Editor

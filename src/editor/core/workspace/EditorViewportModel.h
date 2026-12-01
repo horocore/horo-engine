@@ -8,21 +8,16 @@
 #include "Horo/Editor/EditorDataBus.h"
 #include "Horo/Foundation/Result.h"
 #include "editor/core/project_model/EditorViewportCamera.h"
-#include "editor/core/project_model/SceneObjectPreview.h"
+#include "editor/core/project_model/SceneObjectLightPreview.h"
+#include "editor/core/project_model/SceneObjectTransformPreview.h"
 #include "EditorViewportNavigationTypes.h"
+#include "EditorViewportRevision.h"
 
 #include <optional>
 #include <span>
 #include <vector>
 
 namespace Horo::Editor {
-    /** @brief Monotonic viewport-state revision within one editor session. */
-    struct ViewportRevision {
-        std::uint64_t value{0};
-
-        [[nodiscard]] constexpr auto operator<=>(const ViewportRevision &) const noexcept = default;
-    };
-
     /** @brief Reason the authoritative viewport state changed. */
     enum class ViewportChangeKind : std::uint8_t {
         CameraMoved,

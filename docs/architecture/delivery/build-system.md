@@ -120,6 +120,9 @@ python3 scripts/dev.py test --module editor-workspace --suite HoroWorkspaceDockR
 python3 scripts/dev.py test --module editor-viewport
 python3 scripts/dev.py test --module editor-viewport --suite HoroEditorViewportProjectionTests
 python3 scripts/dev.py test --module editor-viewport --suite HoroEditorViewportNavigationTests
+python3 scripts/dev.py test --module editor-viewport-scene --suite HoroEditorViewportSceneTests
+python3 scripts/dev.py test --module editor-viewport-scene --suite HoroEditorViewportPickingCoreTests
+python3 scripts/dev.py test --module editor-viewport-scene --suite HoroEditorViewportSnapshotTests
 python3 scripts/dev.py test --module editor-viewport-markers --suite HoroEditorViewportLightMarkersTests
 python3 scripts/dev.py test --module editor-viewport-markers --suite HoroTransformGizmoGeometryTests
 python3 scripts/dev.py test --module editor-inspector
@@ -158,8 +161,13 @@ python3 scripts/dev.py test --module animation-core
 python3 scripts/dev.py test --module scene-source
 ```
 
+The `editor-viewport-scene` profile builds the product's scene view, render
+data, picking and placement code with its portable fixtures. Native GPU,
+Scene extraction, and complete viewport host tests run in the product graph.
+
 The supported module names include `editor-core`, `editor-workspace`,
-`editor-viewport`, `editor-viewport-markers`, `editor-inspector`, `editor-physics-inspector`, `editor-hierarchy`, `editor-prefab-hierarchy`,
+`editor-viewport`, `editor-viewport-scene`, `editor-viewport-markers`,
+`editor-inspector`, `editor-physics-inspector`, `editor-hierarchy`, `editor-prefab-hierarchy`,
 `editor-dock`, `editor-widgets`, `editor-ui-layout`, `extension-editor-forms`,
 `extension-editor-icons`, `extension-host`, `editor-modals`, `editor-settings`,
 `editor-source-widget`, `editor-startup-views`, `editor-ui-canvas`, `editor-decision`,
@@ -828,10 +836,18 @@ flowchart TD
     XRApi --> RenderApi[HoroRenderApi]
 ```
 
-Build `HoroWorkspaceLiveProtocolTests` to validate serialization without
-starting the Editor or terminal. Build `HoroEditorMcpCommandPanelTests` for
-panel interaction and `HoroEditorWorkspaceCliIntegrationTests` on Windows
-for the full native terminal and Editor workflow.
+Run `HoroWorkspaceLiveProtocolTests` for serialization and
+`HoroWorkspaceLiveCliTests` for terminal command admission in the
+`host-protocols` profile. Both suites build the production libraries.
+
+```bash
+python3 scripts/dev.py test --module host-protocols --suite HoroWorkspaceLiveProtocolTests
+python3 scripts/dev.py test --module host-protocols --suite HoroWorkspaceLiveCliTests
+```
+
+Build `HoroEditorMcpCommandPanelTests` for panel interaction and
+`HoroEditorWorkspaceCliIntegrationTests` on Windows for the full native
+terminal and Editor workflow.
 
 In Ninja builds, the CLI integration test builds its native CLI fixture at
 executable link time. `HoroEditorWorkspaceControllerTests` does the same for

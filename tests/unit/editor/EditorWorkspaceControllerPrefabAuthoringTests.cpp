@@ -195,7 +195,7 @@ namespace Horo::Editor {
         CHECK(original.Value().identity == before.Value().identity);
 
         // The fork owns the active tab. The still-dirty original must continue receiving disk observations.
-        CHECK(owner.ViewModel().workspacePanelHost.ActiveDocument() == owner.ViewModel().prefabDocuments.back().identity.instance);
+        CHECK(owner.ViewModel().ActiveDocument() == owner.ViewModel().prefabDocuments.back().identity.instance);
         workspace.project.WriteSource("A second external revision");
         owner.UpdateExternalSceneWatch(1.0F);
         jobs.Shutdown(ShutdownPolicy::Drain);
@@ -243,7 +243,7 @@ namespace Horo::Editor {
         owner.ProcessCommand(
             {.command = EditorWorkspaceViewCommand::CloseWorkspaceDocument, .documentInstance = initial.identity.instance});
         REQUIRE(owner.ViewModel().prefabDocuments.empty());
-        CHECK_FALSE(owner.ViewModel().workspacePanelHost.ActiveDocument().has_value());
+        CHECK_FALSE(owner.ViewModel().ActiveDocument().has_value());
         owner.ProcessCommand(open);
         REQUIRE(owner.ViewModel().prefabDocuments.size() == 1);
         CHECK(owner.ViewModel().prefabDocuments.front().identity.instance != initial.identity.instance);

@@ -5,7 +5,7 @@
 #include "Horo/Application/WorldBakeProjectCapture.h"
 #include "Horo/Assets/AssetCookOutput.h"
 #include "Horo/Assets/AssetRegistrySnapshot.h"
-#include "Horo/Editor/PartitionedWorldWorkspace.h"
+#include "Horo/Editor/WorldDocumentTypes.h"
 #include "Horo/Foundation/BuildOutputStore.h"
 #include "Horo/Foundation/JobSystem.h"
 #include "Horo/Foundation/OperationId.h"
@@ -17,6 +17,7 @@
 #include "Horo/Runtime/Scene/WorldBuildValidation.h"
 #include "Horo/Scene/SceneRuntimeConversion.h"
 #include "Horo/WorldStreaming/StreamingCellEncoding.h"
+#include "Horo/WorldStreaming/WorldAuthoringContract.h"
 
 #include <memory>
 

@@ -1,4 +1,5 @@
 #include "../AuthoredAiSourceInventory.h"
+#include "Horo/Editor/WorkspacePanelHost.h"
 #include "Horo/Assets/AssetCookInputSnapshot.h"
 #include "Horo/Assets/AssetRegistry.h"
 
@@ -146,12 +147,12 @@ namespace Horo::Editor {
                     return;
                 }
             }
-            static_cast<void>(m_viewModel->workspacePanelHost.FocusDocument(existing->identity.instance));
+            static_cast<void>(m_workspacePanelHost->FocusDocument(existing->identity.instance));
             return;
         }
         if (!reloadExternal && existing != documents.end() && existing->identity == opened.identity && existing->asset == record->id &&
             existing->source == source.sourceDigest) {
-            static_cast<void>(m_viewModel->workspacePanelHost.FocusDocument(opened.identity.instance));
+            static_cast<void>(m_workspacePanelHost->FocusDocument(opened.identity.instance));
             return;
         }
         auto query = EnvironmentQuerySourceCodec::Decode(source.bytes);
@@ -189,7 +190,7 @@ namespace Horo::Editor {
             }
             candidate.revision = existing->revision + 1;
         }
-        auto &host = m_viewModel->workspacePanelHost;
+        auto &host = *m_workspacePanelHost;
         if (host.OpenDocument(opened.identity.key).HasError()) {
             fail("workspace.source_open.unavailable");
             return;
@@ -242,7 +243,7 @@ namespace Horo::Editor {
                 }
             }
         }
-        if (m_viewModel->workspacePanelHost.CloseDocument(instance).HasValue()) {
+        if (m_workspacePanelHost->CloseDocument(instance).HasValue()) {
             if (m_environmentQuery->previewWork && m_environmentQuery->previewWork->instance == instance)
                 StopEnvironmentQueryPreview();
             m_environmentQuery->drafts.erase(instance);
@@ -275,7 +276,7 @@ namespace Horo::Editor {
         }
         if (const auto cleared = ClearEnvironmentQueryRecovery(*document, draft->second); cleared.HasError())
             return Closed::Failure(cleared.ErrorValue());
-        const auto closed = m_viewModel->workspacePanelHost.CloseDocument(fence.instance, WorkspaceDocumentClosePolicy::DiscardChanges);
+        const auto closed = m_workspacePanelHost->CloseDocument(fence.instance, WorkspaceDocumentClosePolicy::DiscardChanges);
         if (closed.HasError())
             return Closed::Failure(closed.ErrorValue());
         if (m_environmentQuery->previewWork && m_environmentQuery->previewWork->instance == fence.instance)
@@ -298,7 +299,7 @@ namespace Horo::Editor {
         document.dirty = draft.current.digest != draft.saved;
         document.canUndo = draft.history.UndoCount() != 0;
         document.canRedo = draft.history.RedoCount() != 0;
-        static_cast<void>(m_viewModel->workspacePanelHost.SetDocumentDirty(document.identity.instance, document.dirty));
+        static_cast<void>(m_workspacePanelHost->SetDocumentDirty(document.identity.instance, document.dirty));
     }
 
     /** @copydoc EditorWorkspaceController::ApplyEnvironmentQueryEdit */
@@ -472,7 +473,7 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::ProcessEnvironmentQueryEdit */
     void EditorWorkspaceController::ProcessEnvironmentQueryEdit(const EnvironmentQueryEditRequest &request) {
-        if (m_viewModel->workspacePanelHost.ActiveDocument() != request.fence.instance)
+        if (m_viewModel->ActiveDocument() != request.fence.instance)
             return;
         const auto draft = m_environmentQuery->drafts.find(request.fence.instance);
         auto &documents = m_viewModel->environmentQueryDocuments;

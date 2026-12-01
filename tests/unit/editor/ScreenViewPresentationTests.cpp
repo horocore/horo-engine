@@ -9,7 +9,11 @@
 #include "editor/menu/EditorMenuPlatform.h"
 #include "editor/screens/workspace/EditorWorkspaceView.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/core/workspace/WorkspaceDockLayoutState.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "Horo/Editor/WorkspaceDocumentTab.h"
+#include "editor/screens/workspace/source/SourceWorkspacePresentation.h"
+#include "Horo/Editor/WorkspacePanelHost.h"
 #include "editor/screens/workspace/ai/queries/EnvironmentQueryWorkspaceDocument.h"
 #include "helpers/editor_ui/HeadlessEditorGuiFixture.h"
 
@@ -71,8 +75,8 @@ namespace {
 
     /** @brief Drives the rendered Save action and unavailable-owner presentation using the same workspace view. */
     void CheckSourceSaveAndUnavailable(Horo::Editor::Tests::EditorGuiContextFixture &fixture, Horo::Editor::EditorWorkspaceView &view,
-                                       Horo::Editor::EditorWorkspaceViewModel &model, const Horo::Editor::SourceDocumentSnapshot &source,
-                                       const float width) {
+                                       Horo::Editor::EditorWorkspaceViewModel &model, Horo::Editor::WorkspacePanelHost &host,
+                                       const Horo::Editor::SourceDocumentSnapshot &source, const float width) {
         using namespace Horo::Editor;
         ImGuiID saveId{};
         for (auto *const window : ImGui::GetCurrentContext()->Windows) {
@@ -96,7 +100,7 @@ namespace {
         CHECK(save.sourceSave->instance == source.Identity().instance);
         CHECK(save.sourceSave->expectedRevision == source.Revision());
         // A surviving host identity must show an unavailable owner rather than another tab's cached text.
-        REQUIRE(model.workspacePanelHost.FocusDocument(model.workspacePanelHost.DocumentTabs()[1].identity.instance).HasValue());
+        REQUIRE(host.FocusDocument(host.DocumentTabs()[1].identity.instance).HasValue());
         EditorWorkspaceViewCommandData unavailable;
         fixture.imgui.BeginFrame();
         view.Draw(model, unavailable, GuiContentRegion{0, 0, width, 600});
@@ -158,14 +162,14 @@ TEST_CASE("Workspace presentation routes registered panels through every dock ar
     auto workspaceInput = fixture.input.PushContext(Input::InputContextId{"editor.workspace"}, Input::InputContextKind::EditorWorkspace);
     EditorWorkspaceView view{fixture.context, panels, 0, fixture.input, workspaceInput};
     EditorWorkspaceViewModel model;
-    model.dockLayout.left.full = left->GetId();
-    model.dockLayout.right.full = right->GetId();
-    model.dockLayout.bottom.full = bottom->GetId();
-    model.dockLayout.activeDocumentPanelId = document->GetId();
-    REQUIRE(model.dockLayout.activityBarLayout.Insert(left->GetId(), {ActivityBarRail::Left, 0, 0}).Succeeded());
-    REQUIRE(model.dockLayout.activityBarLayout.Insert(right->GetId(), {ActivityBarRail::Right, 0, 0}).Succeeded());
-    REQUIRE(model.dockLayout.activityBarLayout.Insert(bottom->GetId(), {ActivityBarRail::Bottom, 0, 0}).Succeeded());
-    REQUIRE(model.dockLayout.activityBarLayout.Insert(document->GetId(), {ActivityBarRail::DocumentTop, 0, 0}).Succeeded());
+    model.DockLayout().left.full = left->GetId();
+    model.DockLayout().right.full = right->GetId();
+    model.DockLayout().bottom.full = bottom->GetId();
+    model.DockLayout().activeDocumentPanelId = document->GetId();
+    REQUIRE(model.DockLayout().activityBarLayout.Insert(left->GetId(), {ActivityBarRail::Left, 0, 0}).Succeeded());
+    REQUIRE(model.DockLayout().activityBarLayout.Insert(right->GetId(), {ActivityBarRail::Right, 0, 0}).Succeeded());
+    REQUIRE(model.DockLayout().activityBarLayout.Insert(bottom->GetId(), {ActivityBarRail::Bottom, 0, 0}).Succeeded());
+    REQUIRE(model.DockLayout().activityBarLayout.Insert(document->GetId(), {ActivityBarRail::DocumentTop, 0, 0}).Succeeded());
 
     EditorWorkspaceViewCommandData command;
     fixture.imgui.BeginFrame();
@@ -193,12 +197,12 @@ TEST_CASE("Workspace presentation clamps oversized docks at narrow bounds", "[un
     auto input = fixture.input.PushContext(Input::InputContextId{"editor.workspace"}, Input::InputContextKind::EditorWorkspace);
     EditorWorkspaceView view{fixture.context, panels, 0, fixture.input, input};
     EditorWorkspaceViewModel model;
-    model.dockLayout.left.full = model.dockLayout.left.first = model.dockLayout.left.second = left->GetId();
-    model.dockLayout.right.full = model.dockLayout.right.first = model.dockLayout.right.second = right->GetId();
-    model.dockLayout.bottom.full = model.dockLayout.bottom.first = model.dockLayout.bottom.second = bottom->GetId();
-    model.dockLayout.leftPanelWidth = model.dockLayout.rightPanelWidth = model.dockLayout.bottomPanelHeight = 10000.0F;
-    model.dockLayout.left.mode = model.dockLayout.right.mode = GENERATE(WorkspaceDockMode::Full, WorkspaceDockMode::Split);
-    model.dockLayout.bottom.mode = GENERATE(WorkspaceDockMode::Full, WorkspaceDockMode::Split);
+    model.DockLayout().left.full = model.DockLayout().left.first = model.DockLayout().left.second = left->GetId();
+    model.DockLayout().right.full = model.DockLayout().right.first = model.DockLayout().right.second = right->GetId();
+    model.DockLayout().bottom.full = model.DockLayout().bottom.first = model.DockLayout().bottom.second = bottom->GetId();
+    model.DockLayout().leftPanelWidth = model.DockLayout().rightPanelWidth = model.DockLayout().bottomPanelHeight = 10000.0F;
+    model.DockLayout().left.mode = model.DockLayout().right.mode = GENERATE(WorkspaceDockMode::Full, WorkspaceDockMode::Split);
+    model.DockLayout().bottom.mode = GENERATE(WorkspaceDockMode::Full, WorkspaceDockMode::Split);
     const float width = GENERATE(1280.0F, 320.0F, 80.0F);
     EditorWorkspaceViewCommandData command;
     fixture.imgui.BeginFrame();
@@ -222,6 +226,8 @@ TEST_CASE("Workspace document strip retains long source identities and exposes n
     auto input = fixture.input.PushContext(Input::InputContextId{"editor.workspace"}, Input::InputContextKind::EditorWorkspace);
     EditorWorkspaceView view{fixture.context, panels, 0, fixture.input, input};
     EditorWorkspaceViewModel model;
+    DocumentIdentityRegistry identities;
+    WorkspacePanelHost host{model.PanelPresentation(), identities};
     const Horo::Tests::OwnedTestDirectory directory{"workspace-source-presentation"};
     REQUIRE(fixture.localization.LoadCatalogFile(std::filesystem::path{HORO_PROJECT_SOURCE_DIR} / "assets/localization/editor/en-US.json"));
     REQUIRE(fixture.localization.Prepare(LocaleTag{"en-US"}));
@@ -231,20 +237,20 @@ TEST_CASE("Workspace document strip retains long source identities and exposes n
         source << std::string(65'535, 'a') << "\xC3\xBC";
     }
     SourceDocumentService documents{directory.Path()};
-    const auto preview = model.workspacePanelHost.OpenDocument({DocumentKind::Source, SourceDocumentId::Parse("preview.horo_script").Value()});
+    const auto preview = host.OpenDocument({DocumentKind::Source, SourceDocumentId::Parse("preview.horo_script").Value()});
     REQUIRE(preview.HasValue());
     const auto source = documents.Open(preview.Value().identity, directory.Path() / "preview.horo_script");
     REQUIRE(source.HasValue());
-    model.sourceDocuments.push_back(source.Value());
-    model.sourceLanguageDiagnostics.emplace(preview.Value().identity.instance, std::make_shared<const Language::LanguageResult>(
+    model.Source().documents.push_back(source.Value());
+    model.Source().diagnostics.emplace(preview.Value().identity.instance, std::make_shared<const Language::LanguageResult>(
         Language::LanguageResult{.context = {.source = source.Value()}, .payload = Language::LanguageDiagnostics{
             {{.span = {0, 1}, .severity = Language::LanguageSeverity::Error, .message = "Example script diagnostic"}}}}));
     for (int index = 0; index < 8; ++index) {
         const auto path = "source/" + std::to_string(index) + "/LongLocalizedSourceDocumentName.cpp";
-        REQUIRE(model.workspacePanelHost.OpenDocument({DocumentKind::Source, SourceDocumentId::Parse(path).Value()}).HasValue());
+        REQUIRE(host.OpenDocument({DocumentKind::Source, SourceDocumentId::Parse(path).Value()}).HasValue());
     }
-    REQUIRE(model.workspacePanelHost.FocusDocument(preview.Value().identity.instance).HasValue());
-    REQUIRE(model.workspacePanelHost.SetDocumentDirty(preview.Value().identity.instance, true).HasValue());
+    REQUIRE(host.FocusDocument(preview.Value().identity.instance).HasValue());
+    REQUIRE(host.SetDocumentDirty(preview.Value().identity.instance, true).HasValue());
     const float width = GENERATE(1280.0F, 320.0F);
     Detail::EditorControlMetadataCapture capture;
     REQUIRE(capture.Bind(ImGui::GetCurrentContext()));
@@ -260,8 +266,8 @@ TEST_CASE("Workspace document strip retains long source identities and exposes n
         if (std::string_view{window->Name}.find("DocumentTabStrip") != std::string_view::npos)
             overflow = window->ScrollMax.x > 0;
     CHECK(overflow);
-    CHECK(model.workspacePanelHost.DocumentTabs().size() == 9);
-    CHECK(model.workspacePanelHost.ActiveDocument() == preview.Value().identity.instance);
+    CHECK(model.DocumentTabs().size() == 9);
+    CHECK(model.ActiveDocument() == preview.Value().identity.instance);
     CHECK(source.Value().Text().size() == 65'537);
     const auto metadata = capture.Frame();
     REQUIRE(metadata.status == Detail::EditorControlMetadataStatus::Complete);
@@ -286,7 +292,7 @@ TEST_CASE("Workspace document strip retains long source identities and exposes n
         CHECK(diagnostics[1] >= save[1]);
         CHECK(undo[1] >= diagnostics[3]);
     }
-    CheckSourceSaveAndUnavailable(fixture, view, model, source.Value(), width);
+    CheckSourceSaveAndUnavailable(fixture, view, model, host, source.Value(), width);
 }
 
 TEST_CASE("Environment Query channel picker exposes its name and preserves a retired channel", "[editor][gui][workspace][eqs]") {
@@ -300,10 +306,12 @@ TEST_CASE("Environment Query channel picker exposes its name and preserves a ret
     auto input = fixture.input.PushContext(Input::InputContextId{"editor.workspace"}, Input::InputContextKind::EditorWorkspace);
     EditorWorkspaceView view{fixture.context, panels, 0, fixture.input, input};
     EditorWorkspaceViewModel model;
+    DocumentIdentityRegistry identities;
+    WorkspacePanelHost host{model.PanelPresentation(), identities};
     const auto asset = Assets::AssetId::FromBytes({1});
     const auto source = SourceDocumentId::Parse("assets/line_of_sight.horo_eqs");
     REQUIRE(source.HasValue());
-    const auto opened = model.workspacePanelHost.OpenDocument({DocumentKind::EnvironmentQuery, source.Value()});
+    const auto opened = host.OpenDocument({DocumentKind::EnvironmentQuery, source.Value()});
     REQUIRE(opened.HasValue());
     const auto retired = Physics::PhysicsQueryChannelId::FromBytes({2});
     const auto available = Physics::PhysicsQueryChannelId::FromBytes({3});

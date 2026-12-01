@@ -1,4 +1,5 @@
 #include "../../docking/WorkspacePathText.h"
+#include "Horo/Editor/WorkspacePanelHost.h"
 #include "Horo/Assets/AssetRegistry.h"
 
 #include "editor/screens/workspace/ai/blackboard/BlackboardWorkspaceDocument.h"
@@ -49,7 +50,7 @@
 namespace Horo::Editor {
     /** @copydoc EditorWorkspaceController::HasActiveDecisionGraphDocument */
     bool EditorWorkspaceController::HasActiveDecisionGraphDocument() const noexcept {
-        const auto active = m_viewModel->workspacePanelHost.ActiveDocument();
+        const auto active = m_viewModel->ActiveDocument();
         return std::ranges::any_of(m_viewModel->decisionGraphDocuments, [active](const auto &document) {
             return document.identity.instance == active;
         });
@@ -1406,7 +1407,7 @@ namespace Horo::Editor {
             return;
         }
         const auto &source = captured.Value().Sources().front();
-        auto &host = m_viewModel->workspacePanelHost;
+        auto &host = *m_workspacePanelHost;
         const auto &interrupted = admitted.Value().interruptedSave;
         if (existing != documents.end() && existing->identity == opened.identity) {
             if (existing->interruptedSave != interrupted)
@@ -1563,7 +1564,7 @@ namespace Horo::Editor {
                 return true;
             }
         }
-        if (const auto closed = m_viewModel->workspacePanelHost.CloseDocument(instance); closed.HasValue()) {
+        if (const auto closed = m_workspacePanelHost->CloseDocument(instance); closed.HasValue()) {
             if (InBlackboardReferenceEdit(instance))
                 RetireBlackboardReferenceEdit();
             m_decisionGraphDrafts.erase(instance);
@@ -1601,7 +1602,7 @@ namespace Horo::Editor {
         }
         if (const auto discarded = DiscardOwnedDecisionRecovery(*document, draft->second); discarded.HasError())
             return Closed::Failure(discarded.ErrorValue());
-        const auto closed = m_viewModel->workspacePanelHost.CloseDocument(fence.instance, WorkspaceDocumentClosePolicy::DiscardChanges);
+        const auto closed = m_workspacePanelHost->CloseDocument(fence.instance, WorkspaceDocumentClosePolicy::DiscardChanges);
         if (closed.HasError())
             return Closed::Failure(closed.ErrorValue());
         m_decisionGraphDrafts.erase(draft);
@@ -1666,7 +1667,7 @@ namespace Horo::Editor {
         document.dirty = draft.currentDigest != draft.savedDigest || *document.layout != *draft.savedLayout;
         document.canUndo = draft.history.HasReplay(false);
         document.canRedo = draft.history.HasReplay(true);
-        static_cast<void>(m_viewModel->workspacePanelHost.SetDocumentDirty(document.identity.instance, document.dirty));
+        static_cast<void>(m_workspacePanelHost->SetDocumentDirty(document.identity.instance, document.dirty));
     }
 
     Result<void> EditorWorkspaceController::ValidateDecisionDraftRoot(const AI::DecisionGraphSource &graph,
@@ -2024,7 +2025,7 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::ReloadExternalDecisionGraph */
     void EditorWorkspaceController::ReloadExternalDecisionGraph(const DecisionGraphDocumentFence fence) {
-        if (m_viewModel->workspacePanelHost.ActiveDocument() != fence.instance || HasPendingBlackboardReferenceEdit(fence.instance))
+        if (m_viewModel->ActiveDocument() != fence.instance || HasPendingBlackboardReferenceEdit(fence.instance))
             return;
         const auto &documents = m_viewModel->decisionGraphDocuments;
         const auto document = std::ranges::find_if(documents, [&](const auto &entry) {
@@ -2056,7 +2057,7 @@ namespace Horo::Editor {
             else
                 return request.instance;
         }();
-        if (m_viewModel->workspacePanelHost.ActiveDocument() != instance)
+        if (m_viewModel->ActiveDocument() != instance)
             return;
         const auto draft = m_decisionGraphDrafts.find(instance);
         if (draft == m_decisionGraphDrafts.end())
@@ -2168,7 +2169,7 @@ namespace Horo::Editor {
         const auto *record = m_assetRegistry.Find(matched->asset);
         if (!record)
             return;
-        auto &host = m_viewModel->workspacePanelHost;
+        auto &host = *m_workspacePanelHost;
         const auto previous = host.ActiveDocument();
         const auto &graphs = m_viewModel->decisionGraphDocuments;
         const auto findDocument = [&] {
@@ -2198,7 +2199,7 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::OpenDecisionDiagnosticKey */
     void EditorWorkspaceController::OpenDecisionDiagnosticKey(const DecisionDiagnosticKeyRequest &request) {
-        auto &host = m_viewModel->workspacePanelHost;
+        auto &host = *m_workspacePanelHost;
         if (host.ActiveDocument() != request.fence.instance)
             return;
         constexpr auto unavailable = "workspace.decision_graph.diagnostic_key_unavailable";

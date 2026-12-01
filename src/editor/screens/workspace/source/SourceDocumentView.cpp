@@ -5,9 +5,12 @@
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/EditorUiLayout.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
+#include "Horo/Editor/WorkspaceDocumentTab.h"
 #include "Horo/Runtime/Input.h"
 #include "SourceLanguageProjection.h"
 #include "SourceLanguageStatus.h"
+#include "SourceWorkspacePresentation.h"
+#include "editor/language/ScriptModuleSourceBinding.h"
 #include "editor/source_editor/SourceEditorSession.h"
 
 #include <algorithm>
@@ -262,7 +265,7 @@ namespace Horo::Editor {
             int action = 0;
             if (Ui::ComboControl("##SourceLanguageActions", &action, static_cast<int>(actions.size()) + 1, labels, context.theme.fonts) &&
                 action > 0)
-                output.Queue(SourceLanguageIntent{source, actions[static_cast<std::size_t>(action - 1)].kind, view});
+                output.Queue(SourceLanguageIntent{source.PublicationFence(), actions[static_cast<std::size_t>(action - 1)].kind, view});
             DrawSourceCompletions(context, source, view, language.completions, output);
             DrawSourceReferences(context, source, view, language.references, output);
             DrawSourceSymbols(context, source, language.symbols, output);
@@ -327,5 +330,56 @@ namespace Horo::Editor {
         if (intent)
             output.action = std::move(*intent);
         return output;
+    }
+
+    /** @copydoc DrawFocusedSourceDocument */
+    std::optional<SourceDocumentViewOutput> DrawFocusedSourceDocument(
+        SourceEditorSession &session, const std::span<const WorkspaceDocumentTab> tabs, const std::optional<DocumentInstanceId> active,
+        const SourceWorkspacePresentation &sourceWorkspace, const EditorGuiContext &context, const bool workspaceCommandPending) {
+        session.Retain(tabs);
+        const auto tab = std::ranges::find_if(tabs, [active](const WorkspaceDocumentTab &candidate) {
+            return candidate.identity.instance == active;
+        });
+        if (tab == tabs.end() || tab->identity.key.kind != DocumentKind::Source) {
+            session.ClearFocus();
+            return std::nullopt;
+        }
+
+        const auto index = static_cast<std::size_t>(std::count_if(tabs.begin(), tab, [](const WorkspaceDocumentTab &candidate) {
+            return candidate.identity.key.kind == DocumentKind::Source;
+        }));
+        if (index >= sourceWorkspace.documents.size() || sourceWorkspace.documents[index].Revision() == 0) {
+            Ui::ErrorText(context.localization.Get("editor", "workspace.source_open.unavailable").c_str(), context.theme.fonts);
+            return SourceDocumentViewOutput{};
+        }
+
+        const auto &source = sourceWorkspace.documents[index];
+        // The source projection publishes slots in tab order using each tab's exact instance.
+        const auto &path = tab->identity.key.source;
+        const auto family = ClassifySourceLanguage(path.Value());
+        const auto diagnostics = sourceWorkspace.diagnostics.find(tab->identity.instance);
+        const SourceDocumentViewFrame frame{
+            .source = source,
+            .editingResult = sourceWorkspace.editingResult,
+            .focus = sourceWorkspace.focus,
+            .diagnostics = diagnostics == sourceWorkspace.diagnostics.end() ? nullptr : diagnostics->second,
+            .language = {.completions = sourceWorkspace.completions,
+                         .references = sourceWorkspace.references,
+                         .symbols = sourceWorkspace.symbols,
+                         .codeActions = sourceWorkspace.codeActions,
+                         .codeActionPreview = sourceWorkspace.codeActionPreview ? &*sourceWorkspace.codeActionPreview : nullptr,
+                         .hover = sourceWorkspace.hover ? &*sourceWorkspace.hover : nullptr,
+                         .status = sourceWorkspace.status ? &*sourceWorkspace.status : nullptr,
+                         .family = family,
+                         .scriptModuleBound = family == SourceLanguage::HoroScript &&
+                                              Language::FindScriptModuleSourceBinding(sourceWorkspace.scriptBindings, path),
+                         .configured = sourceWorkspace.languageConfigured,
+                         .unavailable = sourceWorkspace.languageUnavailable},
+            .instance = tab->identity.instance,
+            .history = index < sourceWorkspace.history.size() ? sourceWorkspace.history[index] : SourceHistoryState{},
+            .dirty = tab->dirty,
+            .appliedReview = source.IsCurrent() && source.SharesStateWith(sourceWorkspace.appliedReview),
+        };
+        return DrawSourceDocumentView(session, frame, context, workspaceCommandPending);
     }
 }  // namespace Horo::Editor

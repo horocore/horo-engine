@@ -1,8 +1,8 @@
 #include "../../docking/WorkspacePathText.h"
 #include "Horo/Editor/EditorWorkspaceEvents.h"
-#include "Horo/Editor/WorkspacePanelHost.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/project_model/EditorViewportModel.h"
 #include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
 #include "editor/gameplay/EditorPlaySessionController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
@@ -13,7 +13,9 @@
 #include <filesystem>
 
 namespace Horo::Editor {
-    void EditorWorkspaceController::ProcessCommand(const EditorWorkspaceViewCommandData &cmd) {
+    /** @copydoc EditorWorkspaceController::ProcessCommand */
+    void EditorWorkspaceController::ProcessCommand(const EditorWorkspaceViewCommandData &cmd, const UiCanvasWorkspaceAction *canvasAction,
+                                                    const NavigationInspectorRequest *navigationRequest) {
         if (m_prefabRefreshing)
             return;
         // A transient overlay must not survive the interaction or workspace action that owns it.
@@ -52,7 +54,7 @@ namespace Horo::Editor {
             m_viewModel->selectedColliders.clear();
             ++m_viewModel->colliderSelectionRevision;
         }
-        DispatchWorkspaceCommand(cmd);
+        DispatchWorkspaceCommand(cmd, canvasAction, navigationRequest);
         RefreshWorldDocumentProjection();
         UpdateWorldBake();
         RefreshSourceDocumentProjection();
@@ -61,7 +63,9 @@ namespace Horo::Editor {
     }
 
     /** @copydoc EditorWorkspaceController::DispatchWorkspaceCommand */
-    void EditorWorkspaceController::DispatchWorkspaceCommand(const EditorWorkspaceViewCommandData &cmd) {
+    void EditorWorkspaceController::DispatchWorkspaceCommand(const EditorWorkspaceViewCommandData &cmd,
+                                                               const UiCanvasWorkspaceAction *canvasAction,
+                                                               const NavigationInspectorRequest *navigationRequest) {
         if (cmd.command == EditorWorkspaceViewCommand::ControlPlayDecision) {
             if (cmd.playDecisionDebugCommand && m_playSession->ApplyDecisionDebugCommand(*cmd.playDecisionDebugCommand))
                 m_viewModel->playDecisionDebug = m_playSession->ReadDecisionDebugState();
@@ -96,7 +100,7 @@ namespace Horo::Editor {
         if (ProcessTerrainDocumentCommand(cmd))
             return;
         if (ProcessWorldStreamingPreviewCommand(cmd) || ProcessWorldBakeCommand(cmd) || ProcessWorldCompositionCommand(cmd) ||
-            ProcessWorldSourceCommand(cmd) || ProcessUiCanvasCommand(cmd) || ProcessAiDocumentCommand(cmd) ||
+            ProcessWorldSourceCommand(cmd) || ProcessUiCanvasCommand(cmd, canvasAction) || ProcessAiDocumentCommand(cmd) ||
             ProcessPrefabDocumentCommand(cmd) || ProcessWorkspaceDocumentCommand(cmd) || ProcessSequenceDocumentCommand(cmd) ||
             ProcessSourceDocumentCommand(cmd) || ProcessPCGDocumentCommand(cmd) || ProcessContentBrowserCommand(cmd) ||
             ProcessActivePanelCommand(cmd) || ProcessLayoutCommand(cmd))
@@ -111,7 +115,7 @@ namespace Horo::Editor {
         }
         static_cast<void>(ProcessDocumentCommand(cmd) || ProcessPlayCommand(cmd) || ProcessCreatePrefabCommand(cmd) ||
                           ProcessPrefabHierarchyCommand(cmd) || ProcessSceneObjectCommand(cmd) || ProcessViewportPickCommand(cmd) ||
-                          ProcessViewportCommand(cmd) || ProcessComponentCommand(cmd));
+                          ProcessViewportCommand(cmd) || ProcessComponentCommand(cmd, navigationRequest));
     }
 
     /** @copydoc EditorWorkspaceController::ProcessAiDocumentCommand */

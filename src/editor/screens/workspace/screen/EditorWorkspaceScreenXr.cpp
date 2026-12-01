@@ -7,6 +7,7 @@
 #include "Horo/Editor/UiInspectorResources.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "Horo/Runtime/InputCollection.h"
+#include "editor/renderer/xr/EditorXrSceneSourcePort.h"
 
 namespace Horo::Editor::WorkspaceScreenDetail {
     /** @copydoc EditorWorkspaceScreen::~EditorWorkspaceScreen */

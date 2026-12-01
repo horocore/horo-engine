@@ -5,6 +5,8 @@
  * @brief Private shared drawing helpers for Inspector panel translation units.
  */
 
+#include "Horo/Gameplay/BehaviorComponent.h"
+#include "Horo/Gameplay/BehaviorDescriptor.h"
 #include "component_fields/InspectorComponentCard.h"
 #include "editor/screens/workspace/panels/inspector/InspectorPanel.h"
 

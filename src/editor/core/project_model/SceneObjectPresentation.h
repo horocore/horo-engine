@@ -2,7 +2,7 @@
 
 /** @file SceneObjectPresentation.h @brief Detached editable values and inspection facts for workspace Scene objects. */
 
-#include "Horo/Gameplay/BehaviorTypes.h"
+#include "Horo/Gameplay/BehaviorComponent.h"
 #include "Horo/Math/SceneMath.h"
 #include "Horo/Runtime/Scene/CharacterSceneComponents.h"
 #include "Horo/Runtime/Scene/NavigationSceneComponents.h"

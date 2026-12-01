@@ -15,8 +15,11 @@
 #include "Horo/Editor/DocumentRecoveryService.h"
 #include "Horo/Scene/SceneSource.h"
 #include "OwnedTestDirectory.h"
+#include "editor/document/EditorViewportSceneSnapshot.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "Horo/Editor/WorkspaceDocumentTab.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/ai/queries/preview/EnvironmentQueryPreviewNavigation.h"
 #include "editor/screens/workspace/ai/queries/preview/EnvironmentQueryPreviewPhysics.h"
@@ -131,7 +134,7 @@ TEST_CASE("Environment Query sources open saved typed tabs and duplicate through
     CHECK(documents.front().asset == project.asset);
     CHECK(documents.front().query->DisplayName() == "Saved query");
     CHECK(documents.front().descriptors == QueryDescriptorAvailability::RegistryUnavailable);
-    CHECK(controller.ViewModel().workspacePanelHost.ActiveDocument() == instance);
+    CHECK(controller.ViewModel().ActiveDocument() == instance);
     CHECK_FALSE(controller.HasDirtySourceDocuments());
 
     SECTION("reopening the path refreshes a complete immutable source and closes normally") {
@@ -144,7 +147,7 @@ TEST_CASE("Environment Query sources open saved typed tabs and duplicate through
         CHECK(first->DisplayName() == "Saved query");
         controller.ProcessCommand({.command = EditorWorkspaceViewCommand::CloseWorkspaceDocument, .documentInstance = instance});
         CHECK(documents.empty());
-        CHECK(controller.ViewModel().workspacePanelHost.DocumentTabs().empty());
+        CHECK(controller.ViewModel().DocumentTabs().empty());
     }
     SECTION("renaming the paired asset preserves its semantic identity and replaces its old path tab") {
         const auto semanticId = documents.front().query->Id();
@@ -154,7 +157,7 @@ TEST_CASE("Environment Query sources open saved typed tabs and duplicate through
         REQUIRE(controller.ViewModel().contentBrowserOperationError.empty());
         Project::Open(controller, "assets/relocated.horo_eqs");
         REQUIRE(documents.size() == 1);
-        REQUIRE(controller.ViewModel().workspacePanelHost.DocumentTabs().size() == 1);
+        REQUIRE(controller.ViewModel().DocumentTabs().size() == 1);
         CHECK(documents.front().identity.key.source.Value() == "assets/relocated.horo_eqs");
         CHECK(documents.front().asset == project.asset);
         CHECK(documents.front().query->Id() == semanticId);
@@ -1530,7 +1533,7 @@ TEST_CASE("Environment Query New creates the first registered source from explic
                 const auto *number = std::get_if<std::uint64_t>(&property.value);
                 return number && *number == static_cast<std::uint64_t>(value);
             }));
-        CHECK(controller.ViewModel().workspacePanelHost.ActiveDocument() == documents.front().identity.instance);
+        CHECK(controller.ViewModel().ActiveDocument() == documents.front().identity.instance);
 
         controller.ProcessCommand(ToWorkspaceCommand(*command));
         CHECK(controller.ViewModel().contentBrowserOperationError == "workspace.content_browser.operation.name_exists");

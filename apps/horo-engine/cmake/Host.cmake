@@ -70,14 +70,7 @@ target_link_libraries(HoroNativePrefabCookHost PUBLIC HoroEngine::Assets
         HoroEngine::Platform HoroEngine::ProjectMutationGuard HoroBuiltinAssetCookerHostInternal HoroEngine::DecisionCookHost
         HoroEngine::ProjectSettings)
 
-add_library(HoroWorkspaceLiveCliInternal STATIC horo-engine/cli_host/WorkspaceLiveCli.cpp)
-target_compile_features(HoroWorkspaceLiveCliInternal PUBLIC cxx_std_20)
-set(workspace_cli_headers "${CMAKE_CURRENT_BINARY_DIR}/workspace_cli_headers")
-horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/horo-engine/cli_host/WorkspaceLiveCli.h"
-    "${workspace_cli_headers}/WorkspaceLiveCli.h")
-target_include_directories(HoroWorkspaceLiveCliInternal PUBLIC "$<BUILD_INTERFACE:${workspace_cli_headers}>")
-target_link_libraries(HoroWorkspaceLiveCliInternal PUBLIC HoroEngine::CliHost
-    PRIVATE HoroWorkspaceLivePipeInternal HoroWorkspaceLiveProtocolInternal)
+include("${CMAKE_CURRENT_LIST_DIR}/../cli_host/WorkspaceLiveTargets.cmake")
 
 # The terminal/headless composition remains available without GUI or GPU targets.
 add_executable(horo-engine

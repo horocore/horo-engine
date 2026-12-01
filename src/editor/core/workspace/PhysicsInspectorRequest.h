@@ -1,25 +1,40 @@
 #pragma once
 
-/** @file PhysicsInspectorRequest.h @brief Detached Physics and collider gestures for the workspace host. */
-#include "Horo/Editor/PhysicsInspectorTypes.h"
+/** @file PhysicsInspectorRequest.h @brief Detached Physics Inspector Apply request. */
 #include "Horo/Editor/SceneTransactionContext.h"
 
 #include <cstdint>
-#include <vector>
+#include <memory>
 
 namespace Horo::Editor {
+    struct PhysicsInspectorValues;
+
     /** @brief One detached Physics gesture, fenced to the exact projected owner state. */
     struct PhysicsInspectorRequest final {
-        SceneTransactionContext context;
-        std::uint64_t selectionRevision{};
-        PhysicsInspectorValues values;
-    };
+        /** @brief Creates an empty request. */
+        PhysicsInspectorRequest() noexcept;
+        /** @brief Takes the validated authored draft for explicit Apply against the captured transaction and selection. */
+        PhysicsInspectorRequest(SceneTransactionContext expected, std::uint64_t selection, PhysicsInspectorValues values);
+        ~PhysicsInspectorRequest();
+        PhysicsInspectorRequest(const PhysicsInspectorRequest &);
+        PhysicsInspectorRequest &operator=(const PhysicsInspectorRequest &);
+        PhysicsInspectorRequest(PhysicsInspectorRequest &&) noexcept;
+        PhysicsInspectorRequest &operator=(PhysicsInspectorRequest &&) noexcept;
 
-    /** @brief Detached collider gesture tied to one exact document and collider-selection generation. */
-    struct ColliderViewportRequest final {
+        /** @brief Borrows the owned authored values. @return Null for an empty or moved-from request. */
+        [[nodiscard]] const PhysicsInspectorValues *Values() const noexcept {
+            return values_.get();
+        }
+
+        /** @brief Borrows the owned authored values for draft assembly. @return Null for an empty or moved-from request. */
+        [[nodiscard]] PhysicsInspectorValues *Values() noexcept {
+            return values_.get();
+        }
+
         SceneTransactionContext context;
         std::uint64_t selectionRevision{};
-        std::vector<ColliderEditTarget> selection;
-        std::vector<ColliderTransformEdit> edits;
+
+    private:
+        std::unique_ptr<PhysicsInspectorValues> values_;
     };
 }  // namespace Horo::Editor
