@@ -1,8 +1,9 @@
 #pragma once
 
 #include "Horo/AI/EnvironmentQueryContexts.h"
-#include "Horo/Application/GameplayBuildService.h"
-#include "Horo/Application/GameplayTestService.h"
+#include "Horo/Application/GameplayBuildContracts.h"
+#include "Horo/Application/GameplayBuildRequest.h"
+#include "Horo/Application/GameplayTestEnvironment.h"
 #include "Horo/Application/TerrainAuthoringAssets.h"
 #include "Horo/Application/TerrainAuthoringCook.h"
 #include "Horo/Application/WorldBakeApplication.h"
@@ -80,6 +81,8 @@ namespace Horo::Platform {
 }
 
 namespace Horo::Application {
+    class GameplayBuildService;
+    class GameplayTestService;
     struct ProjectAssetImportReceipt;
 }  // namespace Horo::Application
 

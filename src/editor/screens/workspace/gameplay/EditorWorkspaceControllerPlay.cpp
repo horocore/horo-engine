@@ -1,5 +1,6 @@
 #include "../docking/WorkspacePathText.h"
 #include "EditorPlayXrHost.h"
+#include "Horo/Application/GameplayBuildService.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "Horo/Editor/NotificationService.h"
 #include "Horo/Foundation/BuildOutputStore.h"

@@ -4,6 +4,7 @@
 
 #include "Horo/Application/GameplayBuildContracts.h"
 #include "Horo/Application/GameplayBuildRequest.h"
+#include "Horo/Application/GameplayTestEnvironment.h"
 #include "Horo/Foundation/BuildOutputStore.h"
 #include "Horo/Foundation/JobSystem.h"
 #include "Horo/Foundation/OperationStore.h"
@@ -18,12 +19,6 @@ namespace Horo {
 }  // namespace Horo
 
 namespace Horo::Application {
-    /** @brief Host-selected CTest executable and build configuration. */
-    struct GameplayTestEnvironment final {
-        std::filesystem::path ctest;
-        std::string configuration{"Debug"};
-    };
-
     /** @brief The exact native input identity from a successful gameplay build. */
     struct GameplayTestBuildInput final {
         GameplayBuildRequest request;

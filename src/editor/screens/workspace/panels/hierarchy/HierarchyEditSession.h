@@ -3,8 +3,7 @@
 #include "Horo/Editor/HierarchyModel.h"
 #include "Horo/Scene/SceneObjectId.h"
 #include "editor/core/document/EditorDocumentRevision.h"
-#include "editor/core/prefab/hierarchy/PrefabHierarchyCommand.h"
-#include "editor/core/project_model/SceneObjectPresentation.h"
+#include "editor/core/prefab/hierarchy/PrefabHierarchyTarget.h"
 
 #include <cstdint>
 #include <map>
@@ -27,6 +26,10 @@ namespace Horo::Runtime {
 namespace Horo::Editor {
     struct EditorWorkspaceViewCommandData;
     struct EditorWorkspaceViewModel;
+    enum class PrefabHierarchyAction : std::uint8_t;
+    struct PrefabHierarchyEntry;
+    struct PrefabHierarchyProjection;
+    struct SceneObject;
 
     /** @brief Frame data borrowed by the hierarchy; the prefab snapshot is retained with the projected rows. */
     struct HierarchySessionView {

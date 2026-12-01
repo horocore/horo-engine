@@ -1,7 +1,7 @@
 add_library(HoroEditorTransformGizmoMathInternal STATIC
     editor/screens/workspace/panels/viewport/gizmo/TransformGizmoMath.cpp)
 target_compile_features(HoroEditorTransformGizmoMathInternal PUBLIC cxx_std_20)
-target_link_libraries(HoroEditorTransformGizmoMathInternal PUBLIC HoroEngine::Foundation)
+target_link_libraries(HoroEditorTransformGizmoMathInternal PUBLIC HoroEngine::FoundationCore)
 set(_horo_gizmo_math_headers "${CMAKE_CURRENT_BINARY_DIR}/internal/editor-gizmo-math")
 horo_forward_build_header("${CMAKE_CURRENT_LIST_DIR}/TransformGizmoMath.h"
     "${_horo_gizmo_math_headers}/editor/screens/workspace/panels/viewport/gizmo/TransformGizmoMath.h")

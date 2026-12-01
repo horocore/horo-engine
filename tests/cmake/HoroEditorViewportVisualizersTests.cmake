@@ -13,5 +13,5 @@ horo_register_catch_test(HoroTransformGizmoGeometryTests LABELS "unit;editor;vie
 add_executable(HoroTransformGizmoControllerTests unit/editor/TransformGizmoControllerTests.cpp)
 target_include_directories(HoroTransformGizmoControllerTests PRIVATE "${PROJECT_SOURCE_DIR}/tests")
 target_link_libraries(HoroTransformGizmoControllerTests PRIVATE HoroEditorTransformGizmoControllerInternal
-    HoroEditorViewportCaptureInternal HoroEditorViewportCameraInternal)
+    HoroEditorViewportCaptureInternal HoroEditorViewportCameraInternal HoroEngine::EditorTheme)
 horo_register_catch_test(HoroTransformGizmoControllerTests LABELS "unit;editor;viewport;gizmo;headless")

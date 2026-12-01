@@ -2,6 +2,8 @@
 #include "../commands/EditorBuildCommandEndpoint.h"
 #include "../commands/EditorTestCommandEndpoint.h"
 #include "EditorSourcePresentation.h"
+#include "Horo/Application/GameplayBuildService.h"
+#include "Horo/Application/GameplayTestService.h"
 
 #include <algorithm>
 #include <limits>

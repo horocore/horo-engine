@@ -2,7 +2,7 @@ add_library(HoroEditorInspectorContributionProjectionInternal STATIC
     editor/screens/workspace/panels/inspector/contributions/InspectorContributionProjection.cpp)
 target_compile_features(HoroEditorInspectorContributionProjectionInternal PRIVATE cxx_std_20)
 target_link_libraries(HoroEditorInspectorContributionProjectionInternal PRIVATE
-    HoroEngine::Extensions HoroEngine::EditorSceneDocument HoroEngine::SceneSourceModel HoroEngine::GameplayAuthoringModel)
+    HoroEngine::Extensions HoroEngine::EditorSceneEditPreparation HoroEngine::SceneSourceModel HoroEngine::GameplayAuthoringModel)
 
 set(_horo_inspector_projection_headers "${CMAKE_CURRENT_BINARY_DIR}/internal/editor-inspector-contribution-projection")
 foreach(_header IN ITEMS

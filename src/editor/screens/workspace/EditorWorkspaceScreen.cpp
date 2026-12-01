@@ -1,5 +1,7 @@
 #include "EditorWorkspaceScreen.h"
 
+#include "Horo/Application/GameplayBuildService.h"
+#include "Horo/Application/GameplayTestService.h"
 #include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Editor/GuiLiveReload.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"

@@ -13,15 +13,22 @@ namespace {
 
     class TestViewportCaptureSink final : public IViewportCaptureCancellationSink {
     public:
-        void OnViewportCaptureCancelled(const Input::CaptureCancellationReason) noexcept override {}
+        explicit TestViewportCaptureSink(TransformGizmoController &controller) noexcept : controller_(controller) {}
+
+        void OnViewportCaptureCancelled(const Input::CaptureCancellationReason) noexcept override {
+            controller_.OnCaptureCancelled();
+        }
+
+    private:
+        TransformGizmoController &controller_;
     };
 }  // namespace
 
 TEST_CASE("Transform gizmo ignores empty targets and inactive tools", "[unit][editor][viewport][gizmo]") {
     ImGuiTestContext imgui({400.0F, 400.0F});
-    TestViewportCaptureSink sink;
-    ViewportInteractionCapture capture(sink);
     TransformGizmoController controller;
+    TestViewportCaptureSink sink(controller);
+    ViewportInteractionCapture capture(sink);
     Input::RawInputSnapshot input;
     const EditorViewportCamera camera;
     TransformGizmoView viewModel{.viewportCamera = camera, .activeTransformTool = EditorTransformTool::Move};
@@ -50,10 +57,10 @@ TEST_CASE("Transform gizmo emits preview and one terminal gesture", "[unit][edit
     ImGuiTestContext imgui({400.0F, 400.0F});
     Input::InputRouter router;
     auto workspace = router.PushContext(Input::InputContextId{"workspace"}, Input::InputContextKind::EditorWorkspace);
-    TestViewportCaptureSink sink;
+    TransformGizmoController controller;
+    TestViewportCaptureSink sink(controller);
     ViewportInteractionCapture capture(sink);
     capture.Attach(router, workspace);
-    TransformGizmoController controller;
     Input::RawInputSnapshot input;
     auto &primary = input.pointer.buttons[static_cast<std::size_t>(Input::PointerButton::Primary)];
     const EditorViewportCamera camera;

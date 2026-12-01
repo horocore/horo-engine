@@ -5,6 +5,8 @@
 #include "../inspection/EditorInspectionPhysics.h"
 #include "../pcg/PCGPreviewWorkspace.h"
 #include "Horo/AI/EnvironmentQuerySchema.h"
+#include "Horo/Application/GameplayBuildService.h"
+#include "Horo/Application/GameplayTestService.h"
 #include "Horo/Application/ProjectSourceDocument.h"
 #include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Editor/EditorSettingsService.h"

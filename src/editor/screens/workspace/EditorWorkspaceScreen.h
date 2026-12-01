@@ -5,8 +5,6 @@
  */
 #include "EditorPlayXrHost.h"
 #include "EditorWorkspaceView.h"
-#include "Horo/Application/GameplayBuildService.h"
-#include "Horo/Application/GameplayTestService.h"
 #include "Horo/Application/NetworkDebugger.h"
 #include "Horo/Editor/DefaultScreenFactories.h"
 #include "Horo/Editor/EditorGuiContext.h"
@@ -36,6 +34,11 @@
 #include <string>
 #include <string_view>
 #include <vector>
+
+namespace Horo::Application {
+    class GameplayBuildService;
+    class GameplayTestService;
+}
 
 namespace Horo::PlatformServices {
     class IPlatformDiagnostics;

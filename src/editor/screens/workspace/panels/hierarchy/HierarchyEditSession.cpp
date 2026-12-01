@@ -1,5 +1,7 @@
 #include "editor/screens/workspace/panels/hierarchy/HierarchyEditSession.h"
 
+#include "editor/core/project_model/SceneObjectPresentation.h"
+
 #include <algorithm>
 #include <ranges>
 

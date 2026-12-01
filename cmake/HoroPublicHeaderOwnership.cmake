@@ -735,6 +735,7 @@ horo_configure_target_header_boundary(HoroGameplayBuildRequest PUBLIC_HEADERS
     Horo/Application/GameplayBuildRequest.h
 )
 horo_configure_target_header_boundary(HoroGameplayTestService PUBLIC_HEADERS
+    Horo/Application/GameplayTestEnvironment.h
     Horo/Application/GameplayTestService.h
 )
 horo_configure_target_header_boundary(HoroShaderBuild PUBLIC_HEADERS
