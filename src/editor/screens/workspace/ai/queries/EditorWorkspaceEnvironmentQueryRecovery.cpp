@@ -1,10 +1,14 @@
 #include "EnvironmentQueryWorkspaceSource.h"
+
+#include "editor/screens/workspace/ai/queries/EnvironmentQueryWorkspaceDocument.h"
+#include "EnvironmentQueryWorkspaceIntents.h"
 #include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/AI/EnvironmentQueryGenerators.h"
 #include "Horo/AI/EnvironmentQuerySourceCodec.h"
 #include "Horo/Editor/DocumentRecoveryService.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 
 #include <algorithm>
 #include <chrono>
@@ -199,7 +203,7 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::StartQueuedEnvironmentQueryRecovery */
     void EditorWorkspaceController::StartQueuedEnvironmentQueryRecovery(const DocumentInstanceId instance) {
-        const auto &documents = m_viewModel.environmentQueryDocuments;
+        const auto &documents = m_viewModel->environmentQueryDocuments;
         const auto document = std::ranges::find_if(documents, [instance](const auto &entry) {
             return entry.identity.instance == instance;
         });
@@ -227,7 +231,7 @@ namespace Horo::Editor {
     /** @copydoc EditorWorkspaceController::FlushEnvironmentQueryRecovery */
     void EditorWorkspaceController::FlushEnvironmentQueryRecovery() {
         DocumentRecoveryService recovery(ProjectRoot(), *m_mutations, *m_durableFiles);
-        for (const auto &document : m_viewModel.environmentQueryDocuments) {
+        for (const auto &document : m_viewModel->environmentQueryDocuments) {
             const auto found = m_environmentQueryDrafts.find(document.identity.instance);
             if (found == m_environmentQueryDrafts.end() || document.recovery)
                 continue;

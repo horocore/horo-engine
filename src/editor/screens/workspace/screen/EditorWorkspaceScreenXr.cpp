@@ -1,5 +1,12 @@
 #include "../EditorWorkspaceScreen.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "../EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "EditorPlayXrHost.h"
+#include "Horo/Editor/EditorSnackbarHost.h"
+#include "Horo/Editor/UiInspectorResources.h"
 #include "Horo/Foundation/Logging/Logger.h"
+#include "Horo/Runtime/InputCollection.h"
 
 namespace Horo::Editor::WorkspaceScreenDetail {
     /** @copydoc EditorWorkspaceScreen::~EditorWorkspaceScreen */

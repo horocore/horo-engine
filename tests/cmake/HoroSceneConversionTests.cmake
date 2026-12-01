@@ -1,0 +1,17 @@
+add_executable(HoroPrefabSceneExpansionTests unit/runtime/prefab/PrefabSceneExpansionTests.cpp)
+target_compile_features(HoroPrefabSceneExpansionTests PRIVATE cxx_std_20)
+target_link_libraries(HoroPrefabSceneExpansionTests PRIVATE HoroEngine::PrefabSceneExpansion)
+horo_register_catch_test(HoroPrefabSceneExpansionTests LABELS "unit;prefab;headless")
+
+add_executable(HoroSceneRuntimeConversionTests unit/scene/SceneRuntimeConversionTests.cpp unit/scene/CookedSceneDefinitionTests.cpp
+        unit/scene/ScenePrefabExpansionTests.cpp unit/scene/ScenePrefabExpansionOwnerTests.cpp
+        unit/scene/ScenePrefabCanonicalWireTests.cpp unit/scene/ScenePrefabValueOverrideTests.cpp support/AllocationProbe.cpp)
+target_sources(HoroSceneRuntimeConversionTests PRIVATE unit/scene/ScenePrefabExpansionQualificationTests.cpp
+        unit/scene/ScenePrefabDebugSnapshotTests.cpp
+        unit/scene/SceneAnimationPersistenceTests.cpp)
+target_include_directories(HoroSceneRuntimeConversionTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
+target_compile_features(HoroSceneRuntimeConversionTests PRIVATE cxx_std_20)
+target_link_libraries(HoroSceneRuntimeConversionTests PRIVATE HoroEngine::SceneRuntimeConversion HoroEngine::SceneCook nlohmann_json::nlohmann_json HoroSceneSourceCodecInternal)
+horo_register_catch_test(HoroSceneRuntimeConversionTests LABELS "unit;scene;prefab;headless")
+add_dependencies(HoroPrefabSceneExpansionTests HoroPrefabSceneExpansionPublicHeaderConsumer)
+add_dependencies(HoroSceneRuntimeConversionTests HoroSceneRuntimeConversionPublicHeaderConsumer HoroSceneCookPublicHeaderConsumer)

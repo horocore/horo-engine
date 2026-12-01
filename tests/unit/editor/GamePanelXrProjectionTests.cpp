@@ -1,15 +1,16 @@
 /** @file GamePanelXrProjectionTests.cpp
- * @brief Actual Game panel CPU image selection; no native acquisition or renderer readiness is fabricated.
+ * @brief Game panel image admission and Play command routing with offscreen rendering.
  */
 #include "../../helpers/editor_ui/HeadlessEditorGuiFixture.h"
-#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
-#include "Horo/AI/AISceneActivation.h"
+#include "Horo/AI/AiAgentInspection.h"
 #include "Horo/Editor/WorkspacePanelContext.h"
+#include "editor/gameplay/EditorPlayInspection.h"
 #include "editor/renderer/EditorRendererErrors.h"
 #include "editor/renderer/EditorViewportRenderer.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/panels/game/GamePanel.h"
-#include "editor/screens/workspace/panels/input_mapping/InputMappingPanel.h"
+#include "editor/screens/workspace/panels/input_mapping/InputMappingIdentity.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -158,14 +159,14 @@ namespace Horo::Editor::Tests {
                                                  (std::string{locale} + ".json")));
         REQUIRE(gui.localization.Prepare(LocaleTag{locale}));
         REQUIRE(gui.localization.ActivatePrepared());
-        const auto &label = InputMappingPanel::kTextScope.Text(gui.localization, "title");
+        const auto &label = kInputMappingTextScope.Text(gui.localization, "title");
         REQUIRE(label == (std::string_view{locale} == "en-US" ? "Input Mapping" : "Girdi Eşleme"));
 
         GamePanel panel;
         EditorWorkspaceViewModel model;
         constexpr auto placement = WorkspaceDockArea::Left;
-        const std::string panelId{InputMappingPanel::kPanelId};
-        model.panelDockAreas.emplace(panelId, placement);
+        const std::string panelId{kInputMappingPanelId};
+        model.dockLayout.panelDockAreas.emplace(panelId, placement);
         const auto draw = [&](const EditorPlayState state) {
             model.playState = state;
             EditorWorkspaceViewCommandData command;
@@ -194,6 +195,68 @@ namespace Horo::Editor::Tests {
         CHECK(paused.command == EditorWorkspaceViewCommand::ChangeActivePanel);
         CHECK(paused.targetIndex == static_cast<int>(placement));
         CHECK(paused.stringPayload == panelId);
+    }
+
+    TEST_CASE("Game panel routes exact Play Decision problem identities through workspace commands", "[unit][editor][gui][ai]") {
+        EditorGuiContextFixture gui;
+        REQUIRE(gui.localization.LoadCatalogFile(std::filesystem::path{HORO_PROJECT_SOURCE_DIR} / "assets/localization/editor/en-US.json"));
+        REQUIRE(gui.localization.Prepare(LocaleTag{"en-US"}));
+        REQUIRE(gui.localization.ActivatePrepared());
+
+        GamePanel panel;
+        EditorWorkspaceViewModel model;
+        model.playState = EditorPlayState::Playing;
+        model.playDecisionProblem = EditorPlayDecisionProblem{.scene = {13},
+                                                              .tick = 7,
+                                                              .agent = AI::AgentId::Create(2).Value(),
+                                                              .phase = EditorPlayDecisionPhase::Commit,
+                                                              .error = {.code = ErrorCode{"ai.inspection.fixture"}},
+                                                              .entity = Runtime::EntityRef{{13}, {5, 1}},
+                                                              .graph = AI::DecisionGraphAssetId::Create(4).Value(),
+                                                              .node = AI::DecisionNodeId::Create(8).Value()};
+        model.playDecisionObjectAvailable = true;
+        const auto draw = [&](const EditorWorkspaceViewCommand current = EditorWorkspaceViewCommand::None) {
+            EditorWorkspaceViewCommandData command;
+            command.command = current;
+            gui.imgui.BeginFrame();
+            ImGui::SetNextWindowSize({320, 420});
+            ImGui::Begin("Game decision problem", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
+            panel.DrawPanel({}, ImGui::GetContentRegionAvail(), model, command, gui.context);
+            ImGui::End();
+            gui.imgui.EndFrame();
+            return command;
+        };
+        CHECK(draw().command == EditorWorkspaceViewCommand::None);
+        ImGuiWindow *content = nullptr;
+        for (auto *window : ImGui::GetCurrentContext()->Windows)
+            if (window->Active && window->ParentWindow && std::string_view{window->Name}.find("##GameContent") != std::string_view::npos)
+                content = window;
+        REQUIRE(content);
+        ImGui::FocusWindow(content);
+        const auto &openGraph = GamePanel::kTextScope.Text(gui.localization, "ai_problem_open_graph");
+        const auto &selectObject = GamePanel::kTextScope.Text(gui.localization, "ai_problem_select_object");
+
+        ImGui::ActivateItemByID(content->GetID(openGraph.c_str()));
+        CHECK(draw(EditorWorkspaceViewCommand::ChangeActivePanel).command == EditorWorkspaceViewCommand::ChangeActivePanel);
+
+        ImGui::ActivateItemByID(content->GetID(openGraph.c_str()));
+        const auto graph = draw();
+        const auto &problem = *model.playDecisionProblem;
+        CHECK(graph.command == EditorWorkspaceViewCommand::NavigatePlayDecisionGraphProblem);
+        REQUIRE(graph.playDecisionGraphNavigation);
+        CHECK(graph.playDecisionGraphNavigation->scene == problem.scene);
+        CHECK(graph.playDecisionGraphNavigation->tick == problem.tick);
+        CHECK(graph.playDecisionGraphNavigation->agent == problem.agent);
+        CHECK(graph.playDecisionGraphNavigation->graph == problem.graph);
+        CHECK(graph.playDecisionGraphNavigation->node == problem.node);
+
+        ImGui::ActivateItemByID(content->GetID(selectObject.c_str()));
+        const auto object = draw();
+        CHECK(object.command == EditorWorkspaceViewCommand::NavigatePlayDecisionProblem);
+        REQUIRE(object.playDecisionNavigation);
+        CHECK(object.playDecisionNavigation->tick == problem.tick);
+        CHECK(object.playDecisionNavigation->agent == problem.agent);
+        CHECK(object.playDecisionNavigation->entity == *problem.entity);
     }
 
     TEST_CASE("Game panel opens read-only AI inspection and clears it when the selected agent expires", "[unit][editor][gui][ai]") {

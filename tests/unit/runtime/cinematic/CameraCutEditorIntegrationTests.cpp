@@ -1,5 +1,6 @@
 #include "Horo/Runtime/Camera/CameraErrors.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "support/CameraCutTestSupport.h"
 
 #include <catch2/catch_approx.hpp>

@@ -4,6 +4,14 @@ horo_register_catch_test(HoroEditorInspectorRegistryTests
     LABELS "unit;editor;inspector;headless"
     WINDOWS_FOCUSED_OWNER HoroEditorInspectorRegistryInternal)
 
+add_executable(HoroInspectorEditSessionTests
+    unit/editor/InspectorEditSessionTests.cpp
+    unit/editor/InspectorCharacterEditSessionTests.cpp
+    unit/editor/InspectorAudioComponentTests.cpp)
+target_link_libraries(HoroInspectorEditSessionTests PRIVATE HoroEditorInspectorEditSessionInternal)
+horo_register_catch_test(HoroInspectorEditSessionTests
+    LABELS "native;headless;editor;inspector")
+
 add_executable(HoroNavigationInspectorSessionTests unit/editor/NavigationInspectorSessionTests.cpp)
 target_link_libraries(HoroNavigationInspectorSessionTests PRIVATE HoroEditorNavigationInspectorSessionInternal)
 horo_register_catch_test(HoroNavigationInspectorSessionTests LABELS "native;headless;editor;inspector;navigation")
@@ -12,3 +20,7 @@ add_executable(HoroEditorSceneDocumentValidationTests unit/editor/SceneDocumentV
 target_link_libraries(HoroEditorSceneDocumentValidationTests
     PRIVATE HoroEditorSceneDocumentValidationInternal HoroEngine::SceneComponentValues)
 horo_register_catch_test(HoroEditorSceneDocumentValidationTests LABELS "native;headless;editor;inspector")
+
+if(HORO_EDITOR_INSPECTOR_ONLY)
+    include(cmake/HoroInspectorPresentationTests.cmake)
+endif()

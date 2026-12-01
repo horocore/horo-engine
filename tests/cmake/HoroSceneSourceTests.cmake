@@ -38,3 +38,5 @@ target_link_libraries(HoroPrefabComponentProjectionTests PRIVATE HoroEngine::Pre
 add_dependencies(HoroPrefabComponentProjectionTests
     HoroPrefabComponentProjectionPublicHeaderConsumer HoroRuntimeSceneDefinitionPublicHeaderConsumer)
 horo_register_catch_test(HoroPrefabComponentProjectionTests LABELS "unit;scene;prefab;headless")
+
+include(cmake/HoroSceneConversionTests.cmake)

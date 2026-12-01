@@ -22,6 +22,11 @@ add_executable(HoroEditorViewportModelTests
 target_compile_features(HoroEditorViewportModelTests PRIVATE cxx_std_20)
 target_link_libraries(HoroEditorViewportModelTests PRIVATE HoroEditorViewportStateInternal)
 
+add_executable(HoroWorkspaceDockRoutingTests unit/editor/WorkspaceDockRoutingTests.cpp)
+target_link_libraries(HoroWorkspaceDockRoutingTests PRIVATE HoroEditorWorkspaceDockRoutingInternal)
+add_dependencies(HoroWorkspaceDockRoutingTests HoroWorkspaceCommandContractsPublicHeaderConsumer)
+horo_register_catch_test(HoroWorkspaceDockRoutingTests LABELS "unit;editor;workspace;headless")
+
 if(HORO_ISOLATED_BUILD_MODULE)
     foreach(test_target HoroWorkspaceLayoutTests HoroActivityBarLayoutTests
             HoroEditorSelectionModelTests HoroEditorViewportModelTests)

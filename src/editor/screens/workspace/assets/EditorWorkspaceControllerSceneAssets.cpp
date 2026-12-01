@@ -1,6 +1,7 @@
 #include "Horo/Foundation/Logging/Logger.h"
 #include "Horo/Foundation/PathUtils.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -22,8 +23,8 @@ namespace Horo::Editor {
     }
 
     void EditorWorkspaceController::HandleDuplicateObject(const SceneObjectId object) {
-        const auto source = std::ranges::find(m_viewModel.objects, object, &SceneObject::id);
-        if (source != m_viewModel.objects.end()) {
+        const auto source = std::ranges::find(m_viewModel->objects, object, &SceneObject::id);
+        if (source != m_viewModel->objects.end()) {
             HandleDocumentCommandResult(m_documentCommands.Execute(DuplicateSceneObjectCommand{source->id, source->name + " Copy"}),
                                         "Duplicate object");
         }

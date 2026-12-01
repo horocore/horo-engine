@@ -4,10 +4,10 @@
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "editor/renderer/EditorViewportProjection.h"
-#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/panels/viewport/interaction/ViewportInteractionCapture.h"
 
 #include <algorithm>
+#include <utility>
 
 namespace Horo::Editor {
     namespace {
@@ -147,9 +147,8 @@ namespace Horo::Editor {
         diagnostic_.reset();
         preview_ = std::move(evaluated).Value();
         if (gesture.action == TransformGizmoAction::Commit) {
-            context.command.command = EditorWorkspaceViewCommand::CommitPhysicsColliders;
             request_->edits = preview_;
-            context.command.colliderPayload = std::move(request_);
+            context.intent = ColliderViewportIntent{ColliderViewportAction::Commit, std::move(*request_)};
             baseline_.clear();
             preview_.clear();
             request_.reset();
@@ -158,16 +157,16 @@ namespace Horo::Editor {
 
     /** @copydoc ColliderGizmoController::Draw */
     bool ColliderGizmoController::Draw(ImDrawList &drawList, const ColliderGizmoDrawContext &context, ViewportInteractionCapture &capture,
-                                       const EditorGuiContext &gui) {
+                                       const ILocalizationService &localization) {
         const auto &view = context.view;
         if (HasStaleRequest(view)) {
             capture.Cancel(Input::CaptureCancellationReason::Explicit);
             Reset();
-            if (view.playState == EditorPlayState::Idle)
+            if (view.sceneEditMode)
                 DrawGuides(drawList, context);
             return true;
         }
-        if (view.playState != EditorPlayState::Idle) {
+        if (!view.sceneEditMode) {
             Reset();
             return false;
         }
@@ -186,7 +185,7 @@ namespace Horo::Editor {
             return true;
         }
         const bool consumed = AdvanceGizmo(drawList, context, *primary, capture);
-        DrawHint(drawList, context.frame, gui);
+        DrawHint(drawList, context.frame, localization);
         if (consumed)
             return true;
         return PickChild(context);
@@ -247,17 +246,15 @@ namespace Horo::Editor {
             else
                 selection.erase(found);
         }
-        context.command.command = EditorWorkspaceViewCommand::SelectPhysicsColliders;
-        context.command.colliderPayload =
-            ColliderViewportRequest{view.physicsContext, view.colliderSelectionRevision, std::move(selection), {}};
+        context.intent = ColliderViewportIntent{ColliderViewportAction::Select,
+                                                {view.physicsContext, view.colliderSelectionRevision, std::move(selection), {}}};
         return true;
     }
 
     /** @copydoc ColliderGizmoController::DrawHint */
     void ColliderGizmoController::DrawHint(ImDrawList &drawList, const TransformGizmoDrawContext &context,
-                                           const EditorGuiContext &gui) const {
-        const auto &hint =
-            gui.localization.Get("editor", diagnostic_ ? "workspace.physics.gizmo_rejected" : "workspace.physics.gizmo_hint");
+                                          const ILocalizationService &localization) const {
+        const auto &hint = localization.Get("editor", diagnostic_ ? "workspace.physics.gizmo_rejected" : "workspace.physics.gizmo_hint");
         const float wrapWidth = std::max(1.0F, context.width - 32);
         const float textHeight = ImGui::CalcTextSize(hint.c_str(), nullptr, false, wrapWidth).y;
         const float top = std::max(context.origin.y, context.origin.y + context.height - textHeight - 16);
@@ -273,6 +270,6 @@ namespace Horo::Editor {
                (request_->context.session != view.physicsContext.session || request_->context.revision != view.physicsContext.revision ||
                 request_->context.state != view.physicsContext.state || request_->selectionRevision != view.colliderSelectionRevision ||
                 !std::ranges::equal(request_->selection, view.selectedColliders) || !view.physicsContext.canEdit ||
-                view.playState != EditorPlayState::Idle);
+                !view.sceneEditMode);
     }
 }  // namespace Horo::Editor

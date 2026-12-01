@@ -8,7 +8,7 @@ function(horo_editor_dock_targets output)
         HoroEditorGlobalDockNetworkPaneInternal HoroEditorGlobalDockOperationsPaneInternal
         HoroEditorGlobalDockAudioPaneInternal HoroEditorGlobalDockPerformancePaneInternal HoroEditorGlobalDockPhysicsPaneInternal
         HoroEditorGlobalDockAssetLayoutInternal HoroEditorGlobalDockAssetCardsInternal HoroEditorContentBrowserProjectionInternal
-        HoroEditorAiAssetPresentationInternal
+        HoroEditorAiAssetPresentationInternal HoroEditorAssetBrowserInteractionInternal HoroEditorGlobalDockAssetViewInternal
         PARENT_SCOPE)
 endfunction()
 
@@ -21,9 +21,11 @@ function(horo_verify_editor_dock_links root)
         HoroEditorGlobalDockContract HoroEditorGuiContext HoroEditorPresentationContracts
         HoroEditorWorkspacePanelContract HoroWorkspaceCommandContracts HoroEditorDataBus
         HoroGameplayBuildContracts HoroNetworkDebuggerApplication HoroNetworkApi HoroNetworkPreviewPreferences
-        HoroAssetIdentity HoroAssetPreviewContract HoroInput
+        HoroAssetIdentity HoroAssetPreviewContract HoroInput HoroEditorSourceSnapshots
+        HoroEditorAssetDropPolicyInternal HoroEditorDocumentRevisionInternal HoroSceneIdentity
         HoroInputPresentation HoroUiAccessibilityTypes HoroFoundation HoroFoundationJsonInternal
-        HoroAISceneModel HoroThirdPartyImGui nlohmann_json ${ARGN})
+        HoroAI HoroAISceneModel HoroEditorAiAuthoringTypesInternal HoroEditorAiAuthoringWidgetsInternal
+        HoroEditorBlackboardSnapshotTypes HoroEditorNumberParsingInternal HoroThirdPartyImGui nlohmann_json ${ARGN})
 endfunction()
 
 function(horo_configure_editor_dock_build)

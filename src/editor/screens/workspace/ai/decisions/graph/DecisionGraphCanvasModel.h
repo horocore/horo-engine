@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../DecisionGraphDocumentFence.h"
 #include "Horo/AI/DecisionIdentity.h"
 #include "Horo/Foundation/Diagnostics.h"
 #include "editor/screens/workspace/ai/decisions/panels/DecisionStateMachineAuthoring.h"

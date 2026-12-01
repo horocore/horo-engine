@@ -1,5 +1,6 @@
 #include "EditorMcpCommandPanelTestSupport.h"
 #include "EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "EditorWorkspaceViewModel.h"
 #include "Horo/Platform/ExternalProcess.h"
 

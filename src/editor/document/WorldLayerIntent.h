@@ -1,7 +1,7 @@
 #pragma once
 
 /** @file WorldLayerIntent.h @brief Revision-fenced world layer authoring requests. */
-#include "Horo/Editor/PartitionedWorldWorkspace.h"
+#include "Horo/Editor/WorldDocumentTypes.h"
 
 #include <cstdint>
 #include <optional>

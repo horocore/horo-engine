@@ -1,5 +1,7 @@
 #pragma once
 
+/** @file ViewportOverlay.h @brief Backend-neutral viewport chrome and unavailable-surface presentation. */
+
 #include "editor/project_model/EditorTransformTool.h"
 #include "editor/core/project_model/EditorViewportCamera.h"
 
@@ -59,7 +61,28 @@ namespace Horo::Editor {
     [[nodiscard]] ViewportStatusRowLayout ResolveViewportStatusRow(ImVec2 origin, ImVec2 size, std::size_t objectCount,
                                                                    const ILocalizationService &localization);
 
-    /** @brief Draws the same responsive viewport chrome in the editor and UI preview. */
+    /** @brief Draws responsive viewport chrome from the current frame.
+     * @param origin Screen position in GUI logical pixels.
+     * @param size Visible viewport extent in GUI logical pixels.
+     * @param state Borrowed camera and tool presentation values.
+     * @param fonts Borrowed fonts for the current frame.
+     * @param localization Borrowed localization service for the current frame.
+     * @return Detached control actions from this draw.
+     */
     [[nodiscard]] ViewportOverlayAction DrawViewportOverlay(ImVec2 origin, ImVec2 size, const ViewportOverlayState &state,
                                                             const Theme::Fonts &fonts, const ILocalizationService &localization);
+
+    /** @brief Draws the gradient and perspective grid shown before a Scene image is available.
+     * @param drawList Borrowed draw list for the current frame.
+     * @param origin Screen position in GUI logical pixels.
+     * @param size Visible viewport extent in GUI logical pixels.
+     */
+    void DrawViewportPlaceholder(ImDrawList &drawList, ImVec2 origin, ImVec2 size);
+
+    /** @brief Draws the localized unavailable-renderer message in the current viewport window.
+     * @param origin Screen position in GUI logical pixels.
+     * @param size Visible viewport extent in GUI logical pixels.
+     * @param localization Borrowed localization service for the current frame.
+     */
+    void DrawViewportMissingRendererMessage(ImVec2 origin, ImVec2 size, const ILocalizationService &localization);
 }  // namespace Horo::Editor

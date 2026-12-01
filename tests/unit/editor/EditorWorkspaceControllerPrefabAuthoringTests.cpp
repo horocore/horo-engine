@@ -4,6 +4,8 @@
 #include "Horo/Foundation/JobSystem.h"
 #include "PrefabWorkspaceTestSupport.h"
 #include "editor/screens/workspace/EditorWorkspaceView.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/prefab/assets/PrefabCreation.h"
 #include "editor_ui/HeadlessEditorGuiFixture.h"
 

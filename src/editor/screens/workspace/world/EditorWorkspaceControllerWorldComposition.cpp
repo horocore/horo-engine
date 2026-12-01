@@ -1,5 +1,7 @@
 #include "Horo/Platform/ProjectReadFiles.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 
 #include <algorithm>
 #include <chrono>
@@ -11,30 +13,30 @@ namespace Horo::Editor {
         auto &world = m_partitionedWorld ? *m_partitionedWorld : WorldDocuments();
         const auto current = world.Snapshot();
         const auto lease = current.HasValue() ? current.Value() : PartitionedWorldSnapshotLease{};
-        if (m_viewModel.worldViewport.snapshot != lease)
+        if (m_viewModel->worldViewport.snapshot != lease)
             RefreshWorldSourceProjection();
         ServiceWorldStreamingPreview();
         RefreshWorldStreamingPreview();
-        if (!forceQuery && m_viewModel.worldDocument == lease)
+        if (!forceQuery && m_viewModel->worldDocument == lease)
             return;
-        if (m_viewModel.worldDocument != lease)
+        if (m_viewModel->worldDocument != lease)
             InvalidateAgentViewport();
-        m_viewModel.worldDocument = lease;
-        m_viewModel.worldBrowser.reset();
+        m_viewModel->worldDocument = lease;
+        m_viewModel->worldBrowser.reset();
         if (!lease) {
-            m_viewModel.worldViewport.snapshot.reset();
+            m_viewModel->worldViewport.snapshot.reset();
             return;
         }
-        if (m_viewModel.worldBrowserQuery.layer && std::ranges::none_of(lease->document.layers, [&](const auto &layer) {
-            return layer.id == *m_viewModel.worldBrowserQuery.layer;
+        if (m_viewModel->worldBrowserQuery.layer && std::ranges::none_of(lease->document.layers, [&](const auto &layer) {
+            return layer.id == *m_viewModel->worldBrowserQuery.layer;
         }))
-            m_viewModel.worldBrowserQuery.layer.reset();
-        const auto browser = world.Browse(m_viewModel.worldBrowserQuery, lease->fence);
+            m_viewModel->worldBrowserQuery.layer.reset();
+        const auto browser = world.Browse(m_viewModel->worldBrowserQuery, lease->fence);
         if (browser.HasValue()) {
-            m_viewModel.worldBrowser = browser.Value();
-            m_viewModel.worldDocumentError.reset();
+            m_viewModel->worldBrowser = browser.Value();
+            m_viewModel->worldDocumentError.reset();
         } else {
-            m_viewModel.worldDocumentError = browser.ErrorValue();
+            m_viewModel->worldDocumentError = browser.ErrorValue();
         }
     }
 
@@ -43,7 +45,7 @@ namespace Horo::Editor {
                                                                        const std::optional<WorldDocumentFence> expected) {
         if (m_partitionedWorld && m_partitionedWorld != &WorldDocuments())
             return Result<void>::Failure(MakeError(WorldDocumentErrors::Conflict));
-        if (m_viewModel.worldViewport.viewRevision == std::numeric_limits<std::uint64_t>::max())
+        if (m_viewModel->worldViewport.viewRevision == std::numeric_limits<std::uint64_t>::max())
             return Result<void>::Failure(MakeError(WorldDocumentErrors::Exhausted));
         if (!relativePath.ends_with(".horoworld") || !Platform::IsSafeProjectReadPath(relativePath))
             return Result<void>::Failure(MakeError(WorldDocumentErrors::Invalid));
@@ -68,10 +70,10 @@ namespace Horo::Editor {
         if (opened.HasError())
             return Result<void>::Failure(opened.ErrorValue());
         const auto bound = SetWorldViewportBinding(WorldDocuments(), {opened.Value(), decoded.Value().settings.grid.Origin(),
-                                                                      m_viewModel.worldViewport.viewRevision + 1});
+                                                                      m_viewModel->worldViewport.viewRevision + 1});
         HORO_INVARIANT_MSG(bound.HasValue(), "World source admission and view binding must use the same canonical owner.");
-        m_viewModel.worldDocumentSource = path;
-        m_viewModel.worldBrowserQuery.layer.reset();
+        m_viewModel->worldDocumentSource = path;
+        m_viewModel->worldBrowserQuery.layer.reset();
         RefreshWorldDocumentProjection(true);
         EditorWorkspaceViewCommandData focus;
         focus.command = EditorWorkspaceViewCommand::ChangeActivePanel;
@@ -87,7 +89,7 @@ namespace Horo::Editor {
             const auto opened = command.stringPayload ? OpenWorldCompositionSource(*command.stringPayload, command.worldDocumentFence)
                                                       : Result<void>::Failure(MakeError(WorldDocumentErrors::Invalid));
             if (opened.HasError())
-                m_viewModel.worldDocumentError = opened.ErrorValue();
+                m_viewModel->worldDocumentError = opened.ErrorValue();
             return true;
         }
         if (command.command != EditorWorkspaceViewCommand::QueryWorldComposition &&
@@ -96,16 +98,16 @@ namespace Horo::Editor {
         auto &world = m_partitionedWorld ? *m_partitionedWorld : WorldDocuments();
         const auto current = world.Snapshot();
         if (current.HasError() || !command.worldDocumentFence || current.Value()->fence != *command.worldDocumentFence) {
-            m_viewModel.worldDocumentError = MakeError(WorldDocumentErrors::Stale);
+            m_viewModel->worldDocumentError = MakeError(WorldDocumentErrors::Stale);
             return true;
         }
         if (command.command == EditorWorkspaceViewCommand::CloseWorldComposition) {
             const auto closed = world.Close(*command.worldDocumentFence);
             if (closed.HasError())
-                m_viewModel.worldDocumentError = closed.ErrorValue();
+                m_viewModel->worldDocumentError = closed.ErrorValue();
             else {
-                m_viewModel.worldDocumentSource.clear();
-                m_viewModel.worldDocumentError.reset();
+                m_viewModel->worldDocumentSource.clear();
+                m_viewModel->worldDocumentError.reset();
             }
             RefreshWorldDocumentProjection();
             return true;
@@ -113,12 +115,12 @@ namespace Horo::Editor {
         const auto queried = command.worldBrowserQuery ? world.Browse(*command.worldBrowserQuery, *command.worldDocumentFence)
                                                        : Result<WorldBrowserSnapshot>::Failure(MakeError(WorldDocumentErrors::Invalid));
         if (queried.HasError()) {
-            m_viewModel.worldDocumentError = queried.ErrorValue();
+            m_viewModel->worldDocumentError = queried.ErrorValue();
             return true;
         }
-        m_viewModel.worldBrowserQuery = *command.worldBrowserQuery;
-        m_viewModel.worldBrowser = queried.Value();
-        m_viewModel.worldDocumentError.reset();
+        m_viewModel->worldBrowserQuery = *command.worldBrowserQuery;
+        m_viewModel->worldBrowser = queried.Value();
+        m_viewModel->worldDocumentError.reset();
         return true;
     }
 }  // namespace Horo::Editor

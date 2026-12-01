@@ -1,4 +1,7 @@
+#include "Horo/Editor/SequenceDocument.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 
 #include <algorithm>
 #include <memory>
@@ -15,12 +18,12 @@ namespace Horo::Editor {
     /** @copydoc EditorWorkspaceController::OpenEmbeddedSequenceSource */
     void EditorWorkspaceController::OpenEmbeddedSequenceSource(const SourceOpenResult &result) {
         const DocumentOpenResult &opened = *result.document;
-        auto &sessions = m_viewModel.sequenceDocuments;
+        auto &sessions = m_viewModel->sequenceDocuments;
         auto loaded = SequenceDocument::Open(opened.identity, result.location.absolutePath);
         if (loaded.HasError()) {
             if (opened.disposition == DocumentOpenDisposition::Opened)
                 static_cast<void>(m_documentRegistry.Close(opened.identity.instance));
-            m_viewModel.contentBrowserOperationError = "workspace.sequence.invalid";
+            m_viewModel->contentBrowserOperationError = "workspace.sequence.invalid";
             return;
         }
         if (const auto sameAsset = std::ranges::find_if(sessions,
@@ -32,21 +35,21 @@ namespace Horo::Editor {
             if (sameAsset->source->identity.instance != opened.identity.instance)
                 static_cast<void>(m_documentRegistry.Close(opened.identity.instance));
             if (sameAsset->source->revision != loaded.Value().revision) {
-                m_viewModel.contentBrowserOperationError = "workspace.sequence.conflict";
+                m_viewModel->contentBrowserOperationError = "workspace.sequence.conflict";
                 return;
             }
-            static_cast<void>(m_viewModel.workspacePanelHost.FocusDocument(sameAsset->source->identity.instance));
+            static_cast<void>(m_viewModel->workspacePanelHost.FocusDocument(sameAsset->source->identity.instance));
             return;
         }
         // Source leases are load-time state; bound aggregate residency independently of per-file parser limits.
         if (constexpr std::size_t maximumOpenSequences = 32; sessions.size() >= maximumOpenSequences) {
             static_cast<void>(m_documentRegistry.Close(opened.identity.instance));
-            m_viewModel.contentBrowserOperationError = "workspace.sequence.limit";
+            m_viewModel->contentBrowserOperationError = "workspace.sequence.limit";
             return;
         }
-        if (const auto tab = m_viewModel.workspacePanelHost.OpenDocument(opened.identity.key); tab.HasError()) {
+        if (const auto tab = m_viewModel->workspacePanelHost.OpenDocument(opened.identity.key); tab.HasError()) {
             static_cast<void>(m_documentRegistry.Close(opened.identity.instance));
-            m_viewModel.contentBrowserOperationError = "workspace.source_open.unavailable";
+            m_viewModel->contentBrowserOperationError = "workspace.source_open.unavailable";
             return;
         }
         sessions.push_back({std::make_shared<const SequenceDocument>(std::move(loaded).Value()), {}});
@@ -91,18 +94,18 @@ namespace Horo::Editor {
             return false;
         if (!cmd.documentInstance)
             return true;
-        auto &sessions = m_viewModel.sequenceDocuments;
+        auto &sessions = m_viewModel->sequenceDocuments;
         const auto found = std::ranges::find_if(sessions, [&](const SequenceWorkspaceDocument &session) {
             return session.source->identity.instance == *cmd.documentInstance;
         });
         if (found == sessions.end())
             return true;
         if (cmd.command == FocusSequenceDocument) {
-            static_cast<void>(m_viewModel.workspacePanelHost.FocusDocument(*cmd.documentInstance));
+            static_cast<void>(m_viewModel->workspacePanelHost.FocusDocument(*cmd.documentInstance));
         } else if (cmd.command == CloseSequenceDocument) {
-            if (!m_viewModel.workspacePanelHost.CloseDocument(*cmd.documentInstance).HasError())
+            if (!m_viewModel->workspacePanelHost.CloseDocument(*cmd.documentInstance).HasError())
                 sessions.erase(found);
-        } else if (cmd.sequenceTimeline && m_viewModel.workspacePanelHost.ActiveDocument() == cmd.documentInstance) {
+        } else if (cmd.sequenceTimeline && m_viewModel->workspacePanelHost.ActiveDocument() == cmd.documentInstance) {
             found->timeline = *cmd.sequenceTimeline;
             found->timeline.Clamp(found->source->asset.Data().durationFrames);
         }

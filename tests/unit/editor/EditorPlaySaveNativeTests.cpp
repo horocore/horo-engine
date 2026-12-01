@@ -11,6 +11,8 @@
 #include "editor/core/document/SceneDocumentPersistence.h"
 #include "editor/gameplay/EditorPlaySessionController.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>

@@ -3,6 +3,8 @@
 #include "OwnedTestDirectory.h"
 #include "WorldCompositionSourceTestSupport.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <fstream>

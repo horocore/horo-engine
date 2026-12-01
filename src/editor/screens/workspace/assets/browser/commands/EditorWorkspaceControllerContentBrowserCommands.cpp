@@ -1,6 +1,8 @@
 #include "../../../docking/WorkspacePathText.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 
 namespace Horo::Editor {
 
@@ -27,7 +29,7 @@ namespace Horo::Editor {
                     SetContentBrowserClipboard(WorkspaceNativePath(*cmd.stringPayload), ContentBrowserClipboardMode::Move);
                 break;
             case EditorWorkspaceViewCommand::PasteContentBrowserAsset:
-                PasteContentBrowserAsset(WorkspaceNativePath(cmd.stringPayload.value_or(m_viewModel.contentBrowser.absoluteCurrentPath)));
+                PasteContentBrowserAsset(WorkspaceNativePath(cmd.stringPayload.value_or(m_viewModel->contentBrowser.absoluteCurrentPath)));
                 break;
             case EditorWorkspaceViewCommand::TransferContentBrowserAsset:
                 if (cmd.contentBrowserTransfer.has_value())
@@ -67,7 +69,7 @@ namespace Horo::Editor {
             case EditorWorkspaceViewCommand::CreateLuaBehavior:
                 if (cmd.gameplayBehaviorRequest.has_value()) {
                     if (cmd.gameplayBehaviorRequest->kind != GameplayBehaviorKind::Lua) {
-                        m_viewModel.contentBrowserOperationError = "workspace.content_browser.operation.invalid_name";
+                        m_viewModel->contentBrowserOperationError = "workspace.content_browser.operation.invalid_name";
                         break;
                     }
                     CreateGameplayBehavior(*cmd.gameplayBehaviorRequest);
@@ -79,7 +81,7 @@ namespace Horo::Editor {
             case EditorWorkspaceViewCommand::CreateNativeBehavior:
                 if (cmd.gameplayBehaviorRequest.has_value()) {
                     if (cmd.gameplayBehaviorRequest->kind != GameplayBehaviorKind::Native) {
-                        m_viewModel.contentBrowserOperationError = "workspace.content_browser.operation.invalid_name";
+                        m_viewModel->contentBrowserOperationError = "workspace.content_browser.operation.invalid_name";
                         break;
                     }
                     CreateGameplayBehavior(*cmd.gameplayBehaviorRequest);

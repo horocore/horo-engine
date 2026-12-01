@@ -1,6 +1,8 @@
 #include "editor/renderer/xr/EditorXrSceneGeometry.h"
 
 #include "EditorRenderExtractionErrors.h"
+#include "editor/core/document/SceneDocument.h"
+#include "editor/document/EditorAssetMeshCache.h"
 #include "editor/document/EditorViewportSceneExtractor.h"
 
 #include <algorithm>

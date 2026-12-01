@@ -27,6 +27,13 @@
     "description": "Configure viewport transform mathematics, projection, capture, and navigation without the GUI"
   },
   {
+    "name": "editor-viewport-presentation",
+    "flag": "HORO_EDITOR_VIEWPORT_PRESENTATION_ONLY",
+    "configure": "HoroEditorViewportPresentationBuild.cmake",
+    "target": "HoroEditorViewportPresentationInternal",
+    "description": "Configure viewport tools and scene review presentation with offscreen tests"
+  },
+  {
     "name": "editor-viewport-markers",
     "flag": "HORO_EDITOR_VIEWPORT_MARKERS_ONLY",
     "configure": "HoroEditorViewportMarkersBuild.cmake",
@@ -34,11 +41,19 @@
     "description": "Configure the viewport light markers and gizmo geometry with offscreen tests"
   },
   {
+    "name": "editor-game-inspection",
+    "flag": "HORO_EDITOR_GAME_INSPECTION_ONLY",
+    "configure": "HoroEditorGameInspectionBuild.cmake",
+    "target": "HoroEditorGameInspectionInternal",
+    "description": "Configure Game Play diagnostics and agent inspection with offscreen tests"
+  },
+  {
     "name": "editor-inspector",
     "flag": "HORO_EDITOR_INSPECTOR_ONLY",
     "configure": "HoroEditorInspectorBuild.cmake",
     "target": "HoroEditorInspectorRegistryInternal",
-    "description": "Configure the Inspector component registry and its headless tests"
+    "impact_owners": ["HoroEditorInspectorContributionViewInternal", "HoroEditorExtensionFormResourcesInternal"],
+    "description": "Configure Inspector registration, edit sessions, and offscreen field and contribution tests"
   },
   {
     "name": "editor-hierarchy",
@@ -73,14 +88,28 @@
     "flag": "HORO_EDITOR_DECISION_ONLY",
     "configure": "HoroEditorDecisionBuild.cmake",
     "target": "HoroEditorDecision",
-    "description": "Configure headless Decision canvas projection, sidecar storage and save recovery"
+    "description": "Configure Decision and Blackboard presentation, graph projection, sidecar storage and save recovery"
+  },
+  {
+    "name": "editor-environment-query",
+    "flag": "HORO_EDITOR_ENVIRONMENT_QUERY_ONLY",
+    "configure": "HoroEditorEnvironmentQueryBuild.cmake",
+    "target": "HoroEditorEnvironmentQueryAuthoringInternal",
+    "description": "Configure the portable Environment Query authoring view and offscreen tests"
+  },
+  {
+    "name": "editor-input-mapping",
+    "flag": "HORO_EDITOR_INPUT_MAPPING_ONLY",
+    "configure": "HoroEditorInputMappingBuild.cmake",
+    "target": "HoroEditorInputMappingPresentationInternal",
+    "description": "Configure Input Mapping pages and binding workflows with offscreen tests"
   },
   {
     "name": "editor-source-interaction",
     "flag": "HORO_EDITOR_SOURCE_INTERACTION_ONLY",
     "configure": "HoroEditorSourceInteractionBuild.cmake",
     "target": "HoroEditorSourceInteractionTools",
-    "description": "Configure headless source edit planning, syntax and language results"
+    "description": "Configure headless source edit planning, syntax, language results and review transactions"
   },
   {
     "name": "editor-dock",
@@ -94,6 +123,7 @@
     "flag": "HORO_EDITOR_WIDGETS_ONLY",
     "configure": "HoroEditorWidgetsBuild.cmake",
     "target": "HoroEditorWidgets",
+    "impact_owners": ["HoroEditorSequenceDocumentViewInternal", "HoroEditorThemeLiveReloadInternal"],
     "description": "Configure only the editor widgets and their headless tests"
   },
   {
@@ -139,11 +169,25 @@
     "description": "Configure the Editor settings authority and persistence tests without a GUI or runtime console"
   },
   {
+    "name": "editor-world-composition",
+    "flag": "HORO_EDITOR_WORLD_COMPOSITION_ONLY",
+    "configure": "HoroEditorWorldCompositionBuild.cmake",
+    "target": "HoroEditorWorldCompositionPresentationInternal",
+    "description": "Configure the World Composition and World Layer views with their portable document contracts"
+  },
+  {
+    "name": "editor-ui-canvas",
+    "flag": "HORO_EDITOR_UI_CANVAS_ONLY",
+    "configure": "HoroEditorUiCanvasBuild.cmake",
+    "target": "HoroEditorUiCanvasPresentationInternal",
+    "description": "Configure UI Canvas rendering and detached Inspector controls with offscreen tests"
+  },
+  {
     "name": "editor-source-widget",
     "flag": "HORO_EDITOR_SOURCE_WIDGET_ONLY",
     "configure": "HoroEditorSourceWidgetBuild.cmake",
-    "target": "HoroEditorSourceWidgetInternal",
-    "description": "Configure the Editor source widget and offscreen interaction tests"
+    "target": "HoroEditorSourceDocumentViewInternal",
+    "description": "Configure the Editor source document view, text widget and offscreen interaction tests"
   },
   {
     "name": "editor-startup-views",
@@ -178,6 +222,7 @@
     "flag": "HORO_INPUT_ONLY",
     "configure": "HoroInputBuild.cmake",
     "target": "HoroInput",
+    "impact_owners": ["HoroEditorInputActionsInternal"],
     "description": "Configure only the platform-neutral Input libraries and tests"
   },
   {
@@ -251,10 +296,19 @@
     "description": "Configure only portable terrain tile, manifest, and foliage cooking"
   },
   {
+    "name": "save-manager-projection",
+    "flag": "HORO_SAVE_MANAGER_PROJECTION_ONLY",
+    "configure": "HoroSaveManagerProjectionBuild.cmake",
+    "target": "HoroSaveManagerProjection",
+    "impact_owners": ["HoroSaveCatalog"],
+    "description": "Configure detached save manager projections and catalog validation"
+  },
+  {
     "name": "scene-source",
     "flag": "HORO_SCENE_SOURCE_ONLY",
     "configure": "HoroSceneSourceBuild.cmake",
     "target": "HoroSceneSource",
-    "description": "Configure only portable Scene source and Prefab authoring"
+    "impact_owners": ["HoroSceneRuntimeConversion", "HoroSceneCook", "HoroPrefabSceneExpansion", "HoroPrefabComponentProjection"],
+    "description": "Configure Scene and Prefab source authoring, detached definition conversion, and cooking"
   }
 ]

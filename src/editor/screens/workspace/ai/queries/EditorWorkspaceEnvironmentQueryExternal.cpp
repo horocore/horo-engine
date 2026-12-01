@@ -1,4 +1,7 @@
 #include "EnvironmentQueryWorkspaceSource.h"
+
+#include "editor/screens/workspace/ai/queries/EnvironmentQueryWorkspaceDocument.h"
+#include "EnvironmentQueryWorkspaceIntents.h"
 #include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/AI/EnvironmentQueryGenerators.h"
 #include "Horo/AI/EnvironmentQuerySourceCodec.h"

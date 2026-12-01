@@ -4,6 +4,8 @@
 #include "Horo/Editor/Localization/LocalizationService.h"
 #include "Horo/Editor/WorkspacePanelContext.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/panels/inspector/InspectorPanel.h"
 
 #include <algorithm>

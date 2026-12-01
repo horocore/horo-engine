@@ -1,14 +1,50 @@
 #pragma once
 
+/** @file BlackboardKeyWidgets.h @brief Shared scoped fields for authored Blackboard keys. */
+
 #include "Horo/AI/BlackboardSchema.h"
 
+#include <cstddef>
 #include <string>
+#include <string_view>
 
 namespace Horo::Editor {
-    struct EditorGuiContext;
-    struct EditorWorkspaceViewCommandData;
+    class ILocalizationService;
 
-    /** @brief Presents the same typed descriptor and default controls for a draft without issuing a document edit. */
-    void DrawBlackboardDraftKey(const EditorGuiContext &context, AI::BlackboardKeyDescriptor &key, std::string &numericDefault,
-                                EditorWorkspaceViewCommandData &command);
+    namespace Theme {
+        struct Fonts;
+    }
+
+    /** @brief Presentation services shared by the schema document and its creation dialog. */
+    struct BlackboardFieldControls final {
+        const ILocalizationService &localization;
+        const Theme::Fonts &fonts;
+        bool &textInputOwned;
+
+        /** @brief Resolves a label in the Blackboard localization scope. */
+        [[nodiscard]] const std::string &Text(const char *key) const;
+
+        /** @brief Wraps an authored value within the available field width. */
+        void Label(std::string_view text) const;
+
+        /** @brief Wraps a localized caption within the available field width. */
+        void Caption(const char *key) const;
+
+        /** @brief Edits bounded text and retains active keyboard ownership even if no value changed.
+         * @return True when the text is submitted with Enter.
+         */
+        bool Input(const char *id, std::string &value, std::size_t capacity) const;
+
+        /** @brief Draws the shared Blackboard action control. @return True when activated. */
+        bool Button(const char *key, bool enabled = true) const;
+    };
+
+    /** @brief Draws typed descriptor and default fields for an authored key.
+     * @param fields The current theme, localization, and keyboard ownership latch.
+     * @param key Draft descriptor to update when editing is allowed.
+     * @param numericDefault Uncommitted text, retained until a valid default is submitted.
+     * @param editable Whether typed controls may change the draft.
+     */
+    void DrawBlackboardKeyFields(const BlackboardFieldControls &fields, AI::BlackboardKeyDescriptor &key, std::string &numericDefault,
+                                 bool editable);
 }  // namespace Horo::Editor

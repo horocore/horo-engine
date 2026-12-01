@@ -4,7 +4,9 @@
 #include "Horo/Runtime/Scene/PrimitiveCatalog.h"
 #include "editor/core/document/SceneDocumentValidation.h"
 #include "editor/core/project_model/EditorModelErrors.h"
+#include "editor/document/EditorViewportSceneExtractor.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 
 #include <algorithm>
 #include <array>
@@ -135,7 +137,7 @@ namespace Horo::Editor {
     bool EditorWorkspaceController::CanReviewAgentSceneEdits() const {
         const auto active = m_runtimeScene.ActiveScene();
         return InspectSceneRevision().HasValue() && active && HasCurrentInspectionGeometry(*active) && !m_cameraPreview &&
-               !m_activeTerrainDocument && !m_viewModel.recoveryAvailable && !m_playSession.IsActive() && !m_assetPlacementPreviewActive &&
+               !m_activeTerrainDocument && !m_viewModel->recoveryAvailable && !m_playSession.IsActive() && !m_assetPlacementPreviewActive &&
                !m_prefabDrop;
     }
 
@@ -144,8 +146,8 @@ namespace Horo::Editor {
         using Output = Result<const SceneObjectSnapshot *>;
         const auto &objects = m_document.Objects();
         const auto object = std::ranges::find(objects, id, &SceneObjectSnapshot::id);
-        const auto visible = std::ranges::find(m_viewModel.objects, id, &SceneObject::id);
-        if (object == objects.end() || object->generated || visible == m_viewModel.objects.end() || !visible->effectivelyVisible)
+        const auto visible = std::ranges::find(m_viewModel->objects, id, &SceneObject::id);
+        if (object == objects.end() || object->generated || visible == m_viewModel->objects.end() || !visible->effectivelyVisible)
             return Output::Failure(RejectReview(SceneTransactionFailure::Invalid));
         if (visible->effectivelyLocked)
             return Output::Failure(MakeError(SceneDocumentErrors::ObjectLocked));
@@ -356,8 +358,8 @@ namespace Horo::Editor {
         view.id = review;
         m_agentSceneReview.emplace(review, std::move(lifetime), context, std::move(owner).Value(), std::move(preview).Value(),
                                    std::move(authorized), kind);
-        m_viewModel.agentSceneReview = std::move(view);
-        if (m_viewModel.agentSceneReview->hasSpatialPreview)
+        m_viewModel->agentSceneReview = std::move(view);
+        if (m_viewModel->agentSceneReview->hasSpatialPreview)
             AdvanceViewportSceneRevision();
         if (!IsAgentSceneReviewCurrent(review)) {
             const auto failure = context.cancellation.IsCancellationRequested() ? SceneTransactionFailure::Cancelled
@@ -420,7 +422,7 @@ namespace Horo::Editor {
         if (!RequiresImpactConfirmation(m_agentSceneReview->preview.Impact()))
             return Result<void>::Failure(RejectReview(SceneTransactionFailure::Invalid));
         m_agentSceneReview->impactConfirmed = true;
-        m_viewModel.agentSceneReview->impactConfirmed = true;
+        m_viewModel->agentSceneReview->impactConfirmed = true;
         return Result<void>::Success();
     }
 
@@ -526,12 +528,12 @@ namespace Horo::Editor {
             LOG_ERROR("editor.viewport", "Transform preview state failed: %s", committed.ErrorValue().message.c_str());
             return;
         }
-        m_viewModel.primarySelectionPreviewWorldTransform.reset();
-        if (m_viewModel.primarySelection.has_value()) {
-            const auto instance = std::ranges::find(m_viewportScene.instanceObjects, *m_viewModel.primarySelection);
+        m_viewModel->primarySelectionPreviewWorldTransform.reset();
+        if (m_viewModel->primarySelection.has_value()) {
+            const auto instance = std::ranges::find(m_viewportScene.instanceObjects, *m_viewModel->primarySelection);
             if (instance != m_viewportScene.instanceObjects.end()) {
                 const auto index = static_cast<std::size_t>(std::distance(m_viewportScene.instanceObjects.begin(), instance));
-                m_viewModel.primarySelectionPreviewWorldTransform = m_viewportScene.instances[index].localToWorld;
+                m_viewModel->primarySelectionPreviewWorldTransform = m_viewportScene.instances[index].localToWorld;
             }
         }
         RefreshViewportLightProjection();
@@ -540,7 +542,7 @@ namespace Horo::Editor {
     void EditorWorkspaceController::CancelObjectTransformPreview() {
         const bool retiringReview = m_agentSceneReview.has_value();
         m_agentSceneReview.reset();
-        m_viewModel.agentSceneReview.reset();
+        m_viewModel->agentSceneReview.reset();
         const bool removedGhosts = retiringReview && ClearEditorViewportSceneReviewGhosts(m_viewportScene);
         const bool hasTransformPreview = !m_viewport.Current().transformPreviews.empty();
         if (!hasTransformPreview && !retiringReview)
@@ -564,7 +566,7 @@ namespace Horo::Editor {
         if (removedGhosts || !restored)
             AdvanceViewportSceneRevision();
         m_viewport.ClearTransformPreview();
-        m_viewModel.primarySelectionPreviewWorldTransform.reset();
+        m_viewModel->primarySelectionPreviewWorldTransform.reset();
         RefreshViewportLightProjection();
     }
 

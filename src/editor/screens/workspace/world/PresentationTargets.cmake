@@ -3,7 +3,7 @@ add_library(HoroEditorWorldLayerPresentationInternal STATIC
     editor/modals/world_layer/CreateWorldLayerModal.cpp)
 target_compile_features(HoroEditorWorldLayerPresentationInternal PUBLIC cxx_std_20)
 target_link_libraries(HoroEditorWorldLayerPresentationInternal
-    PUBLIC HoroEditorGuiContext HoroEngine::EditorModalHost HoroEngine::EditorWorldWorkspace
+    PUBLIC HoroEditorGuiContext HoroEngine::EditorModalHost HoroEngine::EditorWorldDocumentTypes
     PRIVATE HoroEditorGuiLiveApi HoroEngine::EditorDesignSystem)
 
 set(_horo_world_layer_headers "${CMAKE_CURRENT_BINARY_DIR}/internal/editor-world-layer-presentation")

@@ -1,4 +1,6 @@
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 
 #include <algorithm>
 #include <limits>
@@ -31,16 +33,16 @@ namespace Horo::Editor {
     /** @copydoc EditorWorkspaceController::DetachWorldSourceOwner */
     void EditorWorkspaceController::DetachWorldSourceOwner() noexcept {
         StopWorldStreamingPreview();
-        m_viewModel.worldStreamingPreview.reset();
-        m_viewModel.worldStreamingPreviewError.reset();
+        m_viewModel->worldStreamingPreview.reset();
+        m_viewModel->worldStreamingPreviewError.reset();
         if (m_streamingPreview)
             m_streamingPreview->ClearPresentation();
         m_partitionedWorld = nullptr;
-        m_viewModel.worldViewport = {};
-        m_viewModel.worldSourceError.reset();
-        m_viewModel.worldDocument.reset();
-        m_viewModel.worldBrowser.reset();
-        m_viewModel.worldDocumentSource.clear();
+        m_viewModel->worldViewport = {};
+        m_viewModel->worldSourceError.reset();
+        m_viewModel->worldDocument.reset();
+        m_viewModel->worldBrowser.reset();
+        m_viewModel->worldDocumentSource.clear();
     }
 
     /** @copydoc EditorWorkspaceController::SetWorldViewportBinding(const WorldViewportBinding &) */
@@ -60,7 +62,7 @@ namespace Horo::Editor {
         const auto current = canonicalOwner.Snapshot();
         if (current.HasError())
             return Result<void>::Failure(current.ErrorValue());
-        const auto &previous = m_viewModel.worldViewport;
+        const auto &previous = m_viewModel->worldViewport;
         if (const bool replaced =
                 previous.viewRevision != 0 && (!previous.snapshot || previous.snapshot->fence.owner != binding.snapshot->fence.owner ||
                                                previous.snapshot->fence.generation != binding.snapshot->fence.generation);
@@ -68,28 +70,28 @@ namespace Horo::Editor {
             (binding.viewRevision == previous.viewRevision && (binding.globalOrigin != previous.globalOrigin || replaced)))
             return Result<void>::Failure(MakeError(WorldDocumentErrors::Stale));
         m_partitionedWorld = &canonicalOwner;
-        m_viewModel.worldViewport = binding;
+        m_viewModel->worldViewport = binding;
         RefreshWorldSourceProjection();
         return Result<void>::Success();
     }
 
     /** @copydoc EditorWorkspaceController::RefreshWorldSourceProjection */
     void EditorWorkspaceController::RefreshWorldSourceProjection() {
-        if (!m_partitionedWorld || m_viewModel.worldViewport.viewRevision == 0) {
-            m_viewModel.worldViewport.snapshot.reset();
+        if (!m_partitionedWorld || m_viewModel->worldViewport.viewRevision == 0) {
+            m_viewModel->worldViewport.snapshot.reset();
             return;
         }
         const auto snapshot = m_partitionedWorld->Snapshot();
         if (snapshot.HasError()) {
-            m_viewModel.worldViewport.snapshot.reset();
+            m_viewModel->worldViewport.snapshot.reset();
             return;
         }
-        if (const auto previous = m_viewModel.worldViewport.snapshot; !previous || previous->fence.owner != snapshot.Value()->fence.owner ||
+        if (const auto previous = m_viewModel->worldViewport.snapshot; !previous || previous->fence.owner != snapshot.Value()->fence.owner ||
                                                                       previous->fence.generation != snapshot.Value()->fence.generation) {
-            m_viewModel.worldViewport.snapshot.reset();
+            m_viewModel->worldViewport.snapshot.reset();
             return;
         }
-        m_viewModel.worldViewport.snapshot = snapshot.Value();
+        m_viewModel->worldViewport.snapshot = snapshot.Value();
         for (const auto &source : snapshot.Value()->document.sources) {
             if (source.id.Value() == std::numeric_limits<std::uint64_t>::max())
                 m_nextWorldSourceId = 0;
@@ -102,15 +104,15 @@ namespace Horo::Editor {
     bool EditorWorkspaceController::ProcessWorldSourceCommand(const EditorWorkspaceViewCommandData &command) {
         if (command.command != EditorWorkspaceViewCommand::WorldSourceTool)
             return false;
-        if (!m_partitionedWorld || !m_viewModel.worldViewport.snapshot || !command.worldSource ||
-            m_viewModel.playState != EditorPlayState::Idle) {
-            m_viewModel.worldSourceError = MakeError(WorldDocumentErrors::Lifecycle);
+        if (!m_partitionedWorld || !m_viewModel->worldViewport.snapshot || !command.worldSource ||
+            m_viewModel->playState != EditorPlayState::Idle) {
+            m_viewModel->worldSourceError = MakeError(WorldDocumentErrors::Lifecycle);
             return true;
         }
         auto request = *command.worldSource;
-        if (request.viewRevision == 0 || request.viewRevision != m_viewModel.worldViewport.viewRevision ||
-            request.globalOrigin != m_viewModel.worldViewport.globalOrigin) {
-            m_viewModel.worldSourceError = MakeError(WorldDocumentErrors::Stale);
+        if (request.viewRevision == 0 || request.viewRevision != m_viewModel->worldViewport.viewRevision ||
+            request.globalOrigin != m_viewModel->worldViewport.globalOrigin) {
+            m_viewModel->worldSourceError = MakeError(WorldDocumentErrors::Stale);
             return true;
         }
         Result<PartitionedWorldSnapshotLease> result =
@@ -128,7 +130,7 @@ namespace Horo::Editor {
         } else {
             result = ExecuteExistingSource(*m_partitionedWorld, request);
         }
-        m_viewModel.worldSourceError = result.HasError() ? std::optional<Error>{result.ErrorValue()} : std::nullopt;
+        m_viewModel->worldSourceError = result.HasError() ? std::optional<Error>{result.ErrorValue()} : std::nullopt;
         RefreshWorldSourceProjection();
         return true;
     }

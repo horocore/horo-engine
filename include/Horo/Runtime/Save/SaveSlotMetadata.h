@@ -6,7 +6,7 @@
  */
 
 #include "Horo/Foundation/Result.h"
-#include "Horo/Runtime/Save/SaveArchiveMetadata.h"
+#include "Horo/Runtime/Save/SavePublicationIdentity.h"
 
 #include <compare>
 #include <cstddef>

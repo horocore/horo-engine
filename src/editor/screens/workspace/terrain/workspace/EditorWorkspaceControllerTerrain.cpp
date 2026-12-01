@@ -1,4 +1,6 @@
 #include "../../EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "Horo/Assets/AssetSourcePublication.h"
 #include "../document/TerrainDocumentHost.h"
 #include "../TerrainToolSelection.h"
@@ -42,7 +44,7 @@ namespace Horo::Editor {
     /** @brief Admit the existing real importer and project mutation capability before focusing or opening a source. */
     Result<void> EditorWorkspaceController::AdmitTerrainOpen() const {
         if (!m_mutations || !m_importerCatalog || !m_importerCatalog->FindById(TerrainRawImporterId) ||
-            m_viewModel.playState != EditorPlayState::Idle)
+            m_viewModel->playState != EditorPlayState::Idle)
             return Result<void>::Failure(MakeError(TerrainEditErrors::CapabilityUnavailable));
         return Result<void>::Success();
     }
@@ -51,7 +53,7 @@ namespace Horo::Editor {
     bool EditorWorkspaceController::FocusTerrainDocument(std::string_view path) {
         for (const auto &document : m_terrainDocuments)
             if (document->Identity().key.source.Value() == path) {
-                static_cast<void>(m_viewModel.workspacePanelHost.FocusDocument(document->Identity().instance));
+                static_cast<void>(m_viewModel->workspacePanelHost.FocusDocument(document->Identity().instance));
                 RefreshTerrainDocuments();
                 return true;
             }
@@ -63,7 +65,7 @@ namespace Horo::Editor {
                                                                 const std::string &path) {
         m_terrainDocuments.reserve(4);
         m_terrainToolSelections.reserve(4);
-        m_viewModel.terrainDocuments.reserve(4);
+        m_viewModel->terrainDocuments.reserve(4);
         auto source = SourceDocumentId::Parse(path);
         if (source.HasError())
             return Result<void>::Failure(source.ErrorValue());
@@ -120,13 +122,13 @@ namespace Horo::Editor {
         auto selection = PrepareTerrainSelection(*opened.Value());
         if (selection.HasError())
             return Result<void>::Failure(selection.ErrorValue());
-        if (auto tab = m_viewModel.workspacePanelHost.OpenDocument(key); tab.HasError())
+        if (auto tab = m_viewModel->workspacePanelHost.OpenDocument(key); tab.HasError())
             return Result<void>::Failure(tab.ErrorValue());
         m_terrainToolSelections.emplace_back(identity.Value().identity.instance, std::move(selection).Value());
         m_terrainDocuments.push_back(std::move(opened).Value());
         prepared.accepted = true;
         admission.owned = false;
-        m_viewModel.terrainDocumentError.reset();
+        m_viewModel->terrainDocumentError.reset();
         RefreshTerrainDocuments();
         return Result<void>::Success();
     }
@@ -141,8 +143,8 @@ namespace Horo::Editor {
         if (!asset || asset->type.Value() != "core.terrain")
             return false;
         const auto fail = [&](const Error &error) {
-            Failure(m_viewModel, error);
-            m_viewModel.contentBrowserOperationError = "terrain.tools.unavailable";
+            Failure(*m_viewModel, error);
+            m_viewModel->contentBrowserOperationError = "terrain.tools.unavailable";
         };
         if (auto admitted = AdmitTerrainOpen(); admitted.HasError()) {
             fail(admitted.ErrorValue());
@@ -171,7 +173,7 @@ namespace Horo::Editor {
                 state->selection.Observe(*source);
         if (m_terrainCookDocument == view.instance && m_terrainCookAdoption && !TerrainCookFenceMatches())
             CancelTerrainCook(view.instance);
-        static_cast<void>(m_viewModel.workspacePanelHost.SetDocumentDirty(view.instance, view.dirty));
+        static_cast<void>(m_viewModel->workspacePanelHost.SetDocumentDirty(view.instance, view.dirty));
     }
 
     /** @brief Enter isolated asset framing while preserving the prior Scene camera for focus restoration. */
@@ -186,7 +188,7 @@ namespace Horo::Editor {
             InvalidateAgentViewport();
             static_cast<void>(m_viewport.SetCamera(camera));
         } else
-            Failure(m_viewModel, framed.ErrorValue());
+            Failure(*m_viewModel, framed.ErrorValue());
     }
 
     /** @brief Publish focus-dependent camera and retained palette projections after observing all open documents. */
@@ -197,21 +199,21 @@ namespace Horo::Editor {
             m_terrainPriorCamera.reset();
         }
         m_activeTerrainDocument = terrain;
-        if (m_viewModel.terrainPaletteDocument && m_viewModel.terrainPaletteDocument->View().closed)
-            m_viewModel.terrainPaletteDocument.reset();
-        m_viewModel.terrainToolSelection =
-            m_viewModel.terrainPaletteDocument ? TerrainSelection(m_viewModel.terrainPaletteDocument->Identity().instance) : nullptr;
+        if (m_viewModel->terrainPaletteDocument && m_viewModel->terrainPaletteDocument->View().closed)
+            m_viewModel->terrainPaletteDocument.reset();
+        m_viewModel->terrainToolSelection =
+            m_viewModel->terrainPaletteDocument ? TerrainSelection(m_viewModel->terrainPaletteDocument->Identity().instance) : nullptr;
         if (terrain || wasTerrain)
-            m_viewModel.viewportCamera = m_viewport.Current().camera;
+            m_viewModel->viewportCamera = m_viewport.Current().camera;
     }
 
     /** @copydoc EditorWorkspaceController::RefreshTerrainDocuments */
     void EditorWorkspaceController::RefreshTerrainDocuments() {
         const bool wasTerrain = m_activeTerrainDocument.has_value();
-        auto &model = m_viewModel.terrainDocuments;
+        auto &model = m_viewModel->terrainDocuments;
         model.clear();
         model.reserve(4);
-        const auto active = m_viewModel.workspacePanelHost.ActiveDocument();
+        const auto active = m_viewModel->workspacePanelHost.ActiveDocument();
         std::optional<DocumentInstanceId> terrain;
         for (const auto &document : m_terrainDocuments) {
             const auto view = document->View();
@@ -221,7 +223,7 @@ namespace Horo::Editor {
             ObserveTerrainDocument(*document);
             if (active != view.instance)
                 continue;
-            m_viewModel.terrainPaletteDocument = document;
+            m_viewModel->terrainPaletteDocument = document;
             terrain = view.instance;
             if (m_activeTerrainDocument != terrain)
                 ActivateTerrainCamera(*document);
@@ -251,7 +253,7 @@ namespace Horo::Editor {
                 return Result<void>::Failure(MakeError(TerrainEditErrors::CapabilityUnavailable));
             auto saved = document->Save(view.fence, *m_mutations, *m_durableFiles);
             if (saved.HasError()) {
-                Failure(m_viewModel, saved.ErrorValue());
+                Failure(*m_viewModel, saved.ErrorValue());
                 return Result<void>::Failure(std::move(saved).ErrorValue());
             }
             if (saved.Value().status != Assets::AssetSourcePublicationStatus::Durable)
@@ -274,7 +276,7 @@ namespace Horo::Editor {
         if (auto closed = (*found)->Close(); closed.HasError())
             return closed;
         CancelTerrainCook(instance);
-        static_cast<void>(m_viewModel.workspacePanelHost.CloseDocument(instance, WorkspaceDocumentClosePolicy::DiscardChanges));
+        static_cast<void>(m_viewModel->workspacePanelHost.CloseDocument(instance, WorkspaceDocumentClosePolicy::DiscardChanges));
         static_cast<void>(m_documentRegistry.Close(instance));
         if (auto state = TerrainSelection(instance)) {
             state->selection.Clear();
@@ -313,7 +315,7 @@ namespace Horo::Editor {
             found == m_terrainDocuments.end())
             return false;
         if (auto closed = CloseTerrainDocument(*command.documentInstance, false); closed.HasError())
-            Failure(m_viewModel, closed.ErrorValue());
+            Failure(*m_viewModel, closed.ErrorValue());
         return true;
     }
 
@@ -321,15 +323,15 @@ namespace Horo::Editor {
     void EditorWorkspaceController::ProcessTerrainToolIntent(const TerrainToolCommand &intent) {
         auto target = TerrainTarget(intent);
         if (target.HasError()) {
-            Failure(m_viewModel, target.ErrorValue());
+            Failure(*m_viewModel, target.ErrorValue());
             return;
         }
-        m_viewModel.terrainDocumentError.reset();
+        m_viewModel->terrainDocumentError.reset();
         try {
             if (auto result = ExecuteTerrainTool(*target.Value(), intent); result.HasError())
-                Failure(m_viewModel, result.ErrorValue());
+                Failure(*m_viewModel, result.ErrorValue());
         } catch (const std::bad_alloc &) {
-            Failure(m_viewModel, MakeError(TerrainEditErrors::LimitExceeded));
+            Failure(*m_viewModel, MakeError(TerrainEditErrors::LimitExceeded));
         }
         RefreshTerrainDocuments();
     }
@@ -341,13 +343,13 @@ namespace Horo::Editor {
             return true;
         if (command.command == SaveAllSourceDocuments) {
             if (const auto saved = SaveSourceDocuments(); saved.HasError())
-                Failure(m_viewModel, saved.ErrorValue());
+                Failure(*m_viewModel, saved.ErrorValue());
             return true;
         }
         if (command.command != TerrainTool)
             return false;
         if (!command.terrainTool) {
-            Failure(m_viewModel, MakeError(TerrainEditErrors::Invalid));
+            Failure(*m_viewModel, MakeError(TerrainEditErrors::Invalid));
             return true;
         }
         ProcessTerrainToolIntent(*command.terrainTool);
@@ -382,6 +384,6 @@ namespace Horo::Editor {
         if (ProcessViewportCameraCommand(command))
             return;
         if (command.command != None)
-            Failure(m_viewModel, MakeError(TerrainEditErrors::CapabilityUnavailable));
+            Failure(*m_viewModel, MakeError(TerrainEditErrors::CapabilityUnavailable));
     }
 }  // namespace Horo::Editor

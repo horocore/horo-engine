@@ -1,9 +1,8 @@
 #pragma once
 
-#include "Horo/AI/AIIdentity.h"
+#include "GameAgentInspection.h"
 #include "Horo/Editor/IWorkspacePanel.h"
 
-#include <cstdint>
 #include <string>
 
 namespace Horo::Editor {
@@ -13,7 +12,7 @@ namespace Horo::Editor {
     class GamePanel final : public IWorkspacePanel {
     public:
         /** @brief Catalog scope shared by this surface and its view helpers. */
-        static constexpr GuiLocalizationScope kTextScope{"workspace.game"};
+        static constexpr GuiLocalizationScope kTextScope{kGameTextScope};
 
         /** @brief Creates a surface with its required localization scope. */
         GamePanel() : IWorkspacePanel(kTextScope) {}
@@ -44,12 +43,7 @@ namespace Horo::Editor {
         void RequestViewport(float width, float height);
         void DrawUnavailable(const ImVec2 &origin, float width, float height, const EditorWorkspaceViewModel &viewModel,
                              const EditorGuiContext &context) const;
-        void DrawAgentInspection(const EditorWorkspaceViewModel &viewModel, EditorWorkspaceViewCommandData &command,
-                                 const EditorGuiContext &context);
-        AI::AgentHandle inspectedAgent_;
-        std::string inspectionFilter_;
-        std::uint64_t comparisonTick_{};
-        bool inspectionOpen_{};
+        GameAgentInspection agentInspection_;
         IEditorViewportRenderer *viewportRenderer_{};
     };
 }  // namespace Horo::Editor

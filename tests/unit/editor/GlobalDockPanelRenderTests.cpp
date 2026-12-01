@@ -1,23 +1,26 @@
 #include "Horo/Editor/DefaultWorkspacePanels.h"
-#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "Horo/Editor/EditorDataBus.h"
+#include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/EditorSettingsService.h"
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
+#include "Horo/Editor/PartitionedWorldWorkspace.h"
+#include "Horo/Editor/WorkspacePanelContext.h"
 #include "Horo/Editor/WorkspacePanelRegistry.h"
 #include "Horo/Foundation/BuildOutputStore.h"
 #include "Horo/Foundation/DataBus.h"
 #include "Horo/Foundation/Logging/StructuredLogStore.h"
 #include "Horo/Foundation/OperationStore.h"
-#include "Horo/Editor/WorkspacePanelContext.h"
 #include "OwnedTestDirectory.h"
 #include "WorldCompositionSourceTestSupport.h"
 #include "assets/browser/ContentBrowserModel.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/docking/WorkspacePathText.h"
+#include "editor/screens/workspace/panels/global_dock/GlobalDockBuiltInPanes.h"
 #include "editor/screens/workspace/panels/global_dock/GlobalDockPaneChrome.h"
 #include "editor/screens/workspace/panels/global_dock/GlobalDockPaneLayout.h"
-#include "editor/screens/workspace/panels/global_dock/GlobalDockBuiltInPanes.h"
+#include "editor/screens/workspace/panels/global_dock/panes/asset_browser/AssetBrowserWorkspaceCommand.h"
 #include "editor/screens/workspace/panels/global_dock/panes/platform/PlatformDiagnosticsPane.h"
 #include "editor/screens/workspace/panels/world_composition/WorldCompositionTab.h"
 #include "runtime/assets/importer/builtin/obj_mesh/ObjMeshImporter.h"
@@ -659,4 +662,28 @@ TEST_CASE("Content browser publishes real asset and native roots and hides sourc
     CHECK_FALSE(IsProjectContentBrowserDirectoryTargetAllowed(project, owned.Path()));
     CHECK(std::filesystem::exists(scripts / "Run.horo_script.horo-source.lock"));
     CHECK(std::filesystem::exists(source / "gameplay/Slide.cpp.horo-source.lock"));
+}
+
+TEST_CASE("Asset Browser workspace routing retains independently queued actions", "[editor][content-browser]") {
+    using namespace Horo::Editor;
+    const auto directory = std::filesystem::temp_directory_path();
+    const auto asset = directory / "sample.horo_script";
+    EditorWorkspaceViewCommandData command;
+
+    ApplyAssetBrowserCommand(AssetBrowserImportRequest{directory}, command);
+    command.sourceTextInputOwned = true;
+    ApplyAssetBrowserCommand(SourceOpenRequest{.path = asset, .origin = SourceOpenOrigin::AssetActivation}, command);
+    REQUIRE(command.menuInvocation);
+    CHECK(command.menuInvocation->action == EditorMenuAction::ImportAssets);
+    CHECK(command.menuInvocation->assetDestination == directory);
+    CHECK(command.sourceTextInputOwned);
+    CHECK(command.command == EditorWorkspaceViewCommand::OpenSourceFile);
+    REQUIRE(command.sourceOpenRequest);
+    CHECK(command.sourceOpenRequest->path == asset);
+    CHECK(command.sourceOpenRequest->origin == SourceOpenOrigin::AssetActivation);
+
+    ApplyAssetBrowserCommand(AssetBrowserAction::Refresh, command);
+    CHECK(command.command == EditorWorkspaceViewCommand::RefreshContentBrowser);
+    CHECK_FALSE(command.menuInvocation);
+    CHECK_FALSE(command.sourceOpenRequest);
 }

@@ -1,10 +1,11 @@
 #include "editor/screens/workspace/panels/inspector/ui_canvas/UiCanvasInspectorPanel.h"
-#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/ui_canvas/UiCanvasWorkspaceAction.h"
 
+#include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/GuiLiveReload.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/ui_canvas/UiCanvasWorkspaceDocument.h"
 
 #include <algorithm>
 #include <array>
@@ -346,17 +347,17 @@ namespace Horo::Editor {
     }
 
     /** @copydoc UiCanvasInspectorPanel::Emit */
-    void UiCanvasInspectorPanel::Emit(const UiCanvasSetPresentation &command, EditorWorkspaceViewCommandData &output) const {
-        output.command = EditorWorkspaceViewCommand::UiCanvasApplyPresentation;
-        output.documentInstance = context_->document;
-        output.uiCanvasState = context_->state;
-        output.uiCanvasElement = context_->element;
-        output.uiCanvasDocumentRevision = context_->revision;
-        output.uiCanvasSelectionRevision = context_->selectionRevision;
-        output.uiCanvasInspectorStyles = context_->styles;
-        output.uiCanvasInspectorAssets = context_->assets;
-        output.uiCanvasInspectorResourcePublication = context_->resourcePublication;
-        output.uiCanvasPresentation = command;
+    void UiCanvasInspectorPanel::Emit(const UiCanvasSetPresentation &command, UiCanvasWorkspaceAction &output) const {
+        output.kind = UiCanvasActionKind::ApplyPresentation;
+        output.document = context_->document;
+        output.state = context_->state;
+        output.element = context_->element;
+        output.documentRevision = context_->revision;
+        output.selectionRevision = context_->selectionRevision;
+        output.styles = context_->styles;
+        output.assets = context_->assets;
+        output.resourcePublication = context_->resourcePublication;
+        output.presentation = command;
     }
 
     /** @copydoc UiCanvasInspectorPanel::DrawFields */
@@ -377,7 +378,7 @@ namespace Horo::Editor {
 
     /** @copydoc UiCanvasInspectorPanel::DrawTheme */
     bool UiCanvasInspectorPanel::DrawTheme(const UiCanvasWorkspaceDocument &source, const EditorGuiContext &context,
-                                           EditorWorkspaceViewCommandData &output) {
+                                           UiCanvasWorkspaceAction &output) {
         if (!source.inspectorThemes || source.inspectorThemes->empty())
             return false;
         const auto &themes = *source.inspectorThemes;
@@ -401,12 +402,12 @@ namespace Horo::Editor {
             Ui::WrappedText(ImGui::GetContentRegionAvail().x, Label(context, "preparing_theme"), Theme::Muted(), context.theme.fonts);
         if (!changed || index <= 0)
             return false;
-        output.command = EditorWorkspaceViewCommand::UiCanvasSelectTheme;
-        output.documentInstance = source.identity.instance;
-        output.uiCanvasState = source.state;
-        output.uiCanvasInspectorAssets = source.inspectorAssets;
-        output.uiCanvasInspectorResourcePublication = source.inspectorResourcePublication;
-        output.uiCanvasTheme = themes[static_cast<std::size_t>(index - 1)].id;
+        output.kind = UiCanvasActionKind::SelectTheme;
+        output.document = source.identity.instance;
+        output.state = source.state;
+        output.assets = source.inspectorAssets;
+        output.resourcePublication = source.inspectorResourcePublication;
+        output.theme = themes[static_cast<std::size_t>(index - 1)].id;
         return true;
     }
 
@@ -419,7 +420,7 @@ namespace Horo::Editor {
 
     /** @copydoc UiCanvasInspectorPanel::Draw */
     void UiCanvasInspectorPanel::Draw(const UiCanvasWorkspaceDocument &source, const EditorGuiContext &context,
-                                      EditorWorkspaceViewCommandData &output) {
+                                      UiCanvasWorkspaceAction &output) {
         const auto focus = std::exchange(styleProblemFocus_, std::nullopt);
         if (DrawTheme(source, context, output))
             return;

@@ -3,6 +3,7 @@
 /** @file EditorWorkspaceInputRouting.h
  * @brief Workspace shortcut policy, shared by the actual screen and its input regressions.
  */
+
 namespace Horo::Input {
     class InputRouter;
     class InputContextToken;

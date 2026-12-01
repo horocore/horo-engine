@@ -1,0 +1,17 @@
+add_executable(HoroRuntimeSaveNamespaceTests unit/runtime/save/SaveNamespaceTests.cpp)
+target_compile_features(HoroRuntimeSaveNamespaceTests PRIVATE cxx_std_20)
+target_link_libraries(HoroRuntimeSaveNamespaceTests PRIVATE HoroEngine::SaveCatalog)
+
+add_executable(HoroRuntimeSaveSlotIndexTests unit/runtime/save/SaveSlotIndexTests.cpp)
+target_compile_features(HoroRuntimeSaveSlotIndexTests PRIVATE cxx_std_20)
+target_link_libraries(HoroRuntimeSaveSlotIndexTests PRIVATE HoroEngine::SaveCatalog)
+
+add_executable(HoroRuntimeSaveManagerProjectionTests unit/runtime/save/SaveManagerProjectionTests.cpp)
+target_compile_features(HoroRuntimeSaveManagerProjectionTests PRIVATE cxx_std_20)
+target_link_libraries(HoroRuntimeSaveManagerProjectionTests PRIVATE HoroEngine::SaveManagerProjection)
+
+if(HORO_ISOLATED_BUILD_MODULE)
+    horo_register_catch_test(HoroRuntimeSaveNamespaceTests LABELS "unit;save;headless")
+    horo_register_catch_test(HoroRuntimeSaveSlotIndexTests LABELS "unit;save;headless")
+    horo_register_catch_test(HoroRuntimeSaveManagerProjectionTests LABELS "unit;save;headless")
+endif()

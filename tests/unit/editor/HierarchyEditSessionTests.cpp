@@ -1,16 +1,17 @@
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
-#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "HierarchyRowLayout.h"
+#include "Horo/Runtime/InputPresentation.h"
+#include "editor/core/project_model/SceneObjectPresentation.h"
 #include "editor/screens/workspace/panels/hierarchy/HierarchyEditSession.h"
-#include "editor/screens/workspace/panels/hierarchy/HierarchyRowLayout.h"
 
+#include <array>
 #include <catch2/catch_test_macros.hpp>
+
+using Horo::SceneSource::SceneObjectId;
 
 TEST_CASE("Hierarchy edit session projects scene objects without ImGui", "[unit][editor]") {
     using namespace Horo::Editor;
 
-    EditorWorkspaceViewModel viewModel;
-    viewModel.documentRevision = DocumentRevision{3};
-    viewModel.objects = {
+    const std::array objects{
         SceneObject{
             .id = SceneObjectId{1},
             .name = "Root",
@@ -23,11 +24,18 @@ TEST_CASE("Hierarchy edit session projects scene objects without ImGui", "[unit]
             .kind = SceneObjectKind::Camera,
         },
     };
-    viewModel.primarySelection = SceneObjectId{2};
-    viewModel.selectedObjects = {SceneObjectId{2}};
+    const std::array selection{SceneObjectId{2}};
+    const std::shared_ptr<const PrefabHierarchyProjection> prefab;
+    const std::optional<PrefabHierarchyTarget> prefabSelection;
+    const HierarchySessionView frame{.objects = objects,
+                                     .documentRevision = {3},
+                                     .primarySelection = selection[0],
+                                     .selectedObjects = selection,
+                                     .prefabHierarchy = prefab,
+                                     .prefabSelection = prefabSelection};
 
     HierarchyEditSession session;
-    session.Synchronize(viewModel);
+    session.Synchronize(frame);
 
     const std::vector<HierarchyVisibleRow> &rows = session.VisibleRows("");
     REQUIRE((rows.size() == 2));
@@ -45,63 +53,68 @@ TEST_CASE("Hierarchy edit session projects scene objects without ImGui", "[unit]
 TEST_CASE("Hierarchy edit session reduces semantic actions to typed commands", "[unit][editor]") {
     using namespace Horo::Editor;
 
-    EditorWorkspaceViewModel viewModel;
-    viewModel.documentRevision = DocumentRevision{1};
-    viewModel.objects = {
+    const std::array objects{
         SceneObject{.id = SceneObjectId{7}, .name = "First"},
         SceneObject{.id = SceneObjectId{8}, .name = "Second"},
         SceneObject{.id = SceneObjectId{9}, .name = "Third"},
     };
-    viewModel.primarySelection = SceneObjectId{7};
-    viewModel.selectedObjects = {SceneObjectId{7}};
+    const std::array initialSelection{SceneObjectId{7}};
+    const std::shared_ptr<const PrefabHierarchyProjection> prefab;
+    const std::optional<PrefabHierarchyTarget> prefabSelection;
+    HierarchySessionView frame{.objects = objects,
+                               .documentRevision = {1},
+                               .primarySelection = initialSelection[0],
+                               .selectedObjects = initialSelection,
+                               .prefabHierarchy = prefab,
+                               .prefabSelection = prefabSelection};
     HierarchyEditSession session;
-    session.Synchronize(viewModel);
+    session.Synchronize(frame);
     static_cast<void>(session.VisibleRows(""));
 
-    const EditorWorkspaceViewCommandData selected = session.SelectCommand(8, HierarchySelectionGesture::Replace);
-    REQUIRE((selected.command == EditorWorkspaceViewCommand::SelectObject));
-    REQUIRE((selected.objectSelection->objects == std::vector{SceneObjectId{8}}));
-    REQUIRE((selected.objectSelection->primary == SceneObjectId{8}));
+    const auto selected = std::get<HierarchySelectionIntent>(session.SelectCommand(8, HierarchySelectionGesture::Replace));
+    REQUIRE(selected.action == HierarchySelectionIntent::Action::Select);
+    REQUIRE(selected.objects == std::vector{SceneObjectId{8}});
+    REQUIRE(selected.primary == SceneObjectId{8});
 
-    const EditorWorkspaceViewCommandData toggled = session.SelectCommand(8, HierarchySelectionGesture::Toggle);
-    REQUIRE((toggled.objectSelection->objects == std::vector({SceneObjectId{7}, SceneObjectId{8}})));
-    REQUIRE((toggled.objectSelection->primary == SceneObjectId{8}));
+    const auto toggled = std::get<HierarchySelectionIntent>(session.SelectCommand(8, HierarchySelectionGesture::Toggle));
+    REQUIRE((toggled.objects == std::vector{SceneObjectId{7}, SceneObjectId{8}}));
+    REQUIRE(toggled.primary == SceneObjectId{8});
 
-    const EditorWorkspaceViewCommandData ranged = session.SelectCommand(9, HierarchySelectionGesture::Range);
-    REQUIRE((ranged.objectSelection->objects == std::vector({SceneObjectId{8}, SceneObjectId{9}})));
-    REQUIRE((ranged.objectSelection->primary == SceneObjectId{9}));
+    const auto ranged = std::get<HierarchySelectionIntent>(session.SelectCommand(9, HierarchySelectionGesture::Range));
+    REQUIRE((ranged.objects == std::vector{SceneObjectId{8}, SceneObjectId{9}}));
+    REQUIRE(ranged.primary == SceneObjectId{9});
 
-    const EditorWorkspaceViewCommandData renamed = HierarchyEditSession::RenameCommand(7, "Gameplay Camera");
-    REQUIRE((renamed.command == EditorWorkspaceViewCommand::UpdateObjectName));
-    REQUIRE((renamed.stringPayload == "Gameplay Camera"));
-    REQUIRE((HierarchyEditSession::RenameCommand(7, "").command == EditorWorkspaceViewCommand::None));
+    const auto renamed = std::get<HierarchyRenameIntent>(HierarchyEditSession::RenameCommand(7, "Gameplay Camera"));
+    REQUIRE(renamed.object == SceneObjectId{7});
+    REQUIRE(renamed.name == "Gameplay Camera");
+    REQUIRE(std::holds_alternative<std::monostate>(HierarchyEditSession::RenameCommand(7, "")));
 
-    const EditorWorkspaceViewCommandData duplicated = HierarchyEditSession::DuplicateCommand(7);
-    REQUIRE((duplicated.command == EditorWorkspaceViewCommand::DuplicateObject));
+    const auto duplicated = std::get<HierarchyDuplicateIntent>(HierarchyEditSession::DuplicateCommand(7));
+    REQUIRE(duplicated.object == SceneObjectId{7});
 
     const HierarchyNode editableNode{.id = 7, .locallyVisible = true, .locallyLocked = false};
-    const EditorWorkspaceViewCommandData hidden = HierarchyEditSession::ToggleVisibilityCommand(editableNode);
-    REQUIRE((hidden.command == EditorWorkspaceViewCommand::UpdateObjectEditorState));
-    REQUIRE((hidden.objectPayload == SceneObjectId{7}));
-    REQUIRE((hidden.editorStatePayload == SceneObjectEditorState{.visible = false, .locked = false}));
-    const EditorWorkspaceViewCommandData locked = HierarchyEditSession::ToggleLockCommand(editableNode);
-    REQUIRE((locked.command == EditorWorkspaceViewCommand::UpdateObjectEditorState));
-    REQUIRE((locked.objectPayload == SceneObjectId{7}));
-    REQUIRE((locked.editorStatePayload == SceneObjectEditorState{.visible = true, .locked = true}));
+    const auto hidden = std::get<HierarchyEditorStateIntent>(HierarchyEditSession::ToggleVisibilityCommand(editableNode));
+    REQUIRE(hidden.object == SceneObjectId{7});
+    REQUIRE((hidden.state == Horo::SceneSource::SceneObjectEditorState{.visible = false, .locked = false}));
+    const auto locked = std::get<HierarchyEditorStateIntent>(HierarchyEditSession::ToggleLockCommand(editableNode));
+    REQUIRE(locked.object == SceneObjectId{7});
+    REQUIRE((locked.state == Horo::SceneSource::SceneObjectEditorState{.visible = true, .locked = true}));
 
-    viewModel.selectedObjects = {SceneObjectId{7}, SceneObjectId{8}};
-    viewModel.primarySelection = SceneObjectId{8};
-    session.Synchronize(viewModel);
-    const EditorWorkspaceViewCommandData deleted = session.DeleteSelectionCommand();
-    REQUIRE((deleted.command == EditorWorkspaceViewCommand::DeleteSelectedObjects));
-    REQUIRE((deleted.objectSelection->objects == std::vector({SceneObjectId{7}, SceneObjectId{8}})));
-    REQUIRE((deleted.objectSelection->primary == SceneObjectId{8}));
+    const std::array batch{SceneObjectId{7}, SceneObjectId{8}};
+    frame.selectedObjects = batch;
+    frame.primarySelection = batch[1];
+    session.Synchronize(frame);
+    const auto deleted = std::get<HierarchySelectionIntent>(session.DeleteSelectionCommand());
+    REQUIRE(deleted.action == HierarchySelectionIntent::Action::Delete);
+    REQUIRE((deleted.objects == std::vector{SceneObjectId{7}, SceneObjectId{8}}));
+    REQUIRE(deleted.primary == SceneObjectId{8});
 
-    viewModel.selectedObjects = {SceneObjectId{9}};
-    viewModel.primarySelection = SceneObjectId{9};
-    session.Synchronize(viewModel);
-    const EditorWorkspaceViewCommandData outsideSelectionDelete = session.DeleteSelectionCommand();
-    REQUIRE((outsideSelectionDelete.objectSelection->objects == std::vector{SceneObjectId{9}}));
+    const std::array latest{SceneObjectId{9}};
+    frame.selectedObjects = latest;
+    frame.primarySelection = latest[0];
+    session.Synchronize(frame);
+    const auto outsideSelectionDelete = std::get<HierarchySelectionIntent>(session.DeleteSelectionCommand());
+    REQUIRE(outsideSelectionDelete.objects == std::vector{SceneObjectId{9}});
 
     REQUIRE((HierarchyEditSession::IsDeleteShortcut(Horo::Input::Key::Delete, {})));
     REQUIRE((HierarchyEditSession::IsDeleteShortcut(Horo::Input::Key::Backspace, Horo::Input::ModifierState{.shift = true})));

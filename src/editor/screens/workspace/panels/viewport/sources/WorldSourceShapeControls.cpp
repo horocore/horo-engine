@@ -3,6 +3,7 @@
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/GuiLiveReload.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
+#include "Horo/Editor/PartitionedWorldWorkspace.h"
 
 #include <algorithm>
 #include <limits>

@@ -163,7 +163,7 @@ function(horo_verify_terminal_link_boundary root)
         if(current MATCHES "(HoroNetworkTransportNull|HoroNetworkChaosHarness|HoroGui|ImGui|HoroEditorViewport|HoroRender(OpenGL|Metal|Vulkan|D3D12)|HoroInputSdl|SDL|^HoroEditorServices$)")
             # The simulator extracts a CPU preview from the real Scene. Concrete
             # viewport/render backends and GUI peers remain forbidden for it too.
-            if(NOT (current MATCHES "^HoroEditorViewport(Scene|CameraInternal)$"
+            if(NOT (current MATCHES "^HoroEditorViewport(Scene|CameraInternal|SnapshotInternal)$"
                     AND "${ARGV1}" STREQUAL "ALLOW_CPU_SCENE_PREVIEW"))
                 message(FATAL_ERROR "${root} headless link boundary reaches ${current}")
             endif()

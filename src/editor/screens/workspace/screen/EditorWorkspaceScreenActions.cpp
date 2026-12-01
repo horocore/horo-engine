@@ -1,7 +1,15 @@
 #include "../EditorWorkspaceScreen.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "../EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/commands/WorkspaceAiDocumentCommands.h"
+#include "editor/screens/workspace/ai/blackboard/BlackboardWorkspaceDocument.h"
+#include "editor/screens/workspace/ui_canvas/UiCanvasWorkspaceDocument.h"
 #include "../docking/WorkspacePathText.h"
 #include "SourceDocumentCloseActions.h"
+#include "Horo/Editor/EditorGuiContext.h"
+#include "Horo/Editor/EditorModalHost.h"
+#include "Horo/Editor/EditorServiceRegistry.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "Horo/Foundation/JobSystem.h"
 #include "Horo/Foundation/Logging/Logger.h"
@@ -15,6 +23,7 @@
 #include "editor/modals/scene_compare/SceneConflictCompareModal.h"
 #include "editor/modals/world_layer/CreateWorldLayerModal.h"
 #include "editor/screens/workspace/gameplay/GameplayBehaviorDestination.h"
+#include "editor/screens/workspace/prefab/assets/PrefabApplyTransaction.h"
 #include "editor/screens/workspace/prefab/assets/PrefabCreation.h"
 
 #include <algorithm>

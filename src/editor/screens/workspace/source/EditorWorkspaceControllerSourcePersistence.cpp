@@ -1,11 +1,17 @@
 #include "../docking/WorkspacePathText.h"
+#include "editor/screens/workspace/ui_canvas/UiCanvasWorkspaceDocument.h"
+#include "Horo/Editor/UiCanvasDocument.h"
+#include "EditorSourceReviewCommands.h"
 #include "Horo/Editor/DocumentRecoveryService.h"
 #include "Horo/Assets/AssetSourcePublication.h"
+#include "Horo/Editor/SequenceDocument.h"
 #include "Horo/Editor/SourceEditingCommands.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "Horo/Foundation/Platform.h"
 #include "editor/modals/settings/NavigationSettingsDraft.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 
 #include <algorithm>
 
@@ -13,7 +19,7 @@ namespace Horo::Editor {
     /** @copydoc EditorWorkspaceController::UpdateSourceAutosave */
     void EditorWorkspaceController::UpdateSourceAutosave(const float elapsedSeconds, const int delaySeconds) {
         m_sourceReviews.UpdateAuditHistory(m_sourceRecoveryJobs, ProjectRoot(), m_mutations, m_durableFiles);
-        if (m_sourceReviews.Poll(m_sourceOpenService.Documents(), m_durableFiles, &m_sourceOpenService, &m_viewModel.workspacePanelHost,
+        if (m_sourceReviews.Poll(m_sourceOpenService.Documents(), m_durableFiles, &m_sourceOpenService, &m_viewModel->workspacePanelHost,
                                  m_mutations)) {
             m_sourceReviews.RecordAppliedAudit(m_sourceRecoveryJobs, ProjectRoot(), m_mutations, m_durableFiles);
             RefreshSourceDocumentProjection();
@@ -33,11 +39,11 @@ namespace Horo::Editor {
         RefreshTerrainDocuments();
         for (const auto &[instance, revision] : TerrainDocumentRevisions()) {
             static_cast<void>(revision);
-            for (const auto &tab : m_viewModel.workspacePanelHost.DocumentTabs())
+            for (const auto &tab : m_viewModel->workspacePanelHost.DocumentTabs())
                 if (tab.identity.instance == instance && tab.dirty)
                     return true;
         }
-        return std::ranges::any_of(m_viewModel.workspacePanelHost.DocumentTabs(), [](const WorkspaceDocumentTab &tab) {
+        return std::ranges::any_of(m_viewModel->workspacePanelHost.DocumentTabs(), [](const WorkspaceDocumentTab &tab) {
             const auto kind = tab.identity.key.kind;
             return tab.dirty && (kind == DocumentKind::Source || kind == DocumentKind::UiCanvas || kind == DocumentKind::BlackboardSchema ||
                                  kind == DocumentKind::DecisionGraph || kind == DocumentKind::EnvironmentQuery);
@@ -88,11 +94,11 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::RefreshSourceDocumentProjection */
     void EditorWorkspaceController::RefreshSourceDocumentProjection() {
-        auto &host = m_viewModel.workspacePanelHost;
+        auto &host = m_viewModel->workspacePanelHost;
         host.RefreshDocuments();
         RefreshUiCanvasProjection();
-        auto &sources = m_viewModel.sourceDocuments;
-        m_viewModel.appliedReviewSource = {};
+        auto &sources = m_viewModel->sourceDocuments;
+        m_viewModel->appliedReviewSource = {};
         const auto active = host.ActiveDocument();
         std::size_t index = 0;
         for (const auto &tab : host.DocumentTabs()) {
@@ -108,7 +114,7 @@ namespace Horo::Editor {
                 continue;
             }
             if (active == tab.identity.instance && m_sourceReviews.IsAppliedSource(source.Value()))
-                m_viewModel.appliedReviewSource = source.Value();
+                m_viewModel->appliedReviewSource = source.Value();
             const auto first = sources.begin() + static_cast<std::ptrdiff_t>(slot);
             if (const auto cached = std::find_if(first, sources.end(),
                                                  [&](const SourceDocumentSnapshot &candidate) {
@@ -126,7 +132,7 @@ namespace Horo::Editor {
                 sources.insert(first, source.Value());
         }
         sources.resize(index);
-        auto &history = m_viewModel.sourceHistory;
+        auto &history = m_viewModel->sourceHistory;
         history.clear();
         history.reserve(sources.size());
         for (const auto &tab : host.DocumentTabs()) {
@@ -160,7 +166,7 @@ namespace Horo::Editor {
             if (auto discarded = canvas->DiscardRecovery(m_workspaceSession, recovery); discarded.HasError())
                 return Result<bool>::Failure(discarded.ErrorValue());
         }
-        auto &host = m_viewModel.workspacePanelHost;
+        auto &host = m_viewModel->workspacePanelHost;
         if (const auto tab = host.CloseDocument(state.instance, WorkspaceDocumentClosePolicy::DiscardChanges); tab.HasError())
             return Result<bool>::Failure(tab.ErrorValue());
         static_cast<void>(canvas->Close(UiCanvasClosePolicy::DiscardChanges));
@@ -180,10 +186,10 @@ namespace Horo::Editor {
         const auto outcome = canvas->IsDirty() ? Result<bool>::Failure(MakeError(UiCanvasDocumentErrors::DirtyDocument))
                                                : ResolveUiCanvasClose(canvas->CurrentState(), SourceCloseDecision::Save);
         if (outcome.HasError()) {
-            const auto projection = std::ranges::find_if(m_viewModel.uiCanvasDocuments, [instance](const auto &entry) {
+            const auto projection = std::ranges::find_if(m_viewModel->uiCanvasDocuments, [instance](const auto &entry) {
                 return entry.identity.instance == instance;
             });
-            if (projection != m_viewModel.uiCanvasDocuments.end())
+            if (projection != m_viewModel->uiCanvasDocuments.end())
                 projection->diagnostic = outcome.ErrorValue();
         }
     }
@@ -220,7 +226,7 @@ namespace Horo::Editor {
                     return Result<void>::Failure(closed.ErrorValue());
                 continue;
             }
-            auto &host = m_viewModel.workspacePanelHost;
+            auto &host = m_viewModel->workspacePanelHost;
             if (auto closed = host.CloseDocument(state.instance, WorkspaceDocumentClosePolicy::DiscardChanges); closed.HasError())
                 return closed;
             static_cast<void>(m_uiCanvasDocuments.back().Close(UiCanvasClosePolicy::DiscardChanges));
@@ -238,7 +244,7 @@ namespace Horo::Editor {
             return false;
         if (!command.documentInstance)
             return true;
-        auto &host = m_viewModel.workspacePanelHost;
+        auto &host = m_viewModel->workspacePanelHost;
         const auto instance = *command.documentInstance;
         if (command.command == FocusWorkspaceDocument) {
             static_cast<void>(host.FocusDocument(instance));
@@ -252,11 +258,11 @@ namespace Horo::Editor {
                 m_sourceCloseOutcome =
                     m_sourceOpenService.ResolveClose({instance, source.Value().Revision(), {}}, SourceCloseDecision::Save, files);
             }
-        } else if (const auto sequence = std::ranges::find_if(m_viewModel.sequenceDocuments,
+        } else if (const auto sequence = std::ranges::find_if(m_viewModel->sequenceDocuments,
                                                               [instance](const auto &entry) {
             return entry.source->identity.instance == instance;
         });
-                   sequence != m_viewModel.sequenceDocuments.end()) {
+                   sequence != m_viewModel->sequenceDocuments.end()) {
             EditorWorkspaceViewCommandData close;
             close.command = CloseSequenceDocument;
             close.documentInstance = instance;
@@ -281,7 +287,7 @@ namespace Horo::Editor {
             CloseUiCanvasSource(instance);
         } else {
             // Navigation's owner processes its request at the existing settings safe point.
-            for (const auto &tab : m_viewModel.navigationDocuments)
+            for (const auto &tab : m_viewModel->navigationDocuments)
                 if (tab.identity.instance == instance)
                     tab.editor->requestClose = true;
         }
@@ -293,8 +299,8 @@ namespace Horo::Editor {
         using Feedback = Proposals::SourceTransactionFeedback;
         const bool undo = command.command == EditorWorkspaceViewCommand::UndoSourceReview;
         const bool validationMayRetire = undo && m_sourceValidation && m_sourceReviews.Status().feedback != Feedback::Preparing;
-        if (m_sourceReviews.Process(command, m_sourceOpenService.Documents(), m_sourceRecoveryJobs, ProjectRoot(), m_durableFiles,
-                                    &m_sourceOpenService, m_mutations)) {
+        if (ProcessSourceReviewCommand(m_sourceReviews, command, m_sourceOpenService.Documents(), m_sourceRecoveryJobs, ProjectRoot(),
+                                       m_durableFiles, &m_sourceOpenService, m_mutations)) {
             if (undo) {
                 if (validationMayRetire) {
                     const auto feedback = m_sourceReviews.Status().feedback;
@@ -333,7 +339,7 @@ namespace Horo::Editor {
                     ReviewSourceCodeAction(*command.sourceCodeActionIntent);
                 return true;
             case EditorWorkspaceViewCommand::SourceDocumentInteraction:
-                m_viewModel.sourceEditingResult =
+                m_viewModel->sourceEditingResult =
                     command.sourceInteraction ? SubmitSourceEditingCommand(m_sourceOpenService.Documents(), *command.sourceInteraction)
                                               : Result<SourceEditingPublication>::Failure(MakeError(SourceDocumentErrors::Invalid));
                 return true;

@@ -29,9 +29,14 @@ borrowed scene views. It exposes the definition headers through its dependency
 on the definition target. Consumers such as audio extraction
 can link this target without pulling in Save storage or Scene service publication.
 Camera resolution and light extraction also use Core for scene reads.
-`HoroEngine::RuntimeScene` still exposes the same public headers and symbols
-through its dependency on Core. Consumers that construct or publish through
-`RuntimeSceneService` link `HoroEngine::RuntimeScene` explicitly.
+`HoroEngine::RuntimeSceneService` owns queued activation, aggregate publication,
+retirement, and ordinary or activated child instances. Callers that construct
+`RuntimeSceneService` or open Scene instances link this target. It uses the
+synchronous restore publication contract from SaveApi, so an attached restore
+owner can still commit all prepared roots together.
+`HoroEngine::RuntimeScene` owns the saved-scene baseline and content adapters and
+continues to expose the service, Core, and their existing headers. Persistence
+compositions and callers of the archive adapters link it explicitly.
 Consumers that only carry live entity references include `EntityIdentity.h`
 from `HoroEngine::SceneIdentity`. `RuntimeScene.h` still exposes those types to
 existing runtime consumers.
@@ -60,10 +65,12 @@ run or inspect the UI service link `HoroRuntimeUi` explicitly. Source schema
 versions and representations stay the same.
 
 The `scene-source` profile builds authored Scene serialization, Prefab
-authoring, and the canonical built-in Prefab codec without live Scene,
-native Physics, or renderer targets. The full product uses the same target
-definitions. Codec-only checks run with
-`python3 scripts/dev.py test --module scene-source --suite HoroPrefabComponentProjectionTests`.
+authoring, conversion to detached Scene definitions, and the cooked definition
+codec. The full product uses the same target definitions. Conversion and cook
+link `HoroEngine::RuntimeSceneDefinition` and accept the same definition as the
+live host. The profile runs without Scene publication, Save storage, native
+Physics, or renderer targets. Run the existing conversion and Prefab expansion
+suites with `python3 scripts/dev.py test --module scene-source --suite HoroSceneRuntimeConversionTests --suite HoroPrefabSceneExpansionTests`.
 
 `HoroSceneModel` owns the property binding registry and uses component identities
 from `HoroGameplayAuthoringModel`. Consumers of the registry link `HoroSceneModel`.

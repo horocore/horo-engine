@@ -12,5 +12,5 @@ add_library(HoroInput STATIC
 add_library(HoroEngine::Input ALIAS HoroInput)
 target_compile_features(HoroInput PUBLIC cxx_std_20)
 target_include_directories(HoroInput PUBLIC ${PROJECT_SOURCE_DIR}/include)
-target_link_libraries(HoroInput PUBLIC HoroEngine::Foundation HoroEngine::InputPresentation
+target_link_libraries(HoroInput PUBLIC HoroEngine::FoundationCore HoroEngine::InputPresentation
     PRIVATE nlohmann_json::nlohmann_json)

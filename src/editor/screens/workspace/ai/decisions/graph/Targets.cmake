@@ -8,7 +8,7 @@ target_link_libraries(HoroEditorDecisionGraphModelInternal
 
 set(_horo_decision_graph_headers "${CMAKE_CURRENT_BINARY_DIR}/internal/editor-decision-graph")
 foreach(header DecisionGraphDocumentFence.h graph/DecisionGraphCanvasModel.h graph/DecisionGraphLayout.h
-        graph/DecisionGraphLayoutTypes.h panels/DecisionStateMachineAuthoring.h)
+        graph/DecisionGraphLayoutTypes.h panels/BehaviorTreeQueryReview.h panels/DecisionStateMachineAuthoring.h)
     horo_forward_build_header("${CMAKE_CURRENT_LIST_DIR}/../${header}"
         "${_horo_decision_graph_headers}/editor/screens/workspace/ai/decisions/${header}")
 endforeach()

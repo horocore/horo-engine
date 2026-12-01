@@ -1,9 +1,13 @@
 #include "Horo/Editor/EditorDataBus.h"
 #include "Horo/Editor/EditorSettingsService.h"
 #include "Horo/Editor/EditorTheme.h"
+#include "Horo/Editor/SceneDocumentTransaction.h"
 #include "Horo/Foundation/DataBus.h"
 #include "Horo/Editor/WorkspacePanelContext.h"
+#include "Horo/Scene/SceneSourceModel.h"
 #include "ViewportPanelRenderSupport.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/panels/viewport/ViewportPanel.h"
 
 #include <array>
@@ -90,7 +94,7 @@ namespace {
             std::array<std::uint8_t, 16> bytes{};
             bytes.back() = 1;
             const auto asset = Assets::AssetId::FromBytes(bytes);
-            SceneObjectSnapshot object{.id = {1}, .name = "Compound"};
+            SceneSource::SceneObjectSnapshot object{.id = {1}, .name = "Compound"};
             object.components.rigidBody = Runtime::RigidBodyComponent{.id = {1}, .body = {10}};
             object.components.colliders.push_back({.id = {2},
                                                    .collider = {20},

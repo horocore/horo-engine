@@ -1,10 +1,13 @@
 #include "Horo/Editor/EditorTheme.h"
+#include "editor/renderer/EditorViewportRenderer.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/Editor/EditorUiLayout.h"
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/GuiLiveReload.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
+#include "../ViewportOverlay.h"
 #include "../ViewportPanel.h"
 #include "editor/screens/workspace/docking/DefaultWorkspacePanelFactories.h"
 #include "editor/screens/workspace/terrain/viewport/TerrainViewportTool.h"
@@ -37,14 +40,14 @@ namespace Horo::Editor {
         worldSourceTool_.Cancel();
         if (interaction_.IsActive()) {
             interaction_.CancelContribution();
-            static_cast<void>(interaction_.ConsumePendingCancellation(command));
+            ConsumePendingInteractionCancellation(command);
         }
         draw.AddRectFilled(layout.origin, {layout.origin.x + layout.width, layout.origin.y + layout.height}, Theme::U32(Theme::Bg1()));
         // This is an isolated first-sample-origin asset preview, never a containing Scene transform or native Terrain fallback.
         RequestViewportExtent(layout.width, layout.height);
         if (!viewportRenderer_ || !viewportRenderer_->IsReady() || layout.width <= 0 || layout.height <= 0) {
             terrainTool_->Cancel();
-            DrawMissingRendererMessage(layout.centerX, layout.origin.y, layout.height, context);
+            DrawViewportMissingRendererMessage(layout.origin, {layout.width, layout.height}, context.localization);
             return true;
         }
         DrawTerrainTool(draw, layout, model, command, context, **found);

@@ -2,9 +2,18 @@
 # Headers/state layouts remain host ABI: rebuild the editor after changing them.
 horo_editor_dock_targets(horo_dock_live_owners)
 set(horo_gui_live_owners HoroGui HoroEditorDesignSystem HoroEditorFormRowsInternal HoroEditorUiLayout HoroEditorUiDockLayout HoroEditorUiTable
+    HoroGuiScreenHost HoroEditorAssetImportModal
     HoroEditorSequenceTimeline HoroEditorSnackbar
     HoroEditorStatusBarInternal HoroEditorHierarchyProjectionInternal HoroEditorViewportLightMarkersInternal HoroEditorStartupViewsInternal
-    HoroEditorProjectCreationViewInternal
+    HoroEditorHierarchyPresentationInternal HoroEditorInspectorEditSessionInternal HoroEditorGameInspectionInternal
+    HoroEditorProjectCreationViewInternal HoroEditorAiAuthoringWidgetsInternal
+    HoroEditorSettingsPresentationInternal HoroEditorWorldCompositionPresentationInternal HoroEditorSourceDocumentViewInternal
+    HoroEditorUiCanvasPresentationInternal HoroEditorViewportInteractionInternal HoroEditorViewportPresentationInternal
+    HoroEditorDecisionAuthoringViewInternal HoroEditorBlackboardPresentationInternal
+    HoroEditorEnvironmentQueryAuthoringInternal HoroEditorSequenceDocumentViewInternal
+    HoroEditorInputMappingPresentationInternal
+    HoroEditorInspectorComponentViewInternal HoroEditorNavigationInspectorPresentationInternal
+    HoroEditorInspectorContributionViewInternal HoroEditorExtensionFormResourcesInternal
     HoroEditorGameplayBehaviorModalInternal HoroEditorBuildReleasePresentationInternal HoroEditorWorldLayerPresentationInternal
     HoroEditorPlayTopologyModalInternal HoroEditorSourceDocumentCloseModalInternal HoroEditorPrefabCreationModalInternal
     HoroEditorPhysicsInspectorPresentationInternal HoroEditorNavigationInspectorSessionInternal ${horo_dock_live_owners})
@@ -21,16 +30,28 @@ foreach(owner IN LISTS horo_gui_live_owners)
 endforeach()
 set(horo_workspace_live_view_sources
     editor/screens/workspace/EditorWorkspaceView.cpp
+    editor/screens/workspace/ai/blackboard/BlackboardKeyWidgets.cpp
+    editor/screens/workspace/ai/blackboard/BlackboardDocumentView.cpp
     editor/screens/workspace/ai/blackboard/EditorWorkspaceViewBlackboard.cpp
     editor/screens/workspace/ai/decisions/graph/EditorWorkspaceViewDecisionGraph.cpp
+    editor/screens/workspace/ai/decisions/panels/DecisionTaskPalette.cpp
+    editor/screens/workspace/ai/decisions/panels/BehaviorTreeAuthoringView.cpp
+    editor/screens/workspace/ai/decisions/panels/DecisionTaskPropertyEditor.cpp
+    editor/screens/workspace/ai/decisions/panels/DecisionTaskPropertiesView.cpp
+    editor/screens/workspace/ai/queries/EnvironmentQueryAuthoringView.cpp
+    editor/screens/workspace/ai/queries/EnvironmentQueryGameplayTestView.cpp
     editor/screens/workspace/extensions/ExtensionRecoveryView.cpp
     editor/screens/workspace/extensions/activity/ExtensionActivityPlot.cpp
     editor/screens/workspace/extensions/activity/ExtensionActivityView.cpp
     editor/screens/workspace/pcg/EditorWorkspaceViewPCG.cpp
     editor/screens/workspace/pcg/preview/PCGPreviewView.cpp
     editor/screens/workspace/sequence/EditorWorkspaceViewSequence.cpp
+    editor/screens/workspace/sequence/SequenceDocumentView.cpp
+    editor/screens/workspace/source/EditorWorkspaceViewSource.cpp
+    editor/screens/workspace/source/SourceDocumentView.cpp
     editor/screens/workspace/terrain/workspace/EditorWorkspaceViewTerrain.cpp
     editor/screens/workspace/ui_canvas/EditorWorkspaceViewUiCanvas.cpp
+    editor/screens/workspace/ui_canvas/UiCanvasDocumentView.cpp
     editor/screens/workspace/world/WorldLayerOutliner.cpp)
 set(HORO_GUI_LIVE_SHARED_SOURCES "")
 foreach(source IN LISTS horo_gui_owned_sources)

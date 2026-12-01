@@ -1,6 +1,9 @@
 #include "Horo/Editor/ProjectMutation.h"
+#include "Horo/Editor/UiCanvasDocument.h"
+#include "Horo/Editor/UiInspectorResources.h"
 #include "Horo/Foundation/Platform.h"
 #include "Horo/Runtime/Ui/UiDocumentSerialization.h"
+#include "UiInspectorCommand.h"
 #include "UiInspectorDraft.h"
 
 #include <catch2/catch_test_macros.hpp>

@@ -1,6 +1,6 @@
 #include "Horo/Runtime/Save/SaveErrors.h"
 #include "Horo/Runtime/Save/SaveManagerProjection.h"
-#include "SaveTestUtils.h"
+#include "SaveCatalogTestUtils.h"
 
 #include <array>
 #include <catch2/catch_test_macros.hpp>
@@ -12,7 +12,7 @@ namespace Horo::Runtime {
         using namespace Test;
 
         struct ProjectionFixture final {
-            SaveNamespaceBindingSnapshot binding{.active = Address().namespaceAccess.expected,
+            SaveNamespaceBindingSnapshot binding{.active = CatalogNamespace(),
                                                  .state = SaveNamespaceBindingState::Available,
                                                  .revision = 7};
             SaveSlotIndex catalog{.revision = 11, .entries = {Entry(1, 10), Entry(2, 20), Entry(3, 30)}};
@@ -40,11 +40,13 @@ namespace Horo::Runtime {
                                                       .kind = SaveOperationKind::Load,
                                                       .state = SaveOperationState::Failed,
                                                       .stage = SaveOperationStage::VerifyingArchive,
-                                                      .terminalError = MakeError(SaveErrors::StorageOperationInvalid)},
+                                                      .progress = {.completedUnits = 1, .totalUnits = 4},
+                                                      .terminalError = MakeError(SaveErrors::SlotIndexCorrupt)},
                                          .slot = Id<SaveGameSlotId>(1),
                                          .generation = Id<SlotGenerationId>(10),
                                          .failureCategory = SaveManagerDiagnosticKind::Storage});
             source.diagnostics.push_back({.kind = SaveManagerDiagnosticKind::Corrupt, .slot = Id<SaveGameSlotId>(3)});
+            REQUIRE(source.operations.front().snapshot.IsTerminal());
             auto projection = SaveManagerProjection::Create(source.Input()).Value();
             auto retained = projection;
             source.catalog.entries[0].display.displayName = "Changed";
@@ -55,6 +57,7 @@ namespace Horo::Runtime {
             REQUIRE(retained.Profiles()[0].active);
             REQUIRE(retained.Operations().size() == 1);
             REQUIRE(retained.Operations()[0].failureCategory == SaveManagerDiagnosticKind::Storage);
+            REQUIRE(retained.Operations()[0].progress.Fraction() == 0.25);
             REQUIRE(retained.Diagnostics().size() == 1);
             REQUIRE(retained.Detail(Id<SaveGameSlotId>(1))->displayName == "Alpha");
             REQUIRE(retained.Detail(Id<SaveGameSlotId>(2))->displayName == "München");

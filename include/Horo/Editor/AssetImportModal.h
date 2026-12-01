@@ -11,9 +11,11 @@
 #include "Horo/Foundation/Logging/LogContext.h"
 #include "Horo/Foundation/OperationStore.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -41,7 +43,7 @@ namespace Horo::Assets {
 
 namespace Horo::Editor {
     class ILocalizationService;
-    class IEditorGuiRenderer;
+    class IEditorUiTextures;
     class AssetImportSourcePreview;
 
     /** @brief Optional borrowed capabilities used by the import workflow, valid for its lifetime. */
@@ -175,8 +177,9 @@ namespace Horo::Editor {
          */
         [[nodiscard]] const Assets::AssetImporterContribution *ImporterFor(std::size_t index) const noexcept;
 
-        /** @brief Attaches the GUI texture owner for optional source-file previews. */
-        void SetPreviewRenderer(IEditorGuiRenderer *renderer);
+        /** @brief Attaches the UI-thread texture owner for optional source-file previews.
+         * @param textures Borrowed texture owner that outlives the modal, or null to clear the preview. */
+        void SetPreviewTextures(IEditorUiTextures *textures);
 
         /** @brief Returns the selected source preview texture, or zero while unavailable. */
         [[nodiscard]] std::uintptr_t SelectedPreviewTexture() const noexcept;

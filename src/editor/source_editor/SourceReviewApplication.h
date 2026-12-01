@@ -4,9 +4,9 @@
 #include "Horo/Editor/ProposedChangeSet.h"
 #include "Horo/Foundation/JobSystem.h"
 #include "Horo/Foundation/Platform.h"
+#include "SourceReviewCommand.h"
 
 namespace Horo::Editor {
-    struct EditorWorkspaceViewCommandData;
     class ProjectMutationCoordinator;
     class SourceFileOpenService;
     class WorkspacePanelHost;
@@ -47,11 +47,16 @@ namespace Horo::Editor {
                                               const CancellationToken &cancellation) const;
     };
 
-    /** @brief Queues an exact source review only within the current workspace and an idle command slot. */
-    [[nodiscard]] bool QueueSourceReviewApplication(std::string_view project, const Proposals::ReviewDecisions &decisions,
-                                                    const Proposals::ProjectPolicy &policy,
-                                                    const std::shared_ptr<const Proposals::WorkspaceEditPlan> &plan,
-                                                    const CancellationToken &lifetime, EditorWorkspaceViewCommandData &command);
+    /** @brief Queues an exact source review only within the current workspace and an idle command slot.
+     * @param project Current project identity. @param decisions Reviewed proposal and choices.
+     * @param policy Current project review policy. @param plan Plan bound to the reviewed proposal.
+     * @param lifetime Lifetime of the requesting workspace. @param command Slot for the deferred transaction.
+     * @return True when the application request was queued.
+     */
+    [[nodiscard]] bool QueueSourceReview(std::string_view project, const Proposals::ReviewDecisions &decisions,
+                                         const Proposals::ProjectPolicy &policy,
+                                         const std::shared_ptr<const Proposals::WorkspaceEditPlan> &plan, const CancellationToken &lifetime,
+                                         SourceReviewCommand &command);
 
     /** @brief Owns the last applied source group and dispatches explicit editor source transaction commands. */
     class SourceReviewTransactions final {
@@ -64,7 +69,7 @@ namespace Horo::Editor {
          * @param mutations Project mutation authority for restoring a deleted source.
          * @return True for a recognized command.
          */
-        bool Process(const EditorWorkspaceViewCommandData &command, SourceDocumentService &documents, const JobSystem *jobs,
+        bool Process(const SourceReviewCommand &command, SourceDocumentService &documents, const JobSystem *jobs,
                      const std::filesystem::path &root, DurableFileSystem *files, SourceFileOpenService *open = nullptr,
                      const ProjectMutationCoordinator *mutations = nullptr);
         /** @brief Polls one preparing job without waiting.
@@ -109,8 +114,11 @@ namespace Horo::Editor {
          * @return Evidence for an exact saved application, or a typed stale result. A reopened historical audit has no authority.
          */
         [[nodiscard]] Result<SavedSourceReview> CaptureSavedReview(const SourceDocumentService &documents) const;
-        /** @brief Stages one grouped undo when its receipt remains current. */
-        [[nodiscard]] bool QueueUndo(const CancellationToken &lifetime, EditorWorkspaceViewCommandData &command) const;
+        /** @brief Stages one grouped undo when its receipt remains current.
+         * @param lifetime Lifetime of the requesting workspace. @param command Slot for the deferred transaction.
+         * @return True when undo was queued.
+         */
+        [[nodiscard]] bool QueueUndo(const CancellationToken &lifetime, SourceReviewCommand &command) const;
 
     private:
         /** @brief Classifies the latest successful group's owner or save evidence. */

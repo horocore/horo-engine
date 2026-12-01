@@ -1,3 +1,5 @@
+include(editor/screens/workspace/panels/inspector/contributions/PresentationTargets.cmake)
+
 add_library(HoroEditorInspectorContributionProjectionInternal STATIC
     editor/screens/workspace/panels/inspector/contributions/InspectorContributionProjection.cpp)
 target_compile_features(HoroEditorInspectorContributionProjectionInternal PRIVATE cxx_std_20)

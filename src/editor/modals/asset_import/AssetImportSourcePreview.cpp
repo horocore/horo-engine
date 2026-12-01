@@ -2,7 +2,7 @@
 
 #include "Horo/Assets/AssetImportMetadata.h"
 #include "Horo/Assets/AssetImportOperation.h"
-#include "editor/renderer/EditorGuiRenderer.h"
+#include "editor/renderer/EditorUiTextures.h"
 
 #include <atomic>
 #include <filesystem>
@@ -32,8 +32,8 @@ namespace Horo::Editor {
         std::string extension;
     };
 
-    AssetImportSourcePreview::AssetImportSourcePreview(JobSystem &jobs, IEditorGuiRenderer &renderer) noexcept
-        : jobs_(jobs), renderer_(renderer) {}
+    AssetImportSourcePreview::AssetImportSourcePreview(JobSystem &jobs, IEditorUiTextures &textures) noexcept
+        : jobs_(jobs), textures_(textures) {}
 
     AssetImportSourcePreview::~AssetImportSourcePreview() {
         Clear();
@@ -47,7 +47,7 @@ namespace Horo::Editor {
         requestedPath_.clear();
         requestedContribution_.clear();
         if (textureId_ != 0) {
-            renderer_.DestroyTexture(textureId_);
+            textures_.DestroyTexture(textureId_);
             textureId_ = 0;
         }
     }
@@ -132,7 +132,7 @@ namespace Horo::Editor {
         if (!image || !image->IsValid())
             return;
         auto uploaded =
-            renderer_.CreateTexture(EditorRgba8ImageView{.width = image->width, .height = image->height, .pixels = image->pixels});
+            textures_.CreateTexture(EditorRgba8ImageView{.width = image->width, .height = image->height, .pixels = image->pixels});
         if (uploaded.HasValue())
             textureId_ = std::move(uploaded).Value();
     }

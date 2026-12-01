@@ -1,4 +1,6 @@
 #include "PrefabWorkspaceTestSupport.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 
 #include <chrono>
 #include <filesystem>

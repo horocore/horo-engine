@@ -42,6 +42,26 @@ target_link_libraries(HoroContentBrowserProjectionTests PRIVATE
     HoroEditorContentBrowserProjectionInternal HoroEditorGlobalDockAssetLayoutInternal)
 horo_register_catch_test(HoroContentBrowserProjectionTests LABELS "unit;editor;assets;headless")
 
+add_executable(HoroAssetBrowserInteractionSessionTests unit/editor/AssetBrowserInteractionSessionTests.cpp)
+target_link_libraries(HoroAssetBrowserInteractionSessionTests PRIVATE HoroEditorAssetBrowserInteractionInternal)
+horo_register_catch_test(HoroAssetBrowserInteractionSessionTests LABELS "unit;editor;assets;headless")
+
+add_executable(HoroAssetBrowserViewTests unit/editor/AssetBrowserViewTests.cpp)
+target_include_directories(HoroAssetBrowserViewTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(HoroAssetBrowserViewTests PRIVATE HoroEditorGlobalDockAssetViewInternal HoroEditorGlobalDockAssetCardsInternal
+    HoroEditorAssetDropPolicyInternal HoroEditorPresentationContracts HoroEngine::EditorSettings HoroEngine::EditorTheme)
+horo_register_catch_test(HoroAssetBrowserViewTests LABELS "unit;editor;assets;headless"
+    WINDOWS_FOCUSED_OWNER HoroEditorGlobalDockAssetViewInternal)
+
+add_executable(HoroEditorAiAuthoringWidgetsTests unit/editor/AiAuthoringWidgetsTests.cpp)
+target_include_directories(HoroEditorAiAuthoringWidgetsTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(HoroEditorAiAuthoringWidgetsTests PRIVATE HoroEditorGlobalDockAssetViewInternal
+    HoroEditorAiAuthoringWidgetsInternal HoroEditorPresentationContracts HoroEngine::EditorSettings HoroEngine::EditorTheme)
+add_dependencies(HoroEditorAiAuthoringWidgetsTests HoroEditorBlackboardSnapshotTypesPublicHeaderConsumer
+    HoroAssetPreviewContractPublicHeaderConsumer)
+horo_register_catch_test(HoroEditorAiAuthoringWidgetsTests LABELS "unit;editor;assets;decision;blackboard;headless"
+    WINDOWS_FOCUSED_OWNER HoroEditorAiAuthoringWidgetsInternal)
+
 add_executable(HoroAssetBrowserCardsTests unit/editor/AssetBrowserCardsTests.cpp)
 target_include_directories(HoroAssetBrowserCardsTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(HoroAssetBrowserCardsTests PRIVATE
@@ -59,7 +79,8 @@ target_link_libraries(HoroGlobalDockHostTests PRIVATE HoroEditorGlobalDockHostIn
 horo_register_catch_test(HoroGlobalDockHostTests LABELS "unit;editor;headless")
 
 set(_horo_dock_checks
-    HoroGlobalDockHostTests HoroAssetBrowserCardsTests HoroAiAssetPresentationTests
+    HoroGlobalDockHostTests HoroAssetBrowserCardsTests HoroAssetBrowserInteractionSessionTests HoroAssetBrowserViewTests
+    HoroAiAssetPresentationTests HoroEditorAiAuthoringWidgetsTests
     HoroMcpAuditPaneTests HoroGlobalDockNetworkPaneTests HoroGlobalDockConsolePaneTests
     HoroGlobalDockOperationsPaneTests HoroGlobalDockBuildOutputTests HoroGlobalDockPreviewPaneTests HoroContentBrowserProjectionTests)
 foreach(target IN LISTS _horo_dock_checks)

@@ -1,15 +1,14 @@
 #include "editor/screens/workspace/panels/global_dock/panes/asset_browser/AssetBrowserToolbar.h"
-#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 
 #include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/EditorIcons.h"
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
-#include "editor/screens/workspace/panels/global_dock/panes/asset_browser/grid/AssetBrowserInteractionSession.h"
-#include "editor/screens/workspace/panels/global_dock/panes/asset_browser/AssetBrowserPane.h"
+#include "editor/screens/workspace/panels/global_dock/panes/asset_browser/AssetBrowserLabels.h"
 #include "editor/screens/workspace/panels/global_dock/panes/asset_browser/AssetBrowserPaneLayout.h"
+#include "editor/screens/workspace/panels/global_dock/panes/asset_browser/AssetBrowserView.h"
+#include "editor/screens/workspace/panels/global_dock/panes/asset_browser/grid/AssetBrowserInteractionSession.h"
 
 #include <algorithm>
 #include <array>
@@ -108,7 +107,7 @@ namespace Horo::Editor {
         }
 
         [[nodiscard]] float DrawBreadcrumb(const ImVec2 position, const ContentBrowserDirectory &directory,
-                                           EditorWorkspaceViewCommandData &command, ImFont *font, const float maximumWidth) {
+                                           const AssetBrowserCommandSink &emit, ImFont *font, const float maximumWidth) {
             const std::size_t first = directory.roots.empty() ? 0 : 1;
             if (directory.breadcrumbs.size() <= first || maximumWidth <= 0.0F)
                 return 0.0F;
@@ -128,7 +127,7 @@ namespace Horo::Editor {
                 ImGui::SetCursorScreenPos({x, position.y});
                 ImGui::PushID(segment.absolutePath.c_str());
                 if (ImGui::InvisibleButton("##crumb", {labelWidth, AssetBrowserLayout::ToolbarControlHeight * scale}))
-                    command = AssetBrowserInteractionSession::Navigate(segment.absolutePath);
+                    emit(AssetBrowserInteractionSession::Navigate(segment.absolutePath));
                 const bool hovered = ImGui::IsItemHovered();
                 ImGui::GetWindowDrawList()->AddText(font, fontSize,
                                                     {x, position.y + (AssetBrowserLayout::ToolbarControlHeight * scale - fontSize) * 0.5F},
@@ -168,7 +167,7 @@ namespace Horo::Editor {
             {
                 Theme::ScopedTextStyle textStyle{context.theme.fonts.sans, fontSize, Theme::FontPx::Sans};
                 static_cast<void>(ImGui::InputTextWithHint("##ContentBrowserSearch",
-                                                           AssetBrowserPane::kTextScope.Text(context.localization, "search").c_str(),
+                                                           AssetBrowserText.Text(context.localization, "search").c_str(),
                                                            state.browse.search.data(), state.browse.search.size()));
             }
             ImGui::PopItemWidth();
@@ -210,7 +209,7 @@ namespace Horo::Editor {
                                {iconSize, iconSize}, Theme::U32(active || hovered ? Theme::Text() : Theme::Dim()),
                                context.theme.fonts.icon);
             if (hovered)
-                Ui::ShowTooltip(AssetBrowserPane::kTextScope.Text(context.localization, ViewLabelKey(index)).c_str(), &context.theme.fonts);
+                Ui::ShowTooltip(AssetBrowserText.Text(context.localization, ViewLabelKey(index)).c_str(), &context.theme.fonts);
             ImGui::PopID();
         }
 
@@ -244,7 +243,7 @@ namespace Horo::Editor {
                                {iconSize, iconSize}, Theme::U32(Theme::DarkText()), context.theme.fonts.icon);
             if (!compact) {
                 ImFont *font = ResolveFont(context.theme.fonts.sansCompact);
-                const std::string &label = AssetBrowserPane::kTextScope.Text(context.localization, "action.import");
+                const std::string &label = AssetBrowserText.Text(context.localization, "action.import");
                 const float fontSize = GlobalDockLabelFontSize();
                 drawList->AddText(font, fontSize, {position.x + 29.0F * scale, position.y + (height - fontSize) * 0.5F},
                                   Theme::U32(Theme::DarkText()), label.c_str());
@@ -254,7 +253,7 @@ namespace Horo::Editor {
 
         /** @brief Chooses only roots captured by the controller's validated directory projection. */
         [[nodiscard]] float DrawRootSelector(const ImVec2 position, const ContentBrowserDirectory &directory,
-                                             EditorWorkspaceViewCommandData &command, const EditorGuiContext &context,
+                                             const AssetBrowserCommandSink &emit, const EditorGuiContext &context,
                                              const ToolbarLayout &layout) {
             if (directory.roots.empty())
                 return 0;
@@ -263,7 +262,7 @@ namespace Horo::Editor {
             const auto &metrics = DesignSystem::MetricsFor(Theme::GetActiveTokens(), Ui::ComponentSize::Medium);
             for (std::size_t index = 0; index < directory.roots.size(); ++index) {
                 const auto &root = directory.roots[index];
-                const auto &label = AssetBrowserPane::kTextScope.Text(context.localization, AssetBrowserPane::RootLabelKey(root.kind));
+                const auto &label = AssetBrowserText.Text(context.localization, AssetBrowserRootLabel(root.kind));
                 textWidth =
                     std::max(textWidth,
                              ResolveFont(context.theme.fonts.sansCompact)->CalcTextSizeA(metrics.fontSize, FLT_MAX, 0, label.c_str()).x);
@@ -272,8 +271,8 @@ namespace Horo::Editor {
             }
             const float width = textWidth + metrics.paddingX * 2 + layout.control * 0.5F;
             const Ui::ComboItemSource items{.label = [&context, &directory](const int index) {
-                return AssetBrowserPane::kTextScope
-                    .Text(context.localization, AssetBrowserPane::RootLabelKey(directory.roots[static_cast<std::size_t>(index)].kind))
+                return AssetBrowserText
+                    .Text(context.localization, AssetBrowserRootLabel(directory.roots[static_cast<std::size_t>(index)].kind))
                     .c_str();
             }};
             ImGui::SetCursorScreenPos(position);
@@ -282,44 +281,42 @@ namespace Horo::Editor {
                                  {.height = AssetBrowserLayout::ToolbarControlHeight,
                                   .componentSize = Ui::ComponentSize::Medium,
                                   .surface = Ui::ComboControlSurface::BottomDockToolbar}))
-                command = AssetBrowserInteractionSession::Navigate(directory.roots[static_cast<std::size_t>(selected)].absolutePath);
+                emit(AssetBrowserInteractionSession::Navigate(directory.roots[static_cast<std::size_t>(selected)].absolutePath));
             return width + layout.gap;
         }
 
-        [[nodiscard]] float DrawNavigation(const ImVec2 position, const EditorWorkspaceViewModel &viewModel,
-                                           EditorWorkspaceViewCommandData &command, const EditorGuiContext &context,
-                                           const ToolbarLayout &layout) {
+        [[nodiscard]] float DrawNavigation(const ImVec2 position, const AssetBrowserView &viewModel, const AssetBrowserCommandSink &emit,
+                                           const EditorGuiContext &context, const ToolbarLayout &layout) {
             float x = position.x;
             const auto button = [&](const char *id, const Ui::UiIcon icon, const bool enabled, const char *key,
-                                    const EditorWorkspaceViewCommand action) {
-                if (const std::string &tooltip = AssetBrowserPane::kTextScope.Text(context.localization, key);
+                                    const AssetBrowserAction action) {
+                if (const std::string &tooltip = AssetBrowserText.Text(context.localization, key);
                     DrawToolbarButton({x, position.y}, id, icon, enabled, tooltip.c_str(), context.theme.fonts.icon))
-                    command = AssetBrowserInteractionSession::Navigate(action);
+                    emit(action);
                 x += layout.control + layout.gap;
             };
-            button("ContentBrowserBack", Ui::UiIcon::ArrowBack, viewModel.contentBrowserCanNavigateBack, "navigation.back",
-                   EditorWorkspaceViewCommand::NavigateContentBrowserBack);
-            button("ContentBrowserForward", Ui::UiIcon::ArrowForward, viewModel.contentBrowserCanNavigateForward, "navigation.forward",
-                   EditorWorkspaceViewCommand::NavigateContentBrowserForward);
+            button("ContentBrowserBack", Ui::UiIcon::ArrowBack, viewModel.canNavigateBack, "navigation.back", AssetBrowserAction::Back);
+            button("ContentBrowserForward", Ui::UiIcon::ArrowForward, viewModel.canNavigateForward, "navigation.forward",
+                   AssetBrowserAction::Forward);
             button("ContentBrowserUp", Ui::UiIcon::ArrowUpward,
-                   viewModel.contentBrowser.absoluteCurrentPath != viewModel.contentBrowser.absoluteRootPath, "navigation.up",
-                   EditorWorkspaceViewCommand::NavigateContentBrowserUp);
+                   viewModel.directory.absoluteCurrentPath != viewModel.directory.absoluteRootPath, "navigation.up",
+                   AssetBrowserAction::Parent);
             if (!layout.compact)
-                x += DrawRootSelector({x, position.y}, viewModel.contentBrowser, command, context, layout);
+                x += DrawRootSelector({x, position.y}, viewModel.directory, emit, context, layout);
             if (layout.narrow)
                 return x;
             ImGui::GetWindowDrawList()->AddLine({x, position.y + 5.0F * layout.scale}, {x, position.y + 25.0F * layout.scale},
                                                 Theme::U32(Theme::Border()));
             x += layout.scale + layout.gap;
             return x +
-                   DrawBreadcrumb({x, position.y}, viewModel.contentBrowser, command, ResolveFont(context.theme.fonts.sansCompact),
+                   DrawBreadcrumb({x, position.y}, viewModel.directory, emit, ResolveFont(context.theme.fonts.sansCompact),
                                   220.0F * layout.scale) +
                    layout.gap;
         }
 
-        [[nodiscard]] std::vector<std::string> BuildTypeLabels(const EditorWorkspaceViewModel &viewModel, const EditorGuiContext &context) {
-            std::vector<std::string> labels{AssetBrowserPane::kTextScope.Text(context.localization, "filter.all_types")};
-            for (const ContentBrowserEntry &entry : viewModel.contentBrowser.entries) {
+        [[nodiscard]] std::vector<std::string> BuildTypeLabels(const AssetBrowserView &viewModel, const EditorGuiContext &context) {
+            std::vector<std::string> labels{AssetBrowserText.Text(context.localization, "filter.all_types")};
+            for (const ContentBrowserEntry &entry : viewModel.directory.entries) {
                 if (entry.kind == ContentBrowserEntryKind::Asset && !entry.assetType.empty() &&
                     std::ranges::find(labels, entry.assetType) == labels.end())
                     labels.push_back(entry.assetType);
@@ -328,7 +325,7 @@ namespace Horo::Editor {
             return labels;
         }
 
-        void DrawTypeFilter(const ImVec2 position, const float width, const EditorWorkspaceViewModel &viewModel,
+        void DrawTypeFilter(const ImVec2 position, const float width, const AssetBrowserView &viewModel,
                             AssetBrowserInteractionState &state, const EditorGuiContext &context) {
             std::vector<std::string> labels = BuildTypeLabels(viewModel, context);
             int selectedIndex = 0;
@@ -355,8 +352,8 @@ namespace Horo::Editor {
 
         void DrawSortField(const ImVec2 position, const float width, AssetBrowserInteractionState &state, const EditorGuiContext &context) {
             using enum ContentBrowserSortField;
-            const std::array labels{AssetBrowserPane::kTextScope.Text(context.localization, "sort.name"),
-                                    AssetBrowserPane::kTextScope.Text(context.localization, "sort.type")};
+            const std::array labels{AssetBrowserText.Text(context.localization, "sort.name"),
+                                    AssetBrowserText.Text(context.localization, "sort.type")};
             const std::array items{labels[0].c_str(), labels[1].c_str()};
             int selectedIndex = state.browse.sortField == Name ? 0 : 1;
             ImGui::SetCursorScreenPos(position);
@@ -368,7 +365,7 @@ namespace Horo::Editor {
                 state.browse.sortField = selectedIndex == 0 ? Name : Type;
         }
 
-        void DrawTrailingActions(const ImVec2 position, const EditorWorkspaceViewModel &viewModel, EditorWorkspaceViewCommandData &command,
+        void DrawTrailingActions(const ImVec2 position, const AssetBrowserView &viewModel, const AssetBrowserCommandSink &emit,
                                  AssetBrowserInteractionState &state, const EditorGuiContext &context, const ToolbarLayout &layout) {
             float x = position.x;
             if (!layout.compact) {
@@ -380,9 +377,9 @@ namespace Horo::Editor {
                 x += layout.viewWidth + layout.gap;
             }
             if (DrawImportButton({x, position.y}, layout.compact, context))
-                command = AssetBrowserInteractionSession::ImportHere(viewModel.contentBrowser.absoluteCurrentPath);
+                emit(AssetBrowserInteractionSession::ImportHere(viewModel.directory.absoluteCurrentPath));
             x += layout.importWidth + layout.gap;
-            if (const std::string &tooltip = AssetBrowserPane::kTextScope.Text(context.localization, "action.create_folder");
+            if (const std::string &tooltip = AssetBrowserText.Text(context.localization, "action.create_folder");
                 !DrawToolbarButton({x, position.y}, "ContentBrowserNewFolder", Ui::UiIcon::CreateNewFolder, true, tooltip.c_str(),
                                    context.theme.fonts.icon))
                 return;
@@ -392,18 +389,18 @@ namespace Horo::Editor {
     }  // namespace
 
     /** @copydoc DrawAssetBrowserToolbar */
-    void DrawAssetBrowserToolbar(const ImVec2 &position, const float availableWidth, const EditorWorkspaceViewModel &viewModel,
-                                 EditorWorkspaceViewCommandData &command, AssetBrowserInteractionState &state,
+    void DrawAssetBrowserToolbar(const ImVec2 &position, const float availableWidth, const AssetBrowserView &viewModel,
+                                 const AssetBrowserCommandSink &emit, AssetBrowserInteractionState &state,
                                  const EditorGuiContext &context) {
         const ToolbarLayout layout = ResolveToolbarLayout(availableWidth);
         const float safeWidth = std::max(1.0F, availableWidth);
-        const float x = DrawNavigation(position, viewModel, command, context, layout);
+        const float x = DrawNavigation(position, viewModel, emit, context, layout);
         const float fixedWidth = layout.compact ? layout.importWidth + layout.gap + layout.control
                                                 : layout.typeWidth + layout.gap + layout.sortWidth + layout.gap + layout.viewWidth +
                                                       layout.gap + layout.importWidth + layout.gap + layout.control;
         const float rightEdge = position.x + safeWidth;
         const float fixedX = rightEdge - fixedWidth;
         DrawSearch({x, position.y}, std::max(60.0F * layout.scale, fixedX - x - layout.gap), state, context, !layout.narrow);
-        DrawTrailingActions({fixedX, position.y}, viewModel, command, state, context, layout);
+        DrawTrailingActions({fixedX, position.y}, viewModel, emit, state, context, layout);
     }
 }  // namespace Horo::Editor

@@ -53,6 +53,18 @@ endfunction()
 # Viewport extraction projects scene values. Hosts own simulation, devices and
 # committed World origin, so those modules must stay outside its build closure.
 function(horo_verify_editor_render_extraction_boundary)
+    foreach(target HoroEditorViewportSnapshotInternal HoroEditorAssetViewportPlacementInternal HoroEditorPrefabDropGeometryInternal)
+        horo_collect_linked_targets(placement_dependencies "${target}")
+        foreach(forbidden HoroRuntimeScene HoroRuntimeSceneService HoroRuntimeSceneCore HoroEditorSceneDocument
+                HoroEditorRenderExtraction HoroRenderApi)
+            if(forbidden IN_LIST placement_dependencies)
+                message(FATAL_ERROR "${target} reaches ${forbidden}. Use the detached viewport or placement contract.")
+            endif()
+        endforeach()
+        if(NOT target STREQUAL "HoroEditorPrefabDropGeometryInternal" AND HoroRuntimeSceneDefinition IN_LIST placement_dependencies)
+            message(FATAL_ERROR "${target} reaches Scene definitions. Keep definition conversion in the prefab geometry owner.")
+        endif()
+    endforeach()
     foreach(target HoroEditorViewportScene HoroEditorViewportPickingInternal HoroWorldRenderOrigin
             HoroSceneRenderExtraction HoroEditorRenderExtraction)
         horo_collect_linked_targets(scene_dependencies "${target}")

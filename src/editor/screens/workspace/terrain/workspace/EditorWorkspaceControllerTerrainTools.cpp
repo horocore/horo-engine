@@ -1,4 +1,5 @@
 #include "../../EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "Horo/Assets/AssetSourcePublication.h"
 #include "../document/TerrainDocumentHost.h"
 #include "../TerrainToolSelection.h"
@@ -109,9 +110,9 @@ namespace Horo::Editor {
         const auto found = std::ranges::find_if(m_terrainDocuments, [&](const auto &document) {
             return document->Identity().instance == view.instance;
         });
-        if (view.workspace != m_workspaceSession || found == m_terrainDocuments.end() || m_viewModel.playState != EditorPlayState::Idle)
+        if (view.workspace != m_workspaceSession || found == m_terrainDocuments.end() || m_viewModel->playState != EditorPlayState::Idle)
             return Result<TerrainDocumentHost *>::Failure(MakeError(TerrainEditErrors::WrongDocument));
-        if (requireFocus && m_viewModel.workspacePanelHost.ActiveDocument() != view.instance)
+        if (requireFocus && m_viewModel->workspacePanelHost.ActiveDocument() != view.instance)
             return Result<TerrainDocumentHost *>::Failure(MakeError(TerrainEditErrors::WrongDocument));
         if (const auto current = (*found)->View(); current.closed || !SameFence(current.fence, view.fence))
             return Result<TerrainDocumentHost *>::Failure(MakeError(TerrainEditErrors::StaleRevision));

@@ -959,11 +959,6 @@ namespace Horo::AI {
         return verified.HasError() ? Edited::Failure(verified.ErrorValue()) : std::move(captured);
     }
 
-    bool QueryDistanceScoreResponse::IsValid() const noexcept {
-        return curve < QueryScoreCurve::Count && direction < QueryScoreDirection::Count && std::isfinite(threshold) && threshold >= 0 &&
-               threshold <= 1 && (curve == QueryScoreCurve::Threshold || threshold == QueryDistanceScoreResponse{}.threshold);
-    }
-
     /** @copydoc BuiltinPointDistanceQuery::Capture */
     Result<BuiltinPointDistanceQuery> BuiltinPointDistanceQuery::Capture(const QueryPlanStage &stage, const QuerySchemaRegistry &registry) {
         using Captured = Result<BuiltinPointDistanceQuery>;

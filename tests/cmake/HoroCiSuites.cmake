@@ -193,6 +193,9 @@ set(HORO_CI_WINDOWS_TARGETS
     HoroTransformGizmoMathTests
     HoroEditorViewportCaptureTests
     HoroGameViewportPresentationTests
+    HoroGameInspectionTests
+    HoroAssetBrowserViewTests
+    HoroEditorAiAuthoringWidgetsTests
     HoroEditorViewportNavigationTests
     HoroEditorInspectorRegistryTests
     HoroInspectorBehaviorBindingTests
@@ -234,7 +237,10 @@ set(HORO_CI_WINDOWS_TARGETS
     HoroCinematicPropertyIntegrationTests
     HoroCinematicModelPublicHeaderConsumer
     HoroCinematicRuntimePublicHeaderConsumer
-    HoroEditorServicesPublicHeaderConsumer
+    HoroEditorServiceRegistryPublicHeaderConsumer
+    HoroEditorWorkspaceLayoutPublicHeaderConsumer
+    HoroEditorAudioPreviewPublicHeaderConsumer
+    HoroEditorSettingsPublicHeaderConsumer
     HoroEditorMicrophoneControlsPublicHeaderConsumer
     HoroWorkspaceCommandContractsPublicHeaderConsumer
     HoroGameplayBuildContractsPublicHeaderConsumer
@@ -446,6 +452,7 @@ set(HORO_SONAR_EDITOR_TARGETS
     HoroSourceSyntaxTests
     HoroEditorPlaySessionControllerTests
     HoroSettingsModalLifecycleTests
+    HoroSettingsModalPresentationTests
     HoroEditorWorkspaceControllerTests
     HoroEditorNavigationDocumentTests
     HoroNavigationProjectPolicyTests

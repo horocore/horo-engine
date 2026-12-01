@@ -1,6 +1,7 @@
 #include "FullEditorUiTestActions.h"
 
 #include "FullEditorUiTestHost.h"
+#include "GlobalDockTabTestSupport.h"
 #include "Horo/Editor/AssetImportModal.h"
 #include "Horo/Editor/EditorMenuModel.h"
 #include "Horo/Editor/EditorModalHost.h"
@@ -9,6 +10,7 @@
 
 #include <fstream>
 #include <imgui_test_engine/imgui_te_context.h>
+#include <ranges>
 #include <string>
 
 namespace Horo::Tests::FullEditorActions {
@@ -107,15 +109,18 @@ namespace Horo::Tests::FullEditorActions {
     namespace {
         void AddGlobalDockSteps(UiScenarioPipe &pipeline) {
             pipeline.Step("Exercise every global dock pane", [](ImGuiTestContext &ui) {
-                if (!ui.ItemExists("//**/Assets")) {
+                using Editor::GlobalDockTab;
+                if (!ui.ItemExists(GlobalDockTabItemPath(GlobalDockTab::Assets).c_str())) {
                     ui.ItemClick("//**/horo.global_dock/##ActivityItem");
                     ui.Yield();
                 }
-                constexpr const char *tabs[]{"Console", "Build", "Ops", "MCP", "Perf", "Physics", "Audio", "Net", "Assets"};
-                for (const char *const tab : tabs) {
-                    ui.ItemClick(("//**/" + std::string{tab}).c_str());
+                const auto selectTab = [&ui](const GlobalDockTab tab) {
+                    ui.ItemClick(GlobalDockTabItemPath(tab).c_str());
                     ui.Yield();
-                }
+                };
+                for (const auto tab : Editor::DefaultGlobalDockTabs() | std::views::drop(1))
+                    selectTab(tab);
+                selectTab(GlobalDockTab::Assets);
             });
         }
 
@@ -151,7 +156,8 @@ namespace Horo::Tests::FullEditorActions {
 
         void AddContentBrowserStep(UiScenarioPipe &pipeline) {
             pipeline.Step("Create and navigate an Asset Browser folder", [](ImGuiTestContext &ui) {
-                if (!ui.ItemExists("//**/Assets")) {
+                constexpr auto assets = Editor::GlobalDockTab::Assets;
+                if (!ui.ItemExists(GlobalDockTabItemPath(assets).c_str())) {
                     ui.ItemClick("//**/horo.global_dock/##ActivityItem");
                     ui.Yield();
                 }
@@ -167,7 +173,7 @@ namespace Horo::Tests::FullEditorActions {
                 }
                 IM_CHECK(dock.Window != nullptr);
                 const std::string dockScope{dockPath};
-                ui.ItemClick((dockScope + "/**/Assets").c_str());
+                ui.ItemClick(GlobalDockTabItemPath(assets, dockScope + "/**").c_str());
                 ui.Yield();
 
                 ui.MouseMoveToPos({dock.RectClipped.Max.x - 20.0F, dock.RectClipped.GetCenter().y});
@@ -192,9 +198,22 @@ namespace Horo::Tests::FullEditorActions {
             });
         }
 
+        /** @brief Locates a settings navigation item by the identity used in the modal. */
+        [[nodiscard]] std::string SettingsTabPath(const Editor::SettingsModalInternal::SettingsTab tab) {
+            return "//**/$$" + std::to_string(static_cast<int>(tab)) + "/nav";
+        }
+
         /** @brief Selects the typed destination independently of duplicate or translated labels. */
         void SelectSettingsTab(ImGuiTestContext &ui, const Editor::SettingsModalInternal::SettingsTab tab) {
-            ui.ItemClick(("//**/$$" + std::to_string(static_cast<int>(tab)) + "/nav").c_str());
+            ui.ItemClick(SettingsTabPath(tab).c_str());
+            ui.Yield();
+        }
+
+        /** @brief Scrolls the leading settings child so clipped tool destinations can be clicked. */
+        void RevealSettingsTools(ImGuiTestContext &ui) {
+            const auto general = ui.ItemInfo(SettingsTabPath(Editor::SettingsModalInternal::SettingsTab::General).c_str());
+            IM_CHECK(general.Window != nullptr);
+            ui.ScrollToBottom(general.Window->ID);
             ui.Yield();
         }
 
@@ -240,6 +259,7 @@ namespace Horo::Tests::FullEditorActions {
                 ui.ItemClick("//**/###combo_option_1");
                 ui.ItemClick("//**/audio-enabled/toggle");
                 ExerciseSettingsNetworkAndPackages(ui);
+                RevealSettingsTools(ui);
                 SelectSettingsTab(ui, Editor::SettingsModalInternal::SettingsTab::Diagnostics);
                 ui.Yield();
                 ui.ItemClick("//**/Combo#####log-level");

@@ -3,7 +3,8 @@
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/EditorUiModal.h"
 #include "Horo/Runtime/InputAccessibility.h"
-#include "InputMappingPanel.h"
+#include "InputMappingBindings.h"
+#include "InputMappingIdentity.h"
 #include "editor/ui/EditorNumberParsing.h"
 
 #include <algorithm>
@@ -69,8 +70,7 @@ namespace Horo::Editor {
             const auto action = std::ranges::find(actions, request.action, &Input::ActionDescriptor::id);
             if (action == actions.end() || action->valueType == Input::ActionValueType::Digital)
                 return Output::Failure(MakeError(InvalidGyroscopeDraft));
-            const auto overridden = std::ranges::find(router.Profile().overrides, request.action, &Input::BindingOverride::action);
-            const auto &bindings = overridden == router.Profile().overrides.end() ? action->defaultBindings : overridden->bindings;
+            const auto &bindings = EffectiveInputBindings(*action, router.Profile());
             if (request.replacement) {
                 const auto &replacement = *request.replacement;
                 if (replacement.index >= bindings.size() || bindings[replacement.index] != replacement.expected ||
@@ -88,7 +88,7 @@ namespace Horo::Editor {
         class GyroscopeBindingModal final : public EditorModal {
         public:
             GyroscopeBindingModal(const EditorGuiContext &context, Input::InputRouter &router, GyroscopeBindingEditRequest request)
-                : EditorModal(InputMappingPanel::kTextScope), context_(context), router_(router), request_(std::move(request)) {}
+                : EditorModal(kInputMappingTextScope), context_(context), router_(router), request_(std::move(request)) {}
 
             ModalId Id() const override {
                 return ModalId{0x4759524f42494e44ULL};

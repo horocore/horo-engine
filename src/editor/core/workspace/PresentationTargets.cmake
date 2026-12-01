@@ -1,7 +1,7 @@
 add_library(HoroEditorWorkspacePanelContract INTERFACE)
 add_library(HoroEngine::EditorWorkspacePanelContract ALIAS HoroEditorWorkspacePanelContract)
 target_compile_features(HoroEditorWorkspacePanelContract INTERFACE cxx_std_20)
-target_link_libraries(HoroEditorWorkspacePanelContract INTERFACE HoroEngine::EditorLocalization)
+target_link_libraries(HoroEditorWorkspacePanelContract INTERFACE HoroEngine::EditorLocalization HoroEngine::WorkspaceCommandContracts)
 
 include(editor/core/workspace/GuiContextTargets.cmake)
 

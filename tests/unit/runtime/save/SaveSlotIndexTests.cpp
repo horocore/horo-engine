@@ -1,6 +1,6 @@
 #include "Horo/Runtime/Save/SaveErrors.h"
 #include "Horo/Runtime/Save/SaveSlotIndex.h"
-#include "SaveTestUtils.h"
+#include "SaveCatalogTestUtils.h"
 
 #include <array>
 #include <catch2/catch_test_macros.hpp>

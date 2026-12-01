@@ -1,14 +1,17 @@
 #include "ViewportPanel.h"
+#include "Horo/Editor/EditorGuiContext.h"
+#include "editor/renderer/EditorViewportRenderer.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 
 #include "Horo/Editor/EditorSettingsService.h"
 #include "Horo/Editor/EditorTheme.h"
-#include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "Horo/Editor/WorkspacePanelContext.h"
 #include "ViewportOverlay.h"
 #include "ViewportPlayCaptions.h"
+#include "ViewportSceneReview.h"
 #include "ViewportStreamingPreview.h"
 #include "editor/screens/workspace/assets/AssetSceneDrop.h"
 #include "editor/screens/workspace/terrain/viewport/TerrainViewportTool.h"
@@ -17,7 +20,8 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
-#include <format>
+#include <utility>
+#include <variant>
 
 namespace Horo::Editor {
     namespace {
@@ -42,9 +46,61 @@ namespace Horo::Editor {
                 .selectedColliders = view.selectedColliders,
                 .physicsContext = view.physicsContext,
                 .colliderSelectionRevision = view.colliderSelectionRevision,
-                .playState = view.playState,
+                .sceneEditMode = view.playState == EditorPlayState::Idle,
                 .hasSelectionBounds = view.primarySelectionWorldBounds.has_value(),
             };
+        }
+
+        /** @brief Routes a detached transform gesture to the existing document preview or history handler. */
+        void EmitTransformIntent(const TransformGizmoIntent &intent, EditorWorkspaceViewCommandData &command) {
+            switch (intent.action) {
+                case TransformGizmoAction::None:
+                    return;
+                case TransformGizmoAction::Cancel:
+                    command.command = EditorWorkspaceViewCommand::CancelObjectTransformPreview;
+                    return;
+                case TransformGizmoAction::Preview:
+                    command.command = EditorWorkspaceViewCommand::PreviewObjectTransform;
+                    break;
+                case TransformGizmoAction::Commit:
+                    command.command = EditorWorkspaceViewCommand::CommitObjectTransform;
+                    break;
+            }
+            command.objectPayload = intent.object;
+            command.transformPayload = intent.transform;
+        }
+
+        /** @brief Routes camera motion, picking or focus to the workspace. */
+        void EmitViewportNavigationIntent(const ViewportNavigationIntent &intent, EditorWorkspaceViewCommandData &command) {
+            if (const auto *focus = std::get_if<ViewportFocusSelection>(&intent)) {
+                command.command = EditorWorkspaceViewCommand::FocusViewportSelection;
+                command.floatPayload = focus->aspect;
+            } else if (const auto *navigation = std::get_if<EditorViewportNavigationDelta>(&intent)) {
+                command.command = EditorWorkspaceViewCommand::NavigateViewport;
+                command.viewportNavigationPayload = *navigation;
+            } else if (const auto *pick = std::get_if<ViewportPickRequest>(&intent)) {
+                command.command = EditorWorkspaceViewCommand::PickViewport;
+                command.viewportPickPayload = *pick;
+            }
+        }
+
+        /** @brief Sends the gesture selected by viewport input arbitration to the workspace dispatcher. */
+        void EmitInteractionIntent(ViewportInteractionIntent intent, EditorWorkspaceViewCommandData &command) {
+            if (const auto *navigation = std::get_if<ViewportNavigationIntent>(&intent)) {
+                EmitViewportNavigationIntent(*navigation, command);
+            } else if (const auto *transform = std::get_if<TransformGizmoIntent>(&intent)) {
+                EmitTransformIntent(*transform, command);
+            } else if (auto *collider = std::get_if<ColliderViewportIntent>(&intent)) {
+                command.command = collider->action == ColliderViewportAction::Select ? EditorWorkspaceViewCommand::SelectPhysicsColliders
+                                                                                     : EditorWorkspaceViewCommand::CommitPhysicsColliders;
+                command.colliderPayload = std::move(collider->request);
+            }
+        }
+
+        /** @brief Only an object transform preview needs rollback at the document owner. */
+        void EmitInteractionCancellation(ViewportInteractionCancellation cancellation, EditorWorkspaceViewCommandData &command) {
+            if (cancellation == ViewportInteractionCancellation::ObjectTransformPreview)
+                command.command = EditorWorkspaceViewCommand::CancelObjectTransformPreview;
         }
 
         /** @brief Presents captions only over the active desktop Play camera. */
@@ -53,107 +109,6 @@ namespace Horo::Editor {
             if (context.playCaptions && view.playViewSource == EditorPlayViewSource::AuthoredCamera &&
                 (view.playState == EditorPlayState::Playing || view.playState == EditorPlayState::Paused))
                 DrawViewportPlayCaptions(draw, origin, extent, context.theme.fonts, *context.playCaptions);
-        }
-
-        /** @brief Formats an authored vector for the text alternative to a spatial preview. */
-        std::string ReviewValue(const Math::Vec3 &value) {
-            return std::format("({}, {}, {})", value.x, value.y, value.z);
-        }
-
-        /** @brief Keeps rotations in the same XYZW representation as the proposed operation. */
-        std::string ReviewValue(const Math::Quaternion &value) {
-            return std::format("({}, {}, {}, {})", value.x, value.y, value.z, value.w);
-        }
-
-        /** @brief Writes one changed property without asking the user to infer it from the rendered pose. */
-        template <class Value>
-        void DrawReviewTransformChange(const EditorWorkspaceViewModel::AgentSceneReviewView::Transform &target, std::string_view key,
-                                       const Value &before, const Value &after, const EditorGuiContext &context) {
-            if (before == after)
-                return;
-            const auto oldValue = ReviewValue(before);
-            const auto newValue = ReviewValue(after);
-            const auto row = std::vformat(context.localization.Get("editor", key),
-                                          std::make_format_args(target.name, target.object, oldValue, newValue));
-            Ui::WrappedText(ImGui::GetContentRegionAvail().x, row, Theme::Text(), context.theme.fonts);
-        }
-
-        /** @brief Keeps review details scrollable so a full review leaves room for the live viewport. */
-        void DrawSceneReviewDetails(const EditorWorkspaceViewModel::AgentSceneReviewView &review, const EditorGuiContext &context) {
-            const auto &localization = context.localization;
-            const auto detailCount =
-                review.renames.size() + review.lights.size() + review.transforms.size() + review.removals.size() + review.creations.size();
-            const float lines = static_cast<float>(std::min<std::size_t>(detailCount, 3));
-            const float height = std::min(lines * ImGui::GetTextLineHeightWithSpacing(), ImGui::GetContentRegionAvail().y * 0.25F);
-            if (height <= 0.0F)
-                return;
-            if (ImGui::BeginChild("##SceneReviewDetails", {0, height})) {
-                const auto pattern = localization.Get("editor", "workspace.viewport.agent_review.rename");
-                for (const auto &transform : review.transforms) {
-                    DrawReviewTransformChange(transform, "workspace.viewport.agent_review.position", transform.before.translation,
-                                              transform.after.translation, context);
-                    DrawReviewTransformChange(transform, "workspace.viewport.agent_review.rotation", transform.before.rotation,
-                                              transform.after.rotation, context);
-                    DrawReviewTransformChange(transform, "workspace.viewport.agent_review.scale", transform.before.scale,
-                                              transform.after.scale, context);
-                }
-                for (const auto &rename : review.renames) {
-                    const auto row = std::vformat(pattern, std::make_format_args(rename.before, rename.after, rename.object));
-                    ImGui::TextWrapped("%s", row.c_str());
-                }
-                const auto removalPattern = localization.Get("editor", "workspace.viewport.agent_review.remove");
-                for (const auto &removal : review.removals) {
-                    const auto row = std::vformat(removalPattern, std::make_format_args(removal.name, removal.object));
-                    ImGui::TextWrapped("%s", row.c_str());
-                }
-                const auto creationPattern = localization.Get("editor", "workspace.viewport.agent_review.create");
-                for (const auto &creation : review.creations) {
-                    const auto position = ReviewValue(creation.position);
-                    const auto kind = creation.primitive.value_or(localization.Get("editor", "workspace.viewport.agent_review.empty_object"));
-                    const auto row = std::vformat(creationPattern, std::make_format_args(creation.name, creation.object, kind, position));
-                    Ui::WrappedText(ImGui::GetContentRegionAvail().x, row, Theme::Text(), context.theme.fonts);
-                }
-                for (const auto &light : review.lights) {
-                    const auto lightPattern = localization.Get("editor", light.enabled ? "workspace.viewport.agent_review.enable_light"
-                                                                                       : "workspace.viewport.agent_review.disable_light");
-                    const auto row = std::vformat(lightPattern, std::make_format_args(light.name, light.object));
-                    ImGui::TextWrapped("%s", row.c_str());
-                }
-            }
-            ImGui::EndChild();
-        }
-
-        /** @brief Offers an exact local decision next to the preview without exposing the operation to MCP. */
-        void DrawAgentSceneReview(const EditorWorkspaceViewModel::AgentSceneReviewView &review, EditorWorkspaceViewCommandData &command,
-                                  const EditorGuiContext &context) {
-            const auto &localization = context.localization;
-            const auto summary = std::vformat(localization.Get("editor", "workspace.viewport.agent_review.summary"),
-                                              std::make_format_args(review.objectCount));
-            ImGui::TextWrapped("%s", summary.c_str());
-            if (review.requiresSpatialWarning)
-                ImGui::TextWrapped("%s", localization.Get("editor", "workspace.viewport.agent_review.spatial_warning").c_str());
-            const bool removesObjects = !review.removals.empty();
-            if (removesObjects)
-                ImGui::TextWrapped("%s", localization.Get("editor", "workspace.viewport.agent_review.removal_warning").c_str());
-            if (!review.transforms.empty() || !review.creations.empty()) {
-                const auto key = review.hasSpatialPreview ? "workspace.viewport.agent_review.preview_legend"
-                                                          : "workspace.viewport.agent_review.preview_unavailable";
-                ImGui::TextWrapped("%s", localization.Get("editor", key).c_str());
-            }
-            DrawSceneReviewDetails(review, context);
-            const bool confirmImpact = (review.requiresSpatialWarning || removesObjects) && !review.impactConfirmed;
-            const auto confirmationKey = removesObjects ? "workspace.viewport.agent_review.confirm_removal_impact"
-                                                        : "workspace.viewport.agent_review.confirm_spatial_impact";
-            const auto apply = localization.Get("editor", confirmImpact ? confirmationKey : "workspace.viewport.agent_review.apply");
-            const auto discard = localization.Get("editor", "workspace.viewport.agent_review.discard");
-            const bool approved = Ui::Button({.label = apply.c_str(), .style = {.width = Ui::StyleWidth::FillAvailable}});
-            const bool rejected = Ui::Button({.label = discard.c_str(), .style = {.width = Ui::StyleWidth::FillAvailable}});
-            if (approved || rejected) {
-                using enum EditorWorkspaceViewCommandData::AgentSceneReviewDecision::Action;
-                command.command = EditorWorkspaceViewCommand::ResolveAgentSceneReview;
-                const auto action = confirmImpact ? ConfirmImpact : Apply;
-                command.agentSceneReviewDecision = {review.id, rejected ? Discard : action};
-            }
         }
 
         [[nodiscard]] std::optional<AssetSceneDragPayload> ReadAssetPayload(const ImGuiPayload *payload) {
@@ -267,9 +222,11 @@ namespace Horo::Editor {
         if (!activeContribution_)
             return;
         interaction_.CancelContribution();
-        if (EditorWorkspaceViewCommandData cancellation;
-            interaction_.ConsumePendingCancellation(cancellation) && command.command == EditorWorkspaceViewCommand::None)
-            command = std::move(cancellation);
+        const auto cancellation = interaction_.ConsumePendingCancellation();
+        if (cancellation != ViewportInteractionCancellation::None && command.command == EditorWorkspaceViewCommand::None) {
+            command = {};
+            EmitInteractionCancellation(cancellation, command);
+        }
         activeContribution_ = {};
         contributionFrame_.count = 0;
     }
@@ -288,22 +245,20 @@ namespace Horo::Editor {
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0F, 0.0F));
         ImGui::BeginChild("##Content", ImVec2(size.x, size.y), false, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoSavedSettings);
 
-        if (viewModel.agentSceneReview)
-            DrawAgentSceneReview(*viewModel.agentSceneReview, command, context);
+        if (viewModel.agentSceneReview) {
+            if (const auto decision = DrawViewportSceneReview(*viewModel.agentSceneReview, context.theme.fonts, context.localization)) {
+                command.command = EditorWorkspaceViewCommand::ResolveAgentSceneReview;
+                command.agentSceneReviewDecision = *decision;
+            }
+        }
         ImDrawList &drawList = *ImGui::GetWindowDrawList();
         const ImVec2 origin = ImGui::GetCursorScreenPos();
         const float width = size.x;
         const float height = viewModel.agentSceneReview ? std::max(0.0F, ImGui::GetContentRegionAvail().y) : size.y;
-        const float centerX = origin.x + width * 0.5F;
-        const float horizon = origin.y + height * 0.38F;
-        const float ground = origin.y + height;
         const ViewportSurfaceLayout surfaceLayout{
             .origin = origin,
             .width = width,
             .height = height,
-            .centerX = centerX,
-            .horizon = horizon,
-            .ground = ground,
         };
 
         if (DrawTerrainSource(drawList, surfaceLayout, viewModel, command, context)) {
@@ -325,7 +280,7 @@ namespace Horo::Editor {
             // Source-local controls own this stage. Scene picking, overlays and drag/drop
             // cannot bind its isolated runtime projection to the containing Scene document.
             if (!hasRenderedViewport)
-                DrawMissingRendererMessage(centerX, origin.y, height, context);
+                DrawViewportMissingRendererMessage(origin, {width, height}, context.localization);
             ImGui::EndChild();
             ImGui::PopStyleVar();
             return;
@@ -342,15 +297,21 @@ namespace Horo::Editor {
                                                          .dirty = viewModel.isDirty || viewModel.sceneExternalConflict});
         if (activeContribution_ && (!hasRenderedViewport || width <= 0 || height <= 0)) {
             interaction_.CancelContribution();
-            static_cast<void>(interaction_.ConsumePendingCancellation(command));
+            ConsumePendingInteractionCancellation(command);
             activeContribution_ = {};
         }
         if (hasRenderedViewport && width > 0.0F && height > 0.0F) {
-            DrawInteractiveViewport(drawList, surfaceLayout, viewModel, command, context, viewportRenderer_->ClipDepthRange());
-            DrawViewportStreamingPreview(drawList, origin, {width, height}, viewModel, context, viewportRenderer_->ClipDepthRange());
+            const auto depthRange = viewportRenderer_->ClipDepthRange();
+            DrawInteractiveViewport(drawList, surfaceLayout, viewModel, command, context, depthRange);
+            DrawViewportStreamingPreview(drawList, origin, {width, height},
+                                         {.binding = viewModel.worldViewport,
+                                          .camera = viewModel.viewportCamera,
+                                          .geometry = viewModel.worldStreamingPreview.get(),
+                                          .error = viewModel.worldStreamingPreviewError ? &*viewModel.worldStreamingPreviewError : nullptr},
+                                         context, depthRange);
             DrawDesktopPlayCaptions(drawList, origin, {width, height}, viewModel, context);
         } else
-            interaction_.CancelForUnavailableSurface(command);
+            EmitInteractionCancellation(interaction_.CancelForUnavailableSurface(), command);
 
         const ViewportOverlayAction overlay =
             DrawViewportOverlay(origin, {width, height},
@@ -380,7 +341,7 @@ namespace Horo::Editor {
         if (overlay.reviewWithAgent)
             offerAgentViewportReview_(command);
         if (!hasRenderedViewport)
-            DrawMissingRendererMessage(centerX, origin.y, height, context);
+            DrawViewportMissingRendererMessage(origin, {width, height}, context.localization);
 
         ImGui::EndChild();
         ImGui::PopStyleVar();
@@ -494,9 +455,14 @@ namespace Horo::Editor {
         if (!activeContribution_ || (contributions_ && eligible && contributions_->IsLive(activeContribution_, tool)))
             return false;
         interaction_.CancelContribution();
-        static_cast<void>(interaction_.ConsumePendingCancellation(command));
+        ConsumePendingInteractionCancellation(command);
         activeContribution_ = {};
         return true;
+    }
+
+    /** @copydoc ViewportPanel::ConsumePendingInteractionCancellation */
+    void ViewportPanel::ConsumePendingInteractionCancellation(EditorWorkspaceViewCommandData &command) {
+        EmitInteractionCancellation(interaction_.ConsumePendingCancellation(), command);
     }
 
     /** @copydoc ViewportPanel::PrepareContributions */
@@ -567,13 +533,23 @@ namespace Horo::Editor {
                                  surfaceHovered && !interaction_.IsActive() && ImGui::GetDragDropPayload() == nullptr);
         const bool assetDragActive =
             inputEligible && surfaceInteractive && AcceptViewportAssetDrop(drawList, layout, viewModel, command, context, depthRange);
-        const WorldSourceViewportTool::Frame sourceFrame{drawList,
-                                                         layout.origin,
-                                                         ImVec2(layout.width, layout.height),
-                                                         viewModel,
-                                                         depthRange,
-                                                         inputEligible && !interaction_.IsActive() && !assetDragActive};
-        const bool sourceToolActive = worldSourceTool_.Draw(sourceFrame, command, context);
+        const WorldSourceViewportTool::Frame sourceFrame{
+            .draw = drawList,
+            .origin = layout.origin,
+            .size = {layout.width, layout.height},
+            .view = {.worldViewport = viewModel.worldViewport,
+                     .viewportCamera = viewModel.viewportCamera,
+                     .worldSourceError = viewModel.worldSourceError,
+                     .objectCount = viewModel.objects.size(),
+                     .sceneEditMode = viewModel.playState == EditorPlayState::Idle},
+            .depth = depthRange,
+            .eligible = inputEligible && !interaction_.IsActive() && !assetDragActive};
+        std::optional<WorldSourceToolCommand> sourceIntent;
+        const bool sourceToolActive = worldSourceTool_.Draw(sourceFrame, sourceIntent, context);
+        if (sourceIntent) {
+            command.command = EditorWorkspaceViewCommand::WorldSourceTool;
+            command.worldSource = std::move(sourceIntent);
+        }
         const Result<std::optional<SceneObjectId>> clickedLight =
             DrawViewportLightMarkers({.drawList = drawList,
                                       .origin = layout.origin,
@@ -585,21 +561,24 @@ namespace Horo::Editor {
                                                      !contributedPick && viewModel.selectedColliders.empty()},
                                      viewModel.viewportLights, viewModel.primarySelection);
         if (!inputEligible)
-            static_cast<void>(interaction_.ConsumePendingCancellation(command));
+            ConsumePendingInteractionCancellation(command);
         if (ResolveLightMarkerInteraction(clickedLight, lightMarkerFailureReported_, command) && inputEligible && surfaceInteractive &&
             !assetDragActive && !sourceToolActive) {
             const auto interactionView = MakeViewportInteractionView(viewModel);
-            interaction_.Draw({.drawList = drawList,
-                               .origin = layout.origin,
-                               .width = layout.width,
-                               .height = layout.height,
-                               .hovered = surfaceHovered,
-                               .view = interactionView,
-                               .command = command,
-                               .gui = context,
-                               .deltaSeconds = ImGui::GetIO().DeltaTime,
-                               .contributedAxis = contributedPick ? std::optional{contributedPick.axis} : std::nullopt,
-                               .depthRange = depthRange});
+            const auto &settings = context.settings.settings;
+            EmitInteractionIntent(
+                interaction_.Draw({.drawList = drawList,
+                                   .origin = layout.origin,
+                                   .width = layout.width,
+                                   .height = layout.height,
+                                   .hovered = surfaceHovered,
+                                   .view = interactionView,
+                                   .localization = context.localization,
+                                   .navigationPreferences = {settings.orbitSensitivity, settings.panSensitivity, settings.invertOrbitY},
+                                   .deltaSeconds = ImGui::GetIO().DeltaTime,
+                                   .contributedAxis = contributedPick ? std::optional{contributedPick.axis} : std::nullopt,
+                                   .depthRange = depthRange}),
+                command);
             if (contributedPick && interaction_.IsActive() && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
                 activeContribution_ = contributedPick;
             if (!interaction_.IsActive())
@@ -626,7 +605,7 @@ namespace Horo::Editor {
 
     void ViewportPanel::DrawViewportSurface(ImDrawList &drawList, const ViewportSurfaceLayout &layout,
                                             const EditorViewportTextureView &textureView, const bool hasRenderedViewport) {
-        const auto &[origin, width, height, centerX, horizon, ground] = layout;
+        const auto &[origin, width, height] = layout;
 
         if (hasRenderedViewport) {
             const auto texture = static_cast<ImTextureID>(textureView.textureId);
@@ -635,37 +614,6 @@ namespace Horo::Editor {
             return;
         }
 
-        drawList.AddRectFilledMultiColor(origin, ImVec2(origin.x + width, origin.y + height),
-                                         ImGui::GetColorU32(ImVec4(0.05F, 0.06F, 0.09F, 1.0F)),
-                                         ImGui::GetColorU32(ImVec4(0.05F, 0.06F, 0.09F, 1.0F)),
-                                         ImGui::GetColorU32(ImVec4(0.09F, 0.11F, 0.15F, 1.0F)),
-                                         ImGui::GetColorU32(ImVec4(0.09F, 0.11F, 0.15F, 1.0F)));
-
-        const ImU32 gridColor = ImGui::GetColorU32(ImVec4(0.16F, 0.20F, 0.27F, 1.0F));
-        constexpr int lineCount = 14;
-        for (int line = 0; line <= lineCount; ++line) {
-            const float ratio = static_cast<float>(line) / lineCount;
-            const float xOffset = (ratio - 0.5F) * width;
-            drawList.AddLine(ImVec2(centerX + xOffset, ground), ImVec2(centerX, horizon), gridColor, 0.7F);
-
-            const float yPosition = ground - ratio * (ground - horizon);
-            const float halfWidth = width * (1.0F - ratio * 0.90F) * 0.5F;
-            drawList.AddLine(ImVec2(centerX - halfWidth, yPosition), ImVec2(centerX + halfWidth, yPosition), gridColor, 0.7F);
-        }
-        drawList.AddRectFilledMultiColor(ImVec2(origin.x, horizon - 12.0F), ImVec2(origin.x + width, horizon + 22.0F),
-                                         ImGui::GetColorU32(ImVec4(0.01F, 0.22F, 0.44F, 0.0F)),
-                                         ImGui::GetColorU32(ImVec4(0.01F, 0.22F, 0.44F, 0.0F)),
-                                         ImGui::GetColorU32(ImVec4(0.03F, 0.38F, 0.60F, 0.35F)),
-                                         ImGui::GetColorU32(ImVec4(0.03F, 0.38F, 0.60F, 0.35F)));
-    }
-
-    void ViewportPanel::DrawMissingRendererMessage(const float centerX, const float originY, const float height,
-                                                   const EditorGuiContext &context) {
-        const std::string &message = ViewportPanel::kTextScope.Text(context.localization, "renderer_missing");
-        const float messageWidth = ImGui::CalcTextSize(message.c_str()).x;
-        ImGui::SetCursorScreenPos(ImVec2(centerX - messageWidth * 0.5F, originY + height * 0.52F));
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.28F, 0.32F, 0.40F, 1.0F));
-        ImGui::TextUnformatted(message.c_str());
-        ImGui::PopStyleColor();
+        DrawViewportPlaceholder(drawList, origin, {width, height});
     }
 }  // namespace Horo::Editor

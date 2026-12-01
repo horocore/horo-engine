@@ -1,3 +1,4 @@
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "editor/document/EditorViewportPicking.h"
 #include "editor/document/EditorViewportSceneExtractor.h"
 #include "editor/document/RuntimeSceneConversion.h"

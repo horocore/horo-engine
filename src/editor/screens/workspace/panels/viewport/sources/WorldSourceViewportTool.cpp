@@ -1,17 +1,19 @@
 #include "WorldSourceViewportTool.h"
-#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 
+#include "../ViewportOverlay.h"
+#include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/GuiLiveReload.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
-#include "../ViewportOverlay.h"
+#include "Horo/Editor/PartitionedWorldWorkspace.h"
 #include "WorldSourceShapeControls.h"
 #include "editor/renderer/EditorViewportProjection.h"
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <utility>
 
 namespace Horo::Editor {
     namespace {
@@ -57,15 +59,14 @@ namespace Horo::Editor {
         }
 
         /** @brief Emits one complete intent; UI never obtains mutable document storage. */
-        void Emit(EditorWorkspaceViewCommandData &command, WorldSourceToolAction action, const WorldDocumentFence &fence,
+        void Emit(std::optional<WorldSourceToolCommand> &intent, WorldSourceToolAction action, const WorldDocumentFence &fence,
                   const WorldViewportBinding &binding, std::optional<PartitionedWorldSource> source = {}) {
-            command.command = EditorWorkspaceViewCommand::WorldSourceTool;
-            command.worldSource = WorldSourceToolCommand{.action = action,
-                                                         .edit = {.expected = fence,
-                                                                  .source = source ? source->id : WS::StreamingSourceId{},
-                                                                  .value = std::move(source)},
-                                                         .globalOrigin = binding.globalOrigin,
-                                                         .viewRevision = binding.viewRevision};
+            intent = WorldSourceToolCommand{.action = action,
+                                            .edit = {.expected = fence,
+                                                     .source = source ? source->id : WS::StreamingSourceId{},
+                                                     .value = std::move(source)},
+                                            .globalOrigin = binding.globalOrigin,
+                                            .viewRevision = binding.viewRevision};
         }
 
         /** @brief Translates a detached default point through checked local/global conversion. */
@@ -177,24 +178,24 @@ namespace Horo::Editor {
     }
 
     /** @copydoc WorldSourceViewportTool::DrawSourceList */
-    void WorldSourceViewportTool::DrawSourceList(const EditorWorkspaceViewModel &view) {
-        const auto fence = view.worldViewport.snapshot->fence;
-        for (const auto &source : view.worldViewport.snapshot->document.sources) {
+    void WorldSourceViewportTool::DrawSourceList(const WorldViewportBinding &binding) {
+        const auto fence = binding.snapshot->fence;
+        for (const auto &source : binding.snapshot->document.sources) {
             const std::string name = std::to_string(source.id.Value());
             if (Ui::Button({.label = name.c_str(), .variant = Ui::ButtonVariant::Secondary})) {
                 draft_ = source;
                 projection_.reset();
                 previewError_.reset();
                 fence_ = fence;
-                origin_ = view.worldViewport.globalOrigin;
-                viewRevision_ = view.worldViewport.viewRevision;
+                origin_ = binding.globalOrigin;
+                viewRevision_ = binding.viewRevision;
                 dragged_.reset();
             }
         }
     }
 
     /** @copydoc WorldSourceViewportTool::DrawPopup */
-    void WorldSourceViewportTool::DrawPopup(const EditorWorkspaceViewModel &view, EditorWorkspaceViewCommandData &command,
+    void WorldSourceViewportTool::DrawPopup(const View &view, std::optional<WorldSourceToolCommand> &intent,
                                             const EditorGuiContext &context) {
         const auto label = [&](const char *key) {
             return context.localization.Get("editor", key).c_str();
@@ -205,32 +206,32 @@ namespace Horo::Editor {
         }
         ImGui::TextWrapped("%s", label("workspace.world_sources.authoring_only"));
         const auto fence = view.worldViewport.snapshot->fence;
-        ImGui::BeginDisabled(view.playState != EditorPlayState::Idle);
+        ImGui::BeginDisabled(!view.sceneEditMode);
         constexpr std::array<const char *, 4> createKeys{"workspace.world_sources.sphere", "workspace.world_sources.box",
                                                          "workspace.world_sources.frustum", "workspace.world_sources.path"};
         for (std::size_t shape = 0; shape < createKeys.size(); ++shape) {
             if (Ui::Button({.label = label(createKeys[shape]), .variant = Ui::ButtonVariant::Secondary})) {
                 const auto source = DefaultSource(shape, view.worldViewport.globalOrigin);
                 if (source.HasValue())
-                    Emit(command, WorldSourceToolAction::Create, fence, view.worldViewport, source.Value());
+                    Emit(intent, WorldSourceToolAction::Create, fence, view.worldViewport, source.Value());
                 else
                     previewError_ = source.ErrorValue();
             }
         }
-        DrawSourceList(view);
+        DrawSourceList(view.worldViewport);
         if (draft_) {
             DrawSourceProperties(context);
             if (Ui::Button({.label = label("workspace.world_sources.apply"), .enabled = !previewError_ && draft_->priority.IsValid()}))
-                Emit(command, WorldSourceToolAction::Edit, fence_, view.worldViewport, draft_);
+                Emit(intent, WorldSourceToolAction::Edit, fence_, view.worldViewport, draft_);
             if (Ui::Button({.label = label("workspace.world_sources.remove"), .variant = Ui::ButtonVariant::Secondary}))
-                Emit(command, WorldSourceToolAction::Remove, fence_, view.worldViewport, draft_);
+                Emit(intent, WorldSourceToolAction::Remove, fence_, view.worldViewport, draft_);
             if (Ui::Button({.label = label("workspace.world_sources.cancel"), .variant = Ui::ButtonVariant::Secondary}))
                 Cancel();
         }
         if (Ui::Button({.label = label("workspace.world_sources.undo"), .variant = Ui::ButtonVariant::Secondary}))
-            Emit(command, WorldSourceToolAction::Undo, fence, view.worldViewport);
+            Emit(intent, WorldSourceToolAction::Undo, fence, view.worldViewport);
         if (Ui::Button({.label = label("workspace.world_sources.redo"), .variant = Ui::ButtonVariant::Secondary}))
-            Emit(command, WorldSourceToolAction::Redo, fence, view.worldViewport);
+            Emit(intent, WorldSourceToolAction::Redo, fence, view.worldViewport);
         ImGui::EndDisabled();
         const auto &error = previewError_ ? previewError_ : view.worldSourceError;
         if (error)
@@ -248,16 +249,16 @@ namespace Horo::Editor {
     }
 
     /** @copydoc WorldSourceViewportTool::Draw */
-    bool WorldSourceViewportTool::Draw(const Frame &frame, EditorWorkspaceViewCommandData &command, const EditorGuiContext &context) {
-        const auto &[draw, origin, size, view, depth, eligible] = frame;
+    bool WorldSourceViewportTool::Draw(const Frame &frame, std::optional<WorldSourceToolCommand> &intent, const EditorGuiContext &context) {
+        const auto &view = frame.view;
         if (!view.worldViewport.snapshot ||
             (draft_ && (fence_ != view.worldViewport.snapshot->fence || origin_ != view.worldViewport.globalOrigin ||
                         viewRevision_ != view.worldViewport.viewRevision)) ||
-            !MatchesProjection(view.viewportCamera, origin, size, depth) || view.playState != EditorPlayState::Idle ||
-            (!eligible && dragged_.has_value()))
+            !MatchesProjection(view.viewportCamera, frame.origin, frame.size, frame.depth) || !view.sceneEditMode ||
+            (!frame.eligible && dragged_.has_value()))
             Cancel();
-        const bool canEdit = eligible && view.playState == EditorPlayState::Idle;
-        const auto row = ResolveViewportStatusRow(origin, size, view.objects.size(), context.localization);
+        const bool canEdit = frame.eligible && view.sceneEditMode;
+        const auto row = ResolveViewportStatusRow(frame.origin, frame.size, view.objectCount, context.localization);
         bool toolbarHovered = false;
         if (row.actionsWidth >= row.height) {
             const float scale = Theme::GetActiveTokens().sizes.uiScale;
@@ -275,11 +276,12 @@ namespace Horo::Editor {
         bool popup = false;
         if (Ui::BeginMenuPopup("##WorldSources")) {
             popup = true;
-            DrawPopup(view, command, context);
+            DrawPopup(view, intent, context);
             Ui::EndMenuPopup();
         }
-        const bool handles =
-            view.worldViewport.snapshot && DrawHandles(draw, origin, size, view, command, depth, canEdit && !popup && !toolbarHovered);
+        Frame handlesFrame = frame;
+        handlesFrame.eligible = canEdit && !popup && !toolbarHovered;
+        const bool handles = view.worldViewport.snapshot && DrawHandles(handlesFrame, intent);
         return popup || toolbarHovered || handles;
     }
 
@@ -342,7 +344,7 @@ namespace Horo::Editor {
     }
 
     /** @copydoc WorldSourceViewportTool::UpdateDrag */
-    bool WorldSourceViewportTool::UpdateDrag(const Frame &frame, EditorWorkspaceViewCommandData &command) {
+    bool WorldSourceViewportTool::UpdateDrag(const Frame &frame, std::optional<WorldSourceToolCommand> &intent) {
         if (!dragged_.has_value() || !draft_)
             return false;
         if (!frame.eligible) {
@@ -366,7 +368,7 @@ namespace Horo::Editor {
         }
         if (ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
             if (!previewError_) {
-                Emit(command, WorldSourceToolAction::Edit, fence_, frame.view.worldViewport, draft_);
+                Emit(intent, WorldSourceToolAction::Edit, fence_, frame.view.worldViewport, draft_);
                 dragged_.reset();
                 dragOriginal_.reset();
             } else {
@@ -379,19 +381,17 @@ namespace Horo::Editor {
     }
 
     /** @copydoc WorldSourceViewportTool::DrawHandles */
-    bool WorldSourceViewportTool::DrawHandles(ImDrawList &draw, ImVec2 origin, ImVec2 size, const EditorWorkspaceViewModel &view,
-                                              EditorWorkspaceViewCommandData &command, Math::ClipDepthRange depth, bool eligible) {
+    bool WorldSourceViewportTool::DrawHandles(const Frame &frame, std::optional<WorldSourceToolCommand> &intent) {
         const bool hadDrag = dragged_.has_value();
         if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) ||
             (dragged_.has_value() && !ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows))) {
             Cancel();
             return hadDrag;
         }
-        const Frame frame{draw, origin, size, view, depth, eligible};
-        draw.PushClipRect(origin, {origin.x + size.x, origin.y + size.y}, true);
-        for (const auto &source : view.worldViewport.snapshot->document.sources)
+        frame.draw.PushClipRect(frame.origin, {frame.origin.x + frame.size.x, frame.origin.y + frame.size.y}, true);
+        for (const auto &source : frame.view.worldViewport.snapshot->document.sources)
             DrawSourceHandles(frame, source);
-        draw.PopClipRect();
-        return UpdateDrag(frame, command);
+        frame.draw.PopClipRect();
+        return UpdateDrag(frame, intent);
     }
 }  // namespace Horo::Editor

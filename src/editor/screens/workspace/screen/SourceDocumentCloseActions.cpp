@@ -2,6 +2,7 @@
 
 #include "Horo/Editor/SourceDocumentService.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 
 #include <utility>
 

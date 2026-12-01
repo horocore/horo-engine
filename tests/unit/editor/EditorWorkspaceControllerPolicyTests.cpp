@@ -1,4 +1,6 @@
 #include "EditorWorkspaceControllerPolicyTestSupport.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "Horo/Foundation/Platform.h"
 #include "Horo/Editor/ProjectMutation.h"
 #include "editor/screens/workspace/gameplay/GameplayBehaviorRequestValidation.h"

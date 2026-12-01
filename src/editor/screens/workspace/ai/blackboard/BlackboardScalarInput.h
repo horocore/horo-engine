@@ -2,8 +2,8 @@
 
 /** @file BlackboardScalarInput.h @brief Converts bounded editor text to typed numeric Blackboard defaults. */
 
-#include "../../../../ui/EditorNumberParsing.h"
 #include "Horo/AI/BlackboardSchema.h"
+#include "editor/ui/EditorNumberParsing.h"
 
 #include <format>
 #include <string>

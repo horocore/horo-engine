@@ -27,7 +27,9 @@ Normative decision: [ADR-177: MCP Application Capability and Host Boundary](../.
   MCP admission closes and drains.
 - The session links the secure-memory and injected entropy contract directly.
   The registry and controller can be built and tested without the credential
-  store or artifact-signature provider.
+  store or artifact-signature provider. The session uses Foundation Core for
+  text validation, digests and telemetry. Foundation Core and SecureMemory
+  are its entire first-party build dependency graph.
 
 ## Scope
 

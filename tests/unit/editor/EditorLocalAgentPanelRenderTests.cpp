@@ -20,6 +20,7 @@
 #include "Horo/Security/CredentialStore.h"
 #include "Horo/Security/SecurityErrors.h"
 #include "Horo/Editor/WorkspacePanelContext.h"
+#include "editor/screens/workspace/source/EditorSourceReviewCommands.h"
 #include "editor/source_editor/SourceEditorSession.h"
 #include "editor/source_editor/SourceReviewApplication.h"
 #include "editor/source_editor/SourceReviewOverlay.h"
@@ -1444,7 +1445,11 @@ namespace {
         CHECK(std::filesystem::is_regular_file(project.directory / "remove.cpp"));
         JobSystem jobs{JobSystemConfig{.workerCount = 1, .ioWorkerCount = 1}};
         ProjectMutationCoordinator mutations{files};
-        REQUIRE(transactions.Process(std::exchange(fixture.command, {}), owner.Documents(), &jobs, project.directory, &files, &owner));
+        auto apply = std::exchange(fixture.command, {});
+        apply.command = EditorWorkspaceViewCommand::UndoSourceReview;
+        CHECK_FALSE(ProcessSourceReviewCommand(transactions, apply, owner.Documents(), &jobs, project.directory, &files, &owner));
+        apply.command = EditorWorkspaceViewCommand::ApplySourceReview;
+        REQUIRE(ProcessSourceReviewCommand(transactions, apply, owner.Documents(), &jobs, project.directory, &files, &owner));
         REQUIRE(Await([&] {
             return transactions.Poll(owner.Documents(), &files, &owner, nullptr, &mutations);
         }));
@@ -1486,7 +1491,7 @@ namespace {
                 return QueueSourceReviewApplication("layout-test", decisions, policy, plan, lifetime, command);
             };
             context.requestSourceReviewUndo = [&](const auto &lifetime, auto &command) {
-                return transactions.QueueUndo(lifetime, command);
+                return QueueSourceReviewUndo(transactions, lifetime, command);
             };
             context.sourceReviewTransaction = [&] {
                 return transactions.Status();
@@ -1564,7 +1569,8 @@ namespace {
         REQUIRE(fixture.command.command == EditorWorkspaceViewCommand::ApplySourceReview);
         CHECK(one.IsCurrent());
         CHECK(two.IsCurrent());
-        REQUIRE(transactions.Process(std::exchange(fixture.command, {}), owner, &sourceJobs, project.directory, &fixture.files));
+        REQUIRE(ProcessSourceReviewCommand(transactions, std::exchange(fixture.command, {}), owner, &sourceJobs, project.directory,
+                                           &fixture.files));
         CHECK(fixture.DrawnText().find("Preparing accepted source changes") != std::string::npos);
         CHECK(one.IsCurrent());
         CHECK(two.IsCurrent());
@@ -1602,7 +1608,8 @@ namespace {
         fixture.Activate("###source_patch_revert");
         REQUIRE(fixture.command.command == EditorWorkspaceViewCommand::UndoSourceReview);
         fixture.panels.DetachAll();
-        REQUIRE(transactions.Process(std::exchange(fixture.command, {}), owner, &sourceJobs, project.directory, &fixture.files));
+        REQUIRE(ProcessSourceReviewCommand(transactions, std::exchange(fixture.command, {}), owner, &sourceJobs, project.directory,
+                                           &fixture.files));
         CHECK(transactions.Status().feedback == Proposals::SourceTransactionFeedback::Cancelled);
         CHECK(appliedOne.IsCurrent());
         CHECK(appliedTwo.IsCurrent());
@@ -1610,7 +1617,8 @@ namespace {
         CHECK(fixture.DrawnText().find("The source review action was cancelled.") != std::string::npos);
         fixture.Activate("###source_patch_revert");
         REQUIRE(fixture.command.command == EditorWorkspaceViewCommand::UndoSourceReview);
-        REQUIRE(transactions.Process(std::exchange(fixture.command, {}), owner, &sourceJobs, project.directory, &fixture.files));
+        REQUIRE(ProcessSourceReviewCommand(transactions, std::exchange(fixture.command, {}), owner, &sourceJobs, project.directory,
+                                           &fixture.files));
         CHECK(fixture.DrawnText().find("Applied changes were undone together.") != std::string::npos);
         CHECK_FALSE(transactions.Status().canUndo);
         CHECK(transactions.Status().audit == audit);

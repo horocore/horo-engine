@@ -16,9 +16,10 @@ horo_add_isolated_sources(
     editor/widgets/DesignSystemTargets.cmake
     editor/source_editor/LexingTargets.cmake
     editor/source_editor/PresentationTargets.cmake
-    editor/source_editor/WidgetTargets.cmake)
+    editor/source_editor/WidgetTargets.cmake
+    editor/screens/workspace/source/PresentationTargets.cmake)
 
-horo_verify_isolated_links(HoroEditorSourceWidgetInternal
+set(source_widget_dependencies
     HoroEditorSourcePresentationInternal HoroEditorSourceLexingInternal HoroEditorLanguageResultInternal
     HoroEditorSourceDocuments HoroEditorSourceSnapshots HoroEditorChangeProposals HoroEditorSequenceTimelineModel HoroCinematicSequenceAsset
     HoroEditorSourceInteraction
@@ -31,4 +32,6 @@ horo_verify_isolated_links(HoroEditorSourceWidgetInternal
     HoroPlatformFileStorage HoroPlatformErrors HoroPlatformProjectReadFiles HoroProjectReadFilesApi
     HoroRootedFileNativeInternal HoroRootedStorageNativeInternal HoroRootedProjectOwnersInternal
     HoroFoundation HoroFoundationJsonInternal HoroThirdPartyImGui HoroThirdPartyZep Threads::Threads nlohmann_json)
+horo_verify_isolated_links(HoroEditorSourceWidgetInternal ${source_widget_dependencies})
+horo_verify_isolated_links(HoroEditorSourceDocumentViewInternal HoroEditorSourceWidgetInternal ${source_widget_dependencies})
 horo_add_isolated_tests(cmake/HoroEditorSourceWidgetTests.cmake)

@@ -1,0 +1,4 @@
+add_library(HoroAIInspectionTypes INTERFACE)
+add_library(HoroEngine::AIInspectionTypes ALIAS HoroAIInspectionTypes)
+target_compile_features(HoroAIInspectionTypes INTERFACE cxx_std_20)
+target_link_libraries(HoroAIInspectionTypes INTERFACE HoroEngine::AI HoroEngine::SceneIdentity)

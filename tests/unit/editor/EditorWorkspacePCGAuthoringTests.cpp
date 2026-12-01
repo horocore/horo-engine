@@ -1,4 +1,5 @@
 #include "PCGCanvasTestSupport.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 
 #include <algorithm>
 

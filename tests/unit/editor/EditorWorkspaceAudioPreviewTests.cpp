@@ -1,5 +1,7 @@
 #include "AudioPreviewHostTestSupport.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 
 namespace {
     using namespace Horo;

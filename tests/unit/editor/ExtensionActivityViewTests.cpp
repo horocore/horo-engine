@@ -14,6 +14,8 @@
 #include "editor/input/EditorInputActions.h"
 #include "editor/renderer/EditorGuiRenderer.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/extensions/activity/ExtensionActivityView.h"
 
 #include <algorithm>
@@ -314,8 +316,8 @@ namespace {
         workspace.ProcessCommand({.command = EditorWorkspaceViewCommand::ChangeActivePanel,
                                   .targetIndex = static_cast<int>(*destination),
                                   .stringPayload = std::string{}});
-        CHECK(workspace.ViewModel().activeBottomPanelId.empty());
-        CHECK(workspace.ViewModel().activeLeftPanelId == leftPanel);
+        CHECK(workspace.ViewModel().dockLayout.bottom.full.empty());
+        CHECK(workspace.ViewModel().dockLayout.left.full == leftPanel);
         CHECK(view.HasDrawer(Extensions::EditorActivitySide::Bottom));
     }
 
@@ -326,7 +328,7 @@ namespace {
         view.Update();
         workspace.ProcessCommand(
             {.command = EditorWorkspaceViewCommand::ChangeActivePanel, .targetIndex = 2, .stringPayload = "horo.global_dock"});
-        REQUIRE_FALSE(workspace.ViewModel().activeBottomPanelId.empty());
+        REQUIRE_FALSE(workspace.ViewModel().dockLayout.bottom.full.empty());
         bool clicked{};
         auto &io = ImGui::GetIO();
         io.AddMousePosEvent(15, 20);
@@ -347,8 +349,8 @@ namespace {
         workspace.ProcessCommand({.command = EditorWorkspaceViewCommand::ChangeActivePanel,
                                   .targetIndex = static_cast<int>(*clickedDestination),
                                   .stringPayload = std::string{}});
-        CHECK(workspace.ViewModel().activeBottomPanelId.empty());
-        CHECK(workspace.ViewModel().activeLeftPanelId == leftPanel);
+        CHECK(workspace.ViewModel().dockLayout.bottom.full.empty());
+        CHECK(workspace.ViewModel().dockLayout.left.full == leftPanel);
     }
 
     void CheckQueuedMoveRetirement(ExtensionActivityView &view, const std::shared_ptr<Extensions::EditorActivityHost> &host,
@@ -387,9 +389,9 @@ namespace {
         CancellationSource runtimeCancellation;
         REQUIRE(runtimeScene.Startup(runtimeCancellation.Token()).HasValue());
         EditorWorkspaceController workspace{package.root, runtimeScene};
-        const auto leftPanel = workspace.ViewModel().activeLeftPanelId;
+        const auto leftPanel = workspace.ViewModel().dockLayout.left.full;
         REQUIRE_FALSE(leftPanel.empty());
-        REQUIRE_FALSE(workspace.ViewModel().activeBottomPanelId.empty());
+        REQUIRE_FALSE(workspace.ViewModel().dockLayout.bottom.full.empty());
         Gui gui;
         RecordingRenderer renderer;
         ExtensionActivityView view{gui.context, host.get(), &renderer};

@@ -1,6 +1,4 @@
 #include "editor/screens/workspace/panels/global_dock/panes/asset_browser/grid/AssetBrowserInteractionSession.h"
-#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <filesystem>
@@ -32,22 +30,24 @@ TEST_CASE("Content Browser interaction session reduces absolute-path actions", "
     const std::string source = AbsoluteTestPath("assets/hero.horoasset");
     const std::string destination = AbsoluteTestPath("assets/Meshes");
 
-    const EditorWorkspaceViewCommandData renamed = AssetBrowserInteractionSession::Rename(source, "hero_copy");
-    REQUIRE((renamed.command == EditorWorkspaceViewCommand::RenameContentBrowserEntry));
-    REQUIRE((renamed.stringPayload == source));
-    REQUIRE((renamed.secondaryStringPayload == "hero_copy"));
+    const auto rename = AssetBrowserInteractionSession::Rename(source, "hero_copy");
+    REQUIRE(std::holds_alternative<AssetBrowserNameRequest>(rename));
+    const auto &renamed = std::get<AssetBrowserNameRequest>(rename);
+    CHECK(renamed.action == AssetBrowserNameRequest::Action::Rename);
+    CHECK(renamed.path == source);
+    CHECK(renamed.name == "hero_copy");
 
-    REQUIRE((AssetBrowserInteractionSession::Rename("relative/hero.horoasset", "hero").command == EditorWorkspaceViewCommand::None));
-    REQUIRE((AssetBrowserInteractionSession::CreateFolder(destination, "nested/folder").command == EditorWorkspaceViewCommand::None));
+    CHECK(std::holds_alternative<std::monostate>(AssetBrowserInteractionSession::Rename("relative/hero.horoasset", "hero")));
+    CHECK(std::holds_alternative<std::monostate>(AssetBrowserInteractionSession::CreateFolder(destination, "nested/folder")));
 
-    const EditorWorkspaceViewCommandData transfer =
-        AssetBrowserInteractionSession::Transfer(source, destination, ContentBrowserTransferMode::Move);
-    REQUIRE((transfer.command == EditorWorkspaceViewCommand::TransferContentBrowserAsset));
-    REQUIRE((transfer.contentBrowserTransfer->absoluteSourcePath == source));
-    REQUIRE((transfer.contentBrowserTransfer->absoluteDestinationDirectory == destination));
+    const auto transfer = AssetBrowserInteractionSession::Transfer(source, destination, ContentBrowserTransferMode::Move);
+    REQUIRE(std::holds_alternative<ContentBrowserAssetTransferRequest>(transfer));
+    const auto &request = std::get<ContentBrowserAssetTransferRequest>(transfer);
+    CHECK(request.absoluteSourcePath == source);
+    CHECK(request.absoluteDestinationDirectory == destination);
+    CHECK(request.mode == ContentBrowserTransferMode::Move);
 
-    const EditorWorkspaceViewCommandData import = AssetBrowserInteractionSession::ImportHere(destination);
-    REQUIRE((import.menuInvocation.has_value()));
-    REQUIRE((import.menuInvocation->action == EditorMenuAction::ImportAssets));
-    REQUIRE((import.menuInvocation->assetDestination == std::filesystem::path{destination}));
+    const auto import = AssetBrowserInteractionSession::ImportHere(destination);
+    REQUIRE(std::holds_alternative<AssetBrowserImportRequest>(import));
+    CHECK(std::get<AssetBrowserImportRequest>(import).destination == std::filesystem::path{destination});
 }

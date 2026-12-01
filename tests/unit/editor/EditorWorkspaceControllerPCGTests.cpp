@@ -6,6 +6,8 @@
 #include "Horo/Editor/WorkspacePanelContext.h"
 #include "PCGCanvasTestSupport.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/pcg/PCGGraphView.h"
 #include "helpers/editor_ui/HeadlessEditorGuiFixture.h"
 #include "editor/screens/workspace/pcg/PCGWorkspace.h"

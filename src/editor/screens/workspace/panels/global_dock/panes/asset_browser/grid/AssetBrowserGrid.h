@@ -1,16 +1,17 @@
 #pragma once
 
+#include "../AssetBrowserCommand.h"
+
 struct ImVec2;
 
 namespace Horo::Editor {
     class AssetBrowserCardRenderer;
     class AssetBrowserInteractionSession;
     struct EditorGuiContext;
-    struct EditorWorkspaceViewCommandData;
-    struct EditorWorkspaceViewModel;
+    struct AssetBrowserView;
 
-    /** @brief Draws the Asset Browser toolbar, status, grid, drag/drop, actions, and dialogs. */
-    void DrawAssetBrowserGrid(const ImVec2 &contentOrigin, float contentWidth, const EditorWorkspaceViewModel &viewModel,
-                              EditorWorkspaceViewCommandData &command, const EditorGuiContext &context,
+    /** @brief Draws the Asset Browser toolbar, status, grid, drag/drop, and actions. */
+    void DrawAssetBrowserGrid(const ImVec2 &contentOrigin, float contentWidth, const AssetBrowserView &viewModel,
+                              const AssetBrowserCommandSink &emit, const EditorGuiContext &context,
                               AssetBrowserInteractionSession &interactionSession, AssetBrowserCardRenderer &cardRenderer);
 }  // namespace Horo::Editor

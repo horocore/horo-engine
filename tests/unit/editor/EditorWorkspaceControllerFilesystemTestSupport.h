@@ -2,6 +2,7 @@
 
 #include "EditorWorkspaceControllerPolicyTestSupport.h"
 #include "editor/core/document/SceneDocumentPersistence.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 
 #include <fstream>

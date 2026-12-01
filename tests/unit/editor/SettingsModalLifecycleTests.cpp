@@ -21,10 +21,6 @@
 #include <memory>
 #include <string>
 
-Horo::Editor::ModalFrameResult Horo::Editor::SettingsModal::Draw() {
-    return ModalFrameResult::None();
-}
-
 namespace {
     using namespace Horo;
     using namespace Horo::Editor;

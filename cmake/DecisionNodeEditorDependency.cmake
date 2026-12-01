@@ -1,4 +1,4 @@
-# The production graph canvas uses the private HoroGui adapter. Do not
+# The production graph canvas uses a private node-editor dependency. Do not
 # configure upstream examples, which fetch a different Dear ImGui package.
 set(HORO_IMGUI_NODE_EDITOR_REVISION "1e0e494f1a86885eb332ca518543108ccd88d13e")
 FetchContent_Declare(imgui_node_editor

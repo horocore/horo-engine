@@ -2,6 +2,8 @@
 #include "Horo/Scene/PrefabComponentProjection.h"
 #include "editor/document/RuntimeSceneConversion.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 
 #include <algorithm>
 #include <array>
@@ -219,7 +221,7 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::RefreshNavigationInspectorDefinitions */
     void EditorWorkspaceController::RefreshNavigationInspectorDefinitions() {
-        m_viewModel.navigationDefinitions.clear();
+        m_viewModel->navigationDefinitions.clear();
         if (!m_navigationSettings &&
             std::ranges::none_of(m_document.Objects(),
                                  [](const auto &object) {
@@ -233,7 +235,7 @@ namespace Horo::Editor {
             return;
         auto definitions = settings.Value()->Definitions();
         if (definitions.HasValue())
-            m_viewModel.navigationDefinitions.assign(definitions.Value().begin(), definitions.Value().end());
+            m_viewModel->navigationDefinitions.assign(definitions.Value().begin(), definitions.Value().end());
     }
 
     /** @copydoc EditorWorkspaceController::EnsureNavigationPrefabSchemas */
@@ -268,18 +270,18 @@ namespace Horo::Editor {
             return;
         const auto &request = *command.navigationPayload;
         const auto reject = [this](SceneTransactionFailure failure) {
-            m_viewModel.navigationEditError = MakeError(SceneTransactionError(failure)).message;
+            m_viewModel->navigationEditError = MakeError(SceneTransactionError(failure)).message;
         };
-        if (m_viewModel.sceneExternalConflict || m_playSession.IsActive() || !request.context.canEdit ||
+        if (m_viewModel->sceneExternalConflict || m_playSession.IsActive() || !request.context.canEdit ||
             request.context.cancellation.IsCancellationRequested()) {
             reject(SceneTransactionFailure::Unauthorized);
             return;
         }
         RefreshPhysicsInspectorPort();
         RefreshNavigationInspectorDefinitions();
-        if (!m_physicsTransactions || request.context.session != m_viewModel.physicsContext.session ||
+        if (!m_physicsTransactions || request.context.session != m_viewModel->physicsContext.session ||
             request.context.revision != m_document.Revision().value || request.context.state != m_document.State().value ||
-            !SameDefinitions(request.definitions, m_viewModel.navigationDefinitions)) {
+            !SameDefinitions(request.definitions, m_viewModel->navigationDefinitions)) {
             reject(SceneTransactionFailure::Stale);
             return;
         }
@@ -293,11 +295,11 @@ namespace Horo::Editor {
     /** @copydoc EditorWorkspaceController::ApplySceneNavigationInspector */
     void EditorWorkspaceController::ApplySceneNavigationInspector(const NavigationInspectorRequest &request) {
         const auto reject = [this](SceneTransactionFailure failure) {
-            m_viewModel.navigationEditError = MakeError(SceneTransactionError(failure)).message;
+            m_viewModel->navigationEditError = MakeError(SceneTransactionError(failure)).message;
         };
         if (const auto &selection = m_selection.Current();
             request.selectionRevision != selection.revision.value || request.objects != selection.objects ||
-            request.prefab != m_viewModel.prefabSelection || std::ranges::any_of(request.edits, [&](const auto &edit) {
+            request.prefab != m_viewModel->prefabSelection || std::ranges::any_of(request.edits, [&](const auto &edit) {
             return std::ranges::find(selection.objects, edit.object) == selection.objects.end();
         })) {
             reject(SceneTransactionFailure::Unauthorized);
@@ -305,12 +307,12 @@ namespace Horo::Editor {
         }
         auto snapshot = m_physicsTransactions->Snapshot();
         if (snapshot.HasError()) {
-            m_viewModel.navigationEditError = snapshot.ErrorValue().message;
+            m_viewModel->navigationEditError = snapshot.ErrorValue().message;
             return;
         }
-        auto prepared = PrepareNavigationInspectorEdits(snapshot.Value(), request.edits, m_viewModel.navigationDefinitions);
+        auto prepared = PrepareNavigationInspectorEdits(snapshot.Value(), request.edits, m_viewModel->navigationDefinitions);
         if (prepared.HasError()) {
-            m_viewModel.navigationEditError = prepared.ErrorValue().message;
+            m_viewModel->navigationEditError = prepared.ErrorValue().message;
             return;
         }
         SceneCommandResult event;
@@ -321,32 +323,32 @@ namespace Horo::Editor {
             event.object = event.affectedObjects.front();
         auto committed = m_physicsTransactions->Execute(request.context, prepared.Value());
         if (committed.HasError()) {
-            m_viewModel.navigationEditError = committed.ErrorValue().message;
+            m_viewModel->navigationEditError = committed.ErrorValue().message;
             return;
         }
         event.revision = {committed.Value().revision};
         event.state = {committed.Value().state};
         event.committed = committed.Value().committed;
-        m_viewModel.navigationEditError.clear();
+        m_viewModel->navigationEditError.clear();
         HandleDocumentCommandResult(Result<SceneCommandResult>::Success(std::move(event)), "Update navigation components");
     }
 
     /** @copydoc EditorWorkspaceController::ApplyPrefabNavigationInspector */
     void EditorWorkspaceController::ApplyPrefabNavigationInspector(const NavigationInspectorRequest &request) {
-        if (request.prefab != m_viewModel.prefabSelection || !request.prefab->member || !m_prefabSources || !m_prefabSourceCapture ||
-            !request.publication || request.publication != m_viewModel.prefabHierarchy || !request.publication->sources ||
-            m_viewModel.prefabHierarchyUnavailable || request.publication->publication != m_prefabPublication ||
+        if (request.prefab != m_viewModel->prefabSelection || !request.prefab->member || !m_prefabSources || !m_prefabSourceCapture ||
+            !request.publication || request.publication != m_viewModel->prefabHierarchy || !request.publication->sources ||
+            m_viewModel->prefabHierarchyUnavailable || request.publication->publication != m_prefabPublication ||
             m_prefabObservedDocumentEpoch != m_document.ReplacementEpoch() || request.edits.empty() || request.edits.size() > 5 ||
             m_assetRegistry.Revision() != m_prefabSources->resolver.RegistryRevision()) {
-            m_viewModel.navigationEditError = MakeError(SceneTransactionError(SceneTransactionFailure::Stale)).message;
+            m_viewModel->navigationEditError = MakeError(SceneTransactionError(SceneTransactionFailure::Stale)).message;
             return;
         }
         auto committed = CommitPrefabNavigationInspector(request);
         if (committed.HasError()) {
-            m_viewModel.navigationEditError = committed.ErrorValue().message;
+            m_viewModel->navigationEditError = committed.ErrorValue().message;
             return;
         }
-        m_viewModel.navigationEditError.clear();
+        m_viewModel->navigationEditError.clear();
         HandleDocumentCommandResult(committed, "Update Prefab navigation components");
     }
 
@@ -385,7 +387,7 @@ namespace Horo::Editor {
         if (overrides.HasError())
             return Return::Failure(overrides.ErrorValue());
         const PrefabValidationContext context{fresh.sources.resolver,     limits.Value(),
-                                              *m_navigationPrefabSchemas, m_viewModel.navigationDefinitions,
+                                              *m_navigationPrefabSchemas, m_viewModel->navigationDefinitions,
                                               m_previewSceneId,           m_triggerBinding};
         if (auto valid = ValidatePrefabCandidate(m_document.Snapshot(), command.Value(), std::move(overrides).Value(), context);
             valid.HasError())

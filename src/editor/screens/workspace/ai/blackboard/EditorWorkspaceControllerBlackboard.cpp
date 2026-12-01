@@ -1,4 +1,7 @@
 #include "../../docking/WorkspacePathText.h"
+
+#include "editor/screens/workspace/ai/blackboard/BlackboardWorkspaceDocument.h"
+#include "editor/screens/workspace/ai/decisions/DecisionGraphDocument.h"
 #include "../AuthoredAiSourceInventory.h"
 #include "Horo/Editor/ProjectMutation.h"
 #include "Horo/AI/DecisionPlanCodec.h"
@@ -10,6 +13,8 @@
 #include "Horo/Foundation/Platform.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 
 #include <algorithm>
 #include <array>
@@ -76,7 +81,7 @@ namespace Horo::Editor {
     void EditorWorkspaceController::PublishInitialBlackboard(const std::filesystem::path &destination,
                                                              const BlackboardCreationRequest &request, Assets::AssetId newId) {
         constexpr std::string_view Failed = "workspace.blackboard.create_failed";
-        auto &error = m_viewModel.contentBrowserOperationError;
+        auto &error = m_viewModel->contentBrowserOperationError;
         error = Failed;
         if (!newId.IsValid() || !AI::IsValidBlackboardDisplayName(request.keyName) || request.key.key.IsValid() ||
             (request.key.presence == AI::BlackboardKeyPresence::Required && !request.key.defaultValue))
@@ -125,7 +130,7 @@ namespace Horo::Editor {
     /** @copydoc EditorWorkspaceController::OpenEmbeddedBlackboardSource */
     void EditorWorkspaceController::OpenEmbeddedBlackboardSource(const SourceOpenResult &result) {
         const auto &opened = *result.document;
-        auto &host = m_viewModel.workspacePanelHost;
+        auto &host = m_viewModel->workspacePanelHost;
         if (FindBlackboardDocument(opened.identity.instance)) {
             static_cast<void>(host.FocusDocument(opened.identity.instance));
             return;
@@ -133,7 +138,7 @@ namespace Horo::Editor {
         const auto fail = [&](const char *key) {
             if (opened.disposition == DocumentOpenDisposition::Opened)
                 static_cast<void>(m_documentRegistry.Close(opened.identity.instance));
-            m_viewModel.contentBrowserOperationError = key;
+            m_viewModel->contentBrowserOperationError = key;
         };
         constexpr std::size_t MaximumOpenDocuments = 16;
         if (m_blackboardDocuments.size() >= MaximumOpenDocuments) {
@@ -151,7 +156,7 @@ namespace Horo::Editor {
             fail("workspace.blackboard.invalid");
             return;
         }
-        auto &views = m_viewModel.blackboardDocuments;
+        auto &views = m_viewModel->blackboardDocuments;
         const auto sameAsset = std::ranges::find_if(views, [&](const auto &entry) {
             return entry.snapshot.source->asset == snapshot.Value().source->asset;
         });
@@ -197,10 +202,10 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::RefreshBlackboardDocument */
     void EditorWorkspaceController::RefreshBlackboardDocument(BlackboardSchemaDocument &document, const Result<void> &result) {
-        const auto found = std::ranges::find_if(m_viewModel.blackboardDocuments, [&](const auto &entry) {
+        const auto found = std::ranges::find_if(m_viewModel->blackboardDocuments, [&](const auto &entry) {
             return entry.snapshot.document == document.Identity();
         });
-        if (found == m_viewModel.blackboardDocuments.end())
+        if (found == m_viewModel->blackboardDocuments.end())
             return;
         auto snapshot = document.Snapshot();
         if (snapshot.HasValue()) {
@@ -212,7 +217,7 @@ namespace Horo::Editor {
                 if (m_blackboardUsageWork && m_blackboardUsageWork->fence.instance == document.Identity().instance)
                     static_cast<void>(m_blackboardUsageWork->job.RequestCancel());
             }
-            static_cast<void>(m_viewModel.workspacePanelHost.SetDocumentDirty(document.Identity().instance, snapshot.Value().dirty));
+            static_cast<void>(m_viewModel->workspacePanelHost.SetDocumentDirty(document.Identity().instance, snapshot.Value().dirty));
             found->snapshot = std::move(snapshot).Value();
             found->referenceEditStaged = HasPendingBlackboardReferenceEdit(document.Identity().instance);
         }
@@ -227,7 +232,7 @@ namespace Horo::Editor {
             review->perceptionScope != Scope::RegisteredProjectSources || view.snapshot.dirty || view.snapshot.conflict ||
             view.reviewingUsages || m_blackboardReferenceGroup)
             return false;
-        const auto &documents = m_viewModel.decisionGraphDocuments;
+        const auto &documents = m_viewModel->decisionGraphDocuments;
         return std::ranges::all_of(review->decisionRetargets, [&](const auto &candidate) {
             const auto graph = std::ranges::find(documents, candidate.original.asset, &DecisionGraphWorkspaceDocument::asset);
             return graph != documents.end() && graph->editable && !graph->dirty && !graph->conflict &&
@@ -265,10 +270,10 @@ namespace Horo::Editor {
     /** @copydoc EditorWorkspaceController::ApplyBlackboardReferenceEdit */
     Result<void> EditorWorkspaceController::ApplyBlackboardReferenceEdit(const BlackboardWorkspaceRequest &request,
                                                                          BlackboardSchemaDocument &document) {
-        const auto view = std::ranges::find_if(m_viewModel.blackboardDocuments, [&](const auto &entry) {
+        const auto view = std::ranges::find_if(m_viewModel->blackboardDocuments, [&](const auto &entry) {
             return entry.snapshot.document.instance == request.fence.instance;
         });
-        if (!m_mutations || !m_mutableAssetRegistry || !request.expectedReview || view == m_viewModel.blackboardDocuments.end() ||
+        if (!m_mutations || !m_mutableAssetRegistry || !request.expectedReview || view == m_viewModel->blackboardDocuments.end() ||
             view->usageReview != request.expectedReview || view->snapshot.revision != request.fence.revision ||
             !CanApplyBlackboardReferenceEdit(*view) || m_nextBlackboardReferenceGroup == std::numeric_limits<std::uint64_t>::max())
             return Result<void>::Failure(MakeError(BlackboardDocumentErrors::StaleRevision));
@@ -299,7 +304,7 @@ namespace Horo::Editor {
         group.decisions.reserve(review.decisionRetargets.size());
         const auto registry = m_mutableAssetRegistry->Snapshot();
         for (const auto &candidate : review.decisionRetargets) {
-            auto &documents = m_viewModel.decisionGraphDocuments;
+            auto &documents = m_viewModel->decisionGraphDocuments;
             const auto graph = std::ranges::find(documents, candidate.original.asset, &DecisionGraphWorkspaceDocument::asset);
             const auto *record = registry.Find(candidate.original.asset);
             if (!record || graph == documents.end())
@@ -354,7 +359,7 @@ namespace Horo::Editor {
         std::vector<PreparedDecisionReference> decisions;
         decisions.reserve(entry.decisions.size());
         for (const auto instance : entry.decisions) {
-            auto &documents = m_viewModel.decisionGraphDocuments;
+            auto &documents = m_viewModel->decisionGraphDocuments;
             const auto graph = std::ranges::find_if(documents, [instance](const auto &candidate) {
                 return candidate.identity.instance == instance;
             });
@@ -391,7 +396,7 @@ namespace Horo::Editor {
             return Result<void>::Failure(currentSchema.ErrorValue());
         if (!currentSchema.Value().identity.exists || currentSchema.Value().identity.digest != group.review->selection.source)
             return Result<void>::Failure(MakeError(Assets::AssetSourceErrors::Conflict));
-        auto &documents = m_viewModel.decisionGraphDocuments;
+        auto &documents = m_viewModel->decisionGraphDocuments;
         // Every replacement key is already valid in the old saved schema. A successful write prefix is safe to retry.
         for (const auto instance : group.decisions) {
             const auto graph = std::ranges::find_if(documents, [instance](const auto &candidate) {
@@ -445,7 +450,7 @@ namespace Horo::Editor {
             document->RetireReferenceGroup(group->identity);
             RefreshBlackboardDocument(*document, Result<void>::Success());
         }
-        for (auto &document : m_viewModel.decisionGraphDocuments) {
+        for (auto &document : m_viewModel->decisionGraphDocuments) {
             const auto instance = document.identity.instance;
             if (std::ranges::find(group->decisions, instance) == group->decisions.end())
                 continue;
@@ -460,7 +465,7 @@ namespace Horo::Editor {
     bool EditorWorkspaceController::ProcessBlackboardDocumentCommand(const EditorWorkspaceViewCommandData &cmd) {
         if (cmd.command != EditorWorkspaceViewCommand::BlackboardDocument)
             return false;
-        if (!cmd.blackboard || m_viewModel.workspacePanelHost.ActiveDocument() != cmd.blackboard->fence.instance)
+        if (!cmd.blackboard || m_viewModel->workspacePanelHost.ActiveDocument() != cmd.blackboard->fence.instance)
             return true;
         const auto &request = *cmd.blackboard;
         auto *document = FindBlackboardDocument(request.fence.instance);
@@ -606,10 +611,10 @@ namespace Horo::Editor {
         m_blackboardUsageWork.emplace(
             BlackboardUsageWork{std::move(job).Value(), request.fence, std::move(result), std::move(preview), std::move(generation)});
         m_blackboardReviewGenerations.erase(request.fence.instance);
-        const auto view = std::ranges::find_if(m_viewModel.blackboardDocuments, [&](const auto &entry) {
+        const auto view = std::ranges::find_if(m_viewModel->blackboardDocuments, [&](const auto &entry) {
             return entry.snapshot.document.instance == request.fence.instance;
         });
-        if (view != m_viewModel.blackboardDocuments.end()) {
+        if (view != m_viewModel->blackboardDocuments.end()) {
             view->reviewingUsages = true;
             view->usageReview.reset();
             view->referencePreview.reset();
@@ -622,7 +627,7 @@ namespace Horo::Editor {
     void EditorWorkspaceController::UpdateBlackboardUsageReview() {
         const auto providerMetadata = m_gameplayRegistry ? m_gameplayRegistry->DecisionUsageMetadata() : nullptr;
         const auto registry = m_mutableAssetRegistry ? m_mutableAssetRegistry->Snapshot().Revision() : Assets::AssetRegistryRevision{};
-        for (auto &view : m_viewModel.blackboardDocuments) {
+        for (auto &view : m_viewModel->blackboardDocuments) {
             if (view.usageReview &&
                 (view.usageReview->registry != registry || !HasCurrentReviewAuthority(*view.usageReview, providerMetadata))) {
                 view.usageReview.reset();
@@ -639,10 +644,10 @@ namespace Horo::Editor {
             return;
         auto work = std::move(*m_blackboardUsageWork);
         m_blackboardUsageWork.reset();
-        const auto view = std::ranges::find_if(m_viewModel.blackboardDocuments, [&](const auto &entry) {
+        const auto view = std::ranges::find_if(m_viewModel->blackboardDocuments, [&](const auto &entry) {
             return entry.snapshot.document.instance == work.fence.instance;
         });
-        if (view == m_viewModel.blackboardDocuments.end())
+        if (view == m_viewModel->blackboardDocuments.end())
             return;
         view->reviewingUsages = false;
         if (view->snapshot.revision != work.fence.revision || job->state == JobState::Cancelled)
@@ -697,7 +702,7 @@ namespace Horo::Editor {
         }
         if (const auto cleared = ClearBlackboardRecovery(current.Value()); cleared.HasError())
             return Result<bool>::Failure(cleared.ErrorValue());
-        const auto closed = m_viewModel.workspacePanelHost.CloseDocument(fence.instance, WorkspaceDocumentClosePolicy::DiscardChanges);
+        const auto closed = m_viewModel->workspacePanelHost.CloseDocument(fence.instance, WorkspaceDocumentClosePolicy::DiscardChanges);
         if (closed.HasError())
             return Result<bool>::Failure(closed.ErrorValue());
         if (m_blackboardReferenceGroup && m_blackboardReferenceGroup->schema == fence.instance)
@@ -706,7 +711,7 @@ namespace Horo::Editor {
             static_cast<void>(m_blackboardUsageWork->job.RequestCancel());
         m_blackboardReviewGenerations.erase(fence.instance);
         m_blackboardRecovery.erase(fence.instance);
-        std::erase_if(m_viewModel.blackboardDocuments, [fence](const auto &entry) {
+        std::erase_if(m_viewModel->blackboardDocuments, [fence](const auto &entry) {
             return entry.snapshot.document.instance == fence.instance;
         });
         std::erase_if(m_blackboardDocuments, [document](const auto &owner) {

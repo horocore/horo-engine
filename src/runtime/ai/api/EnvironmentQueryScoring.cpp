@@ -1,6 +1,7 @@
 #include "Horo/AI/EnvironmentQueryScoring.h"
 
 #include "Horo/AI/AIErrors.h"
+#include "Horo/AI/EnvironmentQueryAuthoring.h"
 
 #include <algorithm>
 #include <bitset>
@@ -147,6 +148,12 @@ namespace Horo::AI {
         if (scored && (!std::isfinite(weight) || weight <= 0))
             return Result<double>::Failure(MakeError(AIErrors::EnvironmentQuerySchemaInvalid));
         return Result<double>::Success(weight);
+    }
+
+    /** @copydoc QueryDistanceScoreResponse::IsValid */
+    bool QueryDistanceScoreResponse::IsValid() const noexcept {
+        return curve < QueryScoreCurve::Count && direction < QueryScoreDirection::Count && std::isfinite(threshold) && threshold >= 0 &&
+               threshold <= 1 && (curve == QueryScoreCurve::Threshold || threshold == QueryDistanceScoreResponse{}.threshold);
     }
 
     /** @copydoc QueryScoringPlan::Capture */

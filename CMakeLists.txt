@@ -151,7 +151,7 @@ export(TARGETS HoroFoundation HoroFoundationCore HoroSecurityEnvelope HoroNetwor
 # opting in exports the reviewed private static-link closure, never repository-wide includes.
 set(HORO_GAMEPLAY_COMMON_SDK_TARGETS HoroSceneIdentity HoroAssetIdentity HoroAssetSourceTypes HoroAssetSourcePublication HoroAssetCatalog HoroAssetRuntime
     HoroAssetCore HoroAssets HoroAssetImporterCatalog HoroAssetCookCache HoroAssetPreviewContract
-    HoroRuntimeFrame HoroRuntime HoroSaveCanonicalData
+    HoroRuntimeFrame HoroRuntime HoroSaveCanonicalData HoroSaveCatalog
     HoroThirdPartyUfbx miniz utf8proc nlohmann_json)
 set(HORO_GAMEPLAY_PHYSICS_SDK_TARGETS HoroGameplayPhysicsIntegration HoroGameplayCharacterIntegration
     HoroPhysics HoroPhysicsCollision HoroPhysicsModel HoroPhysicsAuthoring)
@@ -176,6 +176,7 @@ set_target_properties(HoroAssetRuntime PROPERTIES EXPORT_NAME AssetRuntime)
 set_target_properties(HoroRuntime PROPERTIES EXPORT_NAME Runtime)
 set_target_properties(HoroRuntimeFrame PROPERTIES EXPORT_NAME RuntimeFrame)
 set_target_properties(HoroSaveCanonicalData PROPERTIES EXPORT_NAME SaveCanonicalData)
+set_target_properties(HoroSaveCatalog PROPERTIES EXPORT_NAME SaveCatalog)
 set_target_properties(HoroRuntimeConsole PROPERTIES EXPORT_NAME RuntimeConsole POSITION_INDEPENDENT_CODE ON)
 set_target_properties(HoroGameplayVfxIntegration PROPERTIES EXPORT_NAME GameplayVfxIntegration)
 set_target_properties(HoroVfxApi PROPERTIES EXPORT_NAME VfxApi)
@@ -196,7 +197,7 @@ foreach(target IN LISTS HORO_GAMEPLAY_PHYSICS_SDK_TARGETS HORO_GAMEPLAY_COMMON_S
 endforeach()
 # Native prefab gameplay fixtures link the Scene runtime closure into a module.
 # Keep this host-only link closure independent from the exported Physics SDK.
-foreach(target HoroPrefabRuntime HoroPrefab HoroRuntimeScene HoroRuntimeSceneCore HoroSceneModel HoroPrimitiveMesh HoroSceneAuthoring HoroAnimationApi
+foreach(target HoroPrefabRuntime HoroPrefab HoroRuntimeScene HoroRuntimeSceneService HoroRuntimeSceneCore HoroSceneModel HoroPrimitiveMesh HoroSceneAuthoring HoroAnimationApi
         HoroGameplayAiIntegration HoroAISceneIntegration
         HoroRuntimeUi HoroAudioApi HoroAudioSceneModel HoroVfxApi HoroAI HoroNavigationApi HoroRenderApi harfbuzz)
     get_target_property(target_type ${target} TYPE)
@@ -293,6 +294,22 @@ foreach(root HoroRuntimeUiCore HoroUiCanvasSourceHostInternal HoroUiInspectorInt
     endforeach()
 endforeach()
 
+if(TARGET HoroGui)
+    horo_collect_linked_targets(editor_gui_dependencies HoroGui)
+    if(HoroEditorServices IN_LIST editor_gui_dependencies)
+        message(FATAL_ERROR "HoroGui reaches the full EditorServices composition. Link the owning feature directly.")
+    endif()
+    foreach(root HoroGuiScreenHost HoroEditorAssetImportModal)
+        horo_collect_linked_targets(editor_screen_dependencies "${root}")
+        foreach(target HoroGui HoroEditorServices HoroEditorPlaySessionInternal HoroEditorPlaySaveRetirementInternal
+                HoroRuntime HoroRuntimeScene HoroRenderApi HoroEditorScreenProductAdaptersInternal)
+            if(target IN_LIST editor_screen_dependencies)
+                message(FATAL_ERROR "${root} reaches ${target}. Bind product services at application composition.")
+            endif()
+        endforeach()
+    endforeach()
+endif()
+
 horo_collect_linked_targets(language_tools_dependencies HoroEditorLanguageToolsInternal)
 foreach(target HoroEditorServices HoroGui HoroRenderApi HoroGameplayBuild HoroGameplayBuildInputs HoroPlatform HoroSecurity
         HoroGameplayRuntime HoroScriptModuleHost HoroLuaScriptModuleRuntime HoroJavaScriptModuleRuntime)
@@ -321,7 +338,8 @@ foreach(target HoroEditorCollisionSettings HoroEditorNativeAssetRegistrySource)
     horo_collect_linked_targets(collision_editor_dependencies "${target}")
     if(HoroEditorServices IN_LIST collision_editor_dependencies OR HoroGui IN_LIST collision_editor_dependencies
             OR HoroAssets IN_LIST collision_editor_dependencies OR HoroRenderApi IN_LIST collision_editor_dependencies
-            OR HoroRuntimeScene IN_LIST collision_editor_dependencies OR HoroRuntimeSceneCore IN_LIST collision_editor_dependencies
+            OR HoroRuntimeScene IN_LIST collision_editor_dependencies OR HoroRuntimeSceneService IN_LIST collision_editor_dependencies
+            OR HoroRuntimeSceneCore IN_LIST collision_editor_dependencies
             OR HoroSceneRuntimeConversion IN_LIST collision_editor_dependencies)
         message(FATAL_ERROR "${target} reaches Editor composition, asset cooking, the renderer, or scene runtime. Link the authoring contract.")
     endif()
@@ -330,15 +348,18 @@ endforeach()
 foreach(target HoroRuntimeSceneCore HoroAudioSceneExtraction HoroCameraRuntime HoroSceneRenderExtraction
         HoroAISceneIntegration HoroNavigationSceneIntegration)
     horo_collect_linked_targets(scene_core_dependencies "${target}")
-    if(HoroRuntime IN_LIST scene_core_dependencies OR HoroRuntimeScene IN_LIST scene_core_dependencies)
+    if(HoroRuntime IN_LIST scene_core_dependencies OR HoroRuntimeScene IN_LIST scene_core_dependencies
+            OR HoroRuntimeSceneService IN_LIST scene_core_dependencies)
         message(FATAL_ERROR "${target} reaches Save storage or Scene service publication.")
     endif()
 endforeach()
 
-foreach(target HoroRuntimeSceneDefinition HoroPrefabComponentProjection HoroEditorNavigationInspectorSessionInternal)
+foreach(target HoroRuntimeSceneDefinition HoroPrefabComponentProjection HoroPrefabSceneExpansion
+        HoroSceneRuntimeConversion HoroSceneCook HoroEditorNavigationInspectorSessionInternal)
     if(TARGET "${target}")
         horo_collect_linked_targets(scene_definition_dependencies "${target}")
-        foreach(runtime_target HoroRuntimeSceneCore HoroRuntimeScene HoroRuntime HoroRuntimeFrame HoroSaveCanonicalData HoroRenderSurface)
+        foreach(runtime_target HoroRuntimeSceneCore HoroRuntimeSceneService HoroRuntimeScene HoroRuntime HoroRuntimeFrame
+                HoroSaveCanonicalData HoroRenderSurface)
             if(runtime_target IN_LIST scene_definition_dependencies)
                 message(FATAL_ERROR "${target} reaches ${runtime_target}. Link Scene definition and authoring targets.")
             endif()
@@ -346,7 +367,14 @@ foreach(target HoroRuntimeSceneDefinition HoroPrefabComponentProjection HoroEdit
     endif()
 endforeach()
 
-foreach(target HoroVfxApi HoroRuntimeScene)
+foreach(target HoroRuntimeSceneService HoroPrefabRuntime HoroSceneCellPayload)
+    horo_collect_linked_targets(scene_service_dependencies "${target}")
+    if(HoroRuntimeScene IN_LIST scene_service_dependencies OR HoroRuntime IN_LIST scene_service_dependencies)
+        message(FATAL_ERROR "${target} reaches Save implementation. Link Save through the owning integration target.")
+    endif()
+endforeach()
+
+foreach(target HoroVfxApi HoroRuntimeSceneService HoroRuntimeScene)
     horo_collect_linked_targets(scene_render_dependencies "${target}")
     if(HoroRenderApi IN_LIST scene_render_dependencies)
         message(FATAL_ERROR "${target} reaches native backend contracts. Link the VFX scene data contract.")
@@ -361,7 +389,7 @@ foreach(target HoroShaderCompilation HoroShaderBuild HoroShaderHotReload)
 endforeach()
 
 # Runtime consumers may load cooked assets without compiling source importers.
-foreach(target HoroRuntimeUi HoroUiTemplateGraph HoroPhysics HoroWorldStreaming HoroRuntimeScene
+foreach(target HoroRuntimeUi HoroUiTemplateGraph HoroPhysics HoroWorldStreaming HoroRuntimeSceneService HoroRuntimeScene
         HoroNetworkRuntime HoroAnimationCookedAssets HoroGameplayVfxIntegration HoroNavigationAssetSceneIntegration
         HoroEditorRenderExtraction HoroNavigationContentAdmission)
     horo_collect_linked_targets(asset_dependencies "${target}")

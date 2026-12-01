@@ -1,3 +1,14 @@
 add_executable(HoroEditorHierarchyProjectionTests unit/editor/HierarchyProjectionTests.cpp)
 target_link_libraries(HoroEditorHierarchyProjectionTests PRIVATE HoroEditorHierarchyProjectionInternal)
 horo_register_catch_test(HoroEditorHierarchyProjectionTests LABELS "editor;headless;sonar-coverage")
+
+add_executable(HoroHierarchyEditSessionTests
+    unit/editor/HierarchyEditSessionTests.cpp unit/editor/PrefabHierarchyEditSessionTests.cpp support/AllocationProbe.cpp)
+target_include_directories(HoroHierarchyEditSessionTests PRIVATE "${PROJECT_SOURCE_DIR}/src/editor/screens/workspace/panels/hierarchy")
+target_link_libraries(HoroHierarchyEditSessionTests PRIVATE HoroEditorHierarchyProjectionInternal HoroEngine::InputPresentation)
+horo_register_catch_test(HoroHierarchyEditSessionTests LABELS "native;editor;headless;hierarchy")
+
+add_executable(HoroHierarchyPanelRenderTests unit/editor/HierarchyPanelRenderTests.cpp)
+target_link_libraries(HoroHierarchyPanelRenderTests PRIVATE HoroEditorHierarchyPresentationInternal HoroEditorGuiContext
+    HoroEngine::EditorDataBus HoroEngine::EditorSettings HoroEngine::EditorTheme HoroThirdParty::ImGui)
+horo_register_catch_test(HoroHierarchyPanelRenderTests LABELS "native;editor;headless;hierarchy")

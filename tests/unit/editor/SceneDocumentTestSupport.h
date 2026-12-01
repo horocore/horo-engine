@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "SceneDocumentCoreTestSupport.h"
 #include "editor/document/EditorViewportSceneExtractor.h"
 #include "editor/document/RuntimeSceneConversion.h"

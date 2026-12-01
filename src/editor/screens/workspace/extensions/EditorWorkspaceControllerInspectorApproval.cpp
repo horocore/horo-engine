@@ -1,5 +1,7 @@
 #include "Horo/Extensions/EditorInspectorHost.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "InspectorExtensionEdit.h"
 
 #include <algorithm>
 #include <limits>
@@ -104,8 +106,8 @@ namespace Horo::Editor {
         if (!contribution.context.IsUsable())
             return Denied();
         m_inspectorApprovals.swap(candidate);
-        m_viewModel.inspectorApprovals.swap(projection);
-        m_viewModel.inspectorApprovalRevision = ++m_inspectorApprovalRevision;
+        m_viewModel->inspectorApprovals.swap(projection);
+        m_viewModel->inspectorApprovalRevision = ++m_inspectorApprovalRevision;
         return Result<void>::Success();
     }
 }  // namespace Horo::Editor

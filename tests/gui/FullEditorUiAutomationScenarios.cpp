@@ -1,6 +1,7 @@
 #include "FullEditorUiTestActions.h"
 #include "FullEditorUiTestHost.h"
 #include "FullEditorUiTestSetups.h"
+#include "GlobalDockTabTestSupport.h"
 #include "Horo/Runtime/Scene/PrimitiveMesh.h"
 #include "editor/renderer/EditorViewportScene.h"
 
@@ -99,11 +100,12 @@ namespace {
 
     /** @brief Opens the Asset Browser creation menu in the project asset root. */
     void OpenAssetCreationMenu(ImGuiTestContext &ui) {
-        if (!ui.ItemExists("//**/Assets")) {
+        const auto assets = Tests::GlobalDockTabItemPath(Editor::GlobalDockTab::Assets);
+        if (!ui.ItemExists(assets.c_str())) {
             ui.ItemClick("//**/horo.global_dock/##ActivityItem");
             ui.Yield();
         }
-        ui.ItemClick("//**/Assets");
+        ui.ItemClick(assets.c_str());
         ImGuiTestItemInfo dock = ui.WindowInfo("//##DockBottom", ImGuiTestOpFlags_NoError);
         if (dock.Window == nullptr)
             dock = ui.WindowInfo("//##DockBottomLeft", ImGuiTestOpFlags_NoError);

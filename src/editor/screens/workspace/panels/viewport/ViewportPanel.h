@@ -1,21 +1,22 @@
 #pragma once
 
-#include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/IWorkspacePanel.h"
 #include "Horo/Extensions/EditorViewportHost.h"
-#include "sources/WorldSourceViewportTool.h"
-#include "editor/renderer/EditorViewportRenderer.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/panels/viewport/interaction/ViewportInteractionController.h"
 #include "navigation/NavigationOverlayLayer.h"
+#include "sources/WorldSourceViewportTool.h"
 
+#include <filesystem>
 #include <functional>
 #include <imgui.h>
+#include <memory>
 #include <optional>
 
 namespace Horo::Editor {
-    class TerrainViewportTool;
+    class IEditorViewportRenderer;
     class TerrainDocumentHost;
+    class TerrainViewportTool;
+    struct EditorViewportTextureView;
 
     class ViewportPanel final : public IWorkspacePanel {
     public:
@@ -46,14 +47,13 @@ namespace Horo::Editor {
             ImVec2 origin{};
             float width{0.0F};
             float height{0.0F};
-            float centerX{0.0F};
-            float horizon{0.0F};
-            float ground{0.0F};
         };
 
         /** @brief Withdraws an unavailable provider transaction through normal preview rollback. */
         [[nodiscard]] bool CancelUnavailableContribution(Extensions::EditorViewportTool tool, bool eligible,
                                                          EditorWorkspaceViewCommandData &command);
+        /** @brief Drains the current capture cancellation and routes any required document rollback. */
+        void ConsumePendingInteractionCancellation(EditorWorkspaceViewCommandData &command);
         /** @brief Prepares copied geometry and picks only when the host grants idle viewport input. */
         [[nodiscard]] Extensions::EditorViewportPick PrepareContributions(const ViewportSurfaceLayout &layout,
                                                                           Extensions::EditorViewportTool tool, bool editable, bool canPick);
@@ -87,8 +87,6 @@ namespace Horo::Editor {
                                            const EditorGuiContext &context);
         static void DrawViewportSurface(ImDrawList &drawList, const ViewportSurfaceLayout &layout,
                                         const EditorViewportTextureView &textureView, bool hasRenderedViewport);
-
-        static void DrawMissingRendererMessage(float centerX, float originY, float height, const EditorGuiContext &context);
 
         IEditorViewportRenderer *viewportRenderer_{nullptr};
         Input::InputRouter *inputRouter_{nullptr};

@@ -3,53 +3,112 @@
 /** @file EditorWorkspaceScreen.h
  * @brief Target-private workspace host composition, frame routing and leave lifecycle.
  */
-#include "EditorPlayXrHost.h"
+#include "EditorPlayState.h"
 #include "EditorWorkspaceView.h"
-#include "Horo/Application/NetworkDebugger.h"
 #include "Horo/Editor/DefaultScreenFactories.h"
-#include "Horo/Editor/EditorGuiContext.h"
-#include "Horo/Editor/EditorModalHost.h"
-#include "Horo/Editor/EditorServiceRegistry.h"
-#include "Horo/Editor/EditorSettingsService.h"
-#include "Horo/Editor/EditorSnackbarHost.h"
-#include "Horo/Editor/GuiScreenHost.h"
-#include "Horo/Editor/ProjectOpenService.h"
-#include "Horo/Editor/UiInspectorResources.h"
-#include "Horo/Editor/WorkspacePanelRegistry.h"
-#include "Horo/Editor/WorkspaceReadSources.h"
-#include "Horo/Foundation/BuildOutputStore.h"
-#include "Horo/Foundation/Logging/StructuredLogStore.h"
-#include "Horo/Foundation/OperationStore.h"
-#include "editor/document/EditorViewportSceneExtractor.h"
+#include "Horo/Editor/EditorSurfaceIdentity.h"
+#include "Horo/Editor/GuiScreen.h"
+#include "Horo/Editor/Localization/LocalizedGui.h"
+#include "Horo/Editor/PCGDocumentTypes.h"
+#include "Horo/Editor/PartitionedWorldWorkspace.h"
+#include "Horo/Editor/SourceDocumentTypes.h"
+#include "Horo/Editor/UiCanvasDocument.h"
+#include "Horo/Foundation/CancellationToken.h"
+#include "Horo/Gameplay/Behavior.h"
+#include "Horo/Runtime/Input.h"
+#include "ai/queries/EnvironmentQueryDocumentFence.h"
+#include "editor/core/document/EditorDocumentRevision.h"
+#include "editor/core/project_model/SceneObjectPreview.h"
 #include "editor/input/EditorInputActions.h"
-#include "editor/renderer/EditorGuiRenderer.h"
-#include "editor/renderer/EditorViewportRenderer.h"
-#include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/project_model/EditorSelectionModel.h"
+#include "editor/project_model/EditorViewportModel.h"
+#include "prefab/document/PrefabDocumentPresentation.h"
 
 #include <array>
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
+
+namespace Horo {
+    class DurableFileSystem;
+    class IBuildOutputQuery;
+    class IOperationControl;
+    class IOperationQuery;
+}  // namespace Horo
+
+namespace Horo::AI {
+    class DecisionAssetValidationReport;
+}  // namespace Horo::AI
 
 namespace Horo::Application {
     class GameplayBuildService;
     class GameplayTestService;
-}
+    class INetworkDebuggerControl;
+    class INetworkDebuggerQuery;
+    class PlatformServicesProjectSourceSnapshot;
+    class ProjectCollisionSettings;
+}  // namespace Horo::Application
+
+namespace Horo::Assets {
+    class AssetImporterCatalogSnapshot;
+    class AssetRegistry;
+}  // namespace Horo::Assets
+
+namespace Horo::Log {
+    class IStructuredLogQuery;
+}  // namespace Horo::Log
+
+namespace Horo::Platform {
+    class IProjectReadFiles;
+}  // namespace Horo::Platform
 
 namespace Horo::PlatformServices {
     class IPlatformDiagnostics;
-}
+}  // namespace Horo::PlatformServices
+
+namespace Horo::Runtime {
+    class RuntimeSceneService;
+}  // namespace Horo::Runtime
 
 namespace Horo::Editor {
     struct AgentEditorDiagnosticsSnapshot;
+    struct CollisionActivationEvidence;
+    struct CollisionInventoryEvidence;
+    struct EditorGuiContext;
+    class EditorModalHost;
+    struct EditorPreviewCollisionReceiptSource;
+    class EditorServiceRegistry;
+    class EditorSettingsService;
+    class EditorSnackbarHost;
+    class EditorStatusItemRegistry;
+    class EditorViewportSceneState;
+    class EditorWorkspaceController;
+    struct EditorWorkspaceDependencies;
+    struct EditorWorkspaceViewCommandData;
+    struct EditorXrInputPlayerSelection;
+    enum class GameplayBehaviorKind;
+    class GuiScreenHost;
+    class IEditorGuiRenderer;
+    class IEditorPlayXrHost;
+    class IEditorViewportRenderer;
     class IEditorWorkspaceCommandHost;
     class IXRSimulatorArtifacts;
+    struct PCGEditorCatalog;
+    struct PCGPreviewInputs;
+    struct PrefabApplyRecoveryCandidate;
+    class ProjectMutationCoordinator;
+    class ProjectOpenService;
+    class UiInspectorResources;
+    class WorkspacePanelRegistry;
+    struct WorkspaceReadSources;
     class XRSimulatorModel;
-}
+}  // namespace Horo::Editor
 
 namespace Horo::Editor::WorkspaceScreenDetail {
     class PlatformProjectSettingsOwner;
@@ -246,10 +305,6 @@ namespace Horo::Editor::WorkspaceScreenDetail {
         void ReconcileEditorDiagnostics();
         /** @brief Revokes this workspace's captured Problems evidence before teardown. */
         void RevokeEditorDiagnostics() noexcept;
-        /** @brief Owns the project path and application closure across asynchronous Play preparation. */
-        EditorPlaySceneFactory BindPlayFactory(const std::filesystem::path &projectRoot) const;
-        /** @brief Binds the explicit authoring stage capability to this authorized project. */
-        EditorPlaySceneFactory BindPrefabStageFactory(const std::filesystem::path &projectRoot) const;
         /** @brief Creates the controller under the uncommitted project activation lease. */
         Result<void> InitializeController(const std::filesystem::path &projectRoot);
         /** @brief Binds admitted read and preview owners to the controller's borrowed host services. */

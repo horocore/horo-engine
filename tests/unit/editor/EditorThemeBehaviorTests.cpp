@@ -1,7 +1,7 @@
 #include "Horo/Editor/EditorDataBus.h"
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Foundation/JobSystem.h"
-#include "helpers/editor_ui/HeadlessEditorGuiFixture.h"
+#include "helpers/editor_ui/HeadlessImGuiFixture.h"
 #include "support/OwnedTestDirectory.h"
 
 #include <catch2/catch_test_macros.hpp>

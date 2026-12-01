@@ -65,9 +65,13 @@ class PrefabHierarchyCiTests(unittest.TestCase):
         for platform in ("ci-linux-debug", "ci-macos-debug"):
             self.assertEqual(configure[platform]["inherits"], "ci-native-debug")
         source = (ROOT / "tests/CMakeLists.txt").read_text(encoding="utf-8")
-        for name in ("EditorWorkspaceControllerPrefabTests.cpp", "PrefabHierarchyEditSessionTests.cpp",
-                     "PrefabHierarchyPanelRenderTests.cpp", "AssetSelectedCapturePublicContract.cpp"):
+        for name in ("EditorWorkspaceControllerPrefabTests.cpp", "PrefabHierarchyPanelRenderTests.cpp",
+                     "AssetSelectedCapturePublicContract.cpp"):
             self.assertIn(name, source)
+        self.assertIn("include(cmake/HoroEditorHierarchyProjectionTests.cmake)", source)
+        hierarchy = (ROOT / "tests/cmake/HoroEditorHierarchyProjectionTests.cmake").read_text(encoding="utf-8")
+        session_sources = hierarchy.split("add_executable(HoroHierarchyEditSessionTests", 1)[1].split(")", 1)[0].split()
+        self.assertEqual(session_sources.count("unit/editor/PrefabHierarchyEditSessionTests.cpp"), 1)
         module = (ROOT / "tests/fixtures/gameplay_physics_sdk/PhysicsModule.cpp").read_text(encoding="utf-8")
         self.assertIn("Assets::AssetCookInputSnapshot::CaptureSelected", module)
 

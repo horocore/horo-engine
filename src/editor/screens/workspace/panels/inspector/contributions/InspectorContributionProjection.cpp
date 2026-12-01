@@ -4,6 +4,7 @@
 #include "editor/screens/workspace/extensions/InspectorProviderApproval.h"
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <limits>
 #include <type_traits>
@@ -103,6 +104,7 @@ namespace Horo::Editor {
     bool InspectorContributionView::CaptureValues(Entry &entry, const Gameplay::BehaviorDescriptor &descriptor,
                                                   const Gameplay::BehaviorComponent &behavior,
                                                   const InspectorContributionSnapshot &snapshot) const {
+        auto &presentation = entry.presentation;
         for (const auto &field : entry.contribution.definition->fields) {
             const auto declared = std::ranges::find(descriptor.fields, field.field, &Gameplay::BehaviorFieldDescriptor::name);
             const auto source = std::ranges::find(behavior.fields, field.field, &Gameplay::BehaviorField::name);
@@ -112,22 +114,27 @@ namespace Horo::Editor {
             const auto value = Scalar(source->value);
             if (!value || ValidateEditorInspectorValue(field, *value).HasError())
                 return false;
-            const auto node = std::ranges::find_if(entry.form.nodes, [&](const auto &candidate) {
+            const auto node = std::ranges::find_if(presentation.form.nodes, [&](const auto &candidate) {
                 return EditorUiNodeBaseOf(candidate).id == field.node;
             });
-            if (node == entry.form.nodes.end())
+            if (node == presentation.form.nodes.end())
                 return false;
-            const auto index = static_cast<std::size_t>(node - entry.form.nodes.begin());
+            const auto index = static_cast<std::size_t>(node - presentation.form.nodes.begin());
             if (entry.targets.size() == 1) {
-                if (!Install(*node, *value, entry.buffers[index]))
+                if (!Install(*node, *value, presentation.buffers[index]))
                     return false;
+                presentation.fields[index] = {
+                    .bound = true,
+                    .editable = CanEditEditorInspectorField(*entry.contribution.definition, field),
+                };
             } else {
                 const auto &first = entry.targets.front();
                 const auto firstObject = std::ranges::find(snapshot.objects, first.object, &SceneObject::id);
                 const auto firstBehavior =
                     std::ranges::find(firstObject->components.behaviors, first.attachment, &Gameplay::BehaviorComponent::instanceId);
                 const auto firstField = std::ranges::find(firstBehavior->fields, field.field, &Gameplay::BehaviorField::name);
-                entry.mixed[index] = entry.mixed[index] || firstField->value != source->value;
+                auto &mixed = presentation.fields[index].mixed;
+                mixed = mixed || firstField->value != source->value;
             }
         }
         return true;
@@ -144,7 +151,7 @@ namespace Horo::Editor {
         Entry entry{.contribution = contribution,
                     .behavior = descriptor.typeId,
                     .schemaVersion = descriptor.schemaVersion,
-                    .form = contribution.definition->form,
+                    .presentation = {.form = contribution.definition->form},
                     .enabled = true};
         for (const auto id : selection) {
             const auto object = std::ranges::find(snapshot.objects, id, &SceneObject::id);
@@ -168,10 +175,10 @@ namespace Horo::Editor {
                    approval.behaviorRegistryRevision == snapshot.behaviorRegistryRevision &&
                    approval.declaration == contribution.definition && approval.fields == entry.covered;
         });
-        for (std::size_t index = 0; index < entry.form.nodes.size(); ++index) {
-            const auto &base = EditorUiNodeBaseOf(entry.form.nodes[index]);
+        for (std::size_t index = 0; index < entry.presentation.form.nodes.size(); ++index) {
+            const auto &base = EditorUiNodeBaseOf(entry.presentation.form.nodes[index]);
             if (base.custom && base.custom->widget == EditorUiCustomWidget::ScalarDial)
-                entry.scalars.emplace_back(index, EditorUiScalarState{});
+                entry.presentation.scalars.emplace_back(index, EditorUiScalarState{});
         }
         return entry;
     }

@@ -24,6 +24,12 @@ with the separate review application and screen routing.
 review overlay checks with the production adapter.
 `HoroSourceEditorWorkspaceTests` covers the full workspace host integration.
 
+`HoroEditorSourceNavigationInternal` opens or focuses embedded project text
+through the current source and workspace tab owners. It validates the requested
+range against the exact document revision and checks cancellation before the
+workspace publishes its tab. `HoroMcpEditorSourceTests` exercises this navigation
+with the MCP registry in a headless build.
+
 `Publish` accepts an immutable authoritative source lease. `Draw`
 returns an owning, revision-fenced replacement or history intent; the controller
 applies it through the source owner and publishes the resulting snapshot.
@@ -48,8 +54,11 @@ Zep is pinned to `7aa7ed940d5c889dc6b27a2529a740c0bb2ad6af`. The dependency is
 GUI-only; its upstream top-level CMake is not executed, avoiding ambient test,
 toolchain, installation and compiler-setting changes. The source list is explicit
 and its reviewed license is installed with the application notices. Zep remains a
-private GUI implementation dependency. The adapter's only production caller is
-the workspace source-document presentation in `EditorWorkspaceViewSequence.cpp`.
+private GUI implementation dependency. `HoroEditorSourceDocumentViewInternal`
+draws the source toolbar, exact language results and editor against a borrowed
+frame. The workspace selects the active tab and routes the resulting typed
+action. The isolated `editor-source-widget` profile builds and tests the source
+view with the production adapter.
 
 Zep requires LF text. The adapter keeps an LF presentation mirror and omits a
 leading BOM from that mirror, while all external ranges and edits use original

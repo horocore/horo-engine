@@ -1,12 +1,16 @@
 #include "../blackboard/BlackboardScalarInput.h"
+
+#include "editor/screens/workspace/ai/blackboard/BlackboardWorkspaceDocument.h"
+#include "editor/screens/workspace/ai/decisions/DecisionGraphDocument.h"
 #include "editor/screens/workspace/commands/WorkspaceAiDocumentCommands.h"
 #include "Horo/Application/DecisionAssetCookHost.h"
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "editor/screens/workspace/EditorWorkspaceView.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/ai/AuthoredAiSourceInventory.h"
 #include "panels/DecisionTaskPalette.h"
-#include "panels/DecisionTaskPropertiesView.h"
 #include "panels/UtilityGraphAuthoring.h"
 
 #include <algorithm>
@@ -241,18 +245,14 @@ namespace Horo::Editor {
         static_cast<void>(
             Ui::ComboControl("##UtilityAuthoringOption", &optionIndex, static_cast<int>(source.options.size()), options, fonts));
         const auto &selected = source.options[static_cast<std::size_t>(optionIndex)];
-        DrawDecisionTaskProperties(selected.properties, m_context);
-        const DecisionTaskPropertyBinding binding{selected.option.id, selected.provider.type, selected.provider.descriptorVersion,
-                                                  selected.properties};
-        if (auto edit = DrawDecisionTaskPropertyEditor(viewModel, document, binding, m_utilityTaskPropertyDraft, outCommand)) {
+        bool propertyInputOwned = outCommand.sourceTextInputOwned;
+        if (auto edit = m_decisionGraphAuthoring.DrawUtilityTaskProperties(
+                {document.identity.instance, document.revision}, selected,
+                {viewModel.behaviorTreeTaskChoices, viewModel.availableBehaviorsRevision}, propertyInputOwned)) {
             outCommand = {.command = EditorWorkspaceViewCommand::EditDecisionUtilityGraph,
-                          .utilityGraphEdit = UtilityGraphEditRequest{.instance = document.identity.instance,
-                                                                      .revision = document.revision,
-                                                                      .operation = UtilityGraphEditOperation::SetTaskProperty,
-                                                                      .option = selected.option.id,
-                                                                      .task = edit->task,
-                                                                      .property = std::move(edit->property)}};
+                          .utilityGraphEdit = std::move(edit)};
         }
+        outCommand.sourceTextInputOwned = propertyInputOwned;
         const auto &option = selected.option;
         const auto resetScore = [&] {
             draft.score = draft.row ? option.considerations[*draft.row] : AI::UtilityConsideration{};
@@ -306,7 +306,7 @@ namespace Horo::Editor {
         if (button("workspace.decision_graph.edit_utility_delete_score", draft.row.has_value() && option.considerations.size() > 1))
             submit(DeleteConsideration);
 
-        const auto *schema = FindSavedDecisionSchema(viewModel, *document.graph);
+        const auto *schema = FindSavedDecisionSchema(viewModel.blackboardDocuments, *document.graph);
         if (!schema) {
             Ui::WrappedText(ImGui::GetContentRegionAvail().x, text("workspace.decision_graph.open_scoring_schema"), Theme::Muted(), fonts);
             return;
@@ -343,13 +343,15 @@ namespace Horo::Editor {
             submit(AddConsideration, score);
         }
 
+        bool textInputOwned = outCommand.sourceTextInputOwned;
         const auto *task = DrawDecisionTaskPalette({viewModel.decisionTaskPaletteChoices, viewModel.availableBehaviorsRevision,
                                                     viewModel.decisionProviderMetadata.get(), schema->schema.get(), false},
-                                                   draft.palette, m_context, outCommand);
+                                                   draft.palette, m_context, textInputOwned);
         if (button("workspace.decision_graph.edit_utility_add_option",
                    task && score && priority && compensation && source.options.size() < AI::UtilitySelector::MaximumOptions)) {
             submit(AddOption, score,
                    DecisionTaskSelection{task->type, task->provider, task->version, viewModel.availableBehaviorsRevision});
         }
+        outCommand.sourceTextInputOwned = outCommand.sourceTextInputOwned || textInputOwned;
     }
 }  // namespace Horo::Editor

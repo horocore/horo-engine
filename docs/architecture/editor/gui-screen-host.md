@@ -68,6 +68,28 @@ both status-bar drawing and its height reservation for that route; returning to
 another route restores the bar. See
 [Editor Status Bar](./editor-status-bar.md).
 
+## Build Boundary
+
+`HoroEngine::GuiScreenHost` owns route, shell and fixed-dispatch implementation
+and the staged `GuiScreen.h`, `GuiScreenHost.h` and `ScreenRegistry.h` contracts.
+Its standalone lifecycle tests use the real `RuntimeFrame` scheduler. The
+executable supplies native gameplay, Play and Save through product adapters.
+`HoroGui` links the shell and the particular feature targets the workspace uses.
+The executable keeps the full service composition at its application boundary.
+
+Product callers constructing `GuiScreenHostComposition` now supply an optional
+owner-thread retirement adapter and the XR Setup modal factory. The desktop
+editor and full UI fixture compose `HoroEditorScreenProductAdaptersInternal`.
+The retirement adapter borrows the exact Play Save owner, shares the existing
+native retirement queue with the workspace, and survives through the last screen
+shutdown. The native callback retirement test links that adapter separately.
+
+Callers register terrain authoring factories before `Start` with the screen
+service registry and retain the factories through host shutdown. The desktop
+supplies its package-backed importer composer as a borrowed shell function.
+Workspace package access retains package-session and decision-node operations.
+Standalone shell callers can leave the optional product ports unset.
+
 ## Screen Registration and Service Provisioning (Registry Architecture)
 
 To avoid compiling every concrete screen header inside a single application

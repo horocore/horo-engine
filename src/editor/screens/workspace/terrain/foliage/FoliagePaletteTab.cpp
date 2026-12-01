@@ -1,6 +1,7 @@
 #include "FoliagePaletteTab.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 
+#include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"

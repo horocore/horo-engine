@@ -32,7 +32,7 @@ add_library(HoroMcpSession STATIC
 )
 add_library(HoroEngine::McpSession ALIAS HoroMcpSession)
 target_compile_features(HoroMcpSession PUBLIC cxx_std_20)
-target_link_libraries(HoroMcpSession PUBLIC HoroEngine::Foundation HoroEngine::SecureMemory nlohmann_json::nlohmann_json)
+target_link_libraries(HoroMcpSession PUBLIC HoroEngine::FoundationCore HoroEngine::SecureMemory nlohmann_json::nlohmann_json)
 
 add_library(HoroMcpRegistry STATIC mcp/McpToolRegistry.cpp)
 add_library(HoroEngine::McpRegistry ALIAS HoroMcpRegistry)

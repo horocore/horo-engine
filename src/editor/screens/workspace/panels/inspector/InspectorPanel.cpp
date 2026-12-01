@@ -4,13 +4,16 @@
 
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Editor/EditorUiComponents.h"
+#include "Horo/Editor/GuiLiveReload.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "Horo/Editor/WorkspacePanelContext.h"
 #include "editor/core/document/SceneDocumentValidation.h"
 #include "contributions/InspectorContributionView.h"
 #include "add_component/AddComponentMenu.h"
+#include "component_fields/InspectorComponentWidgets.h"
 #include "editor/screens/workspace/docking/DefaultWorkspacePanelFactories.h"
 #include "editor/screens/workspace/panels/inspector/InspectorPanelInternal.h"
+#include "navigation/NavigationInspectorView.h"
 
 #include <algorithm>
 #include <array>
@@ -42,12 +45,109 @@ namespace Horo::Editor {
     }
 
     namespace {
+        /** @brief Translates detached edit actions into the workspace's existing dispatch contract. */
+        struct WorkspaceEditCommand {
+            using Command = EditorWorkspaceViewCommand;
+
+            EditorWorkspaceViewCommandData operator()(std::monostate) const {
+                return {};
+            }
+
+            EditorWorkspaceViewCommandData operator()(InspectorActions::RenameObject &&action) const {
+                return {.command = Command::UpdateObjectName, .objectPayload = action.object, .stringPayload = std::move(action.name)};
+            }
+
+            EditorWorkspaceViewCommandData operator()(InspectorActions::PreviewTransform &&action) const {
+                return {.command = Command::PreviewObjectTransform, .transformUpdates = std::move(action.updates)};
+            }
+
+            EditorWorkspaceViewCommandData operator()(InspectorActions::CommitTransform &&action) const {
+                return {.command = Command::CommitObjectTransform, .transformUpdates = std::move(action.updates)};
+            }
+
+            EditorWorkspaceViewCommandData operator()(const InspectorActions::CancelTransformPreview &action) const {
+                return {.command = Command::CancelObjectTransformPreview, .objectPayload = action.object};
+            }
+
+            EditorWorkspaceViewCommandData operator()(const InspectorActions::PreviewLight &action) const {
+                return {.command = Command::PreviewLightComponent, .objectPayload = action.object, .lightPayload = action.value};
+            }
+
+            EditorWorkspaceViewCommandData operator()(const InspectorActions::CancelLightPreview &action) const {
+                return {.command = Command::CancelLightComponentPreview, .objectPayload = action.object};
+            }
+
+            EditorWorkspaceViewCommandData operator()(const InspectorActions::UpdateCamera &action) const {
+                return {.command = Command::UpdateCameraComponent, .objectPayload = action.object, .cameraPayload = action.value};
+            }
+
+            EditorWorkspaceViewCommandData operator()(const InspectorActions::UpdateLight &action) const {
+                return {.command = Command::UpdateLightComponent, .objectPayload = action.object, .lightPayload = action.value};
+            }
+
+            EditorWorkspaceViewCommandData operator()(const InspectorActions::UpdateTriggerVolume &action) const {
+                return {.command = Command::UpdateTriggerVolumeComponent,
+                        .objectPayload = action.object,
+                        .triggerVolumePayload = action.value};
+            }
+
+            EditorWorkspaceViewCommandData operator()(InspectorActions::UpdateAudioSource &&action) const {
+                return {.command = Command::UpdateAudioSourceComponent,
+                        .objectPayload = action.object,
+                        .audioSourcePayload = std::move(action.value)};
+            }
+
+            EditorWorkspaceViewCommandData operator()(const InspectorActions::UpdateAudioListener &action) const {
+                return {.command = Command::UpdateAudioListenerComponent,
+                        .objectPayload = action.object,
+                        .audioListenerPayload = action.value};
+            }
+
+            EditorWorkspaceViewCommandData operator()(const InspectorActions::UpdateCharacter &action) const {
+                return {.command = Command::UpdateCharacterComponent, .objectPayload = action.object, .characterPayload = action.value};
+            }
+        };
+
         /** @brief Resolves the selected object without exposing iterator details to the panel flow. */
         [[nodiscard]] const SceneObject *FindSelectedObject(const EditorWorkspaceViewModel &viewModel) noexcept {
             if (!viewModel.primarySelection.has_value())
                 return nullptr;
             const auto selected = std::ranges::find(viewModel.objects, *viewModel.primarySelection, &SceneObject::id);
             return selected == viewModel.objects.end() ? nullptr : std::to_address(selected);
+        }
+
+        /** @brief Maps a typed preview failure to localized copy. */
+        const char *PreviewFailureMessage(const Error &error) {
+            const auto &code = error.code.Value();
+            if (code == GuiLive::HostSymbol<&AudioComponentPreviewErrors::MissingAsset>().code.Value())
+                return "workspace.inspector.audio.asset_missing";
+            if (code == GuiLive::HostSymbol<&AudioComponentPreviewErrors::MissingListener>().code.Value())
+                return "workspace.inspector.audio.listener_missing";
+            if (code == GuiLive::HostSymbol<&AudioComponentPreviewErrors::MissingBus>().code.Value())
+                return "workspace.inspector.audio.bus_missing";
+            if (code == GuiLive::HostSymbol<&AudioComponentPreviewErrors::ProviderUnavailable>().code.Value())
+                return "workspace.inspector.audio.provider_missing";
+            if (code == GuiLive::HostSymbol<&AudioComponentPreviewErrors::Busy>().code.Value())
+                return "workspace.inspector.audio.busy";
+            if (code == GuiLive::HostSymbol<&AudioComponentPreviewErrors::Stale>().code.Value())
+                return "workspace.inspector.audio.stale";
+            return "workspace.inspector.audio.preview_failed";
+        }
+
+        /** @brief Maps frontend progress to read-only Inspector feedback. */
+        const char *PreviewPhaseMessage(const Audio::AudioFrontendPhase phase) {
+            using enum Audio::AudioFrontendPhase;
+            switch (phase) {
+                case Active:
+                    return "workspace.inspector.audio.preview_active";
+                case Closed:
+                    return "workspace.inspector.audio.preview_closed";
+                case Closing:
+                case Retained:
+                    return "workspace.inspector.audio.preview_closing";
+                default:
+                    return "workspace.inspector.audio.preview_opening";
+            }
         }
 
         /** @brief Draws the object options trigger and dispatches its contextual commands. */
@@ -178,10 +278,10 @@ namespace Horo::Editor {
             selectedObjects = fallbackSelection;
         }
         if (vm.prefabSelection) {
-            AdoptCommand(cmd, m_editSession.Clear());
+            AdoptEditAction(cmd, m_editSession.Clear());
             m_nameInputContext.Reset();
             DrawPrefabSelection(vm, cmd, ctx);
-            DrawNavigationInspector(m_navigationSession, vm, cmd, ctx);
+            DrawNavigationInspector(vm, cmd, ctx);
         } else if (!selectedObjects.empty() && FindSelectedObject(vm) != nullptr) {
             DrawSelection(vm, selectedObjects, cmd, ctx);
             if (selectedObjects.size() == 1) {
@@ -206,8 +306,8 @@ namespace Horo::Editor {
                                               m_inputRouter->IsContextActive(*m_workspaceInputContext));
             m_contributions->Synchronize(viewModel, selectedObjects);
         }
-        AdoptCommand(command, m_editSession.BeginSelection(viewModel.objects, selectedObjects, viewModel.primarySelection,
-                                                           viewModel.documentRevision));
+        AdoptEditAction(command, m_editSession.BeginSelection(viewModel.objects, selectedObjects, viewModel.primarySelection,
+                                                              viewModel.documentRevision));
         const SceneObject *primaryObject = FindSelectedObject(viewModel);
         if (primaryObject == nullptr)
             return;
@@ -231,11 +331,114 @@ namespace Horo::Editor {
                                        InspectorPanel::kTextScope.Text(context.localization, "inspector.transform_invalid"),
                                        context.theme.fonts, 8.0F);
 
-        DrawNavigationInspector(m_navigationSession, viewModel, command, context);
+        DrawNavigationInspector(viewModel, command, context);
         if (m_editSession.Draft().selectedObjectCount == 1)
             DrawComponentEditors(*primaryObject, viewModel, command, context);
         else if (m_contributions)
-            m_contributions->DrawMulti(viewModel, command, context);
+            m_contributions->DrawMulti(command, context);
+    }
+
+    void InspectorPanel::DrawComponentEditors(const SceneObject &object, const EditorWorkspaceViewModel &viewModel,
+                                              EditorWorkspaceViewCommandData &command, const EditorGuiContext &context) {
+        namespace Widgets = InspectorComponentWidgets;
+        InspectorObjectDraft &draft = m_editSession.Draft();
+        if (object.components.camera.has_value()) {
+            const InspectorCameraEdit cameraEdit = Widgets::DrawCamera(draft.camera, context);
+            ApplyCameraEdit(cameraEdit, object, command);
+            DrawValidationMessageIfInvalid(m_editSession.IsCameraValid(),
+                                           InspectorPanel::kTextScope.Text(context.localization, "inspector.camera_invalid"),
+                                           context.theme.fonts, 8.0F);
+        }
+        if (object.components.light.has_value()) {
+            const InspectorLightEdit lightEdit = Widgets::DrawLight(draft.light, context);
+            ApplyLightEdit(lightEdit, object, command);
+            DrawValidationMessageIfInvalid(m_editSession.IsLightValid(),
+                                           InspectorPanel::kTextScope.Text(context.localization, "inspector.light_invalid"),
+                                           context.theme.fonts, 8.0F);
+        }
+        if (object.components.triggerVolume.has_value()) {
+            const InspectorTriggerVolumeEdit triggerEdit = Widgets::DrawTriggerVolume(draft.triggerVolume, context);
+            ApplyTriggerVolumeEdit(triggerEdit, object, command);
+        }
+        if (object.components.audioSource.has_value()) {
+            const InspectorAudioSourceEdit audioEdit = Widgets::DrawAudioSource(draft.audioSource, draft.audioSoundIdentity, context);
+            ApplyAudioSourceEdit(audioEdit, object, command);
+            DrawAudioPreview(object, viewModel, command, context);
+            DrawValidationMessageIfInvalid(m_editSession.IsAudioSourceValid(),
+                                           InspectorPanel::kTextScope.Text(context.localization, "inspector.audio_source_invalid"),
+                                           context.theme.fonts, 8.0F);
+        }
+        if (object.components.characterController) {
+            if (const auto edit = Widgets::DrawCharacter(draft.characterController, draft.characterBindings, context);
+                !TryAdoptComponentRemoval(edit.removeRequested, object, command, ComponentType::CharacterController))
+                AdoptEditAction(command,
+                                m_editSession.ApplyCharacterEdit(edit, object, command.command == EditorWorkspaceViewCommand::None));
+            DrawValidationMessageIfInvalid(m_editSession.IsCharacterValid(),
+                                           InspectorPanel::kTextScope.Text(context.localization, "inspector.character.invalid"),
+                                           context.theme.fonts, 8.0F);
+        }
+        if (object.components.audioListener.has_value()) {
+            const InspectorAudioListenerEdit audioEdit = Widgets::DrawAudioListener(draft.audioListener, context);
+            ApplyAudioListenerEdit(audioEdit, object, command);
+            DrawValidationMessageIfInvalid(m_editSession.IsAudioListenerValid(),
+                                           InspectorPanel::kTextScope.Text(context.localization, "inspector.audio_listener_invalid"),
+                                           context.theme.fonts, 8.0F);
+        }
+        DrawPhysicsInspector(object, viewModel, command, context);
+        DrawBehaviors(object, viewModel, command, context);
+    }
+
+    /** @copydoc InspectorPanel::DrawAudioPreview */
+    void InspectorPanel::DrawAudioPreview(const SceneObject &object, const EditorWorkspaceViewModel &model,
+                                          EditorWorkspaceViewCommandData &command, const EditorGuiContext &context) {
+        namespace Widgets = InspectorComponentWidgets;
+        const bool cleanDraft = m_editSession.Draft().audioSource == object.components.audioSource;
+        const bool canSubmit = command.command == EditorWorkspaceViewCommand::None;
+        Widgets::AudioPreviewView preview{
+            .canStart = canSubmit && cleanDraft && object.components.audioSource->enabled && m_editSession.IsAudioSourceValid(),
+            .canStop = canSubmit,
+        };
+        if (!model.audioPreviewAvailable)
+            preview.failure = &context.localization.Get("editor", "workspace.inspector.audio.provider_missing");
+        else if (model.audioPreviewFailure)
+            preview.failure = &context.localization.Get("editor", PreviewFailureMessage(*model.audioPreviewFailure));
+        else if (model.audioPreview && model.audioPreview->output)
+            preview.progress = &context.localization.Get("editor", PreviewPhaseMessage(model.audioPreview->output->phase));
+
+        switch (Widgets::DrawAudioPreview(preview, context)) {
+            case Widgets::AudioPreviewAction::Start:
+                command.command = EditorWorkspaceViewCommand::StartAudioComponentPreview;
+                command.objectPayload = object.id;
+                command.audioPreviewRevision = model.documentRevision;
+                break;
+            case Widgets::AudioPreviewAction::Stop:
+                command.command = EditorWorkspaceViewCommand::StopAudioComponentPreview;
+                break;
+            case Widgets::AudioPreviewAction::None:
+                break;
+        }
+    }
+
+    /** @copydoc InspectorPanel::DrawNavigationInspector */
+    void InspectorPanel::DrawNavigationInspector(const EditorWorkspaceViewModel &view, EditorWorkspaceViewCommandData &command,
+                                                 const EditorGuiContext &context) {
+        const NavigationInspectorView frame{
+            .selection = {.context = view.physicsContext,
+                          .selectionRevision = view.selectionRevision,
+                          .selection = view.selectedObjects,
+                          .objects = view.objects,
+                          .prefab = view.prefabSelection,
+                          .publication = view.prefabHierarchy,
+                          .definitions = view.navigationDefinitions},
+            .editError = view.navigationEditError,
+            .canEdit = !view.sceneExternalConflict && view.playState == EditorPlayState::Idle &&
+                       (!view.prefabSelection || !view.prefabHierarchyUnavailable),
+            .canSubmit = command.command == EditorWorkspaceViewCommand::None,
+        };
+        if (auto request = DrawNavigationInspectorView(m_navigationSession, frame, context)) {
+            command.command = EditorWorkspaceViewCommand::UpdateNavigationComponents;
+            command.navigationPayload = std::move(request);
+        }
     }
 
     void InspectorPanel::DrawAddComponent(const SceneObject &object, const EditorWorkspaceViewModel &viewModel,
@@ -293,7 +496,7 @@ namespace Horo::Editor {
                 descriptorIt == viewModel.availableBehaviors.end() ? nullptr : std::to_address(descriptorIt);
             ImGui::PushID(static_cast<int>(attached.instanceId.value));
             BehaviorCardResult result = DrawBehaviorCard(attached, descriptor, enabledEntries, context,
-                                                         m_contributions ? m_contributions->CoveredFields(attached.instanceId, context)
+                                                         m_contributions ? m_contributions->CoveredFields(attached.instanceId)
                                                                          : std::span<const std::string>{});
             using enum EditorWorkspaceViewCommand;
             if (result.removeRequested && command.command == None) {
@@ -309,7 +512,7 @@ namespace Horo::Editor {
                 command.behaviorPayload = std::move(result.edited);
             }
             if (m_contributions)
-                m_contributions->Draw(attached.instanceId, viewModel, command, context);
+                m_contributions->Draw(attached.instanceId, command, context);
             ImGui::PopID();
         }
     }
@@ -378,50 +581,50 @@ namespace Horo::Editor {
     }
 
     void InspectorPanel::ApplyNameEdit(const InspectorNameEdit &edit, const SceneObject &object, EditorWorkspaceViewCommandData &command) {
-        AdoptCommand(command, m_editSession.ApplyNameEdit(edit, object, command.command == EditorWorkspaceViewCommand::None));
+        AdoptEditAction(command, m_editSession.ApplyNameEdit(edit, object, command.command == EditorWorkspaceViewCommand::None));
     }
 
     void InspectorPanel::ApplyTransformEdit(const InspectorTransformEdit &edit, EditorWorkspaceViewCommandData &command) {
-        AdoptCommand(command, m_editSession.ApplyTransformEdit(edit, command.command == EditorWorkspaceViewCommand::None));
+        AdoptEditAction(command, m_editSession.ApplyTransformEdit(edit, command.command == EditorWorkspaceViewCommand::None));
     }
 
     void InspectorPanel::ApplyCameraEdit(const InspectorCameraEdit &edit, const SceneObject &object,
                                          EditorWorkspaceViewCommandData &command) {
         if (TryAdoptComponentRemoval(edit.removeRequested, object, command, ComponentType::Camera))
             return;
-        AdoptCommand(command, m_editSession.ApplyCameraEdit(edit, object, command.command == EditorWorkspaceViewCommand::None));
+        AdoptEditAction(command, m_editSession.ApplyCameraEdit(edit, object, command.command == EditorWorkspaceViewCommand::None));
     }
 
     void InspectorPanel::ApplyLightEdit(const InspectorLightEdit &edit, const SceneObject &object,
                                         EditorWorkspaceViewCommandData &command) {
         if (TryAdoptComponentRemoval(edit.removeRequested, object, command, ComponentType::Light))
             return;
-        AdoptCommand(command, m_editSession.ApplyLightEdit(edit, object, command.command == EditorWorkspaceViewCommand::None));
+        AdoptEditAction(command, m_editSession.ApplyLightEdit(edit, object, command.command == EditorWorkspaceViewCommand::None));
     }
 
     void InspectorPanel::ApplyTriggerVolumeEdit(const InspectorTriggerVolumeEdit &edit, const SceneObject &object,
                                                 EditorWorkspaceViewCommandData &command) {
         if (TryAdoptComponentRemoval(edit.removeRequested, object, command, ComponentType::TriggerVolume))
             return;
-        AdoptCommand(command, m_editSession.ApplyTriggerVolumeEdit(edit, object, command.command == EditorWorkspaceViewCommand::None));
+        AdoptEditAction(command, m_editSession.ApplyTriggerVolumeEdit(edit, object, command.command == EditorWorkspaceViewCommand::None));
     }
 
     void InspectorPanel::ApplyAudioSourceEdit(const InspectorAudioSourceEdit &edit, const SceneObject &object,
                                               EditorWorkspaceViewCommandData &command) {
         if (TryAdoptComponentRemoval(edit.removeRequested, object, command, ComponentType::AudioSource))
             return;
-        AdoptCommand(command, m_editSession.ApplyAudioSourceEdit(edit, object, command.command == EditorWorkspaceViewCommand::None));
+        AdoptEditAction(command, m_editSession.ApplyAudioSourceEdit(edit, object, command.command == EditorWorkspaceViewCommand::None));
     }
 
     void InspectorPanel::ApplyAudioListenerEdit(const InspectorAudioListenerEdit &edit, const SceneObject &object,
                                                 EditorWorkspaceViewCommandData &command) {
         if (TryAdoptComponentRemoval(edit.removeRequested, object, command, ComponentType::AudioListener))
             return;
-        AdoptCommand(command, m_editSession.ApplyAudioListenerEdit(edit, object, command.command == EditorWorkspaceViewCommand::None));
+        AdoptEditAction(command, m_editSession.ApplyAudioListenerEdit(edit, object, command.command == EditorWorkspaceViewCommand::None));
     }
 
     void InspectorPanel::DrawEmptyState(EditorWorkspaceViewCommandData &command, const EditorGuiContext &context) {
-        AdoptCommand(command, m_editSession.Clear());
+        AdoptEditAction(command, m_editSession.Clear());
         m_nameInputContext.Reset();
 
         ImGui::SetCursorPosX(14.0F);
@@ -429,10 +632,9 @@ namespace Horo::Editor {
         Ui::Hint(InspectorPanel::kTextScope.Text(context.localization, "inspector.empty").c_str(), context.theme.fonts);
     }
 
-    void InspectorPanel::AdoptCommand(EditorWorkspaceViewCommandData &destination, EditorWorkspaceViewCommandData source) {
-        if (destination.command != EditorWorkspaceViewCommand::None || source.command == EditorWorkspaceViewCommand::None) {
-            return;
-        }
-        destination = std::move(source);
+    /** @copydoc InspectorPanel::AdoptEditAction */
+    void InspectorPanel::AdoptEditAction(EditorWorkspaceViewCommandData &destination, InspectorEditAction action) {
+        if (destination.command == EditorWorkspaceViewCommand::None && !std::holds_alternative<std::monostate>(action))
+            destination = std::visit(WorkspaceEditCommand{}, std::move(action));
     }
 }  // namespace Horo::Editor

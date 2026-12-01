@@ -3,6 +3,8 @@
 #include "Horo/Foundation/Logging/Logger.h"
 #include "editor/document/EditorViewportPicking.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 
 #include <algorithm>
 #include <optional>
@@ -37,7 +39,7 @@ namespace Horo::Editor {
             LOG_WARN("editor.viewport_picking", "Discarded a stale runtime-scene pick result.");
             return;
         }
-        m_viewModel.prefabSelection.reset();
+        m_viewModel->prefabSelection.reset();
         ApplyViewportPickSelection(picked.Value(), request);
         RefreshSelectionProjection();
     }

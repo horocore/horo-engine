@@ -1,5 +1,6 @@
 #pragma once
 
+#include "AssetBrowserLabels.h"
 #include "Horo/Editor/Localization/LocalizedGui.h"
 #include "editor/screens/workspace/panels/global_dock/panes/asset_browser/grid/AssetBrowserCards.h"
 #include "editor/screens/workspace/panels/global_dock/panes/asset_browser/grid/AssetBrowserInteractionSession.h"
@@ -8,22 +9,15 @@ struct ImVec2;
 
 namespace Horo::Editor {
     struct EditorGuiContext;
+    struct EditorWorkspaceViewCommandData;
     struct EditorWorkspaceViewModel;
     class IEditorUiTextures;
 
     /** @brief Owns and draws the Assets story hosted by the global dock. */
     class AssetBrowserPane : public LocalizedGui {
     public:
-        /** @brief Catalog scope for this embedded dock surface. */
-        static constexpr GuiLocalizationScope kTextScope{"workspace.content_browser"};
-
         /** @brief Creates a pane with its required localization scope. */
-        AssetBrowserPane() : LocalizedGui(kTextScope) {}
-
-        /** @brief Resolves root presentation without deriving filesystem capabilities from a display label. */
-        [[nodiscard]] static constexpr const char *RootLabelKey(const ContentBrowserRootKind kind) noexcept {
-            return kind == ContentBrowserRootKind::Assets ? "location.assets" : "location.native_sources";
-        }
+        AssetBrowserPane() : LocalizedGui(AssetBrowserText) {}
 
         /** @brief Binds renderer services required by generated previews. */
         void Attach(IEditorUiTextures *textures) noexcept;

@@ -1,0 +1,552 @@
+#include "Horo/AI/BlackboardUsageInspection.h"
+#include "Horo/Editor/EditorDataBus.h"
+#include "Horo/Editor/EditorGuiContext.h"
+#include "Horo/Editor/EditorSettingsService.h"
+#include "Horo/Editor/Localization/ILocalizationService.h"
+#include "Horo/Foundation/DataBus.h"
+#include "editor/screens/workspace/ai/blackboard/BlackboardKeyWidgets.h"
+#include "editor/screens/workspace/ai/decisions/panels/DecisionTaskPalette.h"
+#include "editor/screens/workspace/ai/decisions/panels/DecisionTaskPropertiesView.h"
+#include "editor/screens/workspace/panels/global_dock/panes/asset_browser/commands/AssetBrowserDialogs.h"
+#include "editor/screens/workspace/panels/global_dock/panes/asset_browser/grid/AssetBrowserInteractionSession.h"
+#include "helpers/editor_ui/HeadlessImGuiFixture.h"
+#include "support/DecisionGraphCompilerTestSupport.h"
+#include "support/OwnedTestDirectory.h"
+
+#include <algorithm>
+#include <array>
+#include <catch2/catch_test_macros.hpp>
+#include <cstdint>
+#include <fstream>
+#include <imgui_internal.h>
+#include <limits>
+#include <map>
+#include <memory>
+#include <span>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <variant>
+#include <vector>
+
+namespace Horo::Editor {
+    namespace {
+        /** @brief Provides long labels without any native localization/filesystem setup. */
+        class AuthoringLabels final : public ILocalizationService {
+        public:
+            const std::string &Get(std::string_view, std::string_view key) const override {
+                return labels_.try_emplace(std::string{key}, "Localized graph label " + std::string{key}).first->second;
+            }
+
+            bool Used(std::string_view key) const {
+                return labels_.contains(std::string{key});
+            }
+
+        private:
+            mutable std::map<std::string, std::string> labels_;
+        };
+
+        struct AuthoringWidgetsFixture final {
+            Tests::HeadlessEditorGuiFixture imgui{{1024, 768}};
+            EngineDataBus engine;
+            EditorDataBus editor;
+            AuthoringLabels labels;
+            ThemeContext theme{imgui.Fonts()};
+            EditorSettingsSnapshot settings{};
+            EditorGuiContext context{engine, editor, labels, theme, settings};
+
+            AuthoringWidgetsFixture() {
+                auto &io = ImGui::GetIO();
+                io.IniFilename = nullptr;
+                io.BackendFlags |= ImGuiBackendFlags_RendererHasVtxOffset;
+                Theme::ApplyCurrentTheme();
+            }
+
+            const DecisionTaskChoice *DrawPalette(const DecisionTaskPaletteCatalog &catalog, DecisionTaskPaletteDraft &draft) {
+                bool textInputOwned{};
+                imgui.BeginFrame();
+                ImGui::SetNextWindowPos({0, 0});
+                ImGui::SetNextWindowSize({220, 210});
+                ImGui::Begin("Decision palette test", nullptr, ImGuiWindowFlags_NoSavedSettings);
+                const auto *choice = DrawDecisionTaskPalette(catalog, draft, context, textInputOwned);
+                ImGui::End();
+                imgui.EndFrame();
+                REQUIRE(ImGui::GetDrawData()->TotalVtxCount > 0);
+                return choice;
+            }
+
+            void DrawDialogs(AssetBrowserInteractionState &state, const AssetBrowserDialogsView &view, const AssetBrowserCommandSink &emit,
+                             bool &textInputOwned) {
+                imgui.BeginFrame();
+                ImGui::SetNextWindowSize({600, 650});
+                ImGui::Begin("AI asset creation test", nullptr, ImGuiWindowFlags_NoSavedSettings);
+                DrawAssetBrowserDialogs(state, view, emit, context, textInputOwned);
+                ImGui::End();
+                imgui.EndFrame();
+            }
+
+            void DrawCreateDecisionModal(AssetBrowserInteractionState &state, const AssetBrowserDialogsView &view,
+                                         const AI::DecisionNodeTypeId selected) {
+                state.initialTaskPalette.selected = selected;
+                bool textInputOwned{};
+                DrawDialogs(state, view, [](AssetBrowserCommand) {
+                    FAIL("unexpected asset command");
+                }, textInputOwned);
+            }
+        };
+    }  // namespace
+
+    TEST_CASE("Decision task palette only offers an explicit visible selection from the current catalog",
+              "[unit][editor][decision][palette]") {
+        AuthoringWidgetsFixture fixture;
+        const auto task = AI::DecisionNodeTypeId::Create(101).Value();
+        const auto query = AI::DecisionNodeTypeId::Create(102).Value();
+        const std::array choices{
+            DecisionTaskChoice{task, AI::DecisionProviderId::Create(202).Value(), 3, "Native Movement (101)", false},
+            DecisionTaskChoice{query, AI::DecisionProviderId::Create(203).Value(), 7, "Query Task (102)", true},
+        };
+        DecisionTaskPaletteDraft draft{.selected = query, .catalogRevision = 4};
+        const auto draw = [&](std::span<const DecisionTaskChoice> catalog, std::uint64_t revision, std::string_view filter) {
+            draft.search.fill('\0');
+            std::ranges::copy(filter, draft.search.begin());
+            return fixture.DrawPalette({catalog, revision}, draft);
+        };
+
+        CHECK(draw(choices, 4, "qUeRy") == &choices[1]);
+        CHECK(fixture.labels.Used("workspace.source_edit.find"));
+        CHECK(draw(choices, 4, "101") == nullptr);
+        CHECK(draft.selected == query);
+        CHECK(draw(choices, 4, "nonexistent") == nullptr);
+        CHECK(fixture.labels.Used("workspace.source_edit.no_match"));
+        CHECK(draw(choices, 4, "102") == &choices[1]);
+        CHECK(draw(std::span{choices}.first(1), 4, "") == nullptr);
+        CHECK(draw(choices, 5, "query") == nullptr);
+        CHECK_FALSE(draft.selected.IsValid());
+    }
+
+    TEST_CASE("Decision search reports keyboard ownership before text changes", "[unit][editor][decision][palette]") {
+        AuthoringWidgetsFixture fixture;
+        const auto task = AI::DecisionNodeTypeId::Create(101).Value();
+        const auto provider = AI::DecisionProviderId::Create(202).Value();
+        const std::array choices{DecisionTaskChoice{task, provider, 1, "Starter"}};
+        DecisionTaskPaletteDraft draft;
+        bool textInputOwned{};
+        const auto draw = [&](std::span<const DecisionTaskChoice> catalog) {
+            fixture.imgui.BeginFrame();
+            ImGui::SetNextWindowSize({280, 280});
+            ImGui::Begin("Decision search input", nullptr, ImGuiWindowFlags_NoSavedSettings);
+            CHECK(DrawDecisionTaskPalette({catalog, 1}, draft, fixture.context, textInputOwned) == nullptr);
+            ImGui::End();
+            fixture.imgui.EndFrame();
+        };
+
+        draw(choices);
+        CHECK_FALSE(textInputOwned);
+        auto *window = ImGui::FindWindowByName("Decision search input");
+        REQUIRE(window);
+        ImGui::FocusWindow(window);
+        ImGui::ActivateItemByID(window->GetID("##DecisionTaskSearch"));
+        draw(choices);
+        CHECK(textInputOwned);
+        CHECK(draft.search.front() == '\0');
+
+        draw({});
+        CHECK(textInputOwned);
+    }
+
+    TEST_CASE("Decision task palette filters actual capability and provider declarations", "[unit][editor][decision][palette]") {
+        using namespace AI;
+        AuthoringWidgetsFixture fixture;
+        const auto move = DecisionNodeTypeId::Create(101).Value();
+        const auto sense = DecisionNodeTypeId::Create(102).Value();
+        const auto provider = DecisionProviderId::Create(202).Value();
+        const std::array choices{
+            DecisionTaskChoice{move, provider, 1, "Move", false, AiCapabilitySet::Of(AiCapability::Navigation),
+                               DecisionDescriptorSourceKind::Native},
+            DecisionTaskChoice{sense, provider, 1, "Sense", false, AiCapabilitySet::Of(AiCapability::Perception),
+                               DecisionDescriptorSourceKind::Package},
+        };
+        DecisionTaskPaletteDraft draft{.selected = sense, .catalogRevision = 4, .capability = AiCapability::Navigation};
+        CHECK(fixture.DrawPalette({choices, 4}, draft) == nullptr);
+        CHECK(draft.selected == sense);
+        CHECK(fixture.labels.Used("workspace.decision_graph.task_filter_capability"));
+        draft.capability = AiCapability::Perception;
+        draft.origin = DecisionDescriptorSourceKind::Native;
+        CHECK(fixture.DrawPalette({choices, 4}, draft) == nullptr);
+        draft.origin = DecisionDescriptorSourceKind::Package;
+        CHECK(fixture.DrawPalette({choices, 4}, draft) == &choices[1]);
+        CHECK(fixture.labels.Used("workspace.decision_graph.task_filter_origin"));
+        auto declared = choices;
+        declared[1].role = DecisionNodeRole::Condition;
+        declared[1].admission = DecisionPaletteAdmission::UnsupportedRole;
+        draft.role = DecisionNodeRole::Condition;
+        CHECK(fixture.DrawPalette({declared, 4}, draft) == nullptr);
+        CHECK(fixture.labels.Used("workspace.decision_graph.task_filter_role"));
+        CHECK(fixture.labels.Used("workspace.decision_graph.palette_role_unavailable"));
+        CHECK(fixture.DrawPalette({std::span{choices}.first(1), 5}, draft) == nullptr);
+        CHECK_FALSE(draft.capability);
+        CHECK_FALSE(draft.origin);
+        CHECK_FALSE(draft.role);
+        CHECK_FALSE(draft.selected.IsValid());
+    }
+
+    TEST_CASE("New Decision graph modal uses the shared palette and rejects incompatible starter tasks",
+              "[unit][editor][decision][palette]") {
+        using namespace AI;
+        AuthoringWidgetsFixture fixture;
+        const auto schema = Assets::AssetId::FromBytes({7});
+        const std::array schemas{DecisionSchemaChoice{schema, "assets/guard.horo_bb"}};
+        const auto task = DecisionNodeTypeId::Create(101).Value();
+        const auto query = DecisionNodeTypeId::Create(102).Value();
+        const auto largeVersion = DecisionNodeTypeId::Create(103).Value();
+        const auto provider = DecisionProviderId::Create(202).Value();
+        const std::array choices{
+            DecisionTaskChoice{task, provider, 3, "Starter task"},
+            DecisionTaskChoice{query, provider, 7, "Query output", true},
+            DecisionTaskChoice{largeVersion, provider, std::uint32_t{std::numeric_limits<std::uint16_t>::max()} + 1, "Large version"},
+        };
+        AssetBrowserDialogsView view{.decisionSchemas = schemas,
+                                     .taskChoices = choices,
+                                     .taskCatalogRevision = 3,
+                                     .packageTrustRequired = true};
+        AssetBrowserInteractionSession browser;
+        browser.OpenCreateTaskDecision("assets", DecisionPlanKind::BehaviorTree, view.taskCatalogRevision);
+        auto &state = browser.State();
+        state.createTaskDecision.name = "Guard";
+        state.createTaskDecision.schema = schema;
+        state.initialTaskPalette.catalogRevision = view.taskCatalogRevision;
+
+        fixture.DrawCreateDecisionModal(state, view, task);
+        CHECK(state.createTaskDecision.task == task);
+        CHECK(state.createTaskDecision.provider == provider);
+        CHECK(state.createTaskDecision.version == 3);
+        CHECK(AssetBrowserInteractionSession::CanConfirmTaskDecision(state.createTaskDecision));
+        CHECK(fixture.labels.Used("workspace.decision_graph.task_filter_verified_compatible"));
+        CHECK(fixture.labels.Used("workspace.packages.execution_trust_required"));
+
+        fixture.DrawCreateDecisionModal(state, view, query);
+        CHECK_FALSE(AssetBrowserInteractionSession::CanConfirmTaskDecision(state.createTaskDecision));
+        CHECK(fixture.labels.Used("workspace.decision_graph.palette_query_requires_wiring"));
+        state.createTaskDecision.family = DecisionPlanKind::Utility;
+        fixture.DrawCreateDecisionModal(state, view, query);
+        CHECK_FALSE(state.createTaskDecision.task.IsValid());
+        CHECK(fixture.labels.Used("workspace.decision_graph.palette_query_requires_tree"));
+        state.createTaskDecision.family = DecisionPlanKind::BehaviorTree;
+        fixture.DrawCreateDecisionModal(state, view, largeVersion);
+        CHECK_FALSE(AssetBrowserInteractionSession::CanConfirmTaskDecision(state.createTaskDecision));
+        CHECK(fixture.labels.Used("workspace.decision_canvas.provider_version_mismatch"));
+
+        ++view.taskCatalogRevision;
+        fixture.DrawCreateDecisionModal(state, view, task);
+        CHECK_FALSE(state.initialTaskPalette.selected.IsValid());
+        CHECK_FALSE(AssetBrowserInteractionSession::CanConfirmTaskDecision(state.createTaskDecision));
+        CHECK(fixture.labels.Used("workspace.decision_graph.catalog_changed"));
+    }
+
+    TEST_CASE("New Utility modal binds only saved single scalar score keys", "[unit][editor][decision][palette]") {
+        using namespace AI;
+        AuthoringWidgetsFixture fixture;
+        const auto asset = Assets::AssetId::FromBytes({7});
+        const auto task = DecisionNodeTypeId::Create(101).Value();
+        const auto provider = DecisionProviderId::Create(202).Value();
+        const auto schemaId = BlackboardSchemaId::Create(21).Value();
+        const auto boolean = BlackboardKeyId::Create(1).Value();
+        const auto scalar = BlackboardKeyId::Create(2).Value();
+        const std::array keys{BlackboardKeyDescriptor{.key = boolean},
+                              BlackboardKeyDescriptor{.key = scalar, .kind = BlackboardValueKind::Scalar}};
+        auto schema = BlackboardSchema::Capture({.identity = schemaId, .keys = keys});
+        REQUIRE(schema.HasValue());
+        const Sha256Digest savedDigest{{3}};
+        const std::array schemas{DecisionSchemaChoice{asset, "assets/utility.horo_bb"}};
+        const std::array choices{DecisionTaskChoice{task, provider, 1, "Starter"}};
+        std::array blackboards{
+            BlackboardWorkspaceDocument{.snapshot =
+                                            {
+                                                .source = std::make_shared<const BlackboardSchemaSource>(
+                                                    BlackboardSchemaSource{.asset = asset,
+                                                                           .schema = schemaId,
+                                                                           .rows = {{keys[0], "Condition"}, {keys[1], "Score"}}}),
+                                                .schema = std::make_shared<const BlackboardSchema>(std::move(schema).Value()),
+                                                .sourceDigest = savedDigest,
+                                            }},
+        };
+        const AssetBrowserDialogsView view{.decisionSchemas = schemas,
+                                           .taskChoices = choices,
+                                           .blackboards = blackboards,
+                                           .taskCatalogRevision = 1};
+
+        AssetBrowserInteractionSession browser;
+        browser.OpenCreateTaskDecision("assets", DecisionPlanKind::Utility, view.taskCatalogRevision);
+        auto &state = browser.State();
+        auto &draft = state.createTaskDecision;
+        draft.name = "Utility";
+        draft.schema = asset;
+        state.initialTaskPalette.catalogRevision = view.taskCatalogRevision;
+        REQUIRE(draft.score);
+        draft.score->key = scalar;
+        fixture.DrawCreateDecisionModal(state, view, task);
+        CHECK(draft.score->key == scalar);
+        CHECK(draft.score->schemaSource == savedDigest);
+        CHECK(AssetBrowserInteractionSession::CanConfirmTaskDecision(draft));
+
+        draft.score->key = boolean;
+        fixture.DrawCreateDecisionModal(state, view, task);
+        CHECK_FALSE(draft.score->key.IsValid());
+        CHECK_FALSE(AssetBrowserInteractionSession::CanConfirmTaskDecision(draft));
+
+        blackboards.front().snapshot.dirty = true;
+        draft.score->key = scalar;
+        fixture.DrawCreateDecisionModal(state, view, task);
+        CHECK_FALSE(draft.score->key.IsValid());
+        CHECK(draft.score->schemaSource == Sha256Digest{});
+    }
+
+    TEST_CASE("Blackboard creation keeps numeric input ownership and emits a typed request", "[unit][editor][blackboard][assets]") {
+        using namespace AI;
+        AuthoringWidgetsFixture fixture;
+        AssetBrowserInteractionSession browser;
+        browser.OpenCreateBlackboard("assets");
+        auto &state = browser.State();
+        auto &draft = state.createBlackboard;
+        draft.request.name = "Guard";
+        draft.request.keyName = "Counter";
+        draft.request.key.kind = BlackboardValueKind::SignedInteger;
+        draft.request.key.presence = BlackboardKeyPresence::Required;
+        draft.numericDefault = "9223372036854775807";
+
+        std::vector<AssetBrowserCommand> commands;
+        const AssetBrowserCommandSink emit = [&](AssetBrowserCommand command) {
+            commands.push_back(std::move(command));
+        };
+        bool textInputOwned{};
+        const auto draw = [&] {
+            fixture.DrawDialogs(state, {}, emit, textInputOwned);
+        };
+        draw();
+        draw();
+        CHECK_FALSE(draft.request.key.defaultValue);
+        CHECK_FALSE(textInputOwned);
+        CHECK(commands.empty());
+
+        auto *window = ImGui::FindWindowByName("##ContentBrowserCreateBlackboard");
+        REQUIRE(window);
+        ImGui::FocusWindow(window);
+        ImGui::ActivateItemByID(window->GetID("BlackboardNumericDefault"));
+        draw();
+        CHECK(textInputOwned);
+        CHECK_FALSE(draft.request.key.defaultValue);
+
+        auto &io = ImGui::GetIO();
+        io.AddKeyEvent(ImGuiKey_Enter, true);
+        draw();
+        const BlackboardValue expected = BlackboardScalarValue{std::numeric_limits<std::int64_t>::max()};
+        REQUIRE(draft.request.key.defaultValue == expected);
+        io.AddKeyEvent(ImGuiKey_Enter, false);
+        draw();
+
+        const auto &confirm = fixture.labels.Get("editor", "workspace.blackboard.create_confirm");
+        ImGui::ActivateItemByID(window->GetID(confirm.c_str()));
+        draw();
+        REQUIRE(commands.size() == 1);
+        const auto *created = std::get_if<BlackboardCreationRequest>(&commands.front());
+        REQUIRE(created);
+        CHECK(created->directory == "assets");
+        CHECK(created->name == "Guard");
+        CHECK(created->keyName == "Counter");
+        CHECK(created->key.defaultValue == expected);
+        CHECK(textInputOwned);
+    }
+
+    TEST_CASE("Package Decision contributions follow shared theme tokens without calling provider code",
+              "[unit][editor][decision][palette][theme]") {
+        using namespace AI;
+        using namespace AI::DecisionGraphTestSupport;
+        AuthoringWidgetsFixture fixture;
+        Fixture provider;
+        auto registration = Registration(provider.probe);
+        registration.contract.descriptor.origin.kind = DecisionDescriptorSourceKind::Package;
+        registration.contract.descriptor.requirements = {{.key = MakeIdentity<BlackboardKeyId>(1),
+                                                          .kind = BlackboardValueKind::Boolean,
+                                                          .access = BlackboardKeyAccess::ReadWrite,
+                                                          .source = Location()}};
+        const auto generation = DecisionNodeGeneration::Capture({&registration, 1}, provider.admission);
+        REQUIRE(generation.HasValue());
+        const auto metadata = DecisionBlackboardProviderMetadata::Capture(*generation.Value());
+        REQUIRE(metadata.HasValue());
+        const auto &descriptor = registration.contract.descriptor;
+        const std::array choices{DecisionTaskChoice{descriptor.type,
+                                                    descriptor.origin.provider,
+                                                    descriptor.origin.version,
+                                                    "Package contribution",
+                                                    false,
+                                                    {},
+                                                    DecisionDescriptorSourceKind::Package}};
+        const DecisionTaskPaletteCatalog catalog{choices, 1, metadata.Value().get()};
+        DecisionTaskPaletteDraft draft{.selected = descriptor.type, .catalogRevision = 1};
+        const Horo::Tests::OwnedTestDirectory themes{"decision-package-theme"};
+        const auto writeTheme = [&](const char *filename, const char *contents) {
+            std::ofstream file{themes.Path() / filename};
+            file << contents;
+            REQUIRE(file.good());
+        };
+        writeTheme("a.json", R"({"colors":{"Text":"#E13865","TextDisabled":"#8CA321"}})");
+        writeTheme("b.json", R"({"colors":{"Text":"#29A7D4","TextDisabled":"#D18C35"}})");
+
+        struct RestoreTheme final {
+            int index;
+
+            ~RestoreTheme() {
+                Theme::RefreshThemeList(nullptr);
+                Theme::SelectThemeByIndex(index);
+            }
+        } restore{Theme::GetActiveThemeIndex()};
+
+        Theme::RefreshThemeList(themes.Path().string().c_str());
+        const auto count = static_cast<int>(Theme::GetThemeList().size());
+        REQUIRE(count >= 2);
+        const auto drawn = [](const ImU32 color) {
+            const auto *data = ImGui::GetDrawData();
+            for (const auto *list : data->CmdLists)
+                if (std::ranges::any_of(list->VtxBuffer, [color](const auto &vertex) {
+                    return vertex.col == color;
+                }))
+                    return true;
+            return false;
+        };
+        const auto observe = [&](const int index) {
+            Theme::SelectThemeByIndex(index);
+            CHECK(fixture.DrawPalette(catalog, draft) == &choices[0]);
+            CHECK(fixture.labels.Used("workspace.decision_graph.task_schema_unverified"));
+            const auto foreground = Theme::U32(Theme::Text());
+            const auto diagnostic = Theme::U32(Theme::Muted());
+            CHECK(drawn(foreground));
+            CHECK(drawn(diagnostic));
+            return std::array{foreground, diagnostic};
+        };
+        CHECK(observe(count - 2) != observe(count - 1));
+        CHECK(draft.selected == descriptor.type);
+        CHECK(provider.probe.factories == 0);
+    }
+
+    TEST_CASE("Decision task palette explains exact saved schema incompatibilities without creating a provider",
+              "[unit][editor][decision][palette]") {
+        using namespace AI;
+        using namespace AI::DecisionGraphTestSupport;
+        AuthoringWidgetsFixture fixture;
+        Fixture provider;
+        auto registration = Registration(provider.probe);
+        const auto key = MakeIdentity<BlackboardKeyId>(1);
+        registration.contract.descriptor.requirements = {
+            {.key = key, .kind = BlackboardValueKind::Boolean, .access = BlackboardKeyAccess::ReadWrite, .source = Location()},
+        };
+        const auto generation = DecisionNodeGeneration::Capture({&registration, 1}, provider.admission);
+        REQUIRE(generation.HasValue());
+        const auto metadata = DecisionBlackboardProviderMetadata::Capture(*generation.Value());
+        REQUIRE(metadata.HasValue());
+        const auto &descriptor = registration.contract.descriptor;
+        const std::array choices{DecisionTaskChoice{descriptor.type, descriptor.origin.provider, descriptor.origin.version, "Task", true}};
+        DecisionTaskPaletteDraft draft{.selected = descriptor.type, .catalogRevision = 1};
+        DecisionTaskPaletteCatalog catalog{choices, 1, metadata.Value().get()};
+        CHECK(fixture.DrawPalette(catalog, draft) == &choices[0]);
+        CHECK(fixture.labels.Used("workspace.decision_graph.task_schema_unverified"));
+        draft.verifiedCompatibleOnly = true;
+        CHECK(fixture.DrawPalette(catalog, draft) == nullptr);
+        CHECK(fixture.labels.Used("workspace.decision_graph.task_filter_verified_compatible"));
+        CHECK(draft.selected == descriptor.type);
+
+        const std::array readOnly{
+            BlackboardKeyDescriptor{.key = key, .kind = BlackboardValueKind::Boolean, .access = BlackboardKeyAccess::ReadOnly}};
+        const auto incompatible = BlackboardSchema::Capture({SchemaId(), 1, BlackboardUnknownValuePolicy::Reject, readOnly});
+        REQUIRE(incompatible.HasValue());
+        catalog.schema = &incompatible.Value();
+        CHECK(fixture.DrawPalette(catalog, draft) == nullptr);
+        CHECK(fixture.labels.Used("workspace.source_edit.no_match"));
+        draft.verifiedCompatibleOnly = false;
+        CHECK(fixture.DrawPalette(catalog, draft) == nullptr);
+        CHECK(fixture.labels.Used("workspace.decision_graph.task_key_access"));
+
+        const std::array writable{
+            BlackboardKeyDescriptor{.key = key, .kind = BlackboardValueKind::Boolean, .access = BlackboardKeyAccess::ReadWrite}};
+        const auto compatible = BlackboardSchema::Capture({SchemaId(), 2, BlackboardUnknownValuePolicy::Reject, writable});
+        REQUIRE(compatible.HasValue());
+        catalog.schema = &compatible.Value();
+        CHECK(fixture.DrawPalette(catalog, draft) == &choices[0]);
+        draft.verifiedCompatibleOnly = true;
+        CHECK(fixture.DrawPalette(catalog, draft) == &choices[0]);
+        catalog.allowQueryOutput = false;
+        CHECK(fixture.DrawPalette(catalog, draft) == nullptr);
+        catalog.allowQueryOutput = true;
+        catalog.providers = nullptr;
+        CHECK(fixture.DrawPalette(catalog, draft) == nullptr);
+        CHECK(draft.selected == descriptor.type);
+        catalog.providers = metadata.Value().get();
+        CHECK(fixture.DrawPalette(catalog, draft) == &choices[0]);
+
+        auto stale = choices;
+        ++stale[0].version;
+        catalog.choices = stale;
+        CHECK(fixture.DrawPalette(catalog, draft) == nullptr);
+        draft.verifiedCompatibleOnly = false;
+        CHECK(fixture.DrawPalette(catalog, draft) == nullptr);
+        CHECK(fixture.labels.Used("workspace.decision_canvas.provider_version_mismatch"));
+        CHECK(provider.probe.factories == 0);
+    }
+
+    TEST_CASE("Decision package trust feedback is shown only for the current admitted denial evidence",
+              "[unit][editor][decision][palette]") {
+        AuthoringWidgetsFixture fixture;
+        constexpr auto key = "workspace.packages.execution_trust_required";
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos({0, 0});
+        ImGui::SetNextWindowSize({195, 240});
+        ImGui::Begin("Decision package trust test", nullptr, ImGuiWindowFlags_NoSavedSettings);
+        DrawDecisionPackageTrustRequired(false, fixture.context);
+        CHECK_FALSE(fixture.labels.Used(key));
+        DrawDecisionPackageTrustRequired(true, fixture.context);
+        CHECK(fixture.labels.Used(key));
+        ImGui::End();
+        ImGui::Render();
+        REQUIRE(ImGui::GetDrawData()->TotalVtxCount > 0);
+    }
+
+    TEST_CASE("Decision provider property inspector renders authored typed values and preserves opaque data",
+              "[unit][editor][decision][palette]") {
+        using namespace AI;
+        using AI::DecisionGraphTestSupport::MakeIdentity;
+        AuthoringWidgetsFixture fixture;
+        const std::array properties{
+            BehaviorTreeProperty{MakeIdentity<BehaviorTreePropertyId>(1), "Enabled", BehaviorTreePropertyKind::Boolean, true},
+            BehaviorTreeProperty{MakeIdentity<BehaviorTreePropertyId>(2), "Integer", BehaviorTreePropertyKind::SignedInteger,
+                                 std::int64_t{-4'000'000'000}},
+            BehaviorTreeProperty{MakeIdentity<BehaviorTreePropertyId>(3), "Scalar", BehaviorTreePropertyKind::Scalar, 0.125},
+            BehaviorTreeProperty{MakeIdentity<BehaviorTreePropertyId>(4), "Long source label without a format",
+                                 BehaviorTreePropertyKind::String, std::string{"Literal %d and ## characters"}},
+            BehaviorTreeProperty{MakeIdentity<BehaviorTreePropertyId>(5), "Node", BehaviorTreePropertyKind::NodeReference,
+                                 MakeIdentity<BehaviorTreeNodeId>(55)},
+            BehaviorTreeProperty{MakeIdentity<BehaviorTreePropertyId>(6), "Preserved", BehaviorTreePropertyKind::Opaque,
+                                 BehaviorTreeOpaqueProperty{7, {0, 0xFF, 0xA0}}},
+            BehaviorTreeProperty{MakeIdentity<BehaviorTreePropertyId>(7), "Query", BehaviorTreePropertyKind::QueryOutput,
+                                 BehaviorTreeQueryOutput{MakeIdentity<QueryId>(71), MakeIdentity<QueryResultSchemaId>(72), 2,
+                                                         MakeIdentity<QueryItemTypeId>(73), MakeIdentity<BlackboardKeyId>(74), 24}},
+        };
+        const auto original = properties;
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos({0, 0});
+        ImGui::SetNextWindowSize({195, 580});
+        ImGui::Begin("Decision task inspector test", nullptr, ImGuiWindowFlags_NoSavedSettings);
+        DrawDecisionTaskProperties(properties, fixture.context);
+        ImGui::End();
+        ImGui::Render();
+
+        REQUIRE(ImGui::GetDrawData()->TotalVtxCount > 0);
+        CHECK(fixture.labels.Used("workspace.decision_graph.task_properties"));
+        CHECK(fixture.labels.Used("workspace.blackboard.value_true"));
+        CHECK(fixture.labels.Used("workspace.decision_graph.task_property_opaque"));
+        CHECK(fixture.labels.Used("workspace.decision_graph.task_property_version"));
+        CHECK(fixture.labels.Used("workspace.decision_graph.task_property_result"));
+        CHECK(fixture.labels.Used("workspace.decision_graph.task_property_item"));
+        CHECK(fixture.labels.Used("workspace.decision_graph.query_output_key"));
+        CHECK(properties == original);
+    }
+
+}  // namespace Horo::Editor

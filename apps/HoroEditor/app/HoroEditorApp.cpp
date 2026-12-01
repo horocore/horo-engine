@@ -95,6 +95,8 @@
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/GuiRoute.h"
 #include "Horo/Editor/GuiScreenHost.h"
+#include "editor/screens/GuiScreenHostGameplayRetirement.h"
+#include "editor/screens/GuiScreenHostXrSetup.h"
 #include "Horo/Editor/Localization/LocalizationService.h"
 #include "Horo/Editor/NativeAssetRegistrySource.h"
 #include "Horo/Editor/ProjectCreationService.h"
@@ -138,7 +140,7 @@
 #include "RuntimeUiPaintProjectSources.h"
 #include "ShaderHotReloadHost.h"
 #include "editor/EditorServiceErrors.h"
-#include "editor/document/EditorViewportSceneExtractor.h"
+#include "editor/document/EditorViewportSceneSnapshot.h"
 #include "editor/input/EditorInputActions.h"
 #include "editor/screens/workspace/panels/viewport/ViewportPlayCaptions.h"
 #include "editor/project_model/RendererAvailability.h"
@@ -4668,11 +4670,11 @@ namespace Horo::Editor {
                 return std::nullopt;
             }, .acquireDecisionNodes = [&packages](const std::filesystem::path &root, const PackageWorkspaceDecisionCatalog &stamp) {
                 return packages->AcquireDecisionNodes(root, {stamp.project, stamp.activation});
-            }, .gameplayModuleOwner = packages->HasGameplayModuleOwner(), .importerModuleOwner = packages->HasImporterModuleOwner(),
-               .composeImporters = [&packages](const std::filesystem::path &root,
-                                              std::shared_ptr<const Assets::AssetImporterCatalogSnapshot> host) {
-                   return packages->ComposeImporters(root, std::move(host));
-               }};
+            }, .gameplayModuleOwner = packages->HasGameplayModuleOwner(), .importerModuleOwner = packages->HasImporterModuleOwner()};
+            const GuiScreenHostImporterComposer composeImporters = [&packages](
+                const std::filesystem::path &root, std::shared_ptr<const Assets::AssetImporterCatalogSnapshot> host) {
+                return packages->ComposeImporters(root, std::move(host));
+            };
             RegisterEditorWorkspaceScreen(screenRegistry, packageWorkspace);
             EditorNavigationBakeHost navigationBakes{p.operationServices.operationStore};
             const auto navigationBakeAccess = navigationBakes.Access();
@@ -4711,6 +4713,7 @@ namespace Horo::Editor {
             const EditorWorkerShutdown constructionRollback{p.background.jobs, p.operationServices.shaderBuild,  nullptr,
                                                             packages,          p.operationServices.shaderReload, playSaveRetirement};
             auto gameplayRetirements = std::make_shared<Gameplay::GameModuleRetirementQueue>();
+            GuiScreenHostGameplayRetirement screenRetirement{gameplayRetirements, playSaveRetirement.get()};
             auto uiInspectorResourcesFactory =
                 MakeEditorUiInspectorResourcesFactory(p.background.jobs, assetRegistry, mutationCoordinator, durableFiles);
             auto terrainCookFactory =
@@ -4780,14 +4783,18 @@ namespace Horo::Editor {
                                                                                                         {"editor.gizmo"}},
                                                                                 .availableCapabilities = {{"horo.editor.viewport-overlay"},
                                                                                                           {"horo.editor.gizmo"}}},
-                                                    .gameplayRetirements = gameplayRetirements,
-                                                    .terrainCook = terrainCookFactory,
-                                                    .terrainAssets = terrainAssetsFactory}};
+                                                    .retirement = &screenRetirement,
+                                                    .createXrSetupModal = CreateGuiScreenHostXrSetupModal,
+                                                    .composeImporters = &composeImporters}};
             // Closes route/extension scopes and joins before destroying the successfully constructed screen host.
             const EditorWorkerShutdown jobShutdown{p.background.jobs, p.operationServices.shaderBuild,  &screenHost,
                                                    packages,          p.operationServices.shaderReload, playSaveRetirement};
             screenHost.Services().Register<EditorPlaySaveRetirement>(*playSaveRetirement);
             screenHost.Services().RegisterConst<PackageWorkspaceAccess>(packageWorkspace);
+            if (terrainCookFactory)
+                screenHost.Services().RegisterConst(*terrainCookFactory);
+            if (terrainAssetsFactory)
+                screenHost.Services().RegisterConst(*terrainAssetsFactory);
             screenHost.Services().RegisterConst<ConfigurationService>(p.configuration);
             if (querySchema.HasValue()) {
                 screenHost.Services().RegisterConst(querySchema.Value());

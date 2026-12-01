@@ -1,4 +1,6 @@
 #include "EditorInspectorControllerSupport.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "Horo/Editor/EditorDataBus.h"
 #include "Horo/Editor/EditorSettingsService.h"
 #include "Horo/Editor/EditorTheme.h"
@@ -72,9 +74,9 @@ namespace Horo::Editor::Tests {
             const auto &model = snapshot ? *snapshot : owner.controller->ViewModel();
             view.Synchronize(model, model.selectedObjects);
             if (model.selectedObjects.size() > 1)
-                view.DrawMulti(model, command, gui.context);
+                view.DrawMulti(command, gui.context);
             else
-                view.Draw(owner.attachment, model, command, gui.context);
+                view.Draw(owner.attachment, command, gui.context);
             const auto minimum = ImGui::GetItemRectMin();
             const auto maximum = ImGui::GetItemRectMax();
             const auto window = ImGui::GetWindowPos();
@@ -82,7 +84,7 @@ namespace Horo::Editor::Tests {
             const Geometry result{{(minimum.x + maximum.x) / 2, (minimum.y + maximum.y) / 2},
                                   {(window.x + ImGui::GetWindowContentRegionMin().x + minimum.x) / 2, (minimum.y + maximum.y) / 2},
                                   {window.x + size.x - 8, window.y + size.y - 8},
-                                  view.CoveredFields(owner.attachment, gui.context).size()};
+                                  view.CoveredFields(owner.attachment).size()};
             ImGui::End();
             ImGui::Render();
             return result;

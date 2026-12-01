@@ -21,6 +21,7 @@
 #include "support/OpenXRPassthroughTestSupport.h"
 #include "support/OpenXRPlaneCaptureTestSupport.h"
 #include "unit/editor/SceneDocumentHierarchyFixture.h"
+#include "editor/document/EditorAssetMeshCache.h"
 #include "unit/runtime/physics/CharacterWorldTestHelpers.h"
 #include "unit/runtime/world_streaming/WorldStreamingTestUtils.h"
 

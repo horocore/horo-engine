@@ -19,11 +19,12 @@ namespace Horo::Editor {
         }
 
         /** @brief Emits a canonical command from one stable row; ordinals refer to the full source order. */
-        void DrawLayerRow(const PartitionedWorldSnapshot &snapshot, const std::size_t ordinal, const EditorGuiContext &context,
+        void DrawLayerRow(const WorldLayerOutlinerFrame &frame, const std::size_t ordinal, const EditorGuiContext &context,
                           WorldLayerIntent &intent) {
             using enum WorldLayerAction;
-            const auto &layer = snapshot.document.layers[ordinal];
-            const bool selected = snapshot.currentLayer == layer.id;
+            const auto &layers = *frame.layers;
+            const auto &layer = layers[ordinal];
+            const bool selected = frame.currentLayer == layer.id;
             ImGui::PushID(static_cast<int>(layer.id.Value()));
             Ui::WrappedText(ImGui::GetContentRegionAvail().x, layer.name, Theme::Text(), context.theme.fonts);
             const auto &font = context.theme.fonts;
@@ -43,8 +44,7 @@ namespace Horo::Editor {
                 intent.action = Execute;
                 intent.command = ReorderWorldLayer{layer.id, ordinal - 1};
             }
-            if (Action("workspace.world_layers.move_down", intent.action == None && ordinal + 1 < snapshot.document.layers.size(),
-                       context)) {
+            if (Action("workspace.world_layers.move_down", intent.action == None && ordinal + 1 < layers.size(), context)) {
                 intent.action = Execute;
                 intent.command = ReorderWorldLayer{layer.id, ordinal + 1};
             }
@@ -53,15 +53,15 @@ namespace Horo::Editor {
         }
 
         /** @brief Emits only one filter intent from shared text and ownership controls. */
-        void DrawLayerFilters(const PartitionedWorldSnapshot &snapshot, const EditorGuiContext &context, WorldLayerIntent &intent) {
+        void DrawLayerFilters(const WorldLayerOutlinerFrame &frame, const EditorGuiContext &context, WorldLayerIntent &intent) {
             using enum WorldLayerAction;
             const auto &fonts = context.theme.fonts;
-            std::string filter = snapshot.layerFilter.name;
+            std::string filter = frame.layerFilter.name;
             const auto hint = context.localization.Get("editor", "workspace.world_layers.filter");
             ImGui::BeginDisabled(intent.action != None);
             if (Ui::InputTextControl("##WorldLayerFilter", filter, 1025, fonts, {.hint = hint.c_str()})) {
                 intent.action = Execute;
-                intent.command = FilterWorldLayers{{std::move(filter), snapshot.layerFilter.ownership}};
+                intent.command = FilterWorldLayers{{std::move(filter), frame.layerFilter.ownership}};
             }
             ImGui::EndDisabled();
             const std::array<std::string, 4> ownershipLabels{context.localization.Get("editor", "workspace.world_layers.all_owners"),
@@ -70,11 +70,11 @@ namespace Horo::Editor {
                                                              context.localization.Get("editor", "workspace.world_layers.network")};
             const std::array<const char *, 4> ownershipItems{ownershipLabels[0].c_str(), ownershipLabels[1].c_str(),
                                                              ownershipLabels[2].c_str(), ownershipLabels[3].c_str()};
-            int ownership = snapshot.layerFilter.ownership ? static_cast<int>(*snapshot.layerFilter.ownership) + 1 : 0;
+            int ownership = frame.layerFilter.ownership ? static_cast<int>(*frame.layerFilter.ownership) + 1 : 0;
             ImGui::BeginDisabled(intent.action != None);
             if (Ui::ComboControl("##WorldLayerOwnership", &ownership, ownershipItems.data(), static_cast<int>(ownershipItems.size()),
                                  fonts)) {
-                auto next = snapshot.layerFilter;
+                auto next = frame.layerFilter;
                 next.ownership = ownership ? std::optional{static_cast<WS::WorldLayerOwnership>(ownership - 1)} : std::nullopt;
                 intent.action = Execute;
                 intent.command = FilterWorldLayers{std::move(next)};
@@ -83,47 +83,48 @@ namespace Horo::Editor {
         }
 
         /** @brief Projects admitted source rows without retargeting filtered authoring context. */
-        void DrawLayerRows(const PartitionedWorldSnapshot &snapshot, const EditorGuiContext &context, WorldLayerIntent &intent) {
+        void DrawLayerRows(const WorldLayerOutlinerFrame &frame, const EditorGuiContext &context, WorldLayerIntent &intent) {
             const auto &fonts = context.theme.fonts;
+            const auto &layers = *frame.layers;
             bool any{};
             bool currentVisible{};
-            for (std::size_t ordinal = 0; ordinal < snapshot.document.layers.size(); ++ordinal) {
-                const auto &layer = snapshot.document.layers[ordinal];
-                if ((snapshot.layerFilter.ownership && layer.ownership != *snapshot.layerFilter.ownership) ||
-                    layer.name.find(snapshot.layerFilter.name) == std::string::npos)
+            for (std::size_t ordinal = 0; ordinal < layers.size(); ++ordinal) {
+                const auto &layer = layers[ordinal];
+                if ((frame.layerFilter.ownership && layer.ownership != *frame.layerFilter.ownership) ||
+                    layer.name.find(frame.layerFilter.name) == std::string::npos)
                     continue;
                 any = true;
-                currentVisible = currentVisible || snapshot.currentLayer == layer.id;
-                DrawLayerRow(snapshot, ordinal, context, intent);
+                currentVisible = currentVisible || frame.currentLayer == layer.id;
+                DrawLayerRow(frame, ordinal, context, intent);
             }
             if (!any)
                 Ui::Hint(context.localization.Get("editor", "workspace.world_layers.empty").c_str(), fonts);
-            if (snapshot.currentLayer && !currentVisible)
+            if (frame.currentLayer && !currentVisible)
                 Ui::Hint(context.localization.Get("editor", "workspace.world_layers.current_hidden").c_str(), fonts);
         }
     }  // namespace
 
     /** @copydoc DrawWorldLayerOutliner */
-    WorldLayerIntent DrawWorldLayerOutliner(const PartitionedWorldSnapshot &snapshot, const EditorGuiContext &context) {
+    WorldLayerIntent DrawWorldLayerOutliner(const WorldLayerOutlinerFrame &frame, const EditorGuiContext &context) {
         using enum WorldLayerAction;
-        WorldLayerIntent intent{.expected = snapshot.fence};
+        WorldLayerIntent intent{.expected = frame.fence};
         const auto &fonts = context.theme.fonts;
         const auto title = context.localization.Get("editor", "workspace.world_layers.title");
         Ui::SectionTitle(title.c_str(), fonts);
         if (Action("workspace.world_layers.create", true, context))
             intent.action = Create;
-        if (Action("workspace.world_layers.undo", intent.action == None && snapshot.layerUndoCount != 0, context))
+        if (Action("workspace.world_layers.undo", intent.action == None && frame.layerUndoCount != 0, context))
             intent.action = Undo;
-        if (Action("workspace.world_layers.redo", intent.action == None && snapshot.layerRedoCount != 0, context))
+        if (Action("workspace.world_layers.redo", intent.action == None && frame.layerRedoCount != 0, context))
             intent.action = Redo;
 
-        DrawLayerFilters(snapshot, context, intent);
-        if (Action("workspace.world_layers.clear_current", intent.action == None && snapshot.currentLayer.has_value(), context)) {
+        DrawLayerFilters(frame, context, intent);
+        if (Action("workspace.world_layers.clear_current", intent.action == None && frame.currentLayer.has_value(), context)) {
             intent.action = Execute;
             intent.command = SetCurrentWorldLayer{};
         }
 
-        DrawLayerRows(snapshot, context, intent);
+        DrawLayerRows(frame, context, intent);
         return intent;
     }
 }  // namespace Horo::Editor

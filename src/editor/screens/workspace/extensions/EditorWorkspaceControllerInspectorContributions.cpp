@@ -1,6 +1,8 @@
 #include "Horo/Extensions/EditorInspectorHost.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 
 #include <algorithm>
 #include <limits>
@@ -96,19 +98,19 @@ namespace Horo::Editor {
     /** @copydoc EditorWorkspaceController::InvalidateInspectorBehaviorBindings */
     void EditorWorkspaceController::InvalidateInspectorBehaviorBindings() {
         m_inspectorApprovals.clear();
-        m_viewModel.inspectorApprovals.clear();
+        m_viewModel->inspectorApprovals.clear();
         if (m_inspectorBehaviorRegistryRevision == std::numeric_limits<std::uint64_t>::max()) {
             m_inspectorAdmissionClosed = true;
-            m_viewModel.inspectorDocumentGeneration = 0;
+            m_viewModel->inspectorDocumentGeneration = 0;
             return;
         }
-        m_viewModel.inspectorBehaviorRegistryRevision = ++m_inspectorBehaviorRegistryRevision;
+        m_viewModel->inspectorBehaviorRegistryRevision = ++m_inspectorBehaviorRegistryRevision;
     }
 
     /** @copydoc EditorWorkspaceController::RefreshInspectorDocumentPort */
     void EditorWorkspaceController::RefreshInspectorDocumentPort() {
         if (m_inspectorAdmissionClosed) {
-            m_viewModel.inspectorDocumentGeneration = 0;
+            m_viewModel->inspectorDocumentGeneration = 0;
             return;
         }
         const auto current = m_inspectorDocument.CheckCurrent();
@@ -116,13 +118,13 @@ namespace Horo::Editor {
             current.ErrorValue().code.Value() == SceneTransactionError(SceneTransactionFailure::WrongThread).code.Value())
             return;  // An invalid caller cannot retire/rebind this port onto a different owner lane.
         if (current.HasValue()) {
-            m_viewModel.inspectorDocumentGeneration = m_inspectorDocumentGeneration;
+            m_viewModel->inspectorDocumentGeneration = m_inspectorDocumentGeneration;
             return;
         }
         m_inspectorDocument.Shutdown();
         m_inspectorApprovals.clear();
-        m_viewModel.inspectorApprovals.clear();
-        m_viewModel.inspectorDocumentGeneration = 0;
+        m_viewModel->inspectorApprovals.clear();
+        m_viewModel->inspectorDocumentGeneration = 0;
         if (!m_inspectorHost || !m_inspectorDocumentOwner.IsValid() || m_inspectorAdmissionClosed)
             return;
         if (m_inspectorDocumentGeneration == std::numeric_limits<std::uint64_t>::max()) {
@@ -133,7 +135,7 @@ namespace Horo::Editor {
         if (bound.HasError())
             return;
         m_inspectorDocument = std::move(bound).Value();
-        m_viewModel.inspectorDocumentGeneration = m_inspectorDocumentGeneration;
+        m_viewModel->inspectorDocumentGeneration = m_inspectorDocumentGeneration;
     }
 
     /** @copydoc EditorWorkspaceController::ApplyInspectorBehaviorEdit */

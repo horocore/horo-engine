@@ -3,6 +3,7 @@
  * @brief Host-composed immutable asset/style evidence used before UI inspector document publication.
  */
 #include "Horo/Assets/AssetRegistry.h"
+#include "Horo/Editor/UiCanvasEditTypes.h"
 #include "Horo/Runtime/Ui/UiDocument.h"
 
 #include <filesystem>
@@ -13,12 +14,6 @@
 #include <vector>
 
 namespace Horo::Editor {
-    /** @brief Registered real project namespace shown before a theme is active. */
-    struct UiInspectorTheme final {
-        Runtime::Ui::RuntimeStyleAssetId id;
-        std::string label;
-    };
-
     /** @brief Complete style preparation result returned by the explicit application adapter. */
     struct UiInspectorStyleCandidate final {
         std::shared_ptr<const Runtime::Ui::RuntimeStyleRegistry> styles;

@@ -180,11 +180,11 @@ namespace Horo::Editor {
     /** @copydoc AssetImportModal::~AssetImportModal */
     AssetImportModal::~AssetImportModal() = default;
 
-    /** @copydoc AssetImportModal::SetPreviewRenderer */
-    void AssetImportModal::SetPreviewRenderer(IEditorGuiRenderer *renderer) {
+    /** @copydoc AssetImportModal::SetPreviewTextures */
+    void AssetImportModal::SetPreviewTextures(IEditorUiTextures *textures) {
         m_sourcePreview.reset();
-        if (renderer != nullptr)
-            m_sourcePreview = std::make_unique<AssetImportSourcePreview>(m_jobs, *renderer);
+        if (textures != nullptr)
+            m_sourcePreview = std::make_unique<AssetImportSourcePreview>(m_jobs, *textures);
     }
 
     /** @copydoc AssetImportModal::SelectedPreviewTexture */

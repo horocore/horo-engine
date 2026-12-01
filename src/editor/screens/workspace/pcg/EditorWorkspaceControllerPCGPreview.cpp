@@ -1,4 +1,5 @@
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 
 #include "Horo/Editor/PCGPreviewSession.h"
 
@@ -68,10 +69,10 @@ namespace Horo::Editor {
             const auto document = m_pcgDocuments.Snapshot(owner.document);
             auto current = owner.session->Advance(document.HasValue() ? &document.Value() : nullptr,
                                                   m_pcgPreviewInputs ? &m_pcgPreviewInputs->spatial : nullptr);
-            const auto projection = std::ranges::find(m_viewModel.pcgDocuments, owner.document, [](const auto &entry) {
+            const auto projection = std::ranges::find(m_viewModel->pcgDocuments, owner.document, [](const auto &entry) {
                 return entry.snapshot.identity.instance;
             });
-            if (projection != m_viewModel.pcgDocuments.end() && current.HasValue()) {
+            if (projection != m_viewModel->pcgDocuments.end() && current.HasValue()) {
                 projection->preview = std::move(current).Value();
                 if (m_pcgPreviewInputs)
                     projection->previewRegion = m_pcgPreviewInputs->spatial.Bounds();
@@ -92,7 +93,7 @@ namespace Horo::Editor {
         for (auto &owner : m_pcgPreviews)
             static_cast<void>(owner.session->Cancel());
         m_pcgPreviewInputs = std::move(inputs);
-        for (auto &projection : m_viewModel.pcgDocuments)
+        for (auto &projection : m_viewModel->pcgDocuments)
             projection.previewAvailable = m_pcgPreviewJobs && HasPCGPreviewGrant();
         UpdatePCGPreviews();
         return Result<void>::Success();

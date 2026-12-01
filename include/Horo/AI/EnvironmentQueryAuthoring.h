@@ -29,6 +29,10 @@ namespace Horo::AI {
         QueryScoreDirection direction{QueryScoreDirection::Lower};
         double threshold{0.5};
 
+        /**
+         * @brief Checks the selector values and canonical threshold for the selected curve.
+         * @return Whether the curve, direction and threshold can be applied.
+         */
         [[nodiscard]] bool IsValid() const noexcept;
         bool operator==(const QueryDistanceScoreResponse &) const noexcept = default;
     };

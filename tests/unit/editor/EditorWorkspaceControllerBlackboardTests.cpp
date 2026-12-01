@@ -21,13 +21,17 @@
 #include "editor/screens/workspace/ai/decisions/graph/DecisionGraphLayoutStorage.h"
 #include "assets/AssetCookPublicationFixture.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/ai/AiAssetPresentation.h"
 #include "editor/screens/workspace/ai/blackboard/BlackboardScalarInput.h"
+#include "editor/screens/workspace/ai/blackboard/BlackboardWorkspaceDocument.h"
 #include "editor/screens/workspace/ai/decisions/DecisionGraphDocumentHistory.h"
 #include "editor/screens/workspace/ai/decisions/DecisionSaveJournal.h"
 #include "editor/screens/workspace/ai/decisions/graph/DecisionGraphCanvas.h"
 #include "editor/screens/workspace/ai/decisions/graph/DecisionGraphCanvasModel.h"
 #include "editor/screens/workspace/docking/WorkspacePathText.h"
+#include "editor/screens/workspace/panels/global_dock/panes/asset_browser/AssetBrowserWorkspaceCommand.h"
 #include "editor/screens/workspace/panels/global_dock/panes/asset_browser/grid/AssetBrowserInteractionSession.h"
 #include "helpers/editor_ui/HeadlessEditorGuiFixture.h"
 
@@ -213,7 +217,8 @@ namespace {
             ImGui::SetNextWindowPos({0, 0});
             ImGui::SetNextWindowSize({920, 650});
             ImGui::Begin("Decision gesture", nullptr, ImGuiWindowFlags_NoSavedSettings);
-            const auto gesture = canvas.Draw(document, gui.context, controller.ViewModel().decisionProviderMetadata);
+            const auto gesture = canvas.Draw(document, gui.context.localization, gui.context.theme.fonts,
+                                             controller.ViewModel().decisionProviderMetadata);
             viewportMin = ImGui::GetItemRectMin();
             viewportMax = ImGui::GetItemRectMax();
             ImGui::End();
@@ -568,7 +573,7 @@ TEST_CASE("Blackboard New atomically creates and opens a schema with an authored
 
     constexpr auto path = "assets/New guard.horo_bb";
     SECTION("normal creation retains assigned identity and complete typed data across close and rename") {
-        controller.ProcessCommand(*command);
+        controller.ProcessCommand(ToWorkspaceCommand(*command));
         REQUIRE(controller.ViewModel().contentBrowserOperationError.empty());
         const auto registry = project.registry.Snapshot();
         const auto *record = registry.FindByPath(path);
@@ -589,7 +594,7 @@ TEST_CASE("Blackboard New atomically creates and opens a schema with an authored
         const auto firstKey = opened.source->rows.front().descriptor.key;
         const auto instance = opened.document.instance;
 
-        controller.ProcessCommand(*command);
+        controller.ProcessCommand(ToWorkspaceCommand(*command));
         CHECK(controller.ViewModel().contentBrowserOperationError == "workspace.content_browser.operation.name_exists");
         CHECK(project.registry.Snapshot().Revision() == registry.Revision());
 
@@ -608,8 +613,8 @@ TEST_CASE("Blackboard New atomically creates and opens a schema with an authored
         CHECK(relocated.source->rows.front().descriptor.key == firstKey);
     }
     SECTION("synthetic requests cannot bypass key and destination validation") {
-        command->newBlackboard->key.defaultValue = AI::BlackboardScalarValue{true};
-        controller.ProcessCommand(*command);
+        command->key.defaultValue = AI::BlackboardScalarValue{true};
+        controller.ProcessCommand(ToWorkspaceCommand(*command));
         CHECK(controller.ViewModel().contentBrowserOperationError == "workspace.blackboard.create_failed");
         CHECK_FALSE(std::filesystem::exists(project.root / path));
         CHECK_FALSE(std::filesystem::exists(project.root / (std::string{path} + ".horo")));
@@ -623,7 +628,7 @@ TEST_CASE("Blackboard New atomically creates and opens a schema with an authored
             REQUIRE(static_cast<bool>(bad));
         }
         project.WriteSidecar(project.Path, project.asset, AI::BlackboardSchemaAssetType);
-        controller.ProcessCommand(*command);
+        controller.ProcessCommand(ToWorkspaceCommand(*command));
         CHECK(controller.ViewModel().contentBrowserOperationError == "workspace.blackboard.create_failed");
         CHECK_FALSE(std::filesystem::exists(project.root / path));
         CHECK_FALSE(std::filesystem::exists(project.root / (std::string{path} + ".horo")));
@@ -646,7 +651,7 @@ TEST_CASE("Fresh workspace Decision authoring cooks the exact saved schema and g
     board.request.key.kind = AI::BlackboardValueKind::Boolean;
     const auto createBoard = AssetBrowserInteractionSession::ConfirmCreateBlackboard(board);
     REQUIRE(createBoard);
-    workspace.ProcessCommand(*createBoard);
+    workspace.ProcessCommand(ToWorkspaceCommand(*createBoard));
     REQUIRE(workspace.ViewModel().contentBrowserOperationError.empty());
     const auto &openedBoard = project.Snapshot(workspace);
     REQUIRE(openedBoard.source);
@@ -660,7 +665,7 @@ TEST_CASE("Fresh workspace Decision authoring cooks the exact saved schema and g
     machine.outcome = AI::DecisionStateTerminal::Succeeded;
     const auto createGraph = AssetBrowserInteractionSession::ConfirmStateMachine(machine);
     REQUIRE(createGraph);
-    workspace.ProcessCommand(*createGraph);
+    workspace.ProcessCommand(ToWorkspaceCommand(*createGraph));
     REQUIRE(workspace.ViewModel().contentBrowserOperationError.empty());
     REQUIRE(workspace.ViewModel().decisionGraphDocuments.size() == 1);
     const auto &openedGraph = workspace.ViewModel().decisionGraphDocuments.front();
@@ -889,7 +894,7 @@ TEST_CASE("Decision autosave preserves graph and layout without replacing regist
                                                 .durableFiles = &project.files,
                                                 .jobs = &jobs});
     auto &workspace = *workspaceOwner;
-    workspace.ProcessCommand(*command);
+    workspace.ProcessCommand(ToWorkspaceCommand(*command));
     REQUIRE(workspace.ViewModel().decisionGraphDocuments.size() == 1);
     const auto &view = workspace.ViewModel().decisionGraphDocuments.front();
     const auto node = std::get<AI::StateMachineAssetDescriptor>(view.graph->body).initial;
@@ -1037,8 +1042,9 @@ namespace {
             CHECK_FALSE(AssetBrowserInteractionSession::ConfirmStateMachine(draft).has_value());
             draft.schema = project.asset;
             draft.outcome = AI::DecisionStateTerminal::Failed;
-            command = AssetBrowserInteractionSession::ConfirmStateMachine(draft);
-            REQUIRE(command.has_value());
+            auto request = AssetBrowserInteractionSession::ConfirmStateMachine(draft);
+            REQUIRE(request.has_value());
+            command = ToWorkspaceCommand(std::move(*request));
         }
 
         /** @brief Composes a separate workspace over the same registered project. */
@@ -2641,9 +2647,9 @@ TEST_CASE("Behavior Tree and Utility New use the current registered native task 
             REQUIRE(blackboard.sourceDigest.has_value());
             *draft.score = {.key = project.key, .schemaSource = *blackboard.sourceDigest, .minimum = -3, .maximum = 9};
         }
-        auto command = AssetBrowserInteractionSession::ConfirmTaskDecision(draft);
-        REQUIRE(command.has_value());
-        return *command;
+        auto request = AssetBrowserInteractionSession::ConfirmTaskDecision(draft);
+        REQUIRE(request.has_value());
+        return ToWorkspaceCommand(std::move(*request));
     };
 
     SECTION("both graph kinds publish ordinary paired assets and coexist with the saved Blackboard") {
@@ -2717,7 +2723,7 @@ TEST_CASE("Behavior Tree and Utility New use the current registered native task 
         stateMachine.outcome = AI::DecisionStateTerminal::Succeeded;
         const auto newMachine = AssetBrowserInteractionSession::ConfirmStateMachine(stateMachine);
         REQUIRE(newMachine.has_value());
-        controller.ProcessCommand(*newMachine);
+        controller.ProcessCommand(ToWorkspaceCommand(*newMachine));
         REQUIRE(controller.ViewModel().contentBrowserOperationError.empty());
         controller.ProcessCommand({.command = EditorWorkspaceViewCommand::OpenSourceFile,
                                    .sourceOpenRequest = SourceOpenRequest{.path = queryPath, .origin = SourceOpenOrigin::AssetActivation}});

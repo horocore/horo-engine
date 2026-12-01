@@ -22,14 +22,14 @@ endif()
 # Compile the exact shared collector and UTF-8 scalar helper used by ordinary Input.
 # This reduced qualification profile exports no SDK and does not instantiate the full engine graph.
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/HoroTargetBoundaries.cmake")
-add_library(HoroFoundation STATIC "${CMAKE_CURRENT_SOURCE_DIR}/src/foundation/text/Utf8.cpp")
-add_library(HoroEngine::Foundation ALIAS HoroFoundation)
+add_library(HoroFoundationCore STATIC "${CMAKE_CURRENT_SOURCE_DIR}/src/foundation/text/Utf8.cpp")
+add_library(HoroEngine::FoundationCore ALIAS HoroFoundationCore)
 include("${CMAKE_CURRENT_SOURCE_DIR}/src/cmake/InputPresentationTargets.cmake")
 add_library(HoroInput STATIC "${CMAKE_CURRENT_SOURCE_DIR}/src/runtime/input/RawInputCollector.cpp")
-target_link_libraries(HoroInput PUBLIC HoroFoundation HoroEngine::InputPresentation)
+target_link_libraries(HoroInput PUBLIC HoroEngine::FoundationCore HoroEngine::InputPresentation)
 add_library(HoroAndroidInputIntegration STATIC "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/android/AndroidInput.cpp")
 target_link_libraries(HoroAndroidInputIntegration PUBLIC HoroInput)
-foreach(target HoroFoundation HoroInput HoroAndroidInputIntegration)
+foreach(target HoroFoundationCore HoroInput HoroAndroidInputIntegration)
     target_compile_features(${target} PUBLIC cxx_std_20)
     set_target_properties(${target} PROPERTIES POSITION_INDEPENDENT_CODE ON)
 endforeach()
@@ -52,12 +52,7 @@ elseif(HORO_ANDROID_QUALIFICATION_OPENXR_DISCOVERY)
     add_library(HoroPlatform STATIC "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/PlatformErrors.cpp")
     target_compile_features(HoroPlatform PRIVATE cxx_std_20)
     target_link_libraries(HoroPlatform PUBLIC HoroFoundation)
-else()
-    # The input-only collector includes Result through Input.h without using its out-of-line dependencies.
-    add_library(HoroFoundationCore INTERFACE)
 endif()
-add_library(HoroEngine::FoundationCore ALIAS HoroFoundationCore)
-target_link_libraries(HoroFoundation PUBLIC HoroEngine::FoundationCore)
 add_library(HoroAndroidPackageQualification SHARED
     "${CMAKE_CURRENT_SOURCE_DIR}/apps/android-package-qualification/NativeEntry.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/android/AndroidGameActivityInput.cpp"
@@ -70,7 +65,7 @@ target_include_directories(HoroAndroidPackageQualification PRIVATE "${_horo_acti
 target_link_libraries(HoroAndroidPackageQualification PRIVATE HoroAndroidInputIntegration
     "-Wl,--whole-archive" "${_horo_activity_library}" "-Wl,--no-whole-archive" android log)
 set(_horo_qualification_targets
-    HoroFoundation HoroInputPresentation HoroInput HoroAndroidInputIntegration HoroAndroidPackageQualification)
+    HoroFoundationCore HoroInputPresentation HoroInput HoroAndroidInputIntegration HoroAndroidPackageQualification)
 if(HORO_ANDROID_QUALIFICATION_OPENXR_DISCOVERY)
     set(_horo_openxr_lock "${CMAKE_CURRENT_SOURCE_DIR}/android/openxr-loader-lock.json")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_horo_openxr_lock}")
@@ -92,7 +87,7 @@ if(HORO_ANDROID_QUALIFICATION_OPENXR_DISCOVERY)
     target_compile_definitions(HoroAndroidPackageQualification PRIVATE HORO_ANDROID_QUALIFICATION_OPENXR_DISCOVERY=1)
     target_link_libraries(HoroAndroidPackageQualification PRIVATE HoroPlatform HoroOpenXRHeaders miniz dl)
     # miniz records source paths in diagnostics as well as debug information.
-    list(APPEND _horo_qualification_targets HoroFoundationCore HoroPlatform miniz)
+    list(APPEND _horo_qualification_targets HoroFoundation HoroPlatform miniz)
 endif()
 if(HORO_ANDROID_QUALIFICATION_RENDERER STREQUAL "vulkan-android")
     target_sources(HoroAndroidPackageQualification PRIVATE
@@ -101,7 +96,7 @@ if(HORO_ANDROID_QUALIFICATION_RENDERER STREQUAL "vulkan-android")
     target_link_libraries(HoroAndroidPackageQualification PRIVATE HoroPlatformAndroidWindow
         HoroRenderVulkanAndroidHostInterface HoroRenderVulkanAndroid HoroRenderBackendRegistry
         HoroAndroidPresentationAdmissionInternal)
-    list(APPEND _horo_qualification_targets HoroFoundationCore HoroVfxSimulationData HoroRenderApi HoroRenderBackendRegistry
+    list(APPEND _horo_qualification_targets HoroFoundation HoroVfxSimulationData HoroRenderApi HoroRenderBackendRegistry
         HoroPlatform HoroPlatformAndroidWindow HoroRenderVulkanAndroid HoroAndroidPresentationAdmissionInternal)
 endif()
 # Header ownership is staged once, after the entire selected target graph exists.

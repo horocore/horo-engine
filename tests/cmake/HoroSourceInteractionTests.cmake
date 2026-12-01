@@ -2,3 +2,8 @@ add_executable(HoroSourceInteractionTests unit/editor/SourceInteractionTests.cpp
 target_link_libraries(HoroSourceInteractionTests PRIVATE HoroEditorSourceLexingInternal HoroEditorLanguageResultInternal)
 add_dependencies(HoroSourceInteractionTests HoroEditorSourceInteractionPublicHeaderConsumer)
 horo_register_catch_test(HoroSourceInteractionTests LABELS "unit;editor;source;headless")
+
+add_executable(HoroSourceReviewTests unit/editor/SourceReviewConcurrencyTests.cpp)
+target_link_libraries(HoroSourceReviewTests PRIVATE HoroEditorSourceReviewInternal HoroEngine::EditorWorkspaceLayout
+    HoroEngine::ProjectMutationGuard HoroEngine::PlatformFileStorage)
+horo_register_catch_test(HoroSourceReviewTests LABELS "unit;editor;source;headless;sonar-coverage")

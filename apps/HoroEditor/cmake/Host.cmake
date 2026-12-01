@@ -199,6 +199,7 @@ if(HORO_BUILD_EDITOR_GUI)
             HoroEditorTerrainHostInternal
             HoroEngine::ShaderBuild
             HoroEngine::Gui
+            HoroEditorScreenProductAdaptersInternal
             HoroEngine::EditorServices
             HoroEngine::EditorRenderExtraction
             HoroEngine::RenderFrontend

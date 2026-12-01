@@ -1,15 +1,15 @@
 #pragma once
 
-#include "Horo/Editor/EditorGuiContext.h"
-#include "EditorPlayState.h"
 #include "TransformGizmoController.h"
 #include "editor/core/workspace/PhysicsInspectorRequest.h"
 
+#include <cstdint>
+#include <optional>
 #include <span>
 #include <vector>
 
 namespace Horo::Editor {
-    struct EditorWorkspaceViewCommandData;
+    class ILocalizationService;
 
     /** @brief Frame-local view projected by the viewport before routing gizmo input. */
     struct ViewportInteractionView {
@@ -19,15 +19,24 @@ namespace Horo::Editor {
         std::span<const ColliderEditTarget> selectedColliders;
         SceneTransactionContext physicsContext;
         std::uint64_t colliderSelectionRevision{};
-        EditorPlayState playState{EditorPlayState::Idle};
+        bool sceneEditMode{false};
         bool hasSelectionBounds{};
     };
 
-    /** @brief Collider input and host command, borrowed for the synchronous draw. */
+    /** @brief Selects collider contributors or commits their detached transforms. */
+    enum class ColliderViewportAction { Select, Commit };
+
+    /** @brief One collider operation carrying the exact document and selection evidence. */
+    struct ColliderViewportIntent {
+        ColliderViewportAction action;
+        ColliderViewportRequest request;
+    };
+
+    /** @brief Collider input and intent destination, borrowed for the synchronous draw. */
     struct ColliderGizmoDrawContext {
         const TransformGizmoDrawContext &frame;
         const ViewportInteractionView &view;
-        EditorWorkspaceViewCommandData &command;
+        std::optional<ColliderViewportIntent> &intent;
     };
 
     /** @brief Backend-neutral collider overlay and transient pointer session; the host alone owns document/history edits. */
@@ -43,10 +52,11 @@ namespace Horo::Editor {
         [[nodiscard]] bool ConsumePendingCancellation() noexcept;
         /** @brief Draw collider guides and emit one fenced child-selection or commit request.
          * @param drawList Viewport overlay. @param context Routed logical-pixel frame input.
-         * @param capture Exclusive pointer owner. @return Whether input was consumed.
+         * @param capture Exclusive pointer owner. @param localization Labels for the gesture hint.
+         * @return Whether input was consumed.
          */
         [[nodiscard]] bool Draw(ImDrawList &drawList, const ColliderGizmoDrawContext &context, ViewportInteractionCapture &capture,
-                                const EditorGuiContext &gui);
+                                const ILocalizationService &localization);
 
     private:
         /** @brief Advance the shared transform gizmo and translate its detached preview/commit semantics. */
@@ -55,7 +65,7 @@ namespace Horo::Editor {
         /** @brief Resolve an exact analytic child hit into a fenced selection intent. */
         [[nodiscard]] bool PickChild(const ColliderGizmoDrawContext &context) const;
         /** @brief Wrap localized gesture feedback within the available logical viewport bounds. */
-        void DrawHint(ImDrawList &drawList, const TransformGizmoDrawContext &context, const EditorGuiContext &gui) const;
+        void DrawHint(ImDrawList &drawList, const TransformGizmoDrawContext &context, const ILocalizationService &localization) const;
         /** @brief Detect document, selection or lifecycle invalidation before processing pointer input. */
         [[nodiscard]] bool HasStaleRequest(const ViewportInteractionView &view) const noexcept;
         /** @brief Project one collider pivot into the shared transform gizmo. */

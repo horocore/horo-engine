@@ -3,6 +3,22 @@ target_link_libraries(HoroEditorDecisionGraphModelTests PRIVATE HoroEditorDecisi
 horo_register_catch_test(HoroEditorDecisionGraphModelTests LABELS "unit;editor;ai;headless;ci-windows;sonar-coverage"
     WINDOWS_FOCUSED_OWNER HoroEditorDecisionGraphModelInternal)
 
+if(TARGET HoroEditorDecisionAuthoringViewInternal)
+    add_executable(HoroEditorDecisionAuthoringViewRenderTests unit/editor/DecisionGraphAuthoringViewRenderTests.cpp)
+    target_include_directories(HoroEditorDecisionAuthoringViewRenderTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(HoroEditorDecisionAuthoringViewRenderTests PRIVATE HoroEditorDecisionAuthoringViewInternal
+        HoroEngine::EditorTheme HoroEngine::EditorLocalization)
+    horo_register_catch_test(HoroEditorDecisionAuthoringViewRenderTests LABELS "unit;editor;ai;headless;native;sonar-coverage")
+endif()
+
+if(TARGET HoroEditorDecisionCanvasInternal)
+    add_executable(HoroEditorDecisionCanvasRenderTests unit/editor/DecisionGraphCanvasRenderTests.cpp)
+    target_include_directories(HoroEditorDecisionCanvasRenderTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(HoroEditorDecisionCanvasRenderTests PRIVATE HoroEditorDecisionCanvasInternal
+        HoroEngine::EditorTheme HoroEngine::EditorLocalization)
+    horo_register_catch_test(HoroEditorDecisionCanvasRenderTests LABELS "unit;editor;ai;headless;native;sonar-coverage")
+endif()
+
 add_executable(HoroEditorDecisionLayoutStorageTests unit/editor/DecisionGraphLayoutStorageTests.cpp)
 target_link_libraries(HoroEditorDecisionLayoutStorageTests PRIVATE HoroEditorDecisionLayoutStorageInternal)
 horo_register_catch_test(HoroEditorDecisionLayoutStorageTests LABELS "unit;editor;ai;headless;ci-windows;sonar-coverage"
@@ -14,3 +30,7 @@ target_link_libraries(HoroEditorDecisionSaveJournalTests PRIVATE HoroEditorDecis
     HoroEditorDecisionLayoutStorageInternal HoroEngine::PlatformFileStorage HoroEngine::ProjectMutationGuard)
 horo_register_catch_test(HoroEditorDecisionSaveJournalTests LABELS "unit;editor;ai;headless;ci-windows;sonar-coverage"
     WINDOWS_FOCUSED_OWNER HoroEditorDecisionSaveJournalInternal)
+
+if(TARGET HoroEditorBlackboardPresentationInternal)
+    include(cmake/HoroEditorBlackboardPresentationTests.cmake)
+endif()

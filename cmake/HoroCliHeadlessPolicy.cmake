@@ -22,5 +22,7 @@ endfunction()
 function(horo_configure_host_protocol_build)
     horo_verify_cli_headless_dependencies(HoroCliHost)
     horo_verify_cli_headless_dependencies(HoroMcpController)
+    horo_verify_isolated_links(HoroMcpController
+        HoroMcpRegistry HoroMcpSession HoroSecureMemory HoroFoundationCore nlohmann_json)
     add_custom_target(HoroHostProtocols DEPENDS HoroCliHost HoroMcpController)
 endfunction()

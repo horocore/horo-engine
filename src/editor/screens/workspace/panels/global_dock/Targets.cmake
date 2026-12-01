@@ -1,5 +1,6 @@
 include(HoroEditorDockBoundary)
 include(editor/screens/workspace/ai/AssetPresentationTargets.cmake)
+include(editor/screens/workspace/ai/AuthoringWidgetTargets.cmake)
 
 set(_horo_global_dock_path editor/screens/workspace/panels/global_dock)
 
@@ -91,3 +92,5 @@ foreach(pane IN ITEMS Host Chrome AssetLayout AssetCards NetworkPane McpPane Bui
     target_include_directories(HoroEditorGlobalDock${pane}Internal INTERFACE "${_horo_dock_headers}")
 endforeach()
 target_include_directories(HoroEditorGlobalDockAssetCardsInternal PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/internal/global-dock-AssetCards")
+
+include("${CMAKE_CURRENT_LIST_DIR}/panes/asset_browser/Targets.cmake")

@@ -20,6 +20,11 @@ add_dependencies(HoroEditorSequenceTimelineTests
     HoroCinematicSequenceAssetPublicHeaderConsumer HoroEditorSequenceTimelineModelPublicHeaderConsumer
     HoroEditorSequenceTimelinePublicHeaderConsumer)
 
+add_executable(HoroEditorSequenceDocumentViewTests unit/editor/SequenceDocumentViewTests.cpp)
+target_include_directories(HoroEditorSequenceDocumentViewTests PRIVATE "${PROJECT_SOURCE_DIR}/tests")
+target_link_libraries(HoroEditorSequenceDocumentViewTests PRIVATE HoroEditorSequenceDocumentViewInternal
+    HoroEngine::EditorTheme HoroEngine::EditorLocalization)
+
 add_executable(HoroEditorUiComponentsRenderTests
         unit/editor/EditorUiComponentsRenderTests.cpp
         support/AllocationProbe.cpp)
@@ -30,9 +35,11 @@ target_link_libraries(HoroEditorUiComponentsRenderTests
 
 horo_register_catch_test(HoroEditorWidgetTests LABELS "native")
 horo_register_catch_test(HoroEditorSequenceTimelineTests LABELS "native")
+horo_register_catch_test(HoroEditorSequenceDocumentViewTests LABELS "native;headless;editor")
 horo_register_catch_test(HoroEditorUiComponentsRenderTests LABELS "native")
 
 if(HORO_EDITOR_WIDGETS_ONLY)
+    include(cmake/HoroEditorThemeLiveReloadTests.cmake)
     include(cmake/HoroInputPresentationTests.cmake)
     include(cmake/HoroEditorStatusBarTests.cmake)
 endif()

@@ -3,6 +3,12 @@
 #include "Horo/Editor/IWorkspacePanel.h"
 #include "Horo/Editor/XRSimulatorModel.h"
 
+#include <array>
+#include <cstddef>
+#include <memory>
+#include <string>
+#include <vector>
+
 namespace Horo::Editor {
     class XRSimulatorPanel final : public IWorkspacePanel {
     public:

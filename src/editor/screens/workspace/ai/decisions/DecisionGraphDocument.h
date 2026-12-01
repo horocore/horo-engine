@@ -2,22 +2,20 @@
 
 /** @file DecisionGraphDocument.h @brief Immutable authored Decision document projection for Editor views. */
 
-#include "Horo/AI/AIIdentity.h"
-#include "Horo/AI/DecisionIdentity.h"
+#include "DecisionAuthoringEvidence.h"
+#include "DecisionExternalIntent.h"
+#include "Horo/AI/AiAssetTypes.h"
 #include "Horo/Assets/AssetId.h"
 #include "Horo/Assets/AssetSourceTypes.h"
 #include "Horo/Editor/EditorSurfaceIdentity.h"
 #include "Horo/Foundation/Result.h"
 #include "Horo/Foundation/Sha256.h"
 #include "graph/DecisionGraphLayoutTypes.h"
-#include "panels/DecisionStateMachineAuthoring.h"
+#include "panels/BehaviorTreeQueryReview.h"
 
 #include <cstdint>
 #include <memory>
 #include <optional>
-#include <string>
-#include <utility>
-#include <vector>
 
 namespace Horo::AI {
     class DecisionAssetValidationReport;
@@ -26,31 +24,6 @@ namespace Horo::AI {
 
 namespace Horo::Editor {
     struct DocumentRecoveryRecord;
-
-    /** @brief Saved inputs and compatible writable keys for the reviewed task and revision. */
-    struct BehaviorTreeQueryReview final {
-        Assets::AssetId asset;
-        AI::DecisionNodeId node;
-        std::uint64_t documentRevision{};
-        Sha256Digest queryDigest;
-        Sha256Digest schemaDigest;
-        AI::QueryId query;
-        AI::QueryResultSchemaId result;
-        std::uint32_t resultVersion{};
-        AI::QueryItemTypeId item;
-        std::vector<std::pair<AI::BlackboardKeyId, std::string>> keys;
-        std::optional<DecisionTaskSelection> task;
-    };
-
-    struct DecisionExternalReview final {
-        Assets::AssetSourceIdentity source;
-        Assets::AssetSourceIdentity layout;
-        std::uint64_t revision{};
-        bool graphChanged{};
-        bool layoutChanged{};
-        std::optional<Assets::AssetSourceIdentity> interruptedSave;
-        bool operator==(const DecisionExternalReview &) const = default;
-    };
 
     /** @brief Immutable authored source projection independently of runtime graphs. */
     struct DecisionGraphWorkspaceDocument final {

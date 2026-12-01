@@ -317,12 +317,6 @@ namespace Horo::Editor {
 
     }  // namespace
 
-    /** @copydoc UiCanvasPreviewState::IsValid */
-    bool UiCanvasPreviewState::IsValid() const noexcept {
-        return device < UiCanvasPreviewDevice::Count && tool < UiCanvasLayoutTool::Count && zoomPercent >= 10 && zoomPercent <= 800 &&
-               grid > 0 && horizontalGuideCount <= horizontalGuides.size() && verticalGuideCount <= verticalGuides.size();
-    }
-
     /** @copydoc BuildUiCanvasPreview */
     Result<UiCanvasPreview> BuildUiCanvasPreview(const UiDocument &source, const UiCanvasPreviewState &state,
                                                  const DocumentInstanceId ownership, const UiInspectorResourceSnapshot *resources,

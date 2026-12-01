@@ -85,6 +85,22 @@ Public placement is a compatibility commitment, not merely a convenient include
 path. Moving a source header into `include/Horo/` requires a stable owner, a narrow
 contract, Doxygen documentation, migration notes, and consumer coverage.
 
+## Editor Composition Headers
+
+`HoroEngine::EditorServiceRegistry` owns `EditorServiceRegistry.h` and can be
+used without linking the editor feature composition. `HoroEngine::EditorWorkspaceLayout`
+owns `EditorWorkspaceEvents.h` together with the layout identities in its event
+payloads. `HoroEngine::EditorAssetImportModal` owns `AssetImportModal.h` and
+operates on the importer catalog and publication capability supplied by its
+caller. All three keep the existing include spelling. Standalone compile probes
+use the declared owners and staged headers.
+
+Consumers of screen navigation link `HoroEngine::GuiScreenHost`. A caller that
+provides Asset Import source previews uses `SetPreviewTextures` with the existing
+UI-thread texture capability.
+The preview still borrows its texture owner and releases textures before that
+owner shuts down. Its source-preview test runs through the texture contract.
+
 ## GAI-002.4 Sight Integration Boundary
 
 `HoroEngine::AISightIntegration` solely owns the additive public
@@ -1416,6 +1432,24 @@ an exact completed predecessor for `BeginCommit`; pre-commit stages cannot be pu
 after the gate. Handles retain shared state across user callbacks, and producer
 replacement detaches prior state before abandonment dispatch so reentrant release or
 move assignment cannot invalidate callback evidence or orphan the installed operation.
+
+## Scene Publication And Save Presentation
+
+`HoroEngine::RuntimeSceneService` owns the lifecycle service and stages
+`Horo/Runtime/Scene/SceneInstances.h`. Callers that borrow Scene views still
+link RuntimeSceneCore. RuntimeScene continues to expose the service and its
+existing headers to persistence compositions. Implementers that only need
+`IStagedRestoreAggregatePublication` can include
+`Horo/Runtime/Save/RestoreAggregatePublication.h` from SaveApi. The transaction
+header also exposes this contract to existing Save callers.
+
+Save catalog values and slot metadata are staged by `HoroEngine::SaveCatalog`.
+Published operation and archive identities are staged by SaveApi. Callers
+using archive metadata or active operation APIs include `SaveArchiveMetadata.h`
+or `SaveOperation.h` at the point of use. Presentation callers link
+`HoroEngine::SaveManagerProjection`. SaveInteraction exposes the same projection
+to command callers. The generated owner checks compile the staged headers for
+the Scene service, SaveApi, catalog, and projection.
 
 ## Physics Authored Scene Model Boundary
 

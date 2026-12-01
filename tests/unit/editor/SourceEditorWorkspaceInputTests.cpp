@@ -2,6 +2,8 @@
 #include "Horo/Editor/GuiScreen.h"
 #include "editor/input/EditorInputActions.h"
 #include "editor/screens/workspace/EditorWorkspaceScreen.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/EditorWorkspaceView.h"
 #include "editor/screens/workspace/screen/EditorWorkspaceInputRouting.h"
 #include "editor/source_editor/SourceReviewOverlay.h"

@@ -1,0 +1,7 @@
+add_executable(HoroEditorViewportSnapshotTests unit/editor/EditorViewportSnapshotTests.cpp)
+target_link_libraries(HoroEditorViewportSnapshotTests PRIVATE HoroEditorAssetViewportPlacementInternal)
+horo_register_catch_test(HoroEditorViewportSnapshotTests LABELS "unit;editor;viewport;headless;native")
+
+add_executable(HoroEditorPrefabDropGeometryTests unit/editor/EditorPrefabDropGeometryTests.cpp)
+target_link_libraries(HoroEditorPrefabDropGeometryTests PRIVATE HoroEditorPrefabDropGeometryInternal HoroRuntimeSceneDefinition)
+horo_register_catch_test(HoroEditorPrefabDropGeometryTests LABELS "unit;editor;viewport;prefab;headless;native")

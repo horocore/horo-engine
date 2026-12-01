@@ -2,6 +2,8 @@
 #include "Horo/Editor/EditorWorkspaceEvents.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/pcg/PCGWorkspace.h"
 
 #include <algorithm>
@@ -35,9 +37,9 @@ namespace Horo::Editor {
             CancelAssetPlacementPreview();
         }
         if (cmd.command != EditorWorkspaceViewCommand::None && cmd.command != EditorWorkspaceViewCommand::EditPCGGraph)
-            for (auto &document : m_viewModel.pcgDocuments)
+            for (auto &document : m_viewModel->pcgDocuments)
                 CancelPCGCanvasGesture(document.canvas);
-        if (!m_viewModel.selectedColliders.empty() && cmd.command != EditorWorkspaceViewCommand::None &&
+        if (!m_viewModel->selectedColliders.empty() && cmd.command != EditorWorkspaceViewCommand::None &&
             cmd.command != EditorWorkspaceViewCommand::SelectPhysicsColliders &&
             cmd.command != EditorWorkspaceViewCommand::CommitPhysicsColliders &&
             cmd.command != EditorWorkspaceViewCommand::NavigateViewport && cmd.command != EditorWorkspaceViewCommand::AlignViewportToAxis &&
@@ -45,8 +47,8 @@ namespace Horo::Editor {
             cmd.command != EditorWorkspaceViewCommand::FocusViewportSelection &&
             cmd.command != EditorWorkspaceViewCommand::ChangeTransformTool &&
             cmd.command != EditorWorkspaceViewCommand::ChangeTransformSpace) {
-            m_viewModel.selectedColliders.clear();
-            ++m_viewModel.colliderSelectionRevision;
+            m_viewModel->selectedColliders.clear();
+            ++m_viewModel->colliderSelectionRevision;
         }
         DispatchWorkspaceCommand(cmd);
         RefreshWorldDocumentProjection();
@@ -60,7 +62,7 @@ namespace Horo::Editor {
     void EditorWorkspaceController::DispatchWorkspaceCommand(const EditorWorkspaceViewCommandData &cmd) {
         if (cmd.command == EditorWorkspaceViewCommand::ControlPlayDecision) {
             if (cmd.playDecisionDebugCommand && m_playSession.ApplyDecisionDebugCommand(*cmd.playDecisionDebugCommand))
-                m_viewModel.playDecisionDebug = m_playSession.ReadDecisionDebugState();
+                m_viewModel->playDecisionDebug = m_playSession.ReadDecisionDebugState();
             return;
         }
         if (cmd.command == EditorWorkspaceViewCommand::NavigatePlayDecisionProblem) {
@@ -85,7 +87,7 @@ namespace Horo::Editor {
             const auto result = cmd.worldLayerIntent
                                     ? ApplyWorldLayerIntent(*cmd.worldLayerIntent)
                                     : Result<PartitionedWorldSnapshotLease>::Failure(MakeError(WorldDocumentErrors::Invalid));
-            m_viewModel.worldLayerFailure = result.HasError() ? std::optional{result.ErrorValue()} : std::nullopt;
+            m_viewModel->worldLayerFailure = result.HasError() ? std::optional{result.ErrorValue()} : std::nullopt;
             RefreshWorldDocumentProjection();
             return;
         }
@@ -198,8 +200,8 @@ namespace Horo::Editor {
                 const bool redo = cmd.command == EditorWorkspaceViewCommand::RedoScene;
                 auto paired = ReplayPrefabApply(redo);
                 if (paired.HasError()) {
-                    m_viewModel.prefabOverrideError = std::move(paired).ErrorValue();
-                    HandleDocumentCommandResult(Result<SceneCommandResult>::Failure(*m_viewModel.prefabOverrideError),
+                    m_viewModel->prefabOverrideError = std::move(paired).ErrorValue();
+                    HandleDocumentCommandResult(Result<SceneCommandResult>::Failure(*m_viewModel->prefabOverrideError),
                                                 redo ? "Redo prefab overrides" : "Undo prefab overrides");
                 } else if (!paired.Value())
                     HandleDocumentCommandResult(redo ? m_documentCommands.Redo() : m_documentCommands.Undo(), redo ? "Redo" : "Undo");
@@ -273,7 +275,7 @@ namespace Horo::Editor {
                     HandleDeleteSelectedObjects(cmd.objectSelection->objects);
                 break;
             case EditorWorkspaceViewCommand::SelectObject:
-                m_viewModel.prefabSelection.reset();
+                m_viewModel->prefabSelection.reset();
                 if (cmd.objectSelection.has_value() || cmd.objectPayload.has_value()) {
                     ObjectSelectionRequest request;
                     if (cmd.objectSelection.has_value()) {

@@ -3,7 +3,8 @@
 /** @file WorkspaceAiDocumentCommands.h @brief Adapts AI document projections to fenced workspace commands. */
 
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/ai/decisions/DecisionGraphDocument.h"
+#include "editor/screens/workspace/ai/queries/EnvironmentQueryWorkspaceDocument.h"
 
 #include <optional>
 #include <utility>

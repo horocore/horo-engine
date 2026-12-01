@@ -1,4 +1,5 @@
 #include "EditorUiTestHarness.h"
+#include "GlobalDockTabTestSupport.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "Horo/Editor/EditorDataBus.h"
 #include "Horo/Editor/EditorGuiContext.h"
@@ -10,6 +11,7 @@
 #include "Horo/Foundation/DataBus.h"
 #include "OwnedTestDirectory.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/assets/browser/ContentBrowserModel.h"
 #include "editor/screens/workspace/panels/global_dock/GlobalDockBuiltInPanes.h"
 #include "editor/screens/workspace/panels/global_dock/GlobalDockPaneLayout.h"
 #include "editor/screens/workspace/panels/global_dock/panes/network/GlobalDockNetworkPane.h"
@@ -175,11 +177,11 @@ TEST_CASE("Focused source editing hands primary clicks to global dock tabs", "[u
         ui->MouseClick();
         ui->Yield(2);
         IM_CHECK(fixture.widget.OwnsInput());
-        ui->ItemClick("//SourceDockHandoff/Console");
+        ui->ItemClick(Horo::Tests::GlobalDockTabItemPath(Horo::Editor::GlobalDockTab::Console, "//SourceDockHandoff").c_str());
         ui->Yield(2);
         IM_CHECK(dock.ActivePaneId() == Horo::Editor::BuiltInGlobalDockPaneId(Horo::Editor::GlobalDockTab::Console));
         IM_CHECK(!fixture.widget.OwnsInput());
-        ui->ItemClick("//SourceDockHandoff/Assets");
+        ui->ItemClick(Horo::Tests::GlobalDockTabItemPath(Horo::Editor::GlobalDockTab::Assets, "//SourceDockHandoff").c_str());
         ui->Yield(2);
         IM_CHECK(dock.ActivePaneId() == Horo::Editor::BuiltInGlobalDockPaneId(Horo::Editor::GlobalDockTab::Assets));
     });

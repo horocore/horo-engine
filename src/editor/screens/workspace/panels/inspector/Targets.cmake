@@ -1,3 +1,5 @@
+include(editor/screens/workspace/panels/inspector/edits/SessionTargets.cmake)
+
 add_library(HoroEditorInspectorRegistryInternal STATIC
     editor/screens/workspace/panels/inspector/add_component/AddComponentRegistry.cpp
     editor/screens/workspace/panels/inspector/add_component/BuiltinAddComponentDefinitions.cpp)
@@ -12,7 +14,7 @@ foreach(header
 endforeach()
 target_include_directories(HoroEditorInspectorRegistryInternal INTERFACE "${_horo_inspector_registry_headers}")
 
-if(HORO_BUILD_EDITOR_GUI)
+if(HORO_BUILD_EDITOR_GUI OR HORO_EDITOR_INSPECTOR_ONLY)
     include(editor/screens/workspace/panels/inspector/component_fields/PhysicsFieldTargets.cmake)
     add_library(HoroEditorInspectorFieldsInternal INTERFACE)
     target_link_libraries(HoroEditorInspectorFieldsInternal INTERFACE
@@ -25,4 +27,6 @@ if(HORO_BUILD_EDITOR_GUI)
         horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/${path}" "${_horo_inspector_fields_headers}/${path}")
     endforeach()
     target_include_directories(HoroEditorInspectorFieldsInternal INTERFACE "${_horo_inspector_fields_headers}")
+    include(editor/screens/workspace/panels/inspector/component_fields/PresentationTargets.cmake)
+    include(editor/screens/workspace/panels/inspector/navigation/PresentationTargets.cmake)
 endif()

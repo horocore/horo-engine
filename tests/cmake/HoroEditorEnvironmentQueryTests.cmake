@@ -1,0 +1,5 @@
+add_executable(HoroEditorEnvironmentQueryAuthoringTests unit/editor/EnvironmentQueryAuthoringViewTests.cpp)
+target_include_directories(HoroEditorEnvironmentQueryAuthoringTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(HoroEditorEnvironmentQueryAuthoringTests PRIVATE HoroEditorEnvironmentQueryAuthoringInternal
+    HoroEngine::EditorDocumentRecoveryRecord HoroEngine::EditorTheme HoroEngine::EditorLocalization)
+horo_register_catch_test(HoroEditorEnvironmentQueryAuthoringTests LABELS "unit;editor;ai;eqs;headless;native;sonar-coverage")

@@ -2,10 +2,13 @@
 #include "Horo/Editor/EditorSettingsService.h"
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
-#include "Horo/Foundation/DataBus.h"
+#include "Horo/Editor/PartitionedWorldWorkspace.h"
 #include "Horo/Editor/WorkspacePanelContext.h"
+#include "Horo/Foundation/DataBus.h"
 #include "ViewportPanelRenderSupport.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/panels/viewport/ViewportPanel.h"
 #include "editor/screens/workspace/panels/viewport/sources/WorldSourceShapeControls.h"
 #include "editor/screens/workspace/panels/viewport/sources/WorldSourceViewportTool.h"
@@ -90,7 +93,7 @@ namespace {
 
         struct StepResult {
             bool captured{};
-            EditorWorkspaceViewCommandData command;
+            std::optional<WorldSourceToolCommand> intent;
         };
 
         void Begin(ImVec2 size) {
@@ -141,8 +144,17 @@ namespace {
                 Activate(*options.activate, *window);
             }
             StepResult result;
-            result.captured = tool.Draw({*ImGui::GetWindowDrawList(), options.origin, options.size, view, options.depth, options.eligible},
-                                        result.command, context);
+            result.captured = tool.Draw({.draw = *ImGui::GetWindowDrawList(),
+                                         .origin = options.origin,
+                                         .size = options.size,
+                                         .view = {.worldViewport = view.worldViewport,
+                                                  .viewportCamera = view.viewportCamera,
+                                                  .worldSourceError = view.worldSourceError,
+                                                  .objectCount = view.objects.size(),
+                                                  .sceneEditMode = view.playState == EditorPlayState::Idle},
+                                         .depth = options.depth,
+                                         .eligible = options.eligible},
+                                        result.intent, context);
             End();
             return result;
         }
@@ -220,6 +232,12 @@ namespace {
         return harness.Step(tool, view, {-100, -100}, false, {.activate = key, .popupAction = true});
     }
 
+    /** @brief Submits the typed source intent to the existing document dispatcher. */
+    void ProcessSourceIntent(EditorWorkspaceController &controller, const Harness::StepResult &result) {
+        REQUIRE(result.intent.has_value());
+        controller.ProcessCommand({.command = EditorWorkspaceViewCommand::WorldSourceTool, .worldSource = result.intent});
+    }
+
     /** @brief Draws actual shape widgets, optionally activating one scoped form action. */
     Result<void> ShapeFrame(Harness &harness, PartitionedWorldSource &source, std::optional<std::string_view> action = {},
                             std::optional<std::size_t> plane = {}) {
@@ -249,9 +267,11 @@ namespace {
         CHECK(harness.Step(tool, view, {340, 240}, true).captured);
         CHECK(world.Snapshot().Value() == original);
         const auto released = harness.Step(tool, view, {340, 240}, false);
-        REQUIRE(released.command.worldSource.has_value());
-        CHECK(released.command.worldSource->action == WorldSourceToolAction::Edit);
-        const auto committed = world.EditSource(released.command.worldSource->edit);
+        REQUIRE(released.intent.has_value());
+        CHECK(released.intent->action == WorldSourceToolAction::Edit);
+        CHECK(released.intent->edit.expected == original->fence);
+        CHECK(released.intent->viewRevision == view.worldViewport.viewRevision);
+        const auto committed = world.EditSource(released.intent->edit);
         REQUIRE(committed.HasValue());
         CHECK(std::get<WS::StreamingSourceSphere>(committed.Value()->document.sources[0].shape).center != Point{});
         const auto undone = world.ReplaySources(committed.Value()->fence, false);
@@ -263,7 +283,8 @@ namespace {
               "[unit][editor][gui][world_document]") {
         PartitionedWorldWorkspace world{Owner()};
         const auto original = world.Open(Document()).Value();
-        EditorWorkspaceViewModel view{.worldViewport = {original, {}, 1}};
+        EditorWorkspaceViewModel view;
+        view.worldViewport = {original, {}, 1};
         for (const bool hide : {false, true}) {
             PanelHarness harness;
             static_cast<void>(harness.StepPanel(view, {320, 240}, false));
@@ -276,6 +297,8 @@ namespace {
             }
             const auto released = harness.StepPanel(view, {340, 240}, false);
             CHECK(released.worldSource.has_value() == !hide);
+            if (!hide)
+                CHECK(released.command == EditorWorkspaceViewCommand::WorldSourceTool);
             CHECK(world.Snapshot().Value() == original);
         }
     }
@@ -298,7 +321,7 @@ namespace {
         const auto clicked = harness.Step(tool, view, {320, 240}, true, {.eligible = eligible});
         CHECK_FALSE(clicked.captured);
         const auto released = harness.Step(tool, view, {340, 240}, false, {.eligible = eligible});
-        CHECK(released.command.command == EditorWorkspaceViewCommand::None);
+        CHECK_FALSE(released.intent.has_value());
         CHECK(world.Snapshot().Value() == original);
     }
 
@@ -346,7 +369,7 @@ namespace {
         static_cast<void>(harness.Step(tool, view, {340, 240}, true, options));
         ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, false);
         const auto released = harness.Step(tool, view, {340, 240}, false, options);
-        CHECK(released.command.command == EditorWorkspaceViewCommand::None);
+        CHECK_FALSE(released.intent.has_value());
         CHECK(world.Snapshot().Value()->document.sources == original->document.sources);
     }
 
@@ -394,17 +417,17 @@ namespace {
         WorldSourceViewportTool tool;
         OpenSources(harness, tool, controller.ViewModel());
         const auto missing = PopupAction(harness, tool, controller.ViewModel(), "workspace.world_sources.remove");
-        CHECK_FALSE(missing.command.worldSource.has_value());
+        CHECK_FALSE(missing.intent.has_value());
         constexpr std::array<const char *, 4> shapes{"sphere", "box", "frustum", "path"};
         for (std::size_t index = 0; index < shapes.size(); ++index) {
             const auto created =
                 PopupAction(harness, tool, controller.ViewModel(), std::string{"workspace.world_sources."} + shapes[index]);
-            REQUIRE(created.command.worldSource.has_value());
-            REQUIRE(created.command.worldSource->action == WorldSourceToolAction::Create);
-            REQUIRE(created.command.worldSource->edit.value.has_value());
-            CHECK(created.command.worldSource->edit.value->shape.index() == index);
-            CHECK(created.command.worldSource->globalOrigin == origin);
-            controller.ProcessCommand(created.command);
+            REQUIRE(created.intent.has_value());
+            REQUIRE(created.intent->action == WorldSourceToolAction::Create);
+            REQUIRE(created.intent->edit.value.has_value());
+            CHECK(created.intent->edit.value->shape.index() == index);
+            CHECK(created.intent->globalOrigin == origin);
+            ProcessSourceIntent(controller, created);
             REQUIRE_FALSE(controller.ViewModel().worldSourceError.has_value());
             CHECK(world.Snapshot().Value()->document.sources.size() == index + 1);
         }
@@ -423,33 +446,29 @@ namespace {
         OpenSources(harness, tool, controller.ViewModel());
         const auto id = complete->document.sources.front().id;
         const auto selected = PopupAction(harness, tool, controller.ViewModel(), std::to_string(id.Value()));
-        CHECK_FALSE(selected.command.worldSource.has_value());
+        CHECK_FALSE(selected.intent.has_value());
         const auto applied = PopupAction(harness, tool, controller.ViewModel(), "workspace.world_sources.apply");
-        REQUIRE(applied.command.worldSource.has_value());
-        CHECK(applied.command.worldSource->action == WorldSourceToolAction::Edit);
-        CHECK(applied.command.worldSource->edit.source == id);
-        controller.ProcessCommand(applied.command);
+        REQUIRE(applied.intent.has_value());
+        CHECK(applied.intent->action == WorldSourceToolAction::Edit);
+        CHECK(applied.intent->edit.source == id);
+        ProcessSourceIntent(controller, applied);
         CHECK(world.Snapshot().Value() == complete);
         const auto removed = PopupAction(harness, tool, controller.ViewModel(), "workspace.world_sources.remove");
-        REQUIRE(removed.command.worldSource.has_value());
-        controller.ProcessCommand(removed.command);
+        ProcessSourceIntent(controller, removed);
         CHECK(world.Snapshot().Value()->document.sources.empty());
         const auto undo = PopupAction(harness, tool, controller.ViewModel(), "workspace.world_sources.undo");
-        REQUIRE(undo.command.worldSource.has_value());
-        controller.ProcessCommand(undo.command);
+        ProcessSourceIntent(controller, undo);
         CHECK(world.Snapshot().Value()->document.sources.size() == 1);
         const auto redo = PopupAction(harness, tool, controller.ViewModel(), "workspace.world_sources.redo");
-        REQUIRE(redo.command.worldSource.has_value());
-        controller.ProcessCommand(redo.command);
+        ProcessSourceIntent(controller, redo);
         CHECK(world.Snapshot().Value()->document.sources.empty());
         const auto restored = PopupAction(harness, tool, controller.ViewModel(), "workspace.world_sources.undo");
-        REQUIRE(restored.command.worldSource.has_value());
-        controller.ProcessCommand(restored.command);
+        ProcessSourceIntent(controller, restored);
         const auto retained = world.Snapshot().Value();
         const auto remaining = retained->document.sources.front().id;
         static_cast<void>(PopupAction(harness, tool, controller.ViewModel(), std::to_string(remaining.Value())));
         const auto cancelled = PopupAction(harness, tool, controller.ViewModel(), "workspace.world_sources.cancel");
-        CHECK_FALSE(cancelled.command.worldSource.has_value());
+        CHECK_FALSE(cancelled.intent.has_value());
         CHECK(world.Snapshot().Value() == retained);
     }
 
@@ -463,7 +482,7 @@ namespace {
         OpenSources(harness, tool, view);
         for (const auto *key : {"workspace.world_sources.box", "workspace.world_sources.path"}) {
             const auto rejected = PopupAction(harness, tool, view, key);
-            CHECK_FALSE(rejected.command.worldSource.has_value());
+            CHECK_FALSE(rejected.intent.has_value());
             CHECK(world.Snapshot().Value() == root);
         }
     }
@@ -479,7 +498,7 @@ namespace {
         CHECK(popup->WindowPadding.x > 0.0F);
         CHECK(popup->Size.y < ImGui::GetTextLineHeight() * 8.0F);
         const auto result = PopupAction(harness, tool, view, "workspace.world_sources.sphere");
-        CHECK_FALSE(result.command.worldSource.has_value());
+        CHECK_FALSE(result.intent.has_value());
     }
 
     TEST_CASE("Invalid pointer release rolls back a previously valid source drag preview", "[unit][editor][gui][world_document]") {
@@ -494,13 +513,13 @@ namespace {
         REQUIRE(harness.Step(tool, view, {340, 240}, true).captured);
         static_cast<void>(harness.Step(tool, view, {1.0e9F, 240}, true));
         const auto rejected = harness.Step(tool, view, {1.0e9F, 240}, false);
-        CHECK_FALSE(rejected.command.worldSource.has_value());
+        CHECK_FALSE(rejected.intent.has_value());
         CHECK(world.Snapshot().Value() == root);
         static_cast<void>(harness.Step(tool, view, {320, 240}, false));
         CHECK(harness.Step(tool, view, {320, 240}, true).captured);
         tool.Cancel();
         const auto afterCancel = harness.Step(tool, view, {340, 240}, false);
-        CHECK_FALSE(afterCancel.command.worldSource.has_value());
+        CHECK_FALSE(afterCancel.intent.has_value());
         CHECK(world.Snapshot().Value() == root);
     }
 

@@ -4,6 +4,8 @@
 #include "Horo/Application/ProjectCompatibility.h"
 #include "PrefabHierarchyTestSupport.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/prefab/assets/PrefabCreation.h"
 
 #include <catch2/generators/catch_generators.hpp>

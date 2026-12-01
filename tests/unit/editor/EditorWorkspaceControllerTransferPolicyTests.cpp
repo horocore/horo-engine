@@ -1,4 +1,6 @@
 #include "EditorWorkspaceControllerPolicyTestSupport.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "Horo/Foundation/Platform.h"
 #include "Horo/Editor/ProjectMutation.h"
 
@@ -449,14 +451,14 @@ namespace {
         resize.targetIndex = 0;
         resize.layoutPayload = WorkspaceLayoutSize{};
         controller.ProcessCommand(resize);
-        REQUIRE((controller.ViewModel().leftPanelWidth == 222.0F));
+        REQUIRE((controller.ViewModel().dockLayout.leftPanelWidth == 222.0F));
         resize.targetIndex = 1;
         resize.floatPayload = 333.0F;
         controller.ProcessCommand(resize);
-        REQUIRE((controller.ViewModel().rightPanelWidth == 333.0F));
+        REQUIRE((controller.ViewModel().dockLayout.rightPanelWidth == 333.0F));
         resize.targetIndex = 2;
         resize.floatPayload = 444.0F;
         controller.ProcessCommand(resize);
-        REQUIRE((controller.ViewModel().bottomPanelHeight == 444.0F));
+        REQUIRE((controller.ViewModel().dockLayout.bottomPanelHeight == 444.0F));
     }
 }  // namespace

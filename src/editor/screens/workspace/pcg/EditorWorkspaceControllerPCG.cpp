@@ -1,5 +1,7 @@
 #include "Horo/Foundation/Logging/Logger.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "PCGWorkspace.h"
 
 #include <algorithm>
@@ -23,7 +25,7 @@ namespace Horo::Editor {
         if (!asset) {
             if (opened.disposition == DocumentOpenDisposition::Opened)
                 static_cast<void>(m_documentRegistry.Close(opened.identity.instance));
-            m_viewModel.contentBrowserOperationError = "workspace.source_open.unsupported";
+            m_viewModel->contentBrowserOperationError = "workspace.source_open.unsupported";
             return;
         }
         auto document = m_pcgDocuments.Open(asset->id, opened.identity, result.location.absolutePath);
@@ -31,21 +33,21 @@ namespace Horo::Editor {
             if (opened.disposition == DocumentOpenDisposition::Opened)
                 static_cast<void>(m_documentRegistry.Close(opened.identity.instance));
             LOG_ERROR("editor.pcg_document", "Graph source admission failed: %s", document.ErrorValue().message.c_str());
-            m_viewModel.contentBrowserOperationError = "workspace.source_open.unavailable";
+            m_viewModel->contentBrowserOperationError = "workspace.source_open.unavailable";
             return;
         }
         const auto &snapshot = document.Value();
         if (snapshot.identity.instance != opened.identity.instance) {
             static_cast<void>(m_documentRegistry.Close(opened.identity.instance));
-            static_cast<void>(m_viewModel.workspacePanelHost.FocusDocument(snapshot.identity.instance));
+            static_cast<void>(m_viewModel->workspacePanelHost.FocusDocument(snapshot.identity.instance));
             return;
         }
-        if (const auto tab = m_viewModel.workspacePanelHost.OpenDocument(snapshot.identity.key); tab.HasError()) {
+        if (const auto tab = m_viewModel->workspacePanelHost.OpenDocument(snapshot.identity.key); tab.HasError()) {
             if (opened.disposition == DocumentOpenDisposition::Opened) {
                 static_cast<void>(m_pcgDocuments.Close(opened.identity.instance, true));
                 static_cast<void>(m_documentRegistry.Close(opened.identity.instance));
             }
-            m_viewModel.contentBrowserOperationError = "workspace.source_open.unavailable";
+            m_viewModel->contentBrowserOperationError = "workspace.source_open.unavailable";
             return;
         }
         RefreshPCGDocumentProjection(snapshot.identity.instance);
@@ -56,8 +58,8 @@ namespace Horo::Editor {
         const auto snapshot = m_pcgDocuments.Snapshot(instance);
         if (snapshot.HasError())
             return;
-        static_cast<void>(m_viewModel.workspacePanelHost.SetDocumentDirty(instance, snapshot.Value().dirty));
-        auto &documents = m_viewModel.pcgDocuments;
+        static_cast<void>(m_viewModel->workspacePanelHost.SetDocumentDirty(instance, snapshot.Value().dirty));
+        auto &documents = m_viewModel->pcgDocuments;
         auto found = std::ranges::find(documents, instance, [](const auto &entry) {
             return entry.snapshot.identity.instance;
         });
@@ -96,7 +98,7 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::ClosePCGDocument */
     Result<void> EditorWorkspaceController::ClosePCGDocument(DocumentInstanceId instance, bool discardDirty) {
-        if (const auto tabs = m_viewModel.workspacePanelHost.DocumentTabs();
+        if (const auto tabs = m_viewModel->workspacePanelHost.DocumentTabs();
             std::ranges::none_of(tabs, [instance](const WorkspaceDocumentTab &tab) {
             return tab.identity.instance == instance;
         }))
@@ -104,10 +106,10 @@ namespace Horo::Editor {
         if (const auto closed = m_pcgDocuments.Close(instance, discardDirty); closed.HasError())
             return closed;
         RetirePCGPreview(instance);
-        std::erase_if(m_viewModel.pcgDocuments, [instance](const auto &entry) {
+        std::erase_if(m_viewModel->pcgDocuments, [instance](const auto &entry) {
             return entry.snapshot.identity.instance == instance;
         });
-        return m_viewModel.workspacePanelHost.CloseDocument(instance, WorkspaceDocumentClosePolicy::DiscardChanges);
+        return m_viewModel->workspacePanelHost.CloseDocument(instance, WorkspaceDocumentClosePolicy::DiscardChanges);
     }
 
     /** @copydoc EditorWorkspaceController::HasDirtyPCGDocuments */
@@ -143,7 +145,7 @@ namespace Horo::Editor {
         if (result.HasValue()) {
             m_pcgPreviews.clear();  // Sessions cancel and join before workspace roots retire.
             m_pcgDocumentsShutdown = true;
-            m_viewModel.pcgDocuments.clear();
+            m_viewModel->pcgDocuments.clear();
         }
         return result;
     }
@@ -179,8 +181,8 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::HasActivePCGDocument */
     bool EditorWorkspaceController::HasActivePCGDocument() const noexcept {
-        const auto active = m_viewModel.workspacePanelHost.ActiveDocument();
-        return std::ranges::any_of(m_viewModel.pcgDocuments, [active](const auto &entry) {
+        const auto active = m_viewModel->workspacePanelHost.ActiveDocument();
+        return std::ranges::any_of(m_viewModel->pcgDocuments, [active](const auto &entry) {
             return active == entry.snapshot.identity.instance;
         });
     }
@@ -191,11 +193,11 @@ namespace Horo::Editor {
         if (command.command != UndoScene && command.command != RedoScene && command.command != SaveScene &&
             command.command != DeleteSelectedObjects)
             return false;
-        const auto active = m_viewModel.workspacePanelHost.ActiveDocument();
-        const auto found = std::ranges::find_if(m_viewModel.pcgDocuments, [active](const auto &entry) {
+        const auto active = m_viewModel->workspacePanelHost.ActiveDocument();
+        const auto found = std::ranges::find_if(m_viewModel->pcgDocuments, [active](const auto &entry) {
             return active == entry.snapshot.identity.instance;
         });
-        if (found == m_viewModel.pcgDocuments.end())
+        if (found == m_viewModel->pcgDocuments.end())
             return false;
         EditorWorkspaceViewCommandData routed;
         routed.command = EditPCGGraph;
@@ -220,7 +222,7 @@ namespace Horo::Editor {
             return Result<void>::Failure(current.ErrorValue());
         const auto &snapshot = current.Value();
         const auto &fence = request.fence;
-        if (m_viewModel.workspacePanelHost.ActiveDocument() != instance || snapshot.session != fence.session ||
+        if (m_viewModel->workspacePanelHost.ActiveDocument() != instance || snapshot.session != fence.session ||
             snapshot.revision != fence.expectedRevision || snapshot.catalogRevision != fence.catalogRevision)
             return Result<void>::Failure(MakeError(PCGDocumentError(Stale)));
         if (fence.cancellation.IsCancellationRequested())
@@ -240,7 +242,7 @@ namespace Horo::Editor {
         if (request.action == ApplyProperties) {
             if (!request.authoring)
                 return Result<void>::Failure(MakeError(PCGDocumentError(PCGDocumentCommandFailureReason::Invalid)));
-            auto prepared = request.authoring->Command(snapshot, m_viewModel.pcgSchemas, request.fence.canEdit);
+            auto prepared = request.authoring->Command(snapshot, m_viewModel->pcgSchemas, request.fence.canEdit);
             if (prepared.HasError())
                 return Result<void>::Failure(prepared.ErrorValue());
             auto command = std::move(prepared).Value();
@@ -267,7 +269,7 @@ namespace Horo::Editor {
         }
         if (request.action == Undo || request.action == Redo)
             return ReplayPCGDocument(instance, request.fence, request.action == Redo);
-        const auto edit = PreparePCGEdit(request, *snapshot.source, m_viewModel.pcgPalette);
+        const auto edit = PreparePCGEdit(request, *snapshot.source, m_viewModel->pcgPalette);
         if (edit.HasError())
             return Result<void>::Failure(edit.ErrorValue());
         const auto executed = ExecutePCGDocument(instance, edit.Value());
@@ -287,7 +289,7 @@ namespace Horo::Editor {
             return ProcessPCGDocumentShortcut(command);
         if (!command.documentInstance || !command.pcgRequest)
             return true;
-        auto &documents = m_viewModel.pcgDocuments;
+        auto &documents = m_viewModel->pcgDocuments;
         if (const auto found = std::ranges::find(documents, *command.documentInstance,
                                                  [](const auto &entry) {
             return entry.snapshot.identity.instance;

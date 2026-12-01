@@ -21,8 +21,10 @@ add_dependencies(HoroEditorPlaySavePrefabTests HoroTestGameModule)
 horo_register_catch_test(HoroEditorPlaySavePrefabTests LABELS "unit;editor;prefab;save;scene;headless")
 
 target_sources(HoroRuntimeSceneTests PRIVATE
-    "${PROJECT_SOURCE_DIR}/tests/unit/runtime/scene/RuntimeSceneExternalBindingSlotTests.cpp"
+    "${PROJECT_SOURCE_DIR}/tests/unit/runtime/scene/RuntimeSceneExternalBindingSlotTests.cpp")
+target_sources(HoroRuntimeSaveRestoreTransactionTests PRIVATE
     "${PROJECT_SOURCE_DIR}/tests/unit/runtime/scene/RuntimeSceneRestoreSealTests.cpp")
+target_link_libraries(HoroRuntimeSaveRestoreTransactionTests PRIVATE HoroEngine::RuntimeScene)
 target_sources(HoroFoundationJsonTests PRIVATE
     "${PROJECT_SOURCE_DIR}/tests/unit/foundation/OwnedJsonReaderTests.cpp")
 

@@ -3,9 +3,12 @@
 #include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "Horo/Prefab/PrefabErrors.h"
+#include "PrefabDropGeometry.h"
+#include "editor/document/EditorViewportSceneExtractor.h"
 #include "editor/document/RuntimeSceneConversion.h"
 #include "editor/core/document/SceneDocumentPersistence.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 
 #include <algorithm>
 #include <format>
@@ -53,8 +56,8 @@ namespace Horo::Editor {
         const bool committed = result.Value().committed;
         HandleDocumentCommandResult(result, "Create object");
         if (committed) {
-            m_viewModel.hierarchyRevealObject = created;
-            m_viewModel.hierarchyRevealRevision = m_document.Revision();
+            m_viewModel->hierarchyRevealObject = created;
+            m_viewModel->hierarchyRevealRevision = m_document.Revision();
             if (const Result<void> selected = m_selection.SetObjects({created}, created); selected.HasError())
                 LOG_ERROR("editor.selection", "Select created object failed: %s", selected.ErrorValue().message.c_str());
             RefreshSelectionProjection();
@@ -114,13 +117,13 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::AdmitPrefabDrop */
     bool EditorWorkspaceController::AdmitPrefabDrop(const AssetSceneDropRequest &request) const {
-        const auto active = m_viewModel.workspacePanelHost.ActiveDocument();
+        const auto active = m_viewModel->workspacePanelHost.ActiveDocument();
         const bool prefabFocused = m_activePrefabDocument || std::ranges::any_of(m_prefabDocuments, [active](const auto &document) {
             return document->Instance() == active;
         });
-        return !prefabFocused && request.fence == m_viewModel.assetDropFence && request.fence.session.IsValid() &&
+        return !prefabFocused && request.fence == m_viewModel->assetDropFence && request.fence.session.IsValid() &&
                request.fence.replacementEpoch == m_document.ReplacementEpoch() && !m_playSession.IsActive() &&
-               !m_viewModel.sceneExternalConflict && !m_viewModel.recoveryAvailable && m_mutations && m_prefabSourceCapture;
+               !m_viewModel->sceneExternalConflict && !m_viewModel->recoveryAvailable && m_mutations && m_prefabSourceCapture;
     }
 
     /** @copydoc EditorWorkspaceController::PreparePrefabDrop */
@@ -215,7 +218,7 @@ namespace Horo::Editor {
             return;
         }
         m_selection.Clear();
-        m_viewModel.prefabSelection = PrefabHierarchyTarget{*result.Value().prefabInstance, std::nullopt};
+        m_viewModel->prefabSelection = PrefabHierarchyTarget{*result.Value().prefabInstance, std::nullopt};
         HandleDocumentCommandResult(result, "Place prefab");
         RefreshSelectionProjection();
     }
@@ -364,8 +367,8 @@ namespace Horo::Editor {
         HandleDocumentCommandResult(result, "Instantiate asset");
         if (!committed)
             return;
-        m_viewModel.hierarchyRevealObject = created;
-        m_viewModel.hierarchyRevealRevision = m_document.Revision();
+        m_viewModel->hierarchyRevealObject = created;
+        m_viewModel->hierarchyRevealRevision = m_document.Revision();
         if (const Result<void> selected = m_selection.SetObjects({created}, created); selected.HasError())
             LOG_ERROR("editor.selection", "Select instantiated asset failed: %s", selected.ErrorValue().message.c_str());
         RefreshSelectionProjection();

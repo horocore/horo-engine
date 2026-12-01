@@ -4,10 +4,14 @@
 #include "Horo/Editor/EditorUiLayout.h"
 #include "Horo/Editor/GuiScreenHost.h"
 #include "Horo/Editor/SourceDocumentService.h"
+#include "editor/language/LanguageResult.h"
 #include "editor/widgets/accessibility/EditorControlMetadata.h"
 #include "editor/menu/EditorMenuPlatform.h"
 #include "editor/screens/LeaveConfirmationView.h"
 #include "editor/screens/workspace/EditorWorkspaceView.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/ai/queries/EnvironmentQueryWorkspaceDocument.h"
 #include "helpers/editor_ui/HeadlessEditorGuiFixture.h"
 
 #include <algorithm>
@@ -155,14 +159,14 @@ TEST_CASE("Workspace presentation routes registered panels through every dock ar
     auto workspaceInput = fixture.input.PushContext(Input::InputContextId{"editor.workspace"}, Input::InputContextKind::EditorWorkspace);
     EditorWorkspaceView view{fixture.context, panels, 0, fixture.input, workspaceInput};
     EditorWorkspaceViewModel model;
-    model.activeLeftPanelId = left->GetId();
-    model.activeRightPanelId = right->GetId();
-    model.activeBottomPanelId = bottom->GetId();
-    model.activeDocumentPanelId = document->GetId();
-    REQUIRE(model.activityBarLayout.Insert(left->GetId(), {ActivityBarRail::Left, 0, 0}).Succeeded());
-    REQUIRE(model.activityBarLayout.Insert(right->GetId(), {ActivityBarRail::Right, 0, 0}).Succeeded());
-    REQUIRE(model.activityBarLayout.Insert(bottom->GetId(), {ActivityBarRail::Bottom, 0, 0}).Succeeded());
-    REQUIRE(model.activityBarLayout.Insert(document->GetId(), {ActivityBarRail::DocumentTop, 0, 0}).Succeeded());
+    model.dockLayout.left.full = left->GetId();
+    model.dockLayout.right.full = right->GetId();
+    model.dockLayout.bottom.full = bottom->GetId();
+    model.dockLayout.activeDocumentPanelId = document->GetId();
+    REQUIRE(model.dockLayout.activityBarLayout.Insert(left->GetId(), {ActivityBarRail::Left, 0, 0}).Succeeded());
+    REQUIRE(model.dockLayout.activityBarLayout.Insert(right->GetId(), {ActivityBarRail::Right, 0, 0}).Succeeded());
+    REQUIRE(model.dockLayout.activityBarLayout.Insert(bottom->GetId(), {ActivityBarRail::Bottom, 0, 0}).Succeeded());
+    REQUIRE(model.dockLayout.activityBarLayout.Insert(document->GetId(), {ActivityBarRail::DocumentTop, 0, 0}).Succeeded());
 
     EditorWorkspaceViewCommandData command;
     fixture.imgui.BeginFrame();
@@ -190,12 +194,12 @@ TEST_CASE("Workspace presentation clamps oversized docks at narrow bounds", "[un
     auto input = fixture.input.PushContext(Input::InputContextId{"editor.workspace"}, Input::InputContextKind::EditorWorkspace);
     EditorWorkspaceView view{fixture.context, panels, 0, fixture.input, input};
     EditorWorkspaceViewModel model;
-    model.activeLeftPanelId = model.activeLeftTopPanelId = model.activeLeftBottomPanelId = left->GetId();
-    model.activeRightPanelId = model.activeRightTopPanelId = model.activeRightBottomPanelId = right->GetId();
-    model.activeBottomPanelId = model.activeBottomLeftPanelId = model.activeBottomRightPanelId = bottom->GetId();
-    model.leftPanelWidth = model.rightPanelWidth = model.bottomPanelHeight = 10000.0F;
-    model.leftDockMode = model.rightDockMode = GENERATE(SideDockMode::Full, SideDockMode::Split);
-    model.bottomDockMode = GENERATE(BottomDockMode::Full, BottomDockMode::Split);
+    model.dockLayout.left.full = model.dockLayout.left.first = model.dockLayout.left.second = left->GetId();
+    model.dockLayout.right.full = model.dockLayout.right.first = model.dockLayout.right.second = right->GetId();
+    model.dockLayout.bottom.full = model.dockLayout.bottom.first = model.dockLayout.bottom.second = bottom->GetId();
+    model.dockLayout.leftPanelWidth = model.dockLayout.rightPanelWidth = model.dockLayout.bottomPanelHeight = 10000.0F;
+    model.dockLayout.left.mode = model.dockLayout.right.mode = GENERATE(WorkspaceDockMode::Full, WorkspaceDockMode::Split);
+    model.dockLayout.bottom.mode = GENERATE(WorkspaceDockMode::Full, WorkspaceDockMode::Split);
     const float width = GENERATE(1280.0F, 320.0F, 80.0F);
     EditorWorkspaceViewCommandData command;
     fixture.imgui.BeginFrame();

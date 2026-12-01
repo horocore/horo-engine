@@ -5,6 +5,8 @@
 #include "Horo/Prefab/PrefabErrors.h"
 #include "Horo/Scene/ScenePrefabProjection.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/assets/browser/EditorWorkspaceControllerContentBrowserInternal.h"
 #include "editor/screens/workspace/prefab/assets/PrefabCreation.h"
 
@@ -128,12 +130,12 @@ namespace Horo::Editor {
     /** @copydoc EditorWorkspaceController::CapturePrefabCreationIntent */
     Result<PrefabCreationIntent> EditorWorkspaceController::CapturePrefabCreationIntent(const SceneObjectId root) const {
         const auto object = std::ranges::find(m_document.Objects(), root, &SceneObjectSnapshot::id);
-        const auto activeDocument = m_viewModel.workspacePanelHost.ActiveDocument();
+        const auto activeDocument = m_viewModel->workspacePanelHost.ActiveDocument();
         if (const bool prefabFocused = m_activePrefabDocument || std::ranges::any_of(m_prefabDocuments,
                                                                                      [activeDocument](const auto &document) {
             return document->Instance() == activeDocument;
         });
-            prefabFocused || object == m_document.Objects().end() || m_viewModel.sceneExternalConflict || m_viewModel.recoveryAvailable ||
+            prefabFocused || object == m_document.Objects().end() || m_viewModel->sceneExternalConflict || m_viewModel->recoveryAvailable ||
             m_playSession.IsActive() || !m_durableFiles || !m_mutations || !m_mutableAssetRegistry || !m_prefabSourceCapture ||
             !m_collisionSceneOwner.IsValid() || m_defaultScenePath.has_value() != m_sceneFingerprint.has_value())
             return Result<PrefabCreationIntent>::Failure(MakeError(SceneTransactionError(SceneTransactionFailure::Unauthorized)));
@@ -185,23 +187,23 @@ namespace Horo::Editor {
         std::optional<Error> observerFailure{
             MakeError(SceneTransactionError(SceneTransactionFailure::Capacity),
                       Localized("workspace.prefab.create.post_commit", "Prefab created; workspace presentation needs refresh."))};
-        m_viewModel.prefabPostCommitError.reset();
+        m_viewModel->prefabPostCommitError.reset();
         *outcome = ExecutePrefabCreation(intent);
-        m_viewModel.prefabCreationOutcome = outcome;
+        m_viewModel->prefabCreationOutcome = outcome;
         if (!outcome->committed)
             return true;
         // These canonical selection changes allocate no storage. Derived views may be rebuilt independently afterward.
         const bool selectionChanged = m_selection.ClearForTransaction();
-        m_viewModel.prefabSelection = PrefabHierarchyTarget{outcome->instance, std::nullopt};
+        m_viewModel->prefabSelection = PrefabHierarchyTarget{outcome->instance, std::nullopt};
         NotifyPrefabCreation(selectionChanged, observerFailure);
         return true;
     }
 
     /** @copydoc EditorWorkspaceController::CanPublishPrefabPair */
     bool EditorWorkspaceController::CanPublishPrefabPair() const {
-        if (!m_viewModel.prefabCreationOutcome || !m_durableFiles)
+        if (!m_viewModel->prefabCreationOutcome || !m_durableFiles)
             return true;
-        for (const auto &receipt : m_viewModel.prefabCreationOutcome->files) {
+        for (const auto &receipt : m_viewModel->prefabCreationOutcome->files) {
             if (!receipt.recoveryError)
                 continue;
             const auto current = m_durableFiles->InspectEntry(receipt.path);
@@ -220,30 +222,30 @@ namespace Horo::Editor {
 
         auto receipt = std::make_shared<PrefabCreationOutcome>();
         std::optional<Error> presentationFailure{MakeError(Prefab::PrefabErrors::DependencyUnavailable)};
-        m_viewModel.prefabPostCommitError.reset();
+        m_viewModel->prefabPostCommitError.reset();
         *receipt = CreatePrefabFork(*draft.source, ProjectRoot(), destination, GenerateRandomAssetId(m_assetRegistry), m_assetRegistry,
                                     *m_mutations, *m_durableFiles);
-        m_viewModel.prefabCreationOutcome = receipt;
+        m_viewModel->prefabCreationOutcome = receipt;
         if (!receipt->committed)
             return Result<void>::Failure(receipt->error.value_or(MakeError(Prefab::PrefabErrors::DocumentInvalid)));
         try {
             const auto rebuilt = RebuildProjectAssetRegistry(ProjectRoot());
             if (rebuilt.HasError())
-                m_viewModel.prefabPostCommitError = rebuilt.ErrorValue();
+                m_viewModel->prefabPostCommitError = rebuilt.ErrorValue();
             else {
                 RefreshAssets(m_mutableAssetRegistry->Snapshot());
                 if (!m_assetRegistry.Find(receipt->asset))
-                    m_viewModel.prefabPostCommitError = std::move(presentationFailure);
+                    m_viewModel->prefabPostCommitError = std::move(presentationFailure);
                 else {
                     OpenSourceFile({.path = destination, .origin = SourceOpenOrigin::Command, .mode = SourceOpenMode::EmbeddedOnly});
                     if (std::ranges::none_of(m_prefabDocuments, [&](const auto &entry) {
                         return entry->HasPresentation() && entry->Snapshot().source->Data().assetId == receipt->asset;
                     }))
-                        m_viewModel.prefabPostCommitError = std::move(presentationFailure);
+                        m_viewModel->prefabPostCommitError = std::move(presentationFailure);
                 }
             }
         } catch (...) {
-            m_viewModel.prefabPostCommitError = std::move(presentationFailure);
+            m_viewModel->prefabPostCommitError = std::move(presentationFailure);
         }
         return Result<void>::Success();
     }
@@ -261,50 +263,50 @@ namespace Horo::Editor {
                                                         DocumentChangeKind::PrefabInstanceCreated, m_document.IsDirty(),
                                                         std::vector<SceneObjectId>(0)});
             if (auto rebuilt = RebuildProjectAssetRegistry(ProjectRoot()); rebuilt.HasError()) {
-                m_viewModel.prefabPostCommitError = rebuilt.ErrorValue();
+                m_viewModel->prefabPostCommitError = rebuilt.ErrorValue();
             } else {
                 m_assetRegistry = m_mutableAssetRegistry->Snapshot();
                 if (rebuilt.Value().status != Assets::AssetRegistryBuildStatus::Complete)
-                    m_viewModel.prefabPostCommitError = MakeError(Prefab::PrefabErrors::DependencyUnavailable);
+                    m_viewModel->prefabPostCommitError = MakeError(Prefab::PrefabErrors::DependencyUnavailable);
             }
             RefreshSceneProjections();
         } catch (...) {
             // Every authoritative owner already committed; observer allocation/failure never removes created assets.
-            m_viewModel.prefabPostCommitError = std::move(observerFailure);
+            m_viewModel->prefabPostCommitError = std::move(observerFailure);
         }
     }
 
     /** @copydoc EditorWorkspaceController::RetirePrefabHierarchy */
     void EditorWorkspaceController::RetirePrefabHierarchy() noexcept {
-        m_viewModel.prefabSelection.reset();
-        m_viewModel.prefabHierarchy.reset();
+        m_viewModel->prefabSelection.reset();
+        m_viewModel->prefabHierarchy.reset();
         m_prefabSources.reset();
-        m_viewModel.prefabHierarchyError.reset();
-        m_viewModel.prefabHierarchyUnavailable = false;
+        m_viewModel->prefabHierarchyError.reset();
+        m_viewModel->prefabHierarchyUnavailable = false;
     }
 
     /** @copydoc EditorWorkspaceController::RefreshPrefabHierarchy */
     void EditorWorkspaceController::RefreshPrefabHierarchy(const SceneDocumentSnapshot &document) {
-        m_viewModel.prefabApplyAvailable = m_defaultScenePath && m_sceneFingerprint && m_sceneFingerprint->exists && m_mutations &&
+        m_viewModel->prefabApplyAvailable = m_defaultScenePath && m_sceneFingerprint && m_sceneFingerprint->exists && m_mutations &&
                                            m_durableFiles && m_collisionSceneOwner.IsValid() && !m_prefabApplyRecoveryPendingOnDisk &&
                                            std::ranges::none_of(m_prefabApplyRecovery, [](const auto &item) {
             return item.has_value();
         });
-        if (m_viewModel.prefabHierarchy && m_prefabObservedDocumentEpoch != m_document.ReplacementEpoch())
+        if (m_viewModel->prefabHierarchy && m_prefabObservedDocumentEpoch != m_document.ReplacementEpoch())
             RetirePrefabHierarchy();
         if (!m_workspaceSession.IsValid() && document.prefabInstances.empty()) {
             RetirePrefabHierarchy();
             return;
         }
         if (m_prefabPublication == std::numeric_limits<std::uint64_t>::max()) {
-            m_viewModel.prefabHierarchyUnavailable = true;
+            m_viewModel->prefabHierarchyUnavailable = true;
             return;
         }
         const auto nextPublication = m_prefabPublication + 1;
         try {
             PrepareAndPublishPrefabHierarchy(document, nextPublication);
         } catch (const std::bad_alloc &) {
-            m_viewModel.prefabHierarchyUnavailable = true;
+            m_viewModel->prefabHierarchyUnavailable = true;
             LOG_ERROR("editor.prefab", "Hierarchy preparation exhausted bounded storage; prior projection retained.");
         }
     }
@@ -322,12 +324,12 @@ namespace Horo::Editor {
                                          {limits.Value(), &*m_navigationPrefabSchemas}, m_prefabCancellation.Token(), prepared);
         auto sources = std::make_shared<const SceneSource::ScenePrefabProjection>(
             resolved.HasValue() ? std::move(resolved).Value()
-                                : BrokenProjection(document, resolved.ErrorValue(), m_viewModel.prefabHierarchy.get()));
+                                : BrokenProjection(document, resolved.ErrorValue(), m_viewModel->prefabHierarchy.get()));
         auto hierarchy = BuildPrefabHierarchyProjection(m_workspaceSession, nextPublication, document.revision.value, std::move(sources),
                                                         MaximumHierarchyRows, document.objects, limits.Value());
         if (hierarchy.HasError()) {
-            m_viewModel.prefabHierarchyUnavailable = true;
-            m_viewModel.prefabHierarchyError = hierarchy.ErrorValue();
+            m_viewModel->prefabHierarchyUnavailable = true;
+            m_viewModel->prefabHierarchyError = hierarchy.ErrorValue();
             LOG_ERROR("editor.prefab", "Hierarchy preparation failed: %s", hierarchy.ErrorValue().message.c_str());
             return;
         }
@@ -336,11 +338,11 @@ namespace Horo::Editor {
             m_prefabSources.emplace(std::move(prepared->sources));
         m_prefabPublication = nextPublication;
         m_prefabObservedDocumentEpoch = m_document.ReplacementEpoch();
-        m_viewModel.prefabHierarchy = std::move(publication);
-        m_viewModel.prefabHierarchyError.reset();
-        m_viewModel.prefabHierarchyUnavailable = false;
-        if (m_viewModel.prefabSelection && !m_viewModel.prefabHierarchy->Find(*m_viewModel.prefabSelection))
-            m_viewModel.prefabSelection.reset();
+        m_viewModel->prefabHierarchy = std::move(publication);
+        m_viewModel->prefabHierarchyError.reset();
+        m_viewModel->prefabHierarchyUnavailable = false;
+        if (m_viewModel->prefabSelection && !m_viewModel->prefabHierarchy->Find(*m_viewModel->prefabSelection))
+            m_viewModel->prefabSelection.reset();
     }
 
     /** @copydoc EditorWorkspaceController::RevertPrefabHierarchyOverrides */
@@ -396,10 +398,10 @@ namespace Horo::Editor {
     /** @copydoc EditorWorkspaceController::ApplyPrefabHierarchyOverrides */
     Result<void> EditorWorkspaceController::ApplyPrefabHierarchyOverrides(const PrefabHierarchyCommand &request,
                                                                           const PrefabHierarchyEntry &entry) {
-        if (!m_viewModel.prefabApplyAvailable || m_viewModel.recoveryAvailable || !m_prefabSources || !m_navigationPrefabSchemas)
+        if (!m_viewModel->prefabApplyAvailable || m_viewModel->recoveryAvailable || !m_prefabSources || !m_navigationPrefabSchemas)
             return Result<void>::Failure(MakeError(SceneTransactionError(SceneTransactionFailure::Unauthorized)));
         const auto selection = OverrideSelectionTarget(*request.revert, entry);
-        const auto *root = m_viewModel.prefabHierarchy->Find({request.target.instance, std::nullopt});
+        const auto *root = m_viewModel->prefabHierarchy->Find({request.target.instance, std::nullopt});
         if (!selection || !root)
             return Result<void>::Failure(MakeError(Prefab::PrefabErrors::AddressInvalid));
         const auto source = std::ranges::find_if(m_prefabDocuments, [asset = root->source](const auto &document) {
@@ -451,8 +453,8 @@ namespace Horo::Editor {
         std::erase_if(m_prefabDocuments, [](const auto &document) {
             return !document->HasPresentation() && !document->HasApplyHistory();
         });
-        m_viewModel.canUndo = m_history.CanUndo();
-        m_viewModel.canRedo = m_history.CanRedo();
+        m_viewModel->canUndo = m_history.CanUndo();
+        m_viewModel->canRedo = m_history.CanRedo();
     }
 
     /** @copydoc EditorWorkspaceController::ReplayPrefabApply */
@@ -481,7 +483,7 @@ namespace Horo::Editor {
                 return Return::Failure(MakeError(Prefab::PrefabErrors::OverrideSourceStale));
             source = match->get();
         }
-        if (!m_viewModel.prefabApplyAvailable || m_viewModel.sceneExternalConflict || m_viewModel.recoveryAvailable ||
+        if (!m_viewModel->prefabApplyAvailable || m_viewModel->sceneExternalConflict || m_viewModel->recoveryAvailable ||
             m_playSession.IsActive())
             return Return::Failure(MakeError(SceneTransactionError(SceneTransactionFailure::Unauthorized)));
         if (auto drained = DrainPrefabRecovery(); drained.HasError())
@@ -511,21 +513,21 @@ namespace Horo::Editor {
             LOG_ERROR("editor.prefab", "Paired Prefab journal needs attention: %s", outcome.recoveryPersistenceError->message.c_str());
         if (outcome.pendingRecovery) {
             m_prefabApplyRecoveryPendingOnDisk = true;
-            m_viewModel.prefabApplyRecoveryNotice = PrefabApplyRecoveryNotice::Reopen;
-            m_viewModel.prefabApplyAvailable = false;
+            m_viewModel->prefabApplyRecoveryNotice = PrefabApplyRecoveryNotice::Reopen;
+            m_viewModel->prefabApplyAvailable = false;
         }
         if (!outcome.committed) {
             if (outcome.pendingRecovery || std::ranges::any_of(outcome.recovery, [](const auto &item) {
                 return item.has_value();
             })) {
                 m_prefabApplyRecovery = std::move(outcome.recovery);
-                m_viewModel.sceneExternalConflict = true;
+                m_viewModel->sceneExternalConflict = true;
                 return Result<void>::Failure(MakeError(Assets::AssetSourceErrors::DurabilityUnconfirmed));
             }
             return Result<void>::Failure(std::move(*outcome.error));
         }
         m_prefabSources.reset();
-        m_viewModel.prefabOverrideError.reset();
+        m_viewModel->prefabOverrideError.reset();
         const auto &identity = outcome.sceneIdentity;
         const auto &committed = *outcome.committed;
         try {
@@ -545,20 +547,20 @@ namespace Horo::Editor {
     bool EditorWorkspaceController::ProcessPrefabHierarchyCommand(const EditorWorkspaceViewCommandData &command) {
         if (command.command != EditorWorkspaceViewCommand::PrefabHierarchy)
             return false;
-        if (!command.prefabHierarchy || !m_viewModel.prefabHierarchy || m_viewModel.prefabHierarchyUnavailable)
+        if (!command.prefabHierarchy || !m_viewModel->prefabHierarchy || m_viewModel->prefabHierarchyUnavailable)
             return true;
         const auto &request = *command.prefabHierarchy;
         if (request.publication != m_prefabPublication || m_prefabObservedDocumentEpoch != m_document.ReplacementEpoch() ||
             request.documentRevision != m_document.Revision().value)
             return true;
-        auto admitted = ValidatePrefabHierarchyCommand(request, *m_viewModel.prefabHierarchy);
+        auto admitted = ValidatePrefabHierarchyCommand(request, *m_viewModel->prefabHierarchy);
         if (admitted.HasError()) {
             LOG_WARN("editor.prefab", "Hierarchy action rejected: %s", admitted.ErrorValue().message.c_str());
             return true;
         }
         if (request.action == PrefabHierarchyAction::Select || request.action == PrefabHierarchyAction::LocateInstance) {
             m_selection.Clear();
-            m_viewModel.prefabSelection = request.action == PrefabHierarchyAction::LocateInstance
+            m_viewModel->prefabSelection = request.action == PrefabHierarchyAction::LocateInstance
                                               ? PrefabHierarchyTarget{request.target.instance, std::nullopt}
                                               : request.target;
             RefreshSelectionProjection();
@@ -568,7 +570,7 @@ namespace Horo::Editor {
             if (const auto *record = m_assetRegistry.Find(admitted.Value()->source)) {
                 const auto &encoded = record->sourcePath.String();
                 if (!IsValidUtf8ScalarSequence(encoded) || encoded.find('\0') != std::string::npos) {
-                    m_viewModel.contentBrowserOperationError = "workspace.source_open.unsafe";
+                    m_viewModel->contentBrowserOperationError = "workspace.source_open.unsafe";
                     return true;
                 }
                 const std::filesystem::path path{std::u8string{encoded.begin(), encoded.end()}};
@@ -576,13 +578,13 @@ namespace Horo::Editor {
             }
             return true;
         }
-        if (m_viewModel.sceneExternalConflict || m_playSession.IsActive())
+        if (m_viewModel->sceneExternalConflict || m_playSession.IsActive())
             return true;
         if (request.action == PrefabHierarchyAction::ApplyOverrides) {
             auto drained = DrainPrefabRecovery();
             auto applied = drained.HasError() ? std::move(drained) : ApplyPrefabHierarchyOverrides(request, *admitted.Value());
             if (applied.HasError())
-                m_viewModel.prefabOverrideError = std::move(applied).ErrorValue();
+                m_viewModel->prefabOverrideError = std::move(applied).ErrorValue();
             return true;
         }
         if (request.action == PrefabHierarchyAction::RevertOverrides) {

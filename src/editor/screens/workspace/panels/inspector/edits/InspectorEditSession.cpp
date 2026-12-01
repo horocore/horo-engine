@@ -1,5 +1,5 @@
-#include "editor/screens/workspace/panels/inspector/edits/InspectorEditSession.h"
-#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "InspectorEditSession.h"
+
 #include "editor/core/document/SceneDocumentValidation.h"
 #include "editor/core/project_model/SceneLightValidation.h"
 
@@ -7,8 +7,12 @@
 #include <cmath>
 #include <functional>
 #include <numbers>
+#include <utility>
+#include <variant>
 
 namespace Horo::Editor {
+    using SceneSource::SceneObjectId;
+
     namespace {
         constexpr float RadiansToDegrees = 180.0F / std::numbers::pi_v<float>;
         constexpr float DegreesToRadians = std::numbers::pi_v<float> / 180.0F;
@@ -111,14 +115,6 @@ namespace Horo::Editor {
                     relative[axis] = mixed[axis];
             }
         }
-
-        [[nodiscard]] EditorWorkspaceViewCommandData MakeObjectCommand(const EditorWorkspaceViewCommand command,
-                                                                       const SceneObjectId object) {
-            EditorWorkspaceViewCommandData result;
-            result.command = command;
-            result.objectPayload = object;
-            return result;
-        }
     }  // namespace
 
     SceneObjectId InspectorEditSession::ResolvePrimaryId(const std::span<const ObjectTransformBaseline> baselines,
@@ -144,42 +140,41 @@ namespace Horo::Editor {
     }
 
     /** @copydoc InspectorEditSession::BeginObject */
-    EditorWorkspaceViewCommandData InspectorEditSession::BeginObject(const SceneObject &object, const DocumentRevision revision) {
+    InspectorEditAction InspectorEditSession::BeginObject(const SceneObject &object, const DocumentRevision revision) {
         const std::array selected{object.id};
         const std::array objects{object};
         return BeginSelection(objects, selected, object.id, revision);
     }
 
     /** @copydoc InspectorEditSession::BeginSelection */
-    EditorWorkspaceViewCommandData InspectorEditSession::BeginSelection(const std::span<const SceneObject> objects,
-                                                                        const std::span<const SceneObjectId> selectedObjects,
-                                                                        const std::optional<SceneObjectId> primary,
-                                                                        const DocumentRevision revision) {
+    InspectorEditAction InspectorEditSession::BeginSelection(const std::span<const SceneObject> objects,
+                                                             const std::span<const SceneObjectId> selectedObjects,
+                                                             const std::optional<SceneObjectId> primary, const DocumentRevision revision) {
         const bool sameSelection =
             m_baselines.size() == selectedObjects.size() &&
             std::ranges::equal(m_baselines, selectedObjects, std::ranges::equal_to{}, &ObjectTransformBaseline::object, std::identity{});
         const SceneObjectId resolvedPrimary = ResolvePrimaryId(m_baselines, primary);
         const bool samePrimary = sameSelection && m_draft.object == resolvedPrimary;
-        EditorWorkspaceViewCommandData command;
+        InspectorEditAction action;
         if (!sameSelection || !samePrimary || m_draft.revision != revision) {
             if (m_hasTransformPreview)
-                command.command = EditorWorkspaceViewCommand::CancelObjectTransformPreview;
+                action = InspectorActions::CancelTransformPreview{};
             else if (m_hasLightPreview)
-                command.command = EditorWorkspaceViewCommand::CancelLightComponentPreview;
+                action = InspectorActions::CancelLightPreview{};
             m_hasTransformPreview = false;
             m_hasLightPreview = false;
         }
         SynchronizeDraft(objects, selectedObjects, primary, revision);
-        return command;
+        return action;
     }
 
     /** @copydoc InspectorEditSession::Clear */
-    EditorWorkspaceViewCommandData InspectorEditSession::Clear() {
-        EditorWorkspaceViewCommandData command;
+    InspectorEditAction InspectorEditSession::Clear() {
+        InspectorEditAction action;
         if (m_hasTransformPreview) {
-            command.command = EditorWorkspaceViewCommand::CancelObjectTransformPreview;
+            action = InspectorActions::CancelTransformPreview{};
         } else if (m_hasLightPreview) {
-            command.command = EditorWorkspaceViewCommand::CancelLightComponentPreview;
+            action = InspectorActions::CancelLightPreview{};
         }
         m_hasTransformPreview = false;
         m_hasLightPreview = false;
@@ -187,12 +182,12 @@ namespace Horo::Editor {
         m_editedAxes = {};
         m_relativeAxes = {};
         m_draft = {};
-        return command;
+        return action;
     }
 
     /** @copydoc InspectorEditSession::ApplyNameEdit */
-    EditorWorkspaceViewCommandData InspectorEditSession::ApplyNameEdit(const InspectorNameEdit &edit, const SceneObject &object,
-                                                                       const bool allowCommands) {
+    InspectorEditAction InspectorEditSession::ApplyNameEdit(const InspectorNameEdit &edit, const SceneObject &object,
+                                                            const bool allowCommands) {
         if (m_baselines.size() != 1 || m_draft.object != object.id)
             return {};
         if (edit.cancelled) {
@@ -202,13 +197,11 @@ namespace Horo::Editor {
         if (!allowCommands || !edit.committed || !IsValidSceneObjectName(m_draft.name) || m_draft.name == object.name)
             return {};
 
-        EditorWorkspaceViewCommandData command = MakeObjectCommand(EditorWorkspaceViewCommand::UpdateObjectName, object.id);
-        command.stringPayload = m_draft.name;
-        return command;
+        return InspectorActions::RenameObject{object.id, m_draft.name};
     }
 
     /** @copydoc InspectorEditSession::ApplyTransformEdit */
-    EditorWorkspaceViewCommandData InspectorEditSession::ApplyTransformEdit(const InspectorTransformEdit &edit, const bool allowCommands) {
+    InspectorEditAction InspectorEditSession::ApplyTransformEdit(const InspectorTransformEdit &edit, const bool allowCommands) {
         if (!allowCommands || m_baselines.empty())
             return {};
 
@@ -218,7 +211,7 @@ namespace Horo::Editor {
         if (edit.cancelRequested && m_hasTransformPreview) {
             ResetTransformDraft();
             ClearTransformInteraction();
-            return MakeObjectCommand(EditorWorkspaceViewCommand::CancelObjectTransformPreview, m_baselines.front().object);
+            return InspectorActions::CancelTransformPreview{m_baselines.front().object};
         }
 
         if (edit.changed) {
@@ -245,7 +238,7 @@ namespace Horo::Editor {
         return PreviewTransformDraft();
     }
 
-    EditorWorkspaceViewCommandData InspectorEditSession::ResetTransformToIdentity() {
+    InspectorEditAction InspectorEditSession::ResetTransformToIdentity() {
         m_draft.position = {};
         m_draft.rotationDegrees = {};
         m_draft.scale = {1.0F, 1.0F, 1.0F};
@@ -259,15 +252,15 @@ namespace Horo::Editor {
         return CommitTransformDraft();
     }
 
-    EditorWorkspaceViewCommandData InspectorEditSession::RejectInvalidTransform(const bool committed) {
+    InspectorEditAction InspectorEditSession::RejectInvalidTransform(const bool committed) {
         if (!committed || !m_hasTransformPreview)
             return {};
         ResetTransformDraft();
         ClearTransformInteraction();
-        return MakeObjectCommand(EditorWorkspaceViewCommand::CancelObjectTransformPreview, m_baselines.front().object);
+        return InspectorActions::CancelTransformPreview{m_baselines.front().object};
     }
 
-    EditorWorkspaceViewCommandData InspectorEditSession::CommitTransformDraft() {
+    InspectorEditAction InspectorEditSession::CommitTransformDraft() {
         if (!m_editedAxes.Any()) {
             ClearTransformInteraction();
             return {};
@@ -278,35 +271,31 @@ namespace Horo::Editor {
         ClearTransformInteraction();
         if (!updates.has_value() || updates->empty()) {
             ResetTransformDraft();
-            return hadPreview ? MakeObjectCommand(EditorWorkspaceViewCommand::CancelObjectTransformPreview, m_baselines.front().object)
-                              : EditorWorkspaceViewCommandData{};
+            if (hadPreview)
+                return InspectorActions::CancelTransformPreview{m_baselines.front().object};
+            return {};
         }
 
-        EditorWorkspaceViewCommandData command;
-        command.command = EditorWorkspaceViewCommand::CommitObjectTransform;
-        command.transformUpdates = std::move(*updates);
-        return command;
+        return InspectorActions::CommitTransform{std::move(*updates)};
     }
 
-    EditorWorkspaceViewCommandData InspectorEditSession::PreviewTransformDraft() {
+    InspectorEditAction InspectorEditSession::PreviewTransformDraft() {
         std::optional<std::vector<SceneObjectTransformUpdate>> updates = BuildTransformUpdates();
         if (!updates.has_value() || updates->empty()) {
             const bool hadPreview = m_hasTransformPreview;
             ResetTransformDraft();
             ClearTransformInteraction();
-            return hadPreview ? MakeObjectCommand(EditorWorkspaceViewCommand::CancelObjectTransformPreview, m_baselines.front().object)
-                              : EditorWorkspaceViewCommandData{};
+            if (hadPreview)
+                return InspectorActions::CancelTransformPreview{m_baselines.front().object};
+            return {};
         }
-        EditorWorkspaceViewCommandData command;
-        command.command = EditorWorkspaceViewCommand::PreviewObjectTransform;
-        command.transformUpdates = std::move(*updates);
         m_hasTransformPreview = true;
-        return command;
+        return InspectorActions::PreviewTransform{std::move(*updates)};
     }
 
     /** @copydoc InspectorEditSession::ApplyCameraEdit */
-    EditorWorkspaceViewCommandData InspectorEditSession::ApplyCameraEdit(const InspectorCameraEdit &edit, const SceneObject &object,
-                                                                         const bool allowCommands) {
+    InspectorEditAction InspectorEditSession::ApplyCameraEdit(const InspectorCameraEdit &edit, const SceneObject &object,
+                                                              const bool allowCommands) {
         if (m_baselines.size() != 1 || m_draft.object != object.id || !object.components.camera.has_value() ||
             !m_draft.camera.has_value()) {
             return {};
@@ -318,14 +307,12 @@ namespace Horo::Editor {
         if (!allowCommands || !edit.committed || !IsValidCameraComponent(*m_draft.camera) || *m_draft.camera == *object.components.camera)
             return {};
 
-        EditorWorkspaceViewCommandData command = MakeObjectCommand(EditorWorkspaceViewCommand::UpdateCameraComponent, object.id);
-        command.cameraPayload = *m_draft.camera;
-        return command;
+        return InspectorActions::UpdateCamera{object.id, *m_draft.camera};
     }
 
     /** @copydoc InspectorEditSession::ApplyLightEdit */
-    EditorWorkspaceViewCommandData InspectorEditSession::ApplyLightEdit(const InspectorLightEdit &edit, const SceneObject &object,
-                                                                        const bool allowCommands) {
+    InspectorEditAction InspectorEditSession::ApplyLightEdit(const InspectorLightEdit &edit, const SceneObject &object,
+                                                             const bool allowCommands) {
         if (m_baselines.size() != 1 || m_draft.object != object.id || !object.components.light.has_value() || !m_draft.light.has_value())
             return {};
 
@@ -333,8 +320,9 @@ namespace Horo::Editor {
             const bool hadPreview = m_hasLightPreview;
             ResetLightDraft(object);
             m_hasLightPreview = false;
-            return hadPreview ? MakeObjectCommand(EditorWorkspaceViewCommand::CancelLightComponentPreview, object.id)
-                              : EditorWorkspaceViewCommandData{};
+            if (hadPreview)
+                return InspectorActions::CancelLightPreview{object.id};
+            return {};
         }
 
         if (!allowCommands)
@@ -344,7 +332,7 @@ namespace Horo::Editor {
             if (edit.committed && m_hasLightPreview) {
                 ResetLightDraft(object);
                 m_hasLightPreview = false;
-                return MakeObjectCommand(EditorWorkspaceViewCommand::CancelLightComponentPreview, object.id);
+                return InspectorActions::CancelLightPreview{object.id};
             }
             return {};
         }
@@ -352,12 +340,12 @@ namespace Horo::Editor {
         if (edit.committed) {
             const bool hadPreview = m_hasLightPreview;
             m_hasLightPreview = false;
-            if (*m_draft.light == *object.components.light)
-                return hadPreview ? MakeObjectCommand(EditorWorkspaceViewCommand::CancelLightComponentPreview, object.id)
-                                  : EditorWorkspaceViewCommandData{};
-            EditorWorkspaceViewCommandData command = MakeObjectCommand(EditorWorkspaceViewCommand::UpdateLightComponent, object.id);
-            command.lightPayload = *m_draft.light;
-            return command;
+            if (*m_draft.light == *object.components.light) {
+                if (hadPreview)
+                    return InspectorActions::CancelLightPreview{object.id};
+                return {};
+            }
+            return InspectorActions::UpdateLight{object.id, *m_draft.light};
         }
 
         if (!edit.changed)
@@ -366,13 +354,11 @@ namespace Horo::Editor {
             if (!m_hasLightPreview)
                 return {};
             m_hasLightPreview = false;
-            return MakeObjectCommand(EditorWorkspaceViewCommand::CancelLightComponentPreview, object.id);
+            return InspectorActions::CancelLightPreview{object.id};
         }
 
-        EditorWorkspaceViewCommandData command = MakeObjectCommand(EditorWorkspaceViewCommand::PreviewLightComponent, object.id);
-        command.lightPayload = *m_draft.light;
         m_hasLightPreview = true;
-        return command;
+        return InspectorActions::PreviewLight{object.id, *m_draft.light};
     }
 
     /** @copydoc InspectorEditSession::IsTransformValid */
@@ -406,8 +392,8 @@ namespace Horo::Editor {
     }
 
     /** @copydoc InspectorEditSession::ApplyTriggerVolumeEdit */
-    EditorWorkspaceViewCommandData InspectorEditSession::ApplyTriggerVolumeEdit(const InspectorTriggerVolumeEdit &edit,
-                                                                                const SceneObject &object, const bool allowCommands) {
+    InspectorEditAction InspectorEditSession::ApplyTriggerVolumeEdit(const InspectorTriggerVolumeEdit &edit, const SceneObject &object,
+                                                                     const bool allowCommands) {
         if (m_baselines.size() != 1 || m_draft.object != object.id || !object.components.triggerVolume.has_value() ||
             !m_draft.triggerVolume.has_value()) {
             return {};
@@ -419,9 +405,7 @@ namespace Horo::Editor {
         if (!allowCommands || !edit.committed || *m_draft.triggerVolume == *object.components.triggerVolume)
             return {};
 
-        EditorWorkspaceViewCommandData command = MakeObjectCommand(EditorWorkspaceViewCommand::UpdateTriggerVolumeComponent, object.id);
-        command.triggerVolumePayload = *m_draft.triggerVolume;
-        return command;
+        return InspectorActions::UpdateTriggerVolume{object.id, *m_draft.triggerVolume};
     }
 
     void InspectorEditSession::ResetLightDraft(const SceneObject &object) {

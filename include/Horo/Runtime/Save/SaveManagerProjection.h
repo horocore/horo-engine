@@ -7,7 +7,7 @@
 
 #include "Horo/Foundation/Result.h"
 #include "Horo/Runtime/Save/SaveNamespace.h"
-#include "Horo/Runtime/Save/SaveOperation.h"
+#include "Horo/Runtime/Save/SaveOperationSnapshot.h"
 #include "Horo/Runtime/Save/SaveSlotIndex.h"
 
 #include <cstddef>

@@ -1,8 +1,10 @@
 #pragma once
 
+/** @file DecisionGraphCanvas.h @brief Native Decision canvas presentation and frame interaction. */
+
 #include "Horo/Editor/EditorSurfaceIdentity.h"
 #include "DecisionGraphLayoutTypes.h"
-#include "../panels/DecisionStateMachineAuthoring.h"
+#include "../panels/DecisionDocumentIntents.h"
 
 #include <memory>
 #include <optional>
@@ -12,8 +14,12 @@ namespace Horo::AI {
     class DecisionBlackboardProviderMetadata;
 }  // namespace Horo::AI
 
+namespace Horo::Editor::Theme {
+    struct Fonts;
+}  // namespace Horo::Editor::Theme
+
 namespace Horo::Editor {
-    struct EditorGuiContext;
+    class ILocalizationService;
     struct DecisionGraphWorkspaceDocument;
 
     /** @brief Canvas selection and at most one validated edit intent for the ordinary Decision route. */
@@ -35,11 +41,13 @@ namespace Horo::Editor {
 
         /** @brief Renders one immutable graph using its revision-correlated native presentation session.
          * @param document Exact authored document.
-         * @param context Editor presentation dependencies.
+         * @param localization Localized Editor graph labels.
+         * @param fonts Font roles for the current Editor frame.
          * @param providers Current detached Project provider catalog, when available.
          * @return Typed selection and edit intents owned by this frame.
          */
-        [[nodiscard]] DecisionCanvasInteraction Draw(const DecisionGraphWorkspaceDocument &document, const EditorGuiContext &context,
+        [[nodiscard]] DecisionCanvasInteraction Draw(const DecisionGraphWorkspaceDocument &document,
+                                                     const ILocalizationService &localization, const Theme::Fonts &fonts,
                                                      const std::shared_ptr<const AI::DecisionBlackboardProviderMetadata> &providers = {});
         /** @brief Reveals one stable selected node in the exact current document revision. */
         void RequestFocus(DecisionGraphDocumentFence fence, AI::DecisionNodeId node);

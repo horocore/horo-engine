@@ -2,6 +2,7 @@
 #include "Horo/Foundation/Logging/Logger.h"
 #include "editor/core/document/SceneDocumentPersistence.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 
 #include <algorithm>
 #include <utility>
@@ -56,11 +57,11 @@ namespace Horo::Editor {
         m_deferredRuntimeSnapshot.reset();
         m_activeRuntimeRevision = {};
         m_queuedDefinitionRevision = {};
-        m_viewModel.sceneExternalConflict = false;
+        m_viewModel->sceneExternalConflict = false;
         m_sceneFileWatchErrorPresented = false;
         m_sceneFileWatchElapsedSeconds = 0.0F;
         if (!preserveRecovery)
-            m_viewModel.recoveryAvailable = false;
+            m_viewModel->recoveryAvailable = false;
         m_lastAutosavedState = {};
         m_requestedSceneRecovery.reset();
         m_autosaveElapsedSeconds = 0.0F;
@@ -106,7 +107,7 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::RestorePrefabApplyRecovery */
     void EditorWorkspaceController::RestorePrefabApplyRecovery(const std::shared_ptr<const PrefabApplyRecoveryCandidate> &accepted) {
-        if (!accepted || accepted != m_viewModel.prefabApplyRecovery || m_mutations == nullptr || m_durableFiles == nullptr)
+        if (!accepted || accepted != m_viewModel->prefabApplyRecovery || m_mutations == nullptr || m_durableFiles == nullptr)
             return;
         const auto &prefabPath = accepted->prefab.path;
         const auto &scenePath = accepted->scene.path;
@@ -118,21 +119,21 @@ namespace Horo::Editor {
         if (openPrefab || m_playSession.State() != EditorPlaySessionState::Idle ||
             (activeScene &&
              (m_document.IsDirty() || HasDirtyCollisionSettings() || !PrepareNavigationSceneReplacement("Paired Prefab recovery")))) {
-            m_viewModel.prefabApplyRecoveryNotice = PrefabApplyRecoveryNotice::Blocked;
+            m_viewModel->prefabApplyRecoveryNotice = PrefabApplyRecoveryNotice::Blocked;
             return;
         }
         if (const auto resolved = PrefabApplyTransaction::ResolvePendingRecovery(ProjectRoot(), *accepted, *m_mutations, *m_durableFiles);
             resolved.HasError()) {
-            m_viewModel.prefabApplyRecoveryNotice = PrefabApplyRecoveryNotice::Failed;
+            m_viewModel->prefabApplyRecoveryNotice = PrefabApplyRecoveryNotice::Failed;
             LOG_WARN("editor.prefab", "Paired Prefab reconciliation failed: %s", resolved.ErrorValue().message.c_str());
             auto current = PrefabApplyTransaction::InspectPendingRecovery(ProjectRoot());
             if (current.HasValue() && current.Value() && *current.Value() != *accepted)
-                m_viewModel.prefabApplyRecovery = std::make_shared<const PrefabApplyRecoveryCandidate>(*current.Value());
+                m_viewModel->prefabApplyRecovery = std::make_shared<const PrefabApplyRecoveryCandidate>(*current.Value());
             return;
         }
 
-        m_viewModel.prefabApplyRecoveryNotice = PrefabApplyRecoveryNotice::None;
-        m_viewModel.prefabApplyRecovery.reset();
+        m_viewModel->prefabApplyRecoveryNotice = PrefabApplyRecoveryNotice::None;
+        m_viewModel->prefabApplyRecovery.reset();
         m_prefabApplyRecoveryPendingOnDisk = false;
         RetirePrefabHierarchy();
         if (activeScene) {
@@ -145,7 +146,7 @@ namespace Horo::Editor {
                     FinishExternalSceneReplacement(true);
                     return;
                 }
-                m_viewModel.sceneExternalConflict = true;
+                m_viewModel->sceneExternalConflict = true;
             }
         }
         RefreshSceneProjections();
@@ -184,7 +185,7 @@ namespace Horo::Editor {
         }
         m_history.Clear();
         m_selection.Clear();
-        m_viewModel.recoveryAvailable = false;
+        m_viewModel->recoveryAvailable = false;
         m_lastAutosavedState = m_document.State();
         m_requestedSceneRecovery.reset();
         m_autosaveSuppressedForDiscard = false;
@@ -201,7 +202,7 @@ namespace Horo::Editor {
             LOG_ERROR("editor.scene_recovery", "Recovery discard failed: %s", discarded.ErrorValue().message.c_str());
             return;
         }
-        m_viewModel.recoveryAvailable = false;
+        m_viewModel->recoveryAvailable = false;
         m_lastAutosavedState = {};
         m_requestedSceneRecovery.reset();
         m_autosaveSuppressedForDiscard = true;

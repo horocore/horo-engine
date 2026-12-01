@@ -1,5 +1,4 @@
-#include "editor/screens/workspace/panels/inspector/edits/InspectorEditSession.h"
-#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "InspectorEditSession.h"
 #include "editor/core/document/SceneDocumentValidation.h"
 
 namespace Horo::Editor {
@@ -14,8 +13,8 @@ namespace Horo::Editor {
     }
 
     /** @copydoc InspectorEditSession::ApplyAudioSourceEdit */
-    EditorWorkspaceViewCommandData InspectorEditSession::ApplyAudioSourceEdit(const InspectorAudioSourceEdit &edit,
-                                                                              const SceneObject &object, const bool allowCommands) {
+    InspectorEditAction InspectorEditSession::ApplyAudioSourceEdit(const InspectorAudioSourceEdit &edit, const SceneObject &object,
+                                                                   const bool allowCommands) {
         if (m_baselines.size() != 1 || m_draft.object != object.id || !object.components.audioSource.has_value() ||
             !m_draft.audioSource.has_value()) {
             return {};
@@ -28,15 +27,12 @@ namespace Horo::Editor {
             *m_draft.audioSource == *object.components.audioSource)
             return {};
 
-        auto command =
-            EditorWorkspaceViewCommandData{.command = EditorWorkspaceViewCommand::UpdateAudioSourceComponent, .objectPayload = object.id};
-        command.audioSourcePayload = *m_draft.audioSource;
-        return command;
+        return InspectorActions::UpdateAudioSource{object.id, *m_draft.audioSource};
     }
 
     /** @copydoc InspectorEditSession::ApplyAudioListenerEdit */
-    EditorWorkspaceViewCommandData InspectorEditSession::ApplyAudioListenerEdit(const InspectorAudioListenerEdit &edit,
-                                                                                const SceneObject &object, const bool allowCommands) {
+    InspectorEditAction InspectorEditSession::ApplyAudioListenerEdit(const InspectorAudioListenerEdit &edit, const SceneObject &object,
+                                                                     const bool allowCommands) {
         if (m_baselines.size() != 1 || m_draft.object != object.id || !object.components.audioListener.has_value() ||
             !m_draft.audioListener.has_value()) {
             return {};
@@ -49,9 +45,6 @@ namespace Horo::Editor {
             *m_draft.audioListener == *object.components.audioListener)
             return {};
 
-        auto command =
-            EditorWorkspaceViewCommandData{.command = EditorWorkspaceViewCommand::UpdateAudioListenerComponent, .objectPayload = object.id};
-        command.audioListenerPayload = *m_draft.audioListener;
-        return command;
+        return InspectorActions::UpdateAudioListener{object.id, *m_draft.audioListener};
     }
 }  // namespace Horo::Editor

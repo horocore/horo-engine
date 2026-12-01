@@ -1,6 +1,6 @@
 #pragma once
-#include "EditorPageView.h"
 #include "Horo/Editor/EditorModalHost.h"
+#include "editor/modals/extension_pages/EditorPageView.h"
 
 namespace Horo::Editor {
     /** @brief Real transient extension workflow owned by EditorModalHost, including its normal focus/input/lifecycle gate. */

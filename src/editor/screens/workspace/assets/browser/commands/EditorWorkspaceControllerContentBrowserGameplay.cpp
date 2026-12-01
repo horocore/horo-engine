@@ -1,9 +1,12 @@
 #include "../../../docking/WorkspacePathText.h"
+
+#include "editor/screens/workspace/ai/decisions/panels/DecisionTaskPaletteTypes.h"
 #include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Editor/ProjectIntegrityValidatorService.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "Horo/Foundation/Paths.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/assets/browser/EditorWorkspaceControllerContentBrowserInternal.h"
 #include "editor/screens/workspace/gameplay/GameplayBehaviorRequestValidation.h"
 
@@ -15,16 +18,16 @@
 namespace Horo::Editor {
 
     void EditorWorkspaceController::CreateGameplayBehavior(const CreateGameplayBehaviorRequest &request) {
-        m_viewModel.contentBrowserOperationError.clear();
+        m_viewModel->contentBrowserOperationError.clear();
         if (const Result<void> validation = ValidateCreateGameplayBehaviorRequest(request); validation.HasError()) {
-            m_viewModel.contentBrowserOperationError = "workspace.content_browser.operation.invalid_name";
+            m_viewModel->contentBrowserOperationError = "workspace.content_browser.operation.invalid_name";
             return;
         }
         const bool nativeBehavior = request.kind == GameplayBehaviorKind::Native;
         LOG_INFO("editor.asset_actions", "Create %s behavior requested: directory='%s' base='%s'", nativeBehavior ? "native" : "lua",
                  request.destination.c_str(), request.baseName.c_str());
         if (m_mutations == nullptr || m_durableFiles == nullptr) {
-            m_viewModel.contentBrowserOperationError = "workspace.content_browser.operation.unavailable";
+            m_viewModel->contentBrowserOperationError = "workspace.content_browser.operation.unavailable";
             return;
         }
 
@@ -38,7 +41,7 @@ namespace Horo::Editor {
         else
             directory = HasPathPrefix(scriptsRoot, requestedDirectory) ? requestedDirectory : scriptsRoot;
         if ((!nativeBehavior && !HasPathPrefix(assetsRoot, directory)) || (nativeBehavior && !HasPathPrefix(projectRoot, directory))) {
-            m_viewModel.contentBrowserOperationError = "workspace.content_browser.operation.invalid_target";
+            m_viewModel->contentBrowserOperationError = "workspace.content_browser.operation.invalid_target";
             return;
         }
 
@@ -54,7 +57,7 @@ namespace Horo::Editor {
                 .operationId = nativeBehavior ? "create-native-behavior" : "create-lua-behavior",
             });
             lease.HasError()) {
-            m_viewModel.contentBrowserOperationError = "workspace.content_browser.operation.busy";
+            m_viewModel->contentBrowserOperationError = "workspace.content_browser.operation.busy";
             return;
         } else {
             WriteGameplayBehaviorSource(request, nativeBehavior, projectRoot, directory);
@@ -67,13 +70,13 @@ namespace Horo::Editor {
         std::error_code filesystemError;
         std::filesystem::create_directories(directory, filesystemError);
         if (filesystemError) {
-            m_viewModel.contentBrowserOperationError = "workspace.content_browser.operation.create_behavior_failed";
+            m_viewModel->contentBrowserOperationError = "workspace.content_browser.operation.create_behavior_failed";
             return;
         }
 
         const std::filesystem::path source = directory / WorkspaceNativePath(request.baseName + (nativeBehavior ? ".cpp" : ".horo_script"));
         if (std::filesystem::exists(source, filesystemError) || filesystemError) {
-            m_viewModel.contentBrowserOperationError = "workspace.content_browser.operation.name_exists";
+            m_viewModel->contentBrowserOperationError = "workspace.content_browser.operation.name_exists";
             return;
         }
 
@@ -86,7 +89,7 @@ namespace Horo::Editor {
             written.HasError()) {
             LOG_ERROR("editor.asset_actions", "Create %s behavior files failed for '%s': %s", nativeBehavior ? "native" : "lua",
                       WorkspacePathText(source).c_str(), written.ErrorValue().message.c_str());
-            m_viewModel.contentBrowserOperationError = "workspace.content_browser.operation.create_behavior_failed";
+            m_viewModel->contentBrowserOperationError = "workspace.content_browser.operation.create_behavior_failed";
             return;
         }
         if (nativeBehavior) {
@@ -144,12 +147,12 @@ namespace Horo::Editor {
             static_cast<void>(m_gameplayRegistry->ReplacePackageDecisionNodeSource({}));
             LOG_WARN("editor.gameplay", "Package Decision catalog rejected: %s", catalog.ErrorValue().code.Value().c_str());
         }
-        ++m_viewModel.availableBehaviorsRevision;
+        ++m_viewModel->availableBehaviorsRevision;
         InvalidateInspectorBehaviorBindings();
         RefreshDecisionTaskChoices();
-        m_viewModel.availableBehaviors.clear();
+        m_viewModel->availableBehaviors.clear();
         for (const Gameplay::BehaviorRegistration &registration : m_gameplayRegistry->Registry().Registrations())
-            m_viewModel.availableBehaviors.push_back(registration.descriptor);
+            m_viewModel->availableBehaviors.push_back(registration.descriptor);
         for (const ProjectGameplayDiagnostic &diagnostic : m_gameplayRegistry->Diagnostics())
             LOG_ERROR("editor.gameplay", "Gameplay source '%s' is invalid: %s", WorkspacePathText(diagnostic.source).c_str(),
                       diagnostic.error.message.c_str());
@@ -327,10 +330,10 @@ namespace Horo::Editor {
         m_nativeGameplayReloadQuarantined = true;
         m_nativeGameplayReloadPending = false;
         m_pendingGameplayRegistry.reset();
-        m_viewModel.decisionProviderMetadata.reset();
-        m_viewModel.decisionTaskChoices.clear();
-        m_viewModel.behaviorTreeTaskChoices.clear();
-        m_viewModel.decisionTaskPaletteChoices.clear();
+        m_viewModel->decisionProviderMetadata.reset();
+        m_viewModel->decisionTaskChoices.clear();
+        m_viewModel->behaviorTreeTaskChoices.clear();
+        m_viewModel->decisionTaskPaletteChoices.clear();
         if (m_playSession.State() == EditorPlaySessionState::Reloading)
             m_playSession.DegradeAfterReload(std::move(error));
     }

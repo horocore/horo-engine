@@ -1,18 +1,44 @@
 #include "EditorWorkspaceScreen.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 
+#include "EditorPlaySceneHost.h"
+#include "EditorPlayXrHost.h"
+#include "EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "Horo/Application/GameplayBuildService.h"
 #include "Horo/Application/GameplayTestService.h"
-#include "Horo/Editor/ProjectMutation.h"
-#include "Horo/Editor/GuiLiveReload.h"
-#include "Horo/Editor/Localization/ILocalizationService.h"
+#include "Horo/Application/NetworkDebugger.h"
+#include "Horo/Assets/AssetImporter.h"
+#include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/EditorMicrophoneControls.h"
+#include "Horo/Editor/EditorModalHost.h"
+#include "Horo/Editor/EditorServiceRegistry.h"
+#include "Horo/Editor/EditorSettingsService.h"
+#include "Horo/Editor/EditorSnackbarHost.h"
+#include "Horo/Editor/EditorStatusBarModel.h"
+#include "Horo/Editor/GuiLiveReload.h"
+#include "Horo/Editor/GuiScreenHost.h"
+#include "Horo/Editor/Localization/ILocalizationService.h"
+#include "Horo/Editor/ProjectMutation.h"
+#include "Horo/Editor/ProjectOpenService.h"
 #include "Horo/Editor/ScreenRegistry.h"
+#include "Horo/Editor/UiInspectorResources.h"
+#include "Horo/Editor/WorkspacePanelRegistry.h"
 #include "Horo/Editor/XRSimulatorModel.h"
 #include "Horo/Extensions/EditorActivityHost.h"
+#include "Horo/Foundation/BuildOutputStore.h"
 #include "Horo/Foundation/DataBus.h"
 #include "Horo/Foundation/Logging/Logger.h"
+#include "Horo/Foundation/Logging/StructuredLogStore.h"
+#include "Horo/Foundation/OperationStore.h"
+#include "Horo/Foundation/Platform.h"
 #include "Horo/PlatformServices/PlatformDiagnostics.h"
+#include "Horo/Runtime/FrameScheduler.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "docking/WorkspacePathText.h"
+#include "editor/document/EditorViewportSceneSnapshot.h"
+#include "editor/renderer/EditorGuiRenderer.h"
+#include "editor/renderer/EditorViewportRenderer.h"
 #include "editor/screens/NavigationErrors.h"
 #include "editor/screens/workspace/panels/global_dock/GlobalDockBuiltInPanes.h"
 #include "editor/screens/workspace/panels/input_mapping/InputGyroscopeEditor.h"
@@ -196,11 +222,8 @@ namespace Horo::Editor::WorkspaceScreenDetail {
                         packageDecisionCatalog_ = catalog;
                     }
                 }
-                const auto active = model.workspacePanelHost.ActiveDocument();
-                const bool decisionActive = std::ranges::any_of(model.decisionGraphDocuments, [active](const auto &document) {
-                    return document.identity.instance == active;
-                });
-                controller_->SetDecisionPackageActivationTrustRequired(decisionActive && packages_.activationTrustRequired &&
+                controller_->SetDecisionPackageActivationTrustRequired(controller_->HasActiveDecisionGraphDocument() &&
+                                                                       packages_.activationTrustRequired &&
                                                                        packages_.activationTrustRequired(root));
             }
             controller_->UpdateNavigationSettingsProjection();
@@ -421,16 +444,16 @@ namespace Horo::Editor::WorkspaceScreenDetail {
                 output.push_back(panelId);
             }
         };
-        append(viewModel.activeLeftPanelId);
-        append(viewModel.activeRightPanelId);
-        append(viewModel.activeLeftTopPanelId);
-        append(viewModel.activeLeftBottomPanelId);
-        append(viewModel.activeRightTopPanelId);
-        append(viewModel.activeRightBottomPanelId);
-        append(viewModel.activeBottomPanelId);
-        append(viewModel.activeBottomLeftPanelId);
-        append(viewModel.activeBottomRightPanelId);
-        append(viewModel.activeDocumentPanelId);
+        append(viewModel.dockLayout.left.full);
+        append(viewModel.dockLayout.right.full);
+        append(viewModel.dockLayout.left.first);
+        append(viewModel.dockLayout.left.second);
+        append(viewModel.dockLayout.right.first);
+        append(viewModel.dockLayout.right.second);
+        append(viewModel.dockLayout.bottom.full);
+        append(viewModel.dockLayout.bottom.first);
+        append(viewModel.dockLayout.bottom.second);
+        append(viewModel.dockLayout.activeDocumentPanelId);
     }
 
     /** @copydoc EditorWorkspaceScreen::CollisionSettings */

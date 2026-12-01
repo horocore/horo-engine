@@ -3,6 +3,7 @@
 #include "editor/core/document/SceneDocumentPersistence.h"
 #include "editor/modals/settings/NavigationSettingsDraft.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 
 #include <algorithm>
 #include <limits>
@@ -88,10 +89,10 @@ namespace Horo::Editor {
             return Result<void>::Failure(MakeError(Navigation::NavigationSettingsError(Navigation::NavigationSettingsFailure::Referenced)));
         if (m_navigationSettings)
             m_navigationSettings->Close();
-        for (const auto &tab : m_viewModel.navigationDocuments)
+        for (const auto &tab : m_viewModel->navigationDocuments)
             static_cast<void>(
-                m_viewModel.workspacePanelHost.CloseDocument(tab.identity.instance, WorkspaceDocumentClosePolicy::DiscardChanges));
-        m_viewModel.navigationDocuments.clear();
+                m_viewModel->workspacePanelHost.CloseDocument(tab.identity.instance, WorkspaceDocumentClosePolicy::DiscardChanges));
+        m_viewModel->navigationDocuments.clear();
         m_navigationSettings.reset();
         m_navigationScene.reset();
         return Result<void>::Success();
@@ -105,11 +106,11 @@ namespace Horo::Editor {
         if (const auto asset = m_navigationSettings->TakeOpenDefinitionRequest())
             OpenNavigationDefinitionTab(*asset);
         UpdateNavigationDocumentTabs();
-        if (m_viewModel.documentRevision != m_document.Revision()) {
+        if (m_viewModel->documentRevision != m_document.Revision()) {
             RefreshSceneProjections();
             QueueRuntimeScene(m_document.Snapshot());
         }
-        m_viewModel.isDirty = m_document.IsDirty();
+        m_viewModel->isDirty = m_document.IsDirty();
     }
 
     /** @copydoc EditorWorkspaceController::OpenNavigationDefinitionTab */
@@ -119,13 +120,13 @@ namespace Horo::Editor {
         if (record && record->type.Value() == Assets::NavMeshAssetTypeName) {
             const auto source = SourceDocumentId::Parse(record->sourcePath.String());
             if (source.HasValue()) {
-                const auto opened = m_viewModel.workspacePanelHost.OpenDocument({DocumentKind::Asset, source.Value()});
-                if (opened.HasValue() && std::ranges::none_of(m_viewModel.navigationDocuments, [&](const auto &tab) {
+                const auto opened = m_viewModel->workspacePanelHost.OpenDocument({DocumentKind::Asset, source.Value()});
+                if (opened.HasValue() && std::ranges::none_of(m_viewModel->navigationDocuments, [&](const auto &tab) {
                     return tab.asset == asset;
                 })) {
                     auto editor = std::make_shared<NavigationDefinitionEditorState>();
                     editor->session = m_navigationSettings->Borrow();
-                    m_viewModel.navigationDocuments.emplace_back(opened.Value().identity, asset, std::move(editor));
+                    m_viewModel->navigationDocuments.emplace_back(opened.Value().identity, asset, std::move(editor));
                 }
             }
         }
@@ -133,16 +134,16 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::UpdateNavigationDocumentTabs */
     void EditorWorkspaceController::UpdateNavigationDocumentTabs() {
-        for (auto it = m_viewModel.navigationDocuments.begin(); it != m_viewModel.navigationDocuments.end();) {
+        for (auto it = m_viewModel->navigationDocuments.begin(); it != m_viewModel->navigationDocuments.end();) {
             const auto &tab = *it;
             if (std::exchange(tab.editor->requestFocus, false))
-                static_cast<void>(m_viewModel.workspacePanelHost.FocusDocument(tab.identity.instance));
+                static_cast<void>(m_viewModel->workspacePanelHost.FocusDocument(tab.identity.instance));
             const bool dirty = m_navigationSettings->IsDirty();
-            static_cast<void>(m_viewModel.workspacePanelHost.SetDocumentDirty(tab.identity.instance, dirty));
+            static_cast<void>(m_viewModel->workspacePanelHost.SetDocumentDirty(tab.identity.instance, dirty));
             if (std::exchange(tab.editor->requestClose, false)) {
-                const auto closed = m_viewModel.workspacePanelHost.CloseDocument(tab.identity.instance);
+                const auto closed = m_viewModel->workspacePanelHost.CloseDocument(tab.identity.instance);
                 if (closed.HasValue()) {
-                    it = m_viewModel.navigationDocuments.erase(it);
+                    it = m_viewModel->navigationDocuments.erase(it);
                     continue;
                 }
                 tab.editor->status = closed.ErrorValue().message;

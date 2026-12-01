@@ -7,24 +7,14 @@
 
 #include "Horo/Assets/AssetId.h"
 #include "Horo/Foundation/Result.h"
-#include "Horo/Runtime/Render/RenderScene.h"
+#include "EditorAssetMeshTypes.h"
 
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <unordered_map>
 
 namespace Horo::Editor {
-    struct EditorAssetMeshView {
-        Render::RenderMeshSourceHandle handle;
-        const Render::MeshData *mesh{};
-    };
-
-    /** @brief Immutable ownership pin for an existing canonical imported mesh generation. */
-    struct EditorAssetMeshLease {
-        Render::RenderMeshSourceHandle handle;
-        std::shared_ptr<const Render::MeshData> mesh;
-    };
-
     class EditorAssetMeshCache final {
     public:
         /** @brief Loads, validates, and retains one imported core.mesh editor payload. */

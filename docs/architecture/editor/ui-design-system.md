@@ -844,9 +844,9 @@ The optional native Windows/MSVC and macOS/AppleClang Debug RCC++ integration re
 built-in GUI drawing through `GuiLive::IRegistry`, borrowed from `ThemeContext`.
 Its typed dispatch preserves reference arguments and value/void results, rejects
 signature mismatches, and publishes completed modules only before a frame. There
-is no per-screen virtual interface. `HoroGui` owns the registered sources and
-generated adapters; a dedicated non-installed internal target carries compiler
-metadata to application composition. `HoroEditorGuiLiveReloadHost` owns the shared
+is no per-screen virtual interface. Feature targets own the registered sources.
+`HoroGuiLiveAdaptersInternal` compiles the generated adapters and application
+composition receives compiler metadata through its live host. `HoroEditorGuiLiveReloadHost` owns the shared
 Windows/macOS runtime lifecycle; executable composition passes typed generated
 build inputs, and native compiler/watcher selection stays in the private RCC++
 backend. This is engine-development built-in GUI iteration only; project/game

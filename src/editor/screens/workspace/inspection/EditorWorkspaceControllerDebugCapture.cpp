@@ -1,6 +1,8 @@
 #include "../commands/EditorInspectionCommandEndpoint.h"
+#include "editor/document/EditorViewportSceneExtractor.h"
 #include "editor/renderer/EditorViewportRenderer.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 
 #include <algorithm>
 #include <utility>
@@ -123,7 +125,7 @@ namespace Horo::Editor {
         if (m_playSession.State() != EditorPlaySessionState::Idle || m_cameraPreview || m_activeTerrainDocument)
             return std::nullopt;
         // A spatial review shares the rendered viewport with committed geometry.
-        if (m_viewModel.agentSceneReview && m_viewModel.agentSceneReview->hasSpatialPreview)
+        if (m_viewModel->agentSceneReview && m_viewModel->agentSceneReview->hasSpatialPreview)
             return std::nullopt;
         const auto scene = InspectSceneRevision();
         const auto active = m_runtimeScene.ActiveScene();
@@ -142,8 +144,8 @@ namespace Horo::Editor {
         if (!authorized || !authorized() || m_playSession.State() != EditorPlaySessionState::Playing || !scene || !scene->IsCurrent())
             return Output::Failure(MakeError(CaptureUnavailable));
         const SceneObjectId object{request.target};
-        const auto authored = std::ranges::find(m_viewModel.objects, object, &SceneObject::id);
-        if (authored == m_viewModel.objects.end() || !authored->effectivelyVisible)
+        const auto authored = std::ranges::find(m_viewModel->objects, object, &SceneObject::id);
+        if (authored == m_viewModel->objects.end() || !authored->effectivelyVisible)
             return Output::Failure(MakeError(CaptureUnavailable));
         const auto entity = scene->Find({request.target});
         if (!entity)

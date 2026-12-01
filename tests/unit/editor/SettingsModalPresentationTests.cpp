@@ -7,7 +7,7 @@
 #include "Horo/Editor/SettingsModal.h"
 #include "Horo/Extensions/ExtensionInventory.h"
 #include "Horo/Gameplay/GameplayAccessibility.h"
-#include "editor/modals/settings/SettingsModalInternal.h"
+#include "SettingsModalInternal.h"
 #include "editor/update/UpdateExperienceSession.h"
 #include "helpers/editor_ui/HeadlessEditorGuiFixture.h"
 #include "support/editor/SettingsPresentationFixture.h"

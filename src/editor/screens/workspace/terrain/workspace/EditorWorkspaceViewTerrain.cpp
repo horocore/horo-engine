@@ -1,4 +1,6 @@
 #include "../../EditorWorkspaceView.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "../document/TerrainDocumentHost.h"
 #include "Horo/Editor/GuiLiveReload.h"
 #include "Horo/Editor/EditorUiComponents.h"

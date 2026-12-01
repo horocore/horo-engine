@@ -1,7 +1,7 @@
 #include "ActivatedSceneInstancesInternal.h"
 #include "Horo/Assets/AssetProvider.h"
 #include "Horo/Foundation/JobSystem.h"
-#include "Horo/Runtime/Save/SaveRestoreTransaction.h"
+#include "Horo/Runtime/Save/RestoreAggregatePublication.h"
 #include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "RuntimeSceneErrors.h"
 #include "RuntimeScenePublicationInternal.h"

@@ -1,6 +1,5 @@
 #pragma once
 
-#include "Horo/Editor/CollisionProjectSettingsSession.h"
 #include "Horo/Editor/EditorMenuModel.h"
 #include "Horo/Editor/GuiContentRegion.h"
 #include "Horo/Editor/GuiRoute.h"
@@ -9,6 +8,7 @@
 #include "Horo/Foundation/Result.h"
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string_view>
 #include <variant>
@@ -24,6 +24,7 @@ namespace Horo::Editor {
     class NavigationProjectSettingsSession;
     class PrefabProjectSettingsSession;
     class ConfigurationSettingsSession;
+    class CollisionProjectSettingsSession;
 
     /**
      * @file GuiScreen.h
@@ -215,10 +216,7 @@ namespace Horo::Editor {
 
         /** @brief Explicit active-project collision authoring route; no service lookup or schema fallback.
          * @return Owner-thread session or typed unavailable error outside a supported project screen. */
-        [[nodiscard]] virtual Result<std::shared_ptr<CollisionProjectSettingsSession>> CollisionSettings() {
-            return Result<std::shared_ptr<CollisionProjectSettingsSession>>::Failure(
-                MakeError(CollisionSettingsError(CollisionSettingsFailure::Unsupported), "Open a project to edit collision settings."));
-        }
+        [[nodiscard]] virtual Result<std::shared_ptr<CollisionProjectSettingsSession>> CollisionSettings();
 
         /** @brief Queries whether navigation to target is permitted right now. */
         [[nodiscard]] virtual LeaveDecision CanLeave(const LeaveTarget &target) const = 0;

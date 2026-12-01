@@ -1,0 +1,6 @@
+add_executable(HoroEditorBlackboardPresentationTests unit/editor/BlackboardDocumentViewTests.cpp)
+target_include_directories(HoroEditorBlackboardPresentationTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(HoroEditorBlackboardPresentationTests PRIVATE HoroEditorBlackboardPresentationInternal
+    HoroEditorDocumentRecoveryRecord HoroEngine::EditorLocalization HoroEngine::EditorTheme)
+add_dependencies(HoroEditorBlackboardPresentationTests HoroEditorBlackboardSnapshotTypesPublicHeaderConsumer)
+horo_register_catch_test(HoroEditorBlackboardPresentationTests LABELS "unit;editor;ai;blackboard;headless;native;sonar-coverage")

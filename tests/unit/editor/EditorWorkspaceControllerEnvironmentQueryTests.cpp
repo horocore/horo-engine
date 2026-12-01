@@ -12,8 +12,11 @@
 #include "Horo/Scene/SceneSource.h"
 #include "OwnedTestDirectory.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/ai/queries/preview/EnvironmentQueryPreviewPhysics.h"
 #include "editor/screens/workspace/docking/WorkspacePathText.h"
+#include "editor/screens/workspace/panels/global_dock/panes/asset_browser/AssetBrowserWorkspaceCommand.h"
 #include "editor/screens/workspace/panels/global_dock/panes/asset_browser/grid/AssetBrowserInteractionSession.h"
 
 #include <algorithm>
@@ -1281,7 +1284,7 @@ TEST_CASE("Environment Query New creates the first registered source from explic
     SECTION("Physics and Navigation stages retain identity through edits, history, save, and cook") {
         const auto command = AssetBrowserInteractionSession::ConfirmCreateQuery(draft);
         REQUIRE(command);
-        controller.ProcessCommand(*command);
+        controller.ProcessCommand(ToWorkspaceCommand(*command));
         const auto &documents = controller.ViewModel().environmentQueryDocuments;
         REQUIRE(documents.size() == 1);
         const auto &document = documents.front();
@@ -1361,7 +1364,7 @@ TEST_CASE("Environment Query New creates the first registered source from explic
         draft.distance = true;
         const auto command = AssetBrowserInteractionSession::ConfirmCreateQuery(draft);
         REQUIRE(command);
-        controller.ProcessCommand(*command);
+        controller.ProcessCommand(ToWorkspaceCommand(*command));
         const auto &documents = controller.ViewModel().environmentQueryDocuments;
         REQUIRE(documents.size() == 1);
         const auto &document = documents.front();
@@ -1416,7 +1419,7 @@ TEST_CASE("Environment Query New creates the first registered source from explic
         draft.stepMillimeters = 0;
         const auto command = AssetBrowserInteractionSession::ConfirmCreateQuery(draft);
         REQUIRE(command);
-        controller.ProcessCommand(*command);
+        controller.ProcessCommand(ToWorkspaceCommand(*command));
         REQUIRE(controller.ViewModel().contentBrowserOperationError.empty());
         const auto &documents = controller.ViewModel().environmentQueryDocuments;
         REQUIRE(documents.size() == 1);
@@ -1473,7 +1476,7 @@ TEST_CASE("Environment Query New creates the first registered source from explic
         draft.preferNearer = false;
         const auto command = AssetBrowserInteractionSession::ConfirmCreateQuery(draft);
         REQUIRE(command);
-        controller.ProcessCommand(*command);
+        controller.ProcessCommand(ToWorkspaceCommand(*command));
         REQUIRE(controller.ViewModel().contentBrowserOperationError.empty());
         const auto &documents = controller.ViewModel().environmentQueryDocuments;
         REQUIRE(documents.size() == 1);
@@ -1498,7 +1501,7 @@ TEST_CASE("Environment Query New creates the first registered source from explic
     SECTION("accepted workspace command stages the pair and opens the exact registered result") {
         const auto command = AssetBrowserInteractionSession::ConfirmCreateQuery(draft);
         REQUIRE(command.has_value());
-        controller.ProcessCommand(*command);
+        controller.ProcessCommand(ToWorkspaceCommand(*command));
         REQUIRE(controller.ViewModel().contentBrowserOperationError.empty());
         const auto current = project.registry.Snapshot();
         const auto *record = current.FindByPath(path);
@@ -1524,7 +1527,7 @@ TEST_CASE("Environment Query New creates the first registered source from explic
             }));
         CHECK(controller.ViewModel().workspacePanelHost.ActiveDocument() == documents.front().identity.instance);
 
-        controller.ProcessCommand(*command);
+        controller.ProcessCommand(ToWorkspaceCommand(*command));
         CHECK(controller.ViewModel().contentBrowserOperationError == "workspace.content_browser.operation.name_exists");
         CHECK(project.registry.Snapshot().Revision() == current.Revision());
     }
@@ -1534,8 +1537,8 @@ TEST_CASE("Environment Query New creates the first registered source from explic
         draft.innerSteps = 1;
         auto command = AssetBrowserInteractionSession::ConfirmCreateQuery(draft);
         REQUIRE(command.has_value());
-        command->newEnvironmentQuery->lattice.stepMillimeters = 0;
-        controller.ProcessCommand(*command);
+        command->lattice.stepMillimeters = 0;
+        controller.ProcessCommand(ToWorkspaceCommand(*command));
         CHECK(controller.ViewModel().contentBrowserOperationError == "workspace.environment_query.create_failed");
         CHECK(project.registry.Snapshot().FindByPath(path) == nullptr);
         CHECK_FALSE(std::filesystem::exists(project.root / path));
@@ -1546,7 +1549,7 @@ TEST_CASE("Environment Query New creates the first registered source from explic
         REQUIRE(lease.HasValue());
         const auto command = AssetBrowserInteractionSession::ConfirmCreateQuery(draft);
         REQUIRE(command.has_value());
-        controller.ProcessCommand(*command);
+        controller.ProcessCommand(ToWorkspaceCommand(*command));
         CHECK(controller.ViewModel().contentBrowserOperationError == "workspace.environment_query.create_failed");
         CHECK(project.registry.Snapshot().FindByPath(path) == nullptr);
         CHECK_FALSE(std::filesystem::exists(project.root / path));

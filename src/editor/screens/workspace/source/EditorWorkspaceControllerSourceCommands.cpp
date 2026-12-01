@@ -1,9 +1,12 @@
 #include "../EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "../commands/EditorBuildCommandEndpoint.h"
 #include "../commands/EditorTestCommandEndpoint.h"
 #include "EditorSourcePresentation.h"
 #include "Horo/Application/GameplayBuildService.h"
 #include "Horo/Application/GameplayTestService.h"
+#include "editor/language/LanguageResult.h"
 
 #include <algorithm>
 #include <limits>
@@ -273,10 +276,10 @@ namespace Horo::Editor {
                                                                  std::optional<Language::LanguageLocation> target,
                                                                  const std::function<bool()> &stop) {
         auto shown =
-            PresentEditorSource(m_sourceOpenService, m_viewModel.workspacePanelHost, path, std::move(target), m_sourceOpenNavigator, stop);
+            PresentEditorSource(m_sourceOpenService, m_viewModel->workspacePanelHost, path, std::move(target), m_sourceOpenNavigator, stop);
         if (shown.HasError())
             return Result<void>::Failure(shown.ErrorValue());
-        m_viewModel.sourceLanguageFocus = std::move(shown).Value();
+        m_viewModel->sourceLanguageFocus = std::move(shown).Value();
         RefreshSourceDocumentProjection();
         return Result<void>::Success();
     }

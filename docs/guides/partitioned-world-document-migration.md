@@ -440,11 +440,11 @@ controller. Missing factories fail as unavailable; relative roots and partial
 captures fail as invalid, without selecting a backend in GUI code. Host failures
 retain their original typed error.
 
-`WorkspaceReadSources.h` belongs to `HoroEditorServices`, whose public dependency
-is the narrow `ProjectReadFilesApi`. The concrete `PlatformProjectReadFiles`
+`WorkspaceReadSources.h` belongs to `HoroEditorWorkspaceReadSources`, whose public
+dependency includes `ProjectReadFilesApi`. The concrete `PlatformProjectReadFiles`
 dependency belongs privately to `HoroEditor` and native test composition roots;
 `HoroGui` consumes the supplied interface. Build
-`HoroEditorServicesPublicHeaderConsumer` after migrating host composition.
+`HoroEditorWorkspaceReadSourcesPublicHeaderConsumer` after migrating host composition.
 The controller captures bounded source through
 `Platform::IProjectReadFiles::SourceText`; retained root handles reject traversal,
 symlinks/reparse points, special files and multiple hardlinks. File I/O

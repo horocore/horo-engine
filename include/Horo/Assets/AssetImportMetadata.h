@@ -5,6 +5,7 @@
  * @brief Durable importer provenance used by reproducible asset reimport.
  */
 
+#include "Horo/Assets/AssetImportReason.h"
 #include "Horo/Assets/AssetImporter.h"
 #include "Horo/Foundation/Result.h"
 #include "Horo/Foundation/TransparentString.h"
@@ -18,15 +19,6 @@
 #include <vector>
 
 namespace Horo::Assets {
-    /** @brief Reason recorded for the most recent import transaction. */
-    enum class AssetImportReason : std::uint8_t {
-        InitialImport,
-        ManualReimport,
-        SourceChanged,
-        ImporterChanged,
-        ModuleChanged,
-    };
-
     /** @brief Complete reproducible provenance stored in an asset identity sidecar.
      */
     struct AssetImportMetadata {

@@ -5,7 +5,7 @@ include(editor/screens/workspace/panels/viewport/interaction/CaptureTargets.cmak
 add_library(HoroEditorViewportNavigationInternal STATIC
     editor/screens/workspace/panels/viewport/navigation/ViewportNavigationController.cpp)
 target_compile_features(HoroEditorViewportNavigationInternal PUBLIC cxx_std_20)
-target_link_libraries(HoroEditorViewportNavigationInternal PUBLIC HoroEngine::Foundation
+target_link_libraries(HoroEditorViewportNavigationInternal PUBLIC HoroEngine::FoundationCore
     PRIVATE HoroEditorViewportCameraInternal HoroEditorViewportCaptureInternal)
 set(_horo_viewport_navigation_headers "${CMAKE_CURRENT_BINARY_DIR}/internal/editor-viewport-navigation")
 set(_horo_viewport_navigation_private_headers "${CMAKE_CURRENT_BINARY_DIR}/internal/editor-viewport-navigation-private")

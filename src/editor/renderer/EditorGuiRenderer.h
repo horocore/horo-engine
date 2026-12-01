@@ -7,7 +7,7 @@
 
 #include "Horo/Runtime/Render/RenderBackend.h"
 #include "EditorUiTextures.h"
-#include "editor/renderer/EditorViewportRenderer.h"
+#include "EditorViewportTextureView.h"
 
 #include <utility>
 

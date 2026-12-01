@@ -4,6 +4,7 @@
  * @brief Editor-owned partitioned-world metadata and independent authoring working set.
  */
 
+#include "Horo/Editor/WorldSourceEdit.h"
 #include "Horo/Scene/SceneSourceModel.h"
 #include "Horo/WorldStreaming/StreamingDesiredState.h"
 #include "Horo/WorldStreaming/StreamingSourceRange.h"
@@ -18,53 +19,10 @@
 #include <string>
 #include <string_view>
 #include <thread>
-#include <variant>
 #include <vector>
 
 namespace Horo::Editor {
     class SceneDocument;
-
-    /** @brief Stable failures owned by the Editor document boundary. */
-    namespace WorldDocumentErrors {
-        /** @brief Malformed source metadata, owner identity or resource ceilings. */
-        extern const ErrorCodeDescriptor Invalid;
-        /** @brief Unknown source schema, policy or lifecycle disposition. */
-        extern const ErrorCodeDescriptor Unsupported;
-        /** @brief Duplicate identities or inconsistent world/page/layer membership. */
-        extern const ErrorCodeDescriptor Conflict;
-        /** @brief Owner, incarnation, snapshot revision or page successor no longer matches. */
-        extern const ErrorCodeDescriptor Stale;
-        /** @brief Source metadata or transient working-set capacity is exceeded. */
-        extern const ErrorCodeDescriptor Capacity;
-        /** @brief No open document or owner admission is cancelling/closed. */
-        extern const ErrorCodeDescriptor Lifecycle;
-        /** @brief Dirty source metadata cannot be silently discarded. */
-        extern const ErrorCodeDescriptor Dirty;
-        /** @brief Cancellation was observed before a publication. */
-        extern const ErrorCodeDescriptor Cancelled;
-        /** @brief Service access was attempted from a non-owning thread. */
-        extern const ErrorCodeDescriptor WrongThread;
-        /** @brief Workspace generation or publication revision cannot advance without wrapping. */
-        extern const ErrorCodeDescriptor Exhausted;
-    }  // namespace WorldDocumentErrors
-
-    namespace Detail {
-        struct WorldDocumentGenerationTag;
-        struct WorldDocumentRevisionTag;
-    }  // namespace Detail
-
-    /** @brief Non-wrapping incarnation issued by one workspace owner. */
-    using WorldDocumentGeneration = Foundation::Detail::NonZeroId64<Detail::WorldDocumentGenerationTag, WorldDocumentErrors::Invalid>;
-    /** @brief Non-wrapping publication sequence, including transient working-set changes. */
-    using WorldDocumentRevision = Foundation::Detail::NonZeroId64<Detail::WorldDocumentRevisionTag, WorldDocumentErrors::Invalid>;
-
-    /** @brief Exact workspace, incarnation and publication required by every mutation. */
-    struct WorldDocumentFence final {
-        Assets::AssetId owner{};
-        WorldDocumentGeneration generation{};
-        WorldDocumentRevision revision{};
-        [[nodiscard]] auto operator<=>(const WorldDocumentFence &) const noexcept = default;
-    };
 
     /** @brief Authored settings; no cooked cells, packages or mounted runtime state are required. */
     struct PartitionedWorldSettings final {
@@ -91,18 +49,6 @@ namespace Horo::Editor {
         [[nodiscard]] auto operator<=>(const PartitionedWorldPage &) const noexcept = default;
     };
 
-    /** @brief Authored relevance volume; runtime owner tokens are deliberately absent. */
-    struct PartitionedWorldSource final {
-        WorldStreaming::StreamingSourceId id;
-        WorldStreaming::StreamingSourceRevision revision;
-        WorldStreaming::StreamingSourceShape shape;
-        WorldStreaming::StreamingSourceIntent intent{WorldStreaming::StreamingSourceIntent::Gameplay};
-        WorldStreaming::StreamingDesiredResidency target{WorldStreaming::StreamingDesiredResidency::Loaded};
-        WorldStreaming::StreamingSourcePriority priority;
-        std::array<float, 3> debugColor{0.2F, 0.7F, 1.0F}; /**< Linear display color, each component in [0,1]. */
-        [[nodiscard]] bool operator==(const PartitionedWorldSource &) const = default;
-    };
-
     /** @brief Fixed-capacity control-point result; viewport draw paths allocate no point storage. */
     class WorldSourceGizmoPointSet final {
     public:
@@ -126,13 +72,6 @@ namespace Horo::Editor {
      * @param position Exact millimeter position, borrowed only for this call. @return Complete valid source draft or typed rejection. */
     [[nodiscard]] Result<PartitionedWorldSource> MoveWorldSourceGizmo(const PartitionedWorldSource &source, std::size_t handle,
                                                                       const Math::WorldCoordinate64 &position);
-
-    /** @brief One atomic source insert/replace/remove command against the exact document publication. */
-    struct WorldSourceEdit final {
-        WorldDocumentFence expected;
-        WorldStreaming::StreamingSourceId source;
-        std::optional<PartitionedWorldSource> value; /**< Empty removes; present values keep the exact source ID. */
-    };
 
     /** @brief Owned editable source metadata; pages may describe unloaded geometry. */
     struct PartitionedWorldDocument final {
@@ -180,38 +119,6 @@ namespace Horo::Editor {
         bool pinned{};             /**< Explicit owner-local pin; does not bypass capacity. */
     };
 
-    /** @brief Undoable presentation filter; matching is exact UTF-8 substring, never locale-dependent. */
-    struct WorldLayerOutlinerFilter final {
-        std::string name;
-        std::optional<WorldStreaming::WorldLayerOwnership> ownership;
-        [[nodiscard]] auto operator<=>(const WorldLayerOutlinerFilter &) const noexcept = default;
-    };
-
-    /** @brief Inserts one explicitly identified layer at a document ordinal; IDs are never row indices. */
-    struct CreateWorldLayer final {
-        WorldStreaming::WorldLayerDescriptor layer;
-        std::size_t position{};
-    };
-
-    /** @brief Moves an existing stable layer to its final ordinal in the complete unfiltered document. */
-    struct ReorderWorldLayer final {
-        WorldStreaming::StreamingLayerId layer;
-        std::size_t position{};
-    };
-
-    /** @brief Changes the outliner filter without changing authored layers or current authoring context. */
-    struct FilterWorldLayers final {
-        WorldLayerOutlinerFilter filter;
-    };
-
-    /** @brief Selects an existing layer, or explicitly clears authoring context; filtering never retargets it. */
-    struct SetCurrentWorldLayer final {
-        std::optional<WorldStreaming::StreamingLayerId> layer;
-    };
-
-    /** @brief Canonical typed outliner intent, executed by the document/history owner. */
-    using WorldLayerCommand = std::variant<CreateWorldLayer, ReorderWorldLayer, FilterWorldLayers, SetCurrentWorldLayer>;
-
     /** @brief Immutable read lease; retained leases survive replacement, close and workspace destruction. */
     struct PartitionedWorldSnapshot final {
         WorldDocumentFence fence;
@@ -225,17 +132,6 @@ namespace Horo::Editor {
         std::vector<WorldStreaming::WorldAuthoringObjectAddress> selectedObjects; /**< Transient selection; never runtime entities. */
         std::optional<WorldStreaming::WorldAuthoringObjectAddress> primary;       /**< Optional selected primary address. */
         bool dirty{}; /**< Authored metadata changed since explicit Open/Replace; never an assertion of disk durability. */
-    };
-
-    /** @brief Shared immutable snapshot safe for synchronized handoff to readers. */
-    using PartitionedWorldSnapshotLease = std::shared_ptr<const PartitionedWorldSnapshot>;
-
-    /** @brief One coherent world-view capture. The camera/renderer use meters relative to this exact global origin.
-     * Host increments viewRevision whenever the origin or active view changes, independently of source document revisions. */
-    struct WorldViewportBinding final {
-        PartitionedWorldSnapshotLease snapshot;
-        Math::WorldCoordinate64 globalOrigin;
-        std::uint64_t viewRevision{};
     };
 
     /** @brief Converts an exact global point into a bounded, millimeter-resolvable viewport position.
@@ -277,45 +173,6 @@ namespace Horo::Editor {
 
     /** @brief Shared immutable Inspector result; no source, runtime or widget mutation capability. */
     using WorldObjectInspectionLease = std::shared_ptr<const WorldObjectSelectionInspection>;
-
-    /** @brief Authoring working-set filter; never represents runtime residency. */
-    enum class WorldBrowserStatus : std::uint8_t {
-        All,
-        Open,
-        Closed,
-        Mixed
-    };
-
-    /** @brief Bounded presentation query over one exact canonical document publication. */
-    struct WorldBrowserQuery final {
-        std::string search; /**< UTF-8 substring, ASCII case insensitive; at most 256 bytes. */
-        std::optional<WorldStreaming::StreamingLayerId> layer;
-        WorldBrowserStatus status{WorldBrowserStatus::All};
-        std::uint32_t maximumCells{8192}; /**< Finite output ceiling, at most 65536; overflow rejects the whole query. */
-        [[nodiscard]] auto operator<=>(const WorldBrowserQuery &) const noexcept = default;
-    };
-
-    /** @brief One stable cell's source coverage, independent from cooked packages and runtime state. */
-    struct WorldBrowserCell final {
-        WorldStreaming::StreamingCellId id;
-        std::uint32_t objects{};
-        std::uint32_t openObjects{};
-    };
-
-    /** @brief Layer metadata and unfiltered authoring status, including always-present objects. */
-    struct WorldBrowserLayer final {
-        WorldStreaming::WorldLayerDescriptor descriptor;
-        std::uint32_t objects{};
-        std::uint32_t openObjects{};
-        std::uint32_t alwaysPresentObjects{};
-    };
-
-    /** @brief Detached complete query output; source lease fences every row and survives owner teardown. */
-    struct WorldBrowserSnapshot final {
-        PartitionedWorldSnapshotLease source;
-        std::vector<WorldBrowserLayer> layers;
-        std::vector<WorldBrowserCell> cells;
-    };
 
     /** @brief Decodes bounded version-one .horoworld JSON metadata; no file I/O, activation or publication.
      * @param source At most 8 MiB UTF-8 source. @param cancellation Cooperative cancellation.

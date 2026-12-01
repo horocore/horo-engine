@@ -56,8 +56,8 @@ coordinates the scene document, selection, viewport state, undo/redo commands,
 workspace persistence, and editor-local notifications. GUI panels and tabs do
 not become application-layer state authorities.
 
-`HoroGui` depends directly on Runtime for the graphical host's typed fixed-dispatch
-boundary. The application binds its actual scheduler issuer; `GuiScreenHost`
+`HoroEngine::GuiScreenHost` uses `HoroEngine::RuntimeFrame` for the graphical host's typed
+fixed-dispatch boundary. The application binds its actual scheduler issuer; `GuiScreenHost`
 forwards that same callback through its active screen and holds screen lifetime
 until fixed preparation and commit/abort finish. Navigation and shutdown are
 deferred to ordinary host update, outside no-fail fixed publication. GUI code
@@ -650,10 +650,11 @@ Required rules:
 
 - Foundation does not depend on platform, scene, terrain, renderer, editor, MCP, or UI.
 - `HoroEngine::FoundationCore` provides results, assertions, scene math, event
-  dispatch, and their logging and telemetry dependencies. Value-only clients
-  can link this target without building the Foundation job, module, file, and
-  configuration implementations. `HoroEngine::Foundation` re-exports the
-  core for clients that use both layers. Header paths remain the same.
+  dispatch, UTF-8 validation, SHA-256, logging, and telemetry. Portable clients
+  such as Input and MCP Session link this target. `HoroEngine::Foundation`
+  owns job, module, file, and configuration implementations and re-exports the
+  core for clients that use both layers. Hosts that also use those services
+  link `HoroEngine::Foundation` directly. Header paths remain the same.
 - SecurityEnvelope owns only detached signature data and depends only on Foundation.
   Packages may consume that data target for untrusted persisted evidence; it must
   not depend on the full Security verifier/provider target, PackageSecurity or apps.

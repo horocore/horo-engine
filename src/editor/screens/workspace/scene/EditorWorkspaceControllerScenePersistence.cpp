@@ -3,6 +3,7 @@
 #include "Horo/Foundation/Logging/Logger.h"
 #include "editor/core/document/SceneDocumentPersistence.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 
 #include <algorithm>
 #include <cmath>
@@ -21,7 +22,7 @@ namespace Horo::Editor {
         if (m_requestedSceneRecovery && (!dirty || !m_requestedSceneRecovery->Matches(m_document.Revision(), currentState)))
             m_requestedSceneRecovery.reset();
         if (intervalMinutes <= 0 || !std::isfinite(elapsedSeconds) || elapsedSeconds <= 0.0F || !dirty ||
-            m_viewModel.recoveryAvailable || m_autosaveSuppressedForDiscard) {
+            m_viewModel->recoveryAvailable || m_autosaveSuppressedForDiscard) {
             if (!dirty)
                 m_autosaveElapsedSeconds = 0.0F;
             return;
@@ -49,7 +50,7 @@ namespace Horo::Editor {
             m_pcgAutosaveErrorPresented = true;
             LOG_ERROR("editor.pcg_recovery", "Graph recovery checkpoint failed: %s", graphRecovery.ErrorValue().message.c_str());
         }
-        if (m_document.IsDirty() && !m_viewModel.recoveryAvailable && !m_autosaveSuppressedForDiscard &&
+        if (m_document.IsDirty() && !m_viewModel->recoveryAvailable && !m_autosaveSuppressedForDiscard &&
             m_document.State() != m_lastAutosavedState)
             WriteAutosaveRecovery();
     }
@@ -91,7 +92,7 @@ namespace Horo::Editor {
         m_sceneFingerprint = std::move(fingerprint);
         if (m_sceneFileWatch != nullptr)
             m_sceneFileWatch->Reset();
-        m_viewModel.sceneExternalConflict = false;
+        m_viewModel->sceneExternalConflict = false;
         m_sceneFileWatchErrorPresented = false;
         m_sceneFileWatchElapsedSeconds = 0.0F;
         if (const Result<void> recoveryDiscarded = DiscardProjectSceneRecovery(ProjectRoot(), *m_mutations, *m_durableFiles);
@@ -99,7 +100,7 @@ namespace Horo::Editor {
             LOG_WARN("editor.scene_recovery", "Saved scene but could not clean recovery state: %s",
                      recoveryDiscarded.ErrorValue().message.c_str());
         } else {
-            m_viewModel.recoveryAvailable = false;
+            m_viewModel->recoveryAvailable = false;
             m_lastAutosavedState = {};
         }
         m_autosaveSuppressedForDiscard = false;
@@ -138,7 +139,7 @@ namespace Horo::Editor {
             return;
         }
         if (saved.Value().status == ProjectSceneSaveStatus::Conflict) {
-            m_viewModel.sceneExternalConflict = true;
+            m_viewModel->sceneExternalConflict = true;
             LOG_WARN("editor.scene_document", "Save paused because '%s' changed outside this document session.",
                      WorkspacePathText(*m_defaultScenePath).c_str());
             return;

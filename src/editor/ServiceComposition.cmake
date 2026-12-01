@@ -3,6 +3,7 @@ add_library(HoroEditorServices INTERFACE)
 add_library(HoroEngine::EditorServices ALIAS HoroEditorServices)
 target_compile_features(HoroEditorServices INTERFACE cxx_std_20)
 target_link_libraries(HoroEditorServices INTERFACE
+    HoroEngine::EditorServiceRegistry
     HoroEngine::EditorCinematicPropertyBindings
     HoroEngine::EditorEngineEventBridge
     HoroEngine::EditorWorkspaceReadSources

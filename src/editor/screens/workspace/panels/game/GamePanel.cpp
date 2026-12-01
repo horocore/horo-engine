@@ -1,4 +1,6 @@
 #include "editor/screens/workspace/panels/game/GamePanel.h"
+
+#include "editor/gameplay/EditorPlayInspection.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 
 #include "GameViewportPresentation.h"
@@ -9,70 +11,34 @@
 #include "Horo/Editor/WorkspacePanelContext.h"
 #include "editor/renderer/EditorViewportRenderer.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
-#include "editor/screens/workspace/panels/input_mapping/InputMappingPanel.h"
+#include "editor/screens/workspace/panels/input_mapping/InputMappingIdentity.h"
 
 #include <algorithm>
-#include <format>
 
 namespace Horo::Editor {
     namespace {
-        /** @brief Selects a localized label for the typed runtime phase. */
-        std::string_view DecisionProblemPhaseText(EditorPlayDecisionPhase phase) {
-            switch (phase) {
-                case EditorPlayDecisionPhase::TaskProvider:
-                    return "ai_problem_provider";
-                case EditorPlayDecisionPhase::Commit:
-                    return "ai_problem_commit";
-                case EditorPlayDecisionPhase::Evaluate:
-                    return "ai_problem_evaluate";
-            }
-            return "ai_problem_evaluate";
-        }
-
-        /** @brief Displays an owner-correlated runtime diagnostic and emits a typed selection intent. */
+        /** @brief Routes a navigation choice for the displayed diagnostic to the workspace command owner. */
         void DrawDecisionProblem(const EditorWorkspaceViewModel &viewModel, EditorWorkspaceViewCommandData &command,
-                                 const EditorGuiContext &context) {
+                                 const GameInspectionDrawContext &context) {
             const auto &problem = viewModel.playDecisionProblem;
             if (!problem)
                 return;
-            const auto text = [&](std::string_view key) -> const std::string & {
-                return GamePanel::kTextScope.Text(context.localization, key);
-            };
-            const auto &fonts = context.theme.fonts;
-            const auto color = problem->error.severity >= ErrorSeverity::Error ? Theme::Err() : Theme::Warn();
-            const auto &phase = text(DecisionProblemPhaseText(problem->phase));
-            Ui::WrappedText(ImGui::GetContentRegionAvail().x,
-                            std::format("{} · {} · {} {} · {} · {}", text("ai_problem"), phase, text("ai_problem_tick"), problem->tick,
-                                        problem->error.code.Value(), problem->error.message),
-                            color, fonts);
-            if (problem->graph.IsValid() && problem->node.IsValid()) {
-                Ui::WrappedText(ImGui::GetContentRegionAvail().x,
-                                std::format("{} {} · {} {}", text("ai_problem_graph"), problem->graph.Value(), text("ai_problem_node"),
-                                            problem->node.Value()),
-                                Theme::Muted(), fonts);
-                if (Ui::Button({.label = text("ai_problem_open_graph").c_str(),
-                                .variant = Ui::ButtonVariant::Secondary,
-                                .font = fonts.sans,
-                                .componentSize = Ui::ComponentSize::Small}) &&
-                    command.command == EditorWorkspaceViewCommand::None) {
+            const auto action = DrawGameDecisionProblem({.problem = *problem,
+                                                         .graphUnavailable = viewModel.playDecisionGraphUnavailable,
+                                                         .objectAvailable = viewModel.playDecisionObjectAvailable},
+                                                        command.command == EditorWorkspaceViewCommand::None, context);
+            switch (action) {
+                case GameDecisionProblemAction::None:
+                    break;
+                case GameDecisionProblemAction::OpenGraph:
                     command.command = EditorWorkspaceViewCommand::NavigatePlayDecisionGraphProblem;
                     command.playDecisionGraphNavigation =
                         PlayDecisionGraphNavigationRequest{problem->scene, problem->tick, problem->agent, problem->graph, problem->node};
-                }
-            }
-            if (viewModel.playDecisionGraphUnavailable)
-                Ui::WrappedText(ImGui::GetContentRegionAvail().x, text("ai_problem_graph_unavailable"), Theme::Muted(), fonts);
-            if (!problem->entity || !viewModel.playDecisionObjectAvailable) {
-                Ui::WrappedText(ImGui::GetContentRegionAvail().x, text("ai_problem_object_unavailable"), Theme::Muted(), fonts);
-                return;
-            }
-            if (Ui::Button({.label = text("ai_problem_select_object").c_str(),
-                            .variant = Ui::ButtonVariant::Secondary,
-                            .font = fonts.sans,
-                            .componentSize = Ui::ComponentSize::Small}) &&
-                command.command == EditorWorkspaceViewCommand::None) {
-                command.command = EditorWorkspaceViewCommand::NavigatePlayDecisionProblem;
-                command.playDecisionNavigation = PlayDecisionNavigationRequest{problem->tick, problem->agent, *problem->entity};
+                    break;
+                case GameDecisionProblemAction::SelectObject:
+                    command.command = EditorWorkspaceViewCommand::NavigatePlayDecisionProblem;
+                    command.playDecisionNavigation = PlayDecisionNavigationRequest{problem->tick, problem->agent, *problem->entity};
+                    break;
             }
         }
 
@@ -81,11 +47,11 @@ namespace Horo::Editor {
                                     const EditorGuiContext &context) {
             if (viewModel.playState != EditorPlayState::Paused)
                 return;
-            constexpr auto panelId = InputMappingPanel::kPanelId;
-            const auto placement = viewModel.panelDockAreas.find(panelId);
-            if (placement == viewModel.panelDockAreas.end())
+            constexpr auto panelId = kInputMappingPanelId;
+            const auto placement = viewModel.dockLayout.panelDockAreas.find(panelId);
+            if (placement == viewModel.dockLayout.panelDockAreas.end())
                 return;
-            const auto &label = InputMappingPanel::kTextScope.Text(context.localization, "title");
+            const auto &label = kInputMappingTextScope.Text(context.localization, "title");
             if (Ui::Button({.label = label.c_str(),
                             .variant = Ui::ButtonVariant::Secondary,
                             .font = context.theme.fonts.sans,
@@ -152,8 +118,17 @@ namespace Horo::Editor {
             ImGui::TextWrapped("%s", kTextScope.Text(context.localization, key).c_str());
         }
         DrawPausedInputMapping(viewModel, command, context);
-        DrawDecisionProblem(viewModel, command, context);
-        DrawAgentInspection(viewModel, command, context);
+        const GameInspectionDrawContext inspectionContext{context.localization, context.theme.fonts};
+        DrawDecisionProblem(viewModel, command, inspectionContext);
+        const auto inspection =
+            agentInspection_.Draw(viewModel.playAgentInspection, viewModel.playDecisionDebug ? &*viewModel.playDecisionDebug : nullptr,
+                                  command.command == EditorWorkspaceViewCommand::None, inspectionContext);
+        if (inspection.visibleAgent)
+            command.visiblePlayDecisionInspector = inspection.visibleAgent;
+        if (inspection.action) {
+            command.command = EditorWorkspaceViewCommand::ControlPlayDecision;
+            command.playDecisionDebugCommand = inspection.action;
+        }
         const auto origin = ImGui::GetCursorScreenPos();
         const float height = std::max(0.0F, ImGui::GetContentRegionAvail().y);
         RequestViewport(size.x, height);

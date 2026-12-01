@@ -1,5 +1,6 @@
 #include "../../docking/WorkspacePathText.h"
-#include "editor/screens/workspace/commands/WorkspaceAiDocumentCommands.h"
+
+#include "editor/screens/workspace/ai/queries/EnvironmentQueryWorkspaceDocument.h"
 #include "../AuthoredAiSourceInventory.h"
 #include "EnvironmentQueryWorkspaceSource.h"
 #include "Horo/AI/AIErrors.h"
@@ -12,19 +13,19 @@
 #include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
+#include "editor/document/EditorViewportSceneExtractor.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/EditorWorkspaceView.h"
 #include "preview/EnvironmentQueryPreviewNavigation.h"
 #include "preview/EnvironmentQueryPreviewPhysics.h"
 
 #include <algorithm>
 #include <array>
-#include <charconv>
-#include <cmath>
 #include <format>
-#include <limits>
 #include <set>
-#include <type_traits>
+#include <utility>
 #include <variant>
 
 namespace Horo::Editor {
@@ -33,82 +34,6 @@ namespace Horo::Editor {
         using EnvironmentQueryWorkspaceSource::CaptureQuerySource;
         using EnvironmentQueryWorkspaceSource::DescriptorAvailability;
         using EnvironmentQueryWorkspaceSource::RegisteredQueryDocument;
-
-        /** @brief Current localized names shared by all point controls in an editor section. */
-        struct PointContextLabels final {
-            std::string heading;
-            std::string querier;
-            std::string origin;
-            std::string target;
-        };
-
-        /** @brief Resolves point labels once for the generator or distance-test controls. */
-        PointContextLabels LocalizePointContexts(const ILocalizationService &localization) {
-            return {localization.Get("editor", "workspace.environment_query.center_context"),
-                    localization.Get("editor", "workspace.environment_query.context_querier"),
-                    localization.Get("editor", "workspace.environment_query.context_world_origin"),
-                    localization.Get("editor", "workspace.environment_query.context_target")};
-        }
-
-        /** @brief Projects installed context identities into the shared editor dropdown. */
-        void DrawPointContextChoice(const PointContextLabels &labels, const Theme::Fonts &fonts, AI::QueryContextId &selected,
-                                    std::span<const AI::QueryPointContextOption> contexts) {
-            if (contexts.empty())
-                return;
-            const auto querier = AI::BuiltinQueryContextId(AI::BuiltinQueryContext::QuerierLocation);
-            const auto origin = AI::BuiltinQueryContextId(AI::BuiltinQueryContext::WorldOrigin);
-            const auto target = AI::BuiltinQueryContextId(AI::BuiltinQueryContext::TargetLocation);
-            std::array<std::array<char, std::numeric_limits<std::uint64_t>::digits10 + 2>,
-                       AI::EnvironmentQuerySchemaLimits::DescriptorContexts>
-                unknown;
-            std::array<const char *, AI::EnvironmentQuerySchemaLimits::DescriptorContexts> entries;
-            for (std::size_t index = 0; index < contexts.size(); ++index) {
-                const auto &context = contexts[index];
-                if (context.id == querier)
-                    entries[index] = labels.querier.c_str();
-                else if (context.id == origin)
-                    entries[index] = labels.origin.c_str();
-                else if (context.id == target)
-                    entries[index] = labels.target.c_str();
-                else if (!context.displayName.empty())
-                    entries[index] = context.displayName.c_str();
-                else {
-                    auto &buffer = unknown[index];
-                    const auto rendered = std::to_chars(buffer.data(), buffer.data() + buffer.size() - 1, context.id.Value());
-                    *rendered.ptr = '\0';
-                    entries[index] = buffer.data();
-                }
-            }
-            const auto found = std::ranges::find(contexts, selected, &AI::QueryPointContextOption::id);
-            auto index = found == contexts.end() ? 0 : static_cast<int>(found - contexts.begin());
-            if (Ui::DrawComboPropRow(labels.heading.c_str(), "##center_context", index, std::span{entries}.first(contexts.size()), fonts))
-                selected = contexts[static_cast<std::size_t>(index)].id;
-        }
-
-        /** @brief Keeps a retired channel visible until the author explicitly chooses an enabled replacement. */
-        void DrawQueryChannelChoice(const std::string &label, const Theme::Fonts &fonts, Physics::PhysicsQueryChannelId &channel,
-                                    const std::span<const PhysicsQueryChannelChoice> channels) {
-            if (channels.empty()) {
-                Ui::FieldLabel(label.c_str(), fonts);
-                return;
-            }
-            const auto count = static_cast<int>(channels.size());
-            const auto selected = std::ranges::find(channels, channel, &PhysicsQueryChannelChoice::id);
-            int index = static_cast<int>(selected - channels.begin());
-            const bool missing = selected == channels.end();
-            const auto missingLabel = missing ? channel.ToString() : std::string{};
-            const Ui::ComboItemSource source{.label = [&](const int entry) {
-                                                 return entry == count ? missingLabel.c_str() : channels[entry].name.c_str();
-                                             },
-                                             .enabled = [count](const int entry) {
-                                                 return entry < count;
-                                             }};
-            const auto identity = [&](const int entry) {
-                return entry == count ? missingLabel : channels[entry].id.ToString();
-            };
-            if (Ui::DrawComboPropRow(label.c_str(), "##query_channel", index, count + missing, source, fonts, identity))
-                channel = channels[index].id;
-        }
 
         /** @brief Uses the secondary selection only when it is unambiguous and distinct from the querier. */
         std::optional<SceneObjectId> PreviewSelectionTarget(std::span<const SceneObjectId> selected, SceneObjectId querier) {
@@ -635,7 +560,7 @@ namespace Horo::Editor {
     bool EditorWorkspaceController::IsEnvironmentQueryPreviewCurrent(const EnvironmentQueryPreviewScene &pin,
                                                                      const std::optional<Runtime::RuntimeSceneView> &current) const {
         const auto &selection = m_selection.Current();
-        return !m_playSession.IsActive() && !m_viewModel.worldDocument && current && current->IsCurrent() &&
+        return !m_playSession.IsActive() && !m_viewModel->worldDocument && current && current->IsCurrent() &&
                current->RuntimeId() == pin.runtime && current->StructuralRevision() == pin.structure &&
                current->DefinitionRevision() == m_activeRuntimeRevision &&
                current->DefinitionRevision().value == m_document.State().value && m_document.Revision() == pin.document &&
@@ -782,9 +707,9 @@ namespace Horo::Editor {
         if (!command.environmentQueryPreview)
             return true;
         const auto &request = *command.environmentQueryPreview;
-        if (m_viewModel.workspacePanelHost.ActiveDocument() != request.instance)
+        if (m_viewModel->workspacePanelHost.ActiveDocument() != request.instance)
             return true;
-        auto &documents = m_viewModel.environmentQueryDocuments;
+        auto &documents = m_viewModel->environmentQueryDocuments;
         const auto document = std::ranges::find_if(documents, [&](const auto &entry) {
             return entry.identity.instance == request.instance && entry.source == request.source;
         });
@@ -824,13 +749,13 @@ namespace Horo::Editor {
     }
 
     void EditorWorkspaceController::RefreshLiveEnvironmentQueryPreview(const std::optional<Runtime::EntityRef> owner) {
-        m_viewModel.playQueryDocument = {};
+        m_viewModel->playQueryDocument = {};
         std::optional<EditorPlayQueryInspectionSelection> selection;
         if (owner && m_playSession.AuthoringRevision() == m_document.Revision() &&
-            m_viewModel.playViewSource != EditorPlayViewSource::MountedWorld &&
-            (m_viewModel.playState == EditorPlayState::Playing || m_viewModel.playState == EditorPlayState::Paused)) {
-            const auto active = m_viewModel.workspacePanelHost.ActiveDocument();
-            const auto &documents = m_viewModel.environmentQueryDocuments;
+            m_viewModel->playViewSource != EditorPlayViewSource::MountedWorld &&
+            (m_viewModel->playState == EditorPlayState::Playing || m_viewModel->playState == EditorPlayState::Paused)) {
+            const auto active = m_viewModel->workspacePanelHost.ActiveDocument();
+            const auto &documents = m_viewModel->environmentQueryDocuments;
             const auto found = std::ranges::find_if(documents, [active](const auto &document) {
                 return document.identity.instance == active;
             });
@@ -842,20 +767,20 @@ namespace Horo::Editor {
                     m_playQueryDigest = m_playSession.ResolveQueryInspectionSource(*found->query);
                 }
                 if (m_playQueryDigest) {
-                    m_viewModel.playQueryDocument = found->identity.instance;
+                    m_viewModel->playQueryDocument = found->identity.instance;
                     selection.emplace(*owner, found->query->Id(), *m_playQueryDigest);
                 }
             }
         } else {
             m_playQueryDigestRuntime = {};
         }
-        m_viewModel.playQueryInspection = m_playSession.InspectQuery(selection);
+        m_viewModel->playQueryInspection = m_playSession.InspectQuery(selection);
     }
 
     /** @copydoc EditorWorkspaceController::UpdateEnvironmentQueryPreview */
     void EditorWorkspaceController::UpdateEnvironmentQueryPreview() {
         using enum EnvironmentQueryPreviewStatus;
-        auto &documents = m_viewModel.environmentQueryDocuments;
+        auto &documents = m_viewModel->environmentQueryDocuments;
         if (documents.empty())
             return;
         const auto current = m_runtimeScene.ActiveScene();
@@ -893,7 +818,7 @@ namespace Horo::Editor {
     /** @copydoc EditorWorkspaceController::CopyEnvironmentQuerySource */
     bool EditorWorkspaceController::CopyEnvironmentQuerySource(const ContentBrowserAssetTransferPlan &plan, Assets::AssetId newId) {
         const auto fail = [&](std::string_view key) {
-            m_viewModel.contentBrowserOperationError = key;
+            m_viewModel->contentBrowserOperationError = key;
             return false;
         };
         if (plan.companions.size() != 2 || std::ranges::find(plan.companions, plan.sourceSidecar) == plan.companions.end())
@@ -962,7 +887,7 @@ namespace Horo::Editor {
     /** @copydoc EditorWorkspaceController::PublishInitialEnvironmentQuery */
     void EditorWorkspaceController::PublishInitialEnvironmentQuery(const std::filesystem::path &destination,
                                                                    const EnvironmentQueryCreationRequest &request, Assets::AssetId newId) {
-        auto &error = m_viewModel.contentBrowserOperationError;
+        auto &error = m_viewModel->contentBrowserOperationError;
         error = "workspace.environment_query.create_failed";
         try {
             const auto root = ProjectRoot();
@@ -997,497 +922,6 @@ namespace Horo::Editor {
         }
     }
 
-    /** @copydoc EditorWorkspaceView::EnvironmentQueryFields::IsValid */
-    bool EditorWorkspaceView::EnvironmentQueryFields::IsValid() const {
-        const auto positiveUint32 = [](std::uint64_t value) {
-            return value > 0 && value <= std::numeric_limits<std::uint32_t>::max();
-        };
-        const bool generatorValid =
-            !authoredPoints.empty() ? authoredPoints.size() <= AI::MaximumBuiltinAuthoredQueryPoints
-            : navigationSurface
-                ? positiveUint32(surfaceRadius) && surfaceMaximum > 0 && surfaceMaximum <= AI::EnvironmentQuerySchemaLimits::MaximumResults
-                : positiveUint32(step) && outer <= AI::MaximumQueryLatticeOuterSteps && (!annulus || inner <= outer);
-        return generatorValid && maximum > 0 && maximum <= AI::EnvironmentQuerySchemaLimits::MaximumResults &&
-               (!navigation || IsPathScoringValid()) && std::ranges::all_of(distances, [positiveUint32](const Distance &distance) {
-            return positiveUint32(distance.radius) && positiveUint32(distance.weight) &&
-                   (!distance.preferNearer || distance.response.IsValid());
-        });
-    }
-
-    /** @copydoc EditorWorkspaceView::EnvironmentQueryFields::IsPathScoringValid */
-    bool EditorWorkspaceView::EnvironmentQueryFields::IsPathScoringValid() const noexcept {
-        return !preferPathCost || (std::isfinite(pathCostCeiling) && pathCostCeiling > 0 && pathCostWeight > 0 &&
-                                   pathCostWeight <= std::numeric_limits<std::uint32_t>::max());
-    }
-
-    /** @copydoc EditorWorkspaceView::EnvironmentQueryFields::Capture */
-    AI::BuiltinPointQuerySettings EditorWorkspaceView::EnvironmentQueryFields::Capture() const {
-        AI::BuiltinPointQuerySettings settings{{static_cast<std::uint32_t>(step), static_cast<std::uint32_t>(outer), {}, center},
-                                               static_cast<std::uint32_t>(maximum)};
-        if (!authoredPoints.empty())
-            settings.alternateGenerator = authoredPoints;
-        if (navigationSurface)
-            settings.alternateGenerator =
-                AI::QueryNavigationSurfaceSettings{static_cast<std::uint32_t>(surfaceRadius), static_cast<std::uint32_t>(surfaceMaximum)};
-        if (annulus)
-            settings.lattice.innerSteps = static_cast<std::uint32_t>(inner);
-        settings.distanceTests.reserve(distances.size());
-        for (const auto &distance : distances)
-            settings.distanceTests.emplace_back(distance.stage,
-                                                AI::QueryPointDistanceTest{static_cast<std::uint32_t>(distance.radius),
-                                                                           distance.preferNearer,
-                                                                           static_cast<std::uint32_t>(distance.weight), distance.center,
-                                                                           distance.preferNearer ? distance.response
-                                                                                                 : AI::QueryDistanceScoreResponse{}});
-        if (visibility)
-            settings.visibility.emplace(visibility->stage, queryChannel.Bytes());
-        if (navigation)
-            settings.navigation.emplace(navigation->stage, preferPathCost ? std::optional{pathCostCeiling} : std::nullopt,
-                                        preferPathCost ? static_cast<std::uint32_t>(pathCostWeight) : 1);
-        return settings;
-    }
-
-    /** @copydoc EditorWorkspaceView::DrawEnvironmentQueryProviderStages */
-    EnvironmentQueryStageChange EditorWorkspaceView::DrawEnvironmentQueryProviderStages(
-        EnvironmentQueryFields &fields, std::span<const PhysicsQueryChannelChoice> channels) const {
-        const auto text = [&](std::string_view key) {
-            return m_context.localization.Get("editor", key);
-        };
-        const auto &fonts = m_context.theme.fonts;
-        const auto button = [&](std::string_view key, bool enabled = true) {
-            return Ui::Button({.label = text(key).c_str(), .enabled = enabled, .font = fonts.sans});
-        };
-        DrawQueryChannelChoice(text("workspace.environment_query.query_channel"), fonts, fields.queryChannel, channels);
-        if (fields.visibility) {
-            if (button("workspace.environment_query.remove_visibility"))
-                return fields.visibility->stage;
-        } else if (button("workspace.environment_query.add_visibility",
-                          fields.providerRoom && fields.IsValid() &&
-                              std::ranges::find(channels, fields.queryChannel, &PhysicsQueryChannelChoice::id) != channels.end())) {
-            return EnvironmentQueryVisibilityStageAddition{fields.queryChannel.Bytes()};
-        }
-
-        static_cast<void>(Ui::CheckboxControl(text("workspace.environment_query.rank_path_cost").c_str(), &fields.preferPathCost, fonts));
-        if (fields.preferPathCost) {
-            Ui::FieldLabel(text("workspace.environment_query.path_cost_ceiling").c_str(), fonts);
-            ImGui::InputDouble("##path_cost_ceiling", &fields.pathCostCeiling);
-            static_cast<void>(Ui::DrawUnsignedPropRow(text("workspace.environment_query.score_weight").c_str(), "##path_weight",
-                                                      fields.pathCostWeight, fonts));
-        }
-        if (fields.navigation) {
-            if (button("workspace.environment_query.remove_navigation"))
-                return fields.navigation->stage;
-        } else {
-            if (button("workspace.environment_query.add_navigation",
-                       fields.providerRoom && fields.IsValid() && fields.IsPathScoringValid()))
-                return EnvironmentQueryNavigationStageAddition{fields.preferPathCost ? std::optional{fields.pathCostCeiling} : std::nullopt,
-                                                               fields.preferPathCost ? static_cast<std::uint32_t>(fields.pathCostWeight)
-                                                                                     : 1};
-        }
-        return {};
-    }
-
-    namespace {
-        AI::QueryPropertyData DefaultGameplayQueryProperty(AI::QueryPropertyKind kind) {
-            using enum AI::QueryPropertyKind;
-            switch (kind) {
-                case Signed64:
-                    return std::int64_t{};
-                case Unsigned64:
-                    return std::uint64_t{};
-                case Float64:
-                    return double{};
-                case CanonicalBytes:
-                    return std::vector<std::byte>{};
-                default:
-                    return false;
-            }
-        }
-
-        bool ParseGameplayQueryBytes(const std::string_view input, const std::size_t maximum, std::vector<std::byte> &bytes) {
-            if (input.size() > maximum * 2 || input.size() % 2 != 0)
-                return false;
-            std::vector<std::byte> parsed;
-            parsed.reserve(input.size() / 2);
-            for (std::size_t offset = 0; offset < input.size(); offset += 2) {
-                unsigned int byte{};
-                const auto end = input.data() + offset + 2;
-                const auto result = std::from_chars(input.data() + offset, end, byte, 16);
-                if (result.ec != std::errc{} || result.ptr != end)
-                    return false;
-                parsed.push_back(static_cast<std::byte>(byte));
-            }
-            bytes = std::move(parsed);
-            return true;
-        }
-    }  // namespace
-
-    void EditorWorkspaceView::SelectGameplayQueryTest(EnvironmentQueryFields &fields, const AI::QueryTestDescriptor &descriptor,
-                                                      const AI::QueryAssetStage *stage) {
-        fields.gameplayTest = descriptor.id;
-        fields.gameplayStage = stage ? stage->id : AI::QueryStageId{};
-        fields.gameplayProperties.clear();
-        fields.gameplayProperties.reserve(descriptor.properties.size());
-        const auto authored =
-            stage ? std::span<const AI::QueryPropertyValue>{stage->properties} : std::span<const AI::QueryPropertyValue>{};
-        for (const auto &property : descriptor.properties) {
-            const auto saved = std::ranges::find(authored, property.id, &AI::QueryPropertyValue::id);
-            auto &field =
-                fields.gameplayProperties.emplace_back(property,
-                                                       saved == authored.end() ? DefaultGameplayQueryProperty(property.kind) : saved->value,
-                                                       property.required || saved != authored.end());
-            if (const auto *bytes = std::get_if<std::vector<std::byte>>(&field.value)) {
-                auto output = field.hex.begin();
-                for (const auto byte : *bytes)
-                    output = std::format_to(output, "{:02x}", std::to_integer<unsigned int>(byte));
-            }
-        }
-    }
-
-    bool EditorWorkspaceView::DrawGameplayQueryProperty(EnvironmentQueryFields::GameplayProperty &field) const {
-        const auto id = std::format("{}", field.descriptor.id.Value());
-        ImGui::PushID(id.c_str());
-        const auto &fonts = m_context.theme.fonts;
-        const auto text = [&](std::string_view key) {
-            return m_context.localization.Get("editor", key);
-        };
-        const auto label = std::format("{} {}", text("workspace.environment_query.gameplay_property"), id);
-        Ui::FieldLabel(label.c_str(), fonts);
-        if (!field.descriptor.required)
-            static_cast<void>(
-                Ui::CheckboxControl(text("workspace.environment_query.gameplay_use_property").c_str(), &field.included, fonts));
-        const bool valid = !field.included || std::visit([&](auto &value) {
-            using Value = std::remove_cvref_t<decltype(value)>;
-            if constexpr (std::is_same_v<Value, bool>) {
-                static_cast<void>(Ui::CheckboxControl(text("workspace.environment_query.gameplay_value").c_str(), &value, fonts));
-            } else if constexpr (std::is_same_v<Value, std::int64_t>) {
-                ImGui::InputScalar("##value", ImGuiDataType_S64, &value);
-            } else if constexpr (std::is_same_v<Value, std::uint64_t>) {
-                ImGui::InputScalar("##value", ImGuiDataType_U64, &value);
-            } else if constexpr (std::is_same_v<Value, double>) {
-                ImGui::InputDouble("##value", &value);
-                return std::isfinite(value);
-            } else {
-                Ui::FieldLabel(text("workspace.environment_query.gameplay_hex").c_str(), fonts);
-                if (ImGui::InputText("##value", field.hex.data(), field.descriptor.maximumBytes * 2 + 1,
-                                     ImGuiInputTextFlags_CharsHexadecimal))
-                    field.validHex = ParseGameplayQueryBytes(field.hex.data(), field.descriptor.maximumBytes, value);
-                return field.validHex;
-            }
-            return true;
-        }, field.value);
-        ImGui::PopID();
-        return valid;
-    }
-
-    void EditorWorkspaceView::DrawGameplayQuerySelection(const EnvironmentQueryWorkspaceDocument &document,
-                                                         EnvironmentQueryFields &fields) const {
-        const auto &schema = *document.authoringSchema;
-        const auto text = [&](std::string_view key) {
-            return m_context.localization.Get("editor", key);
-        };
-        const auto &fonts = m_context.theme.fonts;
-        const auto title = text("workspace.environment_query.gameplay_test");
-        const auto label = [&](AI::QueryTestId test, AI::QueryStageId stage) {
-            return stage.IsValid() ? std::format("{} {} / {}", title, test.Value(), stage.Value())
-                                   : std::format("{} {}", title, test.Value());
-        };
-        Ui::FieldLabel(title.c_str(), fonts);
-        const auto selected = fields.gameplayTest.IsValid() ? label(fields.gameplayTest, fields.gameplayStage)
-                                                            : text("workspace.environment_query.gameplay_choose");
-        if (ImGui::BeginCombo("##gameplay_test", selected.c_str())) {
-            for (const auto &stage : document.query->Stages()) {
-                const auto *descriptor = schema.Find(stage.test);
-                if (descriptor && AI::IsGameplayPointTest(*descriptor) &&
-                    ImGui::Selectable(label(stage.test, stage.id).c_str(), fields.gameplayStage == stage.id))
-                    SelectGameplayQueryTest(fields, *descriptor, &stage);
-            }
-            if (fields.providerRoom) {
-                for (const auto &descriptor : schema.Tests()) {
-                    if (AI::IsGameplayPointTest(descriptor) &&
-                        ImGui::Selectable(label(descriptor.id, {}).c_str(),
-                                          !fields.gameplayStage.IsValid() && fields.gameplayTest == descriptor.id))
-                        SelectGameplayQueryTest(fields, descriptor, nullptr);
-                }
-            }
-            ImGui::EndCombo();
-        }
-    }
-
-    EnvironmentQueryStageChange EditorWorkspaceView::DrawGameplayQueryTests(const EnvironmentQueryWorkspaceDocument &document,
-                                                                            EnvironmentQueryFields &fields, const bool editable) const {
-        const auto &schema = document.authoringSchema;
-        if (!schema || !std::ranges::any_of(schema->Tests(), AI::IsGameplayPointTest))
-            return {};
-        DrawGameplayQuerySelection(document, fields);
-        const auto text = [&](std::string_view key) {
-            return m_context.localization.Get("editor", key);
-        };
-        const auto &fonts = m_context.theme.fonts;
-        if (!fields.gameplayTest.IsValid())
-            return {};
-
-        bool valid = editable && (fields.gameplayStage.IsValid() || fields.providerRoom);
-        for (auto &field : fields.gameplayProperties)
-            valid = DrawGameplayQueryProperty(field) && valid;
-        const auto apply =
-            fields.gameplayStage.IsValid() ? "workspace.environment_query.gameplay_apply" : "workspace.environment_query.gameplay_add";
-        if (Ui::Button({.label = text(apply).c_str(), .enabled = valid, .font = fonts.sans})) {
-            std::vector<AI::QueryPropertyValue> properties;
-            properties.reserve(fields.gameplayProperties.size());
-            for (const auto &field : fields.gameplayProperties)
-                if (field.included)
-                    properties.emplace_back(field.descriptor.id, field.value);
-            return EnvironmentQueryGameplayStageEdit{fields.gameplayTest, fields.gameplayStage, std::move(properties)};
-        }
-        if (fields.gameplayStage.IsValid() &&
-            Ui::Button({.label = text("workspace.environment_query.gameplay_remove").c_str(), .enabled = editable, .font = fonts.sans}))
-            return EnvironmentQueryGameplayStageEdit{fields.gameplayTest, fields.gameplayStage, std::nullopt};
-        return {};
-    }
-
-    void EditorWorkspaceView::DrawEnvironmentQueryDistanceResponse(AI::QueryDistanceScoreResponse &response) const {
-        const auto text = [&](std::string_view key) {
-            return m_context.localization.Get("editor", key);
-        };
-        const auto &fonts = m_context.theme.fonts;
-        const auto choice = [&](std::string_view label, const char *id, const auto &labels, auto &selected) {
-            const auto active = static_cast<std::size_t>(selected);
-            Ui::FieldLabel(text(label).c_str(), fonts);
-            if (!ImGui::BeginCombo(id, text(labels[active]).c_str()))
-                return;
-            for (std::size_t index = 0; index < labels.size(); ++index) {
-                if (ImGui::Selectable(text(labels[index]).c_str(), index == active))
-                    selected = static_cast<std::remove_cvref_t<decltype(selected)>>(index);
-            }
-            ImGui::EndCombo();
-        };
-        constexpr std::array curves{"workspace.environment_query.curve_linear", "workspace.environment_query.curve_smoothstep",
-                                    "workspace.environment_query.curve_threshold"};
-        constexpr std::array directions{"workspace.environment_query.prefer_farther", "workspace.environment_query.create_prefer_nearer"};
-        choice("workspace.environment_query.score_direction", "##direction", directions, response.direction);
-        choice("workspace.environment_query.score_curve", "##curve", curves, response.curve);
-        if (response.curve == AI::QueryScoreCurve::Threshold) {
-            Ui::FieldLabel(text("workspace.environment_query.threshold").c_str(), fonts);
-            ImGui::InputDouble("##threshold", &response.threshold);
-        } else {
-            response.threshold = AI::QueryDistanceScoreResponse{}.threshold;
-        }
-    }
-
-    /** @copydoc EditorWorkspaceView::DrawEnvironmentQueryDistanceStages */
-    std::optional<AI::QueryStageId> EditorWorkspaceView::DrawEnvironmentQueryDistanceStages(EnvironmentQueryFields &fields) const {
-        std::optional<AI::QueryStageId> remove;
-        const auto text = [&](std::string_view key) {
-            return m_context.localization.Get("editor", key);
-        };
-        const auto &fonts = m_context.theme.fonts;
-        const auto contextLabels = LocalizePointContexts(m_context.localization);
-        for (auto &distance : fields.distances) {
-            const auto id = std::format("##query-distance-{}", distance.stage.Value());
-            ImGui::PushID(id.c_str());
-            Ui::FieldLabel(std::format("{} {}", text("workspace.environment_query.test"), distance.stage.Value()).c_str(), fonts);
-            DrawPointContextChoice(contextLabels, fonts, distance.center, distance.centers);
-            static_cast<void>(
-                Ui::DrawUnsignedPropRow(text("workspace.environment_query.create_radius").c_str(), "##radius", distance.radius, fonts));
-            static_cast<void>(
-                Ui::CheckboxControl(text("workspace.environment_query.score_distance").c_str(), &distance.preferNearer, fonts));
-            if (distance.preferNearer) {
-                static_cast<void>(
-                    Ui::DrawUnsignedPropRow(text("workspace.environment_query.score_weight").c_str(), "##weight", distance.weight, fonts));
-                DrawEnvironmentQueryDistanceResponse(distance.response);
-            }
-            if (Ui::Button({.label = text("workspace.environment_query.remove_distance_test").c_str(),
-                            .variant = Ui::ButtonVariant::Secondary,
-                            .font = fonts.sans}))
-                remove = distance.stage;
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
-                Ui::ShowTooltip(text("workspace.environment_query.remove_distance_test_help").c_str(), &fonts);
-            ImGui::PopID();
-        }
-        return remove;
-    }
-
-    /** @copydoc EditorWorkspaceView::DrawEnvironmentQueryHistory */
-    void EditorWorkspaceView::DrawEnvironmentQueryHistory(const EnvironmentQueryWorkspaceDocument &document,
-                                                          EditorWorkspaceViewCommandData &outCommand) const {
-        using enum EnvironmentQueryEditAction;
-        const auto button = [&](std::string_view key, bool enabled) {
-            return Ui::Button(
-                {.label = m_context.localization.Get("editor", key).c_str(), .enabled = enabled, .font = m_context.theme.fonts.sans});
-        };
-        if (button("workspace.decision_graph.edit_save", document.dirty))
-            outCommand = MakeEnvironmentQueryEditCommand(document, Save);
-        if (button("workspace.decision_graph.edit_undo", document.canUndo))
-            outCommand = MakeEnvironmentQueryEditCommand(document, Undo);
-        if (button("workspace.decision_graph.edit_redo", document.canRedo))
-            outCommand = MakeEnvironmentQueryEditCommand(document, Redo);
-    }
-
-    /** @copydoc EditorWorkspaceView::DrawPerceptionQuerySettings */
-    void EditorWorkspaceView::DrawPerceptionQuerySettings(const EnvironmentQueryWorkspaceDocument &document,
-                                                          EditorWorkspaceViewCommandData &outCommand) const {
-        using AI::QueryPerceptionMatch;
-        const auto text = [&](std::string_view key) {
-            return m_context.localization.Get("editor", key);
-        };
-        const auto &fonts = m_context.theme.fonts;
-        auto &fields = m_environmentQueryFields;
-        const EnvironmentQueryDocumentFence fence{document.identity.instance, document.revision};
-        if (fields.fence != fence) {
-            fields = {.fence = fence,
-                      .maximum = document.perception->maximumResults,
-                      .currentlySensed = document.perception->match == QueryPerceptionMatch::CurrentlySensed,
-                      .widgetId = std::format("##EqsSettings/{}/{}", fence.instance.Value(), fence.revision)};
-        }
-        ImGui::PushID(fields.widgetId.c_str());
-        static_cast<void>(
-            Ui::DrawUnsignedPropRow(text("workspace.environment_query.create_limit").c_str(), "##limit", fields.maximum, fonts));
-        static_cast<void>(
-            Ui::CheckboxControl(text("workspace.environment_query.currently_sensed").c_str(), &fields.currentlySensed, fonts));
-        const bool valid = fields.maximum > 0 && fields.maximum <= AI::EnvironmentQuerySchemaLimits::MaximumResults;
-        if (Ui::Button({.label = text("workspace.environment_query.edit_apply").c_str(), .enabled = valid, .font = fonts.sans})) {
-            outCommand = MakeEnvironmentQueryEditCommand(document, EnvironmentQueryEditAction::Apply);
-            outCommand.environmentQueryEdit->perception =
-                AI::BuiltinPerceptionQuerySettings{fields.currentlySensed ? QueryPerceptionMatch::CurrentlySensed
-                                                                          : QueryPerceptionMatch::Remembered,
-                                                   static_cast<std::uint32_t>(fields.maximum)};
-        }
-        DrawEnvironmentQueryHistory(document, outCommand);
-        ImGui::PopID();
-    }
-
-    void EditorWorkspaceView::DrawAuthoredPointFields(EnvironmentQueryFields &fields) const {
-        const auto &fonts = m_context.theme.fonts;
-        const auto text = [&](std::string_view key) {
-            return m_context.localization.Get("editor", key);
-        };
-        Ui::FieldLabel(text("workspace.environment_query.point_axes").c_str(), fonts);
-        std::optional<std::size_t> remove;
-        for (std::size_t index = 0; index < fields.authoredPoints.size(); ++index) {
-            ImGui::PushID(static_cast<int>(index));
-            const auto point = fields.authoredPoints[index].Millimeters();
-            ImS64 axes[3]{point[0], point[1], point[2]};
-            ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.65F);
-            if (ImGui::InputScalarN("##EqsPoint", ImGuiDataType_S64, axes, 3))
-                fields.authoredPoints[index] = Math::WorldCoordinate64::FromMillimeters(axes[0], axes[1], axes[2]);
-            ImGui::SameLine();
-            if (Ui::Button({.label = text("workspace.environment_query.remove_point").c_str(),
-                            .enabled = fields.authoredPoints.size() > 1,
-                            .font = fonts.sans}))
-                remove = index;
-            ImGui::PopID();
-        }
-        if (remove)
-            fields.authoredPoints.erase(fields.authoredPoints.begin() + *remove);
-        if (Ui::Button({.label = text("workspace.environment_query.add_point").c_str(),
-                        .enabled = fields.authoredPoints.size() < AI::MaximumBuiltinAuthoredQueryPoints,
-                        .font = fonts.sans}))
-            fields.authoredPoints.emplace_back();
-    }
-
-    void EditorWorkspaceView::DrawPointGeneratorFields(EnvironmentQueryFields &fields, const AI::BuiltinPointQuerySettings &current) const {
-        const auto &fonts = m_context.theme.fonts;
-        const auto text = [&](std::string_view key) {
-            return m_context.localization.Get("editor", key);
-        };
-        const auto number = [&](std::string_view label, const char *id, std::uint64_t &value) {
-            static_cast<void>(Ui::DrawUnsignedPropRow(text(label).c_str(), id, value, fonts));
-        };
-        if (!fields.authoredPoints.empty()) {
-            DrawAuthoredPointFields(fields);
-        } else if (std::holds_alternative<AI::QueryNavigationSurfaceSettings>(current.alternateGenerator)) {
-            number("workspace.environment_query.surface_radius", "##surface_radius", fields.surfaceRadius);
-            number("workspace.environment_query.surface_candidates", "##surface_candidates", fields.surfaceMaximum);
-        } else {
-            number("workspace.environment_query.create_step", "##step", fields.step);
-            number("workspace.environment_query.create_outer", "##outer", fields.outer);
-            static_cast<void>(Ui::CheckboxControl(text("workspace.environment_query.create_annulus").c_str(), &fields.annulus, fonts));
-            if (fields.annulus)
-                number("workspace.environment_query.create_inner", "##inner", fields.inner);
-            DrawPointContextChoice(LocalizePointContexts(m_context.localization), fonts, fields.center, current.latticeCenters);
-        }
-    }
-
-    /** @copydoc EditorWorkspaceView::DrawEnvironmentQuerySettings */
-    void EditorWorkspaceView::DrawEnvironmentQuerySettings(const EnvironmentQueryWorkspaceDocument &document,
-                                                           std::span<const PhysicsQueryChannelChoice> channels,
-                                                           EditorWorkspaceViewCommandData &outCommand) const {
-        using enum EnvironmentQueryEditAction;
-        const auto text = [&](std::string_view key) {
-            return m_context.localization.Get("editor", key);
-        };
-        const auto &fonts = m_context.theme.fonts;
-        const auto &current = *document.settings;
-        auto &fields = m_environmentQueryFields;
-        const auto *surface = std::get_if<AI::QueryNavigationSurfaceSettings>(&current.alternateGenerator);
-        const EnvironmentQueryDocumentFence fence{document.identity.instance, document.revision};
-        if (fields.fence != fence) {
-            fields = {.fence = fence,
-                      .step = current.lattice.stepMillimeters,
-                      .outer = current.lattice.outerSteps,
-                      .inner = current.lattice.innerSteps.value_or(0),
-                      .maximum = current.maximumResults,
-                      .annulus = current.lattice.innerSteps.has_value(),
-                      .center = current.lattice.center,
-                      .newDistanceRadius = surface ? surface->radiusMillimeters : current.lattice.stepMillimeters,
-                      .visibility = current.visibility,
-                      .navigation = current.navigation,
-                      .queryChannel = current.visibility ? Physics::PhysicsQueryChannelId::FromBytes(current.visibility->channel)
-                                                         : (channels.empty() ? Physics::PhysicsQueryChannelId{} : channels.front().id),
-                      .preferPathCost = current.navigation && current.navigation->maximumScoredCost.has_value(),
-                      .pathCostCeiling = current.navigation ? current.navigation->maximumScoredCost.value_or(100) : 100,
-                      .pathCostWeight = current.navigation ? current.navigation->scoreWeight : 1,
-                      .providerRoom = document.query->Stages().size() < AI::EnvironmentQuerySchemaLimits::Stages,
-                      .widgetId = std::format("##EqsSettings/{}/{}", fence.instance.Value(), fence.revision)};
-            if (const auto *points = std::get_if<std::vector<Math::WorldCoordinate64>>(&current.alternateGenerator)) {
-                fields.authoredPoints = *points;
-                fields.newDistanceRadius = 1000;
-            }
-            if (surface) {
-                fields.navigationSurface = true;
-                fields.surfaceRadius = surface->radiusMillimeters;
-                fields.surfaceMaximum = surface->maximumCandidates;
-            }
-            fields.distances.reserve(current.distanceTests.size());
-            for (const auto &entry : current.distanceTests)
-                fields.distances.emplace_back(entry.stage, entry.test.radiusMillimeters, entry.test.preferNearer, entry.test.scoreWeight,
-                                              entry.test.center, entry.centers, entry.test.response);
-        }
-        ImGui::PushID(fields.widgetId.c_str());
-        const auto number = [&](std::string_view label, const char *id, std::uint64_t &value) {
-            static_cast<void>(Ui::DrawUnsignedPropRow(text(label).c_str(), id, value, fonts));
-        };
-        DrawPointGeneratorFields(fields, current);
-        number("workspace.environment_query.create_limit", "##limit", fields.maximum);
-        const auto remove = DrawEnvironmentQueryDistanceStages(fields);
-        const bool roomForStage = document.query->Stages().size() < AI::EnvironmentQuerySchemaLimits::Stages;
-        if (roomForStage)
-            number("workspace.environment_query.new_distance_radius", "##new_distance_radius", fields.newDistanceRadius);
-        auto change = DrawEnvironmentQueryProviderStages(fields, channels);
-        const bool valid = fields.IsValid();
-        auto gameplay = DrawGameplayQueryTests(document, fields, valid);
-        if (!std::holds_alternative<std::monostate>(gameplay))
-            change = std::move(gameplay);
-        const auto button = [&](std::string_view key, bool enabled) {
-            return Ui::Button({.label = text(key).c_str(), .enabled = enabled, .font = fonts.sans});
-        };
-        const bool add = button("workspace.environment_query.add_distance_test",
-                                valid && roomForStage && fields.newDistanceRadius > 0 &&
-                                    fields.newDistanceRadius <= std::numeric_limits<std::uint32_t>::max());
-        if (const bool apply = button("workspace.environment_query.edit_apply", valid);
-            apply || add || remove || !std::holds_alternative<std::monostate>(change)) {
-            if (remove)
-                change = *remove;
-            else if (add)
-                change = AI::QueryPointDistanceTest{static_cast<std::uint32_t>(fields.newDistanceRadius)};
-            outCommand =
-                MakeEnvironmentQueryEditCommand(document, Apply, valid ? std::optional{fields.Capture()} : std::nullopt, std::move(change));
-        }
-        DrawEnvironmentQueryHistory(document, outCommand);
-        ImGui::PopID();
-    }
-
     /** @copydoc EditorWorkspaceView::DrawEnvironmentQueryDocument */
     bool EditorWorkspaceView::DrawEnvironmentQueryDocument(const EditorWorkspaceViewModel &viewModel,
                                                            EditorWorkspaceViewCommandData &outCommand) const {
@@ -1503,43 +937,23 @@ namespace Horo::Editor {
             Ui::WrappedText(ImGui::GetContentRegionAvail().x, value, color, m_context.theme.fonts);
         };
         const auto &query = *opened->query;
-        if (!query.DisplayName().empty())
-            label(query.DisplayName(), Theme::Text());
-        if (opened->perception)
-            DrawPerceptionQuerySettings(*opened, outCommand);
-        else if (opened->settings)
-            DrawEnvironmentQuerySettings(*opened, viewModel.physicsQueryChannels, outCommand);
-        else
-            label(text("workspace.environment_query.read_only"), Theme::Muted());
-        if (opened->diagnostic)
-            label(text(opened->conflict ? "workspace.environment_query.edit_conflict" : "workspace.environment_query.edit_refused"),
-                  Theme::Warn());
-        if (opened->recovery) {
-            using enum EnvironmentQueryEditAction;
-            const bool restore = Ui::Button({.label = text("workspace.decision_graph.restore_recovery").c_str(),
-                                             .enabled = !opened->dirty && !opened->conflict,
-                                             .font = m_context.theme.fonts.sans});
-            ImGui::SameLine();
-            const bool discard =
-                Ui::Button({.label = text("workspace.decision_graph.discard_recovery").c_str(), .font = m_context.theme.fonts.sans});
-            if (restore || discard) {
-                outCommand = MakeEnvironmentQueryEditCommand(*opened, restore ? RestoreRecovery : DiscardRecovery);
-                return true;
-            }
-        }
-        if (opened->conflict) {
-            using enum EnvironmentQueryEditAction;
-            const auto action = [&](const char *key, EnvironmentQueryEditAction value, bool enabled) {
-                if (!Ui::Button({.label = text(key).c_str(), .enabled = enabled, .font = m_context.theme.fonts.sans}))
-                    return false;
-                outCommand = MakeEnvironmentQueryEditCommand(*opened, value);
-                return true;
-            };
-            if (action("workspace.decision_graph.reload_external", ReloadExternal, true) ||
-                action("workspace.decision_graph.merge_external", MergeExternal, opened->dirty) ||
-                action("workspace.decision_graph.keep_local", KeepLocal, opened->dirty))
-                return true;
-        }
+        auto authoring = m_environmentQueryAuthoring.Draw(
+            {.fence = {opened->identity.instance, opened->revision},
+             .query = query,
+             .channels = viewModel.physicsQueryChannels,
+             .point = opened->settings ? &*opened->settings : nullptr,
+             .perception = opened->perception ? &*opened->perception : nullptr,
+             .schema = opened->authoringSchema.get(),
+             .recovery = opened->recovery,
+             .dirty = opened->dirty,
+             .canUndo = opened->canUndo,
+             .canRedo = opened->canRedo,
+             .conflict = opened->conflict,
+             .hasDiagnostic = opened->diagnostic.has_value()});
+        if (authoring.edit)
+            outCommand = {.command = EditorWorkspaceViewCommand::EditEnvironmentQuery, .environmentQueryEdit = std::move(authoring.edit)};
+        if (authoring.skipPreview)
+            return true;
         const bool liveSource = viewModel.playQueryDocument == opened->identity.instance && !opened->dirty && !opened->conflict;
         label(text(DescriptorLabel(liveSource ? QueryDescriptorAvailability::Validated : opened->descriptors)), Theme::Muted());
         for (const auto &stage : query.Stages()) {

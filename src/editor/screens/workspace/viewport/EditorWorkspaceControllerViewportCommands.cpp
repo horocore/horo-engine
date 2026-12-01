@@ -1,5 +1,7 @@
 #include "Horo/Foundation/Logging/Logger.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 
 namespace Horo::Editor {
 
@@ -15,7 +17,7 @@ namespace Horo::Editor {
             return;
         }
         m_viewportScene.camera = m_viewport.Current().camera;
-        m_viewModel.viewportCamera = m_viewport.Current().camera;
+        m_viewModel->viewportCamera = m_viewport.Current().camera;
     }
 
     bool EditorWorkspaceController::ProcessViewportCameraCommand(const EditorWorkspaceViewCommandData &cmd) {
@@ -39,20 +41,20 @@ namespace Horo::Editor {
                 break;
             }
             case EditorWorkspaceViewCommand::FocusViewportSelection: {
-                if (!m_viewModel.primarySelectionWorldBounds.has_value() || !cmd.floatPayload.has_value())
+                if (!m_viewModel->primarySelectionWorldBounds.has_value() || !cmd.floatPayload.has_value())
                     break;
-                ApplyViewportCameraChange(m_viewport.Focus(*m_viewModel.primarySelectionWorldBounds, *cmd.floatPayload), "Viewport focus");
+                ApplyViewportCameraChange(m_viewport.Focus(*m_viewModel->primarySelectionWorldBounds, *cmd.floatPayload), "Viewport focus");
                 break;
             }
             case EditorWorkspaceViewCommand::ChangeTransformTool:
-                if (cmd.transformToolPayload && *cmd.transformToolPayload != m_viewModel.activeTransformTool) {
+                if (cmd.transformToolPayload && *cmd.transformToolPayload != m_viewModel->activeTransformTool) {
                     InvalidateAgentViewport();
-                    m_viewModel.activeTransformTool = *cmd.transformToolPayload;
+                    m_viewModel->activeTransformTool = *cmd.transformToolPayload;
                 }
                 break;
             case EditorWorkspaceViewCommand::ChangeTransformSpace:
                 if (cmd.transformSpacePayload.has_value())
-                    m_viewModel.activeTransformSpace = *cmd.transformSpacePayload;
+                    m_viewModel->activeTransformSpace = *cmd.transformSpacePayload;
                 break;
             default:
                 return false;

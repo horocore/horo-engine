@@ -2,6 +2,8 @@
 #include "Horo/Application/ProjectCollisionSettings.h"
 #include "Horo/Application/ProjectCompatibility.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 
 #include <algorithm>
 #include <array>
@@ -9,8 +11,8 @@
 namespace Horo::Editor {
     /** @copydoc EditorWorkspaceController::RefreshPhysicsProfiles */
     void EditorWorkspaceController::RefreshPhysicsProfiles() {
-        m_viewModel.physicsProfiles.clear();
-        m_viewModel.physicsQueryChannels.clear();
+        m_viewModel->physicsProfiles.clear();
+        m_viewModel->physicsQueryChannels.clear();
         const auto metadata = Application::LoadProjectMetadata(ProjectRoot());
         if (metadata.HasError())
             return;
@@ -18,7 +20,7 @@ namespace Horo::Editor {
         if (document.HasError())
             return;
         for (const auto &profile : document.Value().settings->Input().profiles)
-            m_viewModel.physicsProfiles.emplace_back(profile.id, profile.name);
+            m_viewModel->physicsProfiles.emplace_back(profile.id, profile.name);
         const auto &settings = *document.Value().settings;
         for (const auto &channel : settings.Schema()->QueryChannels()) {
             if (!channel.enabled)
@@ -26,16 +28,16 @@ namespace Horo::Editor {
             const auto &labels = settings.Input().channels;
             const auto label =
                 std::ranges::find(labels, channel.id, &Application::CollisionDisplayMetadata<Physics::PhysicsQueryChannelId>::id);
-            m_viewModel.physicsQueryChannels.emplace_back(channel.id, label != labels.end() ? label->name : channel.id.ToString());
+            m_viewModel->physicsQueryChannels.emplace_back(channel.id, label != labels.end() ? label->name : channel.id.ToString());
         }
     }
 
     /** @copydoc EditorWorkspaceController::RefreshPhysicsMaterials */
     void EditorWorkspaceController::RefreshPhysicsMaterials() {
-        m_viewModel.physicsMaterials.clear();
+        m_viewModel->physicsMaterials.clear();
         for (const auto &record : m_assetRegistry.Records())
             if (record.type.Value() == "core.physics_material")
-                m_viewModel.physicsMaterials.emplace_back(record.id,
+                m_viewModel->physicsMaterials.emplace_back(record.id,
                                                           WorkspacePathText(WorkspaceNativePath(record.sourcePath.String()).stem()));
     }
 
@@ -43,13 +45,13 @@ namespace Horo::Editor {
     void EditorWorkspaceController::RefreshPhysicsInspectorPort() {
         if (std::this_thread::get_id() != m_physicsOwnerThread)
             return;
-        m_viewModel.physicsContext = {};
+        m_viewModel->physicsContext = {};
         if (!m_physicsDocumentOwner.IsValid())
             return;
         const auto epoch = m_document.ReplacementEpoch();
-        m_viewModel.physicsContext = {{m_physicsDocumentOwner, epoch}, m_document.Revision().value, m_document.State().value, false, {}};
+        m_viewModel->physicsContext = {{m_physicsDocumentOwner, epoch}, m_document.Revision().value, m_document.State().value, false, {}};
         if (m_physicsTransactions && m_physicsReplacementEpoch == epoch) {
-            m_viewModel.physicsContext.canEdit = true;
+            m_viewModel->physicsContext.canEdit = true;
             return;
         }
         if (m_physicsTransactions)
@@ -58,12 +60,12 @@ namespace Horo::Editor {
         m_physicsReplacementEpoch = epoch;
         auto port = SceneDocumentTransactions::Bind(m_document, m_history, {m_physicsDocumentOwner, epoch});
         if (port.HasError()) {
-            m_viewModel.physicsEditError = port.ErrorValue().message;
+            m_viewModel->physicsEditError = port.ErrorValue().message;
             return;
         }
         m_physicsTransactions.emplace(std::move(port).Value());
-        m_viewModel.physicsContext.canEdit = true;
-        m_viewModel.physicsEditError.clear();
+        m_viewModel->physicsContext.canEdit = true;
+        m_viewModel->physicsEditError.clear();
     }
 
     /** @copydoc EditorWorkspaceController::CapturePhysicsInspectorSnapshot */
@@ -87,7 +89,7 @@ namespace Horo::Editor {
     /** @copydoc EditorWorkspaceController::ApplyPhysicsInspectorCommand */
     void EditorWorkspaceController::ApplyPhysicsInspectorCommand(const EditorWorkspaceViewCommandData &command) {
         const auto reject = [this](const Error &error) {
-            m_viewModel.physicsEditError = error.message;
+            m_viewModel->physicsEditError = error.message;
         };
         if (std::this_thread::get_id() != m_physicsOwnerThread)
             return;
@@ -124,7 +126,7 @@ namespace Horo::Editor {
         event.revision = DocumentRevision{committed.Value().revision};
         event.state = DocumentStateId{committed.Value().state};
         event.committed = committed.Value().committed;
-        m_viewModel.physicsEditError.clear();
+        m_viewModel->physicsEditError.clear();
         HandleDocumentCommandResult(Result<SceneCommandResult>::Success(std::move(event)), "Update Physics components");
     }
 }  // namespace Horo::Editor
@@ -137,7 +139,7 @@ namespace Horo::Editor {
         RefreshPhysicsInspectorPort();
         const auto &request = *command.colliderPayload;
         const auto reject = [this](const Error &error) {
-            m_viewModel.physicsEditError = error.message;
+            m_viewModel->physicsEditError = error.message;
         };
         if (!m_physicsTransactions || m_playSession.IsActive()) {
             reject(MakeError(SceneTransactionError(SceneTransactionFailure::Closed)));
@@ -149,7 +151,7 @@ namespace Horo::Editor {
             return;
         }
         if (request.context.session != snapshot.Value().session || request.context.revision != snapshot.Value().revision ||
-            request.context.state != snapshot.Value().state || request.selectionRevision != m_viewModel.colliderSelectionRevision) {
+            request.context.state != snapshot.Value().state || request.selectionRevision != m_viewModel->colliderSelectionRevision) {
             reject(MakeError(SceneTransactionError(SceneTransactionFailure::Stale)));
             return;
         }
@@ -162,9 +164,9 @@ namespace Horo::Editor {
                 reject(valid.ErrorValue());
                 return;
             }
-            m_viewModel.selectedColliders = request.selection;
-            ++m_viewModel.colliderSelectionRevision;
-            m_viewModel.physicsEditError.clear();
+            m_viewModel->selectedColliders = request.selection;
+            ++m_viewModel->colliderSelectionRevision;
+            m_viewModel->physicsEditError.clear();
             return;
         }
         CommitColliderViewportEdits(request, snapshot.Value());
@@ -174,9 +176,9 @@ namespace Horo::Editor {
     void EditorWorkspaceController::CommitColliderViewportEdits(const ColliderViewportRequest &request,
                                                                 const SceneTransactionSnapshot &snapshot) {
         const auto reject = [this](const Error &error) {
-            m_viewModel.physicsEditError = error.message;
+            m_viewModel->physicsEditError = error.message;
         };
-        if (!request.context.canEdit || request.selection != m_viewModel.selectedColliders ||
+        if (!request.context.canEdit || request.selection != m_viewModel->selectedColliders ||
             request.edits.size() != request.selection.size()) {
             reject(MakeError(SceneTransactionError(SceneTransactionFailure::Unauthorized)));
             return;
@@ -205,7 +207,7 @@ namespace Horo::Editor {
         event.revision = {committed.Value().revision};
         event.state = {committed.Value().state};
         event.committed = committed.Value().committed;
-        m_viewModel.physicsEditError.clear();
+        m_viewModel->physicsEditError.clear();
         HandleDocumentCommandResult(Result<SceneCommandResult>::Success(std::move(event)), "Edit collider children");
     }
 
@@ -220,9 +222,9 @@ namespace Horo::Editor {
                 selection.begin() + static_cast<std::ptrdiff_t>(index)) {
                 return Result<void>::Failure(MakeError(SceneTransactionError(SceneTransactionFailure::Invalid)));
             }
-            const auto found = std::ranges::find(m_viewModel.viewportColliders, target, &ColliderPresentation::target);
-            if (found == m_viewModel.viewportColliders.end() || !found->visible || !found->editable) {
-                return Result<void>::Failure(found != m_viewModel.viewportColliders.end() && found->diagnostic
+            const auto found = std::ranges::find(m_viewModel->viewportColliders, target, &ColliderPresentation::target);
+            if (found == m_viewModel->viewportColliders.end() || !found->visible || !found->editable) {
+                return Result<void>::Failure(found != m_viewModel->viewportColliders.end() && found->diagnostic
                                                  ? *found->diagnostic
                                                  : MakeError(SceneTransactionError(SceneTransactionFailure::Unauthorized)));
             }

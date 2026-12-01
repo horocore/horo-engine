@@ -3,6 +3,7 @@
  * @brief Real project/session presentation with queued ImGui keyboard gestures on existing shared controls.
  */
 #include "HeadlessEditorGuiFixture.h"
+#include "SettingsModalInternal.h"
 #include "editor/modals/settings/NavigationSettingsDraft.h"
 #include "support/NavigationSettingsProjectTestSupport.h"
 

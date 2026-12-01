@@ -1,35 +1,56 @@
 #include "../EditorWorkspaceScreen.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "../EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "../ai/decisions/DecisionGraphDocument.h"
 #include "../ai/queries/preview/EnvironmentQueryPreviewNavigation.h"
 #include "../ai/queries/preview/EnvironmentQueryPreviewPhysics.h"
 #include "../commands/EditorWorkspaceCommandAccess.h"
 #include "../inspection/EditorInspectionPhysics.h"
 #include "../pcg/PCGPreviewWorkspace.h"
+#include "EditorPlaySceneHost.h"
+#include "Horo/AI/DecisionAssetValidation.h"
+#include "Horo/AI/EnvironmentQueryAuthoring.h"
+#include "Horo/AI/EnvironmentQueryContexts.h"
 #include "Horo/AI/EnvironmentQuerySchema.h"
 #include "Horo/Application/GameplayBuildService.h"
 #include "Horo/Application/GameplayTestService.h"
+#include "Horo/Application/NetworkDebugger.h"
+#include "Horo/Application/ProjectCompatibility.h"
 #include "Horo/Application/ProjectSourceDocument.h"
-#include "Horo/Editor/ProjectMutation.h"
+#include "Horo/Application/WorldBakeApplication.h"
+#include "Horo/Editor/AgentEditorDiagnosticsSnapshot.h"
+#include "Horo/Editor/EditorGuiContext.h"
+#include "Horo/Editor/EditorServiceRegistry.h"
 #include "Horo/Editor/EditorSettingsService.h"
 #include "Horo/Editor/EditorSettingsStore.h"
+#include "Horo/Editor/GuiScreenHost.h"
 #include "Horo/Editor/NavigationViewportSnapshot.h"
+#include "Horo/Editor/ProjectMutation.h"
+#include "Horo/Editor/UiInspectorResources.h"
 #include "Horo/Editor/WorkspaceLayoutPersistence.h"
+#include "Horo/Editor/WorkspacePanelContext.h"
+#include "Horo/Editor/WorkspacePanelRegistry.h"
 #include "Horo/Editor/WorkspaceReadSources.h"
+#include "Horo/Editor/WorldStreamingPreviewRuntime.h"
 #include "Horo/Editor/XRSimulatorModel.h"
 #include "Horo/Extensions/EditorActivityHost.h"
 #include "Horo/Extensions/EditorInspectorHost.h"
+#include "Horo/Extensions/EditorThemeTokens.h"
 #include "Horo/Extensions/EditorViewportHost.h"
-#include "Horo/Foundation/Platform.h"
+#include "Horo/Foundation/BuildOutputStore.h"
 #include "Horo/Foundation/JobSystem.h"
 #include "Horo/Foundation/Logging/Logger.h"
+#include "Horo/Foundation/OperationStore.h"
 #include "Horo/Foundation/Paths.h"
+#include "Horo/Foundation/Platform.h"
 #include "Horo/Platform/ExternalProcess.h"
 #include "Horo/Prefab/PrefabErrors.h"
 #include "Horo/Prefab/PrefabValueOverrides.h"
-#include "Horo/Editor/WorkspacePanelContext.h"
 #include "ScriptModuleHostServices.h"
 #include "editor/input/EditorInputActions.h"
 #include "editor/screens/workspace/panels/global_dock/GlobalDockBuiltInPanes.h"
-#include "editor/source_editor/SourceReviewApplication.h"
+#include "editor/screens/workspace/source/EditorSourceReviewCommands.h"
 #include "editor/source_editor/SourceReviewOverlay.h"
 #include "../pcg/PCGWorkspace.h"
 
@@ -128,6 +149,31 @@ namespace Horo::Editor::WorkspaceScreenDetail {
             if (const auto *factory = services.TryGet<UiInspectorResourcesFactory>())
                 return (*factory)(root, owner);
             return Result<std::unique_ptr<UiInspectorResources>>::Success(nullptr);
+        }
+
+        /** @brief Owns the project path and application closure across asynchronous Play preparation. */
+        EditorPlaySceneFactory BindPlayFactory(const EditorServiceRegistry &services, const std::filesystem::path &projectRoot) {
+            EditorPlaySceneFactory playSceneFactory;
+            if (const auto *projectFactory = services.TryGet<EditorProjectPlaySceneFactory>()) {
+                // Copy the application closure and exact project path into the workspace. No
+                // reference to this screen or its activation stack survives asynchronous Start.
+                playSceneFactory = [factory = *projectFactory, root = projectRoot](const Runtime::SceneRuntimeId identity,
+                                                                                   const Runtime::RuntimeSceneDefinition &definition) {
+                    return factory(root, identity, definition);
+                };
+            }
+            return playSceneFactory;
+        }
+
+        /** @brief Binds the explicit authoring stage capability to this authorized project. */
+        EditorPlaySceneFactory BindPrefabStageFactory(const EditorServiceRegistry &services, const std::filesystem::path &projectRoot) {
+            const auto *factory = services.TryGet<EditorProjectPrefabStageFactory>();
+            if (!factory || !factory->create)
+                return {};
+            return [create = factory->create, root = projectRoot](Runtime::SceneRuntimeId identity,
+                                                                  const Runtime::RuntimeSceneDefinition &definition) {
+                return create(root, identity, definition);
+            };
         }
 
         /** @brief Capture gameplay borrows and the selected play factory at the host composition boundary. */
@@ -248,7 +294,7 @@ namespace Horo::Editor::WorkspaceScreenDetail {
         },
             .requestSourceReviewUndo =
                 [this](const CancellationToken &lifetime, EditorWorkspaceViewCommandData &command) {
-            return controller_->SourceReviews().QueueUndo(lifetime, command);
+            return QueueSourceReviewUndo(controller_->SourceReviews(), lifetime, command);
         },
             .sourceReviewTransaction =
                 [this] {
@@ -414,31 +460,6 @@ namespace Horo::Editor::WorkspaceScreenDetail {
         }
     }
 
-    /** @copydoc EditorWorkspaceScreen::BindPlayFactory */
-    EditorPlaySceneFactory EditorWorkspaceScreen::BindPlayFactory(const std::filesystem::path &projectRoot) const {
-        EditorPlaySceneFactory playSceneFactory;
-        if (const auto *projectFactory = services_.TryGet<EditorProjectPlaySceneFactory>()) {
-            // Copy the application closure and exact project path into the workspace. No
-            // reference to this screen or its activation stack survives asynchronous Start.
-            playSceneFactory = [factory = *projectFactory, root = projectRoot](const Runtime::SceneRuntimeId identity,
-                                                                               const Runtime::RuntimeSceneDefinition &definition) {
-                return factory(root, identity, definition);
-            };
-        }
-        return playSceneFactory;
-    }
-
-    /** @copydoc EditorWorkspaceScreen::BindPrefabStageFactory */
-    EditorPlaySceneFactory EditorWorkspaceScreen::BindPrefabStageFactory(const std::filesystem::path &projectRoot) const {
-        const auto *factory = services_.TryGet<EditorProjectPrefabStageFactory>();
-        if (!factory || !factory->create)
-            return {};
-        return [create = factory->create, root = projectRoot](Runtime::SceneRuntimeId identity,
-                                                              const Runtime::RuntimeSceneDefinition &definition) {
-            return create(root, identity, definition);
-        };
-    }
-
     /** @copydoc EditorWorkspaceScreen::RevokeSimulatorArtifacts */
     void EditorWorkspaceScreen::RevokeSimulatorArtifacts() noexcept {
         if (simulatorArtifacts_)
@@ -516,7 +537,7 @@ namespace Horo::Editor::WorkspaceScreenDetail {
                                            .durableFiles = projectServices_.durableFiles,
                                            .jobs = &services_.Get<JobSystem>(),
                                            .sourceNavigation = {.diagnosticOutput = services_.TryGet<BuildOutputStore>()},
-                                           .gameplay = BindGameplayServices(services_, host_, BindPlayFactory(projectRoot)),
+                                           .gameplay = BindGameplayServices(services_, host_, BindPlayFactory(services_, projectRoot)),
                                            .localization = &context_.localization,
                                            .engineEvents = &context_.engineEvents,
                                            .networkDebugger = services_.TryGet<Application::NetworkDebuggerService>(),
@@ -527,7 +548,7 @@ namespace Horo::Editor::WorkspaceScreenDetail {
                                                                                    ? *services_.TryGetConst<Prefab::PrefabMetricHandles>()
                                                                                    : Prefab::PrefabMetricHandles{},
                                                                                OverrideSchemas(services_)),
-                                                      .stageFactory = BindPrefabStageFactory(projectRoot)},
+                                                      .stageFactory = BindPrefabStageFactory(services_, projectRoot)},
                                            .procedural = {.catalog = std::move(catalog), .previewInputs = std::move(previewInputs)},
                                            .terrainCook = services_.TryGetConst<Application::TerrainAuthoringCookFactory>(),
                                            .terrainAssets = services_.TryGetConst<Application::TerrainAuthoringAssetFactory>(),

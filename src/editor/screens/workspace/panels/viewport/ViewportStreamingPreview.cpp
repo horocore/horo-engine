@@ -5,9 +5,8 @@
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/GuiLiveReload.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
-#include "editor/renderer/EditorGuiRenderer.h"
+#include "Horo/Editor/WorldStreamingPreview.h"
 #include "editor/renderer/EditorViewportProjection.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -169,11 +168,11 @@ namespace Horo::Editor {
         }
 
         /** @brief Projects fixed box corners through the existing backend-neutral viewport camera. */
-        std::array<std::optional<Math::Vec2>, 8> Pixels(const WorldStreamingPreviewBox &box, const EditorWorkspaceViewModel &view,
+        std::array<std::optional<Math::Vec2>, 8> Pixels(const WorldStreamingPreviewBox &box, const EditorViewportCamera &camera,
                                                         const ImVec2 origin, const ImVec2 extent, const Math::ClipDepthRange depthRange) {
             std::array<std::optional<Math::Vec2>, 8> pixels;
             for (std::size_t index = 0; index < pixels.size(); ++index) {
-                const auto point = ProjectEditorViewportPoint(view.viewportCamera, box.corners[index], extent.x / extent.y, depthRange);
+                const auto point = ProjectEditorViewportPoint(camera, box.corners[index], extent.x / extent.y, depthRange);
                 if (point.HasError() || !point.Value())
                     continue;
                 const auto pixel = MapEditorViewportPointToPixels(*point.Value(), {origin.x, origin.y}, {extent.x, extent.y});
@@ -196,19 +195,19 @@ namespace Horo::Editor {
         }
 
         /** @brief Validates immutable geometry against the currently active canonical viewport binding. */
-        bool Current(const EditorWorkspaceViewModel &view) {
-            const auto &geometry = view.worldStreamingPreview;
-            return geometry && geometry->preview && geometry->preview->Source() == view.worldViewport.snapshot &&
-                   geometry->viewRevision == view.worldViewport.viewRevision && geometry->globalOrigin == view.worldViewport.globalOrigin;
+        bool Current(const ViewportStreamingPreviewView &view) {
+            const auto *geometry = view.geometry;
+            return geometry && geometry->preview && geometry->preview->Source() == view.binding.snapshot &&
+                   geometry->viewRevision == view.binding.viewRevision && geometry->globalOrigin == view.binding.globalOrigin;
         }
 
         /** @brief Resolves typed refresh failures into localized viewport status. */
-        const char *StatusKey(const EditorWorkspaceViewModel &view, const bool current) {
+        const char *StatusKey(const Error *error, const bool current) {
             if (current)
                 return "workspace.streaming.legend";
-            if (!view.worldStreamingPreviewError)
+            if (!error)
                 return "workspace.streaming.unavailable";
-            const auto &code = view.worldStreamingPreviewError->code.Value();
+            const auto &code = error->code.Value();
             if (code == GuiLive::HostSymbol<&WorldDocumentErrors::Capacity>().code.Value())
                 return "workspace.streaming.capacity";
             if (code == GuiLive::HostSymbol<&WorldDocumentErrors::Stale>().code.Value())
@@ -219,9 +218,9 @@ namespace Horo::Editor {
         }
 
         /** @brief Wraps the status and discloses the exact visible/out-of-window cell counts using existing typography. */
-        void Status(ImDrawList &drawList, const ImVec2 origin, const ImVec2 extent, const EditorWorkspaceViewModel &view,
+        void Status(ImDrawList &drawList, const ImVec2 origin, const ImVec2 extent, const ViewportStreamingPreviewView &view,
                     const EditorGuiContext &context, const bool current) {
-            const auto &message = context.localization.Get("editor", StatusKey(view, current));
+            const auto &message = context.localization.Get("editor", StatusKey(view.error, current));
             const auto padding = ImGui::GetStyle().WindowPadding;
             const float wrapWidth = std::max(1.0F, extent.x - padding.x * 2);
             const ImVec2 position{origin.x + padding.x, origin.y + padding.y + ImGui::GetFrameHeightWithSpacing() * 2};
@@ -230,7 +229,7 @@ namespace Horo::Editor {
             if (!current)
                 return;
             char counts[192];
-            const auto &geometry = *view.worldStreamingPreview;
+            const auto &geometry = *view.geometry;
             std::snprintf(counts, sizeof(counts), "%s: %zu / %zu",
                           context.localization.Get("editor", "workspace.streaming.visible_counts").c_str(), geometry.boxes.size(),
                           geometry.outsideLocalWindow);
@@ -240,10 +239,10 @@ namespace Horo::Editor {
         }
 
         /** @brief Draws desired-state box edges and a distinct runtime-state marker; no runtime reads or geometry allocations occur. */
-        void DrawBox(ImDrawList &drawList, const WorldStreamingPreviewBox &box, const EditorWorkspaceViewModel &view,
+        void DrawBox(ImDrawList &drawList, const WorldStreamingPreviewBox &box, const ViewportStreamingPreviewView &view,
                      const EditorGuiContext &context, const ImVec2 origin, const ImVec2 extent, const Math::ClipDepthRange depthRange) {
-            const auto &cell = view.worldStreamingPreview->preview->Cells()[box.cellIndex];
-            const auto pixels = Pixels(box, view, origin, extent, depthRange);
+            const auto &cell = view.geometry->preview->Cells()[box.cellIndex];
+            const auto pixels = Pixels(box, view.camera, origin, extent, depthRange);
             const auto desiredColor = Theme::U32(
                 cell.desired && cell.desired->residency != WS::StreamingDesiredResidency::Unloaded ? Theme::Accent() : Theme::Dim());
             DrawEdges(drawList, pixels, desiredColor);
@@ -258,15 +257,15 @@ namespace Horo::Editor {
     }  // namespace
 
     /** @copydoc DrawViewportStreamingPreview */
-    void DrawViewportStreamingPreview(ImDrawList &drawList, const ImVec2 origin, const ImVec2 extent, const EditorWorkspaceViewModel &view,
-                                      const EditorGuiContext &context, const Math::ClipDepthRange depthRange) {
-        if (!view.worldViewport.snapshot || extent.x <= 0.0F || extent.y <= 0.0F)
+    void DrawViewportStreamingPreview(ImDrawList &drawList, const ImVec2 origin, const ImVec2 extent,
+                                      const ViewportStreamingPreviewView &view, const EditorGuiContext &context,
+                                      const Math::ClipDepthRange depthRange) {
+        if (!view.binding.snapshot || extent.x <= 0.0F || extent.y <= 0.0F)
             return;
-        const auto &geometry = view.worldStreamingPreview;
         const bool current = Current(view);
         drawList.PushClipRect(origin, {origin.x + extent.x, origin.y + extent.y}, true);
         if (current)
-            for (const auto &box : geometry->boxes)
+            for (const auto &box : view.geometry->boxes)
                 DrawBox(drawList, box, view, context, origin, extent, depthRange);
         Status(drawList, origin, extent, view, context, current);
         drawList.PopClipRect();

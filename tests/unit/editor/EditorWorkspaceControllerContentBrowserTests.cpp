@@ -1,4 +1,5 @@
 #include "EditorWorkspaceControllerFilesystemTestSupport.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "EditorWorkspaceControllerPolicyTestSupport.h"
 #include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Assets/MeshEditorPayload.h"
@@ -7,6 +8,8 @@
 #include "OwnedTestDirectory.h"
 #include "editor/core/document/SceneDocumentPersistence.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/assets/browser/ContentBrowserModel.h"
 #include "editor/screens/workspace/gameplay/GameplayBehaviorRequestValidation.h"
 
 #include <algorithm>

@@ -1,0 +1,3 @@
+add_library(HoroEditorServiceRegistry INTERFACE)
+add_library(HoroEngine::EditorServiceRegistry ALIAS HoroEditorServiceRegistry)
+target_compile_features(HoroEditorServiceRegistry INTERFACE cxx_std_20)

@@ -3,7 +3,7 @@
 #include "Horo/Editor/HierarchyModel.h"
 #include "Horo/Scene/SceneObjectId.h"
 #include "editor/core/document/EditorDocumentRevision.h"
-#include "editor/core/prefab/hierarchy/PrefabHierarchyTarget.h"
+#include "editor/screens/workspace/panels/hierarchy/HierarchyEditIntent.h"
 
 #include <cstdint>
 #include <map>
@@ -17,18 +17,9 @@
 namespace Horo::Input {
     enum class Key : std::uint16_t;
     struct ModifierState;
-}
-
-namespace Horo::Runtime {
-    struct PrimitiveId;
-}
+}  // namespace Horo::Input
 
 namespace Horo::Editor {
-    struct EditorWorkspaceViewCommandData;
-    struct EditorWorkspaceViewModel;
-    enum class PrefabHierarchyAction : std::uint8_t;
-    struct PrefabHierarchyEntry;
-    struct PrefabHierarchyProjection;
     struct SceneObject;
 
     /** @brief Frame data borrowed by the hierarchy; the prefab snapshot is retained with the projected rows. */
@@ -61,14 +52,12 @@ namespace Horo::Editor {
      * @brief Owns Hierarchy projection state and reduces semantic actions.
      *
      * The panel remains responsible for ImGui interaction. This session owns the
-     * derived tree and translates semantic actions into typed workspace commands.
+     * derived tree and translates semantic actions into typed editing intents.
      */
     class HierarchyEditSession {
     public:
         /** @brief Reconciles the derived tree, reveal request, and selection. */
         void Synchronize(const HierarchySessionView &viewModel);
-        /** @brief Adapts the desktop workspace view to the hierarchy frame data. */
-        void Synchronize(const EditorWorkspaceViewModel &viewModel);
         /** @brief Releases all borrowed source cache state at panel detach; later synchronization starts a fresh projection. */
         void Close() noexcept;
 
@@ -99,33 +88,33 @@ namespace Horo::Editor {
          * @param gesture Replace, command-toggle, or visible-row range gesture.
          * @return Typed selection command carrying the complete replacement set.
          */
-        [[nodiscard]] EditorWorkspaceViewCommandData SelectCommand(HierarchyNodeId id, HierarchySelectionGesture gesture);
+        [[nodiscard]] HierarchyEditIntent SelectCommand(HierarchyNodeId id, HierarchySelectionGesture gesture);
 
         /** @brief Creates a typed primitive-creation command. */
-        [[nodiscard]] static EditorWorkspaceViewCommandData CreateCommand(Runtime::PrimitiveId primitive,
-                                                                          std::optional<SceneSource::SceneObjectId> parent);
+        [[nodiscard]] static HierarchyEditIntent CreateCommand(Runtime::PrimitiveId primitive,
+                                                               std::optional<SceneSource::SceneObjectId> parent);
 
         /** @brief Creates a typed object-duplication command. */
-        [[nodiscard]] static EditorWorkspaceViewCommandData DuplicateCommand(HierarchyNodeId id);
+        [[nodiscard]] static HierarchyEditIntent DuplicateCommand(HierarchyNodeId id);
 
         /** @brief Creates a validated typed object-rename command. */
-        [[nodiscard]] static EditorWorkspaceViewCommandData RenameCommand(HierarchyNodeId id, std::string_view name);
+        [[nodiscard]] static HierarchyEditIntent RenameCommand(HierarchyNodeId id, std::string_view name);
 
         /** @brief Creates a typed command toggling one object's local editor visibility. */
-        [[nodiscard]] static EditorWorkspaceViewCommandData ToggleVisibilityCommand(const HierarchyNode &node);
+        [[nodiscard]] static HierarchyEditIntent ToggleVisibilityCommand(const HierarchyNode &node);
 
         /** @brief Creates a typed command toggling one object's local editor lock. */
-        [[nodiscard]] static EditorWorkspaceViewCommandData ToggleLockCommand(const HierarchyNode &node);
+        [[nodiscard]] static HierarchyEditIntent ToggleLockCommand(const HierarchyNode &node);
 
         /** @brief Snapshots the complete current selection into one typed batch-deletion command. */
-        [[nodiscard]] EditorWorkspaceViewCommandData DeleteSelectionCommand() const;
+        [[nodiscard]] HierarchyEditIntent DeleteSelectionCommand() const;
 
         /** @brief Looks up prefab provenance for a presentation-only row alias. @return Exact target or null. */
         [[nodiscard]] const PrefabHierarchyTarget *PrefabTarget(HierarchyNodeId id) const noexcept;
         /** @brief Borrows cached ownership/status metadata without per-frame lookup allocation or source access. */
         [[nodiscard]] const PrefabHierarchyEntry *PrefabEntry(HierarchyNodeId id) const noexcept;
         /** @brief Captures a revision-fenced prefab action without granting the panel mutation authority. */
-        [[nodiscard]] EditorWorkspaceViewCommandData PrefabCommand(HierarchyNodeId id, PrefabHierarchyAction action) const;
+        [[nodiscard]] HierarchyEditIntent PrefabCommand(HierarchyNodeId id, PrefabHierarchyAction action) const;
 
         /** @brief Reports whether a key/modifier pair is a supported hierarchy deletion shortcut. */
         [[nodiscard]] static bool IsDeleteShortcut(Input::Key key, const Input::ModifierState &modifiers) noexcept;

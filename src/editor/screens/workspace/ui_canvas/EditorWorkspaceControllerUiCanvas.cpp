@@ -1,7 +1,13 @@
 #include "Horo/Foundation/Platform.h"
+#include "editor/screens/workspace/ui_canvas/UiCanvasWorkspaceDocument.h"
+#include "Horo/Editor/UiCanvasDocument.h"
 #include "Horo/Editor/DocumentRecoveryService.h"
+#include "UiCanvasPreview.h"
+#include "UiInspectorCommand.h"
 #include "UiInspectorDraft.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 
 #include <algorithm>
 #include <array>
@@ -159,7 +165,7 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::RefreshUiCanvasProjection */
     void EditorWorkspaceController::RefreshUiCanvasProjection() {
-        auto &projections = m_viewModel.uiCanvasDocuments;
+        auto &projections = m_viewModel->uiCanvasDocuments;
         const auto refreshed = m_uiInspectorResources ? m_uiInspectorResources->Refresh() : Result<void>::Success();
         const auto resources = m_uiInspectorResources ? m_uiInspectorResources->Capture() : UiInspectorResourceSnapshot{};
         std::erase_if(projections, [this](const auto &projection) {
@@ -191,7 +197,7 @@ namespace Horo::Editor {
             projection->canUndo = owner.CanUndo();
             projection->canRedo = owner.CanRedo();
             projection->dirty = owner.IsDirty();
-            static_cast<void>(m_viewModel.workspacePanelHost.SetDocumentDirty(owner.Identity().instance, owner.IsDirty()));
+            static_cast<void>(m_viewModel->workspacePanelHost.SetDocumentDirty(owner.Identity().instance, owner.IsDirty()));
         }
     }
 
@@ -228,10 +234,10 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::ReportUiCanvasRecoveryError */
     void EditorWorkspaceController::ReportUiCanvasRecoveryError(const DocumentInstanceId instance, const Error &error) {
-        const auto projection = std::ranges::find_if(m_viewModel.uiCanvasDocuments, [instance](const auto &entry) {
+        const auto projection = std::ranges::find_if(m_viewModel->uiCanvasDocuments, [instance](const auto &entry) {
             return entry.identity.instance == instance;
         });
-        if (projection != m_viewModel.uiCanvasDocuments.end())
+        if (projection != m_viewModel->uiCanvasDocuments.end())
             projection->diagnostic = error;
     }
 
@@ -381,7 +387,7 @@ namespace Horo::Editor {
         if (owner == m_uiCanvasDocuments.end())
             return true;
         RefreshUiCanvasProjection();
-        const auto projection = std::ranges::find_if(m_viewModel.uiCanvasDocuments, [&](const auto &entry) {
+        const auto projection = std::ranges::find_if(m_viewModel->uiCanvasDocuments, [&](const auto &entry) {
             return entry.identity.instance == *command.documentInstance;
         });
         const auto resources = m_uiInspectorResources ? m_uiInspectorResources->Capture() : UiInspectorResourceSnapshot{};

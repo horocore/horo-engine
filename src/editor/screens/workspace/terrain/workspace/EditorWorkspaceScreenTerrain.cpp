@@ -1,8 +1,11 @@
 #include "../../EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "../../EditorWorkspaceScreen.h"
 #include "../../docking/WorkspacePathText.h"
 #include "../assets/TerrainAssetCreationModal.h"
 #include "../document/TerrainDocumentHost.h"
+#include "Horo/Editor/EditorModalHost.h"
 #include "Horo/Foundation/Logging/Logger.h"
 
 #include <algorithm>

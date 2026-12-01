@@ -1,4 +1,7 @@
 #include "../../docking/WorkspacePathText.h"
+
+#include "editor/screens/workspace/ai/decisions/panels/DecisionTaskPaletteTypes.h"
+#include "ContentBrowserModel.h"
 #include "Horo/AI/DecisionPlanCodec.h"
 #include "Horo/AI/EnvironmentQuerySourceCodec.h"
 #include "Horo/Assets/AssetCook.h"
@@ -10,6 +13,7 @@
 #include "Horo/Gameplay/GameplayErrors.h"
 #include "editor/menu/EditorMenuPlatform.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/assets/browser/EditorWorkspaceControllerContentBrowserInternal.h"
 #include "editor/screens/workspace/gameplay/GameplayBehaviorRequestValidation.h"
 #include "editor/screens/workspace/prefab/assets/PrefabAssetPreview.h"
@@ -45,8 +49,8 @@ namespace Horo::Editor {
         RefreshPhysicsMaterials();
         RefreshRecentAiAssets();
         const auto importers = CaptureProjectImporters();
-        m_viewModel.contentBrowser = BuildContentBrowserDirectory(projectRoot, requestedDirectory, m_assetRegistry, importers.get());
-        auto &schemas = m_viewModel.decisionSchemaChoices;
+        m_viewModel->contentBrowser = BuildContentBrowserDirectory(projectRoot, requestedDirectory, m_assetRegistry, importers.get());
+        auto &schemas = m_viewModel->decisionSchemaChoices;
         schemas.clear();
         for (const auto &record : m_assetRegistry.Records()) {
             if (record.type.Value() != AI::BlackboardSchemaAssetType)
@@ -58,7 +62,7 @@ namespace Horo::Editor {
             schemas.push_back({record.id, std::string{record.sourcePath.String()}});
         }
         std::ranges::sort(schemas, {}, &DecisionSchemaChoice::path);
-        auto &subtrees = m_viewModel.behaviorTreeSubtreeChoices;
+        auto &subtrees = m_viewModel->behaviorTreeSubtreeChoices;
         subtrees.clear();
         for (const auto &record : m_assetRegistry.Records()) {
             if (record.type.Value() != AI::DecisionAssetType(AI::DecisionPlanKind::BehaviorTree))
@@ -70,7 +74,7 @@ namespace Horo::Editor {
             subtrees.push_back({record.id, std::string{record.sourcePath.String()}});
         }
         std::ranges::sort(subtrees, {}, &DecisionSchemaChoice::path);
-        auto &queries = m_viewModel.behaviorTreeQueryChoices;
+        auto &queries = m_viewModel->behaviorTreeQueryChoices;
         queries.clear();
         for (const auto &record : m_assetRegistry.Records()) {
             if (record.type.Value() != AI::EnvironmentQuerySourceAssetType)
@@ -91,7 +95,7 @@ namespace Horo::Editor {
             if (pending.handle.has_value())
                 static_cast<void>(pending.handle->RequestCancel());
         m_pendingContentBrowserPreviews.clear();
-        for (auto &entry : m_viewModel.contentBrowser.entries) {
+        for (auto &entry : m_viewModel->contentBrowser.entries) {
             entry.previewImage = {};
             entry.previewState = ContentBrowserPreviewState::Unrequested;
             entry.previewError.reset();
@@ -105,12 +109,12 @@ namespace Horo::Editor {
     void EditorWorkspaceController::AdmitContentBrowserPreviews() {
         constexpr std::size_t MaximumPending = 32;
         if (m_assetPreviews == nullptr || m_pendingContentBrowserPreviews.size() >= MaximumPending ||
-            m_contentBrowserNextPreviewEntry >= m_viewModel.contentBrowser.entries.size())
+            m_contentBrowserNextPreviewEntry >= m_viewModel->contentBrowser.entries.size())
             return;
         const auto importers = CaptureProjectImporters();
         while (m_pendingContentBrowserPreviews.size() < MaximumPending &&
-               m_contentBrowserNextPreviewEntry < m_viewModel.contentBrowser.entries.size()) {
-            auto &entry = m_viewModel.contentBrowser.entries[m_contentBrowserNextPreviewEntry++];
+               m_contentBrowserNextPreviewEntry < m_viewModel->contentBrowser.entries.size()) {
+            auto &entry = m_viewModel->contentBrowser.entries[m_contentBrowserNextPreviewEntry++];
             std::optional<Assets::AssetPreviewRequest> request;
             if (entry.IsPrefab()) {
                 // Project source capture takes an exclusive cooperative lease; serialize prefab work within this owner.
@@ -185,8 +189,8 @@ namespace Horo::Editor {
                 if (submitted.ErrorValue().code.Value() == "asset.preview.queue_full")
                     return false;
                 if (const auto entry =
-                        std::ranges::find(m_viewModel.contentBrowser.entries, pending.absolutePath, &ContentBrowserEntry::absolutePath);
-                    entry != m_viewModel.contentBrowser.entries.end() && pending.generation == m_contentBrowserPreviewGeneration) {
+                        std::ranges::find(m_viewModel->contentBrowser.entries, pending.absolutePath, &ContentBrowserEntry::absolutePath);
+                    entry != m_viewModel->contentBrowser.entries.end() && pending.generation == m_contentBrowserPreviewGeneration) {
                     entry->previewState = ContentBrowserPreviewState::Unavailable;
                     entry->previewError = submitted.ErrorValue();
                 }
@@ -197,8 +201,8 @@ namespace Horo::Editor {
         if (const Assets::AssetPreviewState state = pending.handle->State();
             state == Assets::AssetPreviewState::Queued || state == Assets::AssetPreviewState::Running)
             return false;
-        const auto entry = std::ranges::find(m_viewModel.contentBrowser.entries, pending.absolutePath, &ContentBrowserEntry::absolutePath);
-        if (pending.generation != m_contentBrowserPreviewGeneration || entry == m_viewModel.contentBrowser.entries.end())
+        const auto entry = std::ranges::find(m_viewModel->contentBrowser.entries, pending.absolutePath, &ContentBrowserEntry::absolutePath);
+        if (pending.generation != m_contentBrowserPreviewGeneration || entry == m_viewModel->contentBrowser.entries.end())
             return true;
         if (auto completed = pending.handle->TakeResult(); completed.HasValue()) {
             entry->previewImage = std::move(completed).Value().image;
@@ -216,20 +220,20 @@ namespace Horo::Editor {
     }
 
     void EditorWorkspaceController::RefreshAssets(const Assets::AssetRegistrySnapshot &assetRegistry) {
-        if (assetRegistry.Revision() == m_viewModel.assetRegistryRevision)
+        if (assetRegistry.Revision() == m_viewModel->assetRegistryRevision)
             return;
         CancelAssetPlacementPreview();
         m_prefabSources.reset();
         m_assetRegistry = assetRegistry;
-        m_viewModel.assetRegistryRevision = assetRegistry.Revision();
+        m_viewModel->assetRegistryRevision = assetRegistry.Revision();
         m_contentBrowserRefreshPending = false;
         m_contentBrowserLoadingPresented = false;
-        RebuildContentBrowserProjection(ProjectRoot(), WorkspaceNativePath(m_viewModel.contentBrowser.absoluteCurrentPath));
+        RebuildContentBrowserProjection(ProjectRoot(), WorkspaceNativePath(m_viewModel->contentBrowser.absoluteCurrentPath));
         ReconcileContentBrowserNavigation();
         RefreshPrefabHierarchy(m_document.Snapshot());
         for (const auto &entry : m_prefabDocuments) {
             if (const auto inspected = PrefabApplyTransaction::InspectSource(*entry); inspected.HasError())
-                m_viewModel.prefabDocumentError = inspected.ErrorValue();
+                m_viewModel->prefabDocumentError = inspected.ErrorValue();
             entry->ReleaseStage();
         }
         m_prefabStageAttemptRevision = 0;
@@ -243,7 +247,7 @@ namespace Horo::Editor {
             return std::nullopt;
         const auto path = ProjectRoot() / WorkspaceNativePath(record->sourcePath.String());
         NavigateContentBrowser(path.parent_path(), true);
-        const auto &entries = m_viewModel.contentBrowser.entries;
+        const auto &entries = m_viewModel->contentBrowser.entries;
         const auto identity = id.ToString();
         if (const auto found = std::ranges::find(entries, identity, &ContentBrowserEntry::assetId); found != entries.end() && found->registered)
             return found->absolutePath;
@@ -270,15 +274,15 @@ namespace Horo::Editor {
         if (m_mutableAssetRegistry != nullptr) {
             if (auto rebuilt = RebuildProjectAssetRegistry(ProjectRoot());
                 rebuilt.HasError() || rebuilt.Value().status == Assets::AssetRegistryBuildStatus::Failed) {
-                m_viewModel.contentBrowserOperationError = "workspace.content_browser.operation.registry_failed";
-                RebuildContentBrowserProjection(ProjectRoot(), WorkspaceNativePath(m_viewModel.contentBrowser.absoluteCurrentPath));
+                m_viewModel->contentBrowserOperationError = "workspace.content_browser.operation.registry_failed";
+                RebuildContentBrowserProjection(ProjectRoot(), WorkspaceNativePath(m_viewModel->contentBrowser.absoluteCurrentPath));
                 ReconcileContentBrowserNavigation();
                 return;
             }
             m_assetRegistry = m_mutableAssetRegistry->Snapshot();
-            m_viewModel.assetRegistryRevision = m_assetRegistry.Revision();
+            m_viewModel->assetRegistryRevision = m_assetRegistry.Revision();
         }
-        RebuildContentBrowserProjection(ProjectRoot(), WorkspaceNativePath(m_viewModel.contentBrowser.absoluteCurrentPath));
+        RebuildContentBrowserProjection(ProjectRoot(), WorkspaceNativePath(m_viewModel->contentBrowser.absoluteCurrentPath));
         ReconcileContentBrowserNavigation();
     }
 
@@ -287,13 +291,13 @@ namespace Horo::Editor {
             return;
         m_contentBrowserRefreshPending = true;
         m_contentBrowserLoadingPresented = false;
-        m_viewModel.contentBrowser.loadState = ContentBrowserLoadState::Loading;
-        m_viewModel.contentBrowserOperationError.clear();
+        m_viewModel->contentBrowser.loadState = ContentBrowserLoadState::Loading;
+        m_viewModel->contentBrowserOperationError.clear();
     }
 
     void EditorWorkspaceController::ReconcileContentBrowserNavigation() {
         const std::filesystem::path root = NormalizeAbsolute(ProjectRoot());
-        const std::filesystem::path current = NormalizeAbsolute(WorkspaceNativePath(m_viewModel.contentBrowser.absoluteCurrentPath));
+        const std::filesystem::path current = NormalizeAbsolute(WorkspaceNativePath(m_viewModel->contentBrowser.absoluteCurrentPath));
         const auto isValidHistoryEntry = [&root, &current](const std::filesystem::path &entry) {
             const std::filesystem::path normalized = NormalizeAbsolute(entry);
             return !normalized.empty() && normalized != current && IsProjectContentBrowserDirectoryTargetAllowed(root, normalized);
@@ -304,19 +308,19 @@ namespace Horo::Editor {
         std::erase_if(m_contentBrowserForwardHistory, [&isValidHistoryEntry](const std::filesystem::path &entry) {
             return !isValidHistoryEntry(entry);
         });
-        m_viewModel.contentBrowserCanNavigateBack = !m_contentBrowserBackHistory.empty();
-        m_viewModel.contentBrowserCanNavigateForward = !m_contentBrowserForwardHistory.empty();
+        m_viewModel->contentBrowserCanNavigateBack = !m_contentBrowserBackHistory.empty();
+        m_viewModel->contentBrowserCanNavigateForward = !m_contentBrowserForwardHistory.empty();
     }
 
     void EditorWorkspaceController::NavigateContentBrowser(const std::filesystem::path &absoluteDirectory, const bool recordHistory) {
         const std::filesystem::path root = NormalizeAbsolute(ProjectRoot());
         const std::filesystem::path destination = NormalizeAbsolute(absoluteDirectory);
         if (!IsProjectContentBrowserDirectoryTargetAllowed(root, destination)) {
-            m_viewModel.contentBrowserOperationError = "workspace.content_browser.operation.invalid_target";
+            m_viewModel->contentBrowserOperationError = "workspace.content_browser.operation.invalid_target";
             return;
         }
 
-        const std::filesystem::path current = NormalizeAbsolute(WorkspaceNativePath(m_viewModel.contentBrowser.absoluteCurrentPath));
+        const std::filesystem::path current = NormalizeAbsolute(WorkspaceNativePath(m_viewModel->contentBrowser.absoluteCurrentPath));
         if (destination == current)
             return;
 
@@ -327,15 +331,15 @@ namespace Horo::Editor {
             m_contentBrowserForwardHistory.clear();
         }
         RebuildContentBrowserProjection(ProjectRoot(), destination);
-        m_viewModel.contentBrowserOperationError.clear();
-        m_viewModel.contentBrowserCanNavigateBack = !m_contentBrowserBackHistory.empty();
-        m_viewModel.contentBrowserCanNavigateForward = !m_contentBrowserForwardHistory.empty();
+        m_viewModel->contentBrowserOperationError.clear();
+        m_viewModel->contentBrowserCanNavigateBack = !m_contentBrowserBackHistory.empty();
+        m_viewModel->contentBrowserCanNavigateForward = !m_contentBrowserForwardHistory.empty();
     }
 
     void EditorWorkspaceController::NavigateContentBrowserBack() {
         if (m_contentBrowserBackHistory.empty())
             return;
-        const std::filesystem::path current = NormalizeAbsolute(WorkspaceNativePath(m_viewModel.contentBrowser.absoluteCurrentPath));
+        const std::filesystem::path current = NormalizeAbsolute(WorkspaceNativePath(m_viewModel->contentBrowser.absoluteCurrentPath));
         while (!m_contentBrowserBackHistory.empty()) {
             const std::filesystem::path destination = m_contentBrowserBackHistory.back();
             m_contentBrowserBackHistory.pop_back();
@@ -347,14 +351,14 @@ namespace Horo::Editor {
             NavigateContentBrowser(destination, false);
             break;
         }
-        m_viewModel.contentBrowserCanNavigateBack = !m_contentBrowserBackHistory.empty();
-        m_viewModel.contentBrowserCanNavigateForward = !m_contentBrowserForwardHistory.empty();
+        m_viewModel->contentBrowserCanNavigateBack = !m_contentBrowserBackHistory.empty();
+        m_viewModel->contentBrowserCanNavigateForward = !m_contentBrowserForwardHistory.empty();
     }
 
     void EditorWorkspaceController::NavigateContentBrowserForward() {
         if (m_contentBrowserForwardHistory.empty())
             return;
-        const std::filesystem::path current = NormalizeAbsolute(WorkspaceNativePath(m_viewModel.contentBrowser.absoluteCurrentPath));
+        const std::filesystem::path current = NormalizeAbsolute(WorkspaceNativePath(m_viewModel->contentBrowser.absoluteCurrentPath));
         while (!m_contentBrowserForwardHistory.empty()) {
             const std::filesystem::path destination = m_contentBrowserForwardHistory.back();
             m_contentBrowserForwardHistory.pop_back();
@@ -366,33 +370,33 @@ namespace Horo::Editor {
             NavigateContentBrowser(destination, false);
             break;
         }
-        m_viewModel.contentBrowserCanNavigateBack = !m_contentBrowserBackHistory.empty();
-        m_viewModel.contentBrowserCanNavigateForward = !m_contentBrowserForwardHistory.empty();
+        m_viewModel->contentBrowserCanNavigateBack = !m_contentBrowserBackHistory.empty();
+        m_viewModel->contentBrowserCanNavigateForward = !m_contentBrowserForwardHistory.empty();
     }
 
     void EditorWorkspaceController::NavigateContentBrowserUp() {
-        const std::filesystem::path root = NormalizeAbsolute(WorkspaceNativePath(m_viewModel.contentBrowser.absoluteRootPath));
-        const std::filesystem::path current = NormalizeAbsolute(WorkspaceNativePath(m_viewModel.contentBrowser.absoluteCurrentPath));
+        const std::filesystem::path root = NormalizeAbsolute(WorkspaceNativePath(m_viewModel->contentBrowser.absoluteRootPath));
+        const std::filesystem::path current = NormalizeAbsolute(WorkspaceNativePath(m_viewModel->contentBrowser.absoluteCurrentPath));
         if (!root.empty() && current != root)
             NavigateContentBrowser(current.parent_path(), true);
     }
 
     void EditorWorkspaceController::DuplicateContentBrowserAsset(const std::filesystem::path &absolutePath) {
-        m_viewModel.contentBrowserOperationError.clear();
+        m_viewModel->contentBrowserOperationError.clear();
         static_cast<void>(CopyContentBrowserAssetTo(NormalizeAbsolute(absolutePath), NormalizeAbsolute(absolutePath).parent_path()));
     }
 
     void EditorWorkspaceController::SetContentBrowserClipboard(const std::filesystem::path &absolutePath,
                                                                const ContentBrowserClipboardMode mode) {
-        m_viewModel.contentBrowserOperationError.clear();
+        m_viewModel->contentBrowserOperationError.clear();
         const std::filesystem::path source = NormalizeAbsolute(absolutePath);
         std::error_code error;
         if (const auto status = std::filesystem::symlink_status(source, error);
-            !IsDirectContentBrowserEntry(m_viewModel.contentBrowser, source) || error || !std::filesystem::is_regular_file(status)) {
-            m_viewModel.contentBrowserOperationError = "workspace.content_browser.operation.invalid_target";
+            !IsDirectContentBrowserEntry(m_viewModel->contentBrowser, source) || error || !std::filesystem::is_regular_file(status)) {
+            m_viewModel->contentBrowserOperationError = "workspace.content_browser.operation.invalid_target";
             return;
         }
-        m_viewModel.contentBrowserClipboard = {
+        m_viewModel->contentBrowserClipboard = {
             .mode = mode,
             .absoluteSourcePath = WorkspacePathText(source),
         };
@@ -400,10 +404,10 @@ namespace Horo::Editor {
 
     void EditorWorkspaceController::PasteContentBrowserAsset(const std::filesystem::path &absoluteDirectory) {
         using enum ContentBrowserClipboardMode;
-        m_viewModel.contentBrowserOperationError.clear();
-        const ContentBrowserClipboardState clipboard = m_viewModel.contentBrowserClipboard;
+        m_viewModel->contentBrowserOperationError.clear();
+        const ContentBrowserClipboardState clipboard = m_viewModel->contentBrowserClipboard;
         if (clipboard.mode == None || clipboard.absoluteSourcePath.empty()) {
-            m_viewModel.contentBrowserOperationError = "workspace.content_browser.operation.clipboard_empty";
+            m_viewModel->contentBrowserOperationError = "workspace.content_browser.operation.clipboard_empty";
             return;
         }
 
@@ -419,10 +423,10 @@ namespace Horo::Editor {
     }
 
     void EditorWorkspaceController::TransferContentBrowserAsset(const ContentBrowserAssetTransferRequest &request) {
-        m_viewModel.contentBrowserOperationError.clear();
+        m_viewModel->contentBrowserOperationError.clear();
         if (!std::filesystem::path{request.absoluteSourcePath}.is_absolute() ||
             !std::filesystem::path{request.absoluteDestinationDirectory}.is_absolute()) {
-            m_viewModel.contentBrowserOperationError = "workspace.content_browser.operation.invalid_target";
+            m_viewModel->contentBrowserOperationError = "workspace.content_browser.operation.invalid_target";
             return;
         }
         const std::filesystem::path source = NormalizeAbsolute(WorkspaceNativePath(request.absoluteSourcePath));
@@ -437,24 +441,24 @@ namespace Horo::Editor {
                                                                const std::string_view name) {
         LOG_INFO("editor.asset_actions", "Create folder requested: directory='%s' name='%s'", WorkspacePathText(absoluteDirectory).c_str(),
                  std::string{name}.c_str());
-        m_viewModel.contentBrowserOperationError.clear();
+        m_viewModel->contentBrowserOperationError.clear();
         if (m_mutations == nullptr || m_durableFiles == nullptr) {
-            m_viewModel.contentBrowserOperationError = "workspace.content_browser.operation.unavailable";
+            m_viewModel->contentBrowserOperationError = "workspace.content_browser.operation.unavailable";
             return;
         }
         const std::filesystem::path directory = NormalizeAbsolute(absoluteDirectory);
         if (!IsPortableEntryName(name)) {
-            m_viewModel.contentBrowserOperationError = "workspace.content_browser.operation.invalid_name";
+            m_viewModel->contentBrowserOperationError = "workspace.content_browser.operation.invalid_name";
             return;
         }
         const std::filesystem::path requestedName = WorkspaceNativePath(name);
-        if (!IsContentBrowserDirectoryTargetAllowed(WorkspaceNativePath(m_viewModel.contentBrowser.absoluteRootPath), directory) ||
+        if (!IsContentBrowserDirectoryTargetAllowed(WorkspaceNativePath(m_viewModel->contentBrowser.absoluteRootPath), directory) ||
             requestedName != requestedName.filename()) {
-            m_viewModel.contentBrowserOperationError = "workspace.content_browser.operation.invalid_name";
+            m_viewModel->contentBrowserOperationError = "workspace.content_browser.operation.invalid_name";
             return;
         }
         if (DirectoryContainsPortableName(directory, name)) {
-            m_viewModel.contentBrowserOperationError = "workspace.content_browser.operation.name_exists";
+            m_viewModel->contentBrowserOperationError = "workspace.content_browser.operation.name_exists";
             return;
         }
 
@@ -464,13 +468,13 @@ namespace Horo::Editor {
                 .operationId = "content-browser-create-folder",
             });
             lease.HasError()) {
-            m_viewModel.contentBrowserOperationError = "workspace.content_browser.operation.busy";
+            m_viewModel->contentBrowserOperationError = "workspace.content_browser.operation.busy";
             return;
         } else {
             if (std::error_code error; !std::filesystem::create_directory(directory / requestedName, error) || error) {
                 LOG_ERROR("editor.asset_actions", "Create folder failed: path='%s' error='%s'",
                           WorkspacePathText(directory / requestedName).c_str(), error.message().c_str());
-                m_viewModel.contentBrowserOperationError = "workspace.content_browser.operation.create_folder_failed";
+                m_viewModel->contentBrowserOperationError = "workspace.content_browser.operation.create_folder_failed";
                 return;
             }
             static_cast<void>(m_durableFiles->SyncDirectory(directory));

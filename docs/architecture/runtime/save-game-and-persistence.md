@@ -1474,9 +1474,11 @@ expected catalog revisions; it never loads/deletes by label, timestamp or row in
 `SaveManagerProjection` is the read-only presentation boundary over a published
 `SaveSlotIndex`, the active namespace binding, host-provided opaque profile summaries,
 generation-specific compatibility/integrity assessments, operation progress, and
-typed diagnostic categories. It is provided by `HoroEngine::SaveInteraction`,
-which also owns manual save, quick save and load command admission. Consumers
-link that target with the existing header paths. The producer deep-copies bounded
+typed diagnostic categories. Presentation consumers link
+`HoroEngine::SaveManagerProjection`. The catalog models and namespace binding
+are provided by `HoroEngine::SaveCatalog`. `HoroEngine::SaveInteraction`
+continues to expose the projection and owns manual save, quick save and load
+command admission. The producer deep-copies bounded
 values into a shared const publication before an editor, runtime UI, CLI, or test
 adapter can retain it.
 The projection never retains archive bytes, storage providers, account handles,
@@ -1487,7 +1489,7 @@ for any changed row, assessment, operation or diagnostic, even when the catalog 
 does not change.
 
 Runtime owns the command error descriptors shared by diagnostics and gameplay
-checkpoints.
+checkpoints. The catalog owns validation errors for its detached values.
 
 Queries use stable slot-identity order, bounded exact-byte filters and pages. A
 continuation cursor binds the exact namespace/binding/catalog/publication revisions

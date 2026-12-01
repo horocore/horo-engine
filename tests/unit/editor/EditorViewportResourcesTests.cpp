@@ -20,6 +20,7 @@
 #include "EditorCommandMcpSession.h"
 #include "Horo/Mcp/McpInProcessAdapter.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #endif
 
 namespace {

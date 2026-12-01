@@ -2,6 +2,7 @@
 
 /** @file ContentBrowserProjection.h @brief Value snapshots and filtering for the Content Browser. */
 
+#include "Horo/Assets/AssetImportReason.h"
 #include "Horo/Assets/AssetPreview.h"
 
 #include <cstddef>
@@ -10,10 +11,6 @@
 #include <string>
 #include <string_view>
 #include <vector>
-
-namespace Horo::Assets {
-    enum class AssetImportReason : std::uint8_t;
-}  // namespace Horo::Assets
 
 namespace Horo::Editor {
     /** @brief Kind of one item displayed in the current Content Browser directory. */

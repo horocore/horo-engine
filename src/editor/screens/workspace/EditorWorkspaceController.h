@@ -11,22 +11,23 @@
 #include "Horo/Cinematic/CameraCutRuntime.h"
 #include "Horo/Editor/AgentSceneSelectionSnapshot.h"
 #include "Horo/Editor/AudioComponentPreview.h"
+#include "Horo/Editor/BlackboardSchemaDocument.h"
 #include "Horo/Editor/CollisionProjectSettingsSession.h"
 #include "Horo/Editor/EditorDataBus.h"
 #include "Horo/Editor/EditorEngineEventBridge.h"
 #include "Horo/Editor/NavigationProjectSettingsSession.h"
 #include "Horo/Editor/NotificationService.h"
+#include "Horo/Editor/PartitionedWorldWorkspace.h"
 #include "Horo/Editor/PCGGraphDocumentService.h"
 #include "Horo/Editor/PrefabProjectSettingsSession.h"
 #include "Horo/Editor/SourceFileOpenService.h"
 #include "Horo/Editor/SemanticDocumentHistory.h"
-#include "Horo/Editor/UiCanvasDocument.h"
 #include "Horo/Editor/UiInspectorResources.h"
 #include "Horo/Editor/WorldStreamingPreviewRuntime.h"
 #include "Horo/Foundation/Sha256.h"
 #include "ai/queries/preview/EnvironmentQueryPreviewNavigation.h"
 #include "editor/document/EditorAssetMeshCache.h"
-#include "editor/document/EditorViewportSceneExtractor.h"
+#include "editor/document/EditorViewportSceneSnapshot.h"
 #include "editor/core/document/SceneDocument.h"
 #include "editor/core/document/SceneDocumentComparison.h"
 #include "editor/core/document/SceneDocumentPersistence.h"
@@ -39,20 +40,24 @@
 #include "editor/project_model/EditorViewportModel.h"
 #include "editor/project_model/EditorWorldSelection.h"
 #include "editor/renderer/xr/EditorXrSceneGeometry.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
-#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/ai/decisions/DecisionGraphDocumentHistory.h"
+#include "editor/screens/workspace/ai/queries/EnvironmentQueryDocumentFence.h"
 #include "editor/screens/workspace/ai/queries/EnvironmentQueryWorkspaceSource.h"
+#include "editor/screens/workspace/assets/AssetSceneDrop.h"
 #include "editor/screens/workspace/assets/AssetViewportPlacement.h"
+#include "editor/screens/workspace/extensions/InspectorProviderApproval.h"
 #include "editor/screens/workspace/pcg/PCGPreviewWorkspace.h"
+#include "editor/screens/workspace/pcg/PCGWorkspaceTypes.h"
 #include "editor/screens/workspace/prefab/assets/PrefabApplyTransaction.h"
 #include "editor/screens/workspace/prefab/document/PrefabDocumentSession.h"
 #include "editor/screens/workspace/prefab/hierarchy/PrefabHierarchySources.h"
+#include "editor/screens/workspace/source/SourceLanguageIntents.h"
 #include "editor/source_editor/SourceReviewApplication.h"
 #include "inspection/EditorDebugCapture.h"
 #include "screen/EditorWorkspaceHostServices.h"
 #include "terrain/assets/TerrainAssetCreation.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -73,6 +78,7 @@ namespace Horo {
 }
 
 namespace Horo::Extensions {
+    struct EditorInspectorContribution;
     class EditorInspectorHost;
 }
 
@@ -81,6 +87,7 @@ namespace Horo::Platform {
 }
 
 namespace Horo::Application {
+    struct BlackboardUsageReview;
     class GameplayBuildService;
     class GameplayTestService;
     struct ProjectAssetImportReceipt;
@@ -113,10 +120,51 @@ namespace Horo::Editor {
     struct AgentSceneLightUpdate;
     struct EditorBuildCommandEndpoint;
     struct EditorTestCommandEndpoint;
+    struct BehaviorTreeEditRequest;
+    struct BlackboardCreationRequest;
+    struct BlackboardWorkspaceDocument;
+    struct BlackboardWorkspaceRequest;
     struct CapturedDecisionExternal;
+    struct ColliderEditTarget;
+    struct ColliderViewportRequest;
+    struct ContentBrowserAssetTransferRequest;
+    enum class ContentBrowserClipboardMode : std::uint8_t;
+    struct CreateGameplayBehaviorRequest;
+    struct DecisionDiagnosticKeyRequest;
+    enum class DecisionExternalAction : std::uint8_t;
+    struct DecisionExternalRequest;
+    struct DecisionGraphWorkspaceDocument;
+    struct DiagnosticSourceRequest;
+    struct EditorWorkspaceViewCommandData;
+    struct EditorWorkspaceViewModel;
+    struct EnvironmentQueryCreationRequest;
+    struct EnvironmentQueryEditRequest;
+    struct EnvironmentQueryPreviewRequest;
     struct EnvironmentQueryPreviewPhysics;
+    struct EnvironmentQueryPreviewScene;
+    struct InspectorExtensionEdit;
+    struct NavigationInspectorRequest;
+    struct PlayDecisionGraphNavigationRequest;
+    struct PlayDecisionNavigationRequest;
+    struct PrefabApplyRecoveryCandidate;
+    struct PrefabCreationIntent;
+    struct PrefabCreationOutcome;
+    struct PrefabHierarchyCommand;
+    struct PrefabHierarchyEntry;
+    struct SourceCodeActionIntent;
+    struct StateMachineCreationRequest;
+    struct TaskDecisionCreationRequest;
+    class UiCanvasDocument;
+    struct UiCanvasDocumentStateId;
+    struct UiCanvasRecoveryCheckpoint;
+    struct UiCanvasWorkspaceDocument;
+    enum class WorkspaceDockArea;
+    struct WorldLayerIntent;
 
+    class TerrainDocumentHost;
     struct TerrainDocumentView;
+    struct TerrainToolCommand;
+    struct TerrainToolSelection;
     class IEditorPlayXrHost;
     class ILocalizationService;
     struct EditorViewportPickResult;
@@ -223,10 +271,7 @@ namespace Horo::Editor {
         void SelectMountedWorldPlay(bool selected) noexcept;
 
         /** @brief Selects the actual application XR host; null preserves authored-camera desktop Play. */
-        void SelectXrPlayHost(IEditorPlayXrHost *host) noexcept {
-            m_selectedXrPlayHost = host;
-            m_viewModel.playViewSource = host ? EditorPlayViewSource::SelectedXr : EditorPlayViewSource::AuthoredCamera;
-        }
+        void SelectXrPlayHost(IEditorPlayXrHost *host) noexcept;
 
         EditorWorkspaceController(const std::filesystem::path &projectRoot, Runtime::RuntimeSceneService &runtimeScene,
                                   const Assets::AssetRegistrySnapshot &assetRegistry = {},
@@ -347,9 +392,8 @@ namespace Horo::Editor {
         [[nodiscard]] Result<void> OpenWorldCompositionSource(std::string_view relativePath,
                                                               std::optional<WorldDocumentFence> expected = std::nullopt);
 
-        [[nodiscard]] const EditorWorkspaceViewModel &ViewModel() const noexcept {
-            return m_viewModel;
-        }
+        /** @brief Borrows the current presentation projection for the lifetime of this workspace. */
+        [[nodiscard]] const EditorWorkspaceViewModel &ViewModel() const noexcept;
 
         /** @brief Captures the ordinary Scene selection and its revocable lifetime on the owner lane.
          * @param purpose The immersive Play workflow may capture an empty selection in the active Play scene.
@@ -673,10 +717,10 @@ namespace Horo::Editor {
         void SetPlayDecisionInspectorVisibility(std::optional<AI::AgentHandle> agent);
         void UpdateFps(float fps);
 
+        /** @brief Whether the active document identity belongs to an open Decision graph. */
+        [[nodiscard]] bool HasActiveDecisionGraphDocument() const noexcept;
         /** @brief Sets only the read-only package execution evidence accompanying the Decision catalog. */
-        void SetDecisionPackageActivationTrustRequired(bool required) noexcept {
-            m_viewModel.decisionPackageActivationTrustRequired = required;
-        }
+        void SetDecisionPackageActivationTrustRequired(bool required) noexcept;
 
         /** @brief Projects an exact package catalog while the application owns its live activation.
          * @param source Owner-lane reacquisition callback, or empty to detach package declarations. */
@@ -1163,7 +1207,7 @@ namespace Horo::Editor {
         std::optional<SceneFileFingerprint> m_sceneFingerprint;
         std::optional<Error> m_initializationError;
         std::unique_ptr<SceneFileWatchService> m_sceneFileWatch;
-        EditorWorkspaceViewModel m_viewModel;
+        std::unique_ptr<EditorWorkspaceViewModel> m_viewModel;
         std::optional<CancellationSource> m_agentSceneSelectionLifetime;
         std::optional<CancellationSource> m_agentViewportLifetime;
         std::uint64_t m_agentViewportRevision{};
@@ -1439,10 +1483,6 @@ namespace Horo::Editor {
         void DockWorkspacePanel(const EditorWorkspaceViewCommandData &cmd);
         void ResizeWorkspacePanel(const EditorWorkspaceViewCommandData &cmd);
         [[nodiscard]] bool IsPanelActive(std::string_view panelId) const;
-        void RemovePanelFromDock(std::string_view panelId, WorkspaceDockArea area);
-        void ActivateBottomPanel(const EditorWorkspaceViewCommandData &cmd, std::vector<std::string> &displacedPanelIds);
-        void ActivatePanelDock(WorkspaceDockArea area, const EditorWorkspaceViewCommandData &cmd,
-                               std::vector<std::string> &displacedPanelIds);
         void SyncPanelHost(WorkspaceDockArea area, std::string_view panelId);
         void PublishPanelActivation(WorkspaceDockArea area, std::string_view panelId, bool panelWasActive,
                                     const std::vector<std::string> &displacedPanelIds);

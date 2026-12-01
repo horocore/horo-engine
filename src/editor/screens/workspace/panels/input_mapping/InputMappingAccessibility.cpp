@@ -1,7 +1,10 @@
+#include "InputMappingAccessibility.h"
+
 #include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Runtime/InputAccessibility.h"
-#include "editor/screens/workspace/panels/input_mapping/InputMappingPanel.h"
+#include "InputMappingBindings.h"
+#include "InputMappingIdentity.h"
 
 #include <algorithm>
 #include <charconv>
@@ -77,12 +80,6 @@ namespace Horo::Editor {
             return microseconds <= 60000000 ? std::optional{microseconds} : std::nullopt;
         }
 
-        /** @brief Borrows the current effective binding inventory from the existing profile authority. */
-        const std::vector<Input::InputBinding> &EffectiveBindings(const Input::ActionDescriptor &action,
-                                                                  const Input::InputBindingProfile &profile) noexcept {
-            const auto overrideValue = std::ranges::find(profile.overrides, action.id, &Input::BindingOverride::action);
-            return overrideValue == profile.overrides.end() ? action.defaultBindings : overrideValue->bindings;
-        }
     }  // namespace
 
     /** @copydoc BindingAccessibilityEditorDraft::FromPolicy */
@@ -118,7 +115,7 @@ namespace Horo::Editor {
         const auto descriptor = std::ranges::find(actions, action, &Input::ActionDescriptor::id);
         if (descriptor == actions.end() || descriptor->valueType != Input::ActionValueType::Digital)
             return Result<void>::Failure(MakeError(StaleBindingDraft));
-        const auto &bindings = EffectiveBindings(*descriptor, router.Profile());
+        const auto &bindings = EffectiveInputBindings(*descriptor, router.Profile());
         if (bindingIndex >= bindings.size() || bindings[bindingIndex] != expected)
             return Result<void>::Failure(MakeError(StaleBindingDraft));
         auto policy = draft.Evaluate();
@@ -138,7 +135,7 @@ namespace Horo::Editor {
     BindingAccessibilityDraftCommand DrawBindingAccessibilityDraft(BindingAccessibilityEditorDraft &draft,
                                                                    const EditorGuiContext &context) {
         const auto text = [&](const std::string_view key) -> const std::string & {
-            return InputMappingPanel::kTextScope.Text(context.localization, key);
+            return kInputMappingTextScope.Text(context.localization, key);
         };
         ImGui::Separator();
         ImGui::TextWrapped("%s", text("accessibility.title").c_str());
@@ -171,36 +168,4 @@ namespace Horo::Editor {
         return BindingAccessibilityDraftCommand::None;
     }
 
-    /** @copydoc InputMappingPanel::DrawAccessibilityControls */
-    void InputMappingPanel::DrawAccessibilityControls(const Input::ActionDescriptor &action, const EditorGuiContext &context) {
-        if (!accessibilityAction_ || *accessibilityAction_ != action.id || action.valueType != Input::ActionValueType::Digital) {
-            accessibilityAction_.reset();
-            return;
-        }
-        const auto &bindings = EffectiveBindings(action, router_->Profile());
-        if (router_->RoutingState({}).configurationRevision != accessibilityConfigurationRevision_ ||
-            accessibilityBinding_ >= bindings.size() || bindings[accessibilityBinding_] != accessibilityBaseline_) {
-            accessibilityAction_.reset();
-            ImGui::TextWrapped("%s", LocalizedText(context.localization, "accessibility.stale").c_str());
-            return;
-        }
-        ImGui::PushID(action.id.Value().c_str());
-        ImGui::PushID(static_cast<int>(accessibilityBinding_));
-        const auto command = DrawBindingAccessibilityDraft(accessibilityDraft_, context);
-        ImGui::PopID();
-        ImGui::PopID();
-        if (command == BindingAccessibilityDraftCommand::Cancel) {
-            accessibilityAction_.reset();
-        } else if (command == BindingAccessibilityDraftCommand::Apply) {
-            const auto result =
-                ApplyBindingAccessibilityDraft(*router_, action.id, accessibilityBinding_, accessibilityConfigurationRevision_,
-                                               accessibilityBaseline_, accessibilityDraft_);
-            if (result.HasError()) {
-                statusMessage_ = result.ErrorValue().message;
-            } else {
-                accessibilityAction_.reset();
-                statusMessage_ = LocalizedText(context.localization, "accessibility.applied");
-            }
-        }
-    }
 }  // namespace Horo::Editor

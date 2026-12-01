@@ -2,11 +2,11 @@
 #include "editor/screens/workspace/commands/WorkspaceAiDocumentCommands.h"
 
 #include "editor/input/WorkspaceHistoryShortcut.h"
+#include "editor/input/WorkspaceSceneShortcut.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/ai/blackboard/BlackboardWorkspaceDocument.h"
 
 #include <algorithm>
-#include <array>
-#include <utility>
 
 namespace Horo::Editor {
     namespace {
@@ -30,34 +30,25 @@ namespace Horo::Editor {
         /** @brief Runs scene shortcuts only after the workspace's application/text/popup priority has admitted them. */
         void RouteSceneInput(Input::InputRouter &router, const Input::InputContextToken &context, const EditorWorkspaceViewModel &model,
                              EditorWorkspaceViewCommandData &command, const bool activePCGDocument) {
-            const auto pressed = [&](const char *id) {
-                return router.ReadAction(context, Input::ActionId{id}).pressed;
-            };
-            if (activePCGDocument) {
-                if (pressed(kActionDelete))
-                    command.command = EditorWorkspaceViewCommand::DeleteSelectedObjects;
+            auto target = model.primarySelection ? WorkspaceSceneShortcutTarget::ObjectSelection : WorkspaceSceneShortcutTarget::Viewport;
+            if (activePCGDocument)
+                target = WorkspaceSceneShortcutTarget::PCGGraph;
+            const auto shortcut = ReadWorkspaceSceneShortcut(router, context, target);
+            if (const auto *tool = std::get_if<EditorTransformTool>(&shortcut)) {
+                command.command = EditorWorkspaceViewCommand::ChangeTransformTool;
+                command.transformToolPayload = *tool;
                 return;
             }
-            constexpr std::array tools{std::pair{kActionToolSelect, EditorTransformTool::Select},
-                                       std::pair{kActionToolMove, EditorTransformTool::Move},
-                                       std::pair{kActionToolRotate, EditorTransformTool::Rotate},
-                                       std::pair{kActionToolScale, EditorTransformTool::Scale}};
-            for (const auto &[action, tool] : tools) {
-                if (pressed(action)) {
-                    command.command = EditorWorkspaceViewCommand::ChangeTransformTool;
-                    command.transformToolPayload = tool;
-                    return;
-                }
-            }
-            if (!model.primarySelection)
+            const auto *selection = std::get_if<WorkspaceSelectionShortcut>(&shortcut);
+            if (!selection)
                 return;
-            if (pressed(kActionDuplicate)) {
-                command.command = EditorWorkspaceViewCommand::DuplicateObject;
-                command.objectPayload = model.primarySelection;
-            } else if (pressed(kActionDelete)) {
-                command.command = EditorWorkspaceViewCommand::DeleteObject;
-                command.objectPayload = model.primarySelection;
+            if (*selection == WorkspaceSelectionShortcut::DeleteGraphSelection) {
+                command.command = EditorWorkspaceViewCommand::DeleteSelectedObjects;
+                return;
             }
+            command.command = *selection == WorkspaceSelectionShortcut::DuplicateObject ? EditorWorkspaceViewCommand::DuplicateObject
+                                                                                        : EditorWorkspaceViewCommand::DeleteObject;
+            command.objectPayload = model.primarySelection;
         }
     }  // namespace
 

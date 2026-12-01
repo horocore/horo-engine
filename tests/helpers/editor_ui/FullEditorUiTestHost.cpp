@@ -2,6 +2,7 @@
 
 #include "Horo/AI/EnvironmentQueryGenerators.h"
 #include "Horo/Application/GameplayBuildService.h"
+#include "Horo/Application/PlatformServicesAuthoring.h"
 #include "Horo/Application/ProjectCompatibility.h"
 #include "Horo/Application/ProjectSurfaceSettings.h"
 #include "Horo/Assets/AssetRegistry.h"
@@ -32,14 +33,18 @@
 #include "Horo/Platform/NativeProjectReadFiles.h"
 #include "Horo/Platform/SecureRandom.h"
 #include "Horo/Runtime/Scene/RuntimeScene.h"
-#include "editor/document/EditorViewportSceneExtractor.h"
+#include "editor/document/EditorViewportSceneSnapshot.h"
 #include "editor/input/EditorInputActions.h"
 #include "editor/project_model/RendererAvailability.h"
 #include "editor/renderer/EditorViewportRenderer.h"
+#include "editor/screens/GuiScreenHostGameplayRetirement.h"
+#include "editor/screens/GuiScreenHostXrSetup.h"
+#include "project/PlatformServicesMigrationFixture.h"
 
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstddef>
 #include <cstdlib>
 #include <fstream>
 #include <imgui.h>
@@ -153,11 +158,12 @@ namespace Horo::Tests {
                                           {"settings",
                                            {{"renderBackend", surface.RendererName() == "metal" ? "metal" : "opengl"},
                                             {"defaultScene", "assets/scenes/main.horo"}}}};
-            std::ofstream metadata(projectRoot / ".horo/project.json", std::ios::binary);
-            metadata << document.dump(2) << '\n';
-            metadata.close();
-            if (!metadata)
-                throw std::runtime_error("Unable to write recent-project E2E metadata.");
+            PlatformServices::PlatformServicesIdSalt salt;
+            salt.bytes.front() = std::byte{1};
+            const auto initial = Application::PreparePlatformServicesInitialDocuments(document.dump(2), salt);
+            if (initial.HasError())
+                throw std::runtime_error("Unable to prepare recent-project E2E platform sources.");
+            PlatformMigration::WriteInitialDocuments(projectRoot, initial.Value());
             WriteEmptySceneFixture(projectRoot / "assets/scenes/main.horo");
             Application::ProjectSurfaceSettingsInput surfaceInput;
             surfaceInput.projectId = "recent-project-e2e";
@@ -221,7 +227,10 @@ namespace Horo::Tests {
                                                                                               .inputRouter = input,
                                                                                               .rendererAvailability = rendererAvailability,
                                                                                               .screenRegistry = std::move(screens),
-                                                                                              .workspacePanelRegistry = std::move(panels)});
+                                                                                              .workspacePanelRegistry = std::move(panels),
+                                                                                              .retirement = &screenRetirement,
+                                                                                              .createXrSetupModal =
+                                                                                                  Editor::CreateGuiScreenHostXrSetupModal});
             screenHost->Services().Register<Editor::IEditorViewportRenderer>(viewportRenderer);
             screenHost->Services().Register<Editor::EditorViewportSceneState>(viewportScene);
             screenHost->Services().Register<Runtime::RuntimeSceneService>(runtimeScene);
@@ -307,6 +316,7 @@ namespace Horo::Tests {
         Editor::EditorSettingsSnapshot settingsSnapshot;
         Editor::EditorGuiContext gui;
         Editor::WorkspaceReadSourceFactory workspaceReadSources{CaptureNativeWorkspaceSources};
+        Editor::GuiScreenHostGameplayRetirement screenRetirement;
         std::unique_ptr<Editor::GuiScreenHost> screenHost;
         std::vector<Editor::GuiRouteKind> drawnRoutes;
         std::optional<Editor::EditorMenuInvocation> pendingMenuInvocation;

@@ -9,10 +9,6 @@
 #include <cstdint>
 #include <vector>
 
-namespace Horo::Runtime {
-    class RuntimeSceneDefinition;
-}
-
 namespace Horo::Editor {
     struct EditorAssetMeshView;
     struct EditorViewportSceneSnapshot;
@@ -53,13 +49,6 @@ namespace Horo::Editor {
         std::vector<EditorViewportInstance> instances;
         Math::Aabb bounds{{-0.5F, -0.5F, -0.5F}, {0.5F, 0.5F, 0.5F}};
     };
-
-    /** @brief Extracts prefab geometry without activation or document mutation.
-     * @param definition Canonical detached Scene conversion with identity placement. @param meshes Bounded owner cache.
-     * @return Complete geometry with exact composed bounds, or typed failure; non-renderable prefabs use the unit placement marker.
-     */
-    [[nodiscard]] Result<PrefabDropGeometry> PreparePrefabDropGeometry(const Runtime::RuntimeSceneDefinition &definition,
-                                                                       Runtime::PrimitiveMeshCache &meshes);
 
     /** @brief Appends non-pickable prefab ghosts through the same placement transform used by the final command.
      * @param scene Owner snapshot. @param geometry Complete pinned geometry. @param placement World-space placement.

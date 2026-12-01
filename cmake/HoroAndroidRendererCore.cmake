@@ -10,17 +10,17 @@ function(horo_add_android_foundation_core)
     set(source_root "${PROJECT_SOURCE_DIR}/src")
 
     set(core_sources ${HORO_FOUNDATION_CORE_SOURCES})
+    # The package qualification already compiles the UTF-8 collector helper.
+    list(REMOVE_ITEM core_sources "foundation/text/Utf8.cpp")
     list(TRANSFORM core_sources PREPEND "${source_root}/")
-    add_library(HoroFoundationCore STATIC ${core_sources})
-    target_compile_features(HoroFoundationCore PUBLIC cxx_std_20)
+    target_sources(HoroFoundationCore PRIVATE ${core_sources})
     target_compile_definitions(HoroFoundationCore PUBLIC HORO_ENABLE_TELEMETRY=0)
 
-    # The input-only qualification already owns Utf8.cpp.
-    foreach(source IN LISTS HORO_FOUNDATION_HOST_SOURCES)
-        if(NOT source STREQUAL "foundation/text/Utf8.cpp")
-            target_sources(HoroFoundation PRIVATE "${source_root}/${source}")
-        endif()
-    endforeach()
+    set(host_sources ${HORO_FOUNDATION_HOST_SOURCES})
+    list(TRANSFORM host_sources PREPEND "${source_root}/")
+    add_library(HoroFoundation STATIC ${host_sources})
+    add_library(HoroEngine::Foundation ALIAS HoroFoundation)
+    target_link_libraries(HoroFoundation PUBLIC HoroEngine::FoundationCore)
     foreach(target IN ITEMS HoroFoundationCore HoroFoundation)
         target_include_directories(${target} PRIVATE
             "$<TARGET_PROPERTY:nlohmann_json::nlohmann_json,INTERFACE_INCLUDE_DIRECTORIES>")

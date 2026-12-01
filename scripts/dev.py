@@ -26,6 +26,7 @@ import re
 import shlex
 import shutil
 import signal
+import stat
 import struct
 import subprocess
 import sys
@@ -2548,6 +2549,8 @@ _BUILD_PROFILE_MANIFEST = REPOSITORY_ROOT / "cmake" / "isolated-build-profiles.j
 _ISOLATED_BUILD_PROFILES = json.loads(_BUILD_PROFILE_MANIFEST.read_text(encoding="utf-8"))
 _MODULE_BUILDS = {profile["name"]: (profile["flag"], profile["target"])
                   for profile in _ISOLATED_BUILD_PROFILES if "target" in profile}
+_MODULE_IMPACT_OWNERS = {profile["name"]: frozenset((profile["target"], *profile.get("impact_owners", ())))
+                         for profile in _ISOLATED_BUILD_PROFILES if "target" in profile}
 _ISOLATED_BUILD_FLAGS = tuple(profile["flag"] for profile in _ISOLATED_BUILD_PROFILES)
 _CONFIGURE_BOOLEAN_OPTIONS = {
     "BUILD_TESTING", "CMAKE_DISABLE_PRECOMPILE_HEADERS", "HORO_BUILD_EDITOR_GUI",
@@ -2633,9 +2636,17 @@ def _configured_ninja(cache: Mapping[str, str], *, single_config: bool = False) 
     return ninja
 
 
-def _ninja_dependency_lines(directory: Path, ninja: Path, targets: Sequence[str] = ()) -> Iterator[str]:
+def _ninja_log_tool_arguments(ninja: Path, tool: str, manifest: Path | None) -> list[str]:
+    arguments = [str(ninja)]
+    if manifest:
+        arguments.extend(("-n", "-f", str(manifest)))
+    return [*arguments, "-t", tool]
+
+
+def _ninja_dependency_lines(directory: Path, ninja: Path, targets: Sequence[str] = (),
+                            manifest: Path | None = None) -> Iterator[str]:
     """Read Ninja's compiler dependency log without buffering the whole checkout."""
-    command = [str(ninja), "-t", "deps"]
+    command = _ninja_log_tool_arguments(ninja, "deps", manifest)
     batches = _ninja_target_batches(command, targets, portable_limit=True)
     batch = next(batches, [])
     # Ninja loads the log for each invocation. Stream it once for large selections.
@@ -2714,11 +2725,12 @@ def _ninja_query_compile_outputs(stdout: str) -> dict[str, set[str]]:
     return outputs
 
 
-def _query_ninja_compile_outputs(directory: Path, ninja: Path, sources: Mapping[Path, Path]) -> dict[Path, list[str]]:
+def _query_ninja_compile_outputs(directory: Path, ninja: Path, sources: Mapping[Path, Path],
+                                 manifest: Path | None = None) -> dict[Path, list[str]]:
     """Query translation units together, preserving per-source ownership and failing on incomplete batches."""
     native_sources = {source.as_posix(): supplied for supplied, source in sources.items()}
     resolved: dict[str, list[str]] = {}
-    command = [str(ninja), "-t", "query"]
+    command = _ninja_log_tool_arguments(ninja, "query", manifest)
     for batch in _ninja_target_batches(command, list(native_sources)):
         result = subprocess.run([*command, *batch], cwd=directory, capture_output=True, encoding="utf-8", errors="replace", check=False)
         queried = _ninja_query_compile_outputs(result.stdout)
@@ -2985,6 +2997,77 @@ def run_build_graph(build_directory: Path, targets: Sequence[str], *, dot: bool 
 _NINJA_IMPACT_NODE = re.compile(r'^"([^"]+)" \[label="([^"]+)"(, shape=ellipse)?\]$')
 _NINJA_IMPACT_EDGE = re.compile(r'^"([^"]+)" -> "([^"]+)"(?: \[(?:label=" ([^"]+)"|.*)\])?$')
 _NINJA_IMPACT_LINK_RULE = re.compile(r"(?:C|CXX|OBJC|OBJCXX)_(EXECUTABLE|SHARED_LIBRARY|MODULE_LIBRARY)_LINKER__(.+)")
+_IMPACT_GRAPH_FILES = ("CMakeCache.txt", "build.ninja", "CMakeFiles/rules.ninja")
+_FORWARDED_HEADER_INVENTORY = "target-includes/forwarded-headers.txt"
+_NINJA_LOG_FILES = (".ninja_deps", ".ninja_log")
+
+
+def _impact_file_signature(path: Path) -> tuple[int, int, int, int, int] | None:
+    try:
+        info = path.stat()
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError(f"configured graph snapshot input is not a regular file: {path}")
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+@dataclass
+class _ImpactSnapshot:
+    signatures: dict[Path, tuple[int, int, int, int, int] | None] = field(default_factory=dict)
+
+    def watch(self, directory: Path, files: Sequence[str] = (*_IMPACT_GRAPH_FILES, _FORWARDED_HEADER_INVENTORY)) -> None:
+        for name in files:
+            path = directory / name
+            if path not in self.signatures:
+                self.signatures[path] = _impact_file_signature(path)
+
+    def require_graph(self, directory: Path) -> None:
+        self.watch(directory)
+        if not all(self.signatures[directory / name] is not None for name in _IMPACT_GRAPH_FILES):
+            raise ValueError(f"no configured Ninja graph snapshot in {directory}. Retry after the active build")
+
+    def verify(self) -> None:
+        for path, signature in self.signatures.items():
+            if _impact_file_signature(path) != signature:
+                raise ValueError(f"{path} changed while reading the configured graph snapshot. Retry after the active build")
+
+
+@contextlib.contextmanager
+def _impact_lease(*, executing: bool) -> Iterator[_ImpactSnapshot | None]:
+    with contextlib.ExitStack() as stack:
+        try:
+            stack.enter_context(heavy_build_lock(REPOSITORY_ROOT, blocking=executing))
+        except BlockingIOError:
+            if executing:
+                raise
+            print("Build lease is busy. Reading a configured graph snapshot.", file=sys.stderr)
+            yield _ImpactSnapshot()
+        else:
+            yield None
+
+
+@contextlib.contextmanager
+def _impact_snapshot_manifest(directory: Path, *, include_logs: bool) -> Iterator[Path]:
+    # Ninja can repair even a log read by `-t query` or `-t deps`. Redirect
+    # those tools to private files while keeping the real cwd for path lookup.
+    with tempfile.TemporaryDirectory(prefix="horo-impact-snapshot-") as temporary:
+        scratch = Path(temporary).resolve()
+        manifest = scratch / "snapshot.ninja"
+        builddir = scratch.as_posix().replace("$", "$$")
+        if "\n" in builddir or "\r" in builddir:
+            raise ValueError("Ninja cannot use this temporary directory for the configured graph snapshot")
+        manifest.write_text(f"include build.ninja\nbuilddir = {builddir}\n", encoding="utf-8")
+        if include_logs:
+            for name in _NINJA_LOG_FILES:
+                try:
+                    shutil.copyfile(directory / name, scratch / name)
+                except FileNotFoundError:
+                    pass
+        logs = [_impact_file_signature(scratch / name) for name in _NINJA_LOG_FILES]
+        yield manifest
+        if [_impact_file_signature(scratch / name) for name in _NINJA_LOG_FILES] != logs:
+            raise ValueError("Ninja changed the private logs while reading compiler records. Retry after the active build")
 
 
 def _parse_ninja_impact_graph(graph: str) -> tuple[dict[str, str], dict[str, str], dict[str, list[str]]]:
@@ -3172,7 +3255,8 @@ def _impact_pch_consumers(graph: str, selected: set[str], pch_side_outputs: Sequ
 
 def _impact_header_outputs(directory: Path, ninja: Path, graph: str,
                            supplied_headers: Sequence[Path], *, target_scoped: bool = False,
-                           selected_sources: Iterable[str] = ()) -> dict[Path, set[str]]:
+                           selected_sources: Iterable[str] = (),
+                           snapshot_manifest: Path | None = None) -> dict[Path, set[str]]:
     """Select header consumers when complete records establish coverage outside the build selection."""
     canonical_paths: dict[Path | str, str] = {}
 
@@ -3224,7 +3308,7 @@ def _impact_header_outputs(directory: Path, ninja: Path, graph: str,
         manifest_times = [timestamp(str(path)) for path in manifests]
         configured_at = max(manifest_times)
         dependency_targets = list(inputs) if target_scoped else []
-        for line in _ninja_dependency_lines(directory, ninja, dependency_targets):
+        for line in _ninja_dependency_lines(directory, ninja, dependency_targets, snapshot_manifest):
             if not line.startswith("    "):
                 path, marker, status = line.rstrip().partition(": #deps ")
                 key = os.path.normcase(path.replace("\\", "/"))
@@ -3260,7 +3344,9 @@ def _impact_header_outputs(directory: Path, ninja: Path, graph: str,
         unverified = set(unselected_stale)
         reason = next(iter(unselected_stale.values()), "")
         unselected = sorted(older_records.difference(selected_outputs, unverified))
-        if unselected and not _ninja_objects_are_current(directory, ninja, unselected):
+        # Older records need a Ninja dry run, which can create build outputs
+        # such as response files even when it does not run commands.
+        if unselected and (snapshot_manifest or not _ninja_objects_are_current(directory, ninja, unselected)):
             unverified.update(unselected)
             reason = reason or ("compiler record predates the configured Ninja graph and Ninja could not verify current "
                                 f"commands and inputs among {len(unselected)} unselected outputs")
@@ -3309,18 +3395,20 @@ def _compile_impact_fallback(directory: Path, cache: Mapping[str, str], target: 
 
 
 def _resolve_configured_impact(directory: Path, cache: Mapping[str, str], paths: Sequence[Path],
-                               plan: BuildImpactPlan, *, compile_only: bool = False) -> None:
-    """Refresh the Ninja graph and populate a plan while the build lease is held."""
+                               plan: BuildImpactPlan, *, compile_only: bool = False,
+                               snapshot_manifest: Path | None = None) -> None:
+    """Populate a plan from a refreshed graph or a read-only configured graph."""
     if _cmake_enabled(cache.get("CMAKE_SUPPRESS_REGENERATION", "")):
         plan.reasons.append("automatic CMake regeneration is disabled for this build")
         return
 
-    ninja = _refresh_impact_ninja(directory, cache)
+    ninja = (_configured_ninja(cache, single_config=True) if snapshot_manifest
+             else _refresh_impact_ninja(directory, cache))
 
     headers = [path for path in paths if path.suffix.lower() in _HEADER_SUFFIXES]
     try:
         units = {path: _checked_checkout_source(path) for path in paths if path not in headers}
-        queried = _query_ninja_compile_outputs(directory, ninja, units)
+        queried = _query_ninja_compile_outputs(directory, ninja, units, snapshot_manifest)
     except ValueError as error:
         plan.reasons.append(str(error))
         return
@@ -3345,7 +3433,8 @@ def _resolve_configured_impact(directory: Path, cache: Mapping[str, str], paths:
         if headers:
             header_outputs = _impact_header_outputs(directory, ninja, graph, headers,
                                                     target_scoped=bool(plan.within_targets),
-                                                    selected_sources=selected_sources)
+                                                    selected_sources=selected_sources,
+                                                    snapshot_manifest=snapshot_manifest)
             for header, consumers in header_outputs.items():
                 if consumers:
                     outputs.update(consumers)
@@ -3483,45 +3572,123 @@ def _configure_impact_module(directory: Path, flag: str, cache: Mapping[str, str
     result.check_returncode()
 
 
-def _route_impact_modules(sources: Sequence[Path]) -> dict[str, list[Path]]:
-    """Group units by configured Ninja ownership, preferring a single shared profile."""
-    unsupported = [path.as_posix() for path in sources if path.suffix.lower() not in _TRANSLATION_UNIT_SUFFIXES]
+def _configured_forwarded_headers(directory: Path, *, required: bool = False) -> set[str]:
+    """Read the source paths staged by the current CMake configuration."""
+    inventory = directory / _FORWARDED_HEADER_INVENTORY
+    try:
+        return {os.path.normcase(line) for line in inventory.read_text(encoding="utf-8").splitlines() if line}
+    except FileNotFoundError:
+        if required:
+            raise ValueError(f"missing staged header inventory in {directory}") from None
+        return set()
+
+
+def _configured_module_source_owners(directory: Path, graph: str, requested: Iterable[str]) -> dict[str, set[str]]:
+    """Find exact compiler target names for the requested source paths."""
+    owners: dict[str, set[str]] = {source: set() for source in requested}
+    inputs, _ = _impact_compile_inputs(graph)
+    for output, paths in inputs.items():
+        owner = _CMAKE_OBJECT_OWNER.search(output)
+        if owner is None:
+            continue
+        for path in paths:
+            source = os.path.normcase(os.path.abspath(directory / path))
+            if source in owners:
+                owners[source].add(owner.group(1))
+    return owners
+
+
+def _prefer_impact_module_owners(matches: dict[Path, set[str]],
+                                 candidates: Mapping[Path, Mapping[str, frozenset[str]]]) -> dict[Path, frozenset[str]]:
+    """Prefer the declared owner profile only for equivalent compile target sets."""
+    expected = {}
+    for path, modules in candidates.items():
+        sets = set(modules.values())
+        if len(modules) < 2 or len(sets) != 1:
+            continue
+        owners = sets.pop()
+        preferred = [module for module in modules if owners <= _MODULE_IMPACT_OWNERS.get(module, frozenset())]
+        if len(preferred) == 1:
+            matches[path] = {preferred[0]}
+            expected[path] = owners
+    return expected
+
+
+def _route_impact_modules(sources: Sequence[Path], snapshot: _ImpactSnapshot | None = None
+                          ) -> tuple[dict[str, list[Path]], dict[Path, frozenset[str]]]:
+    """Group source inputs by configured compiler ownership and staged header visibility."""
+    supported = _TRANSLATION_UNIT_SUFFIXES | _HEADER_SUFFIXES
+    unsupported = [path.as_posix() for path in sources if path.suffix.lower() not in supported]
     if unsupported:
         raise ValueError(f"select --module NAME or -B for these inputs: {', '.join(unsupported)}")
-    units = {path: os.path.normcase(_checked_checkout_source(path)) for path in sources}
-    if not units:
-        return {}
-    matches: dict[Path, set[str]] = {path: set() for path in units}
+    if not sources:
+        return {}, {}
+    if snapshot:
+        # Unselected or newly configured profiles can change the owner choice.
+        for module in _MODULE_BUILDS:
+            snapshot.watch(REPOSITORY_ROOT / "build" / "modules" / module)
+    matches: dict[Path, set[str]] = {path: set() for path in sources}
+    checkout = REPOSITORY_ROOT.resolve()
+    units: dict[Path, str] = {}
+    headers: dict[Path, str] = {}
+    for path in sources:
+        canonical = _checked_checkout_source(path)
+        if path.suffix.lower() in _HEADER_SUFFIXES:
+            headers[path] = os.path.normcase(canonical.relative_to(checkout))
+        else:
+            units[path] = os.path.normcase(canonical)
+
+    candidates: dict[Path, dict[str, frozenset[str]]] = {path: {} for path in units}
     for module in _MODULE_BUILDS:
         try:
             directory, cache = _module_build_directory(module, None)
-            if not (directory / "build.ninja").is_file() or _cmake_enabled(cache.get("CMAKE_SUPPRESS_REGENERATION", "")):
-                continue
-            ninja = _configured_ninja(cache, single_config=True)
-            graph = subprocess.check_output([str(ninja), "-t", "graph", "all"], cwd=directory,
-                                            encoding="utf-8", errors="replace", stderr=subprocess.DEVNULL)
-        except (OSError, ValueError, subprocess.CalledProcessError):
+        except ValueError:
             continue
-        inputs, _ = _impact_compile_inputs(graph)
-        configured = {os.path.normcase(os.path.abspath(directory / source)) for files in inputs.values() for source in files}
-        for path, source in units.items():
-            if source in configured:
+        except OSError:
+            if snapshot:
+                raise
+            continue
+        if (cache.get("CMAKE_GENERATOR") != "Ninja" or not (directory / "build.ninja").is_file()
+                or _cmake_enabled(cache.get("CMAKE_SUPPRESS_REGENERATION", ""))):
+            continue
+        try:
+            if snapshot:
+                snapshot.require_graph(directory)
+                ninja = _configured_ninja(cache, single_config=True)
+            else:
+                ninja = _refresh_impact_ninja(directory, cache)
+            staged = _configured_forwarded_headers(directory, required=snapshot is not None) if headers else set()
+            graph = (subprocess.check_output([str(ninja), "-t", "graph", "all"], cwd=directory,
+                                             encoding="utf-8", errors="replace", stderr=subprocess.DEVNULL)
+                     if units else "")
+        except (OSError, ValueError, subprocess.CalledProcessError) as error:
+            raise ValueError(f"cannot verify the configured {module} graph; select --module NAME or -B explicitly: {error}") from error
+        for path, source in headers.items():
+            if source in staged:
                 matches[path].add(module)
+        configured = _configured_module_source_owners(directory, graph, units.values())
+        for path, source in units.items():
+            if owners := configured[source]:
+                matches[path].add(module)
+                candidates[path][module] = frozenset(owners)
 
+    expected = _prefer_impact_module_owners(matches, candidates)
     common = set.intersection(*matches.values())
     if len(common) == 1:
-        return {common.pop(): list(units)}
+        return {common.pop(): list(matches)}, expected
     if common:
         raise ValueError(f"multiple configured modules cover the supplied sources: {', '.join(sorted(common))}; select --module NAME")
 
     groups: dict[str, list[Path]] = {}
     for path, modules in matches.items():
         if not modules:
+            if path in headers:
+                raise ValueError(f"no configured module stages {path.as_posix()}; select --module NAME or -B explicitly")
             raise ValueError(f"no configured module covers {path}; select --module NAME or -B explicitly")
         if len(modules) != 1:
             raise ValueError(f"multiple configured modules cover {path}: {', '.join(sorted(modules))}; select --module NAME")
         groups.setdefault(modules.pop(), []).append(path)
-    return groups
+    return groups, expected
 
 
 def _execute_build_impact(directory: Path, plan: BuildImpactPlan, *, compile_only: bool, test: bool, jobs: int,
@@ -3574,21 +3741,26 @@ def run_build_impact(build_directory: Path | None, *, base: str | None, sources:
                      require_all_executables: bool = False,
                      compare_target: str | None = None, compile_only: bool = False, compile_graph: bool = False,
                      within_targets: Sequence[str] = (), jobs: int = 2, module: str | None = None) -> int:
-    """Report, compile, build, or test changed-file targets under the same lease."""
+    """Plan changed-file targets, using a snapshot only for a contended report."""
+    executing = build or test or compile_only
     try:
-        with heavy_build_lock(REPOSITORY_ROOT):
+        with _impact_lease(executing=executing) as snapshot:
             automatic = module == "auto"
             if not module and build_directory is None:
                 raise ValueError("impact requires -B or --module")
             paths = list(dict.fromkeys(sources)) if sources else _impact_git_paths(base or "origin/main")
             documentation = _impact_documentation(paths)
-            routes = _route_impact_modules([path for path in paths if path not in documentation]) if automatic else {module: paths}
+            if automatic:
+                routes, expected_owners = _route_impact_modules([path for path in paths if path not in documentation], snapshot)
+            else:
+                routes, expected_owners = {module: paths}, {}
             if len(routes) != 1 and compare_target:
                 raise ValueError("--compare-target requires one module; select --module NAME for comparisons")
-            executing = build or test or compile_only
             plans = []
             reports = []
             for name, group in routes.items():
+                if snapshot:
+                    snapshot.watch(build_directory or REPOSITORY_ROOT / "build" / "modules" / name)
                 if name:
                     directory, module_cache = _module_build_directory(name, build_directory)
                 else:
@@ -3605,13 +3777,30 @@ def run_build_impact(build_directory: Path | None, *, base: str | None, sources:
                 )
                 needs_graph = not plan.reasons and (build_paths or compare_target)
                 needs_fallback = plan.reasons and fallback_target and executing
-                if name and (needs_graph or needs_fallback):
+                if snapshot and needs_graph:
+                    snapshot.require_graph(directory)
+                elif name and (needs_graph or needs_fallback):
                     flag, _ = _MODULE_BUILDS[name]
                     _configure_impact_module(directory, flag, module_cache, test=test)
                 if automatic:
                     print(f"Selected configured module: {name}", file=sys.stderr)
                 if build_paths and not plan.reasons:
-                    _resolve_configured_impact(directory, _configured_build_cache(directory), build_paths, plan, compile_only=compile_only)
+                    manifest = nullcontext()
+                    if snapshot:
+                        include_logs = any(path.suffix.lower() in _HEADER_SUFFIXES for path in build_paths)
+                        if include_logs:
+                            snapshot.watch(directory, _NINJA_LOG_FILES)
+                        manifest = _impact_snapshot_manifest(directory, include_logs=include_logs)
+                    with manifest as snapshot_manifest:
+                        _resolve_configured_impact(directory, _configured_build_cache(directory), build_paths, plan,
+                                                   compile_only=compile_only, snapshot_manifest=snapshot_manifest)
+                    for path in build_paths:
+                        if path in expected_owners and expected_owners[path] != set(plan.owners.get(path.as_posix(), ())):
+                            stage = "snapshot read" if snapshot else "graph refresh"
+                            plan.reasons.append(f"compiler ownership changed for {path.as_posix()} during {stage}")
+                    if snapshot and plan.reasons:
+                        raise ValueError(f"configured graph snapshot cannot establish impact for {directory}. "
+                                         f"{'. '.join(plan.reasons)}. Retry after the active build")
                 plans.append((directory, plan))
                 report = plan.report()
                 if automatic:
@@ -3632,6 +3821,9 @@ def run_build_impact(build_directory: Path | None, *, base: str | None, sources:
                 report["files"] = [path.as_posix() for path in paths]
                 report["documentation"] = sorted(path.as_posix() for path in documentation)
             if not executing:
+                if snapshot:
+                    snapshot.verify()
+                    report["graph_source"] = "configured-snapshot"
                 print(json.dumps(report, indent=2))
                 return 0
             if automatic and unresolved:
@@ -4388,11 +4580,11 @@ def create_argument_parser() -> argparse.ArgumentParser:
     impact = commands.add_parser("impact", help="report or build the targets affected by changed files")
     impact.add_argument("-B", "--dir", type=Path, help="configured Ninja build directory or module output override")
     impact.add_argument("--module", choices=sorted({"auto", *_MODULE_BUILDS}),
-                        help="select an isolated Ninja profile, or route changed translation units with auto")
+                        help="select an isolated Ninja profile, or route changed sources and staged headers with auto")
     impact_selector = impact.add_mutually_exclusive_group()
     impact_selector.add_argument("--base", help="PR base ref (default: origin/main)")
     impact_selector.add_argument("--source", type=Path, action="append", default=[],
-                                 help="explicit changed source (repeatable)")
+                                 help="explicit changed source or header (repeatable)")
     impact_action = impact.add_mutually_exclusive_group()
     impact_action.add_argument("--compile-only", action="store_true", help="compile affected objects without linking consumers")
     impact_action.add_argument("--compile-graph", action="store_true",
@@ -4608,8 +4800,8 @@ def _dispatch_command(parsed: argparse.Namespace, unparsed: Sequence[str], parse
         if parsed.module == "auto":
             if not parsed.source and parsed.base is None:
                 parser.error("impact --module auto requires --base or explicit --source files")
-            if any(path.suffix.lower() not in _TRANSLATION_UNIT_SUFFIXES for path in parsed.source):
-                parser.error("impact --module auto requires explicit C, C++ or Objective-C --source files")
+            if any(path.suffix.lower() not in (_TRANSLATION_UNIT_SUFFIXES | _HEADER_SUFFIXES) for path in parsed.source):
+                parser.error("impact --module auto requires C, C++, Objective-C or header --source inputs")
             if parsed.dir or parsed.within_target or parsed.fallback_target:
                 parser.error("impact --module auto cannot combine with -B, --within-target or --fallback-target")
         if parsed.fallback_target and not (parsed.build or parsed.test or parsed.compile_only):

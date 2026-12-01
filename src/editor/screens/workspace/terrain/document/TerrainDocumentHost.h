@@ -5,7 +5,7 @@
 #include "Horo/Editor/EditorSurfaceIdentity.h"
 #include "Horo/Foundation/CancellationToken.h"
 #include "Horo/Foundation/Result.h"
-#include "../assets/TerrainAssetFormat.h"
+#include "editor/screens/workspace/terrain/assets/TerrainAssetFormat.h"
 #include "../brushes/TerrainPaintProducer.h"
 #include "../TerrainWorkspaceTypes.h"
 

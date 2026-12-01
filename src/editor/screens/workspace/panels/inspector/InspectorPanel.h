@@ -13,16 +13,6 @@
 namespace Horo::Editor {
     class InspectorContributionView;
 
-    /**
-     * @brief Render shared typed navigation controls for the complete selection or exact Prefab member.
-     * @param session Panel-owned detached drafts, invalidated when their owner or selection changes.
-     * @param view Current immutable workspace projection.
-     * @param command Receives an explicit Apply gesture for host validation and publication.
-     * @param context Shared localization, fonts and UI services.
-     */
-    void DrawNavigationInspector(NavigationInspectorSession &session, const EditorWorkspaceViewModel &view,
-                                 EditorWorkspaceViewCommandData &command, const EditorGuiContext &context);
-
     class InspectorPanel final : public IWorkspacePanel {
     public:
         /** @brief Catalog scope shared by this surface and its view helpers. */
@@ -62,7 +52,7 @@ namespace Horo::Editor {
                        const EditorGuiContext &ctx) override;
 
     private:
-        void DrawSelection(const EditorWorkspaceViewModel &viewModel, std::span<const SceneObjectId> selectedObjects,
+        void DrawSelection(const EditorWorkspaceViewModel &viewModel, std::span<const SceneSource::SceneObjectId> selectedObjects,
                            EditorWorkspaceViewCommandData &command, const EditorGuiContext &context);
         void DrawComponentEditors(const SceneObject &object, const EditorWorkspaceViewModel &viewModel,
                                   EditorWorkspaceViewCommandData &command, const EditorGuiContext &context);
@@ -71,16 +61,14 @@ namespace Horo::Editor {
         /** @brief Draw cached portable Physics drafts and submit only explicit complete gestures to the host. */
         void DrawPhysicsInspector(const SceneObject &object, const EditorWorkspaceViewModel &viewModel,
                                   EditorWorkspaceViewCommandData &command, const EditorGuiContext &context);
+        /** @brief Projects current navigation authoring state and routes the detached Apply request. */
+        void DrawNavigationInspector(const EditorWorkspaceViewModel &view, EditorWorkspaceViewCommandData &command,
+                                     const EditorGuiContext &context);
 
         [[nodiscard]] InspectorNameEdit DrawObjectTitleWidgets(const SceneObject &object, EditorWorkspaceViewCommandData &command,
                                                                const EditorGuiContext &context);
         [[nodiscard]] InspectorTransformEdit DrawTransformWidgets(const EditorGuiContext &context);
-        [[nodiscard]] InspectorCameraEdit DrawCameraWidgets(const EditorGuiContext &context);
-        [[nodiscard]] InspectorLightEdit DrawLightWidgets(const EditorGuiContext &context);
-        [[nodiscard]] InspectorTriggerVolumeEdit DrawTriggerVolumeWidgets(const EditorGuiContext &context);
-        [[nodiscard]] InspectorAudioSourceEdit DrawAudioSourceWidgets(const EditorGuiContext &context);
-        [[nodiscard]] InspectorCharacterEdit DrawCharacterWidgets(const EditorGuiContext &context);
-        [[nodiscard]] InspectorAudioListenerEdit DrawAudioListenerWidgets(const EditorGuiContext &context);
+        /** @brief Projects Audio Source preview admission and routes the selected intent with current revision evidence. */
         void DrawAudioPreview(const SceneObject &object, const EditorWorkspaceViewModel &viewModel, EditorWorkspaceViewCommandData &command,
                               const EditorGuiContext &context);
         void DrawBehaviors(const SceneObject &object, const EditorWorkspaceViewModel &viewModel, EditorWorkspaceViewCommandData &command,
@@ -103,7 +91,8 @@ namespace Horo::Editor {
         void DrawPrefabSelection(const EditorWorkspaceViewModel &viewModel, EditorWorkspaceViewCommandData &command,
                                  const EditorGuiContext &context);
         void DrawEmptyState(EditorWorkspaceViewCommandData &command, const EditorGuiContext &context);
-        static void AdoptCommand(EditorWorkspaceViewCommandData &destination, EditorWorkspaceViewCommandData source);
+        /** @brief Translates the first emitted edit action to the frame's workspace command. */
+        static void AdoptEditAction(EditorWorkspaceViewCommandData &destination, InspectorEditAction action);
 
         AddComponentRegistry m_addComponents;
         std::unique_ptr<InspectorContributionView> m_contributions;

@@ -1,7 +1,8 @@
 #pragma once
 
 #include "Horo/Editor/EditorGuiContext.h"
-#include "Horo/Editor/PartitionedWorldWorkspace.h"
+#include "Horo/Editor/WorldSourceEdit.h"
+#include "Horo/Foundation/Result.h"
 
 namespace Horo::Editor {
     /** @brief Edits shape-specific fields in a detached source draft using shared controls.

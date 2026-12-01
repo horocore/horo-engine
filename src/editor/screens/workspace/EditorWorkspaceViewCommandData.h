@@ -2,21 +2,20 @@
 
 /** @file EditorWorkspaceViewCommandData.h @brief Typed requests emitted by Editor workspace surfaces. */
 
-#include "EditorPlayInspection.h"
-#include "Horo/AI/EnvironmentQueryAuthoring.h"
+#include "editor/gameplay/EditorPlayDecisionDebugCommand.h"
 #include "Horo/Editor/ActivityBarLayout.h"
 #include "Horo/Editor/AudioComponentPreview.h"
-#include "Horo/Editor/BlackboardSchemaDocument.h"
 #include "Horo/Editor/EditorMenuModel.h"
 #include "Horo/Editor/EditorWorkspaceEvents.h"
-#include "Horo/Editor/PartitionedWorldWorkspace.h"
-#include "Horo/Editor/SequenceDocument.h"
+#include "Horo/Editor/WorldDocumentTypes.h"
+#include "Horo/Editor/SequenceTimelineModel.h"
 #include "Horo/Editor/SourceEditingPlan.h"
 #include "Horo/Editor/SourceFileOpenRequest.h"
 #include "Horo/Editor/SourceLanguageRequest.h"
-#include "Horo/Editor/UiCanvasDocument.h"
+#include "Horo/Editor/UiCanvasEditTypes.h"
 #include "Horo/Editor/UiInspectorResources.h"
 #include "Horo/Editor/WorkspacePanelHost.h"
+#include "Horo/Runtime/Scene/EntityIdentity.h"
 #include "editor/core/document/EditorDocumentRevision.h"
 #include "editor/core/document/SceneComponentType.h"
 #include "editor/core/document/SceneObjectEditorState.h"
@@ -25,24 +24,32 @@
 #include "editor/core/project_model/SceneObjectPreview.h"
 #include "editor/core/workspace/NavigationInspectorRequest.h"
 #include "editor/core/workspace/PhysicsInspectorRequest.h"
+#include "editor/core/workspace/WorkspaceDockPlacement.h"
 #include "editor/document/WorldLayerIntent.h"
 #include "editor/project_model/EditorTransformTool.h"
 #include "editor/project_model/EditorViewportModel.h"
 #include "editor/screens/workspace/ai/AiAssetCreationRequests.h"
-#include "editor/screens/workspace/ai/decisions/DecisionGraphDocument.h"
+#include "editor/screens/workspace/ai/blackboard/BlackboardDocumentIntent.h"
+#include "editor/screens/workspace/ai/decisions/DecisionExternalIntent.h"
 #include "editor/screens/workspace/ai/decisions/graph/DecisionGraphLayoutTypes.h"
-#include "editor/screens/workspace/ai/decisions/panels/DecisionStateMachineAuthoring.h"
-#include "editor/screens/workspace/ai/queries/EnvironmentQueryDocumentFence.h"
+#include "editor/screens/workspace/ai/decisions/panels/DecisionDocumentIntents.h"
+#include "editor/screens/workspace/ai/queries/EnvironmentQueryCreationRequest.h"
+#include "editor/screens/workspace/ai/queries/EnvironmentQueryWorkspaceIntents.h"
 #include "editor/screens/workspace/assets/AssetSceneDrop.h"
+#include "editor/screens/workspace/assets/browser/ContentBrowserTransfer.h"
 #include "editor/screens/workspace/docking/BuildDiagnosticNavigation.h"
 #include "editor/screens/workspace/extensions/InspectorExtensionEdit.h"
 #include "editor/screens/workspace/gameplay/GameplayBehaviorRequest.h"
 #include "editor/screens/workspace/panels/input_mapping/GyroscopeBindingEditRequest.h"
+#include "panels/viewport/ViewportSceneReviewDecision.h"
 #include "editor/screens/workspace/pcg/PCGWorkspaceTypes.h"
 #include "editor/screens/workspace/prefab/assets/PrefabCreationIntent.h"
 #include "editor/screens/workspace/prefab/document/PrefabDocumentPresentation.h"
 #include "editor/screens/workspace/source/SourceCodeActionIntent.h"
-#include "editor/ui/UiCanvasPreview.h"
+#include "editor/screens/workspace/source/SourceLanguageIntents.h"
+#include "editor/screens/workspace/viewport/WorldSourceToolCommand.h"
+#include "editor/source_editor/SourceReviewCommand.h"
+#include "editor/ui/UiCanvasPreviewTypes.h"
 
 #include <array>
 #include <cstddef>
@@ -54,38 +61,14 @@
 #include <variant>
 #include <vector>
 
-namespace Horo::Application {
-    struct BlackboardUsageReview;
-}
-
 namespace Horo::Editor {
     class SourceReviewOverlay;
-    struct SourceReviewApplication;
     struct PrefabApplyRecoveryCandidate;
     struct TerrainToolCommand;
-    struct SourceLanguageCompletions;
-    struct SourceLanguageReferences;
-    struct SourceLanguageSymbols;
 
     namespace Proposals {
         struct SourceReviewAudit;
     }
-
-    /** @brief Typed viewport intent, executed only by the controller against its composed world owner. */
-    enum class WorldSourceToolAction : std::uint8_t {
-        Create,
-        Edit,
-        Remove,
-        Undo,
-        Redo
-    };
-
-    struct WorldSourceToolCommand {
-        WorldSourceToolAction action{};
-        WorldSourceEdit edit;
-        Math::WorldCoordinate64 globalOrigin;
-        std::uint64_t viewRevision{};
-    };
 
     /** @brief Closed prefab application intents; destructive decisions are explicit. */
     enum class PrefabDocumentAction {
@@ -270,16 +253,6 @@ namespace Horo::Editor {
         NavigatePlayDecisionDiagnostic,
     };
 
-    enum class BottomDockSlot {
-        Left,
-        Right,
-    };
-
-    enum class SideDockSlot {
-        Top,
-        Bottom,
-    };
-
     struct WorkspacePanelDropTarget {
         std::string targetNodeId;
         WorkspacePanelHost::DropKind kind = WorkspacePanelHost::DropKind::TabCenter;
@@ -289,163 +262,6 @@ namespace Horo::Editor {
     struct ObjectSelectionRequest {
         std::vector<SceneObjectId> objects;
         std::optional<SceneObjectId> primary;
-    };
-
-    /** @brief Operation selected for a direct Content Browser asset transfer. */
-    enum class ContentBrowserTransferMode : std::uint8_t {
-        Copy,
-        Move,
-    };
-
-    /** @brief Absolute source and destination carried by a Content Browser drag/drop request. */
-    struct ContentBrowserAssetTransferRequest {
-        std::string absoluteSourcePath;
-        std::string absoluteDestinationDirectory;
-        ContentBrowserTransferMode mode{ContentBrowserTransferMode::Move};
-    };
-
-    /** @brief UI request carrying the exact source presented when the user chose an action. */
-    struct SourceLanguageIntent final {
-        SourceDocumentSnapshot source;
-        SourceLanguageRequestKind kind{};
-        SourceEditingView view;
-    };
-
-    /** @brief Explicit acceptance of one item from the current presentation. */
-    struct SourceCompletionIntent final {
-        std::shared_ptr<const SourceLanguageCompletions> result;
-        std::size_t index{};
-    };
-
-    /** @brief User selection from the currently presented reference results. */
-    struct SourceReferenceIntent final {
-        std::shared_ptr<const SourceLanguageReferences> result;
-        std::size_t index{};
-    };
-
-    /** @brief Selection from the published source symbol list. */
-    struct SourceSymbolIntent final {
-        std::shared_ptr<const SourceLanguageSymbols> result;
-        std::size_t index{};
-    };
-
-    /** @brief Confirmed creation with an explicit directory and typed native query options. */
-    struct EnvironmentQueryCreationRequest final {
-        std::string directory;
-        std::string name;
-        AI::QueryPointLattice lattice;
-        std::uint32_t maximumResults{};
-        std::optional<AI::QueryPointDistanceTest> distance;
-        std::optional<AI::QueryPerceptionMatch> perception; /**< Present for an Actor Perception query. */
-        AI::AlternatePointGenerator alternateGenerator;
-    };
-
-    /** @brief One workspace-only preview action. */
-    enum class EnvironmentQueryPreviewAction : std::uint8_t {
-        Run,
-        Cancel,
-        FocusCandidate
-    };
-
-    /** @brief A request correlated to the exact saved query and current authored Scene. */
-    struct EnvironmentQueryPreviewRequest final {
-        DocumentInstanceId instance;
-        Sha256Digest source;
-        DocumentRevision scene;
-        std::optional<SceneObjectId> anchor;
-        EnvironmentQueryPreviewAction action{EnvironmentQueryPreviewAction::Run};
-        std::optional<SceneObjectId> target;
-        std::shared_ptr<const AI::QueryDebugSnapshot> previewEvidence; /**< Exact presented publication for candidate navigation. */
-        std::optional<std::uint32_t> candidate;
-    };
-
-    /** @brief Ordinary semantic edit and history actions from the saved Query tab. */
-    enum class EnvironmentQueryEditAction : std::uint8_t {
-        Apply,
-        Undo,
-        Redo,
-        Save,
-        ReloadExternal,
-        MergeExternal,
-        KeepLocal,
-        RestoreRecovery,
-        DiscardRecovery
-    };
-
-    struct EnvironmentQueryVisibilityStageAddition final {
-        std::array<std::uint8_t, 16> channel;
-    };
-
-    struct EnvironmentQueryNavigationStageAddition final {
-        std::optional<double> maximumScoredCost;
-        std::uint32_t scoreWeight{1};
-    };
-
-    /** @brief Native point-test edit, keyed by exact descriptor and optional existing stage identity. */
-    struct EnvironmentQueryGameplayStageEdit final {
-        AI::QueryTestId test;
-        AI::QueryStageId stage;                                        /**< Empty when appending a test. */
-        std::optional<std::vector<AI::QueryPropertyValue>> properties; /**< Empty optional removes a stage. */
-    };
-
-    /** @brief An optional structural edit: append a typed test or remove one exact stage. */
-    using EnvironmentQueryStageChange =
-        std::variant<std::monostate, AI::QueryPointDistanceTest, EnvironmentQueryVisibilityStageAddition,
-                     EnvironmentQueryNavigationStageAddition, AI::QueryStageId, EnvironmentQueryGameplayStageEdit>;
-
-    /** @brief A typed transaction correlated to exactly one authoring revision. */
-    struct EnvironmentQueryEditRequest final {
-        EnvironmentQueryDocumentFence fence;
-        EnvironmentQueryEditAction action{EnvironmentQueryEditAction::Apply};
-        std::optional<AI::BuiltinPointQuerySettings> settings;
-        EnvironmentQueryStageChange stageChange;
-        std::shared_ptr<const DocumentRecoveryRecord> recovery;
-        std::optional<AI::BuiltinPerceptionQuerySettings> perception;
-    };
-
-    /** @brief Explicit choices for the reviewed Decision source pair. */
-    enum class DecisionExternalAction : std::uint8_t {
-        Review,
-        Reload,
-        Merge,
-        KeepDraft,
-        AcceptDiskPair
-    };
-
-    namespace DecisionExternalErrors {
-        extern HORO_ERROR_DESCRIPTOR_IMPORT const ErrorCodeDescriptor Overlap;
-    }
-
-    struct DecisionExternalRequest final {
-        DecisionGraphDocumentFence fence;
-        DecisionExternalAction action{DecisionExternalAction::Review};
-        std::optional<DecisionExternalReview> reviewed;
-    };
-
-    /** @brief Commands emitted by Blackboard presentation for an exact document revision. */
-    enum class BlackboardDocumentOperation : std::uint8_t {
-        Edit,
-        Undo,
-        Redo,
-        Save,
-        Reload,
-        ReloadDiscardingDraft,
-        MergeExternal,
-        KeepLocal,
-        RestoreRecovery,
-        DiscardRecovery,
-        ReviewUsages,
-        ApplyReviewedEdit
-    };
-
-    struct BlackboardWorkspaceRequest final {
-        BlackboardDocumentFence fence;
-        BlackboardDocumentOperation operation{BlackboardDocumentOperation::Edit};
-        std::optional<BlackboardSchemaEdit> edit;
-        std::optional<AI::BlackboardKeyId> reviewKey;
-        std::optional<AI::BlackboardKeyId> replacement;
-        std::shared_ptr<const Application::BlackboardUsageReview> expectedReview;
-        std::shared_ptr<const DocumentRecoveryRecord> recovery;
     };
 
     struct DecisionDiagnosticKeyRequest final {
@@ -533,13 +349,7 @@ namespace Horo::Editor {
         std::optional<Math::Transform> transformPayload = std::nullopt;
         std::optional<std::vector<SceneObjectTransformUpdate>> transformUpdates = std::nullopt;
 
-        /** @brief Explicit local decision for the exact currently displayed review. */
-        struct AgentSceneReviewDecision final {
-            enum class Action : std::uint8_t { Discard, ConfirmImpact, Apply };
-            std::uint64_t id{};
-            Action action{Action::Discard};
-        };
-
+        using AgentSceneReviewDecision = Horo::Editor::AgentSceneReviewDecision;
         std::optional<AgentSceneReviewDecision> agentSceneReviewDecision;
         std::optional<ViewportPickRequest> viewportPickPayload = std::nullopt;
         std::optional<EditorViewportNavigationDelta> viewportNavigationPayload = std::nullopt;
@@ -588,12 +398,7 @@ namespace Horo::Editor {
         std::optional<DiagnosticSourceRequest> diagnosticSource = std::nullopt;
         std::optional<CreateGameplayBehaviorRequest> gameplayBehaviorRequest = std::nullopt;
         std::optional<AssetSceneDropRequest> assetSceneDrop = std::nullopt;
-        std::shared_ptr<const SourceReviewApplication> sourceReviewApplication;
-        SourceEditBatch sourceReviewUndo;
-        SourceDocumentSnapshot sourceReviewDraftUndo;
-        std::shared_ptr<const SourceFileReviewBatch> sourceReviewDraftGroupUndo;
-        SourceDocumentSnapshot sourceReviewRenameUndo;
-        SourceDocumentSnapshot sourceReviewDeleteUndo;
+        SourceReviewCommand sourceReviewCommand;
         CancellationToken sourceReviewLifetime;
         std::shared_ptr<const Proposals::SourceReviewAudit> sourceReviewValidationAudit;
         std::uint64_t playDecisionDiagnosticSequence{};

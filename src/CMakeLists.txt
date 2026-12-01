@@ -486,15 +486,8 @@ target_compile_features(HoroProjectSettings PUBLIC cxx_std_20)
 target_link_libraries(HoroProjectSettings PRIVATE nlohmann_json::nlohmann_json)
 target_link_libraries(HoroProjectSettings PUBLIC HoroEngine::Application HoroEngine::NetworkApi HoroEngine::NavigationProjectSettings HoroEngine::AssetIdentity HoroEngine::AI)
 
-add_library(HoroSaveApi STATIC
-        runtime/save/SaveErrors.cpp
-        runtime/save/SaveIdentity.cpp
-        runtime/save/SaveParticipantRegistry.cpp
-        runtime/save/SaveRestoreReferenceContext.cpp
-)
-add_library(HoroEngine::SaveApi ALIAS HoroSaveApi)
-target_compile_features(HoroSaveApi PUBLIC cxx_std_20)
-target_link_libraries(HoroSaveApi PUBLIC HoroEngine::Foundation)
+include(runtime/save/ApiTargets.cmake)
+include(runtime/save/ProjectionTargets.cmake)
 
 include(foundation/time/DurationTargets.cmake)
 
@@ -554,7 +547,6 @@ add_library(HoroRuntime STATIC
         runtime/save/SaveSlotLifecycleArchive.cpp
         runtime/save/SaveSlotLifecycleCatalog.cpp
         runtime/save/SaveSlotLifecycleCloud.cpp
-        runtime/save/SaveNamespace.cpp
         runtime/save/SaveParticipation.cpp
         runtime/save/SaveCaptureSnapshot.cpp
         runtime/save/RuntimeSaveSession.cpp
@@ -584,8 +576,6 @@ add_library(HoroRuntime STATIC
         runtime/save/SaveThumbnailCodec.cpp
         runtime/save/SaveThumbnailCapture.cpp
         runtime/save/SaveThumbnailErrors.cpp
-        runtime/save/SaveSlotMetadata.cpp
-        runtime/save/SaveSlotIndex.cpp
         runtime/save/SaveCloudRevisionMetadata.cpp
         runtime/save/SaveCloudRevisionErrors.cpp
         runtime/save/SaveStorageAdapter.cpp
@@ -604,16 +594,13 @@ add_library(HoroEngine::Runtime ALIAS HoroRuntime)
 target_compile_features(HoroRuntime PUBLIC cxx_std_20)
 target_include_directories(HoroRuntime PUBLIC ${PROJECT_SOURCE_DIR}/include)
 target_link_libraries(HoroRuntime PUBLIC HoroEngine::SceneIdentity HoroEngine::Foundation HoroEngine::SaveApi HoroEngine::RuntimeFrame
-        HoroEngine::SaveCanonicalData
+        HoroEngine::SaveCanonicalData HoroEngine::SaveCatalog
         PRIVATE nlohmann_json::nlohmann_json utf8proc miniz)
 
-add_library(HoroSaveInteraction STATIC
-    runtime/save/SaveManagerProjection.cpp
-    runtime/save/SaveManagerProjectionErrors.cpp
-    runtime/save/SaveCommands.cpp)
+add_library(HoroSaveInteraction STATIC runtime/save/SaveCommands.cpp)
 add_library(HoroEngine::SaveInteraction ALIAS HoroSaveInteraction)
 target_compile_features(HoroSaveInteraction PUBLIC cxx_std_20)
-target_link_libraries(HoroSaveInteraction PUBLIC HoroEngine::Runtime)
+target_link_libraries(HoroSaveInteraction PUBLIC HoroEngine::Runtime HoroEngine::SaveManagerProjection)
 
 add_library(HoroSaveAutomation STATIC
     runtime/save/SaveAutosaveScheduler.cpp
@@ -791,6 +778,18 @@ target_link_libraries(HoroRuntimeSceneCore
                 HoroEngine::SceneAuthoring HoroEngine::SceneTriggerBinding HoroEngine::RuntimeSceneDefinition
         PRIVATE HoroRuntimeSceneErrorsInternal)
 
+add_library(HoroRuntimeSceneService STATIC
+        runtime/scene/SceneInstances.cpp
+        runtime/scene/ActivatedSceneInstances.cpp
+        runtime/scene/RuntimeSceneService.cpp
+        runtime/scene/RuntimeSceneServicePublication.cpp
+        runtime/scene/RuntimeSceneServiceRetirement.cpp
+)
+add_library(HoroEngine::RuntimeSceneService ALIAS HoroRuntimeSceneService)
+target_compile_features(HoroRuntimeSceneService PUBLIC cxx_std_20)
+target_link_libraries(HoroRuntimeSceneService PUBLIC HoroEngine::RuntimeSceneCore
+        PRIVATE HoroEngine::SaveApi HoroRuntimeSceneErrorsInternal)
+
 add_library(HoroRuntimeScene STATIC
         runtime/scene/PersistentEntityIdentity.cpp
         runtime/scene/SaveableComponentState.cpp
@@ -802,15 +801,10 @@ add_library(HoroRuntimeScene STATIC
         runtime/scene/SaveContentReconciliation.cpp
         runtime/scene/SaveContentWorld.cpp
         runtime/scene/SaveContentSnapshot.cpp
-        runtime/scene/SceneInstances.cpp
-        runtime/scene/ActivatedSceneInstances.cpp
-        runtime/scene/RuntimeSceneService.cpp
-        runtime/scene/RuntimeSceneServicePublication.cpp
-        runtime/scene/RuntimeSceneServiceRetirement.cpp
 )
 add_library(HoroEngine::RuntimeScene ALIAS HoroRuntimeScene)
 target_compile_features(HoroRuntimeScene PUBLIC cxx_std_20)
-target_link_libraries(HoroRuntimeScene PUBLIC HoroEngine::RuntimeSceneCore HoroEngine::Runtime
+target_link_libraries(HoroRuntimeScene PUBLIC HoroEngine::RuntimeSceneService HoroEngine::Runtime
         PRIVATE HoroRuntimeSceneErrorsInternal)
 
 add_library(HoroNetworkRuntime STATIC
@@ -1279,6 +1273,7 @@ target_compile_features(HoroCharacterInput PUBLIC cxx_std_20)
 target_link_libraries(HoroCharacterInput PUBLIC HoroEngine::Input HoroEngine::Physics)
 
 include(runtime/ai/CoreTargets.cmake)
+include(runtime/ai/InspectionTypesTargets.cmake)
 
 target_link_libraries(HoroRuntimeSceneCore PUBLIC HoroEngine::AISceneModel)
 
@@ -1326,7 +1321,7 @@ add_library(HoroAISceneIntegration STATIC
         runtime/ai/integration/PerceptionSpatialBroadphase.cpp)
 add_library(HoroEngine::AISceneIntegration ALIAS HoroAISceneIntegration)
 target_compile_features(HoroAISceneIntegration PUBLIC cxx_std_20)
-target_link_libraries(HoroAISceneIntegration PUBLIC HoroEngine::AI HoroEngine::RuntimeSceneCore)
+target_link_libraries(HoroAISceneIntegration PUBLIC HoroEngine::AI HoroEngine::AIInspectionTypes HoroEngine::RuntimeSceneCore)
 
 add_library(HoroAISaveIntegration STATIC runtime/ai/save/AISaveCapture.cpp)
 add_library(HoroEngine::AISaveIntegration ALIAS HoroAISaveIntegration)
@@ -1880,6 +1875,8 @@ target_link_libraries(HoroTerrainRuntime PUBLIC HoroEngine::TerrainApi HoroEngin
 include(runtime/navigation/PortableProviderTargets.cmake)
 include(runtime/navigation/RecastProviderTargets.cmake)
 
+include(runtime/world_streaming/PartitionModelTargets.cmake)
+
 add_library(HoroWorldStreaming STATIC
         runtime/world_streaming/StreamingCellEncoding.cpp
         runtime/world_streaming/StreamingCellInspection.cpp
@@ -1894,9 +1891,7 @@ add_library(HoroWorldStreaming STATIC
         runtime/world_streaming/NetworkStreamingAuthority.cpp
         runtime/world_streaming/OriginFrame.cpp
         runtime/world_streaming/OriginRebaseTransaction.cpp
-        runtime/world_streaming/OriginRebaseTransactionErrors.cpp
         runtime/world_streaming/OriginShiftPolicy.cpp
-        runtime/world_streaming/OriginShiftPolicyErrors.cpp
         runtime/world_streaming/RuntimeEntityCellExitOperation.cpp
         runtime/world_streaming/WorldEntityReferenceFixup.cpp
         runtime/world_streaming/CookedWorldIndexManifest.cpp
@@ -1904,33 +1899,26 @@ add_library(HoroWorldStreaming STATIC
         runtime/world_streaming/StreamingBudgetModel.cpp
         runtime/world_streaming/StreamingFeatureBudgetPolicy.cpp
         runtime/world_streaming/StreamingFeatureBudgetReservations.cpp
-        runtime/world_streaming/StreamingFeatureBudgetErrors.cpp
         runtime/world_streaming/SharedAssetResidency.cpp
-        runtime/world_streaming/SharedAssetResidencyErrors.cpp
         runtime/world_streaming/StreamingCellOperation.cpp
         runtime/world_streaming/StreamingCellCandidate.cpp
         runtime/world_streaming/StreamingCellArtifact.cpp
         runtime/world_streaming/StreamingCellAssetRequest.cpp
         runtime/world_streaming/WorldPackageChunkAssignment.cpp
-        runtime/world_streaming/WorldPackageChunkErrors.cpp
         runtime/world_streaming/StreamingOwnerFrameBudget.cpp
         runtime/world_streaming/StreamingCellActivation.cpp
         runtime/world_streaming/StreamingCellDirection.cpp
         runtime/world_streaming/StreamingCellStability.cpp
         runtime/world_streaming/StreamingFailurePolicy.cpp
-        runtime/world_streaming/StreamingFailurePolicyErrors.cpp
         runtime/world_streaming/StreamingCellState.cpp
         runtime/world_streaming/StreamingSchedulerAdmission.cpp
-        runtime/world_streaming/StreamingConcurrencyErrors.cpp
         runtime/world_streaming/WorldDependencyPlan.cpp
         runtime/world_streaming/WorldAuthoringContract.cpp
         runtime/world_streaming/StreamingDesiredState.cpp
         runtime/world_streaming/StreamingDesiredStateReduction.cpp
         runtime/world_streaming/StreamingPriorityPolicy.cpp
         runtime/world_streaming/StreamingEvictionPolicy.cpp
-        runtime/world_streaming/StreamingEvictionPolicyErrors.cpp
         runtime/world_streaming/StreamingFairQueue.cpp
-        runtime/world_streaming/StreamingFairQueueErrors.cpp
         runtime/world_streaming/StreamingSourcePlanner.cpp
         runtime/world_streaming/StreamingSourceRegistration.cpp
         runtime/world_streaming/StreamingSourcePlannerGeometry.cpp
@@ -1938,8 +1926,6 @@ add_library(HoroWorldStreaming STATIC
         runtime/world_streaming/StreamingSourceDescriptor.cpp
         runtime/world_streaming/StreamingSourcePrefetch.cpp
         runtime/world_streaming/StreamingSourceRange.cpp
-        runtime/world_streaming/WorldCellQuantization.cpp
-        runtime/world_streaming/WorldPartitionDescriptor.cpp
         runtime/world_streaming/WorldLayerFiltering.cpp
         runtime/world_streaming/WorldLayerOwnershipModel.cpp
         runtime/world_streaming/WorldLayerState.cpp
@@ -1951,17 +1937,13 @@ add_library(HoroWorldStreaming STATIC
         runtime/world_streaming/WorldSpanningObjectPlan.cpp
         runtime/world_streaming/WorldStreamingRuntimeComposition.cpp
         runtime/world_streaming/WorldStreamingDiagnosticSnapshot.cpp
-        runtime/world_streaming/WorldStreamingMetricErrors.cpp
         runtime/world_streaming/WorldStreamingMetrics.cpp
-        runtime/world_streaming/WorldStreamingTraceErrors.cpp
         runtime/world_streaming/WorldStreamingTrace.cpp
-        runtime/world_streaming/WorldStreamingErrors.cpp
-        runtime/world_streaming/WorldStreamingLifecycleErrors.cpp
-        runtime/world_streaming/WorldStreamingIdentity.cpp
 )
 add_library(HoroEngine::WorldStreaming ALIAS HoroWorldStreaming)
 target_compile_features(HoroWorldStreaming PUBLIC cxx_std_20)
-target_link_libraries(HoroWorldStreaming PUBLIC HoroEngine::Foundation HoroEngine::AssetRuntime PRIVATE utf8proc)
+target_link_libraries(HoroWorldStreaming PUBLIC HoroEngine::WorldPartitionModel HoroEngine::Foundation HoroEngine::AssetRuntime
+    PRIVATE utf8proc)
 
 # Scene owns CoreEcs baseline semantics; this host-composed seam leaves streaming policy and ECS targets independent.
 add_library(HoroSceneCellPayload STATIC
@@ -1976,7 +1958,7 @@ add_library(HoroSceneCellPayload STATIC
 )
 add_library(HoroEngine::SceneCellPayload ALIAS HoroSceneCellPayload)
 target_compile_features(HoroSceneCellPayload PUBLIC cxx_std_20)
-target_link_libraries(HoroSceneCellPayload PUBLIC HoroEngine::RuntimeScene HoroEngine::WorldStreaming)
+target_link_libraries(HoroSceneCellPayload PUBLIC HoroEngine::RuntimeSceneService HoroEngine::WorldStreaming)
 
 # Offline tooling composition above the three independent semantic, format and durable owners.
 # This target is deliberately non-installed; applications explicitly supply source, release and I/O authority.
@@ -2005,7 +1987,7 @@ add_library(HoroPrefabRuntime STATIC
 )
 add_library(HoroEngine::PrefabRuntime ALIAS HoroPrefabRuntime)
 target_compile_features(HoroPrefabRuntime PUBLIC cxx_std_20)
-target_link_libraries(HoroPrefabRuntime PUBLIC HoroEngine::Prefab HoroEngine::RuntimeScene)
+target_link_libraries(HoroPrefabRuntime PUBLIC HoroEngine::Prefab HoroEngine::RuntimeSceneService)
 
 # Load/cook bridge. RuntimeScene never depends on prefab source authoring or Editor.
 horo_add_prefab_runtime_persistence_targets()
@@ -2015,11 +1997,6 @@ target_sources(HoroPrefabRuntime PRIVATE
     runtime/prefab/PrefabCookedOverrides.cpp
     runtime/prefab/PreparedPrefabSpawn.cpp
 )
-
-add_library(HoroPrefabSceneExpansion STATIC runtime/prefab/PrefabSceneExpansion.cpp)
-add_library(HoroEngine::PrefabSceneExpansion ALIAS HoroPrefabSceneExpansion)
-target_compile_features(HoroPrefabSceneExpansion PUBLIC cxx_std_20)
-target_link_libraries(HoroPrefabSceneExpansion PUBLIC HoroEngine::PrefabAuthoring HoroEngine::RuntimeScene)
 
 add_library(HoroAndroidInputIntegration STATIC platform/android/AndroidInput.cpp)
 add_library(HoroEngine::AndroidInputIntegration ALIAS HoroAndroidInputIntegration)
@@ -2629,25 +2606,7 @@ endif ()
 include(scene/source/PrefabComponentProjectionTargets.cmake)
 include(editor/screens/workspace/panels/inspector/navigation/SessionTargets.cmake)
 
-# Shared headless conversion owner. Editor is a downstream snapshot adapter, not a cook dependency.
-add_library(HoroSceneRuntimeConversion STATIC
-        scene/source/ScenePrefabCachedConversion.cpp
-        scene/source/SceneRuntimeConversion.cpp
-        scene/source/ScenePrefabExpansionOwner.cpp)
-add_library(HoroEngine::SceneRuntimeConversion ALIAS HoroSceneRuntimeConversion)
-target_compile_features(HoroSceneRuntimeConversion PUBLIC cxx_std_20)
-target_link_libraries(HoroSceneRuntimeConversion
-        PUBLIC HoroEngine::ScenePrefabProjection HoroEngine::PrefabComponentProjection HoroEngine::PrefabSceneExpansion
-                HoroEngine::RuntimeScene HoroEngine::SceneTriggerBinding
-        PRIVATE HoroScenePrefabProjectionInternal HoroSceneSourceCodecInternal nlohmann_json::nlohmann_json
-)
-
-add_library(HoroSceneCook STATIC scene/cook/CookedSceneDefinition.cpp)
-add_library(HoroEngine::SceneCook ALIAS HoroSceneCook)
-target_compile_features(HoroSceneCook PUBLIC cxx_std_20)
-target_include_directories(HoroSceneCook PRIVATE ${PROJECT_SOURCE_DIR}/src/foundation/json)
-target_link_libraries(HoroSceneCook PUBLIC HoroEngine::RuntimeScene
-        PRIVATE HoroSceneSourceCodecInternal nlohmann_json::nlohmann_json)
+include(scene/source/ConversionTargets.cmake)
 
 include(editor/screens/workspace/prefab/hierarchy/SourceCaptureTargets.cmake)
 
@@ -2656,6 +2615,7 @@ add_library(HoroPrefabHierarchyInternal INTERFACE)
 target_link_libraries(HoroPrefabHierarchyInternal INTERFACE HoroEditorPrefabHierarchy HoroEditorPrefabSourceCapture)
 
 include(editor/core/workspace/SessionTargets.cmake)
+include(editor/core/workspace/DockRoutingTargets.cmake)
 
 add_library(HoroEditorPhysicsEditPreparation STATIC
         editor/document/PhysicsInspector.cpp
@@ -2666,6 +2626,8 @@ target_compile_features(HoroEditorPhysicsEditPreparation PUBLIC cxx_std_20)
 target_link_libraries(HoroEditorPhysicsEditPreparation
         PUBLIC HoroEngine::EditorSceneEditPreparation HoroEngine::PhysicsModel
         PRIVATE HoroEngine::PhysicsAuthoring)
+
+include(editor/document/WorldDocumentTypesTargets.cmake)
 
 add_library(HoroEditorWorldWorkspace STATIC
         editor/document/WorldCompositionBrowser.cpp
@@ -2681,12 +2643,8 @@ add_library(HoroEditorWorldWorkspace STATIC
 add_library(HoroEngine::EditorWorldWorkspace ALIAS HoroEditorWorldWorkspace)
 target_compile_features(HoroEditorWorldWorkspace PUBLIC cxx_std_20)
 target_link_libraries(HoroEditorWorldWorkspace
-    PUBLIC HoroEngine::SceneSourceModel HoroEngine::WorldStreaming
+    PUBLIC HoroEngine::EditorWorldDocumentTypes HoroEngine::SceneSourceModel HoroEngine::WorldStreaming
     PRIVATE HoroEngine::EditorSceneDocument HoroEngine::SceneSource nlohmann_json::nlohmann_json)
-set(_horo_world_workspace_headers "${CMAKE_CURRENT_BINARY_DIR}/internal/editor-world-workspace")
-horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/editor/document/WorldLayerIntent.h"
-    "${_horo_world_workspace_headers}/editor/document/WorldLayerIntent.h")
-target_include_directories(HoroEditorWorldWorkspace INTERFACE "$<BUILD_INTERFACE:${_horo_world_workspace_headers}>")
 
 add_library(HoroEditorWorldStreamingPreview STATIC
         editor/document/WorldStreamingPreview.cpp
@@ -2807,6 +2765,7 @@ foreach(header EditorViewportScene.h EditorViewportPickingView.h)
         "${_horo_viewport_scene_headers}/editor/renderer/${header}")
 endforeach()
 target_include_directories(HoroEditorViewportScene PUBLIC "${_horo_viewport_scene_headers}")
+include(editor/document/ViewportSnapshotTargets.cmake)
 
 add_library(HoroEditorViewportPickingInternal STATIC editor/document/EditorViewportPicking.cpp)
 target_compile_features(HoroEditorViewportPickingInternal PUBLIC cxx_std_20)
@@ -2889,27 +2848,13 @@ target_link_libraries(HoroEditorRenderExtraction
         HoroEngine::EditorSceneDocument
         HoroEngine::EditorViewportScene
         HoroEngine::PrimitiveMesh
+        HoroEditorViewportSnapshotInternal
         PRIVATE HoroEngine::AssetRuntime HoroEngine::RenderMaterialData
 )
 
-add_library(HoroEditorAssetDropPolicyInternal STATIC editor/screens/workspace/assets/AssetSceneDrop.cpp)
-target_compile_features(HoroEditorAssetDropPolicyInternal PUBLIC cxx_std_20)
-target_link_libraries(HoroEditorAssetDropPolicyInternal PUBLIC
-        HoroEngine::AssetIdentity HoroEngine::Foundation HoroEngine::SceneIdentity HoroEditorDocumentRevisionInternal)
-set(_horo_asset_drop_policy_headers "${CMAKE_CURRENT_BINARY_DIR}/internal/editor-asset-drop-policy")
-horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/editor/screens/workspace/assets/AssetSceneDrop.h"
-    "${_horo_asset_drop_policy_headers}/editor/screens/workspace/assets/AssetSceneDrop.h")
-target_include_directories(HoroEditorAssetDropPolicyInternal PUBLIC "${_horo_asset_drop_policy_headers}")
+include(editor/screens/workspace/assets/DropPolicyTargets.cmake)
 
-add_library(HoroEditorAssetViewportPlacementInternal STATIC editor/screens/workspace/assets/AssetViewportPlacement.cpp)
-target_compile_features(HoroEditorAssetViewportPlacementInternal PUBLIC cxx_std_20)
-target_link_libraries(HoroEditorAssetViewportPlacementInternal
-        PUBLIC HoroEngine::EditorViewportScene HoroEngine::PrimitiveMesh
-        PRIVATE HoroEngine::EditorRenderExtraction HoroEditorViewportProjectionInternal)
-set(_horo_asset_viewport_placement_headers "${CMAKE_CURRENT_BINARY_DIR}/internal/editor-asset-viewport-placement")
-horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/editor/screens/workspace/assets/AssetViewportPlacement.h"
-    "${_horo_asset_viewport_placement_headers}/editor/screens/workspace/assets/AssetViewportPlacement.h")
-target_include_directories(HoroEditorAssetViewportPlacementInternal PUBLIC "${_horo_asset_viewport_placement_headers}")
+include(editor/screens/workspace/assets/ViewportPlacementTargets.cmake)
 
 include(editor/xr/Targets.cmake)
 
@@ -2977,7 +2922,7 @@ target_compile_features(HoroEditorPlaySceneHostInternal PUBLIC cxx_std_20)
 target_include_directories(HoroEditorPlaySceneHostInternal INTERFACE "$<BUILD_INTERFACE:${_horo_editor_play_host_headers}>")
 target_link_libraries(HoroEditorPlaySceneHostInternal
     PUBLIC HoroEngine::RuntimeScene HoroEngine::GameplayRuntime HoroEngine::Runtime
-        HoroEngine::GameplayModuleHost HoroEngine::SaveInteraction
+        HoroEngine::GameplayModuleHost HoroEngine::SaveManagerProjection
     PRIVATE HoroEngine::GameplayApi)
 
 # Explicit non-installed workspace-to-application Play composition, with no renderer/native API types.
@@ -3018,10 +2963,7 @@ add_library(HoroEngine::EditorWorkspacePanelRegistry ALIAS HoroEditorWorkspacePa
 target_compile_features(HoroEditorWorkspacePanelRegistry PUBLIC cxx_std_20)
 target_link_libraries(HoroEditorWorkspacePanelRegistry PUBLIC HoroEngine::EditorWorkspacePanelContract)
 
-add_library(HoroEditorMenuModel STATIC editor/menu/EditorMenuModel.cpp)
-add_library(HoroEngine::EditorMenuModel ALIAS HoroEditorMenuModel)
-target_compile_features(HoroEditorMenuModel PUBLIC cxx_std_20)
-target_link_libraries(HoroEditorMenuModel PUBLIC HoroEngine::ScenePrimitiveCatalog)
+include(editor/menu/ModelTargets.cmake)
 
 include(editor/status_bar/ModelTargets.cmake)
 
@@ -3032,6 +2974,7 @@ include(editor/hierarchy/Targets.cmake)
 include(editor/ui/Targets.cmake)
 
 include(editor/language/ResultTargets.cmake)
+include(editor/screens/workspace/source/NavigationTargets.cmake)
 
 add_library(HoroEditorLanguageToolsInternal STATIC
     editor/language/LspConnection.cpp
@@ -3053,6 +2996,9 @@ endforeach()
 target_include_directories(HoroEditorLanguageToolsInternal PUBLIC "$<BUILD_INTERFACE:${_horo_language_tools_headers}>")
 
 include(editor/source_editor/LexingTargets.cmake)
+if (HORO_BUILD_EDITOR_GUI OR BUILD_TESTING)
+    include(editor/source_editor/ReviewTargets.cmake)
+endif ()
 add_library(HoroEditorScriptAuthoringInternal STATIC
     editor/language/HoroScriptSyntax.cpp
     editor/source_editor/HoroScriptModuleLanguage.cpp
@@ -3120,6 +3066,7 @@ include(editor/gameplay/PlayTargets.cmake)
 include(editor/screens/workspace/ai/decisions/Targets.cmake)
 include(editor/screens/workspace/panels/inspector/Targets.cmake)
 include(editor/core/animation/PropertyBindingTargets.cmake)
+include(editor/core/ServiceRegistryTargets.cmake)
 include(editor/ServiceComposition.cmake)
 
 add_library(HoroEditorPresentationSurfaceInternal STATIC
@@ -3241,8 +3188,12 @@ if (HORO_BUILD_INPUT_SDL3)
 endif ()
 
 if (HORO_BUILD_EDITOR_GUI)
+    include(editor/menu/PlatformTargets.cmake)
+    include(editor/modals/asset_import/Targets.cmake)
     include(editor/modals/build_release/PresentationTargets.cmake)
+    include(editor/modals/settings/PresentationTargets.cmake)
     include(editor/screens/workspace/world/PresentationTargets.cmake)
+    include(editor/screens/workspace/panels/world_composition/Targets.cmake)
     include(editor/modals/gameplay_behavior/PresentationTargets.cmake)
     include(editor/modals/play_topology/PresentationTargets.cmake)
     include(editor/modals/source_document/PresentationTargets.cmake)
@@ -3251,42 +3202,27 @@ if (HORO_BUILD_EDITOR_GUI)
     include(editor/modals/prefab_creation/Targets.cmake)
     include(editor/source_editor/PresentationTargets.cmake)
     include(editor/source_editor/WidgetTargets.cmake)
+    include(editor/screens/workspace/source/PresentationTargets.cmake)
     include(editor/screens/workspace/panels/global_dock/Targets.cmake)
     include(editor/design_system/components/SnackbarTargets.cmake)
     include(editor/status_bar/PresentationTargets.cmake)
     include(editor/screens/workspace/panels/hierarchy/ProjectionTargets.cmake)
+    include(editor/screens/workspace/panels/hierarchy/PresentationTargets.cmake)
     include(editor/screens/workspace/panels/inspector/contributions/Targets.cmake)
+    include(editor/screens/workspace/panels/input_mapping/Targets.cmake)
+    include(editor/screens/workspace/ui_canvas/PresentationTargets.cmake)
+    include(editor/screens/workspace/sequence/PresentationTargets.cmake)
+    include(editor/screens/workspace/panels/game/InspectionTargets.cmake)
+    include(editor/screens/workspace/ai/decisions/graph/CanvasTargets.cmake)
+    include(editor/screens/workspace/ai/decisions/panels/AuthoringViewTargets.cmake)
+    include(editor/screens/workspace/ai/blackboard/PresentationTargets.cmake)
+    include(editor/screens/workspace/ai/queries/AuthoringTargets.cmake)
+    include(editor/widgets/theme/LiveReloadTargets.cmake)
+    include(editor/screens/ScreenHostTargets.cmake)
 
     add_library(HoroGui STATIC
             editor/xr/EditorXRSimulatorPanel.cpp
-            editor/design_system/components/EditorUiCustomResources.cpp
-            editor/app/EditorThemeLiveReload.cpp
-            editor/menu/EditorMenuPlatform.cpp
-            editor/modals/settings/SettingsModal.cpp
-            editor/modals/settings/SettingsModalConfiguration.cpp
-            editor/modals/settings/SettingsModalExtensions.cpp
-            editor/modals/settings/SettingsModalFooter.cpp
-            editor/modals/settings/SettingsModalLifecycle.cpp
-            editor/modals/settings/SettingsModalCollision.cpp
-            editor/modals/settings/SettingsModalCollisionCommands.cpp
-            editor/modals/settings/SettingsModalCollisionDefinitions.cpp
-            editor/modals/settings/SettingsModalCollisionFiltering.cpp
-            editor/modals/settings/SettingsModalNavigation.cpp
-            editor/modals/settings/SettingsModalMicrophoneMonitor.cpp
-            editor/modals/settings/SettingsModalNavigationProject.cpp
-            editor/modals/settings/SettingsModalNavigationPolicy.cpp
-            editor/modals/settings/SettingsModalPrefab.cpp
-            editor/modals/settings/SettingsModalUpdates.cpp
-            editor/modals/settings/SettingsModalPluginDetails.cpp
-            editor/modals/settings/SettingsModalPluginList.cpp
-            editor/modals/settings/SettingsModalPluginShared.cpp
-            editor/modals/settings/SettingsModalState.cpp
-            editor/modals/asset_import/AssetImportModal.cpp
-            editor/modals/asset_import/AssetImportModalLifecycle.cpp
-            editor/modals/asset_import/AssetImportModalActions.cpp
-            editor/modals/asset_import/AssetImportSourcePreview.cpp
-            editor/modals/asset_import/AssetImportModalPresentation.cpp
-            editor/modals/asset_import/AssetImportModalPresentationDetails.cpp
+            editor/design_system/components/EditorUiSurfaceIdentity.cpp
             editor/modals/save_load/SaveLoadManagerModal.cpp
             editor/modals/packages/PackageModal.cpp
             editor/modals/scene_compare/SceneConflictCompareModal.cpp
@@ -3312,50 +3248,29 @@ if (HORO_BUILD_EDITOR_GUI)
             editor/screens/workspace/terrain/viewport/TerrainViewportTool.cpp
             editor/screens/workspace/panels/viewport/sources/ViewportTerrainSource.cpp
             editor/screens/workspace/prefab/workspace/EditorWorkspaceControllerPrefabDocuments.cpp
-            editor/screens/workspace/panels/hierarchy/prefab/HierarchyPrefabDragDrop.cpp
-            editor/screens/workspace/panels/hierarchy/prefab/HierarchyPrefabContext.cpp
-            editor/screens/workspace/panels/hierarchy/HierarchyWorkspaceCommands.cpp
             editor/screens/workspace/panels/hierarchy/HierarchyPanel.cpp
             editor/screens/workspace/panels/inspector/edits/InspectorPrefabSelection.cpp
-            editor/screens/workspace/panels/inspector/edits/InspectorEditSession.cpp
-            editor/screens/workspace/panels/inspector/edits/InspectorCharacterEditSession.cpp
             editor/screens/workspace/panels/inspector/contributions/InspectorContributionView.cpp
-            editor/screens/workspace/panels/inspector/edits/InspectorAudioEditSession.cpp
             editor/screens/workspace/panels/inspector/InspectorPanel.cpp
-            editor/screens/workspace/panels/inspector/component_fields/InspectorPanelComponentWidgets.cpp
-            editor/screens/workspace/panels/inspector/physics/InspectorPanelCharacterWidgets.cpp
-            editor/screens/workspace/panels/inspector/navigation/InspectorPanelNavigation.cpp
             editor/screens/workspace/panels/inspector/physics/InspectorPanelPhysics.cpp
             editor/screens/workspace/panels/inspector/add_component/AddComponentMenu.cpp
             editor/screens/workspace/panels/inspector/physics/editing/PhysicsInspectorSession.cpp
-            editor/screens/workspace/panels/inspector/edits/InspectorAudioEditSession.cpp
-            editor/screens/workspace/panels/inspector/component_fields/InspectorPanelAudioWidgets.cpp
             editor/screens/workspace/panels/input_mapping/InputMappingPanel.cpp
-            editor/screens/workspace/panels/input_mapping/InputMappingAccessibility.cpp
-            editor/screens/workspace/panels/input_mapping/InputGyroscopeEditor.cpp
             editor/screens/workspace/panels/accessibility/AccessibilityContrastPanel.cpp
             editor/screens/workspace/panels/game/GamePanel.cpp
-            editor/screens/workspace/panels/game/GameAgentInspection.cpp
             editor/screens/workspace/panels/world_composition/WorldCompositionTab.cpp
             editor/screens/workspace/panels/viewport/ViewportPanel.cpp
             editor/screens/workspace/panels/viewport/ViewportPlayCaptions.cpp
             editor/screens/workspace/panels/viewport/sources/WorldSourceViewportTool.cpp
             editor/screens/workspace/panels/viewport/sources/WorldSourceShapeControls.cpp
-            editor/screens/workspace/panels/viewport/ViewportOverlay.cpp
             editor/screens/workspace/panels/viewport/ViewportStreamingPreview.cpp
             editor/screens/workspace/panels/viewport/navigation/NavigationOverlayLayer.cpp
-        editor/screens/workspace/panels/viewport/gizmo/ColliderGizmoController.cpp
-            editor/screens/workspace/panels/viewport/interaction/ViewportInteractionController.cpp
             editor/navigation/NavigationTab.cpp
             editor/navigation/NavigationBakeCancelModal.cpp
             editor/screens/workspace/docking/DefaultWorkspacePanels.cpp
             editor/screens/workspace/panels/global_dock/GlobalDockBuiltInPanes.cpp
-            editor/screens/workspace/panels/global_dock/panes/asset_browser/grid/AssetBrowserGrid.cpp
-            editor/screens/workspace/panels/global_dock/panes/asset_browser/commands/AssetBrowserActions.cpp
-            editor/screens/workspace/panels/global_dock/panes/asset_browser/commands/AssetBrowserDialogs.cpp
-            editor/screens/workspace/panels/global_dock/panes/asset_browser/grid/AssetBrowserInteractionSession.cpp
             editor/screens/workspace/panels/global_dock/panes/asset_browser/AssetBrowserPane.cpp
-            editor/screens/workspace/panels/global_dock/panes/asset_browser/AssetBrowserToolbar.cpp
+            editor/screens/workspace/panels/global_dock/panes/asset_browser/AssetBrowserWorkspaceCommand.cpp
             editor/screens/workspace/panels/global_dock/panes/platform/PlatformDiagnosticsPane.cpp
             editor/screens/workspace/EditorWorkspaceController.cpp
         editor/screens/workspace/project_settings/EditorWorkspaceControllerAudio.cpp
@@ -3376,7 +3291,6 @@ if (HORO_BUILD_EDITOR_GUI)
             editor/screens/workspace/inspection/EditorWorkspaceControllerDebugCapture.cpp
             editor/screens/workspace/commands/routing/EditorWorkspaceControllerCommandRouting.cpp
             editor/screens/workspace/source/EditorWorkspaceControllerSourcePersistence.cpp
-            editor/screens/workspace/source/EditorSourcePresentation.cpp
             editor/screens/workspace/source/EditorWorkspaceControllerSourceCommands.cpp
             editor/screens/workspace/source/EditorWorkspaceControllerSourceLanguage.cpp
             editor/screens/workspace/commands/routing/EditorWorkspaceControllerCommands.cpp
@@ -3399,21 +3313,17 @@ if (HORO_BUILD_EDITOR_GUI)
             editor/screens/workspace/ai/decisions/EditorWorkspaceDecisionGraphRecovery.cpp
             editor/screens/workspace/ai/decisions/EditorWorkspaceDecisionGraphConflict.cpp
             editor/screens/workspace/ai/decisions/graph/EditorWorkspaceViewDecisionGraph.cpp
-            editor/screens/workspace/ai/decisions/graph/DecisionGraphCanvas.cpp
             editor/screens/workspace/ai/decisions/EditorWorkspaceUtilityGraph.cpp
             editor/screens/workspace/ai/blackboard/EditorWorkspaceControllerBlackboard.cpp
             editor/screens/workspace/ai/blackboard/EditorWorkspaceBlackboardRecovery.cpp
             editor/screens/workspace/pcg/EditorWorkspaceControllerPCG.cpp
-            editor/screens/workspace/panels/inspector/ui_canvas/UiInspectorWidgets.cpp
-            editor/screens/workspace/panels/inspector/ui_canvas/UiInspectorAuthoringWidgets.cpp
-            editor/screens/workspace/panels/inspector/ui_canvas/UiCanvasInspectorPanel.cpp
             editor/screens/workspace/ui_canvas/EditorWorkspaceViewUiCanvas.cpp
             editor/screens/workspace/ui_canvas/EditorWorkspaceControllerUiCanvas.cpp
             editor/screens/workspace/world/EditorWorkspaceControllerWorldComposition.cpp
             editor/screens/workspace/world/EditorWorkspaceControllerWorldStreaming.cpp
             editor/screens/workspace/world/EditorWorkspaceControllerWorldBake.cpp
-            editor/source_editor/SourceReviewApplication.cpp
-            editor/source_editor/SourceReviewHistory.cpp
+            editor/screens/workspace/source/EditorSourceReviewCommands.cpp
+            editor/screens/workspace/source/EditorWorkspaceViewSource.cpp
             editor/screens/workspace/screen/EditorWorkspaceInputRouting.cpp
             editor/screens/workspace/pcg/EditorWorkspaceControllerPCGPreview.cpp
             editor/screens/workspace/pcg/preview/PCGPreviewSandbox.cpp
@@ -3422,8 +3332,8 @@ if (HORO_BUILD_EDITOR_GUI)
             editor/pcg/PCGAuthoringInspector.cpp
             editor/screens/workspace/sequence/EditorWorkspaceViewSequence.cpp
             editor/screens/workspace/ai/blackboard/EditorWorkspaceViewBlackboard.cpp
-            editor/modals/xr_setup/XrSetupModal.cpp
             editor/screens/workspace/EditorWorkspaceView.cpp
+            editor/screens/workspace/EditorWorkspaceViewModel.cpp
             editor/screens/workspace/extensions/ExtensionRecoveryView.cpp
             editor/screens/workspace/extensions/activity/ExtensionActivityView.cpp
             editor/screens/workspace/extensions/activity/ExtensionActivityPlot.cpp
@@ -3435,25 +3345,32 @@ if (HORO_BUILD_EDITOR_GUI)
             editor/screens/workspace/project_settings/EditorWorkspaceScreenProjectSettings.cpp
             editor/screens/workspace/project_settings/PlatformProjectSettingsOwner.cpp
             editor/screens/workspace/screen/EditorWorkspaceScreenLifecycle.cpp
-            editor/screens/NavigationErrors.cpp
-            editor/screens/GuiScreenHost.cpp
-            editor/screens/GuiScreenFixedDispatch.cpp
-        editor/screens/EditorPageFileStore.cpp
-        editor/modals/extension_pages/EditorPageView.cpp
-        editor/modals/extension_pages/EditorPageModal.cpp
-        editor/modals/extension_pages/EditorPageThemeCapture.cpp
     )
 
     add_library(HoroEngine::Gui ALIAS HoroGui)
     include(editor/screens/StartupViewTargets.cmake)
     include(editor/screens/project_creation/ViewTargets.cmake)
-    target_link_libraries(HoroGui PUBLIC HoroEngine::Runtime HoroEditorGlobalDockContract HoroEngine::EditorSnackbar HoroEditorGuiContext
-        PRIVATE HoroEditorStatusBarInternal HoroEditorHierarchyProjectionInternal HoroEditorStartupViewsInternal
-            HoroEditorProjectCreationViewInternal
+    target_link_libraries(HoroGui
+        PUBLIC HoroEngine::GuiScreenHost HoroEditorGlobalDockContract HoroEngine::EditorNavigationBakeWorkspace
+            HoroEngine::EditorWorkspacePanelContract HoroEngine::EditorSnackbar HoroEditorGuiContext HoroEditorSettingsPresentationInternal
+        PRIVATE HoroGuiScreenHostSupportInternal HoroEditorMenuPlatformInternal HoroEditorThemeLiveReloadInternal
+            HoroEditorStatusBarInternal HoroEditorHierarchyProjectionInternal
+            HoroEditorStartupViewsInternal
+            HoroEditorProjectCreationViewInternal HoroEditorHierarchyPresentationInternal HoroEditorInspectorEditSessionInternal
+            HoroEditorInspectorComponentViewInternal HoroEditorNavigationInspectorPresentationInternal
+            HoroEditorGameInspectionInternal HoroEditorGlobalDockAssetViewInternal
+            HoroEditorWorldCompositionPresentationInternal HoroEditorAiAuthoringWidgetsInternal HoroEditorNumberParsingInternal
+            HoroEditorSourceDocumentViewInternal HoroEditorUiCanvasPresentationInternal HoroEditorDecisionCanvasInternal
+            HoroEditorSourceNavigationInternal
+            HoroEditorDecisionAuthoringViewInternal HoroEditorBlackboardPresentationInternal
+            HoroEditorEnvironmentQueryAuthoringInternal HoroEditorSequenceDocumentViewInternal
+            HoroEditorInputMappingPresentationInternal
+            HoroEditorWorkspaceDockRoutingInternal HoroEditorViewportInteractionInternal HoroEditorInputActionsInternal
             HoroEditorTransformGizmoGeometryInternal HoroEditorTransformGizmoControllerInternal
             HoroEditorViewportCaptureInternal HoroEditorViewportNavigationInternal)
     # The host already has private access to its pane headers and presentation contracts.
     horo_editor_dock_targets(_horo_dock_pane_targets)
+    list(REMOVE_ITEM _horo_dock_pane_targets HoroEditorGlobalDockAssetViewInternal HoroEditorAssetBrowserInteractionInternal)
     foreach(pane_target IN LISTS _horo_dock_pane_targets)
         target_link_libraries(HoroGui PRIVATE "$<LINK_ONLY:${pane_target}>")
     endforeach()
@@ -3471,10 +3388,14 @@ if (HORO_BUILD_EDITOR_GUI)
         HoroEditorMicrophoneControls
         HoroEditorViewportLightMarkersInternal
         HoroEditorViewportProjectionInternal HoroEditorViewportPickingInternal
-        HoroEditorAssetDropPolicyInternal HoroEditorAssetViewportPlacementInternal)
+        HoroEditorAssetDropPolicyInternal HoroEditorAssetViewportPlacementInternal HoroEditorPrefabDropGeometryInternal)
     # GamePanel uses the policy header from its own source directory.
     target_link_libraries(HoroGui PRIVATE "$<LINK_ONLY:HoroEditorGameViewportPresentationInternal>")
-    target_link_libraries(HoroGui PRIVATE "$<LINK_ONLY:HoroEditorInspectorContributionProjectionInternal>")
+    target_link_libraries(HoroGui PRIVATE
+        "$<LINK_ONLY:HoroEditorInspectorContributionProjectionInternal>"
+        "$<LINK_ONLY:HoroEditorInspectorContributionViewInternal>"
+        "$<LINK_ONLY:HoroEditorExtensionFormResourcesInternal>"
+        "$<LINK_ONLY:HoroEditorViewportPresentationInternal>")
     target_link_libraries(HoroGui PRIVATE "$<LINK_ONLY:HoroEditorSceneDocumentValidationInternal>")
     target_link_libraries(HoroGui PRIVATE HoroEngine::RuntimeUi HoroEngine::AudioSceneExtraction
         HoroEditorUpdateSessionInternal HoroEditorGameplayBehaviorModalInternal HoroEditorPrefabReviewModalInternal
@@ -3489,9 +3410,6 @@ if (HORO_BUILD_EDITOR_GUI)
 
     target_compile_features(HoroGui PUBLIC cxx_std_20)
     target_include_directories(HoroGui
-            PUBLIC
-            ${PROJECT_SOURCE_DIR}/include
-            $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/src>
             PRIVATE
             ${PROJECT_SOURCE_DIR}/vendor/stb
             ${PROJECT_SOURCE_DIR}/vendor/pfd
@@ -3505,15 +3423,14 @@ if (HORO_BUILD_EDITOR_GUI)
     target_link_libraries(HoroGui
         PUBLIC HoroEngine::TerrainAuthoringApplication
         PRIVATE HoroEditorTerrainDocumentHostInternal)
-    target_link_libraries(HoroGui PRIVATE HoroEngine::ProjectAssetImportApplication HoroEngine::TerrainAuthoring HoroEngine::PlayTopologyApplication
-        HoroEditorSourceWidgetInternal)
+    target_link_libraries(HoroGui PUBLIC HoroEditorSourceReviewInternal PRIVATE HoroEditorSourceWidgetInternal)
+    target_link_libraries(HoroGui PRIVATE HoroEngine::ProjectAssetImportApplication HoroEngine::TerrainAuthoring HoroEngine::PlayTopologyApplication)
 # Existing workspace view-model consumers require the same unchanged Play-state declaration.
 target_link_libraries(HoroGui PUBLIC HoroEditorPlayXrHostInterface)
     target_link_libraries(HoroGui
             PUBLIC
             HoroEngine::EditorDesignSystem
             HoroEngine::EditorSequenceTimeline
-            HoroEngine::EditorServices
             HoroEngine::EditorWorkspacePanelRegistry
             HoroEngine::EditorHierarchyModel
             HoroEditorViewportStateInternal
@@ -3530,19 +3447,27 @@ target_link_libraries(HoroGui PUBLIC HoroEditorPlayXrHostInterface)
             HoroEngine::EditorUiTable
             HoroEditorWorkspaceSplitterInternal
             HoroEngine::VisualAccessibility
-            HoroThirdParty::ImGuiNodeEditor
             nlohmann_json::nlohmann_json
     )
 
-    if (APPLE)
-        set(_HORO_EDITOR_MENU_MAC_SOURCE editor/menu/macos/EditorMenuPlatformMac.mm)
-        set_source_files_properties(${_HORO_EDITOR_MENU_MAC_SOURCE} PROPERTIES
-                LANGUAGE CXX
-                COMPILE_OPTIONS "-x;objective-c++"
-        )
-        target_sources(HoroGui PRIVATE ${_HORO_EDITOR_MENU_MAC_SOURCE})
-        target_link_libraries(HoroGui PRIVATE "-framework AppKit")
-    endif ()
+    # Workspace screens compose individual authoring and Play services. Their
+    # implementation dependencies do not become part of the GUI usage surface.
+    target_link_libraries(HoroGui PRIVATE
+        HoroEngine::Application HoroEngine::Assets HoroEngine::EditorAudioPreview HoroEngine::EditorBlackboardDocument
+        HoroEngine::EditorEngineEventBridge HoroEngine::EditorLocalization HoroEngine::EditorModalHost
+        HoroEngine::EditorPCGDocumentSessions HoroEditorPresentationContracts HoroEngine::EditorProjectCreation
+        HoroEngine::EditorProjectIntegrity HoroEngine::EditorProjectOpen HoroEngine::EditorRecentProjects
+        HoroEngine::EditorServiceRegistry HoroEngine::EditorSettings HoroEngine::EditorUiCanvasDocument
+        HoroEngine::EditorUiInspectorResources HoroEngine::EditorWelcome HoroEngine::EditorWorkspaceLayout
+        HoroEngine::EditorWorkspaceReadSources HoroEngine::EditorWorldStreamingPreview
+        HoroEngine::GameplayBuild HoroEngine::Input HoroEngine::NetworkDebuggerApplication HoroEngine::PlatformServicesAuthoring
+        HoroEngine::ProjectCollisionSettings HoroEngine::ProjectMutationGuard HoroEngine::ProjectReadFilesApi
+        HoroEngine::SaveManagerProjection HoroEngine::SceneRuntimeConversion HoroEngine::WorldBakeApplication
+        HoroEditorPlaySessionInternal HoroEditorProjectGameplayRegistryInternal
+        "$<LINK_ONLY:HoroEditorContentBrowserModelInternal>" "$<LINK_ONLY:HoroEditorScriptAuthoringInternal>"
+        "$<LINK_ONLY:HoroPrefabDocumentSessionInternal>" "$<LINK_ONLY:HoroEditorPrefabApplyInternal>"
+        "$<LINK_ONLY:HoroEditorPrefabAssetPreviewInternal>" "$<LINK_ONLY:HoroEditorPrefabCreationInternal>")
+
     target_link_libraries(HoroGui PRIVATE HoroEngine::PlatformDesktop)
     include("${PROJECT_SOURCE_DIR}/cmake/HoroEditorRuntimeConsole.cmake")
 endif ()

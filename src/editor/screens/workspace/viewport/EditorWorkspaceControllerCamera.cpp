@@ -1,6 +1,8 @@
 #include "Horo/Foundation/Logging/Logger.h"
+#include "Horo/Editor/UiCanvasDocument.h"
 #include "Horo/Runtime/Camera/CameraErrors.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 
 #include <limits>
 #include <utility>

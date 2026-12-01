@@ -107,6 +107,7 @@ Use `--module` to configure and build an isolated module directly.
 python3 scripts/dev.py build --module editor-core
 python3 scripts/dev.py test --module editor-core --suite HoroPCGSceneBakeTests
 python3 scripts/dev.py test --module editor-workspace
+python3 scripts/dev.py test --module editor-workspace --suite HoroWorkspaceDockRoutingTests
 python3 scripts/dev.py test --module editor-viewport
 python3 scripts/dev.py test --module editor-viewport --suite HoroEditorViewportProjectionTests
 python3 scripts/dev.py test --module editor-viewport --suite HoroEditorViewportNavigationTests
@@ -114,6 +115,7 @@ python3 scripts/dev.py test --module editor-viewport-markers --suite HoroEditorV
 python3 scripts/dev.py test --module editor-viewport-markers --suite HoroTransformGizmoGeometryTests
 python3 scripts/dev.py test --module editor-inspector
 python3 scripts/dev.py test --module editor-inspector --suite HoroNavigationInspectorSessionTests
+python3 scripts/dev.py test --module editor-inspector --suite HoroInspectorPresentationTests
 python3 scripts/dev.py test --module editor-inspector --suite HoroEditorSceneDocumentValidationTests
 python3 scripts/dev.py test --module editor-hierarchy --suite HoroEditorHierarchyProjectionTests
 python3 scripts/dev.py test --module editor-prefab-hierarchy --suite HoroEditorPrefabHierarchyModelTests
@@ -127,6 +129,11 @@ python3 scripts/dev.py test --module editor-settings
 python3 scripts/dev.py test --module editor-source-widget --suite HoroSourceEditorWidgetTests
 python3 scripts/dev.py test --module editor-startup-views
 python3 scripts/dev.py test --module editor-startup-views --suite HoroProjectCreationViewPresentationTests
+python3 scripts/dev.py test --module editor-ui-canvas --suite HoroEditorUiCanvasPresentationTests
+python3 scripts/dev.py test --module editor-decision --suite HoroEditorDecisionCanvasRenderTests
+python3 scripts/dev.py test --module editor-environment-query --suite HoroEditorEnvironmentQueryAuthoringTests
+python3 scripts/dev.py test --module editor-input-mapping --suite HoroEditorInputMappingTests
+python3 scripts/dev.py test --module editor-widgets --suite HoroEditorSequenceDocumentViewTests
 python3 scripts/dev.py test --module host-protocols -R Mcp
 python3 scripts/dev.py test --module render-graph
 python3 scripts/dev.py test --module input
@@ -145,7 +152,8 @@ The supported module names include `editor-core`, `editor-workspace`,
 `editor-viewport`, `editor-viewport-markers`, `editor-inspector`, `editor-physics-inspector`, `editor-hierarchy`, `editor-prefab-hierarchy`,
 `editor-dock`, `editor-widgets`, `editor-ui-layout`, `extension-editor-forms`,
 `extension-editor-icons`, `extension-host`, `editor-modals`, `editor-settings`,
-`editor-source-widget`, `editor-startup-views`,
+`editor-source-widget`, `editor-startup-views`, `editor-ui-canvas`, `editor-decision`,
+`editor-environment-query`, `editor-input-mapping`,
 `host-protocols`, `render-graph`, `input`, `asset-runtime`, `xr-runtime`, `ai-core`,
 `navigation-runtime`, `physics-collision`, `audio-core`, `network-core`,
 `animation-core`, and `scene-source`. Each uses its own
@@ -329,21 +337,38 @@ python3 scripts/dev.py test --module editor-pcg --suite HoroPCGWorkspaceModelTes
 python3 scripts/dev.py test --module editor-pcg --suite HoroPCGTests --suite HoroPCGDocumentTests
 ```
 
-Use `editor-decision` to build and test Decision canvas projection, sidecar
-storage and paired save recovery without ImGui or scene-runtime composition.
-Both this profile and the full build use the same test targets.
+Use `editor-decision` for Decision graph projection, canvas rendering, sidecar
+storage and paired save recovery. The graph model and storage suites stay
+independent of ImGui. The render suite uses the production canvas and node
+editor in an offscreen ImGui context. The same profile builds the graph model
+and storage from their portable sources.
 
 ```bash
 python3 scripts/dev.py test --module editor-decision --suite HoroEditorDecisionGraphModelTests
+python3 scripts/dev.py test --module editor-decision --suite HoroEditorDecisionCanvasRenderTests
+python3 scripts/dev.py test --module editor-decision --suite HoroEditorDecisionAuthoringViewRenderTests --suite HoroEditorBlackboardPresentationTests
 python3 scripts/dev.py test --module editor-decision --suite HoroEditorDecisionLayoutStorageTests --suite HoroEditorDecisionSaveJournalTests
 ```
 
-Use `editor-source-interaction` for lexical analysis and detached source
-edit planning. This profile leaves document ownership, persistence, language
-transport and the source widget outside its configure graph.
+Use `editor-ui-canvas` for the document view, inspector controls and detached
+draft state. The production presentation target consumes portable UI Core
+types. Its tests link the same production presentation and draft targets as
+the Editor. Document, persistence and resource tests run under their own targets.
+
+```bash
+python3 scripts/dev.py build --module editor-ui-canvas
+python3 scripts/dev.py test --module editor-ui-canvas --suite HoroEditorUiCanvasPresentationTests
+```
+
+Use `editor-source-interaction` for lexical analysis, detached edit planning,
+and source-review transactions. The edit-planning suite builds the lexical
+and language-result targets. The source-review suite builds document
+ownership, persistence, and proposal history. Both suites run in the
+headless profile.
 
 ```bash
 python3 scripts/dev.py test --module editor-source-interaction --suite HoroSourceInteractionTests
+python3 scripts/dev.py test --module editor-source-interaction --suite HoroSourceReviewTests
 ```
 
 Use the isolated source profile to build the Editor Core and produce its SDK.
@@ -423,13 +448,24 @@ python3 scripts/dev.py impact -B build/debug --base origin/main --compile-only -
 python3 scripts/dev.py impact -B build/debug --source tests/unit/editor/EditorWorkspaceControllerBlackboardTests.cpp --compile-graph
 python3 scripts/dev.py impact --module editor-widgets --source src/editor/widgets/controls/EditorUiLayout.cpp --test
 python3 scripts/dev.py impact --module auto --source src/editor/screens/workspace/panels/game/GameViewportPresentation.cpp --test
+python3 scripts/dev.py impact --module auto --source src/editor/core/workspace/WorkspaceDockLayoutState.h --compile-graph
 python3 scripts/dev.py impact --module auto --base origin/main --compile-graph
 ```
 
-The first command uses the merge-base diff and local tracked or untracked
+For a single implementation change, name the suite that exercises that code.
+The host-protocol profile covers CLI registry and MCP tool registration. The
+input profile covers the runtime input collector:
+
+```bash
+python3 scripts/dev.py impact --module host-protocols --source src/cli/CliCommandRegistry.cpp --within-target HoroCliCommandRegistryTests --test
+python3 scripts/dev.py impact --module host-protocols --source src/mcp/McpToolRegistry.cpp --within-target HoroMcpRegistryTests --test
+python3 scripts/dev.py impact --module input --source src/runtime/input/RawInputCollector.cpp --within-target HoroInputTests --test
+```
+
+The `--base origin/main` command uses the merge-base diff and local tracked or untracked
 edits. The report lists Markdown under `docs/architecture/` and `docs/adr/`
 separately so these notes can accompany source changes without widening the
-native build. The second command investigates the given files. For resolvable translation
+native build. The `--source` option investigates the given files. For resolvable translation
 units it refreshes the configured single-config Ninja graph and emits JSON
 with each file's owning targets, the affected executables and loadable
 libraries, and their union as `build_targets`. Run it against each relevant
@@ -443,17 +479,37 @@ for the same profile. Existing compiler and build-type settings are preserved.
 outside the module's graph, so pass `--source` to focus on known module inputs.
 
 `--module auto` uses the Ninja graphs already configured under
-`build/modules/`. Pass explicit C, C++, or Objective-C source files, or use
-`--base` for a diff containing only those sources and architecture notes. The
-diff uses the same merge base and working-tree inputs as the explicit-profile
-command. Architecture notes appear in the report without adding build work.
-The planner prefers a single profile that covers the group. When files belong
-to different profiles, each file must have a unique owner and the report lists
-one plan per module. The command refreshes every selected graph before any
-build and runs each focused plan under one build lease. Choose a module name
-or explicit build directory when ownership is missing or ambiguous. Header or
-build configuration changes require an explicit profile. Target comparisons
-also require a single graph.
+`build/modules/`. Pass C, C++ or Objective-C sources and staged headers, or use
+`--base` for a diff with those inputs and architecture notes. The diff uses the
+same merge base and working tree as the explicit-profile command. Architecture
+notes appear in the report as documentation.
+When the build lease is available, the planner refreshes the configured
+single-config Ninja manifests before routing so current compiler owners and
+staged headers determine the choice. An `impact` request that only reports
+can run while another command holds the lease. It uses the configured Ninja
+graphs without changing them and marks its JSON report with
+`"graph_source": "configured-snapshot"`. A header report also needs current
+compiler dependency records. Retry after the active build if the graphs or
+required records change during the read, or if the graph is missing or the
+records are insufficient.
+
+When profiles compile a translation unit for the same set of CMake targets,
+the planner uses the profile that declares those targets as its own. Each
+profile declares its default target and can list additional `impact_owners`
+in `isolated-build-profiles.json`. This keeps focused tests with the feature
+that owns the changed code. The planner checks those compiler owners again
+after refreshing the selected graph. Among the remaining candidates it prefers
+a single profile covering the group. When inputs have different owners, each
+input must have a unique profile and the report lists one plan per module.
+
+For header routing, CMake records the source path of each staged header in
+`target-includes/forwarded-headers.txt`. Reconfigure a module once to generate
+the inventory. Build, test and compile-only requests wait for the lease,
+refresh the graphs and verify compiler dependency records before executing
+all selected plans under that lease. Use `--module NAME` or an explicit build directory for private headers,
+ambiguous ownership or build configuration changes. Use the product build
+directory to validate a header across product targets. Target comparisons
+require a single graph.
 
 Translation units are queried in batches so large diffs reuse each Ninja graph
 load. Missing owners leave the scope unresolved, including when Ninja returns
@@ -605,8 +661,14 @@ composition and the shared contracts relevant to live authoring.
 ```mermaid
 flowchart TD
     Editor[HoroEditor] --> Gui[HoroGui]
+    Editor --> Services[HoroEditorServices]
+    Editor --> ProductAdapters[HoroEditorScreenProductAdaptersInternal]
+    Gui --> Shell[HoroGuiScreenHost]
+    ProductAdapters --> Shell
+    Shell --> Frame[HoroRuntimeFrame]
+    Shell --> Registry[HoroEditorServiceRegistry]
+    Shell --> Import[HoroEditorAssetImportModal]
     Gui --> Design[HoroEditorDesignSystem]
-    Gui --> Services[HoroEditorServices]
     Gui --> Menu[HoroEditorMenuModel]
     Menu --> Primitives[HoroScenePrimitiveCatalog]
     SceneAuthoring[HoroSceneAuthoring] --> Primitives
@@ -688,9 +750,15 @@ flowchart TD
     Gui --> AssetDropPolicy[HoroEditorAssetDropPolicyInternal]
     Gui --> AssetViewportPlacement[HoroEditorAssetViewportPlacementInternal]
     AssetViewportPlacement --> ViewportProjection
-    AssetViewportPlacement --> Extraction[HoroEditorRenderExtraction]
+    AssetViewportPlacement --> Snapshot[HoroEditorViewportSnapshotInternal]
+    Gui --> PrefabDropGeometry[HoroEditorPrefabDropGeometryInternal]
+    PrefabDropGeometry --> AssetViewportPlacement
+    PrefabDropGeometry --> SceneDefinition[HoroRuntimeSceneDefinition]
+    Gui --> Extraction[HoroEditorRenderExtraction]
+    Extraction --> Snapshot
     Extraction --> SceneDocument
-    Extraction --> PrimitiveMesh[HoroPrimitiveMesh]
+    Snapshot --> ViewportScene
+    Snapshot --> PrimitiveMesh[HoroPrimitiveMesh]
     PrimitiveMesh --> MeshData[HoroMeshData]
     Extraction --> SceneLights[HoroSceneRenderExtraction]
     MountedWorldHost[HoroMountedWorldHostInternal] --> WorldOrigin[HoroWorldRenderOrigin]
@@ -721,12 +789,61 @@ flowchart TD
 Build `HoroWorkspaceLiveProtocolTests` to validate serialization without
 starting the Editor or terminal. Build `HoroEditorMcpCommandPanelTests` for
 panel interaction and `HoroEditorWorkspaceCliIntegrationTests` on Windows
-for the full native terminal and Editor workflow. Build
-`HoroEditorSequenceTimelineTests` for the isolated timeline rendering path.
+for the full native terminal and Editor workflow.
+
+In Ninja builds, the CLI integration test builds its native CLI fixture at
+executable link time. `HoroEditorWorkspaceControllerTests` does the same for
+its gameplay modules and revision files. Use `impact --compile-only` to check
+the C++ sources of either test using the generated fixture paths.
+
+Editor panel checks can build the production code that owns each interaction.
+Use the integrated Editor tests for workspace routing and multi-panel behavior.
+
+```bash
+python3 scripts/dev.py test --module editor-hierarchy --suite HoroHierarchyEditSessionTests --suite HoroHierarchyPanelRenderTests
+python3 scripts/dev.py test --module editor-inspector --suite HoroInspectorEditSessionTests
+python3 scripts/dev.py test --module editor-game-inspection --suite HoroGameInspectionTests
+python3 scripts/dev.py test --module editor-dock --suite HoroAssetBrowserInteractionSessionTests --suite HoroAssetBrowserViewTests
+python3 scripts/dev.py build --module editor-dock --target HoroEditorGlobalDockAssetViewInternal
+python3 scripts/dev.py test --module editor-widgets --suite HoroEditorThemeLiveReloadTests
+python3 scripts/dev.py test --module save-manager-projection --suite HoroRuntimeSaveManagerProjectionTests
+python3 scripts/dev.py impact --module scene-source --source src/scene/cook/CookedSceneDefinition.cpp --test
+```
+
+In a configured Editor build, the Settings and World Composition presentation
+tests build their production libraries and run without the Editor application.
+The same build exposes a standalone AI authoring widgets target.
+
+```bash
+cmake --build build/debug --target HoroSettingsModalLifecycleTests HoroSettingsModalPresentationTests HoroWorldCompositionPresentationTests HoroEditorAiAuthoringWidgetsInternal
+ctest --test-dir build/debug --output-on-failure -R '^Horo(SettingsModal(Lifecycle|Presentation)|WorldCompositionPresentation)Tests::'
+```
+
+The Source and World Composition profiles configure the same production
+views as the Editor. They also expose focused test targets to the automatic
+impact planner.
+
+```bash
+python3 scripts/dev.py test --module editor-source-widget --suite HoroSourceEditorWidgetTests
+python3 scripts/dev.py test --module editor-world-composition --suite HoroWorldCompositionPresentationTests --suite HoroWorldLayerOutlinerRenderTests
+cmake --build build/debug --target HoroEditorUiCanvasPresentationTests
+ctest --test-dir build/debug --output-on-failure -R '^HoroEditorUiCanvasPresentationTests::'
+```
+
+Build `HoroEditorSequenceTimelineTests` for the isolated timeline rendering path.
 Build `HoroEditorUiComponentsRenderTests` for shared controls, icons, theme and
 accessibility metadata. Use `HoroEditorRuntimeConsoleRenderTests` for the console
 and its runtime diagnostic sources, and `HoroEditorIntegratedPanelRenderTests`
 for the snackbar and workspace panels that require the GUI host.
+Build the screen host, Asset Import modal, and neutral GUI draw preparation checks directly
+from an existing Editor configuration. These tests use the same production
+targets as the Editor and omit the workspace, Play and native graphics backends.
+
+```bash
+cmake --build build/debug --target HoroGuiScreenHostLifecycleTests HoroAssetImportModalLifecycleTests HoroAssetImportModalPresentationTests HoroEditorGuiCompositionTests
+ctest --test-dir build/debug --output-on-failure -R '^Horo(GuiScreenHostLifecycle|AssetImportModal(Lifecycle|Presentation)|EditorGuiComposition)Tests::'
+```
+
 Headless prefab cooking and Editor document sessions share the Canvas source
 codec. Project compatibility preflight and migration transactions are owned by
 `HoroProjectMigrations` and shared by the terminal and Editor.

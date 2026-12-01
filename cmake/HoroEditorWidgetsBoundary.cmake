@@ -13,11 +13,18 @@ function(horo_configure_editor_widgets_build)
     horo_verify_isolated_links(HoroEditorSequenceTimeline
         HoroEditorDesignSystem HoroEditorSequenceTimelineModel HoroCinematicSequenceAsset
         HoroAssetIdentity ${design_system_dependencies})
+    horo_verify_isolated_links(HoroEditorSequenceDocumentViewInternal
+        HoroWorkspaceCommandContracts HoroEditorLocalization HoroEditorSequenceTimeline
+        HoroEditorDesignSystem HoroEditorSequenceTimelineModel HoroCinematicSequenceAsset
+        HoroAssetIdentity ${design_system_dependencies})
     horo_verify_isolated_links(HoroEditorSnackbar
         HoroEditorDesignSystem HoroEditorGuiContext HoroAssetIdentity HoroEditorNotifications
         HoroEditorDataBus HoroHostErrors ${design_system_dependencies})
     horo_verify_isolated_links(HoroEditorStatusBarInternal
         HoroEditorStatusBarModel HoroEditorDesignSystem HoroEditorLocalization ${design_system_dependencies})
+    horo_verify_isolated_links(HoroEditorThemeLiveReloadInternal
+        HoroEditorTheme HoroEditorDataBus HoroFoundation HoroFoundationJsonInternal HoroThirdPartyImGui nlohmann_json)
     add_custom_target(HoroEditorWidgets
-        DEPENDS HoroEditorDesignSystem HoroEditorUiTable HoroEditorSequenceTimeline HoroEditorSnackbar HoroEditorStatusBarInternal)
+        DEPENDS HoroEditorDesignSystem HoroEditorUiTable HoroEditorSequenceTimeline HoroEditorSequenceDocumentViewInternal
+            HoroEditorSnackbar HoroEditorStatusBarInternal HoroEditorThemeLiveReloadInternal)
 endfunction()

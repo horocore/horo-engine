@@ -1,5 +1,6 @@
 #include "Horo/Prefab/PrefabErrors.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 
 namespace Horo::Editor {
     /** @copydoc EditorWorkspaceController::PrefabSettings */
@@ -51,7 +52,7 @@ namespace Horo::Editor {
             for (const auto &document : m_prefabDocuments) {
                 const auto checked = document->UpdateLimitProfile(accepted.Value()->Limits());
                 if (checked.HasError())
-                    m_viewModel.prefabDocumentError = checked.ErrorValue();
+                    m_viewModel->prefabDocumentError = checked.ErrorValue();
             }
         }
         // Rebuild source inspection only. Current Scene/stage runtimes and running operations retain their captured profile.
