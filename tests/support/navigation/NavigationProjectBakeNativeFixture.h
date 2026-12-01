@@ -7,6 +7,7 @@
  */
 #include "navigation/NavigationBakeServiceFixture.h"
 #include "navigation/NavigationProjectBakeInputFixture.h"
+#include "Horo/Foundation/OperationStore.h"
 
 namespace Horo::Application::NavigationInputNativeTestSupport {
     namespace Nav = Navigation;

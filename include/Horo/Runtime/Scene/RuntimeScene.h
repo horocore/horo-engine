@@ -6,7 +6,7 @@
  */
 
 #include "Horo/Assets/AssetPayloadCache.h"
-#include "Horo/Assets/AssetRegistry.h"
+#include "Horo/Assets/AssetRegistryRevision.h"
 #include "Horo/Runtime/RuntimeLifecycle.h"
 #include "Horo/Runtime/Save/SaveReference.h"
 #include "Horo/Runtime/Scene/EntityIdentity.h"
@@ -24,6 +24,7 @@
 
 namespace Horo::Assets {
     class AssetLoadService;
+    class AssetRegistry;
 }
 
 namespace Horo::Vfx {

@@ -1,5 +1,8 @@
+#include "Horo/Editor/AudioComponentPreview.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "Horo/Runtime/Scene/AudioSceneExtraction.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 
@@ -18,14 +21,14 @@ namespace Horo::Editor {
                 break;
             case EditorWorkspaceViewCommand::UpdateAudioSourceComponent:
                 if (cmd.objectPayload.has_value() && cmd.audioSourcePayload.has_value()) {
-                    HandleDocumentCommandResult(m_documentCommands.Execute(
+                    HandleDocumentCommandResult(SceneState().commands.Execute(
                                                     SetSceneObjectAudioSourceCommand{*cmd.objectPayload, *cmd.audioSourcePayload}),
                                                 "Update audio source");
                 }
                 break;
             case EditorWorkspaceViewCommand::UpdateAudioListenerComponent:
                 if (cmd.objectPayload.has_value() && cmd.audioListenerPayload.has_value()) {
-                    HandleDocumentCommandResult(m_documentCommands.Execute(
+                    HandleDocumentCommandResult(SceneState().commands.Execute(
                                                     SetSceneObjectAudioListenerCommand{*cmd.objectPayload, *cmd.audioListenerPayload}),
                                                 "Update audio listener");
                 }
@@ -46,8 +49,8 @@ namespace Horo::Editor {
         if (!m_audioPreview)
             return fail(MakeError(AudioComponentPreviewErrors::ProviderUnavailable));
         const auto scene = m_runtimeScene.ActiveScene();
-        if (revision != m_document.Revision() || m_viewModel->primarySelection != object || !scene ||
-            m_activeRuntimeRevision.value != m_document.State().value)
+        if (revision != SceneState().document.Revision() || m_viewModel->primarySelection != object || !scene ||
+            m_activeRuntimeRevision.value != SceneState().document.State().value)
             return fail(MakeError(AudioComponentPreviewErrors::Stale));
         if (outputSwitch) {
             if (auto switched = m_audioPreview->Start({.workspace = m_audioPreviewWorkspace,
@@ -78,7 +81,7 @@ namespace Horo::Editor {
         AudioComponentPreviewRequest request{m_audioPreviewWorkspace,
                                              revision.value,
                                              object.value,
-                                             m_sourceOpenService.ProjectRoot(),
+                                             ValidatedDocumentProjectRoot(),
                                              m_assetRegistry,
                                              *source,
                                              listeners.empty() ? std::nullopt : std::optional{listeners.front()}};
@@ -102,7 +105,7 @@ namespace Horo::Editor {
         auto snapshot = m_audioPreview->Snapshot();
         if (snapshot.workspace != m_audioPreviewWorkspace)
             return;
-        if (snapshot.revision != m_document.Revision().value || !m_selection.Current().primary ||
+        if (snapshot.revision != SceneState().document.Revision().value || !m_selection.Current().primary ||
             snapshot.object != m_selection.Current().primary->value) {
             StopAudioPreview();
             m_viewModel->audioPreviewFailure.reset();

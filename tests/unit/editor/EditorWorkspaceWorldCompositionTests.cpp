@@ -1,7 +1,12 @@
 #include "../../helpers/ProjectReplicationTestSupport.h"
+#include "Horo/Application/WorldBakeApplication.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Editor/NativeAssetRegistrySource.h"
 #include "Horo/Editor/WorkspaceReadSources.h"
+#include "Horo/Foundation/BuildOutputStore.h"
+#include "Horo/Foundation/OperationStore.h"
 #include "Horo/Platform/NativeProjectReadFiles.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "OwnedTestDirectory.h"
 #include "PartitionedWorldResidencyTestSupport.h"
 #include "WorldCompositionSourceTestSupport.h"
@@ -12,6 +17,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <fstream>
 #include <future>
+#include <memory>
 
 namespace Horo::Editor {
     namespace {
@@ -91,7 +97,8 @@ namespace Horo::Editor::WorldCompositionTests {
             EditorWorkspaceViewCommandData command;
             command.command = EditorWorkspaceViewCommand::WorldSourceTool;
             command.worldSource = WorldSourceToolCommand{.action = WorldSourceToolAction::Create,
-                                                         .edit = {.expected = binding.snapshot->fence, .value = source},
+                                                         .expected = binding.snapshot->fence,
+                                                         .draft = std::make_shared<const PartitionedWorldSource>(source),
                                                          .globalOrigin = binding.globalOrigin,
                                                          .viewRevision = binding.viewRevision};
             return command;
@@ -359,15 +366,17 @@ namespace Horo::Editor {
                                              EditorWorkspaceDependencies{.world = {.documentSessionOwner = WorldResidencyTests::Asset(9)},
                                                                          .worldBake = {.operations = &operations,
                                                                                        .output = &output,
-                                                                                       .project = capture},
+                                                                                       .project = &capture},
                                                                          .jobs = &jobs}};
+        auto replacement = capture;
+        // The constructor owns its capture even when the host reuses its input afterward.
+        ++capture.fence.revision;
         auto &world = controller.WorldDocuments();
         REQUIRE(world.Open(WorldResidencyTests::Document()).HasValue());
         for (const auto &page : WorldResidencyTests::Document().pages)
             REQUIRE(world.LoadPage(page.head, WorldResidencyTests::Source(), WorldResidencyTests::Current(world)->fence).HasValue());
         const auto accepted = controller.StartWorldBake(Application::WorldBakeMode::Bake, world.Snapshot().Value()->fence);
         REQUIRE(accepted.HasValue());
-        auto replacement = capture;
         ++replacement.settings.bytes.front();
         const auto rejected = controller.SetWorldBakeProject(replacement);
         REQUIRE(rejected.HasError());

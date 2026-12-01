@@ -2,12 +2,11 @@
 
 /**
  * @file OperationStore.h
- * @brief Bounded thread-safe snapshots for user-facing asynchronous operations.
+ * @brief Bounded thread-safe authority for user-facing asynchronous operations.
  */
 
-#include "Horo/Foundation/ErrorCode.h"
+#include "Horo/Foundation/OperationSnapshot.h"
 
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -17,47 +16,8 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
-#include <vector>
 
 namespace Horo {
-    using OperationId = std::uint64_t;
-
-    /** @brief User-facing operation lifecycle. */
-    enum class OperationState : std::uint8_t {
-        Queued,
-        Running,
-        Waiting,
-        Cancelling,
-        Succeeded,
-        Failed,
-        Cancelled,
-    };
-
-    /** @brief Stable coarse operation category used by presentation filters. */
-    enum class OperationKind : std::uint8_t {
-        Build,
-        Cook,
-        Import,
-        Index,
-        Validation,
-        Other,
-    };
-
-    /** @brief Immutable operation state copied to presentation clients. */
-    struct OperationRecord {
-        OperationId id{};
-        OperationKind kind{OperationKind::Other};
-        OperationState state{OperationState::Queued};
-        std::string title;
-        std::string phase;
-        std::string message;
-        std::optional<float> progress;
-        std::optional<Error> error;
-        std::chrono::steady_clock::time_point startedAt;
-        std::optional<std::chrono::steady_clock::time_point> finishedAt;
-        bool cancellable{false};
-    };
-
     /** @brief Inputs retained when a user-facing operation begins. */
     struct OperationDescriptor {
         OperationKind kind{OperationKind::Other};
@@ -78,15 +38,6 @@ namespace Horo {
         std::optional<Error> error;
     };
 
-    /** @brief Owned bounded projection returned to slow presentation consumers. */
-    struct OperationStoreSnapshot {
-        std::uint64_t revision{};
-        std::size_t activeCapacity{};
-        std::size_t recentCapacity{};
-        std::uint64_t droppedTerminalCount{};
-        std::vector<OperationRecord> operations;
-    };
-
     /** @brief Terminal operation consumer used for persistent diagnostic history. */
     class IOperationHistorySink {
     public:
@@ -101,22 +52,6 @@ namespace Horo {
     public:
         /** @copydoc IOperationHistorySink::AppendTerminal */
         void AppendTerminal(const OperationRecord &record) override;
-    };
-
-    /** @brief Read-only operation capability exposed to presentation surfaces. */
-    class IOperationQuery {
-    public:
-        virtual ~IOperationQuery() = default;
-        /** @brief Returns a new owned snapshot only when the store revision changed. */
-        [[nodiscard]] virtual std::optional<OperationStoreSnapshot> SnapshotIfChanged(std::uint64_t knownRevision) const = 0;
-    };
-
-    /** @brief Narrow operation-control capability exposed to presentation surfaces. */
-    class IOperationControl {
-    public:
-        virtual ~IOperationControl() = default;
-        /** @brief Requests cooperative cancellation without waiting for completion. */
-        [[nodiscard]] virtual bool RequestCancel(OperationId id) = 0;
     };
 
     /** @brief Bounded active/recent operation authority with race-safe cancellation. */

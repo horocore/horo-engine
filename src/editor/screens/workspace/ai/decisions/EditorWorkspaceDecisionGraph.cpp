@@ -1,13 +1,18 @@
 #include "../../docking/WorkspacePathText.h"
+#include "Horo/Assets/AssetRegistry.h"
 
 #include "editor/screens/workspace/ai/blackboard/BlackboardWorkspaceDocument.h"
 #include "editor/screens/workspace/ai/decisions/DecisionGraphDocument.h"
 #include "editor/screens/workspace/ai/decisions/panels/DecisionTaskPaletteTypes.h"
 #include "editor/screens/workspace/ai/decisions/panels/DecisionStateMachineAuthoring.h"
 #include "Horo/Assets/AssetSourcePublication.h"
+#include "Horo/Editor/BlackboardSchemaDocument.h"
+#include "Horo/Editor/SourceFileOpenService.h"
+#include "../AiAssetCreationRequests.h"
 #include "../AuthoredAiSourceInventory.h"
-#include "../queries/EnvironmentQueryWorkspaceSource.h"
+#include "../queries/EnvironmentQuerySavedSource.h"
 #include "DecisionSaveJournal.h"
+#include "DecisionWorkspaceNavigation.h"
 #include "Horo/Editor/ProjectMutation.h"
 #include "Horo/AI/DecisionPlanCodec.h"
 #include "Horo/AI/EnvironmentQuerySourceCodec.h"
@@ -19,11 +24,12 @@
 #include "Horo/Foundation/PathUtils.h"
 #include "editor/gameplay/ProjectGameplayRegistry.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/gameplay/EditorPlaySessionController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
-#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "graph/DecisionGraphCanvasModel.h"
 #include "graph/DecisionGraphLayout.h"
 #include "graph/DecisionGraphLayoutStorage.h"
+#include "panels/DecisionDocumentIntents.h"
 #include "panels/DecisionTreeSubtreeCatalog.h"
 #include "panels/UtilityGraphAuthoring.h"
 
@@ -2029,9 +2035,9 @@ namespace Horo::Editor {
         const auto *record = m_assetRegistry.Find(document->asset);
         if (!record)
             return;
-        const auto opened = m_sourceOpenService.Open({.path = Foundation::Paths::Resolve(ProjectRoot(), record->sourcePath),
-                                                      .origin = SourceOpenOrigin::Command,
-                                                      .mode = SourceOpenMode::EmbeddedOnly});
+        const auto opened = m_sourceOpenService->Open({.path = Foundation::Paths::Resolve(ProjectRoot(), record->sourcePath),
+                                                       .origin = SourceOpenOrigin::Command,
+                                                       .mode = SourceOpenMode::EmbeddedOnly});
         if (opened.HasError() || !opened.Value().document || opened.Value().document->identity != document->identity) {
             if (opened.HasValue() && opened.Value().document && opened.Value().document->disposition == DocumentOpenDisposition::Opened)
                 static_cast<void>(m_documentRegistry.Close(opened.Value().document->identity.instance));
@@ -2041,101 +2047,74 @@ namespace Horo::Editor {
         OpenEmbeddedDecisionGraphSource(opened.Value(), true);
     }
 
-    /** @copydoc EditorWorkspaceController::ProcessDecisionGraphEdit */
-    bool EditorWorkspaceController::ProcessDecisionGraphEdit(const EditorWorkspaceViewCommandData &cmd) {
-        if (cmd.command == EditorWorkspaceViewCommand::ReloadExternalDecisionGraph) {
-            if (cmd.decisionGraphFence)
-                ReloadExternalDecisionGraph(*cmd.decisionGraphFence);
-            return true;
+    /** @copydoc EditorWorkspaceController::ProcessActiveDecisionGraphEdit */
+    template <typename Request>
+    void EditorWorkspaceController::ProcessActiveDecisionGraphEdit(const Request &request, std::optional<AI::DecisionPlanKind> family) {
+        const auto instance = [&] {
+            if constexpr (std::is_same_v<Request, DecisionGraphLayoutRequest>)
+                return request.fence.instance;
+            else
+                return request.instance;
+        }();
+        if (m_viewModel->workspacePanelHost.ActiveDocument() != instance)
+            return;
+        const auto draft = m_decisionGraphDrafts.find(instance);
+        if (draft == m_decisionGraphDrafts.end())
+            return;
+        auto &documents = m_viewModel->decisionGraphDocuments;
+        const auto document = std::ranges::find_if(documents, [&](const auto &entry) {
+            return entry.identity.instance == instance;
+        });
+        if (document == documents.end() || (family && document->family != *family))
+            return;
+        if (m_viewModel->contentBrowserOperationError.starts_with("workspace.decision_graph.diagnostic_key_"))
+            m_viewModel->contentBrowserOperationError.clear();
+        if (document->interruptedSave) {
+            document->diagnostic = MakeError(Assets::AssetSourceErrors::Conflict);
+            return;
         }
-        if (cmd.command == EditorWorkspaceViewCommand::MergeExternalDecisionGraph ||
-            cmd.command == EditorWorkspaceViewCommand::KeepLocalDecisionGraph) {
-            if (cmd.decisionGraphFence)
-                ResolveExternalDecisionGraph(*cmd.decisionGraphFence, cmd.command == EditorWorkspaceViewCommand::KeepLocalDecisionGraph
-                                                                          ? DecisionExternalAction::KeepDraft
-                                                                          : DecisionExternalAction::Merge);
-            return true;
-        }
-        if (cmd.command == EditorWorkspaceViewCommand::RestoreDecisionGraphRecovery ||
-            cmd.command == EditorWorkspaceViewCommand::DiscardDecisionGraphRecovery) {
-            ProcessDecisionRecovery(cmd);
-            return true;
-        }
-        if (cmd.command == EditorWorkspaceViewCommand::ResolveDecisionExternalChange) {
-            if (cmd.decisionExternal)
-                ProcessDecisionExternalChange(*cmd.decisionExternal);
-            return true;
-        }
-        if (cmd.command == EditorWorkspaceViewCommand::OpenDecisionDiagnosticKey) {
-            if (cmd.decisionDiagnosticKey)
-                OpenDecisionDiagnosticKey(*cmd.decisionDiagnosticKey);
-            return true;
-        }
-        const auto route = [this]<typename Request>(const std::optional<Request> &request, std::optional<AI::DecisionPlanKind> family) {
-            if (!request)
-                return;
-            const auto instance = [&] {
-                if constexpr (std::is_same_v<Request, DecisionGraphLayoutRequest>)
-                    return request->fence.instance;
-                else
-                    return request->instance;
+        document->validation.reset();
+        try {
+            const auto originalRevision = document->revision;
+            const bool retireOnChange = InBlackboardReferenceEdit(instance) && !HasPendingBlackboardReferenceEdit(instance);
+            const auto result = [&] {
+                if constexpr (std::is_same_v<Request, DecisionGraphLayoutRequest>) {
+                    if (HasPendingBlackboardReferenceEdit(instance))
+                        return Result<void>::Failure(MakeError(BlackboardDocumentErrors::ReferenceResolutionRequired));
+                    return ApplyDecisionGraphLayout(*document, draft->second, request);
+                } else {
+                    return ApplyDecisionGraphEdit(*document, draft->second, request);
+                }
             }();
-            if (m_viewModel->workspacePanelHost.ActiveDocument() != instance)
-                return;
-            const auto draft = m_decisionGraphDrafts.find(instance);
-            if (draft == m_decisionGraphDrafts.end())
-                return;
-            auto &documents = m_viewModel->decisionGraphDocuments;
-            const auto document = std::ranges::find_if(documents, [&](const auto &entry) {
-                return entry.identity.instance == instance;
-            });
-            if (document == documents.end() || (family && document->family != *family))
-                return;
-            if (m_viewModel->contentBrowserOperationError.starts_with("workspace.decision_graph.diagnostic_key_"))
-                m_viewModel->contentBrowserOperationError.clear();
-            if (document->interruptedSave) {
-                document->diagnostic = MakeError(Assets::AssetSourceErrors::Conflict);
-                return;
-            }
-            document->validation.reset();
-            try {
-                const auto originalRevision = document->revision;
-                const bool retireOnChange = InBlackboardReferenceEdit(instance) && !HasPendingBlackboardReferenceEdit(instance);
-                const auto result = [&] {
-                    if constexpr (std::is_same_v<Request, DecisionGraphLayoutRequest>) {
-                        if (HasPendingBlackboardReferenceEdit(instance))
-                            return Result<void>::Failure(MakeError(BlackboardDocumentErrors::ReferenceResolutionRequired));
-                        return ApplyDecisionGraphLayout(*document, draft->second, *request);
-                    } else {
-                        return ApplyDecisionGraphEdit(*document, draft->second, *request);
-                    }
-                }();
-                if (result.HasValue() && retireOnChange && document->revision != originalRevision &&
-                    !HasPendingBlackboardReferenceEdit(instance))
-                    RetireBlackboardReferenceEdit();
-                document->diagnostic = result.HasError() ? std::optional{result.ErrorValue()} : std::nullopt;
-                if (document->diagnostic)
-                    PublishDecisionGraphDiagnostics(*document->diagnostic);
-            } catch (const std::bad_alloc &) {
-                document->diagnostic = MakeError(Assets::AssetSourceErrors::Limit);
-            }
-        };
-        switch (cmd.command) {
-            case EditorWorkspaceViewCommand::EditDecisionStateMachine:
-                route(cmd.stateMachineEdit, AI::DecisionPlanKind::StateMachine);
-                return true;
-            case EditorWorkspaceViewCommand::EditDecisionBehaviorTree:
-                route(cmd.behaviorTreeEdit, AI::DecisionPlanKind::BehaviorTree);
-                return true;
-            case EditorWorkspaceViewCommand::EditDecisionUtilityGraph:
-                route(cmd.utilityGraphEdit, AI::DecisionPlanKind::Utility);
-                return true;
-            case EditorWorkspaceViewCommand::EditDecisionLayout:
-                route(cmd.decisionLayoutEdit, std::nullopt);
-                return true;
-            default:
-                return false;
+            if (result.HasValue() && retireOnChange && document->revision != originalRevision &&
+                !HasPendingBlackboardReferenceEdit(instance))
+                RetireBlackboardReferenceEdit();
+            document->diagnostic = result.HasError() ? std::optional{result.ErrorValue()} : std::nullopt;
+            if (document->diagnostic)
+                PublishDecisionGraphDiagnostics(*document->diagnostic);
+        } catch (const std::bad_alloc &) {
+            document->diagnostic = MakeError(Assets::AssetSourceErrors::Limit);
         }
+    }
+
+    /** @copydoc EditorWorkspaceController::ProcessDecisionGraphEdit(const StateMachineEditRequest &) */
+    void EditorWorkspaceController::ProcessDecisionGraphEdit(const StateMachineEditRequest &request) {
+        ProcessActiveDecisionGraphEdit(request, AI::DecisionPlanKind::StateMachine);
+    }
+
+    /** @copydoc EditorWorkspaceController::ProcessDecisionGraphEdit(const BehaviorTreeEditRequest &) */
+    void EditorWorkspaceController::ProcessDecisionGraphEdit(const BehaviorTreeEditRequest &request) {
+        ProcessActiveDecisionGraphEdit(request, AI::DecisionPlanKind::BehaviorTree);
+    }
+
+    /** @copydoc EditorWorkspaceController::ProcessDecisionGraphEdit(const UtilityGraphEditRequest &) */
+    void EditorWorkspaceController::ProcessDecisionGraphEdit(const UtilityGraphEditRequest &request) {
+        ProcessActiveDecisionGraphEdit(request, AI::DecisionPlanKind::Utility);
+    }
+
+    /** @copydoc EditorWorkspaceController::ProcessDecisionGraphEdit(const DecisionGraphLayoutRequest &) */
+    void EditorWorkspaceController::ProcessDecisionGraphEdit(const DecisionGraphLayoutRequest &request) {
+        ProcessActiveDecisionGraphEdit(request, std::nullopt);
     }
 
     namespace {
@@ -2172,8 +2151,8 @@ namespace Horo::Editor {
 
     void EditorWorkspaceController::NavigatePlayDecisionGraphProblem(const PlayDecisionGraphNavigationRequest &request) {
         const auto &problem = m_viewModel->playDecisionProblem;
-        const auto scene = m_playSession.SceneView();
-        const auto state = m_playSession.State();
+        const auto scene = m_playSession->SceneView();
+        const auto state = m_playSession->State();
         if ((state != EditorPlaySessionState::Playing && state != EditorPlaySessionState::Paused) || !problem || !scene ||
             !scene->IsCurrent() || scene->RuntimeId() != request.scene || problem->scene != request.scene ||
             request.tick != problem->tick || request.agent != problem->agent || request.graph != problem->graph ||

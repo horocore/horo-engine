@@ -407,16 +407,6 @@ namespace Horo::Editor {
         return Replace(capture.Value());
     }
 
-    /** @copydoc PrefabDocumentSession::ReleaseStage */
-    void PrefabDocumentSession::ReleaseStage() noexcept {
-        preview_.cancellation.RequestCancellation();
-        if (preview_.host)
-            preview_.host->Shutdown();
-        preview_.host.reset();
-        preview_.scene.reset();
-        preview_.published = false;
-    }
-
     /** @copydoc PrefabDocumentSession::~PrefabDocumentSession */
     PrefabDocumentSession::~PrefabDocumentSession() {
         ReleaseStage();

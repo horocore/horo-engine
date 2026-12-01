@@ -6,8 +6,8 @@
  */
 
 #include "Horo/Assets/AssetPreview.h"
-#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Foundation/CancellationToken.h"
+#include "Horo/Foundation/Paths.h"
 #include "Horo/Foundation/Result.h"
 
 #include <cstddef>

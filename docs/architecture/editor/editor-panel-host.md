@@ -78,6 +78,10 @@ actions also have typed feature headers for consumers of just those requests.
 `HoroEditorEnvironmentQueryAuthoringInternal` draws authoring and recovery
 controls from the current query publication. The workspace owns preview
 execution, cancellation and admission of the returned edit request.
+`HoroEditorEnvironmentQuerySourceInternal` captures the saved query and its
+identity sidecar and validates its editable settings. The source target builds
+with the portable AI and Asset libraries. Query history and preview jobs live
+in the workspace's private query state.
 `HoroEditorInputActionsInternal` resolves the scene and graph shortcuts from
 the bound Input context and the focused selection kind. The workspace supplies
 the active document and selection evidence and translates the selected action
@@ -136,6 +140,11 @@ its own.
 Read-only inspection types are available through `Horo/AI/AiAgentInspection.h`
 and `HoroEngine::AIInspectionTypes`. Scene activation consumers can continue to
 include `Horo/AI/AISceneActivation.h`, which includes the same snapshot types.
+
+The PCG preview sandbox and draw surface have separate targets. The sandbox
+executes immutable requests against the PCG evaluator. The draw surface takes
+the published preview snapshot and emits an intent. The workspace binds job
+admission, revision fences and that intent.
 
 The Hierarchy panel adapts the workspace model to `HierarchyPanelFrame` and
 hands it to `HoroEditorHierarchyPresentationInternal`. A synchronous intent
@@ -280,7 +289,14 @@ See [Editor Modal Host](./editor-modal-host.md).
 
 The implemented workspace uses `WorkspacePanelHost` and a validated
 `WorkspaceLayout` tree containing `SplitNode`, `TabStackNode`, and `PanelNode`
-values. `WorkspacePanelRegistry` owns `IWorkspacePanel` instances and injects a
+values. `HoroEngine::EditorWorkspaceLayoutModel` owns the tree, activity bar
+order, and workspace events. The headless dock router links that model.
+Dock events and commands share `WorkspacePanelDropKind`. Host callers can
+continue to spell it `WorkspacePanelHost::DropKind`.
+`HoroEngine::EditorWorkspaceLayout` owns the panel host and layout persistence,
+and re-exports the layout model to host consumers. Callers that save or load
+layout documents directly include `WorkspaceLayoutPersistence.h`.
+`WorkspacePanelRegistry` owns `IWorkspacePanel` instances and injects a
 scoped `PanelContext`; it is not a callback-only registry. `EditorWorkspaceView`
 is the ImGui presentation adapter for that model and emits typed workspace
 commands for tab activation, panel docking, activity-bar reordering, and seam
@@ -305,12 +321,11 @@ exclusive close workflow belongs to `EditorModalHost`. Leaving the workspace als
 captures source revisions and requires Save/Discard/Stay; a stale decision cannot
 discard a newer root. Retained snapshots survive owner close.
 
-The additive host APIs `MoveDocument` and `RefreshDocuments` preserve existing
-callers. `RefreshDocuments` follows shared registry retarget/close decisions and
-does not save, close or reconstruct a document. The owning public-header target
-remains `HoroEditorServices`; its consumer is required validation for this change.
-The same owner also exposes allocation-free `DocumentIdentityRegistry::IsCurrent`
-and exact-publication `SourceDocumentSnapshot::SharesStateWith`. Retained snapshot
+The host APIs `MoveDocument` and `RefreshDocuments` operate on the shared
+document registry. `RefreshDocuments` follows its retarget and close decisions.
+The registry provides allocation-free `DocumentIdentityRegistry::IsCurrent`.
+The source owner exposes exact-publication
+`SourceDocumentSnapshot::SharesStateWith`. Retained snapshot
 leases prevent publication-address reuse during comparison. Unchanged frame
 updates retain the existing source projection and canonical tab dirty flags;
 path ownership copies and source-byte dirty comparisons occur only when a
@@ -1073,6 +1088,9 @@ intents. The mounted panel binds the renderer and routes those intents to the
 workspace. The controller validates the review generation before changing
 the document. Use the `editor-viewport-presentation` profile for offscreen
 surface, overlay, and asset drop tests.
+`HoroEditorNavigationOverlayInternal` draws the borrowed Navigation authoring
+and cooked snapshots. The mounted panel supplies camera, depth, and input
+evidence. The same profile builds and tests the Navigation overlay on its own.
 Workspace controller coverage runs with the viewport panel tests.
 
 Viewport implementation responsibilities are split by lifetime and authority:

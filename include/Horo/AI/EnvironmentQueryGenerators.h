@@ -67,17 +67,6 @@ namespace Horo::AI {
     [[nodiscard]] Result<QueryGenerationResult> GenerateQueryPoints(std::span<const Math::WorldCoordinate64> points,
                                                                     const QueryGeneratorOutput &output);
 
-    /**
-     * @brief Constructs one initial source through the installed point-lattice provider's typed wire contract.
-     * @param query Stable authoring-issued query identity. @param stage Stable stage identity.
-     * @param result Stable result schema identity. @param displayName Authored UTF-8 query label.
-     * @param lattice Explicit typed user-selected grid or ring settings. @param maximumResults Maximum published ranked results.
-     * @return A validated immutable source, or a typed lattice/schema error. Source capture performs no reads or writes.
-     */
-    [[nodiscard]] Result<EnvironmentQueryAsset> CreateBuiltinLatticeQuery(QueryId query, QueryStageId stage, QueryResultSchemaId result,
-                                                                          std::string displayName, const QueryPointLattice &lattice,
-                                                                          std::uint32_t maximumResults);
-
     /** @brief Creates an EQS source centered on the querier, with stable Navigation provider ordering. */
     [[nodiscard]] Result<EnvironmentQueryAsset> CreateBuiltinNavigationSurfaceQuery(QueryId query, QueryStageId stage,
                                                                                     QueryResultSchemaId result, std::string displayName,
@@ -214,13 +203,6 @@ namespace Horo::AI {
 
     /** @brief Removes one admitted native point test while preserving all surviving identities and stage order. */
     [[nodiscard]] Result<EnvironmentQueryAsset> RemoveBuiltinPointTest(const EnvironmentQueryAsset &lattice, QueryStageId stage);
-
-    /** @brief Decodes built-in settings for an admitted point query. Registered gameplay tests remain in the source.
-     * @param asset Saved or draft query. @param registry Exact installed descriptor catalog.
-     * @return The typed editable settings, or a refusal that preserves unsupported source bytes.
-     */
-    [[nodiscard]] Result<BuiltinPointQuerySettings> ReadBuiltinPointQuerySettings(const EnvironmentQueryAsset &asset,
-                                                                                  const QuerySchemaRegistry &registry);
 
     /** @brief Updates values on the admitted native source while retaining every authored identity and stage order.
      * @param asset Original typed source. @param registry Exact installed descriptor catalog.

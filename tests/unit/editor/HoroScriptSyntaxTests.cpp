@@ -1,5 +1,6 @@
 #include "../../support/SourceDocumentTestProject.h"
 #include "Horo/Editor/SourceFileOpenService.h"
+#include "Horo/Foundation/JobSystem.h"
 #include "editor/language/HoroScriptSyntax.h"
 
 #include <catch2/catch_test_macros.hpp>

@@ -1,8 +1,12 @@
 #include "../docking/WorkspacePathText.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "editor/core/document/SceneDocumentPersistence.h"
+#include "editor/core/document/SceneFileWatchService.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
+#include "editor/gameplay/EditorPlaySessionController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/prefab/assets/PrefabApplyTransaction.h"
 
 #include <algorithm>
 #include <utility>
@@ -52,9 +56,9 @@ namespace Horo::Editor {
     void EditorWorkspaceController::FinishExternalSceneReplacement(const bool preserveRecovery) {
         if (m_sceneFileWatch != nullptr)
             m_sceneFileWatch->Reset();
-        m_history.Clear();
+        SceneState().history.Clear();
         m_selection.Clear();
-        m_deferredRuntimeSnapshot.reset();
+        SceneState().deferredRuntimeSnapshot.reset();
         m_activeRuntimeRevision = {};
         m_queuedDefinitionRevision = {};
         m_viewModel->sceneExternalConflict = false;
@@ -96,7 +100,7 @@ namespace Horo::Editor {
         if (auto closed = ShutdownCollisionSettings(); closed.HasError())
             return false;
         if (const auto installed =
-                m_document.LoadSaved(std::move(scene.objects), std::move(scene.prefabInstances), std::move(scene.childScenes));
+                SceneState().document.LoadSaved(std::move(scene.objects), std::move(scene.prefabInstances), std::move(scene.childScenes));
             installed.HasError()) {
             LOG_ERROR("editor.scene_document", "External scene validation failed: %s", installed.ErrorValue().message.c_str());
             return false;
@@ -116,9 +120,9 @@ namespace Horo::Editor {
         const bool openPrefab = std::ranges::any_of(m_prefabDocuments, [&sourceKey](const auto &entry) {
             return entry->Snapshot().identity.key.source.Value() == sourceKey;
         });
-        if (openPrefab || m_playSession.State() != EditorPlaySessionState::Idle ||
-            (activeScene &&
-             (m_document.IsDirty() || HasDirtyCollisionSettings() || !PrepareNavigationSceneReplacement("Paired Prefab recovery")))) {
+        if (openPrefab || m_playSession->State() != EditorPlaySessionState::Idle ||
+            (activeScene && (SceneState().document.IsDirty() || HasDirtyCollisionSettings() ||
+                             !PrepareNavigationSceneReplacement("Paired Prefab recovery")))) {
             m_viewModel->prefabApplyRecoveryNotice = PrefabApplyRecoveryNotice::Blocked;
             return;
         }
@@ -177,16 +181,16 @@ namespace Horo::Editor {
             return;
         }
         if (const Result<void> restored =
-                m_document.LoadRecovered(std::move(recoveryRecord->objects), std::move(recoveryRecord->prefabInstances),
+                SceneState().document.LoadRecovered(std::move(recoveryRecord->objects), std::move(recoveryRecord->prefabInstances),
                                          std::move(recoveryRecord->childScenes));
             restored.HasError()) {
             LOG_ERROR("editor.scene_recovery", "Recovery restore validation failed: %s", restored.ErrorValue().message.c_str());
             return;
         }
-        m_history.Clear();
+        SceneState().history.Clear();
         m_selection.Clear();
         m_viewModel->recoveryAvailable = false;
-        m_lastAutosavedState = m_document.State();
+        m_lastAutosavedState = SceneState().document.State();
         m_requestedSceneRecovery.reset();
         m_autosaveSuppressedForDiscard = false;
         RefreshSceneProjections();
@@ -211,17 +215,18 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::DeferPlaySceneReplacement */
     bool EditorWorkspaceController::DeferPlaySceneReplacement(PlaySceneReplacementKind kind) {
-        if (m_playSession.State() == EditorPlaySessionState::Idle)
+        if (m_playSession->State() == EditorPlaySessionState::Idle)
             return false;
-        m_playSceneReplacement = PlaySceneReplacementIntent{kind, m_document.Revision(), m_document.ReplacementEpoch(), m_defaultScenePath};
+        m_playSceneReplacement = PlaySceneReplacementIntent{kind, SceneState().document.Revision(),
+                                                            SceneState().document.ReplacementEpoch(), m_defaultScenePath};
         StopPlaySession();
         return true;
     }
 
     /** @copydoc EditorWorkspaceController::PlaySceneReplacementMatches */
     bool EditorWorkspaceController::PlaySceneReplacementMatches() const noexcept {
-        return m_playSceneReplacement && m_playSceneReplacement->revision == m_document.Revision() &&
-               m_playSceneReplacement->replacementEpoch == m_document.ReplacementEpoch() &&
+        return m_playSceneReplacement && m_playSceneReplacement->revision == SceneState().document.Revision() &&
+               m_playSceneReplacement->replacementEpoch == SceneState().document.ReplacementEpoch() &&
                m_playSceneReplacement->scenePath == m_defaultScenePath;
     }
 
@@ -234,7 +239,7 @@ namespace Horo::Editor {
             LOG_WARN("editor.play.save", "Scene replacement consent expired while Play was stopping; request replacement again.");
             return;
         }
-        if (m_playSession.State() != EditorPlaySessionState::Idle)
+        if (m_playSession->State() != EditorPlaySessionState::Idle)
             return;
         const auto kind = m_playSceneReplacement->kind;
         m_playSceneReplacement.reset();

@@ -14,7 +14,7 @@ target_compile_features(HoroEditorPlaySessionInternal PUBLIC cxx_std_20)
 target_link_libraries(HoroEditorPlaySessionInternal
     PUBLIC HoroEditorPlaySaveRetirementInternal HoroEditorPlayXrHostInterface HoroScriptModuleHostInternal
         HoroEngine::VisualAccessibility HoroEngine::NetworkDebuggerApplication HoroEngine::EditorSceneRuntimeConversion
-    PRIVATE HoroEditorProjectGameplayRegistryInternal HoroEngine::ExtensionSchema
+    PRIVATE HoroEditorProjectGameplayRegistryInternal HoroEditorSceneGameplayInspectionInternal HoroEngine::ExtensionSchema
         HoroEngine::GameplayAccessibility HoroEngine::SceneSource)
 
 set(_horo_play_session_headers "${CMAKE_CURRENT_BINARY_DIR}/internal/editor-play-session")

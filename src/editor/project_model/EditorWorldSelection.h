@@ -3,9 +3,20 @@
 /** @file EditorWorldSelection.h @brief Editor notification adapter for page-aware selection. */
 
 #include "Horo/Editor/EditorDataBus.h"
-#include "Horo/Editor/PartitionedWorldWorkspace.h"
+#include "Horo/Editor/WorldDocumentTypes.h"
+#include "Horo/Foundation/Result.h"
+
+#include <optional>
+#include <span>
+#include <stop_token>
+
+namespace Horo::WorldStreaming {
+    struct WorldAuthoringObjectAddress;
+}
 
 namespace Horo::Editor {
+    class PartitionedWorldWorkspace;
+
     /** @brief Post-commit notification from the page-aware document selection authority. */
     struct WorldSelectionChangedEvent final {
         static constexpr auto HoroEventTypeName = "WorldSelectionChangedEvent";

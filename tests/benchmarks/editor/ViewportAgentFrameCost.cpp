@@ -2,11 +2,13 @@
  * @brief Opt-in CPU measurement of the editor viewport when the agent is disabled.
  */
 #include "Horo/Editor/EditorDataBus.h"
+#include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/EditorSettingsService.h"
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Foundation/DataBus.h"
 #include "Horo/Editor/WorkspacePanelContext.h"
 #include "ViewportPanelRenderSupport.h"
+#include "editor/core/project_model/SceneObjectPresentation.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/panels/viewport/ViewportPanel.h"

@@ -56,6 +56,20 @@ def targets(name: str) -> set[str]:
     return result
 
 
+def public_header_declarations() -> dict[str, list[str]]:
+    registry = ROOT / "cmake/HoroPublicHeaderOwnership.cmake"
+    declarations = registry.read_text(encoding="utf-8").split("horo_verify_public_header_inventory()", 1)[0]
+    headers: dict[str, list[str]] = {}
+    for owner, paths in re.findall(r"horo_configure_target_header_boundary\((\w+)\s+PUBLIC_HEADERS\s+([^)]*)\)", declarations):
+        headers.setdefault(owner, []).extend(re.findall(r"Horo/[^\s]+", paths))
+    for owner, path in re.findall(
+        r'horo_configure_target_header_boundary_from_manifest\((\w+)\s+"\$\{CMAKE_CURRENT_LIST_DIR\}/([^"]+)"\)', declarations
+    ):
+        entries = (registry.parent / path).read_text(encoding="utf-8").splitlines()
+        headers.setdefault(owner, []).extend(entry for entry in entries if entry)
+    return headers
+
+
 def cmake_conditions_at(source: str, offset: int) -> list[str]:
     conditions = []
     for line in source[:offset].splitlines():
@@ -145,7 +159,7 @@ WINDOWS_NON_AUDIO_TARGETS = frozenset({
     "HoroPCGSceneBakeTests", "HoroPCGSceneBakeContractConsumer", "HoroPCGSceneBakePublicHeaderConsumer",
     "HoroEditorNavigationSettingsWorkflowPublicHeaderConsumer",
     "HoroWorldBakeApplicationTests", "HoroWorldBakeApplicationPublicHeaderConsumer",
-    "HoroPartitionedWorldWorkspaceTests",
+    "HoroPartitionedWorldWorkspaceTests", "HoroWorldSourceGeometryTests",
     "HoroTransformGizmoMathTests",
     "HoroEditorViewportCaptureTests",
     "HoroGameViewportPresentationTests",
@@ -182,7 +196,7 @@ WINDOWS_NON_AUDIO_TARGETS = frozenset({
     "HoroEditorPrefabCreationTests", "HoroEditorPrefabAssetPreviewTests", "HoroEditorPrefabApplyTests",
     "HoroEditorPrefabDocumentSessionTests",
     "HoroEditorPrefabHierarchyModelTests", "HoroEditorPrefabHierarchyTests", "HoroEditorPrefabSourceCaptureTests",
-    "HoroSceneDocumentCoreTests",
+    "HoroSceneDocumentCoreTests", "HoroEditorSceneFileWatchTests", "HoroGameplayTypeIdentityTests",
     "HoroAssetCookServiceTests", "HoroAssetsPublicHeaderConsumer",
     "HoroAssetIdentityTests", "HoroAssetSourcePublicationTests", "HoroAssetRegistryTests",
     "HoroInputTests", "HoroInputPresentationTests", "HoroAndroidInputTests", "HoroAndroidInputIntegrationPublicHeaderConsumer",
@@ -488,7 +502,7 @@ def test_windows_light_qualification_has_build_and_discovery_closure() -> None:
 
 def test_windows_perception_qualification_has_runtime_and_header_build_closure() -> None:
     tests_cmake = (ROOT / "tests/CMakeLists.txt").read_text(encoding="utf-8")
-    ownership = (ROOT / "cmake/HoroPublicHeaderOwnership.cmake").read_text(encoding="utf-8")
+    ownership = public_header_declarations()
     boundaries = (ROOT / "cmake/HoroTargetBoundaries.cmake").read_text(encoding="utf-8")
     closure = targets("HORO_CI_WINDOWS_TARGETS")
     for target in ("HoroAITests", "HoroAISightTests"):
@@ -506,7 +520,7 @@ def test_windows_perception_qualification_has_runtime_and_header_build_closure()
         consumer = f"{owner}PublicHeaderConsumer"
         assert consumer in closure
         assert consumer not in direct_tests.group(1).split()
-        assert f"horo_configure_target_header_boundary({owner} PUBLIC_HEADERS" in ownership
+        assert ownership[owner]
     assert preset("buildPresets", "ci-windows-debug")["targets"] == ["HoroCiWindowsChecks"]
     assert preset("testPresets", "ci-windows-debug")["filter"]["include"]["label"] == "^ci-windows$"
 

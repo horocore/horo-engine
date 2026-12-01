@@ -6,6 +6,8 @@
  */
 
 #include "editor/core/document/SceneDocument.h"
+#include "editor/core/document/SceneFileInspection.h"
+#include "editor/core/document/ScenePersistenceValues.h"
 
 #include <filesystem>
 #include <optional>
@@ -18,15 +20,6 @@ namespace Horo {
 
 namespace Horo::Editor {
     class ProjectMutationCoordinator;
-
-    /** @brief Exact canonical scene-file identity captured from its durable bytes. */
-    struct SceneFileFingerprint {
-        bool exists{};
-        std::uintmax_t byteSize{};
-        std::string checksum;
-
-        [[nodiscard]] bool operator==(const SceneFileFingerprint &) const noexcept = default;
-    };
 
     /** @brief Parsed default-scene state resolved to one absolute project-contained path. */
     struct LoadedProjectScene {
@@ -61,24 +54,6 @@ namespace Horo::Editor {
     struct ProjectSceneDestinationSaveResult {
         ProjectSceneDestinationSaveStatus status{ProjectSceneDestinationSaveStatus::Conflict};
         SceneFileFingerprint fingerprint;
-    };
-
-    /** @brief Redacted evidence that one reviewed edit produced a recovery snapshot. */
-    struct SceneApprovalRecoveryReceipt {
-        static constexpr std::size_t MaximumAffectedObjects = 16; /**< Bounded authored Scene proposal scope. */
-        std::uint64_t reviewId{};
-        DocumentRevision baseRevision;
-        DocumentStateId committedState;
-        std::size_t affectedObjects{};
-        bool spatialImpactConfirmed{};
-        [[nodiscard]] bool operator==(const SceneApprovalRecoveryReceipt &) const noexcept = default;
-        /** @brief Tests whether the snapshot is the exact revision published by this approval.
-         * @param revision Snapshot revision. @param state Snapshot state.
-         * @return Whether both identities match the approved commit.
-         */
-        [[nodiscard]] bool Matches(DocumentRevision revision, DocumentStateId state) const noexcept {
-            return revision.value != 0 && baseRevision.value == revision.value - 1 && committedState == state;
-        }
     };
 
     /** @brief Validated autosave recovery state that never mutates the canonical scene implicitly. */
@@ -160,15 +135,6 @@ namespace Horo::Editor {
     [[nodiscard]] Result<void> SetProjectDefaultScenePath(const std::filesystem::path &absoluteProjectRoot,
                                                           const std::filesystem::path &absoluteScenePath,
                                                           const ProjectMutationCoordinator &mutations, DurableFileSystem &files);
-
-    /**
-     * @brief Captures the bounded byte identity of a canonical scene without parsing or mutation.
-     * @param absoluteProjectRoot Absolute project root that owns the scene.
-     * @param absoluteScenePath Absolute project-contained canonical scene path.
-     * @return Existing or missing-file fingerprint, or a typed read/path error.
-     */
-    [[nodiscard]] Result<SceneFileFingerprint> InspectProjectSceneFingerprint(const std::filesystem::path &absoluteProjectRoot,
-                                                                              const std::filesystem::path &absoluteScenePath);
 
     /**
      * @brief Writes or replaces the bounded recovery record for one dirty default scene.

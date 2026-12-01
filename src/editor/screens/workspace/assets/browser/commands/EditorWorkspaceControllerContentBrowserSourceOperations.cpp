@@ -1,7 +1,10 @@
 #include "../../../docking/WorkspacePathText.h"
+#include "Horo/Assets/AssetRegistry.h"
+#include "Horo/Editor/PartitionedWorldWorkspace.h"
 #include "editor/screens/workspace/ui_canvas/UiCanvasWorkspaceDocument.h"
 #include "Horo/Editor/UiCanvasDocument.h"
 #include "Horo/Editor/ProjectMutation.h"
+#include "Horo/Editor/SourceFileOpenService.h"
 #include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/Foundation/PathUtils.h"
 #include "editor/menu/EditorMenuPlatform.h"
@@ -83,7 +86,7 @@ namespace Horo::Editor {
             }
             return;
         }
-        const Result<SourceOpenResult> opened = m_sourceOpenService.Open(request);
+        const Result<SourceOpenResult> opened = m_sourceOpenService->Open(request);
         if (opened.HasError()) {
             if (const std::string_view code = opened.ErrorValue().code.Value(); code == SourceOpenErrors::Missing.code.Value())
                 m_viewModel->contentBrowserOperationError = "workspace.source_open.missing";
@@ -124,7 +127,7 @@ namespace Horo::Editor {
             // result. A rejected navigation must not leave an unpresented identity in
             // the workspace registry.
             if (result.document.has_value() && result.document->disposition == DocumentOpenDisposition::Opened)
-                static_cast<void>(m_sourceOpenService.CloseDocument(result.document->identity.instance));
+                static_cast<void>(m_sourceOpenService->CloseDocument(result.document->identity.instance));
             m_viewModel->contentBrowserOperationError = "workspace.source_open.unavailable";
         }
     }

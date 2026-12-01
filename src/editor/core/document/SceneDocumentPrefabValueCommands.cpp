@@ -1,4 +1,5 @@
 #include "Horo/Prefab/PrefabErrors.h"
+#include "Horo/Prefab/PrefabValueOverrides.h"
 #include "editor/core/document/PrefabOverrideScope.h"
 #include "editor/core/document/SceneDocumentInternal.h"
 

@@ -1,6 +1,7 @@
 include(editor/core/document/RevisionTargets.cmake)
 include(editor/core/document/NavigationEditTargets.cmake)
 include(editor/core/document/ValidationTargets.cmake)
+include(editor/core/document/SnapshotTargets.cmake)
 
 # Owns authoritative authored edits and history independently of World/Play composition.
 add_library(HoroEditorSceneDocument STATIC
@@ -18,7 +19,7 @@ add_library(HoroEngine::EditorSceneDocument ALIAS HoroEditorSceneDocument)
 target_compile_features(HoroEditorSceneDocument PUBLIC cxx_std_20)
 target_link_libraries(HoroEditorSceneDocument
     PUBLIC HoroEngine::EditorSceneEditPreparation HoroEngine::PrefabAuthoring
-        HoroEditorScenePresentationValuesInternal HoroEditorDocumentRevisionInternal
+        HoroEditorScenePresentationValuesInternal HoroEditorSceneDocumentSnapshotInternal
     PRIVATE HoroEngine::EditorNavigationEditPreparation HoroEngine::SceneSource HoroEngine::ScenePrimitiveCatalog
         HoroEditorSceneDocumentValidationInternal)
 set(_horo_scene_document_headers "${CMAKE_CURRENT_BINARY_DIR}/internal/editor-scene-document")

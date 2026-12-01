@@ -1,9 +1,18 @@
 #pragma once
 #include "PCGDocumentFileTestSupport.h"
+#include "Horo/Assets/AssetRegistry.h"
+#include "Horo/Editor/PCGGraphDocumentService.h"
+#include "Horo/Foundation/JobSystem.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/pcg/PCGPreviewWorkspace.h"
 #include "editor/screens/workspace/pcg/PCGWorkspace.h"
+
+#include <array>
+#include <memory>
+#include <optional>
 
 namespace Horo::Editor::PCGCanvasTestSupport {
     using namespace PCGDocumentTestSupport;
@@ -49,17 +58,15 @@ namespace Horo::Editor::PCGCanvasTestSupport {
                 const auto raw = std::as_bytes(std::span(bytes));
                 project.Write({{true, raw.size(), ComputeSha256(raw)}, {raw.begin(), raw.end()}});
             }
-            controller = std::make_unique<
-                EditorWorkspaceController>(project.root, runtime, registry.Snapshot(),
-                                           EditorWorkspaceDependencies{.world = {.documentSessionOwner = Asset(9)},
-                                                                       .mutations = &project.mutations,
-                                                                       .durableFiles = &project.files,
-                                                                       .jobs = jobs.get(),
-                                                                       .procedural =
-                                                                           {.catalog = std::move(catalog),
-                                                                            .previewInputs =
-                                                                                preview ? std::optional{CreatePCGPreviewSandbox().Value()}
-                                                                                        : std::nullopt}});
+            const auto previewInputs = preview ? std::optional{CreatePCGPreviewSandbox().Value()} : std::nullopt;
+            auto immutableCatalog = std::make_shared<const PCGEditorCatalog>(std::move(catalog));
+            const EditorWorkspaceDependencies dependencies{.world = {.documentSessionOwner = Asset(9)},
+                                                           .mutations = &project.mutations,
+                                                           .durableFiles = &project.files,
+                                                           .jobs = jobs.get(),
+                                                           .procedural = {.catalog = std::move(immutableCatalog),
+                                                                          .previewInputs = previewInputs ? &*previewInputs : nullptr}};
+            controller = std::make_unique<EditorWorkspaceController>(project.root, runtime, registry.Snapshot(), dependencies);
 
             Open();
         }
@@ -77,8 +84,12 @@ namespace Horo::Editor::PCGCanvasTestSupport {
             return controller->ViewModel().pcgDocuments.front();
         }
 
+        const PCGEditorCatalog &EditorCatalog() const {
+            return *controller->ViewModel().pcgCatalog;
+        }
+
         PCGEditorRequest Request(PCGEditorAction action = PCGEditorAction::Present) const {
-            return {.action = action, .fence = Fence(View().snapshot), .presentation = View().canvas};
+            return {.action = action, .fence = CapturePCGEditorCommandFence(View().snapshot, true), .presentation = View().canvas};
         }
 
         void Send(PCGEditorRequest request) {

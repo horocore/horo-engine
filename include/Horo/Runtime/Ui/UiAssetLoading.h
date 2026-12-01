@@ -15,6 +15,10 @@
 #include <optional>
 #include <vector>
 
+namespace Horo::Assets {
+    class AssetRegistry;
+}
+
 namespace Horo::Runtime::Ui {
     /** @brief Maximum generic cooked artifact size admitted by the Runtime UI loader by default. */
     inline constexpr std::size_t MaximumUiRuntimeArtifactBytes = 256ULL * 1024ULL * 1024ULL;

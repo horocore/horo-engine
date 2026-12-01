@@ -3,6 +3,7 @@
 #include "ConsoleMetricCommandInternal.h"
 #include "ConsoleSceneCommandInternal.h"
 #include "NetworkConsoleInspection.h"
+#include "Horo/Foundation/OperationStore.h"
 
 #include <algorithm>
 #include <vector>

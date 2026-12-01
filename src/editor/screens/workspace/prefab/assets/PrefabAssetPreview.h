@@ -4,13 +4,17 @@
  * @brief Immutable canonical prefab geometry rendered by the existing bounded preview host.
  */
 #include "Horo/Assets/AssetPreview.h"
-#include "Horo/Prefab/PrefabValueSnapshot.h"
+#include "Horo/Prefab/PrefabValueOverrideTypes.h"
 #include "editor/screens/workspace/prefab/hierarchy/PrefabHierarchySources.h"
+
+#include <functional>
+#include <memory>
+#include <optional>
 
 namespace Horo::Editor {
     /** @brief Immutable value authorities published explicitly by an owner; asset cards ordinarily have no scene-instance delta. */
     struct PrefabAssetPreviewValues final {
-        std::optional<Prefab::PrefabValueSchemaSnapshot> schemas;
+        std::shared_ptr<const Prefab::PrefabValueSchemaSnapshot> schemas;
         std::optional<Prefab::PrefabValueOverrideSet> delta;
         std::uint64_t publication{}; /**< Owner publication fence, separate from successful image/stage counters. */
     };

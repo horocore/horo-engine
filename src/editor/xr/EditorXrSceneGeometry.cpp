@@ -1,8 +1,9 @@
 #include "editor/renderer/xr/EditorXrSceneGeometry.h"
 
-#include "EditorRenderExtractionErrors.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "editor/core/document/SceneDocument.h"
 #include "editor/document/EditorAssetMeshCache.h"
+#include "editor/document/EditorRenderExtractionErrors.h"
 #include "editor/document/EditorViewportSceneExtractor.h"
 
 #include <algorithm>

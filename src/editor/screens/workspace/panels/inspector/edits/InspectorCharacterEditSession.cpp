@@ -1,5 +1,7 @@
 #include "InspectorEditSession.h"
 
+#include "editor/core/project_model/SceneObjectPresentation.h"
+
 #include <charconv>
 #include <cstdint>
 #include <string_view>

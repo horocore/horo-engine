@@ -1,5 +1,6 @@
 #include "Horo/Navigation/NavMeshAssetLoading.h"
 
+#include "Horo/Assets/AssetRegistrySnapshot.h"
 #include "Horo/Navigation/NavigationErrors.h"
 
 #include <algorithm>

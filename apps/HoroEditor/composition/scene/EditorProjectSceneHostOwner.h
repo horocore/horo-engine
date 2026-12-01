@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ProjectSceneNavigationComposition.h"
+#include "Horo/Assets/AssetRegistry.h"
 /** @file EditorProjectSceneHostOwner.h
  * @brief Target-private single Scene lifetime owner and project resource capture contract.
  */

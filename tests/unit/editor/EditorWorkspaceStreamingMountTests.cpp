@@ -1,4 +1,6 @@
 #include "../runtime/world_streaming/WorldArtifactCodecTestSupport.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
+#include "Horo/Editor/WorldStreamingPreviewRuntime.h"
 #include "Horo/Platform/NativeProjectReadFiles.h"
 #include "OwnedTestDirectory.h"
 #include "WorldCompositionSourceTestSupport.h"
@@ -8,6 +10,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <fstream>
+#include <memory>
 
 namespace Horo::Editor {
     namespace {
@@ -48,7 +51,8 @@ namespace Horo::Editor {
                 EditorWorkspaceViewCommandData edit;
                 edit.command = EditorWorkspaceViewCommand::WorldSourceTool;
                 edit.worldSource = WorldSourceToolCommand{.action = WorldSourceToolAction::Create,
-                                                          .edit = {.expected = root->fence, .value = source},
+                                                          .expected = root->fence,
+                                                          .draft = std::make_shared<const PartitionedWorldSource>(source),
                                                           .globalOrigin = {},
                                                           .viewRevision = controller->ViewModel().worldViewport.viewRevision};
                 controller->ProcessCommand(edit);

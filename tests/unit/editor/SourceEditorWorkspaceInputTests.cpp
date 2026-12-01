@@ -1,5 +1,6 @@
 #include "EditorWorkspaceControllerPolicyTestSupport.h"
 #include "Horo/Editor/GuiScreen.h"
+#include "Horo/Editor/ProposedChangeSet.h"
 #include "editor/input/EditorInputActions.h"
 #include "editor/screens/workspace/EditorWorkspaceScreen.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"

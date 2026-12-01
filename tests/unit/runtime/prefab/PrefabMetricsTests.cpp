@@ -1,4 +1,5 @@
 #include "AllocationProbe.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Foundation/Telemetry/Operation.h"
 #include "Horo/Prefab/PrefabErrors.h"
 #include "Horo/Prefab/PrefabExpansionCache.h"

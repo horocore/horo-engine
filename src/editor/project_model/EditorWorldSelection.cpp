@@ -1,5 +1,7 @@
 #include "EditorWorldSelection.h"
 
+#include "Horo/Editor/PartitionedWorldWorkspace.h"
+
 namespace Horo::Editor {
     /** @copydoc PublishWorldSelection */
     Result<PartitionedWorldSnapshotLease> PublishWorldSelection(

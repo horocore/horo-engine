@@ -2,6 +2,7 @@
 
 // Test-only composition helpers for the owning HUD test translation unit.
 #include "Horo/Foundation/Sha256.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Runtime/Ui/UiErrors.h"
 #include "Horo/Runtime/Ui/UiHudAssociation.h"
 #include "UiHotReloadTestFixture.h"

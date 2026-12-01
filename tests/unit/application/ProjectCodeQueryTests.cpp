@@ -1,4 +1,5 @@
 #include "Horo/Application/CodeQueryStoreProviders.h"
+#include "Horo/Foundation/OperationStore.h"
 #include "ProjectCodeQueryTestSupport.h"
 
 #include <catch2/generators/catch_generators.hpp>

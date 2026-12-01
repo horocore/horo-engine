@@ -6,6 +6,7 @@
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
+#include "editor/core/prefab/hierarchy/PrefabHierarchyProjection.h"
 #include "editor/screens/workspace/panels/hierarchy/HierarchyRowLayout.h"
 
 #include <algorithm>

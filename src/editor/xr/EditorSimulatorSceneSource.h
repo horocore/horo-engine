@@ -1,8 +1,13 @@
 #pragma once
 /** @file EditorSimulatorSceneSource.h @brief Noninstalled primitive-sample authoring source over the actual Editor document/caches. */
-#include "Horo/Runtime/Scene/RuntimeSceneDefinition.h"
+#include "Horo/Foundation/Result.h"
+#include "Horo/Runtime/Scene/SceneIdentity.h"
 
 #include <memory>
+
+namespace Horo::Runtime {
+    class RuntimeSceneDefinition;
+}
 
 namespace Horo::SceneSource {
     struct SceneSourceDocument;

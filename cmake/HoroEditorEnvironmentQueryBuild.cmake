@@ -7,6 +7,8 @@ endif()
 
 horo_add_isolated_sources(
     cmake/AuthoringCommonTargets.cmake
+    cmake/AssetCatalogTargets.cmake
+    cmake/AssetCookInputTargets.cmake
     cmake/SceneIdentityTargets.cmake
     cmake/InputPresentationTargets.cmake
     cmake/EditorWidgetContracts.cmake
@@ -18,6 +20,7 @@ horo_add_isolated_sources(
     editor/localization/Targets.cmake
     editor/widgets/DesignSystemTargets.cmake
     editor/screens/workspace/ai/queries/AuthoringTargets.cmake
+    editor/screens/workspace/ai/queries/SourceTargets.cmake
     ${query_test_sources})
 
 horo_verify_isolated_links(HoroEditorEnvironmentQueryAuthoringInternal

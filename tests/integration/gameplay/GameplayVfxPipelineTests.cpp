@@ -1,4 +1,5 @@
 #include "GameplayRuntimeTestSupport.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Gameplay/GameplayVfxScene.h"
 #include "Horo/Gameplay/LuaBehavior.h"
 #include "LuaVfxBinding.h"

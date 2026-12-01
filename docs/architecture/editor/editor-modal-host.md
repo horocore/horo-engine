@@ -75,6 +75,10 @@ these targets and their tests independently of the graphical host. To run the
 modal stack suite, use
 `python scripts/dev.py test --module editor-modals --suite HoroEditorModalHostTests`.
 
+The Scene conflict comparison modal consumes an immutable display projection.
+The workspace captures the request and supplies the canonical comparison loader.
+`HoroSceneConflictCompareModalTests` exercises the modal in `editor-modals`.
+
 ```text
 HoroEditorApp
     |
@@ -629,6 +633,14 @@ Reopening Build & Release reconnects to active/recent jobs through
 If the release service is unavailable or the job store cannot be queried,
 the modal shows a recoverable disconnected state rather than inventing local job
 state.
+
+## Play Save and Load
+
+`HoroEditorSaveLoadManagerModalInternal` owns the Play Save/Load Manager
+presentation. The workspace creates it through its factory and supplies the
+current session binding. The binding carries the admitted Play save operations.
+The Save session owns request admission, capture, and publication. The
+`editor-modals` profile tests the actual modal with a fenced Save session.
 
 ## Commands And Notifications
 

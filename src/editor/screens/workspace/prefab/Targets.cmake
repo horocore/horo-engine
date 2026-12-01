@@ -5,10 +5,10 @@ add_library(HoroPrefabDocumentSessionInternal STATIC
     editor/screens/workspace/prefab/document/PrefabDocumentLayers.cpp)
 target_compile_features(HoroPrefabDocumentSessionInternal PUBLIC cxx_std_20)
 target_link_libraries(HoroPrefabDocumentSessionInternal
-    PUBLIC HoroEditorPlaySceneHostInternal HoroEngine::AssetSourcePublication HoroEngine::EditorDocumentRecovery
-        HoroEngine::EditorSemanticHistory HoroEngine::PrefabAuthoring HoroEditorPrefabReviewContractsInternal
-    PRIVATE HoroEngine::EditorSourceDocuments HoroEngine::EditorWorkspaceLayout HoroEngine::ProjectMutationGuard
-        HoroEngine::PrefabSceneExpansion HoroEngine::SceneRuntimeConversion)
+    PUBLIC HoroEditorPlaySceneCompositionInternal HoroEngine::AssetSourcePublication HoroEngine::EditorDocumentRecovery
+        HoroEngine::EditorSemanticHistory HoroEngine::PrefabAuthoring HoroEditorPrefabReviewContractsInternal HoroEngine::RuntimeScene
+    PRIVATE HoroEditorPlaySceneHostInternal HoroEngine::EditorSourceDocuments HoroEngine::EditorWorkspaceLayout
+        HoroEngine::ProjectMutationGuard HoroEngine::PrefabSceneExpansion HoroEngine::SceneRuntimeConversion)
 
 set(_horo_prefab_document_headers "${CMAKE_CURRENT_BINARY_DIR}/prefab_document_internal")
 horo_forward_build_header("${CMAKE_CURRENT_LIST_DIR}/document/PrefabDocumentSession.h"
@@ -46,10 +46,13 @@ target_include_directories(HoroEditorPrefabAssetPreviewInternal INTERFACE "${_ho
 add_library(HoroEditorPrefabApplyInternal STATIC editor/screens/workspace/prefab/assets/PrefabApplyTransaction.cpp)
 target_compile_features(HoroEditorPrefabApplyInternal PUBLIC cxx_std_20)
 target_link_libraries(HoroEditorPrefabApplyInternal
-    PUBLIC HoroEngine::EditorSceneDocument HoroPrefabDocumentSessionInternal HoroEditorPrefabSourceCapture
-    PRIVATE HoroEngine::ProjectMutationGuard)
+    PUBLIC HoroEngine::AssetSourceTypes HoroEngine::EditorSceneDocument HoroPrefabDocumentSessionInternal
+        HoroEditorPrefabSourceCapture HoroEditorPrefabReviewContractsInternal
+    PRIVATE HoroEngine::AssetSourcePublication HoroEngine::ProjectMutationGuard)
 
 set(_horo_prefab_apply_headers "${CMAKE_CURRENT_BINARY_DIR}/internal/editor-prefab-apply")
 horo_forward_build_header("${CMAKE_CURRENT_LIST_DIR}/assets/PrefabApplyTransaction.h"
     "${_horo_prefab_apply_headers}/editor/screens/workspace/prefab/assets/PrefabApplyTransaction.h")
+horo_forward_build_header("${CMAKE_CURRENT_LIST_DIR}/assets/PrefabApplyRecovery.h"
+    "${_horo_prefab_apply_headers}/editor/screens/workspace/prefab/assets/PrefabApplyRecovery.h")
 target_include_directories(HoroEditorPrefabApplyInternal INTERFACE "${_horo_prefab_apply_headers}")

@@ -1,4 +1,5 @@
 #include "Horo/Editor/EditorDataBus.h"
+#include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/EditorSettingsService.h"
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Editor/PhysicsInspector.h"

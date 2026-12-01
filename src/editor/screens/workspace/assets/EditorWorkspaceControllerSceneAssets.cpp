@@ -1,6 +1,9 @@
+#include "Horo/Assets/AssetRegistrySnapshot.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "Horo/Foundation/PathUtils.h"
+#include "editor/core/project_model/SceneObjectPresentation.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 
 #include <algorithm>
@@ -9,7 +12,7 @@
 namespace Horo::Editor {
 
     void EditorWorkspaceController::LoadDocumentAssetMeshes() {
-        for (const SceneObjectSnapshot &object : m_document.Objects()) {
+        for (const SceneObjectSnapshot &object : SceneState().document.Objects()) {
             if (!object.meshAsset.has_value())
                 continue;
             const Assets::AssetRecord *record = m_assetRegistry.Find(*object.meshAsset);
@@ -25,7 +28,7 @@ namespace Horo::Editor {
     void EditorWorkspaceController::HandleDuplicateObject(const SceneObjectId object) {
         const auto source = std::ranges::find(m_viewModel->objects, object, &SceneObject::id);
         if (source != m_viewModel->objects.end()) {
-            HandleDocumentCommandResult(m_documentCommands.Execute(DuplicateSceneObjectCommand{source->id, source->name + " Copy"}),
+            HandleDocumentCommandResult(SceneState().commands.Execute(DuplicateSceneObjectCommand{source->id, source->name + " Copy"}),
                                         "Duplicate object");
         }
     }

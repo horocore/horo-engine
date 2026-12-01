@@ -4,6 +4,7 @@
  * @brief Shared real Assets/Scene fixture for provider lifetime and projection regressions.
  */
 #include "Horo/Assets/AssetCook.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Prefab/PrefabErrors.h"
 #include "Horo/Prefab/PrefabTemplateCook.h"
 #include "Horo/Prefab/PrefabTemplateProvider.h"

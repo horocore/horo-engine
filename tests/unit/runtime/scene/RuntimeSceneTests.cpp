@@ -1,4 +1,5 @@
 #include "Horo/Assets/AssetProvider.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Foundation/CancellationToken.h"
 #include "Horo/Foundation/JobSystem.h"
 #include "RuntimeSceneTestSupport.h"

@@ -1,3 +1,4 @@
+#include "EditorPlaySceneHost.h"
 #include "Horo/Prefab/PrefabErrors.h"
 #include "Horo/Prefab/PrefabSceneExpansion.h"
 #include "Horo/Prefab/PrefabValueOverrides.h"
@@ -51,6 +52,12 @@ namespace Horo::Editor {
             return std::move(builder).Build();
         }
     }  // namespace
+
+    /** @copydoc PrefabDocumentSession::PreviewState::PreviewState */
+    PrefabDocumentSession::PreviewState::PreviewState() = default;
+
+    /** @copydoc PrefabDocumentSession::PreviewState::~PreviewState */
+    PrefabDocumentSession::PreviewState::~PreviewState() = default;
 
     /** @copydoc PrefabDocumentSession::ActivateStage */
     Result<void> PrefabDocumentSession::ActivateStage(const Assets::AssetRegistrySnapshot &registry,
@@ -143,5 +150,15 @@ namespace Horo::Editor {
         if (preview_.scene)
             return preview_.scene->View();
         return preview_.host && preview_.published ? preview_.host->Scenes().ActiveScene() : std::nullopt;
+    }
+
+    /** @copydoc PrefabDocumentSession::ReleaseStage */
+    void PrefabDocumentSession::ReleaseStage() noexcept {
+        preview_.cancellation.RequestCancellation();
+        if (preview_.host)
+            preview_.host->Shutdown();
+        preview_.host.reset();
+        preview_.scene.reset();
+        preview_.published = false;
     }
 }  // namespace Horo::Editor

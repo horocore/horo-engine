@@ -29,7 +29,7 @@ endif()
 horo_add_isolated_sources(${_horo_canvas_sources})
 horo_verify_isolated_links(HoroEditorUiCanvasPresentationInternal
     HoroEditorUiCanvasPresentationModelInternal HoroEditorUiCanvasEditTypes HoroWorkspaceCommandContracts HoroEditorNumberParsingInternal
-    HoroRuntimeUiCore HoroSceneIdentity HoroAssetRuntime HoroAssetCatalog HoroAssetIdentity HoroCaptionTransport
+    HoroRuntimeUiCore HoroSceneIdentity HoroAssetRuntime HoroAssetCatalog HoroAssetRegistrySnapshot HoroAssetIdentity HoroCaptionTransport
     HoroUiSceneContracts HoroUiAccessibilityTypes HoroEditorGuiContext HoroEditorGuiLiveApi HoroEditorDesignSystem
     HoroEditorLocalization HoroEditorUiLayout HoroEditorIcons HoroEditorTheme HoroEditorControlMetadataInternal
     HoroInputPresentation HoroFoundation HoroFoundationJsonInternal HoroThirdPartyImGui nlohmann_json utf8proc)

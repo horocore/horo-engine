@@ -1,4 +1,5 @@
 #include "Horo/Editor/EditorTheme.h"
+#include "Horo/Editor/ProposedChangeSet.h"
 #include "SourceEditorSession.h"
 #include "SourceEditorTools.h"
 #include "SourceReviewOverlay.h"

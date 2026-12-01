@@ -3,6 +3,7 @@
 #include "EditorMcpCommandTestSupport.h"
 #include "EditorTestMcpTools.h"
 #include "Horo/Application/GameplayTestService.h"
+#include "Horo/Foundation/OperationStore.h"
 #include "Horo/Foundation/Platform.h"
 #include "Horo/Platform/ExternalProcess.h"
 

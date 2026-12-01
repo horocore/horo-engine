@@ -1,12 +1,15 @@
 #pragma once
 /** @file ProjectAssetImportCommitter.h @brief Host-composed durable initial asset import publication. */
 #include "Horo/Assets/AssetImportOperation.h"
-#include "Horo/Assets/AssetRegistry.h"
 
 #include <functional>
 
 namespace Horo {
     class DurableFileSystem;
+}
+
+namespace Horo::Assets {
+    class AssetRegistry;
 }
 
 namespace Horo::Editor {

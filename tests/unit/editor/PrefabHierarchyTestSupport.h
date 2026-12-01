@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Horo/Editor/ProjectMutation.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Foundation/Platform.h"
 #include "Horo/Scene/SceneSource.h"
 #include "SceneDocumentCoreTestSupport.h"

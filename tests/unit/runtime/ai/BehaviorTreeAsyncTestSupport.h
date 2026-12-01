@@ -2,6 +2,7 @@
 
 #include "BehaviorTreeRuntimeTestSupport.h"
 #include "Horo/AI/AITaskJobService.h"
+#include "Horo/Foundation/JobHandle.h"
 
 #include <chrono>
 #include <semaphore>

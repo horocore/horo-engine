@@ -3,7 +3,8 @@
 #include "EditorRenderExtractionErrors.h"
 #include "Horo/Runtime/Render/LightSceneExtraction.h"
 #include "Horo/Runtime/Scene/RuntimeScene.h"
-#include "editor/core/document/SceneDocument.h"
+#include "editor/core/document/SceneDocumentSnapshot.h"
+#include "editor/core/document/SceneObjectEditorState.h"
 #include "editor/document/EditorAssetMeshCache.h"
 #include "editor/renderer/xr/EditorXrTrackingRoot.h"
 

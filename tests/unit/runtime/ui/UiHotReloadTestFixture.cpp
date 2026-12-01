@@ -1,4 +1,5 @@
 #include "UiHotReloadTestFixture.h"
+#include "Horo/Assets/AssetRegistry.h"
 
 #include "Horo/Foundation/Sha256.h"
 #include "Horo/Runtime/Ui/UiElementCatalog.h"

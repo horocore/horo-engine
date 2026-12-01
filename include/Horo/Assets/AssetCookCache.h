@@ -6,13 +6,13 @@
  */
 
 #include "Horo/Assets/AssetCook.h"
-#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Foundation/CancellationToken.h"
 #include "Horo/Foundation/ImmutableFileStorage.h"
 #include "Horo/Foundation/Result.h"
 #include "Horo/Foundation/Sha256.h"
 
 #include <cstdint>
+#include <filesystem>
 #include <optional>
 #include <span>
 #include <string>

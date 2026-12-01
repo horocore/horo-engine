@@ -1,4 +1,5 @@
 #include "Horo/Application/ProjectAssetImportCommitter.h"
+#include "Horo/Assets/AssetRegistry.h"
 
 #include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Assets/AssetImportMetadata.h"

@@ -4,6 +4,7 @@
 #pragma once
 
 #include "Horo/Prefab/PrefabErrors.h"
+#include "Horo/Prefab/PrefabOverrideOperations.h"
 #include "Horo/Prefab/PrefabSpawnService.h"
 #include "Horo/Prefab/PreparedPrefabSpawn.h"
 #include "Horo/Runtime/Scene/BuiltinSceneComponents.h"

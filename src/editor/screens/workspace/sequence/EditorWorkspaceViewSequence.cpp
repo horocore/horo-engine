@@ -6,10 +6,11 @@
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/SequenceDocument.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
+#include "Horo/Prefab/PrefabDocument.h"
 #include "editor/modals/settings/NavigationSettingsDraft.h"
+#include "editor/screens/workspace/EditorWorkspaceActiveDocument.h"
 #include "editor/screens/workspace/EditorWorkspaceView.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 
 #include <algorithm>
 #include <array>
@@ -23,67 +24,6 @@ namespace Horo::Editor {
         if (area != WorkspaceDockArea::Document)
             return 0.0F;
         return Ui::DocumentTabHeight();
-    }
-
-    /** @copydoc EditorWorkspaceView::DrawDockContent */
-    void EditorWorkspaceView::DrawDockContent(const WorkspaceDockArea area, const std::shared_ptr<IWorkspacePanel> &panel,
-                                              const EditorWorkspaceViewModel &viewModel, EditorWorkspaceViewCommandData &outCommand) const {
-        if (const bool prefab = std::ranges::any_of(viewModel.prefabDocuments,
-                                                    [&](const auto &entry) {
-            return entry.identity.instance == viewModel.workspacePanelHost.ActiveDocument();
-        });
-            area != WorkspaceDockArea::Document && prefab && panel &&
-            (panel->GetId() == "horo.hierarchy" || panel->GetId() == "horo.inspector")) {
-            Ui::WrappedText(ImGui::GetContentRegionAvail().x,
-                            m_context.localization.Get("editor", "workspace.prefab_document.source_controls"), Theme::Muted(),
-                            m_context.theme.fonts);
-            return;
-        }
-        if (area == WorkspaceDockArea::Document && DrawTerrainDocument(viewModel, outCommand))
-            return;
-        if (area == WorkspaceDockArea::Document &&
-            (DrawUiCanvasDocument(viewModel, outCommand) || DrawPrefabDocument(viewModel, outCommand) ||
-             DrawSourceDocument(viewModel, outCommand) || DrawNavigationDocument(viewModel) || DrawPCGDocument(viewModel, outCommand) ||
-             DrawSequenceDocument(viewModel, outCommand) || DrawBlackboardDocument(viewModel, outCommand) ||
-             DrawEnvironmentQueryDocument(viewModel, outCommand) || DrawDecisionGraphDocument(viewModel, outCommand))) {
-            if (panel)
-                panel->OnPresentationHidden(outCommand);
-            return;
-        }
-        if (panel)
-            GuiLive::InvokeVirtual<&IWorkspacePanel::DrawPanel>(m_context.theme.liveReload, *panel, ImGui::GetWindowPos(),
-                                                                ImGui::GetWindowSize(), viewModel, outCommand, m_context);
-    }
-
-    /** @copydoc EditorWorkspaceView::DrawWorkspaceDocumentTabs */
-    void EditorWorkspaceView::DrawWorkspaceDocumentTabs(const EditorWorkspaceViewModel &viewModel,
-                                                        EditorWorkspaceViewCommandData &outCommand) {
-        const auto tabs = viewModel.workspacePanelHost.DocumentTabs();
-        const auto active = viewModel.workspacePanelHost.ActiveDocument();
-        for (std::size_t index = 0; index < tabs.size(); ++index) {
-            const auto &tab = tabs[index];
-            const auto instance = tab.identity.instance;
-            const std::string id = std::to_string(instance.Value());
-            ImGui::PushID(id.c_str());
-            const std::string &path = tab.identity.key.source.Value();
-            const auto separator = path.rfind('/');
-            const std::string title = path.substr(separator == std::string::npos ? 0 : separator + 1) + (tab.dirty ? " *" : "");
-            if (const auto action = Ui::DocumentTabButton("document", title.c_str(),
-                                                          m_context.localization.Get("editor", "workspace.documents.close").c_str(),
-                                                          active == instance, m_context.theme.fonts);
-                action != Ui::DocumentTabAction::None) {
-                outCommand.command = action == Ui::DocumentTabAction::Close ? EditorWorkspaceViewCommand::CloseWorkspaceDocument
-                                                                            : EditorWorkspaceViewCommand::FocusWorkspaceDocument;
-                outCommand.documentInstance = instance;
-            }
-            if (ImGui::IsItemHovered())
-                Ui::ShowTooltip(path.c_str(), &m_context.theme.fonts);
-            if (active == instance && active != m_lastPresentedDocument)
-                ImGui::SetScrollHereX(0.5F);
-            ImGui::SameLine();
-            ImGui::PopID();
-        }
-        m_lastPresentedDocument = active;
     }
 
     /** @copydoc EditorWorkspaceView::RefreshPrefabNameDrafts */
@@ -134,14 +74,11 @@ namespace Horo::Editor {
     }
 
     /** @copydoc EditorWorkspaceView::DrawPrefabDocument */
-    bool EditorWorkspaceView::DrawPrefabDocument(const EditorWorkspaceViewModel &viewModel,
+    bool EditorWorkspaceView::DrawPrefabDocument(const ActivePrefabDocument &document, const EditorWorkspaceViewModel &viewportModel,
                                                  EditorWorkspaceViewCommandData &outCommand) const {
-        const auto found = std::ranges::find_if(viewModel.prefabDocuments, [&](const auto &entry) {
-            return entry.identity.instance == viewModel.workspacePanelHost.ActiveDocument();
-        });
-        if (found == viewModel.prefabDocuments.end())
+        if (!document.document)
             return false;
-        const auto &source = *found;
+        const auto &source = *document.document;
         const auto action = [&](const char *key, const PrefabDocumentAction intent, const bool enabled) {
             if (Ui::Button(
                     {.label = m_context.localization.Get("editor", key).c_str(), .enabled = enabled, .font = m_context.theme.fonts.sans})) {
@@ -149,7 +86,7 @@ namespace Horo::Editor {
                 outCommand.prefabFence = source.fence;
                 outCommand.prefabAction = intent;
                 if (intent == PrefabDocumentAction::Recover || intent == PrefabDocumentAction::DiscardRecovery)
-                    outCommand.prefabRecovery = viewModel.prefabRecovery;
+                    outCommand.prefabRecovery = document.recovery;
                 if (intent == PrefabDocumentAction::Reload || intent == PrefabDocumentAction::DiscardAndReload)
                     outCommand.prefabExternalComparison = source.externalComparison;
             }
@@ -163,13 +100,13 @@ namespace Horo::Editor {
             action("workspace.prefab_document.compare", PrefabDocumentAction::CompareExternal,
                    static_cast<bool>(source.externalComparison));
         action("workspace.prefab_document.recover", PrefabDocumentAction::Recover,
-               viewModel.prefabRecovery && !source.dirty && viewModel.prefabRecovery->acceptedSource == source.acceptedSource);
-        action("workspace.prefab_document.discard_recovery", PrefabDocumentAction::DiscardRecovery, viewModel.prefabRecoveryAvailable);
+               document.recovery && !source.dirty && document.recovery->acceptedSource == source.acceptedSource);
+        action("workspace.prefab_document.discard_recovery", PrefabDocumentAction::DiscardRecovery, document.recoveryAvailable);
         action("workspace.prefab_document.discard_reload", PrefabDocumentAction::DiscardAndReload, source.dirty || source.externalConflict);
         action("workspace.prefab_document.discard_close", PrefabDocumentAction::DiscardAndClose, source.dirty);
-        if (viewModel.prefabDocumentError)
-            Ui::ErrorText(viewModel.prefabDocumentError->message.c_str(), m_context.theme.fonts);
-        if (viewModel.prefabPostCommitError)
+        if (document.documentError)
+            Ui::ErrorText(document.documentError->message.c_str(), m_context.theme.fonts);
+        if (document.postCommitError)
             Ui::ErrorText(m_context.localization.Get("editor", "workspace.prefab_document.save_as_refresh").c_str(), m_context.theme.fonts);
         if (source.externalConflict)
             Ui::WrappedText(ImGui::GetContentRegionAvail().x,
@@ -185,7 +122,7 @@ namespace Horo::Editor {
             source.stageActive && viewport != panels.end()) {
             EditorWorkspaceViewCommandData previewOnly;
             GuiLive::InvokeVirtual<&IWorkspacePanel::DrawPanel>(m_context.theme.liveReload, **viewport, ImGui::GetCursorScreenPos(),
-                                                                ImGui::GetContentRegionAvail(), viewModel, previewOnly, m_context);
+                                                                ImGui::GetContentRegionAvail(), viewportModel, previewOnly, m_context);
         } else
             Ui::WrappedText(ImGui::GetContentRegionAvail().x,
                             m_context.localization.Get("editor", "workspace.prefab_document.preview_unavailable"), Theme::Muted(),
@@ -194,14 +131,11 @@ namespace Horo::Editor {
     }
 
     /** @copydoc EditorWorkspaceView::DrawSequenceDocument */
-    bool EditorWorkspaceView::DrawSequenceDocument(const EditorWorkspaceViewModel &viewModel,
+    bool EditorWorkspaceView::DrawSequenceDocument(const SequenceWorkspaceDocument *document,
                                                    EditorWorkspaceViewCommandData &outCommand) const {
-        const auto found = std::ranges::find_if(viewModel.sequenceDocuments, [&](const auto &session) {
-            return session.source->identity.instance == viewModel.workspacePanelHost.ActiveDocument();
-        });
-        if (found == viewModel.sequenceDocuments.end())
+        if (!document)
             return false;
-        const SequenceDocumentFrame frame{found->source->identity.instance, found->source->asset, found->timeline};
+        const SequenceDocumentFrame frame{document->source->identity.instance, document->source->asset, document->timeline};
         if (const auto intent = DrawSequenceDocumentView(frame, m_context.localization, m_context.theme.fonts)) {
             outCommand.command = EditorWorkspaceViewCommand::UpdateSequenceTimeline;
             outCommand.documentInstance = intent->document;
@@ -211,13 +145,10 @@ namespace Horo::Editor {
     }
 
     /** @copydoc EditorWorkspaceView::DrawNavigationDocument */
-    bool EditorWorkspaceView::DrawNavigationDocument(const EditorWorkspaceViewModel &viewModel) const {
-        const auto tab = std::ranges::find_if(viewModel.navigationDocuments, [&](const auto &value) {
-            return value.identity.instance == viewModel.workspacePanelHost.ActiveDocument();
-        });
-        if (tab == viewModel.navigationDocuments.end())
+    bool EditorWorkspaceView::DrawNavigationDocument(const ActiveNavigationDocument &document) const {
+        if (!document.editor)
             return false;
-        DrawNavigationDefinitionEditor(*tab->editor, m_context, tab->asset);
+        DrawNavigationDefinitionEditor(*document.editor, m_context, document.asset);
         return true;
     }
 }  // namespace Horo::Editor

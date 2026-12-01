@@ -1,0 +1,4 @@
+Horo/Assets/AssetCookOutput.h
+Horo/Assets/AssetCookResult.h
+Horo/Assets/AssetCookService.h
+Horo/Assets/AssetCookTransaction.h

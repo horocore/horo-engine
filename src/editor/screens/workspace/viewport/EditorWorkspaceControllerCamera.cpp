@@ -1,6 +1,9 @@
 #include "Horo/Foundation/Logging/Logger.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "Horo/Runtime/Camera/CameraErrors.h"
+#include "EditorWorkspaceCameraPreviewState.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/gameplay/EditorPlaySessionController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 
 #include <limits>
@@ -51,6 +54,7 @@ namespace Horo::Editor {
         }
     }  // namespace
 
+    /** @copydoc EditorWorkspaceController::CameraPreviewState::CameraPreviewState */
     EditorWorkspaceController::CameraPreviewState::CameraPreviewState(Cinematic::CinematicRuntimeService &&runtimeValue,
                                                                       Runtime::CameraService &&cameraValue)
         : runtime(std::move(runtimeValue)), camera(std::move(cameraValue)),
@@ -63,7 +67,7 @@ namespace Horo::Editor {
                                                                   const Runtime::CameraTransitionSupport transitions,
                                                                   const std::optional<Runtime::CameraCrossFadeAdmission> crossFade) {
         const auto scene = m_runtimeScene.ActiveScene();
-        if (!scene || !EligiblePreview(activation, m_playSession.IsActive()))
+        if (!scene || !EligiblePreview(activation, m_playSession->IsActive()))
             return Result<void>::Failure(MakeError(Runtime::CameraErrors::InvalidContext));
         auto camera =
             Runtime::CameraService::Create({view, scene->RuntimeId(), Runtime::CameraViewDomain::EditorPreview}, transitions, crossFade);

@@ -1,4 +1,7 @@
 #include "Horo/Editor/PhysicsInspector.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
+#include "editor/core/document/SceneDocument.h"
+#include "editor/core/project_model/SceneObjectPresentation.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"

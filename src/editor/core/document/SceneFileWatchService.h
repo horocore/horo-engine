@@ -5,13 +5,18 @@
  * @brief Bounded background canonical-scene fingerprint inspection.
  */
 
-#include "Horo/Foundation/JobSystem.h"
-#include "editor/core/document/SceneDocumentPersistence.h"
+#include "Horo/Foundation/Result.h"
+#include "editor/core/document/ScenePersistenceValues.h"
 
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <optional>
 #include <vector>
+
+namespace Horo {
+    class JobSystem;
+}
 
 namespace Horo::Editor {
     /** @brief Owner-thread update produced by one background canonical-scene inspection. */

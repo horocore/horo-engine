@@ -1,4 +1,5 @@
 #include "NativePrefabCookComposition.h"
+#include "Horo/Assets/AssetRegistry.h"
 
 #include "HeadlessMeshCooker.h"
 #include "Horo/Foundation/Platform.h"

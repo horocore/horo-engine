@@ -1,5 +1,6 @@
 #include "AITaskSchedulerTestSupport.h"
 #include "BehaviorTreeAsyncTestSupport.h"
+#include "Horo/Foundation/JobSystem.h"
 
 namespace Horo::AI {
     namespace {

@@ -19,15 +19,12 @@
 #include <vector>
 
 namespace Horo::AI {
-    struct QueryStageIdentityTag;
     struct QueryContextIdentityTag;
     struct QueryGeneratorIdentityTag;
     struct QueryTestIdentityTag;
     struct QueryPropertyIdentityTag;
     struct QueryProviderIdentityTag;
 
-    /** @brief Stable authored stage identity, independent of label or array position. */
-    using QueryStageId = AiStableIdentity<QueryStageIdentityTag>;
     /** @brief Stable context type identity. */
     using QueryContextId = AiStableIdentity<QueryContextIdentityTag>;
     /** @brief Stable generator descriptor identity. */

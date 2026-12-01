@@ -1,6 +1,6 @@
 #include "SourceDocumentCloseActions.h"
 
-#include "Horo/Editor/SourceDocumentService.h"
+#include "Horo/Editor/SourceDocumentTypes.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 

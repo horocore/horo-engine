@@ -1,0 +1,3 @@
+include(cmake/HoroWorldCompositionPresentationTests.cmake)
+include(cmake/HoroWorldSourceGeometryTests.cmake)
+include(cmake/HoroWorldSourceViewportTests.cmake)

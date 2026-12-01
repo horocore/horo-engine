@@ -1,5 +1,5 @@
-#include "Horo/Foundation/Sha256.h"
 #include "editor/core/document/SceneDocumentPersistenceInternal.h"
+#include "editor/core/document/SceneFileInspection.h"
 
 namespace Horo::Editor::ScenePersistenceDetail {
     Json SceneJson(const SceneDocumentSnapshot &snapshot) {
@@ -16,17 +16,6 @@ namespace Horo::Editor::ScenePersistenceDetail {
     }
 
     [[nodiscard]] std::string SceneChecksum(const Json &scene) {
-        const std::string canonical = scene.dump();
-        return FormatSha256(
-            ComputeSha256(std::span<const std::byte>{reinterpret_cast<const std::byte *>(canonical.data()), canonical.size()}));
-    }
-
-    [[nodiscard]] SceneFileFingerprint Fingerprint(const std::string_view bytes) {
-        return SceneFileFingerprint{
-            .exists = true,
-            .byteSize = bytes.size(),
-            .checksum =
-                FormatSha256(ComputeSha256(std::span<const std::byte>{reinterpret_cast<const std::byte *>(bytes.data()), bytes.size()})),
-        };
+        return FingerprintSceneBytes(scene.dump()).checksum;
     }
 }  // namespace Horo::Editor::ScenePersistenceDetail

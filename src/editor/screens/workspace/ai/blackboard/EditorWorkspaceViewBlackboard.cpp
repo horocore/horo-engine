@@ -3,7 +3,6 @@
 #include "Horo/Application/BlackboardUsageReview.h"
 #include "editor/screens/workspace/EditorWorkspaceView.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 
 #include <algorithm>
 #include <format>
@@ -98,16 +97,13 @@ namespace Horo::Editor {
     }  // namespace
 
     /** @copydoc EditorWorkspaceView::DrawBlackboardDocument */
-    bool EditorWorkspaceView::DrawBlackboardDocument(const EditorWorkspaceViewModel &viewModel,
+    bool EditorWorkspaceView::DrawBlackboardDocument(const BlackboardWorkspaceDocument *document,
+                                                     const Assets::AssetRegistryRevision registry,
                                                      EditorWorkspaceViewCommandData &outCommand) const {
-        const auto active = viewModel.workspacePanelHost.ActiveDocument();
-        const auto document = std::ranges::find_if(viewModel.blackboardDocuments, [&](const auto &entry) {
-            return entry.snapshot.document.instance == active;
-        });
-        if (document == viewModel.blackboardDocuments.end())
+        if (!document)
             return false;
 
-        const auto review = MakeReviewView(*document, viewModel.assetRegistryRevision);
+        const auto review = MakeReviewView(*document, registry);
         const BlackboardDocumentViewFrame frame{*document, review ? &*review : nullptr,
                                                 outCommand.command != EditorWorkspaceViewCommand::None};
         auto output = DrawBlackboardDocumentView(m_blackboardDraft, frame, m_context.localization, m_context.theme.fonts);

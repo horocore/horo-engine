@@ -11,7 +11,7 @@ horo_verify_isolated_links(HoroAnimationRuntime HoroAnimationApi HoroFoundation 
 horo_verify_isolated_links(HoroAnimationGraphSourceCodec
     HoroAnimationApi HoroFoundation HoroAssetIdentity nlohmann_json)
 horo_verify_isolated_links(HoroAnimationAssetSourceCodec HoroAnimationCookedFieldsInternal
-    HoroAnimationCookedAssets HoroAnimationApi HoroAssetCatalog HoroFoundation HoroAssetIdentity
+    HoroAnimationCookedAssets HoroAnimationApi HoroAssetCatalog HoroAssetRegistrySnapshot HoroFoundation HoroAssetIdentity
     nlohmann_json utf8proc)
 add_custom_target(HoroAnimationCore DEPENDS
     HoroAnimationRuntime HoroAnimationGraphSourceCodec HoroAnimationAssetSourceCodec)

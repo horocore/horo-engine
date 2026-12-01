@@ -6,6 +6,7 @@
  */
 
 #include "Horo/Cinematic/CinematicIdentity.h"
+#include "Horo/Cinematic/CinematicTime.h"
 #include "Horo/Cinematic/CurveSampling.h"
 #include "Horo/Foundation/Result.h"
 
@@ -13,9 +14,6 @@
 #include <cstdint>
 
 namespace Horo::Cinematic {
-    /** @brief Exact sequence timeline position shared with cooked curve sampling. */
-    using SequenceTime = CurveTime;
-
     /** @brief Explicit owner-published lifecycle of one prepared sequence player. */
     enum class SequencePlaybackState : std::uint8_t {
         Ready,

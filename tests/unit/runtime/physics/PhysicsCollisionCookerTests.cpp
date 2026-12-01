@@ -1,4 +1,5 @@
 #include "Horo/Assets/AssetCookService.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Foundation/JobSystem.h"
 #include "Horo/Foundation/Platform.h"
 #include "Horo/Physics/PhysicsCollisionCooker.h"

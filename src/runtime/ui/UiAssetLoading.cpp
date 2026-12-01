@@ -1,3 +1,4 @@
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Runtime/Ui/UiErrors.h"
 #include "UiAssetLoadingInternals.h"
 

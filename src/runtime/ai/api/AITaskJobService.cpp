@@ -1,5 +1,7 @@
 #include "Horo/AI/AITaskJobService.h"
 
+#include "Horo/Foundation/JobSystem.h"
+
 #include <algorithm>
 #include <new>
 #include <utility>

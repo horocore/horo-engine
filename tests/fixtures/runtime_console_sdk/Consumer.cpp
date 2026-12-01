@@ -2,6 +2,7 @@
 #include "Horo/Debug/ConsoleBuiltins.h"
 #include "Horo/Debug/ConsoleConfiguration.h"
 #include "Horo/Debug/ConsoleVariableSet.h"
+#include "Horo/Foundation/OperationStore.h"
 
 #include <algorithm>
 #include <array>

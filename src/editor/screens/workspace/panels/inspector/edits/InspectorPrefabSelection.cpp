@@ -1,4 +1,5 @@
 #include "Horo/Editor/EditorUiComponents.h"
+#include "editor/core/prefab/hierarchy/PrefabHierarchyProjection.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"

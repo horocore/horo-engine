@@ -11,6 +11,6 @@ horo_add_isolated_sources(
     runtime/ui/CaptionTargets.cmake
     runtime/ui/SceneContractTargets.cmake
     runtime/ui/CoreTargets.cmake)
-horo_verify_isolated_links(HoroRuntimeUiCore HoroSceneIdentity HoroFoundation HoroAssetRuntime HoroAssetCatalog
+horo_verify_isolated_links(HoroRuntimeUiCore HoroSceneIdentity HoroFoundation HoroAssetRuntime HoroAssetCatalog HoroAssetRegistrySnapshot
     HoroAssetIdentity HoroCaptionTransport HoroUiSceneContracts HoroUiAccessibilityTypes nlohmann_json utf8proc)
 horo_add_isolated_tests(cmake/HoroRuntimeUiCoreTests.cmake)

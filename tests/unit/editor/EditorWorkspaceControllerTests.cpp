@@ -1,5 +1,8 @@
 #include "DecisionGraphCompilerTestSupport.h"
+#include "Horo/Assets/AssetRegistry.h"
+#include "EditorPlaySceneHost.h"
 #include "EditorWorkspaceControllerFilesystemTestSupport.h"
+#include "editor/core/project_model/SceneObjectPresentation.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "EditorWorkspaceControllerPolicyTestSupport.h"
 #include "Horo/AI/DecisionPlanCodec.h"
@@ -7,9 +10,11 @@
 #include "Horo/Assets/MeshEditorPayload.h"
 #include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Editor/Localization/LocalizationService.h"
+#include "Horo/Editor/SceneTransactionTypes.h"
 #include "Horo/Foundation/Platform.h"
 #include "Horo/Foundation/BuildOutputStore.h"
 #include "Horo/Gameplay/GameplayErrors.h"
+#include "Horo/Gameplay/SerializedComponent.h"
 #include "Horo/Runtime/Render/RenderGraphWorkload.h"
 #include "Horo/Scene/SceneSource.h"
 #include "OwnedTestDirectory.h"
@@ -26,9 +31,11 @@
 #include "editor/screens/workspace/gameplay/GameplayBehaviorRequestValidation.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
+#include <cstddef>
 #include <cstring>
 #include <filesystem>
 #include <format>
@@ -42,6 +49,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <vector>
 
 namespace {
     using namespace Horo;
@@ -1158,6 +1166,72 @@ namespace {
             REQUIRE(rejected.HasError());
             CHECK(rejected.ErrorValue().code.Value() == "object_unavailable");
         }
+    }
+
+    TEST_CASE("Scene inspection counts opaque components and camera edits preserve their saved payload",
+              "[unit][editor][inspection][gameplay]") {
+        Tests::OwnedTestDirectory project{"workspace-component-inventory"};
+        const auto scenePath = project.Path() / "assets/scenes/main.horo";
+        PrepareEmptyDefaultScene(project.Path(), scenePath);
+        const Gameplay::SerializedComponent first{.typeId = Gameplay::ComponentTypeId::Parse("game.tests.first").Value(),
+                                                   .schemaVersion = 2,
+                                                   .payload = {std::byte{0x00}, std::byte{0xff}}};
+        const Gameplay::SerializedComponent second{.typeId = Gameplay::ComponentTypeId::Parse("game.tests.second").Value(),
+                                                    .payload = {std::byte{0x61}}};
+        const Runtime::CameraComponent camera{};
+        const std::array objects{SceneSource::SceneObjectSnapshot{.id = {1},
+                                                                 .name = "Camera",
+                                                                 .components = {.camera = camera,
+                                                                                .gameplayComponents = {first, second}}}};
+        {
+            std::ofstream scene{scenePath, std::ios::binary};
+            scene << SceneSource::EncodeSceneSource({objects, {}});
+            REQUIRE(scene.good());
+        }
+
+        NativeDurableFileSystem files;
+        ProjectMutationCoordinator mutations(files);
+        CancellationSource process;
+        Runtime::RuntimeSceneService scenes;
+        REQUIRE(scenes.Startup(process.Token()).HasValue());
+        EditorWorkspaceController workspace{project.Path(), scenes, {}, {.mutations = &mutations, .durableFiles = &files}};
+        const auto endpoint = workspace.BindSceneInspection("component-inventory", 1).lock();
+        REQUIRE(endpoint);
+        const auto object = objects.front().id;
+        const ObjectInspectionRequest request{.objects = {object.value}, .limit = 1};
+        const auto page = endpoint->readComponents(request);
+        REQUIRE(page.HasValue());
+        REQUIRE(page.Value().records.size() == 1);
+        std::array<std::size_t, InspectedComponents::Names.size()> expected{};
+        const auto &names = InspectedComponents::Names;
+        const auto cameraField = std::ranges::find(names, "camera");
+        const auto gameplayField = std::ranges::find(names, "gameplayComponents");
+        REQUIRE(cameraField != names.end());
+        REQUIRE(gameplayField != names.end());
+        expected[static_cast<std::size_t>(cameraField - names.begin())] = 1;
+        expected[static_cast<std::size_t>(gameplayField - names.begin())] = 2;
+        CHECK(page.Value().records.front().counts == expected);
+
+        auto edited = camera;
+        edited.farPlane = 125.0F;
+        workspace.ProcessCommand({.command = EditorWorkspaceViewCommand::UpdateCameraComponent,
+                                  .objectPayload = object,
+                                  .cameraPayload = edited});
+        REQUIRE(workspace.ViewModel().objects.front().components.camera == edited);
+        workspace.ProcessCommand(SceneCommand(EditorWorkspaceViewCommand::SaveScene));
+        REQUIRE_FALSE(workspace.ViewModel().isDirty);
+        const auto persisted = LoadProjectDefaultScene(project.Path());
+        REQUIRE(persisted.HasValue());
+        REQUIRE(persisted.Value());
+        REQUIRE(persisted.Value()->objects.size() == 1);
+        CHECK(persisted.Value()->objects.front().components.gameplayComponents == std::vector{first, second});
+
+        workspace.ProcessCommand(SceneCommand(EditorWorkspaceViewCommand::UndoScene));
+        CHECK(workspace.ViewModel().objects.front().components.camera == camera);
+        const auto restored = endpoint->readComponents(request);
+        REQUIRE(restored.HasValue());
+        REQUIRE(restored.Value().records.size() == 1);
+        CHECK(restored.Value().records.front().counts == expected);
     }
 
     /** @brief Seeds a large authored scene in one load so repeated commands do not distort the capture workload. */

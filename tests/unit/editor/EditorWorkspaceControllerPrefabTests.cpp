@@ -1,11 +1,14 @@
 #include "NativePublicationFiles.h"
+#include "editor/core/project_model/SceneObjectPresentation.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/Foundation/Platform.h"
+#include "Horo/Prefab/PrefabValueOverrides.h"
 #include "Horo/Editor/ProjectMutation.h"
 #include "PrefabWorkspaceTestSupport.h"
 #include "editor/core/document/SceneDocumentPersistence.h"
+#include "editor/screens/workspace/prefab/assets/PrefabApplyRecovery.h"
 
 #include <algorithm>
 #include <array>

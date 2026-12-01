@@ -5,6 +5,7 @@
 #include "Horo/Gameplay/GameplayErrors.h"
 #include "Horo/Scene/SceneSource.h"
 #include "ProjectGameplayRegistry.h"
+#include "editor/core/document/SceneGameplayInspection.h"
 
 #include <algorithm>
 #include <format>

@@ -1,16 +1,22 @@
 #include "Horo/Editor/NavigationInspector.h"
 #include "Horo/Editor/NavigationProjectSettingsSession.h"
 #include "Horo/Prefab/PrefabErrors.h"
+#include "Horo/Prefab/PrefabValueOverrides.h"
 #include "Horo/Scene/PrefabComponentProjection.h"
+#include "Horo/Scene/ScenePrefabProjectionModel.h"
 #include "editor/core/prefab/hierarchy/PrefabHierarchyProjection.h"
 #include "editor/document/RuntimeSceneConversion.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/prefab/workspace/EditorWorkspacePrefabHierarchyState.h"
+#include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
+#include "editor/gameplay/EditorPlaySessionController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 
 #include <algorithm>
 #include <array>
 #include <limits>
+#include <new>
 
 namespace Horo::Editor {
     namespace {
@@ -226,12 +232,12 @@ namespace Horo::Editor {
     void EditorWorkspaceController::RefreshNavigationInspectorDefinitions() {
         m_viewModel->navigationDefinitions.clear();
         if (!m_navigationSettings &&
-            std::ranges::none_of(m_document.Objects(),
+            std::ranges::none_of(SceneState().document.Objects(),
                                  [](const auto &object) {
             const auto &c = object.components;
             return c.navigationSurface || c.navigationRegion || c.navigationModifier || c.navigationLink || c.navigationAgent;
         }) &&
-            m_document.PrefabInstances().empty())
+            SceneState().document.PrefabInstances().empty())
             return;
         auto settings = NavigationSettings();
         if (settings.HasError())
@@ -263,7 +269,11 @@ namespace Horo::Editor {
         auto schemas = Prefab::PrefabValueSchemaSnapshot::Create({}, limits, std::move(components));
         if (schemas.HasError())
             return Result<void>::Failure(schemas.ErrorValue());
-        m_navigationPrefabSchemas.emplace(std::move(schemas).Value());
+        try {
+            m_navigationPrefabSchemas = std::make_shared<const Prefab::PrefabValueSchemaSnapshot>(std::move(schemas).Value());
+        } catch (const std::bad_alloc &) {
+            return Result<void>::Failure(MakeError(Prefab::PrefabErrors::ExpansionCacheAllocationFailed));
+        }
         return Result<void>::Success();
     }
 
@@ -275,15 +285,16 @@ namespace Horo::Editor {
         const auto reject = [this](SceneTransactionFailure failure) {
             m_viewModel->navigationEditError = MakeError(SceneTransactionError(failure)).message;
         };
-        if (m_viewModel->sceneExternalConflict || m_playSession.IsActive() || !request.context.canEdit ||
+        if (m_viewModel->sceneExternalConflict || m_playSession->IsActive() || !request.context.canEdit ||
             request.context.cancellation.IsCancellationRequested()) {
             reject(SceneTransactionFailure::Unauthorized);
             return;
         }
         RefreshPhysicsInspectorPort();
         RefreshNavigationInspectorDefinitions();
-        if (!m_physicsTransactions || request.context.session != m_viewModel->physicsContext.session ||
-            request.context.revision != m_document.Revision().value || request.context.state != m_document.State().value ||
+        if (!SceneState().physicsTransactions || request.context.session != m_viewModel->physicsContext.session ||
+            request.context.revision != SceneState().document.Revision().value ||
+            request.context.state != SceneState().document.State().value ||
             !SameDefinitions(request.definitions, m_viewModel->navigationDefinitions)) {
             reject(SceneTransactionFailure::Stale);
             return;
@@ -308,7 +319,7 @@ namespace Horo::Editor {
             reject(SceneTransactionFailure::Unauthorized);
             return;
         }
-        auto snapshot = m_physicsTransactions->Snapshot();
+        auto snapshot = SceneState().physicsTransactions->Snapshot();
         if (snapshot.HasError()) {
             m_viewModel->navigationEditError = snapshot.ErrorValue().message;
             return;
@@ -324,7 +335,7 @@ namespace Horo::Editor {
             event.affectedObjects.push_back(replacement.object);
         if (!event.affectedObjects.empty())
             event.object = event.affectedObjects.front();
-        auto committed = m_physicsTransactions->Execute(request.context, prepared.Value());
+        auto committed = SceneState().physicsTransactions->Execute(request.context, prepared.Value());
         if (committed.HasError()) {
             m_viewModel->navigationEditError = committed.ErrorValue().message;
             return;
@@ -338,11 +349,12 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::ApplyPrefabNavigationInspector */
     void EditorWorkspaceController::ApplyPrefabNavigationInspector(const NavigationInspectorRequest &request) {
-        if (request.prefab != m_viewModel->prefabSelection || !request.prefab->member || !m_prefabSources || !m_prefabSourceCapture ||
-            !request.publication || request.publication != m_viewModel->prefabHierarchy || !request.publication->sources ||
-            m_viewModel->prefabHierarchyUnavailable || request.publication->publication != m_prefabPublication ||
-            m_prefabObservedDocumentEpoch != m_document.ReplacementEpoch() || request.edits.empty() || request.edits.size() > 5 ||
-            m_assetRegistry.Revision() != m_prefabSources->resolver.RegistryRevision()) {
+        if (request.prefab != m_viewModel->prefabSelection || !request.prefab->member || !m_prefabHierarchy->sources ||
+            !m_prefabSourceCapture || !request.publication || request.publication != m_viewModel->prefabHierarchy ||
+            !request.publication->sources || m_viewModel->prefabHierarchyUnavailable ||
+            request.publication->publication != m_prefabPublication ||
+            m_prefabObservedDocumentEpoch != SceneState().document.ReplacementEpoch() || request.edits.empty() ||
+            request.edits.size() > 5 || m_assetRegistry.Revision() != m_prefabHierarchy->sources->resolver.RegistryRevision()) {
             m_viewModel->navigationEditError = MakeError(SceneTransactionError(SceneTransactionFailure::Stale)).message;
             return;
         }
@@ -370,14 +382,14 @@ namespace Horo::Editor {
         if (instance == instances.end() || !instance->IsSynchronized())
             return Return::Failure(MakeError(Prefab::PrefabErrors::OverrideSourceStale));
         std::vector<Assets::AssetId> roots;
-        for (const auto &placement : m_document.PrefabInstances())
+        for (const auto &placement : SceneState().document.PrefabInstances())
             roots.push_back(placement.sourcePrefab.Asset());
         auto captured = m_prefabSourceCapture(m_assetRegistry, roots, limits.Value(), request.context.cancellation);
         if (captured.HasError())
             return Return::Failure(captured.ErrorValue());
         // Current bytes and the mutation lease stay pinned through the final owner publication.
         auto fresh = std::move(captured).Value();
-        auto command = PreparePrefabCommand(request, *instance, *m_navigationPrefabSchemas, m_document.ReplacementEpoch());
+        auto command = PreparePrefabCommand(request, *instance, *m_navigationPrefabSchemas, SceneState().document.ReplacementEpoch());
         if (command.HasError())
             return Return::Failure(command.ErrorValue());
         auto source = fresh.sources.resolver.Resolve(instance->authored.sourcePrefab.Asset(), request.prefab->instance, limits.Value());
@@ -392,16 +404,16 @@ namespace Horo::Editor {
         const PrefabValidationContext context{fresh.sources.resolver,     limits.Value(),
                                               *m_navigationPrefabSchemas, m_viewModel->navigationDefinitions,
                                               m_previewSceneId,           m_triggerBinding};
-        if (auto valid = ValidatePrefabCandidate(m_document.Snapshot(), command.Value(), std::move(overrides).Value(), context);
+        if (auto valid = ValidatePrefabCandidate(SceneState().document.Snapshot(), command.Value(), std::move(overrides).Value(), context);
             valid.HasError())
             return Return::Failure(valid.ErrorValue());
         if (auto current = fresh.sources.inputs.VerifyUnchanged(request.context.cancellation); current.HasError())
             return Return::Failure(current.ErrorValue());
-        SceneDocumentPrefabValueCommands executor{m_document, m_history};
-        auto committed = executor.Execute(command.Value(), fresh.sources.resolver, &*m_navigationPrefabSchemas, limits.Value(),
+        SceneDocumentPrefabValueCommands executor{SceneState().document, SceneState().history};
+        auto committed = executor.Execute(command.Value(), fresh.sources.resolver, m_navigationPrefabSchemas.get(), limits.Value(),
                                           request.context.cancellation);
         if (committed.HasValue())
-            m_prefabSources.emplace(std::move(fresh.sources));
+            m_prefabHierarchy->sources.emplace(std::move(fresh.sources));
         return committed;
     }
 }  // namespace Horo::Editor

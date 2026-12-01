@@ -17,7 +17,7 @@ namespace Horo::Editor::Tests {
             camera.camera = Runtime::CameraComponent{};
             return {DocumentRevision{7},
                     DocumentStateId{11},
-                    {{SceneObjectId{1}, std::nullopt, "Camera", {}, std::nullopt, std::move(camera)}}};
+                    {{SceneSource::SceneObjectId{1}, std::nullopt, "Camera", {}, std::nullopt, std::move(camera)}}};
         }
 
         ScriptCallResult AwaitPlay(EditorPlaySessionController &play) {

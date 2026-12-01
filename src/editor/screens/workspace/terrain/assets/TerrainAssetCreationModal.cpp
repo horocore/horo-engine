@@ -1,35 +1,36 @@
 #include "TerrainAssetCreationModal.h"
 
+#include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/EditorTheme.h"
-#include "Horo/Editor/EditorUiModal.h"
 #include "Horo/Editor/EditorUiComponents.h"
+#include "Horo/Editor/EditorUiModal.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
-#include "Horo/Foundation/Paths.h"
+#include "Horo/Terrain/TerrainErrors.h"
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace Horo::Editor {
     namespace {
         /** @brief Follow the project's actual asset-root spelling during the cold modal capture. */
-        std::string DefaultDestination(const std::filesystem::path &root, Application::TerrainAuthoringAssetKind kind) {
-            const auto filename =
-                kind == Application::TerrainAuthoringAssetKind::LayerSet ? "Terrain.terrainlayers" : "Foliage.foliagetype";
+        std::string DefaultDestination(const std::filesystem::path &root, TerrainAssetCreationMode mode) {
+            const auto filename = mode == TerrainAssetCreationMode::LayerSet ? "Terrain.terrainlayers" : "Foliage.foliagetype";
             const auto path = (ProjectLayout::AssetRoot(root) / filename).lexically_relative(root).generic_u8string();
             return {path.begin(), path.end()};
         }
 
+        /** @brief Checks the inclusive draft range before numeric conversion. */
         bool FiniteRange(float value, double minimum, double maximum) {
             return std::isfinite(value) && value >= minimum && value <= maximum;
         }
     }  // namespace
 
     /** @copydoc TerrainAssetCreationModal::TerrainAssetCreationModal */
-    TerrainAssetCreationModal::TerrainAssetCreationModal(const EditorGuiContext &context, Application::TerrainAuthoringAssetKind kind,
-                                                         std::filesystem::path root, std::vector<TerrainCreationAssetChoice> choices,
+    TerrainAssetCreationModal::TerrainAssetCreationModal(const EditorGuiContext &context, TerrainAssetCreationMode mode,
+                                                         const std::filesystem::path &root, std::vector<TerrainCreationAssetChoice> choices,
                                                          Submit submit)
-        : EditorModal(kTextScope), context_(context), kind_(kind), root_(std::move(root)), submit_(std::move(submit)),
-          destination_(DefaultDestination(root_, kind_)) {
+        : EditorModal(kTextScope), context_(context), mode_(mode), submit_(std::move(submit)), destination_(DefaultDestination(root, mode)) {
         for (auto &choice : choices) {
             if (choice.kind == TerrainCreationChoiceKind::Material)
                 materials_.push_back(std::move(choice));
@@ -44,7 +45,7 @@ namespace Horo::Editor {
 
     /** @copydoc TerrainAssetCreationModal::Id */
     ModalId TerrainAssetCreationModal::Id() const {
-        return ModalId{kind_ == Application::TerrainAuthoringAssetKind::LayerSet ? 0x54455252414C4159ULL : 0x5445525241464F4CULL};
+        return ModalId{mode_ == TerrainAssetCreationMode::LayerSet ? 0x54455252414C4159ULL : 0x5445525241464F4CULL};
     }
 
     /** @copydoc TerrainAssetCreationModal::DrawMaterials */
@@ -57,7 +58,7 @@ namespace Horo::Editor {
         }
         static_cast<void>(Ui::DrawComboPropRow(kTextScope.Text(context_.localization, "material").c_str(), "##terrain_material", material_,
                                                materialLabels_, fonts));
-        if (kind_ != Application::TerrainAuthoringAssetKind::LayerSet)
+        if (mode_ != TerrainAssetCreationMode::LayerSet)
             return;
         if (Ui::Button({.label = kTextScope.Text(context_.localization, "add_layer").c_str(),
                         .variant = Ui::ButtonVariant::Secondary,
@@ -110,7 +111,7 @@ namespace Horo::Editor {
         Ui::FieldLabel(kTextScope.Text(context_.localization, "destination").c_str(), fonts);
         static_cast<void>(Ui::InputTextControl("##terrain_asset_path", destination_, 4096, fonts, {.error = error_.has_value()}));
         DrawMaterials();
-        if (kind_ == Application::TerrainAuthoringAssetKind::FoliageType)
+        if (mode_ == TerrainAssetCreationMode::FoliageType)
             DrawFoliage();
         if (error_) {
             Ui::ErrorText(error_->code.Value().c_str(), fonts);
@@ -151,54 +152,50 @@ namespace Horo::Editor {
         return Result<Terrain::FoliageTypeDefinitionData>::Success(data);
     }
 
-    /** @copydoc TerrainAssetCreationModal::Request */
-    Result<Application::TerrainAuthoringAssetRequest> TerrainAssetCreationModal::Request() const {
+    /** @copydoc TerrainAssetCreationModal::BuildDraft */
+    Result<TerrainAssetCreationDraft> TerrainAssetCreationModal::BuildDraft() const {
         auto path = ProjectPath::Parse(destination_);
         if (path.HasError())
-            return Result<Application::TerrainAuthoringAssetRequest>::Failure(path.ErrorValue());
-        Application::TerrainAuthoringAssetRequest request{root_, path.Value(), kind_, layers_, {}};
-        if (kind_ == Application::TerrainAuthoringAssetKind::FoliageType) {
+            return Result<TerrainAssetCreationDraft>::Failure(path.ErrorValue());
+        TerrainAssetCreationDraft draft{std::move(path).Value(), layers_, {}};
+        if (mode_ == TerrainAssetCreationMode::FoliageType) {
             if (materials_.empty() || meshes_.empty())
-                return Result<Application::TerrainAuthoringAssetRequest>::Failure(
+                return Result<TerrainAssetCreationDraft>::Failure(
                     MakeError(Terrain::TerrainErrors::FoliageDefinitionInvalid));
             auto definition = Definition();
             if (definition.HasError())
-                return Result<Application::TerrainAuthoringAssetRequest>::Failure(definition.ErrorValue());
-            request.foliage = definition.Value();
+                return Result<TerrainAssetCreationDraft>::Failure(definition.ErrorValue());
+            draft.foliage = definition.Value();
         }
-        return Result<Application::TerrainAuthoringAssetRequest>::Success(std::move(request));
+        return Result<TerrainAssetCreationDraft>::Success(std::move(draft));
     }
 
     /** @copydoc TerrainAssetCreationModal::Confirm */
     ModalFrameResult TerrainAssetCreationModal::Confirm() {
-        auto request = Request();
-        if (request.HasError()) {
-            error_ = request.ErrorValue();
+        auto draft = BuildDraft();
+        if (draft.HasError()) {
+            error_ = draft.ErrorValue();
             return {};
         }
-        auto created = submit_(std::move(request).Value());
+        auto created = submit_(std::move(draft).Value());
         if (created.HasError()) {
             error_ = created.ErrorValue();
             return {};
         }
-        const auto &outcome = *created.Value();
-        publicationObserved_ = outcome.publication.status == Application::ProjectAssetImportStatus::Published ||
-                               outcome.publication.status == Application::ProjectAssetImportStatus::ReconciliationRequired;
+        auto outcome = std::move(created).Value();
+        publicationObserved_ = outcome.publicationObserved;
         if (outcome.failure) {
-            error_ = outcome.failure;
+            error_ = std::move(outcome.failure);
             return {};
         }
-        if (outcome.publication.registryPublished)
-            return ModalFrameResult::RequestClose(ModalCloseReason::Completed);
-        error_ = MakeError(Terrain::TerrainSourceErrors::RevisionStale);
-        return {};
+        return ModalFrameResult::RequestClose(ModalCloseReason::Completed);
     }
 
-    /** @brief Gate resource submission on complete explicit choices and retained publication state. */
+    /** @copydoc TerrainAssetCreationModal::CanSubmit */
     bool TerrainAssetCreationModal::CanSubmit() const {
         if (publicationObserved_ || !submit_)
             return false;
-        if (kind_ == Application::TerrainAuthoringAssetKind::LayerSet)
+        if (mode_ == TerrainAssetCreationMode::LayerSet)
             return !layers_.empty();
         return !materials_.empty() && !meshes_.empty();
     }
@@ -206,7 +203,7 @@ namespace Horo::Editor {
     /** @copydoc TerrainAssetCreationModal::Draw */
     ModalFrameResult TerrainAssetCreationModal::Draw() {
         const auto &title = kTextScope.Text(context_.localization,
-                                            kind_ == Application::TerrainAuthoringAssetKind::LayerSet ? "layer_title" : "foliage_title");
+                                            mode_ == TerrainAssetCreationMode::LayerSet ? "layer_title" : "foliage_title");
         Ui::ScopedModalShell shell({.id = "TerrainAssetCreation",
                                     .title = title.c_str(),
                                     .requestedSize = {640, 600},

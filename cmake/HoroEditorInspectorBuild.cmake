@@ -16,6 +16,7 @@ horo_add_isolated_sources(
     editor/core/document/NavigationEditTargets.cmake
     editor/core/document/ValidationTargets.cmake
     editor/core/prefab/hierarchy/Targets.cmake
+    editor/core/project_model/SceneObjectPresentationTargets.cmake
     editor/core/workspace/GuiContextTargets.cmake
     editor/localization/Targets.cmake
     editor/widgets/DesignSystemTargets.cmake
@@ -26,20 +27,20 @@ horo_add_isolated_sources(
     editor/screens/workspace/panels/inspector/Targets.cmake
     editor/screens/workspace/panels/inspector/contributions/PresentationTargets.cmake
     ${_horo_editor_settings_sources})
-horo_verify_isolated_links(HoroEditorInspectorRegistryInternal HoroGameplayAuthoringModel HoroFoundation)
+horo_verify_isolated_links(HoroEditorInspectorRegistryInternal HoroGameplayAuthoringModel HoroGameplayTypeIdentity HoroFoundation)
 horo_verify_isolated_links(HoroEditorSceneDocumentValidationInternal
     HoroSceneComponentValues HoroSceneColliderShapeContract HoroSceneCameraContract HoroUiSceneContracts
     HoroAudioSceneModel HoroAssetIdentity HoroFoundationCore)
-# SceneSourceModel reaches HoroPrefab and its JSON-backed asset catalog.
 horo_verify_isolated_links(HoroEditorInspectorEditSessionInternal
     HoroEditorInspectorComponentEditTypesInternal HoroEditorDocumentRevisionInternal HoroEditorSceneDocumentValidationInternal
-    HoroSceneSourceModel HoroSceneIdentity HoroSceneAuthoring HoroScenePrimitiveCatalog HoroSceneComponentValues
+    HoroEditorSceneObjectPresentationInternal HoroSceneIdentity HoroSceneAuthoring HoroSceneComponentValues
     HoroSceneColliderShapeContract HoroSceneCameraContract HoroUiSceneContracts HoroAudioSceneModel
-    HoroPhysicsModel HoroPhysicsAuthoring HoroNavigationAuthoringModel HoroGameplayAuthoringModel HoroAISceneModel HoroAnimationApi
-    HoroPrefab HoroPrefabOverrideModel HoroProjectVersion HoroAssetCatalog HoroAssetIdentity HoroFoundation nlohmann_json)
+    HoroPhysicsModel HoroPhysicsAuthoring HoroNavigationAuthoringModel HoroGameplayAuthoringModel HoroGameplayTypeIdentity
+    HoroAssetIdentity HoroFoundation)
 set(_horo_navigation_inspector_dependencies
     HoroEditorNavigationDocument HoroEditorSceneEditPreparation HoroEditorNavigationEditPreparation
-    HoroEditorPrefabHierarchy HoroScenePrefabProjectionModel HoroPrefabComponentProjection
+    HoroEditorSceneObjectEditorStateInternal
+    HoroEditorSceneObjectPresentationInternal HoroEditorPrefabHierarchy HoroScenePrefabProjectionModel HoroPrefabComponentProjection
     ${horo_prefab_component_projection_dependencies})
 horo_verify_isolated_links(HoroEditorNavigationInspectorSessionInternal ${_horo_navigation_inspector_dependencies})
 

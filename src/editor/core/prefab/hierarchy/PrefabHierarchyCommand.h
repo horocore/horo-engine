@@ -3,9 +3,17 @@
 /** @file PrefabHierarchyCommand.h
  * @brief Typed revision-fenced hierarchy intents; panels never receive document mutation authority.
  */
-#include "editor/core/prefab/hierarchy/PrefabHierarchyProjection.h"
+#include "Horo/Foundation/Result.h"
+#include "Horo/Scene/SceneObjectId.h"
+#include "editor/core/prefab/hierarchy/PrefabHierarchyTarget.h"
+
+#include <cstdint>
+#include <optional>
 
 namespace Horo::Editor {
+    struct PrefabHierarchyEntry;
+    struct PrefabHierarchyProjection;
+
     /** @brief Closed workspace actions supported for source-owned prefab rows. */
     enum class PrefabHierarchyAction : std::uint8_t {
         Select,

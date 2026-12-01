@@ -11,7 +11,7 @@
 #include "Horo/Foundation/Result.h"
 #include "Horo/Foundation/Sha256.h"
 #include "Horo/Gameplay/BehaviorTypes.h"
-#include "Horo/Gameplay/Component.h"
+#include "Horo/Gameplay/SerializedComponent.h"
 #include "Horo/Math/SceneMath.h"
 #include "Horo/Runtime/Scene/CharacterSceneComponents.h"
 #include "Horo/Runtime/Scene/NavigationSceneComponents.h"

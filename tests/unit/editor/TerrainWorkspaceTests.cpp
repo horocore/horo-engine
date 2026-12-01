@@ -1,4 +1,6 @@
 #include "../../helpers/editor_ui/HeadlessEditorGuiFixture.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "Horo/Assets/AssetSourcePublication.h"
 #include "../runtime/terrain/FoliageAuthoringTestSupport.h"
@@ -10,7 +12,7 @@
 #include "OwnedTestDirectory.h"
 #include "TerrainWorkspaceTestAsset.h"
 #include "terrain/foliage/FoliagePaletteTab.h"
-#include "terrain/assets/TerrainAssetCreationModal.h"
+#include "editor/screens/workspace/terrain/assets/TerrainAssetCreationModal.h"
 #include "editor/screens/workspace/terrain/document/TerrainDocumentHost.h"
 #include "editor/screens/workspace/terrain/TerrainToolSelection.h"
 
@@ -327,7 +329,7 @@ TEST_CASE("Workspace resource creation publishes actual definitions and fences l
 TEST_CASE("Actual foliage palette and resource modal render localized bounded drafts and cancel without publication",
           "[terrain][gui][resource-creation]") {
     const auto locale = GENERATE("en-US", "tr-TR");
-    const auto kind = GENERATE(Application::TerrainAuthoringAssetKind::LayerSet, Application::TerrainAuthoringAssetKind::FoliageType);
+    const auto mode = GENERATE(TerrainAssetCreationMode::LayerSet, TerrainAssetCreationMode::FoliageType);
     Project project;
     PublishFoliageType(project);
     Editor::Tests::EditorGuiContextFixture gui{{360, 640}};
@@ -350,10 +352,10 @@ TEST_CASE("Actual foliage palette and resource modal render localized bounded dr
     EditorModalHost host{gui.editorEvents, gui.input};
     std::size_t submissions{};
     REQUIRE(
-        host.OpenRoot(std::make_unique<TerrainAssetCreationModal>(gui.context, kind, project.directory.Path(), std::move(choices).Value(),
-                                                                  [&](Application::TerrainAuthoringAssetRequest) {
+        host.OpenRoot(std::make_unique<TerrainAssetCreationModal>(gui.context, mode, project.directory.Path(), std::move(choices).Value(),
+                                                                  [&](TerrainAssetCreationDraft) {
         ++submissions;
-        return Result<std::shared_ptr<const Application::TerrainAuthoringAssetCreated>>::Failure(MakeError(TerrainEditErrors::Invalid));
+        return Result<TerrainAssetCreationResult>::Failure(MakeError(TerrainEditErrors::Invalid));
     })).HasValue());
     for (int frame = 0; frame < 2; ++frame) {
         gui.imgui.BeginFrame();

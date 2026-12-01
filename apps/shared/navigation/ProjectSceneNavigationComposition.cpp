@@ -1,6 +1,7 @@
 #include "ProjectSceneNavigationComposition.h"
 
 #include "Horo/Application/NavigationProjectSettings.h"
+#include "Horo/Assets/AssetRegistrySnapshot.h"
 #include "Horo/Assets/NavMeshAssetType.h"
 #include "Horo/Navigation/Backends/RecastDetourProvider.h"
 #include "Horo/Navigation/NavigationDefinitionSerialization.h"

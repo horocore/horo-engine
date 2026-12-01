@@ -1,10 +1,12 @@
 #include "Horo/Assets/AssetPreviewService.h"
+#include "Horo/Prefab/PrefabValueSnapshot.h"
 #include "PrefabHierarchyTestSupport.h"
 #include "editor/screens/workspace/assets/browser/ContentBrowserModel.h"
 #include "editor/screens/workspace/prefab/assets/PrefabAssetPreview.h"
 
 #include <algorithm>
 #include <atomic>
+#include <memory>
 #include <thread>
 
 namespace Horo::Editor {
@@ -63,7 +65,8 @@ namespace Horo::Editor {
         auto cached = execute();
         REQUIRE(cached.HasValue());
         CHECK(cached.Value().cacheHit);
-        values.schemas = Prefab::PrefabValueSchemaSnapshot::Create({}, ScenePrefabLimits()).Value();
+        values.schemas = std::make_shared<const Prefab::PrefabValueSchemaSnapshot>(
+            Prefab::PrefabValueSchemaSnapshot::Create({}, ScenePrefabLimits()).Value());
         auto schemaChanged = execute();
         REQUIRE(schemaChanged.HasValue());
         CHECK_FALSE(schemaChanged.Value().cacheHit);
@@ -76,7 +79,7 @@ namespace Horo::Editor {
         values.delta = Prefab::PreparePrefabValueEdit(candidate, {},
                                                       {Prefab::PrefabValueEditKind::Assign,
                                                        Prefab::PrefabObjectAddress::Create({}, {}).Value(), stretched},
-                                                      &*values.schemas, ScenePrefabLimits())
+                                                      values.schemas.get(), ScenePrefabLimits())
                            .Value()
                            .rebased;
         auto deltaChanged = execute();
@@ -108,7 +111,8 @@ namespace Horo::Editor {
                                                          [&](const CancellationToken &) {
             ++captures;
             if (drift && captures == 2) {
-                values.schemas = Prefab::PrefabValueSchemaSnapshot::Create({}, ScenePrefabLimits()).Value();
+                values.schemas = std::make_shared<const Prefab::PrefabValueSchemaSnapshot>(
+                    Prefab::PrefabValueSchemaSnapshot::Create({}, ScenePrefabLimits()).Value());
                 ++values.publication;
             }
             return Result<PrefabAssetPreviewValues>::Success(values);

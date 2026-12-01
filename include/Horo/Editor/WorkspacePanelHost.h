@@ -1,13 +1,19 @@
 #pragma once
 
 #include "Horo/Editor/WorkspaceLayout.h"
-#include "Horo/Editor/WorkspaceLayoutPersistence.h"
+#include "Horo/Editor/WorkspacePanelDropKind.h"
 
 #include <cstdint>
+#include <filesystem>
 #include <optional>
 #include <span>
 #include <string_view>
 #include <vector>
+
+namespace Horo {
+    class AtomicFileReplacementReceipt;
+    class DurableFileSystem;
+}
 
 namespace Horo::Editor {
     namespace WorkspaceDocumentErrors {
@@ -30,13 +36,8 @@ namespace Horo::Editor {
     /** @brief Owns the editor workspace layout and applies validated panel mutations. */
     class WorkspacePanelHost {
     public:
-        enum class DropKind : std::uint8_t {
-            TabCenter,
-            SplitLeft,
-            SplitRight,
-            SplitTop,
-            SplitBottom,
-        };
+        /** @brief Source-compatible name for the shared panel drop intent. */
+        using DropKind = WorkspacePanelDropKind;
 
         WorkspacePanelHost();
 

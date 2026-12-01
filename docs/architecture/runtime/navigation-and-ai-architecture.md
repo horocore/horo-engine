@@ -1999,6 +1999,9 @@ confirmation before reacquiring visibility.
 `BuiltinQuerySchema.h` exposes descriptor composition and
 `EnvironmentQueryGameplayRegistry.h` exposes native declarations and binding
 validation. Scene capture and query execution belong to `HoroAISceneIntegration`.
+The lattice source factory and the native point and Perception settings readers
+are available from `HoroAI` through `EnvironmentQueryAuthoring.h`. They share
+the native property validation used by the Scene execution adapter.
 
 ### EQS Ownership And Provider Execution
 

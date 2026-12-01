@@ -3,8 +3,10 @@
 #include "../EditorWorkspaceController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "../project_settings/PlatformProjectSettingsOwner.h"
+#include "Horo/Editor/CollisionProjectSettingsSession.h"
 #include "Horo/Editor/EditorSettingsService.h"
 #include "Horo/Editor/EditorStatusBarModel.h"
+#include "Horo/Editor/PartitionedWorldWorkspace.h"
 #include "Horo/Editor/PCGGraphDocumentService.h"
 #include "Horo/Editor/SourceDocumentService.h"
 #include "Horo/Editor/WorkspacePanelRegistry.h"
@@ -27,10 +29,8 @@ namespace Horo::Editor::WorkspaceScreenDetail {
             leaveCapture_.decisionGraphRevisions = controller_->DecisionGraphRevisions();
             leaveCapture_.environmentQueryRevisions = controller_->EnvironmentQueryRevisions();
             leaveCapture_.prefabDocuments = controller_->ViewModel().prefabDocuments;
-            auto graphs = controller_->PCGDocuments().Snapshots();
-            if (graphs.HasError())
+            if (const auto graphs = leaveCapture_.CaptureLeavePCGDocuments(*controller_); graphs.HasError())
                 return LeaveDecision{.disposition = Deny, .requirement = std::nullopt};
-            leaveCapture_.pcgDocuments = std::move(graphs).Value();
             if (const auto collision = leaveCapture_.CaptureLeaveCollision(*controller_); collision.HasError())
                 return LeaveDecision{.disposition = Deny, .requirement = std::nullopt};
             const auto world = controller_->WorldDocuments().Snapshot();
@@ -287,6 +287,18 @@ namespace Horo::Editor::WorkspaceScreenDetail {
             return Result<void>::Failure(MakeError(NavigationErrors::WorkspaceStaleLeaveSubject));
         if (const auto snapshot = owner->Snapshot(); snapshot.HasError() || snapshot.Value() != collisionRoot)
             return Result<void>::Failure(MakeError(NavigationErrors::WorkspaceStaleLeaveSubject));
+        return Result<void>::Success();
+    }
+
+    /** @copydoc WorkspaceLeaveCapture::CaptureLeavePCGDocuments */
+    Result<void> WorkspaceLeaveCapture::CaptureLeavePCGDocuments(EditorWorkspaceController &controller) {
+        const auto graphs = controller.PCGDocuments().Snapshots();
+        if (graphs.HasError())
+            return Result<void>::Failure(graphs.ErrorValue());
+        pcgDocuments.clear();
+        pcgDocuments.reserve(graphs.Value().size());
+        for (const auto &graph : graphs.Value())
+            pcgDocuments.push_back({graph.session, graph.revision, graph.catalogRevision});
         return Result<void>::Success();
     }
 

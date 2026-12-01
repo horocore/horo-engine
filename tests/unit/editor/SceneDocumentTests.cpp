@@ -1,9 +1,11 @@
 #include "Horo/Editor/SceneDocumentTransaction.h"
+#include "Horo/Gameplay/ComponentRegistry.h"
 #include "Horo/Runtime/Scene/PrimitiveCatalog.h"
 #include "SceneDocumentTestSupport.h"
 #include "TriggerVolumeConversionTestValues.h"
 #include "editor/document/RuntimeSceneConversion.h"
 #include "editor/core/document/SceneDocument.h"
+#include "editor/core/document/SceneGameplayInspection.h"
 #include "navigation/NavigationSceneSourceFixture.h"
 
 #include <array>

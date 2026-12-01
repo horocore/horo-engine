@@ -77,15 +77,6 @@ namespace Horo::Gameplay::GameplayErrors {
         .retryable = false,
         .userActionable = true,
     };
-    const ErrorCodeDescriptor InvalidComponentTypeId{
-        .domain = GameplayDomain,
-        .code = ErrorCode{"gameplay.component_type_id_invalid"},
-        .defaultSeverity = ErrorSeverity::Error,
-        .summary = "The gameplay component type ID is invalid.",
-        .remediationHint = "Use a lowercase game.<module>.<component> identifier.",
-        .retryable = false,
-        .userActionable = true,
-    };
     const ErrorCodeDescriptor InvalidComponentDescriptor{
         .domain = GameplayDomain,
         .code = ErrorCode{"gameplay.component_descriptor_invalid"},
@@ -327,15 +318,6 @@ namespace Horo::Gameplay::GameplayErrors {
         .summary = "The replacement gameplay generation could not restore captured state.",
         .remediationHint = "Restore the previous generation or stop Play without discarding authored data.",
         .retryable = true,
-        .userActionable = true,
-    };
-    const ErrorCodeDescriptor InvalidBehaviorTypeId{
-        .domain = GameplayDomain,
-        .code = ErrorCode{"gameplay.behavior_type_id_invalid"},
-        .defaultSeverity = ErrorSeverity::Error,
-        .summary = "The behavior type ID is invalid.",
-        .remediationHint = "Use a lowercase game.<module>.<behavior> identifier.",
-        .retryable = false,
         .userActionable = true,
     };
     const ErrorCodeDescriptor InvalidBehaviorInstanceId{

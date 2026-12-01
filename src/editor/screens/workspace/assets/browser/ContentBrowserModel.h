@@ -5,12 +5,14 @@
  * @brief Absolute-path directory projection for project asset storage.
  */
 
-#include "Horo/Assets/AssetImportMetadata.h"
-#include "Horo/Assets/AssetImporter.h"
-#include "Horo/Assets/AssetRegistry.h"
 #include "ContentBrowserProjection.h"
 
 #include <filesystem>
+
+namespace Horo::Assets {
+    class AssetImporterCatalogSnapshot;
+    class AssetRegistrySnapshot;
+}
 
 namespace Horo::Editor {
     /**

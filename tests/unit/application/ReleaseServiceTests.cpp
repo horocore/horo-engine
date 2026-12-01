@@ -1,4 +1,5 @@
 #include "Horo/Release/ReleaseService.h"
+#include "Horo/Foundation/OperationStore.h"
 #include "ReleaseTestFixtures.h"
 
 #include <filesystem>

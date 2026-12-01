@@ -8,6 +8,7 @@
 #include "Horo/Gameplay/GameplayErrors.h"
 #include "editor/gameplay/ProjectGameplayRegistry.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/gameplay/EditorPlaySessionController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/assets/browser/EditorWorkspaceControllerContentBrowserInternal.h"
 #include "editor/screens/workspace/gameplay/GameplayBehaviorRequestValidation.h"
@@ -146,12 +147,12 @@ namespace Horo::Editor {
     void EditorWorkspaceController::RefreshGameplayRegistry() {
         if (m_nativeGameplayReloadQuarantined)
             return;
-        if (m_playSession.IsActive() && m_gameplayRegistry && m_gameplayRegistry->HasNativeModule()) {
+        if (m_playSession->IsActive() && m_gameplayRegistry && m_gameplayRegistry->HasNativeModule()) {
             m_nativeGameplayReloadPending = true;
             return;
         }
         std::unique_ptr<ProjectGameplayRegistry> candidate = ProjectGameplayRegistry::Discover(ProjectRoot(), m_gameplayRetirements);
-        if (m_playSession.IsActive()) {
+        if (m_playSession->IsActive()) {
             m_pendingGameplayRegistry = std::move(candidate);
             return;
         }
@@ -193,10 +194,10 @@ namespace Horo::Editor {
     }
 
     void EditorWorkspaceController::ApplyPendingGameplayRegistry() {
-        if (!m_pendingGameplayRegistry || m_playSession.UsesCookedDecisionExecution() ||
-            m_playSession.State() == EditorPlaySessionState::Starting || m_playSession.State() == EditorPlaySessionState::Stopping)
+        if (!m_pendingGameplayRegistry || m_playSession->UsesCookedDecisionExecution() ||
+            m_playSession->State() == EditorPlaySessionState::Starting || m_playSession->State() == EditorPlaySessionState::Stopping)
             return;
-        if (m_playSession.IsActive() && !m_playSession.PrepareSaveRetirement())
+        if (m_playSession->IsActive() && !m_playSession->PrepareSaveRetirement())
             return;
         if (m_pendingGameplayRegistry->HasBlockingDiagnostics()) {
             for (const ProjectGameplayDiagnostic &diagnostic : m_pendingGameplayRegistry->Diagnostics())
@@ -206,7 +207,7 @@ namespace Horo::Editor {
             return;
         }
         if (const Result<void> reloaded =
-                m_playSession.ReloadBehaviors(m_pendingGameplayRegistry->Registry(), m_gameplayRegistry->Registry());
+                m_playSession->ReloadBehaviors(m_pendingGameplayRegistry->Registry(), m_gameplayRegistry->Registry());
             reloaded.HasError()) {
             LOG_ERROR("editor.gameplay", "Gameplay reload rolled back to the previous module: %s", reloaded.ErrorValue().message.c_str());
             m_pendingGameplayRegistry.reset();
@@ -221,10 +222,10 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::CanApplyNativeGameplayReload */
     bool EditorWorkspaceController::CanApplyNativeGameplayReload() {
-        if (m_nativeGameplayReloadQuarantined || !m_nativeGameplayReloadPending || m_playSession.UsesCookedDecisionExecution() ||
-            m_playSession.State() == EditorPlaySessionState::Starting || m_playSession.State() == EditorPlaySessionState::Stopping)
+        if (m_nativeGameplayReloadQuarantined || !m_nativeGameplayReloadPending || m_playSession->UsesCookedDecisionExecution() ||
+            m_playSession->State() == EditorPlaySessionState::Starting || m_playSession->State() == EditorPlaySessionState::Stopping)
             return false;
-        return m_playSession.PrepareSaveRetirement();
+        return m_playSession->PrepareSaveRetirement();
     }
 
     void EditorWorkspaceController::ApplyNativeGameplayReload() {
@@ -232,7 +233,7 @@ namespace Horo::Editor {
             return;
         m_nativeGameplayReloadPending = false;
         m_pendingGameplayRegistry.reset();
-        if (!m_gameplayRegistry || !m_gameplayRegistry->HasNativeModule() || !m_playSession.IsActive())
+        if (!m_gameplayRegistry || !m_gameplayRegistry->HasNativeModule() || !m_playSession->IsActive())
             return;
 
         const std::filesystem::path projectRoot{ProjectRoot()};
@@ -264,12 +265,12 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::RebindSaveAfterUnchangedNativeFailure */
     bool EditorWorkspaceController::RebindSaveAfterUnchangedNativeFailure() {
-        if (const auto state = m_playSession.State(); state != EditorPlaySessionState::Playing && state != EditorPlaySessionState::Paused)
+        if (const auto state = m_playSession->State(); state != EditorPlaySessionState::Playing && state != EditorPlaySessionState::Paused)
             return false;
-        if (!m_gameplayRegistry || !m_playSession.SceneView())
+        if (!m_gameplayRegistry || !m_playSession->SceneView())
             return false;
         BindPlaySaveSources();
-        const auto binding = m_playSession.SaveBinding().lock();
+        const auto binding = m_playSession->SaveBinding().lock();
         if (binding && binding->saveError)
             LogNativeReloadFailure("kept the live generation but could not rebind Play save sources", *binding->saveError);
         return true;
@@ -291,7 +292,7 @@ namespace Horo::Editor {
     }
 
     Result<void> EditorWorkspaceController::RetireNativeGameplayGeneration(NativeGameplayReloadTransaction &transaction) {
-        auto playSnapshot = m_playSession.QuiesceForReload();
+        auto playSnapshot = m_playSession->QuiesceForReload();
         if (playSnapshot.HasError())
             return Result<void>::Failure(playSnapshot.ErrorValue());
         transaction.playSnapshot = std::move(playSnapshot).Value();
@@ -315,7 +316,7 @@ namespace Horo::Editor {
                 NativeGenerationError(*candidate, "The replacement native gameplay generation could not be loaded."));
         if (Result<void> restored = candidate->RestoreNativeReload(transaction.moduleSnapshot); restored.HasError())
             return Result<std::unique_ptr<ProjectGameplayRegistry>>::Failure(restored.ErrorValue());
-        if (Result<void> restored = m_playSession.RestoreAfterReload(candidate->Registry(), transaction.playSnapshot); restored.HasError())
+        if (Result<void> restored = m_playSession->RestoreAfterReload(candidate->Registry(), transaction.playSnapshot); restored.HasError())
             return Result<std::unique_ptr<ProjectGameplayRegistry>>::Failure(restored.ErrorValue());
         transaction.phase = NativeGameplayReloadTransaction::Phase::Activated;
         return Result<std::unique_ptr<ProjectGameplayRegistry>>::Success(std::move(candidate));
@@ -326,7 +327,7 @@ namespace Horo::Editor {
         m_gameplayRegistry = std::move(generation);
         transaction.phase = NativeGameplayReloadTransaction::Phase::Committed;
         BindPlaySaveSources();
-        const auto binding = m_playSession.SaveBinding().lock();
+        const auto binding = m_playSession->SaveBinding().lock();
         if (binding && binding->saveError)
             LogNativeReloadFailure("committed the native generation but could not rebind Play save sources", *binding->saveError);
         RefreshAvailableBehaviorProjection();
@@ -343,7 +344,7 @@ namespace Horo::Editor {
         Result<void> activated =
             ready ? rollback->RestoreNativeReload(transaction.moduleSnapshot) : Result<void>::Failure(std::move(rollbackError));
         if (activated.HasValue())
-            activated = m_playSession.RestoreAfterReload(rollback->Registry(), transaction.playSnapshot);
+            activated = m_playSession->RestoreAfterReload(rollback->Registry(), transaction.playSnapshot);
         if (activated.HasValue()) {
             m_gameplayRegistry = std::move(rollback);
             BindPlaySaveSources();
@@ -368,8 +369,8 @@ namespace Horo::Editor {
         m_viewModel->decisionTaskChoices.clear();
         m_viewModel->behaviorTreeTaskChoices.clear();
         m_viewModel->decisionTaskPaletteChoices.clear();
-        if (m_playSession.State() == EditorPlaySessionState::Reloading)
-            m_playSession.DegradeAfterReload(std::move(error));
+        if (m_playSession->State() == EditorPlaySessionState::Reloading)
+            m_playSession->DegradeAfterReload(std::move(error));
     }
 
 }  // namespace Horo::Editor

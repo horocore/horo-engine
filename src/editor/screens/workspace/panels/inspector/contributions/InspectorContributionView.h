@@ -1,7 +1,7 @@
 #pragma once
 /** @file InspectorContributionView.h @brief Cached real-owner inspector projection through shared FormKit and editor controls. */
 #include "InspectorContributionPresentation.h"
-#include "Horo/Editor/InspectorBehaviorBinding.h"
+#include "Horo/Editor/InspectorBehaviorTarget.h"
 #include "Horo/Extensions/EditorInspectorHost.h"
 
 #include <cstdint>

@@ -2,13 +2,16 @@
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "../../EditorWorkspaceScreen.h"
-#include "../../docking/WorkspacePathText.h"
-#include "../assets/TerrainAssetCreationModal.h"
 #include "../document/TerrainDocumentHost.h"
+#include "editor/screens/workspace/terrain/assets/TerrainAssetCreationModal.h"
+#include "Horo/Application/TerrainAuthoringAssets.h"
 #include "Horo/Editor/EditorModalHost.h"
+#include "Horo/Terrain/TerrainSourceImport.h"
 #include "Horo/Foundation/Logging/Logger.h"
 
 #include <algorithm>
+#include <memory>
+#include <utility>
 
 namespace Horo::Editor::WorkspaceScreenDetail {
     /** @brief Freeze the selected document and actual resource choices for one exclusive creation modal. */
@@ -27,18 +30,32 @@ namespace Horo::Editor::WorkspaceScreenDetail {
             LOG_WARN("editor.terrain", "%s", choices.ErrorValue().message.c_str());
             return;
         }
-        const auto kind = command.command == EditorWorkspaceViewCommand::CreateTerrainLayerSet
-                              ? Application::TerrainAuthoringAssetKind::LayerSet
-                              : Application::TerrainAuthoringAssetKind::FoliageType;
+        const bool layerSet = command.command == EditorWorkspaceViewCommand::CreateTerrainLayerSet;
+        const auto mode = layerSet ? TerrainAssetCreationMode::LayerSet : TerrainAssetCreationMode::FoliageType;
+        const auto kind = layerSet ? Application::TerrainAuthoringAssetKind::LayerSet : Application::TerrainAuthoringAssetKind::FoliageType;
+        const auto &root = controller_->ProjectRoot();
         auto opened = modalHost_.OpenRoot(
-            std::make_unique<TerrainAssetCreationModal>(context_, kind, controller_->ProjectRoot(), std::move(choices).Value(),
-                                                        [controller = controller_.get(), captured,
+            std::make_unique<TerrainAssetCreationModal>(context_, mode, root, std::move(choices).Value(),
+                                                        [controller = controller_.get(), captured, root, kind,
                                                          lifetime = std::weak_ptr<const void>{workspaceControllerLifetime_}](
-                                                            Application::TerrainAuthoringAssetRequest request) {
-            using Return = Result<std::shared_ptr<const Application::TerrainAuthoringAssetCreated>>;
+                                                            TerrainAssetCreationDraft draft) {
+            using Return = Result<TerrainAssetCreationResult>;
             if (lifetime.expired())
                 return Return::Failure(MakeError(TerrainEditErrors::Closed));
-            return controller->CreateTerrainAsset(captured, request);
+            auto created = controller->CreateTerrainAsset(
+                captured, {root, std::move(draft.destination), kind, std::move(draft.materials), std::move(draft.foliage)});
+            if (created.HasError())
+                return Return::Failure(created.ErrorValue());
+            const auto &outcome = *created.Value();
+            const auto status = outcome.publication.status;
+            TerrainAssetCreationResult result{
+                .publicationObserved = status == Application::ProjectAssetImportStatus::Published ||
+                                       status == Application::ProjectAssetImportStatus::ReconciliationRequired,
+                .failure = outcome.failure,
+            };
+            if (!result.failure && !outcome.publication.registryPublished)
+                result.failure = MakeError(Terrain::TerrainSourceErrors::RevisionStale);
+            return Return::Success(std::move(result));
         }));
         if (opened.HasError())
             LOG_WARN("editor.terrain", "%s", opened.ErrorValue().message.c_str());

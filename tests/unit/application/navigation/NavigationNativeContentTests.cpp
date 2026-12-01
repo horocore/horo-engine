@@ -1,5 +1,6 @@
 #include "Horo/Application/NavigationBakeService.h"
 #include "Horo/Application/NavigationContentIntegration.h"
+#include "Horo/Foundation/OperationStore.h"
 #include "NativeCacheFiles.h"
 #include "PublicationOperationId.h"
 #include "navigation/NavMeshAssetTestFixtures.h"

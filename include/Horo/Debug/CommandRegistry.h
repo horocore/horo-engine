@@ -5,7 +5,7 @@
  */
 
 #include "Horo/Foundation/ModuleDescriptor.h"
-#include "Horo/Foundation/OperationStore.h"
+#include "Horo/Foundation/OperationSnapshot.h"
 #include "Horo/Foundation/Result.h"
 
 #include <cstdint>

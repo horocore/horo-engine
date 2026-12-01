@@ -74,7 +74,7 @@ namespace Horo::Editor {
         OpenIdentity admission{m_documentRegistry, identity.Value().identity.instance,
                                identity.Value().disposition == DocumentOpenDisposition::Opened};
 
-        auto opened = TerrainDocumentHost::Open(m_sourceOpenService.ProjectRoot(), absolute, asset, identity.Value().identity,
+        auto opened = TerrainDocumentHost::Open(ValidatedDocumentProjectRoot(), absolute, asset, identity.Value().identity,
                                                 m_workspaceSession, *m_mutations, m_assetRegistry);
         if (opened.HasError())
             return Result<void>::Failure(opened.ErrorValue());
@@ -115,7 +115,7 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::TryOpenTerrainDocument */
     bool EditorWorkspaceController::TryOpenTerrainDocument(const SourceOpenRequest &request) {
-        const auto root = m_sourceOpenService.ProjectRoot();
+        const auto root = ValidatedDocumentProjectRoot();
         const auto relative = request.path.is_absolute() ? request.path.lexically_relative(root) : request.path;
         const auto utf8 = relative.generic_u8string();
         const std::string path{utf8.begin(), utf8.end()};

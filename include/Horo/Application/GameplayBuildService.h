@@ -9,7 +9,7 @@
 #include "Horo/Application/GameplayBuildRequest.h"
 #include "Horo/Foundation/BuildOutputStore.h"
 #include "Horo/Foundation/JobSystem.h"
-#include "Horo/Foundation/OperationStore.h"
+#include "Horo/Foundation/OperationId.h"
 
 #include <filesystem>
 #include <functional>
@@ -19,6 +19,7 @@
 namespace Horo {
     class DurableFileSystem;
     class IExternalProcessRunner;
+    class OperationStore;
 }  // namespace Horo
 
 namespace Horo::Application {

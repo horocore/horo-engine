@@ -7,7 +7,7 @@
 #include "Horo/Editor/EditorUiTable.h"
 #include "Horo/Editor/Localization/LocalizedGui.h"
 #include "Horo/Editor/WorldDocumentTypes.h"
-#include "Horo/Foundation/OperationStore.h"
+#include "Horo/Foundation/OperationId.h"
 #include "editor/document/WorldLayerIntent.h"
 
 #include <array>

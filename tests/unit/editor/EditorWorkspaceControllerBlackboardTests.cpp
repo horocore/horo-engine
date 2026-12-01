@@ -9,6 +9,7 @@
 #include "Horo/Application/DecisionAssetCookHost.h"
 #include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Assets/AssetSourcePublication.h"
+#include "Horo/Editor/CollisionProjectSettingsSession.h"
 #include "Horo/Editor/DocumentRecoveryService.h"
 #include "Horo/Editor/EditorIcons.h"
 #include "Horo/Editor/ProjectMutation.h"

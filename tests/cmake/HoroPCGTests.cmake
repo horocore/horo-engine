@@ -45,6 +45,16 @@ add_executable(HoroPCGWorkspaceModelTests unit/editor/PCGWorkspaceModelTests.cpp
 target_link_libraries(HoroPCGWorkspaceModelTests PRIVATE HoroEditorPCGWorkspaceModelInternal)
 horo_register_catch_test(HoroPCGWorkspaceModelTests LABELS "unit;editor;pcg;headless;ci-windows;sonar-coverage")
 
+if(TARGET HoroEditorPCGPreviewPresentationInternal)
+    add_executable(HoroPCGPreviewTests unit/editor/PCGPreviewPresentationTests.cpp)
+    target_include_directories(HoroPCGPreviewTests PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/helpers" "${CMAKE_CURRENT_SOURCE_DIR}/unit/runtime/pcg")
+    target_link_libraries(HoroPCGPreviewTests PRIVATE
+        HoroEditorPCGPreviewPresentationInternal HoroEditorPCGPreviewSandboxInternal
+        HoroEngine::EditorPCGDocumentSessions HoroEngine::EditorTheme HoroEngine::EditorLocalization)
+    horo_register_catch_test(HoroPCGPreviewTests LABELS "unit;editor;pcg;headless;native;sonar-coverage")
+endif()
+
 add_executable(HoroPCGDocumentPublicHeaderConsumer support/PCGDocumentPublicHeaderConsumer.cpp)
 target_compile_features(HoroPCGDocumentPublicHeaderConsumer PRIVATE cxx_std_20)
 target_link_libraries(HoroPCGDocumentPublicHeaderConsumer PRIVATE HoroEngine::EditorPCGDocumentSessions)

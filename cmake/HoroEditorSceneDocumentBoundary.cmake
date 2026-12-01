@@ -42,6 +42,9 @@ function(horo_configure_editor_core_build)
         endif()
         horo_verify_editor_scene_document_boundary("${target}")
     endforeach()
+    horo_verify_isolated_links(HoroEditorSceneFileWatchInternal
+        HoroEditorScenePersistenceValuesInternal HoroEditorDocumentRevisionInternal
+        HoroFoundation HoroFoundationCore HoroSceneSourceFilesInternal)
     horo_verify_editor_scene_document_boundary(HoroEditorPrefabHierarchy HoroScenePrefabProjection HoroSceneSource)
     add_custom_target(HoroEditorCore DEPENDS ${core_targets} HoroEditorPrefabHierarchy)
     if(HORO_INSTALL_EDITOR_CORE_SDK)
@@ -78,7 +81,8 @@ function(horo_verify_editor_render_extraction_boundary)
         HoroAI HoroGameplayApi HoroNetworkApi HoroNetworkPreviewPreferences HoroRuntimeUi HoroRuntimeUiCore
         HoroAudioApi HoroAudioSceneExtraction HoroNavigationApi
         HoroWorldStreaming HoroWorldRenderOrigin HoroSceneModel HoroRenderGraphInspection HoroShaderCompilation
-        HoroSaveAutomation HoroSaveInteraction HoroSaveTestCompositions HoroAssets HoroThirdPartyUfbx)
+        HoroSaveAutomation HoroSaveInteraction HoroSaveTestCompositions HoroAssets HoroThirdPartyUfbx
+        HoroEditorSceneDocument HoroEditorSceneEditPreparation HoroEditorXrSceneInternal HoroSceneSource)
     foreach(target IN LISTS product_targets)
         if(target IN_LIST targets)
             message(FATAL_ERROR "Editor viewport dependency violation: HoroEditorRenderExtraction reaches ${target}")

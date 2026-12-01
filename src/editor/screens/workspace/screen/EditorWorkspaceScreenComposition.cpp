@@ -1,7 +1,9 @@
 #include "../EditorWorkspaceScreen.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "../EditorWorkspaceController.h"
+#include "editor/gameplay/EditorPlaySaveRetirement.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/core/project_model/SceneObjectPresentation.h"
 #include "../ai/decisions/DecisionGraphDocument.h"
 #include "../ai/queries/preview/EnvironmentQueryPreviewNavigation.h"
 #include "../ai/queries/preview/EnvironmentQueryPreviewPhysics.h"
@@ -18,8 +20,10 @@
 #include "Horo/Application/NetworkDebugger.h"
 #include "Horo/Application/ProjectCompatibility.h"
 #include "Horo/Application/ProjectSourceDocument.h"
-#include "Horo/Application/WorldBakeApplication.h"
+#include "Horo/Application/WorldBakeProjectCapture.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Editor/AgentEditorDiagnosticsSnapshot.h"
+#include "Horo/Editor/AudioComponentPreview.h"
 #include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/EditorServiceRegistry.h"
 #include "Horo/Editor/EditorSettingsService.h"
@@ -27,6 +31,7 @@
 #include "Horo/Editor/GuiScreenHost.h"
 #include "Horo/Editor/NavigationViewportSnapshot.h"
 #include "Horo/Editor/ProjectMutation.h"
+#include "Horo/Editor/ProposedChangeSet.h"
 #include "Horo/Editor/UiInspectorResources.h"
 #include "Horo/Editor/WorkspaceLayoutPersistence.h"
 #include "Horo/Editor/WorkspacePanelContext.h"
@@ -50,6 +55,7 @@
 #include "ScriptModuleHostServices.h"
 #include "editor/input/EditorInputActions.h"
 #include "editor/screens/workspace/panels/global_dock/GlobalDockBuiltInPanes.h"
+#include "editor/screens/workspace/prefab/hierarchy/PrefabHierarchySources.h"
 #include "editor/screens/workspace/source/EditorSourceReviewCommands.h"
 #include "editor/source_editor/SourceReviewOverlay.h"
 #include "../pcg/PCGWorkspace.h"
@@ -294,7 +300,7 @@ namespace Horo::Editor::WorkspaceScreenDetail {
         },
             .requestSourceReviewUndo =
                 [this](const CancellationToken &lifetime, EditorWorkspaceViewCommandData &command) {
-            return QueueSourceReviewUndo(controller_->SourceReviews(), lifetime, command);
+            return controller_->QueueSourceReviewUndo(lifetime, command);
         },
             .sourceReviewTransaction =
                 [this] {
@@ -490,7 +496,7 @@ namespace Horo::Editor::WorkspaceScreenDetail {
         controller_ = std::make_unique<EditorWorkspaceController>(projectRoot, runtimeScene_, assetSnapshot,
                                                                   BindControllerDependencies(projectRoot, uiInspectorResources.get(),
                                                                                              std::move(sources), std::move(pcg.catalog),
-                                                                                             std::move(pcg.previewInputs)));
+                                                                                             pcg.previewInputs));
         if (controller_->InitializationError().has_value()) {
             const Error error = *controller_->InitializationError();
             controller_.reset();
@@ -512,7 +518,7 @@ namespace Horo::Editor::WorkspaceScreenDetail {
                                                                                   UiInspectorResources *uiInspectorResources,
                                                                                   WorkspaceReadSources &&sources,
                                                                                   PCGEditorCatalog &&catalog,
-                                                                                  PCGPreviewInputs &&previewInputs) const {
+                                                                                  const PCGPreviewInputs &previewInputs) const {
         const auto *bakeDependencies = services_.TryGetConst<Application::WorldBakeDependencySource>();
         const auto *latticeFactory = services_.TryGetConst<AI::LatticeQueryAuthoringFactory>();
         const auto *contextAccess = services_.TryGetConst<AI::QueryContextProviderAccess>();
@@ -527,8 +533,7 @@ namespace Horo::Editor::WorkspaceScreenDetail {
                                                      .streamingPreview = services_.TryGet<WorldStreamingPreviewHost>()},
                                            .worldBake = {.operations = services_.TryGet<OperationStore>(),
                                                          .output = services_.TryGet<BuildOutputStore>(),
-                                                         .dependencies =
-                                                             bakeDependencies ? std::optional{*bakeDependencies} : std::nullopt},
+                                                         .dependencies = bakeDependencies},
                                            .uiInspectorResources = uiInspectorResources,
                                            .collision = {.inventory = projectServices_.collisionInventory,
                                                          .activation = projectServices_.collisionActivation,
@@ -549,7 +554,8 @@ namespace Horo::Editor::WorkspaceScreenDetail {
                                                                                    : Prefab::PrefabMetricHandles{},
                                                                                OverrideSchemas(services_)),
                                                       .stageFactory = BindPrefabStageFactory(services_, projectRoot)},
-                                           .procedural = {.catalog = std::move(catalog), .previewInputs = std::move(previewInputs)},
+                                           .procedural = {.catalog = std::make_shared<const PCGEditorCatalog>(std::move(catalog)),
+                                                          .previewInputs = &previewInputs},
                                            .terrainCook = services_.TryGetConst<Application::TerrainAuthoringCookFactory>(),
                                            .terrainAssets = services_.TryGetConst<Application::TerrainAuthoringAssetFactory>(),
                                            .latticeQueryFactory = latticeFactory ? *latticeFactory : nullptr,

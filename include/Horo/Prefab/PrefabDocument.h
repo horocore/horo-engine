@@ -7,11 +7,10 @@
  */
 
 #include "Horo/Application/ProjectVersion.h"
-#include "Horo/Assets/AssetRegistry.h"
-#include "Horo/Foundation/Sha256.h"
+#include "Horo/Assets/AssetId.h"
+#include "Horo/Foundation/Result.h"
 #include "Horo/Gameplay/BehaviorTypes.h"
-#include "Horo/Gameplay/ComponentRegistry.h"
-#include "Horo/Gameplay/GameAssetTypeRegistry.h"
+#include "Horo/Gameplay/SerializedComponent.h"
 #include "Horo/Math/SceneMath.h"
 #include "Horo/Prefab/PrefabIdentity.h"
 #include "Horo/Prefab/PrefabLimits.h"
@@ -28,6 +27,16 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+
+namespace Horo::Assets {
+    class AssetRegistrySnapshot;
+}
+
+namespace Horo::Gameplay {
+    class ComponentRegistry;
+    class GameAssetTypeRegistry;
+    struct SerializedGameAsset;
+}
 
 namespace Horo::Prefab {
     /** @brief Maximum UTF-8 bytes in one prefab-local display name. */

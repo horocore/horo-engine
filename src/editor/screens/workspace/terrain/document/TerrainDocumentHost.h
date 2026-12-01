@@ -1,6 +1,7 @@
 #pragma once
 /** @file TerrainDocumentHost.h @brief Private workspace-owned asset-rooted terrain authoring and source publication. */
 #include "Horo/Assets/AssetSourceTypes.h"
+#include "Horo/Assets/AssetRegistrySnapshot.h"
 #include "Horo/Editor/EditorSurfaceIdentity.h"
 #include "Horo/Foundation/CancellationToken.h"
 #include "Horo/Foundation/Result.h"

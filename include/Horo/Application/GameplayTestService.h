@@ -7,7 +7,8 @@
 #include "Horo/Application/GameplayTestEnvironment.h"
 #include "Horo/Foundation/BuildOutputStore.h"
 #include "Horo/Foundation/JobSystem.h"
-#include "Horo/Foundation/OperationStore.h"
+#include "Horo/Foundation/OperationId.h"
+#include "Horo/Foundation/OperationTypes.h"
 
 #include <filesystem>
 #include <thread>
@@ -15,6 +16,7 @@
 namespace Horo {
     class DurableFileSystem;
     class IExternalProcessRunner;
+    class OperationStore;
     struct ExternalProcessRequest;
 }  // namespace Horo
 

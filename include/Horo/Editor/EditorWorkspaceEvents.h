@@ -2,7 +2,7 @@
 
 #include "Horo/Editor/ActivityBarLayout.h"
 #include "Horo/Editor/WorkspaceDockArea.h"
-#include "Horo/Editor/WorkspacePanelHost.h"
+#include "Horo/Editor/WorkspacePanelDropKind.h"
 
 #include <string>
 
@@ -44,7 +44,7 @@ namespace Horo::Editor {
         static constexpr auto HoroEventTypeName = "WorkspacePanelDockedEvent";
         std::string panelId;
         std::string targetNodeId;
-        WorkspacePanelHost::DropKind kind;
+        WorkspacePanelDropKind kind;
     };
 
     /** @brief Emitted after an Activity Bar icon is moved to a new group slot. */

@@ -1,9 +1,12 @@
 #include "Horo/Assets/NavMeshAssetType.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Editor/NavigationProjectSettingsSession.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "editor/core/document/SceneDocumentPersistence.h"
+#include "editor/core/document/SceneFileWatchService.h"
 #include "editor/modals/settings/NavigationSettingsDraft.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 
 #include <algorithm>
@@ -30,14 +33,15 @@ namespace Horo::Editor {
             if (!m_mutableAssetRegistry || !m_durableFiles || !m_mutations || m_navigationOpening == UINT64_MAX)
                 return Return::Failure(
                     MakeError(Navigation::NavigationSettingsError(Navigation::NavigationSettingsFailure::IncompleteInventory)));
-            const auto &root = m_sourceOpenService.ProjectRoot();
+            const auto &root = ValidatedDocumentProjectRoot();
             if (m_defaultScenePath) {
                 const auto portable = m_defaultScenePath->lexically_relative(root).generic_u8string();
                 const std::string path{portable.begin(), portable.end()};
                 const auto registry = m_mutableAssetRegistry->Snapshot();
                 const auto *record = registry.FindByPath(path);
                 if (record) {
-                    auto scene = SceneDocumentTransactions::Bind(m_document, m_history, {record->id, m_navigationOpening});
+                    auto scene =
+                        SceneDocumentTransactions::Bind(SceneState().document, SceneState().history, {record->id, m_navigationOpening});
                     if (scene.HasError())
                         return Return::Failure(scene.ErrorValue());
                     m_navigationScene = std::make_unique<SceneDocumentTransactions>(std::move(scene).Value());
@@ -73,7 +77,7 @@ namespace Horo::Editor {
             if (outcome.error)
                 return Result<void>::Failure(*outcome.error);
         if (m_defaultScenePath) {
-            const auto current = LoadProjectScene(m_sourceOpenService.ProjectRoot(), *m_defaultScenePath);
+            const auto current = LoadProjectScene(ValidatedDocumentProjectRoot(), *m_defaultScenePath);
             if (current.HasError())
                 return Result<void>::Failure(current.ErrorValue());
             m_sceneFingerprint = current.Value().fingerprint;
@@ -107,11 +111,11 @@ namespace Horo::Editor {
         if (const auto asset = m_navigationSettings->TakeOpenDefinitionRequest())
             OpenNavigationDefinitionTab(*asset);
         UpdateNavigationDocumentTabs();
-        if (m_viewModel->documentRevision != m_document.Revision()) {
+        if (m_viewModel->documentRevision != SceneState().document.Revision()) {
             RefreshSceneProjections();
-            QueueRuntimeScene(m_document.Snapshot());
+            QueueRuntimeScene(SceneState().document.Snapshot());
         }
-        m_viewModel->isDirty = m_document.IsDirty();
+        m_viewModel->isDirty = SceneState().document.IsDirty();
     }
 
     /** @copydoc EditorWorkspaceController::OpenNavigationDefinitionTab */

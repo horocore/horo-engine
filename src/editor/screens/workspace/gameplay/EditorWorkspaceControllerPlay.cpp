@@ -3,6 +3,7 @@
 #include "editor/gameplay/EditorPlayInspection.h"
 #include "EditorPlayXrHost.h"
 #include "Horo/Application/GameplayBuildService.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "Horo/Editor/NotificationService.h"
 #include "Horo/Foundation/BuildOutputStore.h"
@@ -11,6 +12,8 @@
 #include "editor/document/RuntimeSceneConversion.h"
 #include "editor/gameplay/ProjectGameplayRegistry.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
+#include "editor/gameplay/EditorPlaySessionController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/docking/BuildDiagnosticNavigation.h"
@@ -199,11 +202,11 @@ namespace Horo::Editor {
         BindPlaySaveSources();
         const auto desktopView = m_mountedWorldPlaySelected ? EditorPlayViewSource::MountedWorld : EditorPlayViewSource::AuthoredCamera;
         const Result<void> started =
-            m_playSession.Start(m_document.Snapshot(), m_gameplayRegistry->Registry(), m_gameplayRegistry->Components(), m_playSceneFactory,
-                                m_triggerBinding, m_selectedXrPlayHost ? m_selectedXrPlayHost->ViewSource() : desktopView,
-                                m_selectedXrPlayHost,
-                                m_defaultScenePath ? m_defaultScenePath->lexically_relative(ProjectRoot()) : std::filesystem::path{},
-                                &m_primitiveMeshCache, {.decision = [this] {
+            m_playSession->Start(SceneState().document.Snapshot(), m_gameplayRegistry->Registry(), m_gameplayRegistry->Components(),
+                                 m_playSceneFactory, m_triggerBinding,
+                                 m_selectedXrPlayHost ? m_selectedXrPlayHost->ViewSource() : desktopView, m_selectedXrPlayHost,
+                                 m_defaultScenePath ? m_defaultScenePath->lexically_relative(ProjectRoot()) : std::filesystem::path{},
+                                 &m_primitiveMeshCache, {.decision = [this] {
             return m_gameplayRegistry->AcquireDecisionAuthoringGeneration();
         }, .perception = [this] {
             return m_gameplayRegistry->AcquirePlayPerceptionGeneration();
@@ -223,16 +226,16 @@ namespace Horo::Editor {
     void EditorWorkspaceController::BindPlaySaveSources() {
         auto bindings = m_gameplayRegistry->AcquireSaveBindings();
         if (bindings.HasError()) {
-            m_playSession.ConfigureSaveError(bindings.ErrorValue());
+            m_playSession->ConfigureSaveError(bindings.ErrorValue());
             return;
         }
-        m_playSession.ConfigureSaveBindings(std::move(bindings).Value());
+        m_playSession->ConfigureSaveBindings(std::move(bindings).Value());
     }
 
     void EditorWorkspaceController::StopPlaySession() {
         m_debugCapture.RetireScene();
         m_debugCaptureEntity.reset();
-        m_playSession.Stop();
+        m_playSession->Stop();
         RefreshCollisionActivation();
         m_nativeGameplayReloadPending = false;
         FinishStoppedGameplayRegistry();
@@ -244,7 +247,7 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::FinishStoppedGameplayRegistry */
     void EditorWorkspaceController::FinishStoppedGameplayRegistry() {
-        if (m_playSession.State() != EditorPlaySessionState::Idle)
+        if (m_playSession->State() != EditorPlaySessionState::Idle)
             return;
         if (m_pendingGameplayRegistry && !m_pendingGameplayRegistry->HasBlockingDiagnostics()) {
             m_gameplayRegistry = std::move(m_pendingGameplayRegistry);
@@ -255,7 +258,7 @@ namespace Horo::Editor {
     }
 
     void EditorWorkspaceController::RefreshPlayStateProjection() {
-        const auto state = m_playSession.State();
+        const auto state = m_playSession->State();
         const bool leftPlaying = m_viewModel->playState == EditorPlayState::Playing && state != EditorPlaySessionState::Playing;
         if (m_debugCaptureEntity && state != EditorPlaySessionState::Playing) {
             m_debugCapture.RetireScene();
@@ -289,31 +292,32 @@ namespace Horo::Editor {
             InvalidateAgentSceneSelection();
         else if (m_viewModel->playState != EditorPlayState::Idle)
             InvalidateAgentViewport();
-        m_viewModel->playError = m_playSession.LastError().has_value() ? m_playSession.LastError()->message : std::string{};
+        m_viewModel->playError = m_playSession->LastError().has_value() ? m_playSession->LastError()->message : std::string{};
         RefreshPlayDecisionProblem();
-        const auto scene = m_playSession.SceneView();
+        const auto scene = m_playSession->SceneView();
         const auto selected = m_selection.Current().primary;
         const auto owner = scene && selected ? scene->Find(Runtime::SceneObjectId{selected->value}) : std::nullopt;
-        m_playSession.RefreshAgentInspection(owner);
+        m_playSession->RefreshAgentInspection(owner);
         RefreshLiveEnvironmentQueryPreview(owner);
-        const auto history = m_playSession.AgentInspectionHistory();
+        const auto history = m_playSession->AgentInspectionHistory();
         m_viewModel->playAgentInspection.assign(history.begin(), history.end());
-        m_viewModel->playDecisionDebug = m_playSession.ReadDecisionDebugState();
+        m_viewModel->playDecisionDebug = m_playSession->ReadDecisionDebugState();
     }
 
     /** @copydoc EditorWorkspaceController::SetPlayDecisionInspectorVisibility */
     void EditorWorkspaceController::SetPlayDecisionInspectorVisibility(const std::optional<AI::AgentHandle> agent) {
-        m_playSession.SetDecisionDebugView(agent);
-        m_viewModel->playDecisionDebug = m_playSession.ReadDecisionDebugState();
+        m_playSession->SetDecisionDebugView(agent);
+        m_viewModel->playDecisionDebug = m_playSession->ReadDecisionDebugState();
     }
 
     /** @copydoc EditorWorkspaceController::ResolvePlayDecisionProblemObject */
     std::optional<SceneObjectId> EditorWorkspaceController::ResolvePlayDecisionProblemObject(
         const EditorPlayDecisionProblem &problem) const {
         if (!problem.entity || !problem.entity->IsValid() || problem.entity->runtime != problem.scene ||
-            m_viewModel->playViewSource == EditorPlayViewSource::MountedWorld || m_playSession.AuthoringRevision() != m_document.Revision())
+            m_viewModel->playViewSource == EditorPlayViewSource::MountedWorld ||
+            m_playSession->AuthoringRevision() != SceneState().document.Revision())
             return std::nullopt;
-        const auto scene = m_playSession.SceneView();
+        const auto scene = m_playSession->SceneView();
         if (!scene || !scene->IsCurrent() || scene->RuntimeId() != problem.scene)
             return std::nullopt;
         const auto entity = scene->Get(*problem.entity);
@@ -321,7 +325,7 @@ namespace Horo::Editor {
             entity.Value().components->aiAgent->agent != problem.agent)
             return std::nullopt;
         const SceneObjectId object{entity.Value().authoredObject->value};
-        if (!m_document.Contains(object))
+        if (!SceneState().document.Contains(object))
             return std::nullopt;
         return object;
     }
@@ -329,7 +333,7 @@ namespace Horo::Editor {
     /** @copydoc EditorWorkspaceController::RefreshPlayDecisionProblem */
     void EditorWorkspaceController::RefreshPlayDecisionProblem() {
         auto &problem = m_viewModel->playDecisionProblem;
-        const auto scene = m_playSession.SceneView();
+        const auto scene = m_playSession->SceneView();
         const bool playing = m_viewModel->playState == EditorPlayState::Playing || m_viewModel->playState == EditorPlayState::Paused;
         if (!playing || !scene || !scene->IsCurrent()) {
             problem.reset();
@@ -343,7 +347,7 @@ namespace Horo::Editor {
             problem.reset();
             m_playDecisionDiagnosticSequence = 0;
         }
-        if (auto captured = m_playSession.ReadDecisionProblem(); captured && captured->scene == scene->RuntimeId() && captured->tick > 0 &&
+        if (auto captured = m_playSession->ReadDecisionProblem(); captured && captured->scene == scene->RuntimeId() && captured->tick > 0 &&
                                                                  captured->agent.IsValid() &&
                                                                  (!problem || captured->tick > problem->tick)) {
             problem = std::move(captured);
@@ -385,7 +389,7 @@ namespace Horo::Editor {
     /** @copydoc EditorWorkspaceController::NavigatePlayDecisionProblem */
     void EditorWorkspaceController::NavigatePlayDecisionProblem(const PlayDecisionNavigationRequest &request) {
         const auto &problem = m_viewModel->playDecisionProblem;
-        const auto state = m_playSession.State();
+        const auto state = m_playSession->State();
         if ((state != EditorPlaySessionState::Playing && state != EditorPlaySessionState::Paused) || !problem || !problem->entity ||
             request.tick != problem->tick || request.agent != problem->agent || request.entity != *problem->entity)
             return;
@@ -399,7 +403,7 @@ namespace Horo::Editor {
             return;
         }
         m_viewModel->hierarchyRevealObject = object;
-        m_viewModel->hierarchyRevealRevision = m_document.Revision();
+        m_viewModel->hierarchyRevealRevision = SceneState().document.Revision();
         RefreshSelectionProjection();
     }
 
@@ -407,7 +411,7 @@ namespace Horo::Editor {
         RefreshWorldSourceProjection();
         if (!std::isfinite(elapsedSeconds) || elapsedSeconds < 0.0F)
             return;
-        m_playSession.PresentationUpdate(Gameplay::FrameDeltaTime{static_cast<double>(elapsedSeconds)});
+        m_playSession->PresentationUpdate(Gameplay::FrameDeltaTime{static_cast<double>(elapsedSeconds)});
         UpdateDebugCapture();
         FinishStoppedGameplayRegistry();
         ResumePlaySceneReplacement();
@@ -418,7 +422,7 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::UpdatePlaySceneCutoff */
     void EditorWorkspaceController::UpdatePlaySceneCutoff(const Runtime::FrameContext &context) {
-        m_playSession.OnRuntimeSceneCutoff(context);
+        m_playSession->OnRuntimeSceneCutoff(context);
     }
 
     void EditorWorkspaceController::UpdatePlayFixed(const std::span<const Gameplay::GameplayInputAction> input,
@@ -427,36 +431,36 @@ namespace Horo::Editor {
             return;
         ApplyNativeGameplayReload();
         ApplyPendingGameplayRegistry();
-        if (const Result<void> updated = m_playSession.FixedUpdate(input, Gameplay::FixedDeltaTime{fixedDeltaSeconds}); updated.HasError())
+        if (const Result<void> updated = m_playSession->FixedUpdate(input, Gameplay::FixedDeltaTime{fixedDeltaSeconds}); updated.HasError())
             LOG_ERROR("editor.play_mode", "Play Mode fixed update failed: %s", updated.ErrorValue().message.c_str());
         RefreshPlayStateProjection();
         ExtractPlayViewportScene();
     }
 
     Result<void> EditorWorkspaceController::BindPlayRuntimeDispatch(const Runtime::RuntimeDispatchSource &source) {
-        return m_playSession.BindRuntimeDispatch(source);
+        return m_playSession->BindRuntimeDispatch(source);
     }
 
     void EditorWorkspaceController::UpdatePlayFixed(const std::span<const Gameplay::GameplayInputAction> input,
                                                     const Runtime::FixedStepContext &context) {
         ApplyNativeGameplayReload();
         ApplyPendingGameplayRegistry();
-        if (auto updated = m_playSession.OnRuntimeFixedUpdate(input, context); updated.HasError())
+        if (auto updated = m_playSession->OnRuntimeFixedUpdate(input, context); updated.HasError())
             LOG_ERROR("editor.play_mode", "Play Mode fixed update failed: %s", updated.ErrorValue().message.c_str());
         // Presentation projection/extraction waits for ordinary update, after the real commit or abort.
     }
 
     void EditorWorkspaceController::PreparePlayFixedCommit(const Runtime::FixedStepContext &context) {
-        if (auto prepared = m_playSession.PrepareRuntimeFixedCommit(context); prepared.HasError())
+        if (auto prepared = m_playSession->PrepareRuntimeFixedCommit(context); prepared.HasError())
             LOG_ERROR("editor.play_mode", "Play Mode fixed preparation failed: %s", prepared.ErrorValue().message.c_str());
     }
 
     void EditorWorkspaceController::CommitPlayFixedUpdate(const Runtime::FixedStepContext &context) noexcept {
-        m_playSession.CommitRuntimeFixedUpdate(context);
+        m_playSession->CommitRuntimeFixedUpdate(context);
     }
 
     void EditorWorkspaceController::AbortPlayFixedUpdate(const Runtime::FixedStepContext &context) noexcept {
-        m_playSession.AbortRuntimeFixedUpdate(context);
+        m_playSession->AbortRuntimeFixedUpdate(context);
     }
 
     EditorViewportCamera EditorWorkspaceController::ResolvePlayViewportCamera(const Runtime::RuntimeSceneView &runtimeView) const {
@@ -482,12 +486,12 @@ namespace Horo::Editor {
     }
 
     void EditorWorkspaceController::ExtractPlayViewportScene() {
-        if (m_playSession.UsesMountedViewport()) {
+        if (m_playSession->UsesMountedViewport()) {
             if (m_viewportScene.runtimeSceneId.IsValid())
                 ClearSimulatorViewport();
             return;
         }
-        const auto playScene = m_playSession.SceneView();
+        const auto playScene = m_playSession->SceneView();
         if (!playScene)
             return;
         if (!m_selectedXrPlayHost) {
@@ -525,8 +529,8 @@ namespace Horo::Editor {
     void EditorWorkspaceController::ExtractPlayViewportWithCamera(const Runtime::RuntimeSceneView &runtimeView,
                                                                   const EditorViewportCamera &camera) {
         LoadDocumentAssetMeshes();
-        const SceneDocumentSnapshot document = m_document.Snapshot();
-        auto extracted = ExtractEditorViewportScene(runtimeView, m_playSession.AuthoringRevision(), camera, m_primitiveMeshCache, &document,
+        const SceneDocumentSnapshot document = SceneState().document.Snapshot();
+        auto extracted = ExtractEditorViewportScene(runtimeView, m_playSession->AuthoringRevision(), camera, m_primitiveMeshCache, &document,
                                                     &m_assetMeshCache, false);
         if (extracted.HasError()) {
             if (m_selectedXrPlayHost)

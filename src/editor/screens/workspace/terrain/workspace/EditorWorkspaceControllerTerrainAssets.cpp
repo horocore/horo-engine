@@ -1,4 +1,5 @@
 #include "../../EditorWorkspaceController.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "../document/TerrainDocumentHost.h"
 #include "../TerrainToolSelection.h"
@@ -85,7 +86,7 @@ namespace Horo::Editor {
             return Return::Failure(target.ErrorValue());
         if (!m_viewModel->terrainAssetCreationAvailable)
             return Return::Failure(MakeError(TerrainEditErrors::CapabilityUnavailable));
-        if (request.root.lexically_normal() != m_sourceOpenService.ProjectRoot())
+        if (request.root.lexically_normal() != ValidatedDocumentProjectRoot())
             return Return::Failure(MakeError(TerrainEditErrors::WrongDocument));
         // Allocate the receipt and fallback failure before native publication; retained native outcomes never depend on a later allocation.
         auto retained = std::make_shared<Outcome>(Outcome{{}, request.destination, {}, {}});

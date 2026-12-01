@@ -3,6 +3,7 @@
 #include "Horo/AI/AIErrors.h"
 #include "Horo/AI/AITaskScheduler.h"
 #include "Horo/AI/BehaviorTreeRuntime.h"
+#include "Horo/Foundation/JobHandle.h"
 
 #include <algorithm>
 #include <new>

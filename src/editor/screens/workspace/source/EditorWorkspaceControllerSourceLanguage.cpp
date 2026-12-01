@@ -2,6 +2,7 @@
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "../docking/WorkspacePathText.h"
 #include "Horo/Editor/SourceEditingCommands.h"
+#include "Horo/Editor/SourceFileOpenService.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "ScriptModuleHostServices.h"
 #include "SourceLanguageProjection.h"
@@ -25,10 +26,10 @@ namespace Horo::Editor {
     void EditorWorkspaceController::PrepareSourceLanguage() {
         if (!m_sourceLanguageRunner || m_sourceLanguage)
             return;
-        auto provider = Language::PrepareClangdProvider(m_sourceOpenService, m_clangdSettings);
+        auto provider = Language::PrepareClangdProvider(*m_sourceOpenService, m_clangdSettings);
         if (!provider.HasError()) {
             auto workspace =
-                Language::ProjectLanguageWorkspace::Create(*m_sourceLanguageRunner, m_sourceOpenService, std::span{&provider.Value(), 1});
+                Language::ProjectLanguageWorkspace::Create(*m_sourceLanguageRunner, *m_sourceOpenService, std::span{&provider.Value(), 1});
             if (workspace.HasValue()) {
                 m_sourceLanguage = std::move(workspace).Value();
                 m_viewModel->sourceLanguageConfigured = true;
@@ -45,9 +46,9 @@ namespace Horo::Editor {
     /** @copydoc EditorWorkspaceController::ConfigureScriptLanguage */
     void EditorWorkspaceController::ConfigureScriptLanguage(std::shared_ptr<Extensions::ScriptModuleHostServices> host) {
         m_scriptLanguageHost = std::move(host);
-        if (m_sourceOpenService.ProjectRoot().empty())
+        if (m_sourceOpenService->ProjectRoot().empty())
             return;
-        auto bindings = Language::LoadScriptModuleSourceBindings(m_sourceOpenService.ProjectRoot());
+        auto bindings = Language::LoadScriptModuleSourceBindings(m_sourceOpenService->ProjectRoot());
         if (bindings.HasError()) {
             LOG_WARN("editor.source.language", "%s", bindings.ErrorValue().message.c_str());
             return;
@@ -69,7 +70,7 @@ namespace Horo::Editor {
     /** @copydoc EditorWorkspaceController::QueryScriptLanguage */
     Result<Language::LanguageResult> EditorWorkspaceController::QueryScriptLanguage(const SourceLanguageIntent &intent) {
         using Output = Result<Language::LanguageResult>;
-        const auto current = m_sourceOpenService.Documents().Snapshot(intent.source.Identity().instance);
+        const auto current = SourceDocuments().Snapshot(intent.source.Identity().instance);
         if (current.HasError() || !current.Value().SharesStateWith(intent.source))
             return Output::Failure(MakeError(SourceDocumentErrors::Stale));
         const auto imports = CaptureScriptLanguageImports(intent.source);
@@ -162,7 +163,7 @@ namespace Horo::Editor {
     /** @copydoc EditorWorkspaceController::FocusSourceLocation */
     bool EditorWorkspaceController::FocusSourceLocation(const Language::LanguageLocation &target) {
         const auto path = std::filesystem::u8path(target.source.Value());
-        if (m_sourceOpenService.Classify(path).kind != SourceFileKind::NativeSource)
+        if (m_sourceOpenService->Classify(path).kind != SourceFileKind::NativeSource)
             return false;
         return PresentSourceCommand(target.source, target, [] {
             return false;
@@ -251,7 +252,7 @@ namespace Horo::Editor {
             return;
         }
         m_viewModel->sourceEditingResult =
-            SubmitSourceEditingCommand(m_sourceOpenService.Documents(),
+            SubmitSourceEditingCommand(SourceDocuments(),
                                        SourceEditSubmission{result->source.Identity().instance, std::move(plan).Value()});
     }
 
@@ -331,7 +332,7 @@ namespace Horo::Editor {
             return;
         }
         m_viewModel->sourceEditingResult =
-            SubmitSourceEditingCommand(m_sourceOpenService.Documents(),
+            SubmitSourceEditingCommand(SourceDocuments(),
                                        SourceEditSubmission{result->source.Identity().instance, std::move(completion).Value()});
     }
 
@@ -378,7 +379,7 @@ namespace Horo::Editor {
             m_viewModel->sourceLanguageUnavailable = true;
             std::erase_if(m_viewModel->sourceLanguageDiagnostics, [this](const auto &entry) {
                 const auto path = WorkspaceNativePath(entry.second->context.source.Identity().key.source.Value());
-                return m_sourceOpenService.Classify(path).kind == SourceFileKind::NativeSource;
+                return m_sourceOpenService->Classify(path).kind == SourceFileKind::NativeSource;
             });
             LOG_WARN("editor.source.language", "%s", error->message.c_str());
         }
@@ -418,11 +419,11 @@ namespace Horo::Editor {
         });
         SourceDocumentSnapshot source;
         if (found != tabs.end() && found->identity.key.kind == DocumentKind::Source) {
-            auto captured = m_sourceOpenService.Documents().Snapshot(found->identity.instance);
+            auto captured = SourceDocuments().Snapshot(found->identity.instance);
             if (captured.HasValue())
                 source = std::move(captured).Value();
         }
-        auto publication = m_scriptSyntax.Poll(*m_sourceRecoveryJobs, m_sourceOpenService, source, m_scriptLanguageApiRevision,
+        auto publication = m_scriptSyntax.Poll(*m_sourceRecoveryJobs, *m_sourceOpenService, source, m_scriptLanguageApiRevision,
                                                [this](const SourceDocumentSnapshot &current) {
             auto imports = CaptureScriptLanguageImports(current);
             return imports.HasValue() ? std::move(imports).Value() : std::vector<Extensions::ScriptModuleApiMetadata>{};

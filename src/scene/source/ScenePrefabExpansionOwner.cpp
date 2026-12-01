@@ -1,5 +1,6 @@
 #include "Horo/Scene/ScenePrefabExpansionOwner.h"
 
+#include "Horo/Prefab/PrefabOverrideOperations.h"
 #include <ScenePrefabProjectionContext.h>
 #include "SceneSourceInternal.h"
 

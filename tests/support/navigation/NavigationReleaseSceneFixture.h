@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Horo/Application/NavigationContentIntegration.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Navigation/NavigationAssetSceneActivation.h"
 
 #include <catch2/catch_test_macros.hpp>

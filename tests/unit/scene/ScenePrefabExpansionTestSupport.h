@@ -1,4 +1,5 @@
 #pragma once
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Scene/ScenePrefabExpansionOwner.h"
 
 #include <catch2/catch_test_macros.hpp>

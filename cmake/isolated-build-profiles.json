@@ -17,6 +17,7 @@
     "flag": "HORO_EDITOR_WORKSPACE_ONLY",
     "configure": "HoroEditorWorkspaceBuild.cmake",
     "target": "HoroEditorWorkspace",
+    "impact_owners": ["HoroEditorWorkspaceLayoutModel", "HoroEditorWorkspaceDockRoutingInternal"],
     "description": "Configure the editor workspace models and headless tests"
   },
   {
@@ -24,6 +25,7 @@
     "flag": "HORO_EDITOR_VIEWPORT_ONLY",
     "configure": "HoroEditorViewportBuild.cmake",
     "target": "HoroEditorViewportCore",
+    "impact_owners": ["HoroEditorGameViewportPresentationInternal"],
     "description": "Configure viewport transform mathematics, projection, capture, and navigation without the GUI"
   },
   {
@@ -81,7 +83,8 @@
     "flag": "HORO_EDITOR_PCG_ONLY",
     "configure": "HoroEditorPCGBuild.cmake",
     "target": "HoroEditorPCG",
-    "description": "Configure headless PCG evaluation, editor documents, preview sessions and canvas model tests"
+    "impact_owners": ["HoroEditorPCGPreviewSandboxInternal", "HoroEditorPCGPreviewPresentationInternal"],
+    "description": "Configure PCG evaluation, editor documents, preview sessions and offscreen preview tests"
   },
   {
     "name": "editor-decision",
@@ -95,7 +98,8 @@
     "flag": "HORO_EDITOR_ENVIRONMENT_QUERY_ONLY",
     "configure": "HoroEditorEnvironmentQueryBuild.cmake",
     "target": "HoroEditorEnvironmentQueryAuthoringInternal",
-    "description": "Configure the portable Environment Query authoring view and offscreen tests"
+    "impact_owners": ["HoroEditorEnvironmentQuerySourceInternal"],
+    "description": "Configure Environment Query authoring, saved source admission, and focused tests"
   },
   {
     "name": "editor-input-mapping",
@@ -159,6 +163,7 @@
     "flag": "HORO_EDITOR_MODALS_ONLY",
     "configure": "HoroEditorModalsBuild.cmake",
     "target": "HoroEditorModals",
+    "impact_owners": ["HoroEditorSaveLoadManagerModalInternal", "HoroEditorSceneConflictCompareModalInternal"],
     "description": "Configure only the editor modal stack and headless workflow tests"
   },
   {
@@ -173,7 +178,16 @@
     "flag": "HORO_EDITOR_WORLD_COMPOSITION_ONLY",
     "configure": "HoroEditorWorldCompositionBuild.cmake",
     "target": "HoroEditorWorldCompositionPresentationInternal",
-    "description": "Configure the World Composition and World Layer views with their portable document contracts"
+    "impact_owners": ["HoroEditorWorldLayerPresentationInternal", "HoroEditorWorldSourceGeometry", "HoroEditorWorldSourceViewportInternal"],
+    "description": "Configure World Composition, World Layers, and standalone streaming source geometry and viewport tools"
+  },
+  {
+    "name": "editor-terrain-presentation",
+    "flag": "HORO_EDITOR_TERRAIN_PRESENTATION_ONLY",
+    "configure": "HoroEditorTerrainPresentationBuild.cmake",
+    "target": "HoroEditorTerrainPresentation",
+    "impact_owners": ["HoroEditorFoliagePalettePresentationInternal", "HoroEditorTerrainAssetCreationModalInternal"],
+    "description": "Configure the foliage palette and terrain asset creation surfaces with offscreen tests"
   },
   {
     "name": "editor-ui-canvas",
@@ -230,6 +244,7 @@
     "flag": "HORO_ASSET_RUNTIME_ONLY",
     "configure": "HoroAssetRuntimeBuild.cmake",
     "target": "HoroAssetRuntime",
+    "impact_owners": ["HoroAssetIdentity", "HoroAssetRegistrySnapshot", "HoroAssetCatalog", "HoroAssetCookInputs"],
     "description": "Configure only the portable asset runtime libraries and tests"
   },
   {
@@ -308,7 +323,10 @@
     "flag": "HORO_SCENE_SOURCE_ONLY",
     "configure": "HoroSceneSourceBuild.cmake",
     "target": "HoroSceneSource",
-    "impact_owners": ["HoroSceneRuntimeConversion", "HoroSceneCook", "HoroPrefabSceneExpansion", "HoroPrefabComponentProjection"],
+    "impact_owners": [
+      "HoroSceneRuntimeConversion", "HoroSceneCook", "HoroSceneSourceFilesInternal",
+      "HoroPrefabSceneExpansion", "HoroPrefabComponentProjection", "HoroGameplayTypeIdentity"
+    ],
     "description": "Configure Scene and Prefab source authoring, detached definition conversion, and cooking"
   }
 ]

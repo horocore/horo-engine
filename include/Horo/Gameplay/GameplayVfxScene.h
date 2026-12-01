@@ -5,6 +5,7 @@
  */
 
 #include "Horo/Gameplay/GameplayVfxContext.h"
+#include "Horo/Assets/AssetRegistrySnapshot.h"
 #include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "Horo/Vfx/VfxSpawnPreparation.h"
 

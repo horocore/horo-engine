@@ -1,6 +1,7 @@
 #include "HoroScriptSyntax.h"
 
 #include "Horo/Editor/SourceFileOpenService.h"
+#include "Horo/Foundation/JobSystem.h"
 #include "Horo/Foundation/Utf8.h"
 #include "ScriptModuleApiMetadata.h"
 #include "editor/source_editor/HoroScriptModuleLanguage.h"

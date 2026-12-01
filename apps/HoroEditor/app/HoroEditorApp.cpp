@@ -77,7 +77,7 @@
 #include "Horo/Application/ProjectCollisionSettings.h"
 #include "Horo/Application/ProjectCompatibility.h"
 #include "Horo/Application/ShaderBuildService.h"
-#include "Horo/Application/WorldBakeApplication.h"
+#include "Horo/Application/WorldBakeProjectCapture.h"
 #include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Debug/ConsoleConfiguration.h"
 #include "Horo/Editor/CollisionProjectSettingsSession.h"
@@ -3903,7 +3903,7 @@ namespace Horo::Editor {
             Application::Internal::EditorProjectScenePolicy scenePolicy{.physicsMode = options.physicsMode.value(),
                                                                         .prefabGranted = options.prefabGranted.value()};
             if (!options.cookedRoot.empty()) {
-                auto target = Assets::AssetCookTargetId::Parse(options.cookTarget);
+                auto target = Horo::AssetCookTargetId::Parse(options.cookTarget);
                 if (target.HasError()) {
                     LOG_ERROR("editor.runtime", "Invalid explicit cook target: %s", target.ErrorValue().message.c_str());
                     return Result<Application::Internal::EditorProjectScenePolicy>::Failure(target.ErrorValue());

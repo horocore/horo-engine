@@ -38,7 +38,7 @@ if(HORO_BUILD_EDITOR_GUI)
     endif()
 
     target_link_libraries(HoroEditor PRIVATE HoroEngine::PlatformProjectReadFiles HoroEngine::ProjectAssetRegistrySource
-        HoroShaderHotReloadHostInternal HoroEngine::Assets)
+        HoroShaderHotReloadHostInternal HoroEngine::Assets HoroEngine::WorldBakeProjectCapture)
     target_link_libraries(HoroEditor PRIVATE HoroEditorAgentTurnInternal HoroMcpEditorAgentToolsInternal
         HoroMcpEditorContextReviewInternal HoroEditorLocalAgentHistoryViewInternal HoroEngine::ModelProviderAdapters)
     target_link_libraries(HoroEditor PRIVATE HoroMcpEditorLocalSceneTurnInternal)

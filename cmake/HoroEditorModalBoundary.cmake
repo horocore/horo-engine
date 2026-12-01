@@ -24,12 +24,26 @@ function(horo_configure_editor_modals_build)
         HoroEditorGuiLiveApi HoroEditorServiceErrorsInternal HoroEditorDataBus HoroEditorLocalization HoroAssetIdentity HoroFoundation
         HoroInput HoroInputPresentation HoroUiAccessibilityTypes HoroFoundationJsonInternal HoroThirdPartyImGui nlohmann_json)
 
+    horo_verify_isolated_links(HoroEditorSaveLoadManagerModalInternal
+        HoroEditorPlaySaveBindingInternal HoroSaveManagerProjection HoroSaveCatalog HoroSaveApi
+        HoroEditorModalHost HoroEditorGuiContext HoroEditorDesignSystem HoroEditorUiLayout HoroEditorTheme
+        HoroEditorIcons HoroEditorControlMetadataInternal HoroEditorGuiLiveApi HoroEditorServiceErrorsInternal
+        HoroEditorDataBus HoroEditorLocalization HoroAssetIdentity HoroFoundation HoroInput HoroInputPresentation
+        HoroUiAccessibilityTypes HoroFoundationJsonInternal HoroThirdPartyImGui nlohmann_json)
+
+    horo_verify_isolated_links(HoroEditorSceneComparisonValuesInternal HoroSceneIdentity)
+    horo_verify_isolated_links(HoroEditorSceneConflictCompareModalInternal
+        HoroEditorSceneComparisonValuesInternal HoroSceneIdentity HoroEditorModalHost HoroEditorGuiContext
+        HoroEditorDesignSystem HoroEditorUiLayout HoroEditorTheme HoroEditorIcons HoroEditorControlMetadataInternal
+        HoroEditorGuiLiveApi HoroEditorServiceErrorsInternal HoroEditorDataBus HoroEditorLocalization HoroAssetIdentity
+        HoroFoundation HoroInput HoroInputPresentation HoroUiAccessibilityTypes HoroFoundationJsonInternal
+        HoroThirdPartyImGui nlohmann_json)
+
     set(source_close_presentation)
     if(TARGET HoroEditorSourceDocumentCloseModalInternal)
         set(source_close_presentation HoroEditorSourceDocumentCloseModalInternal)
         horo_verify_isolated_links(HoroEditorSourceDocumentCloseModalInternal
-            HoroEditorSourceDocuments HoroEditorSourceSnapshots HoroWorkspaceCommandContracts HoroEditorSequenceTimelineModel HoroCinematicSequenceAsset
-            HoroEditorSourceInteraction
+            HoroEditorSourceSnapshots HoroWorkspaceCommandContracts
             HoroEditorModalHost HoroEditorGuiContext HoroEditorDesignSystem HoroEditorUiLayout HoroEditorTheme
             HoroEditorIcons HoroEditorControlMetadataInternal HoroEditorGuiLiveApi
             HoroEditorServiceErrorsInternal HoroEditorDataBus HoroEditorLocalization HoroAssetIdentity HoroFoundation
@@ -38,5 +52,6 @@ function(horo_configure_editor_modals_build)
 
     add_custom_target(HoroEditorModals DEPENDS
         HoroEditorModalHost HoroEditorBuildReleaseModalSessionInternal HoroEditorPrefabCreationModalInternal
+        HoroEditorSaveLoadManagerModalInternal HoroEditorSceneConflictCompareModalInternal
         ${presentations} ${source_close_presentation})
 endfunction()

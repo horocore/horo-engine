@@ -1,7 +1,10 @@
 #include "../commands/EditorInspectionCommandEndpoint.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
+#include "editor/core/project_model/SceneObjectPresentation.h"
 #include "editor/document/EditorViewportSceneExtractor.h"
 #include "editor/renderer/EditorViewportRenderer.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/gameplay/EditorPlaySessionController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 
 #include <algorithm>
@@ -122,7 +125,7 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::ReadDebugImageSource */
     std::optional<EditorDebugImageSource> EditorWorkspaceController::ReadDebugImageSource(const IEditorViewportRenderer &viewport) const {
-        if (m_playSession.State() != EditorPlaySessionState::Idle || m_cameraPreview || m_activeTerrainDocument)
+        if (m_playSession->State() != EditorPlaySessionState::Idle || m_cameraPreview || m_activeTerrainDocument)
             return std::nullopt;
         // A spatial review shares the rendered viewport with committed geometry.
         if (m_viewModel->agentSceneReview && m_viewModel->agentSceneReview->hasSpatialPreview)
@@ -140,8 +143,8 @@ namespace Horo::Editor {
     Result<std::uint64_t> EditorWorkspaceController::StartDebugCapture(const EditorDebugCaptureRequest &request,
                                                                        std::function<bool()> authorized) {
         using Output = Result<std::uint64_t>;
-        const auto scene = m_playSession.SceneView();
-        if (!authorized || !authorized() || m_playSession.State() != EditorPlaySessionState::Playing || !scene || !scene->IsCurrent())
+        const auto scene = m_playSession->SceneView();
+        if (!authorized || !authorized() || m_playSession->State() != EditorPlaySessionState::Playing || !scene || !scene->IsCurrent())
             return Output::Failure(MakeError(CaptureUnavailable));
         const SceneObjectId object{request.target};
         const auto authored = std::ranges::find(m_viewModel->objects, object, &SceneObject::id);
@@ -170,8 +173,8 @@ namespace Horo::Editor {
             m_debugCaptureEntity.reset();
             return;
         }
-        const auto scene = m_playSession.SceneView();
-        if (m_playSession.State() != EditorPlaySessionState::Playing || !scene || !scene->IsCurrent() ||
+        const auto scene = m_playSession->SceneView();
+        if (m_playSession->State() != EditorPlaySessionState::Playing || !scene || !scene->IsCurrent() ||
             scene->RuntimeId() != m_debugCaptureScene || scene->Find({m_debugCaptureObject.value}) != m_debugCaptureEntity) {
             m_debugCapture.RetireScene();
             m_debugCaptureEntity.reset();

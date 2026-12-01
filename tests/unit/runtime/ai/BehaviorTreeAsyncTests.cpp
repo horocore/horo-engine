@@ -1,5 +1,6 @@
 #include "AllocationProbe.h"
 #include "BehaviorTreeAsyncTestSupport.h"
+#include "Horo/Foundation/JobSystem.h"
 #include "Horo/Foundation/ModuleHost.h"
 
 namespace Horo::AI {

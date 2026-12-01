@@ -1,28 +1,10 @@
 #include "Horo/Gameplay/BehaviorTypes.h"
 
-#include "GameplayIdentityValidation.h"
 #include "Horo/Gameplay/GameplayErrors.h"
 
 #include <unordered_set>
 
 namespace Horo::Gameplay {
-    /** @copydoc BehaviorTypeId::Parse */
-    Result<BehaviorTypeId> BehaviorTypeId::Parse(const std::string_view value) {
-        if (!Detail::IsNamespacedGameplayId(value, MaximumBehaviorTypeIdBytes))
-            return Result<BehaviorTypeId>::Failure(MakeError(GameplayErrors::InvalidBehaviorTypeId));
-        return Result<BehaviorTypeId>::Success(BehaviorTypeId{std::string{value}});
-    }
-
-    /** @copydoc BehaviorTypeId::Value */
-    const std::string &BehaviorTypeId::Value() const noexcept {
-        return value_;
-    }
-
-    /** @copydoc BehaviorTypeId::IsValid */
-    bool BehaviorTypeId::IsValid() const noexcept {
-        return !value_.empty();
-    }
-
     /** @copydoc ValidateBehaviorComponent */
     Result<void> ValidateBehaviorComponent(const BehaviorComponent &component) {
         if (!component.instanceId.IsValid())

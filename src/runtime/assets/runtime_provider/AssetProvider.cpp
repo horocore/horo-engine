@@ -1,4 +1,5 @@
 #include "Horo/Assets/AssetProvider.h"
+#include "Horo/Assets/AssetRegistrySnapshot.h"
 
 #include <AssetErrors.h>
 #include "AssetProviderRead.h"

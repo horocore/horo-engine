@@ -1,4 +1,5 @@
 #include "../../docking/WorkspacePathText.h"
+#include "Horo/Assets/AssetRegistry.h"
 
 #include "editor/screens/workspace/ai/decisions/panels/DecisionTaskPaletteTypes.h"
 #include "ContentBrowserModel.h"
@@ -14,9 +15,12 @@
 #include "Horo/Gameplay/GameplayErrors.h"
 #include "editor/menu/EditorMenuPlatform.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/prefab/workspace/EditorWorkspacePrefabHierarchyState.h"
+#include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/assets/browser/EditorWorkspaceControllerContentBrowserInternal.h"
 #include "editor/screens/workspace/gameplay/GameplayBehaviorRequestValidation.h"
+#include "editor/screens/workspace/prefab/assets/PrefabApplyTransaction.h"
 #include "editor/screens/workspace/prefab/assets/PrefabAssetPreview.h"
 
 #include <algorithm>
@@ -261,14 +265,14 @@ namespace Horo::Editor {
         if (assetRegistry.Revision() == m_viewModel->assetRegistryRevision)
             return;
         CancelAssetPlacementPreview();
-        m_prefabSources.reset();
+        m_prefabHierarchy->sources.reset();
         m_assetRegistry = assetRegistry;
         m_viewModel->assetRegistryRevision = assetRegistry.Revision();
         m_contentBrowserRefreshPending = false;
         m_contentBrowserLoadingPresented = false;
         RebuildContentBrowserProjection(ProjectRoot(), WorkspaceNativePath(m_viewModel->contentBrowser.absoluteCurrentPath));
         ReconcileContentBrowserNavigation();
-        RefreshPrefabHierarchy(m_document.Snapshot());
+        RefreshPrefabHierarchy(SceneState().document.Snapshot());
         for (const auto &entry : m_prefabDocuments) {
             if (const auto inspected = PrefabApplyTransaction::InspectSource(*entry); inspected.HasError())
                 m_viewModel->prefabDocumentError = inspected.ErrorValue();

@@ -1,4 +1,6 @@
 #include "NativeCacheFiles.h"
+#include "Horo/Assets/AssetRegistry.h"
+#include "Horo/Foundation/OperationStore.h"
 #include "assets/AssetCookServiceFixture.h"
 
 using namespace Horo;

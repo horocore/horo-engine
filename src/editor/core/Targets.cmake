@@ -11,21 +11,22 @@ include(editor/core/pcg/Targets.cmake)
 include(editor/screens/workspace/pcg/ModelTargets.cmake)
 
 include(editor/core/document/Targets.cmake)
+include(editor/core/document/ComparisonValueTargets.cmake)
+include(editor/core/document/FileWatchTargets.cmake)
 
 add_library(HoroEditorScenePersistence STATIC
     editor/core/document/SceneDocumentComparison.cpp
     editor/core/document/SceneDocumentPersistence.cpp
-    editor/core/document/SceneDocumentPersistenceScene.cpp
-    editor/core/document/SceneFileWatchService.cpp)
+    editor/core/document/SceneDocumentPersistenceScene.cpp)
 add_library(HoroEngine::EditorScenePersistence ALIAS HoroEditorScenePersistence)
 target_compile_features(HoroEditorScenePersistence PUBLIC cxx_std_20)
 target_link_libraries(HoroEditorScenePersistence
     PUBLIC HoroEngine::EditorSceneDocument HoroEngine::EditorDocumentRecovery HoroEngine::AssetSourcePublication
-        HoroEngine::WorkspaceCommandContracts
+        HoroEngine::WorkspaceCommandContracts HoroEditorSceneComparisonValuesInternal HoroEditorSceneFileWatchInternal
     PRIVATE HoroEngine::ProjectMutationGuard HoroEngine::ScenePrimitiveCatalog HoroSceneSourceCodecInternal
         nlohmann_json::nlohmann_json)
 set(_horo_scene_persistence_headers "${CMAKE_CURRENT_BINARY_DIR}/internal/editor-scene-persistence")
-foreach(header SceneDocumentComparison.h SceneDocumentPersistence.h SceneFileWatchService.h)
+foreach(header SceneDocumentComparison.h SceneDocumentPersistence.h)
     horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/editor/core/document/${header}"
         "${_horo_scene_persistence_headers}/editor/core/document/${header}")
 endforeach()

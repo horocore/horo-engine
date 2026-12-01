@@ -1,9 +1,12 @@
 #pragma once
 /** @file InspectorExtensionEdit.h @brief Owner-fenced user intent from a validated restricted inspector projection. */
-#include "Horo/Editor/InspectorBehaviorBinding.h"
-#include "Horo/Extensions/EditorInspectorHost.h"
+#include "Horo/Editor/InspectorBehaviorTarget.h"
 #include "Horo/Extensions/EditorSurfaceDescriptor.h"
-#include "InspectorProviderApproval.h"
+#include "Horo/Gameplay/BehaviorTypes.h"
+
+#include <cstdint>
+#include <string>
+#include <vector>
 
 namespace Horo::Editor {
     /** @brief Typed user edit; every identity and declared field is re-resolved by the real controller before one document transaction. */

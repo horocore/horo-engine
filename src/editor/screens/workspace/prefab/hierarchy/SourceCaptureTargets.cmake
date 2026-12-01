@@ -5,6 +5,8 @@ target_link_libraries(HoroEditorPrefabSourceCapture PUBLIC
     HoroEngine::AssetCore HoroEngine::PrefabAuthoring HoroEngine::ProjectMutationGuard)
 
 set(_horo_prefab_source_capture_headers "${CMAKE_CURRENT_BINARY_DIR}/internal/editor-prefab-source-capture")
-horo_forward_build_header("${CMAKE_CURRENT_LIST_DIR}/PrefabHierarchySources.h"
-    "${_horo_prefab_source_capture_headers}/editor/screens/workspace/prefab/hierarchy/PrefabHierarchySources.h")
+foreach(header PrefabHierarchySourceCapture.h PrefabHierarchySources.h)
+    horo_forward_build_header("${CMAKE_CURRENT_LIST_DIR}/${header}"
+        "${_horo_prefab_source_capture_headers}/editor/screens/workspace/prefab/hierarchy/${header}")
+endforeach()
 target_include_directories(HoroEditorPrefabSourceCapture INTERFACE "${_horo_prefab_source_capture_headers}")

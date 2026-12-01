@@ -1,5 +1,6 @@
 #include "ActivatedSceneInstancesInternal.h"
 #include "Horo/Assets/AssetProvider.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "RuntimeSceneErrors.h"
 #include "RuntimeScenePublicationInternal.h"

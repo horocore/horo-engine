@@ -1,4 +1,5 @@
 #include "Horo/Gameplay/GameplayVfxBindingTable.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Vfx/VfxWorld.h"
 #include "support/VfxTestSupport.h"
 

@@ -1,12 +1,15 @@
+#include "BlackboardDocumentIntent.h"
 #include "Horo/AI/DecisionPlanCodec.h"
+#include "Horo/Assets/AssetRegistry.h"
 
 #include "editor/screens/workspace/ai/blackboard/BlackboardWorkspaceDocument.h"
 #include "Horo/Assets/AssetSourcePublication.h"
+#include "Horo/Editor/BlackboardSchemaDocument.h"
 #include "Horo/Editor/DocumentRecoveryService.h"
+#include "Horo/Foundation/JobSystem.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
-#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 
 #include <algorithm>
 #include <chrono>

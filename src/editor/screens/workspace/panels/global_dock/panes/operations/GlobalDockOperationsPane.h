@@ -1,7 +1,7 @@
 #pragma once
 
 #include "Horo/Editor/Localization/LocalizedGui.h"
-#include "Horo/Foundation/OperationStore.h"
+#include "Horo/Foundation/OperationSnapshot.h"
 
 #include <array>
 #include <cstdint>

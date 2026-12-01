@@ -1,5 +1,6 @@
 #include "EditorSourcePresentation.h"
 
+#include "Horo/Editor/SourceFileOpenService.h"
 #include "editor/language/LspResultProjection.h"
 
 namespace Horo::Editor {

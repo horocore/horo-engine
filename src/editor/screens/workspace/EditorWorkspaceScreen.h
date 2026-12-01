@@ -9,10 +9,10 @@
 #include "Horo/Editor/EditorSurfaceIdentity.h"
 #include "Horo/Editor/GuiScreen.h"
 #include "Horo/Editor/Localization/LocalizedGui.h"
-#include "Horo/Editor/PCGDocumentTypes.h"
-#include "Horo/Editor/PartitionedWorldWorkspace.h"
+#include "Horo/Editor/PCGDocumentSessionId.h"
 #include "Horo/Editor/SourceDocumentTypes.h"
 #include "Horo/Editor/UiCanvasDocument.h"
+#include "Horo/Editor/WorldDocumentTypes.h"
 #include "Horo/Foundation/CancellationToken.h"
 #include "Horo/Gameplay/Behavior.h"
 #include "Horo/Runtime/Input.h"
@@ -192,12 +192,21 @@ namespace Horo::Editor::WorkspaceScreenDetail {
         Result<void> CaptureLeaveCollision(EditorWorkspaceController &controller);
         /** @brief Rejects a delayed decision after the collision draft changes. */
         Result<void> ValidateLeaveCollision(EditorWorkspaceController &controller) const;
+        /** @brief Captures the exact open graph sessions and revisions for a leave decision. */
+        Result<void> CaptureLeavePCGDocuments(EditorWorkspaceController &controller);
         /** @brief Rejects a delayed decision after any graph session or revision changes. */
         Result<void> ValidateLeavePCGDocuments(EditorWorkspaceController &controller) const;
 
+        /** @brief Exact graph identity and revisions covered by a pending leave decision. */
+        struct PCGDocumentLeaveFence final {
+            DocumentSessionId session;
+            std::uint64_t revision{};
+            std::uint64_t catalogRevision{};
+        };
+
         std::vector<SourceDocumentSnapshot> sourceDocuments;
         std::vector<UiCanvasDocumentStateId> uiCanvasStates;
-        std::vector<PCGDocumentSnapshot> pcgDocuments;
+        std::vector<PCGDocumentLeaveFence> pcgDocuments;
         std::vector<PrefabDocumentSnapshot> prefabDocuments;
         std::weak_ptr<CollisionProjectSettingsSession> collisionOwner;
         std::shared_ptr<const Application::ProjectCollisionSettings> collisionRoot;
@@ -310,7 +319,7 @@ namespace Horo::Editor::WorkspaceScreenDetail {
         /** @brief Binds admitted read and preview owners to the controller's borrowed host services. */
         EditorWorkspaceDependencies BindControllerDependencies(const std::filesystem::path &projectRoot,
                                                                UiInspectorResources *uiInspectorResources, WorkspaceReadSources &&sources,
-                                                               PCGEditorCatalog &&catalog, PCGPreviewInputs &&previewInputs) const;
+                                                               PCGEditorCatalog &&catalog, const PCGPreviewInputs &previewInputs) const;
         /** @brief Keeps native dialog input ownership through scene publication. */
         bool SaveSceneAs(const bool copyOnly);
         /** @brief Restores admitted extension surface state before presentation. */

@@ -7,9 +7,7 @@
 
 #include "Horo/Assets/AssetImportMetadata.h"
 #include "Horo/Assets/AssetImporter.h"
-#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Foundation/CancellationToken.h"
-#include "Horo/Foundation/JobSystem.h"
 #include "Horo/Foundation/Paths.h"
 #include "Horo/Foundation/Result.h"
 #include "Horo/Foundation/TransparentString.h"
@@ -25,6 +23,10 @@
 #include <string_view>
 #include <unordered_map>
 #include <vector>
+
+namespace Horo {
+    class JobSystem;
+}
 
 namespace Horo::Editor {
     class ProjectMutationCoordinator;

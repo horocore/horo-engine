@@ -2,13 +2,13 @@
 
 /**
  * @file RuntimeSceneConversion.h
- * @brief Editor-owned conversion from authoritative documents to immutable runtime definitions.
+ * @brief Editor-owned conversion from detached Scene snapshots to immutable runtime definitions.
  */
 
 #include "Horo/Prefab/PrefabSourceResolver.h"
 #include "Horo/Runtime/Scene/RuntimeSceneDefinition.h"
 #include "Horo/Scene/SceneRuntimeConversion.h"
-#include "editor/core/document/SceneDocument.h"
+#include "editor/core/document/SceneDocumentSnapshot.h"
 
 #include <optional>
 #include <vector>

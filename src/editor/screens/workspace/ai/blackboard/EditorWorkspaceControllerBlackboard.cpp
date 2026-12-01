@@ -1,4 +1,7 @@
 #include "../../docking/WorkspacePathText.h"
+#include "../AiAssetCreationRequests.h"
+#include "BlackboardDocumentIntent.h"
+#include "Horo/Assets/AssetRegistry.h"
 
 #include "editor/screens/workspace/ai/blackboard/BlackboardWorkspaceDocument.h"
 #include "editor/screens/workspace/ai/decisions/DecisionGraphDocument.h"
@@ -10,12 +13,15 @@
 #include "Horo/Application/DecisionAssetCookHost.h"
 #include "Horo/Application/ProjectAssetImportCommitter.h"
 #include "Horo/Assets/AssetSourcePublication.h"
+#include "Horo/Editor/BlackboardSchemaDocument.h"
+#include "Horo/Editor/SourceFileOpenService.h"
+#include "Horo/Editor/CollisionProjectSettingsSession.h"
+#include "Horo/Foundation/JobSystem.h"
 #include "Horo/Foundation/Platform.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "editor/gameplay/ProjectGameplayRegistry.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
-#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 
 #include <algorithm>
 #include <array>
@@ -146,7 +152,7 @@ namespace Horo::Editor {
             fail("workspace.blackboard.limit");
             return;
         }
-        auto loaded = BlackboardSchemaDocument::OpenFile(opened.identity, m_assetRegistry, m_sourceOpenService.ProjectRoot(),
+        auto loaded = BlackboardSchemaDocument::OpenFile(opened.identity, m_assetRegistry, ValidatedDocumentProjectRoot(),
                                                          result.location.absolutePath);
         if (loaded.HasError()) {
             fail("workspace.blackboard.invalid");
@@ -253,10 +259,23 @@ namespace Horo::Editor {
                 std::ranges::find(m_blackboardReferenceGroup->decisions, instance) != m_blackboardReferenceGroup->decisions.end());
     }
 
+    /** @brief Exact reservations and participants of one owner-lane root publication. */
+    struct EditorWorkspaceController::PreparedBlackboardReferencePublication final {
+        /** @brief Reservation for one Decision document participating in a Blackboard reference edit. */
+        struct Decision final {
+            DecisionGraphWorkspaceDocument *document;
+            DecisionGraphDraft *draft;
+            DecisionGraphDocumentHistory::Prepared reservation;
+        };
+
+        BlackboardSchemaDocument &document;
+        BlackboardSchemaDocument::PreparedReferenceChange &schema;
+        std::vector<Decision> &decisions;
+    };
+
     /** @copydoc EditorWorkspaceController::PublishBlackboardReferenceEdit */
-    bool EditorWorkspaceController::PublishBlackboardReferenceEdit(BlackboardSchemaDocument &document,
-                                                                   BlackboardSchemaDocument::PreparedReferenceChange &schema,
-                                                                   std::vector<PreparedDecisionReference> &decisions) {
+    bool EditorWorkspaceController::PublishBlackboardReferenceEdit(PreparedBlackboardReferencePublication publication) {
+        auto &[document, schema, decisions] = publication;
         if (!document.CanPublishReferenceChange(schema) || !std::ranges::all_of(decisions, [](const auto &part) {
             return part.draft->history.CanPublish(part.reservation, CaptureDecisionHistoryFence(*part.document, *part.draft));
         }))
@@ -300,7 +319,7 @@ namespace Horo::Editor {
         auto schema = document.PrepareReferenceChange(request.fence.revision, edit, group.identity);
         if (schema.HasError())
             return Result<void>::Failure(schema.ErrorValue());
-        std::vector<PreparedDecisionReference> decisions;
+        std::vector<PreparedBlackboardReferencePublication::Decision> decisions;
         decisions.reserve(review.decisionRetargets.size());
         group.decisions.reserve(review.decisionRetargets.size());
         const auto registry = m_mutableAssetRegistry->Snapshot();
@@ -322,7 +341,7 @@ namespace Horo::Editor {
             decisions.push_back({&*graph, &draft, std::move(prepared).Value()});
         }
         if (m_mutableAssetRegistry->Snapshot().Revision() != review.registry || !HasCurrentReviewAuthority(review, providers) ||
-            !PublishBlackboardReferenceEdit(document, *schema.Value(), decisions))
+            !PublishBlackboardReferenceEdit({document, *schema.Value(), decisions}))
             return Result<void>::Failure(MakeError(BlackboardDocumentErrors::StaleRevision));
         m_blackboardReferenceGroup.emplace(std::move(group));
         ++m_nextBlackboardReferenceGroup;
@@ -357,7 +376,7 @@ namespace Horo::Editor {
         auto prepared = document->PrepareReferenceReplay(snapshot.Value().revision, group, redo);
         if (prepared.HasError())
             return Result<void>::Failure(prepared.ErrorValue());
-        std::vector<PreparedDecisionReference> decisions;
+        std::vector<PreparedBlackboardReferencePublication::Decision> decisions;
         decisions.reserve(entry.decisions.size());
         for (const auto instance : entry.decisions) {
             auto &documents = m_viewModel->decisionGraphDocuments;
@@ -372,7 +391,7 @@ namespace Horo::Editor {
                 return Result<void>::Failure(next.ErrorValue());
             decisions.push_back({&*graph, &draft->second, std::move(next).Value()});
         }
-        if (!PublishBlackboardReferenceEdit(*document, *prepared.Value(), decisions))
+        if (!PublishBlackboardReferenceEdit({*document, *prepared.Value(), decisions}))
             return Result<void>::Failure(MakeError(BlackboardDocumentErrors::StaleRevision));
         entry.applied = redo;
         for (const auto &part : decisions)
@@ -463,15 +482,12 @@ namespace Horo::Editor {
     }
 
     /** @copydoc EditorWorkspaceController::ProcessBlackboardDocumentCommand */
-    bool EditorWorkspaceController::ProcessBlackboardDocumentCommand(const EditorWorkspaceViewCommandData &cmd) {
-        if (cmd.command != EditorWorkspaceViewCommand::BlackboardDocument)
-            return false;
-        if (!cmd.blackboard || m_viewModel->workspacePanelHost.ActiveDocument() != cmd.blackboard->fence.instance)
-            return true;
-        const auto &request = *cmd.blackboard;
+    void EditorWorkspaceController::ProcessBlackboardDocumentCommand(const BlackboardWorkspaceRequest &request) {
+        if (m_viewModel->workspacePanelHost.ActiveDocument() != request.fence.instance)
+            return;
         auto *document = FindBlackboardDocument(request.fence.instance);
         if (!document)
-            return true;
+            return;
         const auto execute = [&]() -> Result<void> {
             const auto snapshot = document->Snapshot();
             if (snapshot.HasError())
@@ -544,7 +560,6 @@ namespace Horo::Editor {
         } catch (const std::bad_alloc &) {
             RefreshBlackboardDocument(*document, Result<void>::Failure(MakeError(Assets::AssetSourceErrors::Limit)));
         }
-        return true;
     }
 
     /** @copydoc EditorWorkspaceController::StartBlackboardUsageReview */
@@ -593,7 +608,7 @@ namespace Horo::Editor {
         auto generation = validation.nodes;
         auto result = std::make_shared<std::shared_ptr<const Application::BlackboardUsageReview>>();
         auto job = m_sourceRecoveryJobs->SubmitResult({.priority = JobPriority::Background, .resource = JobResource::Io},
-                                                      [root = m_sourceOpenService.ProjectRoot(), assets = m_mutableAssetRegistry,
+                                                      [root = ValidatedDocumentProjectRoot(), assets = m_mutableAssetRegistry,
                                                        mutations = m_mutations, complete, selection, providerMetadata, result,
                                                        validation = std::move(validation)](const CancellationToken &cancellation) {
             auto capture =

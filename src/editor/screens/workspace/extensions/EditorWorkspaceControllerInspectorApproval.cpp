@@ -1,6 +1,8 @@
+#include "Horo/Editor/InspectorBehaviorBinding.h"
 #include "Horo/Extensions/EditorInspectorHost.h"
 #include "editor/gameplay/ProjectGameplayRegistry.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "InspectorExtensionEdit.h"
 
@@ -36,7 +38,8 @@ namespace Horo::Editor {
     Result<void> EditorWorkspaceController::ApproveInspectorContribution(const InspectorExtensionEdit &request) {
         const auto &selection = m_selection.Current();
         if (!m_inspectorHost || !m_gameplayRegistry || !request.documentGeneration ||
-            request.documentGeneration != m_inspectorDocumentGeneration || request.documentRevision != m_document.Revision().value ||
+            request.documentGeneration != m_inspectorDocumentGeneration ||
+            request.documentRevision != SceneState().document.Revision().value ||
             request.behaviorRegistryRevision != m_inspectorBehaviorRegistryRevision || m_inspectorAdmissionClosed ||
             request.selectionRevision != selection.revision.value || request.targets.empty() ||
             request.targets.size() != selection.objects.size())
@@ -55,7 +58,7 @@ namespace Horo::Editor {
         });
         if (contribution == available.Value().end())
             return Denied();
-        auto current = m_inspectorDocument.Snapshot();
+        auto current = SceneState().inspectorTransactions.Snapshot();
         if (current.HasError())
             return Result<void>::Failure(current.ErrorValue());
         auto actual = CaptureInspectorBehavior(current.Value(), request.targets, behavior->descriptor, request.selectionRevision);

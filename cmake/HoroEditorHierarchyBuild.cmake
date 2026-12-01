@@ -17,6 +17,7 @@ horo_add_isolated_sources(
     editor/core/document/RevisionTargets.cmake
     editor/core/document/ValidationTargets.cmake
     editor/core/prefab/hierarchy/Targets.cmake
+    editor/core/project_model/SceneObjectPresentationTargets.cmake
     editor/hierarchy/Targets.cmake
     editor/screens/workspace/panels/hierarchy/ProjectionTargets.cmake
     editor/core/workspace/GuiContextTargets.cmake

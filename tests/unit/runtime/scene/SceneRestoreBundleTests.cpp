@@ -1,5 +1,7 @@
 #include "SceneRestoreBundleTestHelpers.h"
 
+#include "Horo/Gameplay/ComponentRegistry.h"
+
 namespace Horo::Runtime {
     namespace {
         using namespace RestoreTest;

@@ -5,7 +5,7 @@
  * @brief Owner-thread safe-point and generation fencing for runtime-save work.
  */
 
-#include "Horo/Foundation/OperationStore.h"
+#include "Horo/Foundation/OperationId.h"
 #include "Horo/Foundation/Result.h"
 #include "Horo/Runtime/FrameScheduler.h"
 

@@ -1,4 +1,5 @@
 #include "Horo/Editor/WorldStreamingPreview.h"
+#include "Horo/Editor/WorldSourceGeometry.h"
 
 #include <algorithm>
 #include <limits>

@@ -1,6 +1,7 @@
 #include "ExtensionScriptCliInternal.h"
 #include "Horo/Cli/CliErrors.h"
 #include "Horo/Extensions/LuaExtensionServiceBinding.h"
+#include "Horo/Foundation/JobSystem.h"
 #include "ScriptModuleHostServices.h"
 
 namespace Horo::Application::Internal {

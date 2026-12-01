@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Horo/Runtime/Scene/PrimitiveCatalog.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Prefab/PrefabDocument.h"
 #include "Horo/Prefab/PrefabSourceResolver.h"
 #include "editor/core/document/SceneDocument.h"

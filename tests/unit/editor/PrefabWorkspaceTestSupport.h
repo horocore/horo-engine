@@ -1,6 +1,10 @@
 #pragma once
 
 #include "PrefabHierarchyTestSupport.h"
+#include "Horo/Editor/SourceFileOpenService.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
+#include "Horo/Scene/ScenePrefabProjectionModel.h"
+#include "editor/core/prefab/hierarchy/PrefabHierarchyProjection.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"

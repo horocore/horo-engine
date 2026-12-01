@@ -20,6 +20,15 @@ consumer of one module to discover every header in the repository.
 
 ## Classifications
 
+### Gameplay type identities
+
+`HoroEngine::GameplayTypeIdentity` owns `ComponentTypeId.h`, `BehaviorTypeId.h`,
+and `GameplayTypeIdentityErrors.h`. Scene cell schema descriptors use these
+headers through `HoroEngine::SceneCellSchemas`. `GameplayAuthoringModel`
+re-exports the identity target for callers using `SerializedComponent.h`,
+`BehaviorTypes.h`, or `GameplayErrors.h`. The isolated schema test builds
+with the identity target and exercises the existing parsers and error codes.
+
 ### PLT-001.5 Android storage boundary
 
 `HoroEngine::Platform` solely owns the additive `Horo/Platform/AndroidStorage.h`
@@ -110,6 +119,17 @@ command producers use `SceneTransactionContext.h`, `PhysicsInspectorTypes.h`,
 requests and leases. Existing owner headers expose the same types. The owning
 targets stage both include paths and their public-header consumers compile each
 header independently.
+
+`HoroEngine::EditorSceneEditPreparation` owns `InspectorBehaviorTarget.h` for
+the exact attachment selection and its size limit. Workspace command producers
+can include it directly. Preparation callers can get these values through
+`InspectorBehaviorBinding.h`.
+
+`CinematicTime.h` owns the curve and sequence time types. `CameraViewContext.h`
+owns the view identity and transition admission data. Workspace composition
+uses `HoroEditorPlaySceneCompositionInternal` for the injected scene factories
+and collision receipt. The concrete Play controller, camera preview, and
+streaming preview headers enter the compilation units that own or use them.
 
 ## GAI-002.4 Sight Integration Boundary
 
@@ -619,9 +639,18 @@ rebuilds affected translation units without regenerating CMake. Public Horo
 headers use qualified `Horo/...` includes for other Horo contracts so they
 resolve through the declared dependency views.
 
-The build checks header membership with one candidate scan per root or
-directory and filters the results to the supported suffixes. Navigation bake
+Each header inventory scan walks the tree once and filters the results to the
+supported suffixes. Navigation bake
 provenance uses the same suffix filter for private implementation headers.
+
+World, Asset Registry, Asset cook, Terrain authoring, and portable AI targets
+declare their header paths in per-owner lists under `cmake/public-headers/`.
+Each list contains one `Horo/...` path per line. An isolated Ninja profile regenerates when a list
+for one of its targets changes. Before refreshing the graph, Ninja validates the
+complete repository inventory, including owners outside the profile. It reuses
+a successful validation while the public header paths, registry, and ownership
+lists match. A valid change to an inactive owner's list keeps the existing graph
+current.
 
 Exact, non-installed internal include views use the same forwarding helper.
 SDK exports and packaged headers retain their source contents.
@@ -649,8 +678,9 @@ so missing public dependencies or private-header leaks fail during compilation.
 When adding or moving a public header:
 
 1. Identify the real target that owns the contract.
-2. Register the header under that target in
-   `cmake/HoroPublicHeaderOwnership.cmake`.
+2. Register the header in the target's list under `cmake/public-headers/` if
+   the ownership registry delegates to one. Otherwise, add it to the target
+   declaration in `cmake/HoroPublicHeaderOwnership.cmake`.
 3. Declare every dependency needed by the header as a target `PUBLIC` dependency.
 4. Keep backend, GUI, platform-native, and third-party implementation types out
    of the contract unless the owning architecture explicitly permits them.
@@ -1237,6 +1267,19 @@ recyclable pointers. Frame reset, cancellation, reload, and shutdown preserve ex
 runtime, skeleton, frame, slot, and semantic pose generations. The contract adds no
 RuntimeScene, Physics, Render, job-system, platform, editor, service-locator, or
 backend-native dependency; those future adapters must consume AnimationApi explicitly.
+
+## World Streaming Source Geometry Boundary
+
+The portable `HoroEngine::WorldPartitionModel` target owns the existing
+`StreamingSourceDescriptor.h`, `StreamingDesiredState.h` and
+`StreamingSourceRange.h` paths and their pure validation and range evaluation.
+Runtime consumers continue to get those contracts through
+`HoroEngine::WorldStreaming`. Modules that only author source geometry can link
+the portable model without the residency service. `HoroEngine::EditorWorldSourceGeometry`
+owns `WorldSourceEdit.h` and `WorldSourceGeometry.h`. Callers of
+`PartitionedWorldWorkspace.h` keep the existing public declarations through its
+geometry dependency. The World Composition profile builds the isolated geometry
+tests and generated public-header probes for these owners.
 
 ## World Streaming Origin Frame Boundary
 

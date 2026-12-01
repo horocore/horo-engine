@@ -3,6 +3,7 @@
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "Horo/Editor/EditorUiComponents.h"
 #include "editor/core/document/SceneDocumentValidation.h"
+#include "editor/core/project_model/SceneObjectPresentation.h"
 #include "editor/screens/workspace/panels/inspector/physics/editing/PhysicsInspectorWidgets.h"
 
 #include <algorithm>

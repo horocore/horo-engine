@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Horo/Navigation/Backends/RecastDetourProvider.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Navigation/NavigationAssetSceneActivation.h"
 #include "navigation/NavMeshArtifactFixture.h"
 #include "scene/SceneActivationTestGate.h"

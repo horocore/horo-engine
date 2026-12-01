@@ -1,0 +1,6 @@
+add_executable(HoroWorldSourceViewportTests unit/editor/WorldSourceViewportTests.cpp)
+target_include_directories(HoroWorldSourceViewportTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(HoroWorldSourceViewportTests PRIVATE HoroEditorWorldSourceViewportInternal HoroEditorGuiContext
+    HoroEngine::EditorDataBus HoroEngine::EditorSettings HoroEngine::EditorTheme HoroEngine::EditorLocalization)
+horo_register_catch_test(HoroWorldSourceViewportTests LABELS "unit;editor;world_document;headless;native"
+    WINDOWS_FOCUSED_OWNER HoroEditorWorldSourceViewportInternal)

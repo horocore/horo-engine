@@ -1,0 +1,2 @@
+Horo/Assets/AssetCookInputCapture.h
+Horo/Assets/AssetCookInputSnapshot.h

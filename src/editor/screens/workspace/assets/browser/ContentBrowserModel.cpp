@@ -2,6 +2,8 @@
 
 #include "../../docking/WorkspacePathText.h"
 #include "Horo/Assets/AssetImportMetadata.h"
+#include "Horo/Assets/AssetImporter.h"
+#include "Horo/Assets/AssetRegistrySnapshot.h"
 #include "Horo/Foundation/PathUtils.h"
 #include "Horo/Foundation/Paths.h"
 

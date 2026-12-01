@@ -3,11 +3,13 @@
 /** @file EditorSourcePresentation.h @brief Shared embedded text navigation over the current source and tab owners. */
 
 #include "../commands/EditorSourceCommandEndpoint.h"
-#include "Horo/Editor/SourceFileOpenService.h"
 #include "Horo/Editor/WorkspacePanelHost.h"
 #include "editor/language/LanguageResult.h"
 
 namespace Horo::Editor {
+    class SourceFileOpenService;
+    struct SourceOpenResult;
+
     /** @brief Converts an optional source command point into the shared embedded source range. */
     [[nodiscard]] inline std::optional<Language::LanguageLocation> SourceCommandLocation(
         const SourceDocumentId &source, const std::optional<EditorSourceCommandPosition> position) {

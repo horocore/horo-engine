@@ -1,3 +1,4 @@
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Scene/CookedSceneDefinition.h"
 #include "Horo/Scene/SceneRuntimeConversion.h"
 

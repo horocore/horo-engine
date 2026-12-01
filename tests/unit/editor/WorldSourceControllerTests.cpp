@@ -1,9 +1,12 @@
+#include "Horo/Editor/WorldStreamingPreview.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <limits>
+#include <memory>
 
 namespace {
     using namespace Horo;
@@ -24,13 +27,14 @@ namespace {
     }
 
     EditorWorkspaceViewCommandData Create(const WorldViewportBinding &binding) {
+        const PartitionedWorldSource source{.shape = WS::StreamingSourceSphere{binding.globalOrigin, 1000},
+                                            .priority = WS::StreamingSourcePriority::Create(1).Value()};
         EditorWorkspaceViewCommandData command;
         command.command = EditorWorkspaceViewCommand::WorldSourceTool;
         command.worldSource =
             WorldSourceToolCommand{.action = WorldSourceToolAction::Create,
-                                   .edit = {.expected = binding.snapshot->fence,
-                                            .value = PartitionedWorldSource{.shape = WS::StreamingSourceSphere{binding.globalOrigin, 1000},
-                                                                            .priority = WS::StreamingSourcePriority::Create(1).Value()}},
+                                   .expected = binding.snapshot->fence,
+                                   .draft = std::make_shared<const PartitionedWorldSource>(source),
                                    .globalOrigin = binding.globalOrigin,
                                    .viewRevision = binding.viewRevision};
         return command;
@@ -57,7 +61,7 @@ namespace {
         replacement.viewRevision = 2;
         REQUIRE(controller.SetWorldViewportBinding(replacement).HasValue());
         auto oldView = Create(binding);
-        oldView.worldSource->edit.expected = sourceRoot->fence;
+        oldView.worldSource->expected = sourceRoot->fence;
         controller.ProcessCommand(oldView);
         CHECK(controller.ViewModel().worldSourceError->code.Value() == "world_document.stale");
         CHECK(world.Snapshot().Value() == sourceRoot);
@@ -97,8 +101,8 @@ namespace {
         root = canonical.Snapshot().Value();
         auto malformed = Create({root, {}, 1});
         malformed.worldSource->action = WorldSourceToolAction::Edit;
-        malformed.worldSource->edit.source = root->document.sources[0].id;
-        malformed.worldSource->edit.value.reset();
+        malformed.worldSource->source = root->document.sources[0].id;
+        malformed.worldSource->draft.reset();
         controller.ProcessCommand(malformed);
         CHECK(controller.ViewModel().worldSourceError->code.Value() == "world_document.invalid");
         CHECK(canonical.Snapshot().Value() == root);

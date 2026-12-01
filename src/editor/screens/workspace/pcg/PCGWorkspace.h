@@ -18,6 +18,18 @@ namespace Horo::Editor {
      * @return Source support, palette and immutable schemas from one catalog publication, or composition failure. */
     [[nodiscard]] Result<PCGEditorCatalog> CreatePCGEditorCatalog(PCG::PCGCapabilitySet grantedCapabilities);
 
+    /** @brief Resolves the workspace catalog supplied by the host.
+     * @param catalog Borrowed immutable composition, or null when the host supplies no recipes or capabilities.
+     * @return Borrowed composition or the inert initial document catalog. */
+    [[nodiscard]] const PCGEditorCatalog &PCGWorkspaceCatalog(const PCGEditorCatalog *catalog) noexcept;
+    /** @brief Fences a canvas or inspector request to its projected source and catalog.
+     * @param snapshot Exact document projection. @param canEdit Writable authoring grant for the route.
+     * @return Detached admission data for the next command. */
+    [[nodiscard]] PCGEditorCommandFence CapturePCGEditorCommandFence(const PCGDocumentSnapshot &snapshot, bool canEdit);
+    /** @brief Begins a document command with the same admission and cancellation as the canvas intent.
+     * @param fence Expected active source and editor grant. @return Fenced command with no semantic operations. */
+    [[nodiscard]] PCGDocumentCommand MakePCGDocumentCommand(const PCGEditorCommandFence &fence);
+
     /** @brief Synchronizes presentation after an immutable publication, dropping stale semantic references.
      * @param document Existing projection. @param snapshot Current canonical lease. */
     void RefreshPCGCanvas(PCGWorkspaceDocument &document, const PCGDocumentSnapshot &snapshot);

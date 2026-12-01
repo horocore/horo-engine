@@ -7,6 +7,7 @@
 #include "Horo/Cli/CliErrors.h"
 #include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Editor/ProjectOpenPreflight.h"
+#include "Horo/Foundation/OperationStore.h"
 #include "Horo/Foundation/Platform.h"
 #include "Horo/Foundation/ImmutableFileStorage.h"
 #include "Horo/Platform/ProjectReadFiles.h"

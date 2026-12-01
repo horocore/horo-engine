@@ -1,8 +1,11 @@
 #include "../docking/WorkspacePathText.h"
+#include "Horo/Assets/AssetRegistrySnapshot.h"
 #include "Horo/Application/ProjectCollisionSettings.h"
 #include "Horo/Application/ProjectCompatibility.h"
 #include "Horo/Editor/PhysicsInspector.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
+#include "editor/gameplay/EditorPlaySessionController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 
@@ -49,22 +52,26 @@ namespace Horo::Editor {
         m_viewModel->physicsContext = {};
         if (!m_physicsDocumentOwner.IsValid())
             return;
-        const auto epoch = m_document.ReplacementEpoch();
-        m_viewModel->physicsContext = {{m_physicsDocumentOwner, epoch}, m_document.Revision().value, m_document.State().value, false, {}};
-        if (m_physicsTransactions && m_physicsReplacementEpoch == epoch) {
+        const auto epoch = SceneState().document.ReplacementEpoch();
+        m_viewModel->physicsContext = {{m_physicsDocumentOwner, epoch},
+                                       SceneState().document.Revision().value,
+                                       SceneState().document.State().value,
+                                       false,
+                                       {}};
+        if (SceneState().physicsTransactions && m_physicsReplacementEpoch == epoch) {
             m_viewModel->physicsContext.canEdit = true;
             return;
         }
-        if (m_physicsTransactions)
-            m_physicsTransactions->Shutdown();
-        m_physicsTransactions.reset();
+        if (SceneState().physicsTransactions)
+            SceneState().physicsTransactions->Shutdown();
+        SceneState().physicsTransactions.reset();
         m_physicsReplacementEpoch = epoch;
-        auto port = SceneDocumentTransactions::Bind(m_document, m_history, {m_physicsDocumentOwner, epoch});
+        auto port = SceneDocumentTransactions::Bind(SceneState().document, SceneState().history, {m_physicsDocumentOwner, epoch});
         if (port.HasError()) {
             m_viewModel->physicsEditError = port.ErrorValue().message;
             return;
         }
-        m_physicsTransactions.emplace(std::move(port).Value());
+        SceneState().physicsTransactions.emplace(std::move(port).Value());
         m_viewModel->physicsContext.canEdit = true;
         m_viewModel->physicsEditError.clear();
     }
@@ -78,7 +85,7 @@ namespace Horo::Editor {
         if (selection.objects.size() != 1 || selection.primary != command.objectPayload ||
             selection.objects.front() != *command.objectPayload || selection.revision.value != request.selectionRevision)
             return Return::Failure(MakeError(SceneTransactionError(SceneTransactionFailure::Unauthorized)));
-        auto snapshot = m_physicsTransactions->Snapshot();
+        auto snapshot = SceneState().physicsTransactions->Snapshot();
         if (snapshot.HasError())
             return snapshot;
         if (request.context.session != snapshot.Value().session || request.context.revision != snapshot.Value().revision ||
@@ -97,7 +104,7 @@ namespace Horo::Editor {
         if (!command.objectPayload || !command.physicsPayload)
             return;
         RefreshPhysicsInspectorPort();
-        if (!m_physicsTransactions) {
+        if (!SceneState().physicsTransactions) {
             reject(MakeError(SceneTransactionError(SceneTransactionFailure::Closed)));
             return;
         }
@@ -119,7 +126,7 @@ namespace Horo::Editor {
         const SceneTransactionContext context{snapshot.Value().session, snapshot.Value().revision, snapshot.Value().state, true,
                                               request.context.cancellation};
         const std::array changes{std::move(replacement).Value()};
-        const auto committed = m_physicsTransactions->Execute(context, changes);
+        const auto committed = SceneState().physicsTransactions->Execute(context, changes);
         if (committed.HasError()) {
             reject(committed.ErrorValue());
             return;
@@ -142,11 +149,11 @@ namespace Horo::Editor {
         const auto reject = [this](const Error &error) {
             m_viewModel->physicsEditError = error.message;
         };
-        if (!m_physicsTransactions || m_playSession.IsActive()) {
+        if (!SceneState().physicsTransactions || m_playSession->IsActive()) {
             reject(MakeError(SceneTransactionError(SceneTransactionFailure::Closed)));
             return;
         }
-        const auto snapshot = m_physicsTransactions->Snapshot();
+        const auto snapshot = SceneState().physicsTransactions->Snapshot();
         if (snapshot.HasError()) {
             reject(snapshot.ErrorValue());
             return;
@@ -200,7 +207,7 @@ namespace Horo::Editor {
             event.affectedObjects.push_back(change.object);
         if (!event.affectedObjects.empty())
             event.object = event.affectedObjects.front();
-        const auto committed = m_physicsTransactions->Execute(request.context, changes.Value());
+        const auto committed = SceneState().physicsTransactions->Execute(request.context, changes.Value());
         if (committed.HasError()) {
             reject(committed.ErrorValue());
             return;

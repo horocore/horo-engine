@@ -4,7 +4,7 @@
  * @brief Immutable document projection for the UI Canvas renderer and inspector.
  */
 
-#include "Horo/Assets/AssetRegistry.h"
+#include "Horo/Assets/AssetRegistryRevision.h"
 #include "Horo/Editor/UiCanvasEditTypes.h"
 #include "Horo/Runtime/Ui/UiDiagnostics.h"
 #include "Horo/Runtime/Ui/UiDocument.h"

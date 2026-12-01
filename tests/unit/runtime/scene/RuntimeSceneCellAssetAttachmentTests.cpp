@@ -1,4 +1,5 @@
 #include "../world_streaming/StreamingCellCandidateTestSupport.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Assets/AssetCook.h"
 #include "Horo/Assets/AssetProvider.h"
 #include "Horo/Foundation/JobSystem.h"

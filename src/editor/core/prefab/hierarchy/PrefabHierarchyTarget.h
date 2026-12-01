@@ -1,7 +1,7 @@
 #pragma once
 
 /** @file PrefabHierarchyTarget.h @brief Source-qualified identity of a prefab hierarchy selection. */
-#include "Horo/Prefab/PrefabIdentity.h"
+#include "Horo/Prefab/PrefabObjectIdentity.h"
 
 #include <optional>
 

@@ -2,11 +2,12 @@
 
 /** @file EditorWorkspaceHostServices.h @brief Private inert value groups for the workspace composition root. */
 
-#include "Horo/Application/WorldBakeApplication.h"
+#include "Horo/Assets/AssetId.h"
+#include "Horo/Foundation/Result.h"
 
+#include <filesystem>
 #include <functional>
 #include <memory>
-#include <optional>
 
 namespace Horo {
     class OperationStore;
@@ -18,6 +19,11 @@ namespace Horo::Assets {
     class IAssetRegistrySource;
     class AssetImporterCatalogSnapshot;
 }  // namespace Horo::Assets
+
+namespace Horo::Application {
+    struct WorldBakeDependencySource;
+    struct WorldBakeProjectCapture;
+}
 
 namespace Horo::Platform {
     class IProjectReadFiles;
@@ -49,8 +55,8 @@ namespace Horo::Editor {
     struct EditorWorkspaceWorldBakeServices {
         OperationStore *operations{};
         BuildOutputStore *output{};
-        std::optional<Application::WorldBakeProjectCapture> project;
-        std::optional<Application::WorldBakeDependencySource> dependencies;
+        const Application::WorldBakeProjectCapture *project{}; /**< Read and copied only during workspace construction. */
+        const Application::WorldBakeDependencySource *dependencies{}; /**< Optional default capture, copied during construction. */
     };
 
 }  // namespace Horo::Editor

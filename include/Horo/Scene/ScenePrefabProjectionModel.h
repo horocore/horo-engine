@@ -8,12 +8,15 @@
 #include "Horo/Prefab/PrefabDebugSnapshot.h"
 #include "Horo/Prefab/PrefabSourceResolver.h"
 #include "Horo/Prefab/PrefabValueOverrideTypes.h"
-#include "Horo/Prefab/PrefabValueSnapshot.h"
 #include "Horo/Scene/SceneSourceModel.h"
 
 #include <memory>
 #include <optional>
 #include <vector>
+
+namespace Horo::Prefab {
+    class PrefabValueSnapshot;
+}
 
 namespace Horo::SceneSource {
     /** @brief Detached result for one authored placement; failures retain the original repairable reference. */

@@ -1,6 +1,6 @@
 #include "Horo/Scene/SceneRuntimeConversion.h"
 
-#include "Horo/Gameplay/Component.h"
+#include "Horo/Gameplay/SerializedComponent.h"
 #include "Horo/Prefab/PrefabErrors.h"
 #include "Horo/Prefab/PrefabSceneExpansion.h"
 #include "Horo/Scene/PrefabComponentProjection.h"

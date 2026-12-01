@@ -4,6 +4,7 @@
  * @brief Shared application ownership of a committed World mount.
  */
 #include "Horo/Assets/AssetCookOutput.h"
+#include "Horo/Assets/AssetRegistrySnapshot.h"
 #include "Horo/Math/WorldCoordinate64.h"
 #include "Horo/Navigation/NavigationCellTileSelection.h"
 #include "Horo/Runtime/Render/RenderOriginScene.h"

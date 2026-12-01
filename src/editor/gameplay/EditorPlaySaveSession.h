@@ -4,13 +4,16 @@
  * @brief Non-installed, host-owned PIE save controls and immutable manager projection.
  */
 #include "Horo/Foundation/Result.h"
-#include "Horo/Runtime/RuntimeLifecycle.h"
 #include "Horo/Runtime/Save/SaveManagerProjection.h"
-#include "PlaySaveGameplayBinding.h"
 
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
+
+namespace Horo::Runtime {
+    struct FrameContext;
+}
 
 namespace Horo::Editor {
     /** @brief Independent owner operations; slot selection never grants storage or runtime authority. */

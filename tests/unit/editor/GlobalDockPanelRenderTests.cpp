@@ -1,4 +1,5 @@
 #include "Horo/Editor/DefaultWorkspacePanels.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Editor/EditorDataBus.h"
 #include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/EditorSettingsService.h"

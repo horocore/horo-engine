@@ -151,6 +151,34 @@ allocation-free ID/path lookup while later revisions publish. A global duplicate
 ID, duplicate canonical path, or portable case collision rejects the candidate
 and preserves the last valid snapshot.
 
+Read-only consumers include `Horo/Assets/AssetRegistrySnapshot.h` and can link
+`HoroEngine::AssetRegistrySnapshot` independently of the publisher, sidecar
+decoder, and index store. `Horo/Assets/AssetRegistryReadSnapshot.h` exposes the
+same immutable snapshot value and revision for callers that retain a pin.
+Readers of the records include `AssetRegistrySnapshot.h` for the record
+definition. Revision-only contracts include
+`Horo/Assets/AssetRegistryRevision.h` from `HoroEngine::AssetIdentity`.
+`Horo/Assets/AssetRegistry.h` still exposes the snapshot alongside publication.
+Consumers that instantiate or publish a registry include that header directly.
+
+`Horo/Assets/AssetCookInputCapture.h` exposes the existing cook input pin for
+owners that retain it and revalidate the captured sources. Consumers of the
+captured bytes include `AssetCookInputSnapshot.h`. Both headers are available
+from `HoroEngine::AssetCookInputs`. `HoroEngine::AssetCore` links that target
+for callers of the cook service. `AssetCookResult.h` owns the
+published generation and report values. The terrain authoring workspace uses
+`TerrainAuthoringCookControl.h` to submit and poll the existing worker. The
+established `AssetCookInputSnapshot.h`, `AssetCookOutput.h`, `AssetCookService.h`,
+and `TerrainAuthoringCook.h` includes still expose their complete interfaces.
+
+Editor views that render component audio preview status or request an output
+switch include `Horo/Editor/AudioComponentPreviewState.h`. Preview hosts and
+controllers that build a preview request include `Horo/Editor/AudioComponentPreview.h`,
+which exposes the state types and pins the registry in each request. Workspace
+UI inspector commands carry asset and style revisions from
+`Horo/Assets/AssetRegistryRevision.h` and `Horo/Runtime/Ui/UiStyle.h`. The inspector
+owner captures the live resources when it validates the command.
+
 Project open uses the explicit two-stage form: the operation worker calls
 `PrepareAssetRegistryCandidate()` to scan committed sidecars into an unpublished
 candidate; the application owner thread first writes the deterministic derived

@@ -7,6 +7,7 @@
 
 #include "Horo/AI/AISceneComponents.h"
 #include "Horo/AI/BuiltinQuerySchema.h"
+#include "Horo/AI/QueryContextProviderAccess.h"
 #include "Horo/Math/WorldCoordinate64.h"
 #include "Horo/Runtime/Scene/RuntimeScene.h"
 
@@ -93,12 +94,6 @@ namespace Horo::AI {
 
     private:
         std::vector<QueryContextProviderRegistration> providers_;
-    };
-
-    /** @brief Host-owned registry and explicit capabilities for one context capture consumer. */
-    struct QueryContextProviderAccess final {
-        const QueryContextProviderRegistry *registry{}; /**< Borrowed for the lifetime of the composed consumer. */
-        AiCapabilitySet capabilities;
     };
 
     /** @brief Borrowed submission values; global locations are host-captured, never rebased float origins. */

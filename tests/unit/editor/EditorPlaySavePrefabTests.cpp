@@ -3,6 +3,7 @@
 #include "EditorPlaySavePrefabServices.h"
 #include "GameplayBehaviorRestoreFixture.h"
 #include "GameplayRetirementTestSupport.h"
+#include "Horo/Gameplay/ComponentRegistry.h"
 #include "Horo/Gameplay/GameplayErrors.h"
 #include "Horo/Platform/SecureRandom.h"
 #include "Horo/Prefab/PrefabCookedOverrides.h"

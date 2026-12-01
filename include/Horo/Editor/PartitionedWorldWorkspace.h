@@ -4,14 +4,13 @@
  * @brief Editor-owned partitioned-world metadata and independent authoring working set.
  */
 
-#include "Horo/Editor/WorldSourceEdit.h"
+#include "Horo/Editor/WorldSourceGeometry.h"
 #include "Horo/Scene/SceneSourceModel.h"
 #include "Horo/WorldStreaming/StreamingDesiredState.h"
 #include "Horo/WorldStreaming/StreamingSourceRange.h"
 #include "Horo/WorldStreaming/WorldAuthoringContract.h"
 #include "Horo/WorldStreaming/WorldSpanningObjectPlan.h"
 
-#include <array>
 #include <memory>
 #include <optional>
 #include <span>
@@ -48,30 +47,6 @@ namespace Horo::Editor {
         std::vector<PartitionedWorldObject> objects;
         [[nodiscard]] auto operator<=>(const PartitionedWorldPage &) const noexcept = default;
     };
-
-    /** @brief Fixed-capacity control-point result; viewport draw paths allocate no point storage. */
-    class WorldSourceGizmoPointSet final {
-    public:
-        /** @brief Returns the admitted active prefix. @return Immutable shape control points. */
-        [[nodiscard]] std::span<const Math::WorldCoordinate64> Points() const noexcept {
-            return {points_.data(), count_};
-        }
-
-    private:
-        friend Result<WorldSourceGizmoPointSet> WorldSourceGizmoPoints(const PartitionedWorldSource &source);
-        std::array<Math::WorldCoordinate64, WorldStreaming::StreamingSourceRangeLimits::MaximumPathPointCount + 1> points_{};
-        std::size_t count_{};
-    };
-
-    /** @brief Projects canonical shape control points without runtime registration or floating-origin conversion.
-     * Sphere: center/radius; box: min/max; frustum: anchor/six plane offsets; path: vertices/half-extent.
-     * @param source Authored source. @return Exact bounded handle points or typed geometry/arithmetic failure. */
-    [[nodiscard]] Result<WorldSourceGizmoPointSet> WorldSourceGizmoPoints(const PartitionedWorldSource &source);
-    /** @brief Applies a viewport handle draft; the workspace command remains the sole publication path.
-     * @param source Original authored value. @param handle Index from WorldSourceGizmoPoints.
-     * @param position Exact millimeter position, borrowed only for this call. @return Complete valid source draft or typed rejection. */
-    [[nodiscard]] Result<PartitionedWorldSource> MoveWorldSourceGizmo(const PartitionedWorldSource &source, std::size_t handle,
-                                                                      const Math::WorldCoordinate64 &position);
 
     /** @brief Owned editable source metadata; pages may describe unloaded geometry. */
     struct PartitionedWorldDocument final {
@@ -133,15 +108,6 @@ namespace Horo::Editor {
         std::optional<WorldStreaming::WorldAuthoringObjectAddress> primary;       /**< Optional selected primary address. */
         bool dirty{}; /**< Authored metadata changed since explicit Open/Replace; never an assertion of disk durability. */
     };
-
-    /** @brief Converts an exact global point into a bounded, millimeter-resolvable viewport position.
-     * @param point Canonical source point, borrowed for this call. @param origin Exact view origin, borrowed for this call.
-     * @return Local meters, or Unsupported outside the +/-8000 meter local precision window. */
-    [[nodiscard]] Result<Math::Vec3> WorldSourceViewportPoint(const Math::WorldCoordinate64 &point, const Math::WorldCoordinate64 &origin);
-    /** @brief Adds a bounded local meter position to an exact global origin without converting absolute coordinates to float.
-     * @param origin Exact view origin, borrowed for this call. @param local Local meters, quantized to the nearest millimeter.
-     * @return Canonical global point or typed invalid/arithmetic rejection. */
-    [[nodiscard]] Result<Math::WorldCoordinate64> WorldSourceViewportGlobal(const Math::WorldCoordinate64 &origin, Math::Vec3 local);
 
     /** @brief Finite query budgets; automatic plus effective cell lists share the aggregate ceiling. */
     struct WorldObjectInspectionLimits final {

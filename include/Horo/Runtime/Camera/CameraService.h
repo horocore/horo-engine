@@ -4,6 +4,7 @@
  * @brief View-scoped camera ownership and immutable rendered-frame publication.
  */
 #include "Horo/Foundation/StableIdentity.h"
+#include "Horo/Runtime/Camera/CameraViewContext.h"
 #include "Horo/Runtime/Render/RenderScene.h"
 #include "Horo/Runtime/Scene/RuntimeScene.h"
 
@@ -11,25 +12,8 @@
 #include <optional>
 
 namespace Horo::Runtime {
-    struct CameraViewContextTag;
     struct CameraClaimTag;
-    using CameraViewContextId = Foundation::StableIdentity<CameraViewContextTag>;
     using CameraClaimId = Foundation::StableIdentity<CameraClaimTag>;
-
-    /** @brief Distinct authority domains; editor preview never acquires a game context. */
-    enum class CameraViewDomain : std::uint8_t {
-        Runtime,
-        PlayInEditor,
-        EditorPreview,
-        Count
-    };
-
-    /** @brief Host-admitted one-view transition policy for this camera owner. */
-    enum class CameraTransitionSupport : std::uint8_t {
-        HardCutOnly,
-        SingleViewBlend,
-        Count
-    };
 
     /** @brief Owner-visible outcome of the producer's admitted camera transition. */
     enum class CameraTransitionResolution : std::uint8_t {
@@ -37,22 +21,6 @@ namespace Horo::Runtime {
         HardCutFallback,
         LinearFallback, /**< The producer selected the admitted single-view linear fallback. */
         Count
-    };
-
-    /** @brief Host-issued complete context fence, immutable for the owner's lifetime. */
-    struct CameraViewContext final {
-        CameraViewContextId view;
-        SceneRuntimeId scene;
-        CameraViewDomain domain{CameraViewDomain::Runtime};
-        constexpr auto operator<=>(const CameraViewContext &) const noexcept = default;
-    };
-
-    /** @brief Frontend-owned render-view capacity granted for one exact camera context. */
-    struct CameraCrossFadeAdmission final {
-        CameraViewContext context;     /**< Context whose frontend retains the composition capacity. */
-        std::uint64_t generation{};    /**< Non-zero frontend reservation generation. */
-        std::uint8_t availableViews{}; /**< Concurrent views admitted by that reservation. */
-        constexpr bool operator==(const CameraCrossFadeAdmission &) const noexcept = default;
     };
 
     /** @brief Copied camera values with no mutable scene or backend pointer. */

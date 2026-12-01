@@ -1,5 +1,7 @@
 #include "ScriptModuleContextInternal.h"
 
+#include "Horo/Foundation/JobSystem.h"
+
 #include <algorithm>
 #include <memory>
 

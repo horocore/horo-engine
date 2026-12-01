@@ -2,7 +2,9 @@
 
 /** @file GameplayBuildContracts.h @brief Owned status values for gameplay build and test clients. */
 
-#include "Horo/Foundation/OperationStore.h"
+#include "Horo/Foundation/ErrorCode.h"
+#include "Horo/Foundation/OperationId.h"
+#include "Horo/Foundation/OperationTypes.h"
 
 #include <chrono>
 #include <cstdint>

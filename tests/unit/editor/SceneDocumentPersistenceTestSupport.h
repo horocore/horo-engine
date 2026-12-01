@@ -7,7 +7,6 @@
 
 #include "Horo/Foundation/Platform.h"
 #include "editor/core/document/SceneDocumentPersistence.h"
-#include "editor/core/document/SceneFileWatchService.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -77,6 +76,5 @@ namespace Horo::Editor::PersistenceTestSupport {
     };
 
     [[nodiscard]] SceneDocumentSnapshot AuthoredScene();
-    [[nodiscard]] SceneFileWatchUpdate WaitForWatchUpdate(SceneFileWatchService &watcher);
     void RequireSameSceneObject(const SceneObjectSnapshot &actual, const SceneObjectSnapshot &expected);
 }  // namespace Horo::Editor::PersistenceTestSupport

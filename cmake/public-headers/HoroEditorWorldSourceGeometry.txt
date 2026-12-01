@@ -1,0 +1,2 @@
+Horo/Editor/WorldSourceEdit.h
+Horo/Editor/WorldSourceGeometry.h

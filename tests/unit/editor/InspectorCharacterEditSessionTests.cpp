@@ -1,3 +1,4 @@
+#include "editor/core/project_model/SceneObjectPresentation.h"
 #include "editor/screens/workspace/panels/inspector/edits/InspectorEditSession.h"
 
 #include <array>

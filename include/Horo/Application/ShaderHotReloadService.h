@@ -2,7 +2,7 @@
 /** @file ShaderHotReloadService.h @brief Bounded asynchronous compilation and owner-bound atomic program-set adoption. */
 #include "Horo/Application/ShaderBuildService.h"
 #include "Horo/Foundation/JobSystem.h"
-#include "Horo/Foundation/OperationStore.h"
+#include "Horo/Foundation/OperationId.h"
 #include "Horo/Runtime/Render/ShaderHotReloadTarget.h"
 
 #include <cstddef>
@@ -10,6 +10,10 @@
 #include <memory>
 #include <optional>
 #include <vector>
+
+namespace Horo {
+    class OperationStore;
+}
 
 namespace Horo::Application {
     enum class ShaderHotReloadPolicy : std::uint8_t {

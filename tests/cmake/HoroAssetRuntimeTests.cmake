@@ -1,3 +1,5 @@
+target_sources(HoroAssetCookInputsPublicHeaderConsumer PRIVATE support/AssetSelectedCapturePublicContract.cpp)
+
 add_executable(HoroAssetIdentityTests unit/runtime/assets/AssetIdentityTests.cpp)
 target_link_libraries(HoroAssetIdentityTests PRIVATE HoroEngine::AssetIdentity)
 add_dependencies(HoroAssetIdentityTests HoroAssetIdentityPublicHeaderConsumer)
@@ -10,7 +12,7 @@ horo_register_catch_test(HoroAssetIdAllocationTests LABELS "unit;assets;headless
 
 add_executable(HoroAssetRegistryTests unit/runtime/assets/AssetRegistryTests.cpp)
 target_link_libraries(HoroAssetRegistryTests PRIVATE HoroEngine::AssetCatalog)
-add_dependencies(HoroAssetRegistryTests HoroAssetCatalogPublicHeaderConsumer)
+add_dependencies(HoroAssetRegistryTests HoroAssetCatalogPublicHeaderConsumer HoroAssetRegistrySnapshotPublicHeaderConsumer)
 horo_register_catch_test(HoroAssetRegistryTests LABELS "native")
 
 add_executable(HoroCookCatalogTests unit/runtime/assets/CookCatalogTests.cpp)

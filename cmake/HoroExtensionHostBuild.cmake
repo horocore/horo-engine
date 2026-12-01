@@ -17,7 +17,8 @@ horo_add_isolated_sources(
     extensions/HostTargets.cmake)
 
 horo_verify_isolated_links(HoroExtensions
-    HoroFoundation HoroAssetIdentity HoroAssetCatalog HoroAssetPreviewContract HoroAssetImporterCatalog HoroAssetCookCache
+    HoroFoundation HoroAssetIdentity HoroAssetCatalog HoroAssetRegistrySnapshot HoroAssetPreviewContract HoroAssetImporterCatalog
+    HoroAssetCookCache
     HoroSecureMemory HoroSecurityEnvelope HoroAgentPolicy HoroSecurityCore
     HoroPlatformErrors HoroPlatformDynamicLibrary HoroPlatformProcessContract HoroPlatformFileStorage
     HoroProjectReadFilesApi HoroPlatformProjectReadFiles HoroRootedFileNativeInternal

@@ -13,6 +13,15 @@ target_link_libraries(HoroSceneSourceModel INTERFACE
         HoroEngine::ScenePrimitiveCatalog
 )
 
+add_library(HoroSceneSourceFilesInternal STATIC "${CMAKE_CURRENT_LIST_DIR}/SceneSourceFiles.cpp")
+target_compile_features(HoroSceneSourceFilesInternal PUBLIC cxx_std_20)
+target_link_libraries(HoroSceneSourceFilesInternal PUBLIC HoroEngine::FoundationCore)
+set(_horo_scene_source_files_headers "${CMAKE_CURRENT_BINARY_DIR}/internal/scene-source-files")
+horo_forward_build_header("${CMAKE_CURRENT_LIST_DIR}/SceneSourceFiles.h"
+    "${_horo_scene_source_files_headers}/SceneSourceFiles.h")
+target_include_directories(HoroSceneSourceFilesInternal INTERFACE "$<BUILD_INTERFACE:${_horo_scene_source_files_headers}>")
+horo_verify_isolated_links(HoroSceneSourceFilesInternal HoroFoundationCore)
+
 add_library(HoroSceneSource STATIC
         ${CMAKE_CURRENT_LIST_DIR}/SceneSource.cpp
         ${CMAKE_CURRENT_LIST_DIR}/SceneSourceCommon.cpp
@@ -33,7 +42,8 @@ add_library(HoroEngine::SceneSource ALIAS HoroSceneSource)
 target_compile_features(HoroSceneSource PUBLIC cxx_std_20)
 target_link_libraries(HoroSceneSource
         PUBLIC HoroEngine::SceneSourceModel
-        PRIVATE HoroFoundationJsonInternal nlohmann_json::nlohmann_json HoroJsonEncodingInternal HoroEngine::PrefabAuthoring
+        PRIVATE HoroSceneSourceFilesInternal HoroFoundationJsonInternal nlohmann_json::nlohmann_json
+            HoroJsonEncodingInternal HoroEngine::PrefabAuthoring
 )
 target_include_directories(HoroSceneSource PRIVATE
         $<TARGET_PROPERTY:HoroPhysicsReferenceValidationInternal,INTERFACE_INCLUDE_DIRECTORIES>)
@@ -46,5 +56,5 @@ target_include_directories(HoroSceneSourceCodecInternal INTERFACE
         $<BUILD_INTERFACE:$<TARGET_PROPERTY:HoroPhysicsReferenceValidationInternal,INTERFACE_INCLUDE_DIRECTORIES>>
 )
 target_link_libraries(HoroSceneSourceCodecInternal INTERFACE
-        HoroEngine::SceneSource nlohmann_json::nlohmann_json HoroJsonEncodingInternal
+        HoroEngine::SceneSource HoroSceneSourceFilesInternal nlohmann_json::nlohmann_json HoroJsonEncodingInternal
 )

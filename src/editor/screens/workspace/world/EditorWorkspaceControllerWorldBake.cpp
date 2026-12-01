@@ -1,10 +1,15 @@
 #include "../docking/WorkspacePathText.h"
-#include "Horo/Editor/ProjectMutation.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
+#include "Horo/Editor/PartitionedWorldWorkspace.h"
+#include "Horo/Editor/ProjectMutation.h"
+#include "Horo/Foundation/OperationStore.h"
+#include "Horo/Network/ReplicationMetadataCapture.h"
 #include "editor/gameplay/ProjectGameplayRegistry.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "EditorWorkspaceWorldBakeState.h"
 
 namespace Horo::Editor {
     namespace {
@@ -30,30 +35,33 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::InitializeWorldBake */
     void EditorWorkspaceController::InitializeWorldBake(const EditorWorkspaceDependencies &dependencies) {
-        m_worldBakeOperations = dependencies.worldBake.operations;
+        m_worldBake = std::make_unique<WorldBakeState>();
+        auto &bake = *m_worldBake;
+        bake.operations = dependencies.worldBake.operations;
         if (dependencies.jobs && dependencies.worldBake.operations && dependencies.worldBake.output)
-            m_worldBake = std::make_unique<Application::WorldBakeApplication>(*dependencies.jobs, *dependencies.worldBake.operations,
-                                                                              *dependencies.worldBake.output);
+            bake.application.emplace(*dependencies.jobs, *dependencies.worldBake.operations, *dependencies.worldBake.output);
         if (dependencies.worldBake.project)
-            m_worldBakeProject = *dependencies.worldBake.project;
+            bake.project = *dependencies.worldBake.project;
         else {
             constexpr std::string_view core = "Horo.Editor.WorldBake.Core.v1";
             const auto digest = ComputeSha256(std::as_bytes(std::span{core.data(), core.size()}));
-            m_worldBakeProject.fence = {dependencies.world.documentSessionOwner, 1, digest};
-            m_worldBakeProject.settings = digest;
-            m_worldBakeProject.triggers = dependencies.triggerBinding;
-            m_worldBakeProject.dependencySource = dependencies.worldBake.dependencies;
+            bake.project.fence = {dependencies.world.documentSessionOwner, 1, digest};
+            bake.project.settings = digest;
+            bake.project.triggers = dependencies.triggerBinding;
+            if (dependencies.worldBake.dependencies)
+                bake.project.dependencySource = *dependencies.worldBake.dependencies;
         }
-        m_viewModel->worldBakeAvailable = m_worldBake != nullptr;
+        m_viewModel->worldBakeAvailable = bake.application.has_value();
     }
 
     /** @copydoc EditorWorkspaceController::SetWorldBakeProject */
     Result<void> EditorWorkspaceController::SetWorldBakeProject(Application::WorldBakeProjectCapture capture) {
         if (auto admitted = Application::ValidateWorldBakeProjectCapture(capture); admitted.HasError())
             return admitted;
-        if (capture.fence.project == m_worldBakeProject.fence.project && capture.fence.revision <= m_worldBakeProject.fence.revision)
+        auto &current = m_worldBake->project;
+        if (capture.fence.project == current.fence.project && capture.fence.revision <= current.fence.revision)
             return Result<void>::Failure(MakeError(Application::WorldBakeErrors::Stale));
-        m_worldBakeProject = std::move(capture);
+        current = std::move(capture);
         UpdateWorldBake();
         return Result<void>::Success();
     }
@@ -63,7 +71,7 @@ namespace Horo::Editor {
         const Application::WorldBakeRequest &request) {
         if (!request.sourceAuthority.files && !request.project.dependencySource)
             return Result<std::shared_ptr<const ProjectMutationLease>>::Success({});
-        if (auto existing = m_worldBakeSourceReservation.lock())
+        if (auto existing = m_worldBake->sourceReservation.lock())
             return Result<std::shared_ptr<const ProjectMutationLease>>::Success(std::move(existing));
         if (!m_mutations)
             return Result<std::shared_ptr<const ProjectMutationLease>>::Failure(MakeError(Application::WorldBakeErrors::Dependency));
@@ -71,14 +79,15 @@ namespace Horo::Editor {
         if (lease.HasError())
             return Result<std::shared_ptr<const ProjectMutationLease>>::Failure(lease.ErrorValue());
         auto retained = std::make_shared<const ProjectMutationLease>(std::move(lease).Value());
-        m_worldBakeSourceReservation = retained;
+        m_worldBake->sourceReservation = retained;
         return Result<std::shared_ptr<const ProjectMutationLease>>::Success(std::move(retained));
     }
 
     /** @copydoc EditorWorkspaceController::StartWorldBake */
     Result<OperationId> EditorWorkspaceController::StartWorldBake(const Application::WorldBakeMode mode,
                                                                   const WorldDocumentFence &expected) {
-        if (!m_worldBake)
+        auto &bake = *m_worldBake;
+        if (!bake.application)
             return Result<OperationId>::Failure(MakeError(Application::WorldBakeErrors::Closed));
         const auto &owner = m_partitionedWorld ? *m_partitionedWorld : WorldDocuments();
         const auto current = owner.Snapshot();
@@ -87,7 +96,7 @@ namespace Horo::Editor {
         if (current.Value()->fence != expected)
             return Result<OperationId>::Failure(MakeError(WorldDocumentErrors::Stale));
         const auto registry = m_mutableAssetRegistry ? m_mutableAssetRegistry->Snapshot() : m_assetRegistry;
-        auto project = m_worldBakeProject;
+        auto project = bake.project;
         project.fence.registryRevision = registry.Revision().value;
         if (!m_gameplayRegistry)
             return Result<OperationId>::Failure(MakeError(Application::WorldBakeErrors::Dependency));
@@ -110,34 +119,36 @@ namespace Horo::Editor {
             request.title = m_localization->Get("editor", mode == Application::WorldBakeMode::Bake ? "workspace.world.bake"
                                                                                                    : "workspace.world.validate");
         request.sources = CapturePageSources(*current.Value(), registry, ProjectRoot(), m_viewModel->worldDocumentSource);
-        const auto accepted = m_worldBake->Submit(std::move(request));
+        const auto accepted = bake.application->Submit(std::move(request));
         UpdateWorldBake();
         return accepted;
     }
 
     /** @copydoc EditorWorkspaceController::UpdateWorldBake */
     void EditorWorkspaceController::UpdateWorldBake() {
-        if (!m_worldBake)
+        auto &bake = *m_worldBake;
+        if (!bake.application)
             return;
         const auto current = (m_partitionedWorld ? *m_partitionedWorld : WorldDocuments()).Snapshot();
-        auto project = m_worldBakeProject.fence;
+        auto project = bake.project.fence;
         project.replication =
             m_gameplayRegistry && !m_gameplayRegistry->ReplicationMetadataError() && m_gameplayRegistry->ReplicationMetadata()
                 ? m_gameplayRegistry->ReplicationMetadata()->Fingerprint()
                 : Sha256Digest{};
         project.registryRevision = (m_mutableAssetRegistry ? m_mutableAssetRegistry->Snapshot() : m_assetRegistry).Revision().value;
         const auto lease = current.HasValue() ? current.Value() : PartitionedWorldSnapshotLease{};
-        m_worldBake->Pump(lease, project);
-        m_viewModel->worldBakeOperation = m_worldBake->ActiveOperation();
-        const auto output = m_worldBake->Published();
+        bake.application->Pump(lease, project);
+        m_viewModel->worldBakeOperation = bake.application->ActiveOperation();
+        const auto output = bake.application->Published();
         m_viewModel->worldBakeCurrent = output && lease && output->document == lease->fence && output->project == project;
     }
 
     /** @copydoc EditorWorkspaceController::RequestWorldBakeCancellation */
     Result<void> EditorWorkspaceController::RequestWorldBakeCancellation(const std::optional<OperationId> expected) {
-        if (!m_worldBakeOperations || !expected.has_value() || expected != m_viewModel->worldBakeOperation)
+        auto *const operations = m_worldBake->operations;
+        if (!operations || !expected.has_value() || expected != m_viewModel->worldBakeOperation)
             return Result<void>::Failure(MakeError(Application::WorldBakeErrors::Stale));
-        if (!m_worldBakeOperations->RequestCancel(*expected))
+        if (!operations->RequestCancel(*expected))
             return Result<void>::Failure(MakeError(Application::WorldBakeErrors::Stale));
         return Result<void>::Success();
     }

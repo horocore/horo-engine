@@ -1,6 +1,8 @@
 #include "editor/core/document/PrefabApplyPreparation.h"
 
+#include "Horo/Assets/AssetRegistrySnapshot.h"
 #include "Horo/Prefab/PrefabErrors.h"
+#include "Horo/Prefab/PrefabValueOverrides.h"
 
 #include <algorithm>
 #include <map>

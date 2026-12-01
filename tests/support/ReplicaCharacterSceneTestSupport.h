@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Horo/Assets/AssetProvider.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "RuntimeSceneTestSupport.h"
 
 #include <array>

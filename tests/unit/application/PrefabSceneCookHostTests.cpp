@@ -1,4 +1,5 @@
 #include "../packages/PackageArchiveTestSupport.h"
+#include "Horo/Foundation/OperationStore.h"
 #include "Horo/Foundation/Platform.h"
 #include "Horo/AI/AIErrors.h"
 #include "Horo/Application/DecisionAssetCookHost.h"

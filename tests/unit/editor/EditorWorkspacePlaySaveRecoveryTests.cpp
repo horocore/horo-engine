@@ -1,4 +1,6 @@
 #include "EditorWorkspaceControllerFilesystemTestSupport.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
+#include "editor/core/project_model/SceneObjectPresentation.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "Horo/Foundation/Platform.h"
 #include "Horo/Editor/ProjectMutation.h"

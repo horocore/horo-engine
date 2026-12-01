@@ -1,6 +1,6 @@
 #include "Horo/Cli/CliDispatcher.h"
 #include "Horo/Foundation/JobSystem.h"
-#include "Horo/Foundation/OperationStore.h"
+#include "Horo/Foundation/OperationSnapshot.h"
 
 #include <algorithm>
 #include <cmath>

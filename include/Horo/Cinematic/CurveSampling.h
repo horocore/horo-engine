@@ -5,6 +5,7 @@
  * @brief Validated allocation-free scalar curve interpolation and random-access sampling.
  */
 
+#include "Horo/Cinematic/CinematicTime.h"
 #include "Horo/Foundation/Result.h"
 
 #include <compare>
@@ -13,9 +14,6 @@
 #include <span>
 
 namespace Horo::Cinematic {
-    /** @brief Exact timeline tick used by cooked scalar curves. */
-    using CurveTime = std::int64_t;
-
     /** @brief Interpolation selected by the left key of a segment. */
     enum class CurveInterpolation : std::uint8_t {
         Constant,

@@ -1,5 +1,7 @@
 #include "ViewportPanel.h"
 #include "Horo/Editor/EditorGuiContext.h"
+#include "Horo/Editor/PartitionedWorldWorkspace.h"
+#include "editor/core/project_model/SceneObjectPresentation.h"
 #include "editor/renderer/EditorViewportRenderer.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
@@ -21,6 +23,20 @@
 
 namespace Horo::Editor {
     namespace {
+        /** @brief Borrows only the immutable source data used during the current viewport draw. */
+        WorldSourceViewportTool::View MakeWorldSourceView(const EditorWorkspaceViewModel &view) {
+            const auto &binding = view.worldViewport;
+            std::optional<WorldSourceViewportTool::Document> document;
+            if (binding.snapshot)
+                document = WorldSourceViewportTool::Document{binding.snapshot->fence, binding.snapshot->document.sources};
+            return {.document = document,
+                    .globalOrigin = binding.globalOrigin,
+                    .viewRevision = binding.viewRevision,
+                    .viewportCamera = view.viewportCamera,
+                    .worldSourceError = view.worldSourceError,
+                    .sceneEditMode = view.playState == EditorPlayState::Idle};
+        }
+
         /** @brief Projects only the current-frame values used by pointer interactions. */
         ViewportInteractionView MakeViewportInteractionView(const EditorWorkspaceViewModel &view) {
             std::optional<TransformGizmoTarget> target;
@@ -282,7 +298,8 @@ namespace Horo::Editor {
                                                          .origin = origin,
                                                          .size = {width, height},
                                                          .depthRange = viewportRenderer_->ClipDepthRange(),
-                                                         .gui = context,
+                                                         .fonts = context.theme.fonts,
+                                                         .localization = context.localization,
                                                          .dirty = viewModel.isDirty || viewModel.sceneExternalConflict});
         if (activeContribution_ && (!hasRenderedViewport || width <= 0 || height <= 0)) {
             interaction_.CancelContribution();
@@ -426,15 +443,14 @@ namespace Horo::Editor {
             assetDragActive = active;
             EmitViewportAssetDropIntent(std::move(intent), command);
         }
+        const auto sourceSlot = ResolveViewportStatusRow(layout.origin, {layout.width, layout.height}, viewModel.objects.size(),
+                                                         context.localization);
         const WorldSourceViewportTool::Frame sourceFrame{
             .draw = drawList,
             .origin = layout.origin,
             .size = {layout.width, layout.height},
-            .view = {.worldViewport = viewModel.worldViewport,
-                     .viewportCamera = viewModel.viewportCamera,
-                     .worldSourceError = viewModel.worldSourceError,
-                     .objectCount = viewModel.objects.size(),
-                     .sceneEditMode = viewModel.playState == EditorPlayState::Idle},
+            .view = MakeWorldSourceView(viewModel),
+            .toolbar = {sourceSlot.actionsPosition, sourceSlot.actionsWidth, sourceSlot.height},
             .depth = depthRange,
             .eligible = inputEligible && !interaction_.IsActive() && !assetDragActive};
         std::optional<WorldSourceToolCommand> sourceIntent;

@@ -1,0 +1,5 @@
+add_library(HoroWorldBakeProjectCapture INTERFACE)
+add_library(HoroEngine::WorldBakeProjectCapture ALIAS HoroWorldBakeProjectCapture)
+target_compile_features(HoroWorldBakeProjectCapture INTERFACE cxx_std_20)
+target_link_libraries(HoroWorldBakeProjectCapture INTERFACE
+    HoroEngine::AssetCatalog HoroEngine::Foundation HoroEngine::Prefab HoroEngine::SceneCellSchemas HoroEngine::SceneTriggerBinding)

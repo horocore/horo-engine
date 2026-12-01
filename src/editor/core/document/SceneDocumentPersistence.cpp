@@ -2,15 +2,14 @@
 #include "Horo/Assets/AssetSourcePublication.h"
 
 #include "Horo/Editor/ProjectMutation.h"
-#include "Horo/Foundation/Sha256.h"
 #include "Horo/Foundation/Platform.h"
 #include "Horo/Runtime/Scene/PrimitiveCatalog.h"
 #include "editor/core/document/SceneDocumentPersistenceInternal.h"
+#include "editor/core/document/SceneFileInspection.h"
 
 #include <algorithm>
 #include <chrono>
 #include <format>
-#include <fstream>
 #include <functional>
 #include <initializer_list>
 #include <limits>
@@ -68,7 +67,7 @@ namespace Horo::Editor {
             }
             return Result<ProjectSceneSaveResult>::Success({
                 .status = ProjectSceneSaveStatus::Saved,
-                .fingerprint = Fingerprint(serialized),
+                .fingerprint = FingerprintSceneBytes(serialized),
             });
         }
 
@@ -295,30 +294,8 @@ namespace Horo::Editor {
         ParsedScene parsed = std::move(scene).Value();
         return Result<LoadedProjectScene>::Success(LoadedProjectScene{absoluteScenePath, std::move(parsed.objects),
                                                                       std::move(parsed.prefabInstances), true,
-                                                                      Fingerprint(sceneBytes.Value()), std::move(parsed.childScenes)});
-    }
-
-    /** @copydoc InspectProjectSceneFingerprint */
-    Result<SceneFileFingerprint> InspectProjectSceneFingerprint(const std::filesystem::path &absoluteProjectRoot,
-                                                                const std::filesystem::path &absoluteScenePath) {
-        if (!absoluteProjectRoot.is_absolute() || !absoluteScenePath.is_absolute() ||
-            !IsResolvedContainedBy(absoluteProjectRoot, absoluteScenePath)) {
-            return Result<SceneFileFingerprint>::Failure(
-                PersistenceError(ScenePathInvalid, "Scene fingerprint inspection requires an absolute project-contained path."));
-        }
-
-        if (std::error_code error; !std::filesystem::exists(absoluteScenePath, error)) {
-            if (error) {
-                return Result<SceneFileFingerprint>::Failure(
-                    PersistenceError(SceneReadFailed, "Unable to inspect '" + absoluteScenePath.string() + "'."));
-            }
-            return Result<SceneFileFingerprint>::Success(SceneFileFingerprint{});
-        }
-        auto bytes = ReadBoundedFile(absoluteScenePath, kMaximumSceneBytes);
-        if (bytes.HasError()) {
-            return Result<SceneFileFingerprint>::Failure(bytes.ErrorValue());
-        }
-        return Result<SceneFileFingerprint>::Success(Fingerprint(bytes.Value()));
+                                                                      FingerprintSceneBytes(sceneBytes.Value()),
+                                                                      std::move(parsed.childScenes)});
     }
 
     /** @copydoc SaveProjectScene */

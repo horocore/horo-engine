@@ -1,5 +1,6 @@
 #include "EditorProjectSceneHost.h"
 #include "Horo/Foundation/JobSystem.h"
+#include "Horo/Foundation/OperationStore.h"
 #include "Horo/Physics/PhysicsErrors.h"
 #include "PhysicsStateHostLifecycle.h"
 #include "PhysicsStateWorldTestSupport.h"

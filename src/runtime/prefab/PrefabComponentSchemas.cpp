@@ -1,5 +1,7 @@
 #include "PrefabValueOverridesInternal.h"
 
+#include "Horo/Gameplay/ComponentRegistry.h"
+
 #include <algorithm>
 
 namespace Horo::Prefab::ValueDetail {

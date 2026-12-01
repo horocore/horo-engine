@@ -1,9 +1,22 @@
 #pragma once
 
 /** @file SourceReviewOverlay.h @brief Bounded source-review projection for one exact document publication. */
-#include "Horo/Editor/ProposedChangeSet.h"
+#include "Horo/Editor/SourceDocumentTypes.h"
+#include "Horo/Foundation/Result.h"
+#include "Horo/Foundation/Sha256.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <string>
+#include <vector>
 
 namespace Horo::Editor {
+    namespace Proposals {
+        class ChangeSet;
+        struct WorkspaceEditPlan;
+    }  // namespace Proposals
+
     enum class SourceReviewKind : std::uint8_t {
         Added,
         Removed,

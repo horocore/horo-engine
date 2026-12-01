@@ -1,12 +1,17 @@
 #include "Horo/Scene/PrefabComponentProjection.h"
+#include "Horo/Scene/ScenePrefabProjectionModel.h"
 
 #include "Horo/Editor/NavigationDefinitionDocument.h"
 #include "Horo/Editor/ProjectMutation.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "NavigationSettingsProjectTestSupport.h"
 #include "SceneDocumentTestSupport.h"
+#include "editor/core/prefab/hierarchy/PrefabHierarchyProjection.h"
+#include "editor/core/project_model/SceneObjectPresentation.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/prefab/hierarchy/PrefabHierarchySources.h"
 
 #include <algorithm>
 #include <fstream>

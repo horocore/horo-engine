@@ -1,4 +1,5 @@
 #include "Horo/Runtime/Scene/RuntimeScene.h"
+#include "editor/core/document/SceneDocument.h"
 #include "editor/document/EditorViewportSceneExtractor.h"
 #include "editor/document/RuntimeSceneConversion.h"
 #include "editor/screens/workspace/assets/AssetViewportPlacement.h"

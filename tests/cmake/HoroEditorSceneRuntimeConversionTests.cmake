@@ -1,0 +1,3 @@
+add_executable(HoroEditorSceneRuntimeConversionTests unit/editor/SceneDocumentRuntimeConversionTests.cpp)
+target_link_libraries(HoroEditorSceneRuntimeConversionTests PRIVATE HoroEngine::EditorSceneRuntimeConversion)
+horo_register_catch_test(HoroEditorSceneRuntimeConversionTests LABELS "unit;editor;scene;headless;sonar-coverage")

@@ -1,8 +1,10 @@
 #include "../../docking/WorkspacePathText.h"
 #include "Horo/Editor/EditorWorkspaceEvents.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "editor/document/EditorViewportPicking.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 
@@ -84,10 +86,10 @@ namespace Horo::Editor {
                 break;
             case EditorWorkspaceViewCommand::CommitObjectTransform:
                 if (cmd.transformUpdates.has_value()) {
-                    HandleDocumentCommandResult(m_documentCommands.Execute(SetSceneObjectTransformsCommand{*cmd.transformUpdates}),
+                    HandleDocumentCommandResult(SceneState().commands.Execute(SetSceneObjectTransformsCommand{*cmd.transformUpdates}),
                                                 "Transform objects");
                 } else if (cmd.objectPayload.has_value() && cmd.transformPayload.has_value()) {
-                    HandleDocumentCommandResult(m_documentCommands.Execute(
+                    HandleDocumentCommandResult(SceneState().commands.Execute(
                                                     SetSceneObjectTransformCommand{*cmd.objectPayload, *cmd.transformPayload}),
                                                 "Transform object");
                 }

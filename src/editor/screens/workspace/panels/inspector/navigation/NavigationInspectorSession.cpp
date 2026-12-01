@@ -1,6 +1,7 @@
 #include "NavigationInspectorSession.h"
 
 #include "Horo/Scene/PrefabComponentProjection.h"
+#include "Horo/Scene/ScenePrefabProjectionModel.h"
 #include "editor/core/prefab/hierarchy/PrefabHierarchyProjection.h"
 #include "editor/core/project_model/SceneObjectPresentation.h"
 

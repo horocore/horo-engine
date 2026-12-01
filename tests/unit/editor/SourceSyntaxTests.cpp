@@ -1,6 +1,7 @@
 #include "../../support/OwnedTestDirectory.h"
 #include "Horo/Editor/DesignSystem/DesignTokens.h"
 #include "Horo/Editor/SourceFileOpenService.h"
+#include "Horo/Foundation/JobSystem.h"
 #include "LuaModuleHostApi.h"
 #include "ScriptModuleApiMetadata.h"
 #include "editor/language/HoroScriptSyntax.h"

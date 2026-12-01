@@ -1,6 +1,7 @@
 #include "editor/core/prefab/hierarchy/PrefabHierarchyCommand.h"
 
 #include "Horo/Prefab/PrefabErrors.h"
+#include "editor/core/prefab/hierarchy/PrefabHierarchyProjection.h"
 
 namespace Horo::Editor {
     namespace {

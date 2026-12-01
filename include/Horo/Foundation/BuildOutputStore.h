@@ -1,7 +1,7 @@
 #pragma once
 
 #include "Horo/Foundation/Diagnostics.h"
-#include "Horo/Foundation/OperationStore.h"
+#include "Horo/Foundation/OperationId.h"
 
 /**
  * @file BuildOutputStore.h

@@ -4,6 +4,7 @@
  * @brief SceneSource-owned bounded worker preparation, memoization and stale-completion retirement.
  */
 #include "Horo/Foundation/JobSystem.h"
+#include "Horo/Prefab/PrefabOverrideOperations.h"
 #include "Horo/Scene/SceneRuntimeConversion.h"
 
 namespace Horo::SceneSource {

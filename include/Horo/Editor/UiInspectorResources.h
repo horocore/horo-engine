@@ -2,7 +2,7 @@
 /** @file UiInspectorResources.h
  * @brief Host-composed immutable asset/style evidence used before UI inspector document publication.
  */
-#include "Horo/Assets/AssetRegistry.h"
+#include "Horo/Assets/AssetRegistrySnapshot.h"
 #include "Horo/Editor/UiCanvasEditTypes.h"
 #include "Horo/Runtime/Ui/UiDocument.h"
 

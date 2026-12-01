@@ -3,8 +3,9 @@
 /** @file EditorWorkspaceViewCommandData.h @brief Typed requests emitted by Editor workspace surfaces. */
 
 #include "editor/gameplay/EditorPlayDecisionDebugCommand.h"
+#include "Horo/Assets/AssetRegistryRevision.h"
 #include "Horo/Editor/ActivityBarLayout.h"
-#include "Horo/Editor/AudioComponentPreview.h"
+#include "Horo/Editor/AudioComponentPreviewState.h"
 #include "Horo/Editor/EditorMenuModel.h"
 #include "Horo/Editor/EditorWorkspaceEvents.h"
 #include "Horo/Editor/WorldDocumentTypes.h"
@@ -13,9 +14,10 @@
 #include "Horo/Editor/SourceFileOpenRequest.h"
 #include "Horo/Editor/SourceLanguageRequest.h"
 #include "Horo/Editor/UiCanvasEditTypes.h"
-#include "Horo/Editor/UiInspectorResources.h"
-#include "Horo/Editor/WorkspacePanelHost.h"
+#include "Horo/Editor/WorkspacePanelDropKind.h"
+#include "Horo/Runtime/Scene/CharacterSceneComponents.h"
 #include "Horo/Runtime/Scene/EntityIdentity.h"
+#include "Horo/Runtime/Ui/UiStyle.h"
 #include "editor/core/document/EditorDocumentRevision.h"
 #include "editor/core/document/SceneComponentType.h"
 #include "editor/core/document/SceneObjectEditorState.h"
@@ -31,6 +33,7 @@
 #include "editor/screens/workspace/ai/AiAssetCreationRequests.h"
 #include "editor/screens/workspace/ai/blackboard/BlackboardDocumentIntent.h"
 #include "editor/screens/workspace/ai/decisions/DecisionExternalIntent.h"
+#include "editor/screens/workspace/ai/decisions/DecisionWorkspaceNavigation.h"
 #include "editor/screens/workspace/ai/decisions/graph/DecisionGraphLayoutTypes.h"
 #include "editor/screens/workspace/ai/decisions/panels/DecisionDocumentIntents.h"
 #include "editor/screens/workspace/ai/queries/EnvironmentQueryCreationRequest.h"
@@ -42,7 +45,7 @@
 #include "editor/screens/workspace/gameplay/GameplayBehaviorRequest.h"
 #include "editor/screens/workspace/panels/input_mapping/GyroscopeBindingEditRequest.h"
 #include "panels/viewport/ViewportSceneReviewDecision.h"
-#include "editor/screens/workspace/pcg/PCGWorkspaceTypes.h"
+#include "editor/screens/workspace/pcg/PCGEditorRequest.h"
 #include "editor/screens/workspace/prefab/assets/PrefabCreationIntent.h"
 #include "editor/screens/workspace/prefab/document/PrefabDocumentPresentation.h"
 #include "editor/screens/workspace/source/SourceCodeActionIntent.h"
@@ -255,35 +258,13 @@ namespace Horo::Editor {
 
     struct WorkspacePanelDropTarget {
         std::string targetNodeId;
-        WorkspacePanelHost::DropKind kind = WorkspacePanelHost::DropKind::TabCenter;
+        WorkspacePanelDropKind kind = WorkspacePanelDropKind::TabCenter;
     };
 
     /** @brief Complete stable object-selection replacement requested by a UI adapter. */
     struct ObjectSelectionRequest {
         std::vector<SceneObjectId> objects;
         std::optional<SceneObjectId> primary;
-    };
-
-    struct DecisionDiagnosticKeyRequest final {
-        DecisionGraphDocumentFence fence;
-        AI::BlackboardSchemaId schema;
-        AI::BlackboardKeyId key;
-    };
-
-    /** @brief Exact typed entity navigation issued for the on-screen Decision problem. */
-    struct PlayDecisionNavigationRequest final {
-        std::uint64_t tick{};
-        AI::AgentId agent;
-        Runtime::EntityRef entity;
-    };
-
-    /** @brief Exact runtime report and semantic source target selected from the Game panel. */
-    struct PlayDecisionGraphNavigationRequest final {
-        Runtime::SceneRuntimeId scene;
-        std::uint64_t tick{};
-        AI::AgentId agent;
-        AI::DecisionGraphAssetId graph;
-        AI::DecisionNodeId node;
     };
 
     struct EditorWorkspaceViewCommandData {  // NOSONAR(cpp:S1820) Command payload variant container

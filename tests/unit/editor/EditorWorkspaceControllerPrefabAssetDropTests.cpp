@@ -1,4 +1,5 @@
 #include "PrefabWorkspaceTestSupport.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 

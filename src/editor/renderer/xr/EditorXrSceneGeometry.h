@@ -2,14 +2,19 @@
 /** @file EditorXrSceneGeometry.h
  * @brief Non-installed camera-free canonical geometry handoff from Workspace into the actual Play Scene.
  */
+#include "Horo/Foundation/Result.h"
+#include "Horo/Math/SceneMath.h"
 #include "Horo/Runtime/Render/MotionHistory.h"
 #include "Horo/Runtime/Render/RenderScene.h"
-#include "Horo/Runtime/Scene/RuntimeScene.h"
+#include "Horo/Runtime/Scene/SceneIdentity.h"
 
+#include <cstddef>
 #include <memory>
+#include <span>
 
 namespace Horo::Runtime {
     class PrimitiveMeshCache;
+    class RuntimeSceneView;
 }
 
 namespace Horo::Editor {

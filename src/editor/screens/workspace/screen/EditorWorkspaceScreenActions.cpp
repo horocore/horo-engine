@@ -10,20 +10,23 @@
 #include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/EditorModalHost.h"
 #include "Horo/Editor/EditorServiceRegistry.h"
+#include "Horo/Editor/PartitionedWorldWorkspace.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
+#include "Horo/Editor/SourceDocumentService.h"
 #include "Horo/Foundation/JobSystem.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "Horo/Foundation/Paths.h"
+#include "editor/core/document/SceneDocumentComparison.h"
 #include "editor/modals/gameplay_behavior/GameplayBehaviorFilenameModal.h"
 #include "editor/modals/packages/PackageModal.h"
 #include "editor/modals/play_topology/PlayTopologyModal.h"
 #include "editor/modals/prefab_creation/PrefabCreationModal.h"
 #include "editor/modals/prefab_review/PrefabReviewModals.h"
-#include "editor/modals/save_load/SaveLoadManagerModal.h"
-#include "editor/modals/scene_compare/SceneConflictCompareModal.h"
+#include "editor/modals/save_load/SaveLoadManagerModalFactory.h"
+#include "editor/modals/scene_compare/SceneConflictCompareModalFactory.h"
 #include "editor/modals/world_layer/CreateWorldLayerModal.h"
 #include "editor/screens/workspace/gameplay/GameplayBehaviorDestination.h"
-#include "editor/screens/workspace/prefab/assets/PrefabApplyTransaction.h"
+#include "editor/screens/workspace/prefab/assets/PrefabApplyRecovery.h"
 #include "editor/screens/workspace/prefab/assets/PrefabCreation.h"
 
 #include <algorithm>
@@ -211,7 +214,7 @@ namespace Horo::Editor::WorkspaceScreenDetail {
         if (action != EditorMenuAction::OpenSaveLoadManager)
             return false;
         const auto binding = controller_ ? controller_->PlaySaveBinding() : std::weak_ptr<EditorPlayRuntimeBinding>{};
-        if (const auto opened = modalHost_.OpenRoot(std::make_unique<SaveLoadManagerModal>(context_, binding)); opened.HasError())
+        if (const auto opened = modalHost_.OpenRoot(MakeSaveLoadManagerModal(context_, binding)); opened.HasError())
             LOG_WARN("editor.play.save", "Manager admission failed: %s", opened.ErrorValue().message.c_str());
         return true;
     }
@@ -357,8 +360,24 @@ namespace Horo::Editor::WorkspaceScreenDetail {
             LOG_ERROR("editor.scene_document", "External scene comparison failed: %s", captured.ErrorValue().message.c_str());
             return;
         }
-        Result<void> opened = modalHost_.OpenRoot(
-            std::make_unique<SceneConflictCompareModal>(context_, services_.Get<JobSystem>(), std::move(captured).Value()));
+        std::string displayPath = WorkspacePathText(captured.Value().absoluteScenePath);
+        auto load = [request = std::move(captured).Value()](const CancellationToken &) -> Result<SceneConflictComparisonProjection> {
+            auto loaded = LoadSceneDocumentComparison(request);
+            if (loaded.HasError())
+                return Result<SceneConflictComparisonProjection>::Failure(loaded.ErrorValue());
+
+            auto comparison = std::move(loaded).Value();
+            const bool hasDifferences = comparison.HasDifferences();
+            return Result<SceneConflictComparisonProjection>::Success({
+                .objects = std::move(comparison.objects),
+                .addedOnDisk = comparison.addedOnDisk,
+                .removedFromDisk = comparison.removedFromDisk,
+                .modified = comparison.modified,
+                .hasDifferences = hasDifferences,
+            });
+        };
+        const auto opened = modalHost_.OpenRoot(
+            MakeSceneConflictCompareModal(context_, services_.Get<JobSystem>(), std::move(displayPath), std::move(load)));
         if (opened.HasError()) {
             LOG_WARN("editor.scene_document", "External scene comparison modal could not open: %s", opened.ErrorValue().message.c_str());
         }

@@ -1,4 +1,5 @@
 #include "EditorMicrophoneRecording.h"
+#include "Horo/Assets/AssetRegistry.h"
 
 #include "Horo/Audio/AudioErrors.h"
 #include "Horo/Platform/SecureRandom.h"

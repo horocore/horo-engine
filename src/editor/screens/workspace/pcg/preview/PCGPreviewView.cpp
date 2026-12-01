@@ -1,11 +1,15 @@
 #include "editor/screens/workspace/pcg/preview/PCGPreviewView.h"
 
+#include "Horo/Editor/EditorTheme.h"
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "Horo/Editor/PCGPreviewOverlay.h"
+#include "Horo/Editor/PCGPreviewSnapshot.h"
+#include "Horo/Math/SceneMath.h"
 
 #include <algorithm>
 #include <cmath>
+#include <imgui.h>
 
 namespace Horo::Editor {
     namespace {

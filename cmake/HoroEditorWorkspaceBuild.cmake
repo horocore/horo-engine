@@ -8,11 +8,12 @@ horo_add_isolated_sources(
     editor/core/workspace/DockRoutingTargets.cmake)
 
 set(_horo_workspace_targets
-    HoroEditorDataBus HoroEditorSelectionStateInternal HoroEditorViewportStateInternal HoroEditorWorkspaceLayout
+    HoroEditorDataBus HoroEditorSelectionStateInternal HoroEditorViewportStateInternal
+    HoroEditorWorkspaceLayoutModel HoroEditorWorkspaceLayout
     HoroEditorWorkspaceDockRoutingInternal)
 foreach(target IN LISTS _horo_workspace_targets)
     set(workspace_services)
-    if(target STREQUAL "HoroEditorWorkspaceLayout" OR target STREQUAL "HoroEditorWorkspaceDockRoutingInternal")
+    if(target STREQUAL "HoroEditorWorkspaceLayout")
         list(APPEND workspace_services HoroFoundation)
     endif()
     horo_verify_isolated_links("${target}"

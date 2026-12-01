@@ -3,3 +3,9 @@ target_include_directories(HoroEditorEnvironmentQueryAuthoringTests PRIVATE "${C
 target_link_libraries(HoroEditorEnvironmentQueryAuthoringTests PRIVATE HoroEditorEnvironmentQueryAuthoringInternal
     HoroEngine::EditorDocumentRecoveryRecord HoroEngine::EditorTheme HoroEngine::EditorLocalization)
 horo_register_catch_test(HoroEditorEnvironmentQueryAuthoringTests LABELS "unit;editor;ai;eqs;headless;native;sonar-coverage")
+
+add_executable(HoroEditorEnvironmentQueryWorkspaceSourceTests unit/editor/EnvironmentQueryWorkspaceSourceTests.cpp)
+target_include_directories(HoroEditorEnvironmentQueryWorkspaceSourceTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
+target_link_libraries(HoroEditorEnvironmentQueryWorkspaceSourceTests PRIVATE HoroEditorEnvironmentQuerySourceInternal
+    HoroEngine::AI HoroEngine::AssetCookInputs HoroEngine::AssetCatalog HoroEngine::WorkspaceCommandContracts)
+horo_register_catch_test(HoroEditorEnvironmentQueryWorkspaceSourceTests LABELS "unit;editor;ai;eqs;headless;native;sonar-coverage")

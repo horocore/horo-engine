@@ -7,7 +7,7 @@
 
 #include "Horo/Foundation/CancellationToken.h"
 #include "Horo/Foundation/JobSystem.h"
-#include "Horo/Foundation/OperationStore.h"
+#include "Horo/Foundation/OperationId.h"
 #include "Horo/Foundation/Result.h"
 
 #include <atomic>
@@ -18,6 +18,10 @@
 #include <optional>
 #include <string>
 #include <vector>
+
+namespace Horo {
+    class OperationStore;
+}
 
 namespace Horo::Navigation {
     struct NavigationBakeJobSnapshot;

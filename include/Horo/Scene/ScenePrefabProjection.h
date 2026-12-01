@@ -6,11 +6,8 @@
 #include "Horo/Foundation/CancellationToken.h"
 #include "Horo/Foundation/Result.h"
 #include "Horo/Foundation/Sha256.h"
-#include "Horo/Prefab/PrefabDebugSnapshot.h"
 #include "Horo/Prefab/PrefabExpansionCache.h"
 #include "Horo/Prefab/PrefabSourceResolver.h"
-#include "Horo/Prefab/PrefabValueOverrides.h"
-#include "Horo/Prefab/PrefabValueSnapshot.h"
 #include "Horo/Scene/ScenePrefabProjectionModel.h"
 #include "Horo/Scene/SceneSource.h"
 

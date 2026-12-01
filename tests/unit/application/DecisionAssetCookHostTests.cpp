@@ -1,4 +1,5 @@
 #include "DecisionGraphCompilerTestSupport.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Foundation/Platform.h"
 #include "Horo/AI/EnvironmentQuerySourceCodec.h"
 #include "Horo/Application/BlackboardUsageReview.h"

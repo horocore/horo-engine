@@ -1,4 +1,5 @@
 #include "../../../apps/HoroEditor/app/EditorLocalAgentPatch.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "../../../apps/HoroEditor/app/EditorLocalAgentPatchCheckpoint.h"
 #include "../../support/SourceReviewTestWorkspace.h"
 #include "Horo/Application/GameplayBuildService.h"
@@ -339,7 +340,7 @@ namespace {
         REQUIRE(process.WaitForInvocation());
         REQUIRE(workspace.ReadSourceReviewStatus().validation == Validation::Building);
         EditorWorkspaceViewCommandData undo;
-        REQUIRE(QueueSourceReviewUndo(workspace.SourceReviews(), fixture.lifetime.Token(), undo));
+        REQUIRE(workspace.QueueSourceReviewUndo(fixture.lifetime.Token(), undo));
         workspace.ProcessCommand(undo);
         REQUIRE(workspace.ReadSourceReviewStatus().feedback == SourceTransactionFeedback::Preparing);
         REQUIRE(process.CancellationRequested());

@@ -1,0 +1,15 @@
+add_library(HoroEditorSceneRuntimeConversion STATIC editor/document/RuntimeSceneConversion.cpp)
+add_library(HoroEngine::EditorSceneRuntimeConversion ALIAS HoroEditorSceneRuntimeConversion)
+target_compile_features(HoroEditorSceneRuntimeConversion PUBLIC cxx_std_20)
+target_link_libraries(HoroEditorSceneRuntimeConversion PUBLIC HoroEditorSceneDocumentSnapshotInternal HoroEngine::SceneRuntimeConversion)
+set(_horo_editor_scene_conversion_headers "${CMAKE_CURRENT_BINARY_DIR}/internal/editor-scene-conversion")
+horo_forward_build_header("${CMAKE_CURRENT_LIST_DIR}/RuntimeSceneConversion.h"
+    "${_horo_editor_scene_conversion_headers}/editor/document/RuntimeSceneConversion.h")
+target_include_directories(HoroEditorSceneRuntimeConversion PUBLIC "$<BUILD_INTERFACE:${_horo_editor_scene_conversion_headers}>")
+
+horo_collect_linked_targets(_horo_editor_scene_conversion_dependencies HoroEditorSceneRuntimeConversion)
+foreach(forbidden HoroEditorSceneDocument HoroEditorSceneEditPreparation HoroEditorRenderExtraction HoroRuntimeSceneCore HoroGui)
+    if(forbidden IN_LIST _horo_editor_scene_conversion_dependencies)
+        message(FATAL_ERROR "Editor scene conversion reaches ${forbidden}. Use the detached snapshot and runtime definition.")
+    endif()
+endforeach()

@@ -2,6 +2,7 @@
 
 #include "ConsoleText.h"
 #include "Horo/Debug/ConsoleVariableSet.h"
+#include "Horo/Foundation/OperationStore.h"
 #include "Horo/Foundation/Utf8.h"
 
 #include <algorithm>

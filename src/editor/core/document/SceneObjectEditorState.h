@@ -2,10 +2,15 @@
 
 /** @file SceneObjectEditorState.h @brief Visibility and lock resolution over detached authored objects. */
 
-#include "Horo/Scene/SceneSourceModel.h"
+#include "Horo/Scene/SceneObjectEditorState.h"
+#include "Horo/Scene/SceneObjectId.h"
 
 #include <optional>
 #include <span>
+
+namespace Horo::SceneSource {
+    struct SceneObjectSnapshot;
+}
 
 namespace Horo::Editor {
     using SceneObjectEditorState = SceneSource::SceneObjectEditorState;

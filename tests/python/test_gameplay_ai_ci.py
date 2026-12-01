@@ -1,7 +1,7 @@
 """Build, discovery, public ownership and exact SDK identity of the AI capability boundary."""
 from __future__ import annotations
 
-from test_ci_workflow_grouping import ROOT, targets
+from test_ci_workflow_grouping import ROOT, public_header_declarations, targets
 
 
 def test_gameplay_ai_native_script_and_consumer_windows_closure() -> None:
@@ -17,13 +17,14 @@ def test_gameplay_ai_native_script_and_consumer_windows_closure() -> None:
     assert "add_test(NAME HoroGameplayAiContractConsumer" in source
     for filename in ("GameplayAiCapabilityTests.cpp", "GameplayAiScriptTests.cpp", "GameplayAiHostTests.cpp"):
         assert f"unit/gameplay/{filename}" in source
-    ownership = (ROOT / "cmake/HoroPublicHeaderOwnership.cmake").read_text(encoding="utf-8")
-    for header in ("Horo/AI/AICapabilityDescriptors.h", "Horo/AI/AIRuntimeCapability.h",
-                   "Horo/Gameplay/GameplayAiContext.h", "Horo/Gameplay/GameplayAiScriptBridge.h"):
-        assert ownership.count(header) == 1
-    for target in ("HoroGameplayAiIntegration", "HoroGameplayAiScriptBridge"):
-        assert ownership.index(f"horo_configure_target_header_boundary({target} PUBLIC_HEADERS") < ownership.index(
-            "horo_verify_public_header_inventory()")
+    ownership = public_header_declarations()
+    for owner, header in (
+        ("HoroAI", "Horo/AI/AICapabilityDescriptors.h"),
+        ("HoroAISceneIntegration", "Horo/AI/AIRuntimeCapability.h"),
+        ("HoroGameplayAiIntegration", "Horo/Gameplay/GameplayAiContext.h"),
+        ("HoroGameplayAiScriptBridge", "Horo/Gameplay/GameplayAiScriptBridge.h"),
+    ):
+        assert [target for target, paths in ownership.items() for path in paths if path == header] == [owner]
 
 
 def test_gameplay_ai_dependency_policy_matches_only_the_real_downstream_edges() -> None:
@@ -32,7 +33,7 @@ def test_gameplay_ai_dependency_policy_matches_only_the_real_downstream_edges() 
     assert ai == ["DEPENDENCIES", "HoroGameplayApi", "HoroAISceneIntegration", "HoroGameplayAnimationApi"]
     assert "TARGET HoroGameplayAiScriptBridge DEPENDENCIES HoroGameplayAiIntegration HoroExtensions)" in policy
     host = policy.split("TARGET HoroGameplayModuleHost", 1)[1].split(")", 1)[0].split()
-    assert host == ["DEPENDENCIES", "HoroGameplayRuntime", "HoroPlatform",
+    assert host == ["DEPENDENCIES", "HoroGameplayArtifactValidationInternal", "HoroGameplayRuntime", "HoroPlatform",
                     "HoroGameplayPhysicsIntegration", "HoroGameplayCharacterIntegration",
                     "HoroGameplayNavigationIntegration", "HoroGameplayAiIntegration", "HoroRuntimeUi",
                     "HoroGameplayAnimationApi"]

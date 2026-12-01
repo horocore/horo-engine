@@ -2,6 +2,7 @@
 
 #include "editor/core/document/SceneDocumentValidation.h"
 #include "editor/core/project_model/SceneLightValidation.h"
+#include "editor/core/project_model/SceneObjectPresentation.h"
 
 #include <algorithm>
 #include <cmath>

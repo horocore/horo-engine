@@ -1,5 +1,7 @@
 #include "Horo/Prefab/PrefabErrors.h"
+#include "Horo/Scene/ScenePrefabProjectionModel.h"
 #include "editor/core/prefab/hierarchy/PrefabHierarchyCommand.h"
+#include "editor/core/prefab/hierarchy/PrefabHierarchyProjection.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <memory>

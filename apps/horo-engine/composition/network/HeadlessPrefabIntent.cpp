@@ -1,6 +1,7 @@
 #include "HeadlessPrefabIntent.h"
 
 #include "Horo/Prefab/PrefabErrors.h"
+#include "Horo/Prefab/PrefabOverrideOperations.h"
 #include "Horo/Runtime/Save/SaveCanonicalCodec.h"
 
 #include <algorithm>

@@ -13,7 +13,7 @@
 #include "Horo/Assets/AssetId.h"
 #include "Horo/Foundation/Sha256.h"
 #include "Horo/Gameplay/BehaviorTypes.h"
-#include "Horo/Gameplay/ComponentRegistry.h"
+#include "Horo/Gameplay/SerializedComponent.h"
 #include "Horo/Math/SceneMath.h"
 #include "Horo/Prefab/PrefabIdentity.h"
 #include "Horo/Prefab/PrefabValueOverrideTypes.h"
@@ -23,6 +23,7 @@
 #include "Horo/Runtime/Scene/PrimitiveMeshDescriptor.h"
 #include "Horo/Runtime/Scene/SceneComponents.h"
 #include "Horo/Runtime/Scene/SceneIdentity.h"
+#include "Horo/Scene/SceneObjectEditorState.h"
 #include "Horo/Scene/SceneObjectId.h"
 
 #include <optional>
@@ -36,14 +37,6 @@ namespace Horo::SceneSource {
         Assets::AssetId asset;
         Runtime::SceneInstanceMode mode{Runtime::SceneInstanceMode::Activated};
         [[nodiscard]] bool operator==(const SceneChildReference &) const noexcept = default;
-    };
-
-    /** @brief Persisted editor-only visibility and interaction state for one authored object. */
-    struct SceneObjectEditorState {
-        bool visible{true}; /**< Local editor viewport visibility; runtime activation is unaffected. */
-        bool locked{false}; /**< Local editor mutation lock; selection remains available for unlocking. */
-
-        [[nodiscard]] constexpr bool operator==(const SceneObjectEditorState &) const noexcept = default;
     };
 
     /** @brief Typed authored component values attached to one scene object. */

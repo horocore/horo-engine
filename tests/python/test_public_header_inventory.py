@@ -8,7 +8,8 @@ import pytest
 
 
 @pytest.mark.skipif(not shutil.which("cmake") or not shutil.which("ninja"), reason="CMake and Ninja are required")
-def test_public_header_ownership_and_migration(tmp_path):
+@pytest.mark.parametrize("isolated_module", ("OFF", "Qualification"), ids=("product", "direct-qualification"))
+def test_public_header_ownership_and_migration(tmp_path, isolated_module):
     cmake = shutil.which("cmake")
     module = Path(__file__).resolve().parents[2] / "cmake/HoroTargetBoundaries.cmake"
     source = tmp_path / "source"
@@ -22,6 +23,7 @@ def test_public_header_ownership_and_migration(tmp_path):
         'cmake_minimum_required(VERSION 3.25)\n'
         'project(HeaderOwnership NONE)\n'
         'set(CMAKE_INSTALL_LIBDIR lib)\n'
+        f'set(HORO_ISOLATED_BUILD_MODULE {isolated_module})\n'
         f'include("{module.as_posix()}")\n'
         'add_library(Original INTERFACE)\n'
         'add_library(Replacement INTERFACE)\n'
@@ -75,6 +77,164 @@ def test_public_header_ownership_and_migration(tmp_path):
     )
     assert verification.returncode != 0
     assert "Horo/Feature/Unowned.hxx" in verification.stdout + verification.stderr
+
+
+def _configure_inventory(source, build, generator, *, check=True):
+    return subprocess.run(
+        ["cmake", "-S", str(source), "-B", str(build), "-G", generator],
+        check=check,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+
+
+def _build_inventory(build, *targets, check=True):
+    return subprocess.run(
+        ["ninja", "-C", str(build), "-j1", *targets],
+        check=check,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+
+
+@pytest.fixture(params=("Ninja", "Ninja Multi-Config"))
+def isolated_inventory(tmp_path, request):
+    if not shutil.which("cmake") or not shutil.which("ninja"):
+        pytest.skip("CMake and Ninja are required")
+
+    module = Path(__file__).resolve().parents[2] / "cmake/HoroTargetBoundaries.cmake"
+    source = tmp_path / "source tree"
+    build = tmp_path / "build tree"
+    headers = source / "include/Horo/Feature"
+    headers.mkdir(parents=True)
+    for name in ("Active.h", "Inactive.hh"):
+        (headers / name).write_text("#pragma once\n", encoding="utf-8")
+    (source / "active-headers.txt").write_text("Horo/Feature/Active.h\n", encoding="utf-8")
+    (source / "inactive-headers.txt").write_text("Horo/Feature/Inactive.hh\n", encoding="utf-8")
+    (source / "owners.cmake").write_text(
+        'horo_configure_target_header_boundary_from_manifest(Active "${CMAKE_CURRENT_LIST_DIR}/active-headers.txt")\n'
+        'horo_configure_target_header_boundary_from_manifest(Inactive "${CMAKE_CURRENT_LIST_DIR}/inactive-headers.txt")\n'
+        "horo_verify_public_header_inventory()\n",
+        encoding="utf-8",
+    )
+    (source / "CMakeLists.txt").write_text(
+        "cmake_minimum_required(VERSION 3.25)\n"
+        "project(IsolatedHeaderOwnership NONE)\n"
+        "set(CMAKE_INSTALL_LIBDIR lib)\n"
+        "set(HORO_ISOLATED_BUILD_MODULE TestProfile)\n"
+        f'include("{module.as_posix()}")\n'
+        'file(APPEND "${CMAKE_CURRENT_BINARY_DIR}/configure-count.txt" "configured\\n")\n'
+        'set(product "${CMAKE_CURRENT_BINARY_DIR}/product.txt")\n'
+        'add_custom_command(OUTPUT "${product}" COMMAND "${CMAKE_COMMAND}" -E touch "${product}" VERBATIM)\n'
+        'add_library(Active INTERFACE "${product}")\n'
+        'set(registry "${CMAKE_CURRENT_SOURCE_DIR}/owners.cmake")\n'
+        'horo_add_public_header_inventory_check("${registry}")\n'
+        'include("${registry}")\n',
+        encoding="utf-8",
+    )
+    _configure_inventory(source, build, request.param)
+    _build_inventory(build, "Active")
+    return source, build, request.param
+
+
+def test_isolated_profile_regenerates_only_for_active_header_membership(isolated_inventory):
+    source, build, _ = isolated_inventory
+    header_dir = source / "include/Horo/Feature"
+    configure_count = build / "configure-count.txt"
+    staged = build / "target-includes/Active/public"
+    membership = staged.parent / "public-headers.txt"
+    original = staged / "Horo/Feature/Active.h"
+    product = build / "product.txt"
+    active_manifest = source / "active-headers.txt"
+    inactive_manifest = source / "inactive-headers.txt"
+    original_mtime = original.stat().st_mtime_ns
+    membership_mtime = membership.stat().st_mtime_ns
+    product_mtime = product.stat().st_mtime_ns
+
+    (header_dir / "Unrelated.inl").write_text("#pragma once\n", encoding="utf-8")
+    (header_dir / "Reference.html").write_text("Non-header file.\n", encoding="utf-8")
+    inactive_manifest.write_text("Horo/Feature/Inactive.hh\nHoro/Feature/Unrelated.inl\n", encoding="utf-8")
+    for _ in range(2):
+        subprocess.run(["cmake", "--build", str(build), "--parallel", "1"],
+                       check=True, capture_output=True, timeout=30)
+        _build_inventory(build, "build.ninja")
+    assert configure_count.read_text(encoding="utf-8").splitlines() == ["configured"]
+    assert original.stat().st_mtime_ns == original_mtime
+    assert membership.stat().st_mtime_ns == membership_mtime
+    assert product.stat().st_mtime_ns == product_mtime
+    assert not (build / "target-includes/Inactive/public").exists()
+
+    active_header = "Horo/Feature/Additional.tpp"
+    additional = header_dir / "Additional.tpp"
+    additional.write_text("#pragma once\n", encoding="utf-8")
+    active_manifest.write_text(f"Horo/Feature/Active.h\n{active_header}\n", encoding="utf-8")
+    _build_inventory(build, "Active")
+    assert configure_count.read_text(encoding="utf-8").splitlines() == ["configured"] * 2
+    assert (staged / active_header).is_file()
+    assert membership.read_text(encoding="utf-8").splitlines() == ["Horo/Feature/Active.h", active_header]
+    assert original.stat().st_mtime_ns == original_mtime
+
+    active_manifest.write_text("Horo/Feature/Active.h\n", encoding="utf-8")
+    additional.unlink()
+    _build_inventory(build, "build.ninja")
+    assert configure_count.read_text(encoding="utf-8").splitlines() == ["configured"] * 3
+    assert not (staged / active_header).exists()
+    assert membership.read_text(encoding="utf-8").splitlines() == ["Horo/Feature/Active.h"]
+    assert original.stat().st_mtime_ns == original_mtime
+
+
+@pytest.mark.parametrize(
+    ("header", "register", "present", "diagnostic"),
+    [
+        ("Horo/NewDirectory/Unowned.hxx", False, True, "Unowned headers"),
+        ("Horo/Feature/Inactive.hh", False, False, "does not exist"),
+        ("Horo/Feature/Active.h", True, True, "owned by both"),
+        ("Horo/Feature/Reference.html", True, True, "supported header extension"),
+    ],
+    ids=("unowned", "missing", "duplicate", "unsupported"),
+)
+def test_isolated_profile_rejects_invalid_inventory_until_repaired(
+    isolated_inventory, header, register, present, diagnostic
+):
+    source, build, generator = isolated_inventory
+    path = source / "include" / header
+    old_contents = path.read_text(encoding="utf-8") if path.is_file() else None
+    inactive_manifest = source / "inactive-headers.txt"
+    original_manifest = inactive_manifest.read_text(encoding="utf-8")
+    if present and old_contents is None:
+        path.parent.mkdir(exist_ok=True)
+        path.write_text("#pragma once\n", encoding="utf-8")
+    if not present:
+        path.unlink()
+    if register:
+        inactive_manifest.write_text(f"{original_manifest}{header}\n", encoding="utf-8")
+
+    product = build / "product.txt"
+    product.unlink()
+    for result in (
+        _build_inventory(build, "Active", check=False),
+        _build_inventory(build, "build.ninja", check=False),
+        _configure_inventory(source, build.with_name("fresh build"), generator, check=False),
+    ):
+        output = " ".join((result.stdout + result.stderr).split())
+        assert result.returncode != 0, output
+        assert header in output
+        assert diagnostic in output
+    assert not product.exists()
+    configure_count = build / "configure-count.txt"
+    assert configure_count.read_text(encoding="utf-8").splitlines() == ["configured"]
+
+    if not present:
+        path.write_text(old_contents, encoding="utf-8")
+    if present and old_contents is None:
+        path.unlink()
+    if register:
+        inactive_manifest.write_text(original_manifest, encoding="utf-8")
+    _build_inventory(build, "Active")
+    assert product.is_file()
+    assert configure_count.read_text(encoding="utf-8").splitlines() == ["configured"]
 
 
 @pytest.mark.skipif(not shutil.which("cmake") or not shutil.which("ninja"), reason="CMake and Ninja are required")

@@ -1,0 +1,5 @@
+add_library(HoroNavigationBakeSourceModel INTERFACE)
+add_library(HoroEngine::NavigationBakeSourceModel ALIAS HoroNavigationBakeSourceModel)
+target_compile_features(HoroNavigationBakeSourceModel INTERFACE cxx_std_20)
+target_link_libraries(HoroNavigationBakeSourceModel INTERFACE
+    HoroEngine::AssetIdentity HoroEngine::Foundation HoroEngine::SceneSourceModel)

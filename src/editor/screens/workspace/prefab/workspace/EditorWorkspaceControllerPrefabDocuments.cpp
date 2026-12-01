@@ -1,11 +1,15 @@
-#include "Horo/Editor/SourceDocumentService.h"
+#include "Horo/Editor/SourceFileOpenService.h"
 #include "Horo/Editor/DocumentRecoveryService.h"
+#include "Horo/Assets/AssetRegistrySnapshot.h"
 #include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/Prefab/PrefabErrors.h"
+#include "Horo/Foundation/JobSystem.h"
 #include "editor/document/EditorViewportSceneExtractor.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/prefab/workspace/EditorWorkspacePrefabHierarchyState.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/prefab/assets/PrefabApplyTransaction.h"
 
 #include <algorithm>
 #include <array>
@@ -64,7 +68,7 @@ namespace Horo::Editor {
             fail(MakeError(Prefab::PrefabErrors::DependencyUnavailable));
             return;
         }
-        auto session = PrefabDocumentSession::Open(m_sourceOpenService.ProjectRoot(), result.location.absolutePath, asset->id,
+        auto session = PrefabDocumentSession::Open(ValidatedDocumentProjectRoot(), result.location.absolutePath, asset->id,
                                                    opened.identity, m_workspaceSession, limits.Value());
         if (session.HasError()) {
             fail(session.ErrorValue());
@@ -113,7 +117,7 @@ namespace Horo::Editor {
         m_viewModel->prefabRecovery.reset();
         if (!m_mutations || !m_durableFiles)
             return;
-        DocumentRecoveryService recovery(m_sourceOpenService.ProjectRoot(), *m_mutations, *m_durableFiles);
+        DocumentRecoveryService recovery(ValidatedDocumentProjectRoot(), *m_mutations, *m_durableFiles);
         auto candidate = recovery.Inspect(snapshot.source->Data().assetId, snapshot.identity.key);
         if (candidate.HasError())
             m_viewModel->prefabDocumentError = candidate.ErrorValue();
@@ -404,13 +408,13 @@ namespace Horo::Editor {
         });
         if (published != m_viewModel->prefabDocuments.end())
             *published = snapshot;
-        if (snapshot.externalConflict && m_prefabSources) {
+        if (snapshot.externalConflict && m_prefabHierarchy->sources) {
             const auto asset = snapshot.source->Data().assetId;
-            const auto sources = m_prefabSources->resolver.Sources();
+            const auto sources = m_prefabHierarchy->sources->resolver.Sources();
             if (std::ranges::any_of(sources, [asset](const auto &entry) {
                 return entry.document.Data().assetId == asset;
             })) {
-                m_prefabSources.reset();
+                m_prefabHierarchy->sources.reset();
                 m_viewModel->prefabHierarchyUnavailable = true;
                 m_viewModel->prefabHierarchyError = MakeError(Prefab::PrefabErrors::ResolutionStale);
             }

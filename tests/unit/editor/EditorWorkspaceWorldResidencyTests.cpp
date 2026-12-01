@@ -1,5 +1,7 @@
 #include "OwnedTestDirectory.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "PartitionedWorldResidencyTestSupport.h"
+#include "editor/project_model/EditorWorldSelection.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 
 namespace Horo::Editor::WorldResidencyTests {

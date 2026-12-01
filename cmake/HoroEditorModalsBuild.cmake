@@ -16,22 +16,27 @@ horo_add_isolated_sources(
     cmake/FoundationJsonTargets.cmake
     cmake/AssetIdentityTargets.cmake
     cmake/SceneIdentityTargets.cmake
-    cmake/SequenceTargets.cmake
     cmake/InputPresentationTargets.cmake
     cmake/InputTargets.cmake
     cmake/EditorWidgetContracts.cmake
+    runtime/save/ApiTargets.cmake
+    runtime/save/ProjectionTargets.cmake
     application/project/VersionTargets.cmake
     application/release/VerificationTargets.cmake
     editor/core/workspace/CommandContractTargets.cmake
     editor/core/workspace/DataBusTargets.cmake
     editor/core/workspace/PresentationTargets.cmake
-    editor/core/source_document/Targets.cmake
+    editor/core/source_document/SnapshotTargets.cmake
     editor/localization/Targets.cmake
     editor/widgets/DesignSystemTargets.cmake
     editor/ServiceErrorsTargets.cmake
+    editor/gameplay/SaveBindingTargets.cmake
+    editor/core/document/ComparisonValueTargets.cmake
     editor/modals/Targets.cmake
     editor/modals/gameplay_behavior/PresentationTargets.cmake
     editor/modals/source_document/PresentationTargets.cmake
+    editor/modals/save_load/PresentationTargets.cmake
+    editor/modals/scene_compare/PresentationTargets.cmake
     editor/screens/workspace/prefab/CreationIntentTargets.cmake
     editor/modals/prefab_creation/Targets.cmake
     editor/screens/workspace/prefab/ReviewContractTargets.cmake

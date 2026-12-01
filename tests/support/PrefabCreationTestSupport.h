@@ -4,6 +4,7 @@
  */
 
 #include "../unit/editor/PrefabHierarchyTestSupport.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Scene/SceneSource.h"

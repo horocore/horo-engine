@@ -12,6 +12,7 @@
 #include "Horo/Assets/AssetCookOutput.h"
 #include "Horo/Foundation/CancellationToken.h"
 #include "Horo/Foundation/JobSystem.h"
+#include "Horo/Foundation/OperationStore.h"
 #include "Horo/Foundation/Sha256.h"
 
 #include <algorithm>

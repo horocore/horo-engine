@@ -9,12 +9,11 @@
 #include "Horo/Assets/AssetCookCache.h"
 #include "Horo/Assets/AssetCookInputSnapshot.h"
 #include "Horo/Assets/AssetCookOutput.h"
-#include "Horo/Assets/AssetRegistry.h"
+#include "Horo/Assets/AssetRegistrySnapshot.h"
 #include "Horo/Assets/CookCatalog.h"
 #include "Horo/Foundation/BuildOutputStore.h"
 #include "Horo/Foundation/CancellationToken.h"
-#include "Horo/Foundation/JobSystem.h"
-#include "Horo/Foundation/OperationStore.h"
+#include "Horo/Foundation/OperationId.h"
 #include "Horo/Foundation/Result.h"
 
 #include <filesystem>
@@ -24,6 +23,11 @@
 #include <string>
 #include <string_view>
 #include <vector>
+
+namespace Horo {
+    class JobSystem;
+    class OperationStore;
+}
 
 namespace Horo::Assets {
     namespace CookErrors {
@@ -89,16 +93,6 @@ namespace Horo::Assets {
         std::shared_ptr<const AssetCookDependentPhase> dependentPhase; /**< Optional bounded generic extension; requires pinnedInputs.
                                                                       Does not select prefab roots, templates or providers. */
         AssetCookProgressSink progress; /**< Borrowed same-operation progress, excluded from cook identity. */
-    };
-
-    /**
-     * @brief Aggregate result of one cook operation.
-     */
-    struct AssetCookReport {
-        AssetCookGeneration generation; /**< Published generation. */
-        std::size_t totalAssets{};      /**< Total assets in the registry snapshot. */
-        std::size_t cookedAssets{};     /**< Assets cooked on this run (misses). */
-        std::size_t cacheHits{};        /**< Assets served from cache. */
     };
 
     namespace Detail {

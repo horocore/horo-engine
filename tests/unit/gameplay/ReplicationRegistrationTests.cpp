@@ -1,3 +1,4 @@
+#include "Horo/Gameplay/Component.h"
 #include "Horo/Gameplay/GameplayErrors.h"
 #include "Horo/Gameplay/ReplicationRegistration.h"
 #include "Horo/Network/NetworkErrors.h"

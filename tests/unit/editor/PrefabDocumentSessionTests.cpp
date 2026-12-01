@@ -1,4 +1,5 @@
 #include "../../support/NativePublicationFiles.h"
+#include "EditorPlaySceneHost.h"
 #include "Horo/Editor/DocumentRecoveryService.h"
 #include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/Editor/ProjectMutation.h"

@@ -51,7 +51,6 @@ target_link_libraries(HoroEditorServices INTERFACE
     HoroEditorPresentationContracts
     HoroEditorPlayXrHostInterface
     HoroEngine::ProjectReadFilesApi
-    HoroEngine::WorldBakeApplication
     HoroPrefabHierarchyInternal
     HoroPrefabDocumentSessionInternal
     HoroEditorPrefabCreationInternal

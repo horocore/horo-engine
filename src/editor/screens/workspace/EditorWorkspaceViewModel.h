@@ -3,27 +3,25 @@
 #include "editor/gameplay/EditorPlayInspectionState.h"
 #include "EditorPlayState.h"
 #include "Horo/AI/DecisionIdentity.h"
-#include "Horo/Assets/AssetRegistry.h"
-#include "Horo/Editor/AudioComponentPreview.h"
+#include "Horo/Assets/AssetRegistryRevision.h"
+#include "Horo/Editor/AudioComponentPreviewState.h"
 #include "Horo/Editor/EditorSurfaceIdentity.h"
 #include "Horo/Editor/WorldDocumentTypes.h"
 #include "Horo/Editor/SceneTransactionContext.h"
 #include "Horo/Editor/SourceDocumentTypes.h"
 #include "Horo/Editor/SourceEditingPlan.h"
 #include "Horo/Editor/WorkspacePanelHost.h"
-#include "Horo/Foundation/OperationStore.h"
+#include "Horo/Foundation/OperationId.h"
 #include "Horo/Foundation/Result.h"
 #include "Horo/Foundation/Sha256.h"
 #include "Horo/Gameplay/BehaviorTypes.h"
 #include "Horo/Math/SceneMath.h"
-#include "Horo/PCG/PCGNodeCatalog.h"
 #include "Horo/Physics/PhysicsFilterIdentity.h"
 #include "Horo/Runtime/Scene/EntityIdentity.h"
 #include "Horo/Scene/SceneObjectId.h"
 #include "editor/core/document/EditorDocumentRevision.h"
 #include "editor/core/prefab/hierarchy/PrefabHierarchyTarget.h"
 #include "editor/core/project_model/EditorViewportCamera.h"
-#include "editor/core/project_model/SceneObjectPresentation.h"
 #include "editor/core/workspace/PhysicsInspectorChoices.h"
 #include "editor/core/workspace/WorkspaceDockLayoutState.h"
 #include "editor/project_model/EditorTransformTool.h"
@@ -36,7 +34,6 @@
 #include "editor/screens/workspace/extensions/InspectorProviderApproval.h"
 #include "editor/screens/workspace/panels/viewport/visualizers/light/ViewportLightPresentation.h"
 #include "panels/viewport/ViewportSceneReview.h"
-#include "editor/screens/workspace/pcg/PCGWorkspaceTypes.h"
 #include "editor/screens/workspace/prefab/PrefabReviewState.h"
 #include "editor/screens/workspace/prefab/document/PrefabDocumentPresentation.h"
 #include "editor/screens/workspace/source/SourceCodeActionIntent.h"
@@ -75,6 +72,9 @@ namespace Horo::Editor::Language {
 }  // namespace Horo::Editor::Language
 
 namespace Horo::Editor {
+    struct PCGEditorCatalog;
+    struct PCGWorkspaceDocument;
+    struct SceneObject;
     struct BlackboardWorkspaceDocument;
     struct ColliderEditTarget;
     struct ColliderPresentation;
@@ -238,8 +238,7 @@ namespace Horo::Editor {
         bool decisionPackageActivationTrustRequired{}; /**< Current package activation failure from the exact Project package owner. */
         std::vector<DecisionGraphWorkspaceDocument> decisionGraphDocuments;
         std::vector<PCGWorkspaceDocument> pcgDocuments;
-        std::vector<PCGPaletteEntry> pcgPalette;
-        PCG::PCGNodeCatalogSnapshot pcgSchemas;
+        std::shared_ptr<const PCGEditorCatalog> pcgCatalog;
         std::vector<SourceDocumentSnapshot> sourceDocuments;
         SourceDocumentSnapshot appliedReviewSource; /**< Exact active buffer from the latest live source review receipt. */
         std::map<DocumentInstanceId, std::shared_ptr<const Language::LanguageResult>> sourceLanguageDiagnostics;

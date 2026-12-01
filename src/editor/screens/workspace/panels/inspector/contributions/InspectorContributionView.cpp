@@ -1,5 +1,6 @@
 #include "InspectorContributionView.h"
 #include "InspectorContributionSnapshot.h"
+#include "editor/core/project_model/SceneObjectPresentation.h"
 #include "editor/design_system/components/EditorUiCustomResources.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"

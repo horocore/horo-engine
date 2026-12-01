@@ -2,6 +2,7 @@
 
 /** @file NavigationCliHost.h @brief Explicit native navigation composition for one CLI/MCP invocation. */
 #include "Horo/Cli/NavigationCommands.h"
+#include "Horo/Foundation/OperationStore.h"
 #include "McpServe.h"
 
 namespace Horo::Application::Internal {

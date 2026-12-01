@@ -6,6 +6,7 @@
  */
 
 #include "Horo/Foundation/Result.h"
+#include "Horo/Gameplay/BehaviorTypeId.h"
 #include "Horo/Math/SceneMath.h"
 
 #include <compare>
@@ -16,33 +17,8 @@
 #include <vector>
 
 namespace Horo::Gameplay {
-    inline constexpr std::size_t MaximumBehaviorTypeIdBytes = 160;
     inline constexpr std::size_t MaximumBehaviorFields = 128;
     inline constexpr std::size_t MaximumBehaviorFieldNameBytes = 96;
-
-    /** @brief Stable persistent identity of one behavior implementation. */
-    class BehaviorTypeId final {
-    public:
-        BehaviorTypeId() = default;
-
-        /**
-         * @brief Parses a namespaced behavior identity.
-         * @param value Identifier using the `game.<module>.<behavior>` namespace.
-         * @return Valid identity or a typed validation error.
-         */
-        [[nodiscard]] static Result<BehaviorTypeId> Parse(std::string_view value);
-
-        /** @brief Returns the persistent identifier text. */
-        [[nodiscard]] const std::string &Value() const noexcept;
-        /** @brief Reports whether this value contains a parsed identity. */
-        [[nodiscard]] bool IsValid() const noexcept;
-        [[nodiscard]] auto operator<=>(const BehaviorTypeId &) const noexcept = default;
-
-    private:
-        explicit BehaviorTypeId(std::string value) : value_(std::move(value)) {}
-
-        std::string value_;
-    };
 
     /** @brief Stable identity of one behavior attachment within an authored scene. */
     struct BehaviorInstanceId {

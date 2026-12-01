@@ -1,4 +1,6 @@
 #include "../docking/WorkspacePathText.h"
+#include "Horo/Assets/AssetRegistrySnapshot.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Foundation/Logging/Logger.h"
@@ -6,9 +8,13 @@
 #include "PrefabDropGeometry.h"
 #include "editor/document/EditorViewportSceneExtractor.h"
 #include "editor/document/RuntimeSceneConversion.h"
-#include "editor/core/document/SceneDocumentPersistence.h"
+#include "editor/core/document/SceneFileInspection.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/prefab/workspace/EditorWorkspacePrefabHierarchyState.h"
+#include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
+#include "editor/gameplay/EditorPlaySessionController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/prefab/document/PrefabDocumentSession.h"
 
 #include <algorithm>
 #include <format>
@@ -47,7 +53,7 @@ namespace Horo::Editor {
     }  // namespace
 
     void EditorWorkspaceController::HandleCreatePrimitive(const Runtime::PrimitiveId primitive, const std::optional<SceneObjectId> parent) {
-        Result<SceneCommandResult> result = m_createSceneObject.Execute(PrimitiveCreationRequest{primitive, parent});
+        Result<SceneCommandResult> result = SceneState().createObject.Execute(PrimitiveCreationRequest{primitive, parent});
         if (result.HasError()) {
             HandleDocumentCommandResult(result, "Create object");
             return;
@@ -57,7 +63,7 @@ namespace Horo::Editor {
         HandleDocumentCommandResult(result, "Create object");
         if (committed) {
             m_viewModel->hierarchyRevealObject = created;
-            m_viewModel->hierarchyRevealRevision = m_document.Revision();
+            m_viewModel->hierarchyRevealRevision = SceneState().document.Revision();
             if (const Result<void> selected = m_selection.SetObjects({created}, created); selected.HasError())
                 LOG_ERROR("editor.selection", "Select created object failed: %s", selected.ErrorValue().message.c_str());
             RefreshSelectionProjection();
@@ -122,23 +128,28 @@ namespace Horo::Editor {
             return document->Instance() == active;
         });
         return !prefabFocused && request.fence == m_viewModel->assetDropFence && request.fence.session.IsValid() &&
-               request.fence.replacementEpoch == m_document.ReplacementEpoch() && !m_playSession.IsActive() &&
+               request.fence.replacementEpoch == SceneState().document.ReplacementEpoch() && !m_playSession->IsActive() &&
                !m_viewModel->sceneExternalConflict && !m_viewModel->recoveryAvailable && m_mutations && m_prefabSourceCapture;
+    }
+
+    /** @copydoc EditorWorkspaceController::HasPrefabDrop */
+    bool EditorWorkspaceController::HasPrefabDrop() const noexcept {
+        return m_prefabHierarchy->drop.has_value();
     }
 
     /** @copydoc EditorWorkspaceController::PreparePrefabDrop */
     Result<void> EditorWorkspaceController::PreparePrefabDrop(const AssetSceneDropRequest &request, const Assets::AssetRecord &record) {
         if (!AdmitPrefabDrop(request))
             return Result<void>::Failure(MakeError(Prefab::PrefabErrors::ResolutionStale));
-        if (m_prefabDrop && m_prefabDrop->asset == record.id && m_prefabDrop->fence == request.fence &&
-            m_prefabDrop->registry == m_assetRegistry.Revision())
+        if (m_prefabHierarchy->drop && m_prefabHierarchy->drop->asset == record.id && m_prefabHierarchy->drop->fence == request.fence &&
+            m_prefabHierarchy->drop->registry == m_assetRegistry.Revision())
             return Result<void>::Success();
-        m_prefabDrop.reset();
+        m_prefabHierarchy->drop.reset();
         auto limits = PrefabLimits();
         if (limits.HasError())
             return Result<void>::Failure(limits.ErrorValue());
         std::vector<Assets::AssetId> roots{record.id};
-        for (const auto &instance : m_document.Snapshot().prefabInstances)
+        for (const auto &instance : SceneState().document.Snapshot().prefabInstances)
             roots.push_back(instance.sourcePrefab.Asset());
         auto captured = m_prefabSourceCapture(m_assetRegistry, roots, limits.Value(), m_prefabCancellation.Token());
         if (captured.HasError())
@@ -146,7 +157,7 @@ namespace Horo::Editor {
         const auto reference = Prefab::PrefabAssetReference::Create(record.id);
         if (reference.HasError())
             return Result<void>::Failure(reference.ErrorValue());
-        SceneDocumentSnapshot detached{.revision = m_document.Revision(), .state = m_document.State()};
+        SceneDocumentSnapshot detached{.revision = SceneState().document.Revision(), .state = SceneState().document.State()};
         detached.prefabInstances.push_back({Prefab::PrefabInstanceId::Create(1).Value(), reference.Value(), std::nullopt, {}});
         auto definition = ConvertSceneDocumentToRuntime(detached, m_previewSceneId, captured.Value().sources.resolver, limits.Value(),
                                                         nullptr, m_triggerBinding);
@@ -159,7 +170,7 @@ namespace Horo::Editor {
             Assets::CaptureAssetSource(ProjectRoot(), ProjectRoot() / ".horo/project.json", 1024U * 1024U, m_prefabCancellation.Token());
         if (projectMetadata.HasError())
             return Result<void>::Failure(projectMetadata.ErrorValue());
-        m_prefabDrop.emplace(request.fence, record.id, m_assetRegistry.Revision(), std::move(captured).Value().sources,
+        m_prefabHierarchy->drop.emplace(request.fence, record.id, m_assetRegistry.Revision(), std::move(captured).Value().sources,
                              std::move(geometry).Value(), projectMetadata.Value().identity);
         return Result<void>::Success();
     }
@@ -167,16 +178,17 @@ namespace Horo::Editor {
     /** @copydoc EditorWorkspaceController::ValidatePrefabDropPublication */
     Result<ProjectMutationLease> EditorWorkspaceController::ValidatePrefabDropPublication(const AssetSceneDropRequest &request) const {
         using Return = Result<ProjectMutationLease>;
-        if (!m_prefabDrop || !AdmitPrefabDrop(request))
+        if (!m_prefabHierarchy->drop || !AdmitPrefabDrop(request))
             return Return::Failure(MakeError(Prefab::PrefabErrors::ResolutionStale));
         auto lease = m_mutations->TryAcquire({ProjectRoot(), ProjectMutationOwner::Asset, "editor.prefab.drop"});
         if (lease.HasError())
             return lease;
-        if (const auto unchanged = m_prefabDrop->sources.inputs.VerifyUnchanged(m_prefabCancellation.Token()); unchanged.HasError())
+        if (const auto unchanged = m_prefabHierarchy->drop->sources.inputs.VerifyUnchanged(m_prefabCancellation.Token());
+            unchanged.HasError())
             return Return::Failure(unchanged.ErrorValue());
         if (const auto projectMetadata = Assets::CaptureAssetSource(ProjectRoot(), ProjectRoot() / ".horo/project.json", 1024U * 1024U,
                                                                     m_prefabCancellation.Token());
-            projectMetadata.HasError() || projectMetadata.Value().identity != m_prefabDrop->projectMetadata)
+            projectMetadata.HasError() || projectMetadata.Value().identity != m_prefabHierarchy->drop->projectMetadata)
             return Return::Failure(MakeError(Prefab::PrefabErrors::ResolutionStale));
         if (m_defaultScenePath) {
             const auto current = InspectProjectSceneFingerprint(ProjectRoot(), *m_defaultScenePath);
@@ -190,16 +202,16 @@ namespace Horo::Editor {
     void EditorWorkspaceController::PlacePrefabAsset(const AssetSceneDropRequest &request, const Assets::AssetRecord &record) {
         if (const auto prepared = PreparePrefabDrop(request, record); prepared.HasError()) {
             HandleInstantiatedAssetCommand(Result<SceneCommandResult>::Failure(prepared.ErrorValue()));
-            m_prefabDrop.reset();
+            m_prefabHierarchy->drop.reset();
             return;
         }
         Math::Transform placement;
-        if (!ApplyAssetViewportPlacement(request, m_prefabDrop->geometry.bounds, placement))
+        if (!ApplyAssetViewportPlacement(request, m_prefabHierarchy->drop->geometry.bounds, placement))
             return;
         auto validated = ValidatePrefabDropPublication(request);
         if (validated.HasError()) {
             HandleInstantiatedAssetCommand(Result<SceneCommandResult>::Failure(validated.ErrorValue()));
-            m_prefabDrop.reset();
+            m_prefabHierarchy->drop.reset();
             return;
         }
         std::optional<ProjectMutationLease> publicationLease{std::move(validated).Value()};
@@ -207,12 +219,12 @@ namespace Horo::Editor {
         const auto reference = Prefab::PrefabAssetReference::Create(record.id);
         if (reference.HasError())
             return;
-        auto result = m_documentCommands.Execute(CreateScenePrefabInstanceCommand{reference.Value(), request.parent, placement});
+        auto result = SceneState().commands.Execute(CreateScenePrefabInstanceCommand{reference.Value(), request.parent, placement});
         // Release the writer lease before derived hierarchy refresh can request a new source capture.
         publicationLease.reset();
         if (result.HasValue() && result.Value().committed)
-            m_prefabSources.emplace(std::move(m_prefabDrop->sources));
-        m_prefabDrop.reset();
+            m_prefabHierarchy->sources.emplace(std::move(m_prefabHierarchy->drop->sources));
+        m_prefabHierarchy->drop.reset();
         if (result.HasError() || !result.Value().committed) {
             HandleInstantiatedAssetCommand(result);
             return;
@@ -239,10 +251,10 @@ namespace Horo::Editor {
             if (request.target != AssetSceneDropTarget::Viewport)
                 return;
             Math::Transform placement;
-            if (!ApplyAssetViewportPlacement(request, m_prefabDrop->geometry.bounds, placement, false))
+            if (!ApplyAssetViewportPlacement(request, m_prefabHierarchy->drop->geometry.bounds, placement, false))
                 return;
             // Viewport drops are world-root placements; hierarchy uses the same identity-local policy as final commit.
-            if (const auto shown = ApplyPrefabDropPreview(m_viewportScene, m_prefabDrop->geometry, placement); shown.HasError())
+            if (const auto shown = ApplyPrefabDropPreview(m_viewportScene, m_prefabHierarchy->drop->geometry, placement); shown.HasError())
                 return;
             m_assetPlacementPreviewActive = true;
             AdvanceViewportSceneRevision();
@@ -266,7 +278,7 @@ namespace Horo::Editor {
     }
 
     void EditorWorkspaceController::CancelAssetPlacementPreview() {
-        m_prefabDrop.reset();
+        m_prefabHierarchy->drop.reset();
         if (!m_assetPlacementPreviewActive)
             return;
         static_cast<void>(ClearAssetViewportPlacementPreview(m_viewportScene));
@@ -281,7 +293,7 @@ namespace Horo::Editor {
         m_assetPlacementPreviewActive = false;
         const Assets::AssetRecord *record = ResolveAssetDropRecord(request);
         if (record == nullptr) {
-            m_prefabDrop.reset();
+            m_prefabHierarchy->drop.reset();
             return;
         }
         if (record->type.Value() == "core.prefab") {
@@ -304,15 +316,15 @@ namespace Horo::Editor {
         std::string baseName = WorkspacePathText(source.stem());
         if (baseName.empty())
             baseName = "Mesh";
-        Result<SceneCommandResult> result =
-            m_instantiateSceneAsset.Execute(AssetInstantiationRequest{record->id, std::move(baseName), request.parent, localTransform});
+        Result<SceneCommandResult> result = SceneState().instantiateAsset.Execute(
+            AssetInstantiationRequest{record->id, std::move(baseName), request.parent, localTransform});
         HandleInstantiatedAssetCommand(result);
     }
 
     const Assets::AssetRecord *EditorWorkspaceController::ResolveAssetDropRecord(const AssetSceneDropRequest &request,
                                                                                  const bool publishFailure) const {
         const auto parsedId = Assets::AssetId::Parse(request.assetId);
-        if (parsedId.HasError() || request.documentRevision != m_document.Revision()) {
+        if (parsedId.HasError() || request.documentRevision != SceneState().document.Revision()) {
             if (publishFailure) {
                 m_notifications.Publish("asset", NotificationSeverity::Warning,
                                         Localized("workspace.asset_drop.stale",
@@ -343,7 +355,7 @@ namespace Horo::Editor {
             }
             return nullptr;
         }
-        if (request.parent.has_value() && !m_document.Contains(*request.parent)) {
+        if (request.parent.has_value() && !SceneState().document.Contains(*request.parent)) {
             if (publishFailure) {
                 m_notifications.Publish("asset", NotificationSeverity::Warning,
                                         Localized("workspace.asset_drop.parent_missing", "The hierarchy target no longer exists."),
@@ -368,7 +380,7 @@ namespace Horo::Editor {
         if (!committed)
             return;
         m_viewModel->hierarchyRevealObject = created;
-        m_viewModel->hierarchyRevealRevision = m_document.Revision();
+        m_viewModel->hierarchyRevealRevision = SceneState().document.Revision();
         if (const Result<void> selected = m_selection.SetObjects({created}, created); selected.HasError())
             LOG_ERROR("editor.selection", "Select instantiated asset failed: %s", selected.ErrorValue().message.c_str());
         RefreshSelectionProjection();

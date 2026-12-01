@@ -6,6 +6,7 @@
 
 namespace Horo::Editor {
     class EditorWorkspaceController;
+    struct SourceSaveRequest;
     struct BlackboardDocumentFence;
     struct DecisionGraphDocumentFence;
     struct EnvironmentQueryDocumentFence;

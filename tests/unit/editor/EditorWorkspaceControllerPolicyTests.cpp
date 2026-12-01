@@ -1,4 +1,7 @@
 #include "EditorWorkspaceControllerPolicyTestSupport.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
+#include "Horo/Assets/AssetRegistry.h"
+#include "editor/core/project_model/SceneObjectPresentation.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "Horo/Foundation/Platform.h"

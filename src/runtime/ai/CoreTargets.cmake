@@ -1,5 +1,12 @@
 # Portable AI targets shared by the module profile and products.
 
+add_library(HoroAIBuiltinQuerySourcePropertiesInternal INTERFACE)
+set(_horo_builtin_query_source_headers "${CMAKE_CURRENT_BINARY_DIR}/internal/ai-builtin-query-source")
+horo_forward_build_header("${CMAKE_CURRENT_LIST_DIR}/compile/BuiltinQuerySourceProperties.h"
+    "${_horo_builtin_query_source_headers}/BuiltinQuerySourceProperties.h")
+target_include_directories(HoroAIBuiltinQuerySourcePropertiesInternal INTERFACE
+    "$<BUILD_INTERFACE:${_horo_builtin_query_source_headers}>")
+
 add_library(HoroAI STATIC
     "${CMAKE_CURRENT_LIST_DIR}/compile/DecisionActionAdapter.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/compile/DecisionBlackboardRetarget.cpp"
@@ -56,6 +63,7 @@ add_library(HoroAI STATIC
     "${CMAKE_CURRENT_LIST_DIR}/integration/BuiltinQuerySchema.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/integration/EnvironmentQueryGameplayRegistry.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/compile/EnvironmentQuerySourceCodec.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/compile/EnvironmentQueryAuthoring.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/api/EnvironmentQueryRegistry.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/api/EnvironmentQueryScoring.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/api/UtilitySelector.cpp"

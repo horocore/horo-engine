@@ -147,12 +147,27 @@ namespace Horo::Editor {
         document.snapshot = snapshot;
     }
 
+    /** @copydoc CapturePCGEditorCommandFence */
+    PCGEditorCommandFence CapturePCGEditorCommandFence(const PCGDocumentSnapshot &snapshot, const bool canEdit) {
+        return {.session = snapshot.session,
+                .expectedRevision = snapshot.revision,
+                .catalogRevision = snapshot.catalogRevision,
+                .canEdit = canEdit};
+    }
+
+    /** @copydoc MakePCGDocumentCommand */
+    PCGDocumentCommand MakePCGDocumentCommand(const PCGEditorCommandFence &fence) {
+        return {.session = fence.session,
+                .expectedRevision = fence.expectedRevision,
+                .catalogRevision = fence.catalogRevision,
+                .canEdit = fence.canEdit,
+                .cancellation = fence.cancellation};
+    }
+
     /** @copydoc PreparePCGEdit */
     Result<PCGDocumentCommand> PreparePCGEdit(const PCGEditorRequest &request, const PCG::PCGGraphAsset &source,
                                               std::span<const PCGPaletteEntry> palette) {
-        if (!request.fence.operations.empty())
-            return Reject<PCGDocumentCommand>(PCGDocumentCommandFailureReason::Invalid);
-        auto command = request.fence;
+        auto command = MakePCGDocumentCommand(request.fence);
         const auto &data = source.Data();
         switch (request.action) {
             case PCGEditorAction::CreateNode:

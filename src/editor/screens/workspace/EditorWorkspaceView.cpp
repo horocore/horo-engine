@@ -1,5 +1,6 @@
 #include "EditorWorkspaceView.h"
 
+#include "EditorWorkspaceActiveDocument.h"
 #include "EditorWorkspaceViewCommandData.h"
 #include "EditorWorkspaceViewModel.h"
 #include "Horo/Editor/EditorIcons.h"
@@ -7,8 +8,12 @@
 #include "Horo/Editor/EditorUiLayout.h"
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/GuiScreenHost.h"
+#include "Horo/Editor/GuiLiveReload.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
+#include "Horo/Editor/WorkspacePanelHost.h"
 #include "editor/menu/EditorMenuPlatform.h"
+#include "editor/source_editor/HoroScriptAuthoringConfig.h"
+#include "source/SourceDocumentView.h"
 
 #include <algorithm>
 #include <array>
@@ -924,7 +929,7 @@ namespace Horo::Editor {
             constexpr float edgeFraction = 0.22F;
             const float edgeW = size.x * edgeFraction;
             const float edgeH = size.y * edgeFraction;
-            using enum WorkspacePanelHost::DropKind;
+            using enum WorkspacePanelDropKind;
             if (area != WorkspaceDockArea::Document) {
                 DrawWorkspaceDropTarget(targetNodeId, "##DropLeft", pos, ImVec2(edgeW, size.y), SplitLeft, outCommand);
                 DrawWorkspaceDropTarget(targetNodeId, "##DropRight", ImVec2(pos.x + size.x - edgeW, pos.y), ImVec2(edgeW, size.y),
@@ -1018,6 +1023,113 @@ namespace Horo::Editor {
         ImGui::PopStyleVar();
     }
 
+    /** @copydoc EditorWorkspaceView::DrawWorkspaceDocumentTabs */
+    void EditorWorkspaceView::DrawWorkspaceDocumentTabs(const EditorWorkspaceViewModel &viewModel,
+                                                        EditorWorkspaceViewCommandData &outCommand) {
+        const auto tabs = viewModel.workspacePanelHost.DocumentTabs();
+        const auto active = viewModel.workspacePanelHost.ActiveDocument();
+        for (std::size_t index = 0; index < tabs.size(); ++index) {
+            const auto &tab = tabs[index];
+            const auto instance = tab.identity.instance;
+            const std::string id = std::to_string(instance.Value());
+            ImGui::PushID(id.c_str());
+            const std::string &path = tab.identity.key.source.Value();
+            const auto separator = path.rfind('/');
+            const std::string title = path.substr(separator == std::string::npos ? 0 : separator + 1) + (tab.dirty ? " *" : "");
+            if (const auto action = Ui::DocumentTabButton("document", title.c_str(),
+                                                          m_context.localization.Get("editor", "workspace.documents.close").c_str(),
+                                                          active == instance, m_context.theme.fonts);
+                action != Ui::DocumentTabAction::None) {
+                outCommand.command = action == Ui::DocumentTabAction::Close ? EditorWorkspaceViewCommand::CloseWorkspaceDocument
+                                                                            : EditorWorkspaceViewCommand::FocusWorkspaceDocument;
+                outCommand.documentInstance = instance;
+            }
+            if (ImGui::IsItemHovered())
+                Ui::ShowTooltip(path.c_str(), &m_context.theme.fonts);
+            if (active == instance && active != m_lastPresentedDocument)
+                ImGui::SetScrollHereX(0.5F);
+            ImGui::SameLine();
+            ImGui::PopID();
+        }
+        m_lastPresentedDocument = active;
+    }
+
+    /** @copydoc EditorWorkspaceView::DrawDockContent */
+    void EditorWorkspaceView::DrawDockContent(const WorkspaceDockArea area, const std::shared_ptr<IWorkspacePanel> &panel,
+                                              const EditorWorkspaceViewModel &viewModel, EditorWorkspaceViewCommandData &outCommand) const {
+        const auto prefab = FindActivePrefabDocument(viewModel);
+        if (area != WorkspaceDockArea::Document && prefab.document && panel &&
+            (panel->GetId() == "horo.hierarchy" || panel->GetId() == "horo.inspector")) {
+            Ui::WrappedText(ImGui::GetContentRegionAvail().x,
+                            m_context.localization.Get("editor", "workspace.prefab_document.source_controls"), Theme::Muted(),
+                            m_context.theme.fonts);
+            return;
+        }
+        if (area == WorkspaceDockArea::Document && DrawTerrainDocument(viewModel, outCommand))
+            return;
+        if (area == WorkspaceDockArea::Document &&
+            (DrawUiCanvasDocument(FindActiveUiCanvasDocument(viewModel), outCommand) || DrawPrefabDocument(prefab, viewModel, outCommand) ||
+             DrawFocusedSourceDocument(viewModel, outCommand) || DrawNavigationDocument(FindActiveNavigationDocument(viewModel)) ||
+             DrawPCGDocument(viewModel, outCommand) || DrawSequenceDocument(FindActiveSequenceDocument(viewModel), outCommand) ||
+             DrawBlackboardDocument(FindActiveBlackboardDocument(viewModel), viewModel.assetRegistryRevision, outCommand) ||
+             DrawEnvironmentQueryDocument(viewModel, outCommand) || DrawDecisionGraphDocument(viewModel, outCommand))) {
+            if (panel)
+                panel->OnPresentationHidden(outCommand);
+            return;
+        }
+        if (panel)
+            GuiLive::InvokeVirtual<&IWorkspacePanel::DrawPanel>(m_context.theme.liveReload, *panel, ImGui::GetWindowPos(),
+                                                                ImGui::GetWindowSize(), viewModel, outCommand, m_context);
+    }
+
+    /** @copydoc EditorWorkspaceView::DrawFocusedSourceDocument */
+    bool EditorWorkspaceView::DrawFocusedSourceDocument(const EditorWorkspaceViewModel &viewModel,
+                                                        EditorWorkspaceViewCommandData &outCommand) const {
+        const auto active = viewModel.workspacePanelHost.ActiveDocument();
+        const auto tabs = viewModel.workspacePanelHost.DocumentTabs();
+        m_sourceSession.Retain(tabs);
+        const auto tab = std::ranges::find_if(tabs, [active](const WorkspaceDocumentTab &candidate) {
+            return candidate.identity.instance == active;
+        });
+        if (tab == tabs.end() || tab->identity.key.kind != DocumentKind::Source)
+            return DrawSourceDocument(false, nullptr, outCommand);
+
+        const auto index = static_cast<std::size_t>(std::count_if(tabs.begin(), tab, [](const WorkspaceDocumentTab &candidate) {
+            return candidate.identity.key.kind == DocumentKind::Source;
+        }));
+        if (index >= viewModel.sourceDocuments.size() || viewModel.sourceDocuments[index].Revision() == 0)
+            return DrawSourceDocument(true, nullptr, outCommand);
+
+        const auto &source = viewModel.sourceDocuments[index];
+        const auto identity = source.Identity();
+        const auto &path = identity.key.source;
+        const auto family = ClassifySourceLanguage(path.Value());
+        const auto diagnostics = viewModel.sourceLanguageDiagnostics.find(tab->identity.instance);
+        const SourceDocumentViewFrame frame{
+            .source = source,
+            .editingResult = viewModel.sourceEditingResult,
+            .focus = viewModel.sourceLanguageFocus,
+            .diagnostics = diagnostics == viewModel.sourceLanguageDiagnostics.end() ? nullptr : diagnostics->second,
+            .language = {.completions = viewModel.sourceCompletions,
+                         .references = viewModel.sourceReferences,
+                         .symbols = viewModel.sourceSymbols,
+                         .codeActions = viewModel.sourceCodeActions,
+                         .codeActionPreview = viewModel.sourceCodeActionPreview ? &*viewModel.sourceCodeActionPreview : nullptr,
+                         .hover = viewModel.sourceLanguageHover ? &*viewModel.sourceLanguageHover : nullptr,
+                         .status = viewModel.sourceLanguageStatus ? &*viewModel.sourceLanguageStatus : nullptr,
+                         .family = family,
+                         .scriptModuleBound = family == SourceLanguage::HoroScript &&
+                                              Language::FindScriptModuleSourceBinding(viewModel.sourceScriptBindings, path),
+                         .configured = viewModel.sourceLanguageConfigured,
+                         .unavailable = viewModel.sourceLanguageUnavailable},
+            .instance = tab->identity.instance,
+            .history = index < viewModel.sourceHistory.size() ? viewModel.sourceHistory[index] : SourceHistoryState{},
+            .dirty = tab->dirty,
+            .appliedReview = source.IsCurrent() && source.SharesStateWith(viewModel.appliedReviewSource),
+        };
+        return DrawSourceDocument(true, &frame, outCommand);
+    }
+
     void EditorWorkspaceView::DrawMiddleAndBottomDocks(const WorkspaceLayoutGeometry &geo, const EditorWorkspaceViewModel &viewModel,
                                                        EditorWorkspaceViewCommandData &outCommand) {
         using enum Horo::Editor::WorkspaceDockArea;
@@ -1091,7 +1203,7 @@ namespace Horo::Editor {
     }
 
     void EditorWorkspaceView::DrawWorkspaceDropTarget(const char *targetNodeId, const char *id, const ImVec2 &position, const ImVec2 &size,
-                                                      const WorkspacePanelHost::DropKind kind,
+                                                      const WorkspacePanelDropKind kind,
                                                       EditorWorkspaceViewCommandData &outCommand) const {
         ImGui::SetCursorScreenPos(position);
         ImGui::PushID(id);

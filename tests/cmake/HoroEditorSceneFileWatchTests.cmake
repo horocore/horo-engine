@@ -1,0 +1,6 @@
+add_executable(HoroEditorSceneFileWatchTests unit/editor/SceneDocumentFileWatchPersistenceTests.cpp)
+target_include_directories(HoroEditorSceneFileWatchTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
+target_link_libraries(HoroEditorSceneFileWatchTests PRIVATE HoroEditorSceneFileWatchInternal HoroEngine::Foundation)
+horo_register_catch_test(HoroEditorSceneFileWatchTests
+    LABELS "unit;editor;headless;native;sonar-coverage"
+    WINDOWS_FOCUSED_OWNER HoroEditorSceneFileWatchInternal)

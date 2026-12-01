@@ -3,6 +3,7 @@
  * @brief Bounded create-from-selection application transaction over canonical Scene and source owners.
  */
 #include "Horo/Assets/AssetSourceTypes.h"
+#include "Horo/Assets/AssetRegistrySnapshot.h"
 #include "Horo/Editor/SceneDocumentTransaction.h"
 #include "Horo/Foundation/Platform.h"
 #include "Horo/Gameplay/BehaviorRegistry.h"

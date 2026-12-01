@@ -1,5 +1,10 @@
 #include "editor/core/workspace/WorkspaceDockLayoutState.h"
 
+#if __has_include("Horo/Editor/WorkspacePanelHost.h") || __has_include("Horo/Editor/WorkspaceLayoutPersistence.h") ||                      \
+                                                                       __has_include("Horo/Foundation/Platform.h")
+#error "Dock routing depends on workspace host or platform headers."
+#endif
+
 #include <catch2/catch_test_macros.hpp>
 #include <vector>
 

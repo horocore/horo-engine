@@ -1,9 +1,13 @@
 #include "../../docking/WorkspacePathText.h"
+#include "Horo/Assets/AssetRegistry.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 
 #include "editor/screens/workspace/ai/queries/EnvironmentQueryWorkspaceDocument.h"
 #include "../AuthoredAiSourceInventory.h"
 #include "EnvironmentQueryWorkspaceSource.h"
+#include "EnvironmentQueryWorkspaceState.h"
 #include "Horo/AI/AIErrors.h"
+#include "Horo/AI/EnvironmentQueryContexts.h"
 #include "Horo/AI/EnvironmentQueryExecution.h"
 #include "Horo/AI/EnvironmentQueryGameplay.h"
 #include "Horo/AI/EnvironmentQueryPerception.h"
@@ -13,8 +17,12 @@
 #include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
+#include "Horo/Editor/WorldSourceGeometry.h"
+#include "Horo/Foundation/JobSystem.h"
 #include "editor/document/EditorViewportSceneExtractor.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
+#include "editor/gameplay/EditorPlaySessionController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/EditorWorkspaceView.h"
@@ -560,32 +568,35 @@ namespace Horo::Editor {
     bool EditorWorkspaceController::IsEnvironmentQueryPreviewCurrent(const EnvironmentQueryPreviewScene &pin,
                                                                      const std::optional<Runtime::RuntimeSceneView> &current) const {
         const auto &selection = m_selection.Current();
-        return !m_playSession.IsActive() && !m_viewModel->worldDocument && current && current->IsCurrent() &&
+        return !m_playSession->IsActive() && !m_viewModel->worldDocument && current && current->IsCurrent() &&
                current->RuntimeId() == pin.runtime && current->StructuralRevision() == pin.structure &&
                current->DefinitionRevision() == m_activeRuntimeRevision &&
-               current->DefinitionRevision().value == m_document.State().value && m_document.Revision() == pin.document &&
-               selection.primary == pin.anchor && (!pin.target || PreviewSelectionTarget(selection.objects, pin.anchor) == pin.target);
+               current->DefinitionRevision().value == SceneState().document.State().value &&
+               SceneState().document.Revision() == pin.document && selection.primary == pin.anchor &&
+               (!pin.target || PreviewSelectionTarget(selection.objects, pin.anchor) == pin.target);
     }
 
-    Result<EnvironmentQueryPreviewNavigation::Evaluate> EditorWorkspaceController::CaptureEnvironmentQueryNavigation(
-        const Runtime::RuntimeSceneView &scene, SceneObjectId anchor, AI::QueryStageId stage) {
+    /** @copydoc EnvironmentQueryWorkspaceState::CaptureNavigation */
+    Result<EnvironmentQueryPreviewNavigation::Evaluate> EditorWorkspaceController::EnvironmentQueryWorkspaceState::CaptureNavigation(
+        EditorWorkspaceController &workspace, const Runtime::RuntimeSceneView &scene, SceneObjectId anchor, AI::QueryStageId stage) const {
         using Captured = Result<EnvironmentQueryPreviewNavigation::Evaluate>;
         const auto unavailable = [] {
             return Captured::Failure(MakeError(AI::AIErrors::EnvironmentQueryContextCapabilityUnavailable));
         };
-        if (!m_queryPreviewNavigation || !m_queryPreviewNavigation->capture || !m_defaultScenePath)
+        if (!previewNavigation || !previewNavigation->capture || !workspace.m_defaultScenePath)
             return unavailable();
-        const auto projectRoot = ProjectRoot();
-        const auto *asset = m_assetRegistry.FindByPath(WorkspacePortablePathText(m_defaultScenePath->lexically_relative(projectRoot)));
+        const auto projectRoot = workspace.ProjectRoot();
+        const auto *asset =
+            workspace.m_assetRegistry.FindByPath(WorkspacePortablePathText(workspace.m_defaultScenePath->lexically_relative(projectRoot)));
         if (!asset || asset->type.Value() != "core.scene")
             return unavailable();
         const auto actor = CapturePreviewActor(scene, anchor);
         if (actor.HasError())
             return Captured::Failure(actor.ErrorValue());
-        const auto definition = BuildRuntimeSceneProjection(m_document.Snapshot());
+        const auto definition = workspace.BuildRuntimeSceneProjection(workspace.SceneState().document.Snapshot());
         if (definition.HasError())
             return Captured::Failure(definition.ErrorValue());
-        auto access = m_queryPreviewNavigation->capture(
+        auto access = previewNavigation->capture(
             {projectRoot, asset->id, definition.Value(), scene, actor.Value().entity, actor.Value().point, stage});
         if (access.HasValue() && !access.Value())
             return unavailable();
@@ -599,7 +610,7 @@ namespace Horo::Editor {
             return Result<void>::Failure(MakeError(Assets::AssetSourceErrors::Conflict));
         if (!m_querySchema || !m_sourceRecoveryJobs || UsesGameplayPointTests(document))
             return Result<void>::Failure(MakeError(AI::AIErrors::EnvironmentQueryDescriptorUnavailable));
-        if (m_environmentQueryPreviewWork)
+        if (m_environmentQuery->previewWork)
             return Result<void>::Failure(MakeError(AI::AIErrors::EnvironmentQueryLimitExceeded));
         const auto current = m_runtimeScene.ActiveScene();
         if (!request.anchor || !current)
@@ -623,7 +634,7 @@ namespace Horo::Editor {
         const auto *generator = m_querySchema->Find(stages.front().generator);
         if (!generator)
             return Result<void>::Failure(MakeError(AI::AIErrors::EnvironmentQueryDescriptorUnavailable));
-        auto contexts = CaptureLatticePreviewContext(plan.Value(), *m_querySchema, *current, pin, m_queryContextAccess);
+        auto contexts = CaptureLatticePreviewContext(plan.Value(), *m_querySchema, *current, pin, m_environmentQuery->contextAccess);
         if (contexts.HasError())
             return Result<void>::Failure(contexts.ErrorValue());
         auto scoring = CaptureLatticePreviewScoring(plan.Value(), *m_querySchema, *contexts.Value());
@@ -634,14 +645,14 @@ namespace Horo::Editor {
         std::optional<LatticePreviewCandidates> candidates;
         if (scoring.Value().visibility) {
             auto visibility = CaptureVisibilityPreview(plan.Value(), *contexts.Value(), *scoring.Value().visibility, *current, pin.anchor,
-                                                       scoring.Value().navigation.has_value(), m_queryPreviewPhysics);
+                                                       scoring.Value().navigation.has_value(), m_environmentQuery->previewPhysics);
             if (visibility.HasError())
                 return Result<void>::Failure(visibility.ErrorValue());
             candidates.emplace(std::move(visibility).Value());
         }
         EnvironmentQueryPreviewNavigation::Evaluate navigation;
         if (const auto &stage = scoring.Value().navigation) {
-            auto access = CaptureEnvironmentQueryNavigation(*current, pin.anchor, stage->test);
+            auto access = m_environmentQuery->CaptureNavigation(*this, *current, pin.anchor, stage->test);
             if (access.HasError())
                 return Result<void>::Failure(access.ErrorValue());
             navigation = std::move(access).Value();
@@ -660,7 +671,7 @@ namespace Horo::Editor {
         });
         if (job.HasError())
             return Result<void>::Failure(job.ErrorValue());
-        m_environmentQueryPreviewWork.emplace(EnvironmentQueryPreviewWork{document.identity.instance, std::move(job).Value(), output});
+        m_environmentQuery->previewWork.emplace(EnvironmentQueryPreviewWork{document.identity.instance, std::move(job).Value(), output});
         document.preview = {.status = EnvironmentQueryPreviewStatus::Running, .scene = pin};
         return Result<void>::Success();
     }
@@ -719,7 +730,7 @@ namespace Horo::Editor {
             FocusEnvironmentQueryCandidate(*document, request);
             return true;
         }
-        const bool ownsJob = m_environmentQueryPreviewWork && m_environmentQueryPreviewWork->instance == request.instance;
+        const bool ownsJob = m_environmentQuery->previewWork && m_environmentQuery->previewWork->instance == request.instance;
         if (request.action == EnvironmentQueryPreviewAction::Cancel) {
             if (ownsJob) {
                 StopEnvironmentQueryPreview();
@@ -742,16 +753,16 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::StopEnvironmentQueryPreview */
     void EditorWorkspaceController::StopEnvironmentQueryPreview() {
-        if (m_environmentQueryPreviewWork) {
-            static_cast<void>(m_environmentQueryPreviewWork->job.RequestCancel());
-            m_environmentQueryPreviewWork.reset();
+        if (m_environmentQuery->previewWork) {
+            static_cast<void>(m_environmentQuery->previewWork->job.RequestCancel());
+            m_environmentQuery->previewWork.reset();
         }
     }
 
     void EditorWorkspaceController::RefreshLiveEnvironmentQueryPreview(const std::optional<Runtime::EntityRef> owner) {
         m_viewModel->playQueryDocument = {};
         std::optional<EditorPlayQueryInspectionSelection> selection;
-        if (owner && m_playSession.AuthoringRevision() == m_document.Revision() &&
+        if (owner && m_playSession->AuthoringRevision() == SceneState().document.Revision() &&
             m_viewModel->playViewSource != EditorPlayViewSource::MountedWorld &&
             (m_viewModel->playState == EditorPlayState::Playing || m_viewModel->playState == EditorPlayState::Paused)) {
             const auto active = m_viewModel->workspacePanelHost.ActiveDocument();
@@ -761,20 +772,20 @@ namespace Horo::Editor {
             });
             if (found != documents.end() && found->query && !found->dirty && !found->conflict) {
                 const EnvironmentQueryDocumentFence fence{found->identity.instance, found->revision};
-                if (m_playQueryDigestFence != fence || m_playQueryDigestRuntime != owner->runtime) {
-                    m_playQueryDigestFence = fence;
-                    m_playQueryDigestRuntime = owner->runtime;
-                    m_playQueryDigest = m_playSession.ResolveQueryInspectionSource(*found->query);
+                if (m_environmentQuery->playDigestFence != fence || m_environmentQuery->playDigestRuntime != owner->runtime) {
+                    m_environmentQuery->playDigestFence = fence;
+                    m_environmentQuery->playDigestRuntime = owner->runtime;
+                    m_environmentQuery->playDigest = m_playSession->ResolveQueryInspectionSource(*found->query);
                 }
-                if (m_playQueryDigest) {
+                if (m_environmentQuery->playDigest) {
                     m_viewModel->playQueryDocument = found->identity.instance;
-                    selection.emplace(*owner, found->query->Id(), *m_playQueryDigest);
+                    selection.emplace(*owner, found->query->Id(), *m_environmentQuery->playDigest);
                 }
             }
         } else {
-            m_playQueryDigestRuntime = {};
+            m_environmentQuery->playDigestRuntime = {};
         }
-        m_viewModel->playQueryInspection = m_playSession.InspectQuery(selection);
+        m_viewModel->playQueryInspection = m_playSession->InspectQuery(selection);
     }
 
     /** @copydoc EditorWorkspaceController::UpdateEnvironmentQueryPreview */
@@ -790,17 +801,17 @@ namespace Horo::Editor {
                 continue;
             if (RegisteredQueryDocument(document, m_assetRegistry) && IsEnvironmentQueryPreviewCurrent(preview.scene, current))
                 continue;
-            if (m_environmentQueryPreviewWork && m_environmentQueryPreviewWork->instance == document.identity.instance)
+            if (m_environmentQuery->previewWork && m_environmentQuery->previewWork->instance == document.identity.instance)
                 StopEnvironmentQueryPreview();
             preview = {.status = Stale, .diagnostic = MakeError(AI::AIErrors::EnvironmentQueryContextStale)};
         }
-        if (!m_environmentQueryPreviewWork)
+        if (!m_environmentQuery->previewWork)
             return;
-        const auto job = m_environmentQueryPreviewWork->job.Snapshot();
+        const auto job = m_environmentQuery->previewWork->job.Snapshot();
         if (!job || !job->terminalResult)
             return;
-        auto work = std::move(*m_environmentQueryPreviewWork);
-        m_environmentQueryPreviewWork.reset();
+        auto work = std::move(*m_environmentQuery->previewWork);
+        m_environmentQuery->previewWork.reset();
         const auto document = std::ranges::find_if(documents, [&](const auto &entry) {
             return entry.identity.instance == work.instance;
         });
@@ -871,7 +882,7 @@ namespace Horo::Editor {
                 return AI::CreateBuiltinNavigationSurfaceQuery(id, stage, result, request.name, *surface, request.maximumResults);
             if (const auto *points = std::get_if<std::vector<Math::WorldCoordinate64>>(&request.alternateGenerator))
                 return AI::CreateBuiltinAuthoredPointQuery(id, stage, result, request.name, *points, request.maximumResults);
-            return m_latticeQueryFactory(id, stage, result, request.name, request.lattice, request.maximumResults);
+            return m_environmentQuery->latticeFactory(id, stage, result, request.name, request.lattice, request.maximumResults);
         };
         auto generator = buildGenerator();
         if (!request.distance || generator.HasError())

@@ -1,4 +1,5 @@
 #include "Horo/Prefab/PrefabSceneExpansion.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "navigation/NavigationDataQualificationCorpus.h"
 
 #include <array>

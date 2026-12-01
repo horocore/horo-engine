@@ -5,7 +5,7 @@
  * @brief Backend-neutral asset cooking values and artifact envelope.
  */
 
-#include "Horo/Assets/AssetRegistry.h"
+#include "Horo/Assets/AssetId.h"
 #include "Horo/Foundation/AssetCookTargetId.h"
 #include "Horo/Foundation/Result.h"
 #include "Horo/Foundation/Sha256.h"

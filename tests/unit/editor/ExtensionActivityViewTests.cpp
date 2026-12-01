@@ -1,4 +1,5 @@
 #include "AllocationProbe.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "EditorActivityPackageSupport.h"
 #include "Horo/Editor/EditorDataBus.h"
 #include "Horo/Editor/EditorGuiContext.h"

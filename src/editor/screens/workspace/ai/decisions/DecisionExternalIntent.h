@@ -5,6 +5,7 @@
 #include "DecisionGraphDocumentFence.h"
 #include "Horo/Assets/AssetSourceTypes.h"
 #include "Horo/Foundation/ErrorCode.h"
+#include "Horo/Foundation/ProcessDataImport.h"
 
 #include <cstdint>
 #include <optional>

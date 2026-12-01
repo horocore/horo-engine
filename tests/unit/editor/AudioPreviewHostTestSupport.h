@@ -1,5 +1,6 @@
 #pragma once
 #include "EditorAudioPreviewHost.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Audio/AudioErrors.h"
 #include "Horo/Audio/Internal/NullAudioBackend.h"
 

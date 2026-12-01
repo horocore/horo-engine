@@ -1,4 +1,5 @@
 #include "EditorInspectorControllerSupport.h"
+#include "editor/core/document/SceneDocument.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 

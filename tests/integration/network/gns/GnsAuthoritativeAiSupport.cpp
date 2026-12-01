@@ -1,4 +1,5 @@
 #include "GnsAuthoritativeAiSupport.h"
+#include "Horo/Assets/AssetRegistry.h"
 
 #include "../../../support/DecisionGraphCompilerTestSupport.h"
 #include "../../../support/assets/AssetCookOutputFixture.h"

@@ -6,7 +6,7 @@
  */
 
 #include "Horo/Assets/AssetId.h"
-#include "Horo/Assets/AssetRegistry.h"
+#include "Horo/Assets/AssetRegistryRevision.h"
 #include "Horo/Foundation/CancellationToken.h"
 #include "Horo/Foundation/JobSystem.h"
 
@@ -15,6 +15,8 @@
 #include <vector>
 
 namespace Horo::Assets {
+    class AssetRegistrySnapshot;
+
     /** @brief Provider limits applied before allocating an owned cooked payload. */
     struct AssetProviderLimits {
         std::size_t maximumAssetBytes{256U * 1024U * 1024U};

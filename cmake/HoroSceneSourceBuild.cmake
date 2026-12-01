@@ -1,10 +1,16 @@
 include(HoroSceneSourceProfile)
 horo_add_isolated_sources(${horo_scene_source_fragments}
-    scene/source/PrefabProjectionTargets.cmake scene/source/ConversionTargets.cmake)
+    runtime/scene/CellSchemaTargets.cmake scene/source/PrefabProjectionTargets.cmake scene/source/ConversionTargets.cmake
+    editor/core/document/RevisionTargets.cmake editor/core/document/SnapshotTargets.cmake
+    editor/document/RuntimeSceneConversionTargets.cmake)
 horo_verify_isolated_links(HoroSceneSource ${horo_scene_source_dependencies})
 horo_verify_isolated_links(HoroPrefabComponentProjection ${horo_prefab_component_projection_dependencies})
-horo_verify_isolated_links(HoroSceneRuntimeConversion
+set(horo_scene_runtime_conversion_dependencies
     HoroScenePrefabProjection HoroScenePrefabProjectionModel HoroScenePrefabProjectionInternal
     HoroPrefabSceneExpansion HoroPrefabComponentProjection ${horo_prefab_component_projection_dependencies})
+horo_verify_isolated_links(HoroSceneRuntimeConversion ${horo_scene_runtime_conversion_dependencies})
+horo_verify_isolated_links(HoroEditorSceneRuntimeConversion
+    HoroEditorSceneDocumentSnapshotInternal HoroEditorDocumentRevisionInternal
+    HoroSceneRuntimeConversion ${horo_scene_runtime_conversion_dependencies})
 horo_verify_isolated_links(HoroSceneCook ${horo_prefab_component_projection_dependencies})
 horo_add_isolated_tests(cmake/HoroSceneSourceTests.cmake)

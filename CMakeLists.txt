@@ -4,6 +4,7 @@ set(HORO_ENGINE_VERSION "0.4.0")
 
 project(HoroEngine VERSION ${HORO_ENGINE_VERSION} LANGUAGES CXX C)
 
+include(cmake/HoroNinjaLinkPool.cmake)
 include(cmake/HoroIsolatedBuildProfiles.cmake)
 include(cmake/HoroFetchContentCache.cmake)
 horo_lock_fetchcontent_cache()
@@ -143,14 +144,16 @@ set_target_properties(HoroAI PROPERTIES EXPORT_NAME AI POSITION_INDEPENDENT_CODE
 set_target_properties(HoroVisualAccessibility PROPERTIES EXPORT_NAME VisualAccessibility POSITION_INDEPENDENT_CODE ON)
 set_target_properties(HoroCaptionTransport PROPERTIES EXPORT_NAME CaptionTransport)
 set_target_properties(HoroGameplayAccessibility PROPERTIES EXPORT_NAME GameplayAccessibility POSITION_INDEPENDENT_CODE ON)
-export(TARGETS HoroFoundation HoroFoundationCore HoroSecurityEnvelope HoroNetworkApi HoroNetworkPreviewPreferences HoroSaveApi HoroGameplayApi HoroGameplayAuthoringModel HoroGameplaySceneContracts HoroAI HoroAISceneModel
+export(TARGETS HoroFoundation HoroFoundationCore HoroSecurityEnvelope HoroNetworkApi HoroNetworkPreviewPreferences HoroSaveApi HoroGameplayApi
+       HoroGameplayAuthoringModel HoroGameplayTypeIdentity HoroGameplaySceneContracts HoroAI HoroAISceneModel
        HoroVisualAccessibility HoroGameplayAccessibility HoroCaptionTransport HoroGameplayBuildFingerprint
        NAMESPACE HoroEngine::
        FILE "${HORO_GAMEPLAY_SDK_PACKAGE_DIR}/HoroEngineGameplayTargets.cmake")
 # Physics is an explicit SDK component. The minimal gameplay export remains solver-free;
 # opting in exports the reviewed private static-link closure, never repository-wide includes.
-set(HORO_GAMEPLAY_COMMON_SDK_TARGETS HoroSceneIdentity HoroAssetIdentity HoroAssetSourceTypes HoroAssetSourcePublication HoroAssetCatalog HoroAssetRuntime
-    HoroAssetCore HoroAssets HoroAssetImporterCatalog HoroAssetCookCache HoroAssetPreviewContract
+set(HORO_GAMEPLAY_COMMON_SDK_TARGETS HoroSceneIdentity HoroAssetIdentity HoroAssetSourceTypes HoroAssetSourcePublication
+    HoroAssetRegistrySnapshot HoroAssetCatalog HoroAssetRuntime
+    HoroAssetCore HoroAssetCookInputs HoroAssets HoroAssetImporterCatalog HoroAssetCookCache HoroAssetPreviewContract
     HoroRuntimeFrame HoroRuntime HoroSaveCanonicalData HoroSaveCatalog
     HoroThirdPartyUfbx miniz utf8proc nlohmann_json)
 set(HORO_GAMEPLAY_PHYSICS_SDK_TARGETS HoroGameplayPhysicsIntegration HoroGameplayCharacterIntegration

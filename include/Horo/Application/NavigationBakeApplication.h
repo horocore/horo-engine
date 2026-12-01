@@ -6,6 +6,7 @@
 
 #include "Horo/Application/NavigationBakeService.h"
 #include "Horo/Application/NavigationProjectBakeInput.h"
+#include "Horo/Foundation/OperationTypes.h"
 
 namespace Horo::Application {
     /** @brief Owned invocation fence retained by source capture through final adoption. */

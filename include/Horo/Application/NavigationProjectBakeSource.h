@@ -7,12 +7,15 @@
 #include "Horo/Application/NavigationProjectSettings.h"
 #include "Horo/Application/NavigationSceneBakeSource.h"
 #include "Horo/Application/ProjectSourceDocument.h"
-#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Navigation/NavigationBakeSourceValidation.h"
 #include "Horo/Navigation/NavigationDefinition.h"
 #include "Horo/Physics/PhysicsMaterialAsset.h"
 #include "Horo/Platform/ProjectReadFiles.h"
 #include "Horo/Scene/SceneSource.h"
+
+namespace Horo::Assets {
+    class AssetRegistrySnapshot;
+}
 
 namespace Horo::Application {
     /** @brief Finite whole-capture limits independent of interactive source queries. */

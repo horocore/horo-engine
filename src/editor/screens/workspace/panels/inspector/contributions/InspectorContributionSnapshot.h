@@ -1,7 +1,8 @@
 #pragma once
 
 /** @file InspectorContributionSnapshot.h @brief Borrowed authoring data for Inspector contribution preparation. */
-#include "Horo/Editor/InspectorBehaviorBinding.h"
+#include "Horo/Gameplay/BehaviorTypes.h"
+#include "Horo/Scene/SceneObjectId.h"
 
 #include <cstdint>
 #include <optional>

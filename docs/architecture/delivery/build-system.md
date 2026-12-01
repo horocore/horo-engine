@@ -62,6 +62,15 @@ generator of `debug` in `build/debug`. The Xcode preset does not configure
 `CMAKE_C_COMPILER_LAUNCHER` or `CMAKE_CXX_COMPILER_LAUNCHER`; CMake documents
 compiler-launcher integration for Makefile and Ninja generators, not Xcode.
 
+### Windows MSVC Link Scheduling
+
+Ninja schedules one MSVC link at a time for Horo executables, shared libraries,
+and loadable modules by default. The pool applies to the product and isolated
+profiles. C++ compilation and static archives use the ordinary Ninja job budget.
+
+Set `-DHORO_NINJA_LINK_JOBS` to a positive integer to size the pool. A value of
+`0` disables the Horo pool. Explicit CMake link pools take precedence.
+
 ## Build Profiles
 
 A build profile selects which targets participate in a build. Profiles speed up
@@ -132,6 +141,7 @@ python3 scripts/dev.py test --module editor-startup-views --suite HoroProjectCre
 python3 scripts/dev.py test --module editor-ui-canvas --suite HoroEditorUiCanvasPresentationTests
 python3 scripts/dev.py test --module editor-decision --suite HoroEditorDecisionCanvasRenderTests
 python3 scripts/dev.py test --module editor-environment-query --suite HoroEditorEnvironmentQueryAuthoringTests
+python3 scripts/dev.py test --module editor-environment-query --suite HoroEditorEnvironmentQueryWorkspaceSourceTests
 python3 scripts/dev.py test --module editor-input-mapping --suite HoroEditorInputMappingTests
 python3 scripts/dev.py test --module editor-widgets --suite HoroEditorSequenceDocumentViewTests
 python3 scripts/dev.py test --module host-protocols -R Mcp
@@ -212,13 +222,18 @@ shutdown and public header contracts. Its build graph omits the Editor GUI,
 marketplace transport, built-in asset importers, signature provider and script
 VMs. Product qualification exercises those integrations in their host builds.
 
-The `editor-modals` profile builds the source document close confirmation and
-its focused tests using the production presentation target. The workspace
-controller and change proposal targets stay outside this profile.
+The `editor-modals` profile builds the source document close confirmation,
+Scene conflict comparison and their focused tests using the production
+presentation targets. The workspace controller and change proposal targets
+stay outside this profile.
 
 The `editor-physics-inspector` profile builds the authored body, collider, and
 constraint fields and runs their offscreen layout test. It uses the same
 presentation target and typed Physics definitions as the Editor.
+
+The `editor-terrain-presentation` profile builds the production foliage palette
+and terrain asset creation form with their offscreen tests. The workspace binds
+the palette actions and the form's typed submission to the active project.
 
 The `editor-settings` profile builds the same settings service and store as
 the Editor and runs their headless configuration, persistence, migration,
@@ -329,12 +344,14 @@ standalone profile uses the same implementations and test cases as the full
 Editor build.
 
 Use `editor-pcg` for the CPU evaluator, PCG document and preview sessions,
-or the workspace canvas model. It uses the product's sources and tests with
-no Editor GUI, renderer, Scene bake adapter or runtime Scene target.
+the workspace canvas model, or the offscreen preview surface. The draw tests
+use the production UI controls. The Editor host, renderer and runtime Scene
+stay outside this profile.
 
 ```bash
 python3 scripts/dev.py test --module editor-pcg --suite HoroPCGWorkspaceModelTests
 python3 scripts/dev.py test --module editor-pcg --suite HoroPCGTests --suite HoroPCGDocumentTests
+python3 scripts/dev.py test --module editor-pcg --suite HoroPCGPreviewTests
 ```
 
 Use `editor-decision` for Decision graph projection, canvas rendering, sidecar
@@ -443,12 +460,14 @@ validation runs all three suites.
 
 ```bash
 python3 scripts/dev.py impact -B build/debug --base origin/main
+python3 scripts/dev.py impact --dirty --module auto -B build/debug --compile-graph
 python3 scripts/dev.py impact -B build/debug --source src/runtime/save/SaveCommands.cpp
 python3 scripts/dev.py impact -B build/debug --base origin/main --compile-only -j 4
 python3 scripts/dev.py impact -B build/debug --source tests/unit/editor/EditorWorkspaceControllerBlackboardTests.cpp --compile-graph
 python3 scripts/dev.py impact --module editor-widgets --source src/editor/widgets/controls/EditorUiLayout.cpp --test
 python3 scripts/dev.py impact --module auto --source src/editor/screens/workspace/panels/game/GameViewportPresentation.cpp --test
 python3 scripts/dev.py impact --module auto --source src/editor/core/workspace/WorkspaceDockLayoutState.h --compile-graph
+python3 scripts/dev.py impact --module auto --source src/editor/core/document/SceneDocumentSnapshot.h --within-target HoroEditorSceneRuntimeConversionTests --test
 python3 scripts/dev.py impact --module auto --base origin/main --compile-graph
 ```
 
@@ -463,13 +482,21 @@ python3 scripts/dev.py impact --module input --source src/runtime/input/RawInput
 ```
 
 The `--base origin/main` command uses the merge-base diff and local tracked or untracked
-edits. The report lists Markdown under `docs/architecture/` and `docs/adr/`
+edits. Use `--dirty` for staged, unstaged, and unignored untracked changes in
+the current worktree. It retains both sides of moves and uses the same target
+routing and validation. Choose one selector from `--dirty`, `--base`, and
+`--source`. The report lists Markdown under `docs/architecture/` and `docs/adr/`
 separately so these notes can accompany source changes without widening the
 native build. The `--source` option investigates the given files. For resolvable translation
 units it refreshes the configured single-config Ninja graph and emits JSON
 with each file's owning targets, the affected executables and loadable
 libraries, and their union as `build_targets`. Run it against each relevant
 configured build profile to see platform-specific consumers.
+
+For a header staged by several profiles, `--within-target` restricts automatic
+selection to configured Ninja graphs containing the requested target. The
+selected graph still needs current compiler dependency records for the scoped
+check. If several profiles qualify, choose one through `--module NAME`.
 
 Use `--module` to select an isolated profile by name. It uses
 `build/modules/<name>` by default and configures a missing Ninja tree with tests
@@ -485,9 +512,9 @@ same merge base and working tree as the explicit-profile command. Architecture
 notes appear in the report as documentation.
 When the build lease is available, the planner refreshes the configured
 single-config Ninja manifests before routing so current compiler owners and
-staged headers determine the choice. Source queries read the compiler graphs
-with two workers. An `impact` request that only reports
-can run while another command holds the lease. It uses the configured Ninja
+staged headers determine the choice. Source queries use up to two graph readers
+within the `--jobs` budget shared with the serial manifest refresh. An `impact`
+request that only reports can run while another command holds the lease. It uses the configured Ninja
 graphs without changing them and marks its JSON report with
 `"graph_source": "configured-snapshot"`. A header report also needs current
 compiler dependency records. Retry after the active build if the graphs or
@@ -841,9 +868,18 @@ impact planner.
 ```bash
 python3 scripts/dev.py test --module editor-source-widget --suite HoroSourceEditorWidgetTests
 python3 scripts/dev.py test --module editor-world-composition --suite HoroWorldCompositionPresentationTests --suite HoroWorldLayerOutlinerRenderTests
+python3 scripts/dev.py test --module editor-world-composition --suite HoroWorldSourceGeometryTests
+python3 scripts/dev.py test --module editor-world-composition --suite HoroWorldSourceViewportTests
 cmake --build build/debug --target HoroEditorUiCanvasPresentationTests
 ctest --test-dir build/debug --output-on-failure -R '^HoroEditorUiCanvasPresentationTests::'
 ```
+
+The geometry suite links the authored source model and viewport projection.
+It can build and run without the World Streaming runtime, editable workspace,
+or a GUI backend.
+The viewport suite runs the source pointer and form interactions with offscreen
+ImGui and detached document evidence. It links the production source tool and
+shared controls within the same profile.
 
 Build `HoroEditorSequenceTimelineTests` for the isolated timeline rendering path.
 Build `HoroEditorUiComponentsRenderTests` for shared controls, icons, theme and

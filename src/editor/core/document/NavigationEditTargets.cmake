@@ -3,20 +3,25 @@ add_library(HoroEngine::EditorNavigationDocument ALIAS HoroEditorNavigationDocum
 target_compile_features(HoroEditorNavigationDocument PUBLIC cxx_std_20)
 target_link_libraries(HoroEditorNavigationDocument PUBLIC HoroEngine::NavigationAuthoringModel HoroEngine::AssetIdentity)
 
+add_library(HoroEditorSceneObjectEditorStateInternal STATIC editor/core/document/SceneObjectEditorState.cpp)
+target_compile_features(HoroEditorSceneObjectEditorStateInternal PUBLIC cxx_std_20)
+target_link_libraries(HoroEditorSceneObjectEditorStateInternal
+        PUBLIC HoroEngine::SceneIdentity HoroEngine::SceneAuthoring
+        PRIVATE HoroEngine::SceneSourceModel)
+set(_horo_scene_editor_state_headers "${CMAKE_CURRENT_BINARY_DIR}/internal/editor-scene-object-state")
+horo_forward_build_header("${CMAKE_CURRENT_LIST_DIR}/SceneObjectEditorState.h"
+    "${_horo_scene_editor_state_headers}/editor/core/document/SceneObjectEditorState.h")
+target_include_directories(HoroEditorSceneObjectEditorStateInternal PUBLIC "$<BUILD_INTERFACE:${_horo_scene_editor_state_headers}>")
+
 add_library(HoroEditorSceneEditPreparation STATIC
         editor/core/document/InspectorBehaviorBinding.cpp
         editor/core/document/SceneObjectFingerprint.cpp
-        editor/core/document/SceneObjectEditorState.cpp
         editor/core/document/SceneDocumentTransactionErrors.cpp)
 add_library(HoroEngine::EditorSceneEditPreparation ALIAS HoroEditorSceneEditPreparation)
 target_compile_features(HoroEditorSceneEditPreparation PUBLIC cxx_std_20)
 target_link_libraries(HoroEditorSceneEditPreparation
-        PUBLIC HoroEngine::SceneSourceModel HoroEngine::GameplayAuthoringModel HoroEngine::Foundation
+        PUBLIC HoroEngine::SceneSourceModel HoroEngine::GameplayAuthoringModel HoroEngine::Foundation HoroEditorSceneObjectEditorStateInternal
         PRIVATE HoroEngine::SceneSource)
-set(_horo_scene_edit_headers "${CMAKE_CURRENT_BINARY_DIR}/internal/editor-scene-edit")
-horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/editor/core/document/SceneObjectEditorState.h"
-    "${_horo_scene_edit_headers}/editor/core/document/SceneObjectEditorState.h")
-target_include_directories(HoroEditorSceneEditPreparation PUBLIC "$<BUILD_INTERFACE:${_horo_scene_edit_headers}>")
 
 add_library(HoroEditorNavigationEditPreparation STATIC
         editor/core/document/NavigationInspector.cpp

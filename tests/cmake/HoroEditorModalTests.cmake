@@ -39,6 +39,25 @@ if(TARGET HoroEditorSourceDocumentCloseModalInternal)
     horo_register_catch_test(HoroSourceDocumentCloseModalPresentationTests LABELS "native;headless;editor;source")
 endif()
 
+if(TARGET HoroEditorSaveLoadManagerModalInternal)
+    add_executable(HoroEditorSaveLoadManagerModalTests unit/editor/EditorSaveLoadManagerModalTests.cpp)
+    target_compile_definitions(HoroEditorSaveLoadManagerModalTests PRIVATE
+        HORO_TEST_LOCALIZATION_DIR="${PROJECT_SOURCE_DIR}/assets/localization/editor")
+    target_link_libraries(HoroEditorSaveLoadManagerModalTests PRIVATE
+        HoroEditorSaveLoadManagerModalInternal HoroEditorPlaySaveBindingInternal HoroEditorGuiContext
+        HoroEngine::EditorSettings HoroEngine::EditorTheme)
+    horo_register_catch_test(HoroEditorSaveLoadManagerModalTests LABELS "native;headless;editor;save")
+endif()
+
+if(TARGET HoroEditorSceneConflictCompareModalInternal)
+    add_executable(HoroSceneConflictCompareModalTests unit/editor/SceneConflictCompareModalTests.cpp)
+    target_compile_definitions(HoroSceneConflictCompareModalTests PRIVATE
+        HORO_TEST_LOCALIZATION_DIR="${PROJECT_SOURCE_DIR}/assets/localization/editor")
+    target_link_libraries(HoroSceneConflictCompareModalTests PRIVATE
+        HoroEditorSceneConflictCompareModalInternal HoroEditorGuiContext HoroEngine::EditorSettings HoroEngine::EditorTheme)
+    horo_register_catch_test(HoroSceneConflictCompareModalTests LABELS "native;headless;editor;scene")
+endif()
+
 add_executable(HoroBuildReleaseModalSessionTests unit/editor/BuildReleaseModalSessionTests.cpp)
 target_link_libraries(HoroBuildReleaseModalSessionTests PRIVATE HoroEditorBuildReleaseModalSessionInternal)
 

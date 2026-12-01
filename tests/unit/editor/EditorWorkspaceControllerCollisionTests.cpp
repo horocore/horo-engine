@@ -1,4 +1,5 @@
 #include "CollisionSettingsTestSupport.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "Horo/Application/ProjectCompatibility.h"
 #include "editor/core/document/SceneDocumentPersistence.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"

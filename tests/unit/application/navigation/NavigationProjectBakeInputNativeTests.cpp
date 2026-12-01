@@ -1,4 +1,5 @@
 #include "Horo/Navigation/NavMeshAssetLoading.h"
+#include "Horo/Foundation/OperationStore.h"
 #include "navigation/NavigationProjectBakeNativeFixture.h"
 #include "navigation/NavigationRegionTestFixture.h"
 

@@ -5,6 +5,7 @@
 #include "GameplayBuildInvocation.h"
 #include "GameplayBuildLibraries.h"
 #include "Horo/Application/CompilerDiagnosticParser.h"
+#include "Horo/Foundation/OperationStore.h"
 #include "Horo/Foundation/PathUtils.h"
 #include "Horo/Foundation/Platform.h"
 #include "Horo/Foundation/Sha256.h"

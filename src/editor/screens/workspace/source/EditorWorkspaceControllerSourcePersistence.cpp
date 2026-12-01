@@ -2,10 +2,13 @@
 #include "editor/screens/workspace/ui_canvas/UiCanvasWorkspaceDocument.h"
 #include "Horo/Editor/UiCanvasDocument.h"
 #include "EditorSourceReviewCommands.h"
+#include "EditorWorkspaceSourceReviewSession.h"
 #include "Horo/Editor/DocumentRecoveryService.h"
+#include "Horo/Editor/BlackboardSchemaDocument.h"
 #include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/Editor/SequenceDocument.h"
 #include "Horo/Editor/SourceEditingCommands.h"
+#include "Horo/Editor/SourceFileOpenService.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "Horo/Foundation/Platform.h"
 #include "editor/modals/settings/NavigationSettingsDraft.h"
@@ -19,14 +22,15 @@
 namespace Horo::Editor {
     /** @copydoc EditorWorkspaceController::UpdateSourceAutosave */
     void EditorWorkspaceController::UpdateSourceAutosave(const float elapsedSeconds, const int delaySeconds) {
-        m_sourceReviews.UpdateAuditHistory(m_sourceRecoveryJobs, ProjectRoot(), m_mutations, m_durableFiles);
-        if (m_sourceReviews.Poll(m_sourceOpenService.Documents(), m_durableFiles, &m_sourceOpenService, &m_viewModel->workspacePanelHost,
-                                 m_mutations)) {
-            m_sourceReviews.RecordAppliedAudit(m_sourceRecoveryJobs, ProjectRoot(), m_mutations, m_durableFiles);
+        auto &transactions = m_sourceReview->transactions;
+        transactions.UpdateAuditHistory(m_sourceRecoveryJobs, ProjectRoot(), m_mutations, m_durableFiles);
+        if (transactions.Poll(SourceDocuments(), m_durableFiles, m_sourceOpenService.get(), &m_viewModel->workspacePanelHost,
+                              m_mutations)) {
+            transactions.RecordAppliedAudit(m_sourceRecoveryJobs, ProjectRoot(), m_mutations, m_durableFiles);
             RefreshSourceDocumentProjection();
         }
         NativeDurableFileSystem files;
-        if (auto outcome = m_sourceOpenService.Documents().UpdateAutosave(elapsedSeconds, delaySeconds, files)) {
+        if (auto outcome = SourceDocuments().UpdateAutosave(elapsedSeconds, delaySeconds, files)) {
             m_sourceSaveOutcome = std::move(*outcome);
             if (m_sourceSaveOutcome->HasError())
                 LOG_ERROR("editor.source.autosave", "%s", m_sourceSaveOutcome->ErrorValue().message.c_str());
@@ -58,7 +62,7 @@ namespace Horo::Editor {
         if (auto drained = DrainUiCanvasRecovery(); drained.HasError())
             return drained;
         NativeDurableFileSystem files;
-        m_sourceSaveAllOutcome = m_sourceOpenService.Documents().SaveAll(files);
+        m_sourceSaveAllOutcome = SourceDocuments().SaveAll(files);
         RefreshSourceDocumentProjection();
         if (m_sourceSaveAllOutcome->HasError())
             return Result<void>::Failure(m_sourceSaveAllOutcome->ErrorValue());
@@ -106,7 +110,7 @@ namespace Horo::Editor {
             if (tab.identity.key.kind != DocumentKind::Source)
                 continue;
             const auto slot = index++;
-            const auto source = m_sourceOpenService.Documents().Snapshot(tab.identity.instance);
+            const auto source = SourceDocuments().Snapshot(tab.identity.instance);
             if (source.HasError()) {
                 if (slot < sources.size())
                     sources[slot] = {};
@@ -114,7 +118,7 @@ namespace Horo::Editor {
                     sources.emplace_back();
                 continue;
             }
-            if (active == tab.identity.instance && m_sourceReviews.IsAppliedSource(source.Value()))
+            if (active == tab.identity.instance && m_sourceReview->transactions.IsAppliedSource(source.Value()))
                 m_viewModel->appliedReviewSource = source.Value();
             const auto first = sources.begin() + static_cast<std::ptrdiff_t>(slot);
             if (const auto cached = std::find_if(first, sources.end(),
@@ -139,7 +143,7 @@ namespace Horo::Editor {
         for (const auto &tab : host.DocumentTabs()) {
             if (tab.identity.key.kind != DocumentKind::Source)
                 continue;
-            const auto state = m_sourceOpenService.Documents().History(tab.identity.instance);
+            const auto state = SourceDocuments().History(tab.identity.instance);
             history.push_back(state.HasValue() ? state.Value() : SourceHistoryState{});
         }
     }
@@ -251,13 +255,13 @@ namespace Horo::Editor {
             static_cast<void>(host.FocusDocument(instance));
         } else if (command.command == MoveWorkspaceDocument) {
             static_cast<void>(host.MoveDocument(instance, command.documentMoveBefore));
-        } else if (const auto source = m_sourceOpenService.Documents().Snapshot(instance); source.HasValue()) {
+        } else if (const auto source = SourceDocuments().Snapshot(instance); source.HasValue()) {
             if (source.Value().Dirty()) {
                 m_sourceCloseOutcome = Result<bool>::Failure(MakeError(WorkspaceDocumentErrors::DirtyDocument));
             } else {
                 NativeDurableFileSystem files;
                 m_sourceCloseOutcome =
-                    m_sourceOpenService.ResolveClose({instance, source.Value().Revision(), {}}, SourceCloseDecision::Save, files);
+                    m_sourceOpenService->ResolveClose({instance, source.Value().Revision(), {}}, SourceCloseDecision::Save, files);
             }
         } else if (const auto sequence = std::ranges::find_if(m_viewModel->sequenceDocuments,
                                                               [instance](const auto &entry) {
@@ -278,7 +282,7 @@ namespace Horo::Editor {
                 else
                     static_cast<void>(ResolveBlackboardClose({instance, snapshot.Value().revision}, SourceCloseDecision::Save));
             }
-        } else if (m_pcgDocuments.Snapshot(instance).HasValue()) {
+        } else if (HasPCGDocument(instance)) {
             static_cast<void>(ClosePCGDocument(instance, false));
         } else if (const auto canvas = std::ranges::find_if(m_uiCanvasDocuments,
                                                             [instance](const auto &entry) {
@@ -298,13 +302,14 @@ namespace Horo::Editor {
     /** @copydoc EditorWorkspaceController::ProcessSourceDocumentCommand */
     bool EditorWorkspaceController::ProcessSourceDocumentCommand(const EditorWorkspaceViewCommandData &command) {
         using Feedback = Proposals::SourceTransactionFeedback;
+        auto &transactions = m_sourceReview->transactions;
         const bool undo = command.command == EditorWorkspaceViewCommand::UndoSourceReview;
-        const bool validationMayRetire = undo && m_sourceValidation && m_sourceReviews.Status().feedback != Feedback::Preparing;
-        if (ProcessSourceReviewCommand(m_sourceReviews, command, m_sourceOpenService.Documents(), m_sourceRecoveryJobs, ProjectRoot(),
-                                       m_durableFiles, &m_sourceOpenService, m_mutations)) {
+        const bool validationMayRetire = undo && m_sourceReview->validation && transactions.Status().feedback != Feedback::Preparing;
+        if (ProcessSourceReviewCommand(transactions, command, SourceDocuments(), m_sourceRecoveryJobs, ProjectRoot(), m_durableFiles,
+                                       m_sourceOpenService.get(), m_mutations)) {
             if (undo) {
                 if (validationMayRetire) {
-                    const auto feedback = m_sourceReviews.Status().feedback;
+                    const auto feedback = transactions.Status().feedback;
                     // A structural restore may need the same I/O lane as the retired validation.
                     if (feedback == Feedback::Preparing || feedback == Feedback::Undone)
                         RevokeSourceReviewValidation();
@@ -341,28 +346,28 @@ namespace Horo::Editor {
                 return true;
             case EditorWorkspaceViewCommand::SourceDocumentInteraction:
                 m_viewModel->sourceEditingResult =
-                    command.sourceInteraction ? SubmitSourceEditingCommand(m_sourceOpenService.Documents(), *command.sourceInteraction)
+                    command.sourceInteraction ? SubmitSourceEditingCommand(SourceDocuments(), *command.sourceInteraction)
                                               : Result<SourceEditingPublication>::Failure(MakeError(SourceDocumentErrors::Invalid));
                 return true;
             case EditorWorkspaceViewCommand::SaveSourceDocument:
                 if (command.sourceSave)
-                    m_sourceSaveOutcome = m_sourceOpenService.Documents().Save(*command.sourceSave, files);
+                    m_sourceSaveOutcome = SourceDocuments().Save(*command.sourceSave, files);
                 else
                     m_sourceSaveOutcome = Result<SourceSaveResult>::Failure(MakeError(SourceDocumentErrors::Invalid));
                 return true;
             case EditorWorkspaceViewCommand::SaveSourceDocumentAs:
                 if (command.sourceSave && command.stringPayload)
                     m_sourceSaveOutcome =
-                        m_sourceOpenService.SaveAs(*command.sourceSave, WorkspaceNativePath(*command.stringPayload), files);
+                        m_sourceOpenService->SaveAs(*command.sourceSave, WorkspaceNativePath(*command.stringPayload), files);
                 else
                     m_sourceSaveOutcome = Result<SourceSaveResult>::Failure(MakeError(SourceDocumentErrors::Invalid));
                 return true;
             case EditorWorkspaceViewCommand::SaveAllSourceDocuments:
-                m_sourceSaveAllOutcome = m_sourceOpenService.Documents().SaveAll(files);
+                m_sourceSaveAllOutcome = SourceDocuments().SaveAll(files);
                 return true;
             case EditorWorkspaceViewCommand::CloseSourceDocument:
                 if (command.sourceSave)
-                    m_sourceCloseOutcome = m_sourceOpenService.ResolveClose(*command.sourceSave, command.sourceCloseDecision, files);
+                    m_sourceCloseOutcome = m_sourceOpenService->ResolveClose(*command.sourceSave, command.sourceCloseDecision, files);
                 else
                     m_sourceCloseOutcome = Result<bool>::Failure(MakeError(SourceDocumentErrors::Invalid));
                 return true;

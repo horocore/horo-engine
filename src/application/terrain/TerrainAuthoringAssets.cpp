@@ -1,5 +1,6 @@
 #include "Horo/Application/TerrainAuthoringAssets.h"
 
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Assets/AssetSourcePublication.h"
 
 #include <new>

@@ -1,6 +1,9 @@
 #include "Horo/Prefab/PrefabDocument.h"
 
+#include "Horo/Assets/AssetRegistrySnapshot.h"
 #include "Horo/Foundation/Utf8.h"
+#include "Horo/Gameplay/ComponentRegistry.h"
+#include "Horo/Gameplay/GameAssetTypeRegistry.h"
 #include "PrefabDocumentOverrideLayers.h"
 #include "PrefabDocumentSerializationInternal.h"
 

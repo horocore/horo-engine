@@ -52,6 +52,12 @@ namespace Horo::Editor {
         }
     }  // namespace
 
+    /** @copydoc PCGWorkspaceCatalog */
+    const PCGEditorCatalog &PCGWorkspaceCatalog(const PCGEditorCatalog *catalog) noexcept {
+        static const PCGEditorCatalog empty{.document = {.revision = 1}};
+        return catalog ? *catalog : empty;
+    }
+
     /** @copydoc CreatePCGEditorCatalog() */
     Result<PCGEditorCatalog> CreatePCGEditorCatalog() {
         const std::array grants{PCG::PCGCapability::Validation};

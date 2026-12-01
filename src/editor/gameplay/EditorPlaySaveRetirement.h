@@ -3,7 +3,7 @@
 /** @file EditorPlaySaveRetirement.h
  * @brief Cold-bounded owner-lane retirement of the existing Play unit through actual save settlement.
  */
-#include "EditorPlaySaveSession.h"
+#include "EditorPlayRuntimeBinding.h"
 #include "Horo/Foundation/CancellationToken.h"
 #include "Horo/Foundation/Result.h"
 
@@ -11,24 +11,9 @@
 #include <thread>
 #include <vector>
 
-namespace Horo::Gameplay {
-    class BehaviorRuntime;
-    class BehaviorRuntimeSceneOwner;
-}  // namespace Horo::Gameplay
-
 namespace Horo::Editor {
     class EditorPlaySceneHost;
     class ProjectGameplayRegistry;
-
-    /** @brief Shared owner-lane lookup slot; Scene callbacks never retain a controller address. */
-    struct EditorPlayRuntimeBinding final {
-        Gameplay::BehaviorRuntime *runtime{};
-        std::weak_ptr<Gameplay::BehaviorRuntimeSceneOwner> owner; /**< Scene-owned lookup, never a strong runtime cycle. */
-        EditorPlaySaveSession *save{};              /**< Owner-lane borrow revoked before Scene transfer or controller destruction. */
-        std::optional<PlaySaveCommand> saveCommand; /**< One bounded UI intent; controller drains at its owner safe boundary. */
-        std::optional<Error> saveError;
-        bool revoked{};
-    };
 
     /** @brief Actual moved Play ownership; field teardown keeps borrowed gameplay registry alive after behavior destruction. */
     struct EditorPlayRetiredUnit final {

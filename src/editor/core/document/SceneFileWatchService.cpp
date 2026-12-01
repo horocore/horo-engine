@@ -1,5 +1,8 @@
 #include "editor/core/document/SceneFileWatchService.h"
 
+#include "Horo/Foundation/JobSystem.h"
+#include "editor/core/document/SceneFileInspection.h"
+
 #include <mutex>
 
 namespace Horo::Editor {

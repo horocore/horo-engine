@@ -9,7 +9,7 @@
 #include "Horo/Editor/EditorModalHost.h"
 #include "Horo/Foundation/JobSystem.h"
 #include "Horo/Foundation/Logging/LogContext.h"
-#include "Horo/Foundation/OperationStore.h"
+#include "Horo/Foundation/OperationSnapshot.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -30,6 +30,7 @@ namespace Horo::Editor::Theme {
 
 namespace Horo {
     class NativeDialogs;
+    class OperationStore;
 }
 
 namespace Horo::Input {
@@ -38,6 +39,7 @@ namespace Horo::Input {
 
 namespace Horo::Assets {
     class AssetImporterCatalogSnapshot;
+    class AssetRegistry;
     class IAssetImportCommitter;
 }  // namespace Horo::Assets
 

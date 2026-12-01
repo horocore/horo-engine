@@ -2,9 +2,9 @@
 #include "Horo/Editor/GuiLiveReload.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "editor/pcg/PCGAuthoringInspector.h"
+#include "editor/screens/workspace/EditorWorkspaceActiveDocument.h"
 #include "editor/screens/workspace/EditorWorkspaceView.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/pcg/PCGGraphView.h"
 #include "editor/screens/workspace/pcg/preview/PCGPreviewView.h"
 #include "PCGWorkspace.h"
@@ -38,10 +38,7 @@ namespace Horo::Editor {
 
             PCGEditorRequest &Edit() {
                 if (!request)
-                    request = PCGEditorRequest{.fence = {.session = document.snapshot.session,
-                                                         .expectedRevision = document.snapshot.revision,
-                                                         .catalogRevision = document.snapshot.catalogRevision,
-                                                         .canEdit = true},
+                    request = PCGEditorRequest{.fence = CapturePCGEditorCommandFence(document.snapshot, true),
                                                .presentation = document.canvas};
                 return *request;
             }
@@ -276,7 +273,7 @@ namespace Horo::Editor {
                                            .has_value();
                 if (submitted) {
                     frame.Edit().action = PCGEditorAction::ApplyProperties;
-                    frame.Edit().authoring = frame.inspector->draft;
+                    frame.Edit().authoring = std::make_shared<const PCGGraphAuthoringDraft>(*frame.inspector->draft);
                 }
                 ImGui::EndDisabled();
                 return submitted;
@@ -375,16 +372,14 @@ namespace Horo::Editor {
                            EditorWorkspaceViewCommandData &command, const EditorGuiContext &context) override {
                 if (!attached_)
                     return;
-                const auto active = workspace.workspacePanelHost.ActiveDocument();
-                const auto found = std::ranges::find_if(workspace.pcgDocuments, [active](const auto &entry) {
-                    return active == entry.snapshot.identity.instance;
-                });
-                if (found == workspace.pcgDocuments.end())
+                const auto active = FindActivePCGDocument(workspace);
+                if (!active.document)
                     return;
-                if (auto request = DrawPCGGraphEditor(*found, workspace.pcgPalette, context.localization, context.theme.fonts,
-                                                      &workspace.pcgSchemas, &inspector_)) {
+                const auto &catalog = PCGWorkspaceCatalog(active.catalog);
+                if (auto request = DrawPCGGraphEditor(*active.document, catalog.palette, context.localization, context.theme.fonts,
+                                                      &catalog.schemas, &inspector_)) {
                     command.command = EditorWorkspaceViewCommand::EditPCGGraph;
-                    command.documentInstance = found->snapshot.identity.instance;
+                    command.documentInstance = active.document->snapshot.identity.instance;
                     command.pcgRequest = std::move(request);
                 }
             }
@@ -447,12 +442,7 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceView::DrawPCGDocument */
     bool EditorWorkspaceView::DrawPCGDocument(const EditorWorkspaceViewModel &viewModel, EditorWorkspaceViewCommandData &outCommand) const {
-        const auto active = viewModel.workspacePanelHost.ActiveDocument();
-        if (const auto found = std::ranges::find_if(viewModel.pcgDocuments,
-                                                    [active](const auto &entry) {
-            return active == entry.snapshot.identity.instance;
-        });
-            found == viewModel.pcgDocuments.end())
+        if (!FindActivePCGDocument(viewModel).document)
             return false;
         const auto &panels = m_panelRegistry.GetPanelsForArea(WorkspaceDockArea::Document);
         if (const auto presenter = std::ranges::find_if(panels,

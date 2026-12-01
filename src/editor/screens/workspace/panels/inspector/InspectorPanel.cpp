@@ -9,6 +9,7 @@
 #include "Horo/Editor/WorkspacePanelContext.h"
 #include "editor/core/document/SceneDocumentValidation.h"
 #include "editor/core/prefab/hierarchy/PrefabHierarchyProjection.h"
+#include "editor/core/project_model/SceneObjectPresentation.h"
 #include "contributions/InspectorContributionView.h"
 #include "add_component/AddComponentMenu.h"
 #include "component_fields/InspectorComponentWidgets.h"

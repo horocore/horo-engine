@@ -1,6 +1,7 @@
 #include "../../support/OwnedTestDirectory.h"
 #include "../mcp/McpAuthorizationTestSupport.h"
 #include "EditorSourceMcpTools.h"
+#include "Horo/Editor/SourceFileOpenService.h"
 #include "Horo/Mcp/McpErrors.h"
 #include "editor/screens/workspace/source/EditorSourcePresentation.h"
 

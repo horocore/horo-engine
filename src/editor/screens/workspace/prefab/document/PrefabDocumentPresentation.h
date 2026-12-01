@@ -5,7 +5,7 @@
 #include "Horo/Editor/EditorSurfaceIdentity.h"
 #include "Horo/Foundation/Sha256.h"
 #include "Horo/Math/SceneMath.h"
-#include "Horo/Prefab/PrefabIdentity.h"
+#include "Horo/Prefab/PrefabObjectIdentity.h"
 #include "Horo/Prefab/PrefabSourceRevision.h"
 #include "editor/screens/workspace/prefab/PrefabReviewState.h"
 

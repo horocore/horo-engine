@@ -1,4 +1,5 @@
 #include "OwnedTestDirectory.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "PartitionedWorldResidencyTestSupport.h"
 #include "editor/document/WorldLayerIntent.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"

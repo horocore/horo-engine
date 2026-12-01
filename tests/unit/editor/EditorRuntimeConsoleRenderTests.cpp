@@ -3,6 +3,7 @@
 #include "Horo/Debug/ConsoleConfiguration.h"
 #include "Horo/Debug/ConsoleVariableSet.h"
 #include "Horo/Editor/Localization/LocalizationService.h"
+#include "Horo/Foundation/OperationStore.h"
 #include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "RuntimeConsoleRecordList.h"
 #include "RuntimeConsoleView.h"

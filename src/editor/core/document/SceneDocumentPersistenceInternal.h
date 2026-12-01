@@ -11,5 +11,4 @@ namespace Horo::Editor::ScenePersistenceDetail {
     [[nodiscard]] std::vector<std::byte> Bytes(std::string_view value);
     [[nodiscard]] std::filesystem::path RecoveryPath(const std::filesystem::path &absoluteProjectRoot);
     [[nodiscard]] std::string SceneChecksum(const Json &scene);
-    [[nodiscard]] SceneFileFingerprint Fingerprint(std::string_view bytes);
 }  // namespace Horo::Editor::ScenePersistenceDetail

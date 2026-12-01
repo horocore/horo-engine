@@ -1,5 +1,6 @@
 #include "Horo/Runtime/InputPresentation.h"
 #include "editor/core/document/SceneDocumentValidation.h"
+#include "editor/core/prefab/hierarchy/PrefabHierarchyProjection.h"
 #include "editor/screens/workspace/panels/hierarchy/HierarchyEditSession.h"
 
 #include <algorithm>

@@ -2,13 +2,14 @@ add_executable(HoroWorkspaceLayoutTests
         unit/editor/WorkspaceLayoutTests.cpp
 )
 target_compile_features(HoroWorkspaceLayoutTests PRIVATE cxx_std_20)
-target_link_libraries(HoroWorkspaceLayoutTests PRIVATE HoroEngine::EditorWorkspaceLayout)
+target_link_libraries(HoroWorkspaceLayoutTests PRIVATE HoroEngine::EditorWorkspaceLayoutModel)
+add_dependencies(HoroWorkspaceLayoutTests HoroEditorWorkspaceLayoutModelPublicHeaderConsumer)
 
 add_executable(HoroActivityBarLayoutTests
         unit/editor/ActivityBarLayoutTests.cpp
 )
 target_compile_features(HoroActivityBarLayoutTests PRIVATE cxx_std_20)
-target_link_libraries(HoroActivityBarLayoutTests PRIVATE HoroEngine::EditorWorkspaceLayout)
+target_link_libraries(HoroActivityBarLayoutTests PRIVATE HoroEngine::EditorWorkspaceLayoutModel)
 
 add_executable(HoroEditorSelectionModelTests
         unit/editor/EditorSelectionModelTests.cpp

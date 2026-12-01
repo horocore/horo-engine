@@ -7,6 +7,22 @@
 #include <memory>
 #include <optional>
 
+namespace Horo::Gameplay {
+    struct SerializedComponent;
+}
+
+namespace Horo::SceneSource {
+    struct SceneObjectSnapshot;
+}
+
+namespace {
+    template <typename T>
+    concept CompleteType = requires { sizeof(T); };
+
+    static_assert(!CompleteType<Horo::Gameplay::SerializedComponent>);
+    static_assert(!CompleteType<Horo::SceneSource::SceneObjectSnapshot>);
+}
+
 namespace Horo::Editor {
     TEST_CASE("Hierarchy restores an authored selection and reveals it in a detached frame", "[editor][hierarchy]") {
         const SceneSource::SceneObjectId root{1};

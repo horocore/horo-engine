@@ -2660,16 +2660,19 @@ def _ninja_dependency_lines(directory: Path, ninja: Path, targets: Sequence[str]
             raise ValueError("Ninja could not read compiler dependencies. Use --target for this build")
 
 
+def _configured_ninja_targets(directory: Path, ninja: Path) -> set[str]:
+    """Read generated target names, including explicit aliases outside all."""
+    listing = subprocess.run([str(ninja), "-t", "targets", "all"], cwd=directory,
+                             capture_output=True, encoding="utf-8", errors="replace", check=False)
+    if listing.returncode:
+        raise ValueError("Ninja could not read configured targets. Use --target for this build")
+    return {line.partition(": ")[0] for line in listing.stdout.splitlines()}
+
+
 def _recorded_header_outputs(directory: Path, ninja: Path, headers: Mapping[Path, Path],
                              allowed_outputs: set[str] | None = None) -> set[str]:
     """Find configured object and PCH outputs with recorded include dependencies."""
-    candidates = allowed_outputs
-    if candidates is None:
-        listing = subprocess.run([str(ninja), "-t", "targets", "all"], cwd=directory,
-                                 capture_output=True, encoding="utf-8", errors="replace", check=False)
-        if listing.returncode:
-            raise ValueError("Ninja could not read configured targets. Use --target for this build")
-        candidates = {line.partition(": ")[0] for line in listing.stdout.splitlines()}
+    candidates = allowed_outputs if allowed_outputs is not None else _configured_ninja_targets(directory, ninja)
     objects = {os.path.normcase(output.replace("\\", "/")): output for output in candidates
                if output.endswith((".o", ".obj", ".pch", ".gch")) and _CMAKE_OBJECT_OWNER.search(output.replace("\\", "/"))}
 
@@ -3131,18 +3134,24 @@ def _impact_graph_consumers(graph: str, outputs: Sequence[str],
     return sorted(executables), sorted(loadable_libraries), sorted(executable_artifacts)
 
 
-def _impact_git_paths(base: str) -> list[Path]:
-    """Include committed changes and local graph inputs, including both sides of moves."""
+def _impact_git_paths(base: str | None) -> list[Path]:
+    """Select a PR diff or only local edits, including both sides of moves."""
     def git(*args: str) -> bytes:
         return subprocess.check_output(["git", *args], cwd=REPOSITORY_ROOT)
 
-    base_oid = git("rev-parse", "--verify", "--end-of-options", f"{base}^{{commit}}").decode("ascii").strip()
-    changes = (
-        git("diff", "--name-only", "-z", "--no-renames", f"{base_oid}...HEAD", "--"),
-        git("diff", "--name-only", "-z", "--no-renames", "HEAD", "--"),
-        git("ls-files", "--others", "--exclude-standard", "-z"),
-    )
-    return sorted({Path(os.fsdecode(name)) for chunk in changes for name in chunk.split(b"\0") if name})
+    if base is None:
+        # With rename detection disabled, every record is one status and one path.
+        records = git("--no-optional-locks", "status", "--porcelain=v1", "--untracked-files=all", "-z", "--no-renames").split(b"\0")
+        if records.pop() or any(len(record) < 4 or record[2:3] != b" " for record in records):
+            raise ValueError("Git returned an invalid worktree status record")
+        names = (record[3:] for record in records)
+    else:
+        base_oid = git("rev-parse", "--verify", "--end-of-options", f"{base}^{{commit}}").decode("ascii").strip()
+        diff = ("diff", "--name-only", "-z", "--no-renames")
+        changes = (git(*diff, f"{base_oid}...HEAD", "--"), git(*diff, "HEAD", "--"),
+                   git("ls-files", "--others", "--exclude-standard", "-z"))
+        names = (name for chunk in changes for name in chunk.split(b"\0") if name)
+    return sorted({Path(os.fsdecode(name)) for name in names})
 
 
 def _impact_documentation(paths: Sequence[Path]) -> set[Path]:
@@ -3588,6 +3597,13 @@ def _configured_forwarded_headers(directory: Path, *, required: bool = False) ->
 def _configured_module_source_owners(directory: Path, graph: str, requested: Iterable[str]) -> dict[str, set[str]]:
     """Find exact compiler target names for the requested source paths."""
     owners: dict[str, set[str]] = {source: set() for source in requested}
+    if len(owners) == 1:
+        filename = os.path.basename(next(iter(owners)))
+        # A matching source label must contain its filename. Resolve possible
+        # matches through the exact dependency graph, including name collisions.
+        if filename not in os.path.normcase(graph):
+            return owners
+
     inputs, _ = _impact_compile_inputs(graph)
     for output, paths in inputs.items():
         owner = _CMAKE_OBJECT_OWNER.search(output)
@@ -3645,9 +3661,11 @@ def _configured_impact_module_graphs(snapshot: _ImpactSnapshot | None) -> Iterat
         yield module, directory, ninja
 
 
-def _route_impact_modules(sources: Sequence[Path], snapshot: _ImpactSnapshot | None = None, *,
-                          product_graph: bool = False) -> tuple[dict[str | None, list[Path]], dict[Path, frozenset[str]]]:
-    """Group source inputs by configured compiler ownership and staged header visibility."""
+def _route_impact_modules(
+    sources: Sequence[Path], snapshot: _ImpactSnapshot | None = None, *, jobs: int, product_graph: bool = False,
+    within_targets: Sequence[str] = (),
+) -> tuple[dict[str | None, list[Path]], dict[Path, frozenset[str]]]:
+    """Group inputs by configured ownership, staged visibility and requested target boundaries."""
     supported = _TRANSLATION_UNIT_SUFFIXES | _HEADER_SUFFIXES
     native_sources = [path for path in sources if path.suffix.lower() in supported]
     if not product_graph and len(native_sources) != len(sources):
@@ -3668,6 +3686,9 @@ def _route_impact_modules(sources: Sequence[Path], snapshot: _ImpactSnapshot | N
         else:
             units[path] = os.path.normcase(canonical)
 
+    requested_boundaries = set(within_targets)
+    header_paths = set(headers.values())
+
     def scan(profile: tuple[str, Path, Path]) -> tuple[str, set[str], dict[str, set[str]]]:
         module, directory, ninja = profile
         try:
@@ -3677,34 +3698,44 @@ def _route_impact_modules(sources: Sequence[Path], snapshot: _ImpactSnapshot | N
                 graph = subprocess.check_output([str(ninja), "-t", "graph", "all"], cwd=directory,
                                                 encoding="utf-8", errors="replace", stderr=subprocess.DEVNULL)
                 configured = _configured_module_source_owners(directory, graph, units.values())
+            if requested_boundaries and (not staged.isdisjoint(header_paths) or any(configured.values())):
+                if requested_boundaries.difference(_configured_ninja_targets(directory, ninja)):
+                    return module, set(), {}
             return module, staged, configured
         except (OSError, ValueError, subprocess.CalledProcessError) as error:
             raise ValueError(f"cannot verify the configured {module} graph; select --module NAME or -B explicitly: {error}") from error
 
     candidates: dict[Path, dict[str, frozenset[str]]] = {path: {} for path in units}
     profiles = _configured_impact_module_graphs(snapshot)
-    # Only read-only scans run in the pool. Consuming profiles refreshes them on
-    # the caller's thread, and map preserves the configured candidate order.
-    with ThreadPoolExecutor(max_workers=2) as readers:
-        graphs = readers.map(scan, profiles) if units else map(scan, profiles)
+    # Consuming profiles can run Ninja on the caller's thread while readers
+    # are active. Reserve a slot for that refresh when the lease is held.
+    reader_jobs = min(2, jobs if snapshot is not None else jobs - 1)
+    pool = ThreadPoolExecutor(max_workers=reader_jobs) if units and jobs > 1 else nullcontext()
+    with pool as readers:
+        graphs = readers.map(scan, profiles) if readers else map(scan, profiles)
         for module, staged, configured in graphs:
             for path, source in headers.items():
                 if source in staged:
                     matches[path].add(module)
             for path, source in units.items():
-                if owners := configured[source]:
+                if owners := configured.get(source):
                     matches[path].add(module)
                     candidates[path][module] = frozenset(owners)
 
     remaining = [path for path in sources if not matches.get(path)]
     if remaining and not product_graph:
         path = remaining[0]
+        if within_targets:
+            boundaries = ", ".join(within_targets)
+            raise ValueError(f"no configured module covers {path.as_posix()} with all requested targets ({boundaries}); "
+                             "select --module NAME or -B explicitly")
         if path in headers:
             raise ValueError(f"no configured module stages {path.as_posix()}; select --module NAME or -B explicitly")
         raise ValueError(f"no configured module covers {path}; select --module NAME or -B explicitly")
 
     matches = {path: modules for path, modules in matches.items() if modules}
-    expected = _prefer_impact_module_owners(matches, candidates)
+    # Whole-profile owners cannot establish equivalent compile scope within a boundary.
+    expected = {} if within_targets else _prefer_impact_module_owners(matches, candidates)
     common = set.intersection(*matches.values()) if matches else set()
     groups: dict[str | None, list[Path]] = {}
     if len(common) == 1:
@@ -3765,7 +3796,7 @@ def _execute_build_impact(directory: Path, plan: BuildImpactPlan, *, compile_onl
                              require_all_executables=require_all_executables)
 
 
-def run_build_impact(build_directory: Path | None, *, base: str | None, sources: Sequence[Path],
+def run_build_impact(build_directory: Path | None, *, base: str | None, sources: Sequence[Path], dirty: bool = False,
                      build: bool = False, test: bool = False, fallback_target: str | None = None,
                      fallback_label: str | None = None, test_preset: str | None = None,
                      require_all_executables: bool = False,
@@ -3778,11 +3809,13 @@ def run_build_impact(build_directory: Path | None, *, base: str | None, sources:
             automatic = module == "auto"
             if not module and build_directory is None:
                 raise ValueError("impact requires -B or --module")
-            paths = list(dict.fromkeys(sources)) if sources else _impact_git_paths(base or "origin/main")
+            git_base = None if dirty else base or "origin/main"
+            paths = list(dict.fromkeys(sources)) if sources else _impact_git_paths(git_base)
             documentation = _impact_documentation(paths)
             if automatic:
                 routes, expected_owners = _route_impact_modules(
-                    [path for path in paths if path not in documentation], snapshot, product_graph=build_directory is not None,
+                    [path for path in paths if path not in documentation], snapshot, jobs=jobs,
+                    product_graph=build_directory is not None, within_targets=within_targets,
                 )
             else:
                 routes, expected_owners = {module: paths}, {}
@@ -3820,7 +3853,13 @@ def run_build_impact(build_directory: Path | None, *, base: str | None, sources:
                     product_cache = _configured_build_cache(directory)
                     if any(_cmake_enabled(product_cache.get(flag, "")) for flag in _ISOLATED_BUILD_FLAGS):
                         raise ValueError(f"{directory} is configured for an isolated module; choose a product build directory")
-                    _configured_ninja(product_cache, single_config=True)
+                    ninja = _configured_ninja(product_cache, single_config=True)
+                    if within_targets:
+                        if not snapshot:
+                            ninja = _refresh_impact_ninja(directory, product_cache)
+                        missing = set(within_targets).difference(_configured_ninja_targets(directory, ninja))
+                        if missing:
+                            raise ValueError(f"configured product graph lacks requested targets ({', '.join(sorted(missing))})")
                     if test and not _impact_has_tests(directory, product_cache):
                         raise ValueError("impact --test requires a configured CTest directory with BUILD_TESTING enabled")
                     print(f"Selected configured product build: {directory}", file=sys.stderr)
@@ -4628,6 +4667,7 @@ def create_argument_parser() -> argparse.ArgumentParser:
                         help="select an isolated Ninja profile, or route changed sources and staged headers with auto")
     impact_selector = impact.add_mutually_exclusive_group()
     impact_selector.add_argument("--base", help="PR base ref (default: origin/main)")
+    impact_selector.add_argument("--dirty", action="store_true", help="staged, unstaged, and unignored untracked changes")
     impact_selector.add_argument("--source", type=Path, action="append", default=[],
                                  help="explicit changed source or header (repeatable)")
     impact_action = impact.add_mutually_exclusive_group()
@@ -4637,7 +4677,8 @@ def create_argument_parser() -> argparse.ArgumentParser:
     impact_action.add_argument("--build", action="store_true", help="build the selected targets")
     impact_action.add_argument("--test", action="store_true", help="build and run affected CTest cases")
     impact.add_argument("--within-target", type=_cmake_target, action="append", default=[],
-                        help="limit affected outputs and consumers to these target graphs (repeatable)")
+                        help="limit affected outputs and consumers to these target graphs (repeatable). "
+                             "With auto, require every named target in the selected profile.")
     impact.add_argument("--fallback-target", type=_cmake_target, help="profile validation target for an unresolved scope")
     impact_test_scope = impact.add_mutually_exclusive_group()
     impact_test_scope.add_argument("--fallback-label", help="exact CTest label for an unresolved test scope")
@@ -4645,7 +4686,8 @@ def create_argument_parser() -> argparse.ArgumentParser:
     impact.add_argument("--require-all-test-executables", action="store_true",
                         help="require an eligible direct CTest case for each affected executable")
     impact.add_argument("--compare-target", type=_cmake_target, help="reference target for a report-only object comparison")
-    impact.add_argument("-j", "--jobs", type=_positive_jobs, default=2, help="compiler jobs (default: 2)")
+    impact.add_argument("-j", "--jobs", type=_positive_jobs, default=2,
+                        help="compiler jobs and automatic graph-check budget (default: 2)")
 
     # test command
     tst = commands.add_parser("test", help="configure with tests, compile, and run CTest suite")
@@ -4843,13 +4885,13 @@ def _dispatch_command(parsed: argparse.Namespace, unparsed: Sequence[str], parse
         if parsed.dir is None and parsed.module is None:
             parser.error("impact requires -B or --module")
         if parsed.module == "auto":
-            if not parsed.source and parsed.base is None:
-                parser.error("impact --module auto requires --base or explicit --source files")
+            if not parsed.source and parsed.base is None and not parsed.dirty:
+                parser.error("impact --module auto requires --dirty, --base or explicit --source files")
             if parsed.dir is None and any(path.suffix.lower() not in (_TRANSLATION_UNIT_SUFFIXES | _HEADER_SUFFIXES)
                                           for path in parsed.source):
                 parser.error("impact --module auto requires C, C++, Objective-C or header --source inputs")
-            if parsed.within_target or parsed.fallback_target:
-                parser.error("impact --module auto cannot combine with --within-target or --fallback-target")
+            if parsed.fallback_target:
+                parser.error("impact --module auto cannot combine with --fallback-target")
         if parsed.fallback_target and not (parsed.build or parsed.test or parsed.compile_only):
             parser.error("impact --fallback-target requires --build, --test or --compile-only")
         if parsed.fallback_target and len(within_targets) > 1:
@@ -4864,7 +4906,8 @@ def _dispatch_command(parsed: argparse.Namespace, unparsed: Sequence[str], parse
             parser.error("impact --require-all-test-executables requires --test with a focused plan")
         if parsed.compare_target and (parsed.build or parsed.test or parsed.compile_only):
             parser.error("impact --compare-target is only available in report mode")
-        return run_build_impact(parsed.dir, base=parsed.base, sources=parsed.source, build=parsed.build, test=parsed.test,
+        return run_build_impact(parsed.dir, base=parsed.base, sources=parsed.source, dirty=parsed.dirty,
+                                build=parsed.build, test=parsed.test,
                                 fallback_target=parsed.fallback_target, fallback_label=parsed.fallback_label,
                                 test_preset=parsed.test_preset,
                                 require_all_executables=parsed.require_all_test_executables,

@@ -1,5 +1,6 @@
 #include "NetworkConsoleInspection.h"
 #include "NetworkConsoleOverlay.h"
+#include "Horo/Foundation/OperationStore.h"
 
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>

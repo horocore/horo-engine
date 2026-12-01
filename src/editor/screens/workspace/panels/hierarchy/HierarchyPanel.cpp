@@ -1,6 +1,7 @@
 #include "editor/screens/workspace/panels/hierarchy/HierarchyPanel.h"
 
 #include "Horo/Editor/WorkspacePanelContext.h"
+#include "editor/core/project_model/SceneObjectPresentation.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/docking/DefaultWorkspacePanelFactories.h"

@@ -9,18 +9,20 @@
 #include "SceneObjectTransformUpdate.h"
 #include "Horo/AI/AISceneModel.h"
 #include "Horo/Assets/AssetId.h"
+#include "Horo/Foundation/CancellationToken.h"
 #include "Horo/Foundation/Result.h"
 #include "Horo/Gameplay/BehaviorTypes.h"
-#include "Horo/Gameplay/ComponentRegistry.h"
+#include "Horo/Gameplay/SerializedComponent.h"
 #include "Horo/Math/SceneMath.h"
 #include "Horo/Prefab/PrefabIdentity.h"
-#include "Horo/Prefab/PrefabValueOverrides.h"
+#include "Horo/Prefab/PrefabSourceResolver.h"
+#include "Horo/Prefab/PrefabValueOverrideTypes.h"
 #include "Horo/Runtime/Scene/NavigationSceneComponents.h"
 #include "Horo/Runtime/Scene/PhysicsSceneComponents.h"
 #include "Horo/Runtime/Scene/SceneComponents.h"
 #include "Horo/Runtime/Scene/PrimitiveMeshDescriptor.h"
-#include "Horo/Scene/SceneSourceModel.h"
 #include "editor/core/document/EditorDocumentRevision.h"
+#include "editor/core/document/SceneDocumentSnapshot.h"
 #include "editor/core/document/SceneObjectEditorState.h"
 #include "editor/core/project_model/SceneLightValidation.h"
 #include "editor/core/project_model/SceneObjectPreview.h"
@@ -34,61 +36,7 @@
 #include <vector>
 
 namespace Horo::Editor {
-    /** @brief Immutable identity of one committed authored content state. */
-    struct DocumentStateId {
-        std::uint64_t value{0};
-
-        /** @brief Reports whether this identity denotes a committed document state. */
-        [[nodiscard]] constexpr bool IsValid() const noexcept {
-            return value != 0;
-        }
-
-        [[nodiscard]] constexpr auto operator<=>(const DocumentStateId &) const noexcept = default;
-    };
-
     using PrimitiveMeshDescriptor = Runtime::PrimitiveMeshDescriptor;
-
-    using SceneObjectComponentSet = SceneSource::SceneObjectComponentSet;
-    using SceneObjectSnapshot = SceneSource::SceneObjectSnapshot;
-    using ScenePrefabInstance = SceneSource::ScenePrefabInstance;
-    using SceneChildReference = SceneSource::SceneChildReference;
-
-    /** @brief Immutable value snapshot of an entire committed scene document. */
-    struct SceneDocumentSnapshot {
-        DocumentRevision revision;
-        DocumentStateId state;
-        std::vector<SceneObjectSnapshot> objects;
-        std::vector<ScenePrefabInstance> prefabInstances;
-        std::vector<SceneChildReference> childScenes{};
-    };
-
-    /** @brief One authored gameplay component that cannot be activated by the current project generation. */
-    struct SceneGameplayComponentIssue {
-        SceneObjectId object;
-        std::size_t componentIndex{};
-        Gameplay::ComponentTypeId typeId;
-        std::uint32_t schemaVersion{};
-        Gameplay::ComponentInspectionStatus status{Gameplay::ComponentInspectionStatus::MissingDescriptor};
-        std::optional<Error> validationError;
-    };
-
-    /** @brief Deterministically ordered compatibility findings for one scene snapshot. */
-    struct SceneGameplayInspection {
-        std::vector<SceneGameplayComponentIssue> issues;
-
-        [[nodiscard]] bool HasBlockingIssues() const noexcept {
-            return !issues.empty();
-        }
-    };
-
-    /**
-     * @brief Inspects opaque authored gameplay components without mutating their payloads.
-     * @param objects Immutable scene objects from one coherent document snapshot.
-     * @param registry Frozen component descriptors for the active project generation.
-     * @return Stable object/type ordered findings for missing or incompatible components.
-     */
-    [[nodiscard]] SceneGameplayInspection InspectSceneGameplayComponents(std::span<const SceneObjectSnapshot> objects,
-                                                                         const Gameplay::ComponentRegistry &registry);
 
     /** @brief Semantic category of one committed document transition. */
     enum class DocumentChangeKind : std::uint8_t {

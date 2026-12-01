@@ -24,7 +24,7 @@ set(source_interaction_dependencies
 horo_verify_isolated_links(HoroEditorSourceLexingInternal ${source_interaction_dependencies})
 horo_verify_isolated_links(HoroEditorLanguageResultInternal ${source_interaction_dependencies})
 horo_verify_isolated_links(HoroEditorSourceReviewInternal ${source_interaction_dependencies}
-    HoroEditorChangeProposals HoroEditorSourceDocuments HoroEditorWorkspaceLayout HoroProjectMutationGuard
+    HoroEditorChangeProposals HoroEditorSourceDocuments HoroEditorWorkspaceLayout HoroEditorWorkspaceLayoutModel HoroProjectMutationGuard
     HoroEditorSequenceTimelineModel HoroCinematicSequenceAsset HoroAssetSourcePublication HoroAssetSourceTypes
     HoroAssetIdentity nlohmann_json)
 

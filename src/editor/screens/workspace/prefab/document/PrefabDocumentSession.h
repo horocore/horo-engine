@@ -1,6 +1,6 @@
 #pragma once
 /** @file PrefabDocumentSession.h @brief Persistent prefab source authority and disposable runtime stage. */
-#include "EditorPlaySceneHost.h"
+#include "EditorPlaySceneComposition.h"
 #include "Horo/Assets/AssetSourceTypes.h"
 #include "Horo/Editor/DocumentRecoveryRecord.h"
 #include "Horo/Editor/SemanticDocumentHistory.h"
@@ -290,6 +290,11 @@ namespace Horo::Editor {
 
         /** @brief Owns one preview incarnation while retaining its successful publication counter across retirement. */
         struct PreviewState final {
+            /** @brief Creates an idle preview. */
+            PreviewState();
+            /** @brief Destroys the stored scene and host after the session retires them. */
+            ~PreviewState();
+
             std::unique_ptr<Runtime::RuntimeScene> scene;
             std::unique_ptr<EditorPlaySceneHost> host;
             CancellationSource cancellation;

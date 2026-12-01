@@ -1,4 +1,5 @@
 #include "Horo/Assets/AssetCook.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Prefab/PrefabErrors.h"
 #include "PrefabTemplateProviderInternal.h"
 

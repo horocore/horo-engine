@@ -2,7 +2,7 @@
 
 /** @file DecisionGraphDocumentHistory.h @brief Prepared in-memory publication for one authored Decision document. */
 #include "Horo/AI/DecisionGraphCompiler.h"
-#include "Horo/Application/DecisionAssetCookHost.h"
+#include "Horo/Application/DecisionCookErrors.h"
 #include "Horo/Editor/SemanticDocumentHistory.h"
 #include "graph/DecisionGraphLayoutTypes.h"
 

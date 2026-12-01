@@ -5,6 +5,7 @@ target_link_libraries(HoroEditorWorldDocumentTypes PUBLIC
     HoroEngine::WorldPartitionModel HoroEngine::FoundationCore HoroEngine::AssetIdentity)
 
 set(_horo_world_document_headers "${CMAKE_CURRENT_BINARY_DIR}/internal/editor-world-document-types")
-horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/editor/document/WorldLayerIntent.h"
-    "${_horo_world_document_headers}/editor/document/WorldLayerIntent.h")
+foreach(header IN ITEMS editor/document/WorldLayerIntent.h editor/screens/workspace/viewport/WorldSourceToolCommand.h)
+    horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/${header}" "${_horo_world_document_headers}/${header}")
+endforeach()
 target_include_directories(HoroEditorWorldDocumentTypes INTERFACE "$<BUILD_INTERFACE:${_horo_world_document_headers}>")

@@ -2,10 +2,15 @@
 
 /** @file HoroScriptSyntax.h @brief Bounded syntax diagnostics for Lua-backed source documents. */
 
-#include "Horo/Foundation/JobSystem.h"
+#include "Horo/Foundation/JobHandle.h"
 #include "LanguageResult.h"
 
+#include <chrono>
 #include <functional>
+
+namespace Horo {
+    class JobSystem;
+}
 
 namespace Horo::Extensions {
     struct ScriptModuleApiMetadata;

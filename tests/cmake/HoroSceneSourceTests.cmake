@@ -1,4 +1,8 @@
 target_sources(HoroPrefabAuthoringPublicHeaderConsumer PRIVATE support/PrefabValueOverridePublicContract.cpp)
+target_sources(HoroSceneSourceModelPublicHeaderConsumer PRIVATE
+    support/SceneGameplayPayloadPublicContract.cpp
+    support/ScenePresentationPublicContract.cpp
+)
 
 add_executable(HoroPrefabTests
         unit/runtime/prefab/PrefabComponentResolutionTests.cpp
@@ -31,7 +35,8 @@ target_link_libraries(HoroSceneSourceTests PRIVATE HoroEngine::SceneSource Catch
 horo_register_catch_test(HoroSceneSourceTests LABELS "unit;scene;serialization;headless")
 add_test(NAME HoroCharacterWirePropertyFuzzTests COMMAND HoroSceneSourceTests "[character-property]")
 set_tests_properties(HoroCharacterWirePropertyFuzzTests PROPERTIES LABELS "unit;scene;character;property;fuzz;headless" TIMEOUT 90 RUN_SERIAL TRUE)
-add_dependencies(HoroSceneSourceTests HoroSceneSourcePublicHeaderConsumer HoroSceneSourceModelPublicHeaderConsumer)
+add_dependencies(HoroSceneSourceTests HoroSceneSourcePublicHeaderConsumer HoroSceneSourceModelPublicHeaderConsumer
+    HoroGameplayAuthoringModelPublicHeaderConsumer)
 
 add_executable(HoroPrefabComponentProjectionTests unit/scene/PrefabBuiltinProjectionTests.cpp)
 target_link_libraries(HoroPrefabComponentProjectionTests PRIVATE HoroEngine::PrefabComponentProjection HoroSceneSourceCodecInternal)
@@ -40,3 +45,5 @@ add_dependencies(HoroPrefabComponentProjectionTests
 horo_register_catch_test(HoroPrefabComponentProjectionTests LABELS "unit;scene;prefab;headless")
 
 include(cmake/HoroSceneConversionTests.cmake)
+include(cmake/HoroEditorSceneRuntimeConversionTests.cmake)
+include(cmake/HoroGameplayTypeIdentityTests.cmake)

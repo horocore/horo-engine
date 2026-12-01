@@ -1,5 +1,6 @@
 #include "AITaskSchedulerTestSupport.h"
 #include "AllocationProbe.h"
+#include "Horo/Foundation/JobSystem.h"
 
 #include <algorithm>
 #include <array>

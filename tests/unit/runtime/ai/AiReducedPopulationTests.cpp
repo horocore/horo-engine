@@ -1,4 +1,5 @@
 #include "Horo/AI/AiReducedPopulation.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Assets/AssetProvider.h"
 #include "AiSceneTestSupport.h"
 

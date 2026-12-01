@@ -23,7 +23,7 @@ set(source_widget_dependencies
     HoroEditorSourcePresentationInternal HoroEditorSourceLexingInternal HoroEditorLanguageResultInternal
     HoroEditorSourceDocuments HoroEditorSourceSnapshots HoroEditorChangeProposals HoroEditorSequenceTimelineModel HoroCinematicSequenceAsset
     HoroEditorSourceInteraction
-    HoroWorkspaceCommandContracts HoroEditorWorkspaceLayout HoroEditorPresentationContracts
+    HoroWorkspaceCommandContracts HoroEditorWorkspaceLayout HoroEditorWorkspaceLayoutModel HoroEditorPresentationContracts
     HoroEditorWorkspacePanelContract HoroEditorGuiContext HoroAssetIdentity HoroEditorDataBus
     HoroEditorDesignSystem HoroEditorUiLayout HoroEditorTheme HoroEditorIcons
     HoroEditorControlMetadataInternal HoroEditorGuiLiveApi HoroUiAccessibilityTypes

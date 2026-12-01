@@ -3,6 +3,7 @@
 #include "Horo/AI/AITaskJobService.h"
 #include "Horo/AI/DecisionNodeRegistration.h"
 #include "Horo/Gameplay/GameModuleHost.h"
+#include "Horo/Foundation/JobSystem.h"
 
 #include <fstream>
 #include <semaphore>

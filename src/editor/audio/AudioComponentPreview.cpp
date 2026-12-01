@@ -1,4 +1,4 @@
-#include "Horo/Editor/AudioComponentPreview.h"
+#include "Horo/Editor/AudioComponentPreviewState.h"
 
 namespace Horo::Editor::AudioComponentPreviewErrors {
     namespace {

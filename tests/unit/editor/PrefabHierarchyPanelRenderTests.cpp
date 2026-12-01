@@ -1,4 +1,6 @@
 #include "../../helpers/editor_ui/HeadlessEditorGuiFixture.h"
+#include "Horo/Scene/ScenePrefabProjectionModel.h"
+#include "editor/core/prefab/hierarchy/PrefabHierarchyProjection.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/panels/hierarchy/HierarchyPanel.h"

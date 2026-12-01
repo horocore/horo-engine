@@ -1,3 +1,4 @@
+#include "Horo/Prefab/PrefabValueSnapshot.h"
 #include "SceneDocumentCoreTestSupport.h"
 #include "Horo/Scene/ScenePrefabProjection.h"
 #include "editor/core/prefab/hierarchy/PrefabHierarchyProjection.h"

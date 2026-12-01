@@ -3,7 +3,7 @@
 /** @file SourceDocumentCloseModal.h @brief Exclusive revision-fenced close presentation for one source document. */
 
 #include "Horo/Editor/EditorModalHost.h"
-#include "Horo/Editor/SourceFileOpenService.h"
+#include "Horo/Editor/SourceFileOpenRequest.h"
 
 #include <functional>
 #include <memory>

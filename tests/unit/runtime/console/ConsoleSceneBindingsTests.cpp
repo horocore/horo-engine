@@ -1,5 +1,6 @@
 #include "Horo/Debug/ConsoleProduct.h"
 #include "Horo/Debug/ConsoleSceneBindings.h"
+#include "Horo/Foundation/OperationStore.h"
 #include "Horo/Runtime/Scene/RuntimeScene.h"
 
 #include <algorithm>

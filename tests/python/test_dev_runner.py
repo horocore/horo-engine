@@ -1542,20 +1542,69 @@ def test_ninja_dependency_reader_scopes_small_queries_and_streams_large_queries_
     assert calls == [["ninja", "-t", "deps", *(outputs if select_outputs else [])]]
 
 
-def test_impact_diff_includes_local_inputs_and_keeps_both_paths_of_a_move(monkeypatch):
-    def git(command, **_options):
-        if command[1] == "rev-parse":
-            return b"1234\n"
-        if command[1] == "ls-files":
-            return b"src/new.cpp\0"
-        assert "--no-renames" in command
-        if "1234...HEAD" in command:
-            return b"src/changed.cpp\0"
-        assert "HEAD" in command
-        return b"src/old.cpp\0"
+@pytest.fixture
+def impact_git(monkeypatch, tmp_path):
+    def git(*args):
+        return subprocess.check_output([
+            "git", "-c", "user.name=Horo Impact Tests", "-c", "user.email=tests@horo.local",
+            "-c", "commit.gpgsign=false", "-c", "core.hooksPath=.git/hooks", *args,
+        ], cwd=tmp_path)
 
-    monkeypatch.setattr(dev.subprocess, "check_output", git)
-    assert dev._impact_git_paths("origin/main") == [Path(f"src/{name}.cpp") for name in ("changed", "new", "old")]
+    git("init", "-q", "--template=")
+    (tmp_path / ".gitignore").write_text("/build/\n/heavy-build.lock\n*.generated.cpp\n", encoding="utf-8")
+    monkeypatch.setattr(dev, "REPOSITORY_ROOT", tmp_path)
+    return git
+
+
+def test_impact_dirty_selects_local_inputs_without_sweeping_committed_changes(impact_git, tmp_path):
+    git = impact_git
+    src = tmp_path / "src"
+    src.mkdir()
+    names = ("staged.cpp", "unstaged.cpp", "deleted.cpp", "move from.cpp", "restored.cpp")
+    for name in names:
+        (src / name).write_text("original\n", encoding="utf-8")
+    unchanged = src / "unchanged.cpp"
+    unchanged.touch()
+    git("add", ".")
+    git("commit", "-qm", "base")
+    git("update-ref", "refs/remotes/origin/main", "HEAD")
+    committed = {Path(f"src/committed-{index:02}.cpp") for index in range(32)}
+    for path in committed:
+        (tmp_path / path).touch()
+    git("add", ".")
+    git("commit", "-qm", "committed branch changes")
+    git("update-ref", "refs/remotes/origin/fixture", "HEAD")
+    assert dev._impact_git_paths(None) == []
+
+    (src / "staged.cpp").write_text("staged\n", encoding="utf-8")
+    (src / "restored.cpp").write_text("staged\n", encoding="utf-8")
+    git("add", "src/staged.cpp", "src/restored.cpp")
+    (src / "unstaged.cpp").write_text("unstaged\n", encoding="utf-8")
+    (src / "restored.cpp").write_text("original\n", encoding="utf-8")
+    (src / "deleted.cpp").unlink()
+    renamed = Path("src/moved to ü.cpp")
+    git("mv", "src/move from.cpp", renamed.as_posix())
+    untracked = src / "new directory" / "new ü.cpp"
+    untracked.parent.mkdir()
+    untracked.touch()
+    (untracked.parent / "ignored.generated.cpp").touch()
+    unchanged_info = unchanged.stat()
+    os.utime(unchanged, ns=(unchanged_info.st_atime_ns, unchanged_info.st_mtime_ns - 1_000_000_000))
+
+    index = tmp_path / ".git/index"
+    before = index.read_bytes(), index.stat().st_mtime_ns
+    local = {Path("src") / name for name in names} | {renamed, untracked.relative_to(tmp_path)}
+    assert dev._impact_git_paths(None) == sorted(local)
+    assert (index.read_bytes(), index.stat().st_mtime_ns) == before
+    assert dev._impact_git_paths("origin/main") == sorted(committed | (local - {Path("src/restored.cpp")}))
+
+
+@pytest.mark.parametrize("other_selector", [("--base", "origin/main"), ("--source", "example.cpp")])
+def test_impact_dirty_rejects_a_second_selector(other_selector, capsys):
+    with pytest.raises(SystemExit) as error:
+        dev.main(["impact", "--module", "auto", "--dirty", *other_selector])
+    assert error.value.code == 2
+    assert "not allowed with argument --dirty" in capsys.readouterr().err
 
 
 def test_impact_reference_compares_distinct_object_paths(monkeypatch, tmp_path):
@@ -1961,6 +2010,77 @@ def test_impact_busy_header_report_discards_a_snapshot_when_live_logs_change(
     assert f"{directory / file} changed while reading the configured graph snapshot" in captured.err
 
 
+def test_impact_single_source_skips_graphs_without_its_filename(monkeypatch, tmp_path):
+    parser = dev._impact_compile_inputs
+    parsed = []
+
+    def track_graph(graph):
+        parsed.append(graph)
+        return parser(graph)
+
+    def compiler_graph(source):
+        return f"""digraph ninja {{
+"source" [label="{source}"]
+"object" [label="src/CMakeFiles/HoroViewport.dir/{Path(source).name}.obj"]
+"source" -> "object" [label=" CXX_COMPILER__Fixture_Debug"]
+}}
+"""
+
+    monkeypatch.setattr(dev, "_impact_compile_inputs", track_graph)
+    source = "src with spaces/Viewport.cpp"
+    requested = os.path.normcase(tmp_path / source)
+    absent = compiler_graph("src with spaces/Camera.cpp")
+    collision = compiler_graph("other/Viewport.cpp")
+    match = compiler_graph(source)
+
+    assert dev._configured_module_source_owners(tmp_path, absent, [requested]) == {requested: set()}
+    assert dev._configured_module_source_owners(tmp_path, collision, [requested]) == {requested: set()}
+    assert dev._configured_module_source_owners(tmp_path, match, [requested]) == {requested: {"HoroViewport"}}
+    assert parsed == [collision, match]
+
+
+@pytest.mark.parametrize(("jobs", "snapshot", "reader_jobs"), [
+    (1, False, 0), (2, False, 1), (4, False, 2), (1, True, 0), (2, True, 2),
+])
+def test_impact_auto_shares_jobs_with_graph_refresh(
+    impact_module_checkout, monkeypatch, tmp_path, capsys, jobs, snapshot, reader_jobs,
+):
+    _, viewport, _, _ = impact_module_checkout
+    caller_thread = get_ident()
+    pool_sizes = []
+    refreshed = set()
+    executor = dev.ThreadPoolExecutor
+    refresh = dev._refresh_impact_ninja
+    owners = dev._configured_module_source_owners
+
+    def graph_readers(*, max_workers):
+        pool_sizes.append(max_workers)
+        return executor(max_workers=max_workers)
+
+    def refresh_graph(directory, cache):
+        assert not snapshot
+        assert get_ident() == caller_thread
+        refreshed.add(directory.name)
+        return refresh(directory, cache)
+
+    def read_owners(*args):
+        assert (get_ident() == caller_thread) == (reader_jobs == 0)
+        return owners(*args)
+
+    monkeypatch.setattr(dev, "_impact_lease", lambda **_: nullcontext(dev._ImpactSnapshot() if snapshot else None))
+    monkeypatch.setattr(dev, "ThreadPoolExecutor", graph_readers)
+    monkeypatch.setattr(dev, "_refresh_impact_ninja", refresh_graph)
+    monkeypatch.setattr(dev, "_configured_module_source_owners", read_owners)
+
+    args = ["impact", "--module", "auto", "--source", viewport.relative_to(tmp_path).as_posix(), "-j", str(jobs)]
+    assert dev.main(args) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["module"] == "editor-viewport"
+    assert (report.get("graph_source") == "configured-snapshot") == snapshot
+    assert pool_sizes == ([reader_jobs] if reader_jobs else [])
+    assert refreshed == (set() if snapshot else {"editor-viewport", "host-protocols"})
+
+
 def test_impact_routes_a_source_group_from_configured_ninja_graphs(impact_module_checkout, monkeypatch, tmp_path, capsys):
     shared, viewport, host, missing = impact_module_checkout
     args = ["impact", "--module", "auto"]
@@ -2062,6 +2182,75 @@ def test_impact_auto_uses_the_product_graph_for_sources_without_an_isolated_owne
     assert tested == ([(directory, targets) for directory, targets, _ in calls] if action == "--test" else [])
 
 
+def test_impact_dirty_routes_local_edits_to_named_module_and_mixed_graphs(
+    impact_module_checkout, impact_product_graph, impact_git, monkeypatch, tmp_path, capsys,
+):
+    _, viewport, _, missing = impact_module_checkout
+    product, native = impact_product_graph
+    module = "editor-viewport"
+    git = impact_git
+    git("add", ".")
+    git("commit", "-qm", "base")
+    git("update-ref", "refs/remotes/origin/main", "HEAD")
+    missing.write_text("committed outside the configured profile\n", encoding="utf-8")
+    git("commit", "-qam", "branch changes")
+
+    explicit = ["impact", "--dirty", "--module", module, "--compile-graph"]
+    assert dev.main(explicit) == 0
+    assert json.loads(capsys.readouterr().out)["files"] == []
+
+    viewport_path, native_path = (path.relative_to(tmp_path).as_posix() for path in (viewport, native))
+    viewport.write_text("local module edit\n", encoding="utf-8")
+    git("add", viewport_path)
+    assert dev.main(explicit) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["scope"] == "focused"
+    assert report["files"] == [viewport_path]
+    assert report["compile_graph"]["selected_objects"] == 1
+
+    native.write_text("local product edit\n", encoding="utf-8")
+    mixed = ["impact", "--dirty", "--module", "auto", "-B", str(product)]
+    assert dev.main([*mixed, "--compile-graph"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["scope"] == "focused"
+    assert report["files"] == sorted([viewport_path, native_path])
+    assert [plan["module"] for plan in report["modules"]] == [module, None]
+    assert [plan["compile_graph"]["selected_objects"] for plan in report["modules"]] == [1, 1]
+
+    compiled = []
+    monkeypatch.setattr(dev, "_compile_ninja_outputs", lambda directory, _ninja, outputs, _jobs: compiled.append(
+        (directory, outputs)) or 0)
+    assert dev.main([*mixed, "--compile-only"]) == 0
+    assert compiled == [(Path(plan["build_directory"]), plan["compile_outputs"]) for plan in report["modules"]]
+
+
+@pytest.mark.parametrize(("scenario", "diagnostic"), [
+    ("deleted", "source is not a file in this checkout"),
+    ("unowned", "no configured CMake compile target"),
+    ("disabled", "automatic CMake regeneration is disabled"),
+])
+def test_impact_dirty_mixed_build_declines_unresolved_inputs(
+    impact_module_checkout, impact_product_graph, impact_git, monkeypatch, capsys, scenario, diagnostic,
+):
+    _, viewport, _, missing = impact_module_checkout
+    product, native = impact_product_graph
+    impact_git("add", ".")
+    impact_git("commit", "-qm", "fixture")
+    viewport.write_text("local module edit\n", encoding="utf-8")
+    native.write_text("local product edit\n", encoding="utf-8")
+    if scenario == "deleted":
+        missing.unlink()
+    elif scenario == "unowned":
+        missing.with_name("untracked.cpp").touch()
+    else:
+        with (product / "CMakeCache.txt").open("a", encoding="utf-8") as cache:
+            cache.write("CMAKE_SUPPRESS_REGENERATION:BOOL=ON\n")
+    monkeypatch.setattr(dev, "_invoke_configured_build", lambda *_: pytest.fail("unexpected build"))
+
+    assert dev.main(["impact", "--dirty", "--module", "auto", "-B", str(product), "--build"]) == 2
+    assert diagnostic in capsys.readouterr().err
+
+
 @pytest.mark.parametrize(("source", "diagnostic"), [
     ("missing.cpp", "no configured CMake compile target"),
     ("CMakeLists.txt", "requires configured-profile validation"),
@@ -2116,13 +2305,16 @@ def test_impact_auto_requires_product_test_configuration_before_building(
     assert "impact --test requires a configured CTest directory with BUILD_TESTING enabled" in capsys.readouterr().err
 
 
-def test_impact_auto_product_snapshot_watches_the_mixed_report_build_directories(
-    busy_impact_checkout, impact_product_graph, monkeypatch, tmp_path, capsys,
+def test_impact_dirty_snapshot_watches_the_mixed_report_build_directories(
+    busy_impact_checkout, impact_product_graph, impact_git, monkeypatch, capsys,
 ):
     _, viewport, _, _ = busy_impact_checkout
     product, native = impact_product_graph
-    args = ["impact", "--module", "auto", "-B", str(product), "--source", viewport.relative_to(tmp_path).as_posix(),
-            "--source", native.relative_to(tmp_path).as_posix(), "--compile-graph"]
+    impact_git("add", ".")
+    impact_git("commit", "-qm", "fixture")
+    viewport.write_text("local module edit\n", encoding="utf-8")
+    native.write_text("local product edit\n", encoding="utf-8")
+    args = ["impact", "--dirty", "--module", "auto", "-B", str(product), "--compile-graph"]
     assert dev.main(args) == 0
     report = json.loads(capsys.readouterr().out)
     assert report["graph_source"] == "configured-snapshot"
@@ -2306,11 +2498,134 @@ def test_impact_routes_a_staged_header_with_complete_compiler_records(impact_mod
     assert "multiple configured modules cover the supplied sources: editor-viewport, host-protocols" in capsys.readouterr().err
 
 
+def test_impact_auto_uses_the_requested_graph_for_shared_header_execution(
+    impact_module_checkout, monkeypatch, tmp_path, capsys,
+):
+    _, viewport, _, _ = impact_module_checkout
+    header = viewport.with_suffix(".hpp")
+    header.touch()
+    header_input = header.relative_to(tmp_path).as_posix()
+    modules = tmp_path / "build/modules"
+    for module in ("editor-viewport", "host-protocols"):
+        inventory = modules / module / dev._FORWARDED_HEADER_INVENTORY
+        inventory.parent.mkdir()
+        inventory.write_text(header_input + "\n", encoding="utf-8")
+
+    directory = modules / "editor-viewport"
+    owner = dev._MODULE_BUILDS["editor-viewport"][1]
+    selected = f"src/CMakeFiles/{owner}.dir/{viewport.name}.obj"
+    scope = "HoroViewportHeaderReview"
+    with (directory / "build.ninja").open("a", encoding="utf-8") as manifest:
+        manifest.write(f"build {scope}: phony {selected}\n")
+    (directory / selected).parent.mkdir(parents=True)
+    (directory / selected).touch()
+    records = [f"{selected}: #deps 1, deps mtime 10 (VALID)\n", f"    {header.as_posix()}\n"]
+
+    def dependencies(build_directory, _ninja, targets, _manifest):
+        assert build_directory == directory
+        assert targets == [selected]
+        return iter(records)
+
+    compiled = []
+    monkeypatch.setattr(dev, "_ninja_dependency_lines", dependencies)
+    monkeypatch.setattr(dev, "_compile_ninja_outputs",
+                        lambda build_directory, _ninja, outputs, _jobs: compiled.append((build_directory, outputs)) or 0)
+    args = ["impact", "--module", "auto", "--source", header_input, "--compile-only"]
+    assert dev.main(args) == 2
+    assert "multiple configured modules" in capsys.readouterr().err
+    assert dev.main([*args, "--within-target", scope]) == 0
+    assert "Selected configured module: editor-viewport" in capsys.readouterr().err
+    assert compiled == [(directory, [selected])]
+
+    records.clear()
+    assert dev.main([*args, "--within-target", scope]) == 2
+    assert "valid compiler dependency records are missing" in capsys.readouterr().err
+    assert compiled == [(directory, [selected])]
+
+    host = modules / "host-protocols"
+    host_target = dev._MODULE_BUILDS["host-protocols"][1]
+    refresh = dev._refresh_impact_ninja
+
+    def add_competing_boundary_on_refresh(build_directory, cache):
+        if build_directory == host:
+            with (host / "build.ninja").open("a", encoding="utf-8") as manifest:
+                manifest.write(f"build {scope}: phony {host_target}\n")
+        return refresh(build_directory, cache)
+
+    monkeypatch.setattr(dev, "_refresh_impact_ninja", add_competing_boundary_on_refresh)
+    assert dev.main([*args, "--within-target", scope]) == 2
+    assert "multiple configured modules cover the supplied sources: editor-viewport, host-protocols" in capsys.readouterr().err
+    assert compiled == [(directory, [selected])]
+
+
+def test_impact_busy_auto_routes_a_shared_header_within_a_unique_boundary(busy_impact_header, tmp_path, capsys):
+    args, directory, selected = busy_impact_header
+    header = args[args.index("--source") + 1]
+    host_inventory = tmp_path / "build/modules/host-protocols" / dev._FORWARDED_HEADER_INVENTORY
+    host_inventory.write_text(header + "\n", encoding="utf-8")
+    scope = "HoroViewportHeaderReview"
+    with (directory / "build.ninja").open("a", encoding="utf-8") as manifest:
+        manifest.write(f"build {scope}: phony {selected}\n")
+
+    assert dev.main([*args, "--within-target", scope]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["graph_source"] == "configured-snapshot"
+    assert report["module"] == "editor-viewport"
+    assert report["within_target"] == scope
+    assert report["compile_outputs"] == [selected]
+
+
+def test_impact_auto_shared_header_uses_only_an_explicit_product_with_all_boundaries(
+    impact_module_checkout, impact_product_graph, monkeypatch, tmp_path, capsys,
+):
+    _, viewport, _, _ = impact_module_checkout
+    header = viewport.with_suffix(".hpp")
+    header.touch()
+    header_input = header.relative_to(tmp_path).as_posix()
+    for module in ("editor-viewport", "host-protocols"):
+        inventory = tmp_path / "build/modules" / module / dev._FORWARDED_HEADER_INVENTORY
+        inventory.parent.mkdir()
+        inventory.write_text(header_input + "\n", encoding="utf-8")
+
+    product, native = impact_product_graph
+    scope = "HoroProductRuntime"
+    selected = f"src/CMakeFiles/{scope}.dir/{native.name}.obj"
+    (product / selected).parent.mkdir(parents=True)
+    (product / selected).touch()
+
+    def dependencies(directory, _ninja, targets, _manifest):
+        assert directory == product
+        assert targets == [selected]
+        return iter((f"{selected}: #deps 1, deps mtime 10 (VALID)\n", f"    {header.as_posix()}\n"))
+
+    monkeypatch.setattr(dev, "_ninja_dependency_lines", dependencies)
+    args = ["impact", "--module", "auto", "--source", header_input, "--within-target", scope]
+    assert dev.main(args) == 2
+    assert "with all requested targets (HoroProductRuntime)" in capsys.readouterr().err
+    assert dev.main([*args, "-B", str(product), "--compile-graph"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["module"] is None
+    assert report["build_directory"] == str(product)
+    assert report["within_target"] == scope
+    assert report["compile_outputs"] == [selected]
+
+    assert dev.main([*args, "-B", str(product), "--within-target", "HoroAbsentTarget"]) == 2
+    assert "configured product graph lacks requested targets (HoroAbsentTarget)" in capsys.readouterr().err
+
+
 def test_impact_auto_module_rejects_build_configuration_inputs(capsys):
     with pytest.raises(SystemExit) as error:
         dev.main(["impact", "--module", "auto", "--source", "CMakeLists.txt"])
     assert error.value.code == 2
     assert "requires C, C++, Objective-C or header --source inputs" in capsys.readouterr().err
+
+
+def test_impact_auto_disallows_a_fallback_target_with_an_explicit_boundary(capsys):
+    with pytest.raises(SystemExit) as error:
+        dev.main(["impact", "--module", "auto", "--source", "shared.h", "--within-target", "HoroReview",
+                  "--fallback-target", "HoroReview", "--build"])
+    assert error.value.code == 2
+    assert "cannot combine with --fallback-target" in capsys.readouterr().err
 
 
 def test_impact_build_requires_explicit_fallback_for_unknown_scope(monkeypatch, tmp_path, capsys):

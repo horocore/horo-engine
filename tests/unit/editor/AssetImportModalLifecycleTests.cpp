@@ -8,6 +8,7 @@
 #include "Horo/Editor/EditorModalHost.h"
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Foundation/JobSystem.h"
+#include "Horo/Foundation/OperationStore.h"
 #include "Horo/Foundation/Platform.h"
 #include "Horo/Runtime/Input.h"
 

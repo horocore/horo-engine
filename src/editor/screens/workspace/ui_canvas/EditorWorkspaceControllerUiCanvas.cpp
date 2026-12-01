@@ -1,6 +1,8 @@
+#include "Horo/Foundation/JobSystem.h"
 #include "Horo/Foundation/Platform.h"
 #include "editor/screens/workspace/ui_canvas/UiCanvasWorkspaceDocument.h"
 #include "Horo/Editor/UiCanvasDocument.h"
+#include "Horo/Editor/UiInspectorResources.h"
 #include "Horo/Editor/DocumentRecoveryService.h"
 #include "UiCanvasPreview.h"
 #include "UiInspectorCommand.h"

@@ -1,4 +1,5 @@
 #include "Horo/Assets/AssetProvider.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/WorldStreaming/StreamingCellAssetRequest.h"
 #include "Horo/WorldStreaming/StreamingCellDirection.h"
 #include "Horo/WorldStreaming/WorldStreamingErrors.h"

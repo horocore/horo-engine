@@ -1,14 +1,15 @@
-#include "editor/modals/scene_compare/SceneConflictCompareModal.h"
+#include "SceneConflictCompareModal.h"
 
+#include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/EditorTheme.h"
-#include "Horo/Editor/EditorUiModal.h"
 #include "Horo/Editor/EditorUiComponents.h"
+#include "Horo/Editor/EditorUiModal.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 
 #include <format>
 #include <imgui.h>
-#include <mutex>
 #include <string>
+#include <utility>
 
 namespace Horo::Editor {
     namespace {
@@ -83,14 +84,14 @@ namespace Horo::Editor {
             return object.documentName + "  ->  " + object.diskName;
         }
 
+        /** @brief Uses the object identity to scope the card and its comparison table. */
         void DrawComparisonRow(const SceneObjectComparison &object, const EditorGuiContext &context) {
             const std::string &kindLabel = KindLabel(context, object.kind);
             const std::string displayName = ResolveDisplayName(object);
             const std::string differences = DifferenceLabel(object, context);
 
-            const std::string rowId = std::to_string(object.id.value);
-            ImGui::PushID(rowId.c_str());
-            Ui::ScopedCard card("##SceneDifference", {0.0F, 0.0F}, 16.0F, 12.0F, Theme::Bg2(), true);
+            const std::string cardId = std::format("##SceneDifference{}", object.id.value);
+            Ui::ScopedCard card(cardId.c_str(), {0.0F, 0.0F}, 16.0F, 12.0F, Theme::Bg2(), true);
             if (ImGui::BeginTable("##DifferenceColumns", 2, ImGuiTableFlags_SizingStretchProp)) {
                 ImGui::TableSetupColumn("status", ImGuiTableColumnFlags_WidthFixed, 150.0F);
                 ImGui::TableSetupColumn("details", ImGuiTableColumnFlags_WidthStretch);
@@ -119,27 +120,24 @@ namespace Horo::Editor {
                 ImGui::PopStyleColor();
                 ImGui::EndTable();
             }
-            ImGui::PopID();
         }
     }  // namespace
 
-    struct SceneConflictCompareModal::Completion {
-        std::mutex mutex;
-        std::optional<SceneDocumentComparison> comparison;
-        std::optional<Error> error;
-    };
+    /** @copydoc MakeSceneConflictCompareModal */
+    std::unique_ptr<EditorModal> MakeSceneConflictCompareModal(const EditorGuiContext &context, JobSystem &jobs, std::string displayPath,
+                                                               SceneConflictComparisonLoader load) {
+        return std::make_unique<SceneConflictCompareModal>(context, jobs, std::move(displayPath), std::move(load));
+    }
 
     /** @copydoc SceneConflictCompareModal::SceneConflictCompareModal */
-    SceneConflictCompareModal::SceneConflictCompareModal(const EditorGuiContext &context, JobSystem &jobs,
-                                                         SceneDocumentComparisonRequest request)
-        : EditorModal(kTextScope), context_(context), jobs_(jobs), request_(std::move(request)),
-          absoluteScenePath_(request_.absoluteScenePath.string()), completion_(std::make_shared<Completion>()) {}
+    SceneConflictCompareModal::SceneConflictCompareModal(const EditorGuiContext &context, JobSystem &jobs, std::string displayPath,
+                                                         SceneConflictComparisonLoader load)
+        : EditorModal(kTextScope), context_(context), jobs_(jobs), displayPath_(std::move(displayPath)), load_(std::move(load)) {}
 
     /** @copydoc SceneConflictCompareModal::~SceneConflictCompareModal */
     SceneConflictCompareModal::~SceneConflictCompareModal() {
-        cancellation_.RequestCancellation();
-        if (job_.has_value()) {
-            static_cast<void>(jobs_.RequestCancel(job_->Id()));
+        if (job_) {
+            static_cast<void>(job_->RequestCancel());
             static_cast<void>(job_->Wait());
         }
     }
@@ -164,50 +162,38 @@ namespace Horo::Editor {
 
     /** @copydoc SceneConflictCompareModal::OnOpen */
     Result<void> SceneConflictCompareModal::OnOpen(EditorModalContext &) {
-        const std::shared_ptr<Completion> completion = completion_;
-        Result<JobHandle> submitted =
-            jobs_.SubmitResult({.parentCancellation = cancellation_.Token()},
-                               [request = std::move(request_), completion](const CancellationToken &cancellation) mutable {
+        auto pending = std::make_shared<SceneConflictComparisonProjection>();
+        auto submitted = jobs_.SubmitResult({}, [load = std::move(load_), pending](const CancellationToken &cancellation) {
             if (cancellation.IsCancellationRequested())
                 return JobCancelled();
-            Result<SceneDocumentComparison> compared = LoadSceneDocumentComparison(request);
+            auto compared = load(cancellation);
             if (cancellation.IsCancellationRequested())
                 return JobCancelled();
-
-            std::lock_guard lock(completion->mutex);
             if (compared.HasError())
-                completion->error = compared.ErrorValue();
-            else
-                completion->comparison = std::move(compared).Value();
+                return Result<void>::Failure(std::move(compared).ErrorValue());
+            *pending = std::move(compared).Value();
             return Result<void>::Success();
         });
         if (submitted.HasError())
-            return Result<void>::Failure(submitted.ErrorValue());
+            return Result<void>::Failure(std::move(submitted).ErrorValue());
+        pendingComparison_ = std::move(pending);
         job_ = std::move(submitted).Value();
         return Result<void>::Success();
     }
 
     /** @copydoc SceneConflictCompareModal::OnUpdate */
     void SceneConflictCompareModal::OnUpdate(float) {
-        if (job_.has_value()) {
-            using enum JobState;
-            const JobSnapshot snapshot = jobs_.Query(job_->Id());
-            if (snapshot.state == Succeeded || snapshot.state == Failed || snapshot.state == Cancelled) {
-                if (Result<void> completed = job_->Wait(); completed.HasError())
-                    error_ = completed.ErrorValue();
-                job_.reset();
-            }
-        }
+        if (!job_)
+            return;
+        auto snapshot = job_->Snapshot();
+        if (!snapshot || !snapshot->terminalResult)
+            return;
 
-        std::lock_guard lock(completion_->mutex);
-        if (completion_->comparison.has_value()) {
-            comparison_ = std::move(completion_->comparison);
-            completion_->comparison.reset();
-        }
-        if (completion_->error.has_value()) {
-            error_ = std::move(completion_->error);
-            completion_->error.reset();
-        }
+        error_ = std::move(snapshot->terminalResult->error);
+        if (snapshot->state == JobState::Succeeded)
+            comparison_ = std::move(*pendingComparison_);
+        pendingComparison_.reset();
+        job_.reset();
     }
 
     /** @copydoc SceneConflictCompareModal::Draw */
@@ -236,7 +222,7 @@ namespace Horo::Editor {
         ImGui::TextWrapped("%s", description.c_str());
         ImGui::PopStyleColor();
         ImGui::PushStyleColor(ImGuiCol_Text, Theme::Dim());
-        ImGui::TextWrapped("%s", absoluteScenePath_.c_str());
+        ImGui::TextWrapped("%s", displayPath_.c_str());
         ImGui::PopStyleColor();
         ImGui::Dummy({0.0F, 8.0F});
 
@@ -253,7 +239,7 @@ namespace Horo::Editor {
             ImGui::TextUnformatted(SceneConflictCompareModal::kTextScope.Text(context_.localization, "loading").c_str());
             ImGui::PopStyleColor();
         } else {
-            const SceneDocumentComparison &comparison = *comparison_;
+            const SceneConflictComparisonProjection &comparison = *comparison_;
             DrawSummaryBadge(comparison.addedOnDisk,
                              SceneConflictCompareModal::kTextScope.Text(context_.localization, "summary.added").c_str(),
                              Ui::BadgeTone::Success, context_.theme.fonts);
@@ -269,7 +255,7 @@ namespace Horo::Editor {
             ImGui::Separator();
             ImGui::Dummy({0.0F, 8.0F});
 
-            if (!comparison.HasDifferences()) {
+            if (!comparison.hasDifferences) {
                 ImGui::PushStyleColor(ImGuiCol_Text, Theme::Muted());
                 ImGui::TextWrapped("%s", SceneConflictCompareModal::kTextScope.Text(context_.localization, "empty").c_str());
                 ImGui::PopStyleColor();

@@ -2,7 +2,7 @@
 
 #include "Horo/Editor/ActivityBarLayout.h"
 #include "Horo/Editor/EditorGuiContext.h"
-#include "Horo/Editor/WorkspacePanelHost.h"
+#include "Horo/Editor/WorkspacePanelDropKind.h"
 #include "Horo/Editor/WorkspacePanelRegistry.h"
 #include "Horo/Prefab/PrefabLimits.h"
 #include "ai/blackboard/BlackboardDocumentView.h"
@@ -27,11 +27,21 @@
 #include <string>
 #include <vector>
 
+namespace Horo::Assets {
+    struct AssetRegistryRevision;
+}
+
 namespace Horo::Editor {
+    struct ActiveNavigationDocument;
+    struct ActivePrefabDocument;
+    struct BlackboardWorkspaceDocument;
     struct DecisionGraphWorkspaceDocument;
     struct EditorWorkspaceViewCommandData;
     struct EditorWorkspaceViewModel;
     struct GuiContentRegion;
+    struct SequenceWorkspaceDocument;
+    struct SourceDocumentViewFrame;
+    struct UiCanvasWorkspaceDocument;
 
     class EditorWorkspaceView final : public Input::IInputCaptureOwner {
     public:
@@ -150,11 +160,13 @@ namespace Horo::Editor {
                           EditorWorkspaceViewCommandData &outCommand);
         /** @brief Draws one persistent document tab and emits its select or close command. */
         void DrawDocumentTab(const std::string &panelId, EditorWorkspaceViewCommandData &outCommand, bool active);
-        bool DrawNavigationDocument(const EditorWorkspaceViewModel &viewModel) const;
+        bool DrawNavigationDocument(const ActiveNavigationDocument &document) const;
         /** @brief Draws the host's ordered instance tabs using shared controls and typed lifecycle commands. */
         void DrawWorkspaceDocumentTabs(const EditorWorkspaceViewModel &viewModel, EditorWorkspaceViewCommandData &outCommand);
-        /** @brief Presents the active immutable source; text editing belongs to the source widget adapter. */
-        bool DrawSourceDocument(const EditorWorkspaceViewModel &viewModel, EditorWorkspaceViewCommandData &outCommand) const;
+        /** @brief Resolves the Source publication in document tab order and retires closed input sessions. */
+        bool DrawFocusedSourceDocument(const EditorWorkspaceViewModel &viewModel, EditorWorkspaceViewCommandData &outCommand) const;
+        /** @brief Presents the focused Source frame or its unavailable state, and clears focus on departure. */
+        bool DrawSourceDocument(bool active, const SourceDocumentViewFrame *frame, EditorWorkspaceViewCommandData &outCommand) const;
         std::optional<DocumentInstanceId> m_lastPresentedDocument;
 
         mutable SourceEditorSession m_sourceSession;
@@ -166,7 +178,8 @@ namespace Horo::Editor {
         /** @brief Draws the active registered PCG document using immutable source and workspace-only state. */
         bool DrawPCGDocument(const EditorWorkspaceViewModel &viewModel, EditorWorkspaceViewCommandData &outCommand) const;
         /** @brief Projects the active Blackboard schema and emits revision-fenced source commands. */
-        bool DrawBlackboardDocument(const EditorWorkspaceViewModel &viewModel, EditorWorkspaceViewCommandData &outCommand) const;
+        bool DrawBlackboardDocument(const BlackboardWorkspaceDocument *document, Assets::AssetRegistryRevision registry,
+                                    EditorWorkspaceViewCommandData &outCommand) const;
 
         /** @brief Renders an already admitted immutable Environment Query source. */
         bool DrawEnvironmentQueryDocument(const EditorWorkspaceViewModel &viewModel, EditorWorkspaceViewCommandData &outCommand) const;
@@ -218,14 +231,16 @@ namespace Horo::Editor {
         /** @brief Projects saved Blackboard score inputs and emits typed Utility authoring commands. */
         void DrawUtilityGraph(const EditorWorkspaceViewModel &viewModel, const DecisionGraphWorkspaceDocument &document,
                               EditorWorkspaceViewCommandData &outCommand) const;
-        /** @brief Draws the active Sequence document and routes any timeline intent to the workspace.
-         * @param viewModel Current workspace presentation. @param outCommand Frame command to update on interaction.
+        /** @brief Draws the active Sequence document and routes its timeline intent.
+         * @param document Focused immutable Sequence, or null when another surface is active.
+         * @param outCommand Frame command to update on interaction.
          * @return True when the active document is a Sequence. */
-        bool DrawSequenceDocument(const EditorWorkspaceViewModel &viewModel, EditorWorkspaceViewCommandData &outCommand) const;
+        bool DrawSequenceDocument(const SequenceWorkspaceDocument *document, EditorWorkspaceViewCommandData &outCommand) const;
         /** @brief Routes the active Canvas projection and its selected action. */
-        bool DrawUiCanvasDocument(const EditorWorkspaceViewModel &viewModel, EditorWorkspaceViewCommandData &outCommand) const;
+        bool DrawUiCanvasDocument(const UiCanvasWorkspaceDocument *document, EditorWorkspaceViewCommandData &outCommand) const;
         /** @brief Draws source-only controls and the isolated stage using shared themed components. */
-        bool DrawPrefabDocument(const EditorWorkspaceViewModel &viewModel, EditorWorkspaceViewCommandData &outCommand) const;
+        bool DrawPrefabDocument(const ActivePrefabDocument &document, const EditorWorkspaceViewModel &viewportModel,
+                                EditorWorkspaceViewCommandData &outCommand) const;
         /** @brief Draw the active real terrain asset through the existing viewport panel. */
         bool DrawTerrainDocument(const EditorWorkspaceViewModel &viewModel, EditorWorkspaceViewCommandData &outCommand) const;
         /** @brief Refreshes transient widget drafts only when their immutable source publication changes. */
@@ -245,7 +260,7 @@ namespace Horo::Editor {
         void DrawBottomDock(const WorkspaceLayoutGeometry &geo, const EditorWorkspaceViewModel &viewModel,
                             EditorWorkspaceViewCommandData &outCommand);
         void DrawWorkspaceDropTarget(const char *targetNodeId, const char *id, const ImVec2 &position, const ImVec2 &size,
-                                     WorkspacePanelHost::DropKind kind, EditorWorkspaceViewCommandData &outCommand) const;
+                                     WorkspacePanelDropKind kind, EditorWorkspaceViewCommandData &outCommand) const;
 
         void DrawActivityBar(const ImVec2 &pos, const ImVec2 &size, const WorkspacePanelRegistry &registry,
                              const EditorWorkspaceViewModel &viewModel, EditorWorkspaceViewCommandData &outCommand,

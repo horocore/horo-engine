@@ -5,7 +5,7 @@
  * @brief Detached progress and outcome values published by a save operation.
  */
 
-#include "Horo/Foundation/OperationStore.h"
+#include "Horo/Foundation/OperationId.h"
 #include "Horo/Foundation/Result.h"
 
 #include <chrono>

@@ -1,5 +1,6 @@
 #include "PrefabRuntimeProjection.h"
 
+#include "Horo/Gameplay/ComponentRegistry.h"
 #include "Horo/Prefab/PrefabErrors.h"
 #include "Horo/Runtime/Scene/BuiltinSceneComponents.h"
 

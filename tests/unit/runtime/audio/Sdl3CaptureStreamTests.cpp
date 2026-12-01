@@ -1,4 +1,5 @@
 #include "Horo/Application/Internal/AudioRecording.h"
+#include "Horo/Assets/AssetRegistry.h"
 
 #include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Audio/Internal/Sdl3AudioBackend.h"

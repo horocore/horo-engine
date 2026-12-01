@@ -1,4 +1,5 @@
 #include "../world_streaming/WorldStreamingTestUtils.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Assets/AssetProvider.h"
 #include "Horo/Runtime/Scene/RuntimeSceneCellLayers.h"
 #include "TriggerVolumeCellTestValues.h"

@@ -1,4 +1,7 @@
+#include "Horo/Editor/PartitionedWorldWorkspace.h"
 #include "Horo/Platform/ProjectReadFiles.h"
+#include "editor/document/WorldLayerIntent.h"
+#include "editor/project_model/EditorWorldSelection.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
@@ -8,6 +11,45 @@
 #include <limits>
 
 namespace Horo::Editor {
+    /** @copydoc EditorWorkspaceController::WorldDocuments */
+    PartitionedWorldWorkspace &EditorWorkspaceController::WorldDocuments() noexcept {
+        return *m_worldDocuments;
+    }
+
+    /** @copydoc EditorWorkspaceController::WorldDocuments */
+    const PartitionedWorldWorkspace &EditorWorkspaceController::WorldDocuments() const noexcept {
+        return *m_worldDocuments;
+    }
+
+    /** @copydoc EditorWorkspaceController::SelectWorldObjects */
+    Result<PartitionedWorldSnapshotLease> EditorWorkspaceController::SelectWorldObjects(
+        const std::span<const WorldStreaming::WorldAuthoringObjectAddress> objects,
+        const std::optional<WorldStreaming::WorldAuthoringObjectAddress> &primary, const WorldDocumentFence &expected) {
+        return PublishWorldSelection(WorldDocuments(), m_dataBus, objects, primary, expected);
+    }
+
+    /** @copydoc EditorWorkspaceController::HasDirtyWorldDocuments */
+    bool EditorWorkspaceController::HasDirtyWorldDocuments() const {
+        const auto snapshot = WorldDocuments().Snapshot();
+        return snapshot.HasValue() && snapshot.Value()->dirty;
+    }
+
+    /** @copydoc EditorWorkspaceController::ApplyWorldLayerIntent */
+    Result<PartitionedWorldSnapshotLease> EditorWorkspaceController::ApplyWorldLayerIntent(const WorldLayerIntent &intent) {
+        using enum WorldLayerAction;
+        switch (intent.action) {
+            case Execute:
+                if (!intent.command)
+                    return Result<PartitionedWorldSnapshotLease>::Failure(MakeError(WorldDocumentErrors::Invalid));
+                return WorldDocuments().ExecuteLayerCommand(*intent.command, intent.expected);
+            case Undo:
+            case Redo:
+                return WorldDocuments().ReplayLayerCommand(intent.action == Redo, intent.expected);
+            default:
+                return Result<PartitionedWorldSnapshotLease>::Failure(MakeError(WorldDocumentErrors::Unsupported));
+        }
+    }
+
     /** @copydoc EditorWorkspaceController::RefreshWorldDocumentProjection */
     void EditorWorkspaceController::RefreshWorldDocumentProjection(const bool forceQuery) {
         auto &world = m_partitionedWorld ? *m_partitionedWorld : WorldDocuments();

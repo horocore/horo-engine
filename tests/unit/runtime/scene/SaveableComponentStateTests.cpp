@@ -1,3 +1,4 @@
+#include "Horo/Gameplay/ComponentRegistry.h"
 #include "Horo/Runtime/Scene/SaveableComponentState.h"
 #include "SceneTestIdentity.h"
 

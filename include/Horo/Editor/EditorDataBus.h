@@ -7,7 +7,8 @@
 
 #include "Horo/Foundation/DataBus.h"
 #include "Horo/Foundation/EditorEventTypes.h"
-#include "Horo/Foundation/OperationStore.h"
+#include "Horo/Foundation/OperationId.h"
+#include "Horo/Foundation/OperationTypes.h"
 
 #include <cstddef>
 #include <cstdint>

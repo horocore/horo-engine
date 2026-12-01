@@ -1,0 +1,3 @@
+Horo/Application/TerrainAuthoringAssets.h
+Horo/Application/TerrainAuthoringCook.h
+Horo/Application/TerrainAuthoringCookControl.h

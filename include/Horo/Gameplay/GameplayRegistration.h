@@ -7,7 +7,7 @@
 
 #include "Horo/Foundation/CancellationToken.h"
 #include "Horo/Foundation/Result.h"
-#include "Horo/Gameplay/Component.h"
+#include "Horo/Gameplay/ComponentTypeId.h"
 
 #include <compare>
 #include <cstddef>

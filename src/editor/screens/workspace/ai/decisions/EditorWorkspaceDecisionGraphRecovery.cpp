@@ -1,15 +1,18 @@
+#include "DecisionGraphDocumentFence.h"
 #include "Horo/AI/DecisionPlanCodec.h"
+#include "Horo/Assets/AssetCookInputSnapshot.h"
+#include "Horo/Assets/AssetRegistry.h"
 
 #include "editor/screens/workspace/ai/blackboard/BlackboardWorkspaceDocument.h"
 #include "editor/screens/workspace/ai/decisions/DecisionGraphDocument.h"
 #include "editor/screens/workspace/ai/queries/EnvironmentQueryWorkspaceDocument.h"
 #include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/Editor/DocumentRecoveryService.h"
+#include "Horo/Foundation/JobSystem.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "Horo/Foundation/PathUtils.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
-#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "graph/DecisionGraphCanvasModel.h"
 #include "graph/DecisionGraphLayout.h"
 #include "graph/DecisionGraphLayoutStorage.h"
@@ -232,11 +235,13 @@ namespace Horo::Editor {
             if (draft.acceptedRecovery == work.acceptedCheckpoint)
                 draft.acceptedRecovery.reset();
         };
-        if (const auto draft = m_decisionGraphDrafts.find(work.instance); draft != m_decisionGraphDrafts.end())
+        if (const auto draft = m_decisionGraphDrafts.find(work.instance); draft != m_decisionGraphDrafts.end()) {
             acknowledge(draft->second);
-        else if (const auto query = m_environmentQueryDrafts.find(work.instance); query != m_environmentQueryDrafts.end())
-            acknowledge(query->second);
-        else if (const auto blackboard = m_blackboardRecovery.find(work.instance); blackboard != m_blackboardRecovery.end())
+            return;
+        }
+        if (AcknowledgeEnvironmentQueryRecovery(work.instance, work.revision, work.acceptedCheckpoint))
+            return;
+        if (const auto blackboard = m_blackboardRecovery.find(work.instance); blackboard != m_blackboardRecovery.end())
             acknowledge(blackboard->second);
     }
 
@@ -282,10 +287,8 @@ namespace Horo::Editor {
             CheckpointBlackboard(instance, false);
             return;
         }
-        if (m_environmentQueryDrafts.contains(instance)) {
-            StartQueuedEnvironmentQueryRecovery(instance);
+        if (TryStartEnvironmentQueryRecovery(instance))
             return;
-        }
         const auto &documents = m_viewModel->decisionGraphDocuments;
         const auto document = std::ranges::find_if(documents, [instance](const auto &entry) {
             return entry.identity.instance == instance;
@@ -339,13 +342,8 @@ namespace Horo::Editor {
                     return cleared;
             }
         }
-        for (const auto &document : m_viewModel->environmentQueryDocuments) {
-            const auto draft = m_environmentQueryDrafts.find(document.identity.instance);
-            if (draft != m_environmentQueryDrafts.end()) {
-                if (auto cleared = ClearEnvironmentQueryRecovery(document, draft->second); cleared.HasError())
-                    return cleared;
-            }
-        }
+        if (auto cleared = DiscardEnvironmentQueryAutosaves(); cleared.HasError())
+            return cleared;
         for (const auto &document : m_viewModel->blackboardDocuments) {
             if (const auto cleared = ClearBlackboardRecovery(document.snapshot); cleared.HasError())
                 return cleared;
@@ -386,24 +384,26 @@ namespace Horo::Editor {
             document.recovery = std::make_shared<const DocumentRecoveryRecord>(std::move(*existing.Value()));
     }
 
-    void EditorWorkspaceController::ProcessDecisionRecovery(const EditorWorkspaceViewCommandData &command) {
-        if (!command.decisionGraphFence || !command.decisionGraphRecovery || !m_mutations || !m_durableFiles)
+    /** @copydoc EditorWorkspaceController::ProcessDecisionRecovery */
+    void EditorWorkspaceController::ProcessDecisionRecovery(DecisionGraphDocumentFence fence,
+                                                            const std::shared_ptr<const DocumentRecoveryRecord> &record,
+                                                            DecisionRecoveryAction action) {
+        if (!m_mutations || !m_durableFiles)
             return;
-        const auto fence = *command.decisionGraphFence;
         if (m_viewModel->workspacePanelHost.ActiveDocument() != fence.instance)
             return;
         auto &documents = m_viewModel->decisionGraphDocuments;
         const auto document = std::ranges::find_if(documents, [fence](const auto &entry) {
             return entry.identity.instance == fence.instance && entry.revision == fence.revision;
         });
-        if (document == documents.end() || document->recovery != command.decisionGraphRecovery)
+        if (document == documents.end() || document->recovery != record)
             return;
         try {
             JoinAiDocumentRecovery(fence.instance);
             const auto draft = m_decisionGraphDrafts.find(fence.instance);
             DocumentRecoveryService recovery(ProjectRoot(), *m_mutations, *m_durableFiles, RecoveryLimits);
             const auto result = [&]() -> Result<void> {
-                if (command.command == EditorWorkspaceViewCommand::DiscardDecisionGraphRecovery)
+                if (action == DecisionRecoveryAction::Discard)
                     return recovery.Discard(*document->recovery);
                 if (draft == m_decisionGraphDrafts.end() || HasPendingBlackboardReferenceEdit(fence.instance))
                     return Result<void>::Failure(MakeError(Application::DecisionCookErrors::Stale));

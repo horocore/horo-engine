@@ -1,4 +1,5 @@
 #include "Horo/Editor/DefaultWorkspacePanels.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/Editor/Localization/LocalizationService.h"
 #include "Horo/Editor/WorkspacePanelRegistry.h"
@@ -51,7 +52,8 @@ namespace Horo::Editor {
                                              {.world = {.documentSessionOwner = Asset(9)},
                                               .mutations = &project.mutations,
                                               .durableFiles = &project.files,
-                                              .procedural = {.catalog = {.document = Catalog()}}});
+                                              .procedural = {.catalog = std::make_shared<const PCGEditorCatalog>(
+                                                                 PCGEditorCatalog{.document = Catalog()})}});
         EditorWorkspaceViewCommandData open;
         open.command = EditorWorkspaceViewCommand::OpenSourceFile;
         open.sourceOpenRequest = SourceOpenRequest{.path = project.path, .mode = SourceOpenMode::EmbeddedOnly};
@@ -120,7 +122,7 @@ namespace Horo::Editor {
     TEST_CASE("Registered PCG workspace creates real nodes and replays one semantic edit", "[unit][editor][pcg][canvas]") {
         CanvasWorkspace fixture;
         const auto before = fixture.View().snapshot;
-        for (const auto &entry : fixture.controller->ViewModel().pcgPalette) {
+        for (const auto &entry : fixture.EditorCatalog().palette) {
             auto request = fixture.Request(PCGEditorAction::CreateNode);
             request.type = entry.prototype.type;
             fixture.Send(std::move(request));
@@ -260,7 +262,7 @@ namespace Horo::Editor {
             auto command = Fence(snapshot);
             command.operations = {RemovePCGInput{Id<PCG::ExposedInputId>(1)}, PutPCGNode{changed}};
             REQUIRE(fixture.controller->ExecutePCGDocument(snapshot.identity.instance, command).HasValue());
-            request.fence = Fence(fixture.View().snapshot);
+            request.fence = CapturePCGEditorCommandFence(fixture.View().snapshot, true);
         }
         const auto before = fixture.View().snapshot;
         fixture.Send(request);
@@ -365,7 +367,7 @@ namespace Horo::Editor {
                         ImGui::SetNextWindowPos({0, 0});
                         ImGui::SetNextWindowSize({width, 900});
                         ImGui::Begin("PCG", nullptr, ImGuiWindowFlags_NoSavedSettings);
-                        CHECK_FALSE(DrawPCGGraphEditor(fixture.View(), fixture.controller->ViewModel().pcgPalette, gui.localization,
+                        CHECK_FALSE(DrawPCGGraphEditor(fixture.View(), fixture.EditorCatalog().palette, gui.localization,
                                                        gui.imgui.Fonts()));
                         ImGui::End();
                         gui.imgui.EndFrame();
@@ -421,7 +423,7 @@ namespace Horo::Editor {
         CanvasWorkspace fixture;
         const auto before = fixture.View().snapshot;
         auto create = fixture.Request(PCGEditorAction::CreateNode);
-        create.type = fixture.controller->ViewModel().pcgPalette.front().prototype.type;
+        create.type = fixture.EditorCatalog().palette.front().prototype.type;
         fixture.Send(create);
         REQUIRE_FALSE(fixture.View().error);
         const auto edited = fixture.View().snapshot;

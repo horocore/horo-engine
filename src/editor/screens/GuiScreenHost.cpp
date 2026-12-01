@@ -6,6 +6,7 @@
 #include "EditorPageFileStore.h"
 #include "Horo/Application/ProjectAssetImportCommitter.h"
 #include "Horo/Assets/AssetImporter.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Editor/AssetImportModal.h"
 #include "Horo/Editor/AudioComponentPreview.h"
 #include "Horo/Editor/EditorGuiContext.h"

@@ -1,3 +1,4 @@
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Prefab/PrefabErrors.h"
 #include "Horo/Scene/SceneRuntimeConversion.h"
 #include "SceneSourceInternal.h"

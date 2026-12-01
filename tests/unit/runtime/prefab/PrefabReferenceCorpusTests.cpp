@@ -1,3 +1,4 @@
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Prefab/PrefabDiagnostics.h"
 #include "Horo/Prefab/PrefabSceneExpansion.h"
 #include "Horo/Prefab/PrefabValueOverrides.h"

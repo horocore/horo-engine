@@ -1,11 +1,15 @@
 #include "../EditorWorkspaceController.h"
+#include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "../commands/EditorBuildCommandEndpoint.h"
 #include "../commands/EditorTestCommandEndpoint.h"
 #include "EditorSourcePresentation.h"
+#include "EditorSourceReviewCommands.h"
+#include "EditorWorkspaceSourceReviewSession.h"
 #include "Horo/Application/GameplayBuildService.h"
 #include "Horo/Application/GameplayTestService.h"
+#include "Horo/Editor/SourceFileOpenService.h"
 #include "editor/language/LanguageResult.h"
 
 #include <algorithm>
@@ -69,9 +73,15 @@ namespace Horo::Editor {
         }
     }  // namespace
 
+    /** @copydoc EditorWorkspaceController::QueueSourceReviewUndo */
+    bool EditorWorkspaceController::QueueSourceReviewUndo(const CancellationToken &lifetime,
+                                                          EditorWorkspaceViewCommandData &command) const {
+        return Horo::Editor::QueueSourceReviewUndo(m_sourceReview->transactions, lifetime, command);
+    }
+
     /** @copydoc EditorWorkspaceController::ReadSourceReviewStatus */
     Proposals::SourceTransactionStatus EditorWorkspaceController::ReadSourceReviewStatus() const {
-        auto status = m_sourceReviews.Status();
+        auto status = m_sourceReview->transactions.Status();
         if (!status.audit || status.feedback == Proposals::SourceTransactionFeedback::Preparing || !m_gameplayBuilds || !m_durableFiles ||
             m_gameplayBuildEnvironment.gameplaySdkPackage.empty())
             return status;
@@ -79,7 +89,8 @@ namespace Horo::Editor {
             status.validation = Validation::SaveRequired;
             return status;
         }
-        const bool sameRun = m_sourceValidation && m_sourceValidation->evidence->audit == status.audit;
+        const auto &validation = m_sourceReview->validation;
+        const bool sameRun = validation && validation->evidence->audit == status.audit;
         if (status.disposition != Proposals::SourceReviewDisposition::Saved) {
             if (sameRun)
                 status.validation = Validation::Stale;
@@ -88,7 +99,7 @@ namespace Horo::Editor {
         status.validation = Validation::Ready;
         if (!sameRun)
             return status;
-        const auto &run = *m_sourceValidation;
+        const auto &run = *validation;
         if (!std::ranges::all_of(run.evidence->sources, &SourceDocumentSnapshot::IsCurrent)) {
             status.validation = Validation::Stale;
             return status;
@@ -127,11 +138,12 @@ namespace Horo::Editor {
                                                            const std::function<bool()> &stop) {
         using enum Validation;
         RevokeSourceReviewValidation();
-        auto captured = m_sourceReviews.CaptureSavedReview(m_sourceOpenService.Documents());
+        auto captured = m_sourceReview->transactions.CaptureSavedReview(SourceDocuments());
+        auto &validation = m_sourceReview->validation;
         if (captured.HasError()) {
-            m_sourceValidation =
-                SourceValidationRun{.evidence = std::make_shared<const SavedSourceReview>(SavedSourceReview{.audit = audit}),
-                                    .refused = Stale};
+            validation =
+                SourceReviewSession::ValidationRun{.evidence = std::make_shared<const SavedSourceReview>(SavedSourceReview{.audit = audit}),
+                                                   .refused = Stale};
             return;
         }
         auto evidence = std::make_shared<const SavedSourceReview>(std::move(captured).Value());
@@ -144,13 +156,13 @@ namespace Horo::Editor {
         auto refusal = Unavailable;
         if (started.HasError())
             refusal = StaleValidation(started.ErrorValue()) ? Stale : BuildFailed;
-        m_sourceValidation = SourceValidationRun{std::move(evidence), std::move(request), build, {}, refusal};
+        validation = SourceReviewSession::ValidationRun{std::move(evidence), std::move(request), build, {}, refusal};
     }
 
     /** @copydoc EditorWorkspaceController::StartSourceReviewTests */
     void EditorWorkspaceController::StartSourceReviewTests(const std::function<bool()> &stop) {
         using enum Validation;
-        auto &run = *m_sourceValidation;
+        auto &run = *m_sourceReview->validation;
         const auto build = m_gameplayBuilds->Query(*run.build);
         if (!build || build->state != Application::GameplayBuildState::Succeeded)
             return;
@@ -246,8 +258,8 @@ namespace Horo::Editor {
         // Fence previews and approvals that are inside an authority callback with no visible review.
         if (m_agentSceneReviewSerial != std::numeric_limits<std::uint64_t>::max())
             ++m_agentSceneReviewSerial;
-        if (m_agentSceneReview)
-            m_agentSceneReview->lifetime.RequestCancellation();
+        if (SceneState().agentReview)
+            SceneState().agentReview->lifetime.RequestCancellation();
         m_sourceCommandEndpoint.reset();
         RetireSceneInspectionBinding();
         RetireDebugCaptureBinding();
@@ -262,12 +274,12 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::RevokeSourceReviewValidation */
     void EditorWorkspaceController::RevokeSourceReviewValidation() noexcept {
-        if (m_sourceValidation) {
-            if (m_sourceValidation->test)
-                static_cast<void>(m_gameplayTests->RequestCancel(*m_sourceValidation->test));
-            if (m_sourceValidation->build)
-                static_cast<void>(m_gameplayBuilds->RequestCancel(*m_sourceValidation->build));
-            m_sourceValidation.reset();
+        if (auto &validation = m_sourceReview->validation; validation) {
+            if (validation->test)
+                static_cast<void>(m_gameplayTests->RequestCancel(*validation->test));
+            if (validation->build)
+                static_cast<void>(m_gameplayBuilds->RequestCancel(*validation->build));
+            validation.reset();
         }
     }
 
@@ -276,7 +288,7 @@ namespace Horo::Editor {
                                                                  std::optional<Language::LanguageLocation> target,
                                                                  const std::function<bool()> &stop) {
         auto shown =
-            PresentEditorSource(m_sourceOpenService, m_viewModel->workspacePanelHost, path, std::move(target), m_sourceOpenNavigator, stop);
+            PresentEditorSource(*m_sourceOpenService, m_viewModel->workspacePanelHost, path, std::move(target), m_sourceOpenNavigator, stop);
         if (shown.HasError())
             return Result<void>::Failure(shown.ErrorValue());
         m_viewModel->sourceLanguageFocus = std::move(shown).Value();

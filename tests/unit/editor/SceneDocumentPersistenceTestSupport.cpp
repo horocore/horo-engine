@@ -3,7 +3,6 @@
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
 #include <fstream>
-#include <thread>
 #include <utility>
 
 namespace Horo::Editor::PersistenceTestSupport {
@@ -356,16 +355,6 @@ namespace Horo::Editor::PersistenceTestSupport {
         AppendPhysicsFixtures(commands, MakePhysicsFixture());
         AppendPrefabFixture(commands, created.Value().object);
         return document.Snapshot();
-    }
-
-    [[nodiscard]] SceneFileWatchUpdate WaitForWatchUpdate(SceneFileWatchService &watcher) {
-        std::vector<SceneFileWatchUpdate> updates;
-        for (std::size_t attempt = 0; attempt < 100'000 && updates.empty(); ++attempt) {
-            updates = watcher.DrainUpdates();
-            std::this_thread::yield();
-        }
-        REQUIRE((updates.size() == 1));
-        return std::move(updates.front());
     }
 
     void RequireSameSceneObject(const SceneObjectSnapshot &actual, const SceneObjectSnapshot &expected) {

@@ -8,6 +8,7 @@
 #include "Horo/Platform/SecureRandom.h"
 #include "ProjectReplicationTestSupport.h"
 #include "SaveFilesystemTestSupport.h"
+#include "editor/core/project_model/SceneObjectPresentation.h"
 #include "editor/core/document/SceneDocumentPersistence.h"
 #include "editor/gameplay/EditorPlaySessionController.h"
 #include "editor/core/document/SceneDocumentComparison.h"

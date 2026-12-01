@@ -1,4 +1,5 @@
 #include "Horo/Debug/CommandRegistry.h"
+#include "Horo/Foundation/OperationStore.h"
 #include "Horo/Foundation/Utf8.h"
 
 #include <catch2/catch_test_macros.hpp>

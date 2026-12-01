@@ -4,7 +4,7 @@
  * @brief An editor gesture with the document and resource evidence shown at the time of input.
  */
 
-#include "Horo/Assets/AssetRegistry.h"
+#include "Horo/Assets/AssetRegistryRevision.h"
 #include "Horo/Editor/UiCanvasEditTypes.h"
 #include "Horo/Runtime/Ui/UiStyle.h"
 #include "editor/ui/UiCanvasPreviewTypes.h"

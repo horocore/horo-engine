@@ -1,4 +1,5 @@
 #include "TerrainAuthoringCookInternal.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Editor/ProjectMutation.h"
 
 namespace Horo::Application::TerrainCookDetail {

@@ -55,7 +55,7 @@ retaining ownership on timeout so the host can retry. Canonical workspace close
 and object destruction use a cooperative lifecycle join as a fallback and never
 detach accepted workers. The process scheduler must outlive the workspace/session.
 
-Regression coverage lives in `HoroPCGDocumentTests`,
+Regression coverage lives in `HoroPCGDocumentTests`, `HoroPCGPreviewTests`,
 `HoroEditorWorkspaceControllerTests`, `HoroPCGDocumentPublicHeaderConsumer` and
 `HoroEditorLocalizationServiceTests`. It covers real cook/evaluation, document
 isolation, coalescing, cancellation, stale/reopened source/provider fences, failure,

@@ -5,7 +5,7 @@
  * @brief Revisioned single-target release job and ordered stage authority.
  */
 
-#include "Horo/Foundation/OperationStore.h"
+#include "Horo/Foundation/OperationId.h"
 #include "Horo/Foundation/Result.h"
 
 #include <array>

@@ -1,5 +1,6 @@
 #include "Horo/Prefab/PrefabTemplateProvider.h"
 
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Prefab/PrefabErrors.h"
 #include "Horo/Prefab/PreparedPrefabSpawn.h"
 #include "PrefabPreparedGroup.h"

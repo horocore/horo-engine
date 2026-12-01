@@ -1,4 +1,5 @@
 #include "EditorProjectSceneHost.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Assets/AssetCookOutput.h"
 #include "Horo/Runtime/Ui/UiDocumentSerialization.h"
 #include "Horo/Runtime/Ui/UiStyleAsset.h"

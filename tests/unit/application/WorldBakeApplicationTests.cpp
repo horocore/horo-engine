@@ -1,4 +1,5 @@
 #include "Horo/Runtime/Scene/SceneCellPayloadCodec.h"
+#include "Horo/Foundation/OperationStore.h"
 #include "Horo/WorldStreaming/StreamingCellInspection.h"
 #include "WorldBakeApplicationTestSupport.h"
 #include "assets/AssetCookOutputFixture.h"

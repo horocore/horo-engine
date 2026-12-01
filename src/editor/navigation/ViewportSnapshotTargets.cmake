@@ -1,0 +1,4 @@
+add_library(HoroEditorNavigationViewport STATIC editor/navigation/NavigationViewportSnapshot.cpp)
+add_library(HoroEngine::EditorNavigationViewport ALIAS HoroEditorNavigationViewport)
+target_compile_features(HoroEditorNavigationViewport PUBLIC cxx_std_20)
+target_link_libraries(HoroEditorNavigationViewport PUBLIC HoroEngine::NavigationBakeSourceModel HoroEngine::NavigationApi)

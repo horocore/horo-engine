@@ -1,6 +1,7 @@
 #pragma once
 #include "Horo/Extensions/ExtensionErrors.h"
 #include "Horo/Extensions/ScriptModuleRuntime.h"
+#include "Horo/Foundation/JobHandle.h"
 
 #include <algorithm>
 #include <atomic>

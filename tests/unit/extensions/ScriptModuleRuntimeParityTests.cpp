@@ -1,5 +1,6 @@
 #include "Horo/Extensions/JavaScriptModuleRuntime.h"
 #include "Horo/Extensions/LuaScriptModuleRuntime.h"
+#include "Horo/Foundation/JobSystem.h"
 #include "ScriptModuleRuntimeFixture.h"
 
 #include <algorithm>

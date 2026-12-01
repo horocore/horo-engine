@@ -6,7 +6,7 @@
  */
 
 #include "Horo/Foundation/CancellationToken.h"
-#include "Horo/Foundation/OperationStore.h"
+#include "Horo/Foundation/OperationId.h"
 #include "Horo/Foundation/Result.h"
 #include "Horo/Runtime/Save/SaveOperationSnapshot.h"
 

@@ -185,6 +185,22 @@ a parallel component registry. Project modules see only Horo's replication
 descriptor/serializer contracts; transport and backend headers remain outside
 the gameplay SDK boundary.
 
+`HoroGameplayTypeIdentity` owns the stable component and behavior IDs and
+their namespace validation. Scene cell schema descriptors need only those
+IDs. `HoroGameplayAuthoringModel` owns `Horo/Gameplay/SerializedComponent.h`
+for the opaque envelope and bounded payload validation, with the type ID
+available through that include. Scene and Prefab data use the envelope to
+retain authored bytes independently of provider registration.
+`Horo/Gameplay/ComponentInspectionStatus.h`, owned by the authoring target,
+provides the compatibility classification used by editor inspection.
+Code that creates descriptors or registers them includes `Component.h` or
+`ComponentRegistry.h` directly. Both headers continue to expose their existing
+types. Callers that create provider snapshots for Prefab inspection include the
+corresponding Asset or Gameplay registry header directly. The generated Gameplay
+authoring header consumer and Scene source payload compile probe cover the
+boundary. Existing payload formats, validation limits, and inspection results
+are preserved.
+
 Game-owned IDs use the `game.<project_or_module>.*` namespace. Engine-owned IDs
 use `engine.*`. Duplicate IDs across all loaded engine and game descriptors fail
 registration; registration never selects one conflicting descriptor by load

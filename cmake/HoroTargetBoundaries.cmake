@@ -1,10 +1,12 @@
 include_guard(GLOBAL)
 
-include(GNUInstallDirs)
 include("${CMAKE_CURRENT_LIST_DIR}/HoroHeaderPaths.cmake")
 
-set(HORO_TARGET_INCLUDE_ROOT "${CMAKE_BINARY_DIR}/target-includes" CACHE INTERNAL
-    "Per-target build-tree include views")
+if(NOT CMAKE_SCRIPT_MODE_FILE)
+    include(GNUInstallDirs)
+    set(HORO_TARGET_INCLUDE_ROOT "${CMAKE_BINARY_DIR}/target-includes" CACHE INTERNAL
+        "Per-target build-tree include views")
+endif()
 
 # Stage an include name while leaving source-content dependencies to the compiler.
 function(horo_forward_build_header source_header output_header)
@@ -21,6 +23,10 @@ function(horo_forward_build_header source_header output_header)
 endfunction()
 
 function(horo_write_forwarded_header_inventory)
+    if(CMAKE_SCRIPT_MODE_FILE)
+        return()
+    endif()
+
     get_property(headers GLOBAL PROPERTY HORO_FORWARDED_BUILD_HEADERS)
     list(REMOVE_DUPLICATES headers)
     list(SORT headers)
@@ -41,7 +47,7 @@ function(horo_configure_target_header_boundary target)
             message(FATAL_ERROR
                 "Public header '${header}' for ${target} must be relative to include/ and use a supported header extension")
         endif()
-        if(NOT EXISTS "${PROJECT_SOURCE_DIR}/include/${header}")
+        if(NOT CMAKE_SCRIPT_MODE_FILE AND NOT EXISTS "${PROJECT_SOURCE_DIR}/include/${header}")
             message(FATAL_ERROR "Registered public header does not exist: include/${header}")
         endif()
 
@@ -53,6 +59,7 @@ function(horo_configure_target_header_boundary target)
         endif()
         set_property(GLOBAL PROPERTY "HORO_PUBLIC_HEADER_OWNER_${header_key}" "${target}")
     endforeach()
+    set_property(GLOBAL APPEND PROPERTY HORO_REGISTERED_PUBLIC_HEADERS ${ARG_PUBLIC_HEADERS})
 
     if(NOT TARGET "${target}")
         return()
@@ -127,30 +134,102 @@ function(horo_configure_target_header_boundary target)
     set_property(GLOBAL APPEND PROPERTY HORO_HEADER_BOUNDARY_TARGETS "${target}")
 endfunction()
 
-function(horo_verify_public_header_inventory)
+function(horo_configure_target_header_boundary_from_manifest target manifest)
+    file(STRINGS "${manifest}" headers ENCODING UTF-8)
+    if(CMAKE_SCRIPT_MODE_FILE OR _horo_check_public_headers_before_ninja_regeneration)
+        string(SHA256 digest "${headers}")
+        set_property(GLOBAL APPEND PROPERTY HORO_PUBLIC_HEADER_MANIFESTS "${manifest}")
+        set_property(GLOBAL APPEND PROPERTY HORO_PUBLIC_HEADER_MANIFEST_DIGESTS "${digest}")
+    endif()
+    if(NOT CMAKE_SCRIPT_MODE_FILE AND
+            (TARGET "${target}" OR NOT _horo_check_public_headers_before_ninja_regeneration))
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${manifest}")
+    endif()
+    horo_configure_target_header_boundary("${target}" PUBLIC_HEADERS ${headers})
+endfunction()
+
+function(_horo_verify_public_header_paths repository_headers)
+    get_property(registered_headers GLOBAL PROPERTY HORO_REGISTERED_PUBLIC_HEADERS)
+    list(SORT registered_headers)
+    if(repository_headers STREQUAL registered_headers)
+        return()
+    endif()
+
+    set(missing_headers "${registered_headers}")
+    list(REMOVE_ITEM missing_headers ${repository_headers})
+    if(missing_headers)
+        list(GET missing_headers 0 missing)
+        message(FATAL_ERROR "Registered public header does not exist: include/${missing}")
+    endif()
+
+    list(REMOVE_ITEM repository_headers ${registered_headers})
+    list(JOIN repository_headers "\n  " formatted_headers)
+    message(FATAL_ERROR
+        "Public headers must have exactly one owning target. Unowned headers:\n  ${formatted_headers}")
+endfunction()
+
+function(_horo_collect_repository_public_headers output)
+    set(configure_depends CONFIGURE_DEPENDS)
+    if(CMAKE_SCRIPT_MODE_FILE OR _horo_check_public_headers_before_ninja_regeneration)
+        set(configure_depends)
+    endif()
     file(GLOB_RECURSE repository_headers
-        CONFIGURE_DEPENDS
+        ${configure_depends}
         RELATIVE "${PROJECT_SOURCE_DIR}/include"
         "${PROJECT_SOURCE_DIR}/include/Horo/${HORO_HEADER_CANDIDATE_GLOB}")
     list(FILTER repository_headers INCLUDE REGEX "${HORO_HEADER_SUFFIX_REGEX}")
     list(SORT repository_headers)
+    set(${output} "${repository_headers}" PARENT_SCOPE)
+endfunction()
+
+function(_horo_fingerprint_public_header_inputs output repository_headers manifests digests)
+    # Membership affects configure. The compiler tracks changes to header contents.
+    file(SHA256 "${HORO_HEADER_OWNERSHIP_REGISTRY}" registry_digest)
+    string(SHA256 fingerprint "${registry_digest}\n${repository_headers}\n${manifests}\n${digests}")
+    set(${output} "${fingerprint}" PARENT_SCOPE)
+endfunction()
+
+function(_horo_record_verified_public_header_inputs repository_headers)
+    get_property(manifests GLOBAL PROPERTY HORO_PUBLIC_HEADER_MANIFESTS)
+    get_property(digests GLOBAL PROPERTY HORO_PUBLIC_HEADER_MANIFEST_DIGESTS)
+    _horo_fingerprint_public_header_inputs(fingerprint "${repository_headers}" "${manifests}" "${digests}")
+    string(JOIN "\n" state "${fingerprint}" ${manifests})
+    file(CONFIGURE OUTPUT "${HORO_TARGET_INCLUDE_ROOT}/public-header-inventory.cache" CONTENT "@state@\n" @ONLY)
+endfunction()
+
+function(horo_public_header_inventory_is_current output)
+    set(${output} FALSE PARENT_SCOPE)
+    set(cache "${HORO_TARGET_INCLUDE_ROOT}/public-header-inventory.cache")
+    if(NOT EXISTS "${cache}" OR NOT EXISTS "${HORO_TARGET_INCLUDE_ROOT}/public-headers.txt")
+        return()
+    endif()
+
+    file(STRINGS "${cache}" manifests ENCODING UTF-8)
+    if(NOT manifests)
+        return()
+    endif()
+    list(POP_FRONT manifests expected)
+    set(digests)
+    foreach(manifest IN LISTS manifests)
+        if(NOT EXISTS "${manifest}")
+            return()
+        endif()
+        file(STRINGS "${manifest}" headers ENCODING UTF-8)
+        string(SHA256 digest "${headers}")
+        list(APPEND digests "${digest}")
+    endforeach()
+    _horo_collect_repository_public_headers(repository_headers)
+    _horo_fingerprint_public_header_inputs(actual "${repository_headers}" "${manifests}" "${digests}")
+    if(actual STREQUAL expected)
+        set(${output} TRUE PARENT_SCOPE)
+    endif()
+endfunction()
+
+function(horo_verify_public_header_inventory)
+    _horo_collect_repository_public_headers(repository_headers)
+    _horo_verify_public_header_paths("${repository_headers}")
     list(JOIN repository_headers "\n" membership)
     file(CONFIGURE OUTPUT "${HORO_TARGET_INCLUDE_ROOT}/public-headers.txt" CONTENT "@membership@\n" @ONLY)
-
-    set(unowned_headers)
-    foreach(header IN LISTS repository_headers)
-        string(MAKE_C_IDENTIFIER "${header}" header_key)
-        get_property(owner GLOBAL PROPERTY "HORO_PUBLIC_HEADER_OWNER_${header_key}")
-        if(NOT owner)
-            list(APPEND unowned_headers "${header}")
-        endif()
-    endforeach()
-
-    if(unowned_headers)
-        list(JOIN unowned_headers "\n  " formatted_headers)
-        message(FATAL_ERROR
-            "Public headers must have exactly one owning target. Unowned headers:\n  ${formatted_headers}")
-    endif()
 
     get_property(boundary_targets GLOBAL PROPERTY HORO_HEADER_BOUNDARY_TARGETS)
     foreach(target IN LISTS boundary_targets)
@@ -167,6 +246,33 @@ function(horo_verify_public_header_inventory)
             endif()
         endforeach()
     endforeach()
+    if(CMAKE_SCRIPT_MODE_FILE OR _horo_check_public_headers_before_ninja_regeneration)
+        _horo_record_verified_public_header_inputs("${repository_headers}")
+    endif()
+endfunction()
+
+function(horo_add_public_header_inventory_check registry)
+    if(NOT HORO_ISOLATED_BUILD_MODULE OR NOT CMAKE_GENERATOR MATCHES "^Ninja" OR CMAKE_SUPPRESS_REGENERATION)
+        return()
+    endif()
+
+    set(stamp "${CMAKE_CURRENT_BINARY_DIR}/public-header-inventory.check")
+    file(CONFIGURE OUTPUT "${stamp}" CONTENT "valid\n" @ONLY)
+    # Validate before Ninja refreshes its graph. Stable stamp contents let
+    # Ninja restat the check without regenerating an otherwise current graph.
+    add_custom_target(HoroPublicHeaderInventoryCheckInternal
+        BYPRODUCTS "${stamp}"
+        COMMAND "${CMAKE_COMMAND}"
+            "-DPROJECT_SOURCE_DIR=${PROJECT_SOURCE_DIR}"
+            "-DHORO_TARGET_INCLUDE_ROOT=${HORO_TARGET_INCLUDE_ROOT}"
+            "-DHORO_HEADER_OWNERSHIP_REGISTRY=${registry}"
+            "-DHORO_HEADER_INVENTORY_STAMP=${stamp}"
+            -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/HoroPublicHeaderInventoryCheck.cmake"
+        COMMENT "Validating public header ownership"
+        VERBATIM)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${stamp}")
+    set(HORO_HEADER_OWNERSHIP_REGISTRY "${registry}" PARENT_SCOPE)
+    set(_horo_check_public_headers_before_ninja_regeneration TRUE PARENT_SCOPE)
 endfunction()
 
 function(horo_add_public_header_consumer_targets)

@@ -1,5 +1,7 @@
 #include "SceneObjectEditorState.h"
 
+#include "Horo/Scene/SceneSourceModel.h"
+
 #include <algorithm>
 #include <cstddef>
 

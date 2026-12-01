@@ -1,4 +1,5 @@
 #include "../../support/AllocationProbe.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "editor/screens/workspace/ui_canvas/UiCanvasWorkspaceDocument.h"
 #include "Horo/Editor/DocumentRecoveryService.h"
 #include "Horo/Editor/UiCanvasDocument.h"
@@ -9,6 +10,7 @@
 #include "Horo/Foundation/Platform.h"
 #include "Horo/Editor/EditorModalHost.h"
 #include "Horo/Editor/ProjectMutation.h"
+#include "Horo/Editor/SourceFileOpenService.h"
 #include "Horo/Assets/MeshEditorPayload.h"
 #include "editor/core/document/SceneDocumentPersistence.h"
 #include "editor/screens/workspace/screen/SourceDocumentCloseActions.h"

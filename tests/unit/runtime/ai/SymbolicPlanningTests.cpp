@@ -1,5 +1,6 @@
 #include "BehaviorTreeAsyncTestSupport.h"
 #include "Horo/AI/SymbolicPlanning.h"
+#include "Horo/Foundation/JobSystem.h"
 
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>

@@ -107,6 +107,7 @@ set(HORO_CI_WINDOWS_TARGETS
     HoroPhysicsPublicHeaderConsumer
     HoroGameplayPhysicsTests
     HoroGameplayRuntimeTests
+    HoroGameplayTypeIdentityTests
     HoroGameModuleHostTests
     HoroLuaBehaviorTests
     HoroGameplayCharacterIntegrationPublicHeaderConsumer
@@ -190,6 +191,7 @@ set(HORO_CI_WINDOWS_TARGETS
     HoroWorldBakeApplicationTests
     HoroWorldBakeApplicationPublicHeaderConsumer
     HoroPartitionedWorldWorkspaceTests
+    HoroWorldSourceGeometryTests
     HoroTransformGizmoMathTests
     HoroEditorViewportCaptureTests
     HoroGameViewportPresentationTests
@@ -262,6 +264,7 @@ set(HORO_CI_WINDOWS_TARGETS
     HoroEditorPrefabHierarchyTests
     HoroEditorPrefabSourceCaptureTests
     HoroSceneDocumentCoreTests
+    HoroEditorSceneFileWatchTests
     HoroPrefabSceneExpansionTests
     HoroPrefabSceneExpansionContractConsumer
     HoroAssetIdentityTests
@@ -392,6 +395,10 @@ set(HORO_CI_WINDOWS_TARGETS
     HoroNavigationProjectBakeInputNativeTests
     HoroEditorNavigationBakeHostTests
 )
+
+if(HORO_BUILD_EDITOR_GUI OR HORO_EDITOR_WORLD_COMPOSITION_ONLY)
+    list(APPEND HORO_CI_WINDOWS_TARGETS HoroWorldSourceViewportTests)
+endif()
 
 if(WIN32)
     list(APPEND HORO_CI_WINDOWS_TARGETS

@@ -2,9 +2,7 @@
 #include "UiCanvasWorkspaceDocument.h"
 #include "editor/screens/workspace/EditorWorkspaceView.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 
-#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <utility>
@@ -32,15 +30,10 @@ namespace Horo::Editor {
     }  // namespace
 
     /** @copydoc EditorWorkspaceView::DrawUiCanvasDocument */
-    bool EditorWorkspaceView::DrawUiCanvasDocument(const EditorWorkspaceViewModel &viewModel,
+    bool EditorWorkspaceView::DrawUiCanvasDocument(const UiCanvasWorkspaceDocument *document,
                                                    EditorWorkspaceViewCommandData &outCommand) const {
-        const auto active = viewModel.workspacePanelHost.ActiveDocument();
-        const auto document = std::ranges::find_if(viewModel.uiCanvasDocuments, [active](const auto &entry) {
-            return entry.identity.instance == active;
-        });
         UiCanvasWorkspaceAction action;
-        const auto *selected = document == viewModel.uiCanvasDocuments.end() ? nullptr : &*document;
-        if (!m_uiCanvasView.Draw(selected, action))
+        if (!m_uiCanvasView.Draw(document, action))
             return false;
         if (action.kind == UiCanvasActionKind::None)
             return true;

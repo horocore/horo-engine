@@ -1,8 +1,10 @@
 #pragma once
 
 #include "InspectorEditAction.h"
+#include "Horo/Runtime/Scene/CharacterSceneComponents.h"
+#include "Horo/Runtime/Scene/SceneComponents.h"
+#include "Horo/Scene/SceneObjectId.h"
 #include "editor/core/document/EditorDocumentRevision.h"
-#include "editor/core/project_model/SceneObjectPresentation.h"
 #include "editor/screens/workspace/panels/inspector/edits/InspectorComponentEdit.h"
 
 #include <array>
@@ -13,6 +15,8 @@
 #include <vector>
 
 namespace Horo::Editor {
+    struct SceneObject;
+
     /** @brief Per-axis mixed-value state projected from the selected object set. */
     struct InspectorTransformMixedValues {
         std::array<bool, 3> position{};

@@ -4,14 +4,24 @@
 /** @file PrefabHierarchyProjection.h
  * @brief Workspace-owned immutable prefab hierarchy presentation and selection provenance.
  */
+#include "Horo/Foundation/Result.h"
+#include "Horo/Prefab/PrefabLimits.h"
 #include "Horo/Prefab/PrefabSceneIdentityRemap.h"
-#include "Horo/Scene/ScenePrefabProjectionModel.h"
+#include "Horo/Prefab/PrefabValueOverrideTypes.h"
 #include "editor/core/prefab/hierarchy/PrefabHierarchyTarget.h"
 
+#include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
+
+namespace Horo::SceneSource {
+    struct SceneObjectSnapshot;
+    struct ScenePrefabProjection;
+}
 
 namespace Horo::Editor {
     /** @brief Read-only source-qualified row; no component mutation authority is carried. */

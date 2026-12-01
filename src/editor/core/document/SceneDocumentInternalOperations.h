@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Horo/Prefab/PrefabOverrideOperations.h"
 #include "editor/core/document/SceneDocumentInternalDelta.h"
 
 namespace Horo::Editor::SceneDocumentDetail {
