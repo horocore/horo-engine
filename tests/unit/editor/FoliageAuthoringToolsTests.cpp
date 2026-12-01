@@ -1,6 +1,6 @@
 #include "../runtime/terrain/FoliageAuthoringTestSupport.h"
-#include "terrain/brushes/FoliagePaintProducer.h"
-#include "terrain/foliage/FoliageSelectionModel.h"
+#include "editor/screens/workspace/terrain/brushes/FoliagePaintProducer.h"
+#include "editor/screens/workspace/terrain/foliage/FoliageSelectionModel.h"
 
 #include <algorithm>
 #include <limits>

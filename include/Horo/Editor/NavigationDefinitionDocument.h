@@ -2,7 +2,7 @@
 /** @file NavigationDefinitionDocument.h
  * @brief Asset-rooted navigation authoring session; never a second project profile catalog.
  */
-#include "Horo/Assets/AssetId.h"
+#include "Horo/Editor/NavigationDefinitionSnapshot.h"
 #include "Horo/Navigation/NavigationDefinitionSerialization.h"
 #include "Horo/Navigation/NavigationSettingsErrors.h"
 
@@ -14,15 +14,6 @@
 
 namespace Horo::Editor {
     class NavigationSettingsWorkflow;
-
-    /** @brief Exact immutable document state; host-issued session never enters authored bytes. */
-    struct NavigationDefinitionSnapshot final {
-        Assets::AssetId asset;
-        std::uint64_t session{};
-        std::uint64_t revision{};
-        std::uint64_t state{};
-        std::shared_ptr<const Navigation::NavigationDefinition> definition;
-    };
 
     /** @brief Detached exact source-save ticket; cook/bake cannot acknowledge it. */
     class NavigationDefinitionSave final {

@@ -2,8 +2,7 @@
 
 /** @file SceneTransactionTypes.h @brief Detached inputs, results, and validation for authored scene edits. */
 
-#include "Horo/Assets/AssetId.h"
-#include "Horo/Foundation/CancellationToken.h"
+#include "Horo/Editor/SceneTransactionContext.h"
 #include "Horo/Foundation/Result.h"
 #include "Horo/Foundation/Sha256.h"
 #include "Horo/Scene/SceneSourceModel.h"
@@ -28,13 +27,6 @@ namespace Horo::Editor {
     /** @brief Return the stable descriptor for a rejected transaction. @param reason Closed cause. @return Descriptor. */
     [[nodiscard]] const ErrorCodeDescriptor &SceneTransactionError(SceneTransactionFailure reason) noexcept;
 
-    /** @brief Host-issued document opening identity; never inferred from an address or a generated object. */
-    struct SceneTransactionSession final {
-        Assets::AssetId owner;
-        std::uint64_t generation{};
-        [[nodiscard]] bool operator==(const SceneTransactionSession &) const noexcept = default;
-    };
-
     /** @brief Exact immutable authored state and generation ownership captured from one canonical Scene document. */
     struct SceneTransactionSnapshot final {
         SceneTransactionSession session;
@@ -44,15 +36,6 @@ namespace Horo::Editor {
         std::vector<SceneSource::SceneObjectSnapshot> objects;
         std::vector<SceneSource::ScenePrefabInstance> prefabInstances;
         std::vector<SceneSource::SceneChildReference> childScenes{};
-    };
-
-    /** @brief Explicit owner-phase permission and revision fence; default admission is denied. */
-    struct SceneTransactionContext final {
-        SceneTransactionSession session;
-        std::uint64_t revision{};
-        std::uint64_t state{};
-        bool canEdit{};
-        CancellationToken cancellation;
     };
 
     /** @brief Explicit target fragment reservation; generated edits must cover actual new, staged and retired values. */

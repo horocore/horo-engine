@@ -1,5 +1,6 @@
 #include "Horo/Scene/PrefabComponentProjection.h"
 
+#include "Horo/Editor/NavigationDefinitionDocument.h"
 #include "Horo/Editor/ProjectMutation.h"
 #include "NavigationSettingsProjectTestSupport.h"
 #include "SceneDocumentTestSupport.h"

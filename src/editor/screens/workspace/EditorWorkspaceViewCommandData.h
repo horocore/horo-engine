@@ -8,7 +8,7 @@
 #include "Horo/Editor/EditorMenuModel.h"
 #include "Horo/Editor/EditorWorkspaceEvents.h"
 #include "Horo/Editor/WorldDocumentTypes.h"
-#include "Horo/Editor/SequenceTimelineModel.h"
+#include "Horo/Editor/SequenceTimelineState.h"
 #include "Horo/Editor/SourceEditingPlan.h"
 #include "Horo/Editor/SourceFileOpenRequest.h"
 #include "Horo/Editor/SourceLanguageRequest.h"

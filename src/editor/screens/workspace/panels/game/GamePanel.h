@@ -40,9 +40,6 @@ namespace Horo::Editor {
                        EditorWorkspaceViewCommandData &command, const EditorGuiContext &context) override;
 
     private:
-        void RequestViewport(float width, float height);
-        void DrawUnavailable(const ImVec2 &origin, float width, float height, const EditorWorkspaceViewModel &viewModel,
-                             const EditorGuiContext &context) const;
         GameAgentInspection agentInspection_;
         IEditorViewportRenderer *viewportRenderer_{};
     };

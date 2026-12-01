@@ -1,6 +1,7 @@
 #include "../docking/WorkspacePathText.h"
 #include "Horo/Application/ProjectCollisionSettings.h"
 #include "Horo/Application/ProjectCompatibility.h"
+#include "Horo/Editor/PhysicsInspector.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"

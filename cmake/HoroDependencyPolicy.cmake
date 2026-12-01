@@ -609,7 +609,7 @@ horo_allow_target_dependencies(TARGET HoroEditorTransformGizmoMathInternal DEPEN
 horo_allow_target_dependencies(TARGET HoroEditorViewportCaptureInternal DEPENDENCIES HoroInput)
 horo_allow_target_dependencies(TARGET HoroEditorViewportPresentationInternal
     DEPENDENCIES HoroEditorTransformGizmoMathInternal HoroEditorViewportCameraInternal HoroFoundationCore
-        HoroEditorDesignSystem HoroEditorTheme HoroEditorLocalization)
+        HoroEditorDesignSystem HoroEditorTheme HoroEditorLocalization HoroEditorAssetDropPolicyInternal)
 horo_allow_target_dependencies(TARGET HoroEditorViewportInteractionInternal
     DEPENDENCIES HoroEditorTransformGizmoControllerInternal HoroEditorViewportCaptureInternal
         HoroEditorViewportNavigationInternal HoroEditorPhysicsEditPreparation HoroEditorViewportProjectionInternal
@@ -872,6 +872,14 @@ horo_allow_target_dependencies(TARGET HoroEditorSourceDocumentViewInternal
     DEPENDENCIES HoroEditorSourceLexingInternal HoroEditorLanguageResultInternal HoroEditorSourceWidgetInternal
         HoroEditorDesignSystem HoroEditorLocalization HoroEditorSettings HoroInput HoroThirdPartyImGui)
 horo_allow_target_dependencies(TARGET HoroEditorTerrainBrushesInternal DEPENDENCIES HoroTerrainAuthoring)
+horo_allow_target_dependencies(TARGET HoroEditorTerrainViewportGeometryInternal
+    DEPENDENCIES HoroEditorTerrainBrushesInternal HoroEditorViewportCameraInternal HoroEditorViewportProjectionInternal)
+horo_allow_target_dependencies(TARGET HoroEditorTerrainViewportToolInternal
+    DEPENDENCIES HoroEditorTerrainDocumentHostInternal HoroEditorTerrainViewportGeometryInternal HoroEditorGuiContext
+        HoroEditorViewportProjectionInternal HoroTerrainAuthoringApplication HoroEditorDesignSystem
+        HoroEditorLocalization HoroEditorTheme HoroEditorUiLayout)
+horo_allow_target_dependencies(TARGET HoroEditorGamePanelPresentationInternal
+    DEPENDENCIES HoroEditorGameViewportPresentationInternal HoroEditorGameInspectionInternal HoroEditorDesignSystem)
 horo_allow_target_dependencies(TARGET HoroEditorSourceNavigationInternal
     DEPENDENCIES HoroEditorSourceDocuments HoroEditorWorkspaceLayout HoroEditorLanguageResultInternal HoroEditorLanguageToolsInternal)
 horo_allow_target_dependencies(TARGET HoroEditorTerrainAssetFormatInternal DEPENDENCIES HoroAssets HoroTerrainImport)
@@ -951,6 +959,10 @@ horo_allow_target_dependencies(TARGET HoroGuiScreenHost
         HoroEditorTerrainAssetFormatInternal HoroEditorUpdateSessionInternal HoroBuiltinAssetImportersInternal HoroScriptModuleHostInternal)
 horo_allow_target_dependencies(TARGET HoroGuiScreenHostSupportInternal
     DEPENDENCIES HoroGuiScreenHost HoroExtensions HoroPlatformFileStorage HoroEditorSettingsPresentationInternal)
+horo_allow_target_dependencies(TARGET HoroEditorStartupScreens
+    DEPENDENCIES HoroGuiScreenHost HoroGuiScreenHostSupportInternal HoroEditorStartupViewsInternal HoroEditorProjectCreationViewInternal
+        HoroEditorProjectCreation HoroEditorProjectOpen HoroEditorRecentProjects HoroEditorWelcome HoroEditorProjectMetadataInternal
+        HoroEditorGuiLiveApi HoroEditorRendererAvailabilityInternal HoroEditorModalHost HoroInput)
 horo_allow_target_dependencies(TARGET HoroEditorScreenProductAdaptersInternal
     DEPENDENCIES HoroGuiScreenHost HoroEditorGuiContext HoroEditorPlaySaveRetirementInternal HoroEditorPlayXrHostInterface
         HoroEditorDesignSystem HoroEditorModalHost HoroEditorServiceRegistry HoroEditorUiLayout HoroGameplayModuleHost HoroXRRuntime)
@@ -960,7 +972,7 @@ horo_allow_target_dependencies(TARGET HoroGui
     DEPENDENCIES HoroEditorWorkspacePanelRegistry HoroEditorWorkspaceSplitterInternal HoroAudioSceneExtraction HoroEditorUpdateSessionInternal
         HoroGuiScreenHost HoroGuiScreenHostSupportInternal HoroEditorWorkspacePanelContract HoroEditorNavigationBakeWorkspace
         HoroEditorThemeLiveReloadInternal HoroEditorMenuPlatformInternal
-        HoroEditorStartupViewsInternal HoroEditorProjectCreationViewInternal HoroEditorGuiContext
+        HoroEditorStartupScreens HoroEditorGuiContext
         HoroEditorMicrophoneControls
         HoroEditorGlobalDockContract HoroEditorUiTable HoroEditorGameplayBehaviorModalInternal HoroEditorPrefabReviewModalInternal
         HoroEditorPrefabCreationModalInternal
@@ -979,7 +991,7 @@ horo_allow_target_dependencies(TARGET HoroGui
         HoroEditorHierarchyModel HoroEditorHierarchyProjectionInternal HoroEditorHierarchyPresentationInternal HoroEditorViewportStateInternal
         HoroScenePrefabProjection HoroEditorPrefabSourceCapture
         HoroEditorAuthoringSourceMergeInternal HoroUiInspectorInternal HoroEditorInspectorRegistryInternal HoroEditorInspectorFieldsInternal
-        HoroEditorInspectorEditSessionInternal HoroEditorGameInspectionInternal
+        HoroEditorInspectorEditSessionInternal HoroEditorGameInspectionInternal HoroEditorGamePanelPresentationInternal
         ${_horo_editor_dock_dependencies}
         HoroEditorSelectionStateInternal HoroEditorWorldSelectionInternal HoroGuiLiveAdaptersInternal
         HoroEditorMenuModel HoroEditorStatusBarModel HoroEditorStatusBarInternal HoroEditorNotifications HoroEditorSnackbar
@@ -987,7 +999,8 @@ horo_allow_target_dependencies(TARGET HoroGui
         HoroEditorDesignSystem HoroEditorSequenceTimeline HoroFoundationJsonInternal HoroPlatformServices HoroDecisionCookHost
         HoroEditorDecisionGraphModelInternal HoroEditorDecisionSaveJournalInternal HoroEditorDecisionSubtreeInternal HoroAISceneIntegration
         HoroAISightIntegration HoroScriptModuleHostInternal HoroTerrainAuthoringApplication HoroProjectAssetImportApplication
-        HoroTerrainAuthoring HoroEditorTerrainDocumentHostInternal HoroEditorSourceWidgetInternal HoroGuiLiveReloadInternal
+        HoroTerrainAuthoring HoroEditorTerrainDocumentHostInternal HoroEditorTerrainViewportGeometryInternal
+        HoroEditorTerrainViewportToolInternal HoroEditorSourceWidgetInternal HoroGuiLiveReloadInternal
         HoroThirdPartyRccpp HoroPackageApplication HoroEditorPackageAdapters HoroPlayTopologyApplication HoroCinematicCameraRuntime
         HoroEditorGuiLiveApi HoroFoundation HoroEditorViewportProjectionInternal HoroEditorTransformGizmoGeometryInternal
         HoroEditorViewportCaptureInternal HoroEditorViewportNavigationInternal
@@ -1000,7 +1013,7 @@ horo_allow_target_dependencies(TARGET HoroGui
         HoroEditorPlaySessionInternal HoroEditorProjectGameplayRegistryInternal
         HoroEditorContentBrowserModelInternal HoroEditorScriptAuthoringInternal HoroPrefabDocumentSessionInternal
         HoroEditorPrefabApplyInternal HoroEditorPrefabAssetPreviewInternal HoroEditorPrefabCreationInternal
-        HoroEditorViewportPickingInternal HoroEditorViewportPresentationInternal HoroEditorGameViewportPresentationInternal
+        HoroEditorViewportPickingInternal HoroEditorViewportPresentationInternal
         HoroEditorInspectorContributionProjectionInternal HoroEditorInspectorContributionViewInternal HoroEditorExtensionFormResourcesInternal
         HoroEditorSceneDocumentValidationInternal
         HoroExtensionMarketplace

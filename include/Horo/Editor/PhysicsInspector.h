@@ -3,19 +3,12 @@
 /** @file PhysicsInspector.h
  * @brief Detached typed Physics edits prepared for the canonical Scene transaction owner.
  */
+#include "Horo/Editor/PhysicsInspectorTypes.h"
 #include "Horo/Editor/SceneTransactionTypes.h"
-#include "Horo/Runtime/Scene/PhysicsSceneComponents.h"
 
 #include <array>
 
 namespace Horo::Editor {
-    /** @brief Authored Physics values only; no solver, project lookup or document authority. */
-    struct PhysicsInspectorValues final {
-        std::optional<Runtime::RigidBodyComponent> body;
-        std::vector<Runtime::ColliderComponent> colliders;
-        std::vector<Runtime::PhysicsConstraintComponent> constraints;
-    };
-
     /** @brief Prepare one complete Physics edit without publishing document or history state.
      * @details Retains every non-Physics field and exact object ownership. Existing component identities/schema
      * remain stable, changed payloads advance their generation without wrapping, and new components start at one.
@@ -33,33 +26,6 @@ namespace Horo::Editor {
                                                                              SceneSource::SceneObjectId object,
                                                                              const PhysicsInspectorValues &values,
                                                                              SceneTransactionLimits limits = {});
-
-    /** @brief Persistent collider contributor identity; array order never identifies a compound child. */
-    struct ColliderEditTarget final {
-        SceneSource::SceneObjectId object;
-        Runtime::PhysicsComponentId component;
-        [[nodiscard]] constexpr auto operator<=>(const ColliderEditTarget &) const noexcept = default;
-    };
-
-    /** @brief Detached authored child projected in its explicit body's space, with no runtime handles. */
-    struct ColliderPresentation final {
-        ColliderEditTarget target;
-        Runtime::PhysicsBodyReference body;
-        std::uint64_t generation{};
-        Runtime::PhysicsAnalyticCollider shape;
-        Math::Transform localTransform;
-        Math::Mat4 bodyToWorld{Math::Mat4::Identity()};
-        bool editable{};
-        bool visible{};
-        std::optional<Error> diagnostic; /**< Unsupported asset sources and invalid body transforms remain explicit. */
-    };
-
-    /** @brief One generation-fenced absolute pose/scale replacement; shape dimensions remain canonical authored values. */
-    struct ColliderTransformEdit final {
-        ColliderEditTarget target;
-        std::uint64_t generation{};
-        Math::Transform transform;
-    };
 
     /** @brief Fixed-storage world-space wireframe segment. */
     struct ColliderWireSegment final {

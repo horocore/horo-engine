@@ -1,6 +1,7 @@
 #include "Horo/Editor/EditorDataBus.h"
 #include "Horo/Editor/EditorSettingsService.h"
 #include "Horo/Editor/EditorTheme.h"
+#include "Horo/Editor/PhysicsInspector.h"
 #include "Horo/Editor/SceneDocumentTransaction.h"
 #include "Horo/Foundation/DataBus.h"
 #include "Horo/Editor/WorkspacePanelContext.h"

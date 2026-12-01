@@ -44,8 +44,8 @@
     "name": "editor-game-inspection",
     "flag": "HORO_EDITOR_GAME_INSPECTION_ONLY",
     "configure": "HoroEditorGameInspectionBuild.cmake",
-    "target": "HoroEditorGameInspectionInternal",
-    "description": "Configure Game Play diagnostics and agent inspection with offscreen tests"
+    "target": "HoroEditorGamePanelPresentationInternal",
+    "description": "Configure the Game viewport, Play diagnostics, and agent inspection with offscreen tests"
   },
   {
     "name": "editor-inspector",

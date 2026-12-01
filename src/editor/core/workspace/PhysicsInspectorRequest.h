@@ -1,7 +1,8 @@
 #pragma once
 
 /** @file PhysicsInspectorRequest.h @brief Detached Physics and collider gestures for the workspace host. */
-#include "Horo/Editor/PhysicsInspector.h"
+#include "Horo/Editor/PhysicsInspectorTypes.h"
+#include "Horo/Editor/SceneTransactionContext.h"
 
 #include <cstdint>
 #include <vector>

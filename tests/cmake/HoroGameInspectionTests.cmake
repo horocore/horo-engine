@@ -1,7 +1,8 @@
-add_executable(HoroGameInspectionTests unit/editor/GameInspectionTests.cpp)
+add_executable(HoroGameInspectionTests unit/editor/GameInspectionTests.cpp unit/editor/GamePanelViewTests.cpp)
 target_include_directories(HoroGameInspectionTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/helpers")
-target_link_libraries(HoroGameInspectionTests PRIVATE HoroEditorGameInspectionInternal HoroEngine::EditorTheme)
+target_link_libraries(HoroGameInspectionTests PRIVATE HoroEditorGamePanelPresentationInternal HoroEngine::EditorTheme)
 add_dependencies(HoroGameInspectionTests HoroAIInspectionTypesPublicHeaderConsumer)
 horo_register_catch_test(HoroGameInspectionTests
     LABELS "unit;editor;game;ai;headless;native"
     WINDOWS_FOCUSED_OWNER HoroEditorGameInspectionInternal)
+horo_register_windows_focused_test(HoroGameInspectionTests HoroEditorGamePanelPresentationInternal)

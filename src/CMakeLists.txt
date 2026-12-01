@@ -3213,12 +3213,16 @@ if (HORO_BUILD_EDITOR_GUI)
     include(editor/screens/workspace/ui_canvas/PresentationTargets.cmake)
     include(editor/screens/workspace/sequence/PresentationTargets.cmake)
     include(editor/screens/workspace/panels/game/InspectionTargets.cmake)
+    include(editor/screens/workspace/panels/game/PresentationTargets.cmake)
     include(editor/screens/workspace/ai/decisions/graph/CanvasTargets.cmake)
     include(editor/screens/workspace/ai/decisions/panels/AuthoringViewTargets.cmake)
     include(editor/screens/workspace/ai/blackboard/PresentationTargets.cmake)
     include(editor/screens/workspace/ai/queries/AuthoringTargets.cmake)
     include(editor/widgets/theme/LiveReloadTargets.cmake)
     include(editor/screens/ScreenHostTargets.cmake)
+    include(editor/screens/StartupViewTargets.cmake)
+    include(editor/screens/project_creation/ViewTargets.cmake)
+    include(editor/screens/StartupScreenTargets.cmake)
 
     add_library(HoroGui STATIC
             editor/xr/EditorXRSimulatorPanel.cpp
@@ -3226,26 +3230,15 @@ if (HORO_BUILD_EDITOR_GUI)
             editor/modals/save_load/SaveLoadManagerModal.cpp
             editor/modals/packages/PackageModal.cpp
             editor/modals/scene_compare/SceneConflictCompareModal.cpp
-            editor/screens/welcome/WelcomeScreen.cpp
-            editor/screens/project_creation/ProjectCreationScreen.cpp
-            editor/screens/project_loading/ProjectLoadingScreen.cpp
             editor/screens/workspace/prefab/workspace/EditorWorkspaceControllerPrefabs.cpp
             editor/screens/workspace/terrain/workspace/EditorWorkspaceControllerTerrain.cpp
             editor/screens/workspace/terrain/workspace/EditorWorkspaceViewTerrain.cpp
-            editor/screens/workspace/terrain/viewport/TerrainViewportPicking.cpp
-            editor/screens/workspace/terrain/brushes/FoliagePaintProducer.cpp
-            editor/screens/workspace/terrain/foliage/FoliagePaletteModel.cpp
-            editor/screens/workspace/terrain/foliage/FoliageSelectionModel.cpp
             editor/screens/workspace/terrain/foliage/FoliagePaletteTab.cpp
-            editor/screens/workspace/terrain/viewport/TerrainViewportProjection.cpp
-            editor/screens/workspace/terrain/viewport/TerrainViewportToolGesture.cpp
-            editor/screens/workspace/terrain/viewport/TerrainViewportToolControls.cpp
             editor/screens/workspace/terrain/workspace/EditorWorkspaceControllerTerrainTools.cpp
             editor/screens/workspace/terrain/workspace/EditorWorkspaceControllerTerrainCook.cpp
             editor/screens/workspace/terrain/workspace/EditorWorkspaceControllerTerrainAssets.cpp
             editor/screens/workspace/terrain/workspace/EditorWorkspaceScreenTerrain.cpp
             editor/screens/workspace/terrain/assets/TerrainAssetCreationModal.cpp
-            editor/screens/workspace/terrain/viewport/TerrainViewportTool.cpp
             editor/screens/workspace/panels/viewport/sources/ViewportTerrainSource.cpp
             editor/screens/workspace/prefab/workspace/EditorWorkspaceControllerPrefabDocuments.cpp
             editor/screens/workspace/panels/hierarchy/HierarchyPanel.cpp
@@ -3268,8 +3261,8 @@ if (HORO_BUILD_EDITOR_GUI)
             editor/navigation/NavigationTab.cpp
             editor/navigation/NavigationBakeCancelModal.cpp
             editor/screens/workspace/docking/DefaultWorkspacePanels.cpp
+            editor/screens/workspace/docking/GlobalDockWorkspaceView.cpp
             editor/screens/workspace/panels/global_dock/GlobalDockBuiltInPanes.cpp
-            editor/screens/workspace/panels/global_dock/panes/asset_browser/AssetBrowserPane.cpp
             editor/screens/workspace/panels/global_dock/panes/asset_browser/AssetBrowserWorkspaceCommand.cpp
             editor/screens/workspace/panels/global_dock/panes/platform/PlatformDiagnosticsPane.cpp
             editor/screens/workspace/EditorWorkspaceController.cpp
@@ -3348,17 +3341,14 @@ if (HORO_BUILD_EDITOR_GUI)
     )
 
     add_library(HoroEngine::Gui ALIAS HoroGui)
-    include(editor/screens/StartupViewTargets.cmake)
-    include(editor/screens/project_creation/ViewTargets.cmake)
     target_link_libraries(HoroGui
-        PUBLIC HoroEngine::GuiScreenHost HoroEditorGlobalDockContract HoroEngine::EditorNavigationBakeWorkspace
+        PUBLIC HoroEngine::GuiScreenHost HoroEngine::EditorStartupScreens HoroEditorGlobalDockContract HoroEngine::EditorNavigationBakeWorkspace
             HoroEngine::EditorWorkspacePanelContract HoroEngine::EditorSnackbar HoroEditorGuiContext HoroEditorSettingsPresentationInternal
         PRIVATE HoroGuiScreenHostSupportInternal HoroEditorMenuPlatformInternal HoroEditorThemeLiveReloadInternal
             HoroEditorStatusBarInternal HoroEditorHierarchyProjectionInternal
-            HoroEditorStartupViewsInternal
-            HoroEditorProjectCreationViewInternal HoroEditorHierarchyPresentationInternal HoroEditorInspectorEditSessionInternal
+            HoroEditorHierarchyPresentationInternal HoroEditorInspectorEditSessionInternal
             HoroEditorInspectorComponentViewInternal HoroEditorNavigationInspectorPresentationInternal
-            HoroEditorGameInspectionInternal HoroEditorGlobalDockAssetViewInternal
+            HoroEditorGameInspectionInternal HoroEditorGamePanelPresentationInternal HoroEditorGlobalDockAssetViewInternal
             HoroEditorWorldCompositionPresentationInternal HoroEditorAiAuthoringWidgetsInternal HoroEditorNumberParsingInternal
             HoroEditorSourceDocumentViewInternal HoroEditorUiCanvasPresentationInternal HoroEditorDecisionCanvasInternal
             HoroEditorSourceNavigationInternal
@@ -3389,8 +3379,6 @@ if (HORO_BUILD_EDITOR_GUI)
         HoroEditorViewportLightMarkersInternal
         HoroEditorViewportProjectionInternal HoroEditorViewportPickingInternal
         HoroEditorAssetDropPolicyInternal HoroEditorAssetViewportPlacementInternal HoroEditorPrefabDropGeometryInternal)
-    # GamePanel uses the policy header from its own source directory.
-    target_link_libraries(HoroGui PRIVATE "$<LINK_ONLY:HoroEditorGameViewportPresentationInternal>")
     target_link_libraries(HoroGui PRIVATE
         "$<LINK_ONLY:HoroEditorInspectorContributionProjectionInternal>"
         "$<LINK_ONLY:HoroEditorInspectorContributionViewInternal>"
@@ -3422,7 +3410,7 @@ if (HORO_BUILD_EDITOR_GUI)
     )
     target_link_libraries(HoroGui
         PUBLIC HoroEngine::TerrainAuthoringApplication
-        PRIVATE HoroEditorTerrainDocumentHostInternal)
+        PRIVATE HoroEditorTerrainDocumentHostInternal HoroEditorTerrainViewportGeometryInternal HoroEditorTerrainViewportToolInternal)
     target_link_libraries(HoroGui PUBLIC HoroEditorSourceReviewInternal PRIVATE HoroEditorSourceWidgetInternal)
     target_link_libraries(HoroGui PRIVATE HoroEngine::ProjectAssetImportApplication HoroEngine::TerrainAuthoring HoroEngine::PlayTopologyApplication)
 # Existing workspace view-model consumers require the same unchanged Play-state declaration.

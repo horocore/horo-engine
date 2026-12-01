@@ -3,22 +3,10 @@
  * @brief Detached navigation authoring batches for the canonical Scene history owner.
  */
 #include "Horo/Editor/NavigationDefinitionDocument.h"
+#include "Horo/Editor/NavigationInspectorEdit.h"
 #include "Horo/Editor/SceneTransactionTypes.h"
 
-#include <variant>
-
 namespace Horo::Editor {
-    /** @brief Closed typed component replacement; stable identity and generation remain source-owned. */
-    using NavigationInspectorValue =
-        std::variant<Runtime::NavigationSurfaceComponent, Runtime::NavigationRegionComponent, Runtime::NavigationModifierComponent,
-                     Runtime::NavigationLinkComponent, Runtime::NavigationAgentComponent>;
-
-    /** @brief Exact object and one complete proposed component value. */
-    struct NavigationInspectorEdit final {
-        SceneSource::SceneObjectId object;
-        NavigationInspectorValue value;
-    };
-
     /** @brief Check exact definition/profile/filter/area references without changing durable values.
      * @param objects Complete proposed authored graph. @param definitions Host-owned immutable descriptors.
      * @return Success or a typed missing/invalid descriptor rejection; no default repair occurs.

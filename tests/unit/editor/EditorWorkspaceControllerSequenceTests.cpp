@@ -3,6 +3,7 @@
 #include "Horo/Editor/SequenceDocument.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "SequenceDocumentTestSupport.h"
+#include "editor/screens/workspace/sequence/SequenceWorkspaceDocument.h"
 
 #include <chrono>
 #include <filesystem>

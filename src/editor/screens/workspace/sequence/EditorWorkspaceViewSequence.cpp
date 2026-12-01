@@ -1,4 +1,5 @@
 #include "SequenceDocumentView.h"
+#include "SequenceWorkspaceDocument.h"
 
 #include "Horo/Editor/DocumentRecoveryService.h"
 #include "Horo/Editor/GuiLiveReload.h"

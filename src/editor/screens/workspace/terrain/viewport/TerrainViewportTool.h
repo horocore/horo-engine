@@ -1,10 +1,10 @@
 #pragma once
 /** @file TerrainViewportTool.h @brief Private transient terrain brush overlay; all mutation is typed workspace intent. */
 #include "Horo/Editor/EditorGuiContext.h"
-#include "../document/TerrainDocumentHost.h"
-#include "../TerrainToolSelection.h"
-#include "TerrainViewportPicking.h"
 #include "editor/core/project_model/EditorViewportCamera.h"
+#include "editor/screens/workspace/terrain/TerrainToolSelection.h"
+#include "editor/screens/workspace/terrain/document/TerrainDocumentHost.h"
+#include "editor/screens/workspace/terrain/viewport/TerrainViewportPicking.h"
 
 #include <array>
 #include <imgui.h>

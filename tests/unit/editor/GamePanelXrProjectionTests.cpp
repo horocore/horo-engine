@@ -167,9 +167,10 @@ namespace Horo::Editor::Tests {
         constexpr auto placement = WorkspaceDockArea::Left;
         const std::string panelId{kInputMappingPanelId};
         model.dockLayout.panelDockAreas.emplace(panelId, placement);
-        const auto draw = [&](const EditorPlayState state) {
+        const auto draw = [&](const EditorPlayState state, const EditorWorkspaceViewCommand current = EditorWorkspaceViewCommand::None) {
             model.playState = state;
             EditorWorkspaceViewCommandData command;
+            command.command = current;
             gui.imgui.BeginFrame();
             ImGui::SetNextWindowSize({160, 180});
             ImGui::Begin("Game pause", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
@@ -191,7 +192,7 @@ namespace Horo::Editor::Tests {
         const auto playing = draw(EditorPlayState::Playing);
         CHECK(playing.command == EditorWorkspaceViewCommand::None);
         ImGui::ActivateItemByID(content->GetID(label.c_str()));
-        const auto paused = draw(EditorPlayState::Paused);
+        const auto paused = draw(EditorPlayState::Paused, EditorWorkspaceViewCommand::NavigatePlayDecisionProblem);
         CHECK(paused.command == EditorWorkspaceViewCommand::ChangeActivePanel);
         CHECK(paused.targetIndex == static_cast<int>(placement));
         CHECK(paused.stringPayload == panelId);

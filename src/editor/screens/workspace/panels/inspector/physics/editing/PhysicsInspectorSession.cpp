@@ -1,4 +1,5 @@
 #include "editor/screens/workspace/panels/inspector/physics/editing/PhysicsInspectorSession.h"
+#include "Horo/Editor/SceneTransactionTypes.h"
 #include "editor/core/project_model/SceneObjectPresentation.h"
 
 #include <algorithm>

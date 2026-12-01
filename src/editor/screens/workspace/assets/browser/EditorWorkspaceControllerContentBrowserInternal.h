@@ -39,17 +39,6 @@ namespace Horo::Editor {
             return error ? absolute : canonical;
         }
 
-        [[nodiscard]] Error NativeGenerationError(const ProjectGameplayRegistry &generation, const std::string_view fallback) {
-            if (!generation.Diagnostics().empty())
-                return generation.Diagnostics().front().error;
-            return MakeError(Gameplay::GameplayErrors::GameplayReloadRestoreFailed, std::string{fallback});
-        }
-
-        void LogNativeReloadFailure(const std::string_view phase, const Error &error) {
-            LOG_ERROR("editor.gameplay", "Native gameplay reload %.*s: %s", static_cast<int>(phase.size()), phase.data(),
-                      error.message.c_str());
-        }
-
         [[nodiscard]] bool IsDirectContentBrowserEntry(const ContentBrowserDirectory &directory, const std::filesystem::path &candidate) {
             if (!candidate.is_absolute())
                 return false;
@@ -377,39 +366,6 @@ namespace Horo::Editor {
                     return trashDirectory / fileName;
             }
             return std::nullopt;
-        }
-
-        [[nodiscard]] const Assets::AssetImporterContribution *ResolvePreviewContribution(
-            const ContentBrowserEntry &entry, const Assets::AssetImporterCatalogSnapshot &catalog) {
-            if (!entry.importerContributionId.empty()) {
-                if (const auto *contribution = catalog.FindById(entry.importerContributionId); contribution != nullptr)
-                    return contribution;
-            }
-            const auto assetType = Assets::AssetTypeId::Parse(entry.assetType);
-            return assetType.HasValue() ? catalog.FindPreviewContribution(assetType.Value()) : nullptr;
-        }
-
-        [[nodiscard]] std::optional<Assets::AssetPreviewRequest> BuildPreviewRequest(const ContentBrowserEntry &entry,
-                                                                                     const Assets::AssetImporterCatalogSnapshot &catalog) {
-            if (entry.kind != ContentBrowserEntryKind::Asset || entry.assetType.empty())
-                return std::nullopt;
-            const Assets::AssetImporterContribution *contribution = ResolvePreviewContribution(entry, catalog);
-            if (contribution == nullptr || contribution->previewProvider == nullptr)
-                return std::nullopt;
-            auto assetType = Assets::AssetTypeId::Parse(entry.assetType);
-            if (assetType.HasError())
-                return std::nullopt;
-            return Assets::AssetPreviewRequest{
-                .contributionId = contribution->contributionId,
-                .moduleId = contribution->moduleId,
-                .moduleVersion = contribution->moduleVersion,
-                .providerVersion = contribution->version,
-                .absoluteAssetPath = WorkspaceNativePath(entry.absolutePath),
-                .assetType = std::move(assetType).Value(),
-                .width = 128,
-                .height = 128,
-                .provider = contribution->previewProvider,
-            };
         }
     }  // namespace
 }  // namespace Horo::Editor

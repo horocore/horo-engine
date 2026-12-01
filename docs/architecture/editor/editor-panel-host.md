@@ -45,6 +45,12 @@ Both workspace contracts use detached Scene identity and revision types.
 The view model takes directory data from `ContentBrowserProjection.h` and
 camera values from `EditorViewportCamera.h`. Code that loads directories or
 reads retained streaming geometry includes those definitions at the point of use.
+The view model completes the Sequence document, collider and Navigation snapshot
+collections in its implementation. Timeline state, the Scene transaction fence,
+and the detached Physics and Navigation requests have their own headers.
+The controller includes the Navigation Settings session where it owns or uses
+the session. The Inspector includes the document and edit algorithms where they
+prepare values for publication.
 `HoroEditorWorkspaceDockRoutingInternal` owns active slots, split normalization
 and activity rail placement. The workspace controller updates the panel host
 and publishes lifecycle events using the routing result. The focused dock
@@ -115,17 +121,18 @@ copy to `HoroEditorInspectorContributionViewInternal`. That target draws the
 shared controls and emits typed gestures. The workspace retains the approvals,
 extension identity and command validation. The `editor-inspector` profile tests
 the form presentation without bringing up the workspace.
-The Game panel adapts the current Play state and texture availability to
-`HoroEditorGameViewportPresentationInternal`. That target owns frame admission,
-placeholder selection and framebuffer extent conversion. The panel queries
-the bound renderer when needed, translates placeholders and draws the image.
-The isolated Editor viewport profile can build and test the frame policy without
-the GUI, a renderer backend or an XR runtime.
-
-The Game panel also passes the current inspection snapshot and debug state to
-`HoroEditorGameInspectionInternal`. That target owns the inspector windows,
-visibility acknowledgement and Decision diagnostic presentation. The panel
-adapter forwards debug actions and graph navigation through the workspace.
+The Game panel adapts the workspace snapshot to a borrowed `GamePanelFrame`.
+`HoroEditorGamePanelPresentationInternal` draws the Play overlays and Game
+viewport and returns a typed action and inspector visibility. Its viewport
+binding publishes the remaining drawable extent before reading the current
+logical texture from the previously bound renderer.
+`HoroEditorGameViewportPresentationInternal` owns image admission, placeholder
+selection and framebuffer extent conversion. `HoroEditorGameInspectionInternal`
+owns the inspector windows and Decision diagnostic controls. The panel adapter
+routes the shortcut, debugger actions and navigation through the workspace.
+The `editor-game-inspection` profile builds and tests the drawing target with
+offscreen ImGui. The `editor-viewport` profile also tests the frame policy on
+its own.
 Read-only inspection types are available through `Horo/AI/AiAgentInspection.h`
 and `HoroEngine::AIInspectionTypes`. Scene activation consumers can continue to
 include `Horo/AI/AISceneActivation.h`, which includes the same snapshot types.
@@ -139,6 +146,8 @@ be tested independently of the workspace controller.
 
 The Asset Browser grid, toolbar and context actions run in
 `HoroEditorGlobalDockAssetViewInternal` against a borrowed `AssetBrowserView`.
+That target owns the pane and its attach/detach lifecycle. The workspace dock
+bridge projects the active directory and routes the typed intents from its draw.
 The same target owns the creation and asset dialogs. It borrows the current
 folder and AI authoring choices, then sends typed requests through the panel
 adapter. The Decision task palette and Blackboard controls are shared with
@@ -1057,10 +1066,13 @@ the interaction and collider controllers against the typed Physics edit
 preparation and existing viewport tools. `HoroEditorViewportInteractionTests`
 exercises gesture priority and selection evidence in an offscreen ImGui context.
 `HoroEditorViewportPresentationInternal` owns the toolbar, compass, status
-overlays and Scene review controls. The viewport borrows the review snapshot
-for the draw and forwards an optional typed decision. The controller validates
-the review generation before changing the document. Use the
-`editor-viewport-presentation` profile for offscreen overlay and review tests.
+overlays, Scene review controls, and image bounds. The surface borrows a
+logical texture and review snapshot for one draw. It reports the drawable
+extent, admits pointer input outside the chrome, and emits typed asset drag
+intents. The mounted panel binds the renderer and routes those intents to the
+workspace. The controller validates the review generation before changing
+the document. Use the `editor-viewport-presentation` profile for offscreen
+surface, overlay, and asset drop tests.
 Workspace controller coverage runs with the viewport panel tests.
 
 Viewport implementation responsibilities are split by lifetime and authority:

@@ -2,6 +2,7 @@
 
 #include "Horo/Editor/IWorkspacePanel.h"
 #include "Horo/Extensions/EditorViewportHost.h"
+#include "ViewportAssetDropInteraction.h"
 #include "editor/screens/workspace/panels/viewport/interaction/ViewportInteractionController.h"
 #include "navigation/NavigationOverlayLayer.h"
 #include "sources/WorldSourceViewportTool.h"
@@ -16,7 +17,6 @@ namespace Horo::Editor {
     class IEditorViewportRenderer;
     class TerrainDocumentHost;
     class TerrainViewportTool;
-    struct EditorViewportTextureView;
 
     class ViewportPanel final : public IWorkspacePanel {
     public:
@@ -43,12 +43,6 @@ namespace Horo::Editor {
                        const EditorGuiContext &ctx) override;
 
     private:
-        struct ViewportSurfaceLayout {
-            ImVec2 origin{};
-            float width{0.0F};
-            float height{0.0F};
-        };
-
         /** @brief Withdraws an unavailable provider transaction through normal preview rollback. */
         [[nodiscard]] bool CancelUnavailableContribution(Extensions::EditorViewportTool tool, bool eligible,
                                                          EditorWorkspaceViewCommandData &command);
@@ -60,12 +54,12 @@ namespace Horo::Editor {
         /** @brief Draws the prepared provider layer after scene affordances and below toolbar controls. */
         void RenderContributions(ImDrawList &drawList, const ViewportSurfaceLayout &layout) const;
 
-        /** @brief Defines the viewport pointer surface only outside toolbar controls or during owned capture. */
-        [[nodiscard]] static bool PrepareViewportInput(const ViewportSurfaceLayout &layout, bool inputEligible, bool surfaceInteractive);
         /** @brief Resolves routed workspace eligibility without overriding a higher-priority input context. */
         [[nodiscard]] bool ViewportInputEligible() const noexcept;
+        /** @brief Publishes the desired framebuffer extent to the bound viewport renderer. */
         void RequestViewportExtent(float width, float height) const noexcept;
-        void ConfigureRenderer(const EditorWorkspaceViewModel &viewModel, const EditorGuiContext &context) const;
+        /** @brief Publishes Scene renderer presentation settings and any selected authored light. */
+        void ConfigureRenderer(const EditorWorkspaceViewModel &viewModel, const EditorGuiContext &context, bool prefabActive) const;
         /** @brief Present an explicitly selected asset-local terrain source without Scene interaction or runtime fallback. */
         bool DrawTerrainSource(ImDrawList &draw, const ViewportSurfaceLayout &layout, const EditorWorkspaceViewModel &model,
                                EditorWorkspaceViewCommandData &command, const EditorGuiContext &context);
@@ -76,17 +70,6 @@ namespace Horo::Editor {
         void DrawInteractiveViewport(ImDrawList &drawList, const ViewportSurfaceLayout &layout, const EditorWorkspaceViewModel &viewModel,
                                      EditorWorkspaceViewCommandData &command, const EditorGuiContext &context,
                                      Math::ClipDepthRange depthRange);
-        bool AcceptViewportAssetDrop(ImDrawList &drawList, const ViewportSurfaceLayout &layout, const EditorWorkspaceViewModel &viewModel,
-                                     EditorWorkspaceViewCommandData &command, const EditorGuiContext &context,
-                                     Math::ClipDepthRange depthRange);
-        bool HandleAcceptedAssetDrop(const ImGuiPayload *accepted, ImDrawList &drawList, const ViewportSurfaceLayout &layout,
-                                     const EditorWorkspaceViewModel &viewModel, EditorWorkspaceViewCommandData &command,
-                                     const EditorGuiContext &context, Math::ClipDepthRange depthRange);
-        void CancelAssetPlacementPreview(EditorWorkspaceViewCommandData &command);
-        static void DrawAssetPlacementHint(ImDrawList &drawList, const ViewportSurfaceLayout &layout, ImVec2 pointer,
-                                           const EditorGuiContext &context);
-        static void DrawViewportSurface(ImDrawList &drawList, const ViewportSurfaceLayout &layout,
-                                        const EditorViewportTextureView &textureView, bool hasRenderedViewport);
 
         IEditorViewportRenderer *viewportRenderer_{nullptr};
         Input::InputRouter *inputRouter_{nullptr};
@@ -101,8 +84,7 @@ namespace Horo::Editor {
         Extensions::EditorViewportFrame contributionFrame_;
         Extensions::EditorViewportPick activeContribution_;
         bool lightMarkerFailureReported_{false};
-        bool assetPlacementPreviewActive_{false};
-        bool assetPlacementCancelled_{false};
+        ViewportAssetDropInteraction assetDrop_;
         std::optional<bool> gridOverride_;
         std::function<void(EditorWorkspaceViewCommandData &)> offerAgentViewportReview_;
     };

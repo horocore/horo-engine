@@ -7,7 +7,7 @@
 #include "Horo/Application/TerrainAuthoringAssets.h"
 #include "Horo/Application/TerrainAuthoringCook.h"
 #include "Horo/Application/WorldBakeApplication.h"
-#include "Horo/Assets/AssetPreviewService.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Cinematic/CameraCutRuntime.h"
 #include "Horo/Editor/AgentSceneSelectionSnapshot.h"
 #include "Horo/Editor/AudioComponentPreview.h"
@@ -15,7 +15,6 @@
 #include "Horo/Editor/CollisionProjectSettingsSession.h"
 #include "Horo/Editor/EditorDataBus.h"
 #include "Horo/Editor/EditorEngineEventBridge.h"
-#include "Horo/Editor/NavigationProjectSettingsSession.h"
 #include "Horo/Editor/NotificationService.h"
 #include "Horo/Editor/PartitionedWorldWorkspace.h"
 #include "Horo/Editor/PCGGraphDocumentService.h"
@@ -24,16 +23,16 @@
 #include "Horo/Editor/SemanticDocumentHistory.h"
 #include "Horo/Editor/UiInspectorResources.h"
 #include "Horo/Editor/WorldStreamingPreviewRuntime.h"
+#include "Horo/Foundation/JobSystem.h"
 #include "Horo/Foundation/Sha256.h"
 #include "ai/queries/preview/EnvironmentQueryPreviewNavigation.h"
 #include "editor/document/EditorAssetMeshCache.h"
 #include "editor/document/EditorViewportSceneSnapshot.h"
 #include "editor/core/document/SceneDocument.h"
-#include "editor/core/document/SceneDocumentComparison.h"
 #include "editor/core/document/SceneDocumentPersistence.h"
 #include "editor/core/document/SceneFileWatchService.h"
 #include "editor/gameplay/EditorPlaySessionController.h"
-#include "editor/gameplay/ProjectGameplayRegistry.h"
+#include "editor/gameplay/ProjectPackageDecisionNodeSource.h"
 #include "editor/language/ClangdProvider.h"
 #include "editor/language/HoroScriptSyntax.h"
 #include "editor/project_model/EditorSelectionModel.h"
@@ -82,6 +81,18 @@ namespace Horo::Extensions {
     class EditorInspectorHost;
 }
 
+namespace Horo::AI {
+    class DecisionBlackboardProviderMetadata;
+}
+
+namespace Horo::Assets {
+    class AssetPreviewService;
+}
+
+namespace Horo::Gameplay {
+    class GameModuleRetirementQueue;
+}
+
 namespace Horo::Platform {
     class IProjectReadFiles;
 }
@@ -94,7 +105,9 @@ namespace Horo::Application {
 }  // namespace Horo::Application
 
 namespace Horo::Editor {
+    class NavigationProjectSettingsSession;
     class PCGPreviewSession;
+    class ProjectGameplayRegistry;
     class ProjectMutationCoordinator;
     class ProjectMutationLease;
 
@@ -151,6 +164,7 @@ namespace Horo::Editor {
     struct PrefabCreationOutcome;
     struct PrefabHierarchyCommand;
     struct PrefabHierarchyEntry;
+    struct SceneDocumentComparisonRequest;
     struct SourceCodeActionIntent;
     struct StateMachineCreationRequest;
     struct TaskDecisionCreationRequest;
@@ -1317,7 +1331,7 @@ namespace Horo::Editor {
         std::optional<PrefabDropState> m_prefabDrop;
 
         std::optional<SceneDocumentSnapshot> m_deferredRuntimeSnapshot;
-        std::shared_ptr<Gameplay::GameModuleRetirementQueue> m_gameplayRetirements{std::make_shared<Gameplay::GameModuleRetirementQueue>()};
+        std::shared_ptr<Gameplay::GameModuleRetirementQueue> m_gameplayRetirements;
         std::unique_ptr<ProjectGameplayRegistry> m_gameplayRegistry;
         std::shared_ptr<const ProjectPackageDecisionNodeSource> m_packageDecisionNodes;
         std::unique_ptr<ProjectGameplayRegistry> m_pendingGameplayRegistry;
@@ -1329,13 +1343,7 @@ namespace Horo::Editor {
         bool m_contentBrowserRefreshPending{false};
         bool m_contentBrowserLoadingPresented{false};
 
-        struct PendingContentBrowserPreview {
-            std::string absolutePath;
-            std::uint64_t generation{};
-            Assets::AssetPreviewRequest request;
-            std::optional<Assets::AssetPreviewHandle> handle;
-        };
-
+        struct PendingContentBrowserPreview;
         std::vector<PendingContentBrowserPreview> m_pendingContentBrowserPreviews;
         std::uint64_t m_contentBrowserPreviewGeneration{};
         Sha256Digest m_contentBrowserPreviewSchemaRevision;
@@ -1435,22 +1443,7 @@ namespace Horo::Editor {
         void PollContentBrowserPreviews();
         [[nodiscard]] bool PollContentBrowserPreview(PendingContentBrowserPreview &pending);
 
-        struct NativeGameplayReloadTransaction {
-            enum class Phase : std::uint8_t {
-                Begun,
-                Retired,
-                Activated,
-                RolledBack,
-                Committed,
-                Degraded,
-            };
-
-            NativeGameplayRollbackArtifact rollbackArtifact;
-            ProjectLuaGenerationSnapshot luaGeneration;
-            EditorPlayReloadSnapshot playSnapshot;
-            Gameplay::GameModuleReloadSnapshot moduleSnapshot;
-            Phase phase{Phase::Begun};
-        };
+        struct NativeGameplayReloadTransaction;
 
         [[nodiscard]] bool ProcessDocumentCommand(const EditorWorkspaceViewCommandData &cmd);
         [[nodiscard]] bool ProcessPlayCommand(const EditorWorkspaceViewCommandData &cmd);

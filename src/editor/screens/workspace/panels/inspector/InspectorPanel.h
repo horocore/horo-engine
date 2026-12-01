@@ -12,6 +12,7 @@
 
 namespace Horo::Editor {
     class InspectorContributionView;
+    struct PrefabHierarchyEntry;
 
     class InspectorPanel final : public IWorkspacePanel {
     public:

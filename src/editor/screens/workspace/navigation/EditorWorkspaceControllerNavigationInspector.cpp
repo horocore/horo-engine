@@ -1,5 +1,8 @@
+#include "Horo/Editor/NavigationInspector.h"
+#include "Horo/Editor/NavigationProjectSettingsSession.h"
 #include "Horo/Prefab/PrefabErrors.h"
 #include "Horo/Scene/PrefabComponentProjection.h"
+#include "editor/core/prefab/hierarchy/PrefabHierarchyProjection.h"
 #include "editor/document/RuntimeSceneConversion.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"

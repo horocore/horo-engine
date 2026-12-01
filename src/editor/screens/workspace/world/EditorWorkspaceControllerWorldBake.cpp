@@ -1,6 +1,7 @@
 #include "../docking/WorkspacePathText.h"
 #include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
+#include "editor/gameplay/ProjectGameplayRegistry.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"

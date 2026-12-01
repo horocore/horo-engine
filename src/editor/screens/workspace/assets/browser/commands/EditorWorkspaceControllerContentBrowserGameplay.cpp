@@ -5,6 +5,8 @@
 #include "Horo/Editor/ProjectIntegrityValidatorService.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "Horo/Foundation/Paths.h"
+#include "Horo/Gameplay/GameplayErrors.h"
+#include "editor/gameplay/ProjectGameplayRegistry.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/assets/browser/EditorWorkspaceControllerContentBrowserInternal.h"
@@ -16,6 +18,38 @@
 #include <string>
 
 namespace Horo::Editor {
+    /** @brief Owns rollback inputs while the workspace replaces one native module generation. */
+    struct EditorWorkspaceController::NativeGameplayReloadTransaction {
+        enum class Phase : std::uint8_t {
+            Begun,
+            Retired,
+            Activated,
+            RolledBack,
+            Committed,
+            Degraded,
+        };
+
+        NativeGameplayRollbackArtifact rollbackArtifact;
+        ProjectLuaGenerationSnapshot luaGeneration;
+        EditorPlayReloadSnapshot playSnapshot;
+        Gameplay::GameModuleReloadSnapshot moduleSnapshot;
+        Phase phase{Phase::Begun};
+    };
+
+    namespace {
+        /** @brief Preserves the earliest error from loading the exact generation. */
+        [[nodiscard]] Error NativeGenerationError(const ProjectGameplayRegistry &generation, const std::string_view fallback) {
+            if (!generation.Diagnostics().empty())
+                return generation.Diagnostics().front().error;
+            return MakeError(Gameplay::GameplayErrors::GameplayReloadRestoreFailed, std::string{fallback});
+        }
+
+        /** @brief Records a failed native reload phase without translating its original cause. */
+        void LogNativeReloadFailure(const std::string_view phase, const Error &error) {
+            LOG_ERROR("editor.gameplay", "Native gameplay reload %.*s: %s", static_cast<int>(phase.size()), phase.data(),
+                      error.message.c_str());
+        }
+    }  // namespace
 
     void EditorWorkspaceController::CreateGameplayBehavior(const CreateGameplayBehaviorRequest &request) {
         m_viewModel->contentBrowserOperationError.clear();

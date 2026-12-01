@@ -1,13 +1,13 @@
 #pragma once
 /** @file TerrainDocumentHost.h @brief Private workspace-owned asset-rooted terrain authoring and source publication. */
-#include "../foliage/FoliagePaletteModel.h"
 #include "Horo/Assets/AssetSourceTypes.h"
 #include "Horo/Editor/EditorSurfaceIdentity.h"
 #include "Horo/Foundation/CancellationToken.h"
 #include "Horo/Foundation/Result.h"
-#include "editor/screens/workspace/terrain/assets/TerrainAssetFormat.h"
-#include "../brushes/TerrainPaintProducer.h"
 #include "../TerrainWorkspaceTypes.h"
+#include "editor/screens/workspace/terrain/assets/TerrainAssetFormat.h"
+#include "editor/screens/workspace/terrain/brushes/TerrainPaintProducer.h"
+#include "editor/screens/workspace/terrain/foliage/FoliagePaletteModel.h"
 
 #include <cstddef>
 #include <cstdint>

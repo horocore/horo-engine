@@ -3552,15 +3552,17 @@ def _impact_compile_graph(directory: Path, outputs: Sequence[str]) -> dict[str, 
     }
 
 
+def _impact_has_tests(directory: Path, cache: Mapping[str, str]) -> bool:
+    return _cmake_enabled(cache.get("BUILD_TESTING", "")) and (directory / "CTestTestfile.cmake").is_file()
+
+
 def _configure_impact_module(directory: Path, flag: str, cache: Mapping[str, str], *, test: bool) -> None:
     """Prepare a module graph without building any of its targets."""
     if not cache:
         command = configure_command(directory, testing=True, isolated_profile=flag)
     else:
         _configured_ninja(cache, single_config=True)
-        needs_tests = test and (
-            not _cmake_enabled(cache.get("BUILD_TESTING", "")) or not (directory / "CTestTestfile.cmake").is_file()
-        )
+        needs_tests = test and not _impact_has_tests(directory, cache)
         if not needs_tests and all((directory / file).is_file() for file in ("build.ninja", "CMakeFiles/rules.ninja")):
             return
         command = [cache.get("CMAKE_COMMAND") or "cmake", "-S", str(REPOSITORY_ROOT), "-B", str(directory)]
@@ -3614,31 +3616,12 @@ def _prefer_impact_module_owners(matches: dict[Path, set[str]],
     return expected
 
 
-def _route_impact_modules(sources: Sequence[Path], snapshot: _ImpactSnapshot | None = None
-                          ) -> tuple[dict[str, list[Path]], dict[Path, frozenset[str]]]:
-    """Group source inputs by configured compiler ownership and staged header visibility."""
-    supported = _TRANSLATION_UNIT_SUFFIXES | _HEADER_SUFFIXES
-    unsupported = [path.as_posix() for path in sources if path.suffix.lower() not in supported]
-    if unsupported:
-        raise ValueError(f"select --module NAME or -B for these inputs: {', '.join(unsupported)}")
-    if not sources:
-        return {}, {}
+def _configured_impact_module_graphs(snapshot: _ImpactSnapshot | None) -> Iterator[tuple[str, Path, Path]]:
+    """Refresh each eligible module serially under the lease before its graph is read."""
     if snapshot:
         # Unselected or newly configured profiles can change the owner choice.
         for module in _MODULE_BUILDS:
             snapshot.watch(REPOSITORY_ROOT / "build" / "modules" / module)
-    matches: dict[Path, set[str]] = {path: set() for path in sources}
-    checkout = REPOSITORY_ROOT.resolve()
-    units: dict[Path, str] = {}
-    headers: dict[Path, str] = {}
-    for path in sources:
-        canonical = _checked_checkout_source(path)
-        if path.suffix.lower() in _HEADER_SUFFIXES:
-            headers[path] = os.path.normcase(canonical.relative_to(checkout))
-        else:
-            units[path] = os.path.normcase(canonical)
-
-    candidates: dict[Path, dict[str, frozenset[str]]] = {path: {} for path in units}
     for module in _MODULE_BUILDS:
         try:
             directory, cache = _module_build_directory(module, None)
@@ -3657,37 +3640,84 @@ def _route_impact_modules(sources: Sequence[Path], snapshot: _ImpactSnapshot | N
                 ninja = _configured_ninja(cache, single_config=True)
             else:
                 ninja = _refresh_impact_ninja(directory, cache)
-            staged = _configured_forwarded_headers(directory, required=snapshot is not None) if headers else set()
-            graph = (subprocess.check_output([str(ninja), "-t", "graph", "all"], cwd=directory,
-                                             encoding="utf-8", errors="replace", stderr=subprocess.DEVNULL)
-                     if units else "")
         except (OSError, ValueError, subprocess.CalledProcessError) as error:
             raise ValueError(f"cannot verify the configured {module} graph; select --module NAME or -B explicitly: {error}") from error
-        for path, source in headers.items():
-            if source in staged:
-                matches[path].add(module)
-        configured = _configured_module_source_owners(directory, graph, units.values())
-        for path, source in units.items():
-            if owners := configured[source]:
-                matches[path].add(module)
-                candidates[path][module] = frozenset(owners)
+        yield module, directory, ninja
 
+
+def _route_impact_modules(sources: Sequence[Path], snapshot: _ImpactSnapshot | None = None, *,
+                          product_graph: bool = False) -> tuple[dict[str | None, list[Path]], dict[Path, frozenset[str]]]:
+    """Group source inputs by configured compiler ownership and staged header visibility."""
+    supported = _TRANSLATION_UNIT_SUFFIXES | _HEADER_SUFFIXES
+    native_sources = [path for path in sources if path.suffix.lower() in supported]
+    if not product_graph and len(native_sources) != len(sources):
+        unsupported = [path.as_posix() for path in sources if path.suffix.lower() not in supported]
+        raise ValueError(f"select --module NAME or -B for these inputs: {', '.join(unsupported)}")
+    if not sources:
+        return {}, {}
+    if not native_sources:
+        return {None: list(sources)}, {}
+    matches: dict[Path, set[str]] = {path: set() for path in native_sources}
+    checkout = REPOSITORY_ROOT.resolve()
+    units: dict[Path, str] = {}
+    headers: dict[Path, str] = {}
+    for path in native_sources:
+        canonical = _checked_checkout_source(path)
+        if path.suffix.lower() in _HEADER_SUFFIXES:
+            headers[path] = os.path.normcase(canonical.relative_to(checkout))
+        else:
+            units[path] = os.path.normcase(canonical)
+
+    def scan(profile: tuple[str, Path, Path]) -> tuple[str, set[str], dict[str, set[str]]]:
+        module, directory, ninja = profile
+        try:
+            staged = _configured_forwarded_headers(directory, required=snapshot is not None) if headers else set()
+            configured = {}
+            if units:
+                graph = subprocess.check_output([str(ninja), "-t", "graph", "all"], cwd=directory,
+                                                encoding="utf-8", errors="replace", stderr=subprocess.DEVNULL)
+                configured = _configured_module_source_owners(directory, graph, units.values())
+            return module, staged, configured
+        except (OSError, ValueError, subprocess.CalledProcessError) as error:
+            raise ValueError(f"cannot verify the configured {module} graph; select --module NAME or -B explicitly: {error}") from error
+
+    candidates: dict[Path, dict[str, frozenset[str]]] = {path: {} for path in units}
+    profiles = _configured_impact_module_graphs(snapshot)
+    # Only read-only scans run in the pool. Consuming profiles refreshes them on
+    # the caller's thread, and map preserves the configured candidate order.
+    with ThreadPoolExecutor(max_workers=2) as readers:
+        graphs = readers.map(scan, profiles) if units else map(scan, profiles)
+        for module, staged, configured in graphs:
+            for path, source in headers.items():
+                if source in staged:
+                    matches[path].add(module)
+            for path, source in units.items():
+                if owners := configured[source]:
+                    matches[path].add(module)
+                    candidates[path][module] = frozenset(owners)
+
+    remaining = [path for path in sources if not matches.get(path)]
+    if remaining and not product_graph:
+        path = remaining[0]
+        if path in headers:
+            raise ValueError(f"no configured module stages {path.as_posix()}; select --module NAME or -B explicitly")
+        raise ValueError(f"no configured module covers {path}; select --module NAME or -B explicitly")
+
+    matches = {path: modules for path, modules in matches.items() if modules}
     expected = _prefer_impact_module_owners(matches, candidates)
-    common = set.intersection(*matches.values())
+    common = set.intersection(*matches.values()) if matches else set()
+    groups: dict[str | None, list[Path]] = {}
     if len(common) == 1:
-        return {common.pop(): list(matches)}, expected
-    if common:
+        groups[common.pop()] = list(matches)
+    elif common:
         raise ValueError(f"multiple configured modules cover the supplied sources: {', '.join(sorted(common))}; select --module NAME")
-
-    groups: dict[str, list[Path]] = {}
-    for path, modules in matches.items():
-        if not modules:
-            if path in headers:
-                raise ValueError(f"no configured module stages {path.as_posix()}; select --module NAME or -B explicitly")
-            raise ValueError(f"no configured module covers {path}; select --module NAME or -B explicitly")
-        if len(modules) != 1:
-            raise ValueError(f"multiple configured modules cover {path}: {', '.join(sorted(modules))}; select --module NAME")
-        groups.setdefault(modules.pop(), []).append(path)
+    else:
+        for path, modules in matches.items():
+            if len(modules) != 1:
+                raise ValueError(f"multiple configured modules cover {path}: {', '.join(sorted(modules))}; select --module NAME")
+            groups.setdefault(modules.pop(), []).append(path)
+    if remaining:
+        groups[None] = remaining
     return groups, expected
 
 
@@ -3724,7 +3754,7 @@ def _execute_build_impact(directory: Path, plan: BuildImpactPlan, *, compile_onl
         print(f"No changes affect {scope} in this build." if scope else "No changed build inputs.")
         return 0
     cache = _configured_build_cache(directory)
-    if test and (not _cmake_enabled(cache.get("BUILD_TESTING", "")) or not (directory / "CTestTestfile.cmake").is_file()):
+    if test and not _impact_has_tests(directory, cache):
         raise ValueError("impact --test requires a configured CTest directory with BUILD_TESTING enabled")
     print(f"Building {'fallback' if plan.reasons else 'affected'} targets: {', '.join(targets)}", flush=True)
     status = _invoke_configured_build(directory, cache, targets, jobs)
@@ -3751,21 +3781,25 @@ def run_build_impact(build_directory: Path | None, *, base: str | None, sources:
             paths = list(dict.fromkeys(sources)) if sources else _impact_git_paths(base or "origin/main")
             documentation = _impact_documentation(paths)
             if automatic:
-                routes, expected_owners = _route_impact_modules([path for path in paths if path not in documentation], snapshot)
+                routes, expected_owners = _route_impact_modules(
+                    [path for path in paths if path not in documentation], snapshot, product_graph=build_directory is not None,
+                )
             else:
                 routes, expected_owners = {module: paths}, {}
             if len(routes) != 1 and compare_target:
-                raise ValueError("--compare-target requires one module; select --module NAME for comparisons")
+                raise ValueError("--compare-target requires one graph; select --module NAME or use -B without --module auto")
             plans = []
             reports = []
             for name, group in routes.items():
+                output_override = None if automatic and name else build_directory
                 if snapshot:
-                    snapshot.watch(build_directory or REPOSITORY_ROOT / "build" / "modules" / name)
+                    snapshot.watch(output_override or REPOSITORY_ROOT / "build" / "modules" / name)
                 if name:
-                    directory, module_cache = _module_build_directory(name, build_directory)
+                    directory, module_cache = _module_build_directory(name, output_override)
                 else:
                     assert build_directory is not None
                     directory, module_cache = build_directory.resolve(), {}
+                product = automatic and name is None
                 group_docs = documentation.intersection(group)
                 build_paths = [path for path in group if path not in group_docs]
                 plan = BuildImpactPlan(
@@ -3777,12 +3811,20 @@ def run_build_impact(build_directory: Path | None, *, base: str | None, sources:
                 )
                 needs_graph = not plan.reasons and (build_paths or compare_target)
                 needs_fallback = plan.reasons and fallback_target and executing
-                if snapshot and needs_graph:
+                if snapshot and (needs_graph or product):
                     snapshot.require_graph(directory)
                 elif name and (needs_graph or needs_fallback):
                     flag, _ = _MODULE_BUILDS[name]
                     _configure_impact_module(directory, flag, module_cache, test=test)
-                if automatic:
+                if product:
+                    product_cache = _configured_build_cache(directory)
+                    if any(_cmake_enabled(product_cache.get(flag, "")) for flag in _ISOLATED_BUILD_FLAGS):
+                        raise ValueError(f"{directory} is configured for an isolated module; choose a product build directory")
+                    _configured_ninja(product_cache, single_config=True)
+                    if test and not _impact_has_tests(directory, product_cache):
+                        raise ValueError("impact --test requires a configured CTest directory with BUILD_TESTING enabled")
+                    print(f"Selected configured product build: {directory}", file=sys.stderr)
+                elif automatic:
                     print(f"Selected configured module: {name}", file=sys.stderr)
                 if build_paths and not plan.reasons:
                     manifest = nullcontext()
@@ -3805,6 +3847,8 @@ def run_build_impact(build_directory: Path | None, *, base: str | None, sources:
                 report = plan.report()
                 if automatic:
                     report["module"] = name
+                    if build_directory is not None:
+                        report["build_directory"] = str(directory)
                 if not executing and not plan.reasons:
                     if compare_target:
                         report["comparison"] = _impact_reference_comparison(
@@ -4578,7 +4622,8 @@ def create_argument_parser() -> argparse.ArgumentParser:
     graph.add_argument("--direct", action="store_true", help="include only objects owned by the selected CMake targets")
 
     impact = commands.add_parser("impact", help="report or build the targets affected by changed files")
-    impact.add_argument("-B", "--dir", type=Path, help="configured Ninja build directory or module output override")
+    impact.add_argument("-B", "--dir", type=Path,
+                        help="configured Ninja build directory (product graph for unmatched inputs with --module auto)")
     impact.add_argument("--module", choices=sorted({"auto", *_MODULE_BUILDS}),
                         help="select an isolated Ninja profile, or route changed sources and staged headers with auto")
     impact_selector = impact.add_mutually_exclusive_group()
@@ -4800,10 +4845,11 @@ def _dispatch_command(parsed: argparse.Namespace, unparsed: Sequence[str], parse
         if parsed.module == "auto":
             if not parsed.source and parsed.base is None:
                 parser.error("impact --module auto requires --base or explicit --source files")
-            if any(path.suffix.lower() not in (_TRANSLATION_UNIT_SUFFIXES | _HEADER_SUFFIXES) for path in parsed.source):
+            if parsed.dir is None and any(path.suffix.lower() not in (_TRANSLATION_UNIT_SUFFIXES | _HEADER_SUFFIXES)
+                                          for path in parsed.source):
                 parser.error("impact --module auto requires C, C++, Objective-C or header --source inputs")
-            if parsed.dir or parsed.within_target or parsed.fallback_target:
-                parser.error("impact --module auto cannot combine with -B, --within-target or --fallback-target")
+            if parsed.within_target or parsed.fallback_target:
+                parser.error("impact --module auto cannot combine with --within-target or --fallback-target")
         if parsed.fallback_target and not (parsed.build or parsed.test or parsed.compile_only):
             parser.error("impact --fallback-target requires --build, --test or --compile-only")
         if parsed.fallback_target and len(within_targets) > 1:

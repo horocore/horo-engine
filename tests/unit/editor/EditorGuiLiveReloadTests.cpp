@@ -8,6 +8,7 @@
 #include "RuntimeObjectSystem.h"
 #include "editor/screens/welcome/WelcomeView.h"
 #include "editor/screens/workspace/panels/global_dock/GlobalDockPanel.h"
+#include "editor/screens/workspace/panels/global_dock/panes/asset_browser/AssetBrowserPane.h"
 #include "helpers/editor_ui/HeadlessEditorGuiFixture.h"
 
 #include <algorithm>
@@ -258,6 +259,8 @@ TEST_CASE("Registered GUI modules share one host and retain state across partial
     REQUIRE(static_cast<bool>(GuiLive::Find<decltype(DrawWelcomeView)>(&registry, GuiLive::EntryId<&DrawWelcomeView>())));
     REQUIRE(static_cast<bool>(
         GuiLive::Find<GuiLive::MethodSignature<&IWorkspacePanel::DrawPanel>>(&registry, GuiLive::TypeId(typeid(GlobalDockPanel)))));
+    REQUIRE(static_cast<bool>(GuiLive::Find<GuiLive::MethodSignature<&AssetBrowserPane::Draw>>(
+        &registry, GuiLive::EntryId<&AssetBrowserPane::Draw>())));
     REQUIRE(
         static_cast<bool>(GuiLive::Find<GuiLive::MethodSignature<&EditorModal::Draw>>(&registry, GuiLive::TypeId(typeid(SettingsModal)))));
     Tests::EditorGuiContextFixture fixture;

@@ -19,20 +19,23 @@ target_include_directories(HoroEditorAssetBrowserInteractionInternal PUBLIC
     "$<BUILD_INTERFACE:${_horo_browser_interaction_headers}>")
 
 add_library(HoroEditorGlobalDockAssetViewInternal STATIC
+    ${_horo_browser_path}/AssetBrowserPane.cpp
     ${_horo_browser_path}/AssetBrowserToolbar.cpp
     ${_horo_browser_path}/commands/AssetBrowserActions.cpp
     ${_horo_browser_path}/commands/AssetBrowserDialogs.cpp
     ${_horo_browser_path}/grid/AssetBrowserGrid.cpp)
 target_compile_features(HoroEditorGlobalDockAssetViewInternal PUBLIC cxx_std_20)
 target_link_libraries(HoroEditorGlobalDockAssetViewInternal
-    PUBLIC HoroEditorAssetBrowserInteractionInternal HoroEngine::AssetIdentity HoroEngine::EditorLocalization
+    PUBLIC HoroEditorAssetBrowserInteractionInternal HoroEditorGlobalDockAssetCardsInternal
+        HoroEngine::AssetIdentity HoroEngine::EditorLocalization
     PRIVATE HoroEditorAiAssetPresentationInternal HoroEditorAiAuthoringWidgetsInternal HoroEditorAssetDropPolicyInternal
-        HoroEditorGlobalDockAssetCardsInternal HoroEditorGlobalDockAssetLayoutInternal HoroEditorGuiContext HoroEngine::EditorDesignSystem
+        HoroEditorGlobalDockAssetLayoutInternal HoroEditorGuiContext HoroEngine::EditorDesignSystem
         HoroEngine::AssetPreviewContract)
 
 set(_horo_browser_view_headers "${CMAKE_CURRENT_BINARY_DIR}/internal/asset-browser-view")
 foreach(header IN ITEMS
         ${_horo_browser_path}/AssetBrowserLabels.h
+        ${_horo_browser_path}/AssetBrowserPane.h
         ${_horo_browser_path}/AssetBrowserToolbar.h
         ${_horo_browser_path}/AssetBrowserView.h
         ${_horo_browser_path}/commands/AssetBrowserActions.h

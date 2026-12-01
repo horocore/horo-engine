@@ -96,10 +96,20 @@ caller. All three keep the existing include spelling. Standalone compile probes
 use the declared owners and staged headers.
 
 Consumers of screen navigation link `HoroEngine::GuiScreenHost`. A caller that
+registers built-in project startup routes links `HoroEngine::EditorStartupScreens`.
+`StartupScreenFactories.h` carries those factory declarations. Existing callers
+can include `DefaultScreenFactories.h` through `HoroEngine::Gui`. A caller that
 provides Asset Import source previews uses `SetPreviewTextures` with the existing
 UI-thread texture capability.
 The preview still borrows its texture owner and releases textures before that
 owner shuts down. Its source-preview test runs through the texture contract.
+
+Sequence timeline state is available from `SequenceTimelineState.h`. Editor
+command producers use `SceneTransactionContext.h`, `PhysicsInspectorTypes.h`,
+`NavigationDefinitionSnapshot.h`, and `NavigationInspectorEdit.h` for detached
+requests and leases. Existing owner headers expose the same types. The owning
+targets stage both include paths and their public-header consumers compile each
+header independently.
 
 ## GAI-002.4 Sight Integration Boundary
 

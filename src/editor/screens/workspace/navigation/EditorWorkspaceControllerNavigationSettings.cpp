@@ -1,4 +1,5 @@
 #include "Horo/Assets/NavMeshAssetType.h"
+#include "Horo/Editor/NavigationProjectSettingsSession.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "editor/core/document/SceneDocumentPersistence.h"
 #include "editor/modals/settings/NavigationSettingsDraft.h"

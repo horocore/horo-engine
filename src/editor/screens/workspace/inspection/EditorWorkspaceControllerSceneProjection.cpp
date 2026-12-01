@@ -2,6 +2,7 @@
 #include "editor/renderer/EditorViewportProjection.h"
 #include "../commands/EditorInspectionMath.h"
 #include "EditorInspectionPhysics.h"
+#include "Horo/Editor/PhysicsInspector.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "editor/core/prefab/hierarchy/PrefabHierarchyProjection.h"
 #include "editor/document/EditorViewportSceneExtractor.h"

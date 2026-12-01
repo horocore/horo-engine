@@ -11,5 +11,7 @@ horo_add_isolated_sources(
     runtime/ai/InspectionTypesTargets.cmake
     editor/localization/Targets.cmake
     editor/widgets/DesignSystemTargets.cmake
-    editor/screens/workspace/panels/game/InspectionTargets.cmake)
+    editor/screens/workspace/panels/game/Targets.cmake
+    editor/screens/workspace/panels/game/InspectionTargets.cmake
+    editor/screens/workspace/panels/game/PresentationTargets.cmake)
 horo_add_isolated_tests(cmake/HoroGameInspectionTests.cmake)

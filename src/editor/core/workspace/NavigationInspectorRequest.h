@@ -2,8 +2,10 @@
 
 /** @file NavigationInspectorRequest.h @brief Detached navigation inspector request and publication fences. */
 
-#include "Horo/Editor/NavigationInspector.h"
-#include "editor/core/prefab/hierarchy/PrefabHierarchyProjection.h"
+#include "Horo/Editor/NavigationDefinitionSnapshot.h"
+#include "Horo/Editor/NavigationInspectorEdit.h"
+#include "Horo/Editor/SceneTransactionContext.h"
+#include "editor/core/prefab/hierarchy/PrefabHierarchyTarget.h"
 
 #include <cstdint>
 #include <memory>
@@ -11,6 +13,8 @@
 #include <vector>
 
 namespace Horo::Editor {
+    struct PrefabHierarchyProjection;
+
     /** @brief Detached complete navigation gesture; host proves exact owner, descriptors, sources and selection before publication. */
     struct NavigationInspectorRequest final {
         SceneTransactionContext context;

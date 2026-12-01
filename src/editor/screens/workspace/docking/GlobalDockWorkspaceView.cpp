@@ -1,0 +1,73 @@
+#include "GlobalDockWorkspaceView.h"
+
+#include "Horo/Editor/EditorGuiContext.h"
+#include "Horo/Editor/GuiLiveReload.h"
+#include "Horo/Editor/IGlobalDockPane.h"
+#include "Horo/Prefab/PrefabErrors.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/panels/global_dock/panes/asset_browser/AssetBrowserPane.h"
+#include "editor/screens/workspace/panels/global_dock/panes/asset_browser/AssetBrowserView.h"
+#include "editor/screens/workspace/panels/global_dock/panes/asset_browser/AssetBrowserWorkspaceCommand.h"
+#include "editor/screens/workspace/panels/global_dock/panes/asset_browser/commands/AssetBrowserDialogs.h"
+
+#include <functional>
+#include <utility>
+#include <variant>
+
+namespace Horo::Editor {
+    namespace {
+        /** @brief Borrows only the projected fields used by the Asset Browser grid and toolbar. */
+        [[nodiscard]] AssetBrowserView ProjectAssetBrowser(const EditorWorkspaceViewModel &model) {
+            const bool isAssetRoot = model.contentBrowser.rootKind == ContentBrowserRootKind::Assets;
+            const bool canCreateBlackboard = isAssetRoot && model.blackboardCreationAvailable;
+            const bool canCreateStateMachine = canCreateBlackboard && !model.decisionSchemaChoices.empty();
+            return {.directory = model.contentBrowser,
+                    .clipboard = model.contentBrowserClipboard,
+                    .dropFence = model.assetDropFence,
+                    .migrationRequired = Prefab::PrefabErrors::MigrationRequired,
+                    .recentAiAssets = model.recentAiAssets,
+                    .operationError = model.contentBrowserOperationError,
+                    .taskCatalogRevision = model.availableBehaviorsRevision,
+                    .canNavigateBack = model.contentBrowserCanNavigateBack,
+                    .canNavigateForward = model.contentBrowserCanNavigateForward,
+                    .canCreateQuery = isAssetRoot && model.environmentQueryCreationAvailable,
+                    .canCreateBlackboard = canCreateBlackboard,
+                    .canCreateStateMachine = canCreateStateMachine,
+                    .canCreateTask = canCreateStateMachine && !model.decisionTaskChoices.empty()};
+        }
+    }  // namespace
+
+    /** @copydoc DrawWorkspaceAssetBrowser */
+    void DrawWorkspaceAssetBrowser(AssetBrowserPane &pane, const GlobalDockPaneDrawContext &context) {
+        const auto &model = context.viewModel;
+        const auto view = ProjectAssetBrowser(model);
+        const AssetBrowserDialogsView dialogs{.currentDirectory = model.contentBrowser.absoluteCurrentPath,
+                                              .decisionSchemas = model.decisionSchemaChoices,
+                                              .taskChoices = model.decisionTaskPaletteChoices,
+                                              .blackboards = model.blackboardDocuments,
+                                              .providers = model.decisionProviderMetadata.get(),
+                                              .taskCatalogRevision = model.availableBehaviorsRevision,
+                                              .packageTrustRequired = model.decisionPackageActivationTrustRequired};
+        const auto enqueue = [&command = context.command](AssetBrowserCommand request) {
+            ApplyAssetBrowserCommand(std::move(request), command);
+        };
+        const AssetBrowserCommandSink sink = std::cref(enqueue);
+        // Routing an interaction can replace the frame command, so keep keyboard ownership through the draw.
+        bool textInputOwned = context.command.sourceTextInputOwned;
+        GuiLive::Invoke<&AssetBrowserPane::Draw>(context.gui.theme.liveReload, pane, context.contentOrigin, context.contentWidth, view,
+                                                 dialogs, sink, context.gui, textInputOwned);
+        context.command.sourceTextInputOwned = context.command.sourceTextInputOwned || textInputOwned;
+    }
+
+    /** @copydoc ApplyBuildOutputNavigation */
+    void ApplyBuildOutputNavigation(BuildOutputNavigation &&navigation, EditorWorkspaceViewCommandData &command) {
+        if (const auto *decision = std::get_if<BuildOutputPlayDecisionLink>(&navigation)) {
+            command.command = EditorWorkspaceViewCommand::NavigatePlayDecisionDiagnostic;
+            command.playDecisionDiagnosticSequence = decision->sequence;
+        } else if (auto *source = std::get_if<DiagnosticSourceRequest>(&navigation)) {
+            command.command = EditorWorkspaceViewCommand::OpenDiagnosticSource;
+            command.diagnosticSource = std::move(*source);
+        }
+    }
+}  // namespace Horo::Editor

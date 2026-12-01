@@ -49,7 +49,8 @@ horo_register_catch_test(HoroAssetBrowserInteractionSessionTests LABELS "unit;ed
 add_executable(HoroAssetBrowserViewTests unit/editor/AssetBrowserViewTests.cpp)
 target_include_directories(HoroAssetBrowserViewTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(HoroAssetBrowserViewTests PRIVATE HoroEditorGlobalDockAssetViewInternal HoroEditorGlobalDockAssetCardsInternal
-    HoroEditorAssetDropPolicyInternal HoroEditorPresentationContracts HoroEngine::EditorSettings HoroEngine::EditorTheme)
+    HoroEditorGlobalDockAssetLayoutInternal HoroEditorAssetDropPolicyInternal
+    HoroEditorPresentationContracts HoroEngine::EditorSettings HoroEngine::EditorTheme)
 horo_register_catch_test(HoroAssetBrowserViewTests LABELS "unit;editor;assets;headless"
     WINDOWS_FOCUSED_OWNER HoroEditorGlobalDockAssetViewInternal)
 

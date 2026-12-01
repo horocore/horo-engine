@@ -1,6 +1,9 @@
 #pragma once
 
+/** @file DefaultScreenFactories.h @brief Product workspace screen registration and project package access. */
+
 #include "Horo/Application/PackageApplication.h"
+#include "Horo/Editor/StartupScreenFactories.h"
 
 #include <compare>
 #include <cstdint>
@@ -15,16 +18,6 @@ namespace Horo::AI {
 }
 
 namespace Horo::Editor {
-
-    class ScreenRegistry;
-
-    /**
-     * @file DefaultScreenFactories.h
-     * @brief Registration helpers for default application GUI screens.
-     */
-    void RegisterWelcomeScreen(ScreenRegistry &registry);
-    void RegisterProjectCreationScreen(ScreenRegistry &registry);
-    void RegisterProjectLoadingScreen(ScreenRegistry &registry);
 
     /** @brief Exact application project binding and already published package role composition. */
     struct PackageWorkspaceDecisionCatalog final {

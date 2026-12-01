@@ -3,9 +3,13 @@
 /** @file SequenceDocumentView.h @brief Borrowed Sequence document presentation and timeline update intent. */
 
 #include "Horo/Editor/EditorSurfaceIdentity.h"
-#include "Horo/Editor/SequenceTimelineModel.h"
+#include "Horo/Editor/SequenceTimelineState.h"
 
 #include <optional>
+
+namespace Horo::Cinematic {
+    class SequenceAsset;
+}
 
 namespace Horo::Editor {
     class ILocalizationService;

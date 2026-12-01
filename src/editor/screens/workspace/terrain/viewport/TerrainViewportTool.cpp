@@ -4,7 +4,7 @@
 #include "Horo/Editor/EditorUiLayout.h"
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
-#include "TerrainViewportProjection.h"
+#include "editor/screens/workspace/terrain/viewport/TerrainViewportProjection.h"
 
 #include <algorithm>
 #include <cmath>
@@ -12,6 +12,15 @@
 
 namespace Horo::Editor {
     namespace {
+        /** @brief Map normalized source projection to the current ImGui viewport rectangle. */
+        std::optional<ImVec2> PreviewPosition(const TerrainViewportTool::Frame &frame, Math::Vec3 point) {
+            const auto projected = ProjectTerrainPreview(frame.camera, frame.datasetToViewport, point, frame.size.x / frame.size.y,
+                                                         frame.depth);
+            if (!projected)
+                return {};
+            return ImVec2{frame.origin.x + projected->x * frame.size.x, frame.origin.y + projected->y * frame.size.y};
+        }
+
         /** @brief Project a source segment only when both actual source endpoints are present. */
         void Segment(const TerrainViewportTool::Frame &frame, const Terrain::TerrainCanonicalSource &source, TerrainSculptStamp a,
                      TerrainSculptStamp b, ImU32 color, TerrainSurfacePickMode mode) {
@@ -19,8 +28,8 @@ namespace Horo::Editor {
             const auto second = SampleTerrainPreview(source, b.sampleX, b.sampleZ, mode);
             if (!first || !second)
                 return;
-            const auto pa = ProjectTerrainPreview(frame, *first);
-            const auto pb = ProjectTerrainPreview(frame, *second);
+            const auto pa = PreviewPosition(frame, *first);
+            const auto pb = PreviewPosition(frame, *second);
             if (pa && pb)
                 frame.draw.AddLine(*pa, *pb, color, 1.F);
         }
@@ -43,7 +52,7 @@ namespace Horo::Editor {
             const auto point = SampleTerrainPreview(source, x, z);
             if (!point)
                 return;
-            const auto screen = ProjectTerrainPreview(frame, *point);
+            const auto screen = PreviewPosition(frame, *point);
             if (!screen)
                 return;
             std::uint32_t weight{};
@@ -62,7 +71,7 @@ namespace Horo::Editor {
             if (!point)
                 return;
             point->y += placement.offsetMeters;
-            const auto screen = ProjectTerrainPreview(frame, *point);
+            const auto screen = PreviewPosition(frame, *point);
             if (!screen)
                 return;
             const float radius = Ui::ScaledLayoutValue(selected ? 6 : 4);
@@ -137,7 +146,7 @@ namespace Horo::Editor {
             const auto point =
                 SampleTerrainPreview(source, hit.stamp.sampleX + std::cos(angle) * brush_.radiusMeters / source.coordinates.spacingX,
                                      hit.stamp.sampleZ + std::sin(angle) * brush_.radiusMeters / source.coordinates.spacingZ, mode);
-            const auto current = point ? ProjectTerrainPreview(frame, *point) : std::nullopt;
+            const auto current = point ? PreviewPosition(frame, *point) : std::nullopt;
             if (prior && current)
                 frame.draw.AddLine(*prior, *current, Theme::U32(invalid_ ? Theme::Err() : Theme::Accent()), 2.F);
             prior = current;

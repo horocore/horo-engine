@@ -1,4 +1,5 @@
 #include "Horo/Editor/SequenceDocument.h"
+#include "SequenceWorkspaceDocument.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"

@@ -6,20 +6,16 @@
 
 #include "Horo/Editor/EditorSettingsService.h"
 #include "Horo/Editor/EditorTheme.h"
-#include "Horo/Editor/Localization/ILocalizationService.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "Horo/Editor/WorkspacePanelContext.h"
 #include "ViewportOverlay.h"
 #include "ViewportPlayCaptions.h"
-#include "ViewportSceneReview.h"
 #include "ViewportStreamingPreview.h"
-#include "editor/screens/workspace/assets/AssetSceneDrop.h"
+#include "ViewportSurfacePresentation.h"
 #include "editor/screens/workspace/terrain/viewport/TerrainViewportTool.h"
 #include "visualizers/light/LightMarkerLayer.h"
 
 #include <algorithm>
-#include <cstdint>
-#include <cstring>
 #include <utility>
 #include <variant>
 
@@ -111,15 +107,18 @@ namespace Horo::Editor {
                 DrawViewportPlayCaptions(draw, origin, extent, context.theme.fonts, *context.playCaptions);
         }
 
-        [[nodiscard]] std::optional<AssetSceneDragPayload> ReadAssetPayload(const ImGuiPayload *payload) {
-            if (payload == nullptr || !payload->IsDataType(AssetSceneDragPayloadType) || payload->Data == nullptr ||
-                payload->DataSize != sizeof(AssetSceneDragPayload))
-                return std::nullopt;
-            AssetSceneDragPayload result;
-            std::memcpy(&result, payload->Data, sizeof(result));
-            if (result.assetId.back() != '\0' || result.assetType.back() != '\0')
-                return std::nullopt;
-            return result;
+        /** @brief Routes the placement intent through the Scene document's existing preview and commit paths. */
+        void EmitViewportAssetDropIntent(ViewportAssetDropIntent intent, EditorWorkspaceViewCommandData &command) {
+            if (auto *placement = std::get_if<ViewportAssetPlacement>(&intent)) {
+                command = {};
+                command.command = placement->action == ViewportAssetPlacement::Action::Deliver
+                                      ? EditorWorkspaceViewCommand::InstantiateAsset
+                                      : EditorWorkspaceViewCommand::PreviewAssetPlacement;
+                command.assetSceneDrop = std::move(placement->request);
+            } else if (std::holds_alternative<ViewportCancelAssetPlacement>(intent)) {
+                command = {};
+                command.command = EditorWorkspaceViewCommand::CancelAssetPlacementPreview;
+            }
         }
 
         /** @brief Resolves the canonical scene transform only from the current host-owned selection. */
@@ -240,49 +239,39 @@ namespace Horo::Editor {
     }
 
     /** @copydoc ViewportPanel::DrawPanel */
-    void ViewportPanel::DrawPanel(const ImVec2 &position, const ImVec2 &size, const EditorWorkspaceViewModel &viewModel,
+    void ViewportPanel::DrawPanel(const ImVec2 &, const ImVec2 &size, const EditorWorkspaceViewModel &viewModel,
                                   EditorWorkspaceViewCommandData &command, const EditorGuiContext &context) {
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0F, 0.0F));
-        ImGui::BeginChild("##Content", ImVec2(size.x, size.y), false, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoSavedSettings);
-
-        if (viewModel.agentSceneReview) {
-            if (const auto decision = DrawViewportSceneReview(*viewModel.agentSceneReview, context.theme.fonts, context.localization)) {
-                command.command = EditorWorkspaceViewCommand::ResolveAgentSceneReview;
-                command.agentSceneReviewDecision = *decision;
-            }
+        const ViewportSurfaceScope surface{size};
+        const auto [surfaceLayout, decision] =
+            surface.BeginContent(viewModel.agentSceneReview ? &*viewModel.agentSceneReview : nullptr, context.theme.fonts,
+                                 context.localization);
+        if (decision) {
+            command.command = EditorWorkspaceViewCommand::ResolveAgentSceneReview;
+            command.agentSceneReviewDecision = *decision;
         }
         ImDrawList &drawList = *ImGui::GetWindowDrawList();
-        const ImVec2 origin = ImGui::GetCursorScreenPos();
-        const float width = size.x;
-        const float height = viewModel.agentSceneReview ? std::max(0.0F, ImGui::GetContentRegionAvail().y) : size.y;
-        const ViewportSurfaceLayout surfaceLayout{
-            .origin = origin,
-            .width = width,
-            .height = height,
-        };
+        const auto &[origin, width, height] = surfaceLayout;
 
-        if (DrawTerrainSource(drawList, surfaceLayout, viewModel, command, context)) {
-            ImGui::EndChild();
-            ImGui::PopStyleVar();
+        if (DrawTerrainSource(drawList, surfaceLayout, viewModel, command, context))
             return;
-        }
+        const auto activeDocument = viewModel.workspacePanelHost.ActiveDocument();
+        const bool prefabActive = std::ranges::any_of(viewModel.prefabDocuments, [&](const auto &entry) {
+            return entry.identity.instance == activeDocument;
+        });
         RequestViewportExtent(width, height);
-        ConfigureRenderer(viewModel, context);
+        ConfigureRenderer(viewModel, context, prefabActive);
         const EditorViewportTextureView textureView =
             viewportRenderer_ != nullptr ? viewportRenderer_->TextureView() : EditorViewportTextureView{};
-        const bool hasRenderedViewport = viewportRenderer_ != nullptr && viewportRenderer_->IsReady() && textureView.IsValid();
-        DrawViewportSurface(drawList, surfaceLayout, textureView, hasRenderedViewport);
+        const bool hasRenderedViewport =
+            DrawViewportSurface(drawList, surfaceLayout, {textureView.textureId, textureView.u0, textureView.v0, textureView.u1, textureView.v1},
+                                viewportRenderer_ != nullptr && viewportRenderer_->IsReady());
 
-        if (std::ranges::any_of(viewModel.prefabDocuments, [&](const auto &entry) {
-            return entry.identity.instance == viewModel.workspacePanelHost.ActiveDocument();
-        })) {
+        if (prefabActive) {
             OnPresentationHidden(command);
             // Source-local controls own this stage. Scene picking, overlays and drag/drop
             // cannot bind its isolated runtime projection to the containing Scene document.
             if (!hasRenderedViewport)
                 DrawViewportMissingRendererMessage(origin, {width, height}, context.localization);
-            ImGui::EndChild();
-            ImGui::PopStyleVar();
             return;
         }
 
@@ -342,111 +331,24 @@ namespace Horo::Editor {
             offerAgentViewportReview_(command);
         if (!hasRenderedViewport)
             DrawViewportMissingRendererMessage(origin, {width, height}, context.localization);
-
-        ImGui::EndChild();
-        ImGui::PopStyleVar();
-        static_cast<void>(position);
     }
 
-    void ViewportPanel::ConfigureRenderer(const EditorWorkspaceViewModel &viewModel, const EditorGuiContext &context) const {
+    /** @copydoc ViewportPanel::ConfigureRenderer */
+    void ViewportPanel::ConfigureRenderer(const EditorWorkspaceViewModel &viewModel, const EditorGuiContext &context,
+                                           const bool prefabActive) const {
         if (viewportRenderer_ == nullptr)
             return;
         viewportRenderer_->RequestGrid(EditorViewportGridOptions{
             .visible = gridOverride_.value_or(context.settings.settings.gridOverlay),
         });
         EditorViewportLightVisualizerOptions lightVisualizer;
-        if (const bool prefab = std::ranges::any_of(viewModel.prefabDocuments,
-                                                    [&](const auto &entry) {
-            return entry.identity.instance == viewModel.workspacePanelHost.ActiveDocument();
-        });
-            !prefab && viewModel.primarySelection.has_value()) {
+        if (!prefabActive && viewModel.primarySelection.has_value()) {
             const auto selected =
                 std::ranges::find(viewModel.viewportLights, *viewModel.primarySelection, &ViewportLightPresentation::object);
             if (selected != viewModel.viewportLights.end())
                 lightVisualizer.selectedLight = selected->light;
         }
         viewportRenderer_->RequestLightVisualizer(lightVisualizer);
-    }
-
-    void ViewportPanel::CancelAssetPlacementPreview(EditorWorkspaceViewCommandData &command) {
-        if (!assetPlacementPreviewActive_)
-            return;
-        command = {};
-        command.command = EditorWorkspaceViewCommand::CancelAssetPlacementPreview;
-        assetPlacementPreviewActive_ = false;
-    }
-
-    void ViewportPanel::DrawAssetPlacementHint(ImDrawList &drawList, const ViewportSurfaceLayout &layout, const ImVec2 pointer,
-                                               const EditorGuiContext &context) {
-        const std::string &hint = ViewportPanel::kTextScope.Text(context.localization, "asset_drop_hint");
-        const ImVec2 hintSize = ImGui::CalcTextSize(hint.c_str());
-        const ImVec2 hintMin{std::clamp(pointer.x + 14.0F, layout.origin.x + 8.0F, layout.origin.x + layout.width - hintSize.x - 20.0F),
-                             std::clamp(pointer.y + 18.0F, layout.origin.y + 8.0F, layout.origin.y + layout.height - hintSize.y - 16.0F)};
-        drawList.AddRectFilled(hintMin, {hintMin.x + hintSize.x + 12.0F, hintMin.y + hintSize.y + 8.0F}, Theme::U32(Theme::Bg0()),
-                               Theme::Layout::Radius);
-        drawList.AddText({hintMin.x + 6.0F, hintMin.y + 4.0F}, Theme::U32(Theme::Text()), hint.c_str());
-    }
-
-    bool ViewportPanel::HandleAcceptedAssetDrop(const ImGuiPayload *accepted, ImDrawList &drawList, const ViewportSurfaceLayout &layout,
-                                                const EditorWorkspaceViewModel &viewModel, EditorWorkspaceViewCommandData &command,
-                                                const EditorGuiContext &context, const Math::ClipDepthRange depthRange) {
-        const std::optional<AssetSceneDragPayload> payload = ReadAssetPayload(accepted);
-        if (!payload.has_value()) {
-            CancelAssetPlacementPreview(command);
-            return false;
-        }
-
-        const AssetSceneDropPolicyResult policy = EvaluateAssetSceneDrop(*payload);
-        drawList.AddRect(layout.origin, {layout.origin.x + layout.width, layout.origin.y + layout.height},
-                         Theme::U32(policy.canInstantiate ? Theme::Accent() : Theme::Err()), 3.0F, 0, 2.0F);
-        if (!policy.canInstantiate) {
-            CancelAssetPlacementPreview(command);
-            return true;
-        }
-
-        const ImVec2 pointer = ImGui::GetMousePos();
-        const AssetSceneDropRequest request{
-            .assetId = payload->assetId.data(),
-            .assetType = payload->assetType.data(),
-            .absoluteAssetPath = payload->absolutePath.data(),
-            .parent = std::nullopt,
-            .target = AssetSceneDropTarget::Viewport,
-            .normalizedX = std::clamp((pointer.x - layout.origin.x) / layout.width, 0.0F, 1.0F),
-            .normalizedY = std::clamp((pointer.y - layout.origin.y) / layout.height, 0.0F, 1.0F),
-            .aspect = layout.width / layout.height,
-            .depthRange = depthRange,
-            .documentRevision = viewModel.documentRevision,
-            .fence = payload->fence,
-        };
-        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
-            CancelAssetPlacementPreview(command);
-            assetPlacementCancelled_ = true;
-        } else if (!assetPlacementCancelled_) {
-            command = {};
-            command.command =
-                accepted->IsDelivery() ? EditorWorkspaceViewCommand::InstantiateAsset : EditorWorkspaceViewCommand::PreviewAssetPlacement;
-            command.assetSceneDrop = request;
-            assetPlacementPreviewActive_ = !accepted->IsDelivery();
-            DrawAssetPlacementHint(drawList, layout, pointer, context);
-        }
-        return true;
-    }
-
-    bool ViewportPanel::AcceptViewportAssetDrop(ImDrawList &drawList, const ViewportSurfaceLayout &layout,
-                                                const EditorWorkspaceViewModel &viewModel, EditorWorkspaceViewCommandData &command,
-                                                const EditorGuiContext &context, const Math::ClipDepthRange depthRange) {
-        if (ImGui::GetDragDropPayload() == nullptr)
-            assetPlacementCancelled_ = false;
-        if (!ImGui::BeginDragDropTarget()) {
-            CancelAssetPlacementPreview(command);
-            return false;
-        }
-        const ImGuiPayload *accepted =
-            ImGui::AcceptDragDropPayload(AssetSceneDragPayloadType,
-                                         ImGuiDragDropFlags_AcceptBeforeDelivery | ImGuiDragDropFlags_AcceptNoDrawDefaultRect);
-        const bool active = HandleAcceptedAssetDrop(accepted, drawList, layout, viewModel, command, context, depthRange);
-        ImGui::EndDragDropTarget();
-        return active;
     }
 
     /** @copydoc ViewportPanel::CancelUnavailableContribution */
@@ -491,16 +393,6 @@ namespace Horo::Editor {
         drawList.PopClipRect();
     }
 
-    /** @copydoc ViewportPanel::PrepareViewportInput */
-    bool ViewportPanel::PrepareViewportInput(const ViewportSurfaceLayout &layout, bool inputEligible, bool surfaceInteractive) {
-        if (!surfaceInteractive)
-            return false;
-        ImGui::SetCursorScreenPos(layout.origin);
-        ImGui::InvisibleButton("##ViewportSurface", {layout.width, layout.height},
-                               ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight | ImGuiButtonFlags_MouseButtonMiddle);
-        return inputEligible && ImGui::IsItemHovered();
-    }
-
     /** @copydoc ViewportPanel::ViewportInputEligible */
     bool ViewportPanel::ViewportInputEligible() const noexcept {
         return inputRouter_ != nullptr && workspaceInputContext_ != nullptr &&
@@ -511,19 +403,16 @@ namespace Horo::Editor {
     void ViewportPanel::DrawInteractiveViewport(ImDrawList &drawList, const ViewportSurfaceLayout &layout,
                                                 const EditorWorkspaceViewModel &viewModel, EditorWorkspaceViewCommandData &command,
                                                 const EditorGuiContext &context, const Math::ClipDepthRange depthRange) {
-        const ImVec2 pointer = ImGui::GetMousePos();
-        const auto statusRow =
-            ResolveViewportStatusRow(layout.origin, {layout.width, layout.height}, viewModel.objects.size(), context.localization);
-        const bool pointerOverStatus =
-            pointer.y >= statusRow.objectsPosition.y && pointer.y <= statusRow.objectsPosition.y + statusRow.height;
-        const bool pointerOverControls =
-            navigationLayer_.CapturesPointer() || pointerOverStatus ||
-            (pointer.y >= layout.origin.y && pointer.y <= ResolveViewportToolbar(layout.origin, {layout.width, layout.height}).bottom);
         const bool inputEligible = ViewportInputEligible();
-        const bool surfaceInteractive = !pointerOverControls || interaction_.IsActive();
-        const bool surfaceHovered = PrepareViewportInput(layout, inputEligible, surfaceInteractive);
+        const auto [surfaceInteractive, surfaceHovered] =
+            PrepareViewportSurfaceInput(layout,
+                                        {.objectCount = viewModel.objects.size(),
+                                         .navigationCapturesPointer = navigationLayer_.CapturesPointer(),
+                                         .ownsCapture = interaction_.IsActive(),
+                                         .inputEligible = inputEligible},
+                                        context.localization);
         if (!surfaceInteractive)
-            CancelAssetPlacementPreview(command);
+            EmitViewportAssetDropIntent(assetDrop_.CancelPreview(), command);
         const auto tool = static_cast<Extensions::EditorViewportTool>(viewModel.activeTransformTool);
         const bool editable = viewModel.selectedColliders.empty() && ContributionSelectionEditable(viewModel);
         if (CancelUnavailableContribution(tool, editable && inputEligible, command))
@@ -531,8 +420,12 @@ namespace Horo::Editor {
         const auto contributedPick =
             PrepareContributions(layout, tool, editable,
                                  surfaceHovered && !interaction_.IsActive() && ImGui::GetDragDropPayload() == nullptr);
-        const bool assetDragActive =
-            inputEligible && surfaceInteractive && AcceptViewportAssetDrop(drawList, layout, viewModel, command, context, depthRange);
+        bool assetDragActive = false;
+        if (inputEligible && surfaceInteractive) {
+            auto [active, intent] = assetDrop_.Accept(drawList, layout, viewModel.documentRevision, depthRange, context.localization);
+            assetDragActive = active;
+            EmitViewportAssetDropIntent(std::move(intent), command);
+        }
         const WorldSourceViewportTool::Frame sourceFrame{
             .draw = drawList,
             .origin = layout.origin,
@@ -587,33 +480,11 @@ namespace Horo::Editor {
         RenderContributions(drawList, layout);
     }
 
+    /** @copydoc ViewportPanel::RequestViewportExtent */
     void ViewportPanel::RequestViewportExtent(const float width, const float height) const noexcept {
         if (viewportRenderer_ == nullptr)
             return;
-        const ImVec2 framebufferScale = ImGui::GetIO().DisplayFramebufferScale;
-        const bool renderable = width > 0.0F && height > 0.0F && framebufferScale.x > 0.0F && framebufferScale.y > 0.0F;
-        viewportRenderer_->RequestExtent(
-            renderable
-                ? EditorViewportExtent{
-                      .width = static_cast<std::uint32_t>(
-                          std::max(1.0F, width * framebufferScale.x)),
-                      .height = static_cast<std::uint32_t>(
-                          std::max(1.0F, height * framebufferScale.y)),
-                  }
-                : EditorViewportExtent{});
-    }
-
-    void ViewportPanel::DrawViewportSurface(ImDrawList &drawList, const ViewportSurfaceLayout &layout,
-                                            const EditorViewportTextureView &textureView, const bool hasRenderedViewport) {
-        const auto &[origin, width, height] = layout;
-
-        if (hasRenderedViewport) {
-            const auto texture = static_cast<ImTextureID>(textureView.textureId);
-            drawList.AddImage(texture, origin, ImVec2(origin.x + width, origin.y + height), ImVec2(textureView.u0, textureView.v0),
-                              ImVec2(textureView.u1, textureView.v1));
-            return;
-        }
-
-        DrawViewportPlaceholder(drawList, origin, {width, height});
+        const auto extent = ResolveViewportSurfaceExtent({width, height}, ImGui::GetIO().DisplayFramebufferScale);
+        viewportRenderer_->RequestExtent({extent.width, extent.height});
     }
 }  // namespace Horo::Editor

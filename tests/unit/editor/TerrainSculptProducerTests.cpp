@@ -1,5 +1,6 @@
-#include "terrain/brushes/TerrainSculptProducer.h"
-#include "terrain/viewport/TerrainViewportPicking.h"
+#include "editor/screens/workspace/terrain/brushes/TerrainSculptProducer.h"
+#include "editor/screens/workspace/terrain/viewport/TerrainViewportPicking.h"
+#include "editor/screens/workspace/terrain/viewport/TerrainViewportProjection.h"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -131,6 +132,12 @@ TEST_CASE("Terrain picking uses the cooked nonplanar triangle diagonal", "[terra
     REQUIRE(second.Value()->heightMeters == Catch::Approx(4));
     REQUIRE(second.Value()->stamp.sampleX == Catch::Approx(0.75));
     REQUIRE(second.Value()->distance == Catch::Approx(16));
+    const auto firstPreview = SampleTerrainPreview(source, 0.25, 0.25);
+    const auto secondPreview = SampleTerrainPreview(source, 0.75, 0.75);
+    REQUIRE(firstPreview);
+    REQUIRE(secondPreview);
+    CHECK(firstPreview->y == Catch::Approx(first.Value()->heightMeters));
+    CHECK(secondPreview->y == Catch::Approx(second.Value()->heightMeters));
 }
 
 TEST_CASE("Terrain picking preserves first sample frame under nonuniform placement", "[terrain][picking]") {
@@ -150,6 +157,17 @@ TEST_CASE("Terrain picking preserves first sample frame under nonuniform placeme
     REQUIRE(hit.Value()->stamp.sampleZ == Catch::Approx(0.5));
     REQUIRE(hit.Value()->viewportPoint.y == Catch::Approx(11));
     REQUIRE(hit.Value()->distance == Catch::Approx(19));
+
+    EditorViewportCamera camera;
+    camera.position = {12, 30, -1};
+    camera.target = hit.Value()->viewportPoint;
+    camera.up = {0, 0, -1};
+    const auto previewPoint = SampleTerrainPreview(source, hit.Value()->stamp.sampleX, hit.Value()->stamp.sampleZ);
+    REQUIRE(previewPoint);
+    const auto projected = ProjectTerrainPreview(camera, transform, *previewPoint, 1, Math::ClipDepthRange::ZeroToOne);
+    REQUIRE(projected);
+    CHECK(projected->x == Catch::Approx(.5));
+    CHECK(projected->y == Catch::Approx(.5));
 }
 
 TEST_CASE("Terrain DDA traverses oblique rays and terminates at grid boundaries", "[terrain][picking]") {

@@ -299,7 +299,8 @@ if(TARGET HoroGui)
     if(HoroEditorServices IN_LIST editor_gui_dependencies)
         message(FATAL_ERROR "HoroGui reaches the full EditorServices composition. Link the owning feature directly.")
     endif()
-    foreach(root HoroGuiScreenHost HoroEditorAssetImportModal)
+    foreach(root HoroGuiScreenHost HoroEditorStartupScreens HoroEditorAssetImportModal
+            HoroEditorTerrainViewportGeometryInternal HoroEditorTerrainViewportToolInternal)
         horo_collect_linked_targets(editor_screen_dependencies "${root}")
         foreach(target HoroGui HoroEditorServices HoroEditorPlaySessionInternal HoroEditorPlaySaveRetirementInternal
                 HoroRuntime HoroRuntimeScene HoroRenderApi HoroEditorScreenProductAdaptersInternal)

@@ -2,6 +2,7 @@
 
 #include "editor/screens/workspace/ai/decisions/panels/DecisionTaskPaletteTypes.h"
 #include "ContentBrowserModel.h"
+#include "EditorWorkspaceContentBrowserPreview.h"
 #include "Horo/AI/DecisionPlanCodec.h"
 #include "Horo/AI/EnvironmentQuerySourceCodec.h"
 #include "Horo/Assets/AssetCook.h"
@@ -34,6 +35,43 @@
 #include <vector>
 
 namespace Horo::Editor {
+    namespace {
+        /** @brief Finds the registered preview provider for one projected asset. */
+        [[nodiscard]] const Assets::AssetImporterContribution *ResolvePreviewContribution(
+            const ContentBrowserEntry &entry, const Assets::AssetImporterCatalogSnapshot &catalog) {
+            if (!entry.importerContributionId.empty()) {
+                if (const auto *contribution = catalog.FindById(entry.importerContributionId); contribution != nullptr)
+                    return contribution;
+            }
+            const auto assetType = Assets::AssetTypeId::Parse(entry.assetType);
+            return assetType.HasValue() ? catalog.FindPreviewContribution(assetType.Value()) : nullptr;
+        }
+
+        /** @brief Copies the exact provider lease into a bounded thumbnail request. */
+        [[nodiscard]] std::optional<Assets::AssetPreviewRequest> BuildPreviewRequest(const ContentBrowserEntry &entry,
+                                                                                     const Assets::AssetImporterCatalogSnapshot &catalog) {
+            if (entry.kind != ContentBrowserEntryKind::Asset || entry.assetType.empty())
+                return std::nullopt;
+            const Assets::AssetImporterContribution *contribution = ResolvePreviewContribution(entry, catalog);
+            if (contribution == nullptr || contribution->previewProvider == nullptr)
+                return std::nullopt;
+            auto assetType = Assets::AssetTypeId::Parse(entry.assetType);
+            if (assetType.HasError())
+                return std::nullopt;
+            return Assets::AssetPreviewRequest{
+                .contributionId = contribution->contributionId,
+                .moduleId = contribution->moduleId,
+                .moduleVersion = contribution->moduleVersion,
+                .providerVersion = contribution->version,
+                .absoluteAssetPath = WorkspaceNativePath(entry.absolutePath),
+                .assetType = std::move(assetType).Value(),
+                .width = 128,
+                .height = 128,
+                .provider = contribution->previewProvider,
+            };
+        }
+    }  // namespace
+
     /** @copydoc EditorWorkspaceController::CaptureProjectImporters */
     std::shared_ptr<const Assets::AssetImporterCatalogSnapshot> EditorWorkspaceController::CaptureProjectImporters() const {
         if (m_acquireImporters) {

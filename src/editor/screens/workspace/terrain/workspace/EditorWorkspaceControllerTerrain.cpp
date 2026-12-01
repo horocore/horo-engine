@@ -7,10 +7,9 @@
 #include "../TerrainWorkspaceTypes.h"
 #include "Horo/Editor/SourceDocumentService.h"
 #include "Horo/Foundation/Logging/Logger.h"
+#include "editor/screens/workspace/terrain/viewport/TerrainViewportProjection.h"
 
 #include <algorithm>
-#include <cmath>
-#include <limits>
 #include <new>
 
 namespace Horo::Editor {
@@ -19,25 +18,6 @@ namespace Horo::Editor {
         void Failure(EditorWorkspaceViewModel &view, const Error &error) {
             view.terrainDocumentError = error;
             LOG_WARN("editor.terrain", "%s: %s", error.code.Value().c_str(), error.message.c_str());
-        }
-
-        /** @brief Establish an explicit isolated asset-preview camera without changing any Scene entity. */
-        Result<void> FrameSource(EditorViewportCamera &camera, const Terrain::TerrainCanonicalSource &source) {
-            const auto [minimum, maximum] = std::ranges::minmax_element(source.heightsMeters);
-            const double x = (source.width - 1) * source.coordinates.spacingX;
-            const double z = (source.height - 1) * source.coordinates.spacingZ;
-            const double y = (double(*minimum) + double(*maximum)) * 0.5;
-            const double extent = std::max({x, z, double(*maximum) - double(*minimum), 1.0});
-            if (!std::isfinite(extent) || extent > 8192 || std::abs(y) > 8192)
-                return Result<void>::Failure(MakeError(Terrain::TerrainSourceErrors::PrecisionLost));
-            camera.target = {static_cast<float>(x * 0.5), static_cast<float>(y), static_cast<float>(z * 0.5)};
-            camera.position =
-                camera.target + Math::Vec3{static_cast<float>(extent * 0.7), static_cast<float>(extent), static_cast<float>(extent * 0.7)};
-            camera.up = {0, 1, 0};
-            camera.nearPlane = 0.05F;
-            camera.farPlane = static_cast<float>(extent * 8 + 100);
-            camera.orthographicHeight = static_cast<float>(extent * 1.5);
-            return Result<void>::Success();
         }
     }  // namespace
 
@@ -117,7 +97,7 @@ namespace Horo::Editor {
         PreparedOwner prepared{*opened.Value()};
 
         auto camera = m_viewport.Current().camera;
-        if (auto framed = FrameSource(camera, *opened.Value()->BorrowSource()); framed.HasError())
+        if (auto framed = FrameTerrainPreview(camera, *opened.Value()->BorrowSource()); framed.HasError())
             return Result<void>::Failure(framed.ErrorValue());
         auto selection = PrepareTerrainSelection(*opened.Value());
         if (selection.HasError())
@@ -184,7 +164,7 @@ namespace Horo::Editor {
         if (!source)
             return;
         auto camera = m_viewport.Current().camera;
-        if (const auto framed = FrameSource(camera, *source); framed.HasValue()) {
+        if (const auto framed = FrameTerrainPreview(camera, *source); framed.HasValue()) {
             InvalidateAgentViewport();
             static_cast<void>(m_viewport.SetCamera(camera));
         } else

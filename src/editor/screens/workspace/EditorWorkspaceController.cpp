@@ -6,16 +6,20 @@
 #include "Horo/Assets/AssetReimport.h"
 #include "Horo/Editor/EditorWorkspaceEvents.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
+#include "Horo/Editor/NavigationProjectSettingsSession.h"
 #include "Horo/Editor/ProjectIntegrityValidatorService.h"
 #include "Horo/Editor/WorkspacePanelRegistry.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "Horo/Foundation/PathUtils.h"
+#include "Horo/Gameplay/GameModuleRetirement.h"
 #include "Horo/Gameplay/GameplayErrors.h"
+#include "assets/browser/EditorWorkspaceContentBrowserPreview.h"
 #include "docking/BuildDiagnosticNavigation.h"
 #include "docking/WorkspacePathText.h"
 #include "editor/document/RuntimeSceneConversion.h"
 #include "editor/core/document/SceneDocumentComparison.h"
 #include "editor/core/document/SceneDocumentPersistence.h"
+#include "editor/gameplay/ProjectGameplayRegistry.h"
 #include "editor/menu/EditorMenuPlatform.h"
 #include "editor/core/project_model/EditorModelErrors.h"
 #include "editor/screens/workspace/gameplay/GameplayBehaviorRequestValidation.h"
@@ -125,6 +129,8 @@ namespace Horo::Editor {
           m_gameplayTestEnvironment(dependencies.gameplay.testEnvironment), m_localization(dependencies.localization),
           m_sceneFileWatch(dependencies.jobs != nullptr ? std::make_unique<SceneFileWatchService>(*dependencies.jobs) : nullptr),
           m_viewModel(std::make_unique<EditorWorkspaceViewModel>()), m_worldDocuments(dependencies.world.documentSessionOwner),
+          m_gameplayRetirements(dependencies.gameplay.retirements ? dependencies.gameplay.retirements
+                                                                : std::make_shared<Gameplay::GameModuleRetirementQueue>()),
           m_playSession(dependencies.networkDebugger, dependencies.gameplay.assistConfiguration), m_audioPreview(dependencies.audioPreview),
           m_audioPreviewWorkspace(dependencies.world.documentSessionOwner) {
         m_viewModel->pcgPalette = dependencies.procedural.catalog.palette;
@@ -139,8 +145,6 @@ namespace Horo::Editor {
         m_viewModel->environmentQueryCreationAvailable =
             m_latticeQueryFactory && m_querySchema && m_mutableAssetRegistry && m_mutations && m_durableFiles;
         InitializeWorldBake(dependencies);
-        if (dependencies.gameplay.retirements)
-            m_gameplayRetirements = dependencies.gameplay.retirements;
         m_playSaveRetirement = dependencies.gameplay.saveRetirement;
         m_playSession.ConfigureSaveRetirement(m_playSaveRetirement);
         if (auto modules = m_playSession.ConfigureModuleScripts(dependencies.gameplay.moduleScripts); modules.HasError())
@@ -309,6 +313,45 @@ namespace Horo::Editor {
                      requested.ErrorValue().message.c_str());
             m_sceneFileWatchErrorPresented = true;
         }
+    }
+
+    EditorWorkspaceController::~EditorWorkspaceController() {
+        RevokeWorkspaceCommands();
+        InvalidateAgentSceneSelection();
+        StopBlackboardUsageReview();
+        StopEnvironmentQueryPreview();
+        static_cast<void>(DrainUiCanvasRecovery());
+        JoinAiDocumentRecovery();
+        static_cast<void>(DrainPrefabRecovery());
+        if (!m_sourceReviews.DrainAuditHistory(m_sourceRecoveryJobs, ProjectRoot(), m_mutations, m_durableFiles))
+            LOG_ERROR("editor.source.review", "%s", "Source review history did not finish writing.");
+        StopPrefabExternalWatch();
+        static_cast<void>(ShutdownTerrainDocuments(true));
+        ShutdownTerrainCook();
+        static_cast<void>(ShutdownPrefabSettings(true));
+        DetachWorldSourceOwner();
+        if (m_worldBake)
+            m_worldBake->Close();
+        // Preview providers may borrow host project authority. Join them before any document/service retirement.
+        if (m_assetPreviews)
+            m_assetPreviews->Shutdown();
+        m_pendingContentBrowserPreviews.clear();
+        StopAudioPreview();
+        m_prefabCancellation.RequestCancellation();
+        RetirePrefabHierarchy();
+        static_cast<void>(ShutdownCollisionSettings(true));
+        (void)ShutdownGameplayModules();
+    }
+
+    /** @copydoc EditorWorkspaceController::ShutdownGameplayModules */
+    Result<void> EditorWorkspaceController::ShutdownGameplayModules() {
+        m_playSceneReplacement.reset();
+        m_playSession.RetireOnLeave(m_gameplayRegistry);
+        m_pendingGameplayRegistry.reset();
+        m_gameplayRegistry.reset();
+        if (m_playSaveRetirement && m_playSaveRetirement->HasPending())
+            return Result<void>::Success();  // Application holds the actual module owners until its post-join drain.
+        return m_gameplayRetirements->Close();
     }
 
     /** @copydoc EditorWorkspaceController::CaptureExternalSceneComparison */

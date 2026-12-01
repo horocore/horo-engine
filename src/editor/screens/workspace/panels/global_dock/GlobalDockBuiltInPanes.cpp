@@ -5,7 +5,7 @@
 #include "Horo/Editor/GuiLiveReload.h"
 #include "Horo/Editor/WorkspacePanelContext.h"
 #include "editor/renderer/EditorGuiRenderer.h"
-#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/docking/GlobalDockWorkspaceView.h"
 #include "editor/screens/workspace/panels/global_dock/panes/asset_browser/AssetBrowserPane.h"
 #include "editor/screens/workspace/panels/global_dock/panes/audio/GlobalDockAudioPane.h"
 #include "editor/screens/workspace/panels/global_dock/panes/build_output/GlobalDockBuildOutputPane.h"
@@ -19,7 +19,6 @@
 #include <memory>
 #include <string_view>
 #include <utility>
-#include <variant>
 
 namespace Horo::Editor {
     namespace {
@@ -94,8 +93,7 @@ namespace Horo::Editor {
             }
 
             void Draw(const GlobalDockPaneDrawContext &context) override {
-                GuiLive::Invoke<&AssetBrowserPane::Draw>(context.gui.theme.liveReload, pane_, context.contentOrigin, context.contentWidth,
-                                                         context.viewModel, context.command, context.gui);
+                DrawWorkspaceAssetBrowser(pane_, context);
             }
 
             void Reveal(const std::string_view absolutePath) {
@@ -177,13 +175,7 @@ namespace Horo::Editor {
                     context.gui.theme.liveReload, pane_, context.contentOrigin, context.contentWidth, context.gui, activeBuild);
                 if (interaction.cancelBuild && gameplayBuilds_ != nullptr)
                     static_cast<void>(gameplayBuilds_->RequestCancel(*interaction.cancelBuild));
-                if (const auto *decision = std::get_if<BuildOutputPlayDecisionLink>(&interaction.navigation)) {
-                    context.command.command = EditorWorkspaceViewCommand::NavigatePlayDecisionDiagnostic;
-                    context.command.playDecisionDiagnosticSequence = decision->sequence;
-                } else if (auto *source = std::get_if<DiagnosticSourceRequest>(&interaction.navigation)) {
-                    context.command.command = EditorWorkspaceViewCommand::OpenDiagnosticSource;
-                    context.command.diagnosticSource = std::move(*source);
-                }
+                ApplyBuildOutputNavigation(std::move(interaction.navigation), context.command);
             }
 
         private:

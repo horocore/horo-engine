@@ -2042,12 +2042,8 @@ horo_register_catch_test(HoroTerrainPaintProducerTests LABELS "unit;terrain;edit
 add_executable(HoroFoliageAuthoringTests
         unit/runtime/terrain/FoliageAuthoringSourceTests.cpp
         unit/runtime/terrain/FoliageAuthoredPlacementCookTests.cpp
-        unit/editor/FoliageAuthoringToolsTests.cpp
-        ${PROJECT_SOURCE_DIR}/src/editor/screens/workspace/terrain/brushes/FoliagePaintProducer.cpp
-        ${PROJECT_SOURCE_DIR}/src/editor/screens/workspace/terrain/foliage/FoliagePaletteModel.cpp
-        ${PROJECT_SOURCE_DIR}/src/editor/screens/workspace/terrain/foliage/FoliageSelectionModel.cpp)
+        unit/editor/FoliageAuthoringToolsTests.cpp)
 target_compile_features(HoroFoliageAuthoringTests PRIVATE cxx_std_20)
-target_include_directories(HoroFoliageAuthoringTests PRIVATE ${PROJECT_SOURCE_DIR}/src/editor/screens/workspace)
 target_link_libraries(HoroFoliageAuthoringTests PRIVATE HoroEditorTerrainBrushesInternal HoroEngine::TerrainCook)
 horo_register_catch_test(HoroFoliageAuthoringTests LABELS "unit;terrain;editor;foliage;headless")
 
@@ -2100,11 +2096,9 @@ target_include_directories(HoroDecisionNodeRegistrationTests PRIVATE ${CMAKE_CUR
 target_link_libraries(HoroDecisionNodeRegistrationTests PRIVATE HoroEngine::AI HoroEngine::GameplayApi HoroEngine::GameplayModuleHost HoroEngine::Platform)
 horo_register_catch_test(HoroDecisionNodeRegistrationTests LABELS "unit;ai;headless")
 
-add_executable(HoroTerrainSculptProducerTests unit/editor/TerrainSculptProducerTests.cpp
-        ${PROJECT_SOURCE_DIR}/src/editor/screens/workspace/terrain/viewport/TerrainViewportPicking.cpp)
+add_executable(HoroTerrainSculptProducerTests unit/editor/TerrainSculptProducerTests.cpp)
 target_compile_features(HoroTerrainSculptProducerTests PRIVATE cxx_std_20)
-target_include_directories(HoroTerrainSculptProducerTests PRIVATE ${PROJECT_SOURCE_DIR}/src/editor/screens/workspace)
-target_link_libraries(HoroTerrainSculptProducerTests PRIVATE HoroEditorTerrainBrushesInternal HoroEngine::Foundation)
+target_link_libraries(HoroTerrainSculptProducerTests PRIVATE HoroEditorTerrainViewportGeometryInternal HoroEngine::Foundation)
 horo_register_catch_test(HoroTerrainSculptProducerTests LABELS "unit;editor;terrain;headless")
 
 add_executable(HoroTerrainAssetHostTests unit/editor/TerrainImportPublicationTests.cpp unit/editor/TerrainDocumentHostTests.cpp
@@ -2126,6 +2120,14 @@ if(HORO_BUILD_EDITOR_GUI)
         HoroEngine::AISceneIntegration HoroEngine::DecisionCookHost HoroEngine::EditorRenderExtraction)
     target_compile_definitions(HoroTerrainWorkspaceTests PRIVATE PROJECT_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
     horo_register_catch_test(HoroTerrainWorkspaceTests LABELS "unit;editor;terrain;headless;gui")
+
+    add_executable(HoroTerrainViewportToolTests unit/editor/TerrainViewportToolTests.cpp)
+    target_include_directories(HoroTerrainViewportToolTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
+    target_compile_definitions(HoroTerrainViewportToolTests PRIVATE PROJECT_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+    target_link_libraries(HoroTerrainViewportToolTests PRIVATE HoroEditorTerrainViewportToolInternal HoroEngine::Platform
+        HoroEngine::ProjectMutationGuard HoroEngine::EditorSettings HoroEngine::EditorDataBus
+        HoroEngine::EditorLocalization HoroEngine::EditorTheme HoroEngine::Input)
+    horo_register_catch_test(HoroTerrainViewportToolTests LABELS "unit;editor;terrain;headless")
 endif()
 target_sources(HoroTerrainAuthoringPublicHeaderConsumer PRIVATE support/TerrainAuthoringPublicHeaderConsumer.cpp)
 add_executable(HoroTerrainAsyncJobsTests
@@ -2971,10 +2973,27 @@ if (HORO_BUILD_EDITOR_GUI)
         HORO_TEST_GAME_MODULE_REVISION_PATH="${HORO_TEST_GAME_MODULE_REVISION_FILE}")
     horo_register_catch_test(HoroGuiScreenHostGameplayRetirementTests LABELS "unit;editor;gui;headless")
 
+    add_executable(HoroGuiScreenPresentationTests
+        unit/editor/ProjectCreationHostChromeTests.cpp
+        unit/editor/GuiScreenLeaveConfirmationTests.cpp)
+    target_include_directories(HoroGuiScreenPresentationTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(HoroGuiScreenPresentationTests PRIVATE
+        HoroEngine::GuiScreenHost HoroGuiScreenHostSupportInternal HoroEditorStatusBarInternal
+        HoroEditorRendererAvailabilityInternal HoroEngine::EditorProjectCreation HoroEngine::EditorModalHost
+        HoroEngine::EditorSettings HoroEngine::EditorDataBus HoroEngine::EditorDesignSystem HoroEngine::Input)
+    horo_register_catch_test(HoroGuiScreenPresentationTests LABELS "native;unit;editor;headless")
+    foreach(target IN ITEMS HoroGuiScreenPresentationTests HoroTerrainViewportToolTests)
+        horo_collect_linked_targets(focused_editor_dependencies "${target}")
+        foreach(dependency IN ITEMS HoroGui HoroEditorServices HoroRuntime HoroRenderApi)
+            if(dependency IN_LIST focused_editor_dependencies)
+                message(FATAL_ERROR "${target} reaches ${dependency}. Link the focused editor feature and fixture services.")
+            endif()
+        endforeach()
+    endforeach()
+
     include(cmake/HoroSettingsModalTests.cmake)
     include(cmake/HoroEditorPresentationContractTests.cmake)
     add_executable(HoroEditorPresentationTests
-            unit/editor/ProjectCreationHostChromeTests.cpp
             unit/editor/ScreenViewPresentationTests.cpp
             unit/editor/AccessibilityContrastPanelTests.cpp
     )
@@ -2992,7 +3011,6 @@ if (HORO_BUILD_EDITOR_GUI)
             HoroEditorUpdateSessionInternal
             HoroEngine::VisualAccessibility
             HoroEngine::GameplayAccessibility
-            HoroEngine::EditorProjectCreation
             HoroEngine::EditorSourceDocuments
             HoroEngine::Extensions
             HoroThirdParty::ImGui
@@ -3011,7 +3029,7 @@ if (HORO_BUILD_EDITOR_GUI)
         target_include_directories(HoroEditorGuiLiveReloadTests PRIVATE "${PROJECT_SOURCE_DIR}/src" "${PROJECT_SOURCE_DIR}/tests")
         target_include_directories(HoroEditorGuiLiveReloadTests SYSTEM PRIVATE "${HORO_RCCPP_ROOT}/RuntimeCompiler" "${HORO_RCCPP_ROOT}/RuntimeObjectSystem")
         target_link_libraries(HoroEditorGuiLiveReloadTests PRIVATE HoroEngine::Gui HoroEditorStartupViewsInternal
-            HoroGuiLiveReloadInternal HoroThirdPartyRccpp Catch2::Catch2WithMain)
+            HoroEditorGlobalDockAssetViewInternal HoroGuiLiveReloadInternal HoroThirdPartyRccpp Catch2::Catch2WithMain)
         target_compile_definitions(HoroEditorGuiLiveReloadTests PRIVATE
             HORO_TEST_WELCOME_SOURCE="${PROJECT_SOURCE_DIR}/src/editor/screens/welcome/WelcomeView.cpp"
             HORO_TEST_SHARED_UI_SOURCE="${PROJECT_SOURCE_DIR}/src/editor/widgets/controls/EditorUiComponents.cpp"

@@ -485,7 +485,8 @@ same merge base and working tree as the explicit-profile command. Architecture
 notes appear in the report as documentation.
 When the build lease is available, the planner refreshes the configured
 single-config Ninja manifests before routing so current compiler owners and
-staged headers determine the choice. An `impact` request that only reports
+staged headers determine the choice. Source queries read the compiler graphs
+with two workers. An `impact` request that only reports
 can run while another command holds the lease. It uses the configured Ninja
 graphs without changing them and marks its JSON report with
 `"graph_source": "configured-snapshot"`. A header report also needs current
@@ -501,6 +502,18 @@ that owns the changed code. The planner checks those compiler owners again
 after refreshing the selected graph. Among the remaining candidates it prefers
 a single profile covering the group. When inputs have different owners, each
 input must have a unique profile and the report lists one plan per module.
+
+Add `-B` with `--module auto` for a patch that spans isolated modules and the
+product. The planner uses the supplied product Ninja graph for files with no
+configured isolated owner. Each plan reports its `build_directory`. The
+product plan has a null `module` value. Execution requires an exact scope in
+every selected graph. The product graph needs `BUILD_TESTING` and a configured
+CTest inventory for `--test`.
+
+```bash
+python3 scripts/dev.py impact --module auto -B build/debug --source src/editor/screens/workspace/panels/game/GamePanelView.cpp --source apps/HoroEditor/main.cpp --compile-graph
+python3 scripts/dev.py impact --module auto -B build/debug --base origin/main --compile-only -j 4
+```
 
 For header routing, CMake records the source path of each staged header in
 `target-includes/forwarded-headers.txt`. Reconfigure a module once to generate
@@ -664,6 +677,8 @@ flowchart TD
     Editor --> Services[HoroEditorServices]
     Editor --> ProductAdapters[HoroEditorScreenProductAdaptersInternal]
     Gui --> Shell[HoroGuiScreenHost]
+    Gui --> Startup[HoroEditorStartupScreens]
+    Startup --> Shell
     ProductAdapters --> Shell
     Shell --> Frame[HoroRuntimeFrame]
     Shell --> Registry[HoroEditorServiceRegistry]
@@ -835,13 +850,16 @@ Build `HoroEditorUiComponentsRenderTests` for shared controls, icons, theme and
 accessibility metadata. Use `HoroEditorRuntimeConsoleRenderTests` for the console
 and its runtime diagnostic sources, and `HoroEditorIntegratedPanelRenderTests`
 for the snackbar and workspace panels that require the GUI host.
+`HoroTerrainViewportToolTests` exercises gesture cancellation and localized
+Terrain controls with the document host and offscreen ImGui. The workspace
+suite also exercises controller and Scene integration.
 Build the screen host, Asset Import modal, and neutral GUI draw preparation checks directly
 from an existing Editor configuration. These tests use the same production
 targets as the Editor and omit the workspace, Play and native graphics backends.
 
 ```bash
-cmake --build build/debug --target HoroGuiScreenHostLifecycleTests HoroAssetImportModalLifecycleTests HoroAssetImportModalPresentationTests HoroEditorGuiCompositionTests
-ctest --test-dir build/debug --output-on-failure -R '^Horo(GuiScreenHostLifecycle|AssetImportModal(Lifecycle|Presentation)|EditorGuiComposition)Tests::'
+cmake --build build/debug --target HoroEditorStartupScreens HoroGuiScreenHostLifecycleTests HoroGuiScreenPresentationTests HoroAssetImportModalLifecycleTests HoroAssetImportModalPresentationTests HoroEditorGuiCompositionTests
+ctest --test-dir build/debug --output-on-failure -R '^Horo(GuiScreen(HostLifecycle|Presentation)|AssetImportModal(Lifecycle|Presentation)|EditorGuiComposition)Tests::'
 ```
 
 Headless prefab cooking and Editor document sessions share the Canvas source

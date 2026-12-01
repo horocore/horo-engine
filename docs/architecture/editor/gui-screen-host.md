@@ -77,6 +77,12 @@ executable supplies native gameplay, Play and Save through product adapters.
 `HoroGui` links the shell and the particular feature targets the workspace uses.
 The executable keeps the full service composition at its application boundary.
 
+`HoroEngine::EditorStartupScreens` owns registration and route behavior for
+Welcome, Project Creation and Project Loading. Compose them with
+`StartupScreenFactories.h`. `DefaultScreenFactories.h` also exposes those
+functions to the full workspace composition. Startup views and shell chrome
+each have focused offscreen tests.
+
 Product callers constructing `GuiScreenHostComposition` now supply an optional
 owner-thread retirement adapter and the XR Setup modal factory. The desktop
 editor and full UI fixture compose `HoroEditorScreenProductAdaptersInternal`.

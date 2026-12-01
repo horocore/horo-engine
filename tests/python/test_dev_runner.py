@@ -10,6 +10,7 @@ import sys
 from collections.abc import Sequence
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
+from threading import get_ident
 from types import SimpleNamespace
 
 import pytest
@@ -1770,6 +1771,32 @@ def impact_module_checkout(monkeypatch, tmp_path):
 
 
 @pytest.fixture
+def impact_product_graph(impact_module_checkout, tmp_path):
+    _, viewport, _, _ = impact_module_checkout
+    native = viewport.with_name("product.cpp")
+    native.touch()
+    directory = tmp_path / "build/product"
+    directory.mkdir()
+    _write_module_ninja_cache(directory, source=tmp_path)
+    cache = directory / "CMakeCache.txt"
+    contents = cache.read_text(encoding="utf-8").replace("HORO_HOST_PROTOCOLS_ONLY:BOOL=ON\n", "")
+    ninja = shutil.which("ninja")
+    assert ninja is not None
+    cache.write_text(f"{contents}CMAKE_MAKE_PROGRAM:FILEPATH={Path(ninja).resolve()}\n", encoding="utf-8")
+    rules = ["rule CXX_COMPILER__Fixture_Debug", "  command = unused", "build build.ninja: phony"]
+    outputs = []
+    for source, target in ((native, "HoroProductRuntime"), (viewport, "HoroProductEditor")):
+        output = f"src/CMakeFiles/{target}.dir/{source.name}.obj"
+        outputs.append(output)
+        escaped = source.as_posix().replace("$", "$$").replace(" ", "$ ").replace(":", "$:")
+        rules.append(f"build {output}: CXX_COMPILER__Fixture_Debug {escaped}")
+        rules.append(f"build {target}: phony {output}")
+    rules.append(f"build all: phony {' '.join(outputs)}")
+    (directory / "build.ninja").write_text("\n".join(rules) + "\n", encoding="utf-8")
+    return directory, native
+
+
+@pytest.fixture
 def busy_impact_checkout(impact_module_checkout, monkeypatch, tmp_path):
     lock_file = tmp_path / "heavy-build.lock"
 
@@ -1980,6 +2007,142 @@ def test_impact_routes_a_source_group_from_configured_ninja_graphs(impact_module
     assert builds == []
 
 
+@pytest.mark.parametrize("action", ["--build", "--compile-only", "--test"])
+def test_impact_auto_uses_the_product_graph_for_sources_without_an_isolated_owner(
+    impact_module_checkout, impact_product_graph, monkeypatch, tmp_path, capsys, action,
+):
+    _, viewport, _, _ = impact_module_checkout
+    product, native = impact_product_graph
+    module = "editor-viewport"
+    module_dir = tmp_path / "build/modules" / module
+    module_target = dev._MODULE_BUILDS[module][1]
+    viewport_path, native_path = (path.relative_to(tmp_path).as_posix() for path in (viewport, native))
+    note = Path("docs/architecture/changed.md")
+    monkeypatch.setattr(dev, "_impact_git_paths", lambda _base: [Path(viewport_path), Path(native_path), note])
+    args = ["impact", "--module", "auto", "-B", str(product), "--base", "origin/main"]
+
+    assert dev.main([*args, "--compile-graph"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["scope"] == "focused"
+    assert report["files"] == [viewport_path, native_path, note.as_posix()]
+    assert report["documentation"] == [note.as_posix()]
+    module_plan, product_plan = report["modules"]
+    assert module_plan["module"] == module
+    assert product_plan["module"] is None
+    calls = []
+    for plan, directory, source, target in (
+        (module_plan, module_dir, viewport_path, module_target),
+        (product_plan, product, native_path, "HoroProductRuntime"),
+    ):
+        assert Path(plan["build_directory"]) == directory
+        assert plan["files"] == [source]
+        assert plan["owners"] == {source: [target]}
+        output = f"src/CMakeFiles/{target}.dir/{Path(source).name}.obj"
+        assert plan["compile_outputs"] == [output]
+        assert plan["compile_graph"]["selected_objects"] == 1
+        assert plan["build_targets"] == [target]
+        calls.append((directory, [output if action == "--compile-only" else target], 3))
+
+    handled = []
+
+    def execute(directory, _tool, targets, jobs):
+        handled.append((directory, targets, jobs))
+        return 0
+
+    tested = []
+
+    def run_tests(directory, _cache, plan, _fallback_label, **_options):
+        tested.append((directory, plan.build_targets))
+        return 0
+
+    monkeypatch.setattr(dev, "_compile_ninja_outputs" if action == "--compile-only" else "_invoke_configured_build", execute)
+    monkeypatch.setattr(dev, "_run_impact_tests", run_tests)
+    assert dev.main([*args, action, "-j", "3"]) == 0
+    assert handled == calls
+    assert tested == ([(directory, targets) for directory, targets, _ in calls] if action == "--test" else [])
+
+
+@pytest.mark.parametrize(("source", "diagnostic"), [
+    ("missing.cpp", "no configured CMake compile target"),
+    ("CMakeLists.txt", "requires configured-profile validation"),
+])
+def test_impact_auto_product_rejects_unresolved_scope_before_building(
+    impact_module_checkout, impact_product_graph, monkeypatch, tmp_path, capsys, source, diagnostic,
+):
+    _, viewport, _, missing = impact_module_checkout
+    product, _ = impact_product_graph
+    unknown = missing.relative_to(tmp_path).as_posix() if source == missing.name else source
+    monkeypatch.setattr(dev, "_invoke_configured_build", lambda *_: pytest.fail("unexpected build"))
+    args = ["impact", "--module", "auto", "-B", str(product), "--source", viewport.relative_to(tmp_path).as_posix(),
+            "--source", unknown]
+    assert dev.main([*args, "--build"]) == 2
+    assert diagnostic in capsys.readouterr().err
+
+
+def test_impact_auto_product_keeps_ambiguous_isolated_ownership_unresolved(
+    impact_module_checkout, impact_product_graph, monkeypatch, tmp_path, capsys,
+):
+    shared, _, _, _ = impact_module_checkout
+    product, native = impact_product_graph
+    monkeypatch.setattr(dev, "_invoke_configured_build", lambda *_: pytest.fail("unexpected build"))
+    args = ["impact", "--module", "auto", "-B", str(product), "--source", shared.relative_to(tmp_path).as_posix(),
+            "--source", native.relative_to(tmp_path).as_posix()]
+    assert dev.main([*args, "--build"]) == 2
+    assert "multiple configured modules cover the supplied sources" in capsys.readouterr().err
+
+
+def test_impact_auto_rejects_an_isolated_directory_as_the_product_graph(
+    impact_module_checkout, monkeypatch, tmp_path, capsys,
+):
+    _, viewport, _, missing = impact_module_checkout
+    module_dir = tmp_path / "build/modules/editor-viewport"
+    monkeypatch.setattr(dev, "_invoke_configured_build", lambda *_: pytest.fail("unexpected build"))
+    args = ["impact", "--module", "auto", "-B", str(module_dir), "--source", viewport.relative_to(tmp_path).as_posix(),
+            "--source", missing.relative_to(tmp_path).as_posix()]
+    assert dev.main([*args, "--build"]) == 2
+    assert "is configured for an isolated module; choose a product build directory" in capsys.readouterr().err
+
+
+def test_impact_auto_requires_product_test_configuration_before_building(
+    impact_module_checkout, impact_product_graph, monkeypatch, tmp_path, capsys,
+):
+    _, viewport, _, _ = impact_module_checkout
+    product, native = impact_product_graph
+    (product / "CTestTestfile.cmake").unlink()
+    monkeypatch.setattr(dev, "_invoke_configured_build", lambda *_: pytest.fail("unexpected build"))
+    args = ["impact", "--module", "auto", "-B", str(product), "--source", viewport.relative_to(tmp_path).as_posix(),
+            "--source", native.relative_to(tmp_path).as_posix()]
+    assert dev.main([*args, "--test"]) == 2
+    assert "impact --test requires a configured CTest directory with BUILD_TESTING enabled" in capsys.readouterr().err
+
+
+def test_impact_auto_product_snapshot_watches_the_mixed_report_build_directories(
+    busy_impact_checkout, impact_product_graph, monkeypatch, tmp_path, capsys,
+):
+    _, viewport, _, _ = busy_impact_checkout
+    product, native = impact_product_graph
+    args = ["impact", "--module", "auto", "-B", str(product), "--source", viewport.relative_to(tmp_path).as_posix(),
+            "--source", native.relative_to(tmp_path).as_posix(), "--compile-graph"]
+    assert dev.main(args) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["graph_source"] == "configured-snapshot"
+    assert [plan["module"] for plan in report["modules"]] == ["editor-viewport", None]
+    compile_graph = dev._impact_compile_graph
+
+    def read_then_change(directory, outputs):
+        summary = compile_graph(directory, outputs)
+        if directory == product:
+            with (product / "build.ninja").open("a", encoding="utf-8") as manifest:
+                manifest.write("\n")
+        return summary
+
+    monkeypatch.setattr(dev, "_impact_compile_graph", read_then_change)
+    assert dev.main(args) == 2
+    captured = capsys.readouterr()
+    assert not captured.out
+    assert f"{product / 'build.ninja'} changed while reading the configured graph snapshot" in captured.err
+
+
 def test_impact_routes_a_git_diff_with_local_sources_and_architecture_notes(impact_module_checkout, monkeypatch, tmp_path, capsys):
     git_executable = shutil.which("git")
     if not git_executable:
@@ -2065,18 +2228,28 @@ def test_impact_prefers_the_primary_profile_for_identical_compile_owners(impact_
     assert "multiple configured modules cover the supplied sources: editor-viewport, host-protocols" in capsys.readouterr().err
 
 
-def test_impact_refreshes_competing_profiles_before_using_primary_ownership(impact_module_checkout, monkeypatch, tmp_path, capsys):
+@pytest.mark.parametrize("previous_membership", ["equivalent", "absent"])
+def test_impact_refreshes_competing_profiles_before_using_primary_ownership(
+    impact_module_checkout, monkeypatch, tmp_path, capsys, previous_membership,
+):
     shared, _, _, _ = impact_module_checkout
     primary = dev._MODULE_BUILDS["host-protocols"][1]
     consumer = dev._MODULE_BUILDS["editor-viewport"][1]
     competing = tmp_path / "build/modules/editor-viewport/build.ninja"
     current_graph = competing.read_text(encoding="utf-8")
-    competing.write_text(current_graph.replace(f"{consumer}.dir/{shared.name}", f"{primary}.dir/{shared.name}"),
-                         encoding="utf-8")
+    if previous_membership == "equivalent":
+        previous_graph = current_graph.replace(f"{consumer}.dir/{shared.name}", f"{primary}.dir/{shared.name}")
+    else:
+        previous = shared.with_name("previous.cpp")
+        previous.touch()
+        previous_graph = current_graph.replace(shared.name, previous.name)
+    competing.write_text(previous_graph, encoding="utf-8")
 
+    caller_thread = get_ident()
     refresh = dev._refresh_impact_ninja
 
     def regenerate(directory, cache):
+        assert get_ident() == caller_thread
         if directory == competing.parent:
             competing.write_text(current_graph, encoding="utf-8")
         return refresh(directory, cache)

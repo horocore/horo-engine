@@ -9,6 +9,7 @@
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "../ViewportOverlay.h"
 #include "../ViewportPanel.h"
+#include "../ViewportSurfacePresentation.h"
 #include "editor/screens/workspace/docking/DefaultWorkspacePanelFactories.h"
 #include "editor/screens/workspace/terrain/viewport/TerrainViewportTool.h"
 

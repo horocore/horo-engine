@@ -8,6 +8,7 @@
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "Horo/Editor/WorkspacePanelContext.h"
 #include "editor/core/document/SceneDocumentValidation.h"
+#include "editor/core/prefab/hierarchy/PrefabHierarchyProjection.h"
 #include "contributions/InspectorContributionView.h"
 #include "add_component/AddComponentMenu.h"
 #include "component_fields/InspectorComponentWidgets.h"

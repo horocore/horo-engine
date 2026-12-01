@@ -6,11 +6,8 @@
 #include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Editor/AudioComponentPreview.h"
 #include "Horo/Editor/EditorSurfaceIdentity.h"
-#include "Horo/Editor/NavigationDefinitionDocument.h"
 #include "Horo/Editor/WorldDocumentTypes.h"
-#include "Horo/Editor/PhysicsInspector.h"
-#include "Horo/Editor/SceneTransactionTypes.h"
-#include "Horo/Editor/SequenceTimelineModel.h"
+#include "Horo/Editor/SceneTransactionContext.h"
 #include "Horo/Editor/SourceDocumentTypes.h"
 #include "Horo/Editor/SourceEditingPlan.h"
 #include "Horo/Editor/WorkspacePanelHost.h"
@@ -79,15 +76,18 @@ namespace Horo::Editor::Language {
 
 namespace Horo::Editor {
     struct BlackboardWorkspaceDocument;
+    struct ColliderEditTarget;
+    struct ColliderPresentation;
     struct DecisionGraphWorkspaceDocument;
     struct DecisionSchemaChoice;
     struct DecisionTaskChoice;
     struct DocumentRecoveryRecord;
     struct EditorPlayAgentInspection;
     struct EnvironmentQueryWorkspaceDocument;
+    struct NavigationDefinitionSnapshot;
     struct PrefabCreationOutcome;
     struct PrefabHierarchyProjection;
-    struct SequenceDocument;
+    struct SequenceWorkspaceDocument;
     struct SourceLanguageCodeActions;
     struct SourceLanguageCompletions;
     struct SourceLanguageReferences;
@@ -106,11 +106,6 @@ namespace Horo::Editor {
     struct TerrainToolCommand;
     struct TerrainToolSelection;
     /** @brief Workspace-owned source lease and separate transient presentation state. */
-    struct SequenceWorkspaceDocument {
-        std::shared_ptr<const SequenceDocument> source;
-        SequenceTimelineState timeline;
-    };
-
     /** @brief Requests the exact Blackboard target from a published Decision validation finding. */
     struct PlayDecisionGraphFocus final {
         DecisionGraphDocumentFence fence;

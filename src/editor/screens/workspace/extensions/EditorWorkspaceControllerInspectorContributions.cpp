@@ -1,5 +1,6 @@
 #include "Horo/Extensions/EditorInspectorHost.h"
 #include "Horo/Foundation/Logging/Logger.h"
+#include "editor/gameplay/ProjectGameplayRegistry.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
