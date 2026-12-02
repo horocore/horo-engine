@@ -2,9 +2,12 @@
 #include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/PartitionedWorldSnapshot.h"
 #include "editor/core/project_model/SceneObjectPresentation.h"
+#include "editor/core/workspace/ColliderViewportRequest.h"
 #include "editor/renderer/EditorViewportRenderer.h"
+#include "editor/screens/workspace/EditorWorkspaceActiveDocument.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/world/WorldWorkspacePresentation.h"
 
 #include "Horo/Editor/EditorSettingsService.h"
 #include "Horo/Editor/EditorTheme.h"
@@ -16,8 +19,10 @@
 #include "ViewportSurfacePresentation.h"
 #include "editor/screens/workspace/terrain/viewport/TerrainViewportTool.h"
 #include "visualizers/light/LightMarkerLayer.h"
+#include "visualizers/light/ViewportLightPresentation.h"
 
 #include <algorithm>
+#include <memory>
 #include <utility>
 #include <variant>
 
@@ -25,7 +30,8 @@ namespace Horo::Editor {
     namespace {
         /** @brief Borrows only the immutable source data used during the current viewport draw. */
         WorldSourceViewportTool::View MakeWorldSourceView(const EditorWorkspaceViewModel &view) {
-            const auto &binding = view.worldViewport;
+            const auto &world = view.World();
+            const auto &binding = world.viewport;
             std::optional<WorldSourceViewportTool::Document> document;
             if (binding.snapshot)
                 document = WorldSourceViewportTool::Document{binding.snapshot->fence, binding.snapshot->document.sources};
@@ -33,7 +39,7 @@ namespace Horo::Editor {
                     .globalOrigin = binding.globalOrigin,
                     .viewRevision = binding.viewRevision,
                     .viewportCamera = view.viewportCamera,
-                    .worldSourceError = view.worldSourceError,
+                    .worldSourceError = world.sourceError,
                     .sceneEditMode = view.playState == EditorPlayState::Idle};
         }
 
@@ -103,9 +109,9 @@ namespace Horo::Editor {
             } else if (const auto *transform = std::get_if<TransformGizmoIntent>(&intent)) {
                 EmitTransformIntent(*transform, command);
             } else if (auto *collider = std::get_if<ColliderViewportIntent>(&intent)) {
+                command.colliderPayload = std::make_shared<const ColliderViewportRequest>(std::move(collider->request));
                 command.command = collider->action == ColliderViewportAction::Select ? EditorWorkspaceViewCommand::SelectPhysicsColliders
                                                                                      : EditorWorkspaceViewCommand::CommitPhysicsColliders;
-                command.colliderPayload = std::move(collider->request);
             }
         }
 
@@ -258,9 +264,7 @@ namespace Horo::Editor {
     void ViewportPanel::DrawPanel(const ImVec2 &, const ImVec2 &size, const EditorWorkspaceViewModel &viewModel,
                                   EditorWorkspaceViewCommandData &command, const EditorGuiContext &context) {
         const ViewportSurfaceScope surface{size};
-        const auto [surfaceLayout, decision] =
-            surface.BeginContent(viewModel.agentSceneReview ? &*viewModel.agentSceneReview : nullptr, context.theme.fonts,
-                                 context.localization);
+        const auto [surfaceLayout, decision] = surface.BeginContent(viewModel.SceneReview(), context.theme.fonts, context.localization);
         if (decision) {
             command.command = EditorWorkspaceViewCommand::ResolveAgentSceneReview;
             command.agentSceneReviewDecision = *decision;
@@ -270,10 +274,7 @@ namespace Horo::Editor {
 
         if (DrawTerrainSource(drawList, surfaceLayout, viewModel, command, context))
             return;
-        const auto activeDocument = viewModel.ActiveDocument();
-        const bool prefabActive = std::ranges::any_of(viewModel.prefabDocuments, [&](const auto &entry) {
-            return entry.identity.instance == activeDocument;
-        });
+        const bool prefabActive = FindActivePrefabDocument(viewModel).document != nullptr;
         RequestViewportExtent(width, height);
         ConfigureRenderer(viewModel, context, prefabActive);
         const EditorViewportTextureView textureView =
@@ -309,11 +310,12 @@ namespace Horo::Editor {
         if (hasRenderedViewport && width > 0.0F && height > 0.0F) {
             const auto depthRange = viewportRenderer_->ClipDepthRange();
             DrawInteractiveViewport(drawList, surfaceLayout, viewModel, command, context, depthRange);
+            const auto &world = viewModel.World();
             DrawViewportStreamingPreview(drawList, origin, {width, height},
-                                         {.binding = viewModel.worldViewport,
+                                         {.binding = world.viewport,
                                           .camera = viewModel.viewportCamera,
-                                          .geometry = viewModel.worldStreamingPreview.get(),
-                                          .error = viewModel.worldStreamingPreviewError ? &*viewModel.worldStreamingPreviewError : nullptr},
+                                          .geometry = world.streamingPreview.get(),
+                                          .error = world.streamingPreviewError ? &*world.streamingPreviewError : nullptr},
                                          context, depthRange);
             DrawDesktopPlayCaptions(drawList, origin, {width, height}, viewModel, context);
         } else

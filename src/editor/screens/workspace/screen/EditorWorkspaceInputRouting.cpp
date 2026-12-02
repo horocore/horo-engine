@@ -1,5 +1,6 @@
 #include "EditorWorkspaceInputRouting.h"
 #include "editor/screens/workspace/commands/WorkspaceAiDocumentCommands.h"
+#include "editor/screens/workspace/commands/WorkspaceAiAuthoringRequests.h"
 
 #include "editor/input/WorkspaceHistoryShortcut.h"
 #include "editor/input/WorkspaceSceneShortcut.h"
@@ -65,9 +66,9 @@ namespace Horo::Editor {
         if (blackboard != model.blackboardDocuments.end()) {
             const auto &snapshot = blackboard->snapshot;
             if (const auto operation = DocumentHistoryOperation<BlackboardDocumentOperation>(readHistory())) {
-                command.command = EditorWorkspaceViewCommand::BlackboardDocument;
-                command.blackboard =
+                command.ai.Edit().blackboard =
                     BlackboardWorkspaceRequest{.fence = {snapshot.document.instance, snapshot.revision}, .operation = *operation};
+                command.command = EditorWorkspaceViewCommand::BlackboardDocument;
             }
             return;
         }

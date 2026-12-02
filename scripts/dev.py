@@ -2552,6 +2552,7 @@ _MODULE_BUILDS = {profile["name"]: (profile["flag"], profile["target"])
 _MODULE_IMPACT_OWNERS = {profile["name"]: frozenset((profile["target"], *profile.get("impact_owners", ())))
                          for profile in _ISOLATED_BUILD_PROFILES if "target" in profile}
 _ISOLATED_BUILD_FLAGS = tuple(profile["flag"] for profile in _ISOLATED_BUILD_PROFILES)
+_NINJA_PUBLIC_HEADER_CHECK = "HORO_NINJA_PUBLIC_HEADER_CHECK_V1"
 _CONFIGURE_BOOLEAN_OPTIONS = {
     "BUILD_TESTING", "CMAKE_DISABLE_PRECOMPILE_HEADERS", "HORO_BUILD_EDITOR_GUI",
     "HORO_BUILD_RENDER_OPENGL", "HORO_BUILD_RENDER_METAL", "HORO_ENABLE_TELEMETRY",
@@ -2564,7 +2565,7 @@ def _configured_build_cache(directory: Path) -> dict[str, str]:
     keys = {"CMAKE_HOME_DIRECTORY", "CMAKE_CACHEFILE_DIR", "CMAKE_GENERATOR", "CMAKE_MAKE_PROGRAM",
             "CMAKE_COMMAND", "CMAKE_CTEST_COMMAND", "CMAKE_BUILD_TYPE", "CMAKE_SUPPRESS_REGENERATION",
             "CMAKE_C_COMPILER_LAUNCHER", "CMAKE_CXX_COMPILER_LAUNCHER", "CMAKE_C_FLAGS", "CMAKE_CXX_FLAGS",
-            *_CONFIGURE_BOOLEAN_OPTIONS}
+            _NINJA_PUBLIC_HEADER_CHECK, *_CONFIGURE_BOOLEAN_OPTIONS}
     cache = {}
     for line in (directory / "CMakeCache.txt").read_text(encoding="utf-8").splitlines():
         name, _, setting = line.partition(":")
@@ -2999,6 +3000,8 @@ def run_build_graph(build_directory: Path, targets: Sequence[str], *, dot: bool 
 
 _NINJA_IMPACT_NODE = re.compile(r'^"([^"]+)" \[label="([^"]+)"(, shape=ellipse)?\]$')
 _NINJA_IMPACT_EDGE = re.compile(r'^"([^"]+)" -> "([^"]+)"(?: \[(?:label=" ([^"]+)"|.*)\])?$')
+_NINJA_GRAPH_LAYOUT = {'digraph ninja {', 'rankdir="LR"', 'node [fontsize=10, shape=box, height=0.25]',
+                       'edge [fontsize=10]', '}'}
 _NINJA_IMPACT_LINK_RULE = re.compile(r"(?:C|CXX|OBJC|OBJCXX)_(EXECUTABLE|SHARED_LIBRARY|MODULE_LIBRARY)_LINKER__(.+)")
 _IMPACT_GRAPH_FILES = ("CMakeCache.txt", "build.ninja", "CMakeFiles/rules.ninja")
 _FORWARDED_HEADER_INVENTORY = "target-includes/forwarded-headers.txt"
@@ -3073,7 +3076,7 @@ def _impact_snapshot_manifest(directory: Path, *, include_logs: bool) -> Iterato
             raise ValueError("Ninja changed the private logs while reading compiler records. Retry after the active build")
 
 
-def _parse_ninja_impact_graph(graph: str) -> tuple[dict[str, str], dict[str, str], dict[str, list[str]]]:
+def _parse_ninja_impact_graph(graph: str, *, strict: bool = False) -> tuple[dict[str, str], dict[str, str], dict[str, list[str]]]:
     paths: dict[str, str] = {}
     rules = {}
     dependents: dict[str, list[str]] = {}
@@ -3089,8 +3092,18 @@ def _parse_ninja_impact_graph(graph: str) -> tuple[dict[str, str], dict[str, str
             dependents.setdefault(dependency, []).append(consumer)
             if compact_rule:
                 rules[consumer] = compact_rule
+        elif strict and line not in _NINJA_GRAPH_LAYOUT:
+            raise ValueError("unrecognized Ninja graph entry")
 
     return paths, rules, dependents
+
+
+def _ninja_impact_prerequisites(dependents: Mapping[str, Sequence[str]]) -> dict[str, list[str]]:
+    prerequisites: dict[str, list[str]] = {}
+    for dependency, consumers in dependents.items():
+        for consumer in consumers:
+            prerequisites.setdefault(consumer, []).append(dependency)
+    return prerequisites
 
 
 def _impact_graph_consumers(graph: str, outputs: Sequence[str],
@@ -3196,10 +3209,7 @@ class _UnverifiedCompilerCoverage(ValueError):
 def _impact_compile_inputs(graph: str) -> tuple[dict[str, list[str]], list[str]]:
     """Find primary compiler inputs and CMake PCH side outputs in the selected graph."""
     paths, rules, dependents = _parse_ninja_impact_graph(graph)
-    prerequisites: dict[str, list[str]] = {}
-    for dependency, consumers in dependents.items():
-        for consumer in consumers:
-            prerequisites.setdefault(consumer, []).append(dependency)
+    prerequisites = _ninja_impact_prerequisites(dependents)
 
     inputs = {}
     pch_side_outputs = []
@@ -3265,8 +3275,13 @@ def _impact_pch_consumers(graph: str, selected: set[str], pch_side_outputs: Sequ
 def _impact_header_outputs(directory: Path, ninja: Path, graph: str,
                            supplied_headers: Sequence[Path], *, target_scoped: bool = False,
                            selected_sources: Iterable[str] = (),
-                           snapshot_manifest: Path | None = None) -> dict[Path, set[str]]:
-    """Select header consumers when complete records establish coverage outside the build selection."""
+                           snapshot_manifest: Path | None = None,
+                           record_dependency: Callable[[str, str], None] | None = None) -> dict[Path, set[str]]:
+    """Select header consumers when complete records establish coverage outside the build selection.
+
+    The optional observer receives compiler inputs while traversing the records.
+    Use its observations only after verification returns successfully.
+    """
     canonical_paths: dict[Path | str, str] = {}
 
     def normalized(path: Path | str) -> str:
@@ -3338,7 +3353,10 @@ def _impact_header_outputs(directory: Path, ninja: Path, graph: str,
             if current is None:
                 continue
             dependency = line[4:].rstrip("\r\n")
-            if header := changed.get(normalized(dependency)):
+            canonical_dependency = normalized(dependency)
+            if record_dependency is not None:
+                record_dependency(current, canonical_dependency)
+            if header := changed.get(canonical_dependency):
                 outputs[header].add(current)
                 selected_outputs.add(current)
             else:
@@ -3387,7 +3405,8 @@ def _refresh_impact_ninja(directory: Path, cache: Mapping[str, str]) -> Path:
     refreshed = subprocess.run([str(ninja), "build.ninja"], cwd=directory, check=False,
                                capture_output=True, encoding="utf-8", errors="replace")
     if refreshed.returncode:
-        raise ValueError(refreshed.stderr.strip() or refreshed.stdout.strip() or "Ninja could not refresh the graph")
+        diagnostic = "\n".join(filter(None, (refreshed.stdout.strip(), refreshed.stderr.strip())))
+        raise ValueError(diagnostic or "Ninja could not refresh the graph")
     return ninja
 
 
@@ -3632,8 +3651,88 @@ def _prefer_impact_module_owners(matches: dict[Path, set[str]],
     return expected
 
 
+def _ninja_regeneration_inputs(graph: str, stamp: str) -> tuple[list[str], int] | None:
+    """Recognize a manifest whose only generated input is the inventory check."""
+    paths, rules, dependents = _parse_ninja_impact_graph(graph, strict=True)
+    prerequisites = _ninja_impact_prerequisites(dependents)
+    manifest = next((node for node, path in paths.items() if path == "build.ninja"), None)
+    producers = prerequisites.get(manifest, ()) if manifest else ()
+    if len(producers) != 1:
+        return None
+    generator = producers[0]
+    if rules.get(generator) != "RERUN_CMAKE":
+        return None
+
+    inputs = []
+    for node in prerequisites.get(generator, ()):
+        path = paths.get(node)
+        if not path or node in rules:
+            return None
+        producers = prerequisites.get(node, ())
+        if producers or path == stamp:
+            expected_rule = "CUSTOM_COMMAND" if path == stamp else "phony"
+            if len(producers) != 1 or rules.get(producers[0]) != expected_rule or prerequisites.get(producers[0]):
+                return None
+        inputs.append(path)
+    if stamp not in inputs or "CMakeCache.txt" not in inputs:
+        return None
+    return inputs, len(dependents[generator])
+
+
+@dataclass(frozen=True)
+class _ImpactPublicHeaderInventory:
+    cmake: str
+    receipt: bytes
+    stamp: bytes
+
+
+def _current_impact_header_inventory(directory: Path, ninja: Path, cache: Mapping[str, str],
+                                     verified: _ImpactPublicHeaderInventory | None) -> _ImpactPublicHeaderInventory | None:
+    """Check whether CMake would reuse the verified inventory and keep this manifest."""
+    stamp = Path(cache.get(_NINJA_PUBLIC_HEADER_CHECK, ""))
+    cmake = cache.get("CMAKE_COMMAND", "")
+    if not stamp.parts or stamp.anchor or ".." in stamp.parts or not cmake:
+        return None
+    try:
+        include_root = directory / "target-includes"
+        receipt = (include_root / "public-header-inventory.cache").read_bytes()
+        stamp_contents = (directory / stamp).read_bytes()
+        inventory = _ImpactPublicHeaderInventory(cmake, receipt, stamp_contents)
+        if not receipt or stamp_contents not in (b"valid\n", b"valid\r\n"):
+            return None
+        if (verified is not None and inventory != verified) or not (include_root / "public-headers.txt").is_file():
+            return None
+
+        manifest = directory / "build.ninja"
+        manifest_time = manifest.stat().st_mtime_ns
+        graph = subprocess.check_output([str(ninja), "-t", "graph", "build.ninja"], cwd=directory,
+                                        encoding="utf-8", errors="strict", stderr=subprocess.DEVNULL)
+        regeneration = _ninja_regeneration_inputs(graph, stamp.as_posix())
+        if not regeneration:
+            return None
+        inputs, output_count = regeneration
+        oldest_output = manifest_time
+        if output_count > 1:
+            # CMake can regenerate several files together. Ninja's DOT tool
+            # may leave sibling output IDs unlabeled, so query the rule itself.
+            output = subprocess.check_output([str(ninja), "-t", "targets", "rule", "RERUN_CMAKE"], cwd=directory,
+                                             encoding="utf-8", errors="strict", stderr=subprocess.DEVNULL)
+            outputs = set(output.splitlines())
+            if len(outputs) != output_count or "build.ninja" not in outputs:
+                return None
+            oldest_output = min((directory / path).stat().st_mtime_ns for path in outputs)
+        for path in inputs:
+            input_file = (directory / path).stat()
+            if not stat.S_ISREG(input_file.st_mode) or input_file.st_mtime_ns > oldest_output:
+                return None
+        return inventory if manifest.stat().st_mtime_ns == manifest_time else None
+    except (OSError, ValueError, subprocess.CalledProcessError):
+        return None
+
+
 def _configured_impact_module_graphs(snapshot: _ImpactSnapshot | None) -> Iterator[tuple[str, Path, Path]]:
-    """Refresh each eligible module serially under the lease before its graph is read."""
+    """Read current module graphs, serializing regeneration under the build lease."""
+    verified_inventory = None
     if snapshot:
         # Unselected or newly configured profiles can change the owner choice.
         for module in _MODULE_BUILDS:
@@ -3655,7 +3754,16 @@ def _configured_impact_module_graphs(snapshot: _ImpactSnapshot | None) -> Iterat
                 snapshot.require_graph(directory)
                 ninja = _configured_ninja(cache, single_config=True)
             else:
-                ninja = _refresh_impact_ninja(directory, cache)
+                ninja = _configured_ninja(cache, single_config=True)
+                # The first eligible refresh runs the actual validator. Other
+                # profiles may reuse that result when their configure inputs
+                # and the versioned inventory check prove the graph is current.
+                if verified_inventory is None or _current_impact_header_inventory(directory, ninja, cache, verified_inventory) is None:
+                    ninja = _refresh_impact_ninja(directory, cache)
+                    if verified_inventory is None:
+                        verified_inventory = _current_impact_header_inventory(
+                            directory, ninja, _configured_build_cache(directory), None,
+                        )
         except (OSError, ValueError, subprocess.CalledProcessError) as error:
             raise ValueError(f"cannot verify the configured {module} graph; select --module NAME or -B explicitly: {error}") from error
         yield module, directory, ninja

@@ -13,3 +13,9 @@ foreach(dependency IN ITEMS HoroGui HoroEditorServices HoroRuntime HoroRenderOpe
     endif()
 endforeach()
 horo_register_catch_test(HoroEditorUiCanvasPresentationTests LABELS "unit;editor;ui;headless")
+
+add_executable(HoroEditorViewportPlayCaptionsTests unit/editor/ViewportPlayCaptionsRenderTests.cpp)
+target_include_directories(HoroEditorViewportPlayCaptionsTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/helpers")
+target_link_libraries(HoroEditorViewportPlayCaptionsTests PRIVATE HoroEditorViewportPlayCaptionsInternal
+    HoroEngine::RuntimeUiCore HoroEngine::EditorTheme HoroEngine::EditorLocalization HoroThirdParty::ImGui)
+horo_register_catch_test(HoroEditorViewportPlayCaptionsTests LABELS "unit;editor;viewport;captions;headless;sonar-coverage")

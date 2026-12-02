@@ -1,13 +1,15 @@
 """Contracts for CI platform grouping and closed-PR cancellation selection."""
 from __future__ import annotations
 
+import importlib
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
-import textwrap
+from textwrap import dedent
 
 import pytest
 
@@ -30,6 +32,12 @@ def workflow_step(job: str, name: str) -> str:
     match = re.search(rf"^      - name: {re.escape(name)}\n.*?(?=^      - name:|\Z)", job, re.M | re.S)
     assert match, f"Missing workflow step: {name}"
     return match.group()
+
+
+def workflow_bash_script(step: str) -> str:
+    run = re.search(r"^        run: \|\n((?:^ {10}.*\n|^\n)+)", step, re.M)
+    assert run
+    return dedent(run.group(1))
 
 
 def shader_qualification_steps(shader_job: str) -> str:
@@ -112,6 +120,7 @@ WINDOWS_NON_AUDIO_TARGETS = frozenset({
     "HoroNavigationProjectPolicyTests", "HoroNavigationProjectSettingsTests",
     "HoroNavigationProjectSettingsPublicConsumer",
     "HoroEditorDecisionGraphModelTests",
+    "HoroEditorDecisionGraphHistoryTests",
     "HoroEditorDecisionLayoutStorageTests",
     "HoroEditorDecisionSaveJournalTests",
     "HoroPrefabSceneCookHostTests",
@@ -283,7 +292,8 @@ def test_windows_pr_impact_routes_only_the_selected_debug_scope_and_uses_the_eve
     assert "--compare-target HoroCiWindowsChecks" in impact
     assert "--within-target HoroCiWindowsChecks" in impact
     assert "build/ci/windows-focused-tests.tsv" in impact
-    assert "Directly affected compile outputs:" in impact
+    assert ".github/scripts/select_pr_debug_scope.py" in impact
+    assert "--reference-target HoroCiWindowsChecks" in impact
     assert not re.search(r"(?<![\w-])--(?:build|test)(?![\w-])", impact)
     assert native.index(impact) < native.index(focused) < native.index(build)
     assert "steps.pr_debug_scope.outcome == 'success' && steps.pr_debug_scope.outputs.focused == 'true'" in focused
@@ -306,6 +316,7 @@ def test_windows_pr_impact_routes_only_the_selected_debug_scope_and_uses_the_eve
     ("two suites for one owner", True),
     ("header with registered consumers", True),
     ("header with its implementation", True),
+    ("header with incomplete records", False),
     ("header with unregistered consumer", False),
     ("header outside contract", False),
     ("unregistered production source", False),
@@ -314,6 +325,11 @@ def test_windows_pr_impact_routes_only_the_selected_debug_scope_and_uses_the_eve
     ("multiple owners", False),
     ("unknown owner", False),
     ("outside preset", False),
+    ("entire preset", False),
+    ("different graph boundary", False),
+    ("different graph comparison", False),
+    ("snapshot evidence", False),
+    ("malformed registrations", False),
     ("unresolved", False),
     ("empty", False),
 ])
@@ -351,22 +367,31 @@ def test_windows_pr_impact_plan_selects_only_qualified_direct_suites(tmp_path, c
             owners["src/editor/fracture/FractureAssetDocument.cpp"] = ["HoroFractureDocument"]
         suites = ["HoroFractureDocumentTests"]
     if case == "multiple owners":
-        owners[path].append("OtherOwner")
+        owners[path].append("HoroFractureDocument")
+        suites.append("HoroFractureDocumentTests")
     documentation = ["docs/architecture/editor/editor-panel-host.md"] if case == "test with architecture documentation" else []
+    unresolved = case in {"unresolved", "header with incomplete records"}
     report = {
-        "scope": "full-profile" if case == "unresolved" else "focused",
+        "scope": "full-profile" if unresolved else "focused",
+        "within_target": "all" if case == "different graph boundary" else "HoroCiWindowsChecks",
         "files": [] if case == "empty" else [*owners, *documentation],
         "documentation": documentation,
-        "reasons": ["profile input"] if case == "unresolved" else [],
+        "reasons": ["compiler dependency coverage could not be verified"] if unresolved else [],
         "build_targets": sorted(set(suites).union(*owners.values())),
         "executable_consumers": [*suites, "horo-engine"] if case == "multiple consumers" else suites,
         "compile_outputs": ["test.cpp.obj"],
         "owners": {} if case == "unknown owner" else owners,
         "comparison": {
-            "affected_objects": 1, "reference_objects": 10, "shared_objects": 1,
+            "reference_target": "all" if case == "different graph comparison" else "HoroCiWindowsChecks",
+            "affected_objects": 10 if case == "entire preset" else 1,
+            "reference_objects": 10, "shared_objects": 10 if case == "entire preset" else 1,
             "affected_only_objects": int(case == "outside preset"),
         },
     }
+    if unresolved:
+        del report["comparison"]
+    if case == "snapshot evidence":
+        report["graph_source"] = "configured-snapshot"
     plan = tmp_path / "impact.json"
     contracts = tmp_path / "windows-focused-tests.tsv"
     output = tmp_path / "github-output"
@@ -378,16 +403,467 @@ def test_windows_pr_impact_plan_selects_only_qualified_direct_suites(tmp_path, c
     )
     if case == "two suites for one owner":
         registrations += "HoroFractureDocument\tHoroFractureDocumentRegressionTests\n"
+    if case == "malformed registrations":
+        registrations += "HoroOtherOwner\t\n"
     contracts.write_text(registrations, encoding="utf-8")
-    step = workflow_step(workflow_job("test"), "Resolve Windows PR build scope")
-    body = step.split("<<'PYTHON'", 1)[1].split("\n          PYTHON", 1)[0].split("\n", 1)[1]
-    result = subprocess.run([sys.executable, "-c", textwrap.dedent(body), str(plan), str(contracts)], check=True,
-                            capture_output=True, text=True, env={**os.environ, "GITHUB_OUTPUT": str(output)})
+    result = subprocess.run(
+        [sys.executable, str(ROOT / ".github/scripts/select_pr_debug_scope.py"), str(plan), str(contracts),
+         "--reference-target", "HoroCiWindowsChecks"],
+        capture_output=True, text=True, env={**os.environ, "GITHUB_OUTPUT": str(output)},
+    )
+    if case == "malformed registrations":
+        assert result.returncode == 1
+        assert not output.exists()
+        assert "complete Debug preset will run" in result.stdout
+        return
+    assert result.returncode == 0, result.stdout + result.stderr
     if focus:
         assert output.read_text(encoding="utf-8") == "focused=true\n"
     else:
         assert not output.exists()
         assert "complete preset" in result.stdout
+
+
+@pytest.mark.parametrize("registration_file,owner,suite", [
+    ("cmake/HoroEditorAnimationDocumentTests.cmake", "HoroEditorAnimationDocument", "HoroAnimationDocumentTests"),
+    ("CMakeLists.txt", "HoroEditorBlackboardDocument", "HoroBlackboardSchemaDocumentTests"),
+    ("cmake/HoroEditorInspectorTests.cmake", "HoroEditorNavigationInspectorSessionInternal", "HoroNavigationInspectorSessionTests"),
+    ("CMakeLists.txt", "HoroEditorNavigationProjectSettings", "HoroNavigationProjectSettingsTests"),
+    ("CMakeLists.txt", "HoroEditorNavigationProjectSettings", "HoroNavigationProjectSettingsPublicConsumer"),
+    ("cmake/HoroPCGTests.cmake", "HoroEditorPCGWorkspaceModelInternal", "HoroPCGWorkspaceModelTests"),
+])
+def test_windows_pr_focus_registers_existing_editor_suites(registration_file, owner, suite):
+    configuration = (ROOT / "tests" / registration_file).read_text(encoding="utf-8")
+    assert suite in targets("HORO_CI_WINDOWS_TARGETS")
+    assert re.search(rf"horo_register_catch_test\({suite}\b[^)]+\bWINDOWS_FOCUSED_OWNER {owner}\b[^)]*\)", configuration) or (
+        f"horo_register_windows_focused_test({suite} {owner})" in configuration
+        and f"add_test(NAME {suite} COMMAND {suite})" in configuration
+    )
+
+
+def test_linux_pr_impact_preserves_debug_qualifications_and_complete_fallback():
+    native = workflow_job("test")
+    checkout = workflow_step(native, "Checkout")
+    impact = workflow_step(native, "Resolve Linux PR build scope")
+    focused_build = workflow_step(native, "Build focused Linux PR Debug scope")
+    build = workflow_step(native, "Build Debug")
+    smoke = workflow_step(native, "Qualify OpenGL editor GUI composition with Mesa")
+    focused_test = workflow_step(native, "Test focused Linux PR Debug scope")
+    assert "runner.os == 'Windows' || runner.os == 'Linux'" in checkout
+    assert "github.event_name == 'pull_request' && runner.os == 'Linux'" in impact
+    assert "continue-on-error: true" in impact
+    assert "HORO_PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}" in impact
+    assert '--base "$HORO_PR_BASE_SHA"' in impact
+    for target in preset("buildPresets", "ci-linux-debug")["targets"]:
+        assert f"--within-target {target}" in impact
+    assert "--compare-target all" in impact
+    assert 'select_pr_debug_scope.py "$report"' in impact
+    assert "build/ci/linux-focused-tests.tsv --linux" in impact
+    assert "steps.linux_pr_debug_scope.outcome == 'success' && steps.linux_pr_debug_scope.outputs.focused == 'true'" in focused_build
+    assert "run_focused_linux_debug.py build build/ci/pr-build-impact.json" in focused_build
+    assert "build/ci/linux-focused-tests.tsv" in focused_build
+    assert "steps.linux_pr_debug_scope.outcome != 'success' || steps.linux_pr_debug_scope.outputs.focused != 'true'" in build
+    assert 'run: cmake --build --preset "${{ matrix.preset }}"' in build
+    assert "steps.debug_build.outcome == 'success' || steps.linux_debug_build.outcome == 'success'" in smoke
+    assert "xvfb-run" in smoke and "GALLIUM_DRIVER: llvmpipe" in smoke
+    assert "steps.linux_debug_build.outcome == 'success'" in focused_test
+    assert "run_focused_linux_debug.py test build/ci/pr-build-impact.json" in focused_test
+    assert "build/ci/linux-focused-tests.tsv" in focused_test
+    assert native.index(impact) < native.index(focused_build) < native.index(smoke) < native.index(focused_test)
+    assert 'run: ctest --preset "${{ matrix.preset }}"' in workflow_step(native, "Test Debug")
+    assert "build/ci/opengl-editor-composition.xml" in workflow_step(native, "Upload test reports")
+    assert "build/ci/linux-focused-tests.tsv" in workflow_step(native, "Upload test reports")
+    assert "build/ci/linux-focused-production.tsv" in workflow_step(native, "Upload test reports")
+    assert preset("testPresets", "ci-linux-debug")["output"]["outputJUnitFile"] == "${sourceDir}/build/ci/ctest.xml"
+
+
+def test_linux_header_evidence_publication_requires_completed_canonical_main_debug():
+    native = workflow_job("test")
+    main = workflow_job("test-main")
+    build = workflow_step(native, "Build Debug")
+    capture = workflow_step(native, "Capture main Linux Debug header evidence")
+    publish = workflow_step(native, "Publish main Linux Debug header evidence")
+    restore = workflow_step(native, "Restore exact Linux Debug header evidence")
+    assert "steps: *native_steps" in main
+    assert "packages: write" in main
+    assert "packages: read" in native and "packages: write" not in native
+    for step in (capture, publish):
+        assert "github.repository == 'horocore/horo-engine'" in step
+        assert "github.ref == 'refs/heads/main'" in step
+        assert "github.event_name == 'push' || github.event_name == 'workflow_dispatch'" in step
+        assert "runner.os == 'Linux' && matrix.preset == 'ci-linux-debug'" in step
+        assert "steps.debug_build.outcome == 'success'" in step
+        assert "continue-on-error: true" in step
+    assert native.index(build) < native.index(capture) < native.index(publish)
+    assert "steps.capture_linux_header_evidence.outcome == 'success'" in publish
+    assert 'scripts/capture_header_dependencies.py -B build/ci --revision "$GITHUB_SHA"' in capture
+    assert re.findall(r"--within-target (\w+)", capture) == preset("buildPresets", "ci-linux-debug")["targets"]
+    assert "--prepare-generated" not in capture
+    for step, operation in ((restore, "restore"), (publish, "save")):
+        assert f"uses: actions/cache/{operation}@caa296126883cff596d87d8935842f9db880ef25" in step
+        assert "path: ${{ runner.temp }}/horo-linux-debug-header-evidence.json" in step
+        assert "key: ${{ steps.linux_header_evidence_key.outputs.key }}" in step
+        assert "restore-keys:" not in step
+
+
+def test_linux_pr_header_profile_audit_is_diagnostic_and_requires_an_exact_hit():
+    native = workflow_job("test")
+    intent = workflow_step(native, "Resolve Linux PR build scope")
+    key = workflow_step(native, "Identify Linux Debug header evidence key")
+    restore = workflow_step(native, "Restore exact Linux Debug header evidence")
+    audit = workflow_step(native, "Audit Linux PR Debug header dependencies")
+    focused = workflow_step(native, "Build focused Linux PR Debug scope")
+    full = workflow_step(native, "Build Debug")
+    assert "github.repository == 'horocore/horo-engine'" in key
+    assert "runner.os == 'Linux' && matrix.preset == 'ci-linux-debug'" in key
+    assert "github.event_name == 'pull_request' && github.base_ref == 'main'" in key
+    assert "steps.linux_pr_debug_scope.outcome != 'success' || steps.linux_pr_debug_scope.outputs.focused != 'true'" in key
+    assert 'revision="$HORO_PR_BASE_SHA"' in key
+    assert "linux-debug-header-evidence-v1-" in key
+    assert '"$RUNNER_ARCH" "$ImageOS" "$ImageVersion" "$revision"' in key
+    for step in (restore, audit):
+        assert "github.event_name == 'pull_request' && steps.linux_header_evidence_key.outcome == 'success'" in step
+        assert "steps.linux_header_evidence_key.outputs.key != ''" in step
+        assert "continue-on-error: true" in step
+    assert "steps.restore_linux_header_evidence.outcome == 'success'" in audit
+    assert "steps.restore_linux_header_evidence.outputs.cache-hit == 'true'" in audit
+    assert "HORO_PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}" in audit
+    assert '--revision "$GITHUB_SHA" --base "$HORO_PR_BASE_SHA" --prepare-generated' in audit
+    assert '--check-profile "$RUNNER_TEMP/horo-linux-debug-header-evidence.json"' in audit
+    assert re.findall(r"--within-target (\w+)", audit) == preset("buildPresets", "ci-linux-debug")["targets"]
+    assert native.index(intent) < native.index(key) < native.index(restore) < native.index(audit) < native.index(focused)
+    assert "GITHUB_OUTPUT" not in audit
+    for extension in ("json", "log"):
+        path = f"build/ci/pr-header-dependency-audit.{extension}"
+        assert path in workflow_step(native, "Upload test reports")
+        assert all(path not in step for step in (intent, focused, full))
+
+
+@pytest.mark.skipif(sys.platform != "linux" or not shutil.which("bash"), reason="Native Linux Bash is required")
+@pytest.mark.parametrize("event, files, missing_base, revision", [
+    ("push", None, False, "f" * 40),
+    ("pull_request", ["include/Horo/Example.HPP"], False, "a" * 40),
+    ("pull_request", ["src/Example.cpp"], False, None),
+    ("pull_request", ["src/Example.cpp", "src/Example.h"], False, None),
+    ("pull_request", None, False, None),
+    ("pull_request", ["src/Example.h"], True, None),
+], ids=("main", "header-pr", "source-pr", "mixed-pr", "missing-plan", "missing-base"))
+def test_linux_header_evidence_key_uses_revision_and_filters_ordinary_inputs(tmp_path, event, files, missing_base, revision):
+    step = workflow_step(workflow_job("test"), "Identify Linux Debug header evidence key")
+    if files is not None:
+        plan = tmp_path / "build/ci/pr-build-impact.json"
+        plan.parent.mkdir(parents=True)
+        plan.write_text(json.dumps({"files": files}), encoding="utf-8")
+    output = tmp_path / "outputs.txt"
+    result = subprocess.run(
+        ["bash", "-eo", "pipefail", "-c", workflow_bash_script(step)], cwd=tmp_path, check=False, capture_output=True,
+        env=dict(os.environ, HORO_QUALIFICATION_PYTHON=sys.executable, GITHUB_SHA="f" * 40, GITHUB_EVENT_NAME=event,
+                 HORO_PR_BASE_SHA="" if missing_base else "a" * 40, RUNNER_ARCH="X64", ImageOS="ubuntu24",
+                 ImageVersion="20261201.1.0", GITHUB_OUTPUT=str(output), GITHUB_STEP_SUMMARY=str(tmp_path / "summary.txt")),
+        timeout=10,
+    )
+    assert result.returncode == (1 if missing_base else 0)
+    if revision:
+        assert output.read_text(encoding="utf-8") == f"key=linux-debug-header-evidence-v1-X64-ubuntu24-20261201.1.0-{revision}\n"
+    else:
+        assert not output.exists()
+
+
+@pytest.mark.skipif(sys.platform != "linux" or not shutil.which("bash"), reason="Native Linux Bash is required")
+@pytest.mark.parametrize("hit, status", [("false", 0), ("true", 2), ("true", 0)], ids=("miss", "rejected", "accepted"))
+def test_linux_header_audit_shell_publishes_only_complete_reports(tmp_path, hit, status):
+    audit = workflow_step(workflow_job("test"), "Audit Linux PR Debug header dependencies")
+    (tmp_path / "build/ci").mkdir(parents=True)
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts/capture_header_dependencies.py").write_text(
+        'printf "%s\\n" "$@" > invoked.txt\n'
+        'printf "%s\\n" "{\\"observed_compile_candidates\\":[\\"test.o\\"]}"\n'
+        'if [[ "$AUDIT_STATUS" != 0 ]]; then echo "profile mismatch" >&2; exit "$AUDIT_STATUS"; fi\n',
+        encoding="utf-8",
+    )
+    result = subprocess.run(
+        ["bash", "-eo", "pipefail", "-c", workflow_bash_script(audit)], cwd=tmp_path, check=False, capture_output=True,
+        env=dict(os.environ, HORO_QUALIFICATION_PYTHON=shutil.which("bash"), GITHUB_SHA="f" * 40,
+                 HORO_PR_BASE_SHA="a" * 40, RUNNER_TEMP=str(tmp_path), HORO_HEADER_EVIDENCE_HIT=hit,
+                 GITHUB_STEP_SUMMARY=str(tmp_path / "summary.txt"), AUDIT_STATUS=str(status)), timeout=10,
+    )
+    assert result.returncode == (1 if status else 0)
+    report = tmp_path / "build/ci/pr-header-dependency-audit.json"
+    log = tmp_path / "build/ci/pr-header-dependency-audit.log"
+    assert report.exists() == (hit == "true" and status == 0)
+    assert not report.with_suffix(".json.pending").exists()
+    if hit == "true":
+        arguments = (tmp_path / "invoked.txt").read_text(encoding="utf-8").splitlines()
+        assert arguments[arguments.index("--base") + 1] == "a" * 40
+        assert arguments[arguments.index("--revision") + 1] == "f" * 40
+        assert arguments[arguments.index("--check-profile") + 1] == str(tmp_path / "horo-linux-debug-header-evidence.json")
+        if status:
+            assert "profile mismatch" in log.read_text(encoding="utf-8")
+        else:
+            assert json.loads(report.read_text(encoding="utf-8"))["observed_compile_candidates"] == ["test.o"]
+    else:
+        assert not (tmp_path / "invoked.txt").exists()
+        assert "exact base evidence is unavailable" in log.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("case", [
+    "audited unit files", "dynamic CMake registration", "missing shader boundary", "shared header", "unknown test file",
+    "production source", "unregistered compiler owner", "multiple owners", "extra native consumer", "unexpected artifact",
+    "snapshot evidence", "unresolved", "missing registrations", "duplicate registrations", "malformed registrations",
+])
+def test_linux_pr_accepts_only_audited_direct_test_objects(tmp_path, case):
+    path = "tests/unit/cli/CliCommandRegistryTests.cpp"
+    progress = "tests/unit/cli/CliProgressLifecycleTests.cpp"
+    suite = "HoroCliCommandRegistryTests"
+    contracts = {path: suite, progress: suite}
+    reference = preset("buildPresets", "ci-linux-debug")["targets"]
+    docs = ["docs/architecture/delivery/build-system.md"]
+    report = {
+        "scope": "focused", "within_target": None, "within_targets": list(reference),
+        "files": [path, progress, *docs], "documentation": docs,
+        "owners": {path: [suite], progress: [suite]},
+        "build_targets": [suite], "executable_consumers": [suite], "executable_artifacts": [f"tests/{suite}"],
+        "loadable_library_consumers": [],
+        "compile_outputs": ["test.cpp.o", "progress.cpp.o"], "reasons": [],
+        "comparison": {"reference_target": "all", "reference_objects": 100, "affected_objects": 20,
+                       "shared_objects": 20, "affected_only_objects": 0},
+    }
+    if case == "dynamic CMake registration":
+        path, suite = "tests/unit/example/AuditedFixtureTests.cpp", "HoroCmakeFixtureTests"
+        contracts = {path: suite}
+        report.update(files=[path, *docs], owners={path: [suite]}, build_targets=[suite],
+                      executable_consumers=[suite], executable_artifacts=[f"tests/{suite}"])
+    elif case == "missing shader boundary":
+        report["within_targets"].pop()
+    elif case in {"shared header", "unknown test file", "production source"}:
+        other_path = {
+            "shared header": "include/Horo/CLI/CliCommandRegistry.h", "unknown test file": "tests/unit/cli/OtherTest.cpp",
+            "production source": "src/cli/CliCommandRegistry.cpp",
+        }[case]
+        report["files"].append(other_path)
+        report["owners"][other_path] = [suite]
+    elif case == "multiple owners":
+        report["owners"][path].append("HoroOtherTests")
+    elif case == "unregistered compiler owner":
+        contracts[path] = "HoroOtherTests"
+    elif case == "extra native consumer":
+        report["executable_consumers"].append("horo-engine")
+    elif case == "unexpected artifact":
+        report["executable_artifacts"] = ["apps/horo-engine"]
+    elif case == "snapshot evidence":
+        report["graph_source"] = "configured-snapshot"
+    elif case == "unresolved":
+        report["scope"] = "full-profile"
+        report["reasons"] = ["compiler dependencies unavailable"]
+        del report["comparison"]
+    plan = tmp_path / "impact.json"
+    registrations = tmp_path / "linux-focused-tests.tsv"
+    output = tmp_path / "github-output"
+    plan.write_text(json.dumps(report), encoding="utf-8")
+    rows = [f"{source}\t{owner}" for source, owner in contracts.items()]
+    if case == "duplicate registrations":
+        rows.append(f"{path}\tHoroOtherTests")
+    elif case == "malformed registrations":
+        rows.append("src/cli/CliCommandRegistry.cpp\tHoroCliCommandRegistryTests")
+    if case != "missing registrations":
+        registrations.write_text("\n".join(rows) + "\n", encoding="utf-8")
+    result = subprocess.run(
+        [sys.executable, str(ROOT / ".github/scripts/select_pr_debug_scope.py"), str(plan), str(registrations), "--linux"],
+        capture_output=True, text=True, env={**os.environ, "GITHUB_OUTPUT": str(output)},
+    )
+    if case in {"missing registrations", "duplicate registrations", "malformed registrations"}:
+        assert result.returncode == 1
+        assert not output.exists()
+        assert "complete Debug preset will run" in result.stdout
+        return
+    assert result.returncode == 0, result.stdout + result.stderr
+    if case in {"audited unit files", "dynamic CMake registration"}:
+        assert output.read_text(encoding="utf-8") == "focused=true\n"
+        assert f"Debug selection is {suite}" in result.stdout
+    else:
+        assert not output.exists()
+        assert "complete preset" in result.stdout
+
+
+@pytest.mark.parametrize("case", [
+    "production", "mixed", "wrong owner", "unregistered source", "header", "unexpected native target",
+    "unexpected artifact", "loadable consumer", "missing production registry", "duplicate production source",
+])
+def test_linux_production_focus_requires_closed_registered_artifact_reach(tmp_path, case):
+    source = "src/editor/core/animation/AnimationGraphDocument.cpp"
+    owner = "HoroEditorAnimationDocument"
+    suite = "HoroAnimationDocumentTests"
+    app = "HoroEditor"
+    inputs = {source: [owner]}
+    executables = {suite: f"tests/{suite}", app: "apps/HoroEditor"}
+    registrations = tmp_path / "linux-focused-tests.tsv"
+    test_source = "tests/unit/cli/CliCommandRegistryTests.cpp"
+    cli_suite = "HoroCliCommandRegistryTests"
+    registrations.write_text(f"{test_source}\t{cli_suite}\n", encoding="utf-8")
+    production = tmp_path / "linux-focused-production.tsv"
+    rows = [f"source\t{owner}\t{source}", f"test\t{owner}\t{suite}\ttests/{suite}",
+            f"build-only\t{owner}\t{app}\tapps/HoroEditor"]
+    if case == "duplicate production source":
+        rows.append(rows[0])
+    if case != "missing production registry":
+        production.write_text("\n".join(rows) + "\n", encoding="utf-8")
+
+    if case == "mixed":
+        inputs[test_source] = [cli_suite]
+        executables[cli_suite] = f"tests/{cli_suite}"
+    elif case == "wrong owner":
+        inputs[source] = ["HoroOtherOwner"]
+    elif case == "unregistered source":
+        inputs["src/editor/core/animation/Unexpected.cpp"] = [owner]
+    elif case == "header":
+        inputs["src/editor/core/animation/Private.h"] = [owner]
+    elif case == "unexpected native target":
+        executables["horo-engine"] = "apps/horo-engine"
+    elif case == "unexpected artifact":
+        executables[app] = "apps/other-editor"
+
+    report = {
+        "scope": "focused", "within_targets": preset("buildPresets", "ci-linux-debug")["targets"],
+        "files": list(inputs), "documentation": [], "owners": inputs,
+        "build_targets": sorted({owner, *executables}), "executable_consumers": sorted(executables),
+        "executable_artifacts": sorted(executables.values()),
+        "loadable_library_consumers": ["FixtureModule"] if case == "loadable consumer" else [],
+        "compile_outputs": ["src/CMakeFiles/HoroEditorAnimationDocument.dir/editor/core/animation/AnimationGraphDocument.cpp.o"],
+        "comparison": {"reference_target": "all", "reference_objects": 100, "affected_objects": 20,
+                       "shared_objects": 20, "affected_only_objects": 0},
+    }
+    plan = tmp_path / "impact.json"
+    output = tmp_path / "github-output"
+    plan.write_text(json.dumps(report), encoding="utf-8")
+    result = subprocess.run(
+        [sys.executable, str(ROOT / ".github/scripts/select_pr_debug_scope.py"), str(plan), str(registrations), "--linux"],
+        capture_output=True, text=True, env={**os.environ, "GITHUB_OUTPUT": str(output)},
+    )
+    if case in {"production", "mixed"}:
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert output.read_text(encoding="utf-8") == "focused=true\n"
+        assert "fixed Linux qualification targets" in result.stdout
+    else:
+        assert result.returncode == int(case == "duplicate production source"), result.stdout + result.stderr
+        assert not output.exists()
+        assert "complete" in result.stdout and "preset" in result.stdout
+
+
+@pytest.mark.skipif(sys.platform != "linux" or not all(shutil.which(tool) for tool in ("cmake", "ninja", "c++")),
+                    reason="requires native Linux CMake, Ninja, and a C++ compiler")
+@pytest.mark.parametrize("selection", ["member", "nonmember", "implicit multi-source"])
+def test_linux_focus_registry_is_generated_from_catch_target_sources(tmp_path, selection):
+    helpers = (ROOT / "tests/cmake").as_posix()
+    (tmp_path / "CMakeLists.txt").write_text(f'''
+cmake_minimum_required(VERSION 3.25)
+project(FocusRegistryFixture LANGUAGES CXX)
+enable_testing()
+add_library(FixtureCatch INTERFACE)
+add_library(Catch2::Catch2WithMain ALIAS FixtureCatch)
+function(catch_discover_tests target)
+    add_test(NAME "${{target}}" COMMAND "${{target}}")
+endfunction()
+include("{helpers}/HoroCiSuites.cmake")
+include("{helpers}/HoroRegisterCatchTest.cmake")
+add_subdirectory(tests)
+horo_generate_linux_focused_test_registry()
+''', encoding="utf-8")
+    directive = {
+        "member": "LINUX_FOCUSED_SOURCES unit/Explicit.cpp",
+        "nonmember": "LINUX_FOCUSED_SOURCES unit/Derived.cpp",
+        "implicit multi-source": "LINUX_FOCUSED",
+    }[selection]
+    tests = tmp_path / "tests"
+    (tests / "unit").mkdir(parents=True)
+    for source in ("Derived.cpp", "Explicit.cpp", "Unregistered.cpp"):
+        (tests / "unit" / source).write_text("int main() { return 0; }\n", encoding="utf-8")
+    (tests / "CMakeLists.txt").write_text(f'''
+add_executable(FixtureDerived unit/Derived.cpp)
+horo_register_catch_test(FixtureDerived LINUX_FOCUSED LABELS headless)
+add_executable(FixtureExplicit unit/Explicit.cpp unit/Unregistered.cpp)
+horo_register_catch_test(FixtureExplicit LABELS headless {directive})
+''', encoding="utf-8")
+    build = tmp_path / "build"
+    result = subprocess.run(["cmake", "-S", str(tmp_path), "-B", str(build), "-G", "Ninja"], capture_output=True, text=True)
+    if selection == "member":
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert (build / "linux-focused-tests.tsv").read_text(encoding="utf-8").splitlines() == [
+            "tests/unit/Derived.cpp\tFixtureDerived", "tests/unit/Explicit.cpp\tFixtureExplicit",
+        ]
+    else:
+        assert result.returncode != 0
+        diagnostic = "does not compile unit/Derived.cpp" if selection == "nonmember" else "requires an explicit source list"
+        assert diagnostic in " ".join(result.stderr.split())
+
+
+@pytest.mark.skipif(sys.platform != "linux" or not all(shutil.which(tool) for tool in ("cmake", "ninja", "c++")),
+                    reason="requires native Linux CMake, Ninja, and a C++ compiler")
+@pytest.mark.parametrize("production_source", ["Feature.cpp", "Other.cpp"])
+def test_linux_production_registry_emits_actual_cmake_artifacts(tmp_path, production_source):
+    helpers = (ROOT / "tests/cmake").as_posix()
+    (tmp_path / "CMakeLists.txt").write_text(f'''
+cmake_minimum_required(VERSION 3.25)
+project(ProductionRegistryFixture LANGUAGES CXX)
+include("{helpers}/HoroCiSuites.cmake")
+add_subdirectory(src)
+add_executable(FixtureHost Main.cpp)
+add_executable(FixtureSuite Main.cpp)
+set_target_properties(FixtureHost PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${{CMAKE_BINARY_DIR}}/host" OUTPUT_NAME editor)
+set_target_properties(FixtureSuite PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${{CMAKE_BINARY_DIR}}/checks")
+horo_register_linux_focused_production(FixtureFeature SOURCES {production_source} TESTS FixtureSuite BUILD_ONLY FixtureHost)
+horo_generate_linux_focused_test_registry()
+''', encoding="utf-8")
+    (tmp_path / "Main.cpp").write_text("int main() { return 0; }\n", encoding="utf-8")
+    source = tmp_path / "src"
+    source.mkdir()
+    (source / "Feature.cpp").write_text("void feature() {}\n", encoding="utf-8")
+    (source / "CMakeLists.txt").write_text("add_library(FixtureFeature STATIC Feature.cpp)\n", encoding="utf-8")
+    build = tmp_path / "build"
+    result = subprocess.run(["cmake", "-S", str(tmp_path), "-B", str(build), "-G", "Ninja"], capture_output=True, text=True)
+    if production_source == "Feature.cpp":
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert (build / "linux-focused-production.tsv").read_text(encoding="utf-8").splitlines() == [
+            "source\tFixtureFeature\tsrc/Feature.cpp", "test\tFixtureFeature\tFixtureSuite\tchecks/FixtureSuite",
+            "build-only\tFixtureFeature\tFixtureHost\thost/editor",
+        ]
+    else:
+        assert result.returncode != 0
+        assert "does not compile Other.cpp" in " ".join(result.stderr.split())
+
+
+@pytest.mark.parametrize("missing", [None, "HoroEditorClusteredLightingShaderCookContract", "HoroCliCommandRegistryTests"])
+def test_linux_focused_ctest_requires_runnable_suites_and_named_baseline(monkeypatch, tmp_path, missing):
+    monkeypatch.syspath_prepend(str(ROOT / ".github/scripts"))
+    runner = importlib.import_module("run_focused_linux_debug")
+    assert {"HoroEditorViewportOpenGLSmoke", "HoroEditorUiPaintShaderCook", "HoroEditorClusteredLightingShaderCook"} <= set(
+        runner.BASELINE_TARGETS)
+    assert {"HoroEditorUiPaintShaderCookContract", "HoroEditorClusteredLightingShaderCookContract"} <= set(runner.BASELINE_TESTS)
+    assert {"HoroCliProductionOutputContract", "HoroCliMcpStdioContract", "HoroExtensionAbiCConsumer",
+            "HoroReferenceExtensionExamplesTest"} <= set(runner.BASELINE_TESTS)
+    suite = "HoroCliCommandRegistryTests"
+    direct_case = f"{suite}::admits an executable route"
+    executable = str(tmp_path / "tests" / suite)
+    disabled = [{"name": "DISABLED", "value": True}]
+    records = [
+        {"name": name, "command": ["cmake", "-P", "wrapper.cmake"], "properties": disabled if missing == name else []}
+        for name in runner.BASELINE_TESTS
+    ]
+    records.extend([
+        {"name": direct_case, "command": [executable] if missing != suite else []},
+        {"name": f"{suite}::disabled", "command": [executable], "properties": disabled},
+        {"name": direct_case, "command": ["other-executable"]},
+    ])
+    inventory = {"kind": "ctestInfo", "tests": records}
+    executables = {suite: runner.LinuxExecutable(f"tests/{suite}", run_tests=True),
+                   "HoroEditor": runner.LinuxExecutable("apps/HoroEditor", run_tests=False)}
+    if missing:
+        with pytest.raises(ValueError, match=missing):
+            runner.ctest_indices(inventory, executables, tmp_path)
+    else:
+        expected = list(range(1, len(runner.BASELINE_TESTS) + 2))
+        assert runner.ctest_indices(inventory, executables, tmp_path) == expected
+        inventory["tests"].append({"name": "Editor direct check", "command": [str(tmp_path / "apps/HoroEditor")]})
+        assert runner.ctest_indices(inventory, executables, tmp_path) == [*expected, len(inventory["tests"])]
 
 
 def test_windows_multiview_consumer_shares_build_and_execution_closure() -> None:

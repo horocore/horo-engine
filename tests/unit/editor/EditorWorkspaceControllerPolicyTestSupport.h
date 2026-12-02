@@ -3,6 +3,7 @@
 #include "Horo/Assets/MeshEditorPayload.h"
 #include "Horo/Foundation/Platform.h"
 #include "Horo/Runtime/Scene/RuntimeScene.h"
+#include "editor/project_model/EditorViewportRevision.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
 

@@ -1,5 +1,6 @@
 #include "AiTestSupport.h"
 #include "Horo/AI/AIIdentity.h"
+#include "Horo/AI/DecisionIdentity.h"
 
 #include <algorithm>
 #include <array>
@@ -15,6 +16,9 @@ namespace Horo::AI {
     namespace {
         using TestSupport::ExpectError;
         using TestSupport::MakeIdentity;
+
+        static_assert(std::is_same_v<DecisionNodeId, AiStableIdentity<DecisionNodeIdentityTag>>);
+        static_assert(DecisionAssetType(DecisionPlanKind::Utility) == "core.utility");
 
         [[nodiscard]] AiRuntimeIncarnation MakeIncarnation(const std::uint64_t value) {
             const auto incarnation = AiRuntimeIncarnation::Create(value);

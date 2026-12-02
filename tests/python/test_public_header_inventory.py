@@ -89,6 +89,63 @@ def _configure_inventory(source, build, generator, *, check=True):
     )
 
 
+@pytest.mark.skipif(
+    any(not shutil.which(tool) for tool in ("cmake", "git", "ninja")), reason="CMake, Git and Ninja are required"
+)
+def test_staged_header_provenance_preserves_exact_source_paths(tmp_path):
+    module = Path(__file__).resolve().parents[2] / "cmake/HoroTargetBoundaries.cmake"
+    source, build = tmp_path / "source tree", tmp_path / "build tree"
+    first, second = "src/first/Same.h", "src/second component/Same.h"
+    late = "app/Same.h"
+    untracked = "src/Untracked.h"
+    for path in (source / first, source / second, source / late, source / untracked, tmp_path / "External.h"):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("#pragma once\n", encoding="utf-8")
+    subprocess.run(["git", "init", "-q"], cwd=source, check=True, capture_output=True, timeout=30)
+    subprocess.run(["git", "add", "--", first, second, late], cwd=source, check=True, capture_output=True, timeout=30)
+    (source / "app/CMakeLists.txt").write_text(
+        f'horo_forward_build_header("${{PROJECT_SOURCE_DIR}}/{late}" "${{CMAKE_BINARY_DIR}}/stage/c/Same.h")\n',
+        encoding="utf-8",
+    )
+    (source / "CMakeLists.txt").write_text(
+        "cmake_minimum_required(VERSION 3.25)\n"
+        "project(HeaderProvenance NONE)\n"
+        "set(CMAKE_INSTALL_LIBDIR lib)\n"
+        f'include("{module.as_posix()}")\n'
+        f'horo_forward_build_header("${{PROJECT_SOURCE_DIR}}/{second}" "stage/b/Same.h")\n'
+        f'horo_forward_build_header("${{PROJECT_SOURCE_DIR}}/{first}" "stage/a/Same.h")\n'
+        f'horo_forward_build_header("${{PROJECT_SOURCE_DIR}}/{first}" "stage/a/Same.h")\n'
+        f'horo_forward_build_header("${{PROJECT_SOURCE_DIR}}/{untracked}" "stage/Untracked.h")\n'
+        'horo_forward_build_header("${PROJECT_SOURCE_DIR}/../External.h" "stage/External.h")\n'
+        f'horo_forward_build_header("${{PROJECT_SOURCE_DIR}}/{first}" "stage/Ambiguous.h")\n'
+        f'horo_forward_build_header("${{PROJECT_SOURCE_DIR}}/{untracked}" "stage/Ambiguous.h")\n'
+        "horo_write_forwarded_header_inventory()\n"
+        "add_subdirectory(app)\n",
+        encoding="utf-8",
+    )
+    _configure_inventory(source, build, "Ninja")
+
+    inventory = build / "target-includes"
+    provenance = inventory / "header-provenance.tsv"
+    assert provenance.read_bytes().decode("utf-8") == (
+        f"stage/a/Same.h\t{first}\tforward\n"
+        f"stage/b/Same.h\t{second}\tforward\n"
+        f"stage/c/Same.h\t{late}\tforward\n"
+    )
+    assert (inventory / "forwarded-headers.txt").read_text(encoding="utf-8").splitlines() == sorted(
+        (first, second, untracked)
+    )
+    for output, origin in (("a/Same.h", first), ("b/Same.h", second), ("Untracked.h", untracked)):
+        assert (build / "stage" / output).read_text(encoding="utf-8") == (
+            f'#pragma once\n#include "{(source / origin).as_posix()}"\n'
+        )
+    assert (build / "stage/External.h").is_file()
+    assert (build / "stage/Ambiguous.h").is_file()
+    published_at = provenance.stat().st_mtime_ns
+    _configure_inventory(source, build, "Ninja")
+    assert provenance.stat().st_mtime_ns == published_at
+
+
 def _build_inventory(build, *targets, check=True):
     return subprocess.run(
         ["ninja", "-C", str(build), "-j1", *targets],

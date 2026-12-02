@@ -8,6 +8,7 @@
 #include "Horo/Editor/WorkspacePanelContext.h"
 #include "Horo/Scene/SceneSourceModel.h"
 #include "ViewportPanelRenderSupport.h"
+#include "editor/core/workspace/ColliderViewportRequest.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/panels/viewport/ViewportPanel.h"
@@ -148,11 +149,14 @@ namespace {
             io.AddMousePosEvent(230, 148);
             io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
             Draw();
+            CHECK_FALSE(command.colliderPayload);
             io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
             Draw();
+            CHECK_FALSE(command.colliderPayload);
             io.AddMousePosEvent(250, 148);
             Draw();
             CHECK(command.command == EditorWorkspaceViewCommand::None);
+            CHECK_FALSE(command.colliderPayload);
             CHECK(port->Snapshot().Value().revision == source.revision);
         }
 
@@ -220,8 +224,10 @@ TEST_CASE("Collider gestures pass through the real viewport in logical pixels an
     fixture.Draw();
     if (scenario == ColliderViewportScenario::Normal || scenario == ColliderViewportScenario::HighDpi)
         fixture.CheckCommit();
-    else
+    else {
         CHECK(fixture.command.command == EditorWorkspaceViewCommand::None);
+        CHECK_FALSE(fixture.command.colliderPayload);
+    }
     if (scenario == ColliderViewportScenario::Unavailable)
         CHECK(fixture.router.IsContextActive(fixture.workspace));
     CHECK(fixture.renderer.requestedExtent.width == static_cast<std::uint32_t>(400 * dpi));

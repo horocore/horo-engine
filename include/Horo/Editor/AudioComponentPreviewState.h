@@ -1,13 +1,14 @@
 #pragma once
 
 /** @file AudioComponentPreviewState.h
- * @brief Detached scene audio preview status and output switch intent.
+ * @brief Detached scene audio preview status and output switch receipts.
  */
 
 #include "Horo/Assets/AssetId.h"
 #include "Horo/Audio/AudioDeviceDiscovery.h"
 #include "Horo/Audio/AudioDeviceTiming.h"
 #include "Horo/Audio/AudioFrontend.h"
+#include "Horo/Editor/AudioComponentPreviewOutputSwitch.h"
 #include "Horo/Foundation/ErrorCode.h"
 
 #include <cstdint>
@@ -23,19 +24,6 @@ namespace Horo::Editor {
         extern const ErrorCodeDescriptor Stale;
         extern const ErrorCodeDescriptor UnsupportedSwitch;
     }  // namespace AudioComponentPreviewErrors
-
-    /** @brief Caller-selected policy for playback on a replacement output. */
-    enum class AudioComponentPreviewSwitchPolicy : std::uint8_t {
-        Restart,
-        Preserve
-    };
-
-    /** @brief Explicit intent against the exact active output, resolved in a fresh catalog for its backend. */
-    struct AudioComponentPreviewOutputSwitch final {
-        Audio::AudioDeviceEpoch source;
-        Audio::AudioDefaultDeviceRole targetRole{Audio::AudioDefaultDeviceRole::Multimedia};
-        AudioComponentPreviewSwitchPolicy policy{AudioComponentPreviewSwitchPolicy::Preserve};
-    };
 
     /** @brief One accepted switch's observable disposition. */
     enum class AudioComponentPreviewSwitchStatus : std::uint8_t {

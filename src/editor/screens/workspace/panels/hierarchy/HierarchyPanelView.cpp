@@ -7,12 +7,12 @@
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "editor/core/prefab/hierarchy/PrefabHierarchyProjection.h"
+#include "editor/screens/workspace/assets/AssetSceneDrop.h"
 #include "editor/screens/workspace/panels/hierarchy/HierarchyRowLayout.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <cstring>
 #include <format>
 #include <optional>
 #include <string_view>
@@ -268,15 +268,11 @@ namespace Horo::Editor {
             return true;
         }
 
-        [[nodiscard]] std::optional<AssetSceneDragPayload> ReadAssetPayload(const ImGuiPayload *payload) {
-            if (payload == nullptr || !payload->IsDataType(AssetSceneDragPayloadType) || payload->Data == nullptr ||
-                payload->DataSize != sizeof(AssetSceneDragPayload))
+        /** @brief Admits ImGui's typed drag before sharing the portable byte decoder. */
+        [[nodiscard]] std::optional<AssetSceneDragPayload> ReadAssetPayload(const ImGuiPayload *payload) noexcept {
+            if (payload == nullptr || !payload->IsDataType(AssetSceneDragPayloadType))
                 return std::nullopt;
-            AssetSceneDragPayload result;
-            std::memcpy(&result, payload->Data, sizeof(result));
-            if (result.assetId.back() != '\0' || result.assetType.back() != '\0')
-                return std::nullopt;
-            return result;
+            return DecodeAssetSceneDragPayload(payload->Data, static_cast<std::size_t>(payload->DataSize));
         }
 
         struct AssetDropRequest {

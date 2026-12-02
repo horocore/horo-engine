@@ -1,5 +1,6 @@
 #pragma once
 /** @file PCGGraphDocumentService.h @brief Workspace-owned graph sessions, source publication and shared recovery lifecycle. */
+#include "Horo/Assets/AssetSourceTypes.h"
 #include "Horo/Editor/DocumentRecoveryRecord.h"
 #include "Horo/Editor/PCGDocumentTypes.h"
 

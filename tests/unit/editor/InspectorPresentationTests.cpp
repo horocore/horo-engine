@@ -3,8 +3,10 @@
 #include "Horo/Editor/EditorSettingsService.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "Horo/Foundation/DataBus.h"
+#include "Horo/Gameplay/BehaviorDescriptor.h"
 #include "NavigationDefinitionTestSupport.h"
 #include "editor/core/project_model/SceneObjectPresentation.h"
+#include "editor/screens/workspace/panels/inspector/component_fields/InspectorBehaviorCard.h"
 #include "editor/screens/workspace/panels/inspector/component_fields/InspectorComponentWidgets.h"
 #include "editor/screens/workspace/panels/inspector/navigation/NavigationInspectorView.h"
 #include "editor_ui/HeadlessImGuiFixture.h"
@@ -14,6 +16,7 @@
 #include <imgui_internal.h>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -130,6 +133,34 @@ TEST_CASE("Detached Audio preview controls emit only admitted Start and Stop ges
     frame.Activate("workspace.inspector.audio.stop");
     frame.Draw(draw);
     CHECK(action == Widgets::AudioPreviewAction::Stop);
+}
+
+TEST_CASE("Detached Behavior card leaves contributed fields to their presenter", "[editor][inspector][behavior][presentation]") {
+    Frame frame;
+    const Gameplay::BehaviorComponent attached{
+        .typeId = Gameplay::BehaviorTypeId::Parse("game.fixture.behavior").Value(),
+        .fields = {{"native_field", std::string{"native value"}}, {"contributed_field", std::string{"contributed value"}}}};
+    const Gameplay::BehaviorDescriptor descriptor{.displayName = "Fixture behavior"};
+    const std::array<const char *, 2> enabledLabels{"Off", "On"};
+    const std::array<std::string, 1> contributedFields{"contributed_field"};
+    const std::array<std::string, 2> allFields{"native_field", "contributed_field"};
+
+    const auto draw = [&](const std::span<const std::string> customFields) {
+        frame.Draw([&](const EditorGuiContext &context) {
+            const auto result = InspectorPanelDetail::DrawBehaviorCard(attached, &descriptor, enabledLabels, context, customFields);
+            CHECK(result.edited == attached);
+            CHECK_FALSE(result.committed);
+            CHECK_FALSE(result.removeRequested);
+        });
+        return ImGui::GetDrawData()->TotalVtxCount;
+    };
+
+    draw({});
+    const int bothRows = draw({});
+    const int nativeRow = draw(contributedFields);
+    const int noRows = draw(allFields);
+    CHECK(bothRows > nativeRow);
+    CHECK(nativeRow > noRows);
 }
 
 TEST_CASE("Detached Navigation Apply returns exact selection and only staged values", "[editor][navigation][inspector][presentation]") {

@@ -4,6 +4,7 @@
 
 #include "editor/screens/workspace/ai/queries/EnvironmentQueryWorkspaceDocument.h"
 #include "../AuthoredAiSourceInventory.h"
+#include "EnvironmentQueryChannelChoice.h"
 #include "EnvironmentQueryWorkspaceSource.h"
 #include "EnvironmentQueryWorkspaceState.h"
 #include "Horo/AI/AIErrors.h"
@@ -25,7 +26,9 @@
 #include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
 #include "editor/gameplay/EditorPlaySessionController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/commands/WorkspaceAiAuthoringRequests.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/gameplay/PlayWorkspaceInspection.h"
 #include "editor/screens/workspace/EditorWorkspaceView.h"
 #include "preview/EnvironmentQueryPreviewNavigation.h"
 #include "preview/EnvironmentQueryPreviewPhysics.h"
@@ -369,8 +372,8 @@ namespace Horo::Editor {
             const auto label = [&](std::string_view value, const auto &color) {
                 Ui::WrappedText(ImGui::GetContentRegionAvail().x, value, color, fonts);
             };
-            const auto &live = viewModel.playQueryInspection;
-            if (viewModel.playQueryDocument != document.identity.instance || document.dirty || document.conflict) {
+            const auto &live = viewModel.PlayInspection().queryInspection;
+            if (viewModel.PlayInspection().queryDocument != document.identity.instance || document.dirty || document.conflict) {
                 label(text("workspace.environment_query.live_select"), Theme::Muted());
                 return;
             }
@@ -569,7 +572,7 @@ namespace Horo::Editor {
     bool EditorWorkspaceController::IsEnvironmentQueryPreviewCurrent(const EnvironmentQueryPreviewScene &pin,
                                                                      const std::optional<Runtime::RuntimeSceneView> &current) const {
         const auto &selection = m_selection.Current();
-        return !m_playSession->IsActive() && !m_viewModel->worldDocument && current && current->IsCurrent() &&
+        return !m_playSession->IsActive() && !m_viewModel->HasWorldDocument() && current && current->IsCurrent() &&
                current->RuntimeId() == pin.runtime && current->StructuralRevision() == pin.structure &&
                current->DefinitionRevision() == m_activeRuntimeRevision &&
                current->DefinitionRevision().value == SceneState().document.State().value &&
@@ -761,7 +764,8 @@ namespace Horo::Editor {
     }
 
     void EditorWorkspaceController::RefreshLiveEnvironmentQueryPreview(const std::optional<Runtime::EntityRef> owner) {
-        m_viewModel->playQueryDocument = {};
+        auto &inspection = m_viewModel->PlayInspection();
+        inspection.queryDocument = {};
         std::optional<EditorPlayQueryInspectionSelection> selection;
         if (owner && m_playSession->AuthoringRevision() == SceneState().document.Revision() &&
             m_viewModel->playViewSource != EditorPlayViewSource::MountedWorld &&
@@ -779,14 +783,14 @@ namespace Horo::Editor {
                     m_environmentQuery->playDigest = m_playSession->ResolveQueryInspectionSource(*found->query);
                 }
                 if (m_environmentQuery->playDigest) {
-                    m_viewModel->playQueryDocument = found->identity.instance;
+                    inspection.queryDocument = found->identity.instance;
                     selection.emplace(*owner, found->query->Id(), *m_environmentQuery->playDigest);
                 }
             }
         } else {
             m_environmentQuery->playDigestRuntime = {};
         }
-        m_viewModel->playQueryInspection = m_playSession->InspectQuery(selection);
+        inspection.queryInspection = m_playSession->InspectQuery(selection);
     }
 
     /** @copydoc EditorWorkspaceController::UpdateEnvironmentQueryPreview */
@@ -963,10 +967,11 @@ namespace Horo::Editor {
              .conflict = opened->conflict,
              .hasDiagnostic = opened->diagnostic.has_value()});
         if (authoring.edit)
-            outCommand = {.command = EditorWorkspaceViewCommand::EditEnvironmentQuery, .environmentQueryEdit = std::move(authoring.edit)};
+            outCommand = {.command = EditorWorkspaceViewCommand::EditEnvironmentQuery,
+                          .ai = WorkspaceAiAuthoringRequests{.environmentQueryEdit = std::move(authoring.edit)}};
         if (authoring.skipPreview)
             return true;
-        const bool liveSource = viewModel.playQueryDocument == opened->identity.instance && !opened->dirty && !opened->conflict;
+        const bool liveSource = viewModel.PlayInspection().queryDocument == opened->identity.instance && !opened->dirty && !opened->conflict;
         label(text(DescriptorLabel(liveSource ? QueryDescriptorAvailability::Validated : opened->descriptors)), Theme::Muted());
         for (const auto &stage : query.Stages()) {
             const auto stageType = text(StageLabel(stage.kind));
@@ -994,7 +999,7 @@ namespace Horo::Editor {
         using enum EnvironmentQueryPreviewStatus;
         const auto &preview = opened->preview;
         const bool running = preview.status == Running;
-        const bool sceneAvailable = !viewModel.worldDocument && viewModel.primarySelection && viewModel.documentRevision.value != 0 &&
+        const bool sceneAvailable = !viewModel.HasWorldDocument() && viewModel.primarySelection && viewModel.documentRevision.value != 0 &&
                                     (viewModel.playState == EditorPlayState::Idle || viewModel.playState == EditorPlayState::Failed);
         const bool needsTarget = opened->settings && NeedsPreviewTarget(*opened->settings);
         const auto target = needsTarget && viewModel.primarySelection

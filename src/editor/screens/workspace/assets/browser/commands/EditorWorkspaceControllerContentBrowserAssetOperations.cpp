@@ -11,6 +11,7 @@
 #include "editor/menu/EditorMenuPlatform.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/assets/browser/ContentBrowserWorkspacePresentation.h"
 #include "editor/screens/workspace/ai/AiAssetCreationRequests.h"
 #include "editor/screens/workspace/ai/queries/EnvironmentQueryCreationRequest.h"
 #include "editor/screens/workspace/assets/browser/EditorWorkspaceControllerContentBrowserInternal.h"
@@ -40,7 +41,7 @@ namespace Horo::Editor {
             m_viewModel->contentBrowserOperationError = "workspace.content_browser.operation.unavailable";
             return std::nullopt;
         }
-        const std::filesystem::path root = NormalizeAbsolute(WorkspaceNativePath(m_viewModel->contentBrowser.absoluteRootPath));
+        const std::filesystem::path root = NormalizeAbsolute(WorkspaceNativePath(m_viewModel->ContentBrowser().directory.absoluteRootPath));
         const std::filesystem::path source = NormalizeAbsolute(absoluteSource);
         const std::filesystem::path destinationDirectory = NormalizeAbsolute(absoluteDestinationDirectory);
         std::error_code error;
@@ -177,7 +178,8 @@ namespace Horo::Editor {
                 *m_collisionInventory = {};
             if (m_collisionSettings)
                 static_cast<void>(m_collisionSettings->ObserveInventory({}));
-            RebuildContentBrowserProjection(ProjectRoot(), WorkspaceNativePath(m_viewModel->contentBrowser.absoluteCurrentPath));
+            const auto directory = WorkspaceNativePath(m_viewModel->ContentBrowser().directory.absoluteCurrentPath);
+            RebuildContentBrowserProjection(ProjectRoot(), directory);
         }
         if (outcome.HasValue())
             return true;
@@ -269,7 +271,7 @@ namespace Horo::Editor {
         }
         m_assetRegistry = rebuiltSnapshot;
         m_viewModel->assetRegistryRevision = m_assetRegistry.Revision();
-        RebuildContentBrowserProjection(projectRoot, WorkspaceNativePath(m_viewModel->contentBrowser.absoluteCurrentPath));
+        RebuildContentBrowserProjection(projectRoot, WorkspaceNativePath(m_viewModel->ContentBrowser().directory.absoluteCurrentPath));
         return true;
     }
 
@@ -353,12 +355,12 @@ namespace Horo::Editor {
         }
         m_assetRegistry = rebuiltSnapshot;
         m_viewModel->assetRegistryRevision = m_assetRegistry.Revision();
-        RebuildContentBrowserProjection(projectRoot, WorkspaceNativePath(m_viewModel->contentBrowser.absoluteCurrentPath));
+        RebuildContentBrowserProjection(projectRoot, WorkspaceNativePath(m_viewModel->ContentBrowser().directory.absoluteCurrentPath));
         return true;
     }
 
     void EditorWorkspaceController::ClearContentBrowserClipboard() noexcept {
-        m_viewModel->contentBrowserClipboard = {};
+        m_viewModel->ContentBrowser().clipboard = {};
     }
 
     void EditorWorkspaceController::SetContentBrowserRollbackError(const bool rollbackComplete, const std::string_view failureKey) {
@@ -373,7 +375,7 @@ namespace Horo::Editor {
             return;
         }
         const std::filesystem::path target = NormalizeAbsolute(absolutePath);
-        if (!IsDirectContentBrowserEntry(m_viewModel->contentBrowser, target)) {
+        if (!IsDirectContentBrowserEntry(m_viewModel->ContentBrowser().directory, target)) {
             m_viewModel->contentBrowserOperationError = "workspace.content_browser.operation.invalid_target";
             return;
         }
@@ -409,14 +411,15 @@ namespace Horo::Editor {
             }
             m_assetRegistry = m_mutableAssetRegistry->Snapshot();
             m_viewModel->assetRegistryRevision = m_assetRegistry.Revision();
-            RebuildContentBrowserProjection(ProjectRoot(), WorkspaceNativePath(m_viewModel->contentBrowser.absoluteCurrentPath));
+            const auto directory = WorkspaceNativePath(m_viewModel->ContentBrowser().directory.absoluteCurrentPath);
+            RebuildContentBrowserProjection(ProjectRoot(), directory);
         }
     }
 
     void EditorWorkspaceController::RevealContentBrowserEntry(const std::filesystem::path &absolutePath) {
         m_viewModel->contentBrowserOperationError.clear();
         const std::filesystem::path target = NormalizeAbsolute(absolutePath);
-        const std::filesystem::path root = NormalizeAbsolute(WorkspaceNativePath(m_viewModel->contentBrowser.absoluteRootPath));
+        const std::filesystem::path root = NormalizeAbsolute(WorkspaceNativePath(m_viewModel->ContentBrowser().directory.absoluteRootPath));
         std::error_code error;
         if (const auto status = std::filesystem::symlink_status(target, error);
             error || std::filesystem::is_symlink(status) ||

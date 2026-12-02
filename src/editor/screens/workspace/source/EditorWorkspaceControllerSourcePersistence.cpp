@@ -7,6 +7,7 @@
 #include "SourceTabProjection.h"
 #include "SourceWorkspacePresentation.h"
 #include "Horo/Editor/DocumentRecoveryService.h"
+#include "Horo/Editor/BlackboardReferenceEdit.h"
 #include "Horo/Editor/BlackboardSchemaDocument.h"
 #include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/Editor/SequenceDocument.h"

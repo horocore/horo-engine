@@ -4,7 +4,7 @@
 
 #include "DecisionGraphLayoutTypes.h"
 #include "Horo/Assets/AssetId.h"
-#include "Horo/Assets/AssetSourceTypes.h"
+#include "Horo/Assets/AssetSourceIdentity.h"
 #include "Horo/Foundation/Result.h"
 
 #include <filesystem>

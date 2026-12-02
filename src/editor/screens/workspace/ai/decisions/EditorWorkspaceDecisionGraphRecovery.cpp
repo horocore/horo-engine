@@ -1,5 +1,7 @@
 #include "DecisionGraphDocumentFence.h"
+#include "EditorWorkspaceDecisionAuthoringState.h"
 #include "Horo/AI/DecisionPlanCodec.h"
+#include "Horo/Application/DecisionCookErrors.h"
 #include "Horo/Assets/AssetCookInputSnapshot.h"
 #include "Horo/Assets/AssetRegistry.h"
 
@@ -235,7 +237,8 @@ namespace Horo::Editor {
             if (draft.acceptedRecovery == work.acceptedCheckpoint)
                 draft.acceptedRecovery.reset();
         };
-        if (const auto draft = m_decisionGraphDrafts.find(work.instance); draft != m_decisionGraphDrafts.end()) {
+        auto &drafts = m_decisionAuthoring->drafts;
+        if (const auto draft = drafts.find(work.instance); draft != drafts.end()) {
             acknowledge(draft->second);
             return;
         }
@@ -293,8 +296,9 @@ namespace Horo::Editor {
         const auto document = std::ranges::find_if(documents, [instance](const auto &entry) {
             return entry.identity.instance == instance;
         });
-        const auto draft = m_decisionGraphDrafts.find(instance);
-        if (document == documents.end() || !document->dirty || document->recovery || draft == m_decisionGraphDrafts.end() ||
+        auto &drafts = m_decisionAuthoring->drafts;
+        const auto draft = drafts.find(instance);
+        if (document == documents.end() || !document->dirty || document->recovery || draft == drafts.end() ||
             draft->second.recoveryRevision >= document->revision || HasPendingBlackboardReferenceEdit(instance))
             return;
         const auto capture = CaptureDecisionRecovery(*document, m_workspaceSession, draft->second.acceptedBytes,
@@ -320,9 +324,10 @@ namespace Horo::Editor {
         m_aiRecoverySeconds = 0;
         if (m_aiAutosaveDiscarded || !m_mutations || !m_durableFiles || !m_workspaceSession.IsValid())
             return;
+        auto &drafts = m_decisionAuthoring->drafts;
         for (auto &document : m_viewModel->decisionGraphDocuments) {
-            const auto draft = m_decisionGraphDrafts.find(document.identity.instance);
-            if (draft == m_decisionGraphDrafts.end() || HasPendingBlackboardReferenceEdit(document.identity.instance))
+            const auto draft = drafts.find(document.identity.instance);
+            if (draft == drafts.end() || HasPendingBlackboardReferenceEdit(document.identity.instance))
                 continue;
             const auto result =
                 document.dirty ? WriteDecisionRecovery(document, draft->second) : DiscardOwnedDecisionRecovery(document, draft->second);
@@ -335,9 +340,10 @@ namespace Horo::Editor {
 
     Result<void> EditorWorkspaceController::DiscardAiDocumentAutosaves() {
         JoinAiDocumentRecovery();
+        auto &drafts = m_decisionAuthoring->drafts;
         for (const auto &document : m_viewModel->decisionGraphDocuments) {
-            const auto draft = m_decisionGraphDrafts.find(document.identity.instance);
-            if (draft != m_decisionGraphDrafts.end()) {
+            const auto draft = drafts.find(document.identity.instance);
+            if (draft != drafts.end()) {
                 if (auto cleared = DiscardOwnedDecisionRecovery(document, draft->second); cleared.HasError())
                     return cleared;
             }
@@ -400,12 +406,13 @@ namespace Horo::Editor {
             return;
         try {
             JoinAiDocumentRecovery(fence.instance);
-            const auto draft = m_decisionGraphDrafts.find(fence.instance);
+            auto &drafts = m_decisionAuthoring->drafts;
+            const auto draft = drafts.find(fence.instance);
             DocumentRecoveryService recovery(ProjectRoot(), *m_mutations, *m_durableFiles, RecoveryLimits);
             const auto result = [&]() -> Result<void> {
                 if (action == DecisionRecoveryAction::Discard)
                     return recovery.Discard(*document->recovery);
-                if (draft == m_decisionGraphDrafts.end() || HasPendingBlackboardReferenceEdit(fence.instance))
+                if (draft == drafts.end() || HasPendingBlackboardReferenceEdit(fence.instance))
                     return Result<void>::Failure(MakeError(Application::DecisionCookErrors::Stale));
                 return RestoreDecisionRecovery(*document, draft->second);
             }();

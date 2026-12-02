@@ -5,27 +5,17 @@
  * @brief Content Browser payloads and asset drop policy.
  */
 
-#include "Horo/Assets/AssetId.h"
-#include "Horo/Math/SceneMath.h"
 #include "Horo/Scene/SceneObjectId.h"
-#include "editor/core/document/EditorDocumentRevision.h"
+#include "editor/screens/workspace/assets/AssetSceneDropRequest.h"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
-#include <string>
 #include <string_view>
 
 namespace Horo::Editor {
     inline constexpr char AssetSceneDragPayloadType[] = "HORO_ASSET_REFERENCE";
-
-    /** @brief Exact workspace opening and scene state at drag start; never reconstructed from the drop target. */
-    struct AssetSceneDropFence final {
-        Assets::AssetId session;
-        DocumentRevision revision;
-        std::uint64_t replacementEpoch{};
-        [[nodiscard]] bool operator==(const AssetSceneDropFence &) const noexcept = default;
-    };
 
     /** @brief Bounded stable reference copied into the process-local ImGui drag payload. */
     struct AssetSceneDragPayload {
@@ -34,14 +24,6 @@ namespace Horo::Editor {
         std::array<char, 1024> absolutePath{};
         bool registered{};
         AssetSceneDropFence fence;
-    };
-
-    /** @brief Destination semantics shared by viewport and hierarchy adapters. */
-    enum class AssetSceneDropTarget : std::uint8_t {
-        Viewport,
-        HierarchyRoot,
-        HierarchyChild,
-        HierarchySibling,
     };
 
     /** @brief Visual row zone selected while an asset is dragged over one hierarchy object. */
@@ -56,21 +38,6 @@ namespace Horo::Editor {
         std::optional<SceneSource::SceneObjectId> parent;
         AssetSceneDropTarget target{AssetSceneDropTarget::HierarchyChild};
         HierarchyAssetDropZone zone{HierarchyAssetDropZone::Child};
-    };
-
-    /** @brief Controller command payload produced by one accepted asset drop. */
-    struct AssetSceneDropRequest {
-        std::string assetId;
-        std::string assetType;
-        std::string absoluteAssetPath; /**< Canonical source path copied from the drag payload. */
-        std::optional<SceneSource::SceneObjectId> parent;
-        AssetSceneDropTarget target{AssetSceneDropTarget::HierarchyRoot};
-        float normalizedX{0.5F};
-        float normalizedY{0.5F};
-        float aspect{1.0F};
-        Math::ClipDepthRange depthRange{Math::ClipDepthRange::NegativeOneToOne};
-        DocumentRevision documentRevision{};
-        AssetSceneDropFence fence;
     };
 
     enum class AssetSceneDropRejection : std::uint8_t {
@@ -89,7 +56,15 @@ namespace Horo::Editor {
     [[nodiscard]] AssetSceneDragPayload MakeAssetSceneDragPayload(std::string_view assetId, std::string_view assetType,
                                                                   std::string_view absolutePath, bool registered) noexcept;
 
-    /** @brief Validates bounded payload termination, version, identity, and supported type. */
+    /**
+     * @brief Copies a process-local Asset drag payload after the adapter matches its type.
+     * @param data Borrowed payload bytes readable for the supplied size, or null.
+     * @param size Number of bytes reported by the drag adapter.
+     * @return An owned payload with terminated identity and type fields, or empty for a malformed payload.
+     */
+    [[nodiscard]] std::optional<AssetSceneDragPayload> DecodeAssetSceneDragPayload(const void *data, std::size_t size) noexcept;
+
+    /** @brief Validates bounded payload termination, registration, identity, and supported type. */
     [[nodiscard]] AssetSceneDropPolicyResult EvaluateAssetSceneDrop(const AssetSceneDragPayload &payload) noexcept;
 
     /** @brief Returns true for asset types that the current authored scene model can instantiate directly. */

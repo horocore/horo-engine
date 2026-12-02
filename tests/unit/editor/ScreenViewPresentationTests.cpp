@@ -14,6 +14,7 @@
 #include "Horo/Editor/WorkspaceDocumentTab.h"
 #include "editor/screens/workspace/source/SourceWorkspacePresentation.h"
 #include "Horo/Editor/WorkspacePanelHost.h"
+#include "editor/screens/workspace/ai/queries/EnvironmentQueryChannelChoice.h"
 #include "editor/screens/workspace/ai/queries/EnvironmentQueryWorkspaceDocument.h"
 #include "helpers/editor_ui/HeadlessEditorGuiFixture.h"
 

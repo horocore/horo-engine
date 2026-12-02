@@ -36,14 +36,20 @@ The `PrimitiveCatalog` is the single authoritative registry of built-in
 primitives. All editor menus, inspector enum options, scene serialization
 validation, CLI commands, MCP tool schemas, and tests consume the same catalog.
 
-`HoroEngine::ScenePrimitiveCatalog` owns the registry, procedural mesh defaults,
-and recipe and tessellation budget validation. The editor document and geometry generator apply the same
-validation, which computes capacity from the recipe before any mesh allocation.
-Geometry generation and caching are owned by `HoroEngine::PrimitiveMesh`.
-Consumers of the registry or mesh descriptors link the catalog directly.
-Scene Source Model and Runtime Scene Definition expose it for their mesh
-descriptor fields. Consumers of the collider shape enum alone link
-`HoroEngine::SceneColliderShapeContract` and include `ColliderShapeType.h`.
+`HoroEngine::ScenePrimitiveCatalog` owns registry lookup and metadata.
+`HoroEngine::ScenePrimitiveValues` owns serialized IDs, mesh types, and authored
+recipes with default construction and tessellation budget validation. The editor
+document and geometry generator use the same validation before allocating mesh
+data. `HoroEngine::PrimitiveMesh` owns geometry generation and caching.
+
+`PrimitiveCatalog.h` still exposes `PrimitiveId` and `PrimitiveMeshType`, and
+the catalog target re-exports `HoroEngine::ScenePrimitiveValues`. Scene Source
+Model and Runtime Scene Definition expose the values target for their mesh
+descriptor fields. Code using a mesh recipe can include `PrimitiveMeshDescriptor.h`
+and link the values target directly, exported as `HoroEditorCore::ScenePrimitiveValues`
+in the Editor Core SDK. Code using catalog lookup or metadata includes
+`PrimitiveCatalog.h` and links the catalog. Consumers of the collider shape enum
+alone link `HoroEngine::SceneColliderShapeContract` and include `ColliderShapeType.h`.
 Include `SceneComponents.h` directly when using authored components.
 
 ```cpp

@@ -6,6 +6,7 @@
 #include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/world/WorldWorkspacePresentation.h"
 #include "editor/screens/workspace/panels/world_composition/WorldCompositionTab.h"
 
 namespace Horo::Editor::WorldResidencyTests {
@@ -35,7 +36,7 @@ namespace Horo::Editor::WorldResidencyTests {
                                       command);
         REQUIRE(command.command == EditorWorkspaceViewCommand::WorldLayerAuthoring);
         controller.ProcessCommand(command);
-        REQUIRE_FALSE(controller.ViewModel().worldLayerFailure.has_value());
+        REQUIRE_FALSE(controller.ViewModel().World().layerFailure.has_value());
         current = Current(world);
         CHECK(current->currentLayer == created);
         CHECK(current->selectedObjects == before->selectedObjects);
@@ -45,8 +46,8 @@ namespace Horo::Editor::WorldResidencyTests {
         CHECK(current->loadedPages.front().content.Objects().front().name == "Box");
         const auto retained = current;
         controller.ProcessCommand(command);
-        REQUIRE(controller.ViewModel().worldLayerFailure.has_value());
-        CHECK(controller.ViewModel().worldLayerFailure->code.Value() == WorldDocumentErrors::Stale.code.Value());
+        REQUIRE(controller.ViewModel().World().layerFailure.has_value());
+        CHECK(controller.ViewModel().World().layerFailure->code.Value() == WorldDocumentErrors::Stale.code.Value());
         CHECK(Current(world) == retained);
         RouteWorldLayerOutlinerIntent({.action = WorldLayerAction::Undo, .expected = current->fence}, command);
         controller.ProcessCommand(command);
@@ -77,9 +78,17 @@ namespace Horo::Editor::WorldResidencyTests {
         RouteWorldLayerOutlinerIntent({}, command);
         CHECK(command.command == EditorWorkspaceViewCommand::None);
         WorldDocumentFence expected{.owner = Asset(9)};
+        RouteWorldLayerOutlinerIntent({.action = WorldLayerAction::Undo, .expected = expected}, command);
+        CHECK(command.command == EditorWorkspaceViewCommand::WorldLayerAuthoring);
+        const auto copied = command;
+
         RouteWorldLayerOutlinerIntent({.action = WorldLayerAction::Create, .expected = expected}, command);
         CHECK(command.command == EditorWorkspaceViewCommand::OpenCreateWorldLayer);
-        REQUIRE(command.worldLayerIntent.has_value());
-        CHECK(command.worldLayerIntent->expected == expected);
+        REQUIRE(command.worldDocumentFence);
+        CHECK(*command.worldDocumentFence == expected);
+        CHECK_FALSE(command.worldLayerIntent);
+        REQUIRE(copied.worldLayerIntent);
+        CHECK(copied.worldLayerIntent->action == WorldLayerAction::Undo);
+        CHECK(copied.worldLayerIntent->expected == expected);
     }
 }  // namespace Horo::Editor::WorldResidencyTests

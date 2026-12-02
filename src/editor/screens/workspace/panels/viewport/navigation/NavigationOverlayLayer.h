@@ -2,13 +2,24 @@
 /** @file NavigationOverlayLayer.h
  * @brief Presentation-only navigation controls and bounded neutral geometry drawing.
  */
-#include "Horo/Editor/NavigationViewportSnapshot.h"
-#include "editor/core/project_model/EditorViewportCamera.h"
+#include "Horo/Editor/NavigationOverlayFilter.h"
+#include "Horo/Math/SceneMath.h"
 
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
 #include <imgui.h>
+#include <memory>
+#include <string>
+#include <vector>
 
 namespace Horo::Editor {
+    struct EditorViewportCamera;
     class ILocalizationService;
+    struct NavigationOverlayScene;
+    struct NavigationViewportAccess;
+    class NavigationViewportSnapshot;
 
     namespace Theme {
         struct Fonts;

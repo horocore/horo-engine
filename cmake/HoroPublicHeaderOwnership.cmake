@@ -699,10 +699,12 @@ horo_configure_target_header_boundary(HoroSceneAuthoring PUBLIC_HEADERS
     Horo/Scene/SceneObjectEditorState.h
 )
 horo_configure_target_header_boundary(HoroSceneColliderShapeContract PUBLIC_HEADERS Horo/Runtime/Scene/ColliderShapeType.h)
-horo_configure_target_header_boundary(HoroScenePrimitiveCatalog PUBLIC_HEADERS
-    Horo/Runtime/Scene/PrimitiveCatalog.h
+horo_configure_target_header_boundary(HoroScenePrimitiveValues PUBLIC_HEADERS
+    Horo/Runtime/Scene/PrimitiveId.h
     Horo/Runtime/Scene/PrimitiveMeshDescriptor.h
+    Horo/Runtime/Scene/PrimitiveMeshType.h
 )
+horo_configure_target_header_boundary(HoroScenePrimitiveCatalog PUBLIC_HEADERS Horo/Runtime/Scene/PrimitiveCatalog.h)
 horo_configure_target_header_boundary(HoroRuntimeSceneDefinition PUBLIC_HEADERS
     Horo/Runtime/Scene/BuiltinSceneComponents.h
     Horo/Runtime/Scene/RuntimeSceneDefinition.h
@@ -785,7 +787,9 @@ horo_configure_target_header_boundary_from_manifest(HoroAssetRegistrySnapshot
 horo_configure_target_header_boundary(HoroAssetSourcePublication PUBLIC_HEADERS
     Horo/Assets/AssetSourcePublication.h
 )
-horo_configure_target_header_boundary(HoroAssetSourceTypes PUBLIC_HEADERS Horo/Assets/AssetSourceTypes.h)
+horo_configure_target_header_boundary(HoroAssetSourceTypes PUBLIC_HEADERS
+    Horo/Assets/AssetSourceIdentity.h
+    Horo/Assets/AssetSourceTypes.h)
 horo_configure_target_header_boundary(HoroAssetCatalog PUBLIC_HEADERS
     Horo/Assets/AssetErrorDomain.h
     Horo/Assets/NavMeshAssetType.h
@@ -1381,6 +1385,7 @@ horo_configure_target_header_boundary(HoroPrefab PUBLIC_HEADERS
     Horo/Prefab/PrefabIdentity.h
     Horo/Prefab/PrefabObjectIdentity.h
     Horo/Prefab/PrefabCompositionOrigin.h
+    Horo/Prefab/PrefabHardLimits.h
     Horo/Prefab/PrefabLimits.h
     Horo/Prefab/PrefabResolvedObject.h
     Horo/Prefab/PrefabSourceRevision.h
@@ -1768,6 +1773,7 @@ horo_configure_target_header_boundary(HoroEditorBlackboardDocument PUBLIC_HEADER
     Horo/Editor/BlackboardSchemaDocument.h
 )
 horo_configure_target_header_boundary(HoroEditorBlackboardSnapshotTypes PUBLIC_HEADERS
+    Horo/Editor/BlackboardReferenceEdit.h
     Horo/Editor/BlackboardSchemaEdit.h
     Horo/Editor/BlackboardSchemaSnapshot.h
 )
@@ -1786,6 +1792,7 @@ horo_configure_target_header_boundary(HoroEditorPCGWorkspaceModelInternal)
 horo_configure_target_header_boundary(HoroEditorAudioPreview PUBLIC_HEADERS
     Horo/Editor/AudioEditorDocument.h
     Horo/Editor/AudioComponentPreview.h
+    Horo/Editor/AudioComponentPreviewOutputSwitch.h
     Horo/Editor/AudioComponentPreviewState.h
 )
 horo_configure_target_header_boundary(HoroEditorMixerDocument PUBLIC_HEADERS
@@ -1841,7 +1848,11 @@ horo_configure_target_header_boundary(HoroEditorSettingsPresentationInternal PUB
 horo_configure_target_header_boundary(HoroEditorPlayTopologyModalInternal)
 horo_configure_target_header_boundary(HoroEditorSourceDocumentCloseModalInternal)
 horo_configure_target_header_boundary(HoroEditorGameplayBehaviorAuthoringInternal)
-horo_configure_target_header_boundary(HoroEditorNavigationViewport PUBLIC_HEADERS Horo/Editor/NavigationViewportSnapshot.h)
+horo_configure_target_header_boundary(HoroEditorNavigationViewport PUBLIC_HEADERS
+    Horo/Editor/NavigationOverlayFilter.h
+    Horo/Editor/NavigationViewportAccess.h
+    Horo/Editor/NavigationViewportGeometry.h
+    Horo/Editor/NavigationViewportSnapshot.h)
 horo_configure_target_header_boundary(HoroEditorNavigationBakeWorkspace PUBLIC_HEADERS Horo/Editor/NavigationBakeWorkspace.h)
 horo_configure_target_header_boundary(HoroEditorCinematicPropertyBindings
     PUBLIC_HEADERS Horo/Editor/CinematicPropertyBindings.h)
@@ -1850,6 +1861,7 @@ horo_configure_target_header_boundary(HoroEditorEngineEventBridge
 horo_configure_target_header_boundary(HoroEditorServiceRegistry PUBLIC_HEADERS Horo/Editor/EditorServiceRegistry.h)
 horo_configure_target_header_boundary(HoroEditorServices)
 horo_configure_target_header_boundary(HoroEditorDecisionGraphModelInternal)
+horo_configure_target_header_boundary(HoroEditorDecisionGraphHistoryInternal)
 horo_configure_target_header_boundary(HoroEditorDecisionCanvasInternal)
 horo_configure_target_header_boundary(HoroEditorDecisionAuthoringViewInternal)
 horo_configure_target_header_boundary(HoroEditorBlackboardPresentationInternal)

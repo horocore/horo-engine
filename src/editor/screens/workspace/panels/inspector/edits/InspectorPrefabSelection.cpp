@@ -4,6 +4,7 @@
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "editor/screens/workspace/panels/inspector/InspectorPanel.h"
+#include "editor/screens/workspace/prefab/document/PrefabDocumentPresentation.h"
 
 #include <algorithm>
 

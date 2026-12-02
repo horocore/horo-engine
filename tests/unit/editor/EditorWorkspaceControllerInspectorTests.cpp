@@ -9,6 +9,7 @@
 #include "editor/project_model/EditorViewportModel.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/gameplay/GameplayBehaviorRequestValidation.h"
+#include "editor/screens/workspace/panels/viewport/visualizers/light/ViewportLightPresentation.h"
 
 #include <algorithm>
 #include <atomic>
@@ -147,7 +148,10 @@ namespace {
         EditorWorkspaceViewCommandData update;
         update.command = EditorWorkspaceViewCommand::UpdateCameraComponent;
         update.objectPayload = camera.id;
-        update.cameraPayload = edited;
+        controller.ProcessCommand(update);
+        REQUIRE(controller.ViewModel().documentRevision == initialRevision);
+
+        update.cameraPayload = std::make_shared<const Runtime::CameraComponent>(edited);
         controller.ProcessCommand(update);
 
         const auto updated = std::ranges::find(controller.ViewModel().objects, camera.id, &SceneObject::id);
@@ -227,7 +231,7 @@ namespace {
         EditorWorkspaceViewCommandData updateTrigger;
         updateTrigger.command = EditorWorkspaceViewCommand::UpdateTriggerVolumeComponent;
         updateTrigger.objectPayload = object;
-        updateTrigger.triggerVolumePayload = trigger;
+        updateTrigger.triggerVolumePayload = std::make_shared<const Runtime::TriggerVolumeComponent>(trigger);
         controller.ProcessCommand(updateTrigger);
         REQUIRE((controller.ViewModel().objects.front().components.triggerVolume == trigger));
 
@@ -241,7 +245,7 @@ namespace {
         EditorWorkspaceViewCommandData updateAudio;
         updateAudio.command = EditorWorkspaceViewCommand::UpdateAudioSourceComponent;
         updateAudio.objectPayload = object;
-        updateAudio.audioSourcePayload = audio;
+        updateAudio.audioSourcePayload = std::make_shared<const Runtime::AudioSourceComponent>(audio);
         controller.ProcessCommand(updateAudio);
         REQUIRE((controller.ViewModel().objects.front().components.audioSource == audio));
 

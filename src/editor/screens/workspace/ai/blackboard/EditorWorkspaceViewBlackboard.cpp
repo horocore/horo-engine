@@ -3,6 +3,7 @@
 #include "Horo/Application/BlackboardUsageReview.h"
 #include "editor/screens/workspace/EditorWorkspaceView.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/commands/WorkspaceAiAuthoringRequests.h"
 
 #include <algorithm>
 #include <format>
@@ -109,8 +110,8 @@ namespace Horo::Editor {
         auto output = DrawBlackboardDocumentView(m_blackboardDraft, frame, m_context.localization, m_context.theme.fonts);
         outCommand.sourceTextInputOwned = outCommand.sourceTextInputOwned || output.textInputOwned;
         if (output.request) {
+            outCommand.ai.Edit().blackboard = std::move(output.request);
             outCommand.command = EditorWorkspaceViewCommand::BlackboardDocument;
-            outCommand.blackboard = std::move(output.request);
         }
         return true;
     }

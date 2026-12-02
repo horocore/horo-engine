@@ -5,6 +5,7 @@
 #include "editor/core/project_model/SceneObjectPresentation.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/panels/viewport/ViewportSceneReview.h"
 #include "Horo/Platform/ExternalProcess.h"
 
 #include <future>
@@ -111,14 +112,14 @@ namespace {
         auto propose = InvokeWorkspaceCli(
             {"workspace", "propose", "--session", address.str(), "--arguments", draft.dump(), "--timeout-ms", "4000", "--output", "json"});
         REQUIRE(WaitForReview(fixture, propose));
-        CHECK_FALSE(workspace.ViewModel().agentSceneReview);
+        CHECK_FALSE(workspace.ViewModel().SceneReview());
         SECTION("A hidden panel retains exact review and the operator can reject it") {
             fixture.panel->Hide();
             fixture.Tick();
             CHECK(fixture.Draw(true).find("CLI review") != std::string::npos);
             fixture.Activate("###deny");
             CHECK(FinishWorkspaceCli(fixture, propose, 5).at("error").at("code") == "workspace.local.request_rejected");
-            CHECK_FALSE(workspace.ViewModel().agentSceneReview);
+            CHECK_FALSE(workspace.ViewModel().SceneReview());
         }
         SECTION("A proposal cannot apply to a newer authored revision") {
             auto changed = edited;
@@ -128,7 +129,7 @@ namespace {
             synchronizeViewport(3);
             fixture.Activate("###approve");
             CHECK(FinishWorkspaceCli(fixture, propose, 5).at("error").at("code") == "workspace.local.request_rejected");
-            CHECK_FALSE(workspace.ViewModel().agentSceneReview);
+            CHECK_FALSE(workspace.ViewModel().SceneReview());
             CHECK(workspace.ViewModel().objects.front().localTransform == changed);
         }
         SECTION("Detaching the project retires the pending request and listener") {
@@ -136,20 +137,20 @@ namespace {
             CHECK(FinishWorkspaceCli(fixture, propose, 5).at("status") == "failed");
             auto closed = InvokeWorkspaceCli({"workspace", "scene", "--session", address.str(), "--output", "json"});
             CHECK(FinishWorkspaceCli(fixture, closed, 5).at("error").at("code") == "workspace.local.unavailable");
-            CHECK_FALSE(workspace.ViewModel().agentSceneReview);
+            CHECK_FALSE(workspace.ViewModel().SceneReview());
         }
         SECTION("An expired terminal request withdraws its approval without retiring the session") {
             CHECK(FinishWorkspaceCli(fixture, propose, 8).at("error").at("code") == "cli.execution_timed_out");
             CHECK(fixture.Draw(true).find("Approve once") == std::string::npos);
-            CHECK_FALSE(workspace.ViewModel().agentSceneReview);
+            CHECK_FALSE(workspace.ViewModel().SceneReview());
             auto reconnect = InvokeWorkspaceCli({"workspace", "scene", "--session", address.str(), "--output", "json"});
             CHECK(ReadWorkspaceCliResult(fixture, reconnect).at("scene") == snapshot.at("scene"));
         }
         SECTION("GUI approval and Apply produce a single undoable edit") {
             fixture.Activate("###approve");
             const auto response = ReadWorkspaceCliResult(fixture, propose);
-            REQUIRE(workspace.ViewModel().agentSceneReview);
-            const auto review = workspace.ViewModel().agentSceneReview->id;
+            REQUIRE(workspace.ViewModel().SceneReview());
+            const auto review = workspace.ViewModel().SceneReview()->id;
             CHECK(response.at("reviewId") == std::to_string(review));
             CHECK(workspace.ViewModel().objects.front().name == original.name);
 

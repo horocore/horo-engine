@@ -250,7 +250,7 @@ namespace Horo::Editor {
                 {document.identity.instance, document.revision}, selected,
                 {viewModel.behaviorTreeTaskChoices, viewModel.availableBehaviorsRevision}, propertyInputOwned)) {
             outCommand = {.command = EditorWorkspaceViewCommand::EditDecisionUtilityGraph,
-                          .utilityGraphEdit = std::move(edit)};
+                          .ai = WorkspaceAiAuthoringRequests{.utilityGraphEdit = std::move(edit)}};
         }
         outCommand.sourceTextInputOwned = propertyInputOwned;
         const auto &option = selected.option;
@@ -282,9 +282,10 @@ namespace Horo::Editor {
             if (draft.row)
                 slot = UtilityConsiderationSlot{*draft.row, option.considerations[*draft.row].key};
             outCommand = {.command = EditorWorkspaceViewCommand::EditDecisionUtilityGraph,
-                          .utilityGraphEdit = UtilityGraphEditRequest{document.identity.instance, document.revision, operation, option.id,
-                                                                      task, score, slot, priority.value_or(option.priority),
-                                                                      compensation.value_or(option.compensation)}};
+                          .ai = WorkspaceAiAuthoringRequests{
+                              .utilityGraphEdit = UtilityGraphEditRequest{document.identity.instance, document.revision, operation,
+                                                                          option.id, task, score, slot, priority.value_or(option.priority),
+                                                                          compensation.value_or(option.compensation)}}};
         };
         using enum UtilityGraphEditOperation;
         if (button("workspace.decision_graph.edit_utility_apply_option", priority.has_value() && compensation.has_value()))

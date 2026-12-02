@@ -30,15 +30,7 @@ include(cmake/HostProtocolTargets.cmake)
 
 include(runtime/ui/CaptionTargets.cmake)
 
-add_library(HoroVisualAccessibility STATIC
-        runtime/accessibility/VisualAccessibility.cpp
-        runtime/accessibility/VisualAccessibilitySettings.cpp
-        runtime/accessibility/VisualSafetySettings.cpp
-        runtime/accessibility/Contrast.cpp
-)
-add_library(HoroEngine::VisualAccessibility ALIAS HoroVisualAccessibility)
-target_compile_features(HoroVisualAccessibility PUBLIC cxx_std_20)
-target_link_libraries(HoroVisualAccessibility PUBLIC HoroEngine::Foundation)
+include(runtime/accessibility/VisualTargets.cmake)
 
 add_library(HoroGameplayAccessibility STATIC gameplay/accessibility/GameplayAccessibility.cpp)
 add_library(HoroEngine::GameplayAccessibility ALIAS HoroGameplayAccessibility)
@@ -1174,22 +1166,7 @@ target_link_libraries(HoroApplicationAudioExport
         PUBLIC HoroAudioOffline HoroAudioCaptureBuffer HoroEngine::Foundation HoroEngine::ProjectAssetImportApplication
         PRIVATE HoroEngine::AudioImport HoroEngine::SecureMemory)
 
-add_library(HoroAudioFrontend STATIC
-        audio/frontend/AudioFrontend.cpp
-        audio/frontend/AudioFrontendLifecycle.cpp)
-add_library(HoroEngine::AudioFrontend ALIAS HoroAudioFrontend)
-target_compile_features(HoroAudioFrontend PUBLIC cxx_std_20)
-target_include_directories(HoroAudioFrontend PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/audio/frontend/include")
-target_link_libraries(HoroAudioFrontend
-        PUBLIC HoroEngine::AudioCommands
-        PRIVATE HoroEngine::AudioVoiceRender HoroAudioBackendContract)
-
-# Deliberate non-installed host-only composition; features see only AudioFrontend's public control API.
-add_library(HoroAudioFrontendComposition INTERFACE)
-target_include_directories(HoroAudioFrontendComposition INTERFACE
-        "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/audio/frontend/include>")
-target_link_libraries(HoroAudioFrontendComposition INTERFACE
-        HoroEngine::AudioFrontend HoroEngine::AudioVoiceRender HoroAudioBackendContract)
+include(audio/FrontendTargets.cmake)
 
 include(physics/CollisionTargets.cmake)
 
@@ -1731,11 +1708,7 @@ add_library(HoroEngine::XRAnchorSaveIntegration ALIAS HoroXRAnchorSaveIntegratio
 target_compile_features(HoroXRAnchorSaveIntegration PUBLIC cxx_std_20)
 target_link_libraries(HoroXRAnchorSaveIntegration PUBLIC HoroEngine::XRRuntime HoroEngine::Runtime)
 
-# Explicit host-composed XR/Input adapter; neither core module depends back on it.
-add_library(HoroXRInputBindings STATIC runtime/xr/input/XRActionBindings.cpp runtime/xr/input/XRInputProjection.cpp)
-add_library(HoroEngine::XRInputBindings ALIAS HoroXRInputBindings)
-target_compile_features(HoroXRInputBindings PUBLIC cxx_std_20)
-target_link_libraries(HoroXRInputBindings PUBLIC HoroEngine::XRCoreApi HoroEngine::Input)
+include(runtime/xr/input/Targets.cmake)
 
 add_library(HoroXRCharacterLocomotion STATIC
     runtime/xr/locomotion/XRCharacterLocomotion.cpp
@@ -1745,29 +1718,7 @@ add_library(HoroEngine::XRCharacterLocomotion ALIAS HoroXRCharacterLocomotion)
 target_compile_features(HoroXRCharacterLocomotion PUBLIC cxx_std_20)
 target_link_libraries(HoroXRCharacterLocomotion PUBLIC HoroEngine::XRCoreApi HoroEngine::Input HoroEngine::Physics HoroEngine::Runtime)
 
-# Headset-free development is explicit composition above canonical XR and Input owners.
-add_library(HoroXRSimulator STATIC
-        runtime/xr/simulator/XRSimulatorScenario.cpp
-        runtime/xr/simulator/XRSimulatorScenarioEncode.cpp
-        runtime/xr/simulator/XRSimulatorScenarioDecode.cpp
-        runtime/xr/simulator/XRSimulatorBindings.cpp
-        runtime/xr/simulator/XRSimulatorRuntime.cpp
-        runtime/xr/simulator/XRSimulatorStream.cpp
-        runtime/xr/simulator/XRSimulatorCapture.cpp
-)
-add_library(HoroEngine::XRSimulator ALIAS HoroXRSimulator)
-target_compile_features(HoroXRSimulator PUBLIC cxx_std_20)
-target_link_libraries(HoroXRSimulator PUBLIC HoroEngine::XRRuntime HoroEngine::XRInputBindings
-        PRIVATE HoroXRRuntimeHostInterface nlohmann_json::nlohmann_json)
-
-set(_horo_xr_simulator_host_headers "${CMAKE_CURRENT_BINARY_DIR}/xr_simulator_host_headers")
-file(MAKE_DIRECTORY "${_horo_xr_simulator_host_headers}")
-horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/runtime/xr/simulator/host/XRSimulatorHostComposition.h"
-    "${_horo_xr_simulator_host_headers}/XRSimulatorHostComposition.h")
-add_library(HoroXRSimulatorHostInterface INTERFACE)
-target_include_directories(HoroXRSimulatorHostInterface INTERFACE "${_horo_xr_simulator_host_headers}")
-target_link_libraries(HoroXRSimulatorHostInterface INTERFACE HoroEngine::XRSimulator)
-target_compile_features(HoroXRSimulatorHostInterface INTERFACE cxx_std_20)
+include(runtime/xr/simulator/Targets.cmake)
 
 if(HORO_BUILD_XR_OPENXR)
     # Deliberate non-installed native composition boundary. Only explicit host
@@ -2760,8 +2711,8 @@ target_link_libraries(HoroEditorViewportResources
 # Editor color behavior owns frontend resources, but never selects a native backend.
 set(HORO_EDITOR_VIEWPORT_COLOR_CONTRACT_HEADERS "${CMAKE_CURRENT_BINARY_DIR}/editor_viewport_color_contract_headers")
 file(MAKE_DIRECTORY "${HORO_EDITOR_VIEWPORT_COLOR_CONTRACT_HEADERS}")
-file(GENERATE OUTPUT "${HORO_EDITOR_VIEWPORT_COLOR_CONTRACT_HEADERS}/EditorViewportColorTypes.h"
-        CONTENT "#pragma once\n#include \"${CMAKE_CURRENT_SOURCE_DIR}/editor/renderer/EditorViewportColorTypes.h\"\n")
+horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/editor/renderer/EditorViewportColorTypes.h"
+    "${HORO_EDITOR_VIEWPORT_COLOR_CONTRACT_HEADERS}/EditorViewportColorTypes.h")
 add_library(HoroEditorViewportColorContractInternal INTERFACE)
 target_include_directories(HoroEditorViewportColorContractInternal INTERFACE "${HORO_EDITOR_VIEWPORT_COLOR_CONTRACT_HEADERS}")
 target_link_libraries(HoroEditorViewportColorContractInternal INTERFACE HoroEngine::RenderApi)
@@ -2769,8 +2720,8 @@ target_link_libraries(HoroEditorViewportColorContractInternal INTERFACE HoroEngi
 set(HORO_EDITOR_VIEWPORT_COLOR_HEADERS "${CMAKE_CURRENT_BINARY_DIR}/editor_viewport_color_headers")
 file(MAKE_DIRECTORY "${HORO_EDITOR_VIEWPORT_COLOR_HEADERS}")
 foreach(color_header EditorViewportColorPipeline EditorViewportColorGraph EditorViewportDisplayColor)
-    file(GENERATE OUTPUT "${HORO_EDITOR_VIEWPORT_COLOR_HEADERS}/${color_header}.h"
-        CONTENT "#pragma once\n#include \"${CMAKE_CURRENT_SOURCE_DIR}/editor/renderer/${color_header}.h\"\n")
+    horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/editor/renderer/${color_header}.h"
+        "${HORO_EDITOR_VIEWPORT_COLOR_HEADERS}/${color_header}.h")
 endforeach()
 add_library(HoroEditorViewportColorInternal STATIC
         editor/renderer/EditorViewportColorPipeline.cpp
@@ -2889,8 +2840,8 @@ horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/editor/gameplay/EditorPla
     "${_horo_editor_play_host_headers}/EditorPlayInspection.h")
 horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/editor/gameplay/PlaySaveGameplayBinding.h"
     "${_horo_editor_play_host_headers}/PlaySaveGameplayBinding.h")
-file(GENERATE OUTPUT "${_horo_editor_play_host_headers}/EditorPlaySaveRetirement.h"
-    CONTENT "#pragma once\n#include \"${CMAKE_CURRENT_SOURCE_DIR}/editor/gameplay/EditorPlaySaveRetirement.h\"\n")
+horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/editor/gameplay/EditorPlaySaveRetirement.h"
+    "${_horo_editor_play_host_headers}/EditorPlaySaveRetirement.h")
 add_library(HoroEditorPlaySceneHostInternal STATIC editor/gameplay/EditorPlaySceneHost.cpp)
 target_compile_features(HoroEditorPlaySceneHostInternal PUBLIC cxx_std_20)
 target_include_directories(HoroEditorPlaySceneHostInternal INTERFACE "$<BUILD_INTERFACE:${_horo_editor_play_host_headers}>")
@@ -3068,8 +3019,8 @@ if (HORO_BUILD_RENDER_OPENGL AND (HORO_BUILD_EDITOR_GUI OR HORO_ENABLE_GPU_SMOKE
     file(MAKE_DIRECTORY "${sdl_presentation_internal_root}")
     # Forward only this deliberate internal contract. Compiling the canonical
     # header keeps template coverage attached to its source, not a staged copy.
-    file(GENERATE OUTPUT "${sdl_presentation_internal_root}/SdlOpenGLPresentationPort.h"
-            CONTENT "#pragma once\n#include \"${CMAKE_CURRENT_SOURCE_DIR}/editor/renderer/opengl/SdlOpenGLPresentationPort.h\"\n")
+    horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/editor/renderer/opengl/SdlOpenGLPresentationPort.h"
+        "${sdl_presentation_internal_root}/SdlOpenGLPresentationPort.h")
     add_library(HoroSdlOpenGLPresentationInternal STATIC editor/renderer/opengl/SdlOpenGLPresentationPort.cpp)
     target_compile_features(HoroSdlOpenGLPresentationInternal PUBLIC cxx_std_20)
     target_include_directories(HoroSdlOpenGLPresentationInternal PUBLIC "${sdl_presentation_internal_root}")
@@ -3108,8 +3059,8 @@ if (HORO_BUILD_EDITOR_GUI AND HORO_BUILD_RENDER_VULKAN AND TARGET HoroThirdParty
     file(MAKE_DIRECTORY "${_horo_editor_vulkan_xr_headers}")
     # Forward this deliberate internal contract so source and App consumers share
     # the canonical borrowed mirror value without copying its declaration.
-    file(GENERATE OUTPUT "${_horo_editor_vulkan_xr_headers}/EditorVulkanXrViewportAccess.h"
-        CONTENT "#pragma once\n#include \"${CMAKE_CURRENT_SOURCE_DIR}/editor/renderer/vulkan/host/EditorVulkanXrViewportAccess.h\"\n")
+    horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/editor/renderer/vulkan/host/EditorVulkanXrViewportAccess.h"
+        "${_horo_editor_vulkan_xr_headers}/EditorVulkanXrViewportAccess.h")
     horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/editor/renderer/vulkan/host/EditorVulkanXrMirrorProjection.h"
         "${_horo_editor_vulkan_xr_headers}/EditorVulkanXrMirrorProjection.h")
     add_library(HoroEditorVulkanXrHostInterface INTERFACE)
@@ -3204,6 +3155,8 @@ if (HORO_BUILD_EDITOR_GUI)
     include(editor/screens/StartupViewTargets.cmake)
     include(editor/screens/project_creation/ViewTargets.cmake)
     include(editor/screens/StartupScreenTargets.cmake)
+    include(editor/screens/workspace/panels/accessibility/Targets.cmake)
+    include(editor/xr/ControlsViewTargets.cmake)
 
     add_library(HoroGui STATIC
             editor/xr/EditorXRSimulatorPanel.cpp
@@ -3219,6 +3172,7 @@ if (HORO_BUILD_EDITOR_GUI)
             editor/screens/workspace/terrain/workspace/EditorWorkspaceScreenTerrain.cpp
             editor/screens/workspace/panels/viewport/sources/ViewportTerrainSource.cpp
             editor/screens/workspace/prefab/workspace/EditorWorkspaceControllerPrefabDocuments.cpp
+            editor/screens/workspace/prefab/workspace/EditorWorkspaceViewPrefabDocument.cpp
             editor/screens/workspace/panels/hierarchy/HierarchyPanel.cpp
             editor/screens/workspace/panels/inspector/edits/InspectorPrefabSelection.cpp
             editor/screens/workspace/panels/inspector/contributions/InspectorContributionView.cpp
@@ -3231,7 +3185,6 @@ if (HORO_BUILD_EDITOR_GUI)
             editor/screens/workspace/panels/game/GamePanel.cpp
             editor/screens/workspace/panels/world_composition/WorldCompositionTab.cpp
             editor/screens/workspace/panels/viewport/ViewportPanel.cpp
-            editor/screens/workspace/panels/viewport/ViewportPlayCaptions.cpp
             editor/screens/workspace/panels/viewport/ViewportStreamingPreview.cpp
             editor/navigation/NavigationTab.cpp
             editor/navigation/NavigationBakeCancelModal.cpp
@@ -3258,6 +3211,7 @@ if (HORO_BUILD_EDITOR_GUI)
             editor/screens/workspace/gameplay/EditorWorkspaceControllerPlay.cpp
             editor/screens/workspace/inspection/EditorWorkspaceControllerDebugCapture.cpp
             editor/screens/workspace/commands/routing/EditorWorkspaceControllerCommandRouting.cpp
+            editor/screens/workspace/commands/WorkspaceAiAuthoringCommand.cpp
             editor/screens/workspace/source/EditorWorkspaceControllerSourcePersistence.cpp
             editor/screens/workspace/source/EditorWorkspaceControllerSourceCommands.cpp
             editor/screens/workspace/source/EditorWorkspaceControllerSourceLanguage.cpp
@@ -3334,14 +3288,18 @@ if (HORO_BUILD_EDITOR_GUI)
             HoroEditorWorkspaceDockRoutingInternal HoroEditorViewportInteractionInternal HoroEditorInputActionsInternal
             HoroEditorTransformGizmoGeometryInternal HoroEditorTransformGizmoControllerInternal
             HoroEditorViewportCaptureInternal HoroEditorViewportNavigationInternal)
+    target_link_libraries(HoroGui PRIVATE HoroEditorPrefabDocumentCommandsInternal HoroEditorPrefabReviewContractsInternal
+        "$<LINK_ONLY:HoroEditorAccessibilityContrastViewInternal>"
+        "$<LINK_ONLY:HoroEditorViewportPlayCaptionsInternal>" HoroEditorXRSimulatorControlsViewInternal)
     # The host already has private access to its pane headers and presentation contracts.
     horo_editor_dock_targets(_horo_dock_pane_targets)
     list(REMOVE_ITEM _horo_dock_pane_targets HoroEditorGlobalDockAssetViewInternal HoroEditorAssetBrowserInteractionInternal)
     foreach(pane_target IN LISTS _horo_dock_pane_targets)
         target_link_libraries(HoroGui PRIVATE "$<LINK_ONLY:${pane_target}>")
     endforeach()
-    target_link_libraries(HoroGui PRIVATE HoroEditorDecisionGraphModelInternal HoroEditorDecisionLayoutStorageInternal HoroEditorDecisionSaveJournalInternal
-        HoroEditorDecisionSubtreeInternal HoroEngine::PlatformServices HoroEngine::DecisionCookHost
+    target_link_libraries(HoroGui PRIVATE HoroEditorDecisionGraphModelInternal HoroEditorDecisionGraphHistoryInternal
+        HoroEditorDecisionLayoutStorageInternal HoroEditorDecisionSaveJournalInternal HoroEditorDecisionSubtreeInternal
+        HoroEngine::PlatformServices HoroEngine::DecisionCookHost
         HoroEngine::AISceneIntegration HoroEngine::AISightIntegration)
     target_link_libraries(HoroGui PUBLIC HoroEngine::EditorXRSimulatorModel)
     target_link_libraries(HoroGui PRIVATE HoroUiInspectorInternal
@@ -3355,7 +3313,8 @@ if (HORO_BUILD_EDITOR_GUI)
         HoroEditorWorldSourceViewportInternal
         HoroEditorViewportLightMarkersInternal
         HoroEditorViewportProjectionInternal HoroEditorViewportPickingInternal
-        HoroEditorAssetDropPolicyInternal HoroEditorAssetViewportPlacementInternal HoroEditorPrefabDropGeometryInternal)
+        HoroEditorAssetDropPolicyInternal HoroEditorAssetViewportPlacementInternal HoroEditorPrefabDropGeometryInternal
+        HoroEngine::ScenePrimitiveCatalog)
     target_link_libraries(HoroGui PRIVATE
         "$<LINK_ONLY:HoroEditorInspectorContributionProjectionInternal>"
         "$<LINK_ONLY:HoroEditorInspectorContributionViewInternal>"

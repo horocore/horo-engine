@@ -70,6 +70,9 @@ history. `HoroEditorBlackboardDocument` owns Blackboard schema editing and
 source publication. They use the shared `HoroEditorSemanticHistory` header.
 Existing Editor Services consumers receive these libraries through its public
 link interface, and headless consumers can link the individual documents.
+Consumers that carry only the Blackboard document fence or a validated reference
+edit preview can include `BlackboardReferenceEdit.h` from the existing snapshot
+types target. `BlackboardSchemaSnapshot.h` continues to provide both types.
 
 `HoroEditorSceneDocument` owns authored scene edits, transactions, and undo
 history. Its captured values travel through `SceneDocumentSnapshot.h`.
@@ -95,6 +98,15 @@ revision for inspection. Prefab row consumers borrow the pinned hierarchy
 projection, and readers of the expanded placements include the complete prefab
 source projection separately. `SceneSourceModel.h` remains the Scene authoring
 contract for codecs, documents and runtime conversion.
+
+The workspace command and view consume `PrefabDocumentCommands.h` for the
+exact document fence and detached source edits. The document session publishes
+`PrefabDocumentPresentation.h` for readers that need source or disk evidence.
+The common model completes those snapshots in its implementation, keeping
+its existing value-copy semantics and immutable source leases.
+`PrefabApplyRecoveryState.h` supplies the recovery action and notice enums.
+Only review and session code that reads comparison details includes
+`PrefabReviewState.h`.
 
 Behavior edit preparation takes detached authored values and produces detached
 replacement candidates through `HoroEditorSceneEditPreparation`. The same
@@ -1046,6 +1058,12 @@ of sidecar storage. `HoroEditorDecisionGraphModelInternal` projects the
 canvas and validates in-memory placement changes. The separate
 `HoroEditorDecisionLayoutStorageInternal` reads, encodes and merges sidecar
 data for the Decision document and save journal.
+
+The workspace command owns detached Blackboard, Decision and Environment Query
+authoring requests through its AI field. The request owner allocates when a
+producer emits an explicit authoring action and copies the request values when
+the containing command is copied. Ordinary frames and preview or Play
+navigation commands use the inline fields and leave the authoring owner empty.
 
 Reopening a registered Decision graph offers to restore or discard its
 checkpoint. Restore validates the current graph and layout identities and

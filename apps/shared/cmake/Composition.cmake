@@ -104,8 +104,8 @@ target_link_libraries(HoroXRSimulatorProjectArtifacts
 set(HORO_SCENE_PHYSICS_HOST_HEADERS "${CMAKE_CURRENT_BINARY_DIR}/scene_physics_host_headers")
 file(MAKE_DIRECTORY "${HORO_SCENE_PHYSICS_HOST_HEADERS}")
 foreach(_horo_scene_host_header IN ITEMS ScenePhysicsHost.h CommittedSceneAssets.h)
-    file(GENERATE OUTPUT "${HORO_SCENE_PHYSICS_HOST_HEADERS}/${_horo_scene_host_header}"
-        CONTENT "#pragma once\n#include \"${CMAKE_CURRENT_SOURCE_DIR}/shared/scene/${_horo_scene_host_header}\"\n")
+    horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/shared/scene/${_horo_scene_host_header}"
+        "${HORO_SCENE_PHYSICS_HOST_HEADERS}/${_horo_scene_host_header}")
 endforeach()
 add_library(HoroScenePhysicsHost STATIC shared/scene/ScenePhysicsHost.cpp shared/scene/CommittedSceneAssets.cpp)
 target_compile_features(HoroScenePhysicsHost PUBLIC cxx_std_20)
@@ -114,8 +114,8 @@ target_link_libraries(HoroScenePhysicsHost PUBLIC HoroPhysicsSceneHostInternal H
         HoroEngine::ProjectPhysicsCapture PRIVATE HoroEngine::AnimationSceneIntegration)
 
 set(HORO_SCENE_DECISION_HEADERS "${CMAKE_CURRENT_BINARY_DIR}/scene_decision_headers")
-file(GENERATE OUTPUT "${HORO_SCENE_DECISION_HEADERS}/CookedDecisionSceneAdmission.h"
-    CONTENT "#pragma once\n#include \"${CMAKE_CURRENT_SOURCE_DIR}/shared/scene/CookedDecisionSceneAdmission.h\"\n")
+horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/shared/scene/CookedDecisionSceneAdmission.h"
+    "${HORO_SCENE_DECISION_HEADERS}/CookedDecisionSceneAdmission.h")
 add_library(HoroCookedDecisionSceneAdmissionInternal STATIC shared/scene/CookedDecisionSceneAdmission.cpp)
 target_compile_features(HoroCookedDecisionSceneAdmissionInternal PUBLIC cxx_std_20)
 target_include_directories(HoroCookedDecisionSceneAdmissionInternal PUBLIC "${HORO_SCENE_DECISION_HEADERS}")
@@ -124,8 +124,8 @@ target_link_libraries(HoroCookedDecisionSceneAdmissionInternal PUBLIC HoroEngine
 
 # Project Perception admission and position capture are shared by both application hosts.
 set(HORO_PROJECT_SCENE_PERCEPTION_HEADERS "${CMAKE_CURRENT_BINARY_DIR}/project_scene_perception_headers")
-file(GENERATE OUTPUT "${HORO_PROJECT_SCENE_PERCEPTION_HEADERS}/ProjectScenePerception.h"
-    CONTENT "#pragma once\n#include \"${CMAKE_CURRENT_SOURCE_DIR}/shared/scene/ProjectScenePerception.h\"\n")
+horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/shared/scene/ProjectScenePerception.h"
+    "${HORO_PROJECT_SCENE_PERCEPTION_HEADERS}/ProjectScenePerception.h")
 add_library(HoroProjectScenePerceptionInternal STATIC shared/scene/ProjectScenePerception.cpp)
 target_compile_features(HoroProjectScenePerceptionInternal PUBLIC cxx_std_20)
 target_include_directories(HoroProjectScenePerceptionInternal PUBLIC "${HORO_PROJECT_SCENE_PERCEPTION_HEADERS}")
@@ -133,8 +133,8 @@ target_link_libraries(HoroProjectScenePerceptionInternal PUBLIC HoroEngine::AISc
     PRIVATE nlohmann_json::nlohmann_json)
 
 set(HORO_SCENE_QUERY_HEADERS "${CMAKE_CURRENT_BINARY_DIR}/scene_query_headers")
-file(GENERATE OUTPUT "${HORO_SCENE_QUERY_HEADERS}/SceneDecisionQueries.h"
-    CONTENT "#pragma once\n#include \"${CMAKE_CURRENT_SOURCE_DIR}/shared/scene/SceneDecisionQueries.h\"\n")
+horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/shared/scene/SceneDecisionQueries.h"
+    "${HORO_SCENE_QUERY_HEADERS}/SceneDecisionQueries.h")
 add_library(HoroSceneDecisionQueriesInternal STATIC shared/scene/SceneDecisionQueries.cpp)
 target_compile_features(HoroSceneDecisionQueriesInternal PUBLIC cxx_std_20)
 target_include_directories(HoroSceneDecisionQueriesInternal PUBLIC "${HORO_SCENE_QUERY_HEADERS}")
@@ -155,10 +155,10 @@ target_link_libraries(HoroMountedWorldHostInternal
     PRIVATE HoroEngine::SceneCellPayload HoroScenePhysicsHost)
 
 set(HORO_PROJECT_NAVIGATION_SCENE_HEADERS "${CMAKE_CURRENT_BINARY_DIR}/project_navigation_scene_headers")
-file(GENERATE OUTPUT "${HORO_PROJECT_NAVIGATION_SCENE_HEADERS}/ProjectSceneNavigationComposition.h"
-    CONTENT "#pragma once\n#include \"${CMAKE_CURRENT_SOURCE_DIR}/shared/navigation/ProjectSceneNavigationComposition.h\"\n")
-file(GENERATE OUTPUT "${HORO_PROJECT_NAVIGATION_SCENE_HEADERS}/ProjectNavigationLinkClearance.h"
-    CONTENT "#pragma once\n#include \"${CMAKE_CURRENT_SOURCE_DIR}/shared/navigation/ProjectNavigationLinkClearance.h\"\n")
+horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/shared/navigation/ProjectSceneNavigationComposition.h"
+    "${HORO_PROJECT_NAVIGATION_SCENE_HEADERS}/ProjectSceneNavigationComposition.h")
+horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/shared/navigation/ProjectNavigationLinkClearance.h"
+    "${HORO_PROJECT_NAVIGATION_SCENE_HEADERS}/ProjectNavigationLinkClearance.h")
 add_library(HoroProjectNavigationLinkClearanceInternal STATIC shared/navigation/ProjectNavigationLinkClearance.cpp)
 target_compile_features(HoroProjectNavigationLinkClearanceInternal PUBLIC cxx_std_20)
 target_include_directories(HoroProjectNavigationLinkClearanceInternal PUBLIC "${HORO_PROJECT_NAVIGATION_SCENE_HEADERS}")
@@ -173,8 +173,8 @@ target_link_libraries(HoroProjectSceneNavigationHostInternal
     PRIVATE HoroEngine::NavigationRecastDetour HoroEngine::NavigationProjectSettings)
 
 set(HORO_SCENE_AI_NAVIGATION_MOTION_HEADERS "${CMAKE_CURRENT_BINARY_DIR}/scene_ai_navigation_motion_headers")
-file(GENERATE OUTPUT "${HORO_SCENE_AI_NAVIGATION_MOTION_HEADERS}/SceneAiNavigationMotion.h"
-    CONTENT "#pragma once\n#include \"${CMAKE_CURRENT_SOURCE_DIR}/shared/navigation/SceneAiNavigationMotion.h\"\n")
+horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/shared/navigation/SceneAiNavigationMotion.h"
+    "${HORO_SCENE_AI_NAVIGATION_MOTION_HEADERS}/SceneAiNavigationMotion.h")
 add_library(HoroSceneAiNavigationMotionInternal STATIC shared/navigation/SceneAiNavigationMotion.cpp)
 target_compile_features(HoroSceneAiNavigationMotionInternal PUBLIC cxx_std_20)
 target_include_directories(HoroSceneAiNavigationMotionInternal PUBLIC "${HORO_SCENE_AI_NAVIGATION_MOTION_HEADERS}")
@@ -184,8 +184,8 @@ target_link_libraries(HoroSceneAiNavigationMotionInternal PRIVATE HoroScenePhysi
 # Non-installed identity authority shared by application Scene factories, never by copied counters.
 set(HORO_ANIMATION_HOST_IDENTITY_HEADERS "${CMAKE_CURRENT_BINARY_DIR}/animation_host_identity_headers")
 file(MAKE_DIRECTORY "${HORO_ANIMATION_HOST_IDENTITY_HEADERS}")
-file(GENERATE OUTPUT "${HORO_ANIMATION_HOST_IDENTITY_HEADERS}/AnimationRuntimeIdentitySource.h"
-    CONTENT "#pragma once\n#include \"${CMAKE_CURRENT_SOURCE_DIR}/shared/animation/AnimationRuntimeIdentitySource.h\"\n")
+horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/shared/animation/AnimationRuntimeIdentitySource.h"
+    "${HORO_ANIMATION_HOST_IDENTITY_HEADERS}/AnimationRuntimeIdentitySource.h")
 add_library(HoroAnimationHostIdentityInternal INTERFACE)
 target_compile_features(HoroAnimationHostIdentityInternal INTERFACE cxx_std_20)
 target_include_directories(HoroAnimationHostIdentityInternal INTERFACE "${HORO_ANIMATION_HOST_IDENTITY_HEADERS}")
@@ -222,5 +222,5 @@ endif()
 target_sources(HoroScenePhysicsHost PRIVATE shared/scene/ScenePhysicsHostState.cpp)
 
 target_sources(HoroPhysicsStateProcessBindingInternal PRIVATE shared/physics/PhysicsStateHostLifecycle.cpp)
-file(GENERATE OUTPUT "${_horo_state_binding_headers}/PhysicsStateHostLifecycle.h"
-    CONTENT "#pragma once\n#include \"${CMAKE_CURRENT_SOURCE_DIR}/shared/physics/PhysicsStateHostLifecycle.h\"\n")
+horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/shared/physics/PhysicsStateHostLifecycle.h"
+    "${_horo_state_binding_headers}/PhysicsStateHostLifecycle.h")

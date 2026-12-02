@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <memory>
 #include <numbers>
 #include <utility>
 #include <variant>
@@ -308,7 +309,7 @@ namespace Horo::Editor {
         if (!allowCommands || !edit.committed || !IsValidCameraComponent(*m_draft.camera) || *m_draft.camera == *object.components.camera)
             return {};
 
-        return InspectorActions::UpdateCamera{object.id, *m_draft.camera};
+        return InspectorActions::UpdateCamera{object.id, std::make_shared<const Runtime::CameraComponent>(*m_draft.camera)};
     }
 
     /** @copydoc InspectorEditSession::ApplyLightEdit */
@@ -406,7 +407,8 @@ namespace Horo::Editor {
         if (!allowCommands || !edit.committed || *m_draft.triggerVolume == *object.components.triggerVolume)
             return {};
 
-        return InspectorActions::UpdateTriggerVolume{object.id, *m_draft.triggerVolume};
+        return InspectorActions::UpdateTriggerVolume{object.id,
+                                                     std::make_shared<const Runtime::TriggerVolumeComponent>(*m_draft.triggerVolume)};
     }
 
     void InspectorEditSession::ResetLightDraft(const SceneObject &object) {

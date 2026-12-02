@@ -3,7 +3,7 @@
 /** @file EditorWorldSelection.h @brief Editor notification adapter for page-aware selection. */
 
 #include "Horo/Editor/EditorDataBus.h"
-#include "Horo/Editor/WorldDocumentTypes.h"
+#include "Horo/Editor/WorldDocumentFence.h"
 #include "Horo/Foundation/Result.h"
 
 #include <optional>

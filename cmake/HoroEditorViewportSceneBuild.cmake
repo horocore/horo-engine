@@ -3,7 +3,7 @@ horo_add_isolated_sources(
     cmake/SceneIdentityTargets.cmake
     audio/SceneModelTargets.cmake
     runtime/scene/ComponentValueTargets.cmake
-    runtime/scene/PrimitiveCatalogTargets.cmake
+    runtime/scene/PrimitiveValuesTargets.cmake
     HoroMeshData
     runtime/scene/PrimitiveMeshTargets.cmake
     cmake/RenderSurfaceTargets.cmake
@@ -24,7 +24,7 @@ set(viewport_scene_dependencies
 horo_verify_isolated_links(HoroEditorViewportPickingInternal ${viewport_scene_dependencies})
 horo_verify_isolated_links(HoroEditorAssetViewportPlacementInternal
     ${viewport_scene_dependencies} HoroEditorViewportSnapshotInternal HoroEditorDocumentRevisionInternal
-    HoroEditorScenePresentationValuesInternal HoroSceneComponentValues HoroPrimitiveMesh HoroScenePrimitiveCatalog
+    HoroEditorScenePresentationValuesInternal HoroSceneComponentValues HoroPrimitiveMesh HoroScenePrimitiveValues
     HoroSceneColliderShapeContract HoroAudioSceneModel HoroUiSceneContracts HoroAssetIdentity)
 
 add_custom_target(HoroEditorViewportSceneChecks

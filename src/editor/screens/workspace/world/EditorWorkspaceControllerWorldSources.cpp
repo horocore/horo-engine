@@ -1,4 +1,5 @@
 #include "Horo/Editor/PartitionedWorldWorkspace.h"
+#include "editor/screens/workspace/world/WorldWorkspacePresentation.h"
 #include "Horo/Editor/WorldStreamingPreview.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
@@ -49,16 +50,17 @@ namespace Horo::Editor {
     /** @copydoc EditorWorkspaceController::DetachWorldSourceOwner */
     void EditorWorkspaceController::DetachWorldSourceOwner() noexcept {
         StopWorldStreamingPreview();
-        m_viewModel->worldStreamingPreview.reset();
-        m_viewModel->worldStreamingPreviewError.reset();
+        auto &presentation = m_viewModel->World();
+        presentation.streamingPreview.reset();
+        presentation.streamingPreviewError.reset();
         if (m_streamingPreview)
             m_streamingPreview->ClearPresentation();
         m_partitionedWorld = nullptr;
-        m_viewModel->worldViewport = {};
-        m_viewModel->worldSourceError.reset();
-        m_viewModel->worldDocument.reset();
-        m_viewModel->worldBrowser.reset();
-        m_viewModel->worldDocumentSource.clear();
+        presentation.viewport = {};
+        presentation.sourceError.reset();
+        presentation.document.reset();
+        presentation.browser.reset();
+        presentation.documentSource.clear();
     }
 
     /** @copydoc EditorWorkspaceController::SetWorldViewportBinding(const WorldViewportBinding &) */
@@ -78,7 +80,7 @@ namespace Horo::Editor {
         const auto current = canonicalOwner.Snapshot();
         if (current.HasError())
             return Result<void>::Failure(current.ErrorValue());
-        const auto &previous = m_viewModel->worldViewport;
+        const auto &previous = m_viewModel->World().viewport;
         if (const bool replaced =
                 previous.viewRevision != 0 && (!previous.snapshot || previous.snapshot->fence.owner != binding.snapshot->fence.owner ||
                                                previous.snapshot->fence.generation != binding.snapshot->fence.generation);
@@ -86,28 +88,29 @@ namespace Horo::Editor {
             (binding.viewRevision == previous.viewRevision && (binding.globalOrigin != previous.globalOrigin || replaced)))
             return Result<void>::Failure(MakeError(WorldDocumentErrors::Stale));
         m_partitionedWorld = &canonicalOwner;
-        m_viewModel->worldViewport = binding;
+        m_viewModel->World().viewport = binding;
         RefreshWorldSourceProjection();
         return Result<void>::Success();
     }
 
     /** @copydoc EditorWorkspaceController::RefreshWorldSourceProjection */
     void EditorWorkspaceController::RefreshWorldSourceProjection() {
-        if (!m_partitionedWorld || m_viewModel->worldViewport.viewRevision == 0) {
-            m_viewModel->worldViewport.snapshot.reset();
+        auto &viewport = m_viewModel->World().viewport;
+        if (!m_partitionedWorld || viewport.viewRevision == 0) {
+            viewport.snapshot.reset();
             return;
         }
         const auto snapshot = m_partitionedWorld->Snapshot();
         if (snapshot.HasError()) {
-            m_viewModel->worldViewport.snapshot.reset();
+            viewport.snapshot.reset();
             return;
         }
-        if (const auto previous = m_viewModel->worldViewport.snapshot; !previous || previous->fence.owner != snapshot.Value()->fence.owner ||
-                                                                      previous->fence.generation != snapshot.Value()->fence.generation) {
-            m_viewModel->worldViewport.snapshot.reset();
+        if (const auto previous = viewport.snapshot; !previous || previous->fence.owner != snapshot.Value()->fence.owner ||
+                                                      previous->fence.generation != snapshot.Value()->fence.generation) {
+            viewport.snapshot.reset();
             return;
         }
-        m_viewModel->worldViewport.snapshot = snapshot.Value();
+        viewport.snapshot = snapshot.Value();
         for (const auto &source : snapshot.Value()->document.sources) {
             if (source.id.Value() == std::numeric_limits<std::uint64_t>::max())
                 m_nextWorldSourceId = 0;
@@ -120,21 +123,21 @@ namespace Horo::Editor {
     bool EditorWorkspaceController::ProcessWorldSourceCommand(const EditorWorkspaceViewCommandData &command) {
         if (command.command != EditorWorkspaceViewCommand::WorldSourceTool)
             return false;
-        if (!m_partitionedWorld || !m_viewModel->worldViewport.snapshot || !command.worldSource ||
+        if (!m_partitionedWorld || !m_viewModel->World().viewport.snapshot || !command.worldSource ||
             m_viewModel->playState != EditorPlayState::Idle) {
-            m_viewModel->worldSourceError = MakeError(WorldDocumentErrors::Lifecycle);
+            m_viewModel->World().sourceError = MakeError(WorldDocumentErrors::Lifecycle);
             return true;
         }
         const auto &request = *command.worldSource;
-        if (request.viewRevision == 0 || request.viewRevision != m_viewModel->worldViewport.viewRevision ||
-            request.globalOrigin != m_viewModel->worldViewport.globalOrigin) {
-            m_viewModel->worldSourceError = MakeError(WorldDocumentErrors::Stale);
+        if (request.viewRevision == 0 || request.viewRevision != m_viewModel->World().viewport.viewRevision ||
+            request.globalOrigin != m_viewModel->World().viewport.globalOrigin) {
+            m_viewModel->World().sourceError = MakeError(WorldDocumentErrors::Stale);
             return true;
         }
         const auto result = request.action == WorldSourceToolAction::Create
                                 ? CreateSource(*m_partitionedWorld, request, m_nextWorldSourceId)
                                 : ExecuteExistingSource(*m_partitionedWorld, request);
-        m_viewModel->worldSourceError = result.HasError() ? std::optional<Error>{result.ErrorValue()} : std::nullopt;
+        m_viewModel->World().sourceError = result.HasError() ? std::optional<Error>{result.ErrorValue()} : std::nullopt;
         RefreshWorldSourceProjection();
         return true;
     }

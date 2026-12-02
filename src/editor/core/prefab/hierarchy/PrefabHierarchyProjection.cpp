@@ -1,6 +1,7 @@
 #include "editor/core/prefab/hierarchy/PrefabHierarchyProjection.h"
 
 #include "Horo/Prefab/PrefabErrors.h"
+#include "Horo/Prefab/PrefabLimits.h"
 #include "Horo/Prefab/PrefabValueSnapshot.h"
 #include "Horo/Scene/ScenePrefabProjectionModel.h"
 

@@ -3,7 +3,7 @@
 /** @file DocumentRecoveryRecord.h @brief Detached document recovery envelope shared with Editor views. */
 
 #include "Horo/Assets/AssetId.h"
-#include "Horo/Assets/AssetSourceTypes.h"
+#include "Horo/Assets/AssetSourceIdentity.h"
 #include "Horo/Editor/EditorSurfaceIdentity.h"
 #include "Horo/Foundation/Sha256.h"
 

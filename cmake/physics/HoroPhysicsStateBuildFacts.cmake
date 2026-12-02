@@ -1,4 +1,5 @@
 # The configured profile and compilation database are inputs, never imported cache authority.
+include("${CMAKE_CURRENT_LIST_DIR}/../HoroHeaderPreparation.cmake")
 function(horo_physics_state_json output value)
     string(REPLACE "\\" "\\\\" escaped "${value}")
     string(REPLACE "\"" "\\\"" escaped "${escaped}")
@@ -106,6 +107,10 @@ function(horo_configure_physics_state_build_facts)
     endif()
     set(facts_stamp "${facts_root}/checked.stamp")
     set(facts_header "${facts_root}/HoroPhysicsStateBuildFacts.h")
+    # Windows authenticates the argument decoder with a native helper executable.
+    if(NOT TARGET HoroPhysicsWindowsArgvCheck)
+        horo_register_preparable_header("${facts_header}" stable)
+    endif()
     set(facts_manifest "${facts_root}/manifest.json")
     set(facts_report "${facts_root}/report.json")
     set(facts_depfile "${facts_root}/inputs.d")

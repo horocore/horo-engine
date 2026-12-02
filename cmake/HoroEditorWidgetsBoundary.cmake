@@ -26,5 +26,6 @@ function(horo_configure_editor_widgets_build)
         HoroEditorTheme HoroEditorDataBus HoroFoundation HoroFoundationJsonInternal HoroThirdPartyImGui nlohmann_json)
     add_custom_target(HoroEditorWidgets
         DEPENDS HoroEditorDesignSystem HoroEditorUiTable HoroEditorSequenceTimeline HoroEditorSequenceDocumentViewInternal
-            HoroEditorSnackbar HoroEditorStatusBarInternal HoroEditorThemeLiveReloadInternal)
+            HoroEditorSnackbar HoroEditorStatusBarInternal HoroEditorThemeLiveReloadInternal
+            HoroEditorAccessibilityContrastViewInternal)
 endfunction()

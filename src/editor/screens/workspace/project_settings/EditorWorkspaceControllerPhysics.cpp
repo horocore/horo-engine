@@ -3,11 +3,14 @@
 #include "Horo/Application/ProjectCollisionSettings.h"
 #include "Horo/Application/ProjectCompatibility.h"
 #include "Horo/Editor/PhysicsInspector.h"
+#include "editor/core/workspace/ColliderViewportRequest.h"
+#include "editor/core/workspace/PhysicsInspectorChoices.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
 #include "editor/gameplay/EditorPlaySessionController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/ai/queries/EnvironmentQueryChannelChoice.h"
 
 #include <algorithm>
 #include <array>
@@ -146,7 +149,7 @@ namespace Horo::Editor {
         if (std::this_thread::get_id() != m_physicsOwnerThread || !command.colliderPayload)
             return;
         RefreshPhysicsInspectorPort();
-        const auto &request = *command.colliderPayload;
+        const ColliderViewportRequest &request = *command.colliderPayload;
         const auto reject = [this](const Error &error) {
             m_viewModel->physicsEditError = error.message;
         };

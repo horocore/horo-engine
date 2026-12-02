@@ -33,7 +33,7 @@
 #include "Horo/Editor/EditorSettingsService.h"
 #include "Horo/Editor/EditorSettingsStore.h"
 #include "Horo/Editor/GuiScreenHost.h"
-#include "Horo/Editor/NavigationViewportSnapshot.h"
+#include "Horo/Editor/NavigationViewportAccess.h"
 #include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Editor/ProposedChangeSet.h"
 #include "Horo/Editor/UiInspectorResources.h"
@@ -248,7 +248,7 @@ namespace Horo::Editor::WorkspaceScreenDetail {
             .platformDiagnostics = panelServices_.platformDiagnostics,
             .sceneObjectCount = [this]() -> std::optional<AgentSceneCountSnapshot> {
             const auto &model = controller_->ViewModel();
-            if (model.projectRoot.empty() || !model.documentRevision.value || model.worldDocument || model.playState != EditorPlayState::Idle)
+            if (model.projectRoot.empty() || !model.documentRevision.value || model.HasWorldDocument() || model.playState != EditorPlayState::Idle)
                 return std::nullopt;
             return AgentSceneCountSnapshot{model.assetDropFence.replacementEpoch, model.documentRevision.value, model.objects.size()};
         },

@@ -4,9 +4,12 @@
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/GuiLiveReload.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
+#include "Horo/Editor/NavigationViewportAccess.h"
+#include "Horo/Editor/NavigationViewportGeometry.h"
 #include "Horo/Navigation/NavigationAgentProfiles.h"
 #include "Horo/Navigation/NavigationAreas.h"
 #include "Horo/Navigation/NavigationIdentity.h"
+#include "editor/core/project_model/EditorViewportCamera.h"
 #include "editor/renderer/EditorViewportProjection.h"
 #include "editor/screens/workspace/panels/viewport/ViewportOverlay.h"
 

@@ -4,7 +4,7 @@
 
 #include "EnvironmentQuerySavedSource.h"
 #include "Horo/AI/EnvironmentQueryAuthoring.h"
-#include "Horo/Assets/AssetSourceTypes.h"
+#include "Horo/Assets/AssetSourceIdentity.h"
 #include "Horo/Foundation/Result.h"
 
 #include <cstdint>

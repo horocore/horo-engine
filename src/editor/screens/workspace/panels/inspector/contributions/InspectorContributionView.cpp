@@ -4,6 +4,8 @@
 #include "editor/design_system/components/EditorUiCustomResources.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/extensions/InspectorExtensionEdit.h"
+#include "editor/screens/workspace/extensions/InspectorProviderApproval.h"
 
 #include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/EditorSettingsService.h"
@@ -11,6 +13,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <memory>
 #include <type_traits>
 #include <utility>
 
@@ -86,17 +89,18 @@ namespace Horo::Editor {
         } else if (entry.approved) {
             return Ignored;
         }
-        command.inspectorEdit = InspectorExtensionEdit{entry.contribution.context.Provider(),
-                                                       entry.contribution.context.Surface().id,
-                                                       entry.behavior,
-                                                       entry.schemaVersion,
-                                                       documentGeneration_,
-                                                       behaviorRegistryRevision_,
-                                                       documentRevision_,
-                                                       selectionRevision_,
-                                                       entry.targets,
-                                                       std::move(fieldName),
-                                                       std::move(candidate)};
+        command.inspectorEdit = std::make_shared<const InspectorExtensionEdit>(InspectorExtensionEdit{
+            .provider = entry.contribution.context.Provider(),
+            .surface = entry.contribution.context.Surface().id,
+            .behavior = entry.behavior,
+            .schemaVersion = entry.schemaVersion,
+            .documentGeneration = documentGeneration_,
+            .behaviorRegistryRevision = behaviorRegistryRevision_,
+            .documentRevision = documentRevision_,
+            .selectionRevision = selectionRevision_,
+            .targets = entry.targets,
+            .field = std::move(fieldName),
+            .value = std::move(candidate)});
         command.command = action;
         return Accepted;
     }

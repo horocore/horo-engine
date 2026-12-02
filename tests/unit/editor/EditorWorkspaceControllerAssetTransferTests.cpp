@@ -2,6 +2,7 @@
 #include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "Horo/Assets/AssetRegistry.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/assets/browser/ContentBrowserWorkspacePresentation.h"
 #include "EditorWorkspaceControllerPolicyTestSupport.h"
 #include "Horo/Foundation/Platform.h"
 #include "Horo/Editor/ProjectMutation.h"
@@ -145,7 +146,7 @@ namespace {
         copy.command = EditorWorkspaceViewCommand::CopyContentBrowserAsset;
         copy.stringPayload = WorkspacePathText(source);
         controller.ProcessCommand(copy);
-        REQUIRE((controller.ViewModel().contentBrowserClipboard.mode == ContentBrowserClipboardMode::Copy));
+        REQUIRE((controller.ViewModel().ContentBrowser().clipboard.mode == ContentBrowserClipboardMode::Copy));
 
         EditorWorkspaceViewCommandData paste;
         paste.command = EditorWorkspaceViewCommand::PasteContentBrowserAsset;
@@ -157,7 +158,7 @@ namespace {
         const Assets::AssetRecord *copiedRecord = afterCopy.FindByPath("assets/Target/crate.horoasset");
         REQUIRE((copiedRecord != nullptr));
         REQUIRE((copiedRecord->id != originalId));
-        REQUIRE((controller.ViewModel().contentBrowserClipboard.mode == ContentBrowserClipboardMode::Copy));
+        REQUIRE((controller.ViewModel().ContentBrowser().clipboard.mode == ContentBrowserClipboardMode::Copy));
 
         return paste;
     }
@@ -176,12 +177,12 @@ namespace {
         paste.stringPayload = WorkspacePathText(targetDirectory);
         controller.ProcessCommand(paste);
         REQUIRE((std::filesystem::is_regular_file(source)));
-        REQUIRE((controller.ViewModel().contentBrowserClipboard.mode == ContentBrowserClipboardMode::Move));
+        REQUIRE((controller.ViewModel().ContentBrowser().clipboard.mode == ContentBrowserClipboardMode::Move));
         REQUIRE((controller.ViewModel().contentBrowserOperationError == "workspace.content_browser.operation.name_exists"));
 
         cut.stringPayload = WorkspacePathText(duplicatePath);
         controller.ProcessCommand(cut);
-        REQUIRE((controller.ViewModel().contentBrowserClipboard.mode == ContentBrowserClipboardMode::Move));
+        REQUIRE((controller.ViewModel().ContentBrowser().clipboard.mode == ContentBrowserClipboardMode::Move));
 
         paste.stringPayload = WorkspacePathText(targetDirectory);
         controller.ProcessCommand(paste);
@@ -192,7 +193,7 @@ namespace {
         const Assets::AssetRecord *movedRecord = afterMove.FindByPath("assets/Target/crate (1).horoasset");
         REQUIRE((movedRecord != nullptr));
         REQUIRE((movedRecord->id == duplicateId));
-        REQUIRE((controller.ViewModel().contentBrowserClipboard.mode == ContentBrowserClipboardMode::None));
+        REQUIRE((controller.ViewModel().ContentBrowser().clipboard.mode == ContentBrowserClipboardMode::None));
         REQUIRE((controller.ViewModel().contentBrowserOperationError.empty()));
 
         return movedPath;
@@ -218,7 +219,7 @@ namespace {
         const Assets::AssetRecord *dragCopyRecord = afterDragCopy.FindByPath("assets/DragCopy/crate.horoasset");
         REQUIRE((dragCopyRecord != nullptr));
         REQUIRE((dragCopyRecord->id != originalId));
-        REQUIRE((controller.ViewModel().contentBrowserClipboard.mode == ContentBrowserClipboardMode::None));
+        REQUIRE((controller.ViewModel().ContentBrowser().clipboard.mode == ContentBrowserClipboardMode::None));
 
         EditorWorkspaceViewCommandData dragMove;
         dragMove.command = EditorWorkspaceViewCommand::TransferContentBrowserAsset;
@@ -233,7 +234,7 @@ namespace {
         const Assets::AssetRecord *dragMoveRecord = afterDragMove.FindByPath("assets/DragMove/crate (1).horoasset");
         REQUIRE((dragMoveRecord != nullptr));
         REQUIRE((dragMoveRecord->id == duplicateId));
-        REQUIRE((controller.ViewModel().contentBrowserClipboard.mode == ContentBrowserClipboardMode::None));
+        REQUIRE((controller.ViewModel().ContentBrowser().clipboard.mode == ContentBrowserClipboardMode::None));
     }
 
     /** @brief Verify Transfer Navigation And Folder Creation. */
@@ -259,12 +260,13 @@ namespace {
 
         navigate.stringPayload = WorkspacePathText(targetDirectory);
         controller.ProcessCommand(navigate);
-        REQUIRE((controller.ViewModel().contentBrowserCanNavigateBack));
+        REQUIRE((controller.ViewModel().ContentBrowser().canNavigateBack));
         EditorWorkspaceViewCommandData navigateBack;
         navigateBack.command = EditorWorkspaceViewCommand::NavigateContentBrowserBack;
         controller.ProcessCommand(navigateBack);
-        REQUIRE((controller.ViewModel().contentBrowser.absoluteCurrentPath == std::filesystem::weakly_canonical(sourceDirectory).string()));
-        REQUIRE((controller.ViewModel().contentBrowserCanNavigateForward));
+        REQUIRE((controller.ViewModel().ContentBrowser().directory.absoluteCurrentPath ==
+                 std::filesystem::weakly_canonical(sourceDirectory).string()));
+        REQUIRE((controller.ViewModel().ContentBrowser().canNavigateForward));
     }
 
     TEST_CASE("Content Browser Copy And Move Preserve Asset Identity Contracts", "[unit][editor]") {

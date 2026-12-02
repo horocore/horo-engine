@@ -47,14 +47,16 @@ target_include_directories(HoroEditorTerrainDocumentHostInternal
     INTERFACE "$<BUILD_INTERFACE:${_horo_editor_terrain_document_headers}>")
 
 if(HORO_BUILD_EDITOR_GUI)
+    include(editor/screens/workspace/terrain/viewport/CookControlsTargets.cmake)
     add_library(HoroEditorTerrainViewportToolInternal STATIC
         editor/screens/workspace/terrain/viewport/TerrainViewportTool.cpp
         editor/screens/workspace/terrain/viewport/TerrainViewportToolControls.cpp
         editor/screens/workspace/terrain/viewport/TerrainViewportToolGesture.cpp)
     target_compile_features(HoroEditorTerrainViewportToolInternal PUBLIC cxx_std_20)
     target_link_libraries(HoroEditorTerrainViewportToolInternal
-        PUBLIC HoroEditorTerrainDocumentHostInternal HoroEditorTerrainViewportGeometryInternal HoroEditorGuiContext HoroThirdParty::ImGui
-        PRIVATE HoroEditorViewportProjectionInternal HoroEngine::TerrainAuthoringApplication
+        PUBLIC HoroEditorTerrainDocumentHostInternal HoroEditorTerrainViewportGeometryInternal HoroEditorGuiContext
+            HoroEditorTerrainViewportCookControlsInternal HoroThirdParty::ImGui
+        PRIVATE HoroEditorViewportProjectionInternal
             HoroEngine::EditorDesignSystem HoroEngine::EditorLocalization HoroEngine::EditorTheme HoroEngine::EditorUiLayout)
 
     set(_horo_editor_terrain_tool_headers "${CMAKE_CURRENT_BINARY_DIR}/internal/editor-terrain-viewport-tool")

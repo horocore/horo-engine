@@ -118,6 +118,36 @@ namespace Horo::Runtime {
         }
     }  // namespace
 
+    /** @copydoc PrimitiveMeshDescriptor::Defaults */
+    PrimitiveMeshDescriptor PrimitiveMeshDescriptor::Defaults(const PrimitiveMeshType type) noexcept {
+        using enum PrimitiveMeshType;
+        PrimitiveMeshDescriptor descriptor{.type = type};
+        switch (type) {
+            case Box:
+                descriptor.parameters = BoxMeshParameters{};
+                break;
+            case Sphere:
+                descriptor.parameters = SphereMeshParameters{};
+                break;
+            case Capsule:
+                descriptor.parameters = CapsuleMeshParameters{};
+                break;
+            case Cylinder:
+                descriptor.parameters = CylinderMeshParameters{};
+                break;
+            case Cone:
+                descriptor.parameters = ConeMeshParameters{};
+                break;
+            case Plane:
+                descriptor.parameters = PlaneMeshParameters{};
+                break;
+            case Quad:
+                descriptor.parameters = QuadMeshParameters{};
+                break;
+        }
+        return descriptor;
+    }
+
     /** @copydoc ValidatePrimitiveMeshDescriptor */
     Result<void> ValidatePrimitiveMeshDescriptor(const PrimitiveMeshDescriptor &descriptor) {
         if (descriptor.version.value != 1)

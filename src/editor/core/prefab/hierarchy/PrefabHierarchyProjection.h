@@ -5,7 +5,6 @@
  * @brief Workspace-owned immutable prefab hierarchy presentation and selection provenance.
  */
 #include "Horo/Foundation/Result.h"
-#include "Horo/Prefab/PrefabLimits.h"
 #include "Horo/Prefab/PrefabSceneIdentityRemap.h"
 #include "Horo/Prefab/PrefabValueOverrideTypes.h"
 #include "editor/core/prefab/hierarchy/PrefabHierarchyTarget.h"
@@ -21,6 +20,10 @@
 namespace Horo::SceneSource {
     struct SceneObjectSnapshot;
     struct ScenePrefabProjection;
+}
+
+namespace Horo::Prefab {
+    class PrefabLimitProfile;
 }
 
 namespace Horo::Editor {

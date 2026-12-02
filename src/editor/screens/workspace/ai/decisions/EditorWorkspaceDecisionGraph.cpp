@@ -14,10 +14,13 @@
 #include "../queries/EnvironmentQuerySavedSource.h"
 #include "DecisionSaveJournal.h"
 #include "DecisionWorkspaceNavigation.h"
+#include "EditorWorkspaceDecisionAuthoringState.h"
 #include "Horo/Editor/ProjectMutation.h"
+#include "Horo/AI/AiAssetTypes.h"
 #include "Horo/AI/DecisionPlanCodec.h"
 #include "Horo/AI/EnvironmentQuerySourceCodec.h"
 #include "Horo/Application/DecisionAssetCookHost.h"
+#include "Horo/Application/DecisionCookErrors.h"
 #include "Horo/Application/ProjectAssetImportCommitter.h"
 #include "Horo/Foundation/Platform.h"
 #include "Horo/Foundation/BuildOutputStore.h"
@@ -27,6 +30,7 @@
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/gameplay/EditorPlaySessionController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/gameplay/PlayWorkspaceInspection.h"
 #include "graph/DecisionGraphCanvasModel.h"
 #include "graph/DecisionGraphLayout.h"
 #include "graph/DecisionGraphLayoutStorage.h"
@@ -59,18 +63,6 @@ namespace Horo::Editor {
     /** @copydoc EditorWorkspaceController::SetDecisionPackageActivationTrustRequired */
     void EditorWorkspaceController::SetDecisionPackageActivationTrustRequired(bool required) noexcept {
         m_viewModel->decisionPackageActivationTrustRequired = required;
-    }
-
-    /** @copydoc DecisionGraphDocumentHistory::PrepareChange */
-    Result<DecisionGraphDocumentHistory::Prepared> DecisionGraphDocumentHistory::PrepareChange(
-        const DecisionGraphHistoryFence &current, DecisionGraphDocumentRoot candidate, std::size_t bytes,
-        std::uint64_t group) const {
-        if (!Valid(current) || !candidate.graph || !candidate.layout || (group != 0 && current.conflict))
-            return Result<Prepared>::Failure(MakeError(Application::DecisionCookErrors::Stale));
-        auto prepared = history_.Prepare({current.root, candidate, bytes, group});
-        if (!prepared)
-            return Result<Prepared>::Failure(MakeError(Assets::AssetSourceErrors::Limit));
-        return Result<Prepared>::Success(Prepared{this, serial_, current, std::move(candidate), std::move(prepared)});
     }
 
     namespace {
@@ -1425,9 +1417,10 @@ namespace Horo::Editor {
             const auto observed = CaptureDecisionLayout(ProjectRoot(), result.location.absolutePath, record->id, existing->graph->asset);
             if (observed.HasError())
                 return Result<bool>::Failure(observed.ErrorValue());
-            const auto draft = m_decisionGraphDrafts.find(existing->identity.instance);
-            return Result<bool>::Success(draft == m_decisionGraphDrafts.end() ? observed.Value().layout == *existing->layout
-                                                                              : observed.Value().accepted == draft->second.acceptedLayout);
+            const auto &drafts = m_decisionAuthoring->drafts;
+            const auto draft = drafts.find(existing->identity.instance);
+            return Result<bool>::Success(draft == drafts.end() ? observed.Value().layout == *existing->layout
+                                                                : observed.Value().accepted == draft->second.acceptedLayout);
         };
         if (!reloadExternal && existing != documents.end() &&
             (existing->dirty || HasPendingBlackboardReferenceEdit(existing->identity.instance))) {
@@ -1475,7 +1468,7 @@ namespace Horo::Editor {
         }
         DecisionGraphWorkspaceDocument candidate{opened.identity, record->id, source.sourceDigest,
                                                  std::make_shared<const AI::DecisionGraphSource>(std::move(graph).Value())};
-        decltype(m_decisionGraphDrafts) prepared;
+        DecisionAuthoringState::Drafts prepared;
         candidate.family = DecisionFamily(*candidate.graph);
         auto metadata = CaptureDecisionLayout(ProjectRoot(), result.location.absolutePath, candidate.asset, candidate.graph->asset);
         if (reloadExternal && metadata.HasError()) {
@@ -1518,8 +1511,9 @@ namespace Horo::Editor {
             fail("workspace.source_open.unavailable");
             return;
         }
+        auto &drafts = m_decisionAuthoring->drafts;
         if (existing != documents.end()) {
-            if (const auto prior = m_decisionGraphDrafts.find(existing->identity.instance); prior != m_decisionGraphDrafts.end()) {
+            if (const auto prior = drafts.find(existing->identity.instance); prior != drafts.end()) {
                 if (auto cleared = DiscardOwnedDecisionRecovery(*existing, prior->second); cleared.HasError()) {
                     fail("workspace.source_open.unavailable");
                     return;
@@ -1527,9 +1521,9 @@ namespace Horo::Editor {
             }
             if (InBlackboardReferenceEdit(existing->identity.instance))
                 RetireBlackboardReferenceEdit();
-            m_decisionGraphDrafts.erase(existing->identity.instance);
+            drafts.erase(existing->identity.instance);
         }
-        m_decisionGraphDrafts.merge(prepared);
+        drafts.merge(prepared);
         if (existing == documents.end()) {
             documents.push_back(std::move(candidate));
             existing = std::prev(documents.end());
@@ -1558,7 +1552,8 @@ namespace Horo::Editor {
             opened->diagnostic = MakeError(BlackboardDocumentErrors::ReferenceResolutionRequired);
             return true;
         }
-        if (const auto draft = m_decisionGraphDrafts.find(instance); draft != m_decisionGraphDrafts.end() && !opened->dirty) {
+        auto &drafts = m_decisionAuthoring->drafts;
+        if (const auto draft = drafts.find(instance); draft != drafts.end() && !opened->dirty) {
             if (const auto discarded = DiscardOwnedDecisionRecovery(*opened, draft->second); discarded.HasError()) {
                 opened->diagnostic = discarded.ErrorValue();
                 return true;
@@ -1567,7 +1562,7 @@ namespace Horo::Editor {
         if (const auto closed = m_workspacePanelHost->CloseDocument(instance); closed.HasValue()) {
             if (InBlackboardReferenceEdit(instance))
                 RetireBlackboardReferenceEdit();
-            m_decisionGraphDrafts.erase(instance);
+            drafts.erase(instance);
             documents.erase(opened);
         } else {
             opened->diagnostic = closed.ErrorValue();
@@ -1587,8 +1582,9 @@ namespace Horo::Editor {
         const auto document = std::ranges::find_if(documents, [fence](const auto &entry) {
             return entry.identity.instance == fence.instance && entry.revision == fence.revision;
         });
-        const auto draft = m_decisionGraphDrafts.find(fence.instance);
-        if (document == documents.end() || draft == m_decisionGraphDrafts.end())
+        auto &drafts = m_decisionAuthoring->drafts;
+        const auto draft = drafts.find(fence.instance);
+        if (document == documents.end() || draft == drafts.end())
             return Closed::Failure(MakeError(Application::DecisionCookErrors::Stale));
         if (HasPendingBlackboardReferenceEdit(fence.instance))
             return Closed::Failure(MakeError(BlackboardDocumentErrors::ReferenceResolutionRequired));
@@ -1605,7 +1601,7 @@ namespace Horo::Editor {
         const auto closed = m_workspacePanelHost->CloseDocument(fence.instance, WorkspaceDocumentClosePolicy::DiscardChanges);
         if (closed.HasError())
             return Closed::Failure(closed.ErrorValue());
-        m_decisionGraphDrafts.erase(draft);
+        drafts.erase(draft);
         documents.erase(document);
         return Closed::Success(true);
     }
@@ -1620,10 +1616,10 @@ namespace Horo::Editor {
     }
 
     /** @copydoc EditorWorkspaceController::PrepareDecisionReferenceChange */
-    Result<DecisionGraphDocumentHistory::Prepared> EditorWorkspaceController::PrepareDecisionReferenceChange(
+    Result<DecisionGraphHistoryReservation> EditorWorkspaceController::PrepareDecisionReferenceChange(
         const DecisionGraphWorkspaceDocument &document, const DecisionGraphDraft &draft, std::uint64_t revision,
         const Assets::AssetCookPinnedSource &source, std::uint64_t group) const {
-        using Prepared = Result<DecisionGraphDocumentHistory::Prepared>;
+        using Prepared = Result<DecisionGraphHistoryReservation>;
         if (!group || !document.editable || document.revision != revision || document.dirty || document.conflict ||
             document.asset != source.record.id || document.source != source.sourceDigest ||
             document.identity.key.source.Value() != source.record.sourcePath.String())
@@ -1649,7 +1645,7 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::PublishDecisionGraphChange */
     bool EditorWorkspaceController::PublishDecisionGraphChange(DecisionGraphWorkspaceDocument &document, DecisionGraphDraft &draft,
-                                                               DecisionGraphDocumentHistory::Prepared &prepared) noexcept {
+                                                               DecisionGraphHistoryReservation &prepared) noexcept {
         if (!draft.history.Publish(prepared, CaptureDecisionHistoryFence(document, draft)))
             return false;
         const auto &candidate = prepared.Candidate();
@@ -2059,8 +2055,9 @@ namespace Horo::Editor {
         }();
         if (m_viewModel->ActiveDocument() != instance)
             return;
-        const auto draft = m_decisionGraphDrafts.find(instance);
-        if (draft == m_decisionGraphDrafts.end())
+        auto &drafts = m_decisionAuthoring->drafts;
+        const auto draft = drafts.find(instance);
+        if (draft == drafts.end())
             return;
         auto &documents = m_viewModel->decisionGraphDocuments;
         const auto document = std::ranges::find_if(documents, [&](const auto &entry) {
@@ -2151,7 +2148,8 @@ namespace Horo::Editor {
     }  // namespace
 
     void EditorWorkspaceController::NavigatePlayDecisionGraphProblem(const PlayDecisionGraphNavigationRequest &request) {
-        const auto &problem = m_viewModel->playDecisionProblem;
+        auto &inspection = m_viewModel->PlayInspection();
+        const auto &problem = inspection.decisionProblem;
         const auto scene = m_playSession->SceneView();
         const auto state = m_playSession->State();
         if ((state != EditorPlaySessionState::Playing && state != EditorPlaySessionState::Paused) || !problem || !scene ||
@@ -2159,8 +2157,8 @@ namespace Horo::Editor {
             request.tick != problem->tick || request.agent != problem->agent || request.graph != problem->graph ||
             request.node != problem->node || !request.graph.IsValid() || !request.node.IsValid())
             return;
-        m_viewModel->playDecisionGraphFocus.reset();
-        m_viewModel->playDecisionGraphUnavailable = true;
+        inspection.decisionGraphFocus.reset();
+        inspection.decisionGraphUnavailable = true;
         if (m_mutableAssetRegistry)
             RefreshAssets(m_mutableAssetRegistry->Snapshot());
         const auto matched = FindPlayDecisionSource(ProjectRoot(), m_assetRegistry, request);
@@ -2191,10 +2189,8 @@ namespace Horo::Editor {
                 static_cast<void>(host.FocusDocument(*previous));
             return;
         }
-        m_viewModel->playDecisionGraphFocus = {{found->identity.instance, found->revision},
-                                              request.node,
-                                              ++m_playDecisionGraphFocusSequence};
-        m_viewModel->playDecisionGraphUnavailable = false;
+        inspection.decisionGraphFocus = {{found->identity.instance, found->revision}, request.node, ++m_playDecisionGraphFocusSequence};
+        inspection.decisionGraphUnavailable = false;
     }
 
     /** @copydoc EditorWorkspaceController::OpenDecisionDiagnosticKey */
@@ -2266,7 +2262,7 @@ namespace Horo::Editor {
         for (auto &document : m_viewModel->decisionGraphDocuments) {
             if (!document.dirty)
                 continue;
-            auto &draft = m_decisionGraphDrafts.at(document.identity.instance);
+            auto &draft = m_decisionAuthoring->drafts.at(document.identity.instance);
             auto saved = SaveDecisionGraphDraft(document, draft);
             document.diagnostic = saved.HasError() ? std::optional{saved.ErrorValue()} : std::nullopt;
             if (saved.HasError()) {

@@ -1,7 +1,7 @@
 #include "Horo/Editor/Localization/LocalizationService.h"
 #include "Horo/Runtime/Ui/UiCaptionSettings.h"
 #include "editor/screens/workspace/panels/viewport/ViewportPlayCaptions.h"
-#include "editor_ui/HeadlessEditorGuiFixture.h"
+#include "editor_ui/HeadlessImGuiFixture.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <imgui.h>

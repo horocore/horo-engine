@@ -6,6 +6,7 @@
 #include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "Horo/Prefab/PrefabErrors.h"
+#include "editor/screens/workspace/assets/AssetSceneDrop.h"
 #include "PrefabDropGeometry.h"
 #include "editor/document/EditorViewportSceneExtractor.h"
 #include "editor/document/RuntimeSceneConversion.h"
@@ -130,7 +131,7 @@ namespace Horo::Editor {
         });
         return !prefabFocused && request.fence == m_viewModel->assetDropFence && request.fence.session.IsValid() &&
                request.fence.replacementEpoch == SceneState().document.ReplacementEpoch() && !m_playSession->IsActive() &&
-               !m_viewModel->sceneExternalConflict && !m_viewModel->recoveryAvailable && m_mutations && m_prefabSourceCapture;
+               !m_viewModel->sceneExternalConflict && !m_viewModel->recoveryAvailable && m_mutations && m_prefabHierarchy->sourceCapture;
     }
 
     /** @copydoc EditorWorkspaceController::HasPrefabDrop */
@@ -152,7 +153,7 @@ namespace Horo::Editor {
         std::vector<Assets::AssetId> roots{record.id};
         for (const auto &instance : SceneState().document.Snapshot().prefabInstances)
             roots.push_back(instance.sourcePrefab.Asset());
-        auto captured = m_prefabSourceCapture(m_assetRegistry, roots, limits.Value(), m_prefabCancellation.Token());
+        auto captured = m_prefabHierarchy->sourceCapture(m_assetRegistry, roots, limits.Value(), m_prefabCancellation.Token());
         if (captured.HasError())
             return Result<void>::Failure(captured.ErrorValue());
         const auto reference = Prefab::PrefabAssetReference::Create(record.id);

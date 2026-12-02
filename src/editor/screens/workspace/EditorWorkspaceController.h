@@ -4,20 +4,17 @@
 #include "Horo/Application/GameplayBuildContracts.h"
 #include "Horo/Application/GameplayBuildRequest.h"
 #include "Horo/Application/GameplayTestEnvironment.h"
-#include "Horo/Application/TerrainAuthoringAssets.h"
-#include "Horo/Application/TerrainAuthoringCookControl.h"
 #include "Horo/Assets/AssetRegistryReadSnapshot.h"
 #include "Horo/Cinematic/CinematicTime.h"
 #include "Horo/Editor/AgentSceneSelectionSnapshot.h"
-#include "Horo/Editor/AudioComponentPreviewState.h"
-#include "Horo/Editor/BlackboardSchemaSnapshot.h"
+#include "Horo/Editor/AudioComponentPreviewOutputSwitch.h"
+#include "Horo/Editor/BlackboardReferenceEdit.h"
 #include "Horo/Editor/EditorDataBus.h"
 #include "Horo/Editor/EditorEngineEventBridge.h"
 #include "Horo/Editor/EditorSurfaceIdentity.h"
 #include "Horo/Editor/NotificationService.h"
 #include "Horo/Editor/SourceFileOpenRequest.h"
-#include "Horo/Editor/WorldDocumentTypes.h"
-#include "Horo/Extensions/ScriptModuleRuntime.h"
+#include "Horo/Editor/WorldDocumentFence.h"
 #include "Horo/Foundation/CancellationToken.h"
 #include "Horo/Foundation/JobHandle.h"
 #include "Horo/Foundation/Sha256.h"
@@ -32,19 +29,11 @@
 #include "editor/gameplay/host/EditorPlaySceneComposition.h"
 #include "editor/gameplay/ProjectPackageDecisionNodeSource.h"
 #include "editor/project_model/EditorSelectionModel.h"
-#include "editor/project_model/EditorViewportRevision.h"
 #include "editor/renderer/EditorViewportCrossFadeCapacity.h"
-#include "editor/screens/workspace/ai/decisions/DecisionGraphDocumentHistory.h"
 #include "editor/screens/workspace/ai/queries/EnvironmentQueryDocumentFence.h"
-#include "editor/screens/workspace/assets/AssetSceneDrop.h"
-#include "editor/screens/workspace/extensions/InspectorProviderApproval.h"
-#include "editor/screens/workspace/prefab/assets/PrefabApplyRecovery.h"
-#include "editor/screens/workspace/prefab/hierarchy/PrefabHierarchySourceCapture.h"
 #include "inspection/EditorDebugCapture.h"
 #include "screen/EditorWorkspaceHostServices.h"
-#include "terrain/assets/TerrainAssetCreation.h"
 
-#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -71,14 +60,18 @@ namespace Horo {
 namespace Horo::Extensions {
     struct EditorInspectorContribution;
     class EditorInspectorHost;
+    struct ScriptCallResult;
+    struct ScriptExportVersion;
     class ScriptModuleHostServices;
     class ScriptModuleProgram;
     struct ScriptModuleApiMetadata;
     struct ScriptModuleOperationPolicy;
+    struct ScriptModuleUpdateReport;
 }
 
 namespace Horo::AI {
     class DecisionBlackboardProviderMetadata;
+    struct DecisionGraphSource;
     class DecisionNodeGeneration;
     enum class DecisionPlanKind : std::uint8_t;
     class EnvironmentQueryAsset;
@@ -95,6 +88,7 @@ namespace Horo::Assets {
     class AssetPreviewService;
     struct AssetCookPinnedSource;
     struct AssetRegistryBuildReport;
+    struct AssetSourcePublication;
 }
 
 namespace Horo::Gameplay {
@@ -120,11 +114,15 @@ namespace Horo::Application {
     class GameplayTestService;
     class NetworkDebuggerService;
     struct ProjectAssetImportReceipt;
+    struct TerrainAuthoringAssetCreated;
+    enum class TerrainAuthoringAssetKind : std::uint8_t;
+    struct TerrainAuthoringAssetRequest;
     enum class WorldBakeMode : std::uint8_t;
     struct WorldBakeRequest;
 }  // namespace Horo::Application
 
 namespace Horo::Prefab {
+    class PrefabLimitProfile;
     class PrefabValueSchemaSnapshot;
 }
 
@@ -155,6 +153,7 @@ namespace Horo::Editor::Language {
 }
 
 namespace Horo::Editor {
+    struct AssetSceneDropRequest;
     class BlackboardSchemaDocument;
     class CollisionProjectSettingsSession;
     class EditorPlaySaveRetirement;
@@ -224,6 +223,9 @@ namespace Horo::Editor {
     struct DecisionDiagnosticKeyRequest;
     enum class DecisionExternalAction : std::uint8_t;
     struct DecisionExternalRequest;
+    struct DecisionGraphDocumentFence;
+    struct DecisionGraphHistoryFence;
+    class DecisionGraphHistoryReservation;
     struct DecisionGraphLayoutRequest;
     struct DecisionGraphWorkspaceDocument;
     struct DiagnosticSourceRequest;
@@ -243,11 +245,13 @@ namespace Horo::Editor {
     struct EnvironmentQueryPreviewScene;
     struct EnvironmentQueryWorkspaceDocument;
     struct InspectorExtensionEdit;
+    struct InspectorProviderApproval;
     struct LoadedProjectScene;
     struct NavigationInspectorRequest;
     struct PlayDecisionGraphNavigationRequest;
     struct PlayDecisionNavigationRequest;
     struct PrefabApplyOutcome;
+    struct PrefabApplyRecoveryCandidate;
     struct PrefabDocumentSnapshot;
     struct PrefabExternalComparison;
     struct PrefabExternalInspection;
@@ -285,7 +289,9 @@ namespace Horo::Editor {
     struct UtilityGraphEditRequest;
     enum class WorkspaceDockArea;
     struct WorldLayerIntent;
+    struct WorldViewportBinding;
 
+    struct TerrainCreationAssetChoice;
     class TerrainDocumentHost;
     struct TerrainDocumentView;
     struct TerrainToolCommand;
@@ -296,6 +302,7 @@ namespace Horo::Editor {
     struct EditorViewportPickResult;
     struct EditorWorkspaceDependencies;
     struct ViewportPickRequest;
+    struct ViewportRevision;
 
     class IEditorViewportRenderer;
 
@@ -840,22 +847,9 @@ namespace Horo::Editor {
         std::optional<SceneSource::TriggerVolumeConversionContext> m_triggerBinding;
         EditorPlaySceneFactory m_playSceneFactory;
 
-        /** @brief Accepted disk identity and bounded authoring state for a single Decision session. */
-        struct DecisionGraphDraft final {
-            std::weak_ptr<const AI::DecisionBlackboardProviderMetadata> reviewedSubtreeCatalog;
-            Sha256Digest savedDigest;
-            Sha256Digest currentDigest;
-            std::size_t acceptedBytes{};
-            Assets::AssetSourceIdentity acceptedLayout;
-            std::shared_ptr<const AI::DecisionGraphSource> savedGraph;
-            std::shared_ptr<const DecisionGraphLayout> savedLayout;
-            DecisionGraphDocumentHistory history;
-            std::uint64_t recoveryRevision{};
-            bool recoveryAttempted{};
-            std::shared_ptr<const DocumentRecoveryRecord> acceptedRecovery;
-        };
-
-        std::map<DocumentInstanceId, DecisionGraphDraft> m_decisionGraphDrafts;
+        struct DecisionGraphDraft;
+        struct DecisionAuthoringState;
+        const std::unique_ptr<DecisionAuthoringState> m_decisionAuthoring;
         float m_aiRecoverySeconds{};
         void UpdateAiDocumentRecovery(float elapsedSeconds, int intervalMinutes);
         void FlushAiDocumentRecovery();
@@ -923,7 +917,7 @@ namespace Horo::Editor {
          * @return Detached reservation, or the typed decoder, stale-source or capacity failure.
          * @pre The coordinator has validated the entire candidate closure against its paired schema.
          */
-        [[nodiscard]] Result<DecisionGraphDocumentHistory::Prepared> PrepareDecisionReferenceChange(
+        [[nodiscard]] Result<DecisionGraphHistoryReservation> PrepareDecisionReferenceChange(
             const DecisionGraphWorkspaceDocument &document, const DecisionGraphDraft &draft, std::uint64_t revision,
             const Assets::AssetCookPinnedSource &source, std::uint64_t group) const;
         /** @brief Publishes one fully prepared Decision root before the coordinated view refresh.
@@ -931,7 +925,7 @@ namespace Horo::Editor {
          * @return False if the owner no longer matches the reservation. No state is changed on failure.
          */
         [[nodiscard]] bool PublishDecisionGraphChange(DecisionGraphWorkspaceDocument &document, DecisionGraphDraft &draft,
-                                                      DecisionGraphDocumentHistory::Prepared &prepared) noexcept;
+                                                      DecisionGraphHistoryReservation &prepared) noexcept;
         /** @brief Publishes the semantic draft flags to shared tab lifecycle. */
         void ProjectDecisionGraphDraft(DecisionGraphWorkspaceDocument &document, const DecisionGraphDraft &draft);
 
@@ -958,12 +952,12 @@ namespace Horo::Editor {
         [[nodiscard]] Result<void> EnsureTerrainCook(const std::filesystem::path &root);
         [[nodiscard]] Result<void> StartTerrainCook(TerrainDocumentHost &document, const TerrainToolCommand &intent);
         void CancelTerrainCook(DocumentInstanceId instance) noexcept;
+        /** @brief Withdraws a cook for this document when the exact adoption fence no longer matches. */
+        void RevalidateTerrainCook(DocumentInstanceId instance);
         [[nodiscard]] bool TerrainCookFenceMatches() const;
         [[nodiscard]] Result<void> RefreshTerrainAssetCreation(const TerrainDocumentView &view,
                                                                const Application::TerrainAuthoringAssetCreated &created,
                                                                Application::TerrainAuthoringAssetKind kind);
-        [[nodiscard]] Result<void> ExecuteTerrainFoliageStroke(TerrainDocumentHost &document, const TerrainToolCommand &intent,
-                                                               TerrainEditOperationId operation);
         [[nodiscard]] Result<void> ExecuteTerrainSelection(TerrainDocumentHost &document, const TerrainToolCommand &intent);
         [[nodiscard]] Result<void> AdmitTerrainOpen() const;
         bool FocusTerrainDocument(std::string_view path);
@@ -982,14 +976,8 @@ namespace Horo::Editor {
         std::optional<DocumentInstanceId> m_activeTerrainDocument;
         std::optional<EditorViewportCamera> m_terrainPriorCamera;
         std::uint64_t m_nextTerrainOperation{1};
-        const Application::TerrainAuthoringCookFactory *m_terrainCookFactory{};
-        const Application::TerrainAuthoringAssetFactory *m_terrainAssetFactory{};
-        std::optional<Application::TerrainAuthoringCookSession> m_terrainCook;
-        std::shared_ptr<Application::TerrainAuthoringCookCompletion> m_terrainCookReceipt;
-        std::optional<Application::TerrainAuthoringCookFence> m_terrainCookFence;
-        DocumentInstanceId m_terrainCookDocument;
-        bool m_terrainCookAdoption{};
-        Assets::AssetRegistryRevision m_terrainCookRegistry;
+        struct TerrainAuthoringState;
+        const std::unique_ptr<TerrainAuthoringState> m_terrainAuthoring;
         std::filesystem::path m_projectRoot;
         std::unique_ptr<SourceFileOpenService> m_sourceOpenService;
         std::unique_ptr<SourceState> m_sourceState;
@@ -1076,7 +1064,6 @@ namespace Horo::Editor {
         bool m_prefabStagePending{};
         std::uint64_t m_prefabStageExtractedRevision{};
         EditorPlaySceneFactory m_prefabStageFactory;
-        PrefabHierarchySourceCapture m_prefabSourceCapture;
         Assets::AssetId m_workspaceSession;
         const WorldStreamingPreviewRuntimePolicy *m_streamingPreviewPolicy{};
         WorldStreamingPreviewHost *m_streamingPreview{};
@@ -1089,7 +1076,6 @@ namespace Horo::Editor {
         std::uint64_t m_prefabPublication{};
         std::uint64_t m_prefabObservedDocumentEpoch{};
         bool m_prefabApplyRecoveryPendingOnDisk{};
-        std::array<std::optional<PrefabApplyRecovery>, 2> m_prefabApplyRecovery;
         std::shared_ptr<const Prefab::PrefabValueSchemaSnapshot> m_navigationPrefabSchemas;
         /** @brief Explicitly compose inert built-in navigation topology metadata once for source and edit resolution. */
         [[nodiscard]] Result<void> EnsureNavigationPrefabSchemas(const Prefab::PrefabLimitProfile &limits);
@@ -1356,6 +1342,9 @@ namespace Horo::Editor {
         struct NativeGameplayReloadTransaction;
 
         [[nodiscard]] bool ProcessDocumentCommand(const EditorWorkspaceViewCommandData &cmd);
+        /** @brief Routes Play diagnostics and debugger commands independently of document focus. */
+        [[nodiscard]] bool ProcessPlayInspectionCommand(const EditorWorkspaceViewCommandData &cmd);
+        /** @brief Applies the recognized playback controls admitted by workspace routing. */
         [[nodiscard]] bool ProcessPlayCommand(const EditorWorkspaceViewCommandData &cmd);
         [[nodiscard]] bool ProcessSceneObjectCommand(const EditorWorkspaceViewCommandData &cmd);
         [[nodiscard]] bool ProcessViewportPickCommand(const EditorWorkspaceViewCommandData &cmd);
@@ -1382,6 +1371,9 @@ namespace Horo::Editor {
         [[nodiscard]] bool ProcessContentBrowserSourceCommand(const EditorWorkspaceViewCommandData &cmd);
         /** @brief Routes world presentation commands to the canonical world owner with exact revision fencing. */
         [[nodiscard]] bool ProcessWorldCompositionCommand(const EditorWorkspaceViewCommandData &command);
+
+        /** @brief Routes an optional layer authoring request and refreshes the published result. */
+        void ProcessWorldLayerRequest(const WorldLayerIntent *intent);
         /** @brief Captures the current world replacement fence before opening a browser-selected World source. */
         [[nodiscard]] Result<void> OpenWorldCompositionSourceFromBrowser(std::string_view relativePath);
         [[nodiscard]] bool ProcessActivePanelCommand(const EditorWorkspaceViewCommandData &cmd);

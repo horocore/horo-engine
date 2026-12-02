@@ -5,7 +5,7 @@
 #include "Horo/Application/WorldBakeProjectCapture.h"
 #include "Horo/Assets/AssetCookOutput.h"
 #include "Horo/Assets/AssetRegistrySnapshot.h"
-#include "Horo/Editor/WorldDocumentTypes.h"
+#include "Horo/Editor/WorldDocumentFence.h"
 #include "Horo/Foundation/BuildOutputStore.h"
 #include "Horo/Foundation/JobSystem.h"
 #include "Horo/Foundation/OperationId.h"

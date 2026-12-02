@@ -5,11 +5,12 @@
  * @brief Owned bounded source shapes and pure streaming-cell range evaluation.
  */
 
+#include "Horo/Foundation/Result.h"
 #include "Horo/Math/SceneMath.h"
 #include "Horo/Math/WorldCoordinate64.h"
 #include "Horo/WorldStreaming/StreamingSourceDescriptor.h"
 #include "Horo/WorldStreaming/WorldCellQuantization.h"
-#include "Horo/WorldStreaming/WorldPartitionDescriptor.h"
+#include "Horo/WorldStreaming/WorldPartitionBounds.h"
 
 #include <algorithm>
 #include <array>

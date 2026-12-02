@@ -5,7 +5,7 @@ include(cmake/AssetIdentityTargets.cmake)
 add_library(HoroAssetSourceTypes INTERFACE)
 add_library(HoroEngine::AssetSourceTypes ALIAS HoroAssetSourceTypes)
 set_target_properties(HoroAssetSourceTypes PROPERTIES EXPORT_NAME AssetSourceTypes)
-target_link_libraries(HoroAssetSourceTypes INTERFACE HoroEngine::Foundation)
+target_link_libraries(HoroAssetSourceTypes INTERFACE HoroEngine::FoundationCore)
 
 add_library(HoroAssetSourcePublication STATIC runtime/assets/AssetSourcePublication.cpp)
 add_library(HoroEngine::AssetSourcePublication ALIAS HoroAssetSourcePublication)

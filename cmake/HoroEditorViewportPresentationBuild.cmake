@@ -16,7 +16,8 @@ horo_add_isolated_sources(
     editor/screens/workspace/assets/DropPolicyTargets.cmake
     editor/screens/workspace/panels/viewport/gizmo/MathTargets.cmake
     editor/screens/workspace/panels/viewport/PresentationTargets.cmake
-    editor/screens/workspace/panels/viewport/navigation/OverlayTargets.cmake)
+    editor/screens/workspace/panels/viewport/navigation/OverlayTargets.cmake
+    editor/screens/workspace/terrain/viewport/CookControlsTargets.cmake)
 set(_horo_viewport_presentation_dependencies
     HoroEditorAssetDropPolicyInternal HoroAssetIdentity HoroSceneIdentity HoroEditorDocumentRevisionInternal
     HoroEditorTransformGizmoMathInternal HoroEditorViewportCameraInternal HoroFoundationCore HoroSceneCameraContract
@@ -24,10 +25,14 @@ set(_horo_viewport_presentation_dependencies
     HoroInputPresentation HoroEditorControlMetadataInternal HoroEditorGuiLiveApi HoroUiAccessibilityTypes
     HoroFoundation HoroFoundationJsonInternal HoroThirdPartyImGui nlohmann_json)
 horo_verify_isolated_links(HoroEditorViewportPresentationInternal ${_horo_viewport_presentation_dependencies})
+horo_verify_isolated_links(HoroEditorTerrainViewportCookControlsInternal
+    HoroEditorDesignSystem HoroEditorUiLayout HoroEditorTheme HoroEditorIcons HoroEditorLocalization
+    HoroInputPresentation HoroEditorControlMetadataInternal HoroEditorGuiLiveApi HoroUiAccessibilityTypes
+    HoroFoundation HoroFoundationCore HoroFoundationJsonInternal HoroThirdPartyImGui nlohmann_json)
 horo_verify_isolated_links(HoroEditorNavigationOverlayInternal
     HoroEditorViewportPresentationInternal ${_horo_viewport_presentation_dependencies}
     HoroEditorNavigationViewport HoroEditorViewportProjectionInternal HoroNavigationBakeSourceModel HoroNavigationApi
-    HoroNavigationAuthoringModel HoroSceneSourceModel HoroSceneAuthoring HoroSceneComponentValues HoroScenePrimitiveCatalog
+    HoroNavigationAuthoringModel HoroSceneSourceModel HoroSceneAuthoring HoroSceneComponentValues HoroScenePrimitiveValues
     HoroSceneColliderShapeContract HoroUiSceneContracts HoroAudioSceneModel HoroPhysicsModel HoroPhysicsAuthoring
     HoroGameplayAuthoringModel HoroGameplayTypeIdentity HoroAnimationApi HoroAISceneModel HoroPrefabOverrideModel HoroPrefab HoroAssetCatalog
     HoroAssetRegistrySnapshot HoroProjectVersion)

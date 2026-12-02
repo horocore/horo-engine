@@ -7,6 +7,7 @@
 #include "Horo/Foundation/Utf8.h"
 #include "Horo/Gameplay/GameplayErrors.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/assets/browser/ContentBrowserProjection.h"
 
 #include <algorithm>
 #include <array>

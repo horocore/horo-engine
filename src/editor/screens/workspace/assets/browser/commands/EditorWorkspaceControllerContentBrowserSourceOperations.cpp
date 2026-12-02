@@ -11,6 +11,8 @@
 #include "editor/menu/EditorMenuPlatform.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/world/WorldWorkspacePresentation.h"
+#include "editor/screens/workspace/assets/browser/ContentBrowserWorkspacePresentation.h"
 #include "editor/screens/workspace/ai/AiAssetPresentation.h"
 #include "editor/screens/workspace/assets/browser/EditorWorkspaceControllerContentBrowserInternal.h"
 #include "editor/screens/workspace/docking/BuildDiagnosticNavigation.h"
@@ -80,7 +82,7 @@ namespace Horo::Editor {
             const std::string portable{spelling.begin(), spelling.end()};
             const auto opened = OpenWorldCompositionSourceFromBrowser(portable);
             if (opened.HasError()) {
-                m_viewModel->worldDocumentError = opened.ErrorValue();
+                m_viewModel->World().documentError = opened.ErrorValue();
                 m_viewModel->contentBrowserOperationError = "workspace.world.error";
             }
             return;
@@ -142,7 +144,7 @@ namespace Horo::Editor {
             return;
 
         constexpr std::size_t MaximumRecentAiAssets = 12;
-        auto &recent = m_viewModel->recentAiAssets;
+        auto &recent = m_viewModel->ContentBrowser().recentAiAssets;
         std::erase_if(recent, [&](const RecentAiAsset &entry) {
             return entry.asset == record->id;
         });
@@ -153,7 +155,7 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::RefreshRecentAiAssets */
     void EditorWorkspaceController::RefreshRecentAiAssets() {
-        for (auto &entry : m_viewModel->recentAiAssets) {
+        for (auto &entry : m_viewModel->ContentBrowser().recentAiAssets) {
             const auto *record = m_assetRegistry.Find(entry.asset);
             entry.available = record && record->type == entry.type;
             if (entry.available)
@@ -166,9 +168,10 @@ namespace Horo::Editor {
         if (m_mutableAssetRegistry)
             RefreshAssets(m_mutableAssetRegistry->Snapshot());
         m_viewModel->contentBrowserOperationError = "workspace.source_open.unavailable";
-        const auto entry = std::ranges::find(m_viewModel->recentAiAssets, asset, &RecentAiAsset::asset);
+        const auto &recent = m_viewModel->ContentBrowser().recentAiAssets;
+        const auto entry = std::ranges::find(recent, asset, &RecentAiAsset::asset);
         const auto *record = m_assetRegistry.Find(asset);
-        if (entry == m_viewModel->recentAiAssets.end() || !record || record->type != entry->type)
+        if (entry == recent.end() || !record || record->type != entry->type)
             return;
 
         const auto &root = ProjectRoot();
@@ -260,7 +263,8 @@ namespace Horo::Editor {
             return std::nullopt;
         }
         std::filesystem::path requestedName = WorkspaceNativePath(newName);
-        if (!IsDirectContentBrowserEntry(m_viewModel->contentBrowser, plan.source) || requestedName != requestedName.filename()) {
+        if (!IsDirectContentBrowserEntry(m_viewModel->ContentBrowser().directory, plan.source) ||
+            requestedName != requestedName.filename()) {
             m_viewModel->contentBrowserOperationError = "workspace.content_browser.operation.invalid_name";
             return std::nullopt;
         }
@@ -319,7 +323,7 @@ namespace Horo::Editor {
         }
         m_assetRegistry = rebuiltSnapshot;
         m_viewModel->assetRegistryRevision = m_assetRegistry.Revision();
-        RebuildContentBrowserProjection(projectRoot, WorkspaceNativePath(m_viewModel->contentBrowser.absoluteCurrentPath));
+        RebuildContentBrowserProjection(projectRoot, WorkspaceNativePath(m_viewModel->ContentBrowser().directory.absoluteCurrentPath));
         return true;
     }
 
@@ -335,7 +339,7 @@ namespace Horo::Editor {
             return;
         }
         const std::filesystem::path source = NormalizeAbsolute(absolutePath);
-        if (!IsDirectContentBrowserEntry(m_viewModel->contentBrowser, source)) {
+        if (!IsDirectContentBrowserEntry(m_viewModel->ContentBrowser().directory, source)) {
             m_viewModel->contentBrowserOperationError = "workspace.content_browser.operation.invalid_target";
             return;
         }
@@ -481,7 +485,7 @@ namespace Horo::Editor {
         LOG_INFO("editor.content_browser", "Moved asset entry to recoverable project trash: %s", WorkspacePathText(trashDirectory).c_str());
         m_assetRegistry = rebuiltSnapshot;
         m_viewModel->assetRegistryRevision = m_assetRegistry.Revision();
-        RebuildContentBrowserProjection(plan.projectRoot, WorkspaceNativePath(m_viewModel->contentBrowser.absoluteCurrentPath));
+        RebuildContentBrowserProjection(plan.projectRoot, WorkspaceNativePath(m_viewModel->ContentBrowser().directory.absoluteCurrentPath));
         return true;
     }
 }  // namespace Horo::Editor

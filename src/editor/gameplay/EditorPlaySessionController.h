@@ -5,12 +5,12 @@
  * @brief Isolated editor play-session state machine and runtime-scene ownership.
  */
 
-#include "EditorPlayModulePrograms.h"
 #include "EditorPlaySaveRetirement.h"
 #include "EditorPlaySceneHost.h"
 #include "EditorPlayState.h"
 #include "Horo/Accessibility/VisualAccessibility.h"
 #include "Horo/Application/NetworkDebugger.h"
+#include "Horo/Foundation/CancellationToken.h"
 #include "Horo/Foundation/Configuration.h"
 #include "Horo/Gameplay/BehaviorRuntimeRestore.h"
 #include "Horo/Gameplay/ComponentRegistry.h"
@@ -20,6 +20,15 @@
 #include <memory>
 #include <optional>
 #include <span>
+
+namespace Horo::Extensions {
+    struct ScriptCallResult;
+    struct ScriptExportVersion;
+    class ScriptModuleHostServices;
+    struct ScriptModuleOperationPolicy;
+    class ScriptModuleProgram;
+    struct ScriptModuleUpdateReport;
+}
 
 namespace Horo::Editor {
     /** @brief Explicit editor play-mode lifecycle state. */
@@ -39,6 +48,7 @@ namespace Horo::Editor {
         EditorPlaySessionState priorState{EditorPlaySessionState::Playing};
     };
 
+    class EditorPlayModulePrograms;
     class IEditorPlayXrHost;
 
     /** @brief Owns one isolated Scene service host and gameplay runner without mutating the authoring document. */
@@ -48,8 +58,7 @@ namespace Horo::Editor {
          * @param debugger Host service; must outlive this controller.
          * @param assistConfiguration Process authority with gameplay and visual settings, or null to withhold preferences. */
         explicit EditorPlaySessionController(Application::NetworkDebuggerService *debugger = nullptr,
-                                             const ConfigurationService *assistConfiguration = nullptr) noexcept
-            : debugger_(debugger), assistConfiguration_(assistConfiguration) {}
+                                             const ConfigurationService *assistConfiguration = nullptr) noexcept;
 
         /** @brief Stops publication before releasing the clone. */
         ~EditorPlaySessionController();

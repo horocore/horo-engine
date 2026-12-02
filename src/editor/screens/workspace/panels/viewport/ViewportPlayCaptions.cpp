@@ -8,6 +8,7 @@
 #include <array>
 #include <cfloat>
 #include <cmath>
+#include <imgui.h>
 #include <limits>
 
 namespace Horo::Editor {

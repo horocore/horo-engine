@@ -18,8 +18,10 @@
 #include "editor/gameplay/EditorPlaySessionController.h"
 #include "editor/core/workspace/WorkspaceDockLayoutState.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/gameplay/PlayWorkspaceInspection.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/docking/BuildDiagnosticNavigation.h"
+#include "editor/screens/workspace/panels/viewport/visualizers/light/ViewportLightPresentation.h"
 
 #include <algorithm>
 #include <array>
@@ -303,14 +305,66 @@ namespace Horo::Editor {
         m_playSession->RefreshAgentInspection(owner);
         RefreshLiveEnvironmentQueryPreview(owner);
         const auto history = m_playSession->AgentInspectionHistory();
-        m_viewModel->playAgentInspection.assign(history.begin(), history.end());
-        m_viewModel->playDecisionDebug = m_playSession->ReadDecisionDebugState();
+        m_viewModel->PlayInspection().agents.assign(history.begin(), history.end());
+        m_viewModel->PlayInspection().decisionDebug = m_playSession->ReadDecisionDebugState();
     }
 
     /** @copydoc EditorWorkspaceController::SetPlayDecisionInspectorVisibility */
     void EditorWorkspaceController::SetPlayDecisionInspectorVisibility(const std::optional<AI::AgentHandle> agent) {
         m_playSession->SetDecisionDebugView(agent);
-        m_viewModel->playDecisionDebug = m_playSession->ReadDecisionDebugState();
+        m_viewModel->PlayInspection().decisionDebug = m_playSession->ReadDecisionDebugState();
+    }
+
+    /** @copydoc EditorWorkspaceController::ProcessPlayInspectionCommand */
+    bool EditorWorkspaceController::ProcessPlayInspectionCommand(const EditorWorkspaceViewCommandData &cmd) {
+        switch (cmd.command) {
+            case EditorWorkspaceViewCommand::ControlPlayDecision:
+                if (cmd.playDecisionDebugCommand && m_playSession->ApplyDecisionDebugCommand(*cmd.playDecisionDebugCommand))
+                    m_viewModel->PlayInspection().decisionDebug = m_playSession->ReadDecisionDebugState();
+                return true;
+            case EditorWorkspaceViewCommand::NavigatePlayDecisionProblem:
+                if (cmd.playDecisionNavigation)
+                    NavigatePlayDecisionProblem(*cmd.playDecisionNavigation);
+                return true;
+            case EditorWorkspaceViewCommand::NavigatePlayDecisionDiagnostic:
+                NavigatePlayDecisionDiagnostic(cmd.playDecisionDiagnosticSequence);
+                return true;
+            case EditorWorkspaceViewCommand::NavigatePlayDecisionGraphProblem:
+                if (cmd.playDecisionGraphNavigation)
+                    NavigatePlayDecisionGraphProblem(*cmd.playDecisionGraphNavigation);
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /** @copydoc EditorWorkspaceController::ProcessPlayCommand */
+    bool EditorWorkspaceController::ProcessPlayCommand(const EditorWorkspaceViewCommandData &cmd) {
+        using Command = EditorWorkspaceViewCommand;
+        auto result = Result<void>::Success();
+        switch (cmd.command) {
+            case Command::StartPlay:
+                StartPlaySession();
+                return true;
+            case Command::StopPlay:
+                StopPlaySession();
+                return true;
+            case Command::PausePlay:
+                result = m_playSession->Pause();
+                break;
+            case Command::ResumePlay:
+                result = m_playSession->Resume();
+                break;
+            case Command::StepPlay:
+                result = m_playSession->Step();
+                break;
+            default:
+                return false;
+        }
+        if (result.HasError())
+            LOG_WARN("editor.play_mode", "%s", result.ErrorValue().message.c_str());
+        RefreshPlayStateProjection();
+        return true;
     }
 
     /** @copydoc EditorWorkspaceController::ResolvePlayDecisionProblemObject */
@@ -335,15 +389,16 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::RefreshPlayDecisionProblem */
     void EditorWorkspaceController::RefreshPlayDecisionProblem() {
-        auto &problem = m_viewModel->playDecisionProblem;
+        auto &inspection = m_viewModel->PlayInspection();
+        auto &problem = inspection.decisionProblem;
         const auto scene = m_playSession->SceneView();
         const bool playing = m_viewModel->playState == EditorPlayState::Playing || m_viewModel->playState == EditorPlayState::Paused;
         if (!playing || !scene || !scene->IsCurrent()) {
             problem.reset();
             m_playDecisionDiagnosticSequence = 0;
-            m_viewModel->playDecisionGraphFocus.reset();
-            m_viewModel->playDecisionGraphUnavailable = false;
-            m_viewModel->playDecisionObjectAvailable = false;
+            inspection.decisionGraphFocus.reset();
+            inspection.decisionGraphUnavailable = false;
+            inspection.decisionObjectAvailable = false;
             return;
         }
         if (problem && problem->scene != scene->RuntimeId()) {
@@ -354,8 +409,8 @@ namespace Horo::Editor {
                                                                  captured->agent.IsValid() &&
                                                                  (!problem || captured->tick > problem->tick)) {
             problem = std::move(captured);
-            m_viewModel->playDecisionGraphFocus.reset();
-            m_viewModel->playDecisionGraphUnavailable = false;
+            inspection.decisionGraphFocus.reset();
+            inspection.decisionGraphUnavailable = false;
             if (m_diagnosticOutput) {
                 const auto &error = problem->error;
                 m_playDecisionDiagnosticSequence = m_diagnosticOutput->AppendWithSequence(
@@ -365,7 +420,7 @@ namespace Horo::Editor {
                      .message = error.message});
             }
         }
-        m_viewModel->playDecisionObjectAvailable = problem && ResolvePlayDecisionProblemObject(*problem).has_value();
+        inspection.decisionObjectAvailable = problem && ResolvePlayDecisionProblemObject(*problem).has_value();
     }
 
     /** @copydoc EditorWorkspaceController::NavigatePlayDecisionDiagnostic */
@@ -377,7 +432,7 @@ namespace Horo::Editor {
                 NotificationService{DataBus()}.Publish(PlayDecisionDiagnosticStage, NotificationSeverity::Warning,
                                                        m_localization->Get("editor", message), {}, message);
         };
-        const auto &problem = m_viewModel->playDecisionProblem;
+        const auto &problem = m_viewModel->PlayInspection().decisionProblem;
         if (!problem || sequence == 0 || sequence != m_playDecisionDiagnosticSequence || !problem->graph.IsValid() ||
             !problem->node.IsValid()) {
             unavailable();
@@ -391,18 +446,18 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::NavigatePlayDecisionProblem */
     void EditorWorkspaceController::NavigatePlayDecisionProblem(const PlayDecisionNavigationRequest &request) {
-        const auto &problem = m_viewModel->playDecisionProblem;
+        const auto &problem = m_viewModel->PlayInspection().decisionProblem;
         const auto state = m_playSession->State();
         if ((state != EditorPlaySessionState::Playing && state != EditorPlaySessionState::Paused) || !problem || !problem->entity ||
             request.tick != problem->tick || request.agent != problem->agent || request.entity != *problem->entity)
             return;
         const auto object = ResolvePlayDecisionProblemObject(*problem);
         if (!object) {
-            m_viewModel->playDecisionObjectAvailable = false;
+            m_viewModel->PlayInspection().decisionObjectAvailable = false;
             return;
         }
         if (m_selection.SetObjects({*object}, object).HasError()) {
-            m_viewModel->playDecisionObjectAvailable = false;
+            m_viewModel->PlayInspection().decisionObjectAvailable = false;
             return;
         }
         m_viewModel->hierarchyRevealObject = object;

@@ -22,7 +22,8 @@ if(NOT HORO_HOST_PROTOCOLS_ONLY)
     target_link_libraries(HoroCliCommandRegistryTests PRIVATE HoroEngine::Platform)
 endif()
 horo_register_catch_test(HoroCliCommandRegistryTests LABELS "unit;cli;headless"
-    WINDOWS_FOCUSED_OWNER HoroCliCommandRegistryTests)
+    WINDOWS_FOCUSED_OWNER HoroCliCommandRegistryTests
+    LINUX_FOCUSED_SOURCES unit/cli/CliCommandRegistryTests.cpp unit/cli/CliProgressLifecycleTests.cpp)
 
 add_executable(HoroCliHostLifecycleTests unit/cli/CliHostProgressPumpTests.cpp
     "${PROJECT_SOURCE_DIR}/apps/horo-engine/cli_host/CliHostProgressPump.cpp")

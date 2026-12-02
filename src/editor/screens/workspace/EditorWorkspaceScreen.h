@@ -12,7 +12,7 @@
 #include "Horo/Editor/PCGDocumentSessionId.h"
 #include "Horo/Editor/SourceDocumentSnapshot.h"
 #include "Horo/Editor/UiCanvasDocument.h"
-#include "Horo/Editor/WorldDocumentTypes.h"
+#include "Horo/Editor/WorldDocumentFence.h"
 #include "Horo/Foundation/CancellationToken.h"
 #include "Horo/Gameplay/GameplayInputAction.h"
 #include "Horo/Runtime/Input.h"

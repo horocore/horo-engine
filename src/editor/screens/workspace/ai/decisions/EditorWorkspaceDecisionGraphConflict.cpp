@@ -1,5 +1,7 @@
 #include "DecisionExternalIntent.h"
 #include "DecisionSaveJournal.h"
+#include "EditorWorkspaceDecisionAuthoringState.h"
+#include "Horo/Application/DecisionCookErrors.h"
 #include "Horo/Application/DecisionGraphSourceReader.h"
 #include "Horo/Assets/AssetCookInputSnapshot.h"
 #include "Horo/Assets/AssetRegistry.h"
@@ -9,6 +11,7 @@
 #include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/Editor/BlackboardSchemaDocument.h"
 #include "Horo/Editor/ProjectMutation.h"
+#include "Horo/AI/AiAssetTypes.h"
 #include "Horo/AI/DecisionPlanCodec.h"
 #include "Horo/Foundation/PathUtils.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
@@ -246,8 +249,9 @@ namespace Horo::Editor {
         const auto document = std::ranges::find_if(documents, [instance, revision](const auto &entry) {
             return entry.identity.instance == instance && entry.revision == revision && entry.conflict;
         });
-        const auto draft = m_decisionGraphDrafts.find(instance);
-        if (document == documents.end() || draft == m_decisionGraphDrafts.end())
+        auto &drafts = m_decisionAuthoring->drafts;
+        const auto draft = drafts.find(instance);
+        if (document == documents.end() || draft == drafts.end())
             return;
         try {
             const auto result = ResolveDecisionExternalChange(*document, draft->second, request);

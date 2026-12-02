@@ -2,6 +2,7 @@
 /** @file PCGGraphDocument.h
  * @brief Single typed PCG source authority using shared semantic history and Assets persistence.
  */
+#include "Horo/Assets/AssetSourceTypes.h"
 #include "Horo/Editor/PCGDocumentTypes.h"
 #include "Horo/Editor/SemanticDocumentHistory.h"
 

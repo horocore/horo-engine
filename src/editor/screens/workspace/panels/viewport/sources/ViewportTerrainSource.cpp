@@ -2,6 +2,7 @@
 #include "editor/renderer/EditorViewportRenderer.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "Horo/Application/TerrainAuthoringCookControl.h"
 #include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/Editor/EditorUiLayout.h"
 #include "Horo/Editor/EditorUiComponents.h"
@@ -62,9 +63,15 @@ namespace Horo::Editor {
                                         EditorWorkspaceViewCommandData &command, const EditorGuiContext &context,
                                         const TerrainDocumentHost &document) {
         const bool eligible = ViewportInputEligible() && model.playState == EditorPlayState::Idle;
+        const auto instance = document.Identity().instance;
         const auto *selection = model.terrainToolSelection.get();
-        if (selection && selection->document != document.Identity().instance)
+        if (selection && selection->document != instance)
             selection = nullptr;
+        const bool sameCookDocument = model.terrainCookDocument == instance;
+        const auto *receipt = sameCookDocument ? model.terrainCookOutcome.get() : nullptr;
+        const auto cookOutcome = receipt ? std::optional{TerrainViewportCookOutcome{
+                                               receipt->result.HasError() ? &receipt->result.ErrorValue() : nullptr}}
+                                         : std::nullopt;
         std::optional<TerrainToolCommand> intent;
         static_cast<void>(
             terrainTool_->Draw({draw,
@@ -78,10 +85,10 @@ namespace Horo::Editor {
                                 selection,
                                 model.terrainCookAvailable,
                                 model.terrainCookRunning,
-                                model.terrainCookCurrent && model.terrainCookDocument == document.Identity().instance,
+                                model.terrainCookCurrent && sameCookDocument,
                                 model.terrainAssetCreationAvailable,
                                 model.terrainCookEpoch,
-                                model.terrainCookDocument == document.Identity().instance ? model.terrainCookOutcome.get() : nullptr},
+                                cookOutcome},
                                intent, context));
         if (intent) {
             command.command = EditorWorkspaceViewCommand::TerrainTool;

@@ -9,6 +9,7 @@
 #include "editor/screens/workspace/ui_canvas/UiCanvasWorkspaceDocument.h"
 #include "../docking/WorkspacePathText.h"
 #include "SourceDocumentCloseActions.h"
+#include "Horo/Editor/BlackboardReferenceEdit.h"
 #include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/EditorModalHost.h"
 #include "Horo/Editor/EditorServiceRegistry.h"
@@ -111,8 +112,9 @@ namespace Horo::Editor::WorkspaceScreenDetail {
                     operation = BlackboardDocumentOperation::Redo;
                 controller->ProcessCommand(
                     {.command = EditorWorkspaceViewCommand::BlackboardDocument,
-                     .blackboard =
-                         BlackboardWorkspaceRequest{.fence = {snapshot.document.instance, snapshot.revision}, .operation = operation}});
+                     .ai = WorkspaceAiAuthoringRequests{
+                         .blackboard = BlackboardWorkspaceRequest{.fence = {snapshot.document.instance, snapshot.revision},
+                                                                  .operation = operation}}});
                 return true;
             }
             const auto query = std::ranges::find_if(model.environmentQueryDocuments, [&](const auto &entry) {

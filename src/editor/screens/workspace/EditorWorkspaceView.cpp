@@ -15,6 +15,7 @@
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "editor/menu/EditorMenuPlatform.h"
 #include "editor/source_editor/SourceEditorSession.h"
+#include "prefab/workspace/PrefabNameDrafts.h"
 
 #include <algorithm>
 #include <array>

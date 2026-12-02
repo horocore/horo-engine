@@ -43,7 +43,8 @@ horo_register_catch_test(HoroPCGDocumentTests LABELS "unit;editor;pcg;headless;s
 
 add_executable(HoroPCGWorkspaceModelTests unit/editor/PCGWorkspaceModelTests.cpp)
 target_link_libraries(HoroPCGWorkspaceModelTests PRIVATE HoroEditorPCGWorkspaceModelInternal)
-horo_register_catch_test(HoroPCGWorkspaceModelTests LABELS "unit;editor;pcg;headless;ci-windows;sonar-coverage")
+horo_register_catch_test(HoroPCGWorkspaceModelTests LABELS "unit;editor;pcg;headless;ci-windows;sonar-coverage"
+    WINDOWS_FOCUSED_OWNER HoroEditorPCGWorkspaceModelInternal LINUX_FOCUSED)
 
 if(TARGET HoroEditorPCGPreviewPresentationInternal)
     add_executable(HoroPCGPreviewTests unit/editor/PCGPreviewPresentationTests.cpp)

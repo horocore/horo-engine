@@ -5,6 +5,7 @@
 #include "Horo/Editor/Localization/LocalizationService.h"
 #include "Horo/Editor/WorkspacePanelContext.h"
 #include "editor/core/project_model/SceneObjectPresentation.h"
+#include "editor/core/workspace/PhysicsInspectorChoices.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"

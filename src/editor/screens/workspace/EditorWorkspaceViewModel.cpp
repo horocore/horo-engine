@@ -7,17 +7,26 @@
 #include "Horo/Editor/WorkspacePanelPresentation.h"
 #include "Horo/Gameplay/BehaviorDescriptor.h"
 #include "editor/core/project_model/SceneObjectPresentation.h"
+#include "editor/core/workspace/PhysicsInspectorChoices.h"
 #include "editor/core/workspace/WorkspaceDockLayoutState.h"
-#include "editor/gameplay/EditorPlayInspection.h"
 #include "editor/screens/workspace/ai/blackboard/BlackboardWorkspaceDocument.h"
 #include "editor/screens/workspace/ai/decisions/DecisionGraphDocument.h"
 #include "editor/screens/workspace/ai/decisions/panels/DecisionTaskPaletteTypes.h"
+#include "editor/screens/workspace/ai/queries/EnvironmentQueryChannelChoice.h"
 #include "editor/screens/workspace/ai/queries/EnvironmentQueryWorkspaceDocument.h"
+#include "editor/screens/workspace/assets/browser/ContentBrowserWorkspacePresentation.h"
+#include "editor/screens/workspace/extensions/InspectorProviderApproval.h"
+#include "editor/screens/workspace/gameplay/PlayWorkspaceInspection.h"
+#include "editor/screens/workspace/panels/viewport/ViewportSceneReview.h"
+#include "editor/screens/workspace/panels/viewport/visualizers/light/ViewportLightPresentation.h"
 #include "editor/screens/workspace/pcg/PCGWorkspaceTypes.h"
+#include "editor/screens/workspace/prefab/document/PrefabDocumentPresentation.h"
+#include "editor/screens/workspace/project_settings/WorkspaceAudioPreviewPresentation.h"
 #include "editor/screens/workspace/sequence/SequenceWorkspaceDocument.h"
 #include "editor/screens/workspace/source/SourceWorkspacePresentation.h"
 #include "editor/screens/workspace/terrain/document/TerrainDocumentHost.h"
 #include "editor/screens/workspace/ui_canvas/UiCanvasWorkspaceDocument.h"
+#include "editor/screens/workspace/world/WorldWorkspacePresentation.h"
 
 #include <algorithm>
 #include <utility>
@@ -37,6 +46,11 @@ namespace Horo::Editor {
         WorkspacePanelPresentation panels;
         WorkspaceDockLayoutState dock;
         SourceWorkspacePresentation source;
+        std::optional<AgentSceneReviewView> sceneReview;
+        WorldWorkspacePresentation world;
+        ContentBrowserWorkspacePresentation contentBrowser;
+        PlayWorkspaceInspection playInspection;
+        WorkspaceAudioPreviewPresentation audioPreview;
     };
 
     EditorWorkspaceViewModel::PresentationStorage::PresentationStorage() : value(std::make_unique<PresentationData>()) {}
@@ -77,6 +91,47 @@ namespace Horo::Editor {
         return m_presentation.value->source;
     }
 
+    /** @copydoc EditorWorkspaceViewModel::SceneReview */
+    const AgentSceneReviewView *EditorWorkspaceViewModel::SceneReview() const noexcept {
+        const auto &review = m_presentation.value->sceneReview;
+        return review ? &*review : nullptr;
+    }
+
+    /** @copydoc EditorWorkspaceViewModel::EditSceneReview */
+    std::optional<AgentSceneReviewView> &EditorWorkspaceViewModel::EditSceneReview() noexcept {
+        return m_presentation.value->sceneReview;
+    }
+
+    /** @copydoc EditorWorkspaceViewModel::ContentBrowser */
+    ContentBrowserWorkspacePresentation &EditorWorkspaceViewModel::ContentBrowser() noexcept {
+        return m_presentation.value->contentBrowser;
+    }
+
+    /** @copydoc EditorWorkspaceViewModel::ContentBrowser */
+    const ContentBrowserWorkspacePresentation &EditorWorkspaceViewModel::ContentBrowser() const noexcept {
+        return m_presentation.value->contentBrowser;
+    }
+
+    /** @copydoc EditorWorkspaceViewModel::PlayInspection */
+    PlayWorkspaceInspection &EditorWorkspaceViewModel::PlayInspection() noexcept {
+        return m_presentation.value->playInspection;
+    }
+
+    /** @copydoc EditorWorkspaceViewModel::PlayInspection */
+    const PlayWorkspaceInspection &EditorWorkspaceViewModel::PlayInspection() const noexcept {
+        return m_presentation.value->playInspection;
+    }
+
+    /** @copydoc EditorWorkspaceViewModel::AudioPreview */
+    WorkspaceAudioPreviewPresentation &EditorWorkspaceViewModel::AudioPreview() noexcept {
+        return m_presentation.value->audioPreview;
+    }
+
+    /** @copydoc EditorWorkspaceViewModel::AudioPreview */
+    const WorkspaceAudioPreviewPresentation &EditorWorkspaceViewModel::AudioPreview() const noexcept {
+        return m_presentation.value->audioPreview;
+    }
+
     /** @copydoc EditorWorkspaceViewModel::ActiveDocument */
     std::optional<DocumentInstanceId> EditorWorkspaceViewModel::ActiveDocument() const noexcept {
         return m_presentation.value->panels.ActiveDocument();
@@ -105,6 +160,21 @@ namespace Horo::Editor {
     /** @copydoc EditorWorkspaceViewModel::DockLayout */
     const WorkspaceDockLayoutState &EditorWorkspaceViewModel::DockLayout() const noexcept {
         return m_presentation.value->dock;
+    }
+
+    /** @copydoc EditorWorkspaceViewModel::World */
+    WorldWorkspacePresentation &EditorWorkspaceViewModel::World() noexcept {
+        return m_presentation.value->world;
+    }
+
+    /** @copydoc EditorWorkspaceViewModel::World */
+    const WorldWorkspacePresentation &EditorWorkspaceViewModel::World() const noexcept {
+        return m_presentation.value->world;
+    }
+
+    /** @copydoc EditorWorkspaceViewModel::HasWorldDocument */
+    bool EditorWorkspaceViewModel::HasWorldDocument() const noexcept {
+        return static_cast<bool>(World().document);
     }
 
     /** @copydoc FindActiveBlackboardDocument */

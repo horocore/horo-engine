@@ -5,8 +5,8 @@
  * @brief Deterministic editor, runtime, and platform filtering of stable world layers.
  */
 
+#include "Horo/WorldStreaming/WorldLayerDescriptor.h"
 #include "Horo/WorldStreaming/WorldLayerOwnershipModel.h"
-#include "Horo/WorldStreaming/WorldPartitionDescriptor.h"
 
 #include <compare>
 #include <cstddef>

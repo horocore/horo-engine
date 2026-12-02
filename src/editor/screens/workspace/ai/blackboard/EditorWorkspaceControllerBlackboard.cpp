@@ -2,12 +2,14 @@
 #include "Horo/Editor/WorkspacePanelHost.h"
 #include "../AiAssetCreationRequests.h"
 #include "BlackboardDocumentIntent.h"
+#include "../decisions/EditorWorkspaceDecisionAuthoringState.h"
 #include "Horo/Assets/AssetRegistry.h"
 
 #include "editor/screens/workspace/ai/blackboard/BlackboardWorkspaceDocument.h"
 #include "editor/screens/workspace/ai/decisions/DecisionGraphDocument.h"
 #include "../AuthoredAiSourceInventory.h"
 #include "Horo/Editor/ProjectMutation.h"
+#include "Horo/AI/AiAssetTypes.h"
 #include "Horo/AI/DecisionPlanCodec.h"
 #include "Horo/AI/EnvironmentQuerySchema.h"
 #include "Horo/Application/BlackboardUsageReview.h"
@@ -244,7 +246,7 @@ namespace Horo::Editor {
         return std::ranges::all_of(review->decisionRetargets, [&](const auto &candidate) {
             const auto graph = std::ranges::find(documents, candidate.original.asset, &DecisionGraphWorkspaceDocument::asset);
             return graph != documents.end() && graph->editable && !graph->dirty && !graph->conflict &&
-                   graph->source == candidate.original.source && m_decisionGraphDrafts.contains(graph->identity.instance);
+                   graph->source == candidate.original.source && m_decisionAuthoring->drafts.contains(graph->identity.instance);
         });
     }
 
@@ -266,7 +268,7 @@ namespace Horo::Editor {
         struct Decision final {
             DecisionGraphWorkspaceDocument *document;
             DecisionGraphDraft *draft;
-            DecisionGraphDocumentHistory::Prepared reservation;
+            DecisionGraphHistoryReservation reservation;
         };
 
         BlackboardSchemaDocument &document;
@@ -331,7 +333,7 @@ namespace Horo::Editor {
             if (!record || graph == documents.end())
                 return Result<void>::Failure(MakeError(BlackboardDocumentErrors::StaleRevision));
             const auto instance = graph->identity.instance;
-            auto &draft = m_decisionGraphDrafts.at(instance);
+            auto &draft = m_decisionAuthoring->drafts.at(instance);
             auto prepared =
                 PrepareDecisionReferenceChange(*graph, draft, graph->revision,
                                                {*record, candidate.candidate, candidate.original.source, candidate.original.metadata},
@@ -384,8 +386,9 @@ namespace Horo::Editor {
             const auto graph = std::ranges::find_if(documents, [instance](const auto &candidate) {
                 return candidate.identity.instance == instance;
             });
-            const auto draft = m_decisionGraphDrafts.find(instance);
-            if (graph == documents.end() || draft == m_decisionGraphDrafts.end())
+            auto &drafts = m_decisionAuthoring->drafts;
+            const auto draft = drafts.find(instance);
+            if (graph == documents.end() || draft == drafts.end())
                 return Result<void>::Failure(MakeError(BlackboardDocumentErrors::StaleRevision));
             auto next = draft->second.history.PrepareReplay(CaptureDecisionHistoryFence(*graph, draft->second), redo, group);
             if (next.HasError())
@@ -423,8 +426,9 @@ namespace Horo::Editor {
             const auto graph = std::ranges::find_if(documents, [instance](const auto &candidate) {
                 return candidate.identity.instance == instance;
             });
-            const auto draft = m_decisionGraphDrafts.find(instance);
-            if (graph == documents.end() || draft == m_decisionGraphDrafts.end() || graph->conflict)
+            auto &drafts = m_decisionAuthoring->drafts;
+            const auto draft = drafts.find(instance);
+            if (graph == documents.end() || draft == drafts.end() || graph->conflict)
                 return Result<void>::Failure(MakeError(BlackboardDocumentErrors::StaleRevision));
             if (graph->dirty) {
                 const auto persisted = SaveDecisionGraphDraft(*graph, draft->second, true);
@@ -475,7 +479,8 @@ namespace Horo::Editor {
             const auto instance = document.identity.instance;
             if (std::ranges::find(group->decisions, instance) == group->decisions.end())
                 continue;
-            if (auto draft = m_decisionGraphDrafts.find(instance); draft != m_decisionGraphDrafts.end()) {
+            auto &drafts = m_decisionAuthoring->drafts;
+            if (auto draft = drafts.find(instance); draft != drafts.end()) {
                 draft->second.history.RetireReferenceGroup(group->identity);
                 ProjectDecisionGraphDraft(document, draft->second);
             }

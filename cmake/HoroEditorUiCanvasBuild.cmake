@@ -19,6 +19,7 @@ set(_horo_canvas_sources
     editor/localization/Targets.cmake
     editor/widgets/DesignSystemTargets.cmake
     editor/ui/PresentationTargets.cmake
+    editor/screens/workspace/panels/viewport/CaptionsTargets.cmake
     editor/screens/workspace/ui_canvas/PresentationTargets.cmake)
 if(BUILD_TESTING)
     include(HoroEditorSettingsSources)
@@ -33,4 +34,8 @@ horo_verify_isolated_links(HoroEditorUiCanvasPresentationInternal
     HoroUiSceneContracts HoroUiAccessibilityTypes HoroEditorGuiContext HoroEditorGuiLiveApi HoroEditorDesignSystem
     HoroEditorLocalization HoroEditorUiLayout HoroEditorIcons HoroEditorTheme HoroEditorControlMetadataInternal
     HoroInputPresentation HoroFoundation HoroFoundationJsonInternal HoroThirdPartyImGui nlohmann_json utf8proc)
+horo_verify_isolated_links(HoroEditorViewportPlayCaptionsInternal
+    HoroRuntimeUiCore HoroSceneIdentity HoroAssetRuntime HoroAssetCatalog HoroAssetRegistrySnapshot HoroAssetIdentity HoroCaptionTransport
+    HoroUiSceneContracts HoroUiAccessibilityTypes HoroEditorTheme HoroEditorLocalization
+    HoroFoundation HoroFoundationJsonInternal HoroThirdPartyImGui nlohmann_json utf8proc)
 horo_add_isolated_tests(cmake/HoroEditorUiCanvasPresentationTests.cmake)

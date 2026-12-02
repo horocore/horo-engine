@@ -2,18 +2,11 @@
 
 /** @file AiAssetTypes.h @brief Canonical registered AI asset types and authored source suffixes. */
 
-#include <cstdint>
+#include "Horo/AI/DecisionPlanKind.h"
+
 #include <string_view>
 
 namespace Horo::AI {
-    /** @brief Runtime plan family expected by one decision asset or dependency. */
-    enum class DecisionPlanKind : std::uint8_t {
-        BehaviorTree,
-        StateMachine,
-        Utility,
-        Count,
-    };
-
     /** @brief Returns the canonical registered project asset type for a decision family.
      * @param kind Exact semantic family. @return Stable type name or empty for an invalid family.
      */

@@ -6,7 +6,114 @@ if(NOT CMAKE_SCRIPT_MODE_FILE)
     include(GNUInstallDirs)
     set(HORO_TARGET_INCLUDE_ROOT "${CMAKE_BINARY_DIR}/target-includes" CACHE INTERNAL
         "Per-target build-tree include views")
+    # App and test subdirectories can stage headers after the Source ownership inventory.
+    cmake_language(DEFER DIRECTORY "${PROJECT_SOURCE_DIR}" CALL _horo_write_build_header_provenance)
 endif()
+
+# Record the declared producer by full output path. Two different declarations
+# for one path cannot provide exact compiler evidence.
+function(horo_record_build_header_provenance source_header output_header operation)
+    set(output_path "${output_header}")
+    cmake_path(ABSOLUTE_PATH output_path BASE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}" NORMALIZE)
+    cmake_path(IS_PREFIX CMAKE_BINARY_DIR "${output_path}" NORMALIZE in_build)
+    if(NOT in_build)
+        return()
+    endif()
+    file(RELATIVE_PATH output "${CMAKE_BINARY_DIR}" "${output_path}")
+    if(output MATCHES "[\t\r\n;]")
+        return()
+    endif()
+
+    set(row "")
+    cmake_path(IS_PREFIX PROJECT_SOURCE_DIR "${source_header}" NORMALIZE in_project)
+    if(in_project)
+        set(source_path "${source_header}")
+        cmake_path(NORMAL_PATH source_path)
+        file(RELATIVE_PATH source "${PROJECT_SOURCE_DIR}" "${source_path}")
+        if(NOT source MATCHES "[\t\r\n;]")
+            set(row "${output}\t${source}\t${operation}")
+        endif()
+    endif()
+
+    set(output_key "${output}")
+    if(CMAKE_HOST_WIN32)
+        string(TOLOWER "${output_key}" output_key)
+    endif()
+    set(key "HORO_BUILD_HEADER_PROVENANCE_${output_key}")
+    get_property(registered GLOBAL PROPERTY "${key}" SET)
+    if(registered)
+        get_property(previous GLOBAL PROPERTY "${key}")
+        if(NOT previous STREQUAL row)
+            set_property(GLOBAL PROPERTY "${key}" "")
+        endif()
+    else()
+        set_property(GLOBAL PROPERTY "${key}" "${row}")
+        set_property(GLOBAL APPEND PROPERTY HORO_BUILD_HEADER_PROVENANCE_KEYS "${key}")
+    endif()
+endfunction()
+
+function(_horo_write_build_header_provenance)
+    # An exported source tree has no index, even inside another checkout.
+    # Record only regular files in this checkout's index. Git is optional for
+    # configuring and compiling an exported tree.
+    if(EXISTS "${PROJECT_SOURCE_DIR}/.git")
+        execute_process(
+            COMMAND git --no-optional-locks -c core.quotePath=false ls-files --stage
+            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+            RESULT_VARIABLE result
+            OUTPUT_VARIABLE entries
+            ENCODING UTF-8
+            ERROR_QUIET)
+        if(result STREQUAL "0")
+            string(REPLACE "\n" ";" entries "${entries}")
+            foreach(entry IN LISTS entries)
+                if(entry MATCHES "^100(644|755) [0-9a-f]+ 0\t([^\"\t\r]+)$")
+                    set("tracked_${CMAKE_MATCH_2}" TRUE)
+                endif()
+            endforeach()
+        endif()
+    endif()
+
+    file(REAL_PATH "${PROJECT_SOURCE_DIR}" real_source_root)
+    file(REAL_PATH "${CMAKE_BINARY_DIR}" real_build_root)
+    get_property(keys GLOBAL PROPERTY HORO_BUILD_HEADER_PROVENANCE_KEYS)
+    set(rows)
+    foreach(key IN LISTS keys)
+        get_property(row GLOBAL PROPERTY "${key}")
+        if(NOT row MATCHES "^([^\t]+)\t([^\t]+)\t(forward|copy)$")
+            continue()
+        endif()
+        set(output "${CMAKE_MATCH_1}")
+        set(source "${CMAKE_MATCH_2}")
+        if(NOT DEFINED "tracked_${source}")
+            continue()
+        endif()
+        set(source_path "${real_source_root}/${source}")
+        set(output_path "${real_build_root}/${output}")
+        file(REAL_PATH "${source_path}" real_source)
+        file(REAL_PATH "${output_path}" real_output)
+        if(real_source STREQUAL source_path AND real_output STREQUAL output_path
+                AND EXISTS "${source_path}" AND EXISTS "${output_path}"
+                AND NOT IS_DIRECTORY "${source_path}" AND NOT IS_DIRECTORY "${output_path}")
+            list(APPEND rows "${row}")
+        endif()
+    endforeach()
+    list(SORT rows)
+    set(inventory "${HORO_TARGET_INCLUDE_ROOT}/header-provenance.tsv")
+    if(rows)
+        list(JOIN rows "\n" provenance)
+        file(CONFIGURE OUTPUT "${inventory}" CONTENT "@provenance@" @ONLY NEWLINE_STYLE UNIX)
+        return()
+    endif()
+    # file(CONFIGURE) appends a newline even for empty content.
+    set(current_size 1)
+    if(EXISTS "${inventory}")
+        file(SIZE "${inventory}" current_size)
+    endif()
+    if(current_size GREATER 0)
+        file(WRITE "${inventory}" "")
+    endif()
+endfunction()
 
 # Stage an include name while leaving source-content dependencies to the compiler.
 function(horo_forward_build_header source_header output_header)
@@ -15,6 +122,7 @@ function(horo_forward_build_header source_header output_header)
     endif()
     file(CONFIGURE OUTPUT "${output_header}"
         CONTENT "#pragma once\n#include \"@source_header@\"\n" @ONLY)
+    horo_record_build_header_provenance("${source_header}" "${output_header}" forward)
     cmake_path(IS_PREFIX PROJECT_SOURCE_DIR "${source_header}" NORMALIZE in_project)
     if(in_project)
         file(RELATIVE_PATH relative_source "${PROJECT_SOURCE_DIR}" "${source_header}")
@@ -257,6 +365,7 @@ function(horo_add_public_header_inventory_check registry)
     endif()
 
     set(stamp "${CMAKE_CURRENT_BINARY_DIR}/public-header-inventory.check")
+    set(check_script "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/HoroPublicHeaderInventoryCheck.cmake")
     file(CONFIGURE OUTPUT "${stamp}" CONTENT "valid\n" @ONLY)
     # Validate before Ninja refreshes its graph. Stable stamp contents let
     # Ninja restat the check without regenerating an otherwise current graph.
@@ -267,10 +376,14 @@ function(horo_add_public_header_inventory_check registry)
             "-DHORO_TARGET_INCLUDE_ROOT=${HORO_TARGET_INCLUDE_ROOT}"
             "-DHORO_HEADER_OWNERSHIP_REGISTRY=${registry}"
             "-DHORO_HEADER_INVENTORY_STAMP=${stamp}"
-            -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/HoroPublicHeaderInventoryCheck.cmake"
+            -P "${check_script}"
         COMMENT "Validating public header ownership"
         VERBATIM)
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${stamp}")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${stamp}" "${check_script}")
+    # dev.py can reuse this check's validated inventory within one routing pass.
+    # The version identifies an unconditional check with stable stamp contents.
+    file(RELATIVE_PATH stamp_name "${CMAKE_BINARY_DIR}" "${stamp}")
+    set(HORO_NINJA_PUBLIC_HEADER_CHECK_V1 "${stamp_name}" CACHE INTERNAL "Ninja public header verification stamp")
     set(HORO_HEADER_OWNERSHIP_REGISTRY "${registry}" PARENT_SCOPE)
     set(_horo_check_public_headers_before_ninja_regeneration TRUE PARENT_SCOPE)
 endfunction()

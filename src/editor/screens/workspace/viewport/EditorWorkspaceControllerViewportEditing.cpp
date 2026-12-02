@@ -14,6 +14,7 @@
 #include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
 #include "editor/gameplay/EditorPlaySessionController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/panels/viewport/ViewportSceneReview.h"
 
 #include <algorithm>
 #include <array>
@@ -366,8 +367,9 @@ namespace Horo::Editor {
         view.id = review;
         SceneState().agentReview.emplace(review, std::move(lifetime), context, std::move(owner).Value(), std::move(preview).Value(),
                                    std::move(authorized), kind);
-        m_viewModel->agentSceneReview = std::move(view);
-        if (m_viewModel->agentSceneReview->hasSpatialPreview)
+        auto &published = m_viewModel->EditSceneReview();
+        published = std::move(view);
+        if (published->hasSpatialPreview)
             AdvanceViewportSceneRevision();
         if (!IsAgentSceneReviewCurrent(review)) {
             const auto failure = context.cancellation.IsCancellationRequested() ? SceneTransactionFailure::Cancelled
@@ -430,7 +432,7 @@ namespace Horo::Editor {
         if (!RequiresImpactConfirmation(SceneState().agentReview->preview.Impact()))
             return Result<void>::Failure(RejectReview(SceneTransactionFailure::Invalid));
         SceneState().agentReview->impactConfirmed = true;
-        m_viewModel->agentSceneReview->impactConfirmed = true;
+        m_viewModel->EditSceneReview()->impactConfirmed = true;
         return Result<void>::Success();
     }
 
@@ -554,7 +556,7 @@ namespace Horo::Editor {
         auto &viewportScene = m_viewportPublication->scene;
         const bool retiringReview = SceneState().agentReview.has_value();
         SceneState().agentReview.reset();
-        m_viewModel->agentSceneReview.reset();
+        m_viewModel->EditSceneReview().reset();
         const bool removedGhosts = retiringReview && ClearEditorViewportSceneReviewGhosts(viewportScene);
         const bool hasTransformPreview = !m_viewport.Current().transformPreviews.empty();
         if (!hasTransformPreview && !retiringReview)

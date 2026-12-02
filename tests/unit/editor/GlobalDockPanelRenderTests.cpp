@@ -17,6 +17,8 @@
 #include "assets/browser/ContentBrowserModel.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/world/WorldWorkspacePresentation.h"
+#include "editor/screens/workspace/assets/browser/ContentBrowserWorkspacePresentation.h"
 #include "editor/screens/workspace/docking/WorkspacePathText.h"
 #include "editor/screens/workspace/panels/global_dock/GlobalDockBuiltInPanes.h"
 #include "editor/screens/workspace/panels/global_dock/GlobalDockPaneChrome.h"
@@ -289,7 +291,7 @@ namespace {
         using namespace Horo::Editor;
 
         EditorWorkspaceViewModel viewModel;
-        viewModel.contentBrowser = ContentBrowserDirectory{
+        viewModel.ContentBrowser().directory = ContentBrowserDirectory{
             .absoluteRootPath = "/tmp/HoroProject/assets",
             .absoluteCurrentPath = "/tmp/HoroProject/assets/Props",
             .breadcrumbs =
@@ -611,18 +613,18 @@ TEST_CASE("World Composition renders empty populated filtered error and narrow l
     EditorWorkspaceViewModel vm;
     for (const int state : {0, 1, 2, 3, 4}) {
         if (state == 1) {
-            vm.worldDocument = source;
-            vm.worldBrowser = workspace.Browse({}, source->fence).Value();
+            vm.World().document = source;
+            vm.World().browser = workspace.Browse({}, source->fence).Value();
         }
         if (state == 2) {
-            vm.worldBrowserQuery.search = "no match";
-            vm.worldBrowser = workspace.Browse(vm.worldBrowserQuery, source->fence).Value();
+            vm.World().browserQuery.search = "no match";
+            vm.World().browser = workspace.Browse(vm.World().browserQuery, source->fence).Value();
         }
         if (state == 3)
-            vm.worldDocumentError = MakeError(WorldDocumentErrors::Capacity);
+            vm.World().documentError = MakeError(WorldDocumentErrors::Capacity);
         if (state == 4) {
-            vm.worldDocument.reset();
-            vm.worldBrowser.reset();
+            vm.World().document.reset();
+            vm.World().browser.reset();
         }
         for (const float width : {260.0F, 900.0F})
             DrawWorldCompositionFrame(tab, vm, context, width);

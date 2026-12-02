@@ -10,6 +10,7 @@
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/core/workspace/WorkspaceDockLayoutState.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/gameplay/PlayWorkspaceInspection.h"
 #include "editor/screens/workspace/panels/game/GamePanel.h"
 #include "editor/screens/workspace/panels/input_mapping/InputMappingIdentity.h"
 
@@ -199,6 +200,15 @@ namespace Horo::Editor::Tests {
         CHECK(paused.stringPayload == panelId);
     }
 
+    TEST_CASE("Workspace presentation copies own independent Play inspection state", "[unit][editor][ai]") {
+        EditorWorkspaceViewModel original;
+        original.PlayInspection().decisionGraphUnavailable = true;
+        const EditorWorkspaceViewModel snapshot{original};
+        original.PlayInspection() = {};
+        CHECK(snapshot.PlayInspection().decisionGraphUnavailable);
+        CHECK_FALSE(original.PlayInspection().decisionGraphUnavailable);
+    }
+
     TEST_CASE("Game panel routes exact Play Decision problem identities through workspace commands", "[unit][editor][gui][ai]") {
         EditorGuiContextFixture gui;
         REQUIRE(gui.localization.LoadCatalogFile(std::filesystem::path{HORO_PROJECT_SOURCE_DIR} / "assets/localization/editor/en-US.json"));
@@ -208,7 +218,7 @@ namespace Horo::Editor::Tests {
         GamePanel panel;
         EditorWorkspaceViewModel model;
         model.playState = EditorPlayState::Playing;
-        model.playDecisionProblem = EditorPlayDecisionProblem{.scene = {13},
+        model.PlayInspection().decisionProblem = EditorPlayDecisionProblem{.scene = {13},
                                                               .tick = 7,
                                                               .agent = AI::AgentId::Create(2).Value(),
                                                               .phase = EditorPlayDecisionPhase::Commit,
@@ -216,7 +226,7 @@ namespace Horo::Editor::Tests {
                                                               .entity = Runtime::EntityRef{{13}, {5, 1}},
                                                               .graph = AI::DecisionGraphAssetId::Create(4).Value(),
                                                               .node = AI::DecisionNodeId::Create(8).Value()};
-        model.playDecisionObjectAvailable = true;
+        model.PlayInspection().decisionObjectAvailable = true;
         const auto draw = [&](const EditorWorkspaceViewCommand current = EditorWorkspaceViewCommand::None) {
             EditorWorkspaceViewCommandData command;
             command.command = current;
@@ -243,7 +253,7 @@ namespace Horo::Editor::Tests {
 
         ImGui::ActivateItemByID(content->GetID(openGraph.c_str()));
         const auto graph = draw();
-        const auto &problem = *model.playDecisionProblem;
+        const auto &problem = *model.PlayInspection().decisionProblem;
         CHECK(graph.command == EditorWorkspaceViewCommand::NavigatePlayDecisionGraphProblem);
         REQUIRE(graph.playDecisionGraphNavigation);
         CHECK(graph.playDecisionGraphNavigation->scene == problem.scene);
@@ -286,7 +296,7 @@ namespace Horo::Editor::Tests {
                                       AI::BlackboardValueCardinality::Scalar,
                                       AI::AiInspectionValueStatus::Redacted,
                                       {}});
-            model.playAgentInspection.push_back({{}, handle, tick, std::move(snapshot), EditorPlayAgentNavigation{7, 8, true}});
+            model.PlayInspection().agents.push_back({{}, handle, tick, std::move(snapshot), EditorPlayAgentNavigation{7, 8, true}});
         }
         const auto draw = [&] {
             EditorWorkspaceViewCommandData command;
@@ -321,7 +331,7 @@ namespace Horo::Editor::Tests {
         ImGui::ActivateItemByID(inspector->GetID(pauseLabel.c_str()));
         CHECK_FALSE(draw().playDecisionDebugCommand);
 
-        model.playDecisionDebug = EditorPlayDecisionDebugState{.agent = handle};
+        model.PlayInspection().decisionDebug = EditorPlayDecisionDebugState{.agent = handle};
         static_cast<void>(draw());
         ImGui::ActivateItemByID(inspector->GetID(pauseLabel.c_str()));
         const auto pause = draw();
@@ -334,7 +344,7 @@ namespace Horo::Editor::Tests {
         ImGui::ActivateItemByID(content->GetID(label.c_str()));
         CHECK_FALSE(draw().visiblePlayDecisionInspector);
         CHECK_FALSE(find("##AgentInspection"));
-        model.playAgentInspection.clear();
+        model.PlayInspection().agents.clear();
         CHECK_FALSE(draw().visiblePlayDecisionInspector);
         CHECK_FALSE(find("##AgentInspection"));
     }

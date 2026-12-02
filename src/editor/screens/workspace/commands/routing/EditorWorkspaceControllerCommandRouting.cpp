@@ -1,12 +1,13 @@
 #include "../../docking/WorkspacePathText.h"
+#include "Horo/Editor/ColliderEditTypes.h"
 #include "Horo/Editor/EditorWorkspaceEvents.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/project_model/EditorViewportModel.h"
 #include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
-#include "editor/gameplay/EditorPlaySessionController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/commands/WorkspaceAiAuthoringRequests.h"
 #include "editor/screens/workspace/prefab/document/PrefabDocumentSession.h"
 
 #include <algorithm>
@@ -66,35 +67,14 @@ namespace Horo::Editor {
     void EditorWorkspaceController::DispatchWorkspaceCommand(const EditorWorkspaceViewCommandData &cmd,
                                                                const UiCanvasWorkspaceAction *canvasAction,
                                                                const NavigationInspectorRequest *navigationRequest) {
-        if (cmd.command == EditorWorkspaceViewCommand::ControlPlayDecision) {
-            if (cmd.playDecisionDebugCommand && m_playSession->ApplyDecisionDebugCommand(*cmd.playDecisionDebugCommand))
-                m_viewModel->playDecisionDebug = m_playSession->ReadDecisionDebugState();
+        if (ProcessPlayInspectionCommand(cmd))
             return;
-        }
-        if (cmd.command == EditorWorkspaceViewCommand::NavigatePlayDecisionProblem) {
-            if (cmd.playDecisionNavigation)
-                NavigatePlayDecisionProblem(*cmd.playDecisionNavigation);
-            return;
-        }
-        if (cmd.command == EditorWorkspaceViewCommand::NavigatePlayDecisionDiagnostic) {
-            NavigatePlayDecisionDiagnostic(cmd.playDecisionDiagnosticSequence);
-            return;
-        }
-        if (cmd.command == EditorWorkspaceViewCommand::NavigatePlayDecisionGraphProblem) {
-            if (cmd.playDecisionGraphNavigation)
-                NavigatePlayDecisionGraphProblem(*cmd.playDecisionGraphNavigation);
-            return;
-        }
         if (cmd.command == EditorWorkspaceViewCommand::RestorePrefabApplyRecovery) {
             RestorePrefabApplyRecovery(cmd.prefabApplyRecovery);
             return;
         }
         if (cmd.command == EditorWorkspaceViewCommand::WorldLayerAuthoring) {
-            const auto result = cmd.worldLayerIntent
-                                    ? ApplyWorldLayerIntent(*cmd.worldLayerIntent)
-                                    : Result<PartitionedWorldSnapshotLease>::Failure(MakeError(WorldDocumentErrors::Invalid));
-            m_viewModel->worldLayerFailure = result.HasError() ? std::optional{result.ErrorValue()} : std::nullopt;
-            RefreshWorldDocumentProjection();
+            ProcessWorldLayerRequest(cmd.worldLayerIntent.get());
             return;
         }
         if (ProcessTerrainDocumentCommand(cmd))
@@ -121,16 +101,17 @@ namespace Horo::Editor {
     /** @copydoc EditorWorkspaceController::ProcessAiDocumentCommand */
     bool EditorWorkspaceController::ProcessAiDocumentCommand(const EditorWorkspaceViewCommandData &cmd) {
         using Command = EditorWorkspaceViewCommand;
+        const auto *requests = cmd.ai.Values();
         switch (cmd.command) {
             case Command::BlackboardDocument:
-                if (cmd.blackboard)
-                    ProcessBlackboardDocumentCommand(*cmd.blackboard);
+                if (requests && requests->blackboard)
+                    ProcessBlackboardDocumentCommand(*requests->blackboard);
                 return true;
             case Command::PreviewEnvironmentQuery:
                 return ProcessEnvironmentQueryPreview(cmd);
             case Command::EditEnvironmentQuery:
-                if (cmd.environmentQueryEdit)
-                    ProcessEnvironmentQueryEdit(*cmd.environmentQueryEdit);
+                if (requests && requests->environmentQueryEdit)
+                    ProcessEnvironmentQueryEdit(*requests->environmentQueryEdit);
                 return true;
             case Command::ReloadExternalDecisionGraph:
                 if (cmd.decisionGraphFence)
@@ -153,28 +134,28 @@ namespace Horo::Editor {
                 }
                 return true;
             case Command::ResolveDecisionExternalChange:
-                if (cmd.decisionExternal)
-                    ProcessDecisionExternalChange(*cmd.decisionExternal);
+                if (requests && requests->decisionExternal)
+                    ProcessDecisionExternalChange(*requests->decisionExternal);
                 return true;
             case Command::OpenDecisionDiagnosticKey:
                 if (cmd.decisionDiagnosticKey)
                     OpenDecisionDiagnosticKey(*cmd.decisionDiagnosticKey);
                 return true;
             case Command::EditDecisionStateMachine:
-                if (cmd.stateMachineEdit)
-                    ProcessDecisionGraphEdit(*cmd.stateMachineEdit);
+                if (requests && requests->stateMachineEdit)
+                    ProcessDecisionGraphEdit(*requests->stateMachineEdit);
                 return true;
             case Command::EditDecisionBehaviorTree:
-                if (cmd.behaviorTreeEdit)
-                    ProcessDecisionGraphEdit(*cmd.behaviorTreeEdit);
+                if (requests && requests->behaviorTreeEdit)
+                    ProcessDecisionGraphEdit(*requests->behaviorTreeEdit);
                 return true;
             case Command::EditDecisionUtilityGraph:
-                if (cmd.utilityGraphEdit)
-                    ProcessDecisionGraphEdit(*cmd.utilityGraphEdit);
+                if (requests && requests->utilityGraphEdit)
+                    ProcessDecisionGraphEdit(*requests->utilityGraphEdit);
                 return true;
             case Command::EditDecisionLayout:
-                if (cmd.decisionLayoutEdit)
-                    ProcessDecisionGraphEdit(*cmd.decisionLayoutEdit);
+                if (requests && requests->decisionLayoutEdit)
+                    ProcessDecisionGraphEdit(*requests->decisionLayoutEdit);
                 return true;
             default:
                 return false;
@@ -260,38 +241,6 @@ namespace Horo::Editor {
                     HandleDocumentCommandResult(redo ? SceneState().commands.Redo() : SceneState().commands.Undo(), redo ? "Redo" : "Undo");
                 break;
             }
-            default:
-                return false;
-        }
-        return true;
-    }
-
-    bool EditorWorkspaceController::ProcessPlayCommand(const EditorWorkspaceViewCommandData &cmd) {
-        switch (cmd.command) {
-            case EditorWorkspaceViewCommand::StartPlay:
-                StartPlaySession();
-                break;
-            case EditorWorkspaceViewCommand::PausePlay: {
-                if (const Result<void> paused = m_playSession->Pause(); paused.HasError())
-                    LOG_WARN("editor.play_mode", "%s", paused.ErrorValue().message.c_str());
-                RefreshPlayStateProjection();
-                break;
-            }
-            case EditorWorkspaceViewCommand::ResumePlay: {
-                if (const Result<void> resumed = m_playSession->Resume(); resumed.HasError())
-                    LOG_WARN("editor.play_mode", "%s", resumed.ErrorValue().message.c_str());
-                RefreshPlayStateProjection();
-                break;
-            }
-            case EditorWorkspaceViewCommand::StepPlay: {
-                if (const Result<void> stepped = m_playSession->Step(); stepped.HasError())
-                    LOG_WARN("editor.play_mode", "%s", stepped.ErrorValue().message.c_str());
-                RefreshPlayStateProjection();
-                break;
-            }
-            case EditorWorkspaceViewCommand::StopPlay:
-                StopPlaySession();
-                break;
             default:
                 return false;
         }

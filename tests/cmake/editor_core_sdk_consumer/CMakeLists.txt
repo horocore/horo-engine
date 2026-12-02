@@ -7,7 +7,8 @@ find_package(HoroEditorCore ${HORO_TEST_SDK_VERSION} EXACT CONFIG REQUIRED
 add_executable(HoroExternalSceneEdit SceneEdit.cpp)
 target_link_libraries(HoroExternalSceneEdit PRIVATE
     HoroEditorCore::NavigationSettingsWorkflow HoroEditorCore::ScenePrefabProjection
-    HoroEditorCore::AnimationDocument HoroEditorCore::PCGSceneBake HoroEditorCore::MixerDocument)
+    HoroEditorCore::AnimationDocument HoroEditorCore::PCGSceneBake HoroEditorCore::MixerDocument
+    HoroEditorCore::ScenePrimitiveValues)
 if(MSVC)
     target_compile_options(HoroExternalSceneEdit PRIVATE /utf-8)
 endif()

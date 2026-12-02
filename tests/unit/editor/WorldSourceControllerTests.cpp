@@ -5,6 +5,7 @@
 #include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/world/WorldWorkspacePresentation.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <limits>
@@ -52,11 +53,11 @@ namespace {
         controller.ProcessCommand(Create(binding));
         const auto sourceRoot = world.Snapshot().Value();
         REQUIRE(sourceRoot->document.sources.size() == 1);
-        CHECK(controller.ViewModel().worldViewport.snapshot == sourceRoot);
+        CHECK(controller.ViewModel().World().viewport.snapshot == sourceRoot);
         CHECK(std::get<WS::StreamingSourceSphere>(sourceRoot->document.sources[0].shape).center == binding.globalOrigin);
         controller.ProcessCommand(Create(binding));
-        REQUIRE(controller.ViewModel().worldSourceError.has_value());
-        CHECK(controller.ViewModel().worldSourceError->code.Value() == "world_document.stale");
+        REQUIRE(controller.ViewModel().World().sourceError.has_value());
+        CHECK(controller.ViewModel().World().sourceError->code.Value() == "world_document.stale");
         CHECK(world.Snapshot().Value() == sourceRoot);
         WorldViewportBinding replacement{sourceRoot, Point::FromMillimeters(9'000'000'000'001'000, 0, 0), 1};
         CHECK(controller.SetWorldViewportBinding(replacement).HasError());
@@ -65,13 +66,13 @@ namespace {
         auto oldView = Create(binding);
         oldView.worldSource->expected = sourceRoot->fence;
         controller.ProcessCommand(oldView);
-        CHECK(controller.ViewModel().worldSourceError->code.Value() == "world_document.stale");
+        CHECK(controller.ViewModel().World().sourceError->code.Value() == "world_document.stale");
         CHECK(world.Snapshot().Value() == sourceRoot);
         auto undo = Create(replacement);
         undo.worldSource->action = WorldSourceToolAction::Undo;
         controller.ProcessCommand(undo);
         CHECK(world.Snapshot().Value()->document.sources.empty());
-        CHECK(controller.ViewModel().worldViewport.snapshot == world.Snapshot().Value());
+        CHECK(controller.ViewModel().World().viewport.snapshot == world.Snapshot().Value());
     }
 
     TEST_CASE("Viewport source binding detaches before the canonical owner is destroyed", "[editor][world_document][viewport]") {
@@ -85,8 +86,8 @@ namespace {
         world.reset();
         controller.RefreshWorldSourceProjection();
         controller.ProcessCommand(Create(binding));
-        CHECK_FALSE(controller.ViewModel().worldViewport.snapshot);
-        CHECK(controller.ViewModel().worldSourceError->code.Value() == "world_document.lifecycle");
+        CHECK_FALSE(controller.ViewModel().World().viewport.snapshot);
+        CHECK(controller.ViewModel().World().sourceError->code.Value() == "world_document.lifecycle");
         CHECK(root->document.sources.empty());
     }
 
@@ -106,14 +107,14 @@ namespace {
         malformed.worldSource->source = root->document.sources[0].id;
         malformed.worldSource->draft.reset();
         controller.ProcessCommand(malformed);
-        CHECK(controller.ViewModel().worldSourceError->code.Value() == "world_document.invalid");
+        CHECK(controller.ViewModel().World().sourceError->code.Value() == "world_document.invalid");
         CHECK(canonical.Snapshot().Value() == root);
         const auto replacement = canonical.Replace(Document(), root->fence, WorldDocumentDisposition::Discard).Value();
         controller.RefreshWorldSourceProjection();
-        CHECK_FALSE(controller.ViewModel().worldViewport.snapshot);
+        CHECK_FALSE(controller.ViewModel().World().viewport.snapshot);
         CHECK(controller.SetWorldViewportBinding(canonical, {replacement, {}, 1}).HasError());
         controller.ProcessCommand(Create({replacement, {}, 1}));
-        CHECK(controller.ViewModel().worldSourceError->code.Value() == "world_document.lifecycle");
+        CHECK(controller.ViewModel().World().sourceError->code.Value() == "world_document.lifecycle");
         REQUIRE(controller.SetWorldViewportBinding(canonical, {replacement, {}, 2}).HasValue());
         controller.ProcessCommand(Create({replacement, {}, 2}));
         CHECK(canonical.Snapshot().Value()->document.sources.size() == 1);
@@ -134,11 +135,11 @@ namespace {
         PartitionedWorldWorkspace foreign{Assets::AssetId::FromBytes(bytes)};
         const auto foreignRoot = foreign.Open(Document()).Value();
         CHECK(controller.SetWorldViewportBinding(foreign, {foreignRoot, {}, 2}).HasError());
-        CHECK(controller.ViewModel().worldViewport.snapshot == root);
+        CHECK(controller.ViewModel().World().viewport.snapshot == root);
         REQUIRE(world.Close(root->fence, WorldDocumentDisposition::Discard).HasValue());
         CHECK(controller.SetWorldViewportBinding(world, binding).HasError());
         controller.RefreshWorldSourceProjection();
-        CHECK_FALSE(controller.ViewModel().worldViewport.snapshot);
+        CHECK_FALSE(controller.ViewModel().World().viewport.snapshot);
         CHECK(foreign.Snapshot().Value() == foreignRoot);
     }
 
@@ -156,17 +157,17 @@ namespace {
         const WorldViewportBinding binding{root, {}, 1};
         REQUIRE(controller.SetWorldViewportBinding(binding).HasValue());
         controller.ProcessCommand(Create(binding));
-        REQUIRE(controller.ViewModel().worldSourceError.has_value());
-        CHECK(controller.ViewModel().worldSourceError->code.Value() == "world_document.exhausted");
+        REQUIRE(controller.ViewModel().World().sourceError.has_value());
+        CHECK(controller.ViewModel().World().sourceError->code.Value() == "world_document.exhausted");
         CHECK(world.Snapshot().Value() == root);
         auto unsupported = Create(binding);
         unsupported.worldSource->action = static_cast<WorldSourceToolAction>(255);
         controller.ProcessCommand(unsupported);
-        CHECK(controller.ViewModel().worldSourceError->code.Value() == "world_document.unsupported");
+        CHECK(controller.ViewModel().World().sourceError->code.Value() == "world_document.unsupported");
         CHECK(world.Snapshot().Value() == root);
         unsupported.worldSource.reset();
         controller.ProcessCommand(unsupported);
-        CHECK(controller.ViewModel().worldSourceError->code.Value() == "world_document.lifecycle");
+        CHECK(controller.ViewModel().World().sourceError->code.Value() == "world_document.lifecycle");
         CHECK(world.Snapshot().Value() == root);
     }
 
@@ -186,14 +187,14 @@ TEST_CASE("Registered workspace streaming capture uses its composed bridge and c
                                          {.world = {.partitionedWorld = &world, .streamingPreview = &capture}}};
     REQUIRE(controller.SetWorldViewportBinding({root, {}, 1}).HasValue());
     controller.RefreshWorldDocumentProjection();
-    CHECK_FALSE(controller.ViewModel().worldStreamingPreview);
-    REQUIRE(controller.ViewModel().worldStreamingPreviewError);
-    CHECK(controller.ViewModel().worldStreamingPreviewError->code.Value() == WorldDocumentErrors::Lifecycle.code.Value());
+    CHECK_FALSE(controller.ViewModel().World().streamingPreview);
+    REQUIRE(controller.ViewModel().World().streamingPreviewError);
+    CHECK(controller.ViewModel().World().streamingPreviewError->code.Value() == WorldDocumentErrors::Lifecycle.code.Value());
     REQUIRE(world.Close(root->fence).HasValue());
     controller.RefreshWorldDocumentProjection();
-    CHECK_FALSE(controller.ViewModel().worldViewport.snapshot);
-    CHECK_FALSE(controller.ViewModel().worldStreamingPreview);
-    CHECK_FALSE(controller.ViewModel().worldStreamingPreviewError);
+    CHECK_FALSE(controller.ViewModel().World().viewport.snapshot);
+    CHECK_FALSE(controller.ViewModel().World().streamingPreview);
+    CHECK_FALSE(controller.ViewModel().World().streamingPreviewError);
     controller.DetachWorldSourceOwner();
-    CHECK_FALSE(controller.ViewModel().worldStreamingPreview);
+    CHECK_FALSE(controller.ViewModel().World().streamingPreview);
 }

@@ -5,6 +5,7 @@
 #include "editor/screens/workspace/ai/decisions/panels/DecisionStateMachineAuthoring.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/gameplay/PlayWorkspaceInspection.h"
 #include "editor/screens/workspace/commands/WorkspaceAiDocumentCommands.h"
 #include "../panels/DecisionProblemsView.h"
 #include "../panels/DecisionTaskPalette.h"
@@ -184,9 +185,11 @@ namespace Horo::Editor {
                 break;
         }
         if (interaction.edit)
-            outCommand = {.command = EditorWorkspaceViewCommand::EditDecisionStateMachine, .stateMachineEdit = interaction.edit};
+            outCommand = {.command = EditorWorkspaceViewCommand::EditDecisionStateMachine,
+                          .ai = WorkspaceAiAuthoringRequests{.stateMachineEdit = interaction.edit}};
         else if (interaction.layout)
-            outCommand = {.command = EditorWorkspaceViewCommand::EditDecisionLayout, .decisionLayoutEdit = interaction.layout};
+            outCommand = {.command = EditorWorkspaceViewCommand::EditDecisionLayout,
+                          .ai = WorkspaceAiAuthoringRequests{.decisionLayoutEdit = interaction.layout}};
     }
 
     /** @copydoc DrawDecisionProblems */
@@ -250,9 +253,10 @@ namespace Horo::Editor {
             const auto button = [&](const char *key, DecisionExternalAction action) {
                 if (Ui::Button({.label = text(key).c_str(), .font = context.theme.fonts.sans}))
                     command = {.command = EditorWorkspaceViewCommand::ResolveDecisionExternalChange,
-                               .decisionExternal = DecisionExternalRequest{{document.identity.instance, document.revision},
-                                                                           action,
-                                                                           document.externalReview}};
+                               .ai = WorkspaceAiAuthoringRequests{
+                                   .decisionExternal = DecisionExternalRequest{{document.identity.instance, document.revision},
+                                                                               action,
+                                                                               document.externalReview}}};
             };
             if (document.interruptedSave)
                 Ui::WrappedText(ImGui::GetContentRegionAvail().x, text("workspace.decision_graph.interrupted_save_review"), Theme::Warn(),
@@ -345,7 +349,7 @@ namespace Horo::Editor {
                 label(std::format("{} · {}", finding.code.Value(), finding.message), Theme::Text());
             }
         }
-        if (const auto &focus = viewModel.playDecisionGraphFocus; focus && focus->request != m_playDecisionGraphFocusSeen &&
+        if (const auto &focus = viewModel.PlayInspection().decisionGraphFocus; focus && focus->request != m_playDecisionGraphFocusSeen &&
                                                                   focus->fence.instance == opened->identity.instance &&
                                                                   focus->fence.revision == opened->revision) {
             m_decisionGraphCanvas.RequestFocus(focus->fence, focus->node);
@@ -429,7 +433,7 @@ namespace Horo::Editor {
                     bool textInputOwned = outCommand.sourceTextInputOwned;
                     if (auto edit = m_decisionGraphAuthoring.DrawStateMachineTaskProperties(fence, *state, catalog, textInputOwned)) {
                         outCommand = {.command = EditorWorkspaceViewCommand::EditDecisionStateMachine,
-                                      .stateMachineEdit = std::move(edit)};
+                                      .ai = WorkspaceAiAuthoringRequests{.stateMachineEdit = std::move(edit)}};
                     }
                     outCommand.sourceTextInputOwned = textInputOwned;
                 }
@@ -475,7 +479,8 @@ namespace Horo::Editor {
                 .canRedo = opened->canRedo};
             bool textInputOwned = outCommand.sourceTextInputOwned;
             if (auto edit = m_decisionGraphAuthoring.DrawBehaviorTree(frame, textInputOwned))
-                outCommand = {.command = EditorWorkspaceViewCommand::EditDecisionBehaviorTree, .behaviorTreeEdit = std::move(edit)};
+                outCommand = {.command = EditorWorkspaceViewCommand::EditDecisionBehaviorTree,
+                              .ai = WorkspaceAiAuthoringRequests{.behaviorTreeEdit = std::move(edit)}};
             outCommand.sourceTextInputOwned = textInputOwned;
             return true;
         }
@@ -492,8 +497,9 @@ namespace Horo::Editor {
         const auto emit = [&](StateMachineEditOperation operation, AI::DecisionNodeId node = {}, AI::DecisionNodeId target = {},
                               AI::DecisionStateTerminal terminal = AI::DecisionStateTerminal::None) {
             outCommand = {.command = EditorWorkspaceViewCommand::EditDecisionStateMachine,
-                          .stateMachineEdit =
-                              StateMachineEditRequest{opened->identity.instance, opened->revision, operation, node, target, terminal}};
+                          .ai = WorkspaceAiAuthoringRequests{
+                              .stateMachineEdit =
+                                  StateMachineEditRequest{opened->identity.instance, opened->revision, operation, node, target, terminal}}};
         };
         const auto button = [&](std::string_view key, bool enabled) {
             const auto &caption = text(key);
@@ -563,11 +569,12 @@ namespace Horo::Editor {
                                                      draft.value, m_context.theme.fonts));
             if (button("workspace.decision_graph.transition_apply_priority", draft.value != transition->priority))
                 outCommand = {.command = EditorWorkspaceViewCommand::EditDecisionStateMachine,
-                              .stateMachineEdit = StateMachineEditRequest{.instance = instance,
-                                                                          .revision = draft.revision,
-                                                                          .operation = SetTransitionPriority,
-                                                                          .node = draft.transition,
-                                                                          .priority = draft.value}};
+                              .ai = WorkspaceAiAuthoringRequests{.stateMachineEdit =
+                                                                     StateMachineEditRequest{.instance = instance,
+                                                                                             .revision = draft.revision,
+                                                                                             .operation = SetTransitionPriority,
+                                                                                             .node = draft.transition,
+                                                                                             .priority = draft.value}}};
             if (button("workspace.decision_graph.edit_remove_transition", true))
                 emit(RemoveTransition, transition->id);
         } else {

@@ -9,6 +9,7 @@
 #include "Horo/Prefab/PrefabSourceResolver.h"
 #include "Horo/Prefab/PrefabValueOverrides.h"
 #include "Horo/Runtime/Scene/RuntimeScene.h"
+#include "PrefabDocumentCommands.h"
 #include "PrefabDocumentPresentation.h"
 #include "editor/screens/workspace/prefab/PrefabReviewState.h"
 

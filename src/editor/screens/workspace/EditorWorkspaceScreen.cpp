@@ -6,6 +6,7 @@
 #include "EditorWorkspaceController.h"
 #include "editor/core/workspace/WorkspaceDockLayoutState.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/assets/browser/ContentBrowserWorkspacePresentation.h"
 #include "editor/screens/workspace/source/SourceWorkspacePresentation.h"
 #include "editor/screens/workspace/ui_canvas/UiCanvasWorkspaceAction.h"
 #include "Horo/Application/GameplayBuildService.h"
@@ -379,7 +380,7 @@ namespace Horo::Editor::WorkspaceScreenDetail {
         }
         if (command.command == CreateLuaBehavior || command.command == CreateNativeBehavior) {
             const auto kind = command.command == CreateNativeBehavior ? GameplayBehaviorKind::Native : GameplayBehaviorKind::Lua;
-            const auto directory = command.stringPayload.value_or(controller_->ViewModel().contentBrowser.absoluteCurrentPath);
+            const auto directory = command.stringPayload.value_or(controller_->ViewModel().ContentBrowser().directory.absoluteCurrentPath);
             OpenGameplayBehaviorModal(kind, directory);
             return true;
         }
@@ -389,8 +390,8 @@ namespace Horo::Editor::WorkspaceScreenDetail {
     /** @brief Resolve document-specific decisions before the controller receives an ordinary source command. */
     bool EditorWorkspaceScreen::TryOpenDocumentModal(const EditorWorkspaceViewCommandData &command) {
         using enum EditorWorkspaceViewCommand;
-        if (command.command == OpenCreateWorldLayer && command.worldLayerIntent) {
-            OpenWorldLayerCreation(command.worldLayerIntent->expected);
+        if (command.command == OpenCreateWorldLayer && command.worldDocumentFence) {
+            OpenWorldLayerCreation(*command.worldDocumentFence);
             return true;
         }
         if (command.command == OpenPlayTopologyProfiles) {

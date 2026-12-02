@@ -7,8 +7,9 @@
 
 #include "Horo/Foundation/Result.h"
 #include "Horo/Math/SceneVector.h"
-#include "Horo/Runtime/Scene/PrimitiveCatalog.h"
+#include "Horo/Runtime/Scene/PrimitiveMeshType.h"
 
+#include <compare>
 #include <cstdint>
 #include <variant>
 

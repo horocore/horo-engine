@@ -24,13 +24,13 @@
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/assets/browser/ContentBrowserWorkspacePresentation.h"
 #include "Horo/Editor/WorkspaceDocumentTab.h"
 #include "Horo/Editor/WorkspaceLayout.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/ai/AiAssetPresentation.h"
 #include "editor/screens/workspace/ai/blackboard/BlackboardScalarInput.h"
 #include "editor/screens/workspace/ai/blackboard/BlackboardWorkspaceDocument.h"
-#include "editor/screens/workspace/ai/decisions/DecisionGraphDocumentHistory.h"
 #include "editor/screens/workspace/ai/decisions/DecisionSaveJournal.h"
 #include "editor/screens/workspace/ai/decisions/graph/DecisionGraphCanvas.h"
 #include "editor/screens/workspace/ai/decisions/graph/DecisionGraphCanvasModel.h"
@@ -56,94 +56,6 @@
 namespace {
     using namespace Horo;
     using namespace Horo::Editor;
-
-    TEST_CASE("Decision document reserves a complete exact root before touching its history", "[editor][decision-graph][history]") {
-        DecisionGraphDocumentHistory history;
-        const DecisionGraphDocumentRoot original{std::make_shared<const AI::DecisionGraphSource>(),
-                                                 std::make_shared<const DecisionGraphLayout>(),
-                                                 {}};
-        const DecisionGraphHistoryFence current{{DocumentInstanceId::Create(1).Value(), 3}, {}, original};
-        auto candidate = original;
-        candidate.graph = std::make_shared<const AI::DecisionGraphSource>();
-        candidate.digest.bytes.front() = 1;
-
-        CHECK(history.PrepareChange(current, candidate, 8 * 1024 * 1024).HasError());
-        auto pending = history.PrepareChange(current, candidate, 32);
-        REQUIRE(pending.HasValue());
-        auto prepared = std::move(pending).Value();
-        CHECK_FALSE(history.HasReplay(false));
-        CHECK(prepared.Candidate() == candidate);
-
-        auto stale = current;
-        ++stale.document.revision;
-        CHECK_FALSE(history.CanPublish(prepared, stale));
-        stale = current;
-        stale.document.instance = DocumentInstanceId::Create(2).Value();
-        CHECK_FALSE(history.CanPublish(prepared, stale));
-        stale = current;
-        stale.acceptedSource.bytes.front() = 2;
-        CHECK_FALSE(history.CanPublish(prepared, stale));
-        stale = current;
-        stale.root.layout = std::make_shared<const DecisionGraphLayout>();
-        CHECK_FALSE(history.CanPublish(prepared, stale));
-        stale = current;
-        stale.conflict = true;
-        CHECK_FALSE(history.CanPublish(prepared, stale));
-        const DecisionGraphDocumentHistory foreign;
-        CHECK_FALSE(foreign.CanPublish(prepared, current));
-
-        auto alsoPending = history.PrepareChange(current, candidate, 32);
-        REQUIRE(alsoPending.HasValue());
-        CHECK_FALSE(history.Publish(prepared, stale));
-        CHECK_FALSE(history.HasReplay(false));
-        REQUIRE(history.Publish(prepared, current));
-        CHECK(history.HasReplay(false));
-        CHECK_FALSE(history.Publish(prepared, current));
-        CHECK_FALSE(history.CanPublish(alsoPending.Value(), current));
-    }
-
-    TEST_CASE("Decision coordinated history requires the exact group for undo and redo", "[editor][decision-graph][history]") {
-        DecisionGraphDocumentHistory history;
-        constexpr std::uint64_t group = 7;
-        const DecisionGraphDocumentRoot original{std::make_shared<const AI::DecisionGraphSource>(),
-                                                 std::make_shared<const DecisionGraphLayout>(),
-                                                 {}};
-        DecisionGraphHistoryFence current{{DocumentInstanceId::Create(1).Value(), 1}, {}, original};
-        auto candidate = original;
-        candidate.graph = std::make_shared<const AI::DecisionGraphSource>();
-        candidate.digest.bytes.front() = 1;
-        auto pending = history.PrepareChange(current, candidate, 48, group);
-        REQUIRE(pending.HasValue());
-        auto prepared = std::move(pending).Value();
-        REQUIRE(history.Publish(prepared, current));
-        current.root = prepared.Candidate();
-        ++current.document.revision;
-
-        CHECK(history.NextReferenceGroup(false) == group);
-        CHECK(history.PrepareReplay(current, false).HasError());
-        CHECK(history.PrepareReplay(current, false, group + 1).HasError());
-        auto next = history.PrepareReplay(current, false, group);
-        REQUIRE(next.HasValue());
-        auto pendingUndo = std::move(next).Value();
-        auto undo = std::move(pendingUndo);
-        CHECK_FALSE(history.Publish(pendingUndo, current));
-        CHECK(undo.Candidate() == original);
-        CHECK(history.NextReferenceGroup(false) == group);
-        CHECK_FALSE(history.HasReplay(true));
-        REQUIRE(history.Publish(undo, current));
-        current.root = undo.Candidate();
-        ++current.document.revision;
-
-        CHECK(history.NextReferenceGroup(true) == group);
-        CHECK(history.PrepareReplay(current, true).HasError());
-        auto nextRedo = history.PrepareReplay(current, true, group);
-        REQUIRE(nextRedo.HasValue());
-        auto redo = std::move(nextRedo).Value();
-        CHECK(redo.Candidate() == candidate);
-        REQUIRE(history.Publish(redo, current));
-        CHECK(history.NextReferenceGroup(false) == group);
-        CHECK_FALSE(history.HasReplay(true));
-    }
 
     /** @brief Injects one layout failure while keeping Project leases and source publication native. */
     class DecisionSaveFaultFiles final : public TestSupport::NativePublicationFiles {
@@ -342,8 +254,10 @@ namespace {
         }
 
         void Rename(EditorWorkspaceController &controller, BlackboardDocumentFence fence, const char *name) const {
-            controller.ProcessCommand({.command = EditorWorkspaceViewCommand::BlackboardDocument,
-                                       .blackboard = BlackboardWorkspaceRequest{.fence = fence, .edit = RenameBlackboardKey{key, name}}});
+            controller.ProcessCommand(
+                {.command = EditorWorkspaceViewCommand::BlackboardDocument,
+                 .ai = WorkspaceAiAuthoringRequests{
+                     .blackboard = BlackboardWorkspaceRequest{.fence = fence, .edit = RenameBlackboardKey{key, name}}}});
         }
 
         [[nodiscard]] static const auto &Snapshot(const EditorWorkspaceController &controller) {
@@ -384,7 +298,8 @@ TEST_CASE("Blackboard draft recovery preserves canonical bytes and the issued ke
         const auto edit = [&](BlackboardSchemaEdit candidate) {
             workspace->ProcessCommand(
                 {.command = EditorWorkspaceViewCommand::BlackboardDocument,
-                 .blackboard = BlackboardWorkspaceRequest{.fence = project.Current(*workspace), .edit = std::move(candidate)}});
+                 .ai = WorkspaceAiAuthoringRequests{
+                     .blackboard = BlackboardWorkspaceRequest{.fence = project.Current(*workspace), .edit = std::move(candidate)}}});
             REQUIRE_FALSE(workspace->ViewModel().blackboardDocuments.front().diagnostic);
         };
         auto key = snapshot.source->rows.front().descriptor;
@@ -409,8 +324,9 @@ TEST_CASE("Blackboard draft recovery preserves canonical bytes and the issued ke
     const auto command = [&](BlackboardDocumentOperation action) {
         workspace->ProcessCommand(
             {.command = EditorWorkspaceViewCommand::BlackboardDocument,
-             .blackboard =
-                 BlackboardWorkspaceRequest{.fence = project.Current(*workspace), .operation = action, .recovery = tab.recovery}});
+             .ai = WorkspaceAiAuthoringRequests{
+                 .blackboard =
+                     BlackboardWorkspaceRequest{.fence = project.Current(*workspace), .operation = action, .recovery = tab.recovery}}});
     };
 
     SECTION("restores an unsaved draft and keeps previously issued keys retired") {
@@ -490,7 +406,8 @@ TEST_CASE("Blackboard external choices merge independent rows and fence later sa
     using enum BlackboardDocumentOperation;
     const auto command = [&](BlackboardDocumentOperation value) {
         workspace.ProcessCommand({.command = EditorWorkspaceViewCommand::BlackboardDocument,
-                                  .blackboard = BlackboardWorkspaceRequest{.fence = project.Current(workspace), .operation = value}});
+                                  .ai = WorkspaceAiAuthoringRequests{
+                                      .blackboard = BlackboardWorkspaceRequest{.fence = project.Current(workspace), .operation = value}}});
     };
     const auto disk = [&] {
         return Assets::CaptureAssetSource(project.root, project.root / BlackboardWorkspaceFixture::Path,
@@ -778,7 +695,7 @@ TEST_CASE("Recent AI assets resolve current registered identity after an ordinar
     CHECK(controller.ViewModel().contentBrowserOperationError == "workspace.source_open.unavailable");
     REQUIRE(controller.ViewModel().blackboardDocuments.empty());
     controller.ProcessCommand(project.Open());
-    auto &history = controller.ViewModel().recentAiAssets;
+    auto &history = controller.ViewModel().ContentBrowser().recentAiAssets;
     REQUIRE(history.size() == 1);
     CHECK(history.front().asset == project.asset);
     CHECK(history.front().path == project.Path);
@@ -838,12 +755,12 @@ TEST_CASE("Recent AI assets resolve current registered identity after an ordinar
         controller.ProcessCommand(
             {.command = EditorWorkspaceViewCommand::NavigateContentBrowser, .stringPayload = WorkspacePathText(project.root / "assets")});
         const auto sourcePath = (project.root / project.Path).lexically_normal();
-        const auto &directory = controller.ViewModel().contentBrowser;
+        const auto &directory = controller.ViewModel().ContentBrowser().directory;
         REQUIRE(WorkspaceNativePath(directory.absoluteCurrentPath).lexically_normal() == sourcePath.parent_path());
         const auto isSource = [&](const ContentBrowserEntry &entry) {
             return WorkspaceNativePath(entry.absolutePath).lexically_normal() == sourcePath;
         };
-        const auto &registeredEntries = controller.ViewModel().contentBrowser.entries;
+        const auto &registeredEntries = controller.ViewModel().ContentBrowser().directory.entries;
         const auto registered = std::ranges::find_if(registeredEntries, isSource);
         REQUIRE(registered != registeredEntries.end());
         REQUIRE(registered->registered);
@@ -859,7 +776,7 @@ TEST_CASE("Recent AI assets resolve current registered identity after an ordinar
         REQUIRE(rebuilt.Value().status == Assets::AssetRegistryBuildStatus::Degraded);
         controller.RefreshAssets(project.registry.Snapshot());
         CHECK_FALSE(history.front().available);
-        const auto &entries = controller.ViewModel().contentBrowser.entries;
+        const auto &entries = controller.ViewModel().ContentBrowser().directory.entries;
         const auto visible = std::ranges::find_if(entries, isSource);
         REQUIRE(visible != entries.end());
         CHECK_FALSE(visible->registered);
@@ -906,17 +823,19 @@ TEST_CASE("Decision autosave preserves graph and layout without replacing regist
     const auto source = project.root / path;
     const auto accepted = Assets::CaptureAssetSource(project.root, source, AI::DecisionCodecLimits{}.maximumBytes);
     REQUIRE(accepted.HasValue());
-    workspace.ProcessCommand({.command = EditorWorkspaceViewCommand::EditDecisionStateMachine,
-                              .stateMachineEdit = StateMachineEditRequest{instance,
-                                                                          view.revision,
-                                                                          StateMachineEditOperation::SetTerminal,
-                                                                          node,
-                                                                          {},
-                                                                          AI::DecisionStateTerminal::Succeeded}});
+    workspace.ProcessCommand(
+        {.command = EditorWorkspaceViewCommand::EditDecisionStateMachine,
+         .ai = WorkspaceAiAuthoringRequests{.stateMachineEdit = StateMachineEditRequest{instance,
+                                                                                        view.revision,
+                                                                                        StateMachineEditOperation::SetTerminal,
+                                                                                        node,
+                                                                                        {},
+                                                                                        AI::DecisionStateTerminal::Succeeded}}});
     REQUIRE_FALSE(view.diagnostic);
     workspace.ProcessCommand(
         {.command = EditorWorkspaceViewCommand::EditDecisionLayout,
-         .decisionLayoutEdit = DecisionGraphLayoutRequest{{instance, view.revision}, DecisionLayoutOperation::Move, {{node, 4, 8}}}});
+         .ai = WorkspaceAiAuthoringRequests{
+             .decisionLayoutEdit = DecisionGraphLayoutRequest{{instance, view.revision}, DecisionLayoutOperation::Move, {{node, 4, 8}}}}});
     REQUIRE(view.dirty);
     bool sourceChanged = false;
     bool layoutChanged = false;
@@ -1084,8 +1003,9 @@ TEST_CASE_METHOD(StateMachineWorkspaceFixture,
                               std::optional<std::uint64_t> revision = {}) {
             controller.ProcessCommand({
                 .command = EditorWorkspaceViewCommand::EditDecisionStateMachine,
-                .stateMachineEdit =
-                    StateMachineEditRequest{instance, revision.value_or(documents.front().revision), operation, node, target, terminal},
+                .ai = WorkspaceAiAuthoringRequests{.stateMachineEdit =
+                                                       StateMachineEditRequest{instance, revision.value_or(documents.front().revision),
+                                                                               operation, node, target, terminal}},
             });
         };
         const auto &view = documents.front();
@@ -1160,7 +1080,8 @@ TEST_CASE_METHOD(StateMachineWorkspaceFixture,
         const auto remove =
             ResolveDecisionCanvasEdit(projection, {canvasFence, GraphRemoveLinkIntent{GraphLinkRole::Transition, edge.Value()}});
         REQUIRE(remove.has_value());
-        controller.ProcessCommand({.command = EditorWorkspaceViewCommand::EditDecisionStateMachine, .stateMachineEdit = remove});
+        controller.ProcessCommand({.command = EditorWorkspaceViewCommand::EditDecisionStateMachine,
+                                   .ai = WorkspaceAiAuthoringRequests{.stateMachineEdit = remove}});
         CHECK(view.diagnostic.has_value());
         edit(RemoveState, initial);
         CHECK(view.diagnostic.has_value());
@@ -1239,7 +1160,8 @@ TEST_CASE_METHOD(StateMachineWorkspaceFixture,
         const auto topology = [&](StateMachineEditOperation operation, AI::DecisionStateTerminal terminal) {
             controller.ProcessCommand(
                 {.command = EditorWorkspaceViewCommand::EditDecisionStateMachine,
-                 .stateMachineEdit = StateMachineEditRequest{instance, view.revision, operation, initial, {}, terminal}});
+                 .ai = WorkspaceAiAuthoringRequests{
+                     .stateMachineEdit = StateMachineEditRequest{instance, view.revision, operation, initial, {}, terminal}}});
             REQUIRE_FALSE(view.diagnostic);
         };
         const auto history = [&](DecisionHistoryAction action) {
@@ -1271,12 +1193,13 @@ TEST_CASE_METHOD(StateMachineWorkspaceFixture,
         const auto before = disk();
         REQUIRE(before.HasValue());
         const auto setPriority = [&](AI::DecisionNodeId id, std::optional<std::int32_t> value, std::uint64_t requestedRevision) {
-            controller.ProcessCommand({.command = EditorWorkspaceViewCommand::EditDecisionStateMachine,
-                                       .stateMachineEdit = StateMachineEditRequest{.instance = instance,
-                                                                                   .revision = requestedRevision,
-                                                                                   .operation = SetTransitionPriority,
-                                                                                   .node = id,
-                                                                                   .priority = value}});
+            controller.ProcessCommand(
+                {.command = EditorWorkspaceViewCommand::EditDecisionStateMachine,
+                 .ai = WorkspaceAiAuthoringRequests{.stateMachineEdit = StateMachineEditRequest{.instance = instance,
+                                                                                                .revision = requestedRevision,
+                                                                                                .operation = SetTransitionPriority,
+                                                                                                .node = id,
+                                                                                                .priority = value}}});
         };
         constexpr auto minimum = std::numeric_limits<std::int32_t>::min();
         setPriority(edge, minimum, revision - 1);
@@ -1347,7 +1270,8 @@ TEST_CASE_METHOD(StateMachineWorkspaceFixture,
         const DecisionNodePlacement disk{initial, 245.0F, 102.0F};
         const DecisionNodePlacement draft{initial, 71.0F, 38.0F};
         const DecisionGraphLayoutRequest edit{{view.identity.instance, view.revision}, DecisionLayoutOperation::Move, {draft}};
-        controller.ProcessCommand({.command = EditorWorkspaceViewCommand::EditDecisionLayout, .decisionLayoutEdit = edit});
+        controller.ProcessCommand(
+            {.command = EditorWorkspaceViewCommand::EditDecisionLayout, .ai = WorkspaceAiAuthoringRequests{.decisionLayoutEdit = edit}});
         REQUIRE(view.dirty);
         REQUIRE(view.canUndo);
         SECTION("a clean document reloads the changed metadata and retires previous undo history") {
@@ -1391,7 +1315,8 @@ TEST_CASE_METHOD(StateMachineWorkspaceFixture,
         const auto &view = documents.front();
         const auto node = std::get<AI::StateMachineAssetDescriptor>(view.graph->body).initial;
         const DecisionGraphLayoutRequest move{{view.identity.instance, view.revision}, DecisionLayoutOperation::Move, {{node, 7, 11}}};
-        controller.ProcessCommand({.command = EditorWorkspaceViewCommand::EditDecisionLayout, .decisionLayoutEdit = move});
+        controller.ProcessCommand(
+            {.command = EditorWorkspaceViewCommand::EditDecisionLayout, .ai = WorkspaceAiAuthoringRequests{.decisionLayoutEdit = move}});
         REQUIRE(controller.SaveSourceDocuments().HasValue());
         const auto accepted = view.layout;
         const auto revision = view.revision;
@@ -1472,7 +1397,8 @@ TEST_CASE_METHOD(StateMachineWorkspaceFixture, "State Machine canvas interaction
             return draw();
         };
         const auto apply = [&](const DecisionGraphLayoutRequest &layout) {
-            controller.ProcessCommand({.command = EditorWorkspaceViewCommand::EditDecisionLayout, .decisionLayoutEdit = layout});
+            controller.ProcessCommand({.command = EditorWorkspaceViewCommand::EditDecisionLayout,
+                                       .ai = WorkspaceAiAuthoringRequests{.decisionLayoutEdit = layout}});
             REQUIRE_FALSE(view.diagnostic);
         };
         SECTION("a release emits one Move accepted by normal undo and redo") {
@@ -1538,7 +1464,8 @@ TEST_CASE_METHOD(StateMachineWorkspaceFixture, "State Machine canvas interaction
         SECTION("a running state can create a self-transition through shared history") {
             controller.ProcessCommand(
                 {.command = EditorWorkspaceViewCommand::EditDecisionStateMachine,
-                 .stateMachineEdit = StateMachineEditRequest{instance, view.revision, StateMachineEditOperation::SetTerminal, state}});
+                 .ai = WorkspaceAiAuthoringRequests{
+                     .stateMachineEdit = StateMachineEditRequest{instance, view.revision, StateMachineEditOperation::SetTerminal, state}}});
             REQUIRE_FALSE(view.diagnostic);
             controller.ProcessCommand(MakeDecisionHistoryCommand(view, DecisionHistoryAction::Save));
             REQUIRE_FALSE(view.diagnostic);
@@ -1598,7 +1525,8 @@ TEST_CASE_METHOD(StateMachineWorkspaceFixture, "State Machine canvas interaction
             CHECK(requested->operation == StateMachineEditOperation::Connect);
             CHECK(requested->node == state);
             CHECK(requested->target == state);
-            controller.ProcessCommand({.command = EditorWorkspaceViewCommand::EditDecisionStateMachine, .stateMachineEdit = requested});
+            controller.ProcessCommand({.command = EditorWorkspaceViewCommand::EditDecisionStateMachine,
+                                       .ai = WorkspaceAiAuthoringRequests{.stateMachineEdit = requested}});
             REQUIRE_FALSE(view.diagnostic);
             CHECK(view.revision == revision + 1);
             CHECK(view.dirty);
@@ -1641,7 +1569,8 @@ TEST_CASE_METHOD(StateMachineWorkspaceFixture, "State Machine canvas interaction
         const auto layout = [&](DecisionLayoutOperation operation, DecisionGraphLayout positions, std::uint64_t revision) {
             controller.ProcessCommand(
                 {.command = EditorWorkspaceViewCommand::EditDecisionLayout,
-                 .decisionLayoutEdit = DecisionGraphLayoutRequest{{instance, revision}, operation, std::move(positions)}});
+                 .ai = WorkspaceAiAuthoringRequests{
+                     .decisionLayoutEdit = DecisionGraphLayoutRequest{{instance, revision}, operation, std::move(positions)}}});
         };
         const auto reject = [&](DecisionGraphLayout positions, std::uint64_t revision) {
             layout(DecisionLayoutOperation::Move, std::move(positions), revision);
@@ -1671,13 +1600,14 @@ TEST_CASE_METHOD(StateMachineWorkspaceFixture, "State Machine canvas interaction
         REQUIRE(positions->front() == moved);
         CHECK(view.graph == graph);
 
-        controller.ProcessCommand({.command = EditorWorkspaceViewCommand::EditDecisionStateMachine,
-                                   .stateMachineEdit = StateMachineEditRequest{instance,
-                                                                               view.revision,
-                                                                               StateMachineEditOperation::SetTerminal,
-                                                                               node,
-                                                                               {},
-                                                                               AI::DecisionStateTerminal::Succeeded}});
+        controller.ProcessCommand(
+            {.command = EditorWorkspaceViewCommand::EditDecisionStateMachine,
+             .ai = WorkspaceAiAuthoringRequests{.stateMachineEdit = StateMachineEditRequest{instance,
+                                                                                            view.revision,
+                                                                                            StateMachineEditOperation::SetTerminal,
+                                                                                            node,
+                                                                                            {},
+                                                                                            AI::DecisionStateTerminal::Succeeded}}});
         REQUIRE_FALSE(view.diagnostic.has_value());
         CHECK(view.graph != graph);
         controller.ProcessCommand(MakeDecisionHistoryCommand(view, DecisionHistoryAction::Undo));
@@ -1750,15 +1680,17 @@ TEST_CASE_METHOD(StateMachineWorkspaceFixture, "State Machine recovery reconcile
             moved = {std::get<AI::StateMachineAssetDescriptor>(view.graph->body).initial, 100, 200};
             writer.ProcessCommand(
                 {.command = EditorWorkspaceViewCommand::EditDecisionLayout,
-                 .decisionLayoutEdit =
-                     DecisionGraphLayoutRequest{{view.identity.instance, view.revision}, DecisionLayoutOperation::Move, {moved}}});
-            writer.ProcessCommand({.command = EditorWorkspaceViewCommand::EditDecisionStateMachine,
-                                   .stateMachineEdit = StateMachineEditRequest{view.identity.instance,
-                                                                               view.revision,
-                                                                               StateMachineEditOperation::SetTerminal,
-                                                                               moved.node,
-                                                                               {},
-                                                                               AI::DecisionStateTerminal::Succeeded}});
+                 .ai = WorkspaceAiAuthoringRequests{
+                     .decisionLayoutEdit =
+                         DecisionGraphLayoutRequest{{view.identity.instance, view.revision}, DecisionLayoutOperation::Move, {moved}}}});
+            writer.ProcessCommand(
+                {.command = EditorWorkspaceViewCommand::EditDecisionStateMachine,
+                 .ai = WorkspaceAiAuthoringRequests{.stateMachineEdit = StateMachineEditRequest{view.identity.instance,
+                                                                                                view.revision,
+                                                                                                StateMachineEditOperation::SetTerminal,
+                                                                                                moved.node,
+                                                                                                {},
+                                                                                                AI::DecisionStateTerminal::Succeeded}}});
             REQUIRE(view.dirty);
             REQUIRE_FALSE(view.diagnostic);
             writer.UpdateAutosave(60, 1);
@@ -1854,7 +1786,9 @@ TEST_CASE_METHOD(StateMachineWorkspaceFixture, "State Machine recovery reconcile
         const auto metadata = DecisionLayoutPath(project.root / path);
         controller.ProcessCommand(
             {.command = EditorWorkspaceViewCommand::EditDecisionLayout,
-             .decisionLayoutEdit = DecisionGraphLayoutRequest{{instance, view.revision}, DecisionLayoutOperation::Move, {{node, 4, 8}}}});
+             .ai = WorkspaceAiAuthoringRequests{
+                 .decisionLayoutEdit =
+                     DecisionGraphLayoutRequest{{instance, view.revision}, DecisionLayoutOperation::Move, {{node, 4, 8}}}}});
         REQUIRE(view.dirty);
         const auto local = view.layout;
         {
@@ -1913,7 +1847,8 @@ TEST_CASE_METHOD(StateMachineWorkspaceFixture, "State Machine recovery reconcile
         const DecisionGraphLayout local{{node, 4, 8}};
         controller.ProcessCommand(
             {.command = EditorWorkspaceViewCommand::EditDecisionLayout,
-             .decisionLayoutEdit = DecisionGraphLayoutRequest{{instance, view.revision}, DecisionLayoutOperation::Move, local}});
+             .ai = WorkspaceAiAuthoringRequests{
+                 .decisionLayoutEdit = DecisionGraphLayoutRequest{{instance, view.revision}, DecisionLayoutOperation::Move, local}}});
         REQUIRE(view.dirty);
         REQUIRE(view.canUndo);
         const auto write = [](const auto &target, const auto &bytes) {
@@ -2011,23 +1946,26 @@ TEST_CASE_METHOD(StateMachineWorkspaceFixture, "State Machine recovery reconcile
         const auto resolve = [&](DecisionExternalAction action, std::optional<DecisionExternalReview> reviewed = std::nullopt) {
             controller.ProcessCommand({
                 .command = EditorWorkspaceViewCommand::ResolveDecisionExternalChange,
-                .decisionExternal = DecisionExternalRequest{{view.identity.instance, view.revision}, action, reviewed},
+                .ai = WorkspaceAiAuthoringRequests{.decisionExternal =
+                                                       DecisionExternalRequest{{view.identity.instance, view.revision}, action, reviewed}},
             });
         };
         const bool bothMoved = GENERATE(false, true);
         if (bothMoved) {
             controller.ProcessCommand(
                 {.command = EditorWorkspaceViewCommand::EditDecisionLayout,
-                 .decisionLayoutEdit =
-                     DecisionGraphLayoutRequest{{view.identity.instance, view.revision}, DecisionLayoutOperation::Move, {local}}});
+                 .ai = WorkspaceAiAuthoringRequests{
+                     .decisionLayoutEdit =
+                         DecisionGraphLayoutRequest{{view.identity.instance, view.revision}, DecisionLayoutOperation::Move, {local}}}});
         } else {
-            controller.ProcessCommand({.command = EditorWorkspaceViewCommand::EditDecisionStateMachine,
-                                       .stateMachineEdit = StateMachineEditRequest{view.identity.instance,
-                                                                                   view.revision,
-                                                                                   StateMachineEditOperation::SetTerminal,
-                                                                                   node,
-                                                                                   {},
-                                                                                   AI::DecisionStateTerminal::Succeeded}});
+            controller.ProcessCommand(
+                {.command = EditorWorkspaceViewCommand::EditDecisionStateMachine,
+                 .ai = WorkspaceAiAuthoringRequests{.stateMachineEdit = StateMachineEditRequest{view.identity.instance,
+                                                                                                view.revision,
+                                                                                                StateMachineEditOperation::SetTerminal,
+                                                                                                node,
+                                                                                                {},
+                                                                                                AI::DecisionStateTerminal::Succeeded}}});
         }
         REQUIRE(view.dirty);
         writeLayout(remote);
@@ -2091,7 +2029,8 @@ TEST_CASE_METHOD(StateMachineWorkspaceFixture, "State Machine recovery reconcile
         const auto edit = [&](StateMachineEditOperation operation, AI::DecisionNodeId node, AI::DecisionStateTerminal terminal) {
             controller.ProcessCommand(
                 {.command = EditorWorkspaceViewCommand::EditDecisionStateMachine,
-                 .stateMachineEdit = StateMachineEditRequest{view.identity.instance, view.revision, operation, node, {}, terminal}});
+                 .ai = WorkspaceAiAuthoringRequests{
+                     .stateMachineEdit = StateMachineEditRequest{view.identity.instance, view.revision, operation, node, {}, terminal}}});
             REQUIRE_FALSE(view.diagnostic);
         };
         edit(StateMachineEditOperation::SetTerminal, initial, AI::DecisionStateTerminal::None);
@@ -2129,7 +2068,8 @@ TEST_CASE_METHOD(StateMachineWorkspaceFixture, "State Machine recovery reconcile
         const auto resolve = [&](DecisionExternalAction action, std::optional<DecisionExternalReview> reviewed = std::nullopt) {
             controller.ProcessCommand({
                 .command = EditorWorkspaceViewCommand::ResolveDecisionExternalChange,
-                .decisionExternal = DecisionExternalRequest{{view.identity.instance, view.revision}, action, reviewed},
+                .ai = WorkspaceAiAuthoringRequests{.decisionExternal =
+                                                       DecisionExternalRequest{{view.identity.instance, view.revision}, action, reviewed}},
             });
         };
         resolve(DecisionExternalAction::Review);
@@ -2203,18 +2143,20 @@ TEST_CASE_METHOD(StateMachineWorkspaceFixture, "State Machine durable save recei
         CHECK(files.graphWrites == 0);
         CHECK(files.layoutWrites == 0);
 
-        faulted.ProcessCommand({.command = EditorWorkspaceViewCommand::EditDecisionStateMachine,
-                                .stateMachineEdit = StateMachineEditRequest{view.identity.instance,
-                                                                            view.revision,
-                                                                            StateMachineEditOperation::SetTerminal,
-                                                                            initial,
-                                                                            {},
-                                                                            AI::DecisionStateTerminal::Succeeded}});
+        faulted.ProcessCommand(
+            {.command = EditorWorkspaceViewCommand::EditDecisionStateMachine,
+             .ai = WorkspaceAiAuthoringRequests{.stateMachineEdit = StateMachineEditRequest{view.identity.instance,
+                                                                                            view.revision,
+                                                                                            StateMachineEditOperation::SetTerminal,
+                                                                                            initial,
+                                                                                            {},
+                                                                                            AI::DecisionStateTerminal::Succeeded}}});
         REQUIRE_FALSE(view.diagnostic.has_value());
         faulted.ProcessCommand(
             {.command = EditorWorkspaceViewCommand::EditDecisionLayout,
-             .decisionLayoutEdit =
-                 DecisionGraphLayoutRequest{{view.identity.instance, view.revision}, DecisionLayoutOperation::Move, {{initial, 12, 18}}}});
+             .ai = WorkspaceAiAuthoringRequests{.decisionLayoutEdit = DecisionGraphLayoutRequest{{view.identity.instance, view.revision},
+                                                                                                 DecisionLayoutOperation::Move,
+                                                                                                 {{initial, 12, 18}}}}});
         REQUIRE_FALSE(view.diagnostic.has_value());
         REQUIRE(view.dirty);
         const auto positions = view.layout;
@@ -2282,7 +2224,9 @@ TEST_CASE_METHOD(StateMachineWorkspaceFixture, "State Machine durable save recei
             const auto resolve = [&](DecisionExternalAction action, std::optional<DecisionExternalReview> review = std::nullopt) {
                 reopened.ProcessCommand({
                     .command = EditorWorkspaceViewCommand::ResolveDecisionExternalChange,
-                    .decisionExternal = DecisionExternalRequest{{disk.identity.instance, disk.revision}, action, review},
+                    .ai =
+                        WorkspaceAiAuthoringRequests{.decisionExternal =
+                                                         DecisionExternalRequest{{disk.identity.instance, disk.revision}, action, review}},
                 });
             };
             const auto pending = ReadDecisionSaveJournalIdentity(project.root, disk.asset);
@@ -2466,7 +2410,7 @@ TEST_CASE_METHOD(StateMachineWorkspaceFixture, "State Machine durable save recei
         CHECK(controller.ViewModel().blackboardDocuments.size() == 1);
     }
     SECTION("stale synthetic schema selections never publish") {
-        command->newStateMachine->schema = Assets::AssetId::FromBytes({0x99});
+        command->ai.Values()->newStateMachine->schema = Assets::AssetId::FromBytes({0x99});
         controller.ProcessCommand(*command);
         CHECK(controller.ViewModel().contentBrowserOperationError == "workspace.decision_graph.create_failed");
         CHECK_FALSE(std::filesystem::exists(project.root / path));
@@ -2529,9 +2473,10 @@ TEST_CASE("Decision query output review fences writable keys and saved source be
     const auto starter = model.decisionTaskChoices.front();
     controller.ProcessCommand(
         {.command = EditorWorkspaceViewCommand::CreateTaskDecision,
-         .newTaskDecision = TaskDecisionCreationRequest{WorkspacePathText(project.root / "assets"), "Working query tree", project.asset,
-                                                        DecisionPlanKind::BehaviorTree, starter.type, starter.provider, starter.version,
-                                                        model.availableBehaviorsRevision}});
+         .ai = WorkspaceAiAuthoringRequests{
+             .newTaskDecision = TaskDecisionCreationRequest{WorkspacePathText(project.root / "assets"), "Working query tree", project.asset,
+                                                            DecisionPlanKind::BehaviorTree, starter.type, starter.provider, starter.version,
+                                                            model.availableBehaviorsRevision}}});
     REQUIRE(model.contentBrowserOperationError.empty());
     REQUIRE(model.decisionGraphDocuments.size() == 1);
     const auto &document = model.decisionGraphDocuments.front();
@@ -2542,7 +2487,8 @@ TEST_CASE("Decision query output review fences writable keys and saved source be
     const auto edit = [&](BehaviorTreeEditRequest request) {
         request.instance = document.identity.instance;
         request.revision = document.revision;
-        controller.ProcessCommand({.command = EditorWorkspaceViewCommand::EditDecisionBehaviorTree, .behaviorTreeEdit = request});
+        controller.ProcessCommand({.command = EditorWorkspaceViewCommand::EditDecisionBehaviorTree,
+                                   .ai = WorkspaceAiAuthoringRequests{.behaviorTreeEdit = request}});
     };
     using enum BehaviorTreeEditOperation;
     edit({.operation = WrapSequence, .node = DecisionNodeId::Create(tree().Edges().front().targetNode.Value()).Value()});
@@ -2746,9 +2692,10 @@ TEST_CASE("Behavior Tree and Utility New use the current registered native task 
 
         const std::array expectedIcons{Ui::UiIcon::AiEnvironmentQuery, Ui::UiIcon::AiStateMachine, Ui::UiIcon::AiUtility,
                                        Ui::UiIcon::AiBehaviorTree, Ui::UiIcon::AiBlackboard};
-        REQUIRE(view.recentAiAssets.size() == expectedIcons.size());
+        const auto &recent = view.ContentBrowser().recentAiAssets;
+        REQUIRE(recent.size() == expectedIcons.size());
         for (std::size_t index = 0; index < expectedIcons.size(); ++index) {
-            const auto *presentation = FindAiAssetPresentation(view.recentAiAssets[index].type.Value());
+            const auto *presentation = FindAiAssetPresentation(recent[index].type.Value());
             REQUIRE(presentation);
             const auto icon = presentation->icon;
             CHECK(icon == expectedIcons[index]);
@@ -2781,12 +2728,13 @@ TEST_CASE("Behavior Tree and Utility New use the current registered native task 
                               std::uint64_t revision) {
             controller.ProcessCommand(
                 {.command = EditorWorkspaceViewCommand::EditDecisionBehaviorTree,
-                 .behaviorTreeEdit = BehaviorTreeEditRequest{.instance = document.identity.instance,
-                                                             .revision = revision,
-                                                             .operation = BehaviorTreeEditOperation::SetTaskProperty,
-                                                             .node = node,
-                                                             .task = exact,
-                                                             .property = DecisionTaskPropertyEdit{property, std::move(value)}}});
+                 .ai = WorkspaceAiAuthoringRequests{
+                     .behaviorTreeEdit = BehaviorTreeEditRequest{.instance = document.identity.instance,
+                                                                 .revision = revision,
+                                                                 .operation = BehaviorTreeEditOperation::SetTaskProperty,
+                                                                 .node = node,
+                                                                 .task = exact,
+                                                                 .property = DecisionTaskPropertyEdit{property, std::move(value)}}}});
         };
         edit(declared.id, false, selected, document.revision);
         CHECK(document.graph == initial);
@@ -2904,22 +2852,24 @@ TEST_CASE("Behavior Tree and Utility New use the current registered native task 
             if (machineFamily) {
                 controller.ProcessCommand(
                     {.command = EditorWorkspaceViewCommand::EditDecisionStateMachine,
-                     .stateMachineEdit = StateMachineEditRequest{.instance = document.identity.instance,
-                                                                 .revision = document.revision,
-                                                                 .operation = StateMachineEditOperation::SetTaskProperty,
-                                                                 .node = Node(1),
-                                                                 .taskPhase = phase,
-                                                                 .task = selection,
-                                                                 .property = property}});
+                     .ai = WorkspaceAiAuthoringRequests{.stateMachineEdit =
+                                                            StateMachineEditRequest{.instance = document.identity.instance,
+                                                                                    .revision = document.revision,
+                                                                                    .operation = StateMachineEditOperation::SetTaskProperty,
+                                                                                    .node = Node(1),
+                                                                                    .taskPhase = phase,
+                                                                                    .task = selection,
+                                                                                    .property = property}}});
             } else {
                 controller.ProcessCommand(
                     {.command = EditorWorkspaceViewCommand::EditDecisionUtilityGraph,
-                     .utilityGraphEdit = UtilityGraphEditRequest{.instance = document.identity.instance,
-                                                                 .revision = document.revision,
-                                                                 .operation = UtilityGraphEditOperation::SetTaskProperty,
-                                                                 .option = Node(2),
-                                                                 .task = selection,
-                                                                 .property = property}});
+                     .ai = WorkspaceAiAuthoringRequests{.utilityGraphEdit =
+                                                            UtilityGraphEditRequest{.instance = document.identity.instance,
+                                                                                    .revision = document.revision,
+                                                                                    .operation = UtilityGraphEditOperation::SetTaskProperty,
+                                                                                    .option = Node(2),
+                                                                                    .task = selection,
+                                                                                    .property = property}}});
             }
         };
         const auto checkOverride = [&](const DecisionGraphWorkspaceDocument &current) {
@@ -2940,11 +2890,12 @@ TEST_CASE("Behavior Tree and Utility New use the current registered native task 
         };
         if (machineFamily) {
             controller.ProcessCommand({.command = EditorWorkspaceViewCommand::EditDecisionStateMachine,
-                                       .stateMachineEdit = StateMachineEditRequest{.instance = document.identity.instance,
-                                                                                   .revision = document.revision,
-                                                                                   .operation = StateMachineEditOperation::SetTerminal,
-                                                                                   .node = Node(2),
-                                                                                   .terminal = AI::DecisionStateTerminal::Failed}});
+                                       .ai = WorkspaceAiAuthoringRequests{
+                                           .stateMachineEdit = StateMachineEditRequest{.instance = document.identity.instance,
+                                                                                       .revision = document.revision,
+                                                                                       .operation = StateMachineEditOperation::SetTerminal,
+                                                                                       .node = Node(2),
+                                                                                       .terminal = AI::DecisionStateTerminal::Failed}}});
             REQUIRE(document.diagnostic);
             edit(selected, StateMachineTaskPhase::Count, true);
             REQUIRE(document.diagnostic);
@@ -3002,8 +2953,9 @@ TEST_CASE("Behavior Tree and Utility New use the current registered native task 
                               std::optional<DecisionTaskSelection> task = {}) {
             controller.ProcessCommand(
                 {.command = EditorWorkspaceViewCommand::EditDecisionBehaviorTree,
-                 .behaviorTreeEdit =
-                     BehaviorTreeEditRequest{instance, view.revision, operation, AI::DecisionNodeId::Create(node.Value()).Value(), task}});
+                 .ai = WorkspaceAiAuthoringRequests{.behaviorTreeEdit =
+                                                        BehaviorTreeEditRequest{instance, view.revision, operation,
+                                                                                AI::DecisionNodeId::Create(node.Value()).Value(), task}}});
         };
         const auto graph = [&]() -> const AI::BehaviorTreeAsset & {
             return *std::get<std::shared_ptr<const AI::BehaviorTreeAsset>>(view.graph->body);
@@ -3157,7 +3109,8 @@ TEST_CASE("Behavior Tree and Utility New use the current registered native task 
         const auto edit = [&](BehaviorTreeEditRequest request) {
             request.instance = active().identity.instance;
             request.revision = active().revision;
-            controller.ProcessCommand({.command = EditorWorkspaceViewCommand::EditDecisionBehaviorTree, .behaviorTreeEdit = request});
+            controller.ProcessCommand({.command = EditorWorkspaceViewCommand::EditDecisionBehaviorTree,
+                                       .ai = WorkspaceAiAuthoringRequests{.behaviorTreeEdit = request}});
         };
         const auto tree = [&]() -> const AI::BehaviorTreeAsset & {
             return *std::get<std::shared_ptr<const AI::BehaviorTreeAsset>>(active().graph->body);
@@ -3333,8 +3286,9 @@ TEST_CASE("Behavior Tree and Utility New use the current registered native task 
                               AI::BlackboardSchemaAuthoringRow{wrongKind, "Flag"}};
         project.WriteSchema(keys, rows);
         controller.ProcessCommand({.command = EditorWorkspaceViewCommand::BlackboardDocument,
-                                   .blackboard = BlackboardWorkspaceRequest{.fence = project.Current(controller),
-                                                                            .operation = BlackboardDocumentOperation::Reload}});
+                                   .ai = WorkspaceAiAuthoringRequests{
+                                       .blackboard = BlackboardWorkspaceRequest{.fence = project.Current(controller),
+                                                                                .operation = BlackboardDocumentOperation::Reload}}});
         const auto &schema = project.Snapshot(controller);
         REQUIRE(schema.sourceDigest.has_value());
         REQUIRE(schema.source->rows.size() == keys.size());
@@ -3360,7 +3314,8 @@ TEST_CASE("Behavior Tree and Utility New use the current registered native task 
         const auto edit = [&](UtilityGraphEditRequest request) {
             request.instance = instance;
             request.revision = view.revision;
-            controller.ProcessCommand({.command = EditorWorkspaceViewCommand::EditDecisionUtilityGraph, .utilityGraphEdit = request});
+            controller.ProcessCommand({.command = EditorWorkspaceViewCommand::EditDecisionUtilityGraph,
+                                       .ai = WorkspaceAiAuthoringRequests{.utilityGraphEdit = request}});
         };
         const UtilityScoreEdit risk{{.key = secondKey,
                                      .minimum = -3,
@@ -3508,11 +3463,11 @@ TEST_CASE("Behavior Tree and Utility New use the current registered native task 
     }
     SECTION("wrong native generation and provider identity are refused before publishing") {
         auto command = make(AI::DecisionPlanKind::BehaviorTree, "First tree");
-        ++command.newTaskDecision->catalogRevision;
+        ++command.ai.Values()->newTaskDecision->catalogRevision;
         controller.ProcessCommand(command);
         CHECK(controller.ViewModel().contentBrowserOperationError == "workspace.decision_graph.create_failed");
-        --command.newTaskDecision->catalogRevision;
-        command.newTaskDecision->provider = AI::DecisionProviderId::Create(987).Value();
+        --command.ai.Values()->newTaskDecision->catalogRevision;
+        command.ai.Values()->newTaskDecision->provider = AI::DecisionProviderId::Create(987).Value();
         controller.ProcessCommand(command);
         CHECK(controller.ViewModel().contentBrowserOperationError == "workspace.decision_graph.create_failed");
         CHECK_FALSE(std::filesystem::exists(project.root / "assets/First tree.horo_bt"));
@@ -3658,7 +3613,8 @@ TEST_CASE("Blackboard asset activation saves, reloads and reopens its real works
     project.Write("External");
     controller.ProcessCommand(
         {.command = EditorWorkspaceViewCommand::BlackboardDocument,
-         .blackboard = BlackboardWorkspaceRequest{.fence = edited, .operation = BlackboardDocumentOperation::Reload}});
+         .ai = WorkspaceAiAuthoringRequests{
+             .blackboard = BlackboardWorkspaceRequest{.fence = edited, .operation = BlackboardDocumentOperation::Reload}}});
     CHECK(project.Snapshot(controller).source->rows.front().displayName == "External");
     CHECK(project.Current(controller).revision > edited.revision);
 
@@ -3703,7 +3659,8 @@ TEST_CASE("Blackboard workspace cannot shrink a typed collection below its autho
     const auto edit = [&](BlackboardSchemaEdit command) {
         controller.ProcessCommand(
             {.command = EditorWorkspaceViewCommand::BlackboardDocument,
-             .blackboard = BlackboardWorkspaceRequest{.fence = project.Current(controller), .edit = std::move(command)}});
+             .ai = WorkspaceAiAuthoringRequests{
+                 .blackboard = BlackboardWorkspaceRequest{.fence = project.Current(controller), .edit = std::move(command)}}});
     };
     AI::BlackboardCollectionValue values{.elementKind = AI::BlackboardValueKind::SignedInteger,
                                          .elements = {std::int64_t{3}, std::int64_t{-5}},
@@ -3754,7 +3711,8 @@ TEST_CASE("Blackboard workspace publishes a Project usage review only for an unc
     BlackboardWorkspaceRequest request{.fence = issued,
                                        .operation = BlackboardDocumentOperation::ReviewUsages,
                                        .edit = EditBlackboardKey{replacement}};
-    controller.ProcessCommand({.command = EditorWorkspaceViewCommand::BlackboardDocument, .blackboard = std::move(request)});
+    controller.ProcessCommand(
+        {.command = EditorWorkspaceViewCommand::BlackboardDocument, .ai = WorkspaceAiAuthoringRequests{.blackboard = std::move(request)}});
     REQUIRE(controller.ViewModel().blackboardDocuments.front().reviewingUsages);
     bool changed = false;
     SECTION("review publishes on the normal workspace owner lane") {}
@@ -3808,11 +3766,12 @@ TEST_CASE("Blackboard workspace pins the selected replacement to a removal propo
                                           .jobs = &jobs});
     controller.ProcessCommand(project.Open());
     const auto issued = project.Current(controller);
-    controller.ProcessCommand({.command = EditorWorkspaceViewCommand::BlackboardDocument,
-                               .blackboard = BlackboardWorkspaceRequest{.fence = issued,
-                                                                        .operation = BlackboardDocumentOperation::ReviewUsages,
-                                                                        .edit = RemoveBlackboardKey{project.key},
-                                                                        .replacement = replacement}});
+    controller.ProcessCommand(
+        {.command = EditorWorkspaceViewCommand::BlackboardDocument,
+         .ai = WorkspaceAiAuthoringRequests{.blackboard = BlackboardWorkspaceRequest{.fence = issued,
+                                                                                     .operation = BlackboardDocumentOperation::ReviewUsages,
+                                                                                     .edit = RemoveBlackboardKey{project.key},
+                                                                                     .replacement = replacement}}});
     REQUIRE(controller.ViewModel().blackboardDocuments.front().reviewingUsages);
     jobs.Shutdown(ShutdownPolicy::Drain);
     controller.UpdateBlackboardUsageReview();
@@ -3828,14 +3787,16 @@ TEST_CASE("Blackboard workspace pins the selected replacement to a removal propo
     CHECK(view.snapshot.revision == issued.revision);
     REQUIRE(view.referenceEditReady);
     controller.ProcessCommand({.command = EditorWorkspaceViewCommand::BlackboardDocument,
-                               .blackboard = BlackboardWorkspaceRequest{.fence = issued,
-                                                                        .operation = BlackboardDocumentOperation::ApplyReviewedEdit,
-                                                                        .expectedReview = view.usageReview}});
+                               .ai = WorkspaceAiAuthoringRequests{
+                                   .blackboard = BlackboardWorkspaceRequest{.fence = issued,
+                                                                            .operation = BlackboardDocumentOperation::ApplyReviewedEdit,
+                                                                            .expectedReview = view.usageReview}}});
     REQUIRE(view.referenceEditStaged);
     CHECK(view.snapshot.schema->Keys().size() == 1);
     controller.ProcessCommand(
         {.command = EditorWorkspaceViewCommand::BlackboardDocument,
-         .blackboard = BlackboardWorkspaceRequest{.fence = project.Current(controller), .operation = BlackboardDocumentOperation::Save}});
+         .ai = WorkspaceAiAuthoringRequests{.blackboard = BlackboardWorkspaceRequest{.fence = project.Current(controller),
+                                                                                     .operation = BlackboardDocumentOperation::Save}}});
     REQUIRE_FALSE(view.diagnostic);
     CHECK_FALSE(view.snapshot.dirty);
     CHECK(view.snapshot.durableSchema->Keys().size() == 1);
@@ -3889,11 +3850,12 @@ TEST_CASE("Blackboard workspace applies and saves an exact reviewed Decision mig
     };
     controller.ProcessCommand(project.Open());
     const auto issue = project.Current(controller);
-    controller.ProcessCommand({.command = EditorWorkspaceViewCommand::BlackboardDocument,
-                               .blackboard = BlackboardWorkspaceRequest{.fence = issue,
-                                                                        .operation = BlackboardDocumentOperation::ReviewUsages,
-                                                                        .edit = RemoveBlackboardKey{project.key},
-                                                                        .replacement = replacement}});
+    controller.ProcessCommand(
+        {.command = EditorWorkspaceViewCommand::BlackboardDocument,
+         .ai = WorkspaceAiAuthoringRequests{.blackboard = BlackboardWorkspaceRequest{.fence = issue,
+                                                                                     .operation = BlackboardDocumentOperation::ReviewUsages,
+                                                                                     .edit = RemoveBlackboardKey{project.key},
+                                                                                     .replacement = replacement}}});
     jobs.Shutdown(ShutdownPolicy::Drain);
     controller.UpdateBlackboardUsageReview();
     const auto &view = controller.ViewModel().blackboardDocuments.front();
@@ -3905,9 +3867,10 @@ TEST_CASE("Blackboard workspace applies and saves an exact reviewed Decision mig
     const auto review = view.usageReview;
     const auto apply = [&] {
         controller.ProcessCommand({.command = EditorWorkspaceViewCommand::BlackboardDocument,
-                                   .blackboard = BlackboardWorkspaceRequest{.fence = issue,
-                                                                            .operation = BlackboardDocumentOperation::ApplyReviewedEdit,
-                                                                            .expectedReview = review}});
+                                   .ai = WorkspaceAiAuthoringRequests{
+                                       .blackboard = BlackboardWorkspaceRequest{.fence = issue,
+                                                                                .operation = BlackboardDocumentOperation::ApplyReviewedEdit,
+                                                                                .expectedReview = review}}});
     };
     CHECK_FALSE(view.referenceEditReady);
     apply();
@@ -3936,7 +3899,8 @@ TEST_CASE("Blackboard workspace applies and saves an exact reviewed Decision mig
         const auto command = [&](BlackboardDocumentOperation operation) {
             controller.ProcessCommand(
                 {.command = EditorWorkspaceViewCommand::BlackboardDocument,
-                 .blackboard = BlackboardWorkspaceRequest{.fence = project.Current(controller), .operation = operation}});
+                 .ai = WorkspaceAiAuthoringRequests{
+                     .blackboard = BlackboardWorkspaceRequest{.fence = project.Current(controller), .operation = operation}}});
         };
         command(BlackboardDocumentOperation::Undo);
         REQUIRE_FALSE(view.referenceEditStaged);
@@ -3962,9 +3926,10 @@ TEST_CASE("Blackboard workspace applies and saves an exact reviewed Decision mig
         auto differentRows = rows;
         differentRows.front().displayName = "Changed outside the editor";
         project.WriteSchema(keys, differentRows);
-        controller.ProcessCommand({.command = EditorWorkspaceViewCommand::BlackboardDocument,
-                                   .blackboard = BlackboardWorkspaceRequest{.fence = project.Current(controller),
-                                                                            .operation = BlackboardDocumentOperation::Save}});
+        controller.ProcessCommand(
+            {.command = EditorWorkspaceViewCommand::BlackboardDocument,
+             .ai = WorkspaceAiAuthoringRequests{.blackboard = BlackboardWorkspaceRequest{.fence = project.Current(controller),
+                                                                                         .operation = BlackboardDocumentOperation::Save}}});
         REQUIRE(view.diagnostic);
         CHECK(view.diagnostic->code.Value() == Assets::AssetSourceErrors::Conflict.code.Value());
         const auto durable = Assets::CaptureAssetSource(project.root, project.root / graphPath, AI::DecisionCodecLimits{}.maximumBytes);
@@ -4079,12 +4044,13 @@ TEST_CASE("Behavior Tree provider node references validate the current graph and
     const auto edit = [&](BehaviorTreePropertyValue value, std::uint64_t revision) {
         controller.ProcessCommand(
             {.command = EditorWorkspaceViewCommand::EditDecisionBehaviorTree,
-             .behaviorTreeEdit = BehaviorTreeEditRequest{.instance = document.identity.instance,
-                                                         .revision = revision,
-                                                         .operation = BehaviorTreeEditOperation::SetTaskProperty,
-                                                         .node = Node(3),
-                                                         .task = task,
-                                                         .property = DecisionTaskPropertyEdit{property, std::move(value)}}});
+             .ai = WorkspaceAiAuthoringRequests{
+                 .behaviorTreeEdit = BehaviorTreeEditRequest{.instance = document.identity.instance,
+                                                             .revision = revision,
+                                                             .operation = BehaviorTreeEditOperation::SetTaskProperty,
+                                                             .node = Node(3),
+                                                             .task = task,
+                                                             .property = DecisionTaskPropertyEdit{property, std::move(value)}}}});
     };
     const auto original = document.graph;
     const auto revision = document.revision;
@@ -4104,11 +4070,12 @@ TEST_CASE("Behavior Tree provider node references validate the current graph and
     edit(root, revision);
     REQUIRE(document.diagnostic);
     CHECK(document.graph == changed);
-    controller.ProcessCommand({.command = EditorWorkspaceViewCommand::EditDecisionBehaviorTree,
-                               .behaviorTreeEdit = BehaviorTreeEditRequest{.instance = document.identity.instance,
-                                                                           .revision = document.revision,
-                                                                           .operation = BehaviorTreeEditOperation::DeleteTask,
-                                                                           .node = Node(4)}});
+    controller.ProcessCommand(
+        {.command = EditorWorkspaceViewCommand::EditDecisionBehaviorTree,
+         .ai = WorkspaceAiAuthoringRequests{.behaviorTreeEdit = BehaviorTreeEditRequest{.instance = document.identity.instance,
+                                                                                        .revision = document.revision,
+                                                                                        .operation = BehaviorTreeEditOperation::DeleteTask,
+                                                                                        .node = Node(4)}}});
     REQUIRE(document.diagnostic);
     CHECK(document.graph == changed);
     const auto readTarget = [&](const DecisionGraphWorkspaceDocument &opened) {
@@ -4165,9 +4132,10 @@ TEST_CASE("registered project Lua tasks can author and reopen a Behavior Tree", 
     CHECK(model.decisionTaskPaletteChoices.front().type == starter.type);
     controller.ProcessCommand(
         {.command = EditorWorkspaceViewCommand::CreateTaskDecision,
-         .newTaskDecision = TaskDecisionCreationRequest{WorkspacePathText(project.root / "assets"), "Script patrol", project.asset,
-                                                        AI::DecisionPlanKind::BehaviorTree, starter.type, starter.provider, starter.version,
-                                                        model.availableBehaviorsRevision}});
+         .ai = WorkspaceAiAuthoringRequests{
+             .newTaskDecision = TaskDecisionCreationRequest{WorkspacePathText(project.root / "assets"), "Script patrol", project.asset,
+                                                            AI::DecisionPlanKind::BehaviorTree, starter.type, starter.provider,
+                                                            starter.version, model.availableBehaviorsRevision}}});
     REQUIRE(model.contentBrowserOperationError.empty());
     REQUIRE(model.decisionGraphDocuments.size() == 1);
     REQUIRE(model.decisionGraphDocuments.front().editable);
@@ -4223,11 +4191,12 @@ TEST_CASE("Blackboard workspace reviews the loaded native Decision catalog and r
                                           .durableFiles = &project.files,
                                           .jobs = &jobs});
     controller.ProcessCommand(project.Open());
-    controller.ProcessCommand({.command = EditorWorkspaceViewCommand::BlackboardDocument,
-                               .blackboard = BlackboardWorkspaceRequest{.fence = project.Current(controller),
-                                                                        .operation = BlackboardDocumentOperation::ReviewUsages,
-                                                                        .edit = RemoveBlackboardKey{project.key},
-                                                                        .replacement = replacement}});
+    controller.ProcessCommand(
+        {.command = EditorWorkspaceViewCommand::BlackboardDocument,
+         .ai = WorkspaceAiAuthoringRequests{.blackboard = BlackboardWorkspaceRequest{.fence = project.Current(controller),
+                                                                                     .operation = BlackboardDocumentOperation::ReviewUsages,
+                                                                                     .edit = RemoveBlackboardKey{project.key},
+                                                                                     .replacement = replacement}}});
     REQUIRE(controller.ViewModel().blackboardDocuments.front().reviewingUsages);
 
     bool replaced = false;

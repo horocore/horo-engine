@@ -1,46 +1,27 @@
 #pragma once
 
-#include "editor/gameplay/EditorPlayInspectionState.h"
 #include "EditorPlayState.h"
-#include "Horo/AI/DecisionIdentity.h"
 #include "Horo/Assets/AssetRegistryRevision.h"
-#include "Horo/Editor/AudioComponentPreviewState.h"
 #include "Horo/Editor/EditorSurfaceIdentity.h"
-#include "Horo/Editor/WorldDocumentTypes.h"
 #include "Horo/Editor/SceneTransactionContext.h"
 #include "Horo/Foundation/OperationId.h"
 #include "Horo/Foundation/Result.h"
-#include "Horo/Foundation/Sha256.h"
 #include "Horo/Math/SceneMath.h"
-#include "Horo/Physics/PhysicsFilterIdentity.h"
-#include "Horo/Runtime/Scene/EntityIdentity.h"
 #include "Horo/Scene/SceneObjectId.h"
 #include "editor/core/document/EditorDocumentRevision.h"
 #include "editor/core/prefab/hierarchy/PrefabHierarchyTarget.h"
 #include "editor/core/project_model/EditorViewportCamera.h"
-#include "editor/core/workspace/PhysicsInspectorChoices.h"
 #include "editor/project_model/EditorTransformTool.h"
-#include "editor/screens/workspace/ai/decisions/DecisionGraphDocumentFence.h"
-#include "editor/screens/workspace/ai/queries/EnvironmentQueryChannelChoice.h"
-#include "editor/screens/workspace/assets/AssetSceneDrop.h"
-#include "editor/screens/workspace/assets/browser/ContentBrowserProjection.h"
-#include "editor/screens/workspace/assets/browser/ContentBrowserTransfer.h"
-#include "editor/screens/workspace/ai/RecentAiAsset.h"
-#include "editor/screens/workspace/extensions/InspectorProviderApproval.h"
-#include "editor/screens/workspace/panels/viewport/visualizers/light/ViewportLightPresentation.h"
-#include "panels/viewport/ViewportSceneReview.h"
-#include "editor/screens/workspace/prefab/PrefabReviewState.h"
-#include "editor/screens/workspace/prefab/document/PrefabDocumentPresentation.h"
+#include "editor/screens/workspace/assets/AssetSceneDropFence.h"
+#include "editor/screens/workspace/prefab/PrefabApplyRecoveryState.h"
 
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
-#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
 #include <string>
-#include <string_view>
 #include <vector>
 
 namespace Horo::AI {
@@ -63,25 +44,34 @@ namespace Horo::Gameplay {
 }
 
 namespace Horo::Editor {
+    struct AgentSceneReviewView;
     struct PCGEditorCatalog;
     struct PCGWorkspaceDocument;
     struct SceneObject;
     struct BlackboardWorkspaceDocument;
     struct ColliderEditTarget;
     struct ColliderPresentation;
+    struct ContentBrowserWorkspacePresentation;
     struct DecisionGraphWorkspaceDocument;
     struct DecisionSchemaChoice;
     struct DecisionTaskChoice;
     struct DocumentRecoveryRecord;
-    struct EditorPlayAgentInspection;
     struct EnvironmentQueryWorkspaceDocument;
+    struct InspectorProviderApproval;
     struct NavigationDefinitionSnapshot;
+    struct PhysicsMaterialChoice;
+    struct PhysicsProfileChoice;
+    struct PhysicsQueryChannelChoice;
+    struct PlayWorkspaceInspection;
     struct PrefabCreationOutcome;
+    struct PrefabDocumentSnapshot;
     struct PrefabHierarchyProjection;
     struct SequenceWorkspaceDocument;
     struct SourceWorkspacePresentation;
     struct UiCanvasWorkspaceDocument;
-    struct WorldStreamingPreviewGeometry;
+    struct ViewportLightPresentation;
+    struct WorldWorkspacePresentation;
+    struct WorkspaceAudioPreviewPresentation;
     struct WorkspaceDocumentTab;
     struct WorkspaceDockLayoutState;
     struct WorkspaceLayout;
@@ -92,13 +82,6 @@ namespace Horo::Editor {
 
     struct TerrainToolCommand;
     struct TerrainToolSelection;
-    /** @brief Requests the exact Blackboard target from a published Decision validation finding. */
-    struct PlayDecisionGraphFocus final {
-        DecisionGraphDocumentFence fence;
-        AI::DecisionNodeId node;
-        std::uint64_t request{};
-    };
-
     struct NavigationDefinitionEditorState;
 
     struct NavigationDefinitionEditorTab final {
@@ -108,6 +91,8 @@ namespace Horo::Editor {
     };
 
     struct EditorWorkspaceViewModel {  // NOSONAR(cpp:S1820) Comprehensive workspace presentation model
+        using AgentSceneReviewView = Horo::Editor::AgentSceneReviewView;
+
         EditorWorkspaceViewModel();
         ~EditorWorkspaceViewModel();
         EditorWorkspaceViewModel(const EditorWorkspaceViewModel &);
@@ -120,6 +105,30 @@ namespace Horo::Editor {
 
         /** @brief Borrows this model's source presentation for a synchronous read. */
         [[nodiscard]] const SourceWorkspacePresentation &Source() const noexcept;
+
+        /** @brief Borrows the current Scene review until the next review change, or returns null when none is active. */
+        [[nodiscard]] const AgentSceneReviewView *SceneReview() const noexcept;
+
+        /** @brief Borrows the review value for publication and retirement on the workspace lane. */
+        [[nodiscard]] std::optional<AgentSceneReviewView> &EditSceneReview() noexcept;
+
+        /** @brief Borrows the directory, history and clipboard for workspace publication. */
+        [[nodiscard]] ContentBrowserWorkspacePresentation &ContentBrowser() noexcept;
+
+        /** @brief Borrows the directory, history and clipboard for a synchronous read. */
+        [[nodiscard]] const ContentBrowserWorkspacePresentation &ContentBrowser() const noexcept;
+
+        /** @brief Borrows Play inspection storage for publication on the workspace lane. */
+        [[nodiscard]] PlayWorkspaceInspection &PlayInspection() noexcept;
+
+        /** @brief Borrows the current Play inspection until the next workspace publication. */
+        [[nodiscard]] const PlayWorkspaceInspection &PlayInspection() const noexcept;
+
+        /** @brief Borrows Scene Audio preview storage for publication on the workspace lane. */
+        [[nodiscard]] WorkspaceAudioPreviewPresentation &AudioPreview() noexcept;
+
+        /** @brief Borrows the current Scene Audio preview during synchronous presentation. */
+        [[nodiscard]] const WorkspaceAudioPreviewPresentation &AudioPreview() const noexcept;
 
         /** @brief Returns the focused document instance, or empty for panel focus. */
         [[nodiscard]] std::optional<DocumentInstanceId> ActiveDocument() const noexcept;
@@ -141,37 +150,21 @@ namespace Horo::Editor {
         /** @brief Borrows the dock projection used by the workspace presenter. */
         [[nodiscard]] const WorkspaceDockLayoutState &DockLayout() const noexcept;
 
-        WorldViewportBinding worldViewport;
-        std::shared_ptr<const WorldStreamingPreviewGeometry> worldStreamingPreview;
-        std::optional<Error> worldStreamingPreviewError;
-        std::optional<Error> worldStreamingMountError;
-        std::string worldStreamingIndexPath;
-        bool worldStreamingPreparing{};
-        std::optional<Error> worldSourceError;
-        std::optional<Error> worldLayerFailure; /**< Canonical layer failure; presentation resolves localized copy. */
+        /** @brief Borrows World presentation storage for publication on the workspace lane. */
+        [[nodiscard]] WorldWorkspacePresentation &World() noexcept;
 
-        PartitionedWorldSnapshotLease worldDocument; /**< Immutable capture from the controller's canonical owner. */
-        std::optional<WorldBrowserSnapshot> worldBrowser;
-        WorldBrowserQuery worldBrowserQuery;
-        std::optional<Error> worldDocumentError;
-        std::string worldDocumentSource;
-        bool worldBakeAvailable{};
-        std::optional<OperationId> worldBakeOperation;
-        bool worldBakeCurrent{}; /**< Exact published output matches current source and project capture. */
-        bool audioPreviewAvailable{};
-        std::optional<AudioComponentPreviewSnapshot> audioPreview;
-        std::optional<Error> audioPreviewFailure;
+        /** @brief Borrows the current World presentation for a synchronous read. */
+        [[nodiscard]] const WorldWorkspacePresentation &World() const noexcept;
+
+        /** @brief Reports whether an open World document is published to the workspace. */
+        [[nodiscard]] bool HasWorldDocument() const noexcept;
+
         std::vector<NavigationDefinitionEditorTab> navigationDocuments;
         std::string projectRoot;
         std::string projectName;                   /**< Display name projected from canonical project metadata. */
         std::filesystem::path navigationScenePath; /**< Exact project-relative Scene namespace for saved navigation overlays. */
         Assets::AssetRegistryRevision assetRegistryRevision{};
-        ContentBrowserDirectory contentBrowser;
-        std::vector<RecentAiAsset> recentAiAssets;
         std::string contentBrowserOperationError;
-        ContentBrowserClipboardState contentBrowserClipboard;
-        bool contentBrowserCanNavigateBack{false};
-        bool contentBrowserCanNavigateForward{false};
         DocumentRevision documentRevision;
         AssetSceneDropFence assetDropFence;
         std::uint64_t inspectorDocumentGeneration{};
@@ -205,8 +198,6 @@ namespace Horo::Editor {
         std::vector<SceneSource::SceneObjectId> selectedObjects;
         EditorTransformTool activeTransformTool{EditorTransformTool::Select};
 
-        using AgentSceneReviewView = Horo::Editor::AgentSceneReviewView;
-        std::optional<AgentSceneReviewView> agentSceneReview;
         EditorTransformSpace activeTransformSpace{EditorTransformSpace::Local};
         EditorViewportCamera viewportCamera;
         std::optional<Math::Mat4> primarySelectionWorldTransform;
@@ -225,14 +216,6 @@ namespace Horo::Editor {
         EditorPlayViewSource playViewSource{EditorPlayViewSource::AuthoredCamera}; /**< Actual host-selected private projection. */
         bool simulatorPreviewAvailable{}; /**< Actual current consumed simulator view; false forbids stale texture display. */
         std::string playError;
-        std::optional<EditorPlayDecisionProblem> playDecisionProblem;
-        std::optional<PlayDecisionGraphFocus> playDecisionGraphFocus;
-        bool playDecisionGraphUnavailable{};
-        std::vector<EditorPlayAgentInspection> playAgentInspection;
-        DocumentInstanceId playQueryDocument;
-        EditorPlayQueryInspection playQueryInspection;
-        std::optional<EditorPlayDecisionDebugState> playDecisionDebug;
-        bool playDecisionObjectAvailable{};
         float fps = 0.0F;
 
         std::vector<SequenceWorkspaceDocument> sequenceDocuments;

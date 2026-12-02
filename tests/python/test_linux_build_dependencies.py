@@ -100,7 +100,7 @@ sys.exit(0)
 '''
 
 
-def run_installer(tmp_path: Path, scenario: str = "success") -> tuple[subprocess.CompletedProcess, list[dict]]:
+def run_installer(tmp_path: Path, scenario: str = "success", *, x11_fullscreen: bool = False) -> tuple[subprocess.CompletedProcess, list[dict]]:
     tools = tmp_path / "command fixtures"
     tools.mkdir()
     for name in ("sudo", "timeout", "apt-get", "apt-cache", "dpkg-query", "lsb_release", "dpkg"):
@@ -112,7 +112,8 @@ def run_installer(tmp_path: Path, scenario: str = "success") -> tuple[subprocess
     log = tmp_path / "calls.jsonl"
     environment = {**os.environ, "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}",
                    "RUNNER_TEMP": str(temporary), "INSTALLER_LOG": str(log),
-                   "INSTALLER_SCENARIO": scenario, "GITHUB_STEP_SUMMARY": str(tmp_path / "summary.md")}
+                   "INSTALLER_SCENARIO": scenario, "GITHUB_STEP_SUMMARY": str(tmp_path / "summary.md"),
+                   "HORO_CI_X11_FULLSCREEN": str(x11_fullscreen).lower()}
     result = subprocess.run(["/bin/bash", str(INSTALLER)], env=environment, capture_output=True,  # nosec B603
                             text=True, check=False, shell=False, timeout=15)
     calls = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
@@ -120,8 +121,9 @@ def run_installer(tmp_path: Path, scenario: str = "success") -> tuple[subprocess
     return result, calls
 
 
-def test_success_preserves_dependencies_and_installs_offline_after_acquisition(tmp_path: Path) -> None:
-    result, calls = run_installer(tmp_path)
+@pytest.mark.parametrize("x11_fullscreen", [False, True])
+def test_success_preserves_dependencies_and_installs_offline_after_acquisition(tmp_path: Path, x11_fullscreen: bool) -> None:
+    result, calls = run_installer(tmp_path, x11_fullscreen=x11_fullscreen)
     assert result.returncode == 0, result.stderr
     apt = [call for call in calls if call["name"] == "apt-get"]
     assert [call["phase"] for call in apt] == ["update", "download", "install"]
@@ -135,8 +137,9 @@ def test_success_preserves_dependencies_and_installs_offline_after_acquisition(t
         assert "--allow-downgrades" not in call["args"]
         assert "--allow-unauthenticated" not in call["args"]
         assert "trusted=yes" not in call["sources"]
+    packages = PACKAGES | ({"openbox", "x11-utils"} if x11_fullscreen else set())
     for call in apt[1:]:
-        assert set(call["args"][-len(PACKAGES):]) == PACKAGES
+        assert set(call["args"][-len(packages):]) == packages
     assert "--no-download" in apt[-1]["args"]
     assert apt[-1]["noninteractive"] == "noninteractive"
     assert "installation | 0" in (tmp_path / "summary.md").read_text()

@@ -150,6 +150,17 @@ namespace Horo::Editor {
         const auto installedScene = read(faultFiles.scene);
         REQUIRE(installedPrefab != initialPrefab);
         REQUIRE(installedScene != initialScene);
+        CHECK_FALSE(first.ViewModel().prefabApplyAvailable);
+        const auto capturesBeforeRefresh = workspace.captures;
+        REQUIRE(workspace.project.registry.Publish({workspace.project.record}).status == Assets::AssetRegistryBuildStatus::Complete);
+        first.RefreshAssets(workspace.project.registry.Snapshot());
+        CHECK(workspace.captures > capturesBeforeRefresh);
+        REQUIRE(first.ViewModel().prefabHierarchy);
+        CHECK(first.ViewModel().prefabHierarchy->publication > projection->publication);
+        CHECK_FALSE(first.ViewModel().prefabApplyAvailable);
+        CHECK(first.ViewModel().prefabApplyRecoveryNotice == PrefabApplyRecoveryNotice::Reopen);
+        CHECK(read(faultFiles.prefab) == installedPrefab);
+        CHECK(read(faultFiles.scene) == installedScene);
         workspace.controller.reset();
 
         const auto partialScene = LoadProjectScene(root, faultFiles.scene);

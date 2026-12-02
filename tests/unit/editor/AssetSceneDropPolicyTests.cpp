@@ -1,10 +1,31 @@
 #include "editor/screens/workspace/assets/AssetSceneDrop.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <string>
+#include <type_traits>
 
 namespace {
     using namespace Horo;
     using namespace Horo::Editor;
+
+    static_assert(std::is_trivially_copyable_v<AssetSceneDragPayload>);
+
+    TEST_CASE("Asset scene drag decoder retains its fence and rejects malformed bytes", "[unit][editor][asset-drop]") {
+        constexpr auto assetId = "00112233-4455-6677-8899-aabbccddeeff";
+        const auto id = Assets::AssetId::Parse(assetId).Value();
+        auto payload = MakeAssetSceneDragPayload(assetId, "core.mesh", "/tmp/cube.mesh", true);
+        payload.fence = {.session = id, .revision = DocumentRevision{12}, .replacementEpoch = 5};
+        const auto decoded = DecodeAssetSceneDragPayload(&payload, sizeof(payload));
+        REQUIRE(decoded);
+        CHECK(decoded->fence == payload.fence);
+        CHECK(decoded->assetId == payload.assetId);
+        CHECK(decoded->absolutePath == payload.absolutePath);
+        CHECK(EvaluateAssetSceneDrop(*decoded).canInstantiate);
+        CHECK_FALSE(DecodeAssetSceneDragPayload(nullptr, sizeof(payload)));
+        CHECK_FALSE(DecodeAssetSceneDragPayload(&payload, sizeof(payload) - 1));
+        payload.assetType.back() = 'x';
+        CHECK_FALSE(DecodeAssetSceneDragPayload(&payload, sizeof(payload)));
+    }
 
     TEST_CASE("Asset scene drop policy accepts registered core meshes and prefabs", "[unit][editor][asset-drop]") {
         const std::string id = "00112233-4455-6677-8899-aabbccddeeff";

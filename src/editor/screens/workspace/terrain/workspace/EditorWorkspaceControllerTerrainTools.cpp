@@ -158,34 +158,6 @@ namespace Horo::Editor {
         return state->selection.Replace(*source, intent.document.fence, selected.Value());
     }
 
-    /** @copydoc EditorWorkspaceController::ExecuteTerrainFoliageStroke */
-    Result<void> EditorWorkspaceController::ExecuteTerrainFoliageStroke(TerrainDocumentHost &document, const TerrainToolCommand &intent,
-                                                                        TerrainEditOperationId operation) {
-        if (!FoliageModeMatches(intent))
-            return Result<void>::Failure(MakeError(TerrainEditErrors::Invalid));
-        const auto *source = document.BorrowDocument();
-        auto state = TerrainSelection(intent.document.instance);
-        if (!source || !state)
-            return Result<void>::Failure(MakeError(TerrainEditErrors::Closed));
-        auto active = CapturedType(*state, intent);
-        if (active.HasError())
-            return Result<void>::Failure(active.ErrorValue());
-        auto brush = intent.foliage;
-        brush.gestureKey = GestureKey(m_workspaceSession, intent.document.fence.session, operation);
-        auto produced = ProduceFoliagePaint(*source, intent.document.fence, operation, active.Value(), brush,
-                                            std::span(intent.stamps.data(), intent.stampCount), document.TileCells());
-        if (produced.HasError())
-            return Result<void>::Failure(produced.ErrorValue());
-        if (produced.Value().placements.empty())
-            return Result<void>::Success();
-        if (intent.mode == TerrainToolMode::FoliagePaint) {
-            if (!m_mutations)
-                return Result<void>::Failure(MakeError(TerrainEditErrors::CapabilityUnavailable));
-            return Completion(document.ExecuteFoliage(intent.document.fence, produced.Value(), *intent.foliageType, *m_mutations));
-        }
-        return Completion(document.Execute(intent.document.fence, produced.Value()));
-    }
-
     /** @copydoc EditorWorkspaceController::ExecuteTerrainStroke */
     Result<void> EditorWorkspaceController::ExecuteTerrainStroke(TerrainDocumentHost &document, const TerrainToolCommand &intent) {
         if (intent.stampCount > intent.stamps.size())
@@ -205,7 +177,28 @@ namespace Horo::Editor {
                 return Result<void>::Failure(MakeError(TerrainEditErrors::CapabilityUnavailable));
             return Completion(document.Paint(intent.paintFence, operation, intent.paint, stamps, *m_mutations));
         }
-        return ExecuteTerrainFoliageStroke(document, intent, operation);
+        if (!FoliageModeMatches(intent))
+            return Result<void>::Failure(MakeError(TerrainEditErrors::Invalid));
+        const auto *source = document.BorrowDocument();
+        auto state = TerrainSelection(intent.document.instance);
+        if (!source || !state)
+            return Result<void>::Failure(MakeError(TerrainEditErrors::Closed));
+        auto active = CapturedType(*state, intent);
+        if (active.HasError())
+            return Result<void>::Failure(active.ErrorValue());
+        auto brush = intent.foliage;
+        brush.gestureKey = GestureKey(m_workspaceSession, intent.document.fence.session, operation);
+        auto produced = ProduceFoliagePaint(*source, intent.document.fence, operation, active.Value(), brush, stamps, document.TileCells());
+        if (produced.HasError())
+            return Result<void>::Failure(produced.ErrorValue());
+        if (produced.Value().placements.empty())
+            return Result<void>::Success();
+        if (intent.mode == TerrainToolMode::FoliagePaint) {
+            if (!m_mutations)
+                return Result<void>::Failure(MakeError(TerrainEditErrors::CapabilityUnavailable));
+            return Completion(document.ExecuteFoliage(intent.document.fence, produced.Value(), *intent.foliageType, *m_mutations));
+        }
+        return Completion(document.Execute(intent.document.fence, produced.Value()));
     }
 
     /** @copydoc EditorWorkspaceController::ExecuteTerrainPublication */

@@ -1,5 +1,6 @@
 #include "editor/gameplay/EditorPlaySessionController.h"
 
+#include "EditorPlayModulePrograms.h"
 #include "EditorPlayXrHost.h"
 #include "Horo/Gameplay/GameplayAccessibility.h"
 #include "Horo/Gameplay/GameplayErrors.h"
@@ -152,6 +153,11 @@ namespace Horo::Editor {
             return std::nullopt;
         }
     }  // namespace
+
+    /** @copydoc EditorPlaySessionController::EditorPlaySessionController */
+    EditorPlaySessionController::EditorPlaySessionController(Application::NetworkDebuggerService *debugger,
+                                                           const ConfigurationService *assistConfiguration) noexcept
+        : debugger_(debugger), assistConfiguration_(assistConfiguration) {}
 
     /** @brief Requires the containing workspace to transfer genuine pending ownership before destroying borrowed registry state. */
     EditorPlaySessionController::~EditorPlaySessionController() {

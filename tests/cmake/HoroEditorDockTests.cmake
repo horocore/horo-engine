@@ -84,6 +84,10 @@ set(_horo_dock_checks
     HoroAiAssetPresentationTests HoroEditorAiAuthoringWidgetsTests
     HoroMcpAuditPaneTests HoroGlobalDockNetworkPaneTests HoroGlobalDockConsolePaneTests
     HoroGlobalDockOperationsPaneTests HoroGlobalDockBuildOutputTests HoroGlobalDockPreviewPaneTests HoroContentBrowserProjectionTests)
+if(HORO_EDITOR_DOCK_ONLY)
+    include("${CMAKE_CURRENT_LIST_DIR}/HoroAssetSceneDropPolicyTests.cmake")
+    list(APPEND _horo_dock_checks HoroAssetSceneDropPolicyTests)
+endif()
 foreach(target IN LISTS _horo_dock_checks)
     horo_verify_editor_dock_links("${target}"
         Catch2 Catch2WithMain HoroNetworkTransportNull HoroEditorSettings HoroEditorSettingsStore

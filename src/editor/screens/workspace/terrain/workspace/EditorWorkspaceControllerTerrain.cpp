@@ -153,8 +153,7 @@ namespace Horo::Editor {
         if (const auto state = TerrainSelection(view.instance))
             if (const auto *source = document.BorrowDocument())
                 state->selection.Observe(*source);
-        if (m_terrainCookDocument == view.instance && m_terrainCookAdoption && !TerrainCookFenceMatches())
-            CancelTerrainCook(view.instance);
+        RevalidateTerrainCook(view.instance);
         static_cast<void>(m_workspacePanelHost->SetDocumentDirty(view.instance, view.dirty));
     }
 

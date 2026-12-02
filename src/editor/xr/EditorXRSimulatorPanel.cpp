@@ -1,3 +1,5 @@
+#include "EditorXRSimulatorControlsView.h"
+
 #include "Horo/Editor/EditorUiComponents.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "Horo/Editor/XRSimulatorPanel.h"
@@ -6,9 +8,7 @@
 #include "Horo/Editor/EditorGuiContext.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 
-#include <algorithm>
 #include <imgui.h>
-#include <numbers>
 
 namespace Horo::Editor {
     void XRSimulatorPanel::OnAttach(PanelContext &context) {
@@ -54,57 +54,8 @@ namespace Horo::Editor {
             Apply(snapshot, XRSimulatorCommandKind::Reset);
     }
 
-    namespace {
-        void MoveView(XR::XRSimulatorStep &controls, const XR::XRSimulatorSource &source, const Math::Vec3 before,
-                      const Math::Quaternion prior) {
-            const auto rotation = source.pose.orientation * prior.Inverse();
-            for (std::size_t view = 0; view < controls.viewCount; ++view) {
-                controls.views[view].position = source.pose.position + rotation.Rotate(controls.views[view].position - before);
-                controls.views[view].orientation = rotation * controls.views[view].orientation;
-            }
-        }
-
-        void EnableHands(XR::XRSimulatorStep &controls) {
-            controls.sourceCount = 5;
-            controls.jointCount = XR::XRHandTrackingHardLimits::MaximumJoints;
-            for (std::size_t hand = 0; hand < 2; ++hand) {
-                const Math::Vec3 palm{hand == 0 ? -0.25F : 0.25F, 1.2F, 2.6F};
-                const auto role = hand == 0 ? XR::XRTrackedDeviceRole::LeftHand : XR::XRTrackedDeviceRole::RightHand;
-                controls.sources[3 + hand] = {role, XR::XRTrackedPoseKind::Palm, XR::XRTrackedDeviceState::Tracked, {}};
-                controls.sources[3 + hand].pose.position = palm;
-                for (std::size_t joint = 0; joint < XR::XRHandTrackingHardLimits::JointsPerHand; ++joint) {
-                    auto &value = controls.joints[hand * XR::XRHandTrackingHardLimits::JointsPerHand + joint];
-                    value = {static_cast<XR::XRHandedness>(hand), static_cast<XR::XRHandJoint>(joint), {}, 0.008F};
-                    value.pose.position =
-                        palm + Math::Vec3{static_cast<float>(joint / 5) * 0.015F, static_cast<float>(joint % 5) * 0.015F, 0};
-                }
-            }
-        }
-    }  // namespace
-
     bool XRSimulatorPanel::DrawSource(XR::XRSimulatorStep &controls, const std::size_t index, const EditorGuiContext &context) {
-        auto &source = controls.sources[index];
-        const auto before = source.pose.position;
-        const auto prior = source.pose.orientation;
-        auto euler = prior.ToEulerRadians();
-        ImGui::PushID(static_cast<int>(index));
-        constexpr std::array roles{"head", "left_controller", "right_controller", "source", "left_hand", "right_hand"};
-        if (const auto role = static_cast<std::size_t>(source.role); role < roles.size())
-            ImGui::TextWrapped("%s", kTextScope.Text(context.localization, roles[role]).c_str());
-        bool changed =
-            ImGui::DragFloat3(kTextScope.Text(context.localization, "position").c_str(), &source.pose.position.x, 0.01F, -100, 100);
-        changed |= ImGui::DragFloat3(kTextScope.Text(context.localization, "rotation").c_str(), &euler.x, 0.01F, -std::numbers::pi_v<float>,
-                                     std::numbers::pi_v<float>);
-        ImGui::PopID();
-        if (!changed)
-            return false;
-        source.pose.orientation = Math::Quaternion::FromEulerRadians(euler);
-        source.pose.positionValid = true;
-        source.pose.orientationValid = true;
-        source.state = XR::XRTrackedDeviceState::Tracked;
-        if (source.role == XR::XRTrackedDeviceRole::Head)
-            MoveView(controls, source, before, prior);
-        return true;
+        return DrawXRSimulatorSource(controls, index, kTextScope, context.localization);
     }
 
     void XRSimulatorPanel::DrawControls(const XRSimulatorView &snapshot, const EditorGuiContext &context) {
@@ -112,27 +63,15 @@ namespace Horo::Editor {
         bool changed{};
         for (std::size_t index = 0; index < controls.sourceCount; ++index)
             changed |= DrawSource(controls, index, context);
-        if (controls.actionCount)
-            changed |= ImGui::SliderFloat2(kTextScope.Text(context.localization, "move").c_str(), &controls.actions[0].x, -1, 1);
+        changed |= DrawXRSimulatorMovement(controls, kTextScope, context.localization);
         if (changed)
             ResultMessage(model_->Apply({snapshot.state.session.session, XRSimulatorCommandKind::Controls, controls}));
     }
 
     void XRSimulatorPanel::DrawHands(const XRSimulatorView &snapshot, const EditorGuiContext &context) {
-        if (Button(context, "enable_hands")) {
-            auto controls = snapshot.controls;
-            EnableHands(controls);
-            ResultMessage(model_->Apply({snapshot.state.session.session, XRSimulatorCommandKind::Controls, controls}));
-            return;
-        }
+        const bool enableHands = Button(context, "enable_hands");
         auto controls = snapshot.controls;
-        if (controls.jointCount == 0)
-            return;
-        selectedJoint_ = std::min(selectedJoint_, static_cast<int>(controls.jointCount) - 1);
-        ImGui::SliderInt(kTextScope.Text(context.localization, "joint").c_str(), &selectedJoint_, 0,
-                         static_cast<int>(controls.jointCount) - 1);
-        auto &joint = controls.joints[static_cast<std::size_t>(selectedJoint_)];
-        if (ImGui::DragFloat3(kTextScope.Text(context.localization, "joint_position").c_str(), &joint.pose.position.x, 0.005F, -100, 100))
+        if (DrawXRSimulatorHands(controls, selectedJoint_, enableHands, kTextScope, context.localization))
             ResultMessage(model_->Apply({snapshot.state.session.session, XRSimulatorCommandKind::Controls, controls}));
     }
 

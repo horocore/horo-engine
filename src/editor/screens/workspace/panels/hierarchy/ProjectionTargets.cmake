@@ -5,7 +5,7 @@ add_library(HoroEditorHierarchyProjectionInternal STATIC
 target_compile_features(HoroEditorHierarchyProjectionInternal PUBLIC cxx_std_20)
 target_link_libraries(HoroEditorHierarchyProjectionInternal
     PUBLIC HoroEngine::EditorHierarchyModel HoroEditorDocumentRevisionInternal HoroEditorPrefabHierarchy
-        HoroEditorSceneObjectPresentationInternal HoroEngine::ScenePrimitiveCatalog
+        HoroEditorSceneObjectPresentationInternal HoroEngine::ScenePrimitiveValues
     PRIVATE HoroEditorSceneDocumentValidationInternal HoroEngine::InputPresentation)
 
 set(_horo_hierarchy_projection_headers "${CMAKE_CURRENT_BINARY_DIR}/internal/editor-hierarchy-projection")

@@ -1,4 +1,8 @@
 #include "Horo/Foundation/Logging/Logger.h"
+#include "Horo/Gameplay/BehaviorComponent.h"
+#include "Horo/Runtime/Scene/CameraComponent.h"
+#include "Horo/Runtime/Scene/CharacterSceneComponents.h"
+#include "Horo/Runtime/Scene/TriggerVolumeComponent.h"
 #include "editor/gameplay/ProjectGameplayRegistry.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
@@ -15,7 +19,7 @@ namespace Horo::Editor {
             case EditorWorkspaceViewCommand::UpdateNavigationComponents:
                 if (navigationRequest)
                     ApplyNavigationInspectorCommand(*navigationRequest);
-                [[fallthrough]];
+                break;
             case EditorWorkspaceViewCommand::SelectPhysicsColliders:
             case EditorWorkspaceViewCommand::CommitPhysicsColliders:
                 ApplyColliderViewportCommand(cmd);
@@ -53,7 +57,7 @@ namespace Horo::Editor {
     bool EditorWorkspaceController::ProcessObjectComponentValueCommand(const EditorWorkspaceViewCommandData &cmd) {
         switch (cmd.command) {
             case EditorWorkspaceViewCommand::UpdateCameraComponent:
-                if (cmd.objectPayload.has_value() && cmd.cameraPayload.has_value()) {
+                if (cmd.objectPayload && cmd.cameraPayload) {
                     HandleDocumentCommandResult(SceneState().commands.Execute(
                                                     SetSceneObjectCameraCommand{*cmd.objectPayload, *cmd.cameraPayload}),
                                                 "Update camera");
@@ -67,7 +71,7 @@ namespace Horo::Editor {
                 }
                 break;
             case EditorWorkspaceViewCommand::UpdateTriggerVolumeComponent:
-                if (cmd.objectPayload.has_value() && cmd.triggerVolumePayload.has_value()) {
+                if (cmd.objectPayload && cmd.triggerVolumePayload) {
                     HandleDocumentCommandResult(SceneState().commands.Execute(
                                                     SetSceneObjectTriggerVolumeCommand{*cmd.objectPayload, *cmd.triggerVolumePayload}),
                                                 "Update trigger volume");
@@ -117,7 +121,7 @@ namespace Horo::Editor {
                 }
                 break;
             case EditorWorkspaceViewCommand::UpdateBehaviorOnObject:
-                if (cmd.objectPayload.has_value() && cmd.behaviorPayload.has_value())
+                if (cmd.objectPayload && cmd.behaviorPayload)
                     HandleDocumentCommandResult(SceneState().commands.Execute(
                                                     SetSceneObjectBehaviorCommand{*cmd.objectPayload, *cmd.behaviorPayload}),
                                                 "Update behavior");

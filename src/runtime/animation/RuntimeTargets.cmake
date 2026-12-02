@@ -4,8 +4,8 @@ target_include_directories(HoroAnimationStateMachineInternal INTERFACE
 
 set(_horo_animation_blend_tree_headers "${CMAKE_CURRENT_BINARY_DIR}/animation_blend_tree_headers")
 file(MAKE_DIRECTORY "${_horo_animation_blend_tree_headers}")
-file(GENERATE OUTPUT "${_horo_animation_blend_tree_headers}/AnimationBlendTreeGeometry.h"
-    CONTENT "#pragma once\n#include \"${CMAKE_CURRENT_LIST_DIR}/api/AnimationBlendTreeGeometry.h\"\n")
+horo_forward_build_header("${CMAKE_CURRENT_LIST_DIR}/api/AnimationBlendTreeGeometry.h"
+    "${_horo_animation_blend_tree_headers}/AnimationBlendTreeGeometry.h")
 add_library(HoroAnimationBlendTreeMathInternal INTERFACE)
 target_include_directories(HoroAnimationBlendTreeMathInternal INTERFACE
     "$<BUILD_INTERFACE:${_horo_animation_blend_tree_headers}>")
@@ -13,8 +13,8 @@ target_link_libraries(HoroAnimationBlendTreeMathInternal INTERFACE HoroEngine::A
 
 set(_horo_animation_graph_commit_headers "${CMAKE_CURRENT_BINARY_DIR}/animation_graph_commit_headers")
 file(MAKE_DIRECTORY "${_horo_animation_graph_commit_headers}")
-file(GENERATE OUTPUT "${_horo_animation_graph_commit_headers}/AnimationGraphSceneCommitAccess.h"
-    CONTENT "#pragma once\n#include \"${CMAKE_CURRENT_LIST_DIR}/internal/AnimationGraphSceneCommitAccess.h\"\n")
+horo_forward_build_header("${CMAKE_CURRENT_LIST_DIR}/internal/AnimationGraphSceneCommitAccess.h"
+    "${_horo_animation_graph_commit_headers}/AnimationGraphSceneCommitAccess.h")
 add_library(HoroAnimationGraphCommitInternal INTERFACE)
 target_include_directories(HoroAnimationGraphCommitInternal INTERFACE
     "$<BUILD_INTERFACE:${_horo_animation_graph_commit_headers}>")
@@ -22,8 +22,8 @@ target_link_libraries(HoroAnimationGraphCommitInternal INTERFACE HoroEngine::Ani
 
 set(_horo_animation_clip_program_headers "${CMAKE_CURRENT_BINARY_DIR}/animation_clip_program_headers")
 file(MAKE_DIRECTORY "${_horo_animation_clip_program_headers}")
-file(GENERATE OUTPUT "${_horo_animation_clip_program_headers}/AnimationClipSceneProgramAccess.h"
-    CONTENT "#pragma once\n#include \"${CMAKE_CURRENT_LIST_DIR}/api/AnimationClipSceneProgramAccess.h\"\n")
+horo_forward_build_header("${CMAKE_CURRENT_LIST_DIR}/api/AnimationClipSceneProgramAccess.h"
+    "${_horo_animation_clip_program_headers}/AnimationClipSceneProgramAccess.h")
 add_library(HoroAnimationClipProgramInternal INTERFACE)
 target_include_directories(HoroAnimationClipProgramInternal INTERFACE
     "$<BUILD_INTERFACE:${_horo_animation_clip_program_headers}>")

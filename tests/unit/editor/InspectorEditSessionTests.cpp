@@ -110,13 +110,16 @@ TEST_CASE("Inspector edit session validates Camera edits and selection reconcili
     const auto cameraAction = session.ApplyCameraEdit(InspectorCameraEdit{.committed = true}, first, true);
     const auto *camera = std::get_if<InspectorActions::UpdateCamera>(&cameraAction);
     REQUIRE(camera != nullptr);
-    REQUIRE(camera->value.nearPlane == 0.5F);
+    REQUIRE(camera->value);
+    REQUIRE(camera->value->nearPlane == 0.5F);
 
     session.Draft().camera->enabled = false;
     const auto disableAction = session.ApplyCameraEdit(InspectorCameraEdit{.committed = true}, first, true);
     const auto *disabled = std::get_if<InspectorActions::UpdateCamera>(&disableAction);
     REQUIRE(disabled != nullptr);
-    REQUIRE_FALSE(disabled->value.enabled);
+    REQUIRE(disabled->value);
+    CHECK_FALSE(disabled->value->enabled);
+    CHECK(camera->value->enabled);
 
     session.Draft().camera->farPlane = 0.25F;
     REQUIRE((!session.IsCameraValid()));
@@ -394,13 +397,15 @@ TEST_CASE("Inspector edit session validates typed TriggerVolume and AudioSource 
     const auto triggerAction = session.ApplyTriggerVolumeEdit(InspectorTriggerVolumeEdit{.committed = true}, object, true);
     const auto *trigger = std::get_if<InspectorActions::UpdateTriggerVolume>(&triggerAction);
     REQUIRE(trigger != nullptr);
-    REQUIRE(trigger->value.shape == Horo::Runtime::ColliderShapeType::Sphere);
+    REQUIRE(trigger->value);
+    REQUIRE(trigger->value->shape == Horo::Runtime::ColliderShapeType::Sphere);
 
     session.Draft().audioSource->playback.gain = 2.0F;
     const auto audioAction = session.ApplyAudioSourceEdit(InspectorAudioSourceEdit{.committed = true}, object, true);
     const auto *audio = std::get_if<InspectorActions::UpdateAudioSource>(&audioAction);
     REQUIRE(audio != nullptr);
-    REQUIRE(audio->value.playback.gain == 2.0F);
+    REQUIRE(audio->value);
+    REQUIRE(audio->value->playback.gain == 2.0F);
 
     session.Draft().audioSource->playback.gain = -1.0F;
     REQUIRE((!session.IsAudioSourceValid()));

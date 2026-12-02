@@ -4,6 +4,7 @@
 
 #include "Horo/AI/BlackboardSchema.h"
 #include "Horo/Assets/AssetId.h"
+#include "Horo/Editor/BlackboardReferenceEdit.h"
 #include "Horo/Editor/EditorSurfaceIdentity.h"
 #include "Horo/Foundation/Sha256.h"
 
@@ -30,20 +31,6 @@ namespace Horo::Editor {
         std::uint32_t version{1};
         AI::BlackboardUnknownValuePolicy unknownValues{AI::BlackboardUnknownValuePolicy::Reject};
         std::vector<BlackboardSchemaRow> rows; /**< Authored presentation order. */
-    };
-
-    /** @brief Exact workspace revision captured when a command or dirty-close decision was offered. */
-    struct BlackboardDocumentFence final {
-        DocumentInstanceId instance;
-        std::uint64_t revision{};
-    };
-
-    /** @brief Validated, detached candidate for explicit durable-key reference resolution. */
-    struct BlackboardReferenceEditPreview final {
-        BlackboardDocumentFence fence;
-        AI::BlackboardKeyId key;
-        std::shared_ptr<const BlackboardSchemaSource> source;
-        std::shared_ptr<const AI::BlackboardSchema> schema;
     };
 
     /** @brief Immutable capture of the exact authored rows and last valid runtime projection for a document revision. */

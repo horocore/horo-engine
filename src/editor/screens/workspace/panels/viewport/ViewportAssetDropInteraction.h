@@ -2,7 +2,7 @@
 
 /** @file ViewportAssetDropInteraction.h @brief Scene viewport drag presentation and placement intents. */
 
-#include "editor/screens/workspace/assets/AssetSceneDrop.h"
+#include "editor/screens/workspace/assets/AssetSceneDropRequest.h"
 
 #include <variant>
 

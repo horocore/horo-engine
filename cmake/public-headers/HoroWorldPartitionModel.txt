@@ -3,6 +3,8 @@ Horo/WorldStreaming/StreamingSourceDescriptor.h
 Horo/WorldStreaming/StreamingSourceRange.h
 Horo/WorldStreaming/WorldAuthoringContract.h
 Horo/WorldStreaming/WorldCellQuantization.h
+Horo/WorldStreaming/WorldLayerDescriptor.h
+Horo/WorldStreaming/WorldPartitionBounds.h
 Horo/WorldStreaming/WorldPartitionDescriptor.h
 Horo/WorldStreaming/WorldSpanningObjectPlan.h
 Horo/WorldStreaming/WorldSpatialAssignment.h

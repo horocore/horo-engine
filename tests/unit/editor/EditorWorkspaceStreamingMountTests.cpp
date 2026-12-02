@@ -8,6 +8,7 @@
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/world/WorldWorkspacePresentation.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -56,18 +57,18 @@ namespace Horo::Editor {
                                                           .expected = root->fence,
                                                           .draft = std::make_shared<const PartitionedWorldSource>(source),
                                                           .globalOrigin = {},
-                                                          .viewRevision = controller->ViewModel().worldViewport.viewRevision};
+                                                          .viewRevision = controller->ViewModel().World().viewport.viewRevision};
                 controller->ProcessCommand(edit);
             }
 
             void Mount() {
-                const auto fence = controller->ViewModel().worldViewport.snapshot->fence;
+                const auto fence = controller->ViewModel().World().viewport.snapshot->fence;
                 REQUIRE(controller->MountWorldStreamingPreview("world.index", fence).HasValue());
-                for (unsigned frame = 0; frame < 256 && controller->ViewModel().worldStreamingPreparing; ++frame)
+                for (unsigned frame = 0; frame < 256 && controller->ViewModel().World().streamingPreparing; ++frame)
                     controller->RefreshWorldDocumentProjection();
-                REQUIRE_FALSE(controller->ViewModel().worldStreamingPreparing);
-                REQUIRE_FALSE(controller->ViewModel().worldStreamingMountError);
-                REQUIRE(controller->ViewModel().worldStreamingPreview);
+                REQUIRE_FALSE(controller->ViewModel().World().streamingPreparing);
+                REQUIRE_FALSE(controller->ViewModel().World().streamingMountError);
+                REQUIRE(controller->ViewModel().World().streamingPreview);
             }
         };
 
@@ -75,14 +76,14 @@ namespace Horo::Editor {
                   "[editor][streaming_preview][native_mount]") {
             NativeProject project;
             project.Mount();
-            const auto geometry = project.controller->ViewModel().worldStreamingPreview;
+            const auto geometry = project.controller->ViewModel().World().streamingPreview;
             REQUIRE(geometry->boxes.size() == 2);
             CHECK(geometry->preview->Cells().front().desired->residency == WS::StreamingDesiredResidency::Activated);
             CHECK(geometry->preview->Cells().front().attempts.empty());
-            CHECK(project.controller->ViewModel().worldStreamingIndexPath == "world.index");
+            CHECK(project.controller->ViewModel().World().streamingIndexPath == "world.index");
             project.controller->StopWorldStreamingPreview();
             project.controller->RefreshWorldDocumentProjection();
-            CHECK_FALSE(project.controller->ViewModel().worldStreamingPreview);
+            CHECK_FALSE(project.controller->ViewModel().World().streamingPreview);
             CHECK(geometry->preview->Cells().size() == 2);
         }
 
@@ -90,17 +91,17 @@ namespace Horo::Editor {
                   "[editor][streaming_preview][native_mount]") {
             NativeProject project;
             project.Mount();
-            const auto first = project.controller->ViewModel().worldStreamingPreview;
+            const auto first = project.controller->ViewModel().World().streamingPreview;
             const auto originalOwner = first->preview->Fence().registry.owner;
-            const auto fence = project.controller->ViewModel().worldViewport.snapshot->fence;
+            const auto fence = project.controller->ViewModel().World().viewport.snapshot->fence;
             CHECK(project.controller->MountWorldStreamingPreview("../world.index", fence).HasError());
-            CHECK(project.controller->ViewModel().worldStreamingPreview == first);
+            CHECK(project.controller->ViewModel().World().streamingPreview == first);
             {
                 std::ofstream corrupt{project.directory.Path() / "bad.index", std::ios::binary};
                 corrupt << "bad index";
             }
             CHECK(project.controller->MountWorldStreamingPreview("bad.index", fence).HasError());
-            CHECK(project.controller->ViewModel().worldStreamingPreview == first);
+            CHECK(project.controller->ViewModel().World().streamingPreview == first);
             const auto unsupported =
                 WS::EncodeWorldIndexArtifact(project.artifact.manifest, "World", WS::WorldIndexCoordinateSystem::RightHandedZUp, {},
                                              project.policy.artifact);
@@ -113,13 +114,13 @@ namespace Horo::Editor {
             const auto rejected = project.controller->MountWorldStreamingPreview("z-up.index", fence);
             REQUIRE(rejected.HasError());
             CHECK(rejected.ErrorValue().code.Value() == WorldDocumentErrors::Unsupported.code.Value());
-            CHECK(project.controller->ViewModel().worldStreamingPreview == first);
+            CHECK(project.controller->ViewModel().World().streamingPreview == first);
             project.Mount();
-            const auto second = project.controller->ViewModel().worldStreamingPreview;
+            const auto second = project.controller->ViewModel().World().streamingPreview;
             CHECK(second->preview->Fence().registry.owner.epoch.Value() > originalOwner.epoch.Value());
             CHECK(project.bridge.UnbindRuntime(originalOwner).HasError());
             project.controller->DetachWorldSourceOwner();
-            CHECK_FALSE(project.controller->ViewModel().worldStreamingPreview);
+            CHECK_FALSE(project.controller->ViewModel().World().streamingPreview);
             CHECK(project.bridge.Refresh({project.controller->WorldDocuments().Snapshot().Value(), {}, 1}).HasError());
         }
     }  // namespace

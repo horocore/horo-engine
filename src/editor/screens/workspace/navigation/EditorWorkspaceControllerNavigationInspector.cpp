@@ -349,7 +349,7 @@ namespace Horo::Editor {
     /** @copydoc EditorWorkspaceController::ApplyPrefabNavigationInspector */
     void EditorWorkspaceController::ApplyPrefabNavigationInspector(const NavigationInspectorRequest &request) {
         if (request.prefab != m_viewModel->prefabSelection || !request.prefab->member || !m_prefabHierarchy->sources ||
-            !m_prefabSourceCapture || !request.publication || request.publication != m_viewModel->prefabHierarchy ||
+            !m_prefabHierarchy->sourceCapture || !request.publication || request.publication != m_viewModel->prefabHierarchy ||
             !request.publication->sources || m_viewModel->prefabHierarchyUnavailable ||
             request.publication->publication != m_prefabPublication ||
             m_prefabObservedDocumentEpoch != SceneState().document.ReplacementEpoch() || request.edits.empty() ||
@@ -383,7 +383,7 @@ namespace Horo::Editor {
         std::vector<Assets::AssetId> roots;
         for (const auto &placement : SceneState().document.PrefabInstances())
             roots.push_back(placement.sourcePrefab.Asset());
-        auto captured = m_prefabSourceCapture(m_assetRegistry, roots, limits.Value(), request.context.cancellation);
+        auto captured = m_prefabHierarchy->sourceCapture(m_assetRegistry, roots, limits.Value(), request.context.cancellation);
         if (captured.HasError())
             return Return::Failure(captured.ErrorValue());
         // Current bytes and the mutation lease stay pinned through the final owner publication.

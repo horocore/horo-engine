@@ -201,8 +201,8 @@ target_link_libraries(HoroRuntimeUiPaintHost PUBLIC HoroEngine::UiAnimationRunti
 
 set(HORO_ANIMATION_SCENE_HOST_HEADERS "${CMAKE_CURRENT_BINARY_DIR}/animation_scene_host_headers")
 file(MAKE_DIRECTORY "${HORO_ANIMATION_SCENE_HOST_HEADERS}")
-file(GENERATE OUTPUT "${HORO_ANIMATION_SCENE_HOST_HEADERS}/SceneAnimationHostSelection.h"
-    CONTENT "#pragma once\n#include \"${CMAKE_CURRENT_SOURCE_DIR}/HoroEditor/composition/scene/SceneAnimationHostSelection.h\"\n")
+horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/HoroEditor/composition/scene/SceneAnimationHostSelection.h"
+    "${HORO_ANIMATION_SCENE_HOST_HEADERS}/SceneAnimationHostSelection.h")
 add_library(HoroAnimationSceneHostInternal INTERFACE)
 target_compile_features(HoroAnimationSceneHostInternal INTERFACE cxx_std_20)
 target_include_directories(HoroAnimationSceneHostInternal INTERFACE "${HORO_ANIMATION_SCENE_HOST_HEADERS}")
@@ -214,8 +214,8 @@ set(HORO_EDITOR_PLAY_SAVE_HEADERS "${CMAKE_CURRENT_BINARY_DIR}/editor_play_save_
 file(MAKE_DIRECTORY "${HORO_EDITOR_PLAY_SAVE_HEADERS}")
 foreach(header EditorPlaySaveHostCapture.h EditorPlaySaveHostArchive.h
         EditorPlaySaveHostStorage.h EditorPlaySaveHostRestore.h EditorPlaySaveHost.h EditorPlaySaveAi.h)
-    file(GENERATE OUTPUT "${HORO_EDITOR_PLAY_SAVE_HEADERS}/${header}"
-        CONTENT "#pragma once\n#include \"${CMAKE_CURRENT_SOURCE_DIR}/HoroEditor/composition/play/save/${header}\"\n")
+    horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/HoroEditor/composition/play/save/${header}"
+        "${HORO_EDITOR_PLAY_SAVE_HEADERS}/${header}")
 endforeach()
 add_library(HoroEditorPlaySaveHostInternal STATIC
     HoroEditor/composition/play/save/EditorPlaySaveAi.cpp
@@ -263,8 +263,7 @@ foreach(preview_header IN ITEMS
         message(FATAL_ERROR "Missing editor workspace preview header: ${preview_source}")
     endif()
     get_filename_component(preview_name "${preview_header}" NAME)
-    file(GENERATE OUTPUT "${HORO_EDITOR_PROJECT_SCENE_HEADERS}/${preview_name}"
-        CONTENT "#pragma once\n#include \"${preview_source}\"\n")
+    horo_forward_build_header("${preview_source}" "${HORO_EDITOR_PROJECT_SCENE_HEADERS}/${preview_name}")
 endforeach()
 horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/HoroEditor/composition/scene/EditorMountedWorldViewport.h"
     "${HORO_EDITOR_PROJECT_SCENE_HEADERS}/EditorMountedWorldViewport.h")
@@ -328,8 +327,8 @@ target_sources(HoroEditorPlaySaveHostInternal PRIVATE
 target_link_libraries(HoroEditorPlaySaveHostInternal PRIVATE HoroScenePhysicsHost)
 foreach(_horo_save_state_header IN ITEMS EditorPlaySavePhysicsArchive.h EditorPlaySavePhysicsContent.h
         EditorPlaySavePhysicsReceipt.h EditorPlaySavePhysicsServices.h)
-    file(GENERATE OUTPUT "${HORO_EDITOR_PLAY_SAVE_HEADERS}/${_horo_save_state_header}"
-        CONTENT "#pragma once\n#include \"${CMAKE_CURRENT_SOURCE_DIR}/HoroEditor/composition/play/save/${_horo_save_state_header}\"\n")
+    horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/HoroEditor/composition/play/save/${_horo_save_state_header}"
+        "${HORO_EDITOR_PLAY_SAVE_HEADERS}/${_horo_save_state_header}")
 endforeach()
 
 target_link_libraries(HoroEditorSceneProductHost PRIVATE HoroPhysicsStateProcessBindingInternal)

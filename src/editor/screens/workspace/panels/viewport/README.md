@@ -8,5 +8,7 @@ and the borrowed scene review. The in-viewport controls and review return detach
 that the panel routes to the workspace. Its offscreen suite runs through
 `python scripts/dev.py test --module editor-viewport-presentation --suite HoroEditorViewportPresentationTests`.
 The [source tools](sources/README.md) handle terrain and world source authoring. The streaming
-overlay draws borrowed evidence for the current world binding. The
-[viewport workspace](../../viewport/README.md) owns scene command routing.
+overlay draws borrowed evidence for the current world binding.
+`HoroEditorViewportPlayCaptionsInternal` draws desktop Play captions using the runtime caption timeline,
+configuration, and locale. Its offscreen tests run in the `editor-ui-canvas` profile.
+The [viewport workspace](../../viewport/README.md) owns scene command routing.

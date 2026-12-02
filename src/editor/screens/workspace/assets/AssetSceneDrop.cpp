@@ -7,7 +7,8 @@ namespace Horo::Editor {
     namespace {
         template <std::size_t Size> void CopyBounded(std::array<char, Size> &destination, const std::string_view source) noexcept {
             const std::size_t count = std::min(source.size(), Size - 1);
-            std::memcpy(destination.data(), source.data(), count);
+            if (count != 0)
+                std::memcpy(destination.data(), source.data(), count);
             destination[count] = '\0';
         }
 
@@ -25,6 +26,17 @@ namespace Horo::Editor {
         payload.registered = registered && assetId.size() < payload.assetId.size() && assetType.size() < payload.assetType.size() &&
                              absolutePath.size() < payload.absolutePath.size();
         return payload;
+    }
+
+    /** @copydoc DecodeAssetSceneDragPayload */
+    std::optional<AssetSceneDragPayload> DecodeAssetSceneDragPayload(const void *data, const std::size_t size) noexcept {
+        AssetSceneDragPayload result;
+        if (data == nullptr || size != sizeof(result))
+            return std::nullopt;
+        std::memcpy(&result, data, sizeof(result));
+        if (result.assetId.back() != '\0' || result.assetType.back() != '\0')
+            return std::nullopt;
+        return result;
     }
 
     bool CanInstantiateAssetType(const std::string_view assetType) noexcept {

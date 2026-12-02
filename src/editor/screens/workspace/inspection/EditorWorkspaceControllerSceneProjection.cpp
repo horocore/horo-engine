@@ -630,9 +630,9 @@ namespace Horo::Editor {
         if (m_viewModel->projectRoot.empty() || !SceneState().document.State().IsValid())
             return std::nullopt;
         if (purpose == AgentSceneSelectionPurpose::ImmersivePlay) {
-            if ((m_viewModel->worldDocument && !m_mountedWorldPlaySelected) || !ReadAgentReferenceScene())
+            if ((m_viewModel->HasWorldDocument() && !m_mountedWorldPlaySelected) || !ReadAgentReferenceScene())
                 return std::nullopt;
-        } else if (m_viewModel->worldDocument || !selection.revision.value || selection.objects.empty())
+        } else if (m_viewModel->HasWorldDocument() || !selection.revision.value || selection.objects.empty())
             return std::nullopt;
         auto captured = CaptureAgentSelectionValues(AgentSceneSelectionLifetime());
         if (purpose == AgentSceneSelectionPurpose::ImmersivePlay && m_mountedWorldPlaySelected) {
@@ -833,7 +833,7 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::CanReviewSelectedPlayReferences */
     bool EditorWorkspaceController::CanReviewSelectedPlayReferences() const noexcept {
-        return m_playSession->State() == EditorPlaySessionState::Playing && !m_viewModel->worldDocument && !m_mountedWorldPlaySelected;
+        return m_playSession->State() == EditorPlaySessionState::Playing && !m_viewModel->HasWorldDocument() && !m_mountedWorldPlaySelected;
     }
 
     /** @copydoc EditorWorkspaceController::AgentSceneContactsCurrent */
@@ -1203,7 +1203,7 @@ namespace Horo::Editor {
     /** @copydoc EditorWorkspaceController::InspectSceneRevision */
     Result<InspectionSceneRevision> EditorWorkspaceController::InspectSceneRevision() const {
         using Output = Result<InspectionSceneRevision>;
-        if (m_viewModel->projectRoot.empty() || m_viewModel->worldDocument || !SceneState().document.State().IsValid() ||
+        if (m_viewModel->projectRoot.empty() || m_viewModel->HasWorldDocument() || !SceneState().document.State().IsValid() ||
             m_viewModel->playState != EditorPlayState::Idle)
             return Output::Failure(MakeError(InspectionUnavailable));
         const InspectionSceneRevision scene{SceneState().document.ReplacementEpoch(), SceneState().document.Revision().value};

@@ -13,6 +13,7 @@
 #include "Horo/AI/EnvironmentQueryGenerators.h"
 #include "Horo/Accessibility/VisualAccessibility.h"
 #include "Horo/Accessibility/VisualSafety.h"
+#include "Horo/Editor/NavigationViewportAccess.h"
 #include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Editor/XRSimulatorModel.h"
 #include "Horo/Platform/NativeProjectIoOwners.h"

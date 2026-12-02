@@ -1,4 +1,7 @@
 #include <Horo/Editor/SceneDocumentTransaction.h>
+#include <Horo/Prefab/PrefabHardLimits.h>
+#include <Horo/Prefab/PrefabObjectIdentity.h>
+#include <Horo/Runtime/Scene/PrimitiveMeshDescriptor.h>
 #include <Horo/Scene/ScenePrefabProjection.h>
 
 #include <utility>
@@ -8,12 +11,18 @@
 #error Editor Core SDK leaked private editor, procedural geometry, or runtime conversion headers.
 #endif
 
+static_assert(Horo::Prefab::MaximumPrefabObjectScopeDepth == Horo::Prefab::PrefabHardLimits::NestedPrefabDepth);
+
 int main() {
     using namespace Horo;
     using namespace Horo::Editor;
 
     if (SceneSource::ScenePrefabProjection{}.HasBrokenInstances())
         return 9;
+
+    const auto recipe = Runtime::PrimitiveMeshDescriptor::Defaults(Runtime::PrimitiveMeshType::Capsule);
+    if (Runtime::ValidatePrimitiveMeshDescriptor(recipe).HasError())
+        return 10;
 
     const SceneTransactionSession session{Assets::AssetId::FromBytes({1}), 1};
     const SceneSource::SceneObjectSnapshot original{.id = {1}, .name = "Before"};

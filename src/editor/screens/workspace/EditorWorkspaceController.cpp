@@ -1,5 +1,6 @@
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/core/workspace/WorkspaceDockLayoutState.h"
+#include "editor/project_model/EditorViewportRevision.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "Horo/Editor/UiCanvasDocument.h"
 
@@ -18,10 +19,12 @@
 #include "Horo/Foundation/PathUtils.h"
 #include "Horo/Gameplay/GameModuleRetirement.h"
 #include "Horo/Gameplay/GameplayErrors.h"
+#include "ai/decisions/EditorWorkspaceDecisionAuthoringState.h"
 #include "ai/queries/EnvironmentQueryWorkspaceState.h"
 #include "assets/browser/EditorWorkspaceContentBrowserPreview.h"
 #include "docking/BuildDiagnosticNavigation.h"
 #include "docking/WorkspacePathText.h"
+#include "extensions/InspectorProviderApproval.h"
 #include "editor/document/RuntimeSceneConversion.h"
 #include "editor/core/document/SceneDocumentComparison.h"
 #include "editor/core/document/SceneDocumentPersistence.h"
@@ -32,11 +35,13 @@
 #include "editor/core/project_model/EditorModelErrors.h"
 #include "editor/screens/workspace/gameplay/GameplayBehaviorRequestValidation.h"
 #include "editor/screens/workspace/prefab/assets/PrefabApplyTransaction.h"
+#include "editor/screens/workspace/project_settings/WorkspaceAudioPreviewPresentation.h"
 #include "pcg/PCGWorkspaceState.h"
 #include "prefab/workspace/EditorWorkspacePrefabHierarchyState.h"
 #include "scene/EditorWorkspaceSceneDocumentState.h"
 #include "screen/EditorWorkspaceDependencies.h"
 #include "source/EditorWorkspaceSourceState.h"
+#include "terrain/workspace/EditorWorkspaceTerrainAuthoringState.h"
 #include "viewport/EditorWorkspaceCameraPreviewState.h"
 #include "viewport/EditorWorkspaceViewportPublication.h"
 #include "world/EditorWorkspaceWorldBakeState.h"
@@ -140,14 +145,16 @@ namespace Horo::Editor {
                                                          const EditorWorkspaceDependencies &dependencies)
         : m_partitionedWorld(dependencies.world.partitionedWorld), m_runtimeScene(runtimeScene),
           m_triggerBinding(dependencies.triggerBinding), m_playSceneFactory(dependencies.gameplay.sceneFactory),
-          m_assetRegistry(assetRegistry), m_projectRoot(projectRoot),
+          m_decisionAuthoring(std::make_unique<DecisionAuthoringState>()),
+          m_assetRegistry(assetRegistry),
+          m_terrainAuthoring(std::make_unique<TerrainAuthoringState>(dependencies.terrainCook, dependencies.terrainAssets)),
+          m_projectRoot(projectRoot),
           m_sourceOpenService(std::make_unique<SourceFileOpenService>(projectRoot, m_documentRegistry)),
           m_sourceState(std::make_unique<SourceState>()),
           m_pcg(std::make_unique<PCGWorkspaceState>(ValidatedDocumentProjectRoot(), dependencies.world.documentSessionOwner,
                                                     dependencies.procedural, dependencies.jobs, dependencies.mutations,
                                                     dependencies.durableFiles)),
-          m_prefabStageFactory(dependencies.prefab.stageFactory),
-          m_prefabSourceCapture(dependencies.prefab.sources), m_workspaceSession(dependencies.world.documentSessionOwner),
+          m_prefabStageFactory(dependencies.prefab.stageFactory), m_workspaceSession(dependencies.world.documentSessionOwner),
           m_streamingPreviewPolicy(dependencies.world.streamingPreviewPolicy), m_streamingPreview(dependencies.world.streamingPreview),
           m_worldSourceFiles(dependencies.world.sourceFiles), m_mutableAssetRegistry(dependencies.assets.mutableAssetRegistry),
           m_querySchema(dependencies.querySchema),
@@ -176,7 +183,7 @@ namespace Horo::Editor {
           m_selection(SceneState().document, m_dataBus),
           m_viewportPublication(std::make_unique<EditorWorkspaceViewportPublication>(SceneState().document, m_dataBus)),
           m_viewport(m_viewportPublication->model),
-          m_prefabHierarchy(std::make_unique<PrefabHierarchyState>()),
+          m_prefabHierarchy(std::make_unique<PrefabHierarchyState>(dependencies.prefab.sources)),
           m_gameplayRetirements(dependencies.gameplay.retirements ? dependencies.gameplay.retirements
                                                                 : std::make_shared<Gameplay::GameModuleRetirementQueue>()),
           m_playSession(std::make_unique<EditorPlaySessionController>(dependencies.networkDebugger,
@@ -184,12 +191,11 @@ namespace Horo::Editor {
           m_audioPreview(dependencies.audioPreview),
           m_audioPreviewWorkspace(dependencies.world.documentSessionOwner) {
         m_viewModel->pcgCatalog = dependencies.procedural.catalog;
-        m_viewModel->audioPreviewAvailable = m_audioPreview != nullptr;
-        m_terrainCookFactory = dependencies.terrainCook;
-        m_terrainAssetFactory = dependencies.terrainAssets;
-        m_viewModel->terrainCookAvailable = m_terrainCookFactory && static_cast<bool>(*m_terrainCookFactory);
+        m_viewModel->AudioPreview().available = m_audioPreview != nullptr;
+        const auto &terrain = *m_terrainAuthoring;
+        m_viewModel->terrainCookAvailable = terrain.cookFactory && static_cast<bool>(*terrain.cookFactory);
         m_viewModel->terrainAssetCreationAvailable =
-            m_terrainAssetFactory && static_cast<bool>(*m_terrainAssetFactory) && m_mutableAssetRegistry && m_mutations;
+            terrain.assetFactory && static_cast<bool>(*terrain.assetFactory) && m_mutableAssetRegistry && m_mutations;
         m_viewModel->blackboardCreationAvailable = m_mutableAssetRegistry && m_mutations && m_durableFiles;
         m_viewModel->environmentQueryCreationAvailable =
             m_environmentQuery->latticeFactory && m_querySchema && m_mutableAssetRegistry && m_mutations && m_durableFiles;

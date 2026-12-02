@@ -1,4 +1,5 @@
 include_guard(GLOBAL)
+include("${CMAKE_CURRENT_LIST_DIR}/HoroHeaderPreparation.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/HoroHeaderPaths.cmake")
 
 # Use the same aliases and link edges as the application. The header registry
@@ -95,6 +96,7 @@ function(horo_configure_navigation_bake_identity target)
 
     set(generator "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/GenerateNavigationBakeIdentity.cmake")
     set(header "${directory}/$<CONFIG>/GeneratedNavigationBakeIdentity.h")
+    horo_register_preparable_header("${header}" stable)
     set(stamp "${directory}/$<CONFIG>/identity.stamp")
     add_custom_command(OUTPUT "${stamp}"
         BYPRODUCTS "${header}"

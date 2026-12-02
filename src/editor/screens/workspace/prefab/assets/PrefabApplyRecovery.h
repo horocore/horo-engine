@@ -4,7 +4,7 @@
 
 #include "Horo/Assets/AssetSourceTypes.h"
 #include "Horo/Foundation/ErrorCode.h"
-#include "editor/screens/workspace/prefab/PrefabReviewState.h"
+#include "editor/screens/workspace/prefab/PrefabApplyRecoveryState.h"
 
 #include <filesystem>
 #include <optional>

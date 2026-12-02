@@ -1,7 +1,13 @@
 add_executable(HoroEditorDecisionGraphModelTests unit/editor/DecisionGraphModelTests.cpp)
 target_link_libraries(HoroEditorDecisionGraphModelTests PRIVATE HoroEditorDecisionGraphModelInternal)
 horo_register_catch_test(HoroEditorDecisionGraphModelTests LABELS "unit;editor;ai;headless;ci-windows;sonar-coverage"
-    WINDOWS_FOCUSED_OWNER HoroEditorDecisionGraphModelInternal)
+    WINDOWS_FOCUSED_OWNER HoroEditorDecisionGraphModelInternal LINUX_FOCUSED)
+
+add_executable(HoroEditorDecisionGraphHistoryTests unit/editor/DecisionGraphDocumentHistoryTests.cpp)
+target_link_libraries(HoroEditorDecisionGraphHistoryTests PRIVATE HoroEditorDecisionGraphHistoryInternal
+    HoroEditorDecisionGraphModelInternal)
+horo_register_catch_test(HoroEditorDecisionGraphHistoryTests LABELS "unit;editor;ai;headless;ci-windows;sonar-coverage"
+    WINDOWS_FOCUSED_OWNER HoroEditorDecisionGraphHistoryInternal LINUX_FOCUSED)
 
 if(TARGET HoroEditorDecisionAuthoringViewInternal)
     add_executable(HoroEditorDecisionAuthoringViewRenderTests unit/editor/DecisionGraphAuthoringViewRenderTests.cpp)

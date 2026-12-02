@@ -23,7 +23,7 @@ target_compile_features(HoroEditorScenePersistence PUBLIC cxx_std_20)
 target_link_libraries(HoroEditorScenePersistence
     PUBLIC HoroEngine::EditorSceneDocument HoroEngine::EditorDocumentRecovery HoroEngine::AssetSourcePublication
         HoroEngine::WorkspaceCommandContracts HoroEditorSceneComparisonValuesInternal HoroEditorSceneFileWatchInternal
-    PRIVATE HoroEngine::ProjectMutationGuard HoroEngine::ScenePrimitiveCatalog HoroSceneSourceCodecInternal
+    PRIVATE HoroEngine::ProjectMutationGuard HoroSceneSourceCodecInternal
         nlohmann_json::nlohmann_json)
 set(_horo_scene_persistence_headers "${CMAKE_CURRENT_BINARY_DIR}/internal/editor-scene-persistence")
 foreach(header SceneDocumentComparison.h SceneDocumentPersistence.h)

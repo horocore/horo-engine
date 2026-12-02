@@ -1,4 +1,6 @@
 #include "../EditorWorkspaceController.h"
+#include "Horo/Extensions/ScriptModuleRuntime.h"
+#include "ScriptModuleHostServices.h"
 #include "editor/gameplay/EditorPlaySessionController.h"
 
 namespace Horo::Editor {

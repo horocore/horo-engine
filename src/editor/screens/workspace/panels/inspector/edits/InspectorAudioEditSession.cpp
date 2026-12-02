@@ -2,6 +2,8 @@
 #include "editor/core/document/SceneDocumentValidation.h"
 #include "editor/core/project_model/SceneObjectPresentation.h"
 
+#include <memory>
+
 namespace Horo::Editor {
     /** @copydoc InspectorEditSession::IsAudioSourceValid */
     bool InspectorEditSession::IsAudioSourceValid() const noexcept {
@@ -28,7 +30,7 @@ namespace Horo::Editor {
             *m_draft.audioSource == *object.components.audioSource)
             return {};
 
-        return InspectorActions::UpdateAudioSource{object.id, *m_draft.audioSource};
+        return InspectorActions::UpdateAudioSource{object.id, std::make_shared<const Runtime::AudioSourceComponent>(*m_draft.audioSource)};
     }
 
     /** @copydoc InspectorEditSession::ApplyAudioListenerEdit */
@@ -46,6 +48,7 @@ namespace Horo::Editor {
             *m_draft.audioListener == *object.components.audioListener)
             return {};
 
-        return InspectorActions::UpdateAudioListener{object.id, *m_draft.audioListener};
+        return InspectorActions::UpdateAudioListener{object.id,
+                                                      std::make_shared<const Runtime::AudioListenerComponent>(*m_draft.audioListener)};
     }
 }  // namespace Horo::Editor

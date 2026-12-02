@@ -6,6 +6,7 @@
 #include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/world/WorldWorkspacePresentation.h"
 #include "editor/screens/workspace/panels/viewport/ViewportPanel.h"
 #include "helpers/editor_ui/WorldSourceViewportTestFixture.h"
 
@@ -25,7 +26,7 @@ namespace {
     using namespace Horo::Editor::Tests::WorldSourceViewport;
 
     WorldSourceViewportTool::View SourceView(const EditorWorkspaceViewModel &view) {
-        const auto &binding = view.worldViewport;
+        const auto &binding = view.World().viewport;
         std::optional<WorldSourceViewportTool::Document> document;
         if (binding.snapshot)
             document = WorldSourceViewportTool::Document{binding.snapshot->fence, binding.snapshot->document.sources};
@@ -33,7 +34,7 @@ namespace {
                 .globalOrigin = binding.globalOrigin,
                 .viewRevision = binding.viewRevision,
                 .viewportCamera = view.viewportCamera,
-                .worldSourceError = view.worldSourceError,
+                .worldSourceError = view.World().sourceError,
                 .sceneEditMode = view.playState == EditorPlayState::Idle};
     }
 
@@ -104,7 +105,7 @@ namespace {
         PartitionedWorldWorkspace world{Owner()};
         const auto original = world.Open(Document()).Value();
         EditorWorkspaceViewModel view;
-        view.worldViewport = {original, {}, 1};
+        view.World().viewport = {original, {}, 1};
         WorldSourceViewportTool tool;
         static_cast<void>(harness.Step(tool, SourceView(view), {320, 240}, false));
         CHECK(harness.Step(tool, SourceView(view), {320, 240}, true).captured);
@@ -116,7 +117,7 @@ namespace {
         REQUIRE(released.intent.has_value());
         CHECK(released.intent->action == WorldSourceToolAction::Edit);
         CHECK(released.intent->expected == original->fence);
-        CHECK(released.intent->viewRevision == view.worldViewport.viewRevision);
+        CHECK(released.intent->viewRevision == view.World().viewport.viewRevision);
         REQUIRE(released.intent->draft);
         const auto committed = world.EditSource({released.intent->expected, released.intent->source, *released.intent->draft});
         REQUIRE(committed.HasValue());
@@ -131,7 +132,7 @@ namespace {
         PartitionedWorldWorkspace world{Owner()};
         const auto original = world.Open(Document()).Value();
         EditorWorkspaceViewModel view;
-        view.worldViewport = {original, {}, 1};
+        view.World().viewport = {original, {}, 1};
         for (const bool hide : {false, true}) {
             PanelHarness harness;
             static_cast<void>(harness.StepPanel(view, {320, 240}, false));
@@ -155,7 +156,7 @@ namespace {
         PartitionedWorldWorkspace world{Owner()};
         const auto original = world.Open(Document()).Value();
         EditorWorkspaceViewModel view;
-        view.worldViewport = {original, {}, 1};
+        view.World().viewport = {original, {}, 1};
         bool eligible = true;
         SECTION("play") {
             view.playState = EditorPlayState::Playing;
@@ -177,23 +178,23 @@ namespace {
         PartitionedWorldWorkspace world{Owner()};
         const auto original = world.Open(Document()).Value();
         EditorWorkspaceViewModel view;
-        view.worldViewport = {original, {}, 1};
+        view.World().viewport = {original, {}, 1};
         WorldSourceViewportTool tool;
         static_cast<void>(harness.Step(tool, SourceView(view), {320, 240}, false));
         REQUIRE(harness.Step(tool, SourceView(view), {320, 240}, true).captured);
         FrameOptions options;
         SECTION("origin") {
-            view.worldViewport.globalOrigin = Point::FromMillimeters(1, 0, 0);
+            view.World().viewport.globalOrigin = Point::FromMillimeters(1, 0, 0);
         }
         SECTION("view incarnation") {
-            ++view.worldViewport.viewRevision;
+            ++view.World().viewport.viewRevision;
         }
         SECTION("camera pose changes within the same view") {
             view.viewportCamera.position.x += 1;
             view.viewportCamera.target.x += 1;
         }
         SECTION("document replacement") {
-            view.worldViewport.snapshot = world.Replace(Document(), original->fence).Value();
+            view.World().viewport.snapshot = world.Replace(Document(), original->fence).Value();
         }
         SECTION("input revocation") {
             options.eligible = false;
@@ -245,7 +246,7 @@ namespace {
             CHECK(created.intent->draft->shape.index() == index);
             CHECK(created.intent->globalOrigin == origin);
             ProcessSourceIntent(controller, created);
-            REQUIRE_FALSE(controller.ViewModel().worldSourceError.has_value());
+            REQUIRE_FALSE(controller.ViewModel().World().sourceError.has_value());
             CHECK(world.Snapshot().Value()->document.sources.size() == index + 1);
         }
         CHECK(world.Snapshot().Value()->document.sources.size() == 4);
@@ -296,7 +297,7 @@ namespace {
         PartitionedWorldWorkspace world{Owner()};
         const auto root = world.Open(Document()).Value();
         EditorWorkspaceViewModel view;
-        view.worldViewport = {root, Point::FromMillimeters(std::numeric_limits<std::int64_t>::max(), 0, 0), 1};
+        view.World().viewport = {root, Point::FromMillimeters(std::numeric_limits<std::int64_t>::max(), 0, 0), 1};
         WorldSourceViewportTool tool;
         OpenSources(harness, tool, SourceView(view));
         for (const auto *key : {"workspace.world_sources.box", "workspace.world_sources.path"}) {
@@ -311,7 +312,7 @@ namespace {
         PartitionedWorldWorkspace world{Owner()};
         const auto root = world.Open(Document()).Value();
         EditorWorkspaceViewModel view;
-        view.worldViewport = {root, {}, 1};
+        view.World().viewport = {root, {}, 1};
         WorldSourceViewportTool tool;
         static_cast<void>(harness.Step(tool, SourceView(view), {320, 240}, false));
         REQUIRE(harness.Step(tool, SourceView(view), {320, 240}, true).captured);

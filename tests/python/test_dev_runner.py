@@ -2081,6 +2081,95 @@ def test_impact_auto_shares_jobs_with_graph_refresh(
     assert refreshed == (set() if snapshot else {"editor-viewport", "host-protocols"})
 
 
+@pytest.mark.skipif(not shutil.which("cmake") or not shutil.which("ninja"), reason="CMake and Ninja are required")
+def test_impact_auto_reuses_current_inventory_and_refreshes_new_competitors(monkeypatch, tmp_path):
+    source = tmp_path / "source tree"
+    header = source / "include/Horo/Fixture/Shared.h"
+    header.parent.mkdir(parents=True)
+    header.write_text("#pragma once\n", encoding="utf-8")
+    (source / "owners.cmake").write_text(
+        "horo_configure_target_header_boundary(Shared PUBLIC_HEADERS Horo/Fixture/Shared.h)\n"
+        "horo_verify_public_header_inventory()\n",
+        encoding="utf-8",
+    )
+    primary, competitor = [name for name in dev._MODULE_BUILDS if name in {"editor-viewport", "host-protocols"}]
+    primary_flag, _ = dev._MODULE_BUILDS[primary]
+    competitor_input = source / "competing-scope.cmake"
+    competitor_input.write_text("# No competing review target.\n", encoding="utf-8")
+    boundaries = REPOSITORY_ROOT / "cmake/HoroTargetBoundaries.cmake"
+    (source / "CMakeLists.txt").write_text(
+        "cmake_minimum_required(VERSION 3.25)\n"
+        "project(ImpactFreshness NONE)\n"
+        "set(CMAKE_INSTALL_LIBDIR lib)\n"
+        "set(HORO_ISOLATED_BUILD_MODULE TestProfile)\n"
+        f'include("{boundaries.as_posix()}")\n'
+        "add_library(Shared INTERFACE)\n"
+        'set(registry "${PROJECT_SOURCE_DIR}/owners.cmake")\n'
+        'horo_add_public_header_inventory_check("${registry}")\n'
+        'include("${registry}")\n'
+        "horo_write_forwarded_header_inventory()\n"
+        f"if({primary_flag})\n"
+        "    add_custom_target(HoroReview)\n"
+        "else()\n"
+        '    include("competing-scope.cmake")\n'
+        "endif()\n",
+        encoding="utf-8",
+    )
+    modules = source / "build/modules"
+    for module in (primary, competitor):
+        flag, _ = dev._MODULE_BUILDS[module]
+        subprocess.run(["cmake", "-S", str(source), "-B", str(modules / module), "-G", "Ninja", f"-D{flag}=ON"],
+                       check=True, capture_output=True, text=True, timeout=30)
+
+    monkeypatch.setattr(dev, "REPOSITORY_ROOT", source)
+    refresh = dev._refresh_impact_ninja
+    refreshed = []
+
+    def record_refresh(directory, cache):
+        refreshed.append(directory.name)
+        return refresh(directory, cache)
+
+    monkeypatch.setattr(dev, "_refresh_impact_ninja", record_refresh)
+
+    def route():
+        return dev._route_impact_modules([header.relative_to(source)], jobs=2, within_targets=("HoroReview",))[0]
+
+    chosen = {primary: [header.relative_to(source)]}
+    assert route() == chosen
+    assert refreshed == [primary]
+
+    refreshed.clear()
+    (modules / competitor / "target-includes/public-header-inventory.cache").write_text("stale\n", encoding="utf-8")
+    assert route() == chosen
+    assert refreshed == [primary, competitor]
+
+    refreshed.clear()
+    competitor_input.write_text("add_custom_target(HoroReview)\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="multiple configured modules"):
+        route()
+    assert refreshed == [primary, competitor]
+
+    competitor_input.write_text(
+        'file(GLOB scopes CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/*.scope")\n'
+        "if(scopes)\n"
+        "    add_custom_target(HoroReview)\n"
+        "endif()\n",
+        encoding="utf-8",
+    )
+    assert route() == chosen
+    refreshed.clear()
+    (source / "competing.scope").touch()
+    with pytest.raises(ValueError, match="multiple configured modules"):
+        route()
+    assert refreshed == [primary, competitor]
+
+    refreshed.clear()
+    header.with_name("Unowned.h").touch()
+    with pytest.raises(ValueError, match="Unowned headers"):
+        route()
+    assert refreshed == [primary]
+
+
 def test_impact_routes_a_source_group_from_configured_ninja_graphs(impact_module_checkout, monkeypatch, tmp_path, capsys):
     shared, viewport, host, missing = impact_module_checkout
     args = ["impact", "--module", "auto"]

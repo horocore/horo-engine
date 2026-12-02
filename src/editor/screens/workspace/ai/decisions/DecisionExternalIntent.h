@@ -3,7 +3,7 @@
 /** @file DecisionExternalIntent.h @brief Reviewed source identity and intent for a Decision document conflict. */
 
 #include "DecisionGraphDocumentFence.h"
-#include "Horo/Assets/AssetSourceTypes.h"
+#include "Horo/Assets/AssetSourceIdentity.h"
 #include "Horo/Foundation/ErrorCode.h"
 #include "Horo/Foundation/ProcessDataImport.h"
 

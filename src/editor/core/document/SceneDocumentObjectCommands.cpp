@@ -1,4 +1,5 @@
 #include "Horo/Gameplay/GameplayErrors.h"
+#include "Horo/Runtime/Scene/PrimitiveCatalog.h"
 #include "editor/core/document/SceneDocumentInternal.h"
 
 #include <type_traits>

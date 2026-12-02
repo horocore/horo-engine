@@ -1,7 +1,5 @@
 #include "Horo/Runtime/Scene/PrimitiveCatalog.h"
 
-#include "Horo/Runtime/Scene/PrimitiveMeshDescriptor.h"
-
 #include <algorithm>
 #include <array>
 #include <memory>
@@ -166,35 +164,5 @@ namespace Horo::Runtime {
             return descriptor.meshType == meshType;
         });
         return found == kCorePrimitives.end() ? nullptr : std::to_address(found);
-    }
-
-    /** @copydoc PrimitiveMeshDescriptor::Defaults */
-    PrimitiveMeshDescriptor PrimitiveMeshDescriptor::Defaults(const PrimitiveMeshType type) noexcept {
-        using enum PrimitiveMeshType;
-        PrimitiveMeshDescriptor descriptor{.type = type};
-        switch (type) {
-            case Box:
-                descriptor.parameters = BoxMeshParameters{};
-                break;
-            case Sphere:
-                descriptor.parameters = SphereMeshParameters{};
-                break;
-            case Capsule:
-                descriptor.parameters = CapsuleMeshParameters{};
-                break;
-            case Cylinder:
-                descriptor.parameters = CylinderMeshParameters{};
-                break;
-            case Cone:
-                descriptor.parameters = ConeMeshParameters{};
-                break;
-            case Plane:
-                descriptor.parameters = PlaneMeshParameters{};
-                break;
-            case Quad:
-                descriptor.parameters = QuadMeshParameters{};
-                break;
-        }
-        return descriptor;
     }
 }  // namespace Horo::Runtime

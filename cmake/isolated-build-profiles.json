@@ -41,6 +41,7 @@
     "flag": "HORO_EDITOR_VIEWPORT_PRESENTATION_ONLY",
     "configure": "HoroEditorViewportPresentationBuild.cmake",
     "target": "HoroEditorViewportPresentationInternal",
+    "impact_owners": ["HoroEditorViewportPresentationInternal", "HoroEditorTerrainViewportCookControlsInternal"],
     "description": "Configure viewport tools and scene review presentation with offscreen tests"
   },
   {
@@ -128,6 +129,7 @@
     "flag": "HORO_EDITOR_DOCK_ONLY",
     "configure": "HoroEditorDockBuild.cmake",
     "target": "HoroEditorDock",
+    "impact_owners": ["HoroEditorAssetDropPolicyInternal"],
     "description": "Configure the Editor Dock panes and their offscreen tests"
   },
   {
@@ -135,7 +137,7 @@
     "flag": "HORO_EDITOR_WIDGETS_ONLY",
     "configure": "HoroEditorWidgetsBuild.cmake",
     "target": "HoroEditorWidgets",
-    "impact_owners": ["HoroEditorSequenceDocumentViewInternal", "HoroEditorThemeLiveReloadInternal"],
+    "impact_owners": ["HoroEditorSequenceDocumentViewInternal", "HoroEditorThemeLiveReloadInternal", "HoroEditorAccessibilityContrastViewInternal"],
     "description": "Configure only the editor widgets and their headless tests"
   },
   {
@@ -202,6 +204,7 @@
     "flag": "HORO_EDITOR_UI_CANVAS_ONLY",
     "configure": "HoroEditorUiCanvasBuild.cmake",
     "target": "HoroEditorUiCanvasPresentationInternal",
+    "impact_owners": ["HoroEditorViewportPlayCaptionsInternal"],
     "description": "Configure UI Canvas rendering and detached Inspector controls with offscreen tests"
   },
   {
@@ -263,6 +266,14 @@
     "description": "Configure only the backend-neutral XR runtime and tests"
   },
   {
+    "name": "editor-xr-simulator",
+    "flag": "HORO_EDITOR_XR_SIMULATOR_ONLY",
+    "configure": "HoroEditorXRSimulatorBuild.cmake",
+    "target": "HoroEditorXRSimulatorControlsViewInternal",
+    "impact_owners": ["HoroXRSimulator"],
+    "description": "Configure the headset-free XR simulator and its offscreen editor controls"
+  },
+  {
     "name": "ai-core",
     "flag": "HORO_AI_CORE_ONLY",
     "configure": "HoroAICoreBuild.cmake",
@@ -289,6 +300,13 @@
     "configure": "HoroAudioCoreBuild.cmake",
     "target": "HoroAudioCore",
     "description": "Configure only portable audio processing, commands, and tests"
+  },
+  {
+    "name": "editor-audio-preview",
+    "flag": "HORO_EDITOR_AUDIO_PREVIEW_ONLY",
+    "configure": "HoroEditorAudioPreviewBuild.cmake",
+    "target": "HoroEditorAudioPreview",
+    "description": "Build portable editor audio preview and test its frontend against Null audio"
   },
   {
     "name": "network-core",

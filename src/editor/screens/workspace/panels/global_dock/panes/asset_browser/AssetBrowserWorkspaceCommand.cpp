@@ -1,6 +1,7 @@
 #include "AssetBrowserWorkspaceCommand.h"
 
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/commands/WorkspaceAiAuthoringRequests.h"
 
 #include <utility>
 
@@ -92,19 +93,23 @@ namespace Horo::Editor {
             }
 
             EditorWorkspaceViewCommandData operator()(BlackboardCreationRequest &&request) const {
-                return {.command = Command::CreateBlackboardSchema, .newBlackboard = std::move(request)};
+                return {.command = Command::CreateBlackboardSchema,
+                        .ai = WorkspaceAiAuthoringRequests{.newBlackboard = std::move(request)}};
             }
 
             EditorWorkspaceViewCommandData operator()(StateMachineCreationRequest &&request) const {
-                return {.command = Command::CreateStateMachine, .newStateMachine = std::move(request)};
+                return {.command = Command::CreateStateMachine,
+                        .ai = WorkspaceAiAuthoringRequests{.newStateMachine = std::move(request)}};
             }
 
             EditorWorkspaceViewCommandData operator()(TaskDecisionCreationRequest &&request) const {
-                return {.command = Command::CreateTaskDecision, .newTaskDecision = std::move(request)};
+                return {.command = Command::CreateTaskDecision,
+                        .ai = WorkspaceAiAuthoringRequests{.newTaskDecision = std::move(request)}};
             }
 
             EditorWorkspaceViewCommandData operator()(EnvironmentQueryCreationRequest &&request) const {
-                return {.command = Command::CreateEnvironmentQuery, .newEnvironmentQuery = std::move(request)};
+                return {.command = Command::CreateEnvironmentQuery,
+                        .ai = WorkspaceAiAuthoringRequests{.newEnvironmentQuery = std::move(request)}};
             }
         };
     }  // namespace

@@ -465,6 +465,10 @@ namespace Horo::Prefab {
 ## Prefab Document Schema And Explicit Bounds
 
 `PrefabHardLimits` is the single code authority for immutable engine safety ceilings.
+Code that only needs those ceilings can include `Horo/Prefab/PrefabHardLimits.h`
+through `HoroEngine::Prefab`. `Horo/Prefab/PrefabLimits.h` continues to provide
+the ceilings and owns the declarations for project policy and expansion budgets.
+Clients that use those policy types should include `PrefabLimits.h` directly.
 `PrefabProjectPolicy` may lower the configurable subset, and
 `PrefabLimitProfile::Create` validates and owns that policy before an operation starts.
 No raw project setting is accepted by a Prefab operation.

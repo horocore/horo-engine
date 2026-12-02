@@ -4,6 +4,7 @@
 #include "Horo/Editor/EditorUiLayout.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "Horo/Foundation/DataBus.h"
+#include "editor/screens/workspace/panels/inspector/physics/editing/PhysicsInspectorFrame.h"
 #include "editor/screens/workspace/panels/inspector/physics/editing/PhysicsInspectorWidgets.h"
 #include "helpers/editor_ui/HeadlessImGuiFixture.h"
 
@@ -87,4 +88,31 @@ TEST_CASE("Physics fields stack wrapped labels over padded full-width controls",
     CHECK(scalar == 1.25F);
     CHECK(vector == Math::Vec3{1, 2, 3});
     CHECK(value == 42);
+}
+
+TEST_CASE("Physics frame allows Escape to discard a draft while the host action slot is occupied", "[editor][physics][inspector]") {
+    Tests::HeadlessEditorGuiFixture frame;
+    EngineDataBus engine;
+    EditorDataBus events;
+    Localization localization;
+    const ThemeContext theme{frame.Fonts()};
+    const EditorSettingsSnapshot settings{};
+    const EditorGuiContext context{engine, events, localization, theme, settings};
+    PhysicsInspectorDraft draft;
+    const auto draw = [&] {
+        frame.BeginFrame();
+        ImGui::SetNextWindowFocus();
+        ImGui::Begin("Physics action routing", nullptr, ImGuiWindowFlags_NoSavedSettings);
+        const auto action = DrawPhysicsInspectorFrame(draft, {}, false, context);
+        ImGui::End();
+        frame.EndFrame();
+        return action;
+    };
+
+    CHECK(draw() == PhysicsInspectorFrameAction::None);
+    draft.dirty = true;
+    CHECK(draw() == PhysicsInspectorFrameAction::None);
+    ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, true);
+    CHECK(draw() == PhysicsInspectorFrameAction::Cancel);
+    CHECK(draft.dirty);
 }

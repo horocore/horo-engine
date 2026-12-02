@@ -166,4 +166,19 @@ namespace Horo::Audio {
     using AudioAcousticSourceHandle = AudioHandle<AudioAcousticSourceHandleTag>;
     /** @brief Generation-safe listener identity for an acoustic query. */
     using AudioAcousticListenerHandle = AudioHandle<AudioAcousticListenerHandleTag>;
+
+    /** @brief Requested system default role, resolved only within the already selected backend. */
+    enum class AudioDefaultDeviceRole : std::uint8_t {
+        Console,
+        Multimedia,
+        Communications
+    };
+
+    /** @brief Complete ADR-062 callback identity; runtime generation is carried by device.owner. */
+    struct AudioDeviceEpoch final {
+        AudioDeviceId device;
+        std::uint64_t formatRevision{};
+        std::uint64_t callbackEpoch{};
+        bool operator==(const AudioDeviceEpoch &) const noexcept = default;
+    };
 }  // namespace Horo::Audio

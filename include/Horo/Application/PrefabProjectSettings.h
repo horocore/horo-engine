@@ -2,7 +2,7 @@
 /** @file PrefabProjectSettings.h
  * @brief Typed project prefab configuration projected through the canonical Foundation resolver.
  */
-#include "Horo/Assets/AssetSourceTypes.h"
+#include "Horo/Assets/AssetSourceIdentity.h"
 #include "Horo/Foundation/Configuration.h"
 #include "Horo/Prefab/PrefabLimits.h"
 

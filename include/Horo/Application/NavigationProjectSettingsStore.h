@@ -3,7 +3,7 @@
  * @brief Explicit host-owned per-file durable publication of navigation project policy.
  */
 #include "Horo/Application/NavigationProjectSettings.h"
-#include "Horo/Assets/AssetSourceTypes.h"
+#include "Horo/Assets/AssetSourceIdentity.h"
 #include "Horo/Foundation/Result.h"
 
 #include <filesystem>

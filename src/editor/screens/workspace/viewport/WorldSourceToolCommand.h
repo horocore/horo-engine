@@ -4,7 +4,7 @@
  * @brief Fenced world source authoring requests emitted by the viewport.
  */
 
-#include "Horo/Editor/WorldDocumentTypes.h"
+#include "Horo/Editor/WorldDocumentFence.h"
 #include "Horo/Math/WorldCoordinate64.h"
 #include "Horo/WorldStreaming/WorldStreamingIdentity.h"
 

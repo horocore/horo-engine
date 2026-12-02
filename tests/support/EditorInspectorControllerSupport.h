@@ -10,8 +10,10 @@
 #include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/extensions/InspectorExtensionEdit.h"
 
 #include <fstream>
+#include <memory>
 #include <string_view>
 #include <utility>
 
@@ -128,7 +130,7 @@ namespace Horo::Editor::Tests::InspectorControllerSupport {
         }
 
         /** @brief Captures current exact user intent; this is not an approval token and cannot bypass controller admission. */
-        InspectorExtensionEdit Request(std::int64_t value = INT64_MIN) const {
+        InspectorExtensionEdit Request(Gameplay::BehaviorFieldValue value = std::int64_t{INT64_MIN}) const {
             const auto &view = controller->ViewModel();
             return {provider.provider,
                     "fixture.inspector",
@@ -140,7 +142,7 @@ namespace Horo::Editor::Tests::InspectorControllerSupport {
                     view.selectionRevision,
                     {{object, attachment}},
                     "count",
-                    value};
+                    std::move(value)};
         }
 
         /** @brief Reads the actual authored integer from the live workspace projection. */
@@ -152,7 +154,7 @@ namespace Horo::Editor::Tests::InspectorControllerSupport {
         void Approve() {
             EditorWorkspaceViewCommandData command;
             command.command = EditorWorkspaceViewCommand::ApproveInspectorContribution;
-            command.inspectorEdit = Request();
+            command.inspectorEdit = std::make_shared<const InspectorExtensionEdit>(Request());
             Process(command);
         }
     };

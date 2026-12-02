@@ -1,3 +1,13 @@
+add_library(HoroEditorPrefabDocumentCommandsInternal INTERFACE)
+target_link_libraries(HoroEditorPrefabDocumentCommandsInternal INTERFACE
+    HoroEngine::AssetIdentity HoroEngine::WorkspaceCommandContracts HoroEngine::Prefab HoroEngine::FoundationCore)
+
+set(_horo_prefab_document_command_headers "${CMAKE_CURRENT_BINARY_DIR}/internal/prefab-document-commands")
+horo_forward_build_header("${CMAKE_CURRENT_LIST_DIR}/document/PrefabDocumentCommands.h"
+    "${_horo_prefab_document_command_headers}/editor/screens/workspace/prefab/document/PrefabDocumentCommands.h")
+target_include_directories(HoroEditorPrefabDocumentCommandsInternal
+    INTERFACE "$<BUILD_INTERFACE:${_horo_prefab_document_command_headers}>")
+
 add_library(HoroPrefabDocumentSessionInternal STATIC
     editor/screens/workspace/prefab/document/PrefabDocumentSession.cpp
     editor/screens/workspace/prefab/document/PrefabDocumentPersistence.cpp
@@ -5,7 +15,8 @@ add_library(HoroPrefabDocumentSessionInternal STATIC
     editor/screens/workspace/prefab/document/PrefabDocumentLayers.cpp)
 target_compile_features(HoroPrefabDocumentSessionInternal PUBLIC cxx_std_20)
 target_link_libraries(HoroPrefabDocumentSessionInternal
-    PUBLIC HoroEditorPlaySceneCompositionInternal HoroEngine::AssetSourcePublication HoroEngine::EditorDocumentRecovery
+    PUBLIC HoroEditorPrefabDocumentCommandsInternal HoroEditorPlaySceneCompositionInternal
+        HoroEngine::AssetSourcePublication HoroEngine::EditorDocumentRecovery
         HoroEngine::EditorSemanticHistory HoroEngine::PrefabAuthoring HoroEditorPrefabReviewContractsInternal HoroEngine::RuntimeScene
     PRIVATE HoroEditorPlaySceneHostInternal HoroEngine::EditorSourceDocuments HoroEngine::WorkspaceCommandContracts
         HoroEngine::ProjectMutationGuard HoroEngine::PrefabSceneExpansion HoroEngine::SceneRuntimeConversion)

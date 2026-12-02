@@ -99,8 +99,8 @@ namespace Horo::Editor {
             return;
         }
         const std::array roots{snapshot.source->Data().assetId};
-        if (auto captured = m_prefabSourceCapture
-                                ? m_prefabSourceCapture(m_assetRegistry, roots, limits.Value(), m_prefabCancellation.Token())
+        if (auto captured = m_prefabHierarchy->sourceCapture
+                                ? m_prefabHierarchy->sourceCapture(m_assetRegistry, roots, limits.Value(), m_prefabCancellation.Token())
                                 : Result<PreparedPrefabHierarchySources>::Failure(MakeError(Prefab::PrefabErrors::DependencyUnavailable));
             captured.HasError())
             m_viewModel->prefabDocumentError = captured.ErrorValue();

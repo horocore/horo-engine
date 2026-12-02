@@ -2,6 +2,7 @@
 
 /** @file PrefabReviewState.h @brief Display state and typed outcomes for Prefab review. */
 #include "Horo/Foundation/Result.h"
+#include "PrefabApplyRecoveryState.h"
 
 #include <cstdint>
 #include <optional>
@@ -9,12 +10,6 @@
 #include <vector>
 
 namespace Horo::Editor {
-    /** @brief The explicit resolution allowed by the reviewed durable boundary. */
-    enum class PrefabApplyRecoveryAction : std::uint8_t { RestoreOriginals, KeepPublished };
-
-    /** @brief Workspace presentation of the paired authoring recovery route. */
-    enum class PrefabApplyRecoveryNotice : std::uint8_t { None, Reopen, Invalid, Blocked, Failed };
-
     /** @brief Stable source-local difference between a retained draft and one disk revision. */
     enum class PrefabExternalChange : std::uint8_t { DraftOnly, DiskOnly, Modified };
 

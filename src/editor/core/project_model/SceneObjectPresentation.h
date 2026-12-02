@@ -4,10 +4,13 @@
 
 #include "Horo/Gameplay/BehaviorComponent.h"
 #include "Horo/Math/SceneMath.h"
+#include "Horo/Runtime/Scene/AudioSceneComponents.h"
+#include "Horo/Runtime/Scene/CameraComponent.h"
 #include "Horo/Runtime/Scene/CharacterSceneComponents.h"
+#include "Horo/Runtime/Scene/LightComponent.h"
 #include "Horo/Runtime/Scene/NavigationSceneComponents.h"
 #include "Horo/Runtime/Scene/PhysicsSceneComponents.h"
-#include "Horo/Runtime/Scene/SceneComponents.h"
+#include "Horo/Runtime/Scene/TriggerVolumeComponent.h"
 #include "Horo/Scene/SceneObjectEditorState.h"
 #include "Horo/Scene/SceneObjectId.h"
 

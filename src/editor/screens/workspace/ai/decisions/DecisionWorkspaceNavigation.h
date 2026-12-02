@@ -4,7 +4,7 @@
 
 #include "DecisionGraphDocumentFence.h"
 #include "Horo/AI/AIIdentity.h"
-#include "Horo/AI/DecisionIdentity.h"
+#include "Horo/AI/DecisionIdentityValues.h"
 #include "Horo/Runtime/Scene/EntityIdentity.h"
 #include "Horo/Runtime/Scene/SceneIdentity.h"
 

@@ -3,6 +3,7 @@
 #include "Horo/Editor/PartitionedWorldSnapshot.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/world/WorldWorkspacePresentation.h"
 #include "editor/screens/workspace/docking/DefaultWorkspacePanelFactories.h"
 #include "editor/screens/workspace/world/WorldLayerOutliner.h"
 
@@ -70,9 +71,14 @@ namespace Horo::Editor {
         using enum WorldLayerAction;
         if (intent.action == None)
             return;
-        command.command =
-            intent.action == Create ? EditorWorkspaceViewCommand::OpenCreateWorldLayer : EditorWorkspaceViewCommand::WorldLayerAuthoring;
-        command.worldLayerIntent = std::move(intent);
+        if (intent.action == Create) {
+            command.worldDocumentFence = intent.expected;
+            command.worldLayerIntent.reset();
+            command.command = EditorWorkspaceViewCommand::OpenCreateWorldLayer;
+            return;
+        }
+        command.worldLayerIntent = std::make_shared<const WorldLayerIntent>(std::move(intent));
+        command.command = EditorWorkspaceViewCommand::WorldLayerAuthoring;
     }
 
     /** @copydoc CreateWorldCompositionPanel */
@@ -93,7 +99,8 @@ namespace Horo::Editor {
     /** @copydoc WorldCompositionTab::DrawPanel */
     void WorldCompositionTab::DrawPanel(const ImVec2 &, const ImVec2 &, const EditorWorkspaceViewModel &vm,
                                         EditorWorkspaceViewCommandData &command, const EditorGuiContext &context) {
-        const auto &source = vm.worldDocument;
+        const auto &world = vm.World();
+        const auto &source = world.document;
         std::optional<WorldLayerOutlinerFrame> document;
         if (source) {
             document.emplace(WorldLayerOutlinerFrame{
@@ -107,17 +114,17 @@ namespace Horo::Editor {
         }
         const WorldCompositionFrame frame{
             .document = document ? &*document : nullptr,
-            .browserQuery = vm.worldBrowserQuery,
-            .browser = source && vm.worldBrowser && vm.worldBrowser->source == source ? &*vm.worldBrowser : nullptr,
-            .documentSource = vm.worldDocumentSource,
-            .documentError = vm.worldDocumentError ? &*vm.worldDocumentError : nullptr,
-            .layerFailed = vm.worldLayerFailure.has_value(),
-            .streamingIndexPath = vm.worldStreamingIndexPath,
-            .streamingMountError = vm.worldStreamingMountError ? &*vm.worldStreamingMountError : nullptr,
-            .streamingPreparing = vm.worldStreamingPreparing,
-            .bakeAvailable = vm.worldBakeAvailable,
-            .bakeOperation = vm.worldBakeOperation,
-            .bakeCurrent = vm.worldBakeCurrent,
+            .browserQuery = world.browserQuery,
+            .browser = source && world.browser && world.browser->source == source ? &*world.browser : nullptr,
+            .documentSource = world.documentSource,
+            .documentError = world.documentError ? &*world.documentError : nullptr,
+            .layerFailed = world.layerFailure.has_value(),
+            .streamingIndexPath = world.streamingIndexPath,
+            .streamingMountError = world.streamingMountError ? &*world.streamingMountError : nullptr,
+            .streamingPreparing = world.streamingPreparing,
+            .bakeAvailable = world.bakeAvailable,
+            .bakeOperation = world.bakeOperation,
+            .bakeCurrent = world.bakeCurrent,
         };
         const bool commandPending = command.command != EditorWorkspaceViewCommand::None;
         std::visit(WorkspaceRequestWriter{command}, view_.Draw(frame, commandPending, context));

@@ -1,5 +1,7 @@
 include_guard(GLOBAL)
 
+include("${CMAKE_CURRENT_LIST_DIR}/HoroTargetBoundaries.cmake")
+
 function(horo_render_extension_sdk_provenance source_root package_root)
     foreach(artifact IN ITEMS CompatibilityMatrix.json MigrationGuide.md)
         configure_file(
@@ -107,6 +109,7 @@ function(horo_configure_extension_sdk)
 
     foreach(header IN LISTS headers)
         configure_file("${PROJECT_SOURCE_DIR}/${header}" "${package_root}/${header}" COPYONLY)
+        horo_record_build_header_provenance("${PROJECT_SOURCE_DIR}/${header}" "${package_root}/${header}" copy)
     endforeach()
     configure_file(
         "${PROJECT_SOURCE_DIR}/LICENSE"

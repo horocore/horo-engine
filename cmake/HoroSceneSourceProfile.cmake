@@ -5,7 +5,7 @@ set(horo_scene_source_fragments
     scene/source/PrefabComponentProjectionTargets.cmake)
 set(horo_scene_source_dependencies
     HoroSceneSourceModel HoroSceneSourceFilesInternal HoroSceneIdentity HoroSceneAuthoring HoroSceneComponentValues HoroSceneCameraContract
-    HoroSceneColliderShapeContract HoroScenePrimitiveCatalog
+    HoroSceneColliderShapeContract HoroScenePrimitiveValues HoroScenePrimitiveCatalog
     HoroPrefab HoroPrefabAuthoring HoroPrefabOverrideModel HoroPrefabOverrides HoroPrefabOverrideInternal
     HoroProjectVersion HoroGameplayAuthoringModel HoroGameplayTypeIdentity HoroAnimationApi HoroAISceneModel
     HoroNavigationAuthoringModel HoroPhysicsModel HoroPhysicsAuthoring HoroAudioSceneModel HoroUiSceneContracts

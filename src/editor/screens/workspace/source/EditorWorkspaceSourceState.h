@@ -9,6 +9,7 @@
 #include "Horo/Editor/SourceEditingTypes.h"
 #include "Horo/Editor/SourceLanguageRequestKind.h"
 #include "Horo/Editor/SourceSaveResult.h"
+#include "Horo/Extensions/ScriptCapabilityContext.h"
 #include "Horo/Foundation/OperationId.h"
 #include "editor/language/ClangdProvider.h"
 #include "editor/language/HoroScriptSyntax.h"

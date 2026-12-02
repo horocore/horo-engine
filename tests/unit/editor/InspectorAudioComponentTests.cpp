@@ -37,12 +37,14 @@ namespace {
         const auto action = session.ApplyAudioSourceEdit({.committed = true}, object, true);
         const auto *updated = std::get_if<InspectorActions::UpdateAudioSource>(&action);
         REQUIRE(updated != nullptr);
+        REQUIRE(updated->value);
         CHECK(updated->object == object.id);
-        CHECK(updated->value == source);
+        CHECK(*updated->value == source);
         CHECK(object.components.audioSource == Runtime::AudioSourceComponent{});
         CHECK(std::holds_alternative<std::monostate>(session.ApplyAudioSourceEdit({.committed = true}, object, false)));
         static_cast<void>(session.ApplyAudioSourceEdit({.cancelRequested = true}, object, true));
         CHECK(session.Draft().audioSource == object.components.audioSource);
+        CHECK(updated->value->playback.gain == 0.25F);
     }
 
     TEST_CASE("Inspector listener draft validates cancellation and emits only typed listener commands", "[editor][audio][inspector]") {
@@ -53,12 +55,14 @@ namespace {
         const auto action = session.ApplyAudioListenerEdit({.committed = true}, object, true);
         const auto *updated = std::get_if<InspectorActions::UpdateAudioListener>(&action);
         REQUIRE(updated != nullptr);
+        REQUIRE(updated->value);
         CHECK(updated->object == object.id);
-        CHECK(updated->value == session.Draft().audioListener);
+        CHECK(*updated->value == *session.Draft().audioListener);
         session.Draft().audioListener->weight = std::numeric_limits<float>::quiet_NaN();
         CHECK_FALSE(session.IsAudioListenerValid());
         CHECK(std::holds_alternative<std::monostate>(session.ApplyAudioListenerEdit({.committed = true}, object, true)));
         static_cast<void>(session.ApplyAudioListenerEdit({.cancelRequested = true}, object, true));
         CHECK(session.Draft().audioListener == object.components.audioListener);
+        CHECK(updated->value->weight == 0.125F);
     }
 }  // namespace

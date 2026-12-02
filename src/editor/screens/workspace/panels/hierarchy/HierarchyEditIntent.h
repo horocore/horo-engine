@@ -2,7 +2,7 @@
 
 /** @file HierarchyEditIntent.h @brief Scene editing intents emitted by the Hierarchy session. */
 
-#include "Horo/Runtime/Scene/PrimitiveCatalog.h"
+#include "Horo/Runtime/Scene/PrimitiveId.h"
 #include "Horo/Scene/SceneObjectEditorState.h"
 #include "Horo/Scene/SceneObjectId.h"
 #include "editor/core/prefab/hierarchy/PrefabHierarchyCommand.h"

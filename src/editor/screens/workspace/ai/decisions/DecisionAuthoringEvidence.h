@@ -2,7 +2,7 @@
 
 /** @file DecisionAuthoringEvidence.h @brief Detached selection and saved-subtree evidence carried by Decision views and edits. */
 
-#include "Horo/AI/DecisionIdentity.h"
+#include "Horo/AI/DecisionIdentityValues.h"
 #include "Horo/Assets/AssetId.h"
 #include "Horo/Foundation/Sha256.h"
 

@@ -10,7 +10,7 @@ target_link_libraries(HoroSceneSourceModel INTERFACE
         HoroEngine::AISceneModel
         HoroEngine::Prefab
         HoroEngine::SceneAuthoring
-        HoroEngine::ScenePrimitiveCatalog
+        HoroEngine::ScenePrimitiveValues
 )
 
 add_library(HoroSceneSourceFilesInternal STATIC "${CMAKE_CURRENT_LIST_DIR}/SceneSourceFiles.cpp")
@@ -43,7 +43,7 @@ target_compile_features(HoroSceneSource PUBLIC cxx_std_20)
 target_link_libraries(HoroSceneSource
         PUBLIC HoroEngine::SceneSourceModel
         PRIVATE HoroSceneSourceFilesInternal HoroFoundationJsonInternal nlohmann_json::nlohmann_json
-            HoroJsonEncodingInternal HoroEngine::PrefabAuthoring
+            HoroJsonEncodingInternal HoroEngine::PrefabAuthoring HoroEngine::ScenePrimitiveCatalog
 )
 target_include_directories(HoroSceneSource PRIVATE
         $<TARGET_PROPERTY:HoroPhysicsReferenceValidationInternal,INTERFACE_INCLUDE_DIRECTORIES>)

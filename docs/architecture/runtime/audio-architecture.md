@@ -258,6 +258,11 @@ carry bounded owner/slot/generation context; callers branch only on the stable
 descriptor code. Native device identifiers never enter these public values;
 `AudioDeviceId` is a generation-scoped Horo handle.
 
+`AudioIdentity.h` supplies the exact callback epoch and default output role
+to the editor preview switch command in `AudioComponentPreviewOutputSwitch.h`.
+Device discovery resolves the role in the selected backend's catalog.
+Device timing validates the epoch in observed callback facts.
+
 ## Internal Processing Format
 
 [ADR-063](../../adr/063-audio-sample-format-and-channel-layout.md) is the single

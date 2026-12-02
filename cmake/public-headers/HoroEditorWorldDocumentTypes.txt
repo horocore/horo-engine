@@ -1,3 +1,6 @@
 Horo/Editor/PartitionedWorldDocument.h
+Horo/Editor/WorldBrowserQuery.h
+Horo/Editor/WorldDocumentFence.h
 Horo/Editor/WorldDocumentTypes.h
 Horo/Editor/WorldSourceEdit.h
+Horo/Editor/WorldViewportBinding.h

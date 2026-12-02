@@ -1083,7 +1083,8 @@ TEST_CASE("Registered Query settings use shared history and tracked source publi
         REQUIRE(replacement.HasValue());
         project.WriteAsset(replacement.Value());
         controller.ProcessCommand({.command = EditorWorkspaceViewCommand::EditEnvironmentQuery,
-                                   .environmentQueryEdit = EnvironmentQueryEditRequest{{instance, revision - 1}, ReloadExternal}});
+                                   .ai = WorkspaceAiAuthoringRequests{
+                                       .environmentQueryEdit = EnvironmentQueryEditRequest{{instance, revision - 1}, ReloadExternal}}});
         CHECK(document.query == draft);
         issue(ReloadExternal);
         CHECK(document.revision == revision + 1);
@@ -1439,7 +1440,7 @@ TEST_CASE("Environment Query New creates the first registered source from explic
         const auto original = document.query;
         using enum EnvironmentQueryEditAction;
         auto apply = MakeEnvironmentQueryEditCommand(document, Apply);
-        apply.environmentQueryEdit->perception = BuiltinPerceptionQuerySettings{QueryPerceptionMatch::CurrentlySensed, 3};
+        apply.ai.Values()->environmentQueryEdit->perception = BuiltinPerceptionQuerySettings{QueryPerceptionMatch::CurrentlySensed, 3};
         controller.ProcessCommand(apply);
         REQUIRE_FALSE(document.diagnostic);
         CHECK(document.dirty);

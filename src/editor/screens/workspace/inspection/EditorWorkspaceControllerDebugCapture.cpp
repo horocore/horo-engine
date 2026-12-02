@@ -7,6 +7,7 @@
 #include "editor/project_model/EditorViewportModel.h"
 #include "editor/gameplay/EditorPlaySessionController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/panels/viewport/ViewportSceneReview.h"
 
 #include <algorithm>
 #include <utility>
@@ -129,7 +130,7 @@ namespace Horo::Editor {
         if (m_playSession->State() != EditorPlaySessionState::Idle || m_cameraPreview || m_activeTerrainDocument)
             return std::nullopt;
         // A spatial review shares the rendered viewport with committed geometry.
-        if (m_viewModel->agentSceneReview && m_viewModel->agentSceneReview->hasSpatialPreview)
+        if (const auto *review = m_viewModel->SceneReview(); review && review->hasSpatialPreview)
             return std::nullopt;
         const auto scene = InspectSceneRevision();
         const auto active = m_runtimeScene.ActiveScene();

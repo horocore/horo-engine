@@ -1,4 +1,5 @@
 include_guard(GLOBAL)
+include("${CMAKE_CURRENT_LIST_DIR}/HoroHeaderPreparation.cmake")
 
 # Configuration tracks membership. The build hashes content only for consumers
 # of the runtime signature, without regenerating unrelated targets.
@@ -25,6 +26,7 @@ function(horo_add_script_module_binding_identity directory)
     list(JOIN inputs "\n" input_manifest)
     set(manifest "${directory}/binding-inputs.txt")
     set(header "${directory}/ScriptModuleBindingIdentity.h")
+    horo_register_preparable_header("${header}" stable)
     set(writer "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/WriteHoroScriptModuleBindingIdentity.cmake")
     file(CONFIGURE OUTPUT "${manifest}" CONTENT "@input_manifest@\n" @ONLY)
     add_custom_command(OUTPUT "${header}"

@@ -1,6 +1,8 @@
 #include "../../EditorWorkspaceController.h"
+#include "../assets/TerrainAssetCreation.h"
 #include "Horo/Assets/AssetRegistry.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "EditorWorkspaceTerrainAuthoringState.h"
 #include "../document/TerrainDocumentHost.h"
 #include "../TerrainToolSelection.h"
 
@@ -91,7 +93,7 @@ namespace Horo::Editor {
         // Allocate the receipt and fallback failure before native publication; retained native outcomes never depend on a later allocation.
         auto retained = std::make_shared<Outcome>(Outcome{{}, request.destination, {}, {}});
         auto postPublicationFailure = MakeError(TerrainEditErrors::LimitExceeded);
-        auto created = (*m_terrainAssetFactory)(request);
+        auto created = (*m_terrainAuthoring->assetFactory)(request);
         if (created.HasError())
             return Return::Failure(created.ErrorValue());
         static_assert(std::is_nothrow_move_assignable_v<Outcome>);

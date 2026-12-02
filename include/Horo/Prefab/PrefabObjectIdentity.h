@@ -8,7 +8,7 @@
 #include "Horo/Assets/AssetId.h"
 #include "Horo/Foundation/StrongId.h"
 #include "Horo/Prefab/PrefabErrors.h"
-#include "Horo/Prefab/PrefabLimits.h"
+#include "Horo/Prefab/PrefabHardLimits.h"
 
 #include <array>
 #include <compare>

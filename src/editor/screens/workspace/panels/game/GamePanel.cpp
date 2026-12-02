@@ -7,9 +7,11 @@
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/core/workspace/WorkspaceDockLayoutState.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/gameplay/PlayWorkspaceInspection.h"
 #include "editor/screens/workspace/panels/input_mapping/InputMappingIdentity.h"
 
 #include <imgui.h>
+#include <memory>
 #include <optional>
 #include <string>
 #include <variant>
@@ -64,7 +66,7 @@ namespace Horo::Editor {
 
             void operator()(const EditorPlayDecisionDebugCommand &action) const {
                 command.command = EditorWorkspaceViewCommand::ControlPlayDecision;
-                command.playDecisionDebugCommand = action;
+                command.playDecisionDebugCommand = std::make_shared<const EditorPlayDecisionDebugCommand>(action);
             }
 
             void operator()(GameDecisionProblemAction action) const {
@@ -109,18 +111,19 @@ namespace Horo::Editor {
     void GamePanel::DrawPanel(const ImVec2 &, const ImVec2 &size, const EditorWorkspaceViewModel &viewModel,
                               EditorWorkspaceViewCommandData &command, const EditorGuiContext &context) {
         const auto inputMappingDock = PausedInputMappingDock(viewModel);
-        const auto *problem = viewModel.playDecisionProblem ? &*viewModel.playDecisionProblem : nullptr;
+        const auto &inspection = viewModel.PlayInspection();
+        const auto *problem = inspection.decisionProblem ? &*inspection.decisionProblem : nullptr;
         const GamePanelFrame frame{
             .state = viewModel.playState,
             .source = viewModel.playViewSource,
             .simulatorAvailable = viewModel.simulatorPreviewAvailable,
             .playError = viewModel.playError,
             .decisionProblem = problem ? std::optional{GameDecisionProblemView{.problem = *problem,
-                                                                               .graphUnavailable = viewModel.playDecisionGraphUnavailable,
-                                                                               .objectAvailable = viewModel.playDecisionObjectAvailable}}
+                                                                               .graphUnavailable = inspection.decisionGraphUnavailable,
+                                                                               .objectAvailable = inspection.decisionObjectAvailable}}
                                        : std::nullopt,
-            .agentHistory = viewModel.playAgentInspection,
-            .debug = viewModel.playDecisionDebug ? &*viewModel.playDecisionDebug : nullptr,
+            .agentHistory = inspection.agents,
+            .debug = inspection.decisionDebug ? &*inspection.decisionDebug : nullptr,
             .inputMappingLabel = inputMappingDock ? &kInputMappingTextScope.Text(context.localization, "title") : nullptr,
             .canRequestDecisionAction = command.command == EditorWorkspaceViewCommand::None,
         };

@@ -27,10 +27,12 @@ The gameplay SDK exports these targets.
 publication attempts and durable replacement. Settings, conversation history
 and development shader capture can link it directly. The asset pipeline also
 publishes this target to existing consumers, including gameplay SDK users.
-Read-only projections and declarations that carry source identities, captures
-or publication receipts include `Horo/Assets/AssetSourceTypes.h` and can link
-`HoroEngine::AssetSourceTypes` independently. Code that
-opens, locks or publishes a source includes `Horo/Assets/AssetSourcePublication.h`.
+Read-only projections that carry only a source identity include
+`Horo/Assets/AssetSourceIdentity.h`. Bounded captures and publication receipts
+use `Horo/Assets/AssetSourceTypes.h`, which also provides the identity for
+existing consumers. Both headers belong to `HoroEngine::AssetSourceTypes` and
+use the portable Foundation core. Code that opens, locks or publishes a source
+includes `Horo/Assets/AssetSourcePublication.h` and links its owning target.
 
 Animation assets follow the generic identity, orchestration, cache, publication,
 and byte-provider authority here. Animation-specific source selection, schemas,

@@ -1,4 +1,5 @@
 #include "../docking/WorkspacePathText.h"
+#include "editor/screens/workspace/world/WorldWorkspacePresentation.h"
 #include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "Horo/Editor/PartitionedWorldWorkspace.h"
@@ -52,7 +53,7 @@ namespace Horo::Editor {
             if (dependencies.worldBake.dependencies)
                 bake.project.dependencySource = *dependencies.worldBake.dependencies;
         }
-        m_viewModel->worldBakeAvailable = bake.application.has_value();
+        m_viewModel->World().bakeAvailable = bake.application.has_value();
     }
 
     /** @copydoc EditorWorkspaceController::SetWorldBakeProject */
@@ -119,7 +120,7 @@ namespace Horo::Editor {
         if (m_localization)
             request.title = m_localization->Get("editor", mode == Application::WorldBakeMode::Bake ? "workspace.world.bake"
                                                                                                    : "workspace.world.validate");
-        request.sources = CapturePageSources(*current.Value(), registry, ProjectRoot(), m_viewModel->worldDocumentSource);
+        request.sources = CapturePageSources(*current.Value(), registry, ProjectRoot(), m_viewModel->World().documentSource);
         const auto accepted = bake.application->Submit(std::move(request));
         UpdateWorldBake();
         return accepted;
@@ -139,15 +140,15 @@ namespace Horo::Editor {
         project.registryRevision = (m_mutableAssetRegistry ? m_mutableAssetRegistry->Snapshot() : m_assetRegistry).Revision().value;
         const auto lease = current.HasValue() ? current.Value() : PartitionedWorldSnapshotLease{};
         bake.application->Pump(lease, project);
-        m_viewModel->worldBakeOperation = bake.application->ActiveOperation();
+        m_viewModel->World().bakeOperation = bake.application->ActiveOperation();
         const auto output = bake.application->Published();
-        m_viewModel->worldBakeCurrent = output && lease && output->document == lease->fence && output->project == project;
+        m_viewModel->World().bakeCurrent = output && lease && output->document == lease->fence && output->project == project;
     }
 
     /** @copydoc EditorWorkspaceController::RequestWorldBakeCancellation */
     Result<void> EditorWorkspaceController::RequestWorldBakeCancellation(const std::optional<OperationId> expected) {
         auto *const operations = m_worldBake->operations;
-        if (!operations || !expected.has_value() || expected != m_viewModel->worldBakeOperation)
+        if (!operations || !expected.has_value() || expected != m_viewModel->World().bakeOperation)
             return Result<void>::Failure(MakeError(Application::WorldBakeErrors::Stale));
         if (!operations->RequestCancel(*expected))
             return Result<void>::Failure(MakeError(Application::WorldBakeErrors::Stale));
@@ -159,18 +160,18 @@ namespace Horo::Editor {
         using enum EditorWorkspaceViewCommand;
         if (command.command == CancelWorldBake) {
             if (auto cancelled = RequestWorldBakeCancellation(command.worldBakeOperation); cancelled.HasError())
-                m_viewModel->worldDocumentError = cancelled.ErrorValue();
+                m_viewModel->World().documentError = cancelled.ErrorValue();
             return true;
         }
         if (command.command != BakeWorldCells && command.command != ValidateWorldCells)
             return false;
         if (!command.worldDocumentFence) {
-            m_viewModel->worldDocumentError = MakeError(WorldDocumentErrors::Invalid);
+            m_viewModel->World().documentError = MakeError(WorldDocumentErrors::Invalid);
             return true;
         }
         const auto mode = command.command == BakeWorldCells ? Application::WorldBakeMode::Bake : Application::WorldBakeMode::Validate;
         const auto accepted = StartWorldBake(mode, *command.worldDocumentFence);
-        m_viewModel->worldDocumentError = accepted.HasError() ? std::optional{accepted.ErrorValue()} : std::nullopt;
+        m_viewModel->World().documentError = accepted.HasError() ? std::optional{accepted.ErrorValue()} : std::nullopt;
         return true;
     }
 }  // namespace Horo::Editor

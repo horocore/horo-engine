@@ -5,7 +5,7 @@
  */
 
 #include "Horo/Assets/AssetId.h"
-#include "Horo/Assets/AssetSourceTypes.h"
+#include "Horo/Assets/AssetSourceIdentity.h"
 #include "Horo/Editor/EditorSurfaceIdentity.h"
 #include "Horo/Editor/PCGDocumentSessionId.h"
 #include "Horo/Foundation/CancellationToken.h"

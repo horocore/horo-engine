@@ -17,5 +17,5 @@ target_compile_features(HoroRuntimeSceneDefinition PUBLIC cxx_std_20)
 target_link_libraries(HoroRuntimeSceneDefinition
         PUBLIC HoroEngine::Foundation HoroEngine::AnimationApi HoroEngine::AssetCatalog
                 HoroEngine::AISceneModel HoroEngine::GameplayAuthoringModel HoroEngine::PhysicsModel
-                HoroEngine::SceneAuthoring HoroEngine::SceneIdentity HoroEngine::SceneTriggerBinding HoroEngine::ScenePrimitiveCatalog
+                HoroEngine::SceneAuthoring HoroEngine::SceneIdentity HoroEngine::SceneTriggerBinding HoroEngine::ScenePrimitiveValues
         PRIVATE HoroEngine::AudioSceneModel HoroRuntimeSceneErrorsInternal)

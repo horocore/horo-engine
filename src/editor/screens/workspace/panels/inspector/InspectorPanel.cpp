@@ -13,9 +13,11 @@
 #include "editor/core/project_model/SceneObjectPresentation.h"
 #include "contributions/InspectorContributionView.h"
 #include "add_component/AddComponentMenu.h"
+#include "component_fields/InspectorBehaviorCard.h"
 #include "component_fields/InspectorComponentWidgets.h"
 #include "editor/screens/workspace/docking/DefaultWorkspacePanelFactories.h"
 #include "editor/screens/workspace/panels/inspector/InspectorPanelInternal.h"
+#include "editor/screens/workspace/project_settings/WorkspaceAudioPreviewPresentation.h"
 #include "navigation/NavigationInspectorView.h"
 
 #include <algorithm>
@@ -80,18 +82,18 @@ namespace Horo::Editor {
                 return {.command = Command::CancelLightComponentPreview, .objectPayload = action.object};
             }
 
-            EditorWorkspaceViewCommandData operator()(const InspectorActions::UpdateCamera &action) const {
-                return {.command = Command::UpdateCameraComponent, .objectPayload = action.object, .cameraPayload = action.value};
+            EditorWorkspaceViewCommandData operator()(InspectorActions::UpdateCamera &&action) const {
+                return {.command = Command::UpdateCameraComponent, .objectPayload = action.object, .cameraPayload = std::move(action.value)};
             }
 
             EditorWorkspaceViewCommandData operator()(const InspectorActions::UpdateLight &action) const {
                 return {.command = Command::UpdateLightComponent, .objectPayload = action.object, .lightPayload = action.value};
             }
 
-            EditorWorkspaceViewCommandData operator()(const InspectorActions::UpdateTriggerVolume &action) const {
+            EditorWorkspaceViewCommandData operator()(InspectorActions::UpdateTriggerVolume &&action) const {
                 return {.command = Command::UpdateTriggerVolumeComponent,
                         .objectPayload = action.object,
-                        .triggerVolumePayload = action.value};
+                        .triggerVolumePayload = std::move(action.value)};
             }
 
             EditorWorkspaceViewCommandData operator()(InspectorActions::UpdateAudioSource &&action) const {
@@ -100,14 +102,16 @@ namespace Horo::Editor {
                         .audioSourcePayload = std::move(action.value)};
             }
 
-            EditorWorkspaceViewCommandData operator()(const InspectorActions::UpdateAudioListener &action) const {
+            EditorWorkspaceViewCommandData operator()(InspectorActions::UpdateAudioListener &&action) const {
                 return {.command = Command::UpdateAudioListenerComponent,
                         .objectPayload = action.object,
-                        .audioListenerPayload = action.value};
+                        .audioListenerPayload = std::move(action.value)};
             }
 
-            EditorWorkspaceViewCommandData operator()(const InspectorActions::UpdateCharacter &action) const {
-                return {.command = Command::UpdateCharacterComponent, .objectPayload = action.object, .characterPayload = action.value};
+            EditorWorkspaceViewCommandData operator()(InspectorActions::UpdateCharacter &&action) const {
+                return {.command = Command::UpdateCharacterComponent,
+                        .objectPayload = action.object,
+                        .characterPayload = std::move(action.value)};
             }
         };
 
@@ -404,12 +408,13 @@ namespace Horo::Editor {
             .canStart = canSubmit && cleanDraft && object.components.audioSource->enabled && m_editSession.IsAudioSourceValid(),
             .canStop = canSubmit,
         };
-        if (!model.audioPreviewAvailable)
+        const auto &audio = model.AudioPreview();
+        if (!audio.available)
             preview.failure = &context.localization.Get("editor", "workspace.inspector.audio.provider_missing");
-        else if (model.audioPreviewFailure)
-            preview.failure = &context.localization.Get("editor", PreviewFailureMessage(*model.audioPreviewFailure));
-        else if (model.audioPreview && model.audioPreview->output)
-            preview.progress = &context.localization.Get("editor", PreviewPhaseMessage(model.audioPreview->output->phase));
+        else if (audio.failure)
+            preview.failure = &context.localization.Get("editor", PreviewFailureMessage(*audio.failure));
+        else if (audio.snapshot && audio.snapshot->output)
+            preview.progress = &context.localization.Get("editor", PreviewPhaseMessage(audio.snapshot->output->phase));
 
         switch (Widgets::DrawAudioPreview(preview, context)) {
             case Widgets::AudioPreviewAction::Start:
@@ -488,15 +493,6 @@ namespace Horo::Editor {
         }
     }
 
-    /** @copydoc InspectorPanelDetail::DrawBehaviorField */
-    bool InspectorPanelDetail::DrawBehaviorField(Gameplay::BehaviorField &field, const std::span<const char *const, 2> enabledEntries,
-                                                 const EditorGuiContext &context) {
-        ImGui::PushID(field.name.c_str());
-        const bool fieldCommitted = std::visit(BehaviorFieldVisitor{field, enabledEntries, context}, field.value);
-        ImGui::PopID();
-        return fieldCommitted;
-    }
-
     void InspectorPanel::DrawBehaviors(const SceneObject &object, const EditorWorkspaceViewModel &viewModel,
                                        EditorWorkspaceViewCommandData &command, const EditorGuiContext &context) const {
         const std::array<const char *, 2> enabledEntries{
@@ -521,9 +517,9 @@ namespace Horo::Editor {
                 continue;
             }
             if (result.committed && command.command == None) {
+                command.behaviorPayload = std::make_shared<const Gameplay::BehaviorComponent>(std::move(result.edited));
                 command.command = UpdateBehaviorOnObject;
                 command.objectPayload = object.id;
-                command.behaviorPayload = std::move(result.edited);
             }
             if (m_contributions)
                 m_contributions->Draw(attached.instanceId, command, context);

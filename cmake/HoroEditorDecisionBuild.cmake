@@ -26,6 +26,7 @@ horo_add_isolated_sources(
     editor/screens/workspace/ai/decisions/graph/Targets.cmake
     editor/screens/workspace/ai/decisions/graph/CanvasTargets.cmake
     editor/screens/workspace/ai/decisions/panels/AuthoringViewTargets.cmake
+    editor/screens/workspace/ai/decisions/HistoryTargets.cmake
     editor/screens/workspace/ai/decisions/JournalTargets.cmake
     ${decision_test_sources})
 
@@ -38,6 +39,9 @@ set(ai_authoring_view_dependencies
     HoroEditorControlMetadataInternal HoroEditorGuiLiveApi HoroInputPresentation HoroUiAccessibilityTypes
     HoroFoundationJsonInternal HoroThirdPartyImGui nlohmann_json)
 horo_verify_isolated_links(HoroEditorDecisionGraphModelInternal ${decision_model_dependencies})
+horo_verify_isolated_links(HoroEditorDecisionGraphHistoryInternal
+    HoroWorkspaceCommandContracts HoroEditorSemanticHistory HoroDecisionCookErrors
+    HoroAssetSourcePublication HoroAssetSourceTypes HoroAssetIdentity HoroFoundation)
 horo_verify_isolated_links(HoroEditorDecisionAuthoringViewInternal
     ${decision_model_dependencies} HoroEditorDecisionGraphModelInternal ${ai_authoring_view_dependencies})
 horo_verify_isolated_links(HoroEditorBlackboardPresentationInternal
@@ -54,6 +58,6 @@ horo_verify_isolated_links(HoroEditorDecisionSaveJournalInternal
     HoroEditorDocumentRecovery HoroEditorDocumentRecoveryRecord HoroProjectMutationGuard nlohmann_json)
 
 add_custom_target(HoroEditorDecision
-    DEPENDS HoroEditorDecisionAuthoringViewInternal HoroEditorBlackboardPresentationInternal
+    DEPENDS HoroEditorDecisionAuthoringViewInternal HoroEditorBlackboardPresentationInternal HoroEditorDecisionGraphHistoryInternal
         HoroEditorDecisionCanvasInternal HoroEditorDecisionSaveJournalInternal)
 horo_add_isolated_tests(cmake/HoroEditorDecisionTests.cmake)

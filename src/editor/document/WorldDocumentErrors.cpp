@@ -1,4 +1,4 @@
-#include "Horo/Editor/WorldDocumentTypes.h"
+#include "Horo/Editor/WorldDocumentFence.h"
 
 namespace Horo::Editor::WorldDocumentErrors {
     const ErrorCodeDescriptor Invalid{.domain = ErrorDomainId{"horo.editor.world_document"},

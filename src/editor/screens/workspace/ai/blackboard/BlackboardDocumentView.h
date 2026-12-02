@@ -3,7 +3,7 @@
 /** @file BlackboardDocumentView.h @brief Detached Blackboard schema presentation and frame results. */
 
 #include "BlackboardDocumentIntent.h"
-#include "Horo/AI/DecisionIdentity.h"
+#include "Horo/AI/DecisionIdentityValues.h"
 
 #include <cstddef>
 #include <cstdint>

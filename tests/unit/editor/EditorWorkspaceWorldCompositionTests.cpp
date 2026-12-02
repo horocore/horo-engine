@@ -16,6 +16,7 @@
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/core/workspace/WorkspaceDockLayoutState.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/world/WorldWorkspacePresentation.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <fstream>
@@ -44,9 +45,9 @@ namespace Horo::Editor {
             command.command = EditorWorkspaceViewCommand::BakeWorldCells;
             command.worldDocumentFence = fence;
             controller.ProcessCommand(command);
-            const auto admissionError = controller.ViewModel().worldDocumentError;
+            const auto admissionError = controller.ViewModel().World().documentError;
             REQUIRE_FALSE(admissionError);
-            REQUIRE(controller.ViewModel().worldBakeOperation);
+            REQUIRE(controller.ViewModel().World().bakeOperation);
             releaseWorker.set_value();
         }
     }  // namespace
@@ -112,14 +113,14 @@ namespace Horo::Editor::WorldCompositionTests {
         WorldProject project;
         auto &controller = *project.controller;
         const auto current = controller.WorldDocuments().Snapshot().Value();
-        REQUIRE(controller.ViewModel().worldDocument == current);
-        REQUIRE(controller.ViewModel().worldBrowser);
-        CHECK(controller.ViewModel().worldBrowser->cells.size() == 3);
+        REQUIRE(controller.ViewModel().World().document == current);
+        REQUIRE(controller.ViewModel().World().browser);
+        CHECK(controller.ViewModel().World().browser->cells.size() == 3);
         CHECK(controller.ViewModel().DockLayout().activeDocumentPanelId == "horo.world_composition");
-        CHECK(controller.ViewModel().worldDocumentSource == "world ü space.horoworld");
-        CHECK(controller.ViewModel().worldViewport.snapshot == current);
-        CHECK(controller.ViewModel().worldViewport.globalOrigin == current->document.settings.grid.Origin());
-        CHECK(controller.ViewModel().worldViewport.viewRevision != 0);
+        CHECK(controller.ViewModel().World().documentSource == "world ü space.horoworld");
+        CHECK(controller.ViewModel().World().viewport.snapshot == current);
+        CHECK(controller.ViewModel().World().viewport.globalOrigin == current->document.settings.grid.Origin());
+        CHECK(controller.ViewModel().World().viewport.viewRevision != 0);
     }
 
     TEST_CASE("World source open command routes payload and preserves publication on missing input",
@@ -135,49 +136,49 @@ namespace Horo::Editor::WorldCompositionTests {
             controller.ProcessCommand(open);
             const auto reopened = controller.WorldDocuments().Snapshot().Value();
             CHECK(reopened->fence.generation != original->fence.generation);
-            CHECK(controller.ViewModel().worldDocument == reopened);
-            CHECK(controller.ViewModel().worldViewport.snapshot == reopened);
-            REQUIRE(controller.ViewModel().worldBrowser);
-            CHECK(controller.ViewModel().worldBrowser->source == reopened);
+            CHECK(controller.ViewModel().World().document == reopened);
+            CHECK(controller.ViewModel().World().viewport.snapshot == reopened);
+            REQUIRE(controller.ViewModel().World().browser);
+            CHECK(controller.ViewModel().World().browser->source == reopened);
             CHECK(controller.ViewModel().DockLayout().activeDocumentPanelId == "horo.world_composition");
             controller.ProcessCommand(open);
-            REQUIRE(controller.ViewModel().worldDocumentError);
-            CHECK(controller.ViewModel().worldDocumentError->code.Value() == WorldDocumentErrors::Stale.code.Value());
-            CHECK(controller.ViewModel().worldDocumentError->domain.Value() == WorldDocumentErrors::Stale.domain.Value());
+            REQUIRE(controller.ViewModel().World().documentError);
+            CHECK(controller.ViewModel().World().documentError->code.Value() == WorldDocumentErrors::Stale.code.Value());
+            CHECK(controller.ViewModel().World().documentError->domain.Value() == WorldDocumentErrors::Stale.domain.Value());
             CHECK(controller.WorldDocuments().Snapshot().Value() == reopened);
-            CHECK(controller.ViewModel().worldViewport.snapshot == reopened);
+            CHECK(controller.ViewModel().World().viewport.snapshot == reopened);
         }
         SECTION("missing payload") {
             controller.ProcessCommand(open);
-            REQUIRE(controller.ViewModel().worldDocumentError);
-            CHECK(controller.ViewModel().worldDocumentError->code.Value() == WorldDocumentErrors::Invalid.code.Value());
+            REQUIRE(controller.ViewModel().World().documentError);
+            CHECK(controller.ViewModel().World().documentError->code.Value() == WorldDocumentErrors::Invalid.code.Value());
             CHECK(controller.WorldDocuments().Snapshot().Value() == original);
-            CHECK(controller.ViewModel().worldViewport.snapshot == original);
+            CHECK(controller.ViewModel().World().viewport.snapshot == original);
         }
     }
 
     TEST_CASE("Actual viewport producer and dirty guards retain the same opened world", "[editor][world_browser][controller]") {
         WorldProject project;
         auto &controller = *project.controller;
-        controller.ProcessCommand(CreateSource(controller.ViewModel().worldViewport));
+        controller.ProcessCommand(CreateSource(controller.ViewModel().World().viewport));
         const auto edited = controller.WorldDocuments().Snapshot().Value();
         REQUIRE(edited->document.sources.size() == 1);
-        CHECK(controller.ViewModel().worldDocument == edited);
-        CHECK(controller.ViewModel().worldViewport.snapshot == edited);
-        CHECK(controller.ViewModel().worldBrowser->source == edited);
+        CHECK(controller.ViewModel().World().document == edited);
+        CHECK(controller.ViewModel().World().viewport.snapshot == edited);
+        CHECK(controller.ViewModel().World().browser->source == edited);
         REQUIRE(controller.OpenWorldCompositionSource("world ü space.horoworld", edited->fence).HasError());
         CHECK(controller.WorldDocuments().Snapshot().Value() == edited);
         EditorWorkspaceViewCommandData close;
         close.command = EditorWorkspaceViewCommand::CloseWorldComposition;
         close.worldDocumentFence = edited->fence;
         controller.ProcessCommand(close);
-        REQUIRE(controller.ViewModel().worldDocumentError);
-        CHECK(controller.ViewModel().worldDocumentError->code.Value() == WorldDocumentErrors::Dirty.code.Value());
+        REQUIRE(controller.ViewModel().World().documentError);
+        CHECK(controller.ViewModel().World().documentError->code.Value() == WorldDocumentErrors::Dirty.code.Value());
         CHECK(controller.WorldDocuments().Snapshot().Value() == edited);
         REQUIRE(controller.WorldDocuments().Shutdown(WorldDocumentDisposition::Discard).HasValue());
         controller.RefreshWorldDocumentProjection();
-        CHECK_FALSE(controller.ViewModel().worldDocument);
-        CHECK_FALSE(controller.ViewModel().worldViewport.snapshot);
+        CHECK_FALSE(controller.ViewModel().World().document);
+        CHECK_FALSE(controller.ViewModel().World().viewport.snapshot);
     }
 
     TEST_CASE("Content browser source navigation rebinds the same canonical world owner", "[editor][world_browser][controller]") {
@@ -190,8 +191,8 @@ namespace Horo::Editor::WorldCompositionTests {
         controller.ProcessCommand(sourceOpen);
         const auto reopened = controller.WorldDocuments().Snapshot().Value();
         CHECK(reopened->fence.generation != current->fence.generation);
-        CHECK(controller.ViewModel().worldViewport.snapshot == reopened);
-        CHECK(controller.ViewModel().worldViewport.viewRevision > 1);
+        CHECK(controller.ViewModel().World().viewport.snapshot == reopened);
+        CHECK(controller.ViewModel().World().viewport.viewRevision > 1);
         CHECK(controller.ViewModel().DockLayout().activeDocumentPanelId == "horo.world_composition");
     }
 
@@ -229,19 +230,24 @@ namespace Horo::Editor::WorldCompositionTests {
         query.worldDocumentFence = current->fence;
         query.worldBrowserQuery = WorldBrowserQuery{.search = "missing"};
         controller.ProcessCommand(query);
-        REQUIRE(controller.ViewModel().worldBrowser->cells.empty());
+        REQUIRE(controller.ViewModel().World().browser->cells.empty());
+        const auto retained = controller.ViewModel();
         query.worldBrowserQuery = WorldBrowserQuery{.maximumCells = 1};
         controller.ProcessCommand(query);
-        REQUIRE(controller.ViewModel().worldDocumentError);
-        REQUIRE(controller.ViewModel().worldBrowserQuery.search == "missing");
+        REQUIRE(controller.ViewModel().World().documentError);
+        REQUIRE(controller.ViewModel().World().browserQuery.search == "missing");
         const auto replaced = controller.WorldDocuments().Replace(current->document, current->fence).Value();
         query.command = EditorWorkspaceViewCommand::CloseWorldComposition;
         controller.ProcessCommand(query);
         REQUIRE(controller.WorldDocuments().Snapshot().Value() == replaced);
         query.worldDocumentFence = replaced->fence;
         controller.ProcessCommand(query);
-        CHECK_FALSE(controller.ViewModel().worldDocument);
-        CHECK_FALSE(controller.ViewModel().worldBrowser);
+        CHECK_FALSE(controller.ViewModel().World().document);
+        CHECK_FALSE(controller.ViewModel().World().browser);
+        CHECK(retained.HasWorldDocument());
+        REQUIRE(retained.World().browser);
+        CHECK(retained.World().browser->source == current);
+        CHECK(retained.World().browserQuery.search == "missing");
         CHECK(current->document.pages.size() == 1);
     }
 
@@ -255,19 +261,19 @@ namespace Horo::Editor::WorldCompositionTests {
         project.CaptureFrame();
         const auto loaded = world.Snapshot().Value();
         REQUIRE(loaded->loadedPages.front().content.Objects().size() == 1);
-        REQUIRE(controller.ViewModel().worldBrowser->cells.size() == 3);
-        for (const auto &cell : controller.ViewModel().worldBrowser->cells)
+        REQUIRE(controller.ViewModel().World().browser->cells.size() == 3);
+        for (const auto &cell : controller.ViewModel().World().browser->cells)
             CHECK(cell.openObjects == 1);
-        CHECK(controller.ViewModel().worldBrowser->source == loaded);
-        CHECK(controller.ViewModel().worldViewport.snapshot == loaded);
+        CHECK(controller.ViewModel().World().browser->source == loaded);
+        CHECK(controller.ViewModel().World().viewport.snapshot == loaded);
         REQUIRE(world.UnloadPage(page.sourceAsset, loaded->fence).HasValue());
         project.CaptureFrame();
         const auto closed = world.Snapshot().Value();
-        REQUIRE(controller.ViewModel().worldBrowser->cells.size() == 3);
-        for (const auto &cell : controller.ViewModel().worldBrowser->cells)
+        REQUIRE(controller.ViewModel().World().browser->cells.size() == 3);
+        for (const auto &cell : controller.ViewModel().World().browser->cells)
             CHECK(cell.openObjects == 0);
-        CHECK(controller.ViewModel().worldBrowser->source == closed);
-        CHECK(controller.ViewModel().worldViewport.snapshot == closed);
+        CHECK(controller.ViewModel().World().browser->source == closed);
+        CHECK(controller.ViewModel().World().viewport.snapshot == closed);
         CHECK(closed->document.pages.size() == 1);
         CHECK_FALSE(closed->dirty);
         CHECK(loaded->loadedPages.front().content.Objects().size() == 1);
@@ -288,15 +294,15 @@ namespace Horo::Editor::WorldCompositionTests {
         WorldResidencyTests::ErrorIs(world.UnloadPage(page.sourceAsset, selected.Value()->fence), "world_document.conflict");
         project.CaptureFrame();
         CHECK(world.Snapshot().Value() == selected.Value());
-        CHECK(controller.ViewModel().worldBrowser->source == selected.Value());
-        CHECK(controller.ViewModel().worldViewport.snapshot == selected.Value());
-        CHECK(controller.ViewModel().worldDocument->primary == addresses.front());
+        CHECK(controller.ViewModel().World().browser->source == selected.Value());
+        CHECK(controller.ViewModel().World().viewport.snapshot == selected.Value());
+        CHECK(controller.ViewModel().World().document->primary == addresses.front());
         const auto cleared = controller.SelectWorldObjects({}, std::nullopt, selected.Value()->fence);
         REQUIRE(cleared.HasValue());
         REQUIRE(world.UnloadPage(page.sourceAsset, cleared.Value()->fence).HasValue());
         project.CaptureFrame();
-        CHECK(controller.ViewModel().worldDocument->selectedObjects.empty());
-        CHECK(controller.ViewModel().worldDocument->loadedPages.empty());
+        CHECK(controller.ViewModel().World().document->selectedObjects.empty());
+        CHECK(controller.ViewModel().World().document->loadedPages.empty());
     }
 }  // namespace Horo::Editor::WorldCompositionTests
 
@@ -332,10 +338,10 @@ namespace Horo::Editor {
                     .Wait({.waitPolicy = WaitPolicy::OwnerThreadBlockAllowed, .timeout = Duration::FromMilliseconds(5000)})
                     .HasValue());
         controller.UpdateWorldBake();
-        CHECK(controller.ViewModel().worldBakeCurrent);
+        CHECK(controller.ViewModel().World().bakeCurrent);
         CHECK(controller.SetWorldBakeProject({}).HasError());
-        CHECK(controller.ViewModel().worldBakeCurrent);
-        CHECK_FALSE(controller.ViewModel().worldBakeOperation);
+        CHECK(controller.ViewModel().World().bakeCurrent);
+        CHECK_FALSE(controller.ViewModel().World().bakeOperation);
         const auto output = diagnostics.SnapshotIfChanged(0);
         REQUIRE(output);
         REQUIRE_FALSE(output->records.empty());
@@ -343,11 +349,11 @@ namespace Horo::Editor {
         const auto previous = WorldResidencyTests::Current(world);
         command.worldDocumentFence->revision = WorldDocumentRevision::Create(previous->fence.revision.Value() + 1).Value();
         controller.ProcessCommand(command);
-        REQUIRE(controller.ViewModel().worldDocumentError);
-        CHECK(controller.ViewModel().worldDocumentError->code.Value() == WorldDocumentErrors::Stale.code.Value());
-        CHECK(controller.ViewModel().worldDocumentError->domain.Value() == WorldDocumentErrors::Stale.domain.Value());
+        REQUIRE(controller.ViewModel().World().documentError);
+        CHECK(controller.ViewModel().World().documentError->code.Value() == WorldDocumentErrors::Stale.code.Value());
+        CHECK(controller.ViewModel().World().documentError->domain.Value() == WorldDocumentErrors::Stale.domain.Value());
         CHECK(WorldResidencyTests::Current(world) == previous);
-        CHECK(controller.ViewModel().worldBakeCurrent);
+        CHECK(controller.ViewModel().World().bakeCurrent);
     }
 }  // namespace Horo::Editor
 
@@ -385,11 +391,11 @@ namespace Horo::Editor {
         REQUIRE(rejected.HasError());
         CHECK(rejected.ErrorValue().code.Value() == Application::WorldBakeErrors::Stale.code.Value());
         CHECK(rejected.ErrorValue().domain.Value() == Application::WorldBakeErrors::Stale.domain.Value());
-        CHECK(controller.ViewModel().worldBakeOperation == accepted.Value());
+        CHECK(controller.ViewModel().World().bakeOperation == accepted.Value());
         ++replacement.fence.revision;
         REQUIRE(controller.SetWorldBakeProject(replacement).HasValue());
-        CHECK_FALSE(controller.ViewModel().worldBakeOperation);
-        CHECK_FALSE(controller.ViewModel().worldBakeCurrent);
+        CHECK_FALSE(controller.ViewModel().World().bakeOperation);
+        CHECK_FALSE(controller.ViewModel().World().bakeCurrent);
         CHECK_FALSE(output.SnapshotIfChanged(0));
     }
 }  // namespace Horo::Editor
@@ -435,7 +441,7 @@ namespace Horo::Editor {
         const auto publication = registry.Publish(std::vector<Assets::AssetRecord>{});
         REQUIRE(publication.status == Assets::AssetRegistryBuildStatus::Complete);
         controller.UpdateWorldBake();
-        CHECK_FALSE(controller.ViewModel().worldBakeCurrent);
+        CHECK_FALSE(controller.ViewModel().World().bakeCurrent);
         CHECK_FALSE(output.SnapshotIfChanged(0));
         const auto snapshot = operations.SnapshotIfChanged(0);
         REQUIRE(snapshot);

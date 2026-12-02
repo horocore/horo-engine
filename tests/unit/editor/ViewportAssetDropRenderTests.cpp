@@ -1,4 +1,5 @@
 #include "ViewportRenderTestSupport.h"
+#include "editor/screens/workspace/assets/AssetSceneDrop.h"
 #include "editor/screens/workspace/panels/viewport/ViewportAssetDropInteraction.h"
 #include "editor/screens/workspace/panels/viewport/ViewportSurfacePresentation.h"
 #include "editor_ui/HeadlessImGuiFixture.h"

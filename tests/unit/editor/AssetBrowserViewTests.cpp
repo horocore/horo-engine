@@ -1,6 +1,6 @@
 #include "Horo/Foundation/ErrorCode.h"
 #include "editor/renderer/EditorUiTextures.h"
-#include "editor/screens/workspace/assets/AssetSceneDrop.h"
+#include "editor/screens/workspace/assets/AssetSceneDropFence.h"
 #include "editor/screens/workspace/panels/global_dock/panes/asset_browser/AssetBrowserPane.h"
 #include "editor/screens/workspace/panels/global_dock/panes/asset_browser/AssetBrowserPaneLayout.h"
 #include "editor/screens/workspace/panels/global_dock/panes/asset_browser/AssetBrowserView.h"
@@ -19,7 +19,14 @@
 #include <vector>
 
 namespace Horo::Editor {
+    struct AssetSceneDragPayload;
+
     namespace {
+        template <typename T>
+        concept CompleteType = requires { sizeof(T); };
+
+        static_assert(!CompleteType<AssetSceneDragPayload>);
+
         /** @brief Records texture ownership through the pane's offscreen lifecycle. */
         struct AssetBrowserTestTextures final : IEditorUiTextures {
             /** @copydoc IEditorUiTextures::CreateTexture */

@@ -1,3 +1,4 @@
+#include "Horo/Runtime/Scene/CharacterSceneComponents.h"
 #include "editor/core/project_model/SceneObjectPresentation.h"
 #include "editor/screens/workspace/panels/inspector/edits/InspectorEditSession.h"
 
@@ -32,10 +33,14 @@ namespace Horo::Editor {
         const auto *changed = std::get_if<InspectorActions::UpdateCharacter>(&action);
         REQUIRE(changed != nullptr);
         CHECK(changed->object == object.id);
-        CHECK_FALSE(changed->value.enabled);
-        CHECK(changed->value.movement.maximumContacts == 8);
-        CHECK(changed->value.movement.maximumStepHeightMeters == 0.6F);
-        CHECK(changed->value.id == object.components.characterController->id);
+        const auto accepted = changed->value;
+        REQUIRE(accepted);
+        static_cast<void>(session.BeginObject(object, DocumentRevision{2}));
+        CHECK(session.Draft().characterController == object.components.characterController);
+        CHECK_FALSE(accepted->enabled);
+        CHECK(accepted->movement.maximumContacts == 8);
+        CHECK(accepted->movement.maximumStepHeightMeters == 0.6F);
+        CHECK(accepted->id == object.components.characterController->id);
     }
 
     TEST_CASE("Inspector Character cancel and revision changes revoke incomplete enabled drafts", "[editor][inspector][character]") {

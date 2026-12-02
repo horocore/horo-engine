@@ -3,11 +3,9 @@
 /** @file EnvironmentQueryWorkspaceIntents.h @brief Revision-fenced preview and editing requests for authored queries. */
 
 #include "EnvironmentQueryDocumentFence.h"
+#include "EnvironmentQueryPreviewRequest.h"
 #include "Horo/AI/EnvironmentQueryAuthoringValues.h"
 #include "Horo/AI/EnvironmentQueryValues.h"
-#include "Horo/Foundation/Sha256.h"
-#include "Horo/Scene/SceneObjectId.h"
-#include "editor/core/document/EditorDocumentRevision.h"
 
 #include <array>
 #include <cstdint>
@@ -16,31 +14,8 @@
 #include <variant>
 #include <vector>
 
-namespace Horo::AI {
-    struct QueryDebugSnapshot;
-}
-
 namespace Horo::Editor {
     struct DocumentRecoveryRecord;
-
-    /** @brief One workspace-only preview action. */
-    enum class EnvironmentQueryPreviewAction : std::uint8_t {
-        Run,
-        Cancel,
-        FocusCandidate
-    };
-
-    /** @brief A request correlated to the exact saved query and current authored Scene. */
-    struct EnvironmentQueryPreviewRequest final {
-        DocumentInstanceId instance;
-        Sha256Digest source;
-        DocumentRevision scene;
-        std::optional<SceneSource::SceneObjectId> anchor;
-        EnvironmentQueryPreviewAction action{EnvironmentQueryPreviewAction::Run};
-        std::optional<SceneSource::SceneObjectId> target;
-        std::shared_ptr<const AI::QueryDebugSnapshot> previewEvidence; /**< Exact presented publication for candidate navigation. */
-        std::optional<std::uint32_t> candidate;
-    };
 
     /** @brief Ordinary semantic edit and history actions from the saved Query tab. */
     enum class EnvironmentQueryEditAction : std::uint8_t {

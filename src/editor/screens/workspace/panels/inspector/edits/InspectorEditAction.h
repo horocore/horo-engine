@@ -1,15 +1,23 @@
 #pragma once
 
 /** @file InspectorEditAction.h @brief Detached actions emitted by Inspector edit sessions. */
-#include "Horo/Runtime/Scene/CharacterSceneComponents.h"
-#include "Horo/Runtime/Scene/SceneComponents.h"
+#include "Horo/Runtime/Scene/LightComponent.h"
 #include "Horo/Scene/SceneObjectId.h"
 #include "editor/core/document/SceneObjectTransformUpdate.h"
 
+#include <memory>
 #include <optional>
 #include <string>
 #include <variant>
 #include <vector>
+
+namespace Horo::Runtime {
+    struct AudioListenerComponent;
+    struct AudioSourceComponent;
+    struct CameraComponent;
+    struct CharacterControllerComponent;
+    struct TriggerVolumeComponent;
+}
 
 namespace Horo::Editor::InspectorActions {
     /** @brief Requests a new name for the exact edited object. */
@@ -50,12 +58,14 @@ namespace Horo::Editor::InspectorActions {
         Component value;
     };
 
-    using UpdateCamera = UpdateComponent<Runtime::CameraComponent>;
+    using UpdateCamera = UpdateComponent<std::shared_ptr<const Runtime::CameraComponent>>;
     using UpdateLight = UpdateComponent<Runtime::LightComponent>;
-    using UpdateTriggerVolume = UpdateComponent<Runtime::TriggerVolumeComponent>;
-    using UpdateAudioSource = UpdateComponent<Runtime::AudioSourceComponent>;
-    using UpdateAudioListener = UpdateComponent<Runtime::AudioListenerComponent>;
-    using UpdateCharacter = UpdateComponent<Runtime::CharacterControllerComponent>;
+    using UpdateTriggerVolume = UpdateComponent<std::shared_ptr<const Runtime::TriggerVolumeComponent>>;
+    using UpdateAudioSource = UpdateComponent<std::shared_ptr<const Runtime::AudioSourceComponent>>;
+    using UpdateAudioListener = UpdateComponent<std::shared_ptr<const Runtime::AudioListenerComponent>>;
+
+    /** @brief Keeps the accepted Character replacement independent of the mutable Inspector draft. */
+    using UpdateCharacter = UpdateComponent<std::shared_ptr<const Runtime::CharacterControllerComponent>>;
 }  // namespace Horo::Editor::InspectorActions
 
 namespace Horo::Editor {

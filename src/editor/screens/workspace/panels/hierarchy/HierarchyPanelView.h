@@ -4,7 +4,7 @@
 
 #include "Horo/Editor/Localization/LocalizedGui.h"
 #include "Horo/Runtime/Input.h"
-#include "editor/screens/workspace/assets/AssetSceneDrop.h"
+#include "editor/screens/workspace/assets/AssetSceneDropRequest.h"
 #include "editor/screens/workspace/panels/hierarchy/HierarchyEditSession.h"
 
 #include <array>

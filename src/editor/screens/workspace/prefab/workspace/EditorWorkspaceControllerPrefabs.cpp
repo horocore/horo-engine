@@ -146,7 +146,8 @@ namespace Horo::Editor {
         });
             prefabFocused || object == SceneState().document.Objects().end() || m_viewModel->sceneExternalConflict ||
             m_viewModel->recoveryAvailable || m_playSession->IsActive() || !m_durableFiles || !m_mutations || !m_mutableAssetRegistry ||
-            !m_prefabSourceCapture || !m_collisionSceneOwner.IsValid() || m_defaultScenePath.has_value() != m_sceneFingerprint.has_value())
+            !m_prefabHierarchy->sourceCapture || !m_collisionSceneOwner.IsValid() ||
+            m_defaultScenePath.has_value() != m_sceneFingerprint.has_value())
             return Result<PrefabCreationIntent>::Failure(MakeError(SceneTransactionError(SceneTransactionFailure::Unauthorized)));
         if (const auto state = ResolveSceneObjectEditorState(SceneState().document.Objects(), root);
             !state || state->effectivelyLocked || object->generated)
@@ -299,7 +300,7 @@ namespace Horo::Editor {
     void EditorWorkspaceController::RefreshPrefabHierarchy(const SceneDocumentSnapshot &document) {
         m_viewModel->prefabApplyAvailable = m_defaultScenePath && m_sceneFingerprint && m_sceneFingerprint->exists && m_mutations &&
                                            m_durableFiles && m_collisionSceneOwner.IsValid() && !m_prefabApplyRecoveryPendingOnDisk &&
-                                           std::ranges::none_of(m_prefabApplyRecovery, [](const auto &item) {
+                                           std::ranges::none_of(m_prefabHierarchy->applyRecovery, [](const auto &item) {
             return item.has_value();
         });
         if (m_viewModel->prefabHierarchy && m_prefabObservedDocumentEpoch != SceneState().document.ReplacementEpoch())
@@ -330,7 +331,7 @@ namespace Horo::Editor {
         if (EnsureNavigationPrefabSchemas(limits.Value()).HasError())
             return;
         std::optional<PreparedPrefabHierarchySources> prepared;
-        auto resolved = ResolveHierarchy(document, m_assetRegistry, m_prefabSourceCapture, m_prefabHierarchy->sources,
+        auto resolved = ResolveHierarchy(document, m_assetRegistry, m_prefabHierarchy->sourceCapture, m_prefabHierarchy->sources,
                                          {limits.Value(), m_navigationPrefabSchemas.get()}, m_prefabCancellation.Token(), prepared);
         auto sources = std::make_shared<const SceneSource::ScenePrefabProjection>(
             resolved.HasValue() ? std::move(resolved).Value()
@@ -362,7 +363,7 @@ namespace Horo::Editor {
         auto selection = OverrideSelectionTarget(*request.revert, entry);
         if (!selection)
             return Return::Failure(MakeError(Prefab::PrefabErrors::AddressInvalid));
-        if (!m_prefabHierarchy->sources || !m_prefabSourceCapture || !m_navigationPrefabSchemas ||
+        if (!m_prefabHierarchy->sources || !m_prefabHierarchy->sourceCapture || !m_navigationPrefabSchemas ||
             m_assetRegistry.Revision() != m_prefabHierarchy->sources->resolver.RegistryRevision())
             return Return::Failure(MakeError(Prefab::PrefabErrors::OverrideSourceStale));
         const auto instances = SceneState().document.PrefabInstances();
@@ -377,7 +378,7 @@ namespace Horo::Editor {
         if (previous.HasError())
             return Return::Failure(previous.ErrorValue());
         const auto cancellation = m_prefabCancellation.Token();
-        const auto fresh = m_prefabSourceCapture(m_assetRegistry, roots, limits.Value(), cancellation);
+        const auto fresh = m_prefabHierarchy->sourceCapture(m_assetRegistry, roots, limits.Value(), cancellation);
         if (fresh.HasError())
             return Return::Failure(fresh.ErrorValue());
         if (auto current = fresh.Value().sources.inputs.VerifyUnchanged(cancellation); current.HasError())
@@ -532,7 +533,7 @@ namespace Horo::Editor {
             if (outcome.pendingRecovery || std::ranges::any_of(outcome.recovery, [](const auto &item) {
                 return item.has_value();
             })) {
-                m_prefabApplyRecovery = std::move(outcome.recovery);
+                m_prefabHierarchy->applyRecovery = std::move(outcome.recovery);
                 m_viewModel->sceneExternalConflict = true;
                 return Result<void>::Failure(MakeError(Assets::AssetSourceErrors::DurabilityUnconfirmed));
             }

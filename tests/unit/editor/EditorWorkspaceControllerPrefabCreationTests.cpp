@@ -12,6 +12,7 @@
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/prefab/assets/PrefabCreation.h"
+#include "editor/screens/workspace/prefab/document/PrefabDocumentPresentation.h"
 
 #include <catch2/generators/catch_generators.hpp>
 #include <nlohmann/json.hpp>

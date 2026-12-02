@@ -4,13 +4,13 @@
 
 #include "DecisionAuthoringEvidence.h"
 #include "DecisionExternalIntent.h"
-#include "Horo/AI/AiAssetTypes.h"
+#include "Horo/AI/DecisionPlanKind.h"
 #include "Horo/Assets/AssetId.h"
-#include "Horo/Assets/AssetSourceTypes.h"
+#include "Horo/Assets/AssetSourceIdentity.h"
 #include "Horo/Editor/EditorSurfaceIdentity.h"
 #include "Horo/Foundation/Result.h"
 #include "Horo/Foundation/Sha256.h"
-#include "graph/DecisionGraphLayoutTypes.h"
+#include "graph/DecisionGraphLayoutFwd.h"
 #include "panels/BehaviorTreeQueryReview.h"
 
 #include <cstdint>

@@ -6,6 +6,7 @@ add_library(HoroEditorPhysicsInspectorPresentationInternal STATIC
     "${_physics_inspector}/InspectorPanelPhysicsCollider.cpp"
     "${_physics_inspector}/InspectorPanelPhysicsConstraint.cpp"
     "${_physics_inspector}/editing/PhysicsInspectorDraft.cpp"
+    "${_physics_inspector}/editing/PhysicsInspectorFrame.cpp"
     "${_physics_inspector}/editing/PhysicsInspectorWidgets.cpp")
 target_compile_features(HoroEditorPhysicsInspectorPresentationInternal PUBLIC cxx_std_20)
 target_link_libraries(HoroEditorPhysicsInspectorPresentationInternal
@@ -15,6 +16,7 @@ target_link_libraries(HoroEditorPhysicsInspectorPresentationInternal
 set(_physics_inspector_headers "${CMAKE_CURRENT_BINARY_DIR}/internal/physics-inspector-presentation")
 foreach(header IN ITEMS editor/core/workspace/PhysicsInspectorChoices.h
         "${_physics_inspector}/editing/PhysicsInspectorDraft.h"
+        "${_physics_inspector}/editing/PhysicsInspectorFrame.h"
         "${_physics_inspector}/editing/PhysicsInspectorWidgets.h")
     horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/${header}" "${_physics_inspector_headers}/${header}")
 endforeach()

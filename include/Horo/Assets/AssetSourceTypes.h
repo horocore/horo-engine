@@ -2,25 +2,15 @@
 
 /** @file AssetSourceTypes.h @brief Detached source byte identity, capture and publication receipt. */
 
+#include "Horo/Assets/AssetSourceIdentity.h"
 #include "Horo/Foundation/ErrorCode.h"
-#include "Horo/Foundation/Sha256.h"
 
-#include <compare>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <vector>
 
 namespace Horo::Assets {
-    /** @brief Exact source byte identity; missing differs from an existing empty
-     * file. */
-    struct AssetSourceIdentity final {
-        bool exists{};
-        std::size_t bytes{};
-        Sha256Digest digest;
-        auto operator<=>(const AssetSourceIdentity &) const = default;
-    };
-
     /** @brief One bounded owned source read; no format interpretation or source
      * mutation. */
     struct AssetSourceCapture final {

@@ -1,4 +1,5 @@
 #include "EditorPlaySessionController.h"
+#include "EditorPlayModulePrograms.h"
 #include "Horo/Extensions/ExtensionErrors.h"
 
 namespace Horo::Editor {

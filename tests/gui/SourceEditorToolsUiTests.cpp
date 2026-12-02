@@ -14,6 +14,7 @@
 #include "OwnedTestDirectory.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/assets/browser/ContentBrowserModel.h"
+#include "editor/screens/workspace/assets/browser/ContentBrowserWorkspacePresentation.h"
 #include "editor/screens/workspace/panels/global_dock/GlobalDockBuiltInPanes.h"
 #include "editor/screens/workspace/panels/global_dock/GlobalDockPaneLayout.h"
 #include "editor/screens/workspace/panels/global_dock/panes/network/GlobalDockNetworkPane.h"
@@ -208,7 +209,8 @@ TEST_CASE("Project browser reaches native gameplay files through the Sources roo
     const float browserWidth = GENERATE(1100.0F, 420.0F);
     Horo::Editor::EditorWorkspaceViewModel model;
     model.projectRoot = fixture.directory.Path().string();
-    model.contentBrowser = Horo::Editor::BuildContentBrowserDirectory(fixture.directory.Path(), {}, {});
+    auto &browser = model.ContentBrowser();
+    browser.directory = Horo::Editor::BuildContentBrowserDirectory(fixture.directory.Path(), {}, {});
     auto dock = Horo::Editor::MakeDefaultGlobalDockPanel();
     const auto result = fixture.harness.Run("horo_source", "native_source_browser", [&](ImGuiTestContext *) {
         fixture.Frame();
@@ -219,7 +221,7 @@ TEST_CASE("Project browser reaches native gameplay files through the Sources roo
         dock.DrawPanel(ImGui::GetCursorScreenPos(), ImGui::GetContentRegionAvail(), model, command, fixture.context);
         ImGui::End();
         if (command.command == Horo::Editor::EditorWorkspaceViewCommand::NavigateContentBrowser && command.stringPayload)
-            model.contentBrowser = Horo::Editor::BuildContentBrowserDirectory(fixture.directory.Path(), *command.stringPayload, {});
+            browser.directory = Horo::Editor::BuildContentBrowserDirectory(fixture.directory.Path(), *command.stringPayload, {});
         if (command.sourceOpenRequest) {
             const auto opened = fixture.documents.Open(*command.sourceOpenRequest);
             REQUIRE(opened.HasValue());
@@ -235,10 +237,10 @@ TEST_CASE("Project browser reaches native gameplay files through the Sources roo
             ui->ItemClick("//**/$$1/##location");
         }
         ui->Yield(2);
-        IM_CHECK(model.contentBrowser.rootKind == Horo::Editor::ContentBrowserRootKind::NativeSources);
+        IM_CHECK(browser.directory.rootKind == Horo::Editor::ContentBrowserRootKind::NativeSources);
         ui->ItemDoubleClick("//**/##AssetCard");
         ui->Yield(2);
-        IM_CHECK(model.contentBrowser.entries.size() == 2);
+        IM_CHECK(browser.directory.entries.size() == 2);
         ui->ItemDoubleClick("//**/$$1/##AssetCard");
         ui->Yield(2);
         IM_CHECK(fixture.source.Text() == "void slide() {}\n");

@@ -23,13 +23,6 @@ namespace Horo::Audio {
         NullAudio
     };
 
-    /** @brief Requested system default role, resolved only within the already selected backend. */
-    enum class AudioDefaultDeviceRole : std::uint8_t {
-        Console,
-        Multimedia,
-        Communications
-    };
-
     /** @brief Reported endpoint class; virtual/headless endpoints do not qualify physical hardware. */
     enum class AudioDeviceClass : std::uint8_t {
         Physical,

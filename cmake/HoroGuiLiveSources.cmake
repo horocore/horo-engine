@@ -10,6 +10,7 @@ set(horo_gui_live_owners HoroGui HoroEditorDesignSystem HoroEditorFormRowsIntern
     HoroEditorProjectCreationViewInternal HoroEditorAiAuthoringWidgetsInternal
     HoroEditorSettingsPresentationInternal HoroEditorWorldCompositionPresentationInternal HoroEditorSourceDocumentViewInternal
     HoroEditorUiCanvasPresentationInternal HoroEditorViewportInteractionInternal HoroEditorViewportPresentationInternal
+    HoroEditorViewportPlayCaptionsInternal HoroEditorAccessibilityContrastViewInternal
     HoroEditorNavigationOverlayInternal
     HoroEditorDecisionAuthoringViewInternal HoroEditorBlackboardPresentationInternal
     HoroEditorEnvironmentQueryAuthoringInternal HoroEditorSequenceDocumentViewInternal
@@ -48,6 +49,7 @@ set(horo_workspace_live_view_sources
     editor/screens/workspace/extensions/activity/ExtensionActivityView.cpp
     editor/screens/workspace/pcg/EditorWorkspaceViewPCG.cpp
     editor/screens/workspace/pcg/preview/PCGPreviewView.cpp
+    editor/screens/workspace/prefab/workspace/EditorWorkspaceViewPrefabDocument.cpp
     editor/screens/workspace/sequence/EditorWorkspaceViewSequence.cpp
     editor/screens/workspace/sequence/SequenceDocumentView.cpp
     editor/screens/workspace/source/EditorWorkspaceViewSource.cpp

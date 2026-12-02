@@ -38,6 +38,12 @@ horo_register_catch_test(HoroEditorSequenceTimelineTests LABELS "native")
 horo_register_catch_test(HoroEditorSequenceDocumentViewTests LABELS "native;headless;editor")
 horo_register_catch_test(HoroEditorUiComponentsRenderTests LABELS "native")
 
+add_executable(HoroEditorAccessibilityContrastViewTests unit/editor/AccessibilityContrastViewTests.cpp)
+target_include_directories(HoroEditorAccessibilityContrastViewTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(HoroEditorAccessibilityContrastViewTests PRIVATE HoroEditorAccessibilityContrastViewInternal
+    HoroEngine::EditorDesignSystem)
+horo_register_catch_test(HoroEditorAccessibilityContrastViewTests LABELS "unit;editor;accessibility;headless;sonar-coverage")
+
 if(HORO_EDITOR_WIDGETS_ONLY)
     include(cmake/HoroEditorThemeLiveReloadTests.cmake)
     include(cmake/HoroInputPresentationTests.cmake)

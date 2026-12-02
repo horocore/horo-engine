@@ -6,6 +6,7 @@
 #include "Horo/Prefab/PrefabErrors.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/assets/browser/ContentBrowserWorkspacePresentation.h"
 #include "editor/screens/workspace/panels/global_dock/panes/asset_browser/AssetBrowserPane.h"
 #include "editor/screens/workspace/panels/global_dock/panes/asset_browser/AssetBrowserView.h"
 #include "editor/screens/workspace/panels/global_dock/panes/asset_browser/AssetBrowserWorkspaceCommand.h"
@@ -19,18 +20,19 @@ namespace Horo::Editor {
     namespace {
         /** @brief Borrows only the projected fields used by the Asset Browser grid and toolbar. */
         [[nodiscard]] AssetBrowserView ProjectAssetBrowser(const EditorWorkspaceViewModel &model) {
-            const bool isAssetRoot = model.contentBrowser.rootKind == ContentBrowserRootKind::Assets;
+            const auto &browser = model.ContentBrowser();
+            const bool isAssetRoot = browser.directory.rootKind == ContentBrowserRootKind::Assets;
             const bool canCreateBlackboard = isAssetRoot && model.blackboardCreationAvailable;
             const bool canCreateStateMachine = canCreateBlackboard && !model.decisionSchemaChoices.empty();
-            return {.directory = model.contentBrowser,
-                    .clipboard = model.contentBrowserClipboard,
+            return {.directory = browser.directory,
+                    .clipboard = browser.clipboard,
                     .dropFence = model.assetDropFence,
                     .migrationRequired = Prefab::PrefabErrors::MigrationRequired,
-                    .recentAiAssets = model.recentAiAssets,
+                    .recentAiAssets = browser.recentAiAssets,
                     .operationError = model.contentBrowserOperationError,
                     .taskCatalogRevision = model.availableBehaviorsRevision,
-                    .canNavigateBack = model.contentBrowserCanNavigateBack,
-                    .canNavigateForward = model.contentBrowserCanNavigateForward,
+                    .canNavigateBack = browser.canNavigateBack,
+                    .canNavigateForward = browser.canNavigateForward,
                     .canCreateQuery = isAssetRoot && model.environmentQueryCreationAvailable,
                     .canCreateBlackboard = canCreateBlackboard,
                     .canCreateStateMachine = canCreateStateMachine,
@@ -42,7 +44,7 @@ namespace Horo::Editor {
     void DrawWorkspaceAssetBrowser(AssetBrowserPane &pane, const GlobalDockPaneDrawContext &context) {
         const auto &model = context.viewModel;
         const auto view = ProjectAssetBrowser(model);
-        const AssetBrowserDialogsView dialogs{.currentDirectory = model.contentBrowser.absoluteCurrentPath,
+        const AssetBrowserDialogsView dialogs{.currentDirectory = view.directory.absoluteCurrentPath,
                                               .decisionSchemas = model.decisionSchemaChoices,
                                               .taskChoices = model.decisionTaskPaletteChoices,
                                               .blackboards = model.blackboardDocuments,

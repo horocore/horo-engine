@@ -7,12 +7,14 @@
 #include "Horo/Editor/Localization/LocalizationService.h"
 #include "Horo/Foundation/DataBus.h"
 #include "editor/modals/extension_pages/EditorPageThemeCapture.h"
+#include "editor/screens/workspace/extensions/InspectorProviderApproval.h"
 #include "editor/screens/workspace/panels/inspector/contributions/InspectorContributionView.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <imgui.h>
 #include <limits>
+#include <memory>
 
 namespace Horo::Editor::Tests {
     namespace {
@@ -474,7 +476,7 @@ namespace Horo::Editor::Tests {
         revoked.value = proposed + 0.1;
         owner.provider.admission->Revoke();
         command.command = EditorWorkspaceViewCommand::UpdateInspectorBehaviorField;
-        command.inspectorEdit = std::move(revoked);
+        command.inspectorEdit = std::make_shared<const InspectorExtensionEdit>(std::move(revoked));
         owner.Process(command);
         CHECK(ScalarValue(owner) == proposed);
         owner.provider.registration->Reset();

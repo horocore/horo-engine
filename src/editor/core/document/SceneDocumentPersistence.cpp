@@ -3,7 +3,6 @@
 
 #include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Foundation/Platform.h"
-#include "Horo/Runtime/Scene/PrimitiveCatalog.h"
 #include "editor/core/document/SceneDocumentPersistenceInternal.h"
 #include "editor/core/document/SceneFileInspection.h"
 

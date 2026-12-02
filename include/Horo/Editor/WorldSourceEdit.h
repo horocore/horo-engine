@@ -4,7 +4,7 @@
  * @brief Revision-fenced authored streaming source values shared by viewport and workspace.
  */
 
-#include "Horo/Editor/WorldDocumentTypes.h"
+#include "Horo/Editor/WorldDocumentFence.h"
 #include "Horo/WorldStreaming/StreamingDesiredState.h"
 #include "Horo/WorldStreaming/StreamingSourceRange.h"
 

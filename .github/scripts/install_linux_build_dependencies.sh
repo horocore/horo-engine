@@ -11,6 +11,9 @@ packages=(
   libgl1-mesa-dev libglu1-mesa-dev
   libvulkan1 mesa-vulkan-drivers vulkan-validationlayers vulkan-tools glslang-tools
 )
+if [[ "${HORO_CI_X11_FULLSCREEN:-false}" == true ]]; then
+  packages+=(openbox x11-utils)
+fi
 
 distribution="$(lsb_release --id --short)"
 codename="$(lsb_release --codename --short)"

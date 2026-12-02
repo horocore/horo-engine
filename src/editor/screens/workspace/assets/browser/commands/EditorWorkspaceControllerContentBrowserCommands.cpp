@@ -2,11 +2,14 @@
 #include "Horo/Foundation/Logging/Logger.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/assets/browser/ContentBrowserWorkspacePresentation.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/commands/WorkspaceAiAuthoringRequests.h"
 
 namespace Horo::Editor {
 
     bool EditorWorkspaceController::ProcessContentBrowserAssetCommand(const EditorWorkspaceViewCommandData &cmd) {
+        const auto *requests = cmd.ai.Values();
         switch (cmd.command) {
             case EditorWorkspaceViewCommand::RenameContentBrowserEntry:
                 if (cmd.stringPayload.has_value() && cmd.secondaryStringPayload.has_value())
@@ -29,7 +32,8 @@ namespace Horo::Editor {
                     SetContentBrowserClipboard(WorkspaceNativePath(*cmd.stringPayload), ContentBrowserClipboardMode::Move);
                 break;
             case EditorWorkspaceViewCommand::PasteContentBrowserAsset:
-                PasteContentBrowserAsset(WorkspaceNativePath(cmd.stringPayload.value_or(m_viewModel->contentBrowser.absoluteCurrentPath)));
+                PasteContentBrowserAsset(
+                    WorkspaceNativePath(cmd.stringPayload.value_or(m_viewModel->ContentBrowser().directory.absoluteCurrentPath)));
                 break;
             case EditorWorkspaceViewCommand::TransferContentBrowserAsset:
                 if (cmd.contentBrowserTransfer.has_value())
@@ -39,20 +43,20 @@ namespace Horo::Editor {
                 ClearContentBrowserClipboard();
                 break;
             case EditorWorkspaceViewCommand::CreateTaskDecision:
-                if (cmd.newTaskDecision)
-                    CreateContentBrowserTaskDecision(*cmd.newTaskDecision);
+                if (requests && requests->newTaskDecision)
+                    CreateContentBrowserTaskDecision(*requests->newTaskDecision);
                 break;
             case EditorWorkspaceViewCommand::CreateStateMachine:
-                if (cmd.newStateMachine)
-                    CreateContentBrowserStateMachine(*cmd.newStateMachine);
+                if (requests && requests->newStateMachine)
+                    CreateContentBrowserStateMachine(*requests->newStateMachine);
                 break;
             case EditorWorkspaceViewCommand::CreateBlackboardSchema:
-                if (cmd.newBlackboard)
-                    CreateContentBrowserBlackboard(*cmd.newBlackboard);
+                if (requests && requests->newBlackboard)
+                    CreateContentBrowserBlackboard(*requests->newBlackboard);
                 break;
             case EditorWorkspaceViewCommand::CreateEnvironmentQuery:
-                if (cmd.newEnvironmentQuery)
-                    CreateContentBrowserEnvironmentQuery(*cmd.newEnvironmentQuery);
+                if (requests && requests->newEnvironmentQuery)
+                    CreateContentBrowserEnvironmentQuery(*requests->newEnvironmentQuery);
                 break;
             case EditorWorkspaceViewCommand::CreateContentBrowserFolder:
                 if (cmd.stringPayload.has_value() && cmd.secondaryStringPayload.has_value())

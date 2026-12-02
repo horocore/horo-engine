@@ -8,6 +8,7 @@
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/panels/viewport/ViewportSceneReview.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 
 namespace Horo::Editor {
@@ -99,7 +100,7 @@ namespace Horo::Editor {
             REQUIRE(review.Status() == Agent::AgentTurnStatus::Completed);
             const auto candidate = review.RetainSceneCandidate(source);
             REQUIRE(candidate);
-            CHECK_FALSE(workspace.ViewModel().agentSceneReview);
+            CHECK_FALSE(workspace.ViewModel().SceneReview());
             CHECK_FALSE(workspace.ViewModel().canUndo);
             identity.mode = ImmersiveAuthoringMode::Edit;
             identity.worldGeneration = 0;
@@ -110,8 +111,8 @@ namespace Horo::Editor {
             REQUIRE(editCatalog);
             const auto staged = fixture.owner.StageSceneCandidate(*edit, *editCatalog, *candidate);
             REQUIRE(staged.HasValue());
-            REQUIRE(workspace.ViewModel().agentSceneReview);
-            CHECK(workspace.ViewModel().agentSceneReview->hasSpatialPreview);
+            REQUIRE(workspace.ViewModel().SceneReview());
+            CHECK(workspace.ViewModel().SceneReview()->hasSpatialPreview);
             CHECK(workspace.ViewModel().objects.front().name == original.name);
             CHECK(workspace.ViewModel().objects.front().localTransform == original.localTransform);
             CHECK_FALSE(workspace.ViewModel().canUndo);
@@ -136,7 +137,7 @@ namespace Horo::Editor {
             SECTION("revoked source consent withdraws the preview without a history entry") {
                 permission.RequestCancellation();
                 CHECK(workspace.ApproveAgentSceneReview(staged.Value()).HasError());
-                CHECK_FALSE(workspace.ViewModel().agentSceneReview);
+                CHECK_FALSE(workspace.ViewModel().SceneReview());
                 CHECK(workspace.ViewModel().objects.front().name == original.name);
                 CHECK_FALSE(workspace.ViewModel().isDirty);
                 CHECK_FALSE(workspace.ViewModel().canUndo);

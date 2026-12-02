@@ -1,10 +1,12 @@
 #include "SourceDocumentCloseActions.h"
 
+#include "Horo/Editor/BlackboardReferenceEdit.h"
 #include "Horo/Editor/SourceDocumentErrors.h"
 #include "Horo/Editor/SourceSaveRequest.h"
 #include "Horo/Editor/UiCanvasEditTypes.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/ai/decisions/DecisionGraphDocumentFence.h"
 
 #include <utility>
 

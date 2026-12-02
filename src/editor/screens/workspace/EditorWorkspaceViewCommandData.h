@@ -2,27 +2,26 @@
 
 /** @file EditorWorkspaceViewCommandData.h @brief Typed requests emitted by Editor workspace surfaces. */
 
-#include "editor/gameplay/EditorPlayDecisionDebugCommand.h"
+#include "Horo/AI/AIIdentity.h"
 #include "Horo/Assets/AssetRegistryRevision.h"
 #include "Horo/Editor/ActivityBarSlot.h"
-#include "Horo/Editor/AudioComponentPreviewState.h"
+#include "Horo/Editor/AudioComponentPreviewOutputSwitch.h"
 #include "Horo/Editor/EditorMenuModel.h"
 #include "Horo/Editor/EditorWorkspaceEvents.h"
-#include "Horo/Editor/WorldDocumentTypes.h"
+#include "Horo/Editor/WorldBrowserQuery.h"
+#include "Horo/Editor/WorldDocumentFence.h"
 #include "Horo/Editor/SequenceTimelineState.h"
 #include "Horo/Editor/SourceEditingCommand.h"
 #include "Horo/Editor/SourceFileOpenRequest.h"
 #include "Horo/Editor/SourceSaveRequest.h"
 #include "Horo/Editor/WorkspacePanelDropKind.h"
 #include "Horo/Foundation/OperationId.h"
-#include "Horo/Gameplay/BehaviorComponent.h"
-#include "Horo/Runtime/Scene/AudioSceneComponents.h"
-#include "Horo/Runtime/Scene/CameraComponent.h"
-#include "Horo/Runtime/Scene/CharacterSceneComponents.h"
+#include "Horo/Gameplay/BehaviorInstanceId.h"
+#include "Horo/Gameplay/BehaviorTypeId.h"
+#include "Horo/Runtime/Scene/CameraProjection.h"
 #include "Horo/Runtime/Scene/EntityIdentity.h"
 #include "Horo/Runtime/Scene/LightComponent.h"
-#include "Horo/Runtime/Scene/PrimitiveCatalog.h"
-#include "Horo/Runtime/Scene/TriggerVolumeComponent.h"
+#include "Horo/Runtime/Scene/PrimitiveId.h"
 #include "editor/core/document/EditorDocumentRevision.h"
 #include "editor/core/document/SceneComponentType.h"
 #include "editor/core/document/SceneObjectEditorState.h"
@@ -30,30 +29,23 @@
 #include "editor/core/prefab/hierarchy/PrefabHierarchyCommand.h"
 #include "editor/core/project_model/EditorSceneObjectId.h"
 #include "editor/core/project_model/EditorViewportAxisView.h"
-#include "editor/core/workspace/ColliderViewportRequest.h"
 #include "editor/core/workspace/PhysicsInspectorRequest.h"
 #include "editor/core/workspace/WorkspaceDockPlacement.h"
 #include "editor/core/workspace/EditorViewportNavigationTypes.h"
-#include "editor/document/WorldLayerIntent.h"
 #include "editor/project_model/EditorTransformTool.h"
-#include "editor/screens/workspace/ai/AiAssetCreationRequests.h"
-#include "editor/screens/workspace/ai/blackboard/BlackboardDocumentIntent.h"
-#include "editor/screens/workspace/ai/decisions/DecisionExternalIntent.h"
+#include "editor/screens/workspace/ai/decisions/DecisionGraphDocumentFence.h"
 #include "editor/screens/workspace/ai/decisions/DecisionWorkspaceNavigation.h"
-#include "editor/screens/workspace/ai/decisions/graph/DecisionGraphLayoutTypes.h"
-#include "editor/screens/workspace/ai/decisions/panels/DecisionDocumentIntents.h"
-#include "editor/screens/workspace/ai/queries/EnvironmentQueryCreationRequest.h"
-#include "editor/screens/workspace/ai/queries/EnvironmentQueryWorkspaceIntents.h"
-#include "editor/screens/workspace/assets/AssetSceneDrop.h"
+#include "editor/screens/workspace/ai/queries/EnvironmentQueryPreviewRequest.h"
+#include "editor/screens/workspace/assets/AssetSceneDropRequest.h"
 #include "editor/screens/workspace/assets/browser/ContentBrowserTransfer.h"
+#include "editor/screens/workspace/commands/WorkspaceAiAuthoringCommand.h"
 #include "editor/screens/workspace/docking/BuildDiagnosticNavigation.h"
-#include "editor/screens/workspace/extensions/InspectorExtensionEdit.h"
 #include "editor/screens/workspace/gameplay/GameplayBehaviorRequest.h"
 #include "editor/screens/workspace/panels/input_mapping/GyroscopeBindingEditRequest.h"
 #include "panels/viewport/ViewportSceneReviewDecision.h"
 #include "editor/screens/workspace/pcg/PCGEditorRequest.h"
 #include "editor/screens/workspace/prefab/assets/PrefabCreationIntent.h"
-#include "editor/screens/workspace/prefab/document/PrefabDocumentPresentation.h"
+#include "editor/screens/workspace/prefab/document/PrefabDocumentCommands.h"
 #include "editor/screens/workspace/source/SourceCodeActionIntent.h"
 #include "editor/screens/workspace/source/SourceLanguageIntents.h"
 #include "editor/screens/workspace/viewport/WorldSourceToolCommand.h"
@@ -69,29 +61,32 @@
 #include <variant>
 #include <vector>
 
+namespace Horo::Gameplay {
+    struct BehaviorComponent;
+}
+
+namespace Horo::Runtime {
+    struct AudioListenerComponent;
+    struct AudioSourceComponent;
+    struct CameraComponent;
+    struct CharacterControllerComponent;
+    struct TriggerVolumeComponent;
+}
+
 namespace Horo::Editor {
     class SourceReviewOverlay;
+    struct ColliderViewportRequest;
+    struct DocumentRecoveryRecord;
+    struct EditorPlayDecisionDebugCommand;
+    struct InspectorExtensionEdit;
     struct PrefabApplyRecoveryCandidate;
+    struct PrefabExternalComparison;
     struct TerrainToolCommand;
+    struct WorldLayerIntent;
 
     namespace Proposals {
         struct SourceReviewAudit;
     }
-
-    /** @brief Closed prefab application intents; destructive decisions are explicit. */
-    enum class PrefabDocumentAction {
-        Save,
-        Undo,
-        Redo,
-        Reload,
-        DiscardAndReload,
-        Recover,
-        DiscardRecovery,
-        DiscardAndClose,
-        CompareExternal,
-        KeepExternalDraft,
-        SaveAs
-    };
 
     enum class EditorWorkspaceViewCommand {
         None,
@@ -267,12 +262,12 @@ namespace Horo::Editor {
         std::optional<OperationId> worldBakeOperation; /**< Exact accepted operation targeted by a cancellation intent. */
         std::optional<WorldSourceToolCommand> worldSource;
         std::shared_ptr<const TerrainToolCommand> terrainTool;
-        std::optional<WorldLayerIntent> worldLayerIntent;
+        std::shared_ptr<const WorldLayerIntent> worldLayerIntent;
         std::optional<DocumentInstanceId> documentInstance;
         std::optional<PlayDecisionNavigationRequest> playDecisionNavigation;
         std::optional<PlayDecisionGraphNavigationRequest> playDecisionGraphNavigation;
         std::optional<AI::AgentHandle> visiblePlayDecisionInspector;
-        std::optional<EditorPlayDecisionDebugCommand> playDecisionDebugCommand;
+        std::shared_ptr<const EditorPlayDecisionDebugCommand> playDecisionDebugCommand;
         std::optional<DocumentInstanceId> documentMoveBefore;
         std::optional<PrefabDocumentFence> prefabFence;
         std::shared_ptr<const DocumentRecoveryRecord> prefabRecovery;
@@ -291,11 +286,7 @@ namespace Horo::Editor {
         bool sourceTextInputOwned{}; /**< Current-frame ownership, independent of whether text changed. */
         std::optional<SourceSaveRequest> sourceSave;
         SourceCloseDecision sourceCloseDecision{SourceCloseDecision::Cancel};
-        std::optional<BlackboardWorkspaceRequest> blackboard;
-        std::optional<EnvironmentQueryCreationRequest> newEnvironmentQuery;
-        std::optional<BlackboardCreationRequest> newBlackboard;
-        std::optional<StateMachineCreationRequest> newStateMachine;
-        std::optional<TaskDecisionCreationRequest> newTaskDecision;
+        WorkspaceAiAuthoringCommand ai;
         std::optional<SequenceTimelineState> sequenceTimeline;
         std::optional<PCGEditorRequest> pcgRequest;
         std::optional<EditorMenuInvocation> menuInvocation = std::nullopt;
@@ -314,21 +305,21 @@ namespace Horo::Editor {
         std::optional<EditorViewportNavigationDelta> viewportNavigationPayload = std::nullopt;
         std::optional<EditorViewportAxisView> viewportAxisPayload = std::nullopt;
         std::optional<Runtime::CameraProjection> viewportProjectionPayload = std::nullopt;
-        std::optional<Runtime::CameraComponent> cameraPayload = std::nullopt;
+        std::shared_ptr<const Runtime::CameraComponent> cameraPayload;
         std::optional<Runtime::LightComponent> lightPayload = std::nullopt;
-        std::optional<Runtime::TriggerVolumeComponent> triggerVolumePayload = std::nullopt;
+        std::shared_ptr<const Runtime::TriggerVolumeComponent> triggerVolumePayload;
         std::optional<PhysicsInspectorRequest> physicsPayload;
-        std::optional<ColliderViewportRequest> colliderPayload;
-        std::optional<Runtime::AudioSourceComponent> audioSourcePayload = std::nullopt;
-        std::optional<Runtime::CharacterControllerComponent> characterPayload = std::nullopt;
-        std::optional<Runtime::AudioListenerComponent> audioListenerPayload;
+        std::shared_ptr<const ColliderViewportRequest> colliderPayload;
+        std::shared_ptr<const Runtime::AudioSourceComponent> audioSourcePayload;
+        std::shared_ptr<const Runtime::CharacterControllerComponent> characterPayload;
+        std::shared_ptr<const Runtime::AudioListenerComponent> audioListenerPayload;
         std::optional<DocumentRevision> audioPreviewRevision;
         std::optional<AudioComponentPreviewOutputSwitch> audioPreviewOutputSwitch;
         std::optional<SceneObjectEditorState> editorStatePayload = std::nullopt;
         std::optional<ComponentType> componentTypePayload = std::nullopt;
         std::optional<Gameplay::BehaviorTypeId> behaviorTypePayload = std::nullopt;
-        std::optional<Gameplay::BehaviorComponent> behaviorPayload = std::nullopt;
-        std::optional<InspectorExtensionEdit> inspectorEdit;
+        std::shared_ptr<const Gameplay::BehaviorComponent> behaviorPayload;
+        std::shared_ptr<const InspectorExtensionEdit> inspectorEdit;
         std::optional<Gameplay::BehaviorInstanceId> behaviorInstancePayload = std::nullopt;
         std::optional<EditorTransformTool> transformToolPayload = std::nullopt;
         std::optional<EditorTransformSpace> transformSpacePayload = std::nullopt;
@@ -344,12 +335,6 @@ namespace Horo::Editor {
         std::optional<SourceOpenRequest> sourceOpenRequest = std::nullopt;
         std::optional<Assets::AssetId> recentAiAsset = std::nullopt;
         std::optional<EnvironmentQueryPreviewRequest> environmentQueryPreview;
-        std::optional<EnvironmentQueryEditRequest> environmentQueryEdit;
-        std::optional<StateMachineEditRequest> stateMachineEdit = std::nullopt;
-        std::optional<BehaviorTreeEditRequest> behaviorTreeEdit = std::nullopt;
-        std::optional<UtilityGraphEditRequest> utilityGraphEdit = std::nullopt;
-        std::optional<DecisionGraphLayoutRequest> decisionLayoutEdit = std::nullopt;
-        std::optional<DecisionExternalRequest> decisionExternal;
         std::optional<DecisionDiagnosticKeyRequest> decisionDiagnosticKey;
         std::optional<DecisionGraphDocumentFence> decisionGraphFence;
         std::shared_ptr<const DocumentRecoveryRecord> decisionGraphRecovery;

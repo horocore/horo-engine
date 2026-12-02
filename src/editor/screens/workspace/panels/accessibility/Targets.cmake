@@ -1,0 +1,19 @@
+include(HoroDependencyDirection)
+
+add_library(HoroEditorAccessibilityContrastViewInternal STATIC "${CMAKE_CURRENT_LIST_DIR}/AccessibilityContrastView.cpp")
+target_compile_features(HoroEditorAccessibilityContrastViewInternal PUBLIC cxx_std_20)
+target_link_libraries(HoroEditorAccessibilityContrastViewInternal
+    PUBLIC HoroEngine::VisualAccessibility HoroEngine::EditorLocalization HoroEditorControlMetadataInternal
+    PRIVATE HoroEngine::EditorDesignSystem)
+
+set(_horo_contrast_view_headers "${CMAKE_CURRENT_BINARY_DIR}/internal/editor-accessibility-contrast")
+horo_forward_build_header("${CMAKE_CURRENT_LIST_DIR}/AccessibilityContrastView.h"
+    "${_horo_contrast_view_headers}/editor/screens/workspace/panels/accessibility/AccessibilityContrastView.h")
+target_include_directories(HoroEditorAccessibilityContrastViewInternal
+    INTERFACE "$<BUILD_INTERFACE:${_horo_contrast_view_headers}>")
+horo_configure_target_header_boundary(HoroEditorAccessibilityContrastViewInternal)
+
+horo_verify_isolated_links(HoroEditorAccessibilityContrastViewInternal
+    HoroVisualAccessibility HoroEditorLocalization HoroEditorControlMetadataInternal HoroUiAccessibilityTypes
+    HoroEditorDesignSystem HoroEditorUiLayout HoroEditorTheme HoroEditorIcons HoroEditorGuiLiveApi
+    HoroFoundation HoroInputPresentation HoroFoundationJsonInternal HoroThirdPartyImGui nlohmann_json)

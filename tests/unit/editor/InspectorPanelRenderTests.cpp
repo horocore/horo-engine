@@ -7,6 +7,7 @@
 #include "editor/core/project_model/SceneObjectPresentation.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/project_settings/WorkspaceAudioPreviewPresentation.h"
 #include "editor/screens/workspace/panels/inspector/InspectorPanel.h"
 
 #include <algorithm>
@@ -279,8 +280,8 @@ TEST_CASE("Audio inspector draws narrow localized enabled disabled and error sta
         frame.model.objects.front().components.audioListener->enabled = false;
     }
     SECTION("typed missing listener outcome") {
-        frame.model.audioPreviewAvailable = true;
-        frame.model.audioPreviewFailure = MakeError(AudioComponentPreviewErrors::MissingListener);
+        frame.model.AudioPreview().available = true;
+        frame.model.AudioPreview().failure = MakeError(AudioComponentPreviewErrors::MissingListener);
     }
     const auto components = frame.model.objects.front().components;
     REQUIRE(frame.Draw().command == EditorWorkspaceViewCommand::None);
@@ -345,7 +346,7 @@ TEST_CASE("Audio listener inspector reset preserves disabled authoring while res
     ActivateAudioCardAction("##AudioListenerCard", "reset");
     const auto command = frame.Draw();
     REQUIRE(command.command == Horo::Editor::EditorWorkspaceViewCommand::UpdateAudioListenerComponent);
-    REQUIRE(command.audioListenerPayload.has_value());
+    REQUIRE(command.audioListenerPayload);
     CHECK_FALSE(command.audioListenerPayload->enabled);
     CHECK(command.audioListenerPayload->view == 0);
     CHECK(command.audioListenerPayload->priority == 0);
@@ -366,8 +367,8 @@ TEST_CASE("Audio preview failures select their localized outcome without publish
                  PreviewFailureCase{&Audio::AudioErrors::BackendFailed, "workspace.inspector.audio.preview_failed"});
     CAPTURE(outcome.key);
     AudioInspectorFrame frame;
-    frame.model.audioPreviewAvailable = true;
-    frame.model.audioPreviewFailure = MakeError(*outcome.error);
+    frame.model.AudioPreview().available = true;
+    frame.model.AudioPreview().failure = MakeError(*outcome.error);
     const auto original = frame.model.objects.front().components;
     frame.Draw();
     frame.localization.ClearRequests();
@@ -389,8 +390,8 @@ TEST_CASE("Audio preview phases remain localized read-only status", "[unit][edit
                                 PreviewPhaseCase{Closed, "workspace.inspector.audio.preview_closed"});
     CAPTURE(state.key);
     AudioInspectorFrame frame;
-    frame.model.audioPreviewAvailable = true;
-    frame.model.audioPreview.emplace().output.emplace().phase = state.phase;
+    frame.model.AudioPreview().available = true;
+    frame.model.AudioPreview().snapshot.emplace().output.emplace().phase = state.phase;
     const auto original = frame.model.objects.front().components;
     frame.Draw();
     frame.localization.ClearRequests();
@@ -425,7 +426,7 @@ TEST_CASE("Audio preview buttons submit exact revision-bound intents without cha
     using namespace Horo;
     using namespace Horo::Editor;
     AudioInspectorFrame frame;
-    frame.model.audioPreviewAvailable = true;
+    frame.model.AudioPreview().available = true;
     const auto asset = Assets::AssetId::Parse("11111111-1111-4111-8111-111111111111");
     REQUIRE(asset.HasValue());
     frame.model.objects.front().components.audioSource->sound =

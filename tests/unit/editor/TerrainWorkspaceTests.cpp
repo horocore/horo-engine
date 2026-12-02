@@ -1,5 +1,6 @@
 #include "../../helpers/editor_ui/HeadlessEditorGuiFixture.h"
 #include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
+#include "Horo/Application/TerrainAuthoringAssets.h"
 #include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "Horo/Assets/AssetRegistry.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"

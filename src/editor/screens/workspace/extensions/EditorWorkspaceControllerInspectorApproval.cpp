@@ -5,6 +5,7 @@
 #include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "InspectorExtensionEdit.h"
+#include "InspectorProviderApproval.h"
 
 #include <algorithm>
 #include <limits>

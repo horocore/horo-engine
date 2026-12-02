@@ -1,45 +1,21 @@
 #pragma once
 
 /** @file PrefabDocumentPresentation.h @brief Detached Prefab document values for Editor presentation. */
-#include "Horo/Assets/AssetSourceTypes.h"
+#include "Horo/Assets/AssetSourceIdentity.h"
 #include "Horo/Editor/EditorSurfaceIdentity.h"
 #include "Horo/Foundation/Sha256.h"
-#include "Horo/Math/SceneMath.h"
-#include "Horo/Prefab/PrefabObjectIdentity.h"
 #include "Horo/Prefab/PrefabSourceRevision.h"
+#include "PrefabDocumentCommands.h"
 #include "editor/screens/workspace/prefab/PrefabReviewState.h"
 
 #include <cstdint>
 #include <memory>
-#include <string>
-#include <variant>
 
 namespace Horo::Prefab {
     class PrefabDocument;
 }
 
 namespace Horo::Editor {
-    /** @brief Exact source command admission; preview generations never authorize edits. */
-    struct PrefabDocumentFence final {
-        Assets::AssetId owner;
-        DocumentInstanceId instance;
-        std::uint64_t revision{};
-    };
-
-    /** @brief Semantic name edit of one source-owned local object. */
-    struct RenamePrefabObject final {
-        Prefab::LocalObjectId object;
-        std::string name;
-    };
-
-    /** @brief Semantic local transform edit; derived scene IDs never enter source history. */
-    struct TransformPrefabObject final {
-        Prefab::LocalObjectId object;
-        Math::Transform transform;
-    };
-
-    using PrefabSourceEdit = std::variant<RenamePrefabObject, TransformPrefabObject>;
-
     /** @brief Immutable comparison and exact disk identity reviewed by the workspace owner. */
     struct PrefabExternalComparison final {
         Assets::AssetSourceIdentity observed;

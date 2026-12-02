@@ -19,6 +19,7 @@
 #include "Horo/Prefab/PrefabValueOverrideTypes.h"
 #include "Horo/Runtime/Scene/NavigationSceneComponents.h"
 #include "Horo/Runtime/Scene/PhysicsSceneComponents.h"
+#include "Horo/Runtime/Scene/PrimitiveId.h"
 #include "Horo/Runtime/Scene/SceneComponents.h"
 #include "Horo/Runtime/Scene/PrimitiveMeshDescriptor.h"
 #include "editor/core/document/EditorDocumentRevision.h"

@@ -4,13 +4,11 @@
 #include "Horo/Editor/SourceEditingTypes.h"
 #include "Horo/Editor/WorkspacePanelDropKind.h"
 #include "Horo/Editor/WorkspacePanelRegistry.h"
-#include "Horo/Prefab/PrefabLimits.h"
 #include "ai/blackboard/BlackboardDocumentView.h"
 #include "ai/decisions/panels/DecisionTaskPaletteTypes.h"
 #include "ai/queries/EnvironmentQueryAuthoringView.h"
 #include "editor/screens/workspace/ai/decisions/graph/DecisionGraphCanvas.h"
 #include "editor/screens/workspace/ai/decisions/panels/DecisionGraphAuthoringView.h"
-#include "editor/screens/workspace/prefab/document/PrefabDocumentPresentation.h"
 #include "extensions/ExtensionRecoveryView.h"
 #include "extensions/activity/ExtensionActivityView.h"
 #include "layout/WorkspaceSplitterInteraction.h"
@@ -39,6 +37,7 @@ namespace Horo::Editor {
     struct EditorWorkspaceViewCommandData;
     struct EditorWorkspaceViewModel;
     struct GuiContentRegion;
+    struct PrefabDocumentSnapshot;
     struct SequenceWorkspaceDocument;
     class SourceDocumentSnapshot;
     class SourceEditorSession;
@@ -243,13 +242,10 @@ namespace Horo::Editor {
                                 EditorWorkspaceViewCommandData &outCommand) const;
         /** @brief Draw the active real terrain asset through the existing viewport panel. */
         bool DrawTerrainDocument(const EditorWorkspaceViewModel &viewModel, EditorWorkspaceViewCommandData &outCommand) const;
-        /** @brief Refreshes transient widget drafts only when their immutable source publication changes. */
-        void RefreshPrefabNameDrafts(const PrefabDocumentSnapshot &source) const;
+        struct PrefabNameDrafts;
         /** @brief Emits source-local edits from persistent bounded widget buffers. */
         void DrawPrefabSourceFields(const PrefabDocumentSnapshot &source, EditorWorkspaceViewCommandData &outCommand) const;
-        mutable std::optional<PrefabDocumentFence> m_prefabNameFence;
-        mutable std::string m_prefabNameScope;
-        mutable std::vector<std::array<char, Prefab::PrefabHardLimits::ObjectNameBytes + 1>> m_prefabNameDrafts;
+        mutable std::unique_ptr<PrefabNameDrafts> m_prefabNameDrafts;
         void DrawDocumentTabs(const EditorWorkspaceViewModel &viewModel, EditorWorkspaceViewCommandData &outCommand);
         /** @brief Calculates clamped dock geometry from native and extension visibility without mutating layout or submitting UI. */
         [[nodiscard]] WorkspaceLayoutGeometry CalculateWorkspaceGeometry(const EditorWorkspaceViewModel &viewModel, const ImVec2 &display,

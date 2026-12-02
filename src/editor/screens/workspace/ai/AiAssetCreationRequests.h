@@ -4,7 +4,8 @@
 
 #include "Horo/AI/BlackboardSchema.h"
 #include "Horo/AI/DecisionControl.h"
-#include "Horo/AI/DecisionIdentity.h"
+#include "Horo/AI/DecisionIdentityValues.h"
+#include "Horo/AI/DecisionPlanKind.h"
 #include "Horo/Assets/AssetId.h"
 #include "Horo/Foundation/Sha256.h"
 

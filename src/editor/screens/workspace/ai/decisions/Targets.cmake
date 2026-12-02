@@ -1,5 +1,6 @@
 include(editor/screens/workspace/ai/decisions/graph/Targets.cmake)
 
+include(editor/screens/workspace/ai/decisions/HistoryTargets.cmake)
 include(editor/screens/workspace/ai/decisions/JournalTargets.cmake)
 
 add_library(HoroEditorDecisionSubtreeInternal STATIC

@@ -11,18 +11,38 @@ namespace Horo::AI {
 
 namespace Horo::Assets {
     class AssetCookService;
+    struct AssetSourceCapture;
+    struct AssetSourceIdentity;
+    struct AssetSourcePublication;
 }
 
 namespace Horo::Application {
+    struct TerrainAuthoringCookFence;
+    struct TerrainAuthoringCookRequest;
+    class TerrainAuthoringCookSession;
     class WorldBakeApplication;
+}
+
+namespace Horo::Audio {
+    class AudioFrontend;
+    struct AudioFrontendSnapshot;
 }
 
 namespace Horo::Gameplay {
     struct SerializedComponent;
 }
 
+namespace Horo::Extensions {
+    struct ScriptModuleRuntimeIdentity;
+}
+
 namespace Horo::Editor {
+    struct AssetSceneDragPayload;
+    struct AssetSceneDropPolicyResult;
     class CreateSceneObjectUseCase;
+    class DecisionGraphDocumentHistory;
+    struct DecisionGraphLayoutRequest;
+    struct DecisionNodePlacement;
     class EditorAssetMeshCache;
     class EditorHistory;
     class InstantiateSceneAssetUseCase;
@@ -31,7 +51,9 @@ namespace Horo::Editor {
     struct EnvironmentQueryHistoryEntry;
     struct EnvironmentQueryPreviewWork;
     struct EnvironmentQueryState;
+    struct PrefabApplyRecovery;
     struct PrefabHierarchySources;
+    struct PreparedPrefabHierarchySources;
     struct ProjectSceneDestinationSaveResult;
     struct ProjectSceneRecoveryRecord;
     struct ProjectSceneSaveResult;
@@ -54,9 +76,25 @@ namespace {
     concept CompleteType = requires { sizeof(T); };
 
     static_assert(!CompleteType<Horo::JobSystem>);
+    static_assert(!CompleteType<Horo::Editor::AssetSceneDropRequest>);
+    static_assert(!CompleteType<Horo::Editor::AssetSceneDragPayload>);
+    static_assert(!CompleteType<Horo::Editor::AssetSceneDropPolicyResult>);
+    static_assert(!CompleteType<Horo::Audio::AudioFrontend>);
+    static_assert(!CompleteType<Horo::Audio::AudioFrontendSnapshot>);
+    static_assert(CompleteType<Horo::Editor::AudioComponentPreviewOutputSwitch>);
     static_assert(!CompleteType<Horo::Editor::EditorWorkspaceDependencies>);
     static_assert(!CompleteType<Horo::Editor::EditorWorkspaceViewModel>);
+    static_assert(!CompleteType<Horo::Editor::InspectorProviderApproval>);
+    static_assert(!CompleteType<Horo::Application::TerrainAuthoringAssetCreated>);
+    static_assert(!CompleteType<Horo::Application::TerrainAuthoringAssetRequest>);
+    static_assert(!CompleteType<Horo::Application::TerrainAuthoringCookFence>);
+    static_assert(!CompleteType<Horo::Application::TerrainAuthoringCookRequest>);
+    static_assert(!CompleteType<Horo::Application::TerrainAuthoringCookSession>);
+    static_assert(!CompleteType<Horo::Editor::TerrainCreationAssetChoice>);
     static_assert(!CompleteType<Horo::Editor::EditorPlaySceneHost>);
+    static_assert(!CompleteType<Horo::Extensions::ScriptCallResult>);
+    static_assert(!CompleteType<Horo::Extensions::ScriptModuleRuntimeIdentity>);
+    static_assert(!CompleteType<Horo::Extensions::ScriptModuleUpdateReport>);
     static_assert(!CompleteType<Horo::Editor::EnvironmentQueryHistoryEntry>);
     static_assert(!CompleteType<Horo::Editor::EnvironmentQueryPreviewNavigation>);
     static_assert(!CompleteType<Horo::Editor::EnvironmentQueryPreviewWork>);
@@ -64,8 +102,18 @@ namespace {
     static_assert(!CompleteType<Horo::Editor::EnvironmentQueryWorkspaceDocument>);
     static_assert(!CompleteType<Horo::AI::BuiltinPerceptionQuerySettings>);
     static_assert(!CompleteType<Horo::AI::BuiltinPointQuerySettings>);
+    static_assert(!CompleteType<Horo::AI::BlackboardSchema>);
+    static_assert(CompleteType<Horo::Editor::BlackboardDocumentFence>);
+    static_assert(CompleteType<Horo::Editor::BlackboardReferenceEditPreview>);
+    static_assert(!CompleteType<Horo::Editor::BlackboardSchemaDocumentSnapshot>);
+    static_assert(!CompleteType<Horo::Editor::BlackboardSchemaSource>);
     static_assert(!CompleteType<Horo::AI::DecisionGraphSource>);
     static_assert(!CompleteType<Horo::AI::DecisionNodeGeneration>);
+    static_assert(!CompleteType<Horo::Editor::DecisionGraphDocumentFence>);
+    static_assert(!CompleteType<Horo::Editor::DecisionGraphDocumentHistory>);
+    static_assert(!CompleteType<Horo::Editor::DecisionGraphHistoryReservation>);
+    static_assert(!CompleteType<Horo::Editor::DecisionGraphLayoutRequest>);
+    static_assert(!CompleteType<Horo::Editor::DecisionNodePlacement>);
     static_assert(!CompleteType<Horo::AI::EnvironmentQueryAsset>);
     static_assert(!CompleteType<Horo::AI::AiCapabilitySet>);
     static_assert(!CompleteType<Horo::AI::QueryContextProviderRegistry>);
@@ -79,7 +127,11 @@ namespace {
     static_assert(!CompleteType<Horo::Editor::PrefabDocumentSession>);
     static_assert(!CompleteType<Horo::Editor::PrefabHierarchySources>);
     static_assert(!CompleteType<Horo::Editor::PreparedPrefabHierarchySources>);
-    static_assert(CompleteType<Horo::Editor::PrefabHierarchySourceCapture>);
+    static_assert(!CompleteType<Horo::Editor::PrefabApplyRecovery>);
+    static_assert(!CompleteType<Horo::Editor::PrefabApplyRecoveryCandidate>);
+    static_assert(!CompleteType<Horo::Assets::AssetSourceIdentity>);
+    static_assert(!CompleteType<Horo::Assets::AssetSourceCapture>);
+    static_assert(!CompleteType<Horo::Assets::AssetSourcePublication>);
     static_assert(!CompleteType<Horo::Editor::Proposals::SourceReviewAudit>);
     static_assert(!CompleteType<Horo::Editor::Proposals::SourceTransactionStatus>);
     static_assert(!CompleteType<Horo::Editor::SourceFileOpenService>);
@@ -92,7 +144,7 @@ namespace {
     static_assert(!CompleteType<Horo::Editor::EditorViewportModel>);
     static_assert(!CompleteType<Horo::Editor::EditorViewportSceneSnapshot>);
     static_assert(!CompleteType<Horo::Runtime::LightComponent>);
-    static_assert(CompleteType<Horo::Editor::ViewportRevision>);
+    static_assert(!CompleteType<Horo::Editor::ViewportRevision>);
     static_assert(!CompleteType<Horo::Editor::EditorAssetMeshCache>);
     static_assert(!CompleteType<Horo::Editor::EditorXrSceneSourcePort>);
     static_assert(!CompleteType<Horo::Runtime::PrimitiveMeshCache>);
