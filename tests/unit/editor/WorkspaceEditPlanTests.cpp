@@ -521,7 +521,14 @@ TEST_CASE("Workspace plans reject ambiguous evidence and conflicting destination
         observations[1] = {Path("src/New.cpp"), SourcePathState::Occupied};
         const auto plan = PlanWorkspaceEdits(rename, workspace.policy, observations);
         REQUIRE(plan.HasValue());
-        CHECK(std::get<PlanConflict>(plan.Value().entries.front()).reason == PlanConflictReason::DestinationOccupied);
+        CHECK(std::get<PlanConflict>(plan.Value().entries.front()).reason == PlanConflictReason::DestinationAlias);
+    }
+    SECTION("an open document with an alternate spelling is also a portable alias") {
+        const auto alias = workspace.Open("src/New.cpp", "open", 2);
+        observations[1] = {alias.Identity().key.source, alias};
+        const auto plan = PlanWorkspaceEdits(rename, workspace.policy, observations);
+        REQUIRE(plan.HasValue());
+        CHECK(std::get<PlanConflict>(plan.Value().entries.front()).reason == PlanConflictReason::DestinationAlias);
     }
     SECTION("canonical aliases cannot supply competing observations") {
         observations[1] = {Path("src/Old.cpp"), SourcePathState::Occupied};

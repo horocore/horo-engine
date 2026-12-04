@@ -134,9 +134,9 @@ namespace Horo::Editor::Proposals {
             if (!observation)
                 return PlanConflict{path, PlanConflictReason::Unobserved};
             const auto *state = std::get_if<SourcePathState>(&observation->evidence);
-            if (!state)
-                return PlanConflict{path, PlanConflictReason::DestinationOccupied};
             using enum PlanConflictReason;
+            if (!state || *state == SourcePathState::Occupied)
+                return PlanConflict{path, observation->path == path ? DestinationOccupied : DestinationAlias};
             switch (*state) {
                 case SourcePathState::Absent:
                     return observation->path == path ? std::nullopt : std::optional{PlanConflict{path, Unobserved}};

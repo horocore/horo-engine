@@ -1,4 +1,3 @@
-#include "Horo/Foundation/Utf8.h"
 #include "ProposedPatchInternal.h"
 
 #include <algorithm>
@@ -308,9 +307,7 @@ namespace Horo::Editor::Proposals {
         using Output = Result<ChangeSet>;
         if (!limits.IsValid() || text.size() > limits.maximumWireBytes || sources.size() > Limits{}.maximumFiles)
             return Output::Failure(MakeError(Errors::Bounds));
-        if (!IsValidUtf8ScalarSequence(text) || std::ranges::any_of(text, [](const unsigned char byte) {
-            return byte == 127 || (byte < 32 && byte != '\t' && byte != '\r' && byte != '\n' && byte != '\f');
-        }))
+        if (!PatchDetail::IsProposalText(text))
             return Output::Failure(MakeError(Errors::Malformed));
         Lines lines{text};
         try {

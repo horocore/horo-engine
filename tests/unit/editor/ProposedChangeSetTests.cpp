@@ -145,6 +145,10 @@ TEST_CASE("Structured model patch admission rejects stale and untrusted evidence
         patch.replace(patch.find("\"y\""), 3, R"("\u0000")");
         error = &Errors::Invalid;
     }
+    SECTION("escaped ASCII delete is rejected like a raw unified patch control byte") {
+        patch.replace(patch.find("\"y\""), 3, R"("\u007f")");
+        error = &Errors::Invalid;
+    }
     SECTION("two replacements cannot share the same base range") {
         patch.insert(patch.find(']'), R"(,{"offset":4,"before":"x","after":"z"})");
         error = &Errors::Invalid;
@@ -430,6 +434,9 @@ TEST_CASE("Source proposal structure text and arithmetic obey finite exact bound
     }
     SECTION("binary create") {
         std::get<CreateFile>(draft.files[0]).text = std::string(1, '\0');
+    }
+    SECTION("ASCII delete cannot enter through the typed create contract") {
+        std::get<CreateFile>(draft.files[0]).text = std::string(1, '\x7f');
     }
     SECTION("malformed UTF8") {
         std::get<CreateFile>(draft.files[0]).text = "\xc0\xaf";

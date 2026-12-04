@@ -51,13 +51,6 @@ namespace Horo::Editor::Proposals {
             return !value.empty() && value.size() <= 128 && std::ranges::all_of(value, IdentifierCharacter);
         }
 
-        /** @brief Shares canonical UTF-8 scalar validation while excluding binary source controls. */
-        bool Text(const std::string_view value) noexcept {
-            return IsValidUtf8ScalarSequence(value) && std::ranges::none_of(value, [](unsigned char c) {
-                return c < 32 && c != '\t' && c != '\n' && c != '\r' && c != '\f';
-            });
-        }
-
         /** @brief Compares a portable filename stem with one lowercase reserved name without allocation. */
         bool StemEquals(const std::string_view stem, const std::string_view reserved) noexcept {
             return stem.size() == reserved.size() && std::equal(stem.begin(), stem.end(), reserved.begin(), [](char a, char b) {
@@ -144,7 +137,7 @@ namespace Horo::Editor::Proposals {
         bool HunkTextValid(const TextHunk &hunk) {
             if (hunk.before.empty() && hunk.after.empty())
                 return false;
-            return hunk.before != hunk.after && Text(hunk.before) && Text(hunk.after);
+            return hunk.before != hunk.after && PatchDetail::IsProposalText(hunk.before) && PatchDetail::IsProposalText(hunk.after);
         }
 
         /** @brief Checks an original-base range with overflow-safe subtraction and BOM protection. */
@@ -216,7 +209,7 @@ namespace Horo::Editor::Proposals {
             Result<void> AdmitValue(const CreateFile &file) {
                 if (const auto charged = ChargeText(file.text, limits_, total_); charged.HasError())
                     return charged;
-                return Text(file.text) ? Result<void>::Success() : Fail<void>(Errors::Invalid);
+                return PatchDetail::IsProposalText(file.text) ? Result<void>::Success() : Fail<void>(Errors::Invalid);
             }
 
             /** @brief Admits an exact-base edit with at least one meaningful hunk. */

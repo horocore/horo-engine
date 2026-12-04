@@ -1052,8 +1052,10 @@ record declares an operation, its project-relative path, and the operation's
 allowed text, destination, or original-byte hunks. The editor supplies the
 proposal identity and the exact source snapshots offered to the model. Parsing
 checks duplicate fields, finite limits, project path policy, and the original
-hunk bytes. It returns a typed proposal without opening, editing, or saving any
-file. Recovery uses its separate committed envelope.
+hunk bytes. Structured and unified patches use the same UTF-8 source text
+rules, including rejection of binary control bytes. Parsing returns a typed
+proposal without opening, editing, or saving any file. Recovery uses its
+separate committed envelope.
 
 Unified text diffs use paired project-relative paths, declared old and new
 line ranges, and exact source context. The decoder accepts plain unified
@@ -1065,7 +1067,8 @@ structured format. Git hash text supplies no source revision authority.
 Workspace edit planning binds one admitted proposal to explicit read-only
 observations of its source and destination paths. Current source leases must
 match both the buffer and saved-base evidence. The workspace host supplies
-observed absence for creates and renames. The planner produces one bounded
+observed absence for creates and renames. An occupied alternate spelling of a
+destination is reported as a portable alias. The planner produces one bounded
 preview or typed conflict per operation in canonical proposal order. Its output
 retains the exact proposal digest and never changes source, history, or disk.
 Permissions, paths, and revision evidence are checked again by the mutation
