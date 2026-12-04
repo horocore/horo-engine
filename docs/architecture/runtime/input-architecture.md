@@ -891,7 +891,9 @@ registered action slots total) and allocate no frame storage.
 One explicit collection transaction stages normalized scalar candidates, then commits
 through the existing raw-snapshot publication and consumption ledger. Atomic rejection,
 cancellation, late callbacks and stale map/assignment/source/frame tokens cannot publish
-partial values. Cancellation withholds routing until the next actual commit. A revoked
+partial values. A device-bound append checks the staged raw snapshot, so disconnect or
+slot reuse returns a stale-source error before commit. Cancellation withholds routing
+until the next actual commit. A revoked
 registration remains reserved until a real neutral commit; its release evidence remains
 readable during that frame. Replacement cannot become eligible before this boundary.
 Map/profile replacement invalidates registrations and requires the same neutral commit.

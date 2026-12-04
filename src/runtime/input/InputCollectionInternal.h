@@ -59,7 +59,7 @@ namespace Horo::Input {
         void Reconfigure() noexcept;
         void ReclaimNeutral() noexcept;
         void CommitEmpty() noexcept;
-        /** @brief Checks whether one registered action still belongs to the current routing authority. */
+        /** @brief Checks registration against the staged raw cutoff during collection and the committed snapshot otherwise. */
         [[nodiscard]] bool SourceCurrent(const Source &source, std::uint64_t generation) const noexcept;
         void CommitValues(bool focused) noexcept;
         /** @brief Copies the covered generations in stable registration slot order. */
