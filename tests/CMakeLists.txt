@@ -342,11 +342,13 @@ add_test(NAME HoroRuntimeConsoleSdkContract COMMAND ${CMAKE_COMMAND}
     -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/RuntimeConsoleSdkContract.cmake")
 set_tests_properties(HoroRuntimeConsoleSdkContract PROPERTIES LABELS "runtime;console;sdk;headless;ci-windows" RUN_SERIAL TRUE TIMEOUT 120)
 
-add_executable(HoroModelProviderTests unit/editor/ModelProviderContractTests.cpp support/AllocationProbe.cpp)
+add_executable(HoroModelProviderTests
+    unit/editor/CloudModelProfileTests.cpp unit/editor/ModelProviderContractTests.cpp support/AllocationProbe.cpp
+    ../apps/HoroEditor/app/EditorCloudModelProfile.cpp)
 target_compile_features(HoroModelProviderTests PRIVATE cxx_std_20)
 target_include_directories(HoroModelProviderTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support ${CMAKE_CURRENT_SOURCE_DIR}/unit/mcp)
 target_link_libraries(HoroModelProviderTests PRIVATE HoroEngine::ModelProviderAdapters HoroMcpEditorAgentToolsInternal HoroMcpEditorLocalSceneTurnInternal
-    HoroEngine::McpController HoroEngine::Security Catch2::Catch2WithMain)
+    HoroEngine::McpController HoroEngine::Platform HoroEngine::Security Catch2::Catch2WithMain)
 add_test(NAME HoroModelProviderContractTests
     COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/python/model_provider_http_fixture.py"
             "$<TARGET_FILE:HoroModelProviderTests>" "$<TARGET_FILE_DIR:HoroModelProviderTests>")

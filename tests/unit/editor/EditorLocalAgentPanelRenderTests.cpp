@@ -5,6 +5,7 @@
 #include "../../../apps/HoroEditor/app/EditorLocalAgentPatch.h"
 #include "../../../apps/HoroEditor/app/EditorLocalAgentPatchCheckpoint.h"
 #include "../../support/AllocationProbe.h"
+#include "../../support/CloudModelCredentialProbe.h"
 #include "../../support/OwnedTestDirectory.h"
 #include "../../support/SourceDocumentTestProject.h"
 #include "EditorWorkspaceViewModel.h"
@@ -19,7 +20,6 @@
 #include "Horo/Foundation/Platform.h"
 #include "Horo/Platform/SecureRandom.h"
 #include "Horo/Security/CredentialStore.h"
-#include "Horo/Security/SecurityErrors.h"
 #include "Horo/Editor/WorkspacePanelContext.h"
 #include "editor/screens/workspace/source/EditorSourceReviewCommands.h"
 #include "editor/source_editor/SourceEditorSession.h"
@@ -28,7 +28,6 @@
 #include "helpers/editor_ui/HeadlessEditorGuiFixture.h"
 
 #include <algorithm>
-#include <atomic>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <cstdlib>
@@ -43,6 +42,7 @@
 namespace {
     using namespace Horo;
     using namespace Horo::Editor;
+    using Horo::TestSupport::CloudCredentialProbe;
 
     struct LocalAgentFixture final {
         Editor::Tests::EditorGuiContextFixture gui;
@@ -147,79 +147,6 @@ namespace {
             std::this_thread::sleep_for(std::chrono::milliseconds{5});
         } while (std::chrono::steady_clock::now() < deadline);
         return false;
-    }
-
-    /** @brief Observes credential admission, then prevents network access by rejecting each lookup. */
-    struct CloudCredentialProbe final : Security::CredentialBackend {
-        static constexpr std::string_view Key = "fixture-model-key";
-        std::atomic_uint resolutions{};
-        std::atomic_bool enrolled{};
-        std::vector<CredentialReference> stored;
-
-        bool Available() const noexcept override {
-            return true;
-        }
-
-        Result<void> Put(const Security::CredentialReference &reference, Security::SecureBytes secret) override {
-            enrolled = std::ranges::equal(secret.View(), std::as_bytes(std::span{Key}));
-            stored.push_back(reference);
-            return Result<void>::Success();
-        }
-
-        Result<Security::SecureBytes> Resolve(const Security::CredentialReference &reference) override {
-            if (std::ranges::find(stored, reference) == stored.end())
-                return Result<Security::SecureBytes>::Failure(MakeError(SecurityErrors::CredentialNotFound));
-            ++resolutions;
-            return Result<Security::SecureBytes>::Failure(MakeError(SecurityErrors::CredentialRevoked));
-        }
-
-        Result<void> Remove(const Security::CredentialReference &reference) noexcept override {
-            std::erase(stored, reference);
-            enrolled = !stored.empty();
-            return Result<void>::Success();
-        }
-    };
-
-    TEST_CASE("Cloud profile preserves the active binding through stale and failed writes", "[editor][agent][cloud]") {
-        Horo::Tests::OwnedTestDirectory directory{"cloud-profile-write"};
-        const auto path = directory.Path() / "connection.profile";
-        const auto probe = std::make_shared<CloudCredentialProbe>();
-        EditorCloudModelProfileStore
-            store{path, std::make_shared<Security::PersistentCredentialStore>(probe, Platform::CreateNativeSecureRandomSource())};
-        const auto key = [] {
-            return Security::SecureBytes{std::as_bytes(std::span{CloudCredentialProbe::Key})};
-        };
-        CHECK(store.Enroll(std::nullopt, "https://example.invalid/?other=route", "model-a", key()).HasError());
-        std::ofstream{path} << "horo-cloud-model-v1\nhttps://first.invalid\nmodel-a\ninvalid-reference\n\n";
-        CHECK(store.Load().HasError());
-        CHECK(store.Enroll(std::nullopt, "https://first.invalid", "model-a", key()).HasError());
-        CHECK(probe->stored.empty());
-        REQUIRE(std::filesystem::remove(path));
-        const auto original = store.Enroll(std::nullopt, "https://first.invalid", "model-a", key());
-        REQUIRE(original.HasValue());
-        CHECK(store.Enroll(std::nullopt, "https://second.invalid", "model-b", key()).HasError());
-        REQUIRE(probe->stored.size() == 1);
-
-        auto blocked = path;
-        blocked += ".pending";
-        REQUIRE(std::filesystem::create_directory(blocked));
-        std::ofstream{blocked / "active"} << "owned fixture";
-        CHECK(store.Enroll(original.Value(), "https://second.invalid", "model-b", key()).HasError());
-        REQUIRE(probe->stored.size() == 1);
-        CHECK(probe->stored.front() == original.Value().credential);
-        const auto retained = store.Load();
-        REQUIRE(retained.HasValue());
-        CHECK(retained.Value() == original.Value());
-
-        REQUIRE(std::filesystem::remove(blocked / "active"));
-        REQUIRE(std::filesystem::remove(blocked));
-        const auto replaced = store.Enroll(original.Value(), "https://second.invalid", "model-b", key());
-        REQUIRE(replaced.HasValue());
-        REQUIRE(probe->stored.size() == 1);
-        CHECK(probe->stored.front() == replaced.Value().credential);
-        CHECK(store.Revoke(original.Value()).HasError());
-        REQUIRE(store.Revoke(replaced.Value()).HasValue());
-        CHECK(probe->stored.empty());
     }
 
     TEST_CASE("Cloud chat asks before looking up credentials for either approved operation", "[editor][agent][gui][cloud]") {
