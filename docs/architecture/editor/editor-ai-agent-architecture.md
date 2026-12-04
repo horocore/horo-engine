@@ -1354,6 +1354,43 @@ recognition operation is active, the speech deadline watchdog also observes the
 immutable authoring context. Retirement of the document or context generation
 signals the recognizer even when it has not delivered a callback.
 
+### Core Runtime Qualification
+
+The focused suites use real agent owners and a scripted loopback HTTP endpoint.
+Both model adapters cover discovery, ordered text streaming, reported usage,
+cancellation and typed failures. Cloud chat requires explicit consent for the
+route and message. The current cloud chat route carries plain text. Local chat
+also supports reviewed project context and the approved scene-count query.
+
+| Coverage | Reproducible evidence |
+| --- | --- |
+| Provider errors, consent and redaction | `HoroModelProviderContractTests` and `HoroEditorLocalAgentPanelRenderTests` cover malformed replies, offline service, throttling, cancellation, and revoked or expired credentials. The panel verifies consent before credential lookup. |
+| Context and tool authority | `HoroEditorAgentWorkspaceTests`, `HoroEditorAgentTurnTests`, `HoroMcpControllerTests`, `HoroMcpSessionTests`, and the MCP panel tests exercise exact inputs, stale-owner fencing, denial, cancellation, and redacted audit navigation. |
+| Dock and degraded operation | `HoroEditorLocalAgentDockHttpTests` exercises a hidden dock with in-flight work, cancellation of quiet streams, project replacement, and recovery with a new turn. Panel tests cover keyboard ownership and localized narrow layouts. |
+| Queue, retention and restart | Background tests verify one admitted provider operation at a time. `HoroEditorAgentHistoryTests` covers a bounded writer, interrupted-turn recovery, and a full default conversation of 128 messages across restart. The default store also caps each message at 16 KiB and the snapshot at 1 MiB. |
+
+Reproduce the idle measurement from a Debug test build with editor GUI support
+configured. Use the existing build directory.
+
+```sh
+cmake --build build --target HoroEditorLocalAgentPanelRenderTests --parallel 1
+build/tests/HoroEditorLocalAgentPanelRenderTests '[performance]' -s
+```
+
+On an Apple M3 arm64 Mac, the focused fixture drew 120 frames at a width of
+420 logical pixels after 12 warm-up frames. Both modes used the same in-memory
+ImGui frame and the editor's configured panel registration and poll path.
+
+| Mode | Mean per fixture frame | Peak new live C++ bytes | New live C++ bytes after 120 frames |
+| --- | ---: | ---: | ---: |
+| AI disabled | 5.2 µs | 0 | 0 |
+| Local-only chat visible | 55.3 µs | 48 | 0 |
+
+Frame time is descriptive and varies with the build and host load. The
+allocation probe measures C++ requests and retained C++ allocations in the
+sample window. Whole-editor CPU and resident memory require a separate process
+measurement.
+
 ## Conversation Management
 
 ### History

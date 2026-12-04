@@ -4707,8 +4707,7 @@ namespace Horo::Editor {
                 localAgent = MakeEditorLocalAgentPanel(p.background.jobs, durableFiles, std::move(profiles), &externalProcesses, listening,
                                                        p.options.aiProviders);
             }
-            if (localAgent.panel)
-                workspacePanelRegistry.RegisterPanel(localAgent.panel);
+            localAgent.RegisterWith(workspacePanelRegistry);
             EditorExtensionSources extensionSources{p.background.jobs};
             PfdNativeDialogs nativeDialogs;
             auto networkDebugger = std::make_shared<Application::NetworkDebuggerService>();
@@ -4861,8 +4860,7 @@ namespace Horo::Editor {
             screenHost.Services().Register<Application::INetworkDebuggerControl>(*networkDebugger);
             const std::function<void()> pollWorkspaceClients = [&] {
                 commandPanel->Pump();
-                if (localAgent.poll)
-                    localAgent.poll();
+                localAgent.Poll();
             };
             EditorRuntimeSession
                 session{p,        screenHost,      viewportSceneState, settingsSnapshot, liveGui,         clock,

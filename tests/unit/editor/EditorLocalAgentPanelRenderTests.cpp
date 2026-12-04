@@ -28,8 +28,10 @@
 #include "helpers/editor_ui/HeadlessEditorGuiFixture.h"
 
 #include <algorithm>
+#include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <chrono>
 #include <cstdlib>
 #include <fstream>
 #include <functional>
@@ -59,15 +61,17 @@ namespace {
         EditorLocalAgentPanelHost agent;
 
         explicit LocalAgentFixture(const std::string locale, const std::function<void(PanelContext &)> &configure = {},
-                                   std::shared_ptr<EditorCloudModelProfileStore> profiles = {}, EditorModelProviderOptions options = {})
-            : agent(MakeEditorLocalAgentPanel(jobs.Get(), files, std::move(profiles), nullptr, nullptr, options)) {
+                                   std::shared_ptr<EditorCloudModelProfileStore> profiles = {}, EditorModelProviderOptions options = {},
+                                   const bool enabled = true)
+            : agent(enabled ? MakeEditorLocalAgentPanel(jobs.Get(), files, std::move(profiles), nullptr, nullptr, options)
+                            : EditorLocalAgentPanelHost{}) {
             ImGui::GetIO().IniFilename = nullptr;
             ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
             const auto catalog = std::filesystem::path{HORO_PROJECT_SOURCE_DIR} / "assets/localization/editor" / (locale + ".json");
             REQUIRE(gui.localization.LoadCatalogFile(catalog));
             REQUIRE(gui.localization.Prepare(LocaleTag{locale}));
             REQUIRE(gui.localization.ActivatePrepared());
-            panels.RegisterPanel(agent.panel);
+            agent.RegisterWith(panels);
             PanelContext ctx{.dataBus = gui.editorEvents,
                              .inputRouter = &gui.input,
                              .workspaceInputContext = &workspace,
@@ -89,14 +93,14 @@ namespace {
         }
 
         std::string Draw(const float width, const bool show = true, const bool log = false) {
-            agent.poll();
+            agent.Poll();
             gui.imgui.BeginFrame();
             ImGui::SetNextWindowPos({0, 0});
             ImGui::SetNextWindowSize({width, 750});
             ImGui::Begin("Chat dock fixture", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
             if (log)
                 ImGui::LogToBuffer();
-            if (show)
+            if (show && agent.panel)
                 agent.panel->DrawChat(ImGui::GetContentRegionAvail(), command, gui.context);
             std::string drawn;
             if (log) {
@@ -288,7 +292,7 @@ namespace {
         {
             const Horo::Tests::AllocationProbe::ScopedMeasurement measurement;
             for (std::size_t frame = 0; frame < frames; ++frame)
-                local.agent.poll();
+                local.agent.Poll();
             idle = measurement.Snapshot();
         }
         CHECK(idle.requests == 0);
@@ -302,6 +306,44 @@ namespace {
         CAPTURE(locale, visible.requests, visible.requestedBytes);
         CHECK(visible.requests <= 4 * frames);
         CHECK(visible.requestedBytes <= 256 * frames);
+    }
+
+    TEST_CASE("Disabled and local-only agent frames do not retain idle allocations", "[editor][agent][gui][performance]") {
+        using namespace Horo::Tests::AllocationProbe;
+        const bool enabled = GENERATE(false, true);
+        LocalAgentFixture fixture{"en-US", {}, {}, {.policy = EditorModelProviderPolicy::LocalOnly}, enabled};
+        const auto &right = fixture.panels.GetPanelsForArea(WorkspaceDockArea::Right);
+        REQUIRE(right.size() == (enabled ? 1U : 0U));
+        fixture.Draw(420);
+        CHECK((fixture.ChatWindow() != nullptr) == enabled);
+        const auto ui = fixture.DrawnText();
+        CHECK((ui.find("Local-only AI mode.") != std::string::npos) == enabled);
+        CHECK(ui.find("Use a cloud model") == std::string::npos);
+        for (int warmup = 0; warmup < 12; ++warmup)
+            fixture.Draw(420);
+
+        constexpr std::size_t frames = 120;
+        Measurement requests;
+        LiveMeasurement retained;
+        std::array<LiveAllocation, 256> storage{};
+        std::chrono::steady_clock::duration elapsed;
+        {
+            ScopedMeasurement allocationProbe;
+            ScopedLiveMeasurement liveProbe{storage};
+            const auto start = std::chrono::steady_clock::now();
+            for (std::size_t frame = 0; frame < frames; ++frame)
+                fixture.Draw(420);
+            elapsed = std::chrono::steady_clock::now() - start;
+            requests = allocationProbe.Snapshot();
+            retained = liveProbe.Snapshot();
+        }
+        const auto meanFrameMicroseconds = std::chrono::duration<double, std::micro>{elapsed}.count() / frames;
+        CAPTURE(enabled, frames, meanFrameMicroseconds, requests.requests, requests.requestedBytes,
+                retained.liveBytes, retained.peakBytes);
+        CHECK_FALSE(retained.incomplete);
+        CHECK(retained.liveBytes == 0);
+        CHECK(requests.requests <= (enabled ? 4 * frames : 0));
+        CHECK(requests.requestedBytes <= (enabled ? 256 * frames : 0));
     }
 
     TEST_CASE("Local chat owns keyboard input only while its text field is presented", "[editor][agent][gui]") {

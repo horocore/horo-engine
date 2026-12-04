@@ -15,6 +15,7 @@ namespace Horo {
 namespace Horo::Editor {
     class EditorCloudModelProfileStore;
     class EditorImmersiveListening;
+    class WorkspacePanelRegistry;
 
     /** @brief Presents chat through the workspace without consuming its document view model. */
     class EditorLocalAgentPanel : public IWorkspacePanel {
@@ -51,6 +52,17 @@ namespace Horo::Editor {
     struct EditorLocalAgentPanelHost final {
         std::shared_ptr<EditorLocalAgentPanel> panel;
         std::function<void()> poll;
+
+        /** @brief Registers the configured panel on the editor lane, if present.
+         * @param registry Workspace owner for the panel registration.
+         */
+        void RegisterWith(WorkspacePanelRegistry &registry) const;
+
+        /** @brief Advances configured agent work on the editor lane even while the dock is hidden. */
+        void Poll() const {
+            if (poll)
+                poll();
+        }
     };
 
     /** @brief Creates the opt-in model panel without performing I/O.

@@ -19,6 +19,7 @@
 #include "Horo/Editor/IWorkspacePanel.h"
 #include "Horo/Editor/WorkspaceMcpControls.h"
 #include "Horo/Editor/WorkspacePanelContext.h"
+#include "Horo/Editor/WorkspacePanelRegistry.h"
 #include "Horo/Platform/SecureRandom.h"
 #include "Horo/Runtime/Input.h"
 #include "Horo/Security/CredentialStore.h"
@@ -2557,6 +2558,12 @@ namespace Horo::Editor {
             PatchWorker patchCheckpoint_; /**< Joins before panel teardown while the host's file service is alive. */
         };
     }  // namespace
+
+    /** @copydoc EditorLocalAgentPanelHost::RegisterWith */
+    void EditorLocalAgentPanelHost::RegisterWith(WorkspacePanelRegistry &registry) const {
+        if (panel)
+            registry.RegisterPanel(panel);
+    }
 
     /** @copydoc MakeEditorLocalAgentPanel */
     EditorLocalAgentPanelHost MakeEditorLocalAgentPanel(const JobSystem &jobs, DurableFileSystem &files,
