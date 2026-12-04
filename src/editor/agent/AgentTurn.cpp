@@ -128,6 +128,14 @@ namespace Horo::Agent {
             bool valid_{true};
         };
 
+        /** @brief Rechecks stop after the context callback before publishing or dispatching. */
+        AgentTurnStatus CheckTurnAdmission(const TurnStop &stop, TurnContextGate &context) noexcept {
+            if (const auto status = stop.Status())
+                return *status;
+            const bool current = context.Check();
+            return stop.Status().value_or(current ? Completed : ContextDenied);
+        }
+
         /** @brief A stale admitted context carries no response or provider error payload. */
         AgentTurnResult StaleContextResult() {
             return {.status = ContextDenied, .contextError = Security::AgentPolicyReason::StaleAuthority};
@@ -193,12 +201,8 @@ namespace Horo::Agent {
             try {
                 tools.reserve(message.toolIntents.size());
                 const auto status = PrepareTools(request, message, [&](const ModelToolIntent &intent) {
-                    if (const auto stopped = stop.Status())
-                        return *stopped;
-                    if (!context.Check())
-                        return ContextDenied;
-                    if (const auto stopped = stop.Status())
-                        return *stopped;
+                    if (const auto admission = CheckTurnAdmission(stop, context); admission != Completed)
+                        return admission;
                     auto inspected = plan(intent);
                     if (inspected.status != Completed)
                         return inspected.status;
@@ -207,9 +211,8 @@ namespace Horo::Agent {
                     tools.push_back(std::move(*inspected.tool));
                     return Completed;
                 });
-                if (const auto stopped = stop.Status())
-                    return *stopped;
-                return context.Check() ? status : ContextDenied;
+                const auto admission = CheckTurnAdmission(stop, context);
+                return admission == Completed ? status : admission;
             } catch (const std::bad_alloc &) {
                 throw;
             } catch (...) {
@@ -225,7 +228,7 @@ namespace Horo::Agent {
                     if (stop.Token().stop_requested() || !context.CheckFreshness() || !stream.Accept(event))
                         return false;
                     if (observeText && event.kind == ModelEventKind::TextDelta) {
-                        if (!context.Check() || stop.Status())
+                        if (CheckTurnAdmission(stop, context) != Completed)
                             return false;
                         observeText(event.text);
                     }
@@ -241,10 +244,8 @@ namespace Horo::Agent {
         /** @brief Classifies one exact provider response before charging it to the turn or executing any tools. */
         AgentTurnStatus CompleteModelRound(const ModelOutcome &outcome, const Detail::AgentTurnStream &stream, const TurnStop &stop,
                                            TurnContextGate &context) {
-            if (const auto stopped = stop.Status())
-                return *stopped;
-            if (!context.Check())
-                return ContextDenied;
+            if (const auto admission = CheckTurnAdmission(stop, context); admission != Completed)
+                return admission;
             if (const auto rejected = stream.Rejection())
                 return *rejected == Detail::TurnStreamFailure::Capacity ? BudgetExceeded : InvalidModelResponse;
             if (!outcome.Succeeded())
@@ -278,17 +279,9 @@ namespace Horo::Agent {
                                      std::string &result) {
             const auto ordinal = ++progress.submitted;
             ReportToolActivity(progress.observeTool, {ordinal, {}});
-            if (const auto stopped = progress.stop.Status()) {
-                ReportToolActivity(progress.observeTool, {ordinal, *stopped});
-                return *stopped;
-            }
-            if (!progress.context.Check()) {
-                ReportToolActivity(progress.observeTool, {ordinal, ContextDenied});
-                return ContextDenied;
-            }
-            if (const auto stopped = progress.stop.Status()) {
-                ReportToolActivity(progress.observeTool, {ordinal, *stopped});
-                return *stopped;
+            if (const auto admission = CheckTurnAdmission(progress.stop, progress.context); admission != Completed) {
+                ReportToolActivity(progress.observeTool, {ordinal, admission});
+                return admission;
             }
             AgentTurnStatus state{ToolFailed};
             try {
@@ -449,10 +442,8 @@ namespace Horo::Agent {
             const auto outputPerRound = request.maximumOutputTokens;
             TurnProgress progress{remaining, stop, contextGate, turnId, observeTool};
             for (std::size_t round = 0; round < limits.maximumRounds && tokens > 0; ++round) {
-                if (const auto stopped = stop.Status())
-                    return {*stopped, {}};
-                if (!contextGate.Check())
-                    return StaleContextResult();
+                if (const auto admission = CheckTurnAdmission(stop, contextGate); admission != Completed)
+                    return FailedRound(admission);
                 request.maximumOutputTokens = std::min(outputPerRound, tokens);
                 if (!AdmitModelRequest(request, known).Succeeded())
                     return {BudgetExceeded, {}};

@@ -116,6 +116,36 @@ namespace Horo::Agent {
         CHECK(queryReads == 1);
     }
 
+    TEST_CASE("Agent context withholds a preview invalidated by a later attachment", "[agent][context]") {
+        using enum AgentContextAttachmentKind;
+        using enum AgentProviderResidence;
+        auto project = Project();
+        auto readers = Readers();
+        bool replaceProject{};
+        SECTION("a later redaction changes the project generation") {
+            replaceProject = true;
+        }
+        SECTION("a later redaction invalidates an earlier attachment revision") {}
+        bool firstCurrent = true;
+        readers.isCurrent = [&](const AgentContextProvenance &source) {
+            return source.origin != "first" || firstCurrent;
+        };
+        readers.redact = [&](const AgentContextProvenance &source, std::string_view text) {
+            if (source.origin == "second") {
+                if (replaceProject)
+                    ++project.projectGeneration;
+                else
+                    firstCurrent = false;
+            }
+            return Result<std::string>::Success(std::string{text});
+        };
+        const std::array<AgentContextSelection, 2> selected{AgentContextAttachment{Note, "first", "r1", "First attachment"},
+                                                            AgentContextAttachment{Note, "second", "r2", "Second attachment"}};
+        const auto preview = AgentContextPreview::Capture(selected, readers, project, Local, 21, 8);
+        REQUIRE(preview.HasError());
+        CHECK(preview.ErrorValue().code.Value() == CodeQueryErrors::Stale.code.Value());
+    }
+
     TEST_CASE("Agent context captures only safe current textual selections", "[agent][context]") {
         using enum AgentProviderResidence;
         using enum AgentContextKind;

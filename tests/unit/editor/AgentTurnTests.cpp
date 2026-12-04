@@ -282,6 +282,41 @@ namespace Horo::Agent {
         CHECK(deltas == 0);
     }
 
+    TEST_CASE("Editor Agent reports cancellation from the final context check", "[agent][turn]") {
+        using enum AgentTurnStatus;
+        std::stop_source stop;
+        bool readyToSettle{};
+        AgentTurnRuntime runtime{[&] {
+            if (readyToSettle)
+                stop.request_stop();
+            return true;
+        }};
+        Model model;
+        SECTION("a provider failure cannot replace cancellation") {
+            model.action = [&](std::size_t, const ModelEventSink &, std::stop_token) {
+                readyToSettle = true;
+                return ModelOutcome{ModelError{ModelErrorCode::RateLimited, "Try again later", {}, 1s}};
+            };
+            const auto result = runtime.Run(model, nullptr, 1, Request(), {}, stop.get_token());
+            CHECK(result.status == Cancelled);
+            CHECK(result.messages.empty());
+            CHECK_FALSE(result.providerError);
+            CHECK_FALSE(result.retryAfter);
+        }
+        SECTION("a plan inspection denial cannot replace cancellation") {
+            model.action = [](std::size_t, const ModelEventSink &sink, std::stop_token) {
+                return Emit(sink, {Intent("inspect"), {.kind = ModelEventKind::Completed}});
+            };
+            const auto result = runtime.Plan(model, 1, Request(true), {}, [&](const ModelToolIntent &) {
+                readyToSettle = true;
+                return AgentPlanToolInspection{ToolDenied};
+            }, stop.get_token());
+            CHECK(result.status == Cancelled);
+            CHECK_FALSE(result.draft);
+            CHECK(result.tools.empty());
+        }
+    }
+
     TEST_CASE("Editor Agent discards malformed sibling intents before making any tool visible", "[agent][turn]") {
         Tools tools;
         Model model;
