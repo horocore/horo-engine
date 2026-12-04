@@ -288,6 +288,16 @@ TEST_CASE("Local tool results require an exact pending assistant intent", "[agen
     CHECK_FALSE(outcome.error->httpStatus.has_value());
 }
 
+TEST_CASE("Local model discovery returns a bounded list of distinct usable names", "[agent][model][http]") {
+    const auto provider = CreateOllamaModelProvider({.endpoint = Endpoint() + "/inventory"});
+    const auto discovery = provider->Discover({});
+    REQUIRE(discovery.outcome.Succeeded());
+    REQUIRE(discovery.models.size() == 64);
+    CHECK(discovery.models.front().id == "normal");
+    for (std::size_t index = 1; index < discovery.models.size(); ++index)
+        CHECK(discovery.models[index].id == "model-" + std::to_string(index - 1));
+}
+
 TEST_CASE("Local inference distinguishes a stopped service and a loading model", "[agent][model][http]") {
     auto offline =
         CreateOllamaModelProvider({.endpoint = Endpoint("HORO_MODEL_TEST_OFFLINE_ENDPOINT"), .timeout = std::chrono::milliseconds{250}});

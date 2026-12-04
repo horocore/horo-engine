@@ -41,7 +41,11 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self):
-        if self.path in {"/api/tags", "/other/api/tags"}:
+        if self.path == "/inventory/api/tags":
+            names = ["", "line\nbreak", "nul\0byte", "x" * 257, "normal", "normal"]
+            names += [f"model-{index}" for index in range(80)]
+            self.send_records([json.dumps({"models": [{"name": name} for name in names]})])
+        elif self.path in {"/api/tags", "/other/api/tags"}:
             self.send_records([json.dumps({"models": [{"name": "normal"}]})])
         elif self.path == "/v1/models" and self.headers.get("Authorization") == "Bearer fixture-token":
             self.send_records([json.dumps({"data": [{"id": "normal"}]})])

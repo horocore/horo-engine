@@ -27,6 +27,8 @@ namespace Horo::Agent {
         using Detail::Protocol;
         using Detail::StreamParser;
         constexpr std::size_t kMaximumDiscoveryBytes = 1U << 20U;
+        constexpr std::size_t kMaximumDiscoveredModels = 64;
+        constexpr std::size_t kMaximumModelIdBytes = 256;
 
         using CredentialBytesResolver = std::function<Security::SecureBytes(std::string_view)>;
 
@@ -399,6 +401,26 @@ namespace Horo::Agent {
             return payload;
         }
 
+        /** @brief Keeps the first usable entry for each model and bounds the owned inventory. */
+        void ReadDiscoveredModels(const Json &records, const char *nameKey, ProviderDiscovery &discovery) {
+            for (const auto &record : records) {
+                if (!record.is_object())
+                    continue;
+                const auto name = record.find(nameKey);
+                if (name == record.end() || !name->is_string())
+                    continue;
+                const auto &id = name->get_ref<const std::string &>();
+                if (id.empty() || id.size() > kMaximumModelIdBytes || id.find_first_of("\r\n\t") != std::string::npos ||
+                    id.find('\0') != std::string::npos)
+                    continue;
+                if (std::ranges::find(discovery.models, id, &ModelDescriptor::id) != discovery.models.end())
+                    continue;
+                discovery.models.emplace_back(id, discovery.features, std::nullopt);
+                if (discovery.models.size() == kMaximumDiscoveredModels)
+                    return;
+            }
+        }
+
         /** @brief One concrete HTTP adapter instance; protocol wire types stay target-private. */
         class ReferenceProvider final : public IModelProvider {
         public:
@@ -443,14 +465,7 @@ namespace Horo::Agent {
                     discovery.outcome = {ModelError{ModelErrorCode::Protocol, "Invalid model discovery response", std::nullopt}};
                     return discovery;
                 }
-                for (const auto &item : response[key]) {
-                    if (!item.is_object())
-                        continue;
-                    const auto nameKey = m_protocol == Protocol::Ollama ? "name" : "id";
-                    if (!item.contains(nameKey) || !item[nameKey].is_string())
-                        continue;
-                    discovery.models.emplace_back(item[nameKey].get<std::string>(), m_config.enabledFeatures, std::nullopt);
-                }
+                ReadDiscoveredModels(response[key], m_protocol == Protocol::Ollama ? "name" : "id", discovery);
                 return discovery;
             }
 
