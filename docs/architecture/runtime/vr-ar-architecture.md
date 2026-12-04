@@ -666,6 +666,10 @@ borrows an external lease with typed format, extent, render rectangle, subresour
 usage, color/depth/motion/density role, synchronization and generations. Release waits
 for Renderer completion evidence, not merely CPU command recording, without a normal-
 frame device-idle wait.
+An OpenXR pending-loss result during acquire, wait or release stops image
+admission and is recorded separately from ordinary success. Session retirement
+still waits for imported renderer references. A grace-period release clears the
+native obligation without publishing a released image for projection.
 
 XRRuntime validates one immutable frame/layer intent. XROpenXR performs wait/begin,
 view location, acquire/wait, native layer encoding and end-frame. Renderer performs

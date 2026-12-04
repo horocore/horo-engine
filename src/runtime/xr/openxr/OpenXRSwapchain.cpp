@@ -89,6 +89,14 @@ namespace Horo::XR::OpenXRInternal {
         metrics_.outcomes[static_cast<std::size_t>(outcome)].Add();
     }
 
+    /** @copydoc OpenXRSwapchain::RecordPendingSessionLoss */
+    Error OpenXRSwapchain::RecordPendingSessionLoss(const NativeSwapchainMetricOutcome outcome, const char *operation) {
+        lost_ = true;
+        releasedImage_ = {};
+        RecordOutcome(outcome);
+        return NativeFailure(operation, XR_SESSION_LOSS_PENDING);
+    }
+
     /** @copydoc OpenXRSwapchain::~OpenXRSwapchain */
     OpenXRSwapchain::~OpenXRSwapchain() {
         HORO_INVARIANT_MSG(native_ == XR_NULL_HANDLE, "OpenXR swapchain requires successful explicit Close before destruction");
@@ -492,13 +500,17 @@ namespace Horo::XR::OpenXRInternal {
             return Result<void>::Failure(MakeError(XRErrors::CapacityExceeded));
         const XrSwapchainImageAcquireInfo info{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
         const XrResult result = dispatch_.acquire(native_, &info, &index_);
-        RecordOutcome(XR_FAILED(result) ? NativeSwapchainMetricOutcome::AcquireFailed : NativeSwapchainMetricOutcome::AcquireCompleted);
         if (XR_FAILED(result)) {
+            RecordOutcome(NativeSwapchainMetricOutcome::AcquireFailed);
             lost_ = result == XR_ERROR_SESSION_LOST;
             return Result<void>::Failure(NativeFailure("acquire swapchain image", result));
         }
         releasedImage_ = {};
         phase_ = NativeSwapchainPhase::Acquired;
+        if (result == XR_SESSION_LOSS_PENDING)
+            return Result<void>::Failure(
+                RecordPendingSessionLoss(NativeSwapchainMetricOutcome::AcquireLossPending, "acquire swapchain image"));
+        RecordOutcome(NativeSwapchainMetricOutcome::AcquireCompleted);
         ++generation_;
         malformedAcquisition_ = index_ >= count_;
         if (malformedAcquisition_)
@@ -519,6 +531,8 @@ namespace Horo::XR::OpenXRInternal {
             RecordOutcome(NativeSwapchainMetricOutcome::WaitTimeout);
             return Result<bool>::Success(false);
         }
+        if (result == XR_SESSION_LOSS_PENDING)
+            return Result<bool>::Failure(RecordPendingSessionLoss(NativeSwapchainMetricOutcome::WaitLossPending, "wait swapchain image"));
         if (XR_FAILED(result)) {
             RecordOutcome(NativeSwapchainMetricOutcome::WaitFailed);
             lost_ = result == XR_ERROR_SESSION_LOST;
@@ -574,19 +588,25 @@ namespace Horo::XR::OpenXRInternal {
 
     /** @copydoc OpenXRSwapchain::ReleaseReady */
     Result<bool> OpenXRSwapchain::ReleaseReady() {
+        XrResult result = XR_SUCCESS;
         if (!lost_) {
             const XrSwapchainImageReleaseInfo info{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
-            const XrResult result = dispatch_.release(native_, &info);
-            RecordOutcome(XR_FAILED(result) ? NativeSwapchainMetricOutcome::ReleaseFailed : NativeSwapchainMetricOutcome::ReleaseCompleted);
+            result = dispatch_.release(native_, &info);
             if (XR_FAILED(result)) {
+                RecordOutcome(NativeSwapchainMetricOutcome::ReleaseFailed);
                 lost_ = result == XR_ERROR_SESSION_LOST;
                 return Result<bool>::Failure(NativeFailure("release swapchain image", result));
             }
+            if (result == XR_SUCCESS)
+                RecordOutcome(NativeSwapchainMetricOutcome::ReleaseCompleted);
         }
-        releasedImage_ = lost_ ? XRSwapchainImageId{} : acquisition_.image;
+        releasedImage_ = lost_ || result == XR_SESSION_LOSS_PENDING ? XRSwapchainImageId{} : acquisition_.image;
         acquisition_ = {};
         retireRequested_ = false;
         phase_ = NativeSwapchainPhase::Available;
+        if (result == XR_SESSION_LOSS_PENDING)
+            return Result<bool>::Failure(
+                RecordPendingSessionLoss(NativeSwapchainMetricOutcome::ReleaseLossPending, "release swapchain image"));
         return Result<bool>::Success(true);
     }
 

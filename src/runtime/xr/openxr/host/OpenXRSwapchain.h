@@ -412,6 +412,12 @@ namespace Horo::XR::OpenXRInternal {
 
         OpenXRNativeSession *session_;
         void RecordOutcome(NativeSwapchainMetricOutcome outcome) const noexcept;
+
+        /** @brief Withdraws image admission and records a pending-loss transition.
+         * @param outcome Finite metric for the native transition. @param operation Native operation description.
+         * @return Redacted error retaining the pending-loss result.
+         */
+        [[nodiscard]] Error RecordPendingSessionLoss(NativeSwapchainMetricOutcome outcome, const char *operation);
         IOpenXRSwapchainImages *images_;
         NativeSwapchainMetricHandles metrics_;
         const std::thread::id thread_{std::this_thread::get_id()};
