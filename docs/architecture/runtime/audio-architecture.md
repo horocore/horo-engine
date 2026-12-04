@@ -2453,6 +2453,8 @@ The macOS Audio Settings page also offers local monitoring through the optional
 discovery and capture. A user selects both endpoints and confirms headphone use
 before starting. Leaving the page or losing foreground focus or permission
 withdraws capture, and output retirement continues on the control lane.
+A monitor read in a foreign clock domain leaves the queued samples available
+to the admitted consumer.
 The Editor host and headless SDL3 tests share
 `HoroEditorMicrophoneMonitorInternal` from `apps/HoroEditor/composition/audio_preview/`.
 A live source revocation stops the ring reader and discards PCM already staged in

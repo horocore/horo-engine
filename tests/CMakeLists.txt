@@ -847,7 +847,7 @@ add_executable(HoroAudioOfflineTests
     ${PROJECT_SOURCE_DIR}/apps/HoroEditor/app/EditorMicrophoneRecording.cpp)
 target_include_directories(HoroAudioOfflineTests PRIVATE ${PROJECT_SOURCE_DIR}/tests/support)
 target_compile_features(HoroAudioOfflineTests PRIVATE cxx_std_20)
-target_link_libraries(HoroAudioOfflineTests PRIVATE HoroApplicationAudioExport HoroEngine::Platform)
+target_link_libraries(HoroAudioOfflineTests PRIVATE HoroApplicationAudioExport HoroEngine::AssetSourcePublication HoroEngine::Platform)
 horo_register_catch_test(HoroAudioOfflineTests LABELS "unit;audio;headless")
 
 add_executable(HoroCharacterSurfacePublicHeaderConsumer support/CharacterSurfacePublicHeaderConsumer.cpp)
