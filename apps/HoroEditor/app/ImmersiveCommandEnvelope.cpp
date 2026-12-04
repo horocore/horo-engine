@@ -83,6 +83,13 @@ namespace Horo::Editor {
                    hit.distanceMeters >= 0.0F;
         }
 
+        /** @brief Checks a point and its distance against a normalized, bounded press ray. */
+        bool PointMatchesRay(const Math::Ray &segment, const Math::Vec3 point, const float distance) noexcept {
+            return distance >= segment.minimumDistance - Math::DefaultEpsilon &&
+                   distance <= segment.maximumDistance + Math::DefaultEpsilon &&
+                   Math::NearlyEqual(point, segment.origin + segment.direction * distance);
+        }
+
         /** @brief Matches copied Scene hits to the world-space segment used by the geometry query. */
         bool MatchesPointingRay(const ImmersivePointingHits &hits, const Math::Ray &ray) noexcept {
             const auto segment = Math::TryMakeRay(ray.origin, ray.direction, ray.minimumDistance, ray.maximumDistance);
@@ -90,10 +97,19 @@ namespace Horo::Editor {
                 return false;
             const auto &measured = segment.Value();
             return std::ranges::all_of(std::span{hits.hits}.first(hits.count), [&measured](const auto &hit) {
-                const auto distance = hit.distanceMeters;
-                return ValidPointingHit(hit) && distance >= measured.minimumDistance - Math::DefaultEpsilon &&
-                       distance <= measured.maximumDistance + Math::DefaultEpsilon &&
-                       Math::NearlyEqual(hit.worldPosition, measured.origin + measured.direction * distance);
+                return ValidPointingHit(hit) && PointMatchesRay(measured, hit.worldPosition, hit.distanceMeters);
+            });
+        }
+
+        /** @brief Verifies that copied room hits are reachable along the ray used for the plane query. */
+        bool MatchesSurfaceRay(const ImmersiveSurfaceHits &hits, const Math::Ray &ray) noexcept {
+            const auto segment = Math::TryMakeRay(ray.origin, ray.direction, ray.minimumDistance, ray.maximumDistance);
+            if (segment.HasError() || hits.count > hits.hits.size())
+                return false;
+            const auto &measured = segment.Value();
+            return std::ranges::all_of(std::span{hits.hits}.first(hits.count), [&measured](const auto &hit) {
+                const auto distance = Math::Dot(hit.worldPosition - measured.origin, measured.direction);
+                return PointMatchesRay(measured, hit.worldPosition, distance);
             });
         }
 
@@ -108,7 +124,7 @@ namespace Horo::Editor {
             const auto &surfaces = sample.surfaces;
             return !surfaces || (surfaces->worldGeneration == world && surfaces->scope.session == sample.cutoff.session &&
                                  surfaces->scope.space == sample.candidate.space && surfaces->scope.grant.IsValid() &&
-                                 surfaces->count <= surfaces->hits.size());
+                                 MatchesSurfaceRay(*surfaces, std::get<Math::Ray>(sample.candidate.shape)));
         }
 
         /** @brief Requires a single unambiguous order in both the capture and XR clocks. */
@@ -291,9 +307,10 @@ namespace Horo::Editor {
                 continue;
             }
             const auto &surfaces = observation.surfaces;
-            if (!surfaces || observation.candidate.space != result.scope.space ||
-                surfaces->scope != result.scope ||
-                surfaces->worldGeneration != worldGeneration || !AppendSurfaceHits(result, *surfaces, current.Planes()))
+            if (!surfaces || observation.candidate.space != result.scope.space || surfaces->scope != result.scope ||
+                surfaces->worldGeneration != worldGeneration ||
+                !MatchesSurfaceRay(*surfaces, std::get<Math::Ray>(observation.candidate.shape)) ||
+                !AppendSurfaceHits(result, *surfaces, current.Planes()))
                 return std::nullopt;
             result.hasMissedPress |= surfaces->count == 0;
             queried = true;

@@ -229,8 +229,9 @@ Ownership rules:
   one exact World space identity, including observations outside the phrase.
   Scene and room lookup receipts belong to a measured controller press with a
   ray and must match its World generation. A Scene hit must lie at its
-  reported distance on the measured ray segment. A room receipt also
-  identifies the same reference space and a plane grant.
+  reported distance on the measured ray segment. A room receipt identifies
+  the same reference space and plane grant. Its coordinates must lie on that
+  segment both when assembling the command and when reviewing the current planes.
   The local panel retains eligible final speech when spatial geometry or timing
   is unusable, or when the spatial history exceeds its capacity. It marks the
   spatial evidence as unavailable and carries no rejected coordinates forward.

@@ -529,7 +529,7 @@ namespace Horo::Editor {
             REQUIRE(live.HasValue());
             ImmersiveSpatialObservation press{.controllerPress = ImmersiveControllerPress{},
                                               .surfaces = ImmersiveSurfaceHits{.scope = scope, .worldGeneration = World, .count = 1}};
-            press.candidate.shape = Math::Ray{};
+            press.candidate.shape = Math::Ray{{1, 2, 1}, {0, -1, 0}, 0, 3};
             press.candidate.space = scope.space;
             press.surfaces->hits[0] = {wall.id, wall.classification, {1, 0, 1}};
             ImmersiveSpatialObservation poseOnly;
@@ -563,6 +563,10 @@ namespace Horo::Editor {
             CHECK_FALSE(CollectImmersiveSurfaceHits(std::span{&foreignRay, 1}, World, live.Value()));
             const std::array mixed{press, foreignRay};
             CHECK_FALSE(CollectImmersiveSurfaceHits(mixed, World, live.Value()));
+
+            auto offRay = press;
+            offRay.surfaces->hits[0].worldPosition.x = 0;
+            CHECK_FALSE(CollectImmersiveSurfaceHits(std::array{press, offRay}, World, live.Value()));
 
             std::array malformed{press, press};
             auto &hit = malformed[1].surfaces->hits[0];
@@ -756,6 +760,19 @@ namespace Horo::Editor {
             }
             SECTION("the room receipt exceeds its capacity") {
                 sample.surfaces->count = sample.surfaces->hits.size() + 1;
+            }
+            SECTION("a valid room hit lies on the measured segment") {
+                sample.surfaces->hits[0] = {{sample.cutoff.session, {1, 1}}, XR::XRPlaneClassification::Wall, {0, 0, -2}};
+                sample.surfaces->count = 1;
+                admitted = true;
+            }
+            SECTION("the room receipt cites a point off the measured ray") {
+                sample.surfaces->hits[0] = {{sample.cutoff.session, {1, 1}}, XR::XRPlaneClassification::Wall, {1, 0, -2}};
+                sample.surfaces->count = 1;
+            }
+            SECTION("the room receipt cites a point beyond the measured segment") {
+                sample.surfaces->hits[0] = {{sample.cutoff.session, {1, 1}}, XR::XRPlaneClassification::Wall, {0, 0, -6}};
+                sample.surfaces->count = 1;
             }
 
             ImmersiveSpatialCapture capture;
