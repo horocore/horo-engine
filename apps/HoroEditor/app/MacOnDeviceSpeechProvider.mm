@@ -1,4 +1,5 @@
 #include "MacOnDeviceSpeechProvider.h"
+#include "MacSpeechRecognitionState.h"
 
 #include "Horo/Security/SecureMemory.h"
 
@@ -9,7 +10,6 @@
 #include <cmath>
 #include <limits>
 #include <mutex>
-#include <utility>
 
 namespace Horo::Editor {
     namespace {
@@ -34,19 +34,35 @@ namespace Horo::Editor {
             /** @brief Replaces a partial or records the first terminal result. Late callbacks are ignored. */
             void Publish(SFSpeechRecognitionResult *result, NSError *error) noexcept {
                 const std::lock_guard lock{mutex_};
-                if (closed_ || terminal_)
-                    return;
-                latest_ = result;
-                failed_ = error != nil && !result.isFinal;
-                terminal_ = failed_ || result.isFinal;
+                using enum MacSpeechRecognitionState::Callback;
+                switch (state_.Publish(result.isFinal, error != nil)) {
+                    case Keep:
+                        latest_ = result;
+                        break;
+                    case Clear:
+                        latest_ = nil;
+                        break;
+                    case Ignore:
+                        break;
+                }
             }
 
-            /** @brief Takes one result. Holds an early final until the worker explicitly seals input. */
-            SFSpeechRecognitionResult *Read(const bool sealed, bool &failed) noexcept {
+            /** @brief Checks for a native terminal event before submitting the next buffer. */
+            bool AcceptsAudio() noexcept {
                 const std::lock_guard lock{mutex_};
-                failed = failed_;
-                if (!sealed && latest_.isFinal)
-                    return nil;
+                return state_.AcceptsAudio();
+            }
+
+            /** @brief Records the worker's input seal before calling endAudio without the mailbox lock. */
+            bool SealInput() noexcept {
+                const std::lock_guard lock{mutex_};
+                return state_.Seal();
+            }
+
+            /** @brief Takes one result or a terminal failure. */
+            SFSpeechRecognitionResult *Read(bool &failed) noexcept {
+                const std::lock_guard lock{mutex_};
+                failed = state_.Failed();
                 SFSpeechRecognitionResult *result = latest_;
                 latest_ = nil;
                 return result;
@@ -55,16 +71,14 @@ namespace Horo::Editor {
             /** @brief Rejects later callbacks and releases queued recognition data before native cancellation. */
             void Close() noexcept {
                 const std::lock_guard lock{mutex_};
-                closed_ = true;
+                state_.Close();
                 latest_ = nil;
             }
 
         private:
             std::mutex mutex_;
             __strong SFSpeechRecognitionResult *latest_{nil};
-            bool closed_{};
-            bool terminal_{};
-            bool failed_{};
+            MacSpeechRecognitionState state_;
         };
 
         /** @brief Maps Speech's audio-relative offset into the exact admitted Audio clock without overflow. */
@@ -133,7 +147,7 @@ namespace Horo::Editor {
             bool Append(const Audio::Backend::AudioCapturedBlock &block, const std::span<const Audio::AudioSample> pcm,
                         const std::stop_token stop) noexcept override {
                 @autoreleasepool {
-                    if (sealed_ || !Authorized(stop) || !ValidBlock(block, pcm.size()))
+                    if (!Authorized(stop) || !ValidBlock(block, pcm.size()) || !mailbox_->AcceptsAudio())
                         return false;
                     AVAudioPCMBuffer *buffer = [[AVAudioPCMBuffer alloc] initWithPCMFormat:format_ frameCapacity:block.frames];
                     if (!buffer.floatChannelData)
@@ -153,8 +167,12 @@ namespace Horo::Editor {
                 @autoreleasepool {
                     if (!Authorized(stop) || !origin_)
                         return false;
-                    if (!std::exchange(sealed_, true))
-                        [request_ endAudio];
+                    if (sealed_)
+                        return true;
+                    if (!mailbox_->SealInput())
+                        return false;
+                    sealed_ = true;
+                    [request_ endAudio];
                     return true;
                 }
             }
@@ -166,7 +184,7 @@ namespace Horo::Editor {
                     if (!Authorized(stop))
                         return SpeechProviderUnavailable{};
                     bool failed{};
-                    SFSpeechRecognitionResult *result = mailbox_->Read(sealed_, failed);
+                    SFSpeechRecognitionResult *result = mailbox_->Read(failed);
                     if (failed)
                         return SpeechProviderUnavailable{};
                     if (!result)

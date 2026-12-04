@@ -185,6 +185,9 @@ Ownership rules:
   locale supports device-local recognition before creating a Speech request.
   It uses Audio-owned PCM and retains only the latest framework result. Its
   authorization action is separate from microphone permission and stream opening.
+  The adapter commits the input seal after submitting the last PCM block and
+  before calling the framework's end-of-audio operation. A terminal callback
+  received before that seal fails the stream and clears its pending result.
 - The macOS microphone owner reserves one foreground speech lease, separate
   from test and recording purposes. Reads use the exact Audio grant and report
   interruption instead of delivering queued PCM after a drop. Explicit sealing
