@@ -369,14 +369,14 @@ namespace Horo::Runtime::Ui {
         const auto &ray = query.ray;
         const auto &projection = *placed;
         const float directionLength = Math::LengthSquared(ray.direction);
-        const Math::Vec3 normal = Math::Cross(projection.horizontalExtent, projection.verticalExtent);
         if (!Math::IsFinite(ray.origin) || !Math::IsFinite(ray.direction) || !std::isfinite(ray.minimumDistance) ||
             !std::isfinite(ray.maximumDistance) || ray.minimumDistance < 0.0F || ray.maximumDistance < ray.minimumDistance ||
             !std::isfinite(directionLength) || std::abs(directionLength - 1.0F) > 0.001F)
             return Failure<UiWorldPointerResolution>(UiErrors::HitTestInvalid);
 
+        const Math::Vec3 normal = Math::Cross(projection.horizontalExtent, projection.verticalExtent);
         const float denominator = Math::Dot(normal, ray.direction);
-        if (std::abs(denominator) <= Math::DefaultEpsilon)
+        if (std::abs(denominator) <= Math::DefaultEpsilon * Math::Length(normal))
             return Outcome::Success({});
         const float distance = Math::Dot(normal, projection.origin - ray.origin) / denominator;
         if (!std::isfinite(distance) || distance < ray.minimumDistance || distance > ray.maximumDistance)
