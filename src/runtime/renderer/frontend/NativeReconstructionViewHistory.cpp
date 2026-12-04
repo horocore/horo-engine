@@ -5,6 +5,7 @@
 #include "RenderResourceRegistry.h"
 
 #include <algorithm>
+#include <functional>
 #include <new>
 #include <utility>
 
@@ -62,34 +63,61 @@ namespace Horo::Render {
         auto HistoryTextures(const NativeReconstructionViewHistory::ImagePairs &images) noexcept {
             return std::array{images[0].color.texture, images[0].depth.texture, images[1].color.texture, images[1].depth.texture};
         }
-
-        /** @brief Validates exact live generational resource identities on the selected frontend. */
-        Result<void> ValidateImagePairs(RenderFrontend &frontend, const TemporalHistoryCompatibility &compatibility,
-                                        const NativeReconstructionViewHistory::ImagePairs &images) {
-            const auto &support = frontend.Capabilities().support;
-            if (!support.features.Supports(RenderCapability::NativeReconstruction))
-                return Result<void>::Failure(MakeError(NativeReconstructionErrors::Unsupported));
-            if (!compatibility.IsValid() || compatibility.deviceGeneration != support.deviceIncarnation)
-                return Result<void>::Failure(MakeError(TemporalHistoryErrors::InvalidDescriptor));
-            auto textures = HistoryTextures(images);
-            std::ranges::sort(textures);
-            if (std::ranges::adjacent_find(textures) != textures.end())
-                return Result<void>::Failure(MakeError(TemporalHistoryErrors::InvalidDescriptor));
-            for (const auto &pair : images)
-                for (const auto &image : {pair.color, pair.depth}) {
-                    const auto texture = frontend.ResourceState(image.texture);
-                    if (texture.HasError())
-                        return Result<void>::Failure(texture.ErrorValue());
-                    const auto view = frontend.ResourceState(image.view);
-                    if (view.HasError())
-                        return Result<void>::Failure(view.ErrorValue());
-                    if (texture.Value() != RenderResourceState::Ready || view.Value() != RenderResourceState::Ready ||
-                        image.texture.owner != image.view.owner)
-                        return Result<void>::Failure(MakeError(TemporalHistoryErrors::InvalidDescriptor));
-                }
-            return Result<void>::Success();
-        }
     }  // namespace
+
+    /** @copydoc NativeReconstructionViewHistory::ValidateHistoryImage */
+    Result<void> NativeReconstructionViewHistory::ValidateHistoryImage(RenderFrontend &frontend,
+                                                                       const NativeReconstructionSceneImage &image, const Image role,
+                                                                       const NativeReconstructionDispatchPlan &dispatch) {
+        const auto textureState = frontend.ResourceState(image.texture);
+        if (textureState.HasError())
+            return Result<void>::Failure(textureState.ErrorValue());
+        const auto viewState = frontend.ResourceState(image.view);
+        if (viewState.HasError())
+            return Result<void>::Failure(viewState.ErrorValue());
+        if (textureState.Value() != RenderResourceState::Ready || viewState.Value() != RenderResourceState::Ready ||
+            image.texture.slot >= frontend.textures_.size() || image.view.slot >= frontend.textureViews_.size())
+            return Result<void>::Failure(MakeError(TemporalHistoryErrors::InvalidDescriptor));
+
+        const auto &texture = frontend.textures_[image.texture.slot];
+        const auto &view = frontend.textureViews_[image.view.slot];
+        const std::array compatible{texture.generation == image.texture.generation, view.generation == image.view.generation,
+                                    view.descriptor.texture == image.texture, view.descriptor.format == texture.descriptor.format,
+                                    view.descriptor.aspect == RenderTextureAspect::Color,
+                                    view.descriptor.dimension == RenderTextureViewDimension::TwoD,
+                                    MatchesNativeReconstructionImage(dispatch, role, texture.descriptor)};
+        if (!std::ranges::all_of(compatible, std::identity{}))
+            return Result<void>::Failure(MakeError(TemporalHistoryErrors::InvalidDescriptor));
+        return Result<void>::Success();
+    }
+
+    /** @copydoc NativeReconstructionViewHistory::ValidateImagePairs */
+    Result<void> NativeReconstructionViewHistory::ValidateImagePairs(RenderFrontend &frontend,
+                                                                     const TemporalHistoryCompatibility &compatibility,
+                                                                     const ImagePairs &images) {
+        const auto &support = frontend.Capabilities().support;
+        if (!support.features.Supports(RenderCapability::NativeReconstruction))
+            return Result<void>::Failure(MakeError(NativeReconstructionErrors::Unsupported));
+        if (!compatibility.IsValid() || compatibility.deviceGeneration != support.deviceIncarnation)
+            return Result<void>::Failure(MakeError(TemporalHistoryErrors::InvalidDescriptor));
+
+        auto textures = HistoryTextures(images);
+        std::ranges::sort(textures);
+        if (std::ranges::adjacent_find(textures) != textures.end())
+            return Result<void>::Failure(MakeError(TemporalHistoryErrors::InvalidDescriptor));
+        const NativeReconstructionDispatchPlan dispatch{
+            .entry = NativeReconstructionEntry::TemporalSeed,
+            .constants = {.extents = {compatibility.renderExtent.width, compatibility.renderExtent.height,
+                                     compatibility.targetExtent.width, compatibility.targetExtent.height}},
+        };
+        for (const auto &pair : images) {
+            if (const auto color = ValidateHistoryImage(frontend, pair.color, Image::OutputColor, dispatch); color.HasError())
+                return color;
+            if (const auto depth = ValidateHistoryImage(frontend, pair.depth, Image::OutputDepth, dispatch); depth.HasError())
+                return depth;
+        }
+        return Result<void>::Success();
+    }
 
     /** @copydoc BindNativeReconstructionGraphDispatch */
     Result<NativeReconstructionGraphDispatch> BindNativeReconstructionGraphDispatch(
