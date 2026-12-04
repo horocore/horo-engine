@@ -126,6 +126,60 @@ namespace {
         CHECK(source == (expected == SourceReviewDisposition::Saved ? "agent replacement" : "base"));
     }
 
+    TEST_CASE("A prepared review waits for the previous application's audit update", "[editor][source][review][history]") {
+        SourceReviewTestWorkspace workspace;
+        ProjectMutationCoordinator mutations{workspace.files};
+        const auto &root = workspace.project.directory;
+        REQUIRE(workspace.Process(workspace.Queue("first-review", "first edit")));
+        workspace.Drain();
+        const auto first = workspace.reviews.Status().audit;
+        REQUIRE(first);
+        workspace.reviews.RecordAppliedAudit(&workspace.jobs, root, &mutations, &workspace.files);
+        REQUIRE(workspace.reviews.DrainAuditHistory(&workspace.jobs, root, &mutations, &workspace.files));
+        REQUIRE(workspace.documents.SaveAll(workspace.files).HasValue());
+        const auto saved = workspace.Snapshots();
+
+        REQUIRE(workspace.Process(workspace.Queue("second-review", "second edit")));
+        REQUIRE(workspace.reviews.Status().feedback == SourceTransactionFeedback::Preparing);
+        const auto jobs = workspace.jobs.SnapshotIfChanged(0);
+        REQUIRE(jobs);
+        REQUIRE_FALSE(jobs->jobs.empty());
+        const auto preparation = jobs->jobs.back().id;
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{5};
+        auto prepared = workspace.jobs.Find(preparation);
+        while (prepared && !prepared->terminalResult && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(std::chrono::milliseconds{1});
+            prepared = workspace.jobs.Find(preparation);
+        }
+        REQUIRE(prepared);
+        REQUIRE(prepared->state == JobState::Succeeded);
+
+        workspace.reviews.UpdateAuditHistory(&workspace.jobs, root, &mutations, &workspace.files);
+        REQUIRE(workspace.reviews.Status().writingAudit);
+        CHECK_FALSE(workspace.reviews.Poll(workspace.documents, &workspace.files));
+        REQUIRE(saved[0].IsCurrent());
+        REQUIRE(saved[1].IsCurrent());
+        REQUIRE(workspace.reviews.DrainAuditHistory(&workspace.jobs, root, &mutations, &workspace.files));
+        const auto durableFirst = ReadSourceReviewHistory(root);
+        REQUIRE(durableFirst.HasValue());
+        REQUIRE(durableFirst.Value());
+        CHECK(durableFirst.Value()->proposal.digest == first->proposal.digest);
+        CHECK(durableFirst.Value()->historySequence == 1);
+        CHECK(durableFirst.Value()->disposition == SourceReviewDisposition::Saved);
+
+        workspace.Drain();
+        REQUIRE(workspace.reviews.Status().feedback == SourceTransactionFeedback::Applied);
+        workspace.reviews.RecordAppliedAudit(&workspace.jobs, root, &mutations, &workspace.files);
+        REQUIRE(workspace.reviews.DrainAuditHistory(&workspace.jobs, root, &mutations, &workspace.files));
+        const auto durableSecond = ReadSourceReviewHistory(root);
+        REQUIRE(durableSecond.HasValue());
+        REQUIRE(durableSecond.Value());
+        CHECK(durableSecond.Value()->proposal.digest == workspace.reviews.Status().audit->proposal.digest);
+        CHECK(durableSecond.Value()->proposal.digest != first->proposal.digest);
+        CHECK(durableSecond.Value()->historySequence == 2);
+        CHECK(durableSecond.Value()->disposition == SourceReviewDisposition::Applied);
+    }
+
     TEST_CASE("Source review history retains bounded records and preserves corrupt evidence", "[editor][source][review][history]") {
         SourceReviewTestWorkspace workspace;
         ProjectMutationCoordinator mutations{workspace.files};

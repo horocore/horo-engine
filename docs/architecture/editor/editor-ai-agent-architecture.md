@@ -1238,7 +1238,9 @@ leases. Reopening a workspace reads historical attribution without restoring a
 live transaction or touching source files. Corrupt history stays on disk and
 the panel reports a read or publication error.
 Each record has a project-local sequence, assigned under the writer lease.
-The editor advances only the outcome of that exact record. An application is
+The editor advances only the outcome of that exact record. If a previous
+outcome is still being written, the workspace can prepare the next application
+and publishes it only after consuming the prior write result. An application is
 saved when every changed revision has a durable in-place source save receipt.
 Post-apply validation captures a live saved review from the source owner.
 Later edits, closed buffers, and history restored on reopen cannot supply that

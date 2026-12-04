@@ -627,7 +627,8 @@ namespace Horo::Editor {
     /** @copydoc SourceReviewTransactions::Poll */
     bool SourceReviewTransactions::Poll(SourceDocumentService &documents, DurableFileSystem *files, SourceFileOpenService *open,
                                         WorkspacePanelHost *host, const ProjectMutationCoordinator *mutations) {
-        if (!preparing_)
+        // The outstanding writer owns the current audit sequence until its result is consumed.
+        if (!preparing_ || auditWrite_)
             return false;
         const auto job = preparing_->job.Snapshot();
         if (!job || !job->terminalResult)
