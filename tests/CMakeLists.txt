@@ -4348,6 +4348,7 @@ target_compile_definitions(HoroGameplayBuildServiceTests PRIVATE
 target_link_libraries(HoroGameplayBuildServiceTests
         PRIVATE
         HoroEngine::GameplayBuild
+        HoroEditorSourceReviewInternal
         HoroEngine::PackageSecurity
         HoroEngine::GameplayModuleHost
         HoroEngine::Platform

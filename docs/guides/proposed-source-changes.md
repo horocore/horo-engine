@@ -105,6 +105,11 @@ Run the `[source][review]` cases in `HoroEditorWorkspaceControllerTests` for
 the source review recovery and validation scenarios that use the full workspace
 controller.
 
+`HoroGameplayBuildServiceTests` exercises the saved review through the real
+source document and build service owners. Its failed-process fixture edits a
+buffer while validation is running and checks that the newer text stays dirty,
+the reviewed bytes stay on disk, and the build reports stale evidence.
+
 | Configuration | Evidence to collect |
 |---|---|
 | Headless, without a model endpoint | Proposal admission and mixed decisions, exact source bases, atomic application at the configured limits, cancellation and group undo. |

@@ -4,6 +4,8 @@
 #include "Horo/Foundation/OperationStore.h"
 #include "Horo/Foundation/Platform.h"
 #include "Horo/Platform/ExternalProcess.h"
+#include "../../support/GatedFailedReviewBuild.h"
+#include "../../support/SourceReviewTestWorkspace.h"
 
 #include <algorithm>
 #include <atomic>
@@ -616,6 +618,47 @@ TEST_CASE("An isolated native failure reports stale approval if source evidence 
     CHECK(result.state == GameplayBuildState::Failed);
     REQUIRE(result.error);
     CHECK(result.error->code.Value() == (changeDuringProcess ? "stale_review" : "build_failed"));
+}
+
+TEST_CASE("Failed isolated review validation preserves the newer unsaved source", "[integration][gameplay][validation][source]") {
+    TestSupport::SourceReviewTestWorkspace workspace;
+    REQUIRE(workspace.Process(workspace.Queue("validated-review", "reviewed")));
+    workspace.Drain();
+    const auto applied = workspace.Snapshots();
+    for (const auto &source : applied)
+        REQUIRE(workspace.documents.Save({source.Identity().instance, source.Revision(), {}}, workspace.files).HasValue());
+    const auto receipt = workspace.reviews.CaptureSavedReview(workspace.documents);
+    REQUIRE(receipt.HasValue());
+    const auto saved = workspace.Snapshots();
+
+    TestSupport::GatedFailedReviewBuild process;
+    GameplayBuildService service{process, workspace.jobs, workspace.files};
+    GameplayBuildRequest request{.projectRoot = workspace.project.directory,
+                                 .environment = {.gameplaySdkPackage = HORO_GAMEPLAY_SDK_PACKAGE_DIR}};
+    request.validateSources = [&workspace, evidence = receipt.Value()](const CancellationToken &stop) {
+        return evidence.VerifyDisk(workspace.project.directory, workspace.files, stop);
+    };
+    const auto started = service.StartIsolated(request, {});
+    REQUIRE(started.HasValue());
+    const bool invoked = process.WaitForInvocation();
+    if (!invoked)
+        process.Release();
+    REQUIRE(invoked);
+    const auto edited = workspace.documents.Edit(workspace.b.instance, {saved[1].Revision(), 0, saved[1].Text().size(), "user draft"});
+    process.Release();
+    REQUIRE(edited.HasValue());
+
+    const auto terminal = AwaitTerminal(service, started.Value());
+    CHECK(terminal.state == GameplayBuildState::Failed);
+    REQUIRE(terminal.error);
+    CHECK(terminal.error->code.Value() == Editor::SourceDocumentErrors::Stale.code.Value());
+    CHECK(process.Calls() == 1U);
+    const auto retained = workspace.Snapshots();
+    CHECK(retained[0].SharesStateWith(saved[0]));
+    CHECK(retained[1].SharesStateWith(edited.Value()));
+    CHECK(retained[1].Dirty());
+    CHECK(retained[1].Text() == "user draft");
+    CHECK(Read(workspace.project.directory / "b.cpp") == "reviewed");
 }
 
 TEST_CASE("Gameplay build shutdown joins active work and publishes terminal output before returning", "[unit][gameplay][build][shutdown]") {

@@ -1,6 +1,7 @@
 #include "../../../apps/HoroEditor/app/EditorLocalAgentPatch.h"
 #include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "../../../apps/HoroEditor/app/EditorLocalAgentPatchCheckpoint.h"
+#include "../../support/GatedFailedReviewBuild.h"
 #include "../../support/SourceReviewTestWorkspace.h"
 #include "Horo/Application/GameplayBuildService.h"
 #include "Horo/Application/GameplayTestService.h"
@@ -8,7 +9,6 @@
 #include "Horo/Foundation/BuildOutputStore.h"
 #include "Horo/Foundation/OperationStore.h"
 #include "Horo/Foundation/Platform.h"
-#include "Horo/Platform/ExternalProcess.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
@@ -18,16 +18,15 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
-#include <condition_variable>
 #include <fstream>
 #include <iterator>
-#include <mutex>
 #include <thread>
 
 namespace {
     using namespace Horo;
     using namespace Horo::Editor;
     using namespace Horo::Editor::Proposals;
+    using Horo::TestSupport::GatedFailedReviewBuild;
     using Horo::TestSupport::SourceReviewTestWorkspace;
 
     TEST_CASE("Recovered multi-file reviews apply only the approved text", "[editor][source][review][history]") {
@@ -88,55 +87,6 @@ namespace {
         CHECK(workspace.Snapshots()[1].Text() == "user");
         CHECK(readDisk("b.cpp") == "base");
     }
-
-    /** @brief Holds one approved native invocation until the test owner stages its source edit. */
-    class GatedFailedReviewBuild final : public IExternalProcessRunner {
-    public:
-        Result<ExternalProcessResult> Run(const ExternalProcessRequest &, const CancellationToken &cancellation) override {
-            std::unique_lock lock{mutex_};
-            cancellation_ = cancellation;
-            ++calls_;
-            changed_.notify_all();
-            changed_.wait(lock, [this] {
-                return released_;
-            });
-            if (cancellation.IsCancellationRequested())
-                return Result<ExternalProcessResult>::Success({ProcessTerminationReason::Cancelled, 1, ProcessStopCause::Cancellation});
-            return Result<ExternalProcessResult>::Success({ProcessTerminationReason::Exited, 1});
-        }
-
-        [[nodiscard]] bool WaitForInvocation() {
-            std::unique_lock lock{mutex_};
-            return changed_.wait_for(lock, std::chrono::seconds{10}, [this] {
-                return calls_ != 0;
-            });
-        }
-
-        void Release() {
-            {
-                std::scoped_lock lock{mutex_};
-                released_ = true;
-            }
-            changed_.notify_all();
-        }
-
-        [[nodiscard]] unsigned Calls() const {
-            std::scoped_lock lock{mutex_};
-            return calls_;
-        }
-
-        [[nodiscard]] bool CancellationRequested() const {
-            std::scoped_lock lock{mutex_};
-            return cancellation_.IsCancellationRequested();
-        }
-
-    private:
-        mutable std::mutex mutex_;
-        std::condition_variable changed_;
-        CancellationToken cancellation_;
-        unsigned calls_{};
-        bool released_{};
-    };
 
     /** @brief Drives the production workspace commands with isolated application service owners. */
     struct ReviewBuildWorkspace final {
