@@ -1,7 +1,8 @@
 # Android window and presentation integration
 
-Delivery identity: HORO-2198 / #2259 [PLT-001.3]. Implementation and qualification
-are in progress; the evidence below does not declare an Android device supported.
+The window and presentation contract is tracked under
+[#2259](https://github.com/horocore/horo-engine/issues/2259). Device support
+is determined separately through the physical host matrix below.
 
 ## Explicit composition and effective profile
 
@@ -206,6 +207,16 @@ The pinned NDK 28.2.13676358 and CMake 3.31.6 are available locally. GameActivit
 assembly policy remains Linux-only; a macOS native compile does not establish a
 qualified Linux package or physical Android tuple.
 
+For a native-free verification pass, enable `HORO_BUILD_RENDER_VULKAN_ANDROID`
+and `BUILD_TESTING` in an existing host CMake cache. Build
+`HoroAndroidLifecycleTests`, `HoroAndroidWindowHostTests`,
+`HoroRenderVulkanAndroidTests` and `HoroAndroidPresentationAdmissionTests`.
+The Vulkan protocol cases inject native operations to verify headless denial,
+surface loss and replacement, and deferred release while renderer debt is
+outstanding. The admission suite covers pause, stale Activity tokens and one
+simulated hour of throttling, backgrounding and recovery for
+[#2264](https://github.com/horocore/horo-engine/issues/2264).
+
 ### Physical host matrix run
 
 For [Android Runtime Host Cross-Device Qualification](https://github.com/horocore/horo-engine/issues/2265),
@@ -214,6 +225,17 @@ device class, firmware build digest, transport, package digest and source
 revision. Keep phone, tablet and standalone headset rows independent, and log
 the renderer or ABI restriction when a declared combination is unavailable.
 Maintain a separate record for each emulator run.
+
+| Device class | ABI | Renderer profile | Physical result |
+| --- | --- | --- | --- |
+| Phone | arm64-v8a | `vulkan-android` | `NotRun` |
+| Tablet | arm64-v8a | `vulkan-android` | `NotRun` |
+| Physical development device | x86_64 | `vulkan-android` | `NotRun` |
+| Standalone Android XR headset | Actual supported ABI | Declared headset host profile | `NotRun` |
+
+These entries track candidate coverage. Select an exact device and Android
+build before recording a result. The Vulkan development profile requires
+API 29 or newer and the surface features described above.
 
 Use the signed Vulkan development package. Select the expected digests from
 the package output and device inventory before deployment.
