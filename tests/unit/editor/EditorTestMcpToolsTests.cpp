@@ -10,6 +10,7 @@
 #include "Horo/Mcp/McpInProcessAdapter.h"
 #include "Horo/Mcp/McpLocalTransport.h"
 
+#include <catch2/generators/catch_generators.hpp>
 #include <chrono>
 #include <numeric>
 #include <thread>
@@ -140,6 +141,7 @@ namespace {
         const InspectionSceneRevision revision{6, 19};
         std::function<bool()> live;
         std::vector<AgentSceneLightUpdate> updates;
+        std::function<void(TransformInspectionPage &)> replaceObservation;
         auto endpoint = std::make_shared<const EditorInspectionCommandEndpoint>(
             EditorInspectionCommandEndpoint{.project = "project-one",
                                             .authorizationRevision = 3,
@@ -150,6 +152,8 @@ namespace {
             TransformInspectionPage page{.scene = revision};
             for (const auto object : request.objects)
                 page.records.push_back({.local = {.object = object}, .worldPivot = {object == 42 ? 1.0F : 3.0F, 0, 0}});
+            if (replaceObservation)
+                replaceObservation(page);
             return Result<TransformInspectionPage>::Success(std::move(page));
         },
                                             .proposeEdits =
@@ -200,6 +204,23 @@ namespace {
         CHECK(Execute(session, exceedLength).at("status") == "failed");
         CHECK_FALSE(live);
 
+        SECTION("a stale or truncated observation cannot open a review") {
+            const auto stale = GENERATE(false, true);
+            replaceObservation = [stale](TransformInspectionPage &page) {
+                if (stale)
+                    page.scene = InspectionSceneRevision{6, 20};
+                else
+                    page.nextOffset = 1;
+            };
+            arguments.erase("brush");
+            const auto command = Command("inexact-scope", "viewport.propose_light_state", arguments);
+            Approve(session, command);
+            CHECK(Execute(session, command).at("status") == "failed");
+            CHECK(updates.empty());
+            CHECK_FALSE(live);
+            replaceObservation = {};
+        }
+
         SECTION("a pivot on the brush boundary is included") {
             arguments["objects"] = {42};
         }
@@ -226,6 +247,7 @@ namespace {
         CancellationSource lifetime;
         unsigned starts{};
         std::function<bool()> authorized;
+        std::function<void(EditorDebugCaptureArtifact &)> replaceEvidence;
         const auto endpoint = std::make_shared<const EditorDebugCaptureEndpoint>(
             EditorDebugCaptureEndpoint{.project = "project-one",
                                        .authorizationRevision = 3,
@@ -240,7 +262,10 @@ namespace {
         },
                                        .read =
                                            [&](std::uint64_t id) {
-            return store.Read(id, now + 100ms);
+            auto snapshot = store.Read(id, now + 100ms);
+            if (snapshot && replaceEvidence)
+                replaceEvidence(snapshot->artifact);
+            return snapshot;
         },
                                        .cancel =
                                            [&](std::uint64_t id) {
@@ -264,6 +289,43 @@ namespace {
         REQUIRE(read["status"] == "succeeded");
         CHECK(read["result"]["phase"] == "sampling");
         CHECK(read["result"]["samples"][0]["worldPosition"] == Json::array({1, 2, 3}));
+        SECTION("rejects inconsistent evidence without publishing samples") {
+            SECTION("a different capture") {
+                replaceEvidence = [](auto &artifact) {
+                    ++artifact.id;
+                };
+            }
+            SECTION("a different target or interval") {
+                const auto target = GENERATE(false, true);
+                replaceEvidence = [target](auto &artifact) {
+                    if (target)
+                        ++artifact.request.target;
+                    else
+                        ++artifact.request.intervalMs;
+                };
+            }
+            SECTION("a count beyond the approved budget") {
+                replaceEvidence = [](auto &artifact) {
+                    artifact.count = artifact.request.samples + 1;
+                };
+            }
+            SECTION("a count beyond detached storage") {
+                replaceEvidence = [](auto &artifact) {
+                    artifact.count = EditorDebugCaptureRequest::MaximumSamples + 1;
+                };
+            }
+            SECTION("a retired trace with retained samples") {
+                replaceEvidence = [](auto &artifact) {
+                    artifact.phase = EditorDebugCapturePhase::SceneChanged;
+                };
+            }
+            const auto rejected = Execute(session, Command("invalid-evidence", "debug.get_capture", args));
+            CHECK(rejected["status"] == "failed");
+            CHECK(rejected["result"].is_null());
+            replaceEvidence = {};
+            const auto retry = Execute(session, Command("valid-evidence", "debug.get_capture", args));
+            CHECK(retry["result"] == read["result"]);
+        }
         SECTION("cancelling the capture revokes queued samples") {
             SECTION("sampling is still in progress") {
                 REQUIRE(store.Due(now + 100ms));

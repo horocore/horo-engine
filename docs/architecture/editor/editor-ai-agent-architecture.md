@@ -1844,6 +1844,7 @@ frame cost and native renderer parity to backend qualification.
 | Configuration | Evidence |
 |---|---|
 | macOS arm64 focused editor and MCP | `HoroEditorViewportPresentationTests` checks that the review action is inert without agent admission. `HoroEditorAgentWorkspaceTests` and the chat panel fixture cover the exact, opt-in viewport evidence. `HoroMcpEditorTestTests` compares numeric results and failures across the two authenticated transports. |
+| Headless Scene transaction and MCP contracts | `HoroSceneDocumentCoreTests` verifies that one approved creation, rename, and removal batch produces one undo entry and that stale or cancelled reviews publish nothing. `HoroMcpEditorTestTests` checks trace identity and sample bounds at delivery and rejects stale or partial brush observations before opening a review. |
 | Windows editor panel | The `[viewport]` cases in `HoroEditorLocalAgentPanelRenderTests` exercise the numeric preview and the transform disclosure controls. A selection replaced during the component read withdraws the review. A new selection needs its own review. |
 | Windows workspace lifecycle | The `[debug-capture]` cases in `HoroEditorWorkspaceControllerTests` verify that a Play attempt cancels the renderer's authored capture. In the scene without an authored camera, returning to Edit rejects the old capture approval and admits a fresh one. |
 | Windows native OpenGL | The `[image-capture]` case in `HoroEditorViewportOpenGLSmoke` checks the requested crop pixels and withdrawal after authorization ends. |
