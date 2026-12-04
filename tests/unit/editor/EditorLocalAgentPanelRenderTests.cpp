@@ -1496,6 +1496,19 @@ namespace {
             ImGui::ActivateItemByID(ImHashStr(id, 0, seed));
             fixture.Draw(420);
         };
+        const auto activateByKeyboard = [&](const ImGuiID id) {
+            auto *chat = fixture.ChatWindow();
+            REQUIRE(chat);
+            ImGui::ClearActiveID();
+            ImGui::FocusWindow(chat);
+            ImGui::SetNavID(id, ImGuiNavLayer_Main, chat->NavRootFocusScopeId, {});
+            ImGui::SetNavCursorVisible(true);
+            auto &io = ImGui::GetIO();
+            io.AddKeyEvent(ImGuiKey_Enter, true);
+            fixture.Draw(350);
+            io.AddKeyEvent(ImGuiKey_Enter, false);
+            fixture.Draw(350);
+        };
         select(fixture.ChatWindow()->GetID("2"), "###context_file_add");
         select(fixture.ChatWindow()->GetID("1"), "###context_file_add");
         fixture.Activate("###context_files_preview");
@@ -1511,8 +1524,11 @@ namespace {
         REQUIRE(fixture.ChatWindow());
         CHECK(fixture.ChatWindow()->ContentSizeIdeal.x <= fixture.ChatWindow()->InnerRect.GetWidth());
         CHECK(narrow.find(longPath) != std::string::npos);
-        select(fixture.ChatWindow()->GetID(1), "###source_patch_review");
-        select(fixture.ChatWindow()->GetID(0), "###source_patch_review");
+        Theme::ApplyUiScale(150, 1.0F);
+        INFO("Review cards at increased scale");
+        activateByKeyboard(ImHashStr("###source_patch_review", 0, fixture.ChatWindow()->GetID(1)));
+        activateByKeyboard(ImHashStr("###source_patch_review", 0, fixture.ChatWindow()->GetID(0)));
+        Theme::ApplyUiScale(100, 1.0F);
         CHECK(selections == std::vector{two.Identity().instance, one.Identity().instance});
         select(fixture.ChatWindow()->GetID(0), "###source_patch_hunks");
         CHECK(fixture.DrawnText().find("Change 1/2") != std::string::npos);
@@ -1552,7 +1568,10 @@ namespace {
         select(fixture.ChatWindow()->GetID(0), "###source_patch_hunks");
         select(fixture.ChatWindow()->GetID(0), "###source_patch_reject_hunk");
         select(fixture.ChatWindow()->GetID(1), "###source_patch_accept_file");
-        fixture.Activate("###source_patch_apply");
+        Theme::ApplyUiScale(150, 1.0F);
+        INFO("Apply at increased scale");
+        activateByKeyboard(fixture.ChatWindow()->GetID("###source_patch_apply"));
+        Theme::ApplyUiScale(100, 1.0F);
         REQUIRE(fixture.command.command == EditorWorkspaceViewCommand::ApplySourceReview);
         CHECK(one.IsCurrent());
         CHECK(two.IsCurrent());
@@ -1602,14 +1621,27 @@ namespace {
         CHECK(appliedTwo.IsCurrent());
         fixture.panels.AttachAll(next);
         CHECK(fixture.DrawnText().find("The source review action was cancelled.") != std::string::npos);
-        fixture.Activate("###source_patch_revert");
-        REQUIRE(fixture.command.command == EditorWorkspaceViewCommand::UndoSourceReview);
-        REQUIRE(ProcessSourceReviewCommand(transactions, std::exchange(fixture.command, {}), owner, &sourceJobs, project.directory,
-                                           &fixture.files));
-        CHECK(fixture.DrawnText().find("Applied changes were undone together.") != std::string::npos);
-        CHECK_FALSE(transactions.Status().canUndo);
-        CHECK(transactions.Status().audit == audit);
-        CHECK(owner.Snapshot(one.Identity().instance).Value().Text() == one.Text());
-        CHECK(owner.Snapshot(two.Identity().instance).Value().Text() == two.Text());
+        SECTION("Only explicitly saving both reviewed buffers admits saved validation") {
+            REQUIRE(owner.Save({one.Identity().instance, appliedOne.Revision(), {}}, fixture.files).HasValue());
+            CHECK(transactions.CaptureSavedReview(owner).HasError());
+            REQUIRE(owner.Save({two.Identity().instance, appliedTwo.Revision(), {}}, fixture.files).HasValue());
+            const auto saved = transactions.CaptureSavedReview(owner);
+            REQUIRE(saved.HasValue());
+            REQUIRE(saved.Value().VerifyDisk(project.directory, fixture.files, CancellationToken{}).HasValue());
+            SourceDocumentService savedDisk(project.directory);
+            CHECK(savedDisk.Open(project.Identity("one.cpp", 1), project.directory / "one.cpp").Value().Text() == appliedOne.Text());
+            CHECK(savedDisk.Open(project.Identity(longPath, 2), project.directory / longPath).Value().Text() == appliedTwo.Text());
+        }
+        SECTION("A new explicit group undo reverts the unsaved workspace transaction") {
+            fixture.Activate("###source_patch_revert");
+            REQUIRE(fixture.command.command == EditorWorkspaceViewCommand::UndoSourceReview);
+            REQUIRE(ProcessSourceReviewCommand(transactions, std::exchange(fixture.command, {}), owner, &sourceJobs, project.directory,
+                                               &fixture.files));
+            CHECK(fixture.DrawnText().find("Applied changes were undone together.") != std::string::npos);
+            CHECK_FALSE(transactions.Status().canUndo);
+            CHECK(transactions.Status().audit == audit);
+            CHECK(owner.Snapshot(one.Identity().instance).Value().Text() == one.Text());
+            CHECK(owner.Snapshot(two.Identity().instance).Value().Text() == two.Text());
+        }
     }
 }  // namespace

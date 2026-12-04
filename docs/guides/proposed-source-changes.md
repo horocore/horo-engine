@@ -97,8 +97,8 @@ enabled. The chat and loopback tests use an in-memory ImGui context. Substitute
 the actual build directory for `build/skeleton`.
 
 ```sh
-cmake --build build/skeleton --target HoroProposedChangeSetTests HoroEditorLocalAgentPanelRenderTests HoroModelProviderTests --parallel 1
-ctest --test-dir build/skeleton --output-on-failure -R '^(HoroProposedChangeSetTests|HoroEditorLocalAgentPanelRenderTests|HoroEditorLocalAgentDockHttpTests|HoroModelProviderContractTests)(::|$)'
+cmake --build build/skeleton --parallel 1 --target HoroProposedChangeSetTests HoroSourceReviewTests HoroSourceEditorWidgetTests HoroEditorLocalAgentPanelRenderTests HoroModelProviderTests HoroGameplayBuildServiceTests
+ctest --test-dir build/skeleton --parallel 1 --output-on-failure -R '^(HoroProposedChangeSetTests|HoroSourceReviewTests|HoroSourceEditorWidgetTests|HoroEditorLocalAgentPanelRenderTests|HoroEditorLocalAgentDockHttpTests|HoroModelProviderContractTests|HoroGameplayBuildServiceTests)(::|$)'
 ```
 
 Run the `[source][review]` cases in `HoroEditorWorkspaceControllerTests` for
@@ -114,7 +114,7 @@ the reviewed bytes stay on disk, and the build reports stale evidence.
 |---|---|
 | Headless, without a model endpoint | Proposal admission and mixed decisions, exact source bases, atomic application at the configured limits, cancellation and group undo. |
 | Editor GUI with native project storage | Review UI and workspace ownership, explicit saves, structural confirmation and rollback, concurrent edits, checkpoint recovery and saved-revision validation. |
-| Editor GUI with the loopback local-model fixture | The chat panel receives complete replies and dispatches only the review associated with the offered source publication. |
+| Headless ImGui with the loopback local-model fixture | The chat panel receives complete replies and dispatches only the review associated with the offered source publication. The fixture sends Enter to focused review cards and Apply at 350 pixels and 150% UI scale, then verifies explicit saves and group undo against real temporary files. |
 | Provider adapters with the loopback HTTP fixture | The provider contract suite covers local and OpenAI-compatible transport paths using test data. |
 
 The `[concurrency]` cases hold owner-lane publication until the preparation job
@@ -122,6 +122,11 @@ has finished. They verify that retiring the workspace or replacing one file
 with different bytes of the same size and timestamp prevents the complete
 apply. Both buffers and disk files stay as observed just before publication,
 and the audit and undo state remain empty.
+
+The default proposal limits are 64 files, 256 hunks per file, 8 MiB of text for
+one file, and 16 MiB of total proposal text. The bounds tests exercise the
+configured limits and rejection of overflow. They do not establish elapsed
+time on another platform or provider.
 
 `HoroSourceReviewTests` also alternates the winning proposal across 24
 overlapping two-file applications and undoes each group. A competing Apply
