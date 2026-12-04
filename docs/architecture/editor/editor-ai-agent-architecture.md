@@ -1384,10 +1384,11 @@ own admission paths. An absent hint leaves existing manual retry behavior intact
 An immersive plan review exposes the failure class and throttle hint only to
 the current authoring context. Cancellation or scope retirement withdraws that
 metadata before presentation.
-Cancellation and shutdown revoke retries and release provider work. While a
-recognition operation is active, the speech deadline watchdog also observes the
-immutable authoring context. Retirement of the document or context generation
-signals the recognizer even when it has not delivered a callback.
+Cancellation and shutdown revoke retries and release provider work. The capture
+cancellation token immediately invalidates transcript evidence. While a recognition
+operation is active, the speech deadline watchdog checks cancellation and authoring
+context validity every 10 ms. It signals the recognizer on its own thread so provider
+stop callbacks run outside the editor control lane.
 
 ### Core Runtime Qualification
 

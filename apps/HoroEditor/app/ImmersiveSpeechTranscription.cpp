@@ -19,7 +19,7 @@ namespace Horo::Editor {
         constexpr std::uint64_t NanosecondsPerSecond = 1'000'000'000;
         constexpr auto MaximumInputSeconds = static_cast<std::uint64_t>(ImmersiveSpeechTranscription::MaximumInputDuration.count());
         constexpr std::uint32_t MaximumHypotheses = 64;
-        constexpr auto ContextCheckInterval = std::chrono::milliseconds{10};
+        constexpr auto AuthorityCheckInterval = std::chrono::milliseconds{10};
 
         /** @brief Accepts a bounded ASCII language tag with nonempty hyphen-separated subtags. */
         bool ValidLocale(const std::string_view locale) noexcept {
@@ -74,26 +74,17 @@ namespace Horo::Editor {
 
     /** @brief Stops a synchronous provider call on elapsed time, host cancellation, or stale authoring context. */
     struct ImmersiveSpeechTranscription::ProviderWindow final {
-        struct RelayStop final {
-            std::stop_source target;
-
-            void operator()() noexcept {
-                target.request_stop();
-            }
-        };
-
         std::stop_source providerStop;
         std::mutex mutex;
         std::condition_variable_any wake;
-        std::stop_callback<RelayStop> relay;
         std::jthread timer;
 
         ProviderWindow(const Clock::time_point deadline, const std::stop_token parent, const ImmersivePlanningContext &context)
-            : relay(parent, RelayStop{providerStop}), timer([this, deadline, context](const std::stop_token done) {
+            : timer([this, deadline, parent, context](const std::stop_token done) {
                   std::unique_lock lock{mutex};
                   auto now = Clock::now();
-                  while (!done.stop_requested() && now < deadline && context.IsCurrent()) {
-                      wake.wait_until(lock, done, std::min(deadline, now + ContextCheckInterval), [] {
+                  while (!done.stop_requested() && !parent.stop_requested() && now < deadline && context.IsCurrent()) {
+                      wake.wait_until(lock, done, std::min(deadline, now + AuthorityCheckInterval), [] {
                           return false;
                       });
                       now = Clock::now();

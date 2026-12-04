@@ -58,6 +58,7 @@ namespace Horo::Editor::Tests::ImmersiveSpeech {
         std::unique_ptr<ISpeechProviderStream> Open(std::string_view locale, const Audio::AudioProcessingFormat &format,
                                                     std::stop_token stop) noexcept override {
             ++opens;
+            admittedStop = stop;
             WaitForStop(SpeechOperation::Open, stop);
             CHECK(locale == "tr-TR");
             CHECK(format.sampleRate == 48'000);
@@ -80,6 +81,7 @@ namespace Horo::Editor::Tests::ImmersiveSpeech {
         }
 
         std::stop_source *stopDuringPoll{};
+        std::stop_token admittedStop;
         std::function<void()> beforeWait;
         std::function<void(std::stop_token)> onClose;
         std::optional<SpeechOperation> waitDuring;

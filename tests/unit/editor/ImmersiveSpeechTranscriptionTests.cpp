@@ -9,9 +9,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <future>
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <thread>
 
 namespace Horo::Editor {
     namespace {
@@ -225,6 +227,25 @@ namespace Horo::Editor {
             CHECK(provider.cancelled == 1);
         }
 
+        TEST_CASE("Capture cancellation signals the speech provider off the control lane", "[agent][immersive][speech]") {
+            SpeechFixture fixture;
+            fixture.StartWithAudio();
+            const auto controlThread = std::this_thread::get_id();
+            std::promise<std::thread::id> callbackThread;
+            auto observedThread = callbackThread.get_future();
+            std::stop_callback callback{fixture.provider.admittedStop, [&] {
+                                            callbackThread.set_value(std::this_thread::get_id());
+                                        }};
+
+            fixture.stop.request_stop();
+
+            REQUIRE(observedThread.wait_for(std::chrono::seconds(2)) == std::future_status::ready);
+            CHECK(observedThread.get() != controlThread);
+            const auto update = fixture.stream->Poll();
+            CHECK(update.status == Status::Cancelled);
+            CHECK_FALSE(update.evidence);
+        }
+
         TEST_CASE("Provider teardown cannot publish a final transcript after revocation", "[agent][immersive][speech]") {
             auto expected = Status::Cancelled;
             bool relayedDuringClose{};
@@ -236,6 +257,10 @@ namespace Horo::Editor {
             SECTION("capture permission is withdrawn during teardown") {
                 fixture.provider.onClose = [&](std::stop_token providerStop) {
                     fixture.stop.request_stop();
+                    std::mutex mutex;
+                    std::condition_variable_any wake;
+                    std::unique_lock lock{mutex};
+                    wake.wait_for(lock, providerStop, std::chrono::seconds(2), [] { return false; });
                     relayedDuringClose = providerStop.stop_requested();
                 };
             }
