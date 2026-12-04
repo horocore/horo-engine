@@ -556,7 +556,9 @@ pixel centers use `((x + 0.5) / width, (y + 0.5) / height)`. Adapters convert to
 provider conventions privately. Reconstruction runs before target output
 transform and display-referred UI. Resolution control is separate product/frontend
 policy and changes extent only through a new frame-boundary plan/history
-generation.
+generation. Suspending a viewport invalidates pending scale changes and
+delayed GPU timings. Resuming at the same output size keeps the committed
+scale and starts a fresh timing generation.
 
 Reconstruction consumes render-extent depth, motion and masks. Baseline frame
 generation consumes target-extent guides. A frontend-owned `GuideResolvePass`

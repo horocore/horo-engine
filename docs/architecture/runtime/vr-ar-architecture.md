@@ -682,8 +682,9 @@ display period. The controller reserves a quarter of that period for the
 compositor and applies bounded changes across later frames. A frame from a
 retired plan in the same session cannot replace the current timing sample.
 Invalid timing classifications leave the current frame eligible for valid
-completion evidence. Missing timestamp support uses the full recommended
-projection rectangles. Fixed foveation and
+completion evidence. A fallback frame uses the full recommended rectangles
+and closes adaptive timing through its frame sequence. A later eligible
+frame starts fresh evidence. Fixed foveation and
 motion-reprojection routes keep their own extent and history contracts.
 
 A project can request optional space warp through `xr.features.space_warp` with

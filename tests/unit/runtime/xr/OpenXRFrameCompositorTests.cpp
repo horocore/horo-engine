@@ -762,6 +762,9 @@ namespace Horo::Tests::OpenXR {
             --last.sequence;
             CHECK(begin(last) == 100);
             CHECK(begin(frame) == 95);
+            CHECK(begin(last, false) == 100);
+            CHECK(resolution.AwaitsCompletion(frame));
+            CHECK(begin(frame) == 95);
             observe(DisplayMissed, 9'000'000);
             for (std::uint32_t index = 0; index < 12; ++index) {
                 CHECK(begin(frame) == 95);
@@ -793,6 +796,8 @@ namespace Horo::Tests::OpenXR {
             ++replacement.sequence;
             CHECK(begin(replacement, true, 2) == 100);
             CHECK(begin(frame, true, 1) == 100);
+            CHECK(begin(frame, false, 1) == 100);
+            CHECK(begin({}) == 100);
             CHECK(resolution.AwaitsCompletion(replacement));
             resolution.ObserveCompletion({.frame = frame, .predictedPeriodNanoseconds = 10'000'000, .deadline = DisplayMissed},
                                          std::chrono::milliseconds{9});
@@ -807,6 +812,14 @@ namespace Horo::Tests::OpenXR {
             CHECK_FALSE(resolution.AwaitsCompletion(replacement));
             CHECK(begin(replacement, false, 2) == 100);
             CHECK_FALSE(resolution.AwaitsCompletion(replacement));
+            CHECK(begin(frame, true, 1) == 100);
+            CHECK_FALSE(resolution.AwaitsCompletion(frame));
+            CHECK(begin(replacement, true, 2) == 100);
+            CHECK_FALSE(resolution.AwaitsCompletion(replacement));
+            auto resumed = replacement;
+            ++resumed.sequence;
+            CHECK(begin(resumed, true, 2) == 100);
+            CHECK(resolution.AwaitsCompletion(resumed));
             CHECK(begin({}) == 100);
             f.Empty(nativeFrame);
         }

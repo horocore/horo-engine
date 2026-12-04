@@ -62,9 +62,17 @@ namespace Horo::Editor {
         using Outcome = Result<std::optional<RenderTargetHandle>>;
         auto &state = *dynamicResolution_;
         if (!requestedExtent_.IsValid()) {
+            if (state.configured && !state.suspended) {
+                const auto invalidated = state.controller.InvalidateTiming();
+                if (invalidated.HasError())
+                    return Outcome::Failure(invalidated.ErrorValue());
+                state.suspended = true;
+            }
             state.count = 0;
+            state.recorded = {};
             return resources_.Prepare(scene, requestedExtent_);
         }
+        state.suspended = false;
         const FramebufferExtent output{requestedExtent_.width, requestedExtent_.height};
         if (!state.configured) {
             const auto configured = state.controller.Configure(LightingViewIdentity(), state.policy, output, state.initialScale);
@@ -115,7 +123,7 @@ namespace Horo::Editor {
     /** @brief Records timing only for ordinary viewport work using the current resource generation. */
     Result<bool> EditorViewportRendererVulkan::ArmViewportGpuTiming(const Render::FrameToken frame,
                                                                     const Render::RenderTimelinePoint signal) {
-        if (!dynamicResolution_ || !dynamicResolution_->configured)
+        if (!dynamicResolution_ || !dynamicResolution_->configured || dynamicResolution_->suspended)
             return Result<bool>::Success(false);
         auto &state = *dynamicResolution_;
         const auto active = state.controller.Snapshot();
