@@ -99,20 +99,26 @@ namespace Horo::Tests::OpenXRAction {
             return fixture.actions.owner.SampleConsentedGaze(fixture.actions.session.Request().candidate, fixture.Time(),
                                                              Duration::FromNanoseconds(10), consent);
         };
-        SECTION("withdrawn consent skips the native activity and location calls") {
+        SECTION("consent revoked during a native read discards its result") {
             REQUIRE(fixture.Prepare(std::nullopt, false, XRActionSetId{1}).HasValue());
             fixture.Activate(4);
             fixture.Sync();
-            bool queried = false;
-            fixture.actions.script.gaze.onActivity = [&queried] {
-                queried = true;
+            auto &gaze = fixture.actions.script.gaze;
+            gaze.sampleTime = 95;
+            std::size_t expectedLocationReads{};
+            const auto revoke = [&consent] {
+                consent = false;
             };
-            consent = false;
-            const auto denied = sample();
-            REQUIRE(denied.HasError());
-            CHECK(denied.ErrorValue().code.Value() == XRErrors::PermissionDenied.code.Value());
-            CHECK_FALSE(queried);
-            CHECK(fixture.actions.script.gaze.locationReads == 0);
+            SECTION("during the activity query") {
+                gaze.onActivity = revoke;
+            }
+            SECTION("during the location query") {
+                gaze.onLocation = revoke;
+                expectedLocationReads = 1;
+            }
+            RequireFailureIdentity(sample(), XRErrors::PermissionDenied);
+            CHECK_FALSE(consent);
+            CHECK(gaze.locationReads == expectedLocationReads);
         }
         SECTION("ordinary pose tracking never prepares an eye action") {
             REQUIRE(fixture.Prepare().HasValue());

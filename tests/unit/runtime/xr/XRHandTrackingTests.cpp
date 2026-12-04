@@ -190,6 +190,25 @@ namespace Horo::XR {
         CHECK(noTip.Value().Candidates().empty());
     }
 
+    TEST_CASE("XR contact policy rejects mixed hand provenance even for overlapping tips", "[xr][hands][gesture]") {
+        HandFixture fixture;
+        XRContactPinchGesturePolicy contact;
+        const auto thumb = Joint(fixture.session, fixture.device.id, XRHandedness::Left, XRHandJoint::ThumbTip);
+        auto index = Joint(fixture.session, fixture.device.id, XRHandedness::Left, XRHandJoint::IndexTip);
+        REQUIRE(contact.Classify(std::array{thumb, index}).has_value());
+
+        SECTION("opposite hands") {
+            index.hand = XRHandedness::Right;
+        }
+        SECTION("a replaced device generation") {
+            ++index.device.slot.generation;
+        }
+        SECTION("a different simulation cutoff") {
+            index = Joint(fixture.session, fixture.device.id, XRHandedness::Left, XRHandJoint::IndexTip, 101);
+        }
+        CHECK_FALSE(contact.Classify(std::array{thumb, index}).has_value());
+    }
+
     TEST_CASE("Legacy native XR snapshots default to no hands and preserve existing enum ordinals", "[xr][hands]") {
         static_assert(static_cast<int>(XRTrackedDeviceRole::GenericTracker) == 3);
         static_assert(static_cast<int>(XRTrackedDeviceCapability::Haptics) == 5);

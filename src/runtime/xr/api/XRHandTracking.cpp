@@ -45,7 +45,10 @@ namespace Horo::XR {
                    joint->sample->Components().confidence == XRTrackingConfidence::High &&
                    joint->sample->Components().positionMeters.validity == XRPoseComponentValidity::Tracked;
         };
-        if (!admitsTip(thumb) || !admitsTip(index) || thumb->sample->Target() != index->sample->Target())
+        if (!admitsTip(thumb) || !admitsTip(index))
+            return std::nullopt;
+        if (thumb->device != index->device || thumb->hand != index->hand || thumb->sample->Target() != index->sample->Target() ||
+            thumb->sample->Time() != index->sample->Time())
             return std::nullopt;
         const auto separation = *thumb->sample->Components().positionMeters.value - *index->sample->Components().positionMeters.value;
         const float contact = *thumb->radiusMeters + *index->radiusMeters;

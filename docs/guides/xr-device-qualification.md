@@ -82,6 +82,30 @@ If a runtime cannot enumerate refresh rates, leave the refresh list empty and
 record the reason on the display check. Use its recommended width and height
 values if the view enumeration succeeded.
 
+### Input and tracking regression coverage
+
+With OpenXR enabled in an existing test build, run the same controller, hand
+and eye-gaze contracts together before testing a product package.
+
+```sh
+cmake --build "$build_dir" --parallel 1 --target HoroXRCoreTests HoroXRRuntimeTests HoroXRActionBindingTests HoroXROpenXRTests HoroInputTests
+ctest --test-dir "$build_dir" --parallel 1 --no-tests=error --output-on-failure -R '^(HoroXRCoreTests|HoroXRRuntimeTests|HoroXRActionBindingTests|HoroXROpenXRTests|HoroInputTests)::'
+```
+
+The XR core and fake runtime suites cover joint bounds, source identity,
+gesture confidence, and withdrawal on focus or device loss. Scripted OpenXR
+dispatch covers grip and aim, gaze freshness and in-flight consent revocation,
+and vibration cancellation. The Input suites check that an interrupted cutoff
+withdraws queued actions and that recovery reaches gameplay through committed,
+tick-assigned frames.
+
+These suites exercise deterministic tests. The release qualification owner
+records the real runtime and device results for the declared controller,
+hand-tracking and gaze capabilities. For optional tracking, exercise both the
+admitted route and its denied or unsupported fallback. Record whether each
+transition passed using capability states and reason codes. Omit raw joint and
+gaze data from the evidence.
+
 ## Record and check eligibility
 
 Version 1 is a UTF-8 JSON record validated by the repository script. Each
