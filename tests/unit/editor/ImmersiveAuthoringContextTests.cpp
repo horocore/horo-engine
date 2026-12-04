@@ -540,7 +540,8 @@ namespace Horo::Editor {
             REQUIRE(unbound);
             CHECK_FALSE(owner.CaptureMcpCatalog(*unbound, session, projectIdentity, tools, toolApproval.Token()));
             identity.commandSession = session.SessionKey();
-            const auto context = owner.Publish(identity, {});
+            CancellationSource sourceLifetime;
+            const auto context = owner.Publish(identity, {}, sourceLifetime.Token());
             REQUIRE(context);
             CHECK_FALSE(unbound->IsCurrent());
             auto other = EditorCommandMcpSession::Create({.inspection = endpoint},
@@ -669,9 +670,12 @@ namespace Horo::Editor {
                 CHECK(model.calls == 1);
                 REQUIRE(viewportAuthority);
                 CHECK(viewportAuthority());
-                toolApproval.RequestCancellation();
+                sourceLifetime.RequestCancellation();
+                CHECK(current->IsCurrent());
+                CHECK_FALSE(toolApproval.Token().IsCancellationRequested());
                 CHECK_FALSE(viewportAuthority());
                 CHECK(owner.StageSceneCandidate(*current, *editCatalog, *candidate).HasError());
+                CHECK(staged == 1);
                 return;
             }
             CHECK_FALSE(review.RetainSceneCandidate(*context));

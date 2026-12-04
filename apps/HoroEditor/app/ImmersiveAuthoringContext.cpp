@@ -166,8 +166,8 @@ namespace Horo::Editor {
         if (current.Identity().mode != ImmersiveAuthoringMode::Simulate || !context_.SharesGeneration(current) ||
             Status() != Agent::AgentTurnStatus::Completed || scene_.expired() || !HasSceneProposal(plan_))
             return std::nullopt;
-        auto sourceAuthority = [authority = authority_, stop = stop_] {
-            return !stop.stop_requested() && authority();
+        auto sourceAuthority = [authority = authority_, stop = stop_, lifetime = context_.SourceLifetime()] {
+            return !stop.stop_requested() && !lifetime.IsCancellationRequested() && authority();
         };
         return ImmersiveSceneCandidate{context_, plan_.draft->toolIntents.front(), *plan_.tools.front().scope, std::move(sourceAuthority),
                                        scene_};
