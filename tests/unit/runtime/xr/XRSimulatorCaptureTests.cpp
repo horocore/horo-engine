@@ -59,6 +59,55 @@ namespace {
         CHECK(runtime->Snapshot().capture.state == XRSimulatorCaptureState::Armed);
     }
 
+    TEST_CASE("Simulator export reports exhausted storage and keeps the recording available", "[xr][simulator][capture]") {
+        auto runtime = Runtime();
+        REQUIRE(runtime->ArmCapture().HasValue());
+        REQUIRE(runtime->Step(Cutoff(1)).Value().consumed);
+        REQUIRE(runtime->StopCapture().HasValue());
+        const auto original = runtime->RecordedScenario();
+        REQUIRE(original.HasValue());
+        const auto rejected = [&] {
+            Horo::Tests::AllocationProbe::ScopedFailure failure;
+            return runtime->RecordedScenario();
+        }();
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == XRErrors::CapacityExceeded.code.Value());
+        CHECK(runtime->Snapshot().capture.state == XRSimulatorCaptureState::Complete);
+        const auto retried = runtime->RecordedScenario();
+        REQUIRE(retried.HasValue());
+        CHECK(EncodeXRSimulatorScenario(retried.Value()).Value() == EncodeXRSimulatorScenario(original.Value()).Value());
+    }
+
+    TEST_CASE("Simulator import reports exhausted storage without replacing live tracking or capture", "[xr][simulator][capture]") {
+        auto runtime = Runtime();
+        REQUIRE(runtime->ArmCapture().HasValue());
+        REQUIRE(runtime->Step(Cutoff(1)).Value().consumed);
+        const auto previous = runtime->Snapshot();
+        const auto *tracking = runtime->Tracking();
+        REQUIRE(tracking != nullptr);
+
+        const std::array steps{runtime->Controls()};
+        const auto candidate = XRSimulatorScenario::Create({.steps = steps});
+        REQUIRE(candidate.HasValue());
+        const auto rejected = [&] {
+            Horo::Tests::AllocationProbe::ScopedFailure failure;
+            return runtime->LoadScenario(candidate.Value());
+        }();
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == XRErrors::CapacityExceeded.code.Value());
+        CHECK(runtime->Snapshot().session.session == previous.session.session);
+        CHECK(runtime->Tracking() == tracking);
+        CHECK(runtime->Snapshot().capture.state == XRSimulatorCaptureState::Capturing);
+        REQUIRE(runtime->Step(Cutoff(2)).Value().consumed);
+        REQUIRE(runtime->StopCapture().HasValue());
+        REQUIRE(runtime->LoadScenario(candidate.Value()).HasValue());
+        CHECK(runtime->Snapshot().session.session != previous.session.session);
+        const auto capture = runtime->RecordedScenario();
+        REQUIRE(capture.HasValue());
+        CHECK(capture.Value().Complete());
+        CHECK(capture.Value().Steps().size() == 2);
+    }
+
     TEST_CASE("Simulator finite capture exhaustion remains partial after artifact roundtrip", "[xr][simulator][capture]") {
         auto runtime = Runtime();
         XRSimulatorCaptureLimits limits;

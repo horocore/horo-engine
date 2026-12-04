@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <atomic>
 #include <limits>
+#include <new>
 
 namespace Horo::XR {
     namespace {
@@ -195,8 +196,13 @@ namespace Horo::XR {
         if (auto lane = impl_->Lane(); lane.HasError())
             return lane;
         Impl::Operation operation{*impl_};
-        auto candidate = input;  // Bounded cold copy precedes any replacement.
-        if (auto activated = impl_->Activate(&candidate); activated.HasError())
+        std::optional<XRSimulatorScenario> candidate;
+        try {
+            candidate.emplace(input);
+        } catch (const std::bad_alloc &) {
+            return Result<void>::Failure(MakeError(XRErrors::CapacityExceeded));
+        }
+        if (auto activated = impl_->Activate(&*candidate); activated.HasError())
             return activated;
         impl_->EndCapture(XRSimulatorCaptureState::Partial);
         impl_->scenario = std::move(candidate);

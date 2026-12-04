@@ -8,6 +8,7 @@
 #include <cmath>
 #include <limits>
 #include <memory>
+#include <new>
 
 namespace Horo::XR {
     namespace XRSimulatorErrors {
@@ -298,7 +299,11 @@ namespace Horo::XR {
             return Result<XRSimulatorScenario>::Failure(MakeError(XRSimulatorErrors::Invalid));
         if (auto validated = ValidateScenarioSteps(descriptor); validated.HasError())
             return Result<XRSimulatorScenario>::Failure(validated.ErrorValue());
-        return Result<XRSimulatorScenario>::Success(XRSimulatorScenario{descriptor});
+        try {
+            return Result<XRSimulatorScenario>::Success(XRSimulatorScenario{descriptor});
+        } catch (const std::bad_alloc &) {
+            return Result<XRSimulatorScenario>::Failure(MakeError(XRErrors::CapacityExceeded));
+        }
     }
 
     /** @copydoc XRSimulatorScenario::Steps */
