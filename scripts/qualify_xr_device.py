@@ -592,11 +592,12 @@ def check_desktop_preflight(data: bytes, identity: dict, receipt_digest: str,
     return view_count
 
 
-def check_desktop_preflight_file(path: Path, identity: dict, preflight: str | None, component: str | None) -> None:
-    """Verify either the package receipt itself or an independently identified preflight."""
+def check_desktop_preflight_file(path: Path, identity: dict, preflight: str | None, component: str | None) -> frozenset[str]:
+    """Verify the receipt and return the artifact identities reserved for Desktop preflight."""
     digest = desktop_receipt_digest(identity["packageReceiptSha256"], preflight, component)
     with path.open("rb") as receipt:
         check_desktop_preflight(receipt.read(MAX_DESKTOP_PREFLIGHT_BYTES + 1), identity, digest, component)
+    return frozenset((digest,)) if component is None else frozenset((digest, component))
 
 
 def parse_options(parser: argparse.ArgumentParser) -> argparse.Namespace:
@@ -656,10 +657,16 @@ def main() -> int:
                 with options.mr_capture.open("rb") as source:
                     mr_capture = source.read(MAX_RECORD_BYTES + 1)
             check_physical_gate(record, load_record(options.expect), set(options.require), mr_capture=mr_capture)
-        android_artifacts = validate_android_capture(options, record) if options.android_preflight is not None else frozenset()
+        preflight_artifacts = frozenset()
+        if options.android_preflight is not None:
+            preflight_artifacts = validate_android_capture(options, record)
+        if options.desktop_preflight is not None:
+            preflight_artifacts |= check_desktop_preflight_file(
+                options.desktop_preflight, record["tuple"], options.desktop_preflight_sha256, options.desktop_component_sha256,
+            )
         if options.physical_check_evidence_dir is not None:
             verify_physical_checks(options.physical_check_evidence_dir, record, set(options.require),
-                                   preflight_artifacts=android_artifacts)
+                                   preflight_artifacts=preflight_artifacts)
         if options.display_capture is not None:
             with options.display_capture.open("rb") as source:
                 check_display_capture(source.read(MAX_RECORD_BYTES + 1), record)
@@ -667,9 +674,6 @@ def main() -> int:
             limits = load_record(options.render_timing_limits)
             validate_timing_limits(limits)
             check_render_timing_file(options.render_timing_capture, record, limits)
-        if options.desktop_preflight is not None:
-            check_desktop_preflight_file(options.desktop_preflight, record["tuple"], options.desktop_preflight_sha256,
-                                         options.desktop_component_sha256)
     except (OSError, ValueError, RecursionError) as error:
         parser.exit(1, f"XR qualification record rejected: {error}\n")
     print("Physical smoke evidence matches the declaration" if options.expect else "XR evidence record is valid")

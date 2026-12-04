@@ -1045,7 +1045,8 @@ def desktop_receipt(row, *, host=None):
             f"{host} system-default vulkan sha256:{target} {connection} preflight 1 2 3 1 3 0 2 2 3\n").encode()
 
 
-@pytest.mark.parametrize("source", ["android-receipt", "android-apk", "desktop-receipt", "desktop-probe", "desktop-display-probe",
+@pytest.mark.parametrize("source", ["android-receipt", "android-apk", "desktop-receipt", "desktop-component",
+                                     "desktop-probe", "desktop-display-probe",
                                      "desktop-failed-probe", "desktop-padded-probe", "desktop-prefixed-probe",
                                      "desktop-split-probe", "desktop-final-probe"])
 def test_preflight_artifact_cannot_supply_a_physical_check(release, source):
@@ -1067,6 +1068,15 @@ def test_preflight_artifact_cannot_supply_a_physical_check(release, source):
     else:
         row = matrix["tuples"][1]
         preflight = row["desktopPreflightSha256"]
+        if source == "desktop-component":
+            component = store(evidence, b"verified desktop component metadata")
+            receipt = desktop_receipt(row).replace(f"sha256:{COMPONENT}".encode(), f"sha256:{component}".encode(), 1)
+            row["desktopPreflightSha256"] = store(evidence, receipt)
+            row["desktopComponentSha256"] = component
+            extra_args = ["--desktop-preflight", str(evidence / row["desktopPreflightSha256"]),
+                          "--desktop-preflight-sha256", row["desktopPreflightSha256"],
+                          "--desktop-component-sha256", component]
+            preflight = component
         probe = {
             "desktop-probe": b"horo-xr-package-probe-v1 runtime-preflight\n",
             "desktop-display-probe": b"\xef\xbb\xbf  horo-xr-package-probe-v2\tdisplay-preflight\n",
