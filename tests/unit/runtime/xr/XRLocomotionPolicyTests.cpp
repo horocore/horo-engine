@@ -69,6 +69,8 @@ namespace {
             Valid,
             Busy,
             Outside,
+            Unavailable,
+            Unsupported,
             Foreign
         };
         Response response{Response::Valid};
@@ -82,6 +84,10 @@ namespace {
                 return Outcome::Failure(MakeError(XRErrors::CapacityExceeded));
             if (response == Outside)
                 return Outcome::Success({});
+            if (response == Unavailable)
+                return Outcome::Failure(MakeError(XRErrors::OperationUnavailable));
+            if (response == Unsupported)
+                return Outcome::Failure(MakeError(XRErrors::OperationUnsupported));
             const auto &cutoff = sample.scope.tracking;
             const auto origin = response == Foreign ? IdentityValue<XRWorldOriginRevision>(99) : cutoff.origin;
             const XRCoordinateSpace world{.id = {cutoff.session, {4, 1}}, .kind = XRSpaceKind::World, .worldOriginRevision = origin};
@@ -251,9 +257,20 @@ namespace {
     }
 
     TEST_CASE("Unavailable optional reduced-motion teleport leaves snap turning available", "[xr][locomotion][comfort]") {
+        std::shared_ptr<DestinationOwner> owner;
+        SECTION("no owner is installed") {}
+        SECTION("the live owner has no placement route") {
+            owner = std::make_shared<DestinationOwner>();
+            owner->response = DestinationOwner::Response::Unavailable;
+        }
+        SECTION("the live owner cannot supply a supported aiming pose") {
+            owner = std::make_shared<DestinationOwner>();
+            owner->response = DestinationOwner::Response::Unsupported;
+        }
         auto policy = Policy({.translation = XRSmoothMove{4.0F, 0.0F},
                               .turn = XRSnapTurn{0.5F, 0.8F, 0.3F},
-                              .comfort = {.reducedMotion = true, .maximumVignetteOpacity = 0.7F, .teleportWhenReduced = true}});
+                              .comfort = {.reducedMotion = true, .maximumVignetteOpacity = 0.7F, .teleportWhenReduced = true}},
+                             owner);
         const auto tracking = Tracking(1, Step);
         REQUIRE(policy.EvaluateFrame(Sample(*tracking, 1), *tracking).HasValue());
         auto sample = Sample(*tracking, 2);
@@ -268,6 +285,10 @@ namespace {
         CHECK(motion.heading);
         CHECK_FALSE(motion.velocityMetersPerSecond);
         CHECK(frame.vignetteOpacity == 0.0F);
+        sample.tick = sample.sequence = 3;
+        REQUIRE_FALSE(policy.EvaluateFrame(sample, *tracking).Value().intent);
+        if (owner)
+            CHECK(owner->observed == 1);
     }
 
     TEST_CASE("XR room scale submits a fresh horizontal displacement only once per tracking sample", "[xr][locomotion]") {
@@ -381,6 +402,8 @@ namespace {
         auto edge = Sample(*tracking, 2);
         edge.teleportPressed = true;
         edge.turn = 1;
+        owner->response = DestinationOwner::Response::Unavailable;
+        RequireError(policy.Evaluate(edge, *tracking), XRErrors::OperationUnavailable);
         owner->response = DestinationOwner::Response::Busy;
         RequireError(policy.Evaluate(edge, *tracking), XRErrors::CapacityExceeded);
         owner->response = DestinationOwner::Response::Foreign;
@@ -391,14 +414,14 @@ namespace {
         ++edge.tick;
         ++edge.sequence;
         REQUIRE_FALSE(policy.Evaluate(edge, *tracking).Value());
-        REQUIRE(owner->observed == 3);
+        REQUIRE(owner->observed == 4);
         REQUIRE_FALSE(policy.Evaluate(Sample(*tracking, 4), *tracking).Value());
         edge.tick = 5;
         edge.sequence = 5;
         edge.turn = 0;
         owner->response = DestinationOwner::Response::Outside;
         REQUIRE_FALSE(policy.Evaluate(edge, *tracking).Value());
-        REQUIRE(owner->observed == 4);
+        REQUIRE(owner->observed == 5);
     }
 
     TEST_CASE("XR policy rejects invalid action and assignment before querying an expired teleport owner", "[xr][locomotion]") {

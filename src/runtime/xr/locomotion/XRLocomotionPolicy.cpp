@@ -233,7 +233,14 @@ namespace Horo::XR {
         if (!owner)
             return explicitTeleport ? RejectPolicy<Destination>(XRErrors::OperationUnsupported) : Result<Destination>::Success({});
         auto result = owner->Resolve(sample);
-        if (result.HasValue() && result.Value() && !ValidDestination(*result.Value(), sample.scope.tracking))
+        if (result.HasError()) {
+            const auto code = result.ErrorValue().code.Value();
+            if (!explicitTeleport && (code == XRErrors::OperationUnavailable.code.Value() ||
+                                      code == XRErrors::OperationUnsupported.code.Value()))
+                return Result<Destination>::Success({});
+            return result;
+        }
+        if (result.Value() && !ValidDestination(*result.Value(), sample.scope.tracking))
             return RejectPolicy<Destination>(XRErrors::CoordinateSpaceIncompatible);
         return result;
     }

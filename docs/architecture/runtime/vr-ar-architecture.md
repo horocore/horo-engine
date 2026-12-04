@@ -984,6 +984,9 @@ and `xr.locomotion.teleport_when_reduced` are enabled. An independently authored
 primary `teleport` route remains available regardless of those preferences.
 Room-scale correction keeps its physical tracking policy. The existing gameplay
 query and Character placement owners decide whether a requested teleport is safe.
+If the optional reduced-motion destination is unavailable or unsupported at the
+current cutoff, snap turn remains available. Explicit teleport still returns the
+query failure. A held teleport action requires release before another query.
 
 When artificial locomotion/rotation exists, disable controls where gameplay permits,
 snap-turn configuration, speed/handedness, seated/standing/recenter behavior, motion-
