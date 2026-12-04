@@ -1,11 +1,11 @@
-# Shell startup registers the portable asset importers owned by the Assets target.
+# Shell startup registers the built-in mesh import providers.
 add_library(HoroBuiltinAssetImportersInternal INTERFACE)
 set(_horo_builtin_importer_headers "${CMAKE_CURRENT_BINARY_DIR}/internal/builtin-asset-importers")
 set(_horo_obj_importer_header runtime/assets/importer/builtin/obj_mesh/ObjMeshImporter.h)
 horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/${_horo_obj_importer_header}"
     "${_horo_builtin_importer_headers}/${_horo_obj_importer_header}")
 target_include_directories(HoroBuiltinAssetImportersInternal INTERFACE "$<BUILD_INTERFACE:${_horo_builtin_importer_headers}>")
-target_link_libraries(HoroBuiltinAssetImportersInternal INTERFACE HoroEngine::Assets)
+target_link_libraries(HoroBuiltinAssetImportersInternal INTERFACE HoroEngine::BuiltinMeshImporters)
 
 add_library(HoroGuiScreenHost STATIC
     editor/screens/GuiScreenHost.cpp

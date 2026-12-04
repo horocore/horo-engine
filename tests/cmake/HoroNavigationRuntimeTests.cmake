@@ -1,3 +1,5 @@
+include("${CMAKE_CURRENT_LIST_DIR}/HoroNavigationSceneModelTests.cmake")
+
 add_executable(HoroNavigationAuthoringModelTests unit/runtime/navigation/NavigationDefinitionTests.cpp)
 target_link_libraries(HoroNavigationAuthoringModelTests PRIVATE HoroEngine::NavigationAuthoringModel)
 add_dependencies(HoroNavigationAuthoringModelTests HoroNavigationAuthoringModelPublicHeaderConsumer)
@@ -6,20 +8,16 @@ horo_register_catch_test(HoroNavigationAuthoringModelTests LABELS "unit;navigati
 add_executable(HoroNavigationApiTests
         support/navigation/DeterministicNavigationProvider.cpp
         unit/runtime/navigation/NavMeshDataTests.cpp
-        unit/runtime/navigation/NavigationAreaRegistryTests.cpp
-        unit/runtime/navigation/NavigationAgentProfileTests.cpp
         unit/runtime/navigation/NavigationBakeInputTests.cpp
         unit/runtime/navigation/NavigationBakeScopeTests.cpp
         unit/runtime/navigation/NavigationBakeEmptyInputTests.cpp
         unit/runtime/navigation/NavigationTileDependenciesTests.cpp
         unit/runtime/navigation/NavigationCapabilitiesTests.cpp
-        unit/runtime/navigation/NavigationIdentityTests.cpp
         unit/runtime/navigation/NavigationLinkValidationTests.cpp
         unit/runtime/navigation/NavigationLinkValidationGenerationTests.cpp
         unit/runtime/navigation/NavigationOutcomesTests.cpp
         unit/runtime/navigation/NavigationProjectProfileTests.cpp
         unit/runtime/navigation/NavigationProviderTests.cpp
-        unit/runtime/navigation/NavigationSourceGeometryTests.cpp
         unit/runtime/navigation/NavigationDataSerializationTests.cpp
 )
 target_compile_features(HoroNavigationApiTests PRIVATE cxx_std_20)

@@ -1,4 +1,5 @@
 #include "../EditorWorkspaceController.h"
+#include "editor/screens/workspace/gameplay/EditorWorkspaceGameplayToolingState.h"
 #include "Horo/Editor/WorkspacePanelHost.h"
 #include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
@@ -84,8 +85,8 @@ namespace Horo::Editor {
     /** @copydoc EditorWorkspaceController::ReadSourceReviewStatus */
     Proposals::SourceTransactionStatus EditorWorkspaceController::ReadSourceReviewStatus() const {
         auto status = m_sourceState->transactions.Status();
-        if (!status.audit || status.feedback == Proposals::SourceTransactionFeedback::Preparing || !m_gameplayBuilds || !m_durableFiles ||
-            m_gameplayBuildEnvironment.gameplaySdkPackage.empty())
+        if (!status.audit || status.feedback == Proposals::SourceTransactionFeedback::Preparing || !m_gameplayTooling->builds || !m_durableFiles ||
+            m_gameplayTooling->buildEnvironment.gameplaySdkPackage.empty())
             return status;
         if (status.disposition == Proposals::SourceReviewDisposition::Applied) {
             status.validation = Validation::SaveRequired;
@@ -107,12 +108,12 @@ namespace Horo::Editor {
             return status;
         }
         if (run.test)
-            status.validation = TestValidationState(m_gameplayTests->Query(*run.test));
+            status.validation = TestValidationState(m_gameplayTooling->tests->Query(*run.test));
         else if (run.refused != Validation::Unavailable)
             status.validation = run.refused;
         else
-            status.validation = BuildValidationState(m_gameplayBuilds->Query(*run.build));
-        status.canRunTests = m_gameplayTests && !m_gameplayTestEnvironment.ctest.empty() &&
+            status.validation = BuildValidationState(m_gameplayTooling->builds->Query(*run.build));
+        status.canRunTests = m_gameplayTooling->tests && !m_gameplayTooling->testEnvironment.ctest.empty() &&
                              (status.validation == Validation::BuildPassed || status.validation == Validation::TestsFailed);
         return status;
     }
@@ -131,7 +132,7 @@ namespace Horo::Editor {
                 StartSourceReviewTests(stop);
             return;
         }
-        if ((status.validation == Ready || status.validation == BuildFailed) && !m_playAfterGameplayBuild)
+        if ((status.validation == Ready || status.validation == BuildFailed) && !m_gameplayTooling->playAfterBuild)
             StartSourceReviewBuild(status.audit, stop);
     }
 
@@ -153,7 +154,7 @@ namespace Horo::Editor {
         request.validateSources = [evidence, root = request.projectRoot, files = m_durableFiles](const CancellationToken &cancel) {
             return evidence->VerifyDisk(root, *files, cancel);
         };
-        const auto started = m_gameplayBuilds->StartIsolated(request, stop);
+        const auto started = m_gameplayTooling->builds->StartIsolated(request, stop);
         const auto build = started.HasValue() ? std::optional{started.Value()} : std::nullopt;
         auto refusal = Unavailable;
         if (started.HasError())
@@ -165,10 +166,10 @@ namespace Horo::Editor {
     void EditorWorkspaceController::StartSourceReviewTests(const std::function<bool()> &stop) {
         using enum Validation;
         auto &run = *m_sourceState->validation;
-        const auto build = m_gameplayBuilds->Query(*run.build);
+        const auto build = m_gameplayTooling->builds->Query(*run.build);
         if (!build || build->state != Application::GameplayBuildState::Succeeded)
             return;
-        if (const auto started = m_gameplayTests->StartForBuild({run.request, build->activeInputHash}, m_gameplayTestEnvironment, stop);
+        if (const auto started = m_gameplayTooling->tests->StartForBuild({run.request, build->activeInputHash}, m_gameplayTooling->testEnvironment, stop);
             started.HasValue()) {
             run.test = started.Value();
             run.refused = Unavailable;
@@ -194,64 +195,68 @@ namespace Horo::Editor {
     /** @copydoc EditorWorkspaceController::BindGameplayBuildCommands */
     std::weak_ptr<const EditorBuildCommandEndpoint> EditorWorkspaceController::BindGameplayBuildCommands(
         std::string project, const std::uint64_t authorizationRevision) {
-        m_buildCommandEndpoint.reset();
-        if (!m_gameplayBuilds || m_gameplayBuildEnvironment.gameplaySdkPackage.empty())
+        auto &tooling = *m_gameplayTooling;
+        tooling.buildCommandEndpoint.reset();
+        if (!tooling.builds || tooling.buildEnvironment.gameplaySdkPackage.empty())
             return {};
-        if (m_commandBuildSession) {
-            static_cast<void>(m_gameplayBuilds->RequestCancel(*m_commandBuildSession));
-            m_commandBuildSession.reset();
+        if (tooling.commandBuildSession) {
+            static_cast<void>(tooling.builds->RequestCancel(*tooling.commandBuildSession));
+            tooling.commandBuildSession.reset();
         }
-        m_buildCommandEndpoint = std::make_shared<const EditorBuildCommandEndpoint>(
-            EditorBuildCommandEndpoint{std::move(project), authorizationRevision, std::this_thread::get_id(),
-                                       [this](const std::function<bool()> &stop) {
-            return StartApprovedGameplayBuild(stop);
-        }, [this](const auto id) {
-            return m_commandBuildSession == id ? m_gameplayBuilds->Query(id) : std::nullopt;
-        }, [this](const auto id) {
-            return m_commandBuildSession == id && m_gameplayBuilds->RequestCancel(id);
-        }});
-        return m_buildCommandEndpoint;
-    }
-
-    /** @copydoc EditorWorkspaceController::StartApprovedGameplayBuild */
-    Result<Application::GameplayBuildSessionId> EditorWorkspaceController::StartApprovedGameplayBuild(const std::function<bool()> &stop) {
-        if (m_playAfterGameplayBuild)
-            return Result<Application::GameplayBuildSessionId>::Failure(MakeError(BuildAwaitingPlay));
-        auto started = m_gameplayBuilds->StartIsolated(MakeGameplayBuildRequest(), stop);
-        if (started.HasValue()) {
-            m_commandBuildSession = started.Value();
-            m_gameplayBuildSession = started.Value();
-        }
-        return started;
+        tooling.buildCommandEndpoint = std::make_shared<const EditorBuildCommandEndpoint>(EditorBuildCommandEndpoint{
+            .project = std::move(project),
+            .authorizationRevision = authorizationRevision,
+            .owner = std::this_thread::get_id(),
+            .start = [this](const std::function<bool()> &stop) {
+                auto &state = *m_gameplayTooling;
+                if (state.playAfterBuild)
+                    return Result<EditorBuildCommandEndpoint::Id>::Failure(MakeError(BuildAwaitingPlay));
+                auto started = state.builds->StartIsolated(MakeGameplayBuildRequest(), stop);
+                if (started.HasValue()) {
+                    state.commandBuildSession = started.Value();
+                    state.workspaceBuildSession = started.Value();
+                }
+                return started;
+            },
+            .status = [this](const EditorBuildCommandEndpoint::Id id) {
+                const auto &state = *m_gameplayTooling;
+                return state.commandBuildSession == id ? state.builds->Query(id) : std::nullopt;
+            },
+            .cancel = [this](const EditorBuildCommandEndpoint::Id id) {
+                const auto &state = *m_gameplayTooling;
+                return state.commandBuildSession == id && state.builds->RequestCancel(id);
+            },
+        });
+        return tooling.buildCommandEndpoint;
     }
 
     /** @copydoc EditorWorkspaceController::BindGameplayTestCommands */
     std::weak_ptr<const EditorTestCommandEndpoint> EditorWorkspaceController::BindGameplayTestCommands(
         std::string project, const std::uint64_t authorizationRevision) {
         RevokeGameplayTestCommands();
-        if (!m_gameplayTests || m_gameplayTestEnvironment.ctest.empty())
+        if (!m_gameplayTooling->tests || m_gameplayTooling->testEnvironment.ctest.empty())
             return {};
-        m_testCommandEndpoint = std::make_shared<const EditorTestCommandEndpoint>(
+        m_gameplayTooling->testCommandEndpoint = std::make_shared<const EditorTestCommandEndpoint>(
             EditorTestCommandEndpoint{std::move(project), authorizationRevision, std::this_thread::get_id(),
                                       [this](const std::function<bool()> &stop) {
-            auto started = m_gameplayTests->Start(ProjectRoot(), m_gameplayTestEnvironment, stop);
+            auto started = m_gameplayTooling->tests->Start(ProjectRoot(), m_gameplayTooling->testEnvironment, stop);
             if (started.HasValue())
-                m_commandTestOperation = started.Value();
+                m_gameplayTooling->commandTestOperation = started.Value();
             return started;
         }, [this](const OperationId id) {
-            return m_commandTestOperation == id ? m_gameplayTests->Query(id) : std::nullopt;
+            return m_gameplayTooling->commandTestOperation == id ? m_gameplayTooling->tests->Query(id) : std::nullopt;
         }, [this](const OperationId id) {
-            return m_commandTestOperation == id && m_gameplayTests->RequestCancel(id);
+            return m_gameplayTooling->commandTestOperation == id && m_gameplayTooling->tests->RequestCancel(id);
         }});
-        return m_testCommandEndpoint;
+        return m_gameplayTooling->testCommandEndpoint;
     }
 
     /** @copydoc EditorWorkspaceController::RevokeGameplayTestCommands */
     void EditorWorkspaceController::RevokeGameplayTestCommands() noexcept {
-        m_testCommandEndpoint.reset();
-        if (m_commandTestOperation) {
-            static_cast<void>(m_gameplayTests->RequestCancel(*m_commandTestOperation));
-            m_commandTestOperation.reset();
+        m_gameplayTooling->testCommandEndpoint.reset();
+        if (m_gameplayTooling->commandTestOperation) {
+            static_cast<void>(m_gameplayTooling->tests->RequestCancel(*m_gameplayTooling->commandTestOperation));
+            m_gameplayTooling->commandTestOperation.reset();
         }
     }
 
@@ -266,10 +271,10 @@ namespace Horo::Editor {
         RetireSceneInspectionBinding();
         RetireDebugCaptureBinding();
         RevokeGameplayTestCommands();
-        m_buildCommandEndpoint.reset();
-        if (m_commandBuildSession) {
-            static_cast<void>(m_gameplayBuilds->RequestCancel(*m_commandBuildSession));
-            m_commandBuildSession.reset();
+        m_gameplayTooling->buildCommandEndpoint.reset();
+        if (m_gameplayTooling->commandBuildSession) {
+            static_cast<void>(m_gameplayTooling->builds->RequestCancel(*m_gameplayTooling->commandBuildSession));
+            m_gameplayTooling->commandBuildSession.reset();
         }
         RevokeSourceReviewValidation();
     }
@@ -278,9 +283,9 @@ namespace Horo::Editor {
     void EditorWorkspaceController::RevokeSourceReviewValidation() noexcept {
         if (auto &validation = m_sourceState->validation; validation) {
             if (validation->test)
-                static_cast<void>(m_gameplayTests->RequestCancel(*validation->test));
+                static_cast<void>(m_gameplayTooling->tests->RequestCancel(*validation->test));
             if (validation->build)
-                static_cast<void>(m_gameplayBuilds->RequestCancel(*validation->build));
+                static_cast<void>(m_gameplayTooling->builds->RequestCancel(*validation->build));
             validation.reset();
         }
     }

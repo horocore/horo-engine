@@ -161,7 +161,8 @@ if(HORO_BUILD_EDITOR_GUI)
     # The desktop composition exceeds the standard COFF section limit in MSVC Debug.
     set_property(SOURCE HoroEditor/app/HoroEditorApp.cpp
         APPEND PROPERTY COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:MSVC>:/bigobj>")
-    target_link_libraries(HoroEditor PRIVATE HoroEditorNavigationBakeHostInternal HoroEngine::PlatformProjectIo)
+    target_link_libraries(HoroEditor PRIVATE HoroEditorNavigationBakeHostInternal HoroEngine::EditorNavigationViewport
+        HoroEngine::PlatformProjectIo)
     target_link_libraries(HoroEditor PRIVATE HoroEngine::RuntimeConsole HoroEditorConsoleLaunchInternal HoroEditorRuntimeConsoleViewInternal)
 
     if(BUILD_TESTING AND HORO_ENABLE_GPU_SMOKE_TESTS AND HORO_BUILD_RENDER_OPENGL)

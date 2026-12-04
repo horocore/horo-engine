@@ -5,7 +5,7 @@ add_library(HoroEditorViewportInteractionInternal STATIC
 target_compile_features(HoroEditorViewportInteractionInternal PUBLIC cxx_std_20)
 target_link_libraries(HoroEditorViewportInteractionInternal
     PUBLIC HoroEditorTransformGizmoControllerInternal HoroEditorViewportCaptureInternal HoroEditorViewportNavigationInternal
-        HoroEngine::EditorPhysicsEditPreparation
+        HoroEngine::EditorColliderPresentation HoroEngine::EditorSceneTransactionContracts
     PRIVATE HoroEditorViewportProjectionInternal HoroEngine::EditorTheme HoroEngine::EditorLocalization HoroEngine::FoundationCore)
 
 set(_horo_viewport_interaction_headers "${CMAKE_CURRENT_BINARY_DIR}/internal/editor-viewport-interaction")

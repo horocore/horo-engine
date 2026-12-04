@@ -54,13 +54,24 @@ It is published only while the operator-enabled MCP Commands session is
 active. The terminal cannot approve a request or save the document through
 this route.
 
-`HoroWorkspaceLiveCliInternal` supplies the two command descriptors and their
-dispatcher adapters. The terminal host composes them with the other command
-families. The adapter sends and receives serialized packets through
+`HoroWorkspaceLiveCliInternal` admits the workspace family with its own two-command
+registry and workspace transport error mappings. The native entry routes this
+family before preparing the product command catalog. Product help still lists
+both workspace descriptors. The selected adapter sends one request to the
+live Editor, which retains project ownership.
+`HoroNativeCliInvocationInternal` supplies shared argument and output admission,
+standard terminal error mappings, deadlines and native interruption.
+The adapter sends and receives serialized packets through
 `WorkspaceLiveClientProtocol.h`. The codec and the Editor-side protocol retain
 the typed JSON model. The `host-protocols` build profile compiles the same adapter,
-codec and pipe used by both products. `HoroWorkspaceLiveCliTests` exercises the
-real registry, parser and dispatcher in that profile.
+codec, native invocation and pipe used by both products.
+`HoroWorkspaceLiveCliTests` exercises the production workspace entry in that
+profile, including terminal error envelopes and a Windows pipe round trip.
+
+`HoroCliCommandRegistryTests` compiles the same dispatcher cases in the full
+product and the `host-protocols` profile. The cases inject a process runner
+through `HoroEngine::PlatformProcessContract`. The test executable links the
+contract and the CLI library, with a configure-time check of its link closure.
 
 Horo Engine partitions command-line and automation tasks across three dedicated
 composition roots:

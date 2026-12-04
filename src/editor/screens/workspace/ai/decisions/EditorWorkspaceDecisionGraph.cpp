@@ -30,6 +30,7 @@
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/gameplay/EditorPlaySessionController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/ai/WorkspaceAiPresentation.h"
 #include "editor/screens/workspace/gameplay/PlayWorkspaceInspection.h"
 #include "graph/DecisionGraphCanvasModel.h"
 #include "graph/DecisionGraphLayout.h"
@@ -55,14 +56,14 @@ namespace Horo::Editor {
     /** @copydoc EditorWorkspaceController::HasActiveDecisionGraphDocument */
     bool EditorWorkspaceController::HasActiveDecisionGraphDocument() const noexcept {
         const auto active = m_viewModel->ActiveDocument();
-        return std::ranges::any_of(m_viewModel->decisionGraphDocuments, [active](const auto &document) {
+        return std::ranges::any_of(m_viewModel->Ai().decisionGraphDocuments, [active](const auto &document) {
             return document.identity.instance == active;
         });
     }
 
     /** @copydoc EditorWorkspaceController::SetDecisionPackageActivationTrustRequired */
     void EditorWorkspaceController::SetDecisionPackageActivationTrustRequired(bool required) noexcept {
-        m_viewModel->decisionPackageActivationTrustRequired = required;
+        m_viewModel->Ai().decisionPackageActivationTrustRequired = required;
     }
 
     namespace {
@@ -1268,13 +1269,13 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::RefreshDecisionTaskChoices */
     void EditorWorkspaceController::RefreshDecisionTaskChoices() {
-        auto &choices = m_viewModel->decisionTaskChoices;
-        auto &treeChoices = m_viewModel->behaviorTreeTaskChoices;
-        auto &palette = m_viewModel->decisionTaskPaletteChoices;
+        auto &choices = m_viewModel->Ai().decisionTaskChoices;
+        auto &treeChoices = m_viewModel->Ai().behaviorTreeTaskChoices;
+        auto &palette = m_viewModel->Ai().decisionTaskPaletteChoices;
         choices.clear();
         treeChoices.clear();
         palette.clear();
-        m_viewModel->decisionProviderMetadata = m_gameplayRegistry ? m_gameplayRegistry->DecisionUsageMetadata() : nullptr;
+        m_viewModel->Ai().decisionProviderMetadata = m_gameplayRegistry ? m_gameplayRegistry->DecisionUsageMetadata() : nullptr;
         if (!m_gameplayRegistry)
             return;
         const auto generation = m_gameplayRegistry->AcquireDecisionAuthoringGeneration();
@@ -1370,7 +1371,7 @@ namespace Horo::Editor {
             fail("workspace.decision_graph.invalid");
             return;
         }
-        auto &documents = m_viewModel->decisionGraphDocuments;
+        auto &documents = m_viewModel->Ai().decisionGraphDocuments;
         constexpr std::size_t MaximumDocuments = 16;
         if (documents.empty())
             documents.reserve(MaximumDocuments);
@@ -1542,7 +1543,7 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::CloseDecisionGraphSource */
     bool EditorWorkspaceController::CloseDecisionGraphSource(DocumentInstanceId instance) {
-        auto &documents = m_viewModel->decisionGraphDocuments;
+        auto &documents = m_viewModel->Ai().decisionGraphDocuments;
         const auto opened = std::ranges::find_if(documents, [instance](const auto &document) {
             return document.identity.instance == instance;
         });
@@ -1578,7 +1579,7 @@ namespace Horo::Editor {
             return Closed::Success(true);
         if (decision != SourceCloseDecision::Save && decision != SourceCloseDecision::Discard)
             return Closed::Failure(MakeError(Application::DecisionCookErrors::Invalid));
-        auto &documents = m_viewModel->decisionGraphDocuments;
+        auto &documents = m_viewModel->Ai().decisionGraphDocuments;
         const auto document = std::ranges::find_if(documents, [fence](const auto &entry) {
             return entry.identity.instance == fence.instance && entry.revision == fence.revision;
         });
@@ -2023,7 +2024,7 @@ namespace Horo::Editor {
     void EditorWorkspaceController::ReloadExternalDecisionGraph(const DecisionGraphDocumentFence fence) {
         if (m_viewModel->ActiveDocument() != fence.instance || HasPendingBlackboardReferenceEdit(fence.instance))
             return;
-        const auto &documents = m_viewModel->decisionGraphDocuments;
+        const auto &documents = m_viewModel->Ai().decisionGraphDocuments;
         const auto document = std::ranges::find_if(documents, [&](const auto &entry) {
             return entry.identity.instance == fence.instance;
         });
@@ -2059,7 +2060,7 @@ namespace Horo::Editor {
         const auto draft = drafts.find(instance);
         if (draft == drafts.end())
             return;
-        auto &documents = m_viewModel->decisionGraphDocuments;
+        auto &documents = m_viewModel->Ai().decisionGraphDocuments;
         const auto document = std::ranges::find_if(documents, [&](const auto &entry) {
             return entry.identity.instance == instance;
         });
@@ -2169,7 +2170,7 @@ namespace Horo::Editor {
             return;
         auto &host = *m_workspacePanelHost;
         const auto previous = host.ActiveDocument();
-        const auto &graphs = m_viewModel->decisionGraphDocuments;
+        const auto &graphs = m_viewModel->Ai().decisionGraphDocuments;
         const auto findDocument = [&] {
             return std::ranges::find(graphs, matched->asset, &DecisionGraphWorkspaceDocument::asset);
         };
@@ -2203,7 +2204,7 @@ namespace Horo::Editor {
         feedback = unavailable;
         if (m_mutableAssetRegistry)
             RefreshAssets(m_mutableAssetRegistry->Snapshot());
-        const auto &graphs = m_viewModel->decisionGraphDocuments;
+        const auto &graphs = m_viewModel->Ai().decisionGraphDocuments;
         const auto graph = std::ranges::find_if(graphs, [&](const auto &document) {
             return document.identity.instance == request.fence.instance;
         });
@@ -2218,7 +2219,7 @@ namespace Horo::Editor {
             feedback = "workspace.decision_graph.diagnostic_key_missing";
             return;
         }
-        auto &blackboards = m_viewModel->blackboardDocuments;
+        auto &blackboards = m_viewModel->Ai().blackboardDocuments;
         const auto findDocument = [&] {
             return std::ranges::find_if(blackboards, [&](const auto &document) {
                 return document.snapshot.source->asset == captured.asset;
@@ -2251,7 +2252,7 @@ namespace Horo::Editor {
     /** @copydoc EditorWorkspaceController::DecisionGraphRevisions */
     std::vector<std::pair<DocumentInstanceId, std::uint64_t>> EditorWorkspaceController::DecisionGraphRevisions() const {
         std::vector<std::pair<DocumentInstanceId, std::uint64_t>> revisions;
-        for (const auto &document : m_viewModel->decisionGraphDocuments)
+        for (const auto &document : m_viewModel->Ai().decisionGraphDocuments)
             if (document.editable)
                 revisions.emplace_back(document.identity.instance, document.revision);
         return revisions;
@@ -2259,7 +2260,7 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::SaveDecisionGraphDocuments */
     Result<void> EditorWorkspaceController::SaveDecisionGraphDocuments() {
-        for (auto &document : m_viewModel->decisionGraphDocuments) {
+        for (auto &document : m_viewModel->Ai().decisionGraphDocuments) {
             if (!document.dirty)
                 continue;
             auto &draft = m_decisionAuthoring->drafts.at(document.identity.instance);

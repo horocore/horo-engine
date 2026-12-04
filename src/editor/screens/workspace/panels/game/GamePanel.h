@@ -6,7 +6,7 @@
 #include <string>
 
 namespace Horo::Editor {
-    class IEditorViewportRenderer;
+    class IEditorViewportSurface;
 
     /** @brief Persistent document panel presenting the active authored camera or explicitly selected XR left-eye mirror. */
     class GamePanel final : public IWorkspacePanel {
@@ -41,6 +41,6 @@ namespace Horo::Editor {
 
     private:
         GameAgentInspection agentInspection_;
-        IEditorViewportRenderer *viewportRenderer_{};
+        IEditorViewportSurface *viewportSurface_{};
     };
 }  // namespace Horo::Editor

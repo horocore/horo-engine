@@ -78,15 +78,6 @@ namespace Horo::Runtime::Ui::TextShapingDetail {
 }  // namespace Horo::Runtime::Ui::TextShapingDetail
 
 namespace Horo::Runtime::Ui {
-    struct UiFontFace::Storage final {
-        UiFontFaceDescriptor descriptor;
-        std::vector<std::uint8_t> bytes;
-        hb_blob_t *blob{};
-        hb_face_t *face{};
-
-        ~Storage();
-    };
-
     struct UiTextShape::Storage final {
         mutable std::atomic<std::uint64_t> leases{0};
         UiTextShapeDescriptor descriptor;

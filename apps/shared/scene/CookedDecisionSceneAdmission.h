@@ -17,6 +17,7 @@ namespace Horo::AI {
 }  // namespace Horo::AI
 
 namespace Horo::Runtime {
+    struct RuntimeEntityDefinition;
     class RuntimeSceneDefinition;
 }
 

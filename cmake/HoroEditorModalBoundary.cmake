@@ -25,7 +25,7 @@ function(horo_configure_editor_modals_build)
         HoroInput HoroInputPresentation HoroUiAccessibilityTypes HoroFoundationJsonInternal HoroThirdPartyImGui nlohmann_json)
 
     horo_verify_isolated_links(HoroEditorSaveLoadManagerModalInternal
-        HoroEditorPlaySaveBindingInternal HoroSaveManagerProjection HoroSaveCatalog HoroSaveApi
+        HoroEditorPlaySaveBindingInternal HoroSaveManagerProjection HoroSaveCatalog HoroSaveApi HoroSaveSceneContracts
         HoroEditorModalHost HoroEditorGuiContext HoroEditorDesignSystem HoroEditorUiLayout HoroEditorTheme
         HoroEditorIcons HoroEditorControlMetadataInternal HoroEditorGuiLiveApi HoroEditorServiceErrorsInternal
         HoroEditorDataBus HoroEditorLocalization HoroAssetIdentity HoroFoundation HoroInput HoroInputPresentation

@@ -2528,7 +2528,7 @@ def run_build(
         extra_cmake_args=cmake_arguments,
         isolated_profile=isolated_profile,
     )
-    reuse_configuration = isolated_profile is not None and not any((
+    reuse_configuration = not any((
         clean, compiler_launcher, msvc_debug_information_format, cmake_arguments,
     ))
     return _configure_and_build(
@@ -3234,11 +3234,18 @@ def _impact_compile_inputs(graph: str) -> tuple[dict[str, list[str]], list[str]]
     return inputs, pch_side_outputs
 
 
+def _ninja_manifest_path(path: str) -> str:
+    if re.search(r"[\r\n\t|#]", path):
+        raise ValueError(f"unsupported path in a Ninja manifest: {path!r}")
+    return path.replace("$", "$$").replace(" ", "$ ").replace(":", "$:")
+
+
 def _ninja_objects_are_current(directory: Path, ninja: Path, outputs: Sequence[str]) -> bool:
     """Ask Ninja to verify commands and inputs against its build and dependency logs."""
-    if any(re.search(r"[\r\n\t|#]", output) for output in outputs):
+    try:
+        inputs = " ".join(_ninja_manifest_path(output) for output in outputs)
+    except ValueError:
         return False
-    inputs = " ".join(output.replace("$", "$$").replace(" ", "$ ").replace(":", "$:") for output in outputs)
     target = "__horo_compile_impact_probe__"
     with tempfile.TemporaryDirectory(prefix="horo-impact-probe-") as temporary:
         manifest = Path(temporary) / "probe.ninja"
@@ -3402,12 +3409,17 @@ def _refresh_impact_ninja(directory: Path, cache: Mapping[str, str]) -> Path:
     if _cmake_enabled(cache.get("CMAKE_SUPPRESS_REGENERATION", "")):
         raise ValueError("automatic CMake regeneration is disabled for this build")
     ninja = _configured_ninja(cache, single_config=True)
-    refreshed = subprocess.run([str(ninja), "build.ninja"], cwd=directory, check=False,
-                               capture_output=True, encoding="utf-8", errors="replace")
-    if refreshed.returncode:
-        diagnostic = "\n".join(filter(None, (refreshed.stdout.strip(), refreshed.stderr.strip())))
-        raise ValueError(diagnostic or "Ninja could not refresh the graph")
-    return ninja
+    # Ninja refreshes its manifest before CMake's built-in help target.
+    # Requesting the manifest itself repeats its forced glob checks.
+    for target in ("help", "build.ninja"):
+        refreshed = subprocess.run([str(ninja), target], cwd=directory, check=False,
+                                   capture_output=True, encoding="utf-8", errors="replace")
+        if not refreshed.returncode:
+            return ninja
+        if target != "help" or "ninja: error: unknown target 'help'" not in refreshed.stderr:
+            break
+    diagnostic = "\n".join(filter(None, (refreshed.stdout.strip(), refreshed.stderr.strip())))
+    raise ValueError(diagnostic or "Ninja could not refresh the graph")
 
 
 def _compile_impact_fallback(directory: Path, cache: Mapping[str, str], target: str, jobs: int) -> int:
@@ -3730,9 +3742,8 @@ def _current_impact_header_inventory(directory: Path, ninja: Path, cache: Mappin
         return None
 
 
-def _configured_impact_module_graphs(snapshot: _ImpactSnapshot | None) -> Iterator[tuple[str, Path, Path]]:
-    """Read current module graphs, serializing regeneration under the build lease."""
-    verified_inventory = None
+def _configured_impact_module_profiles(snapshot: _ImpactSnapshot | None) -> Iterator[tuple[str, Path, dict[str, str]]]:
+    """Collect configured profiles and register snapshot inputs on the caller's thread."""
     if snapshot:
         # Unselected or newly configured profiles can change the owner choice.
         for module in _MODULE_BUILDS:
@@ -3749,24 +3760,77 @@ def _configured_impact_module_graphs(snapshot: _ImpactSnapshot | None) -> Iterat
         if (cache.get("CMAKE_GENERATOR") != "Ninja" or not (directory / "build.ninja").is_file()
                 or _cmake_enabled(cache.get("CMAKE_SUPPRESS_REGENERATION", ""))):
             continue
-        try:
-            if snapshot:
+        if snapshot:
+            try:
                 snapshot.require_graph(directory)
-                ninja = _configured_ninja(cache, single_config=True)
-            else:
-                ninja = _configured_ninja(cache, single_config=True)
-                # The first eligible refresh runs the actual validator. Other
-                # profiles may reuse that result when their configure inputs
-                # and the versioned inventory check prove the graph is current.
-                if verified_inventory is None or _current_impact_header_inventory(directory, ninja, cache, verified_inventory) is None:
-                    ninja = _refresh_impact_ninja(directory, cache)
-                    if verified_inventory is None:
-                        verified_inventory = _current_impact_header_inventory(
-                            directory, ninja, _configured_build_cache(directory), None,
-                        )
-        except (OSError, ValueError, subprocess.CalledProcessError) as error:
-            raise ValueError(f"cannot verify the configured {module} graph; select --module NAME or -B explicitly: {error}") from error
-        yield module, directory, ninja
+            except (OSError, ValueError) as error:
+                raise ValueError(f"cannot verify the configured {module} graph; select --module NAME or -B explicitly: {error}") from error
+        yield module, directory, cache
+
+
+def _verified_impact_module_graph(profile: tuple[str, Path, dict[str, str]], *, read_only: bool,
+                                  inventory: _ImpactPublicHeaderInventory | None) -> tuple[str, Path, Path]:
+    module, directory, cache = profile
+    try:
+        ninja = _configured_ninja(cache, single_config=True)
+        if not read_only and (inventory is None or _current_impact_header_inventory(directory, ninja, cache, inventory) is None):
+            ninja = _refresh_impact_ninja(directory, cache)
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        raise ValueError(f"cannot verify the configured {module} graph; select --module NAME or -B explicitly: {error}") from error
+    return module, directory, ninja
+
+
+def _scan_impact_module_profiles(
+    scan: Callable[[tuple[str, Path, Path]], tuple[str, set[str], dict[str, set[str]]]],
+    snapshot: _ImpactSnapshot | None, jobs: int,
+) -> Iterator[tuple[str, set[str], dict[str, set[str]]]]:
+    """Verify one inventory first, then share a worker budget across independent profile checks."""
+    configured = iter(list(_configured_impact_module_profiles(snapshot)))
+    read_only = snapshot is not None
+    inventory = None
+    if not read_only:
+        # Establish a reusable inventory receipt before letting other profiles
+        # check it concurrently. Legacy profiles still get their own full refresh.
+        for profile in configured:
+            graph = _verified_impact_module_graph(profile, read_only=False, inventory=None)
+            _, directory, ninja = graph
+            inventory = _current_impact_header_inventory(directory, ninja, _configured_build_cache(directory), None)
+            yield scan(graph)
+            if inventory is not None:
+                break
+
+    def probe(profile: tuple[str, Path, dict[str, str]]) -> tuple[str, set[str], dict[str, set[str]]]:
+        return scan(_verified_impact_module_graph(profile, read_only=read_only, inventory=inventory))
+
+    workers = min(2, jobs) if read_only else jobs
+    profiles = list(configured)
+    if workers <= 1 or len(profiles) <= 1:
+        yield from map(probe, profiles)
+        return
+    # Each worker refreshes and reads one build directory at a time. The
+    # caller retains the build lease until every active worker has finished.
+    with ThreadPoolExecutor(max_workers=workers) as executor:
+        pending = [executor.submit(probe, profile) for profile in profiles]
+        try:
+            for result in pending:
+                yield result.result()
+        finally:
+            for result in pending:
+                result.cancel()
+
+
+def _configured_impact_scope_graph(directory: Path, ninja: Path, boundaries: Sequence[str]) -> str | None:
+    """Read compile prerequisites, or return None for an absent requested target."""
+    graph = subprocess.run([str(ninja), "-t", "graph", *(boundaries or ("all",))], cwd=directory,
+                           capture_output=True, encoding="utf-8", errors="replace", check=False)
+    if not graph.returncode:
+        return graph.stdout
+
+    diagnostic = graph.stderr.strip()
+    missing_target = re.fullmatch(r"ninja: error: unknown target '([^']+)'(?:, did you mean '.*'\?)?", diagnostic)
+    if missing_target and missing_target[1] in boundaries:
+        return None
+    raise ValueError(diagnostic or "Ninja could not read the configured compile graph")
 
 
 def _route_impact_modules(
@@ -3803,8 +3867,9 @@ def _route_impact_modules(
             staged = _configured_forwarded_headers(directory, required=snapshot is not None) if headers else set()
             configured = {}
             if units:
-                graph = subprocess.check_output([str(ninja), "-t", "graph", "all"], cwd=directory,
-                                                encoding="utf-8", errors="replace", stderr=subprocess.DEVNULL)
+                graph = _configured_impact_scope_graph(directory, ninja, within_targets)
+                if graph is None:
+                    return module, set(), {}
                 configured = _configured_module_source_owners(directory, graph, units.values())
             if requested_boundaries and (not staged.isdisjoint(header_paths) or any(configured.values())):
                 if requested_boundaries.difference(_configured_ninja_targets(directory, ninja)):
@@ -3814,21 +3879,14 @@ def _route_impact_modules(
             raise ValueError(f"cannot verify the configured {module} graph; select --module NAME or -B explicitly: {error}") from error
 
     candidates: dict[Path, dict[str, frozenset[str]]] = {path: {} for path in units}
-    profiles = _configured_impact_module_graphs(snapshot)
-    # Consuming profiles can run Ninja on the caller's thread while readers
-    # are active. Reserve a slot for that refresh when the lease is held.
-    reader_jobs = min(2, jobs if snapshot is not None else jobs - 1)
-    pool = ThreadPoolExecutor(max_workers=reader_jobs) if units and jobs > 1 else nullcontext()
-    with pool as readers:
-        graphs = readers.map(scan, profiles) if readers else map(scan, profiles)
-        for module, staged, configured in graphs:
-            for path, source in headers.items():
-                if source in staged:
-                    matches[path].add(module)
-            for path, source in units.items():
-                if owners := configured.get(source):
-                    matches[path].add(module)
-                    candidates[path][module] = frozenset(owners)
+    for module, staged, configured in _scan_impact_module_profiles(scan, snapshot, jobs):
+        for path, source in headers.items():
+            if source in staged:
+                matches[path].add(module)
+        for path, source in units.items():
+            if owners := configured.get(source):
+                matches[path].add(module)
+                candidates[path][module] = frozenset(owners)
 
     remaining = [path for path in sources if not matches.get(path)]
     if remaining and not product_graph:

@@ -10,7 +10,7 @@ function(horo_verify_editor_scene_document_boundary root)
             message(FATAL_ERROR "Editor scene document dependency violation: ${root} reaches UI target ${target}")
         elseif(target IN_LIST ARGN
                 OR target MATCHES "^Horo(Render.*|RuntimeScene.*|RuntimeUi(Core)?|WorldStreaming|Gui|Editor|EditorModel|EditorServices)$"
-                OR target MATCHES "^Horo(AI|AISceneIntegration|GameplayApi|GameplayRuntime|NetworkApi|NetworkRuntime|Application|Security|Assets|ThirdPartyUfbx|AudioApi|NavigationApi)$"
+                OR target MATCHES "^Horo(AI|AISceneIntegration|GameplayApi|GameplayRuntime|NetworkApi|NetworkProjectPolicy|NetworkRuntime|Application|Security|Assets|ThirdPartyUfbx|AudioApi|NavigationApi)$"
                 OR target MATCHES "^Horo(CliHost|Mcp.*|Platform|PrimitiveMesh|XR.*)$"
                 OR target STREQUAL "horo-engine" OR target STREQUAL "mbedcrypto")
             message(FATAL_ERROR "Editor scene document dependency violation: ${root} reaches ${target}")
@@ -53,6 +53,44 @@ function(horo_configure_editor_core_build)
     endif()
 endfunction()
 
+# These authoring operations consume definitions and source contracts without
+# starting a Scene or executing gameplay.
+function(horo_verify_editor_prefab_authoring_boundaries)
+    foreach(root HoroBehaviorRegistry HoroEditorPrefabCreationInternal HoroEditorPrefabAssetPreviewInternal)
+        horo_collect_linked_targets(dependencies "${root}")
+        foreach(forbidden HoroRuntimeScene HoroRuntimeSceneService HoroRuntimeSceneCore HoroGameplayRuntime
+                HoroSceneRuntimeConversion HoroRenderApi HoroRuntimeUi HoroEditorPlaySceneHostInternal)
+            if(forbidden IN_LIST dependencies)
+                message(FATAL_ERROR "${root} reaches ${forbidden}. Use the prefab authoring contracts.")
+            endif()
+        endforeach()
+    endforeach()
+    foreach(root HoroPrefabDocumentSessionInternal HoroEditorPrefabApplyInternal)
+        horo_collect_linked_targets(dependencies "${root}")
+        foreach(forbidden HoroRuntimeScene HoroRuntimeSceneService HoroGameplayRuntime HoroSceneRuntimeConversion
+                HoroEditorPlaySceneHostInternal HoroEditorPlaySceneCompositionInternal HoroRenderApi HoroRuntimeUi)
+            if(forbidden IN_LIST dependencies)
+                message(FATAL_ERROR "${root} reaches ${forbidden}. Compose stage resources in the product host.")
+            endif()
+        endforeach()
+    endforeach()
+endfunction()
+
+# The Play host consumes model values and the Scene lifecycle. The Play session
+# and product composition select and run execution providers.
+function(horo_verify_editor_play_host_boundary)
+    if(NOT TARGET HoroEditorPlaySceneHostInternal)
+        return()
+    endif()
+    horo_collect_linked_targets(play_host_dependencies HoroEditorPlaySceneHostInternal)
+    foreach(runtime HoroAI HoroAnimationApi HoroGameplayRuntime HoroGameplayModuleHost HoroNavigationAuthoringModel HoroPhysics
+            HoroPhysicsAuthoring HoroRuntime HoroRuntimeScene HoroSaveCanonicalData HoroVfxApi HoroVfxRenderData)
+        if(runtime IN_LIST play_host_dependencies)
+            message(FATAL_ERROR "Editor Play host reaches ${runtime}. Keep execution in the session or product composition.")
+        endif()
+    endforeach()
+endfunction()
+
 # Viewport extraction projects scene values. Hosts own simulation, devices and
 # committed World origin, so those modules must stay outside its build closure.
 function(horo_verify_editor_render_extraction_boundary)
@@ -86,7 +124,7 @@ function(horo_verify_editor_render_extraction_boundary)
 
     horo_collect_linked_targets(targets HoroEditorRenderExtraction)
     set(product_targets
-        HoroAI HoroGameplayApi HoroNetworkApi HoroNetworkPreviewPreferences HoroRuntimeUi HoroRuntimeUiCore
+        HoroAI HoroGameplayApi HoroNetworkApi HoroNetworkProjectPolicy HoroNetworkPreviewPreferences HoroRuntimeUi HoroRuntimeUiCore
         HoroAudioApi HoroAudioSceneExtraction HoroNavigationApi
         HoroWorldStreaming HoroWorldRenderOrigin HoroSceneModel HoroRenderGraphInspection HoroShaderCompilation
         HoroSaveAutomation HoroSaveInteraction HoroSaveTestCompositions HoroAssets HoroThirdPartyUfbx

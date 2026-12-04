@@ -7,7 +7,7 @@
 #include "Horo/Foundation/Logging/Logger.h"
 #include "ScriptModuleHostServices.h"
 #include "EditorWorkspaceSourceState.h"
-#include "SourceLanguageIntents.h"
+#include "SourceLanguageAction.h"
 #include "SourceLanguageProjection.h"
 #include "SourceLanguageStatus.h"
 #include "SourceWorkspacePresentation.h"
@@ -19,6 +19,34 @@
 namespace Horo::Editor {
     namespace {
         constexpr auto SourceLanguageDeadline = std::chrono::seconds{10};
+    }
+
+    /** @copydoc EditorWorkspaceController::ProcessSourceLanguageAction */
+    void EditorWorkspaceController::ProcessSourceLanguageAction(const SourceLanguageAction &action) {
+        struct RouteAction final {
+            EditorWorkspaceController &owner;
+
+            void operator()(const SourceLanguageIntent &request) const {
+                owner.RequestSourceLanguage(request);
+            }
+
+            void operator()(const SourceCompletionIntent &request) const {
+                owner.ApplySourceCompletion(request);
+            }
+
+            void operator()(const SourceReferenceIntent &request) const {
+                owner.OpenSourceReference(request);
+            }
+
+            void operator()(const SourceSymbolIntent &request) const {
+                owner.SelectSourceSymbol(request);
+            }
+
+            void operator()(const SourceCodeActionIntent &request) const {
+                owner.ReviewSourceCodeAction(request);
+            }
+        };
+        std::visit(RouteAction{*this}, action.request);
     }
 
     /** @copydoc EditorWorkspaceController::BindSourceLanguage */

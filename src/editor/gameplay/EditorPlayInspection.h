@@ -4,8 +4,8 @@
 
 #include "EditorPlayInspectionState.h"
 #include "Horo/AI/AIIdentity.h"
-#include "Horo/AI/AITaskScheduler.h"
-#include "Horo/AI/EnvironmentQuerySchema.h"
+#include "Horo/AI/AITaskSchedulerSettings.h"
+#include "Horo/AI/QueryResultCacheLimits.h"
 #include "Horo/Runtime/Scene/EntityIdentity.h"
 
 #include <cstddef>

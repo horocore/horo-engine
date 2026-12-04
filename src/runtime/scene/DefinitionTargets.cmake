@@ -1,7 +1,4 @@
-add_library(HoroSceneTriggerBinding INTERFACE)
-add_library(HoroEngine::SceneTriggerBinding ALIAS HoroSceneTriggerBinding)
-target_compile_features(HoroSceneTriggerBinding INTERFACE cxx_std_20)
-target_link_libraries(HoroSceneTriggerBinding INTERFACE HoroEngine::AssetCatalog HoroEngine::Foundation HoroEngine::PhysicsModel)
+include("${CMAKE_CURRENT_LIST_DIR}/TriggerBindingTargets.cmake")
 
 add_library(HoroRuntimeSceneErrorsInternal INTERFACE)
 set(scene_error_headers "${CMAKE_CURRENT_BINARY_DIR}/internal/runtime-scene-errors")
@@ -15,7 +12,7 @@ add_library(HoroRuntimeSceneDefinition STATIC
 add_library(HoroEngine::RuntimeSceneDefinition ALIAS HoroRuntimeSceneDefinition)
 target_compile_features(HoroRuntimeSceneDefinition PUBLIC cxx_std_20)
 target_link_libraries(HoroRuntimeSceneDefinition
-        PUBLIC HoroEngine::Foundation HoroEngine::AnimationApi HoroEngine::AssetCatalog
+        PUBLIC HoroEngine::Foundation HoroEngine::AnimationSceneModel HoroEngine::AssetCatalog
                 HoroEngine::AISceneModel HoroEngine::GameplayAuthoringModel HoroEngine::PhysicsModel
                 HoroEngine::SceneAuthoring HoroEngine::SceneIdentity HoroEngine::SceneTriggerBinding HoroEngine::ScenePrimitiveValues
         PRIVATE HoroEngine::AudioSceneModel HoroRuntimeSceneErrorsInternal)

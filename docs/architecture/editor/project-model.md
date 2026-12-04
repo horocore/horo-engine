@@ -176,7 +176,7 @@ into `.horo/packages.json`; it is not a second package request authority.
 `persistentContract` binds that exact release to the durable project descriptor.
 `projectVersion` remains the independent game/product version and never selects
 engine migrations. MIG-001A performs bounded, read-only classification through
-`HoroEngine::Application`; unknown future releases are fail-closed unless an
+`HoroEngine::ProjectCompatibility`; unknown future releases are fail-closed unless an
 injected verifier validates an exact compatibility proof.
 
 `projectId` is generated once at project creation and never changes. It is used
@@ -196,6 +196,13 @@ User activity such as `lastOpenedAt` does not belong in portable
 `project.json`; it is stored in the user-level recent-projects model.
 
 ## Project Settings
+
+The project source document is the persistence authority for AI and network
+policy. CMake consumers use `HoroEngine::ProjectAiSettings` or
+`HoroEngine::ProjectNetworkSettings` for the policy they read. Existing header
+paths and the `HoroEngine::ProjectSettings` aggregate remain available.
+Project opening and migration depend on network and navigation settings
+without loading the AI policy implementation.
 
 Settings are typed and validated. They include:
 

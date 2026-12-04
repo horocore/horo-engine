@@ -1,6 +1,7 @@
 #include "AiTestSupport.h"
 #include "Horo/AI/AIScenePerceptionSource.h"
 #include "Horo/AI/PerceptionMemory.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 
 #include <array>
 #include <catch2/catch_test_macros.hpp>

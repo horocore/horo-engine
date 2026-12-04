@@ -1,7 +1,7 @@
 #include "../docking/WorkspacePathText.h"
 #include "editor/screens/workspace/viewport/EditorWorkspaceViewportPublication.h"
 #include "Horo/Assets/AssetRegistrySnapshot.h"
-#include "Horo/Runtime/Scene/RuntimeScene.h"
+#include "Horo/Runtime/Scene/RuntimeSceneView.h"
 #include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Foundation/Logging/Logger.h"
@@ -16,6 +16,8 @@
 #include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
 #include "editor/gameplay/EditorPlaySessionController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/core/prefab/hierarchy/PrefabHierarchyTarget.h"
+#include "editor/screens/workspace/assets/AssetSceneDropFence.h"
 #include "editor/screens/workspace/prefab/document/PrefabDocumentSession.h"
 
 #include <algorithm>
@@ -97,7 +99,7 @@ namespace Horo::Editor {
         if (!request.parent.has_value())
             return true;
 
-        const std::optional<Runtime::RuntimeSceneView> active = m_runtimeScene.ActiveScene();
+        const std::optional<Runtime::RuntimeSceneView> active = ReadAuthoredRuntimeScene();
         if (!active.has_value()) {
             if (publishFailure) {
                 m_notifications.Publish("asset", NotificationSeverity::Warning,
@@ -129,7 +131,7 @@ namespace Horo::Editor {
         const bool prefabFocused = m_activePrefabDocument || std::ranges::any_of(m_prefabDocuments, [active](const auto &document) {
             return document->Instance() == active;
         });
-        return !prefabFocused && request.fence == m_viewModel->assetDropFence && request.fence.session.IsValid() &&
+        return !prefabFocused && request.fence == m_viewModel->AssetDropFence() && request.fence.session.IsValid() &&
                request.fence.replacementEpoch == SceneState().document.ReplacementEpoch() && !m_playSession->IsActive() &&
                !m_viewModel->sceneExternalConflict && !m_viewModel->recoveryAvailable && m_mutations && m_prefabHierarchy->sourceCapture;
     }
@@ -232,7 +234,7 @@ namespace Horo::Editor {
             return;
         }
         m_selection.Clear();
-        m_viewModel->prefabSelection = PrefabHierarchyTarget{*result.Value().prefabInstance, std::nullopt};
+        m_viewModel->PrefabSelection() = PrefabHierarchyTarget{*result.Value().prefabInstance, std::nullopt};
         HandleDocumentCommandResult(result, "Place prefab");
         RefreshSelectionProjection();
     }

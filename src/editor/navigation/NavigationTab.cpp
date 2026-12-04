@@ -1,5 +1,6 @@
 #include "NavigationTab.h"
 
+#include "Horo/Application/NavigationBakePublication.h"
 #include "Horo/Editor/EditorIcons.h"
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
@@ -228,6 +229,11 @@ namespace Horo::Editor {
     /** @copydoc NavigationTab::DrawPanel */
     void NavigationTab::DrawPanel(const ImVec2 &, const ImVec2 &size, const EditorWorkspaceViewModel &, EditorWorkspaceViewCommandData &,
                                   const EditorGuiContext &context) {
+        Draw(size, context);
+    }
+
+    /** @copydoc NavigationTab::Draw */
+    void NavigationTab::Draw(const ImVec2 &size, const EditorGuiContext &context) {
         // No updates or subscriptions poll the host while this panel is hidden.
         ImGui::BeginChild("##NavigationBake", size, false, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysVerticalScrollbar);
         Ui::Hint(Text(context, "saved_source").c_str(), context.theme.fonts);

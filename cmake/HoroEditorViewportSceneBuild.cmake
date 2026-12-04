@@ -19,7 +19,7 @@ horo_add_isolated_sources(
 
 set(viewport_scene_dependencies
     HoroEditorViewportScene HoroEditorViewportCameraInternal HoroEditorViewportProjectionInternal
-    HoroRenderSceneData HoroRenderSurface HoroRenderLightTypes HoroMeshData
+    HoroRenderSceneData HoroRenderSurface HoroRenderResourceIdentity HoroRenderLightTypes HoroMeshData
     HoroSceneIdentity HoroSceneCameraContract HoroFoundation)
 horo_verify_isolated_links(HoroEditorViewportPickingInternal ${viewport_scene_dependencies})
 horo_verify_isolated_links(HoroEditorAssetViewportPlacementInternal

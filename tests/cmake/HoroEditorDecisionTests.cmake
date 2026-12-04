@@ -40,3 +40,10 @@ horo_register_catch_test(HoroEditorDecisionSaveJournalTests LABELS "unit;editor;
 if(TARGET HoroEditorBlackboardPresentationInternal)
     include(cmake/HoroEditorBlackboardPresentationTests.cmake)
 endif()
+
+if(TARGET HoroEditorBlackboardUsageReviewInternal)
+    add_executable(HoroEditorBlackboardUsageReviewTests unit/editor/BlackboardUsageReviewSessionTests.cpp)
+    target_link_libraries(HoroEditorBlackboardUsageReviewTests PRIVATE HoroEditorBlackboardUsageReviewInternal)
+    horo_register_catch_test(HoroEditorBlackboardUsageReviewTests LABELS "unit;editor;ai;blackboard;headless;ci-windows;sonar-coverage"
+        WINDOWS_FOCUSED_OWNER HoroEditorBlackboardUsageReviewInternal LINUX_FOCUSED)
+endif()

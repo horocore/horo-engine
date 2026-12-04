@@ -109,7 +109,7 @@ function(horo_configure_physics_state_build_facts)
     set(facts_header "${facts_root}/HoroPhysicsStateBuildFacts.h")
     # Windows authenticates the argument decoder with a native helper executable.
     if(NOT TARGET HoroPhysicsWindowsArgvCheck)
-        horo_register_preparable_header("${facts_header}" stable)
+        horo_register_preparable_compile_product("${facts_header}" stable)
     endif()
     set(facts_manifest "${facts_root}/manifest.json")
     set(facts_report "${facts_root}/report.json")

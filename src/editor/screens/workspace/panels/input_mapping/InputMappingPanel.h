@@ -38,7 +38,6 @@ namespace Horo::Editor {
     private:
         Input::InputRouter *input_{nullptr}; /**< Borrowed for the current panel mount. */
         InputMappingPresentation presentation_;
-        std::string projectRootText_;
-        std::filesystem::path projectRoot_;
+        std::filesystem::path projectRoot_; /**< Copied from the project mounted with this panel. */
     };
 }  // namespace Horo::Editor

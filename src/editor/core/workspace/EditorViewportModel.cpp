@@ -3,6 +3,7 @@
 #include "editor/project_model/EditorViewportModel.h"
 
 #include "EditorViewportModelErrors.h"
+#include "editor/core/project_model/EditorViewportAxisView.h"
 #include "editor/core/project_model/SceneLightValidation.h"
 
 #include <algorithm>

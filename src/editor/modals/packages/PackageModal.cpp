@@ -1,4 +1,4 @@
-#include "editor/modals/packages/PackageModal.h"
+#include "PackageModal.h"
 
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Editor/EditorUiModal.h"
@@ -50,7 +50,7 @@ namespace Horo::Editor {
 
     /** @copydoc PackageModal::PackageModal */
     PackageModal::PackageModal(const EditorGuiContext &context,
-                               std::function<Result<std::shared_ptr<Application::PackageApplication>>()> acquire,
+                               std::function<Result<std::shared_ptr<Application::IPackageOperationAccess>>()> acquire,
                                const bool gameplayModuleOwner, std::function<bool()> removalAllowed, const bool importerModuleOwner)
         : EditorModal(kTextScope), context_(context), acquire_(std::move(acquire)), removalAllowed_(std::move(removalAllowed)),
           gameplayModuleOwner_(gameplayModuleOwner), importerModuleOwner_(importerModuleOwner) {}

@@ -1,6 +1,7 @@
 #include "editor/screens/workspace/panels/inspector/InspectorPanel.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "Horo/Editor/SceneTransactionContext.h"
 #include "Horo/Editor/EditorUiComponents.h"
 #include "editor/core/document/SceneDocumentValidation.h"
 #include "editor/core/project_model/SceneObjectPresentation.h"
@@ -41,7 +42,7 @@ namespace Horo::Editor {
                 else
                     selection.erase(selected);
                 command.colliderPayload = std::make_shared<const ColliderViewportRequest>(
-                    ColliderViewportRequest{view.physicsContext, view.colliderSelectionRevision, std::move(selection), {}});
+                    ColliderViewportRequest{view.PhysicsContext(), view.colliderSelectionRevision, std::move(selection), {}});
                 command.command = EditorWorkspaceViewCommand::SelectPhysicsColliders;
             }
             ImGui::PopID();
@@ -56,7 +57,7 @@ namespace Horo::Editor {
                 if (child.body == body && child.editable && child.visible)
                     children.push_back(child.target);
             command.colliderPayload = std::make_shared<const ColliderViewportRequest>(
-                ColliderViewportRequest{view.physicsContext, view.colliderSelectionRevision, std::move(children), {}});
+                ColliderViewportRequest{view.PhysicsContext(), view.colliderSelectionRevision, std::move(children), {}});
             command.command = EditorWorkspaceViewCommand::SelectPhysicsColliders;
         }
 
@@ -91,7 +92,7 @@ namespace Horo::Editor {
     void InspectorPanel::DrawPhysicsInspector(const SceneObject &object, const EditorWorkspaceViewModel &viewModel,
                                               EditorWorkspaceViewCommandData &command, const EditorGuiContext &context) {
         using namespace PhysicsInspectorWidgets;
-        if (m_physicsSession.Begin(object, viewModel.physicsContext, viewModel.physicsSelectionRevision))
+        if (m_physicsSession.Begin(object, viewModel.PhysicsContext(), viewModel.physicsSelectionRevision))
             m_physicsInputError = false;
         auto &draft = m_physicsSession.Draft();
         // Absent components use the normal add-component route. A dirty empty draft still needs Apply/Cancel for removal.
@@ -99,7 +100,7 @@ namespace Horo::Editor {
             return;
         Ui::FieldLabel(Label(context, "workspace.physics.title"), context.theme.fonts);
 
-        const bool canEdit = viewModel.physicsContext.canEdit && !object.effectivelyLocked;
+        const bool canEdit = viewModel.PhysicsContext().canEdit && !object.effectivelyLocked;
         if (!canEdit)
             Ui::Hint(Label(context, "workspace.physics.unavailable"), context.theme.fonts);
         ImGui::BeginDisabled(!canEdit);
@@ -115,7 +116,7 @@ namespace Horo::Editor {
             if (request.HasValue()) {
                 command.command = EditorWorkspaceViewCommand::UpdatePhysicsComponents;
                 command.objectPayload = object.id;
-                command.physicsPayload.emplace(std::move(request).Value());
+                command.physicsPayload = std::move(request).Value();
             }
         }
         ImGui::EndDisabled();

@@ -8,6 +8,6 @@ add_library(HoroEditorAssetImportModal STATIC
 add_library(HoroEngine::EditorAssetImportModal ALIAS HoroEditorAssetImportModal)
 target_compile_features(HoroEditorAssetImportModal PUBLIC cxx_std_20)
 target_link_libraries(HoroEditorAssetImportModal
-    PUBLIC HoroEngine::Assets HoroEngine::EditorModalHost HoroEngine::Foundation
+    PUBLIC HoroEngine::AssetImportOperations HoroEngine::EditorModalHost HoroEngine::Foundation
     PRIVATE HoroEngine::AssetSourcePublication HoroEngine::EditorDesignSystem HoroEditorGuiLiveApi
         HoroEditorMenuPlatformInternal HoroThirdParty::ImGui)

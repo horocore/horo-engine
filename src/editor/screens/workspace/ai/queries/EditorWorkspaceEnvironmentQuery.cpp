@@ -1,6 +1,7 @@
 #include "../../docking/WorkspacePathText.h"
 #include "Horo/Assets/AssetRegistry.h"
-#include "Horo/Runtime/Scene/RuntimeScene.h"
+#include "Horo/Runtime/Scene/RuntimeSceneDefinition.h"
+#include "Horo/Runtime/Scene/RuntimeSceneView.h"
 
 #include "editor/screens/workspace/ai/queries/EnvironmentQueryWorkspaceDocument.h"
 #include "../AuthoredAiSourceInventory.h"
@@ -11,6 +12,7 @@
 #include "Horo/AI/EnvironmentQueryContexts.h"
 #include "Horo/AI/EnvironmentQueryExecution.h"
 #include "Horo/AI/EnvironmentQueryGameplay.h"
+#include "Horo/AI/EnvironmentQueryGenerators.h"
 #include "Horo/AI/EnvironmentQueryPerception.h"
 #include "Horo/AI/EnvironmentQuerySourceCodec.h"
 #include "Horo/Application/ProjectAssetImportCommitter.h"
@@ -28,6 +30,8 @@
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/commands/WorkspaceAiAuthoringRequests.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/ai/WorkspaceAiPresentation.h"
+#include "EditorPlayState.h"
 #include "editor/screens/workspace/gameplay/PlayWorkspaceInspection.h"
 #include "editor/screens/workspace/EditorWorkspaceView.h"
 #include "preview/EnvironmentQueryPreviewNavigation.h"
@@ -616,7 +620,7 @@ namespace Horo::Editor {
             return Result<void>::Failure(MakeError(AI::AIErrors::EnvironmentQueryDescriptorUnavailable));
         if (m_environmentQuery->previewWork)
             return Result<void>::Failure(MakeError(AI::AIErrors::EnvironmentQueryLimitExceeded));
-        const auto current = m_runtimeScene.ActiveScene();
+        const auto current = ReadAuthoredRuntimeScene();
         if (!request.anchor || !current)
             return Result<void>::Failure(MakeError(AI::AIErrors::EnvironmentQueryContextMissing));
         const EnvironmentQueryPreviewScene pin{request.scene, *request.anchor, current->RuntimeId(), current->StructuralRevision(),
@@ -687,7 +691,7 @@ namespace Horo::Editor {
         if (preview.status != EnvironmentQueryPreviewStatus::Ready || !preview.snapshot || !request.candidate ||
             request.previewEvidence != preview.snapshot || request.scene != preview.scene.document)
             return;
-        const auto current = m_runtimeScene.ActiveScene();
+        const auto current = ReadAuthoredRuntimeScene();
         if (!RegisteredQueryDocument(document, m_assetRegistry) || !IsEnvironmentQueryPreviewCurrent(preview.scene, current)) {
             preview = {.status = EnvironmentQueryPreviewStatus::Stale, .diagnostic = MakeError(AI::AIErrors::EnvironmentQueryContextStale)};
             return;
@@ -724,7 +728,7 @@ namespace Horo::Editor {
         const auto &request = *command.environmentQueryPreview;
         if (m_viewModel->ActiveDocument() != request.instance)
             return true;
-        auto &documents = m_viewModel->environmentQueryDocuments;
+        auto &documents = m_viewModel->Ai().environmentQueryDocuments;
         const auto document = std::ranges::find_if(documents, [&](const auto &entry) {
             return entry.identity.instance == request.instance && entry.source == request.source;
         });
@@ -771,7 +775,7 @@ namespace Horo::Editor {
             m_viewModel->playViewSource != EditorPlayViewSource::MountedWorld &&
             (m_viewModel->playState == EditorPlayState::Playing || m_viewModel->playState == EditorPlayState::Paused)) {
             const auto active = m_viewModel->ActiveDocument();
-            const auto &documents = m_viewModel->environmentQueryDocuments;
+            const auto &documents = m_viewModel->Ai().environmentQueryDocuments;
             const auto found = std::ranges::find_if(documents, [active](const auto &document) {
                 return document.identity.instance == active;
             });
@@ -796,10 +800,10 @@ namespace Horo::Editor {
     /** @copydoc EditorWorkspaceController::UpdateEnvironmentQueryPreview */
     void EditorWorkspaceController::UpdateEnvironmentQueryPreview() {
         using enum EnvironmentQueryPreviewStatus;
-        auto &documents = m_viewModel->environmentQueryDocuments;
+        auto &documents = m_viewModel->Ai().environmentQueryDocuments;
         if (documents.empty())
             return;
-        const auto current = m_runtimeScene.ActiveScene();
+        const auto current = ReadAuthoredRuntimeScene();
         for (auto &document : documents) {
             auto &preview = document.preview;
             if (preview.status != Running && preview.status != Ready)
@@ -941,10 +945,10 @@ namespace Horo::Editor {
     /** @copydoc EditorWorkspaceView::DrawEnvironmentQueryDocument */
     bool EditorWorkspaceView::DrawEnvironmentQueryDocument(const EditorWorkspaceViewModel &viewModel,
                                                            EditorWorkspaceViewCommandData &outCommand) const {
-        const auto opened = std::ranges::find_if(viewModel.environmentQueryDocuments, [&](const auto &document) {
+        const auto opened = std::ranges::find_if(viewModel.Ai().environmentQueryDocuments, [&](const auto &document) {
             return document.identity.instance == viewModel.ActiveDocument();
         });
-        if (opened == viewModel.environmentQueryDocuments.end())
+        if (opened == viewModel.Ai().environmentQueryDocuments.end())
             return false;
         const auto text = [&](std::string_view key) {
             return m_context.localization.Get("editor", key);

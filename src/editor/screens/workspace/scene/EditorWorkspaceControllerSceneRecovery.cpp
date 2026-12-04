@@ -6,6 +6,7 @@
 #include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
 #include "editor/gameplay/EditorPlaySessionController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/prefab/PrefabApplyRecoveryState.h"
 #include "editor/screens/workspace/prefab/assets/PrefabApplyTransaction.h"
 
 #include <algorithm>

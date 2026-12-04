@@ -19,7 +19,7 @@ target_include_directories(HoroEditorTerrainViewportGeometryInternal
 
 add_library(HoroEditorTerrainAssetFormatInternal STATIC editor/screens/workspace/terrain/assets/TerrainAssetFormat.cpp)
 target_compile_features(HoroEditorTerrainAssetFormatInternal PUBLIC cxx_std_20)
-target_link_libraries(HoroEditorTerrainAssetFormatInternal PUBLIC HoroEngine::Assets HoroEngine::TerrainImport)
+target_link_libraries(HoroEditorTerrainAssetFormatInternal PUBLIC HoroEngine::AssetImportMetadata HoroEngine::TerrainImport)
 
 set(_horo_editor_terrain_asset_headers "${CMAKE_CURRENT_BINARY_DIR}/internal/editor-terrain-asset-format")
 horo_forward_build_header("${CMAKE_CURRENT_LIST_DIR}/assets/TerrainAssetFormat.h"
@@ -35,8 +35,8 @@ add_library(HoroEditorTerrainDocumentHostInternal STATIC
 target_compile_features(HoroEditorTerrainDocumentHostInternal PUBLIC cxx_std_20)
 target_link_libraries(HoroEditorTerrainDocumentHostInternal
     PUBLIC HoroEditorTerrainBrushesInternal HoroEditorTerrainAssetFormatInternal HoroEngine::AssetSourcePublication
-        HoroEngine::Assets HoroEngine::WorkspaceCommandContracts
-    PRIVATE HoroEngine::EditorSourceDocuments HoroEngine::ProjectMutationGuard HoroEngine::Foundation)
+        HoroEngine::WorkspaceCommandContracts
+    PRIVATE HoroEngine::AssetCatalog HoroEngine::EditorSourceDocuments HoroEngine::ProjectMutationGuard HoroEngine::Foundation)
 
 set(_horo_editor_terrain_document_headers "${CMAKE_CURRENT_BINARY_DIR}/internal/editor-terrain-document")
 foreach(header IN ITEMS TerrainToolSelection.h TerrainWorkspaceTypes.h document/TerrainDocumentHost.h)

@@ -2,6 +2,7 @@
 
 /** @file EnvironmentQueryWorkspaceState.h @brief Owner-thread EQS authoring, history and preview state. */
 
+#include "EnvironmentQueryDocumentFence.h"
 #include "EnvironmentQueryWorkspaceSource.h"
 #include "Horo/AI/LatticeQueryAuthoringFactory.h"
 #include "Horo/AI/QueryContextProviderAccess.h"

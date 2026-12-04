@@ -1,7 +1,5 @@
-include("${CMAKE_CURRENT_LIST_DIR}/ViewportSnapshotTargets.cmake")
-
 add_library(HoroEditorNavigationBakeWorkspace STATIC editor/navigation/NavigationBakeWorkspace.cpp)
 add_library(HoroEngine::EditorNavigationBakeWorkspace ALIAS HoroEditorNavigationBakeWorkspace)
 target_compile_features(HoroEditorNavigationBakeWorkspace PUBLIC cxx_std_20)
 target_link_libraries(HoroEditorNavigationBakeWorkspace PUBLIC
-    HoroEngine::EditorNavigationViewport HoroEngine::NavigationBakeAutomation)
+    HoroEngine::AssetIdentity HoroEngine::NavigationBakeContracts)

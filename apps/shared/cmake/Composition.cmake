@@ -17,11 +17,11 @@ horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/shared/ai/NpcDialogueScen
 add_library(HoroNpcDialogueHttpsHostInternal STATIC shared/ai/NpcDialogueHttpsProvider.cpp shared/ai/NpcDialogueProjectActivation.cpp)
 target_compile_features(HoroNpcDialogueHttpsHostInternal PUBLIC cxx_std_20)
 target_include_directories(HoroNpcDialogueHttpsHostInternal PUBLIC "${HORO_NPC_DIALOGUE_HOST_HEADERS}")
-target_link_libraries(HoroNpcDialogueHttpsHostInternal PUBLIC HoroEngine::AI HoroEngine::ProjectSettings PRIVATE CURL::libcurl)
+target_link_libraries(HoroNpcDialogueHttpsHostInternal PUBLIC HoroEngine::AI HoroEngine::ProjectAiSettings PRIVATE CURL::libcurl)
 add_library(HoroNpcDialogueScenePresentationInternal STATIC shared/ai/NpcDialogueScenePresentation.cpp)
 target_compile_features(HoroNpcDialogueScenePresentationInternal PUBLIC cxx_std_20)
 target_include_directories(HoroNpcDialogueScenePresentationInternal PUBLIC "${HORO_NPC_DIALOGUE_HOST_HEADERS}")
-target_link_libraries(HoroNpcDialogueScenePresentationInternal PUBLIC HoroEngine::AI HoroEngine::AISceneIntegration HoroEngine::ProjectSettings HoroEngine::RuntimeUi)
+target_link_libraries(HoroNpcDialogueScenePresentationInternal PUBLIC HoroEngine::AI HoroEngine::AISceneIntegration HoroEngine::ProjectAiSettings HoroEngine::RuntimeUiCore)
 
 # Explicit non-installed package composition contract; stage only its owning host header.
 set(HORO_PACKAGE_HOST_HEADERS "${CMAKE_CURRENT_BINARY_DIR}/package_host_headers")
@@ -110,8 +110,8 @@ endforeach()
 add_library(HoroScenePhysicsHost STATIC shared/scene/ScenePhysicsHost.cpp shared/scene/CommittedSceneAssets.cpp)
 target_compile_features(HoroScenePhysicsHost PUBLIC cxx_std_20)
 target_include_directories(HoroScenePhysicsHost PUBLIC "${HORO_SCENE_PHYSICS_HOST_HEADERS}")
-target_link_libraries(HoroScenePhysicsHost PUBLIC HoroPhysicsSceneHostInternal HoroEngine::SceneCook HoroEngine::Assets
-        HoroEngine::ProjectPhysicsCapture PRIVATE HoroEngine::AnimationSceneIntegration)
+target_link_libraries(HoroScenePhysicsHost PUBLIC HoroPhysicsSceneHostInternal HoroEngine::SceneCook HoroEngine::AssetCore
+        PRIVATE HoroEngine::AnimationSceneIntegration)
 
 set(HORO_SCENE_DECISION_HEADERS "${CMAKE_CURRENT_BINARY_DIR}/scene_decision_headers")
 horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/shared/scene/CookedDecisionSceneAdmission.h"
@@ -120,7 +120,7 @@ add_library(HoroCookedDecisionSceneAdmissionInternal STATIC shared/scene/CookedD
 target_compile_features(HoroCookedDecisionSceneAdmissionInternal PUBLIC cxx_std_20)
 target_include_directories(HoroCookedDecisionSceneAdmissionInternal PUBLIC "${HORO_SCENE_DECISION_HEADERS}")
 target_link_libraries(HoroCookedDecisionSceneAdmissionInternal PUBLIC HoroEngine::AISceneIntegration HoroEngine::PrefabRuntime
-    PRIVATE HoroScenePhysicsHost HoroEngine::SceneRuntimeConversion HoroEngine::ProjectSettings)
+    PRIVATE HoroScenePhysicsHost HoroEngine::SceneRuntimeConversion HoroEngine::ProjectAiSettings)
 
 # Project Perception admission and position capture are shared by both application hosts.
 set(HORO_PROJECT_SCENE_PERCEPTION_HEADERS "${CMAKE_CURRENT_BINARY_DIR}/project_scene_perception_headers")
@@ -150,7 +150,7 @@ add_library(HoroMountedWorldHostInternal STATIC shared/world/MountedWorldHost.cp
 target_compile_features(HoroMountedWorldHostInternal PUBLIC cxx_std_20)
 target_include_directories(HoroMountedWorldHostInternal PUBLIC "${HORO_MOUNTED_WORLD_HOST_HEADERS}")
 target_link_libraries(HoroMountedWorldHostInternal
-    PUBLIC HoroEngine::WorldRenderOrigin HoroEngine::WorldStreaming HoroEngine::RuntimeScene HoroEngine::Assets HoroEngine::NavigationCellContent
+    PUBLIC HoroEngine::WorldRenderOrigin HoroEngine::WorldStreaming HoroEngine::RuntimeScene HoroEngine::AssetCore HoroEngine::NavigationCellContent
            HoroEngine::PrimitiveMesh
     PRIVATE HoroEngine::SceneCellPayload HoroScenePhysicsHost)
 
@@ -189,7 +189,7 @@ horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/shared/animation/Animatio
 add_library(HoroAnimationHostIdentityInternal INTERFACE)
 target_compile_features(HoroAnimationHostIdentityInternal INTERFACE cxx_std_20)
 target_include_directories(HoroAnimationHostIdentityInternal INTERFACE "${HORO_ANIMATION_HOST_IDENTITY_HEADERS}")
-target_link_libraries(HoroAnimationHostIdentityInternal INTERFACE HoroEngine::AnimationApi)
+target_link_libraries(HoroAnimationHostIdentityInternal INTERFACE HoroEngine::AnimationSceneModel)
 
 # One non-installed native composition authority for editor, CLI and MCP bake adapters.
 set(HORO_NAVIGATION_HOST_HEADERS "${CMAKE_CURRENT_BINARY_DIR}/navigation_host_headers")

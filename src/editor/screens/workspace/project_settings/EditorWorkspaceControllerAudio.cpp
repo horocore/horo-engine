@@ -1,6 +1,6 @@
 #include "Horo/Editor/AudioComponentPreview.h"
 #include "Horo/Runtime/Scene/AudioSceneComponents.h"
-#include "Horo/Runtime/Scene/RuntimeScene.h"
+#include "Horo/Runtime/Scene/RuntimeSceneView.h"
 #include "Horo/Runtime/Scene/AudioSceneExtraction.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
@@ -51,7 +51,7 @@ namespace Horo::Editor {
         };
         if (!m_audioPreview)
             return fail(MakeError(AudioComponentPreviewErrors::ProviderUnavailable));
-        const auto scene = m_runtimeScene.ActiveScene();
+        const auto scene = ReadAuthoredRuntimeScene();
         if (revision != SceneState().document.Revision() || m_viewModel->primarySelection != object || !scene ||
             m_activeRuntimeRevision.value != SceneState().document.State().value)
             return fail(MakeError(AudioComponentPreviewErrors::Stale));

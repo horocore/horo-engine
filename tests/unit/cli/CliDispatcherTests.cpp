@@ -1,6 +1,6 @@
 #include "Horo/Cli/CliDispatcher.h"
 #include "Horo/Cli/CliErrors.h"
-#include "Horo/Platform/ExternalProcess.h"
+#include "Horo/Platform/ExternalProcessContract.h"
 
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>

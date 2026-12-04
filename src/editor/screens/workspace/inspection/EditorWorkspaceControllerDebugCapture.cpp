@@ -1,5 +1,5 @@
 #include "../commands/EditorInspectionCommandEndpoint.h"
-#include "Horo/Runtime/Scene/RuntimeScene.h"
+#include "Horo/Runtime/Scene/RuntimeSceneView.h"
 #include "editor/core/project_model/SceneObjectPresentation.h"
 #include "editor/document/EditorViewportSceneExtractor.h"
 #include "editor/renderer/EditorViewportRenderer.h"
@@ -133,7 +133,7 @@ namespace Horo::Editor {
         if (const auto *review = m_viewModel->SceneReview(); review && review->hasSpatialPreview)
             return std::nullopt;
         const auto scene = InspectSceneRevision();
-        const auto active = m_runtimeScene.ActiveScene();
+        const auto active = ReadAuthoredRuntimeScene();
         const auto extent = viewport.RequestedExtent();
         if (!scene.HasValue() || !active || !HasCurrentInspectionGeometry(*active) || !extent.IsValid())
             return std::nullopt;

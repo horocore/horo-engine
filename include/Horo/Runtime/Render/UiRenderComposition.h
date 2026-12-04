@@ -7,7 +7,7 @@
 
 #include "Horo/Runtime/Render/RenderGraph.h"
 #include "Horo/Runtime/Render/RenderResourceDescriptors.h"
-#include "Horo/Runtime/Ui/UiRenderSnapshot.h"
+#include "Horo/Runtime/Ui/UiPaintSnapshot.h"
 
 #include <cstddef>
 #include <cstdint>

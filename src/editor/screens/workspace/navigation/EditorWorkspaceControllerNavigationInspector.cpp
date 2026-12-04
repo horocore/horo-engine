@@ -12,6 +12,8 @@
 #include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
 #include "editor/gameplay/EditorPlaySessionController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "Horo/Editor/SceneTransactionContext.h"
+#include "editor/core/prefab/hierarchy/PrefabHierarchyTarget.h"
 
 #include <algorithm>
 #include <array>
@@ -291,7 +293,7 @@ namespace Horo::Editor {
         }
         RefreshPhysicsInspectorPort();
         RefreshNavigationInspectorDefinitions();
-        if (!SceneState().physicsTransactions || request.context.session != m_viewModel->physicsContext.session ||
+        if (!SceneState().physicsTransactions || request.context.session != m_viewModel->PhysicsContext().session ||
             request.context.revision != SceneState().document.Revision().value ||
             request.context.state != SceneState().document.State().value ||
             !SameDefinitions(request.definitions, m_viewModel->navigationDefinitions)) {
@@ -312,7 +314,7 @@ namespace Horo::Editor {
         };
         if (const auto &selection = m_selection.Current();
             request.selectionRevision != selection.revision.value || request.objects != selection.objects ||
-            request.prefab != m_viewModel->prefabSelection || std::ranges::any_of(request.edits, [&](const auto &edit) {
+            request.prefab != m_viewModel->PrefabSelection() || std::ranges::any_of(request.edits, [&](const auto &edit) {
             return std::ranges::find(selection.objects, edit.object) == selection.objects.end();
         })) {
             reject(SceneTransactionFailure::Unauthorized);
@@ -348,7 +350,7 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::ApplyPrefabNavigationInspector */
     void EditorWorkspaceController::ApplyPrefabNavigationInspector(const NavigationInspectorRequest &request) {
-        if (request.prefab != m_viewModel->prefabSelection || !request.prefab->member || !m_prefabHierarchy->sources ||
+        if (request.prefab != m_viewModel->PrefabSelection() || !request.prefab->member || !m_prefabHierarchy->sources ||
             !m_prefabHierarchy->sourceCapture || !request.publication || request.publication != m_viewModel->prefabHierarchy ||
             !request.publication->sources || m_viewModel->prefabHierarchyUnavailable ||
             request.publication->publication != m_prefabPublication ||

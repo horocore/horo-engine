@@ -1,6 +1,7 @@
 #include "editor/screens/workspace/panels/inspector/physics/editing/PhysicsInspectorSession.h"
-#include "Horo/Editor/SceneTransactionTypes.h"
+#include "Horo/Editor/SceneTransactionPolicy.h"
 #include "editor/core/project_model/SceneObjectPresentation.h"
+#include "editor/core/workspace/PhysicsInspectorRequest.h"
 
 #include <algorithm>
 #include <limits>
@@ -75,8 +76,8 @@ namespace Horo::Editor {
     }
 
     /** @copydoc PhysicsInspectorSession::Request */
-    Result<PhysicsInspectorRequest> PhysicsInspectorSession::Request() const try {
-        using Return = Result<PhysicsInspectorRequest>;
+    Result<PhysicsInspectorCommand> PhysicsInspectorSession::Request() const try {
+        using Return = Result<PhysicsInspectorCommand>;
         PhysicsInspectorValues values{draft_.body, {}, {}};
         for (const auto &draft : draft_.colliders) {
             if (const bool assetShape = std::holds_alternative<Runtime::PhysicsShapeAssetReference>(draft.value.source);
@@ -99,9 +100,9 @@ namespace Horo::Editor {
                 return Return::Failure(MakeError(SceneTransactionError(SceneTransactionFailure::Invalid)));
             values.constraints.push_back(draft.value);
         }
-        return Return::Success({context_, selectionRevision_, std::move(values)});
+        return Return::Success(PhysicsInspectorCommand{{context_, selectionRevision_, std::move(values)}});
     } catch (const std::bad_alloc &) {
-        return Result<PhysicsInspectorRequest>::Failure(MakeError(SceneTransactionError(SceneTransactionFailure::Capacity)));
+        return Result<PhysicsInspectorCommand>::Failure(MakeError(SceneTransactionError(SceneTransactionFailure::Capacity)));
     }
 
     /** @copydoc PhysicsInspectorSession::NextComponentId */

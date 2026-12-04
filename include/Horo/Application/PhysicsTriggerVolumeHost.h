@@ -5,8 +5,6 @@
  */
 #include "Horo/Application/PrefabSceneCookHost.h"
 #include "Horo/Application/ProjectPhysicsCapture.h"
-#include "Horo/Physics/PhysicsMaterialAsset.h"
-#include "Horo/Physics/PhysicsWorld.h"
 
 namespace Horo::Application {
     /** @brief Creates the explicit core.physics_material cooker contribution without registering or selecting targets.

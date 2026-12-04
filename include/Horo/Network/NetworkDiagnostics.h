@@ -8,7 +8,7 @@
 #include "Horo/Network/NetworkFailure.h"
 #include "Horo/Network/NetworkLifecycle.h"
 #include "Horo/Network/PeerSessionLifecycle.h"
-#include "Horo/Runtime/Scene/RuntimeScene.h"
+#include "Horo/Runtime/Scene/SceneIdentity.h"
 
 #include <array>
 #include <cstdint>

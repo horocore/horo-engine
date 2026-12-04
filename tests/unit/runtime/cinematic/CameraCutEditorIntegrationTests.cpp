@@ -1,4 +1,6 @@
 #include "Horo/Runtime/Camera/CameraErrors.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
+#include "editor/core/project_model/EditorViewportAxisView.h"
 #include "editor/document/EditorViewportSceneSnapshot.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"

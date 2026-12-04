@@ -584,6 +584,12 @@ implicitly register a durable canonical participant, schema or compatibility pro
 
 ### Host Wrapper Construction And Admission
 
+Hosts that only exchange Gameplay capability bindings, query tests, or
+persistence declarations can link `HoroEngine::GameplaySceneContracts` and
+include `BehaviorRuntimeServiceBindings.h`, `GameplayQueryTests.h`, or
+`GameplayPersistenceDeclaration.h` directly. `BehaviorRuntime.h` and
+`GameModuleHost.h` continue to provide their existing types to callers.
+
 `LoadedGameModule` construction requires a non-aggregate `ConstructionKey` whose
 constructor is private to `GameModuleHost`, together with the host-private
 validated state. This permits `std::make_unique` to allocate the complete rollback

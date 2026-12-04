@@ -1,7 +1,8 @@
 #include "EditorRenderExtractionErrors.h"
 #include "Horo/Runtime/Render/LightSceneExtraction.h"
 #include "Horo/Runtime/Render/RenderMaterialRasterTypes.h"
-#include "Horo/Runtime/Scene/RuntimeScene.h"
+#include "Horo/Runtime/Scene/RuntimeSceneDefinition.h"
+#include "Horo/Runtime/Scene/RuntimeSceneView.h"
 #include "editor/core/project_model/SceneLightValidation.h"
 #include "editor/document/EditorViewportSceneExtractor.h"
 

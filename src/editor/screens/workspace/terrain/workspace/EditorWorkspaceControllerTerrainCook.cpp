@@ -1,5 +1,6 @@
 #include "../../EditorWorkspaceController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/terrain/TerrainWorkspacePresentation.h"
 #include "../document/TerrainDocumentHost.h"
 #include "EditorWorkspaceTerrainAuthoringState.h"
 #include "Horo/Foundation/Logging/Logger.h"
@@ -40,7 +41,7 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::StartTerrainCook */
     Result<void> EditorWorkspaceController::StartTerrainCook(TerrainDocumentHost &document, const TerrainToolCommand &intent) {
-        if (m_viewModel->terrainCookEpoch == std::numeric_limits<std::uint64_t>::max())
+        if (m_viewModel->Terrain().terrainCookEpoch == std::numeric_limits<std::uint64_t>::max())
             return Result<void>::Failure(MakeError(TerrainEditErrors::Exhausted));
         auto saved = document.CaptureSavedSource(intent.document.fence);
         if (saved.HasError())
@@ -69,11 +70,11 @@ namespace Horo::Editor {
         terrain.cookDocument = intent.document.instance;
         terrain.cookAdoption = true;
         terrain.cookRegistry = m_assetRegistry.Revision();
-        ++m_viewModel->terrainCookEpoch;
-        m_viewModel->terrainCookRunning = true;
-        m_viewModel->terrainCookCurrent = false;
-        m_viewModel->terrainCookDocument = intent.document.instance;
-        m_viewModel->terrainCookOutcome.reset();
+        ++m_viewModel->Terrain().terrainCookEpoch;
+        m_viewModel->Terrain().terrainCookRunning = true;
+        m_viewModel->Terrain().terrainCookCurrent = false;
+        m_viewModel->Terrain().terrainCookDocument = intent.document.instance;
+        m_viewModel->Terrain().terrainCookOutcome.reset();
         return Result<void>::Success();
     }
 
@@ -81,7 +82,7 @@ namespace Horo::Editor {
     Result<void> EditorWorkspaceController::ExecuteTerrainCook(TerrainDocumentHost &document, const TerrainToolCommand &intent) {
         if (intent.action == TerrainToolAction::Cook)
             return StartTerrainCook(document, intent);
-        if (intent.cookEpoch != m_viewModel->terrainCookEpoch)
+        if (intent.cookEpoch != m_viewModel->Terrain().terrainCookEpoch)
             return Result<void>::Failure(MakeError(TerrainEditErrors::StaleRevision));
         CancelTerrainCook(m_terrainAuthoring->cookDocument);
         return Result<void>::Success();
@@ -93,7 +94,7 @@ namespace Horo::Editor {
         if (!terrain.cookSession || terrain.cookDocument != instance)
             return;
         terrain.cookAdoption = false;
-        m_viewModel->terrainCookCurrent = false;
+        m_viewModel->Terrain().terrainCookCurrent = false;
         terrain.cookSession->host->Cancel();
     }
 
@@ -125,13 +126,13 @@ namespace Horo::Editor {
         if (terrain.cookAdoption && !TerrainCookFenceMatches())
             CancelTerrainCook(terrain.cookDocument);
         auto completed = terrain.cookSession->host->Poll();
-        m_viewModel->terrainCookRunning = terrain.cookSession->host->IsRunning();
+        m_viewModel->Terrain().terrainCookRunning = terrain.cookSession->host->IsRunning();
         if (!completed)
             return;
         static_assert(std::is_nothrow_move_assignable_v<Application::TerrainAuthoringCookCompletion>);
         *terrain.cookReceipt = std::move(*completed);
-        m_viewModel->terrainCookOutcome = terrain.cookReceipt;
-        m_viewModel->terrainCookCurrent = terrain.cookAdoption && TerrainCookFenceMatches() &&
+        m_viewModel->Terrain().terrainCookOutcome = terrain.cookReceipt;
+        m_viewModel->Terrain().terrainCookCurrent = terrain.cookAdoption && TerrainCookFenceMatches() &&
                                          terrain.cookReceipt->fence == *terrain.cookFence && terrain.cookReceipt->result.HasValue();
     }
 
@@ -145,10 +146,10 @@ namespace Horo::Editor {
         terrain.cookSession->host->Drain();
         if (auto completed = terrain.cookSession->host->Poll()) {
             *terrain.cookReceipt = std::move(*completed);
-            m_viewModel->terrainCookOutcome = terrain.cookReceipt;
+            m_viewModel->Terrain().terrainCookOutcome = terrain.cookReceipt;
         }
-        m_viewModel->terrainCookRunning = false;
-        m_viewModel->terrainCookCurrent = false;
+        m_viewModel->Terrain().terrainCookRunning = false;
+        m_viewModel->Terrain().terrainCookCurrent = false;
         terrain.cookSession.reset();
     }
 }  // namespace Horo::Editor

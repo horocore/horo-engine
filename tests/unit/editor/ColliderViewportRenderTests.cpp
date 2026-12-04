@@ -11,6 +11,8 @@
 #include "editor/core/workspace/ColliderViewportRequest.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "Horo/Editor/SceneTransactionContext.h"
+#include "editor/project_model/EditorTransformTool.h"
 #include "editor/screens/workspace/panels/viewport/ViewportPanel.h"
 
 #include <array>
@@ -20,7 +22,7 @@
 
 namespace {
     using TestLocalization = Horo::Editor::Tests::ViewportRenderSupport::TestLocalization;
-    using FakeViewportRenderer = Horo::Editor::Tests::ViewportRenderSupport::FakeViewportRenderer;
+    using FakeViewportSurface = Horo::Editor::Tests::ViewportRenderSupport::FakeViewportSurface;
 }  // namespace
 
 namespace {
@@ -62,7 +64,7 @@ namespace {
         Input::RawInputCollector collector;
         Input::InputContextToken workspace;
         std::optional<Input::InputContextToken> modal;
-        FakeViewportRenderer renderer;
+        FakeViewportSurface renderer;
         ViewportPanel panel;
         Input::FrameNumber frame{1};
         EditorWorkspaceViewCommandData command;
@@ -108,7 +110,7 @@ namespace {
             REQUIRE(created.HasValue());
             port.emplace(std::move(created).Value());
             source = port->Snapshot().Value();
-            view.physicsContext = {source.session, source.revision, source.state, true, {}};
+            view.PhysicsContext() = {source.session, source.revision, source.state, true, {}};
             view.viewportColliders = ProjectPhysicsColliders(source.objects).Value();
             view.selectedColliders = {view.viewportColliders.front().target};
             view.activeTransformTool = EditorTransformTool::Move;
@@ -204,7 +206,7 @@ TEST_CASE("Collider gestures pass through the real viewport in logical pixels an
             fixture.Draw();
             break;
         case ColliderViewportScenario::Reload:
-            ++fixture.view.physicsContext.session.generation;
+            ++fixture.view.PhysicsContext().session.generation;
             fixture.Draw();
             break;
         case ColliderViewportScenario::Escape:

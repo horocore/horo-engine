@@ -5,6 +5,7 @@
 #include "Horo/Assets/NavMeshAssetType.h"
 #include "Horo/Navigation/Backends/RecastDetourProvider.h"
 #include "Horo/Navigation/NavigationDefinitionSerialization.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "ProjectNavigationLinkClearance.h"
 
 #include <algorithm>

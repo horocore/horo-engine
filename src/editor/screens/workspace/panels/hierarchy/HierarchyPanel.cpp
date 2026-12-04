@@ -4,6 +4,7 @@
 #include "editor/core/project_model/SceneObjectPresentation.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/core/prefab/hierarchy/PrefabHierarchyTarget.h"
 #include "editor/screens/workspace/docking/DefaultWorkspacePanelFactories.h"
 
 #include <functional>
@@ -120,7 +121,7 @@ namespace Horo::Editor {
                         .primarySelection = viewModel.primarySelection,
                         .selectedObjects = viewModel.selectedObjects,
                         .prefabHierarchy = viewModel.prefabHierarchy,
-                        .prefabSelection = viewModel.prefabSelection},
+                        .prefabSelection = viewModel.PrefabSelection()},
             .prefabPostCommitError = viewModel.prefabPostCommitError ? &*viewModel.prefabPostCommitError : nullptr,
             .prefabHierarchyError = viewModel.prefabHierarchyError ? &*viewModel.prefabHierarchyError : nullptr,
             .prefabHierarchyUnavailable = viewModel.prefabHierarchyUnavailable,

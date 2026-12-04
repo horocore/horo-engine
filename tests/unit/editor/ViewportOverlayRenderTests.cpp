@@ -1,6 +1,7 @@
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Editor/Localization/LocalizationService.h"
 #include "ViewportRenderTestSupport.h"
+#include "editor/core/project_model/EditorViewportAxisView.h"
 #include "editor/screens/workspace/panels/viewport/ViewportOverlay.h"
 #include "editor/screens/workspace/panels/viewport/ViewportSceneReview.h"
 #include "editor_ui/HeadlessImGuiFixture.h"

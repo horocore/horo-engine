@@ -1,9 +1,6 @@
 include(platform/file_storage/RootedStorageTargets.cmake)
 
-add_library(HoroPlatformErrors STATIC platform/PlatformErrors.cpp)
-add_library(HoroEngine::PlatformErrors ALIAS HoroPlatformErrors)
-target_compile_features(HoroPlatformErrors PUBLIC cxx_std_20)
-target_link_libraries(HoroPlatformErrors PUBLIC HoroEngine::Foundation)
+include("${CMAKE_CURRENT_LIST_DIR}/../PlatformErrorTargets.cmake")
 
 add_library(HoroPlatformFileStorage STATIC
         platform/ConfigurationFileStore.cpp

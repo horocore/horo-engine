@@ -1,0 +1,4 @@
+add_library(HoroProjectNetworkSettings STATIC application/project/ProjectNetworkSettings.cpp)
+add_library(HoroEngine::ProjectNetworkSettings ALIAS HoroProjectNetworkSettings)
+target_compile_features(HoroProjectNetworkSettings PUBLIC cxx_std_20)
+target_link_libraries(HoroProjectNetworkSettings PUBLIC HoroEngine::ProjectCompatibility HoroEngine::NetworkProjectPolicy)

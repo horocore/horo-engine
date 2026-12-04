@@ -5,6 +5,9 @@
 #include "editor/gameplay/EditorPlaySaveRetirement.h"
 #include "editor/language/ClangdProvider.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/ai/WorkspaceAiPresentation.h"
+#include "EditorPlayState.h"
+#include "editor/screens/workspace/assets/AssetSceneDropFence.h"
 #include "Horo/Editor/WorkspaceLayout.h"
 #include "editor/screens/workspace/source/SourceWorkspacePresentation.h"
 #include "editor/core/project_model/SceneObjectPresentation.h"
@@ -58,6 +61,7 @@
 #include "Horo/Prefab/PrefabValueOverrides.h"
 #include "ScriptModuleHostServices.h"
 #include "editor/input/EditorInputActions.h"
+#include "editor/renderer/EditorViewportRenderer.h"
 #include "editor/screens/workspace/panels/global_dock/GlobalDockBuiltInPanes.h"
 #include "editor/screens/workspace/prefab/hierarchy/PrefabHierarchySources.h"
 #include "editor/screens/workspace/source/EditorSourceReviewCommands.h"
@@ -74,10 +78,10 @@ namespace Horo::Editor::WorkspaceScreenDetail {
         /** @brief Borrows the active Decision Graph projection only for the current owner-lane call. */
         const DecisionGraphWorkspaceDocument *ActiveDecisionDocument(const EditorWorkspaceViewModel &model) {
             const auto active = model.ActiveDocument();
-            const auto found = std::ranges::find_if(model.decisionGraphDocuments, [active](const auto &document) {
+            const auto found = std::ranges::find_if(model.Ai().decisionGraphDocuments, [active](const auto &document) {
                 return document.identity.instance == active;
             });
-            return found == model.decisionGraphDocuments.end() ? nullptr : &*found;
+            return found == model.Ai().decisionGraphDocuments.end() ? nullptr : &*found;
         }
 
         /** @brief Copies complete Problems messages only, preserving order and recording omissions. */
@@ -176,7 +180,7 @@ namespace Horo::Editor::WorkspaceScreenDetail {
         }
 
         /** @brief Binds the explicit authoring stage capability to this authorized project. */
-        EditorPlaySceneFactory BindPrefabStageFactory(const EditorServiceRegistry &services, const std::filesystem::path &projectRoot) {
+        EditorPrefabStageFactory BindPrefabStageFactory(const EditorServiceRegistry &services, const std::filesystem::path &projectRoot) {
             const auto *factory = services.TryGet<EditorProjectPrefabStageFactory>();
             if (!factory || !factory->create)
                 return {};
@@ -250,7 +254,7 @@ namespace Horo::Editor::WorkspaceScreenDetail {
             const auto &model = controller_->ViewModel();
             if (model.projectRoot.empty() || !model.documentRevision.value || model.HasWorldDocument() || model.playState != EditorPlayState::Idle)
                 return std::nullopt;
-            return AgentSceneCountSnapshot{model.assetDropFence.replacementEpoch, model.documentRevision.value, model.objects.size()};
+            return AgentSceneCountSnapshot{model.AssetDropFence().replacementEpoch, model.documentRevision.value, model.objects.size()};
         },
             .projectIdentity = projectIdentity,
             .projectFileRoot = &controller_->ProjectRoot(),

@@ -8,10 +8,13 @@
 #include "Horo/Assets/AssetPayloadCache.h"
 #include "Horo/Assets/AssetRegistryRevision.h"
 #include "Horo/Runtime/RuntimeLifecycle.h"
-#include "Horo/Runtime/Save/SaveReference.h"
+#include "Horo/Runtime/Save/SaveIdentity.h"
 #include "Horo/Runtime/Scene/EntityIdentity.h"
 #include "Horo/Runtime/Scene/RuntimeSceneDefinition.h"
+#include "Horo/Runtime/Scene/RuntimeSceneView.h"
+#include "Horo/Runtime/Scene/SceneActivationParticipant.h"
 #include "Horo/Runtime/Scene/SceneIdentity.h"
+#include "Horo/Runtime/Scene/SceneStructuralParticipant.h"
 #include "Horo/Vfx/VfxFrame.h"
 
 #include <limits>
@@ -28,7 +31,7 @@ namespace Horo::Assets {
 }
 
 namespace Horo::Vfx {
-    class VfxWorld;
+    class ISceneVfxWorld;
 }
 
 namespace Horo::Runtime {
@@ -136,175 +139,6 @@ namespace Horo::Runtime {
         [[nodiscard]] virtual Result<bool> RetirePublishedTransient() = 0;
     };
 
-    /** @brief Prepared-owner declaration of persistent dataset participation; runtime/backend world handles are not dataset IDs. */
-    enum class SceneCanonicalDatasetProjection : std::uint8_t {
-        Unqualified,
-        Absent,
-        PersistentWorld
-    };
-    /** @brief Finite admission bound for one aggregate Scene preparation. */
-    inline constexpr std::size_t MaximumSceneActivationParticipants = 256;
-
-    /** @brief Explicit host dependency order; placement producers finish before pose-dependent preparation. */
-    enum class SceneActivationPhase : std::uint8_t {
-        InitialPlacement,
-        DerivedResources
-    };
-    /** @brief Host-only activation virtual contract revision; all host participants must rebuild together. */
-    inline constexpr std::uint32_t SceneActivationParticipantContractVersion = 5;
-    struct SceneInitialPlacement;
-
-    /** @brief Detached subsystem state prepared for one aggregate runtime-scene candidate. */
-    class SceneActivationCandidate {
-    public:
-        virtual ~SceneActivationCandidate() = default;
-        /** @brief Revalidates authoritative evidence immediately before aggregate publication. */
-        [[nodiscard]] virtual Result<void> ValidatePublication() const = 0;
-
-        /** @brief Projects persistent dataset ownership from the actual prepared root, without activation or allocation.
-         * @return Absent only when this owner contains no persistent dataset; legacy owners remain Unqualified.
-         * @details PersistentWorld requires an actual typed dataset mapping before content-aware canonical capture is admitted.
-         */
-        [[nodiscard]] virtual SceneCanonicalDatasetProjection CanonicalDatasetProjection() const noexcept {
-            return SceneCanonicalDatasetProjection::Unqualified;
-        }
-
-        /** @brief Borrows bounded immutable initial world poses from an InitialPlacement producer.
-         * @return Empty for ordinary resource owners; storage remains owned by this candidate through preparation.
-         * @details Scene validates exact owner identity, uniqueness and representable parent-relative TRS before
-         * applying all facts to its private candidate. No source document or active Scene is changed.
-         */
-        [[nodiscard]] virtual std::span<const SceneInitialPlacement> InitialPlacements() const noexcept {
-            return {};
-        }
-
-        /** @brief Installs fully validated state after every aggregate participant has passed validation.
-         * @details Implementations must not fail, allocate, or perform provider work in this call. */
-        virtual void Publish() noexcept {
-            // Validation-only participants own no state to install at the aggregate publication boundary.
-        }
-
-        /** @brief Closes subsystem admission and releases fully prepared state; safe before or after publication. */
-        virtual void Shutdown() noexcept = 0;
-    };
-
-    /** @brief Owned pure admission predicate retained until deferred scene publication or cancellation. */
-    class ScenePublicationCheck {
-    public:
-        virtual ~ScenePublicationCheck() = default;
-        /** @brief Revalidates external owner evidence at the publication safe point.
-         * @return Success or a typed rejection that preserves the active scene.
-         * @details Must not mutate state, allocate resources or perform I/O. Referenced authorities must outlive the pending operation.
-         */
-        [[nodiscard]] virtual Result<void> ValidatePublication() const = 0;
-
-        /** @brief Revalidates the actual prepared aggregate's sealed canonical dataset projection before publication.
-         * @param projection Projection gathered by Scene from the actual prepared roots at load time.
-         * @return Success or typed unsupported composition; ordinary legacy predicates retain their existing behavior.
-         */
-        [[nodiscard]] virtual Result<void> ValidatePreparedComposition(SceneCanonicalDatasetProjection projection) const {
-            (void)projection;
-            return Result<void>::Success();
-        }
-    };
-
-    /** @brief Immutable integration-owned identity evidence retained with a published independent baseline.
-     * @details Contains only identity values. This seam preserves owning-module identity types without a reverse
-     * dependency from Scene into that integration. Readiness authorities and cancellation stay in publication checks.
-     */
-    class SceneBaselineOwnership {
-    public:
-        virtual ~SceneBaselineOwnership() = default;
-        /** @brief Compares exact durable owner namespace and incarnation without callbacks or allocation.
-         * @param other Proposed replacement/retirement owner evidence.
-         * @return True only for the same typed owner; foreign evidence types must return false.
-         */
-        [[nodiscard]] virtual bool Matches(const SceneBaselineOwnership &other) const noexcept = 0;
-
-        /** @brief Compares the exact pending operation incarnation, including content revision and attempt generation.
-         * @param other Captured cancellation evidence. @return True only for the same operation; default denies cancellation.
-         */
-        [[nodiscard]] virtual bool MatchesOperation(const SceneBaselineOwnership &other) const noexcept {
-            (void)other;
-            return false;
-        }
-    };
-
-    struct RuntimeSceneAssetView;
-
-    /** @brief Closed typed owner requirements for newly supported Scene activation capabilities. */
-    enum class SceneActivationOwner : std::uint8_t {
-        Animation
-    };
-
-    /** @brief Host-injected subsystem participating in aggregate runtime-scene publication. */
-    class SceneActivationParticipant {
-    public:
-        virtual ~SceneActivationParticipant() = default;
-
-        /** @brief Discovers bounded portable dependency roles from one exact already-loaded asset.
-         * @param asset Invocation-scoped loaded HCAF bytes and actual pinned registry identity/type; never retain the view.
-         * @param cancellation Exact current owner callback cancellation; never retain a context reference.
-         * @param maximumReturnedDependencies Remaining whole-preparation charged-reference budget, including duplicates.
-         * @return Complete bounded declarations or typed failure; default legacy participants declare none.
-         * @details Cold owner lane only. No I/O, loads, actor activation, cache/publication or retained Scene borrow.
-         * The Scene service validates/merges into its existing snapshot/load group and inspects each asset once per participant.
-         */
-        [[nodiscard]] virtual Result<std::vector<SceneAssetDependency>> DiscoverDependencies(const RuntimeSceneAssetView &asset,
-                                                                                             const CancellationToken &cancellation,
-                                                                                             std::size_t maximumReturnedDependencies) {
-            (void)asset;
-            (void)cancellation;
-            (void)maximumReturnedDependencies;
-            return Result<std::vector<SceneAssetDependency>>::Success({});
-        }
-
-        /** @brief Declares one actual composed owner; legacy participants do not claim new capabilities.
-         * @return Animation only for the canonical Animation-owned activation adapter, otherwise absent.
-         */
-        [[nodiscard]] virtual std::optional<SceneActivationOwner> RequiredOwner() const noexcept {
-            return std::nullopt;
-        }
-
-        /** @brief Declares preparation dependency without backend discovery or incidental registration ordering.
-         * @return InitialPlacement only for owners projecting recovered initial poses; all other owners derive resources afterward.
-         */
-        [[nodiscard]] virtual SceneActivationPhase PreparationPhase() const noexcept {
-            return SceneActivationPhase::DerivedResources;
-        }
-
-        /** @brief Prepares scene-owned subsystem storage before immutable activation validation.
-         * @param scene Exact unpublished candidate whose identity the host uses for preparation.
-         * @return Success or typed preparation failure; the service destroys the entire candidate on failure.
-         * @details This hook runs within the declared phase before that phase's immutable Prepare calls.
-         * Derived owners, including VFX adapters, observe finalized initial placement and may attach admitted VFX state here. No active
-         * Scene, publication callback, service registration or backend selection is allowed. Existing participants require no mutable
-         * preparation.
-         */
-        [[nodiscard]] virtual Result<void> PrepareOwnedScene(RuntimeScene &scene) {
-            (void)scene;
-            return Result<void>::Success();
-        }
-
-        /** @brief Prepares and fully finalizes detached subsystem state for an unpublished scene candidate.
-         * @param definition Validated immutable scene definition.
-         * @param scene Borrowed unpublished scene candidate.
-         * @return Owned candidate ready for evidence validation and no-fail aggregate publication, or a typed error.
-         */
-        [[nodiscard]] virtual Result<std::unique_ptr<SceneActivationCandidate>> Prepare(const RuntimeSceneDefinition &definition,
-                                                                                        const RuntimeSceneView &scene) = 0;
-
-        /** @brief Prepares optional detached owner state for normal unload of the exact active Scene.
-         * @param scene Borrowed active generation; implementations must retain their own immutable leases, never component pointers.
-         * @return An optional owned candidate, or the original typed failure preserving all active roots.
-         * @details The service prepares and validates every retirement candidate before any publication. A null candidate opts out.
-         * Publish must remove only this Scene's ownership without allocation or failure. Candidate Shutdown abandons unpublished
-         * work or releases an already published transaction. Forced service shutdown skips this fallible hook: the active
-         * activation candidate's Shutdown must revoke its scope and retain/drain outstanding leases independently.
-         */
-        [[nodiscard]] virtual Result<std::unique_ptr<SceneActivationCandidate>> PrepareRetirement(const RuntimeSceneView &scene);
-    };
-
     namespace ScenePublicationDetail {
         struct State;
     }
@@ -347,13 +181,6 @@ namespace Horo::Runtime {
         std::shared_ptr<ScenePublicationDetail::State> state_;
     };
 
-    /** @brief Exact candidate entity and authoritative collision-root world pose, with no mutable Scene borrow. */
-    struct SceneInitialPlacement final {
-        EntityRef owner;
-        Math::Vec3 position;
-        Math::Quaternion heading;
-    };
-
     /** @brief Testable generation-retirement policy; production uses the uint32 maximum. */
     struct RuntimeSceneConfig {
         std::uint32_t maximumGeneration{std::numeric_limits<std::uint32_t>::max()};
@@ -368,22 +195,6 @@ namespace Horo::Runtime {
             65536}; /**< Whole discovered-edge work budget, including duplicates; hard ceiling 1048576. */
     };
 
-    /** @brief Allocation-free borrowed cooked payload resolved for an active scene. */
-    struct RuntimeSceneAssetView {
-        Assets::AssetId id;                  /**< Stable identity of the resolved payload. */
-        const Assets::AssetTypeId *type{};   /**< Borrowed validated type owned by the scene. */
-        std::span<const std::uint8_t> bytes; /**< Borrowed immutable cooked bytes. */
-    };
-
-    /** @brief Exact named cooked envelope retained by every live entity in a structural group.
-     * @details Owners validate the envelope against metadata before realization; the lease pins immutable cooked resource bytes,
-     * not a source path or a mutable catalog lookup. Group retirement releases pins only after native owner retirement.
-     */
-    struct RuntimeGroupAssetLease final {
-        Assets::AssetDependency metadata;
-        Assets::AssetPayloadLease artifact;
-    };
-
     /** @brief Complete initial topology and component state for a deferred runtime create. */
     struct RuntimeEntityCreateInfo {
         Math::Transform localTransform;
@@ -393,35 +204,15 @@ namespace Horo::Runtime {
         RuntimeComponentSet components;
     };
 
-    /** @brief Typed Physics producer field receiving an exact runtime body reference after group reservation. */
-    enum class GroupPhysicsReferenceKind {
-        ColliderBody,
-        ConstraintFirst,
-        ConstraintSecond
-    };
-
     /** @brief Dense group-local entity address, never an authored object ID or published runtime handle. */
     struct RuntimeGroupEntitySlot final {
         std::size_t index{};
-    };
-
-    /** @brief Exact existing member schema/occurrence inside one immutable runtime group. */
-    struct RuntimeGroupMemberIdentity final {
-        std::variant<Gameplay::ComponentTypeId, Gameplay::BehaviorTypeId> type;
-        std::uint64_t instance{};
-        [[nodiscard]] bool operator==(const RuntimeGroupMemberIdentity &) const noexcept = default;
     };
 
     /** @brief A dense target member resolved after every group entity has been reserved. */
     struct RuntimeGroupMemberSlot final {
         RuntimeGroupEntitySlot entity;
         std::size_t member{};
-    };
-
-    /** @brief Exact generation-qualified external relationship with optional component compatibility. */
-    struct RuntimeGroupExternalReference final {
-        EntityRef entity;
-        std::optional<Gameplay::ComponentTypeId> component;
     };
 
     /** @brief External binding to an entity in the same complete private group reservation.
@@ -442,19 +233,6 @@ namespace Horo::Runtime {
             target;
     };
 
-    /** @brief Published typed member relationship. No ECS addresses or mutable component borrows are exposed. */
-    struct RuntimeGroupMemberReference final {
-        EntityRef entity;
-        RuntimeGroupMemberIdentity member;
-    };
-
-    /** @brief Scene-owned immutable generation-qualified reference available only after complete publication. */
-    struct RuntimeResolvedGroupReference final {
-        RuntimeGroupMemberIdentity owner;
-        std::uint64_t property{};
-        std::variant<std::monostate, EntityRef, RuntimeGroupMemberReference, Assets::AssetDependency, RuntimeGroupExternalReference> target;
-    };
-
     /** @brief One complete typed Physics reference fixup.
      * External targets must be live in the receiving committed Scene before this command buffer
      * and remain live in its final candidate. Group-local slots may refer forward within the group.
@@ -464,14 +242,6 @@ namespace Horo::Runtime {
         std::size_t component{}; /**< Collider/constraint occurrence in this entity's typed component array. */
         std::variant<RuntimeGroupEntitySlot, EntityRef> target;
         PhysicsBodySlotId body; /**< Exact body slot on the target; never selected by hierarchy or display name. */
-    };
-
-    /** @brief Scene-owned generation-qualified result of a typed group reference fixup. */
-    struct ResolvedGroupPhysicsBodyReference final {
-        GroupPhysicsReferenceKind kind;
-        std::size_t component{};
-        EntityRef target;
-        PhysicsBodySlotId body;
     };
 
     /** @brief One complete projected entity in a parent-before-child structural group. */
@@ -554,15 +324,6 @@ namespace Horo::Runtime {
         std::size_t maximumAttachments{}; /**< Positive resident baseline ceiling. */
         std::size_t maximumEntities{};    /**< Positive aggregate attached entity ceiling. */
         std::size_t maximumResources{};   /**< Positive aggregate named resource pin ceiling. */
-    };
-
-    /** @brief Borrowed published ownership of one independent baseline in the canonical runtime domain. */
-    struct SceneBaselineAttachmentView final {
-        SceneDefinitionId id;
-        SceneDefinitionRevision revision;
-        std::span<const EntityId> entities;                /**< Generation-qualified slots owned by this baseline. */
-        std::span<const RuntimeGroupAssetLease> resources; /**< Exact shared immutable closure, including empty baselines. */
-        const SceneBaselineOwnership *ownership{};         /**< Immutable identity borrow; invalidated with this view. */
     };
 
     /** @brief Immutable observation of one Scene-owned transaction, retained safely through Scene/service retirement.
@@ -750,208 +511,6 @@ namespace Horo::Runtime {
         std::uint64_t nextDeferred_{1};
     };
 
-    /** @brief Allocation-free value view of one active runtime entity slot. */
-    struct RuntimeEntityView {
-        EntityRef entity;
-        std::optional<SceneObjectId> authoredObject;
-        std::optional<EntityRef> parent;
-        const Math::Transform *localTransform{};
-        const std::optional<PrimitiveMeshDescriptor> *primitiveMesh{};
-        const RuntimeComponentSet *components{};
-        std::span<const ResolvedGroupPhysicsBodyReference> physicsReferences; /**< Runtime binding authority, not durable authoring. */
-        std::span<const RuntimeGroupAssetLease> groupAssets;            /**< Exact named envelope pins, borrowed for this entity view. */
-        std::span<const RuntimeResolvedGroupReference> groupReferences; /**< Borrowed immutable post-publication reference interfaces. */
-        std::span<const Assets::AssetId> groupSpawnLineage; /**< Borrowed inherited creation evidence for host capability scoping. */
-        const Math::Transform
-            *replicaPresentationTransform{}; /**< Optional committed replica pose, separate from the simulation transform. */
-
-        /** @brief Returns the effective local pose for presentation, with the ordinary Scene pose as its baseline. */
-        [[nodiscard]] const Math::Transform *PresentationLocalTransform() const noexcept {
-            return replicaPresentationTransform ? replicaPresentationTransform : localTransform;
-        }
-    };
-
-    /** @brief Explicit subsystem ownership for staged structural changes; never backend discovery. */
-    enum class SceneStructuralOwner {
-        Physics,
-        Gameplay,
-        AI,
-        Animation,
-        Navigation
-    };
-
-    /** @brief Explicit structural preparation order, independent of host registration order. */
-    enum class SceneStructuralPreparationPhase {
-        Identity,
-        DerivedResources
-    };
-
-    /** @brief AI-owned identity reservation for one new verified prefab entity in the private candidate. */
-    struct SceneAgentIdentityProjection final {
-        EntityRef entity;
-        AI::AgentId original;
-        AI::AgentId resolved;
-    };
-
-    /** @brief Unpublished subsystem additions/removals owned until aggregate commit or rollback. */
-    class SceneStructuralCandidate {
-    public:
-        virtual ~SceneStructuralCandidate() = default;
-
-        /** @brief Borrows complete identity facts until candidate destruction; only the AI identity producer may return facts.
-         * @return Empty for existing derived owners. Scene validates the complete set before dependent preparation. */
-        [[nodiscard]] virtual std::span<const SceneAgentIdentityProjection> AgentIdentities() const noexcept {
-            return {};
-        }
-
-        /** @brief Rechecks exact owner generations after every candidate has prepared. @return Typed failure without publication. */
-        [[nodiscard]] virtual Result<void> ValidatePublication() const = 0;
-        /** @brief Publishes fully reserved owner state at the drained lifecycle safe point; no callbacks/allocation/failure. */
-        virtual void Publish() noexcept = 0;
-        /** @brief Runs owner lifecycle notifications only after every owner and Scene is visible.
-         * @details Behavior construction/hook faults are reported, never structural rollback after publication.
-         * @return Notification result; failure leaves the already committed structural result available.
-         */
-        [[nodiscard]] virtual Result<void> AfterPublication() = 0;
-    };
-
-    /** @brief Optional command-scoped owner of state published with one complete Scene group. */
-    class SceneGroupPublication {
-    public:
-        virtual ~SceneGroupPublication() = default;
-        /**
-         * @brief Prepares additional owner state using the complete group in its original member order.
-         * @param active Existing committed Scene, borrowed only for this call.
-         * @param members Exact reserved identities for creation or the exact live identities for retirement.
-         * @param creating True for creation and false for retirement.
-         * @return Unpublished owner state, or a typed error rolling back the complete group.
-         * @details Runs after reference fixups and ordinary owner preparation. It cannot mutate live Scene or other owners.
-         */
-        [[nodiscard]] virtual Result<std::unique_ptr<SceneStructuralCandidate>> Prepare(const RuntimeSceneView &active,
-                                                                                        std::span<const EntityRef> members,
-                                                                                        bool creating) const = 0;
-    };
-
-    /** @brief Borrowed exact baseline inputs retained by one structural command batch; never stored by a participant. */
-    struct SceneBaselinePreparationView final {
-        const RuntimeSceneDefinition &definition;
-        std::span<const RuntimeGroupAssetLease> resources;
-    };
-
-    /** @brief Borrowed read access to the detached hierarchy during one structural preparation call. */
-    struct SceneStructuralHierarchyView final {
-        const void *context{};
-        std::optional<RuntimeEntityView> (*find)(const void *, EntityRef){};
-
-        [[nodiscard]] std::optional<RuntimeEntityView> Find(EntityRef entity) const {
-            return find ? find(context, entity) : std::nullopt;
-        }
-    };
-
-    /** @brief Host structural-participant virtual contract revision; external host implementations must rebuild. */
-    inline constexpr std::uint32_t SceneStructuralParticipantContractVersion = 6;
-
-    /** @brief Application-composed subsystem participant for bounded Scene group transactions. */
-    class SceneStructuralParticipant {
-    public:
-        virtual ~SceneStructuralParticipant() = default;
-
-        /** @brief Declares preparation authority. Exactly one AI owner may produce identities; existing owners remain derived.
-         * @return Explicit phase, never inferred from registration order. */
-        [[nodiscard]] virtual SceneStructuralPreparationPhase PreparationPhase() const noexcept {
-            return SceneStructuralPreparationPhase::DerivedResources;
-        }
-
-        /** @brief Names the one subsystem this participant owns. @return Stable owner category. */
-        [[nodiscard]] virtual SceneStructuralOwner Owner() const noexcept = 0;
-        /** @brief Prevalidates every attached/replacement baseline before any owner prepares a native candidate.
-         * @param active Existing coherent scene. @param baselines Complete borrowed batch, including mixed baseline/group transactions.
-         * @return Success or a typed failure preserving all owners. Default Physics ownership rejects unhandled trigger proof;
-         * other owners may delegate to this no-op. No view or lease may be retained beyond this call.
-         */
-        [[nodiscard]] virtual Result<void> ValidateBaselines(const RuntimeSceneView &active,
-                                                             std::span<const SceneBaselinePreparationView> baselines) const;
-        /** @brief Prepares detached additions/removals without exposing native state or running gameplay hooks.
-         * @param active Existing Scene, borrowed only for this call.
-         * @param created Complete candidate entities, with generation-qualified parent references.
-         * @param destroyed Existing entities retired by the same transaction.
-         * @return Owned unpublished candidate. Its destruction rolls back uncommitted owner work.
-         */
-        [[nodiscard]] virtual Result<std::unique_ptr<SceneStructuralCandidate>> Prepare(const RuntimeSceneView &active,
-                                                                                        std::span<const RuntimeEntityView> created,
-                                                                                        std::span<const EntityRef> destroyed) = 0;
-
-        /** @brief Supplies exact candidate hierarchy for owners that need parent transforms before publication.
-         * The hierarchy and returned entity views are borrowed only for this call.
-         */
-        [[nodiscard]] virtual Result<std::unique_ptr<SceneStructuralCandidate>> PrepareWithHierarchy(
-            const RuntimeSceneView &active, std::span<const RuntimeEntityView> created, std::span<const EntityRef> destroyed,
-            const SceneStructuralHierarchyView &) {
-            return Prepare(active, created, destroyed);
-        }
-    };
-
-    /** @brief Allocation-free owner-thread Scene borrow; invalidated by structural commit or owner retirement.
-     * @details A weak lifetime observation never retains Scene/component storage. Cached identity values remain
-     * available after retirement; storage queries reject expired or foreign-thread borrows before accessing the owner.
-     */
-    class RuntimeSceneView final {
-    public:
-        RuntimeSceneView() = default;
-        /** @brief Checks owner-thread access, owner lifetime and the structural revision captured at acquisition.
-         * @return False for empty, retired, structurally stale or foreign-thread views, without dereferencing a retired owner.
-         */
-        [[nodiscard]] bool IsCurrent() const noexcept;
-        /** @brief Compares the captured non-owning Scene incarnation evidence.
-         * @param other Another view, possibly captured at a different structural revision.
-         * @return True only for two views of the same actual owner. Call IsCurrent separately before reading storage.
-         */
-        [[nodiscard]] bool SameIncarnation(const RuntimeSceneView &other) const noexcept;
-        /** @brief Returns the exact committed structural revision captured by this current view.
-         * @return Non-zero revision when current, or zero for an empty, expired, foreign-thread or structurally stale view.
-         */
-        [[nodiscard]] std::uint64_t StructuralRevision() const noexcept;
-        /** @brief Returns the copied owning runtime identity, including after retirement. */
-        [[nodiscard]] SceneRuntimeId RuntimeId() const noexcept;
-        /** @brief Returns the copied logical definition identity, including after retirement. */
-        [[nodiscard]] SceneDefinitionId DefinitionId() const noexcept;
-        /** @brief Returns the copied activated authored revision, including after retirement. */
-        [[nodiscard]] SceneDefinitionRevision DefinitionRevision() const noexcept;
-        /** @brief Returns the copied preparation registry revision, including after retirement. */
-        [[nodiscard]] Assets::AssetRegistryRevision AssetRegistryRevision() const noexcept;
-        /** @brief Returns the number of allocated slots, including inactive and retired slots. */
-        [[nodiscard]] std::size_t SlotCount() const noexcept;
-        /** @brief Returns an active slot view or an empty value for inactive/out-of-range slots. @param slot Zero-based
-         * slot index. @return Borrowed active entity view when present. */
-        [[nodiscard]] std::optional<RuntimeEntityView> EntityAt(std::size_t slot) const noexcept;
-        /** @brief Finds exact independent baseline ownership. @param id Stable baseline identity.
-         * @return Borrowed committed ownership, or empty for a stale view or absent baseline. */
-        [[nodiscard]] std::optional<SceneBaselineAttachmentView> FindBaseline(SceneDefinitionId id) const noexcept;
-        /** @brief Returns committed independent baseline count; zero for a stale view. */
-        [[nodiscard]] std::size_t BaselineCount() const noexcept;
-        /** @brief Resolves a stable authored identity without allocation. @param object Non-zero authored identity. @return
-         * Current runtime reference when mapped. */
-        [[nodiscard]] std::optional<EntityRef> Find(SceneObjectId object) const noexcept;
-        /** @brief Resolves one scene-owned cooked payload without allocation. @param id Stable asset identity. @return
-         * Borrowed payload while this view remains current, or empty when absent. */
-        [[nodiscard]] std::optional<RuntimeSceneAssetView> FindAsset(Assets::AssetId id) const noexcept;
-        /** @brief Validates and returns one runtime entity view. @param entity Generation-checked reference to validate.
-         * @return Borrowed entity view or a typed stale-reference error. */
-        [[nodiscard]] Result<RuntimeEntityView> Get(EntityRef entity) const;
-
-    private:
-        friend class RuntimeScene;
-        explicit RuntimeSceneView(const RuntimeScene &scene) noexcept;
-        const RuntimeScene *scene_{};
-        std::weak_ptr<const std::uint8_t> lifetime_;
-        std::thread::id ownerThread_;
-        SceneRuntimeId runtimeId_;
-        SceneDefinitionId definitionId_;
-        SceneDefinitionRevision definitionRevision_;
-        Assets::AssetRegistryRevision assetRegistryRevision_;
-        std::uint64_t structuralRevision_{};
-    };
-
     /** @brief Owner of one instantiated scene registry and all typed component values. */
     class RuntimeScene final {
     public:
@@ -965,17 +524,12 @@ namespace Horo::Runtime {
         /** @brief Releases scene-owned VFX simulation; independent immutable snapshots remain alive. */
         ~RuntimeScene();
         /** @brief Attaches one fully prepared world before scene activation.
-         * @param world Exact scene-scoped prepared CPU effects. @param origin Captured render origin, copied into scene storage.
+         * @param world Exact scene-scoped prepared effects. @param origin Captured render origin, copied into scene storage.
          * @param originRevision Non-zero origin generation. @return Success or typed invalid/repeated attachment failure.
-         * @details Host composition owns preparation. This transfers simulation ownership; no service discovery occurs.
+         * @details Host composition prepares the world and may borrow its concrete owner until Scene retirement.
          */
-        [[nodiscard]] Result<void> AttachVfxWorld(std::unique_ptr<Vfx::VfxWorld> world, const Math::WorldCoordinate64 &origin,
+        [[nodiscard]] Result<void> AttachVfxWorld(std::unique_ptr<Vfx::ISceneVfxWorld> world, const Math::WorldCoordinate64 &origin,
                                                   std::uint64_t originRevision);
-
-        /** @brief Borrows this scene's live VFX owner for typed gameplay/simulation commands. @return World or null. */
-        [[nodiscard]] Vfx::VfxWorld *VfxWorld() noexcept {
-            return vfxWorld_.get();
-        }
 
         /** @brief Captures the sole live-effect render channel on the owning extraction phase.
          * @param frame One-based host frame. @param flashes Host-projected policy for tagged effects.
@@ -1113,7 +667,7 @@ namespace Horo::Runtime {
 
         std::shared_ptr<const std::uint8_t> viewLifetime_; /**< Cold liveness only; views never pin Scene/component storage. */
         const std::thread::id ownerThread_{std::this_thread::get_id()};
-        std::unique_ptr<Vfx::VfxWorld> vfxWorld_;
+        std::unique_ptr<Vfx::ISceneVfxWorld> vfxWorld_;
         Math::WorldCoordinate64 vfxOrigin_{};
         std::uint64_t vfxOriginRevision_{};
         SceneRuntimeId runtimeId_;

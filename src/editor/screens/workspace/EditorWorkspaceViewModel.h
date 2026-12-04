@@ -1,19 +1,14 @@
 #pragma once
 
-#include "EditorPlayState.h"
+#include "Horo/Assets/AssetId.h"
 #include "Horo/Assets/AssetRegistryRevision.h"
 #include "Horo/Editor/EditorSurfaceIdentity.h"
-#include "Horo/Editor/SceneTransactionContext.h"
 #include "Horo/Foundation/OperationId.h"
 #include "Horo/Foundation/Result.h"
 #include "Horo/Math/SceneMath.h"
 #include "Horo/Scene/SceneObjectId.h"
 #include "editor/core/document/EditorDocumentRevision.h"
-#include "editor/core/prefab/hierarchy/PrefabHierarchyTarget.h"
 #include "editor/core/project_model/EditorViewportCamera.h"
-#include "editor/project_model/EditorTransformTool.h"
-#include "editor/screens/workspace/assets/AssetSceneDropFence.h"
-#include "editor/screens/workspace/prefab/PrefabApplyRecoveryState.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -26,7 +21,6 @@
 
 namespace Horo::AI {
     class DecisionAssetValidationReport;
-    class DecisionBlackboardProviderMetadata;
     class EnvironmentQueryAsset;
     struct QueryDebugSnapshot;
     struct DecisionGraphSource;
@@ -34,8 +28,6 @@ namespace Horo::AI {
 }  // namespace Horo::AI
 
 namespace Horo::Application {
-    struct TerrainAuthoringCookCompletion;
-    struct TerrainAuthoringAssetCreated;
     struct BlackboardUsageReview;
 }  // namespace Horo::Application
 
@@ -45,18 +37,18 @@ namespace Horo::Gameplay {
 
 namespace Horo::Editor {
     struct AgentSceneReviewView;
+    struct AssetSceneDropFence;
     struct PCGEditorCatalog;
     struct PCGWorkspaceDocument;
     struct SceneObject;
-    struct BlackboardWorkspaceDocument;
     struct ColliderEditTarget;
     struct ColliderPresentation;
     struct ContentBrowserWorkspacePresentation;
-    struct DecisionGraphWorkspaceDocument;
-    struct DecisionSchemaChoice;
-    struct DecisionTaskChoice;
     struct DocumentRecoveryRecord;
-    struct EnvironmentQueryWorkspaceDocument;
+    enum class EditorPlayState : std::uint8_t;
+    enum class EditorPlayViewSource;
+    enum class EditorTransformSpace;
+    enum class EditorTransformTool;
     struct InspectorProviderApproval;
     struct NavigationDefinitionSnapshot;
     struct PhysicsMaterialChoice;
@@ -66,10 +58,15 @@ namespace Horo::Editor {
     struct PrefabCreationOutcome;
     struct PrefabDocumentSnapshot;
     struct PrefabHierarchyProjection;
+    struct PrefabHierarchyTarget;
+    enum class PrefabApplyRecoveryNotice : std::uint8_t;
+    struct SceneTransactionContext;
     struct SequenceWorkspaceDocument;
     struct SourceWorkspacePresentation;
+    struct TerrainWorkspacePresentation;
     struct UiCanvasWorkspaceDocument;
     struct ViewportLightPresentation;
+    struct WorkspaceAiPresentation;
     struct WorldWorkspacePresentation;
     struct WorkspaceAudioPreviewPresentation;
     struct WorkspaceDocumentTab;
@@ -77,11 +74,9 @@ namespace Horo::Editor {
     struct WorkspaceLayout;
     class WorkspacePanelPresentation;
 
-    class TerrainDocumentHost;
     struct PrefabApplyRecoveryCandidate;
 
     struct TerrainToolCommand;
-    struct TerrainToolSelection;
     struct NavigationDefinitionEditorState;
 
     struct NavigationDefinitionEditorTab final {
@@ -130,6 +125,24 @@ namespace Horo::Editor {
         /** @brief Borrows the current Scene Audio preview during synchronous presentation. */
         [[nodiscard]] const WorkspaceAudioPreviewPresentation &AudioPreview() const noexcept;
 
+        /** @brief Borrows the asset placement fence for publication on the workspace lane. */
+        [[nodiscard]] AssetSceneDropFence &AssetDropFence() noexcept;
+
+        /** @brief Borrows the drag-start Scene identity for a synchronous read. */
+        [[nodiscard]] const AssetSceneDropFence &AssetDropFence() const noexcept;
+
+        /** @brief Borrows the current physics edit fence for workspace publication. */
+        [[nodiscard]] SceneTransactionContext &PhysicsContext() noexcept;
+
+        /** @brief Borrows the displayed physics edit fence while preparing a request. */
+        [[nodiscard]] const SceneTransactionContext &PhysicsContext() const noexcept;
+
+        /** @brief Borrows the current prefab target for workspace selection updates. */
+        [[nodiscard]] std::optional<PrefabHierarchyTarget> &PrefabSelection() noexcept;
+
+        /** @brief Borrows the source-qualified prefab selection for this presentation. */
+        [[nodiscard]] const std::optional<PrefabHierarchyTarget> &PrefabSelection() const noexcept;
+
         /** @brief Returns the focused document instance, or empty for panel focus. */
         [[nodiscard]] std::optional<DocumentInstanceId> ActiveDocument() const noexcept;
 
@@ -156,6 +169,18 @@ namespace Horo::Editor {
         /** @brief Borrows the current World presentation for a synchronous read. */
         [[nodiscard]] const WorldWorkspacePresentation &World() const noexcept;
 
+        /** @brief Borrows AI authoring storage for publication on the workspace lane. */
+        [[nodiscard]] WorkspaceAiPresentation &Ai() noexcept;
+
+        /** @brief Borrows the AI authoring projection for a synchronous read. */
+        [[nodiscard]] const WorkspaceAiPresentation &Ai() const noexcept;
+
+        /** @brief Borrows Terrain storage for publication on the workspace lane. */
+        [[nodiscard]] TerrainWorkspacePresentation &Terrain() noexcept;
+
+        /** @brief Borrows the Terrain projection for a synchronous read. */
+        [[nodiscard]] const TerrainWorkspacePresentation &Terrain() const noexcept;
+
         /** @brief Reports whether an open World document is published to the workspace. */
         [[nodiscard]] bool HasWorldDocument() const noexcept;
 
@@ -166,13 +191,11 @@ namespace Horo::Editor {
         Assets::AssetRegistryRevision assetRegistryRevision{};
         std::string contentBrowserOperationError;
         DocumentRevision documentRevision;
-        AssetSceneDropFence assetDropFence;
         std::uint64_t inspectorDocumentGeneration{};
         std::uint64_t inspectorBehaviorRegistryRevision{};
         std::uint64_t inspectorApprovalRevision{};
         std::uint64_t selectionRevision{};
         std::vector<InspectorProviderApproval> inspectorApprovals;
-        SceneTransactionContext physicsContext;
         std::vector<PhysicsProfileChoice> physicsProfiles;
         std::vector<PhysicsQueryChannelChoice> physicsQueryChannels;
         std::vector<PhysicsMaterialChoice> physicsMaterials;
@@ -185,7 +208,6 @@ namespace Horo::Editor {
         std::uint64_t colliderSelectionRevision{};
         std::vector<SceneObject> objects;
         std::shared_ptr<const PrefabHierarchyProjection> prefabHierarchy; /**< Owner-published bounded cache; no Draw I/O. */
-        std::optional<PrefabHierarchyTarget> prefabSelection;
         std::optional<Error> prefabHierarchyError;
         std::shared_ptr<const PrefabCreationOutcome> prefabCreationOutcome;
         std::optional<Error> prefabPostCommitError;
@@ -196,9 +218,9 @@ namespace Horo::Editor {
         DocumentRevision hierarchyRevealRevision{};
         std::optional<SceneSource::SceneObjectId> primarySelection;
         std::vector<SceneSource::SceneObjectId> selectedObjects;
-        EditorTransformTool activeTransformTool{EditorTransformTool::Select};
+        EditorTransformTool activeTransformTool;
 
-        EditorTransformSpace activeTransformSpace{EditorTransformSpace::Local};
+        EditorTransformSpace activeTransformSpace;
         EditorViewportCamera viewportCamera;
         std::optional<Math::Mat4> primarySelectionWorldTransform;
         std::optional<Math::Mat4> primarySelectionPreviewWorldTransform;
@@ -209,44 +231,19 @@ namespace Horo::Editor {
         bool sceneExternalConflict = false;
         bool recoveryAvailable = false;
         std::shared_ptr<const PrefabApplyRecoveryCandidate> prefabApplyRecovery;
-        PrefabApplyRecoveryNotice prefabApplyRecoveryNotice{};
+        PrefabApplyRecoveryNotice prefabApplyRecoveryNotice;
         bool canUndo = false;
         bool canRedo = false;
-        EditorPlayState playState{EditorPlayState::Idle};
-        EditorPlayViewSource playViewSource{EditorPlayViewSource::AuthoredCamera}; /**< Actual host-selected private projection. */
+        EditorPlayState playState;
+        EditorPlayViewSource playViewSource; /**< Actual host-selected private projection. */
         bool simulatorPreviewAvailable{}; /**< Actual current consumed simulator view; false forbids stale texture display. */
         std::string playError;
         float fps = 0.0F;
 
         std::vector<SequenceWorkspaceDocument> sequenceDocuments;
-        std::vector<EnvironmentQueryWorkspaceDocument> environmentQueryDocuments;
-        bool environmentQueryCreationAvailable{};
-        std::vector<BlackboardWorkspaceDocument> blackboardDocuments;
-        bool blackboardCreationAvailable{};
-        std::vector<DecisionSchemaChoice> decisionSchemaChoices;
-        std::vector<DecisionSchemaChoice> behaviorTreeSubtreeChoices;
-        std::vector<DecisionSchemaChoice> behaviorTreeQueryChoices;
-        std::vector<DecisionTaskChoice> decisionTaskChoices;
-        std::vector<DecisionTaskChoice> decisionTaskPaletteChoices; /**< All observed contracts, including unavailable authoring roles. */
-        std::vector<DecisionTaskChoice> behaviorTreeTaskChoices;
-        std::shared_ptr<const AI::DecisionBlackboardProviderMetadata> decisionProviderMetadata; /**< Detached current Project catalog. */
-        bool decisionPackageActivationTrustRequired{}; /**< Current package activation failure from the exact Project package owner. */
-        std::vector<DecisionGraphWorkspaceDocument> decisionGraphDocuments;
         std::vector<PCGWorkspaceDocument> pcgDocuments;
         std::shared_ptr<const PCGEditorCatalog> pcgCatalog;
         std::vector<UiCanvasWorkspaceDocument> uiCanvasDocuments;
-        std::vector<std::shared_ptr<const TerrainDocumentHost>> terrainDocuments;
-        std::shared_ptr<const TerrainDocumentHost> terrainPaletteDocument;
-        std::shared_ptr<const TerrainToolSelection> terrainToolSelection;
-        bool terrainCookAvailable{};
-        bool terrainCookRunning{};
-        bool terrainCookCurrent{};
-        bool terrainAssetCreationAvailable{};
-        std::uint64_t terrainCookEpoch{};
-        DocumentInstanceId terrainCookDocument;
-        std::shared_ptr<const Application::TerrainAuthoringCookCompletion> terrainCookOutcome;
-        std::shared_ptr<const Application::TerrainAuthoringAssetCreated> terrainAssetCreationOutcome;
-        std::optional<Error> terrainDocumentError;
         std::vector<PrefabDocumentSnapshot> prefabDocuments;
         std::optional<Error> prefabDocumentError;
         std::optional<Error> prefabOverrideError;

@@ -7,5 +7,6 @@ if(TARGET HoroEditorStatusBarInternal)
     target_include_directories(HoroEditorStatusBarRenderTests PRIVATE "${PROJECT_SOURCE_DIR}/tests")
     target_link_libraries(HoroEditorStatusBarRenderTests PRIVATE
         HoroEditorStatusBarInternal HoroEngine::EditorDesignSystem HoroEngine::EditorLocalization)
-    horo_register_catch_test(HoroEditorStatusBarRenderTests LABELS "editor;headless;sonar-coverage")
+    horo_register_catch_test(HoroEditorStatusBarRenderTests LINUX_FOCUSED LINUX_ISOLATED_PROFILE editor-widgets
+        LABELS "editor;headless;sonar-coverage")
 endif()

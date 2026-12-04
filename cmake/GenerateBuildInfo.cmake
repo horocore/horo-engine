@@ -1,5 +1,7 @@
 # Generate one reviewed release-notes snapshot and its Welcome projection at build time.
 # The snapshot is the distribution payload; neither product reads CHANGELOG.md at runtime.
+include("${CMAKE_CURRENT_LIST_DIR}/HoroHeaderPreparation.cmake")
+
 set(HORO_GENERATED_DIR "${CMAKE_BINARY_DIR}/generated" CACHE INTERNAL "")
 set(HORO_RELEASE_NOTES_SNAPSHOT "${HORO_GENERATED_DIR}/ReleaseNotesSnapshot.json" CACHE INTERNAL "")
 set(_HORO_CHANGELOG "${PROJECT_SOURCE_DIR}/CHANGELOG.md")
@@ -35,3 +37,4 @@ add_custom_command(
     VERBATIM
 )
 add_custom_target(HoroBuildInfo ALL DEPENDS "${_HORO_NOTES_HEADER}" "${HORO_RELEASE_NOTES_SNAPSHOT}")
+horo_register_preparable_compile_product("${_HORO_NOTES_HEADER}" stable)

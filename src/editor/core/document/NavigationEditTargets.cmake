@@ -1,3 +1,6 @@
+include("${CMAKE_CURRENT_LIST_DIR}/SceneTransactionContractTargets.cmake")
+include("${PROJECT_SOURCE_DIR}/src/runtime/navigation/AuthoringTargets.cmake")
+
 add_library(HoroEditorNavigationDocument STATIC editor/core/navigation/NavigationDefinitionDocument.cpp)
 add_library(HoroEngine::EditorNavigationDocument ALIAS HoroEditorNavigationDocument)
 target_compile_features(HoroEditorNavigationDocument PUBLIC cxx_std_20)
@@ -15,12 +18,12 @@ target_include_directories(HoroEditorSceneObjectEditorStateInternal PUBLIC "$<BU
 
 add_library(HoroEditorSceneEditPreparation STATIC
         editor/core/document/InspectorBehaviorBinding.cpp
-        editor/core/document/SceneObjectFingerprint.cpp
-        editor/core/document/SceneDocumentTransactionErrors.cpp)
+        editor/core/document/SceneObjectFingerprint.cpp)
 add_library(HoroEngine::EditorSceneEditPreparation ALIAS HoroEditorSceneEditPreparation)
 target_compile_features(HoroEditorSceneEditPreparation PUBLIC cxx_std_20)
 target_link_libraries(HoroEditorSceneEditPreparation
-        PUBLIC HoroEngine::SceneSourceModel HoroEngine::GameplayAuthoringModel HoroEngine::Foundation HoroEditorSceneObjectEditorStateInternal
+        PUBLIC HoroEngine::SceneSourceModel HoroEngine::GameplayAuthoringModel HoroEngine::Foundation
+            HoroEngine::EditorSceneTransactionContracts HoroEditorSceneObjectEditorStateInternal
         PRIVATE HoroEngine::SceneSource)
 
 add_library(HoroEditorNavigationEditPreparation STATIC

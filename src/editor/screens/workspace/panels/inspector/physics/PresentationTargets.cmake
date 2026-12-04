@@ -24,7 +24,7 @@ target_include_directories(HoroEditorPhysicsInspectorPresentationInternal PUBLIC
     "$<BUILD_INTERFACE:${_physics_inspector_headers}>")
 
 horo_verify_isolated_links(HoroEditorPhysicsInspectorPresentationInternal
-    HoroEditorInspectorPhysicsFieldsInternal HoroEditorGuiContext HoroPhysicsModel HoroPhysicsAuthoring HoroSceneIdentity
+    HoroEditorInspectorPhysicsFieldsInternal HoroEditorGuiContext HoroPhysicsModel HoroPhysicsDiagnostics HoroSceneIdentity
     HoroEditorDesignSystem HoroEditorUiLayout HoroEditorTheme HoroEditorIcons HoroEditorLocalization HoroEditorGuiLiveApi
     HoroEditorControlMetadataInternal HoroUiAccessibilityTypes HoroInputPresentation HoroThirdPartyImGui
     HoroAssetIdentity HoroFoundation HoroFoundationJsonInternal nlohmann_json)

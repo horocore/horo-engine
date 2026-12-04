@@ -2,20 +2,19 @@
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "../EditorWorkspaceController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
-#include "editor/screens/workspace/source/SourceWorkspacePresentation.h"
-#include "editor/screens/workspace/commands/WorkspaceAiDocumentCommands.h"
-#include "editor/screens/workspace/ai/blackboard/BlackboardWorkspaceDocument.h"
+#include "EditorPlayState.h"
+#include "editor/screens/workspace/prefab/PrefabApplyRecoveryState.h"
+#include "editor/screens/workspace/EditorWorkspaceActiveDocument.h"
+#include "editor/screens/workspace/commands/WorkspaceAiHistoryTarget.h"
 #include "editor/screens/workspace/ui_canvas/UiCanvasWorkspaceAction.h"
 #include "editor/screens/workspace/ui_canvas/UiCanvasWorkspaceDocument.h"
 #include "../docking/WorkspacePathText.h"
-#include "SourceDocumentCloseActions.h"
-#include "Horo/Editor/BlackboardReferenceEdit.h"
 #include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/EditorModalHost.h"
 #include "Horo/Editor/EditorServiceRegistry.h"
 #include "Horo/Editor/PartitionedWorldWorkspace.h"
+#include "Horo/Editor/SourceDocumentSnapshot.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
-#include "Horo/Editor/SourceDocumentService.h"
 #include "Horo/Foundation/JobSystem.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "Horo/Foundation/Paths.h"
@@ -31,6 +30,7 @@
 #include "editor/screens/workspace/gameplay/GameplayBehaviorDestination.h"
 #include "editor/screens/workspace/prefab/assets/PrefabApplyRecovery.h"
 #include "editor/screens/workspace/prefab/assets/PrefabCreation.h"
+#include "editor/screens/workspace/prefab/workspace/PrefabWorkspaceDocumentRequest.h"
 
 #include <algorithm>
 #include <format>
@@ -69,16 +69,14 @@ namespace Horo::Editor::WorkspaceScreenDetail {
     bool WorkspaceSourceDocumentCommands::HandleMenuAction(EditorWorkspaceController *controller, const EditorMenuAction action) const {
         if (controller && (action == EditorMenuAction::SaveScene || action == EditorMenuAction::Undo || action == EditorMenuAction::Redo)) {
             const auto &model = controller->ViewModel();
-            for (const auto &source : model.Source().documents) {
-                if (source.Identity().instance != model.ActiveDocument())
-                    continue;
+            if (const auto *source = FindActiveSourceDocument(model)) {
                 EditorWorkspaceViewCommandData command;
                 if (action == EditorMenuAction::SaveScene) {
                     command.command = EditorWorkspaceViewCommand::SaveSourceDocument;
-                    command.sourceSave = SourceSaveRequest{source.Identity().instance, source.Revision(), {}};
+                    command.sourceSave = SourceSaveRequest{source->Identity().instance, source->Revision(), {}};
                 } else {
                     command.command = EditorWorkspaceViewCommand::SourceDocumentInteraction;
-                    command.sourceInteraction = SourceHistoryRequest{source.Identity().instance, source.Revision(),
+                    command.sourceInteraction = SourceHistoryRequest{source->Identity().instance, source->Revision(),
                                                                      action == EditorMenuAction::Undo ? SourceHistoryDirection::Undo
                                                                                                       : SourceHistoryDirection::Redo};
                 }
@@ -100,45 +98,15 @@ namespace Horo::Editor::WorkspaceScreenDetail {
                 controller->ProcessCommand({.command = EditorWorkspaceViewCommand::UiCanvas}, &canvasAction);
                 return true;
             }
-            const auto blackboard = std::ranges::find_if(model.blackboardDocuments, [&](const auto &entry) {
-                return entry.snapshot.document.instance == model.ActiveDocument();
-            });
-            if (blackboard != model.blackboardDocuments.end()) {
-                const auto &snapshot = blackboard->snapshot;
-                BlackboardDocumentOperation operation = BlackboardDocumentOperation::Save;
-                if (action == EditorMenuAction::Undo)
-                    operation = BlackboardDocumentOperation::Undo;
-                if (action == EditorMenuAction::Redo)
-                    operation = BlackboardDocumentOperation::Redo;
-                controller->ProcessCommand(
-                    {.command = EditorWorkspaceViewCommand::BlackboardDocument,
-                     .ai = WorkspaceAiAuthoringRequests{
-                         .blackboard = BlackboardWorkspaceRequest{.fence = {snapshot.document.instance, snapshot.revision},
-                                                                  .operation = operation}}});
-                return true;
-            }
-            const auto query = std::ranges::find_if(model.environmentQueryDocuments, [&](const auto &entry) {
-                return entry.identity.instance == model.ActiveDocument();
-            });
-            if (query != model.environmentQueryDocuments.end()) {
-                using enum EnvironmentQueryEditAction;
-                if (query->settings || query->perception) {
-                    const auto operation = action == EditorMenuAction::Undo ? Undo : action == EditorMenuAction::Redo ? Redo : Save;
-                    controller->ProcessCommand(MakeEnvironmentQueryEditCommand(*query, operation));
-                }
-                return true;
-            }
-            const auto graph = std::ranges::find_if(model.decisionGraphDocuments, [&](const auto &entry) {
-                return entry.identity.instance == model.ActiveDocument();
-            });
-            if (graph != model.decisionGraphDocuments.end()) {
-                if (graph->editable) {
-                    auto operation = DecisionHistoryAction::Save;
+            const WorkspaceAiHistoryTarget aiHistory{model};
+            if (aiHistory.OwnsHistory()) {
+                if (aiHistory.CanRequestHistory()) {
+                    auto operation = WorkspaceHistoryShortcut::Save;
                     if (action == EditorMenuAction::Undo)
-                        operation = DecisionHistoryAction::Undo;
+                        operation = WorkspaceHistoryShortcut::Undo;
                     if (action == EditorMenuAction::Redo)
-                        operation = DecisionHistoryAction::Redo;
-                    controller->ProcessCommand(MakeDecisionHistoryCommand(*graph, operation));
+                        operation = WorkspaceHistoryShortcut::Redo;
+                    controller->ProcessCommand(aiHistory.MakeCommand(operation));
                 }
                 return true;
             }
@@ -271,55 +239,6 @@ namespace Horo::Editor::WorkspaceScreenDetail {
         return true;
     }
 
-    /** @copydoc WorkspaceSourceDocumentCommands::OpenCloseModal */
-    bool WorkspaceSourceDocumentCommands::OpenCloseModal(EditorWorkspaceController &controller,
-                                                         const EditorWorkspaceViewCommandData &command, EditorModalHost &modalHost,
-                                                         const EditorGuiContext &context) {
-        if (!command.documentInstance)
-            return false;
-        const auto open = [&](SourceDocumentCloseModal::Close close, const std::string &name) {
-            static_cast<void>(modalHost.OpenRoot(
-                std::make_unique<SourceDocumentCloseModal>(context, closeLifetime_, std::move(close), name)));
-            return true;
-        };
-        const auto snapshot = controller.SourceDocuments().Snapshot(*command.documentInstance);
-        if (snapshot.HasValue() && snapshot.Value().Dirty()) {
-            const SourceSaveRequest request{*command.documentInstance, snapshot.Value().Revision(), {}};
-            return open(BindSourceDocumentClose(controller, request), snapshot.Value().Identity().key.source.Value());
-        }
-        const auto &canvases = controller.ViewModel().uiCanvasDocuments;
-        const auto canvas = std::ranges::find_if(canvases, [&](const auto &document) {
-            return document.identity.instance == *command.documentInstance && document.dirty;
-        });
-        if (canvas != canvases.end())
-            return open(BindSourceDocumentClose(controller, canvas->state), canvas->identity.key.source.Value());
-        const auto &queries = controller.ViewModel().environmentQueryDocuments;
-        const auto query = std::ranges::find_if(queries, [&](const auto &entry) {
-            return entry.identity.instance == *command.documentInstance && entry.dirty;
-        });
-        if (query != queries.end()) {
-            const EnvironmentQueryDocumentFence fence{query->identity.instance, query->revision};
-            return open(BindSourceDocumentClose(controller, fence), query->identity.key.source.Value());
-        }
-        const auto &blackboards = controller.ViewModel().blackboardDocuments;
-        const auto blackboard = std::ranges::find_if(blackboards, [&](const auto &document) {
-            return document.snapshot.document.instance == *command.documentInstance && document.snapshot.dirty;
-        });
-        if (blackboard != blackboards.end()) {
-            const auto &schema = blackboard->snapshot;
-            const BlackboardDocumentFence fence{schema.document.instance, schema.revision};
-            return open(BindSourceDocumentClose(controller, fence), schema.document.key.source.Value());
-        }
-        const auto &graphs = controller.ViewModel().decisionGraphDocuments;
-        const auto graph = std::ranges::find_if(graphs, [&](const auto &document) {
-            return document.identity.instance == *command.documentInstance && document.dirty;
-        });
-        if (graph == graphs.end())
-            return false;
-        const DecisionGraphDocumentFence fence{graph->identity.instance, graph->revision};
-        return open(BindSourceDocumentClose(controller, fence), graph->identity.key.source.Value());
-    }
-
     /** @copydoc EditorWorkspaceScreen::OpenPackagesModal */
     void EditorWorkspaceScreen::OpenPackagesModal() {
         if (!controller_ || !packages_.acquire)
@@ -416,10 +335,9 @@ namespace Horo::Editor::WorkspaceScreenDetail {
         auto keep = [this, fence, comparison, lifetime = std::weak_ptr<const void>{workspaceControllerLifetime_}] {
             if (lifetime.expired())
                 return;
-            controller_->ProcessCommand({.command = EditorWorkspaceViewCommand::PrefabDocument,
-                                         .prefabFence = fence,
-                                         .prefabExternalComparison = comparison,
-                                         .prefabAction = PrefabDocumentAction::KeepExternalDraft});
+            controller_->ProcessCommand(MakePrefabDocumentCommand({.fence = fence,
+                                                                  .action = PrefabDocumentAction::KeepExternalDraft,
+                                                                  .externalComparison = comparison}));
         };
         const std::shared_ptr<const PrefabExternalDifferences> differences{comparison, &comparison->differences};
         const auto opened = modalHost_.OpenRoot(MakePrefabExternalComparisonModal(context_, differences, std::move(keep)));
@@ -445,10 +363,9 @@ namespace Horo::Editor::WorkspaceScreenDetail {
         auto destination = WorkspaceNativePath(selected);
         if (destination.extension().empty())
             destination += ".prefab";
-        controller_->ProcessCommand({.command = EditorWorkspaceViewCommand::PrefabDocument,
-                                     .prefabFence = fence,
-                                     .prefabSaveDestination = destination.lexically_normal(),
-                                     .prefabAction = PrefabDocumentAction::SaveAs});
+        controller_->ProcessCommand(MakePrefabDocumentCommand({.fence = fence,
+                                                              .action = PrefabDocumentAction::SaveAs,
+                                                              .saveDestination = destination.lexically_normal()}));
     }
 
     /** @copydoc EditorWorkspaceScreen::OpenWorldLayerCreation */

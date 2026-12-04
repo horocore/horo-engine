@@ -76,8 +76,12 @@ integrations with their own fixtures.
 
 ### Identity And Component Contract
 
-`HoroEngine::AnimationApi` owns the backend-neutral ANI-001.2 contract in
-`Horo/Animation/AnimationIdentity.h` and `AnimationComponents.h`. Persistent
+`HoroEngine::AnimationSceneModel` owns the backend-neutral ANI-001.2 contract in
+`Horo/Animation/AnimationIdentity.h`, `AnimationComponents.h` and
+`AnimationErrors.h`. Consumers of component values, handle validation and
+diagnostics can link this target without graph, clip, skeleton or skinning code.
+`HoroEngine::AnimationApi` re-exports these headers and symbols for existing
+Animation and Gameplay SDK consumers. Persistent
 skeleton, clip, graph, and retarget identities wrap canonical Assets identities in
 distinct C++ types. Stable component and joint identities do not depend on names,
 entity slots, hierarchy positions, memory addresses, or load order.

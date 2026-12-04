@@ -28,11 +28,9 @@
 #include "editor/core/document/SceneObjectTransformUpdate.h"
 #include "editor/core/prefab/hierarchy/PrefabHierarchyCommand.h"
 #include "editor/core/project_model/EditorSceneObjectId.h"
-#include "editor/core/project_model/EditorViewportAxisView.h"
-#include "editor/core/workspace/PhysicsInspectorRequest.h"
+#include "editor/core/workspace/PhysicsInspectorCommand.h"
 #include "editor/core/workspace/WorkspaceDockPlacement.h"
 #include "editor/core/workspace/EditorViewportNavigationTypes.h"
-#include "editor/project_model/EditorTransformTool.h"
 #include "editor/screens/workspace/ai/decisions/DecisionGraphDocumentFence.h"
 #include "editor/screens/workspace/ai/decisions/DecisionWorkspaceNavigation.h"
 #include "editor/screens/workspace/ai/queries/EnvironmentQueryPreviewRequest.h"
@@ -45,20 +43,12 @@
 #include "panels/viewport/ViewportSceneReviewDecision.h"
 #include "editor/screens/workspace/pcg/PCGEditorRequest.h"
 #include "editor/screens/workspace/prefab/assets/PrefabCreationIntent.h"
-#include "editor/screens/workspace/prefab/document/PrefabDocumentCommands.h"
-#include "editor/screens/workspace/source/SourceCodeActionIntent.h"
-#include "editor/screens/workspace/source/SourceLanguageIntents.h"
-#include "editor/screens/workspace/viewport/WorldSourceToolCommand.h"
 #include "editor/source_editor/SourceReviewCommand.h"
 
-#include <array>
-#include <cstddef>
 #include <cstdint>
-#include <filesystem>
 #include <memory>
 #include <optional>
 #include <string>
-#include <variant>
 #include <vector>
 
 namespace Horo::Gameplay {
@@ -74,15 +64,21 @@ namespace Horo::Runtime {
 }
 
 namespace Horo::Editor {
+    enum class EditorTransformSpace;
+    enum class EditorTransformTool;
+    enum class EditorViewportAxisView : std::uint8_t;
+
     class SourceReviewOverlay;
     struct ColliderViewportRequest;
     struct DocumentRecoveryRecord;
     struct EditorPlayDecisionDebugCommand;
     struct InspectorExtensionEdit;
     struct PrefabApplyRecoveryCandidate;
-    struct PrefabExternalComparison;
+    struct PrefabWorkspaceDocumentRequest;
+    struct SourceLanguageAction;
     struct TerrainToolCommand;
     struct WorldLayerIntent;
+    struct WorldSourceToolCommand;
 
     namespace Proposals {
         struct SourceReviewAudit;
@@ -112,11 +108,7 @@ namespace Horo::Editor {
         EditPCGGraph,
         ReturnToWelcome,
         SourceDocumentInteraction,
-        RequestSourceLanguage,
-        ApplySourceCompletion,
-        OpenSourceReference,
-        SelectSourceSymbol,
-        ReviewSourceCodeAction,
+        SourceLanguage,
         ReviewSourceProposal,
         SaveSourceDocument,
         SaveSourceDocumentAs,
@@ -260,7 +252,7 @@ namespace Horo::Editor {
         std::optional<WorldBrowserQuery> worldBrowserQuery;
         std::optional<WorldDocumentFence> worldDocumentFence;
         std::optional<OperationId> worldBakeOperation; /**< Exact accepted operation targeted by a cancellation intent. */
-        std::optional<WorldSourceToolCommand> worldSource;
+        std::shared_ptr<const WorldSourceToolCommand> worldSource;
         std::shared_ptr<const TerrainToolCommand> terrainTool;
         std::shared_ptr<const WorldLayerIntent> worldLayerIntent;
         std::optional<DocumentInstanceId> documentInstance;
@@ -269,19 +261,10 @@ namespace Horo::Editor {
         std::optional<AI::AgentHandle> visiblePlayDecisionInspector;
         std::shared_ptr<const EditorPlayDecisionDebugCommand> playDecisionDebugCommand;
         std::optional<DocumentInstanceId> documentMoveBefore;
-        std::optional<PrefabDocumentFence> prefabFence;
-        std::shared_ptr<const DocumentRecoveryRecord> prefabRecovery;
+        std::shared_ptr<const PrefabWorkspaceDocumentRequest> prefabDocument;
         std::shared_ptr<const PrefabApplyRecoveryCandidate> prefabApplyRecovery;
-        std::optional<PrefabSourceEdit> prefabEdit;
-        std::shared_ptr<const PrefabExternalComparison> prefabExternalComparison;
-        std::optional<std::filesystem::path> prefabSaveDestination;
-        PrefabDocumentAction prefabAction{PrefabDocumentAction::Save};
         std::optional<SourceEditingCommand> sourceInteraction;
-        std::optional<SourceLanguageIntent> sourceLanguageIntent;
-        std::optional<SourceCompletionIntent> sourceCompletionIntent;
-        std::optional<SourceReferenceIntent> sourceReferenceIntent;
-        std::optional<SourceSymbolIntent> sourceSymbolIntent;
-        std::optional<SourceCodeActionIntent> sourceCodeActionIntent;
+        std::shared_ptr<const SourceLanguageAction> sourceLanguage;
         std::shared_ptr<const SourceReviewOverlay> sourceReview;
         bool sourceTextInputOwned{}; /**< Current-frame ownership, independent of whether text changed. */
         std::optional<SourceSaveRequest> sourceSave;
@@ -308,7 +291,7 @@ namespace Horo::Editor {
         std::shared_ptr<const Runtime::CameraComponent> cameraPayload;
         std::optional<Runtime::LightComponent> lightPayload = std::nullopt;
         std::shared_ptr<const Runtime::TriggerVolumeComponent> triggerVolumePayload;
-        std::optional<PhysicsInspectorRequest> physicsPayload;
+        PhysicsInspectorCommand physicsPayload;
         std::shared_ptr<const ColliderViewportRequest> colliderPayload;
         std::shared_ptr<const Runtime::AudioSourceComponent> audioSourcePayload;
         std::shared_ptr<const Runtime::CharacterControllerComponent> characterPayload;

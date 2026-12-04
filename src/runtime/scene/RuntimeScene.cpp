@@ -2,7 +2,8 @@
 
 #include "Horo/Assets/AssetProvider.h"
 #include "Horo/Assets/AssetRegistry.h"
-#include "Horo/Vfx/VfxWorld.h"
+#include "Horo/Vfx/SceneVfxWorld.h"
+#include "Horo/Vfx/VfxErrors.h"
 #include "RuntimeSceneCommandApplier.h"
 #include "RuntimeSceneErrors.h"
 
@@ -31,7 +32,7 @@ namespace Horo::Runtime {
     }
 
     /** @copydoc RuntimeScene::AttachVfxWorld */
-    Result<void> RuntimeScene::AttachVfxWorld(std::unique_ptr<Vfx::VfxWorld> world, const Math::WorldCoordinate64 &origin,
+    Result<void> RuntimeScene::AttachVfxWorld(std::unique_ptr<Vfx::ISceneVfxWorld> world, const Math::WorldCoordinate64 &origin,
                                               std::uint64_t originRevision) {
         if (!world || vfxWorld_ || world->Scene().Value() != runtimeId_.value || originRevision == 0)
             return Result<void>::Failure(MakeError(Vfx::VfxErrors::IdentityInvalid));

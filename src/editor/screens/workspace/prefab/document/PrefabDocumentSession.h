@@ -1,6 +1,6 @@
 #pragma once
 /** @file PrefabDocumentSession.h @brief Persistent prefab source authority and disposable runtime stage. */
-#include "EditorPlaySceneComposition.h"
+#include "editor/screens/workspace/prefab/document/EditorPrefabStage.h"
 #include "Horo/Assets/AssetSourceTypes.h"
 #include "Horo/Editor/DocumentRecoveryRecord.h"
 #include "Horo/Editor/SemanticDocumentHistory.h"
@@ -8,7 +8,6 @@
 #include "Horo/Foundation/Result.h"
 #include "Horo/Prefab/PrefabSourceResolver.h"
 #include "Horo/Prefab/PrefabValueOverrides.h"
-#include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "PrefabDocumentCommands.h"
 #include "PrefabDocumentPresentation.h"
 #include "editor/screens/workspace/prefab/PrefabReviewState.h"
@@ -196,7 +195,7 @@ namespace Horo::Editor {
          */
         [[nodiscard]] Result<void> ActivateStage(const Assets::AssetRegistrySnapshot &registry,
                                                  const Prefab::PrefabSourceResolverSnapshot &dependencies,
-                                                 Runtime::SceneRuntimeId runtimeId, const EditorPlaySceneFactory &factory = {});
+                                                 Runtime::SceneRuntimeId runtimeId, const EditorPrefabStageFactory &factory = {});
         /** @brief Advances one bounded owner-lane preparation frame without simulation/gameplay callbacks.
          * @return Whether a complete runtime scene is ready, or typed preparation failure.
          */
@@ -206,16 +205,11 @@ namespace Horo::Editor {
 
         /** @brief Reports pending/active resource ownership. @return Whether a stage is owned. */
         [[nodiscard]] bool HasStage() const noexcept {
-            return preview_.scene || preview_.host;
+            return preview_.stage != nullptr;
         }
 
         /** @brief Releases every preview/runtime resource without changing source, history or saved/recovery state. */
         void ReleaseStage() noexcept;
-
-        /** @brief Borrows active runtime for immediate extraction. @return Stage or null. */
-        [[nodiscard]] const Runtime::RuntimeScene *Stage() const noexcept {
-            return preview_.scene.get();
-        }
 
         /** @brief Closes after explicit dirty decision. @param fence Exact admission. @param discardDirty User decision.
          * @return Success or retained live session. */
@@ -273,9 +267,6 @@ namespace Horo::Editor {
         [[nodiscard]] Result<void> Admit(const PrefabDocumentFence &fence) const;
         [[nodiscard]] Result<std::shared_ptr<const Prefab::PrefabDocument>> Apply(const Edit &edit) const;
         [[nodiscard]] Result<void> Replace(const Assets::AssetSourceCapture &capture);
-        /** @brief Installs only a complete definition, retaining the old stage on preparation rejection. */
-        [[nodiscard]] Result<void> InstallStage(Runtime::RuntimeSceneDefinition definition, Runtime::SceneRuntimeId id,
-                                                const EditorPlaySceneFactory &factory);
         std::filesystem::path root_;
         std::filesystem::path path_;
         DocumentIdentity identity_;
@@ -291,15 +282,7 @@ namespace Horo::Editor {
 
         /** @brief Owns one preview incarnation while retaining its successful publication counter across retirement. */
         struct PreviewState final {
-            /** @brief Creates an idle preview. */
-            PreviewState();
-            /** @brief Destroys the stored scene and host after the session retires them. */
-            ~PreviewState();
-
-            std::unique_ptr<Runtime::RuntimeScene> scene;
-            std::unique_ptr<EditorPlaySceneHost> host;
-            CancellationSource cancellation;
-            std::uint64_t frame{};
+            std::unique_ptr<EditorPrefabStage> stage;
             std::uint64_t revision{};
             bool published{};
         };

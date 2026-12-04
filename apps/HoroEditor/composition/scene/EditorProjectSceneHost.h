@@ -9,6 +9,7 @@
 #include "EditorMountedWorldViewport.h"
 #include "EditorPlaySaveHost.h"
 #include "EditorPlaySceneHost.h"
+#include "editor/screens/workspace/prefab/document/EditorPrefabStage.h"
 #include "EditorPlayXrHost.h"
 #include "EnvironmentQueryPreviewNavigation.h"
 #include "EnvironmentQueryPreviewPhysics.h"

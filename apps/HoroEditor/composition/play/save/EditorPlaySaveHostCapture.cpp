@@ -2,6 +2,7 @@
 
 #include "EditorPlaySavePhysicsServices.h"
 #include "EditorPlaySavePrefabServices.h"
+#include "Horo/Gameplay/SaveGameplayPersistence.h"
 
 #include <algorithm>
 #include <set>

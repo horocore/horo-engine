@@ -1,4 +1,10 @@
+add_library(HoroEditorNavigationViewportAccess INTERFACE)
+add_library(HoroEngine::EditorNavigationViewportAccess ALIAS HoroEditorNavigationViewportAccess)
+target_compile_features(HoroEditorNavigationViewportAccess INTERFACE cxx_std_20)
+target_link_libraries(HoroEditorNavigationViewportAccess INTERFACE HoroEngine::FoundationCore)
+
 add_library(HoroEditorNavigationViewport STATIC editor/navigation/NavigationViewportSnapshot.cpp)
 add_library(HoroEngine::EditorNavigationViewport ALIAS HoroEditorNavigationViewport)
 target_compile_features(HoroEditorNavigationViewport PUBLIC cxx_std_20)
-target_link_libraries(HoroEditorNavigationViewport PUBLIC HoroEngine::NavigationBakeSourceModel HoroEngine::NavigationApi)
+target_link_libraries(HoroEditorNavigationViewport PUBLIC HoroEngine::EditorNavigationViewportAccess
+    HoroEngine::NavigationBakeSourceModel HoroEngine::NavigationApi)

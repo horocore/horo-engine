@@ -8,6 +8,8 @@
 #include "Horo/Foundation/Sha256.h"
 #include "Horo/Gameplay/BehaviorRestore.h"
 #include "Horo/Gameplay/GameModule.h"
+#include "Horo/Gameplay/GameplayPersistenceDeclaration.h"
+#include "Horo/Gameplay/GameplayQueryTests.h"
 #include "Horo/Gameplay/PersistenceInstallation.h"
 #include "Horo/Gameplay/ReplicationRegistration.h"
 #include "Horo/Gameplay/SaveGameplayPersistence.h"
@@ -19,18 +21,7 @@
 #include <utility>
 #include <vector>
 
-namespace Horo::AI {
-    class GameplayQueryTestRegistry;
-    class QuerySchemaRegistry;
-}  // namespace Horo::AI
-
 namespace Horo::Gameplay {
-    /** @brief Schema metadata and revocable test bindings captured from the same native image. */
-    struct GameplayQueryTests final {
-        std::shared_ptr<const AI::QuerySchemaRegistry> schema;
-        std::shared_ptr<const AI::GameplayQueryTestRegistry> tests;
-    };
-
     class BehaviorRegistry;
     class ComponentRegistry;
     class GameAssetTypeRegistry;
@@ -51,14 +42,6 @@ namespace Horo::Gameplay {
         std::shared_ptr<GameplayAiContext> ai;                 /**< AI anchor; each loaded generation receives a fresh child. */
         std::shared_ptr<const Runtime::Ui::RuntimeUiClient> runtimeUi; /**< Exact independently revocable UI anchor. */
         GameModuleAnimationFactory animation; /**< Optional Scene grant factory using the actual module lifetime. */
-    };
-
-    /** @brief Owned inert projection of one frozen durable registration; contains no source callback or module authority.
-     * @details Values may outlive unload. Acquiring a source still requires the original admitted module's existing APIs.
-     */
-    struct GameplayPersistenceDeclaration final {
-        Runtime::GameplayPersistenceDescriptor descriptor;
-        PersistenceOwnerIdentity ownerIdentity;
     };
 
     /** @brief Explicit immutable load configuration; requires both values so legacy brace calls stay unambiguous. */

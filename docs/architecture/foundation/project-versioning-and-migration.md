@@ -459,6 +459,19 @@ composition.
 
 Responsibilities are normative:
 
+- CMake consumers that read project metadata, classify versions or edit
+  project source documents link `HoroEngine::ProjectCompatibility`. Consumers
+  that plan or execute migrations link `HoroEngine::ProjectMigrationCore`.
+  The existing public include paths are retained. The `ProjectMigrationCatalog.h`
+  contract for the generated catalog belongs to the concrete
+  `HoroEngine::ProjectMigrations` target. `HoroEngine::Application` re-exports
+  compatibility and migration core for existing consumers.
+  Migration implementation targets see only the staged private error and
+  definition headers they use. Published definitions retain their original
+  includes and checksums.
+- Product migration links the network and navigation settings codecs for its
+  existing stages. AI policy remains in the project source document until an
+  AI consumer resolves it through `HoroEngine::ProjectAiSettings`.
 - Foundation owns value types, stable IDs, errors, immutable migration
   descriptors, registry validation, and deterministic chain planning.
 - Platform owns cross-platform filesystem capabilities. It does not know Horo

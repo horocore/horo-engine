@@ -2,7 +2,7 @@
 
 /** @file DefaultScreenFactories.h @brief Product workspace screen registration and project package access. */
 
-#include "Horo/Application/PackageApplication.h"
+#include "Horo/Application/PackageOperationAccess.h"
 #include "Horo/Editor/StartupScreenFactories.h"
 
 #include <compare>
@@ -31,7 +31,7 @@ namespace Horo::Editor {
      * admission, while the executable retains pending session owners through its independent shutdown drain.
      */
     struct PackageWorkspaceAccess final {
-        std::function<Result<std::shared_ptr<Application::PackageApplication>>(const std::filesystem::path &)> acquire;
+        std::function<Result<std::shared_ptr<Application::IPackageOperationAccess>>(const std::filesystem::path &)> acquire;
         std::function<Result<void>(const std::filesystem::path &, Packages::PackageActivationBoundary)> pump;
         std::function<Result<void>(const std::filesystem::path &)> retire;
         std::function<bool(const std::filesystem::path &)> activationTrustRequired; /**< Read-only evidence for the exact project. */

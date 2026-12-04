@@ -1,5 +1,5 @@
 #include "../../EditorWorkspaceController.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/terrain/TerrainWorkspacePresentation.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "../../EditorWorkspaceScreen.h"
 #include "../document/TerrainDocumentHost.h"
@@ -18,11 +18,11 @@ namespace Horo::Editor::WorkspaceScreenDetail {
     void EditorWorkspaceScreen::OpenTerrainAssetCreationModal(const EditorWorkspaceViewCommandData &command) {
         if (!command.documentInstance || !controller_)
             return;
-        const auto &model = controller_->ViewModel();
-        const auto found = std::ranges::find_if(model.terrainDocuments, [&](const auto &document) {
+        const auto &terrain = ProjectTerrainWorkspace(controller_->ViewModel()).terrain;
+        const auto found = std::ranges::find_if(terrain.terrainDocuments, [&](const auto &document) {
             return document->Identity().instance == *command.documentInstance;
         });
-        if (found == model.terrainDocuments.end() || !model.terrainAssetCreationAvailable)
+        if (found == terrain.terrainDocuments.end() || !terrain.terrainAssetCreationAvailable)
             return;
         const auto captured = (*found)->View();
         auto choices = controller_->CaptureTerrainAssetChoices();

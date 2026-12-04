@@ -21,6 +21,7 @@ import tempfile
 from defusedxml import ElementTree as element_tree
 
 import dependency_package as package
+from actions_artifact import MAX_METADATA_BYTES, download_artifact
 import metal_test_artifact as artifact
 
 REPOSITORY = artifact.REPOSITORY
@@ -30,11 +31,13 @@ MANIFEST = "horo-metal-tests.json"
 PAYLOAD = "metal-tests.tar.gz"
 SELECTION = (
     r"^(HoroRender(Display|Frontend|BackendRegistry|Metal)Tests::|"
+    r"Horo(UiRender|TerrainRender|VfxRenderFrontend)IntegrationTests::|"
     r"HoroEditorViewportMetalSmoke::|HoroMetalUploadShutdownSmoke::|"
     r"HoroMetalGraphExecutionSmoke::|HoroEditorMetalFirstFrame$|HoroMetalShaderPreparationSmoke$)"
 )
 EXECUTABLES = {
     "HoroRenderDisplayTests", "HoroRenderFrontendTests", "HoroRenderBackendRegistryTests",
+    "HoroUiRenderIntegrationTests", "HoroTerrainRenderIntegrationTests", "HoroVfxRenderFrontendIntegrationTests",
     "HoroRenderMetalTests", "HoroEditorViewportMetalSmoke", "HoroMetalUploadShutdownSmoke",
     "HoroMetalShaderPreparationSmoke", "HoroMetalGraphExecutionSmoke", "HoroEditor",
 }
@@ -47,7 +50,6 @@ UI_PAINT_FILES = {
 MAX_ARCHIVE_BYTES = artifact.MAX_ARCHIVE_BYTES
 MAX_EXPANDED_BYTES = 2 * 1024 ** 3
 MAX_MEMBERS = 10_000
-MAX_METADATA_BYTES = artifact.MAX_METADATA_BYTES
 PRIVATE_ENVIRONMENT = {"HOME", "USERPROFILE", "TMPDIR", "TMP", "TEMP"}
 SHA = re.compile(r"[0-9a-f]{40}")
 
@@ -514,7 +516,8 @@ def consume(workspace: Path, artifact_id: str, artifact_digest: str, payload_dig
         quarantine = Path(temporary)
         archive, payload, staging = quarantine / "artifact.zip", quarantine / PAYLOAD, quarantine / "verified"
         staging.mkdir()
-        artifact.download_artifact(artifact_id, archive, provenance["artifact"]["size_in_bytes"], artifact_digest)
+        download_artifact(artifact_id, archive, provenance["artifact"]["size_in_bytes"], artifact_digest,
+                          max_bytes=artifact.MAX_ARCHIVE_BYTES)
         artifact.unwrap_artifact(archive, payload, payload_digest)
         document = unpack(payload, staging, produced)
         validate_test_manifest(document, staging)

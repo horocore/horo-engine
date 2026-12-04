@@ -4,9 +4,11 @@
  * @brief Bounded stable-reference reconciliation against one unpublished runtime world.
  */
 
+#include "Horo/Assets/AssetId.h"
 #include "Horo/Gameplay/GameServiceRegistry.h"
 #include "Horo/Runtime/Save/SaveParticipantRegistry.h"
 #include "Horo/Runtime/Save/SaveRestoreReferenceContext.h"
+#include "Horo/Runtime/Scene/RuntimeSceneView.h"
 #include "Horo/Runtime/Scene/SaveableComponentState.h"
 
 #include <memory>

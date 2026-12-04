@@ -7,4 +7,5 @@ horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/EditorNavigationBakeHost.
 target_include_directories(HoroEditorNavigationBakeHostInternal PUBLIC "$<BUILD_INTERFACE:${navigation_headers}>")
 target_link_libraries(HoroEditorNavigationBakeHostInternal
     PUBLIC HoroEngine::EditorNavigationBakeWorkspace
-    PRIVATE HoroNativeNavigationBakeHost HoroEngine::PlatformProjectIo)
+    PRIVATE HoroEngine::EditorNavigationViewport HoroNativeNavigationBakeHost HoroEngine::NavigationBakeAutomation
+        HoroEngine::PlatformProjectIo)

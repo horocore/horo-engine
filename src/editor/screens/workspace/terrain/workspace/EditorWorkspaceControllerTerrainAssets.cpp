@@ -2,6 +2,7 @@
 #include "../assets/TerrainAssetCreation.h"
 #include "Horo/Assets/AssetRegistry.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/terrain/TerrainWorkspacePresentation.h"
 #include "EditorWorkspaceTerrainAuthoringState.h"
 #include "../document/TerrainDocumentHost.h"
 #include "../TerrainToolSelection.h"
@@ -86,7 +87,7 @@ namespace Horo::Editor {
         using Return = Result<std::shared_ptr<const Outcome>>;
         if (auto target = TerrainTarget(view, false); target.HasError())
             return Return::Failure(target.ErrorValue());
-        if (!m_viewModel->terrainAssetCreationAvailable)
+        if (!m_viewModel->Terrain().terrainAssetCreationAvailable)
             return Return::Failure(MakeError(TerrainEditErrors::CapabilityUnavailable));
         if (request.root.lexically_normal() != ValidatedDocumentProjectRoot())
             return Return::Failure(MakeError(TerrainEditErrors::WrongDocument));
@@ -105,7 +106,7 @@ namespace Horo::Editor {
             if (!retained->failure)
                 retained->failure = std::move(postPublicationFailure);
         }
-        m_viewModel->terrainAssetCreationOutcome = retained;
+        m_viewModel->Terrain().terrainAssetCreationOutcome = retained;
         return Return::Success(std::move(retained));
     }
 }  // namespace Horo::Editor

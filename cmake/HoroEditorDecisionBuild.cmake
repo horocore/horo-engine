@@ -23,6 +23,7 @@ horo_add_isolated_sources(
     editor/widgets/DesignSystemTargets.cmake
     editor/screens/workspace/ai/AuthoringWidgetTargets.cmake
     editor/screens/workspace/ai/blackboard/PresentationTargets.cmake
+    editor/screens/workspace/ai/blackboard/UsageReviewTargets.cmake
     editor/screens/workspace/ai/decisions/graph/Targets.cmake
     editor/screens/workspace/ai/decisions/graph/CanvasTargets.cmake
     editor/screens/workspace/ai/decisions/panels/AuthoringViewTargets.cmake
@@ -46,6 +47,8 @@ horo_verify_isolated_links(HoroEditorDecisionAuthoringViewInternal
     ${decision_model_dependencies} HoroEditorDecisionGraphModelInternal ${ai_authoring_view_dependencies})
 horo_verify_isolated_links(HoroEditorBlackboardPresentationInternal
     HoroAI HoroAISceneModel HoroFoundation HoroAssetIdentity HoroWorkspaceCommandContracts ${ai_authoring_view_dependencies})
+horo_verify_isolated_links(HoroEditorBlackboardUsageReviewInternal
+    HoroEditorBlackboardSnapshotTypes HoroAI HoroAISceneModel HoroFoundation HoroAssetIdentity HoroWorkspaceCommandContracts)
 horo_verify_isolated_links(HoroEditorDecisionCanvasInternal
     ${decision_model_dependencies} HoroEditorDecisionGraphModelInternal HoroAssetSourceTypes
     HoroEditorDesignSystem HoroEditorLocalization HoroEditorUiLayout HoroEditorTheme HoroEditorIcons
@@ -59,5 +62,5 @@ horo_verify_isolated_links(HoroEditorDecisionSaveJournalInternal
 
 add_custom_target(HoroEditorDecision
     DEPENDS HoroEditorDecisionAuthoringViewInternal HoroEditorBlackboardPresentationInternal HoroEditorDecisionGraphHistoryInternal
-        HoroEditorDecisionCanvasInternal HoroEditorDecisionSaveJournalInternal)
+        HoroEditorDecisionCanvasInternal HoroEditorDecisionSaveJournalInternal HoroEditorBlackboardUsageReviewInternal)
 horo_add_isolated_tests(cmake/HoroEditorDecisionTests.cmake)

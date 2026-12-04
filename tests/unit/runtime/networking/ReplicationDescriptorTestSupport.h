@@ -2,7 +2,6 @@
 
 #include "Horo/Network/NetworkErrors.h"
 #include "Horo/Network/ReplicationDescriptor.h"
-#include "NetworkTestUtils.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <cstddef>

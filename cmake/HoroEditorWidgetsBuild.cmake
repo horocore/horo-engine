@@ -19,6 +19,7 @@ horo_add_isolated_sources(
     editor/widgets/Targets.cmake
     editor/widgets/theme/LiveReloadTargets.cmake
     editor/screens/workspace/sequence/PresentationTargets.cmake
+    editor/screens/workspace/toolbar/Targets.cmake
     editor/screens/workspace/panels/accessibility/Targets.cmake)
 horo_configure_editor_widgets_build()
 horo_add_isolated_tests(cmake/HoroEditorWidgetsTests.cmake)

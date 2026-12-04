@@ -20,6 +20,17 @@ consumer of one module to discover every header in the repository.
 
 ## Classifications
 
+### Collider presentation and Scene transactions
+
+`HoroEngine::EditorColliderPresentation` owns `ColliderEditTypes.h` and
+`ColliderPresentation.h`. Callers that work with detached collider geometry,
+picking or preview transforms can link that target directly.
+`HoroEngine::EditorSceneTransactionContracts` owns `SceneTransactionContext.h`
+and `SceneTransactionPolicy.h`, including the existing error descriptors.
+The Scene and Physics edit preparation targets continue to expose the contracts
+through their existing headers. The viewport interaction profile compiles both
+public surfaces independently before running the pointer gesture tests.
+
 ### Gameplay type identities
 
 `HoroEngine::GameplayTypeIdentity` owns `ComponentTypeId.h`, `BehaviorTypeId.h`,
@@ -704,6 +715,14 @@ Callers that previously compiled through accidental include fan-out must link th
 actual owning target. White-box tests that need implementation details must use a
 narrow test-private include path or an explicit internal interface rather than
 depending on production transitivity.
+
+Implementation targets with complete include declarations use
+`NO_PRIVATE_SOURCE_ROOT` when registering their header boundary. CMake keeps
+their owning directories and explicit dependencies available without adding
+the repository-wide private `src/` include path. RenderSurface, RenderGraphData,
+RenderSceneData, ShaderContracts, Editor presentation surface and workspace
+dock routing use this boundary. Their public header names and owners are
+unchanged.
 
 ## RUI-003.5 Migration Notes
 

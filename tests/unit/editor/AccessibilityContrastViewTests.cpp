@@ -205,4 +205,27 @@ namespace Horo::Editor {
         }
         REQUIRE(checked >= 3);
     }
+
+    TEST_CASE("Contrast view renders paired locales at narrow and wide bounds without a display",
+              "[editor][accessibility][contrast][headless]") {
+        Tests::HeadlessEditorGuiFixture fixture;
+        LocalizationService localization{LocaleTag{"en-US"}};
+        AccessibilityContrastView view;
+        const auto root = std::filesystem::path{HORO_PROJECT_SOURCE_DIR} / "assets/localization/editor";
+        for (const char *locale : {"en-US", "tr-TR"})
+            REQUIRE(localization.LoadCatalogFile(root / (std::string{locale} + ".json")));
+        for (const char *locale : {"en-US", "tr-TR"}) {
+            REQUIRE(localization.Prepare({locale}));
+            REQUIRE(localization.ActivatePrepared());
+            for (const float width : {220.0F, 640.0F}) {
+                fixture.BeginFrame();
+                ImGui::SetNextWindowSize({width, 700}, ImGuiCond_Always);
+                ImGui::Begin("Contrast tool test");
+                view.Draw(ImGui::GetContentRegionAvail(), {localization, fixture.Fonts()});
+                ImGui::End();
+                fixture.EndFrame();
+                REQUIRE(ImGui::GetDrawData()->TotalVtxCount > 0);
+            }
+        }
+    }
 }  // namespace Horo::Editor

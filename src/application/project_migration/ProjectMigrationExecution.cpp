@@ -1,4 +1,4 @@
-#include "../project/ProjectErrors.h"
+#include "src/application/project/ProjectErrors.h"
 #include "Horo/Application/ProjectMigration.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "Horo/Foundation/Paths.h"

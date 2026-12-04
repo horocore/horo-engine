@@ -11,26 +11,29 @@ add_executable(HoroCliCommandRegistryTests
         unit/cli/CliProgressLifecycleTests.cpp
         unit/cli/CliOptionParserTests.cpp
         unit/cli/CliOutputPresenterTests.cpp
+        unit/cli/CliDispatcherTests.cpp
 )
 
 target_compile_features(HoroCliCommandRegistryTests PRIVATE cxx_std_20)
 target_compile_definitions(HoroCliCommandRegistryTests PRIVATE
     HORO_CLI_OUTPUT_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/cli/output-v1.json")
-target_link_libraries(HoroCliCommandRegistryTests PRIVATE HoroEngine::CliHost nlohmann_json::nlohmann_json)
-if(NOT HORO_HOST_PROTOCOLS_ONLY)
-    target_sources(HoroCliCommandRegistryTests PRIVATE unit/cli/CliDispatcherTests.cpp)
-    target_link_libraries(HoroCliCommandRegistryTests PRIVATE HoroEngine::Platform)
-endif()
+target_link_libraries(HoroCliCommandRegistryTests PRIVATE
+    HoroEngine::CliHost HoroEngine::PlatformProcessContract nlohmann_json::nlohmann_json)
 horo_register_catch_test(HoroCliCommandRegistryTests LABELS "unit;cli;headless"
     WINDOWS_FOCUSED_OWNER HoroCliCommandRegistryTests
-    LINUX_FOCUSED_SOURCES unit/cli/CliCommandRegistryTests.cpp unit/cli/CliProgressLifecycleTests.cpp)
+    LINUX_ISOLATED_PROFILE host-protocols
+    LINUX_FOCUSED_SOURCES unit/cli/CliCommandRegistryTests.cpp unit/cli/CliProgressLifecycleTests.cpp
+        unit/cli/CliDispatcherTests.cpp)
+horo_verify_isolated_links(HoroCliCommandRegistryTests
+    HoroCliHost HoroHostErrors HoroFoundation HoroPlatformProcessContract
+    nlohmann_json Catch2WithMain Catch2 Threads::Threads)
 
-add_executable(HoroCliHostLifecycleTests unit/cli/CliHostProgressPumpTests.cpp
-    "${PROJECT_SOURCE_DIR}/apps/horo-engine/cli_host/CliHostProgressPump.cpp")
+add_executable(HoroCliHostLifecycleTests unit/cli/CliHostProgressPumpTests.cpp)
 target_compile_features(HoroCliHostLifecycleTests PRIVATE cxx_std_20)
-target_include_directories(HoroCliHostLifecycleTests PRIVATE "${PROJECT_SOURCE_DIR}/apps/horo-engine/cli_host")
-target_link_libraries(HoroCliHostLifecycleTests PRIVATE HoroEngine::CliHost Threads::Threads nlohmann_json::nlohmann_json)
+target_link_libraries(HoroCliHostLifecycleTests PRIVATE HoroNativeCliInvocationInternal Threads::Threads nlohmann_json::nlohmann_json)
 horo_register_catch_test(HoroCliHostLifecycleTests LABELS "unit;cli;headless;ci-windows;sonar-coverage")
+horo_verify_isolated_links(HoroCliHostLifecycleTests HoroNativeCliInvocationInternal HoroCliHost HoroHostErrors HoroFoundation
+    nlohmann_json Catch2WithMain Catch2 Threads::Threads)
 
 add_executable(HoroWorkspaceLiveProtocolTests unit/editor/WorkspaceLiveProtocolTests.cpp)
 target_link_libraries(HoroWorkspaceLiveProtocolTests PRIVATE HoroWorkspaceLiveProtocolInternal nlohmann_json::nlohmann_json)
@@ -38,9 +41,14 @@ horo_register_catch_test(HoroWorkspaceLiveProtocolTests LABELS "unit;mcp;headles
     WINDOWS_FOCUSED_OWNER HoroWorkspaceLiveProtocolTests)
 
 add_executable(HoroWorkspaceLiveCliTests unit/cli/WorkspaceLiveCliTests.cpp)
-target_link_libraries(HoroWorkspaceLiveCliTests PRIVATE HoroWorkspaceLiveCliInternal)
+target_link_libraries(HoroWorkspaceLiveCliTests PRIVATE
+    HoroWorkspaceLiveCliInternal HoroWorkspaceLivePipeInternal
+    HoroWorkspaceLiveProtocolInternal nlohmann_json::nlohmann_json Threads::Threads)
 horo_register_catch_test(HoroWorkspaceLiveCliTests LABELS "unit;cli;headless;ci-windows"
     WINDOWS_FOCUSED_OWNER HoroWorkspaceLiveCliTests)
+horo_verify_isolated_links(HoroWorkspaceLiveCliTests HoroWorkspaceLiveCliInternal HoroNativeCliInvocationInternal
+    HoroWorkspaceLivePipeInternal HoroWorkspaceLiveProtocolInternal HoroCliHost HoroHostErrors HoroFoundation
+    nlohmann_json Catch2WithMain Catch2 Threads::Threads)
 
 add_executable(HoroMcpSessionTests
         unit/mcp/McpSessionTests.cpp

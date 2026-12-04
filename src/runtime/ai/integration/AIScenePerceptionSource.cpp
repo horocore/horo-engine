@@ -4,6 +4,7 @@
 #include "Horo/AI/AIErrors.h"
 #include "Horo/AI/DecisionGraphCompiler.h"
 #include "Horo/AI/PerceptionEventRouting.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 
 #include <algorithm>
 #include <limits>

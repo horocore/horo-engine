@@ -28,9 +28,9 @@ namespace Horo::Editor {
             SourceDocumentViewAction &action;
             bool workspaceCommandPending;
 
-            void Queue(SourceDocumentViewAction next) const {
+            void Queue(SourceLanguageAction::Request next) const {
                 if (!workspaceCommandPending && std::holds_alternative<std::monostate>(action))
-                    action = std::move(next);
+                    action = SourceLanguageAction{std::move(next)};
             }
         };
 

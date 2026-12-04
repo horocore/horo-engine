@@ -27,8 +27,10 @@ function(horo_configure_host_protocol_build)
     horo_verify_isolated_links(HoroWorkspaceLivePipeInternal HoroFoundationCore)
     horo_verify_isolated_links(HoroWorkspaceLiveProtocolInternal nlohmann_json)
     horo_verify_isolated_links(HoroWorkspaceLiveCliInternal HoroCliHost HoroHostErrors HoroFoundation
-        HoroWorkspaceLivePipeInternal HoroWorkspaceLiveProtocolInternal nlohmann_json)
-    add_custom_target(HoroHostProtocols DEPENDS HoroCliHost HoroMcpController HoroWorkspaceLiveCliInternal)
+        HoroNativeCliInvocationInternal HoroWorkspaceLivePipeInternal HoroWorkspaceLiveProtocolInternal
+        nlohmann_json Threads::Threads)
+    horo_verify_isolated_links(HoroNativeCliInvocationInternal HoroCliHost HoroHostErrors HoroFoundation nlohmann_json Threads::Threads)
+    add_custom_target(HoroHostProtocols DEPENDS HoroCliHost HoroMcpController HoroWorkspaceLiveCliInternal HoroNativeCliInvocationInternal)
     # App-owned client and transport headers are staged after the source inventory.
     horo_write_forwarded_header_inventory()
 endfunction()

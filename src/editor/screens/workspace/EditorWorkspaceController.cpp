@@ -2,6 +2,9 @@
 #include "editor/core/workspace/WorkspaceDockLayoutState.h"
 #include "editor/project_model/EditorViewportRevision.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/ai/WorkspaceAiPresentation.h"
+#include "editor/screens/workspace/terrain/TerrainWorkspacePresentation.h"
+#include "editor/screens/workspace/prefab/PrefabApplyRecoveryState.h"
 #include "Horo/Editor/UiCanvasDocument.h"
 
 #include "Horo/Application/ProjectCompatibility.h"
@@ -19,12 +22,14 @@
 #include "Horo/Foundation/PathUtils.h"
 #include "Horo/Gameplay/GameModuleRetirement.h"
 #include "Horo/Gameplay/GameplayErrors.h"
+#include "ai/blackboard/EditorWorkspaceBlackboardState.h"
 #include "ai/decisions/EditorWorkspaceDecisionAuthoringState.h"
 #include "ai/queries/EnvironmentQueryWorkspaceState.h"
 #include "assets/browser/EditorWorkspaceContentBrowserPreview.h"
 #include "docking/BuildDiagnosticNavigation.h"
 #include "docking/WorkspacePathText.h"
 #include "extensions/InspectorProviderApproval.h"
+#include "gameplay/EditorWorkspaceGameplayToolingState.h"
 #include "editor/document/RuntimeSceneConversion.h"
 #include "editor/core/document/SceneDocumentComparison.h"
 #include "editor/core/document/SceneDocumentPersistence.h"
@@ -172,9 +177,14 @@ namespace Horo::Editor {
           m_assetPreviews(dependencies.jobs != nullptr ? std::make_unique<Assets::AssetPreviewService>(*dependencies.jobs) : nullptr),
           m_sourceOpenNavigator(dependencies.sourceNavigation.sourceOpenNavigator),
           m_diagnosticSourceNavigator(ComposeDiagnosticNavigator(dependencies.sourceNavigation.diagnosticSourceNavigator)),
-          m_diagnosticOutput(dependencies.sourceNavigation.diagnosticOutput), m_gameplayBuilds(dependencies.gameplay.builds),
-          m_gameplayBuildEnvironment(dependencies.gameplay.environment), m_gameplayTests(dependencies.gameplay.tests),
-          m_gameplayTestEnvironment(dependencies.gameplay.testEnvironment), m_localization(dependencies.localization),
+          m_diagnosticOutput(dependencies.sourceNavigation.diagnosticOutput),
+          m_gameplayTooling(std::make_unique<EditorWorkspaceGameplayToolingState>(EditorWorkspaceGameplayToolingState{
+              .builds = dependencies.gameplay.builds,
+              .buildEnvironment = dependencies.gameplay.environment,
+              .tests = dependencies.gameplay.tests,
+              .testEnvironment = dependencies.gameplay.testEnvironment,
+          })),
+          m_localization(dependencies.localization),
           m_sceneFileWatch(dependencies.jobs != nullptr ? std::make_unique<SceneFileWatchService>(*dependencies.jobs) : nullptr),
           m_viewModel(std::make_unique<EditorWorkspaceViewModel>()),
           m_workspacePanelHost(std::make_unique<WorkspacePanelHost>(m_viewModel->PanelPresentation(), m_documentRegistry)),
@@ -188,16 +198,17 @@ namespace Horo::Editor {
                                                                 : std::make_shared<Gameplay::GameModuleRetirementQueue>()),
           m_playSession(std::make_unique<EditorPlaySessionController>(dependencies.networkDebugger,
                                                                      dependencies.gameplay.assistConfiguration)),
+          m_blackboardAuthoring(std::make_unique<EditorWorkspaceBlackboardState>()),
           m_audioPreview(dependencies.audioPreview),
           m_audioPreviewWorkspace(dependencies.world.documentSessionOwner) {
         m_viewModel->pcgCatalog = dependencies.procedural.catalog;
         m_viewModel->AudioPreview().available = m_audioPreview != nullptr;
         const auto &terrain = *m_terrainAuthoring;
-        m_viewModel->terrainCookAvailable = terrain.cookFactory && static_cast<bool>(*terrain.cookFactory);
-        m_viewModel->terrainAssetCreationAvailable =
+        m_viewModel->Terrain().terrainCookAvailable = terrain.cookFactory && static_cast<bool>(*terrain.cookFactory);
+        m_viewModel->Terrain().terrainAssetCreationAvailable =
             terrain.assetFactory && static_cast<bool>(*terrain.assetFactory) && m_mutableAssetRegistry && m_mutations;
-        m_viewModel->blackboardCreationAvailable = m_mutableAssetRegistry && m_mutations && m_durableFiles;
-        m_viewModel->environmentQueryCreationAvailable =
+        m_viewModel->Ai().blackboardCreationAvailable = m_mutableAssetRegistry && m_mutations && m_durableFiles;
+        m_viewModel->Ai().environmentQueryCreationAvailable =
             m_environmentQuery->latticeFactory && m_querySchema && m_mutableAssetRegistry && m_mutations && m_durableFiles;
         InitializeWorldBake(dependencies);
         m_playSaveRetirement = dependencies.gameplay.saveRetirement;

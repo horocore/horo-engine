@@ -1,0 +1,12 @@
+if(HORO_EDITOR_NAVIGATION_BAKE_ONLY)
+    target_sources(HoroEditorNavigationBakeWorkspacePublicHeaderConsumer PRIVATE support/NavigationBakeWorkspacePublicConsumer.cpp)
+endif()
+
+add_executable(HoroEditorNavigationBakeRenderTests unit/editor/NavigationBakeRenderTests.cpp)
+target_link_libraries(HoroEditorNavigationBakeRenderTests PRIVATE HoroEditorNavigationBakePresentationInternal
+    HoroEditorPresentationContracts HoroEngine::EditorSettings HoroEngine::EditorTheme)
+add_dependencies(HoroEditorNavigationBakeRenderTests
+    HoroAssetCookResultTypesPublicHeaderConsumer HoroNavigationBakeContractsPublicHeaderConsumer
+    HoroEditorNavigationBakeWorkspacePublicHeaderConsumer)
+horo_register_catch_test(HoroEditorNavigationBakeRenderTests LINUX_FOCUSED LINUX_ISOLATED_PROFILE editor-navigation-bake
+    LABELS "native;headless;editor;navigation;sonar-coverage")

@@ -6,7 +6,7 @@
 #include "Horo/Foundation/StableIdentity.h"
 #include "Horo/Runtime/Camera/CameraViewContext.h"
 #include "Horo/Runtime/Render/RenderScene.h"
-#include "Horo/Runtime/Scene/RuntimeScene.h"
+#include "Horo/Runtime/Scene/RuntimeSceneView.h"
 
 #include <array>
 #include <optional>

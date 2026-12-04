@@ -3,6 +3,7 @@
 /** @file AssetPayloadCache.h
  * @brief Bounded AssetPipeline ownership of shared immutable cooked payload bytes. */
 
+#include "Horo/Assets/AssetPayloadLease.h"
 #include "Horo/Foundation/Result.h"
 #include "Horo/Foundation/Sha256.h"
 
@@ -15,24 +16,6 @@ namespace Horo::Assets {
         struct AssetPayloadAllocation;
         struct AssetPayloadAccounting;
     }  // namespace Detail
-
-    /** @brief Copyable immutable allocation pin; safe to retain after eviction or cache destruction. */
-    class AssetPayloadLease final {
-    public:
-        /** @brief Construct an empty pin. */
-        AssetPayloadLease() noexcept = default;
-        /** @brief Read retained bytes. @return Empty for an empty lease; otherwise a borrow bounded by this lease. */
-        [[nodiscard]] std::span<const std::byte> Bytes() const noexcept;
-        /** @brief Read canonical content identity. @return Zero for an empty lease. */
-        [[nodiscard]] Sha256Digest Digest() const noexcept;
-        /** @brief Compare actual allocation ownership. @param other Other pin. @return True for the same allocation. */
-        [[nodiscard]] bool SharesAllocationWith(const AssetPayloadLease &other) const noexcept;
-
-    private:
-        friend class AssetPayloadCache;
-        explicit AssetPayloadLease(std::shared_ptr<const Detail::AssetPayloadAllocation> allocation) noexcept;
-        std::shared_ptr<const Detail::AssetPayloadAllocation> allocation_;
-    };
 
     /** @brief Memory evidence separates cache pins from physically live byte storage. */
     struct AssetPayloadCacheSnapshot final {

@@ -1,13 +1,24 @@
 #include "SourceDocumentCloseActions.h"
+#include "editor/screens/workspace/ai/queries/EnvironmentQueryDocumentFence.h"
 
 #include "Horo/Editor/BlackboardReferenceEdit.h"
+#include "Horo/Editor/EditorModalHost.h"
 #include "Horo/Editor/SourceDocumentErrors.h"
+#include "Horo/Editor/SourceDocumentService.h"
 #include "Horo/Editor/SourceSaveRequest.h"
 #include "Horo/Editor/UiCanvasEditTypes.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/ai/WorkspaceAiPresentation.h"
+#include "editor/screens/workspace/ai/blackboard/BlackboardWorkspaceDocument.h"
+#include "editor/screens/workspace/ai/decisions/DecisionGraphDocument.h"
 #include "editor/screens/workspace/ai/decisions/DecisionGraphDocumentFence.h"
+#include "editor/screens/workspace/ai/queries/EnvironmentQueryWorkspaceDocument.h"
+#include "editor/screens/workspace/ui_canvas/UiCanvasWorkspaceDocument.h"
+#include "WorkspaceSourceDocumentCommands.h"
 
+#include <algorithm>
 #include <utility>
 
 namespace Horo::Editor {
@@ -54,3 +65,52 @@ namespace Horo::Editor {
         return BindClose<&EditorWorkspaceController::ResolveEnvironmentQueryClose>(controller, fence);
     }
 }  // namespace Horo::Editor
+
+namespace Horo::Editor::WorkspaceScreenDetail {
+    /** @copydoc WorkspaceSourceDocumentCommands::OpenCloseModal */
+    bool WorkspaceSourceDocumentCommands::OpenCloseModal(EditorWorkspaceController &controller,
+                                                         const EditorWorkspaceViewCommandData &command, EditorModalHost &modalHost,
+                                                         const EditorGuiContext &context) {
+        if (!command.documentInstance)
+            return false;
+        const auto instance = *command.documentInstance;
+        const auto open = [&](SourceDocumentCloseModal::Close close, const std::string &name) {
+            static_cast<void>(modalHost.OpenRoot(
+                std::make_unique<SourceDocumentCloseModal>(context, closeLifetime_, std::move(close), name)));
+            return true;
+        };
+        const auto snapshot = controller.SourceDocuments().Snapshot(instance);
+        if (snapshot.HasValue() && snapshot.Value().Dirty()) {
+            const SourceSaveRequest request{instance, snapshot.Value().Revision(), {}};
+            return open(BindSourceDocumentClose(controller, request), snapshot.Value().Identity().key.source.Value());
+        }
+        const auto &view = controller.ViewModel();
+        const auto canvas = std::ranges::find_if(view.uiCanvasDocuments, [instance](const auto &document) {
+            return document.identity.instance == instance && document.dirty;
+        });
+        if (canvas != view.uiCanvasDocuments.end())
+            return open(BindSourceDocumentClose(controller, canvas->state), canvas->identity.key.source.Value());
+        const auto query = std::ranges::find_if(view.Ai().environmentQueryDocuments, [instance](const auto &entry) {
+            return entry.identity.instance == instance && entry.dirty;
+        });
+        if (query != view.Ai().environmentQueryDocuments.end()) {
+            const EnvironmentQueryDocumentFence fence{instance, query->revision};
+            return open(BindSourceDocumentClose(controller, fence), query->identity.key.source.Value());
+        }
+        const auto blackboard = std::ranges::find_if(view.Ai().blackboardDocuments, [instance](const auto &document) {
+            return document.snapshot.document.instance == instance && document.snapshot.dirty;
+        });
+        if (blackboard != view.Ai().blackboardDocuments.end()) {
+            const auto &schema = blackboard->snapshot;
+            const BlackboardDocumentFence fence{instance, schema.revision};
+            return open(BindSourceDocumentClose(controller, fence), schema.document.key.source.Value());
+        }
+        const auto graph = std::ranges::find_if(view.Ai().decisionGraphDocuments, [instance](const auto &document) {
+            return document.identity.instance == instance && document.dirty;
+        });
+        if (graph == view.Ai().decisionGraphDocuments.end())
+            return false;
+        const DecisionGraphDocumentFence fence{instance, graph->revision};
+        return open(BindSourceDocumentClose(controller, fence), graph->identity.key.source.Value());
+    }
+}  // namespace Horo::Editor::WorkspaceScreenDetail

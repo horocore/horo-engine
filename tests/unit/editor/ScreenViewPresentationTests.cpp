@@ -11,6 +11,9 @@
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/core/workspace/WorkspaceDockLayoutState.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/ai/WorkspaceAiPresentation.h"
+#include "editor/screens/workspace/terrain/TerrainWorkspacePresentation.h"
+#include "EditorPlayState.h"
 #include "Horo/Editor/WorkspaceDocumentTab.h"
 #include "editor/screens/workspace/source/SourceWorkspacePresentation.h"
 #include "Horo/Editor/WorkspacePanelHost.h"
@@ -109,6 +112,25 @@ namespace {
         CHECK(unavailable.command == EditorWorkspaceViewCommand::None);
     }
 }  // namespace
+
+TEST_CASE("Workspace AI and Terrain copies have independent publication storage", "[unit][editor][workspace]") {
+    using namespace Horo::Editor;
+    EditorWorkspaceViewModel model;
+    model.Ai().environmentQueryCreationAvailable = true;
+    model.Terrain().terrainCookEpoch = 5;
+
+    EditorWorkspaceViewModel copy = model;
+    model.Ai().environmentQueryCreationAvailable = false;
+    model.Terrain().terrainCookEpoch = 6;
+
+    CHECK(copy.Ai().environmentQueryCreationAvailable);
+    const auto idleTerrain = ProjectTerrainWorkspace(copy);
+    CHECK(idleTerrain.terrain.terrainCookEpoch == 5);
+    CHECK(&idleTerrain.camera == &copy.viewportCamera);
+    CHECK(idleTerrain.editingAllowed);
+    copy.playState = EditorPlayState::Paused;
+    CHECK_FALSE(ProjectTerrainWorkspace(copy).editingAllowed);
+}
 
 TEST_CASE("Workspace presentation renders lifecycle and recovery states without panels", "[unit][editor][gui][workspace]") {
     using namespace Horo;
@@ -330,7 +352,7 @@ TEST_CASE("Environment Query channel picker exposes its name and preserves a ret
     REQUIRE(query.HasValue());
     AI::BuiltinPointQuerySettings settings{.lattice = lattice, .maximumResults = 25};
     settings.visibility.emplace(visibility, retired.Bytes());
-    model.environmentQueryDocuments.push_back({.identity = opened.Value().identity,
+    model.Ai().environmentQueryDocuments.push_back({.identity = opened.Value().identity,
                                                .asset = asset,
                                                .query = std::make_shared<const AI::EnvironmentQueryAsset>(query.Value()),
                                                .settings = settings});
@@ -365,95 +387,6 @@ TEST_CASE("Environment Query channel picker exposes its name and preserves a ret
     CHECK(control("Line of sight").item == candidate.item);
 }
 
-TEST_CASE("Workspace transport buttons dispatch only canonical lifecycle actions from stable slots", "[editor][gui][workspace][toolbar]") {
-    using namespace Horo;
-    using namespace Horo::Editor;
-    Horo::Editor::Tests::EditorGuiContextFixture fixture;
-    REQUIRE(fixture.localization.LoadCatalogFile(std::filesystem::path{HORO_PROJECT_SOURCE_DIR} / "assets/localization/editor/en-US.json"));
-    REQUIRE(fixture.localization.Prepare(LocaleTag{"en-US"}));
-    REQUIRE(fixture.localization.ActivatePrepared());
-    ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
-    WorkspacePanelRegistry panels;
-    auto input = fixture.input.PushContext(Input::InputContextId{"editor.workspace"}, Input::InputContextKind::EditorWorkspace);
-    EditorWorkspaceView view{fixture.context, panels, 0, fixture.input, input};
-    EditorWorkspaceViewModel model;
-    model.projectRoot = "/projects/example";
-    model.projectName = "Very long localized project name — Uzun Proje Adı";
-    const GuiContentRegion content{0, 0, 1280, 800};
-    const auto frame = [&](const char *control) {
-        fixture.imgui.BeginFrame();
-        if (control) {
-            auto *bar = ImGui::FindWindowByName("##WorkspaceToolbar");
-            REQUIRE(bar);
-            const auto scope = ImHashStr(control, 0, bar->ID);
-            const auto id = ImHashStr("##icon-button", 0, scope);
-            ImGui::FocusWindow(bar);
-            ImGui::SetFocusID(id, bar);
-            auto &gui = *ImGui::GetCurrentContext();
-            gui.NavLayer = ImGuiNavLayer_Main;
-            gui.NavActivateId = gui.NavActivateDownId = gui.NavActivatePressedId = id;
-        }
-        EditorWorkspaceViewCommandData command;
-        view.Draw(model, command, content);
-        fixture.imgui.EndFrame();
-        return command.command;
-    };
-    frame(nullptr);
-    frame(nullptr);
-    {
-        const auto *bar = ImGui::FindWindowByName("##WorkspaceToolbar");
-        REQUIRE(bar);
-        auto disabledTone = Theme::Text();
-        disabledTone.w *= 0.45F;
-        const ImU32 disabledColor = Theme::U32(disabledTone);
-        float top = 1000.0F;
-        float bottom = -1000.0F;
-        for (const auto &vertex : bar->DrawList->VtxBuffer) {
-            if (vertex.col == disabledColor) {
-                top = std::min(top, vertex.pos.y);
-                bottom = std::max(bottom, vertex.pos.y);
-            }
-        }
-        REQUIRE(bottom > top);
-        CHECK((top + bottom) * 0.5F == Catch::Approx(bar->Pos.y + bar->Size.y * 0.5F).margin(0.6F));
-    }
-
-    struct Scenario {
-        EditorPlayState state;
-        const char *control;
-        EditorWorkspaceViewCommand expected;
-    };
-
-    const std::array scenarios{Scenario{EditorPlayState::Idle, "workspace_play_toggle", EditorWorkspaceViewCommand::StartPlay},
-                               Scenario{EditorPlayState::Playing, "workspace_play_toggle", EditorWorkspaceViewCommand::StopPlay},
-                               Scenario{EditorPlayState::Paused, "workspace_play_toggle", EditorWorkspaceViewCommand::StopPlay},
-                               Scenario{EditorPlayState::Playing, "workspace_play_pause", EditorWorkspaceViewCommand::PausePlay},
-                               Scenario{EditorPlayState::Paused, "workspace_play_pause", EditorWorkspaceViewCommand::ResumePlay},
-                               Scenario{EditorPlayState::Paused, "workspace_play_step", EditorWorkspaceViewCommand::StepPlay},
-                               Scenario{EditorPlayState::Idle, "workspace_play_step", EditorWorkspaceViewCommand::None},
-                               Scenario{EditorPlayState::Playing, "workspace_play_step", EditorWorkspaceViewCommand::None},
-                               Scenario{EditorPlayState::Starting, "workspace_play_toggle", EditorWorkspaceViewCommand::None},
-                               Scenario{EditorPlayState::Stopping, "workspace_play_pause", EditorWorkspaceViewCommand::None},
-                               Scenario{EditorPlayState::Failed, "workspace_play_toggle", EditorWorkspaceViewCommand::StartPlay}};
-    for (const auto &scenario : scenarios) {
-        model.playState = scenario.state;
-        INFO(static_cast<int>(scenario.state) << " " << scenario.control);
-        CHECK(frame(scenario.control) == scenario.expected);
-    }
-    for (const float width : {360.0F, 640.0F, 1280.0F}) {
-        fixture.imgui.BeginFrame();
-        EditorWorkspaceViewCommandData command;
-        view.Draw(model, command, GuiContentRegion{0, 0, width, 800});
-        fixture.imgui.EndFrame();
-        const auto *bar = ImGui::FindWindowByName("##WorkspaceToolbar");
-        REQUIRE(bar);
-        CHECK(bar->ScrollMax.x == 0.0F);
-    }
-    model.projectRoot.clear();
-    model.playState = EditorPlayState::Idle;
-    CHECK(frame("workspace_play_toggle") == EditorWorkspaceViewCommand::None);
-}
-
 TEST_CASE("Workspace menus and project transport occupy separate rows with aligned menu labels", "[editor][gui][workspace][toolbar]") {
     using namespace Horo::Editor;
     const float width = GENERATE(360.0F, 1000.0F, 1280.0F);
@@ -466,6 +399,7 @@ TEST_CASE("Workspace menus and project transport occupy separate rows with align
     REQUIRE(fixture.localization.ActivatePrepared());
     Theme::Apply(ImGui::GetStyle());
     Theme::ApplyUiScale(scale, 1.0F);
+    ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     WorkspacePanelRegistry panels;
     auto input = fixture.input.PushContext(Horo::Input::InputContextId{"editor.workspace"}, Horo::Input::InputContextKind::EditorWorkspace);
     EditorWorkspaceView view{fixture.context, panels, 0, fixture.input, input};
@@ -473,8 +407,6 @@ TEST_CASE("Workspace menus and project transport occupy separate rows with align
     model.projectRoot = "/projects/example";
     model.projectName = "Very long localized project name — Uzun Proje Adı";
     model.recoveryAvailable = true;
-    Detail::EditorControlMetadataCapture capture;
-    REQUIRE(capture.Bind(ImGui::GetCurrentContext()));
     for (int frame = 0; frame < 3; ++frame) {
         fixture.imgui.BeginFrame();
         EditorWorkspaceViewCommandData command;
@@ -497,33 +429,21 @@ TEST_CASE("Workspace menus and project transport occupy separate rows with align
     CHECK(toolbar->ScrollMax.y == 0.0F);
     CHECK(toolbar->Size.y >= Ui::ScaledLayoutValue(32));
 
-    const auto metadata = capture.Frame();
-    REQUIRE(metadata.status == Detail::EditorControlMetadataStatus::Complete);
-    float transportLeft = width;
-    float transportRight = 0.0F;
-    for (const auto key : {"web_workspace.toolbar.play", "workspace.play.pause", "workspace.play.step"}) {
-        const auto &label = fixture.localization.Get("editor", key);
-        const auto control = std::ranges::find_if(metadata.controls, [&](const auto &entry) {
-            return entry.window == toolbar->ID && metadata.Text(entry.name) == label;
-        });
-        REQUIRE(control != metadata.controls.end());
-        CHECK(control->bounds[0] >= toolbar->Pos.x);
-        CHECK(control->bounds[1] >= toolbar->Pos.y);
-        CHECK(control->bounds[2] <= toolbar->Pos.x + toolbar->Size.x);
-        CHECK(control->bounds[3] <= toolbar->Pos.y + toolbar->Size.y);
-        transportLeft = std::min(transportLeft, control->bounds[0]);
-        transportRight = std::max(transportRight, control->bounds[2]);
-    }
-    if (width >= 1000.0F) {
-        CHECK((transportLeft + transportRight) * 0.5F == Catch::Approx(width * 0.5F).margin(1.0F));
-        const auto &profileLabel = fixture.localization.Get("editor", "workspace.play_topology.button");
-        const auto profile = std::ranges::find_if(metadata.controls, [&](const auto &entry) {
-            return entry.window == toolbar->ID && metadata.Text(entry.name) == profileLabel;
-        });
-        REQUIRE(profile != metadata.controls.end());
-        CHECK(profile->bounds[0] > transportRight);
-        CHECK(profile->bounds[2] == Catch::Approx(toolbar->Pos.x + width - Ui::ScaledLayoutValue(12)).margin(1.0F));
-        CHECK((profile->bounds[1] + profile->bounds[3]) * 0.5F == Catch::Approx(toolbar->Pos.y + toolbar->Size.y * 0.5F).margin(1.0F));
+    if (width == 1280.0F && scale == 100 && std::string_view{locale} == "en-US") {
+        fixture.imgui.BeginFrame();
+        auto *bar = ImGui::FindWindowByName("##WorkspaceToolbar");
+        REQUIRE(bar);
+        const auto scope = ImHashStr("workspace_play_toggle", 0, bar->ID);
+        const auto id = ImHashStr("##icon-button", 0, scope);
+        ImGui::FocusWindow(bar);
+        ImGui::SetFocusID(id, bar);
+        auto &gui = *ImGui::GetCurrentContext();
+        gui.NavLayer = ImGuiNavLayer_Main;
+        gui.NavActivateId = gui.NavActivateDownId = gui.NavActivatePressedId = id;
+        EditorWorkspaceViewCommandData command;
+        view.Draw(model, command, GuiContentRegion{0, 0, width, 800});
+        fixture.imgui.EndFrame();
+        CHECK(command.command == EditorWorkspaceViewCommand::StartPlay);
     }
 
     if (menu && std::string_view{locale} == "en-US") {

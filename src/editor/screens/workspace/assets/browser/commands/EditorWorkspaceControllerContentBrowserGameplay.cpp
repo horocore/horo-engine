@@ -11,6 +11,7 @@
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/gameplay/EditorPlaySessionController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/ai/WorkspaceAiPresentation.h"
 #include "editor/screens/workspace/assets/browser/EditorWorkspaceControllerContentBrowserInternal.h"
 #include "editor/screens/workspace/gameplay/GameplayBehaviorRequestValidation.h"
 
@@ -366,10 +367,10 @@ namespace Horo::Editor {
         m_nativeGameplayReloadQuarantined = true;
         m_nativeGameplayReloadPending = false;
         m_pendingGameplayRegistry.reset();
-        m_viewModel->decisionProviderMetadata.reset();
-        m_viewModel->decisionTaskChoices.clear();
-        m_viewModel->behaviorTreeTaskChoices.clear();
-        m_viewModel->decisionTaskPaletteChoices.clear();
+        m_viewModel->Ai().decisionProviderMetadata.reset();
+        m_viewModel->Ai().decisionTaskChoices.clear();
+        m_viewModel->Ai().behaviorTreeTaskChoices.clear();
+        m_viewModel->Ai().decisionTaskPaletteChoices.clear();
         if (m_playSession->State() == EditorPlaySessionState::Reloading)
             m_playSession->DegradeAfterReload(std::move(error));
     }

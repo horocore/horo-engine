@@ -6,7 +6,7 @@ target_compile_features(HoroEditorProjectGameplayRegistryInternal PUBLIC cxx_std
 target_link_libraries(HoroEditorProjectGameplayRegistryInternal
     PUBLIC HoroEngine::GameplayAuthoringModel HoroEngine::GameplayRuntime HoroEngine::GameplayModuleHost
         HoroEngine::GameplayLua HoroEngine::NetworkApi
-    PRIVATE HoroEngine::AI HoroEngine::AssetSourcePublication HoroEngine::ProjectSettings
+    PRIVATE HoroEngine::AI HoroEngine::AssetSourcePublication HoroEngine::ProjectNetworkSettings
         HoroEngine::SaveApi nlohmann_json::nlohmann_json)
 
 set(_horo_gameplay_registry_headers "${CMAKE_CURRENT_BINARY_DIR}/internal/editor-gameplay-registry")

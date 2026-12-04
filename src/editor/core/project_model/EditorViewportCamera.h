@@ -5,7 +5,6 @@
  * @brief Backend-neutral editor viewport camera contract owned by the editor model layer.
  */
 
-#include "EditorViewportAxisView.h"
 #include "Horo/Math/SceneMath.h"
 #include "Horo/Runtime/Scene/CameraProjection.h"
 

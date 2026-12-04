@@ -12,6 +12,7 @@ configure_file("${HORO_ENGINE_SOURCE_DIR}/tests/cmake/gameplay_module_input_mani
     "${source_dir}/CMakeLists.txt" COPYONLY)
 file(WRITE "${source_dir}/Primary.cpp" "int primary_fixture;\n")
 file(WRITE "${source_dir}/Secondary.cpp" "int secondary_fixture;\n")
+file(WRITE "${source_dir}/Linked.cpp" "int linked_fixture;\n")
 
 execute_process(
     COMMAND "${CMAKE_COMMAND}" -S "${source_dir}" -B "${build_dir}" -G Ninja
@@ -41,4 +42,24 @@ foreach(target Primary Secondary)
         message(FATAL_ERROR "${target} lost its generated descriptor/revision/fingerprint recipe")
     endif()
 endforeach()
+
+if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.27")
+    execute_process(
+        COMMAND "${CMAKE_COMMAND}" --build "${build_dir}" --target
+            Primary_generated_behavior_bundle.cpp Secondary_generated_behavior_bundle.cpp
+        RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
+    if(NOT result EQUAL 0)
+        message(FATAL_ERROR "Gameplay generation failed: ${output}\n${errors}")
+    endif()
+    file(READ "${build_dir}/linked-artifact.txt" linked_artifact)
+    if(EXISTS "${linked_artifact}")
+        message(FATAL_ERROR "Gameplay code generation built a library used only by the module")
+    endif()
+    foreach(target Primary Secondary)
+        if(NOT EXISTS "${build_dir}/${target}_generated_behavior_bundle.cpp" OR
+           NOT EXISTS "${build_dir}/${target}_generated_behavior_bundle.revision")
+            message(FATAL_ERROR "${target} did not generate both declared outputs")
+        endif()
+    endforeach()
+endif()
 message(STATUS "Two-module configure qualified fresh distinct manifests, descriptors and fingerprints")

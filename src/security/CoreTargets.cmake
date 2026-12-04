@@ -1,8 +1,4 @@
-# Data-only detached envelope ownership; importing it never links verification or crypto providers.
-add_library(HoroSecurityEnvelope INTERFACE)
-add_library(HoroEngine::SecurityEnvelope ALIAS HoroSecurityEnvelope)
-target_compile_features(HoroSecurityEnvelope INTERFACE cxx_std_20)
-target_link_libraries(HoroSecurityEnvelope INTERFACE HoroEngine::Foundation)
+include("${CMAKE_CURRENT_LIST_DIR}/EnvelopeTargets.cmake")
 
 add_library(HoroAgentPolicy STATIC security/AgentPolicy.cpp)
 add_library(HoroEngine::AgentPolicy ALIAS HoroAgentPolicy)

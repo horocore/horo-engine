@@ -400,11 +400,12 @@ HoroEngine::ExtensionApi
 HoroEngine::ExtensionHost
 ```
 
-`HoroEngine::Application` owns project version/compatibility plus the
-backend-neutral migration registry, planner, typed pipeline, deterministic
-inventory and verified dry-run executor. `HoroEngine::ProjectMigrations` depends
-on Application and owns only build-generated core definition composition;
-Application never depends back on that concrete catalog target. The PRJ-001A
+`HoroEngine::ProjectCompatibility` owns compatibility decisions and project
+source documents using the canonical `HoroEngine::ProjectVersion` model.
+`HoroEngine::ProjectMigrationCore` builds on those contracts with the
+backend-neutral registry, planner, typed pipeline and verified dry-run executor.
+`HoroEngine::ProjectMigrations` composes the build-generated product catalog
+and project transaction on top of that core. The PRJ-001A
 platform baseline owns native durability and lock handles; EditorServices owns
 the shared project-mutation coordinator and MIG-001C journaled transaction
 service. EditorServices also owns the GUI-neutral MIG-001D `ProjectOpenService`;
@@ -938,8 +939,9 @@ or repository-wide source roots through this edge. Runtime UI retains ownership
 of the authored document schema and its canonical source/cooked codecs.
 
 Runtime UI style asset preparation uses the named `HoroUiStyleWorkspaceApplication`
-bridge. It may depend on `HoroRuntimeUi` and generic `HoroAssets`; it does not add
-Runtime dependencies to generic `HoroApplication`. The bridge has no Editor, GUI,
+bridge. It uses `HoroRuntimeUiCore` for the style contract, `HoroAssetCore` for
+generic cook and load operations, and `HoroAssetCatalog` privately for source
+capture. The bridge has no Editor, GUI,
 ImGui, native renderer or backend-selection authority. Runtime UI owns the style
 source/cooked schema, core property provider, semantic validation and resource
 fingerprint. Assets owns source/sidecar capture, strategy catalogs, cache keys,

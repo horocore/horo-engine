@@ -5,6 +5,7 @@
 #include "editor/core/project_model/SceneObjectPresentation.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "Horo/Editor/SceneTransactionContext.h"
 #include "editor/screens/workspace/panels/inspector/InspectorPanel.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -52,7 +53,7 @@ namespace {
         view.objects = {{.id = {7}, .name = "Navigation"}};
         view.primarySelection = SceneObjectId{7};
         view.selectedObjects = {{7}};
-        view.physicsContext.canEdit = true;
+        view.PhysicsContext().canEdit = true;
         auto &components = view.objects.front().components;
         components.navigationAgent = Runtime::NavigationAgentComponent{};
         components.navigationSurface = Runtime::NavigationSurfaceComponent{};
@@ -101,7 +102,7 @@ TEST_CASE("Navigation Inspector shared controls render portable shapes and unsup
         width = 180;
     }
     SECTION("disabled owner") {
-        view.physicsContext.canEdit = false;
+        view.PhysicsContext().canEdit = false;
     }
     SECTION("locked object") {
         view.objects.front().effectivelyLocked = true;

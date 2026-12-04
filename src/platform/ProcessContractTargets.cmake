@@ -1,0 +1,4 @@
+add_library(HoroPlatformProcessContract INTERFACE)
+add_library(HoroEngine::PlatformProcessContract ALIAS HoroPlatformProcessContract)
+target_compile_features(HoroPlatformProcessContract INTERFACE cxx_std_20)
+target_link_libraries(HoroPlatformProcessContract INTERFACE HoroEngine::Foundation)

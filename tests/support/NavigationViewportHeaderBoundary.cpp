@@ -2,6 +2,11 @@
 #include "Horo/Editor/NavigationViewportAccess.h"
 #include "Horo/Editor/NavigationViewportGeometry.h"
 
+#include <type_traits>
+
+static_assert(sizeof(Horo::Editor::NavigationOverlayFilter) > 0);
+static_assert(std::is_copy_constructible_v<Horo::Editor::NavigationViewportAccess>);
+
 namespace Horo::Runtime {
     struct UiCanvasComponent;
 }

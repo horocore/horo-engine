@@ -2,11 +2,9 @@
 
 /** @file EditorWorkspaceHostServices.h @brief Private inert value groups for the workspace composition root. */
 
+#include "EditorWorkspaceHostPorts.h"
 #include "Horo/Assets/AssetId.h"
-#include "Horo/Foundation/Result.h"
 
-#include <filesystem>
-#include <functional>
 #include <memory>
 
 namespace Horo {
@@ -34,18 +32,11 @@ namespace Horo::PCG {
 }
 
 namespace Horo::Editor {
-    struct DiagnosticSourceRequest;
     class PartitionedWorldWorkspace;
     struct PCGEditorCatalog;
     struct PCGPreviewInputs;
-    struct SourceOpenResult;
     struct WorldStreamingPreviewRuntimePolicy;
     class WorldStreamingPreviewHost;
-
-    /** @brief Host presentation adapter for one already-validated source-open result. */
-    using SourceOpenNavigator = std::function<bool(const SourceOpenResult &)>;
-    /** @brief Platform navigation capability for one validated diagnostic source location. */
-    using DiagnosticSourceNavigator = std::function<bool(const DiagnosticSourceRequest &)>;
 
     /** @brief Explicit procedural source catalog, optional migrator and detached preview inputs. */
     struct EditorWorkspaceProceduralServices {
@@ -59,7 +50,7 @@ namespace Horo::Editor {
         Assets::AssetRegistry *mutableAssetRegistry{};
         std::shared_ptr<const Assets::IAssetRegistrySource> source;
         const Assets::AssetImporterCatalogSnapshot *importerCatalog{};
-        std::function<Result<std::shared_ptr<const Assets::AssetImporterCatalogSnapshot>>(const std::filesystem::path &)> acquireImporters;
+        AssetImporterCatalogAcquisition acquireImporters;
     };
 
     /** @brief One document incarnation and its explicit canonical world/source and preview owners. */

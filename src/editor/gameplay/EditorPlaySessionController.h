@@ -14,6 +14,8 @@
 #include "Horo/Foundation/Configuration.h"
 #include "Horo/Gameplay/BehaviorRuntimeRestore.h"
 #include "Horo/Gameplay/ComponentRegistry.h"
+#include "Horo/Runtime/RuntimeDispatchEvidence.h"
+#include "Horo/Runtime/Scene/RuntimeSceneView.h"
 #include "editor/document/RuntimeSceneConversion.h"
 
 #include <array>

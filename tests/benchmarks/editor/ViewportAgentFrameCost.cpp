@@ -62,7 +62,7 @@ TEST_CASE("Measure disabled viewport agent panel cost", "[.][viewport-agent-fram
     EditorWorkspaceViewModel viewModel;
     viewModel.objects.resize(4'096);
     EditorWorkspaceViewCommandData command;
-    Horo::Editor::Tests::ViewportRenderSupport::FakeViewportRenderer renderer;
+    Horo::Editor::Tests::ViewportRenderSupport::FakeViewportSurface renderer;
     ViewportPanel panel;
     PanelContext panelContext{.dataBus = editorEvents, .viewportRenderer = &renderer};
     panel.OnAttach(panelContext);

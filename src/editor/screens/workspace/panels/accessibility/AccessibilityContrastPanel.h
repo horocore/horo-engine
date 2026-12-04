@@ -6,7 +6,7 @@
 #include "Horo/Editor/IWorkspacePanel.h"
 
 namespace Horo::Editor {
-    class IEditorViewportRenderer;
+    class IEditorViewportSurface;
 
     /** @brief Persistent developer tool for composed sRGB drafts and explicit token/native style pair inspection. */
     class AccessibilityContrastPanel final : public IWorkspacePanel {
@@ -39,7 +39,7 @@ namespace Horo::Editor {
     private:
         class ViewportColorPreview final : public IAccessibilityColorPreview {
         public:
-            IEditorViewportRenderer *viewport{};
+            IEditorViewportSurface *viewport{};
             [[nodiscard]] Result<void> Request(const std::optional<Accessibility::ColorblindSettings> &settings) override;
         };
 

@@ -1,3 +1,3 @@
 horo_add_isolated_sources(runtime/save/ApiTargets.cmake runtime/save/ProjectionTargets.cmake)
-horo_verify_isolated_links(HoroSaveManagerProjection HoroSaveCatalog HoroSaveApi HoroFoundation)
+horo_verify_isolated_links(HoroSaveManagerProjection HoroSaveCatalog HoroSaveApi HoroSaveSceneContracts HoroFoundation)
 horo_add_isolated_tests(cmake/HoroSaveManagerProjectionTests.cmake)

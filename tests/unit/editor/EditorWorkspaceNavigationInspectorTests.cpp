@@ -12,6 +12,8 @@
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "Horo/Editor/SceneTransactionContext.h"
+#include "editor/core/prefab/hierarchy/PrefabHierarchyTarget.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/prefab/hierarchy/PrefabHierarchySources.h"
 
@@ -107,7 +109,7 @@ namespace {
         /** @brief Capture a gesture with actual owner, selection, source and descriptor publications. */
         NavigationInspectorRequest Request(std::vector<NavigationInspectorEdit> edits) const {
             const auto &view = controller->ViewModel();
-            return {view.physicsContext, view.selectionRevision, view.selectedObjects, view.prefabSelection,
+            return {view.PhysicsContext(), view.selectionRevision, view.selectedObjects, view.PrefabSelection(),
                     view.prefabHierarchy, view.navigationDefinitions, std::move(edits)};
         }
 

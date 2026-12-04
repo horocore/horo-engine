@@ -1,7 +1,7 @@
 #include "Horo/Runtime/Ui/UiRenderGeometry.h"
 
 #include "Horo/Runtime/Ui/UiErrors.h"
-#include "Horo/Runtime/Ui/UiVisualAccessibility.h"
+#include "Horo/Runtime/Ui/UiVisualIndicators.h"
 #include "UiCpuWorkProbe.h"
 #include "UiRenderGeometryInternal.h"
 

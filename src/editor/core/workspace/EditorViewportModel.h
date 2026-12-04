@@ -13,11 +13,14 @@
 #include "EditorViewportNavigationTypes.h"
 #include "EditorViewportRevision.h"
 
+#include <cstdint>
 #include <optional>
 #include <span>
 #include <vector>
 
 namespace Horo::Editor {
+    enum class EditorViewportAxisView : std::uint8_t;
+
     /** @brief Reason the authoritative viewport state changed. */
     enum class ViewportChangeKind : std::uint8_t {
         CameraMoved,

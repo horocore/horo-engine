@@ -9,7 +9,9 @@
 #include "Horo/Foundation/JobSystem.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/ai/blackboard/EditorWorkspaceBlackboardState.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/ai/WorkspaceAiPresentation.h"
 
 #include <algorithm>
 #include <chrono>
@@ -105,10 +107,10 @@ namespace Horo::Editor {
     /** @copydoc EditorWorkspaceController::ResolveBlackboardRecovery */
     Result<void> EditorWorkspaceController::ResolveBlackboardRecovery(BlackboardSchemaDocument &document,
                                                                       const BlackboardWorkspaceRequest &request) {
-        const auto tab = std::ranges::find_if(m_viewModel->blackboardDocuments, [&](const auto &view) {
+        const auto tab = std::ranges::find_if(m_viewModel->Ai().blackboardDocuments, [&](const auto &view) {
             return view.snapshot.document == document.Identity();
         });
-        if (tab == m_viewModel->blackboardDocuments.end() || !request.recovery || tab->recovery != request.recovery ||
+        if (tab == m_viewModel->Ai().blackboardDocuments.end() || !request.recovery || tab->recovery != request.recovery ||
             HasPendingBlackboardReferenceEdit(document.Identity().instance) || !m_mutations || !m_durableFiles)
             return Result<void>::Failure(MakeError(BlackboardDocumentErrors::StaleRevision));
         JoinAiDocumentRecovery(document.Identity().instance);
@@ -128,7 +130,7 @@ namespace Horo::Editor {
         const auto registry = m_mutableAssetRegistry ? m_mutableAssetRegistry->Snapshot() : m_assetRegistry;
         const auto restored = RestoreBlackboardCheckpoint(document, request.fence.revision, registry, record);
         if (restored.HasValue())
-            m_blackboardRecovery.at(document.Identity().instance).acceptedRecovery = std::move(tab->recovery);
+            m_blackboardAuthoring->recovery.at(document.Identity().instance).acceptedRecovery = std::move(tab->recovery);
         return restored;
     }
 
@@ -136,8 +138,8 @@ namespace Horo::Editor {
     Result<void> EditorWorkspaceController::ClearBlackboardRecovery(const BlackboardSchemaDocumentSnapshot &snapshot) {
         const auto instance = snapshot.document.instance;
         JoinAiDocumentRecovery(instance);
-        const auto found = m_blackboardRecovery.find(instance);
-        if (found == m_blackboardRecovery.end() || (!found->second.recoveryAttempted && !found->second.acceptedRecovery))
+        const auto found = m_blackboardAuthoring->recovery.find(instance);
+        if (found == m_blackboardAuthoring->recovery.end() || (!found->second.recoveryAttempted && !found->second.acceptedRecovery))
             return Result<void>::Success();
         auto &draft = found->second;
         DocumentRecoveryService recovery(ProjectRoot(), *m_mutations, *m_durableFiles);
@@ -157,11 +159,11 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::CheckpointBlackboard */
     void EditorWorkspaceController::CheckpointBlackboard(DocumentInstanceId instance, bool synchronous) {
-        const auto tab = std::ranges::find_if(m_viewModel->blackboardDocuments, [instance](const auto &view) {
+        const auto tab = std::ranges::find_if(m_viewModel->Ai().blackboardDocuments, [instance](const auto &view) {
             return view.snapshot.document.instance == instance;
         });
-        const auto found = m_blackboardRecovery.find(instance);
-        if (tab == m_viewModel->blackboardDocuments.end() || found == m_blackboardRecovery.end() || !tab->snapshot.dirty ||
+        const auto found = m_blackboardAuthoring->recovery.find(instance);
+        if (tab == m_viewModel->Ai().blackboardDocuments.end() || found == m_blackboardAuthoring->recovery.end() || !tab->snapshot.dirty ||
             !tab->snapshot.sourceDigest || tab->recovery || found->second.recoveryRevision >= tab->snapshot.revision ||
             HasPendingBlackboardReferenceEdit(instance))
             return;
@@ -194,7 +196,7 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::FlushBlackboardRecovery */
     void EditorWorkspaceController::FlushBlackboardRecovery() {
-        for (const auto &tab : m_viewModel->blackboardDocuments) {
+        for (const auto &tab : m_viewModel->Ai().blackboardDocuments) {
             if (tab.snapshot.dirty)
                 CheckpointBlackboard(tab.snapshot.document.instance, true);
             else if (const auto cleared = ClearBlackboardRecovery(tab.snapshot); cleared.HasError())

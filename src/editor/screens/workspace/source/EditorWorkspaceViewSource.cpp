@@ -5,6 +5,7 @@
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/source_editor/SourceEditorSession.h"
 
+#include <memory>
 #include <utility>
 #include <variant>
 
@@ -26,29 +27,9 @@ namespace Horo::Editor {
                 output.sourceInteraction = std::move(request);
             }
 
-            void operator()(SourceLanguageIntent request) const {
-                output.command = EditorWorkspaceViewCommand::RequestSourceLanguage;
-                output.sourceLanguageIntent = std::move(request);
-            }
-
-            void operator()(SourceCompletionIntent request) const {
-                output.command = EditorWorkspaceViewCommand::ApplySourceCompletion;
-                output.sourceCompletionIntent = std::move(request);
-            }
-
-            void operator()(SourceReferenceIntent request) const {
-                output.command = EditorWorkspaceViewCommand::OpenSourceReference;
-                output.sourceReferenceIntent = std::move(request);
-            }
-
-            void operator()(SourceSymbolIntent request) const {
-                output.command = EditorWorkspaceViewCommand::SelectSourceSymbol;
-                output.sourceSymbolIntent = std::move(request);
-            }
-
-            void operator()(SourceCodeActionIntent request) const {
-                output.command = EditorWorkspaceViewCommand::ReviewSourceCodeAction;
-                output.sourceCodeActionIntent = std::move(request);
+            void operator()(SourceLanguageAction action) const {
+                output.sourceLanguage = std::make_shared<const SourceLanguageAction>(std::move(action));
+                output.command = EditorWorkspaceViewCommand::SourceLanguage;
             }
         };
     }  // namespace

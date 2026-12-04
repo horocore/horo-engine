@@ -6,7 +6,7 @@ target_link_libraries(HoroSceneSourceModel INTERFACE
         HoroEngine::PrefabOverrideModel
         HoroEngine::Foundation
         HoroEngine::GameplayAuthoringModel
-        HoroEngine::AnimationApi
+        HoroEngine::AnimationSceneModel
         HoroEngine::AISceneModel
         HoroEngine::Prefab
         HoroEngine::SceneAuthoring

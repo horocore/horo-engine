@@ -24,6 +24,9 @@ serialization boundaries, and runtime references.
 `HoroEngine::RuntimeSceneDefinition` owns the detached immutable definition,
 its validation and the built-in component schema. Codecs can link this target
 without entity storage, frame scheduling, render data or save infrastructure.
+The definition and authored Scene source link `HoroEngine::AnimationSceneModel`
+for typed animation values and their validation. Animation asset evaluation and
+runtime activation are composed separately.
 `HoroEngine::RuntimeSceneCore` owns entity storage, structural commands and
 borrowed scene views. It exposes the definition headers through its dependency
 on the definition target. Consumers such as audio extraction
@@ -32,8 +35,11 @@ Camera resolution and light extraction also use Core for scene reads.
 `HoroEngine::RuntimeSceneService` owns queued activation, aggregate publication,
 retirement, and ordinary or activated child instances. Callers that construct
 `RuntimeSceneService` or open Scene instances link this target. It uses the
-synchronous restore publication contract from SaveApi, so an attached restore
-owner can still commit all prepared roots together.
+synchronous restore publication contract from `HoroEngine::SaveSceneContracts`,
+so an attached restore owner can still commit all prepared roots together.
+Core uses the durable identities and participant contracts from the same
+target. Consumers of canonical archive metadata and reference encodings link
+`HoroEngine::SaveCanonicalData` directly or through `HoroEngine::Runtime`.
 `HoroEngine::RuntimeScene` owns the saved-scene baseline and content adapters and
 continues to expose the service, Core, and their existing headers. Persistence
 compositions and callers of the archive adapters link it explicitly.
@@ -59,8 +65,10 @@ components link `HoroEngine::SceneComponentValues` and include
 directly. `HoroSceneAuthoring` exposes the aggregate and owns Navigation scene
 component validation. The Scene source
 model uses `HoroSceneAuthoring` to decode authored values independently of
-`HoroRuntimeScene`. Consumers of navmesh data, baking and backend contracts
-link `HoroNavigationApi` explicitly. Scene canvas references use
+`HoroRuntimeScene`. `HoroNavigationSceneModel` supplies types and validation
+used by Scene components. Consumers of Navigation definition files link
+`HoroNavigationAuthoringModel`. Consumers of navmesh data, baking and backend
+contracts link `HoroNavigationApi` explicitly. Scene canvas references use
 `HoroUiSceneContracts` for the stable IDs and canonical text codec shared with
 Runtime UI. `HoroSceneAuthoring`
 and `HoroRuntimeScene` expose that contract to scene consumers. Consumers that
@@ -138,6 +146,21 @@ revisions. A caller must also have a current view to access storage.
 This C++ value-layout change requires the paired native gameplay boundary22 /
 `gameplay-sdk22` fingerprint. Rebuild hosts, native modules and consumers together;
 the canonical module loader rejects SDK21 before activation.
+
+`HoroEngine::RuntimeSceneCore` exposes the read contract through
+`RuntimeSceneView.h`, including borrowed entity, asset and baseline evidence.
+Code that reads a component payload includes `RuntimeSceneDefinition.h` at
+the point of use. Scene owners and structural command producers use
+`RuntimeScene.h`, which also provides the read declarations for existing
+callers. Runtime asset pins use `AssetPayloadLease.h` from
+`HoroEngine::AssetRuntime`. The mutable cache stays in `AssetPayloadCache.h`.
+
+Host integrations implement activation through `SceneActivationParticipant.h`
+and group or baseline transactions through `SceneStructuralParticipant.h`.
+These headers expose the existing participant and candidate contracts without
+the Scene writer, command buffer, or service. The owning target and virtual
+contract versions stay the same. Include `RuntimeSceneDefinition.h` separately
+when a participant needs to inspect authored component data.
 
 Entity generations start at one. Destroyed slots are reused in deterministic
 LIFO order after incrementing the generation. A slot at the configured maximum

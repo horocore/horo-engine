@@ -17,6 +17,9 @@
 #include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
 #include "editor/gameplay/EditorPlaySessionController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "EditorPlayState.h"
+#include "editor/project_model/EditorTransformTool.h"
+#include "editor/screens/workspace/assets/AssetSceneDropFence.h"
 
 #include <algorithm>
 #include <array>
@@ -659,6 +662,11 @@ namespace Horo::Editor {
         return play;
     }
 
+    /** @copydoc EditorWorkspaceController::ReadAuthoredRuntimeScene */
+    std::optional<Runtime::RuntimeSceneView> EditorWorkspaceController::ReadAuthoredRuntimeScene() const noexcept {
+        return m_runtimeScene.ActiveScene();
+    }
+
     namespace {
         /** @brief Admits the receipt only for the source that produced the current Play geometry. */
         bool MatchesAgentReferenceSource(const AgentSceneReferenceRequest &request, const bool mountedWorld,
@@ -995,7 +1003,7 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::InspectLocalTransforms */
     Result<TransformInspectionPage> EditorWorkspaceController::InspectLocalTransforms(const ObjectInspectionRequest &request) const {
-        const auto active = m_runtimeScene.ActiveScene();
+        const auto active = ReadAuthoredRuntimeScene();
         const bool current = active && active->DefinitionRevision().value == SceneState().document.State().value;
         return ReadInspectionPage<TransformInspectionPage>(InspectSceneRevision(), request, m_viewModel->objects,
                                                            [&active, current](const SceneObject &object) {
@@ -1016,7 +1024,7 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::InspectWorldBounds */
     Result<BoundsInspectionPage> EditorWorkspaceController::InspectWorldBounds(const ObjectInspectionRequest &request) const {
-        const auto active = m_runtimeScene.ActiveScene();
+        const auto active = ReadAuthoredRuntimeScene();
         const bool current = active && HasCurrentInspectionGeometry(*active);
         return ReadInspectionPage<BoundsInspectionPage>(InspectSceneRevision(), request, m_viewModel->objects,
                                                         [this, &active, current](const SceneObject &object) {
@@ -1036,7 +1044,7 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::InspectGeometry */
     Result<GeometryInspectionPage> EditorWorkspaceController::InspectGeometry(const ObjectInspectionRequest &request) const {
-        const auto active = m_runtimeScene.ActiveScene();
+        const auto active = ReadAuthoredRuntimeScene();
         const bool current = active && HasCurrentInspectionGeometry(*active);
         return ReadInspectionPage<GeometryInspectionPage>(InspectSceneRevision(), request, m_viewModel->objects,
                                                           [this, current](const SceneObject &object) {
@@ -1047,7 +1055,7 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::InspectDistances */
     Result<DistanceInspectionPage> EditorWorkspaceController::InspectDistances(const ObjectInspectionRequest &request) const {
-        const auto active = m_runtimeScene.ActiveScene();
+        const auto active = ReadAuthoredRuntimeScene();
         const bool current = active && HasCurrentInspectionGeometry(*active);
         std::optional<DistanceSample> reference;
         return ReadInspectionPage<DistanceInspectionPage>(InspectSceneRevision(), request, m_viewModel->objects,
@@ -1077,7 +1085,7 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::InspectGridOffsets */
     Result<GridInspectionPage> EditorWorkspaceController::InspectGridOffsets(const ObjectInspectionRequest &request) const {
-        const auto active = m_runtimeScene.ActiveScene();
+        const auto active = ReadAuthoredRuntimeScene();
         const bool current = active && active->DefinitionRevision().value == SceneState().document.State().value;
         return ReadInspectionPage<GridInspectionPage>(InspectSceneRevision(), request, m_viewModel->objects,
                                                       [&active, step = request.gridStep, current](const SceneObject &object) {
@@ -1100,7 +1108,7 @@ namespace Horo::Editor {
         const auto ray = NormalizeSurfaceRay(request.surfaceRay);
         if (!ray)
             return Result<SurfaceInspectionPage>::Failure(MakeError(InspectionInvalidPage));
-        const auto active = m_runtimeScene.ActiveScene();
+        const auto active = ReadAuthoredRuntimeScene();
         const bool current = active && HasCurrentInspectionGeometry(*active);
         std::size_t remainingTriangles = MaximumPageTriangles;
         return ReadInspectionPage<SurfaceInspectionPage>(InspectSceneRevision(), request, m_viewModel->objects,
@@ -1151,7 +1159,7 @@ namespace Horo::Editor {
         const auto bodies = ResolvePenetrationBodies(m_viewModel->objects, request);
         if (bodies.HasError())
             return Output::Failure(bodies.ErrorValue());
-        const auto active = m_runtimeScene.ActiveScene();
+        const auto active = ReadAuthoredRuntimeScene();
         if (!m_inspectionPhysics || !m_inspectionPhysics->capture || !active ||
             active->DefinitionRevision().value != SceneState().document.State().value)
             return Output::Failure(MakeError(InspectionUnavailable));
@@ -1167,7 +1175,7 @@ namespace Horo::Editor {
         using Output = Result<VisualInspectionPage>;
         if (request.offset != 0 || request.limit != ObjectInspectionRequest::MaximumObjects || !ValidViewportRegion(request.viewportRegion))
             return Output::Failure(MakeError(InspectionInvalidPage));
-        const auto active = m_runtimeScene.ActiveScene();
+        const auto active = ReadAuthoredRuntimeScene();
         if (!active || !HasCurrentInspectionGeometry(*active))
             return Output::Failure(MakeError(InspectionGeometryUnavailable));
         const auto &region = *request.viewportRegion;
@@ -1207,7 +1215,7 @@ namespace Horo::Editor {
             m_viewModel->playState != EditorPlayState::Idle)
             return Output::Failure(MakeError(InspectionUnavailable));
         const InspectionSceneRevision scene{SceneState().document.ReplacementEpoch(), SceneState().document.Revision().value};
-        if (m_viewModel->assetDropFence.replacementEpoch != scene.epoch || m_viewModel->documentRevision.value != scene.revision)
+        if (m_viewModel->AssetDropFence().replacementEpoch != scene.epoch || m_viewModel->documentRevision.value != scene.revision)
             return Output::Failure(MakeError(InspectionUnavailable));
         return Output::Success(scene);
     }
@@ -1269,10 +1277,10 @@ namespace Horo::Editor {
         ReconcileAudioPreview();
         const SceneDocumentSnapshot documentSnapshot = SceneState().document.Snapshot();
         if (m_viewModel->documentRevision != documentSnapshot.revision ||
-            m_viewModel->assetDropFence.replacementEpoch != SceneState().document.ReplacementEpoch())
+            m_viewModel->AssetDropFence().replacementEpoch != SceneState().document.ReplacementEpoch())
             InvalidateAgentSceneSelection();
         m_viewModel->documentRevision = documentSnapshot.revision;
-        m_viewModel->assetDropFence = {m_workspaceSession, documentSnapshot.revision, SceneState().document.ReplacementEpoch()};
+        m_viewModel->AssetDropFence() = {m_workspaceSession, documentSnapshot.revision, SceneState().document.ReplacementEpoch()};
         m_viewModel->navigationScenePath =
             m_defaultScenePath ? m_defaultScenePath->lexically_relative(ProjectRoot()) : std::filesystem::path{};
         RefreshPhysicsInspectorPort();
@@ -1364,7 +1372,7 @@ namespace Horo::Editor {
         if (std::optional<Error> operationError = m_runtimeScene.TakeOperationError())
             LOG_ERROR("editor.runtime_scene", "Runtime scene operation failed: %s", operationError->message.c_str());
 
-        const std::optional<Runtime::RuntimeSceneView> active = m_runtimeScene.ActiveScene();
+        const std::optional<Runtime::RuntimeSceneView> active = ReadAuthoredRuntimeScene();
         if (!active || (!m_cameraPreview && active->DefinitionRevision() == m_activeRuntimeRevision))
             return Result<void>::Success();
 

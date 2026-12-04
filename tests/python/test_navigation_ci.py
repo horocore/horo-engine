@@ -125,20 +125,25 @@ def test_runtime_qualification_omitted_profiles_admit_exact_provider_combination
 
 def test_runtime_qualification_omitted_profiles_are_built_and_executed_in_ci() -> None:
     profiles = {
-        "ci-navigation-physics-null": ("Physics", "navigation_physics_null_build"),
-        "ci-navigation-providers-null": ("both native providers", "navigation_providers_null_build"),
+        "ci-navigation-physics-null": ("Physics", "navigation_physics_null"),
+        "ci-navigation-providers-null": ("both native providers", "navigation_providers_null"),
     }
-    for name, (label, build_id) in profiles.items():
+    for name, (label, step_prefix) in profiles.items():
         steps = {}
         for phase in ("Configure", "Build", "Test"):
             title = f"{phase} navigation qualification without {label}"
             match = re.search(rf"      - name: {re.escape(title)}\n(.*?)(?=\n      - name:|\Z)", WORKFLOW, re.S)
             assert match is not None
             steps[phase] = match
-            assert "runner.os == 'Linux'" in match.group(1)
+        configure_id = f"{step_prefix}_configure"
+        build_id = f"{step_prefix}_build"
+        assert "runner.os == 'Linux'" in steps["Configure"].group(1)
+        assert f"id: {configure_id}" in steps["Configure"].group(1)
         assert f"run: cmake --preset {name}" in steps["Configure"].group(1)
         assert f"id: {build_id}" in steps["Build"].group(1)
+        assert f"steps.{configure_id}.outcome == 'success'" in steps["Build"].group(1)
         assert f"run: cmake --build --preset {name}" in steps["Build"].group(1)
+        assert "runner.os == 'Linux'" in steps["Test"].group(1)
         assert f"steps.{build_id}.outcome == 'success'" in steps["Test"].group(1)
         assert f"run: ctest --preset {name}" in steps["Test"].group(1)
         assert steps["Configure"].start() < steps["Build"].start() < steps["Test"].start()

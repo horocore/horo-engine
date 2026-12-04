@@ -15,6 +15,12 @@ dependency validation uses asset identities and can build with
 
 `HoroEngine::RuntimeUiCore` owns the document, layout, interaction and
 lifecycle contracts used by the Canvas authoring and cook targets.
+`HoroEngine::UiPaintResources` owns logical paint values, immutable snapshot
+leases, canvas projection, image resources, and render geometry. Consumers
+include `UiPaintSnapshot.h` to read a snapshot and `UiRenderSnapshot.h` to
+produce one from a retained tree. The extractor sets the purpose and source
+frame before issuing the snapshot. Its preallocated slot clears the source
+frame on final retirement before becoming reusable.
 `HoroEngine::RuntimeUi` includes that core and adds shaping, Unicode
 analysis, text layout and glyph atlas code from `src/runtime/ui/text/`.
 Canvas authoring uses the core without building HarfBuzz or ICU.
@@ -22,6 +28,8 @@ Build and run the document tests independently with
 `python scripts/dev.py test --module runtime-ui-core --suite HoroRuntimeUiDocumentTests`.
 The same profile also exposes the element tree, layout, clipping and pointer
 capture test targets.
+The portable paint profile runs with
+`python scripts/dev.py test --module ui-paint-resources --suite HoroRuntimeUiCanvasSpaceTests --suite HoroRuntimeUiImageResourceTests`.
 
 [ADR-161](../../adr/161-xr-interaction-runtime-ui-locomotion-and-accessibility-ownership.md)
 keeps XR world-space interaction inside this same Runtime UI authority. XR adapters
@@ -77,6 +85,11 @@ and event dispatcher. They introduce no second UI registry, widget hierarchy,
 provider authority, renderer selection or input backend. Commands have bounded
 owned mailboxes and run at explicit owner cutoffs; module/script retirement and
 successful UI generation replacement invalidate outstanding access.
+
+Gameplay, Lua, headless hosts and UI input link `HoroEngine::RuntimeUiCore` for
+these client and input contracts. The null accessibility bridge uses Foundation
+and accepts the UI publication types by reference. Text shaping is linked by the
+hosts that need it for presentation.
 
 ## Ownership Boundary
 
@@ -952,6 +965,12 @@ tracked font source.
 Assets publishes versioned cooked family/face artifacts and dependencies; Runtime
 UI owns semantic matching, coverage and logical metrics; later text shaping owns
 glyph-run generation; Renderer owns only glyph atlas/raster resource realization.
+
+`HoroEngine::UiGlyphResources` owns the portable font face, logical text scale,
+and glyph atlas. The existing `UiTextShaping.h` and `UiTextLayout.h` headers
+include the shared font and scale types. Consumers of shaping or layout include
+the corresponding header and link `HoroEngine::RuntimeUi`. Glyph resource tests
+run with `python scripts/dev.py test --module ui-glyph-resources --suite HoroRuntimeUiGlyphAtlasTests`.
 Font/locale/style/content changes prepare a complete new font/layout generation.
 Old face bytes, metrics, shaped runs, layout and atlas resources remain leased by
 old interaction/render snapshots until retirement.
@@ -1551,6 +1570,12 @@ walk produces dependency-first template IDs and a canonical package closure;
 it rejects cycles by template asset ID, absent revisions, incompatible interface
 versions, missing or incompatible locked packages, and exhausted budgets. This
 load-time step performs no package selection, provider I/O, or runtime mutation.
+
+The graph links `HoroEngine::PackageResolution` for lockfile and version data.
+`HoroEngine::UiTemplateInstances` uses Runtime UI Core for expansion and document
+codecs. Live template composition keeps its text services in `HoroEngine::UiTemplateHost`.
+Use `python scripts/dev.py test --module ui-templates --suite HoroUiTemplateGraphTests --suite HoroUiTemplateInstancesTests`
+to verify the graph and document model without loading the host.
 
 Insert expands into fresh ordinary document-owned elements and retains no update
 relationship. Linked instance serializes the asset, accepted semantic revision,

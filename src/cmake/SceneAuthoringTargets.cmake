@@ -5,10 +5,10 @@ include(application/project/VersionTargets.cmake)
 
 include(cmake/AssetModelTargets.cmake)
 include(runtime/ai/SceneModelTargets.cmake)
-include(runtime/navigation/AuthoringTargets.cmake)
+include(runtime/navigation/SceneModelTargets.cmake)
 include(physics/ModelTargets.cmake)
 include(audio/SceneModelTargets.cmake)
-include(runtime/animation/ModelTargets.cmake)
+include(runtime/animation/SceneModelTargets.cmake)
 
 include(gameplay/api/AuthoringTargets.cmake)
 include(runtime/scene/AuthoringTargets.cmake)

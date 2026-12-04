@@ -4,6 +4,8 @@
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/viewport/WorldSourceToolCommand.h"
+#include "EditorPlayState.h"
 
 #include <algorithm>
 #include <limits>

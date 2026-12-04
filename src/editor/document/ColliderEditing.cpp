@@ -1,17 +1,14 @@
-#include "ColliderGeometryInternal.h"
+#include "Horo/Editor/PhysicsInspector.h"
 #include "Horo/Physics/PhysicsErrors.h"
 #include "editor/core/document/SceneObjectEditorState.h"
 #include "editor/core/document/SceneObjectMemory.h"
 
 #include <algorithm>
-#include <cmath>
 #include <new>
 #include <utility>
 
 namespace Horo::Editor {
     namespace {
-        using ColliderEditingDetail::ShapeMatrix;
-
         /** @brief Retain the canonical transaction rejection vocabulary. */
         Error Rejected(const SceneTransactionFailure failure) {
             return MakeError(SceneTransactionError(failure));
@@ -44,83 +41,6 @@ namespace Horo::Editor {
                 return Result<Math::Mat4>::Failure(MakeError(Physics::PhysicsErrors::OperationUnsupported,
                                                              "Collider editing requires the explicit body's unit world scale."));
             return Result<Math::Mat4>::Success(matrix);
-        }
-
-        /** @brief Quantize translation in the active gizmo axes rather than unrelated contributor/body axes. */
-        Result<Math::Vec3> SnapTranslation(const ColliderPresentation &primary, const Math::Vec3 draft, const Math::Quaternion axesWorld) {
-            const auto inverseAxes = axesWorld.TryInverse();
-            const auto inverseBody = Math::TryInverseAffine(primary.bodyToWorld);
-            if (inverseAxes.HasError())
-                return Result<Math::Vec3>::Failure(inverseAxes.ErrorValue());
-            if (inverseBody.HasError())
-                return Result<Math::Vec3>::Failure(inverseBody.ErrorValue());
-            const auto worldDelta = Math::TransformDirection(primary.bodyToWorld, draft - primary.localTransform.translation);
-            const auto projected = inverseAxes.Value().TryRotate(worldDelta);
-            if (projected.HasError())
-                return Result<Math::Vec3>::Failure(projected.ErrorValue());
-            const auto quantize = [](const float value) {
-                return std::round(value / 0.1F) * 0.1F;
-            };
-            const auto snapped =
-                axesWorld.TryRotate({quantize(projected.Value().x), quantize(projected.Value().y), quantize(projected.Value().z)});
-            if (snapped.HasError())
-                return Result<Math::Vec3>::Failure(snapped.ErrorValue());
-            return Result<Math::Vec3>::Success(primary.localTransform.translation +
-                                               Math::TransformDirection(inverseBody.Value(), snapped.Value()));
-        }
-
-        /** @brief Snap one validated primary draft without accumulating quantization across preview frames. */
-        Result<Math::Transform> SnapPrimary(const ColliderPresentation &primary, Math::Transform draft, const Math::Quaternion axesWorld) {
-            const auto quantize = [](const float value, const float step) {
-                return std::round(value / step) * step;
-            };
-            const auto translation = SnapTranslation(primary, draft.translation, axesWorld);
-            if (translation.HasError())
-                return Result<Math::Transform>::Failure(translation.ErrorValue());
-            draft.translation = translation.Value();
-            const auto rotation = (draft.rotation * primary.localTransform.rotation.Inverse()).TryNormalized();
-            if (rotation.HasError())
-                return Result<Math::Transform>::Failure(rotation.ErrorValue());
-            if (const Math::Vec3 axis{rotation.Value().x, rotation.Value().y, rotation.Value().z}; Math::LengthSquared(axis) > 1.0e-12F) {
-                const float angle = 2 * std::atan2(Math::Length(axis), rotation.Value().w);
-                const auto snapped = Math::Quaternion::TryFromAxisAngle(axis, quantize(angle, Math::DegreesToRadians(15)));
-                if (snapped.HasError())
-                    return Result<Math::Transform>::Failure(snapped.ErrorValue());
-                draft.rotation = snapped.Value() * primary.localTransform.rotation;
-            }
-            const auto scale = [&quantize](const float value, const float original) {
-                return original * std::max(0.1F, quantize(value / original, 0.1F));
-            };
-            draft.scale = {scale(draft.scale.x, primary.localTransform.scale.x), scale(draft.scale.y, primary.localTransform.scale.y),
-                           scale(draft.scale.z, primary.localTransform.scale.z)};
-            return Result<Math::Transform>::Success(draft);
-        }
-
-        /** @brief Convert a common world delta into one contributor's explicitly referenced body space. */
-        Result<ColliderTransformEdit> TransformChild(const ColliderPresentation &child, const Math::Mat4 &delta, const bool unchanged) {
-            if (!child.editable || child.diagnostic)
-                return Result<ColliderTransformEdit>::Failure(child.diagnostic.value_or(Rejected(SceneTransactionFailure::Unauthorized)));
-            const auto world = ShapeMatrix(child);
-            const auto bodyInverse = Math::TryInverseAffine(child.bodyToWorld);
-            if (world.HasError())
-                return Result<ColliderTransformEdit>::Failure(world.ErrorValue());
-            if (bodyInverse.HasError())
-                return Result<ColliderTransformEdit>::Failure(bodyInverse.ErrorValue());
-            auto local = Math::TryDecomposeAffineTRS(Math::Multiply(bodyInverse.Value(), Math::Multiply(delta, world.Value())));
-            if (local.HasError())
-                return Result<ColliderTransformEdit>::Failure(local.ErrorValue());
-            if (unchanged)
-                local = Result<Math::Transform>::Success(child.localTransform);
-            const auto &scale = local.Value().scale;
-            if (scale.x <= 0 || scale.y <= 0 || scale.z <= 0)
-                return Result<ColliderTransformEdit>::Failure(Rejected(SceneTransactionFailure::Invalid));
-            if ((std::holds_alternative<Runtime::PhysicsSphereCollider>(child.shape) ||
-                 std::holds_alternative<Runtime::PhysicsCapsuleCollider>(child.shape)) &&
-                (!Math::NearlyEqual(scale.x, scale.y) || !Math::NearlyEqual(scale.y, scale.z)))
-                return Result<ColliderTransformEdit>::Failure(
-                    MakeError(Physics::PhysicsErrors::OperationUnsupported,
-                              "Sphere and capsule bounds require uniform scale; use the uniform handle."));
-            return Result<ColliderTransformEdit>::Success({child.target, child.generation, local.Value()});
         }
 
         /** @brief Validate exact contributor generation, source and inherited body/owner edit permissions. */
@@ -201,47 +121,6 @@ namespace Horo::Editor {
                 }
             }
             return Return::Success(std::move(result));
-        } catch (const std::bad_alloc &) {
-            return Return::Failure(Rejected(SceneTransactionFailure::Capacity));
-        }
-    }
-
-    /** @copydoc EvaluateColliderGroupTransform */
-    Result<std::vector<ColliderTransformEdit>> EvaluateColliderGroupTransform(const std::span<const ColliderPresentation> selection,
-                                                                              Math::Transform primaryDraft, const bool snap,
-                                                                              const Math::Quaternion snapAxesWorld) {
-        using Return = Result<std::vector<ColliderTransformEdit>>;
-        if (selection.empty() || selection.size() > SceneTransactionLimits{}.maximumChanges || primaryDraft.TryToMatrix().HasError())
-            return Return::Failure(Rejected(SceneTransactionFailure::Invalid));
-        const auto &primary = selection.front();
-        const auto initial = ShapeMatrix(primary);
-        if (initial.HasError())
-            return Return::Failure(initial.ErrorValue());
-        if (primaryDraft.scale.x <= 0 || primaryDraft.scale.y <= 0 || primaryDraft.scale.z <= 0)
-            return Return::Failure(Rejected(SceneTransactionFailure::Invalid));
-        if (snap) {
-            const auto snapped = SnapPrimary(primary, primaryDraft, snapAxesWorld);
-            if (snapped.HasError())
-                return Return::Failure(snapped.ErrorValue());
-            primaryDraft = snapped.Value();
-        }
-        const auto draft = primaryDraft.TryToMatrix();
-        if (draft.HasError())
-            return Return::Failure(draft.ErrorValue());
-        const auto inverse = Math::TryInverseAffine(initial.Value());
-        if (inverse.HasError())
-            return Return::Failure(inverse.ErrorValue());
-        const auto delta = Math::Multiply(Math::Multiply(primary.bodyToWorld, draft.Value()), inverse.Value());
-        try {
-            std::vector<ColliderTransformEdit> edits;
-            edits.reserve(selection.size());
-            for (const auto &child : selection) {
-                const auto edited = TransformChild(child, delta, primaryDraft == primary.localTransform);
-                if (edited.HasError())
-                    return Return::Failure(edited.ErrorValue());
-                edits.push_back(edited.Value());
-            }
-            return Return::Success(std::move(edits));
         } catch (const std::bad_alloc &) {
             return Return::Failure(Rejected(SceneTransactionFailure::Capacity));
         }

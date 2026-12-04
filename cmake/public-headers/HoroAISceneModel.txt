@@ -1,8 +1,10 @@
 Horo/AI/AIErrors.h
 Horo/AI/AIIdentity.h
 Horo/AI/AISceneModel.h
+Horo/AI/AITaskSchedulerSettings.h
 Horo/AI/AiAssetTypes.h
 Horo/AI/DecisionIdentity.h
 Horo/AI/DecisionIdentityValues.h
 Horo/AI/DecisionPlanKind.h
 Horo/AI/QueryContextProviderAccess.h
+Horo/AI/QueryResultCacheLimits.h

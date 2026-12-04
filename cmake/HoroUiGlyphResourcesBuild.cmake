@@ -1,0 +1,7 @@
+include(HoroHarfBuzzDependency)
+horo_add_harfbuzz_dependency()
+
+horo_add_isolated_sources(cmake/AssetIdentityTargets.cmake runtime/ui/SceneContractTargets.cmake
+    runtime/ui/text/GlyphResourcesTargets.cmake)
+horo_verify_isolated_links(HoroUiGlyphResources HoroUiSceneContracts HoroFoundationCore HoroAssetIdentity harfbuzz Threads::Threads)
+horo_add_isolated_tests(cmake/HoroUiGlyphResourcesTests.cmake)

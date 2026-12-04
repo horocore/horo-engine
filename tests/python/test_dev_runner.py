@@ -10,7 +10,7 @@ import sys
 from collections.abc import Sequence
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
-from threading import get_ident
+from threading import Barrier, Lock, get_ident
 from types import SimpleNamespace
 
 import pytest
@@ -776,6 +776,7 @@ def test_isolated_profiles_have_unique_names_and_valid_configure_modules() -> No
     ("editor-startup-views", "HORO_EDITOR_STARTUP_VIEWS_ONLY", "HoroEditorStartupViews"),
     ("editor-workspace", "HORO_EDITOR_WORKSPACE_ONLY", "HoroEditorWorkspace"),
     ("editor-viewport", "HORO_EDITOR_VIEWPORT_ONLY", "HoroEditorViewportCore"),
+    ("editor-viewport-interaction", "HORO_EDITOR_VIEWPORT_INTERACTION_ONLY", "HoroEditorViewportInteractionInternal"),
     ("editor-viewport-markers", "HORO_EDITOR_VIEWPORT_MARKERS_ONLY", "HoroEditorViewportLightMarkersInternal"),
     ("editor-inspector", "HORO_EDITOR_INSPECTOR_ONLY", "HoroEditorInspectorRegistryInternal"),
     ("editor-physics-inspector", "HORO_EDITOR_PHYSICS_INSPECTOR_ONLY", "HoroEditorPhysicsInspectorPresentationInternal"),
@@ -789,18 +790,31 @@ def test_isolated_profiles_have_unique_names_and_valid_configure_modules() -> No
     ("editor-dock", "HORO_EDITOR_DOCK_ONLY", "HoroEditorDock"),
     ("editor-world-composition", "HORO_EDITOR_WORLD_COMPOSITION_ONLY", "HoroEditorWorldCompositionPresentationInternal"),
     ("editor-ui-canvas", "HORO_EDITOR_UI_CANVAS_ONLY", "HoroEditorUiCanvasPresentationInternal"),
+    ("ui-templates", "HORO_UI_TEMPLATES_ONLY", "HoroUiTemplateInstances"),
+    ("ui-glyph-resources", "HORO_UI_GLYPH_RESOURCES_ONLY", "HoroUiGlyphResources"),
+    ("ui-paint-resources", "HORO_UI_PAINT_RESOURCES_ONLY", "HoroUiPaintResources"),
     ("host-protocols", "HORO_HOST_PROTOCOLS_ONLY", "HoroHostProtocols"),
+    ("render-frontend", "HORO_RENDER_FRONTEND_ONLY", "HoroRenderFrontend"),
+    ("render-opengl", "HORO_RENDER_OPENGL_ONLY", "HoroRenderOpenGL"),
+    ("render-vulkan", "HORO_RENDER_VULKAN_ONLY", "HoroRenderVulkan"),
+    ("render-d3d12", "HORO_RENDER_D3D12_ONLY", "HoroRenderD3D12"),
+    ("render-metal", "HORO_RENDER_METAL_ONLY", "HoroRenderMetal"),
     ("render-graph", "HORO_RENDER_GRAPH_ONLY", "HoroRenderGraphCore"),
+    ("vfx-frame", "HORO_VFX_FRAME_ONLY", "HoroVfxFrameContracts"),
     ("input", "HORO_INPUT_ONLY", "HoroInput"),
     ("asset-runtime", "HORO_ASSET_RUNTIME_ONLY", "HoroAssetRuntime"),
+    ("asset-source-tooling", "HORO_ASSET_SOURCE_TOOLING_ONLY", "HoroAssetSourceTooling"),
     ("xr-runtime", "HORO_XR_RUNTIME_ONLY", "HoroXRRuntime"),
     ("ai-core", "HORO_AI_CORE_ONLY", "HoroAI"),
+    ("navigation-scene-model", "HORO_NAVIGATION_SCENE_MODEL_ONLY", "HoroNavigationSceneModel"),
     ("navigation-runtime", "HORO_NAVIGATION_RUNTIME_ONLY", "HoroNavigationRuntime"),
     ("terrain-authoring", "HORO_TERRAIN_AUTHORING_ONLY", "HoroTerrainAuthoring"),
     ("terrain-cook", "HORO_TERRAIN_COOK_ONLY", "HoroTerrainCook"),
     ("physics-collision", "HORO_PHYSICS_COLLISION_ONLY", "HoroPhysicsCollision"),
+    ("project-physics-capture", "HORO_PROJECT_PHYSICS_CAPTURE_ONLY", "HoroProjectPhysicsCapture"),
     ("audio-core", "HORO_AUDIO_CORE_ONLY", "HoroAudioCore"),
     ("network-core", "HORO_NETWORK_CORE_ONLY", "HoroNetworkTransportPolicy"),
+    ("project-network-settings", "HORO_PROJECT_NETWORK_SETTINGS_ONLY", "HoroProjectNetworkSettings"),
     ("animation-core", "HORO_ANIMATION_CORE_ONLY", "HoroAnimationCore"),
     ("scene-source", "HORO_SCENE_SOURCE_ONLY", "HoroSceneSource"),
 ])
@@ -918,6 +932,46 @@ def test_matching_module_build_and_test_reuse_configured_tools(
     ]
 
 
+@pytest.mark.skipif(not shutil.which("cmake") or not shutil.which("ninja"), reason="CMake and Ninja are required")
+def test_product_build_reuses_ninja_for_source_edits_and_refreshes_configure_inputs(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    source = tmp_path / "source"
+    build = tmp_path / "build"
+    source.mkdir()
+    monkeypatch.setattr(dev, "REPOSITORY_ROOT", source)
+    (source / "CMakeLists.txt").write_text(
+        'cmake_minimum_required(VERSION 3.25)\n'
+        'project(ProductReuse NONE)\n'
+        'include(CTest)\n'
+        'include(settings.cmake)\n'
+        'file(APPEND "${CMAKE_BINARY_DIR}/configure-count.txt" ".\\n")\n'
+        'add_custom_command(OUTPUT widget.txt\n'
+        '    COMMAND "${CMAKE_COMMAND}" -E copy "${CMAKE_SOURCE_DIR}/widget.cpp" widget.txt\n'
+        '    DEPENDS "${CMAKE_SOURCE_DIR}/widget.cpp")\n'
+        'add_custom_target(Widget DEPENDS widget.txt)\n',
+        encoding="utf-8",
+    )
+    settings = source / "settings.cmake"
+    settings.write_text("set(feature OFF)\n", encoding="utf-8")
+    widget = source / "widget.cpp"
+    widget.write_text("first\n", encoding="utf-8")
+    arguments = ["build", "Widget", "-B", str(build), "--no-cache"]
+
+    assert dev.main(arguments) == 0
+    changes = build / "configure-count.txt"
+    assert changes.read_text(encoding="utf-8").splitlines() == ["."]
+
+    widget.write_text("second\n", encoding="utf-8")
+    assert dev.main(arguments) == 0
+    assert (build / "widget.txt").read_text(encoding="utf-8") == "second\n"
+    assert changes.read_text(encoding="utf-8").splitlines() == ["."]
+
+    settings.write_text("set(feature ON)\n", encoding="utf-8")
+    assert dev.main(arguments) == 0
+    assert changes.read_text(encoding="utf-8").splitlines() == [".", "."]
+
+
 @pytest.mark.parametrize(("options", "setting"), [
     (["build", "--type", "Release"], "-DCMAKE_BUILD_TYPE=Release"),
     (["build", "--no-testing"], "-DBUILD_TESTING=OFF"),
@@ -986,6 +1040,43 @@ def configured_source_build(monkeypatch, tmp_path):
     with (build / "CMakeCache.txt").open("a", encoding="utf-8") as cache:
         cache.write(f"CMAKE_GENERATOR:INTERNAL=Ninja\nCMAKE_MAKE_PROGRAM:FILEPATH={ninja.as_posix()}\n")
     return checkout, build, ninja
+
+
+@pytest.mark.skipif(not shutil.which("cmake") or not shutil.which("ninja"), reason="CMake and Ninja are required")
+def test_impact_refresh_checks_configure_globs_once_without_building(tmp_path, monkeypatch):
+    source = tmp_path / "source"
+    source.mkdir()
+    build = tmp_path / "build"
+    (source / "CMakeLists.txt").write_text(
+        'cmake_minimum_required(VERSION 3.25)\n'
+        'project(RefreshFixture NONE)\n'
+        'file(GLOB sources CONFIGURE_DEPENDS "*.scope")\n'
+        'if(sources)\n'
+        '    add_custom_target(ChangedScope)\n'
+        'endif()\n'
+        'add_custom_target(Product ALL COMMAND "${CMAKE_COMMAND}" -E touch product-built)\n',
+        encoding="utf-8",
+    )
+    subprocess.run(["cmake", "-S", str(source), "-B", str(build), "-G", "Ninja"], check=True, capture_output=True)
+    monkeypatch.setattr(dev, "REPOSITORY_ROOT", source)
+    cache = dev._configured_build_cache(build)
+    run = subprocess.run
+    checks = []
+
+    def observe(argv, **kwargs):
+        result = run(argv, **kwargs)
+        checks.append(result.stdout)
+        return result
+
+    monkeypatch.setattr(dev.subprocess, "run", observe)
+    dev._refresh_impact_ninja(build, cache)
+    assert checks[-1].count("Re-checking globbed directories") == 1
+    assert "Re-running CMake" not in checks[-1]
+    (source / "added.scope").touch()
+    dev._refresh_impact_ninja(build, cache)
+    assert "Re-running CMake" in checks[-1]
+    assert "ChangedScope" in (build / "build.ninja").read_text(encoding="utf-8")
+    assert not (build / "product-built").exists()
 
 
 @pytest.mark.parametrize("compile_only", [False, True])
@@ -2039,46 +2130,105 @@ def test_impact_single_source_skips_graphs_without_its_filename(monkeypatch, tmp
     assert parsed == [collision, match]
 
 
-@pytest.mark.parametrize(("jobs", "snapshot", "reader_jobs"), [
-    (1, False, 0), (2, False, 1), (4, False, 2), (1, True, 0), (2, True, 2),
-])
-def test_impact_auto_shares_jobs_with_graph_refresh(
-    impact_module_checkout, monkeypatch, tmp_path, capsys, jobs, snapshot, reader_jobs,
-):
-    _, viewport, _, _ = impact_module_checkout
-    caller_thread = get_ident()
-    pool_sizes = []
-    refreshed = set()
-    executor = dev.ThreadPoolExecutor
-    refresh = dev._refresh_impact_ninja
-    owners = dev._configured_module_source_owners
+def test_impact_auto_routes_only_sources_inside_the_requested_target(impact_module_checkout, tmp_path, capsys):
+    shared, viewport, host, _ = impact_module_checkout
+    boundary = "HoroReview"
+    modules = tmp_path / "build/modules"
+    for module, unit in (("editor-viewport", viewport), ("host-protocols", shared)):
+        owner = dev._MODULE_BUILDS[module][1]
+        with (modules / module / "build.ninja").open("a", encoding="utf-8") as manifest:
+            manifest.write(f"build {boundary}: phony src/CMakeFiles/{owner}.dir/{unit.name}.obj\n")
 
-    def graph_readers(*, max_workers):
+    args = ["impact", "--module", "auto", "--source", shared.relative_to(tmp_path).as_posix(), "--within-target", boundary]
+    assert dev.main(args) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["module"] == "host-protocols"
+    assert len(report["compile_outputs"]) == 1
+    assert report["compile_outputs"][0].endswith(f"/{shared.name}.obj")
+
+    # A missing requested boundary excludes the whole profile, even when
+    # another boundary already finds the source there.
+    absent_from_host = "HoroViewportReview"
+    with (modules / "editor-viewport" / "build.ninja").open("a", encoding="utf-8") as manifest:
+        manifest.write(f"build {absent_from_host}: phony {boundary}\n")
+    assert dev.main([*args, "--within-target", absent_from_host]) == 2
+    assert "no configured module covers" in capsys.readouterr().err
+
+    # A source outside the requested graph cannot fall back to another
+    # source's configured test target.
+    assert dev.main([*args, "--source", host.relative_to(tmp_path).as_posix()]) == 2
+    assert "no configured module covers" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(("jobs", "read_only", "workers"), [
+    (1, False, 1), (2, False, 2), (4, False, 4), (1, True, 1), (4, True, 2),
+])
+def test_impact_auto_bounds_parallel_profile_checks(monkeypatch, tmp_path, jobs, read_only, workers):
+    profiles = [(f"profile-{index}", tmp_path / f"profile-{index}", {}) for index in range(5)]
+    first = profiles[0][1]
+    snapshot = dev._ImpactSnapshot() if read_only else None
+    receipt = dev._ImpactPublicHeaderInventory("cmake", b"receipt", b"valid\n")
+    ninja = tmp_path / "ninja"
+    caller_thread = get_ident()
+    ready = Barrier(workers) if workers > 1 else None
+    lock = Lock()
+    checked = []
+    refreshed = []
+    pool_sizes = []
+    executor = dev.ThreadPoolExecutor
+
+    def profile_workers(*, max_workers):
         pool_sizes.append(max_workers)
         return executor(max_workers=max_workers)
 
+    def wait_for_peer_checks(directory):
+        if not read_only and directory == first:
+            assert get_ident() == caller_thread
+            return
+        assert (get_ident() == caller_thread) == (workers == 1)
+        with lock:
+            checked.append(directory)
+            waiting = len(checked) <= workers
+        if ready and waiting:
+            ready.wait(timeout=5)
+
     def refresh_graph(directory, cache):
-        assert not snapshot
-        assert get_ident() == caller_thread
-        refreshed.add(directory.name)
-        return refresh(directory, cache)
+        assert not read_only
+        with lock:
+            refreshed.append(directory)
+        wait_for_peer_checks(directory)
+        return ninja
 
-    def read_owners(*args):
-        assert (get_ident() == caller_thread) == (reader_jobs == 0)
-        return owners(*args)
+    def current_inventory(directory, executable, cache, verified):
+        assert not read_only
+        assert executable == ninja
+        if directory == first:
+            assert refreshed == [first]
+            assert verified is None
+            return receipt
+        assert verified is receipt
+        return None
 
-    monkeypatch.setattr(dev, "_impact_lease", lambda **_: nullcontext(dev._ImpactSnapshot() if snapshot else None))
-    monkeypatch.setattr(dev, "ThreadPoolExecutor", graph_readers)
+    def scan(graph):
+        module, directory, executable = graph
+        assert executable == ninja
+        if read_only:
+            wait_for_peer_checks(directory)
+        return module, set(), {}
+
+    monkeypatch.setattr(dev, "_configured_impact_module_profiles", lambda _: iter(profiles))
+    monkeypatch.setattr(dev, "_configured_build_cache", lambda _: {})
+    monkeypatch.setattr(dev, "_configured_ninja", lambda *_args, **_kwargs: ninja)
+    monkeypatch.setattr(dev, "_current_impact_header_inventory", current_inventory)
     monkeypatch.setattr(dev, "_refresh_impact_ninja", refresh_graph)
-    monkeypatch.setattr(dev, "_configured_module_source_owners", read_owners)
+    monkeypatch.setattr(dev, "ThreadPoolExecutor", profile_workers)
 
-    args = ["impact", "--module", "auto", "--source", viewport.relative_to(tmp_path).as_posix(), "-j", str(jobs)]
-    assert dev.main(args) == 0
-    report = json.loads(capsys.readouterr().out)
-    assert report["module"] == "editor-viewport"
-    assert (report.get("graph_source") == "configured-snapshot") == snapshot
-    assert pool_sizes == ([reader_jobs] if reader_jobs else [])
-    assert refreshed == (set() if snapshot else {"editor-viewport", "host-protocols"})
+    assert [name for name, _, _ in dev._scan_impact_module_profiles(scan, snapshot, jobs)] == [
+        name for name, _, _ in profiles
+    ]
+    assert set(checked) == {directory for _, directory, _ in (profiles if read_only else profiles[1:])}
+    assert set(refreshed) == (set() if read_only else {directory for _, directory, _ in profiles})
+    assert pool_sizes == ([workers] if workers > 1 else [])
 
 
 @pytest.mark.skipif(not shutil.which("cmake") or not shutil.which("ninja"), reason="CMake and Ninja are required")
@@ -2094,6 +2244,7 @@ def test_impact_auto_reuses_current_inventory_and_refreshes_new_competitors(monk
     )
     primary, competitor = [name for name in dev._MODULE_BUILDS if name in {"editor-viewport", "host-protocols"}]
     primary_flag, _ = dev._MODULE_BUILDS[primary]
+    competitor_flag, _ = dev._MODULE_BUILDS[competitor]
     competitor_input = source / "competing-scope.cmake"
     competitor_input.write_text("# No competing review target.\n", encoding="utf-8")
     boundaries = REPOSITORY_ROOT / "cmake/HoroTargetBoundaries.cmake"
@@ -2110,13 +2261,13 @@ def test_impact_auto_reuses_current_inventory_and_refreshes_new_competitors(monk
         "horo_write_forwarded_header_inventory()\n"
         f"if({primary_flag})\n"
         "    add_custom_target(HoroReview)\n"
-        "else()\n"
+        f"elseif({competitor_flag})\n"
         '    include("competing-scope.cmake")\n'
         "endif()\n",
         encoding="utf-8",
     )
     modules = source / "build/modules"
-    for module in (primary, competitor):
+    for module in (primary, competitor, "xr-runtime"):
         flag, _ = dev._MODULE_BUILDS[module]
         subprocess.run(["cmake", "-S", str(source), "-B", str(modules / module), "-G", "Ninja", f"-D{flag}=ON"],
                        check=True, capture_output=True, text=True, timeout=30)

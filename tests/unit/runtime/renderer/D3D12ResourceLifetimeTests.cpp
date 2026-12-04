@@ -99,6 +99,16 @@ TEST_CASE("D3D12 device removal after readback polling cannot publish a false co
     const auto buffer = fixture.Buffer({256, CopyUsage}, {}, RenderResourceNativeLifetime{lease});
     const auto readback = fixture.resources->Readback(buffer, 0, 256);
     REQUIRE(readback.HasValue());
+
+    // Let WARP finish the copy while the readback metadata is still retained. The hook targets result publication.
+    ComPtr<ID3D12Fence> copyDone;
+    REQUIRE(SUCCEEDED(fixture.device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&copyDone))));
+    REQUIRE(SUCCEEDED(fixture.queue->Signal(copyDone.Get(), 1)));
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{10};
+    while (copyDone->GetCompletedValue() == 0 && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds{1});
+    REQUIRE(copyDone->GetCompletedValue() == 1);
+
     fixture.resources->DestroyBuffer(buffer);
     const auto result = fixture.resources->TakeReadback(readback.Value());
     REQUIRE(result.HasError());

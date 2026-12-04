@@ -96,7 +96,7 @@ function(horo_configure_navigation_bake_identity target)
 
     set(generator "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/GenerateNavigationBakeIdentity.cmake")
     set(header "${directory}/$<CONFIG>/GeneratedNavigationBakeIdentity.h")
-    horo_register_preparable_header("${header}" stable)
+    horo_register_preparable_compile_product("${header}" stable)
     set(stamp "${directory}/$<CONFIG>/identity.stamp")
     add_custom_command(OUTPUT "${stamp}"
         BYPRODUCTS "${header}"

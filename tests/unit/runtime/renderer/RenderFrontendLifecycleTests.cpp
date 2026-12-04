@@ -334,6 +334,57 @@ namespace {
         Check(replacement.Value().generation == target.Value().generation + 1);
     }
 
+
+    TEST_CASE("Compiled graph frame execution resolves only ready generations owned by its frontend",
+              "[renderer][render-graph][frontend]") {
+        lifecycleState = {};
+        lifecycleState.completeGraphOnPresent = false;
+        auto frontend = CreateTrackingFrontend();
+        const std::array<std::byte, 16> bytes{};
+        const auto created = frontend->CreateBuffer({.byteSize = bytes.size(),
+                                                     .usage = RenderBufferUsage::CopySource,
+                                                     .access = RenderBufferAccess::HostVisible},
+                                                    bytes);
+        REQUIRE(created.HasValue());
+        auto handle = created.Value().handle;
+        SECTION("foreign owner") {
+            ++handle.owner.value;
+        }
+        SECTION("stale generation") {
+            ++handle.generation;
+        }
+        SECTION("live generation") {}
+        SECTION("backend exception aborts frame") {
+            lifecycleState.frameThrowPoint = FrameThrowPoint::Execute;
+        }
+        RenderGraphPassRef pass;
+        auto execution = CompileImportedBufferGraph(handle, pass);
+        const std::array bindings{RenderGraphPassWorkload{pass, std::monostate{}}};
+        auto begun = frontend->BeginFrame({1, {64, 64}});
+        REQUIRE(begun.HasValue());
+        auto frame = std::move(begun).Value();
+        const auto result = frame.ExecuteGraph(execution, bindings);
+        if (handle != created.Value().handle || lifecycleState.frameThrowPoint == FrameThrowPoint::Execute) {
+            REQUIRE(result.HasError());
+            REQUIRE(lifecycleState.abortCount == 1);
+            REQUIRE_FALSE(lifecycleState.frameActive);
+            REQUIRE(frame.Present().HasError());
+        } else {
+            REQUIRE(result.HasValue());
+            REQUIRE(lifecycleState.graphResources.size() == 1);
+            REQUIRE(lifecycleState.graphResources[0].instance != 0);
+            REQUIRE(frontend->ReleaseBuffer(created.Value().handle).HasError());
+            REQUIRE(frame.ExecuteGraph(execution, bindings).HasError());
+            REQUIRE(frame.Present().HasValue());
+            REQUIRE(frontend->ReleaseBuffer(created.Value().handle).HasValue());
+            REQUIRE(frontend->ProcessResourceRequests().HasValue());
+            REQUIRE(lifecycleState.destroyBufferCount == 0);
+            lifecycleState.graphLease->Release();
+            lifecycleState.graphLease = nullptr;
+            REQUIRE(frontend->ProcessResourceRequests().HasValue());
+            REQUIRE(lifecycleState.destroyBufferCount == 1);
+        }
+    }
 }  // namespace
 
 TEST_CASE("Closed frame token cannot identify a replacement frame", "[renderer][submission]") {

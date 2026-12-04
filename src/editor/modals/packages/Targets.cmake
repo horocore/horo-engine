@@ -1,4 +1,4 @@
 add_library(HoroEditorPackageAdapters STATIC editor/modals/packages/PackageModalSession.cpp)
 add_library(HoroEngine::EditorPackageAdapters ALIAS HoroEditorPackageAdapters)
 target_compile_features(HoroEditorPackageAdapters PUBLIC cxx_std_20)
-target_link_libraries(HoroEditorPackageAdapters PUBLIC HoroEngine::PackageApplication)
+target_link_libraries(HoroEditorPackageAdapters PUBLIC HoroEngine::PackageOperationContracts)

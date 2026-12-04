@@ -3,10 +3,11 @@
 #include "GamePanelView.h"
 #include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/WorkspacePanelContext.h"
-#include "editor/renderer/EditorViewportRenderer.h"
+#include "editor/renderer/EditorViewportSurface.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/core/workspace/WorkspaceDockLayoutState.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "EditorPlayState.h"
 #include "editor/screens/workspace/gameplay/PlayWorkspaceInspection.h"
 #include "editor/screens/workspace/panels/input_mapping/InputMappingIdentity.h"
 
@@ -21,7 +22,7 @@ namespace Horo::Editor {
         /** @brief Uses the existing viewport binding for one synchronous panel draw. */
         class BoundGameViewport final : public GamePanelViewport {
         public:
-            explicit BoundGameViewport(IEditorViewportRenderer &renderer) noexcept : renderer_(renderer) {}
+            explicit BoundGameViewport(IEditorViewportSurface &renderer) noexcept : renderer_(renderer) {}
 
             /** @copydoc GamePanelViewport::RequestImage */
             GamePanelImage RequestImage(const GameViewportPixelExtent extent) noexcept override {
@@ -38,7 +39,7 @@ namespace Horo::Editor {
             }
 
         private:
-            IEditorViewportRenderer &renderer_;
+            IEditorViewportSurface &renderer_;
         };
 
         /** @brief Resolves the current placement of the Input Mapping panel while paused. */
@@ -90,12 +91,12 @@ namespace Horo::Editor {
 
     /** @copydoc GamePanel::OnAttach */
     void GamePanel::OnAttach(PanelContext &context) {
-        viewportRenderer_ = context.viewportRenderer;
+        viewportSurface_ = context.viewportRenderer;
     }
 
     /** @copydoc GamePanel::OnDetach */
     void GamePanel::OnDetach() {
-        viewportRenderer_ = nullptr;
+        viewportSurface_ = nullptr;
     }
 
     /** @copydoc GamePanel::DrawIcon */
@@ -128,8 +129,8 @@ namespace Horo::Editor {
             .canRequestDecisionAction = command.command == EditorWorkspaceViewCommand::None,
         };
         std::optional<BoundGameViewport> viewport;
-        if (viewportRenderer_)
-            viewport.emplace(*viewportRenderer_);
+        if (viewportSurface_)
+            viewport.emplace(*viewportSurface_);
         const auto draw =
             DrawGamePanel(size, frame, viewport ? &*viewport : nullptr, agentInspection_, {context.localization, context.theme.fonts});
         if (draw.visibleAgent)

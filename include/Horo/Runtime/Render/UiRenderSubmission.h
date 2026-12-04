@@ -6,10 +6,10 @@
 
 #include "Horo/Runtime/Render/RenderGraph.h"
 #include "Horo/Runtime/Render/RenderGraphTransientResources.h"
+#include "Horo/Runtime/Ui/UiFontFace.h"
 #include "Horo/Runtime/Ui/UiGlyphAtlas.h"
 #include "Horo/Runtime/Ui/UiImageResource.h"
 #include "Horo/Runtime/Ui/UiRenderGeometry.h"
-#include "Horo/Runtime/Ui/UiTextShaping.h"
 
 #include <span>
 #include <utility>

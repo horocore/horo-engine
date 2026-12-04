@@ -5,7 +5,7 @@
 #include "Horo/Math/WorldCoordinate64.h"
 #include "Horo/Vfx/CpuParticleBuffer.h"
 #include "Horo/Vfx/GpuParticleSimulator.h"
-#include "Horo/Vfx/VfxFrame.h"
+#include "Horo/Vfx/SceneVfxWorld.h"
 #include "Horo/Vfx/VfxSpawnPreparation.h"
 
 #include <thread>
@@ -119,7 +119,7 @@ namespace Horo::Vfx {
      * its simulation and advances generation before reuse. Immutable snapshots own copies, so stopped effects
      * and destroyed scenes cannot invalidate readers. GPU logical owners share this world; all native resources remain renderer-owned.
      */
-    class VfxWorld final {
+    class VfxWorld final : public ISceneVfxWorld {
     public:
         static constexpr std::size_t MaximumGpuAcknowledgements = 64;
         VfxWorld(const VfxWorld &) = delete;
@@ -129,7 +129,7 @@ namespace Horo::Vfx {
         /** @brief Replaces quiescent prepared ownership. @return This world. */
         VfxWorld &operator=(VfxWorld &&) noexcept;
         /** @brief Destroys Scene-owned prepared state after all external users retire. */
-        ~VfxWorld();
+        ~VfxWorld() override;
         /** @brief Prepares fixed live emitters and aggregate frame capacity before scene activation.
          * @param scene Exact scene incarnation. @param emitters Immutable cooked bindings, grouped by effect.
          * @param budget Host-reserved aggregate extraction slice. @return Owned world or typed preparation failure.
@@ -206,16 +206,12 @@ namespace Horo::Vfx {
          * @return Accepted or typed missing/thread/lifecycle outcome.
          */
         [[nodiscard]] VfxSpawnStatus InspectSpawnAsset(Assets::AssetId asset, VfxSpawnAssetInfo &output) const noexcept;
-        /** @brief Captures all live effects into the sole immutable channel.
-         * @param frame Increasing frame ordinal. @param origin Captured render origin. @param originRevision Captured revision.
-         * @param flashes Preference to hide tagged particle output. Simulation, lifetime and events continue unchanged.
-         * @return Immutable values and typed bounds/backpressure evidence.
-         */
+        /** @copydoc ISceneVfxWorld::Extract */
         [[nodiscard]] VfxExtractionOutcome Extract(std::uint64_t frame, const Math::WorldCoordinate64 &origin, std::uint64_t originRevision,
-                                                   VfxFlashPolicy flashes = VfxFlashPolicy::Present) noexcept;
+                                                   VfxFlashPolicy flashes = VfxFlashPolicy::Present) noexcept override;
 
-        /** @brief Returns the exact scene incarnation. */
-        [[nodiscard]] VfxIdentityScope Scene() const noexcept {
+        /** @copydoc ISceneVfxWorld::Scene */
+        [[nodiscard]] VfxIdentityScope Scene() const noexcept override {
             return scene_;
         }
 

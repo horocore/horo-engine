@@ -6,9 +6,11 @@
 #include "editor/project_model/EditorViewportModel.h"
 #include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/core/prefab/hierarchy/PrefabHierarchyTarget.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/commands/WorkspaceAiAuthoringRequests.h"
 #include "editor/screens/workspace/prefab/document/PrefabDocumentSession.h"
+#include "editor/screens/workspace/prefab/workspace/PrefabWorkspaceDocumentRequest.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -193,11 +195,7 @@ namespace Horo::Editor {
         });
         if (entry == m_prefabDocuments.end())
             return;
-        EditorWorkspaceViewCommandData request;
-        request.command = PrefabDocument;
-        request.prefabFence = (*entry)->Snapshot().fence;
-        request.prefabAction = action;
-        static_cast<void>(ProcessPrefabDocumentCommand(request));
+        static_cast<void>(ProcessPrefabDocumentCommand(MakePrefabDocumentCommand({.fence = (*entry)->Snapshot().fence, .action = action})));
     }
 
     bool EditorWorkspaceController::ProcessDocumentCommand(const EditorWorkspaceViewCommandData &cmd) {
@@ -277,7 +275,7 @@ namespace Horo::Editor {
                     HandleDeleteSelectedObjects(cmd.objectSelection->objects);
                 break;
             case EditorWorkspaceViewCommand::SelectObject:
-                m_viewModel->prefabSelection.reset();
+                m_viewModel->PrefabSelection().reset();
                 if (cmd.objectSelection.has_value() || cmd.objectPayload.has_value()) {
                     ObjectSelectionRequest request;
                     if (cmd.objectSelection.has_value()) {

@@ -6,6 +6,7 @@
 #include "AiTestSupport.h"
 #include "Horo/AI/AIErrors.h"
 #include "Horo/AI/AISceneActivation.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 
 #include <array>
 #include <cstdint>

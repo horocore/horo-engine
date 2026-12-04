@@ -143,6 +143,21 @@ def test_graph_cases_have_individual_ctest_results_for_skip_accounting() -> None
     assert bundle.re.search(bundle.SELECTION, "HoroMetalGraphExecutionSmoke") is None
 
 
+@pytest.mark.parametrize("target", [
+    "HoroRenderFrontendTests",
+    "HoroUiRenderIntegrationTests",
+    "HoroTerrainRenderIntegrationTests",
+    "HoroVfxRenderFrontendIntegrationTests",
+])
+def test_renderer_suites_are_built_and_transferred(target: str) -> None:
+    workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    build = workflow.split("      - name: Build Metal shaders and tests\n")[1].split("      - name:", 1)[0]
+    assert target in build.split()
+    assert target in bundle.EXECUTABLES
+    assert bundle.re.search(bundle.SELECTION, f"{target}::representative case")
+    assert bundle.re.search(bundle.SELECTION, f"{target}Extra::unrelated case") is None
+
+
 @pytest.mark.parametrize("field", ["GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT"])
 @pytest.mark.parametrize("value", ["١", "1٢"])
 def test_non_ascii_run_identity_fails_before_event_read(tmp_path: Path, monkeypatch, field: str, value: str) -> None:

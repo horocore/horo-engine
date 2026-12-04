@@ -4,7 +4,7 @@
  * publication; no alternate Scene allocator.
  */
 #include "Horo/Prefab/PrefabTemplateProvider.h"
-#include "Horo/Runtime/Save/SaveReference.h"
+#include "Horo/Runtime/Save/SaveIdentity.h"
 
 #include <string_view>
 

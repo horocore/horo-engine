@@ -103,7 +103,6 @@ set(HORO_RENDER_MATERIAL_DATA_SOURCES
 )
 
 set(HORO_VFX_RENDER_DATA_SOURCES
-    runtime/renderer/api/GpuParticleLayout.cpp
     runtime/renderer/api/VfxGpuSimulation.cpp
     runtime/renderer/api/VfxGpuArithmetic.cpp
     runtime/renderer/api/VfxGpuParameters.cpp
@@ -174,3 +173,10 @@ set(HORO_RENDER_REGISTRY_SOURCES
     runtime/renderer/backend_registry/RenderBackendRegistry.cpp
     runtime/renderer/backend_registry/RenderBackendRegistryErrors.cpp
 )
+
+# The Android qualification and normal source directory create these same targets.
+foreach(source_set IN ITEMS HORO_RENDER_SURFACE_SOURCES HORO_RENDER_SCENE_DATA_SOURCES
+        HORO_SHADER_CONTRACT_SOURCES HORO_RENDER_GRAPH_DATA_SOURCES HORO_RENDER_MATERIAL_DATA_SOURCES
+        HORO_VFX_RENDER_DATA_SOURCES HORO_RENDER_API_SOURCES HORO_RENDER_REGISTRY_SOURCES)
+    list(TRANSFORM ${source_set} PREPEND "${PROJECT_SOURCE_DIR}/src/")
+endforeach()

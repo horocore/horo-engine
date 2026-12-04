@@ -10,6 +10,7 @@
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/world/WorldWorkspacePresentation.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/viewport/WorldSourceToolCommand.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <fstream>
@@ -53,11 +54,12 @@ namespace Horo::Editor {
                                               .priority = WS::StreamingSourcePriority::Create(1).Value()};
                 EditorWorkspaceViewCommandData edit;
                 edit.command = EditorWorkspaceViewCommand::WorldSourceTool;
-                edit.worldSource = WorldSourceToolCommand{.action = WorldSourceToolAction::Create,
-                                                          .expected = root->fence,
-                                                          .draft = std::make_shared<const PartitionedWorldSource>(source),
-                                                          .globalOrigin = {},
-                                                          .viewRevision = controller->ViewModel().World().viewport.viewRevision};
+                edit.worldSource = std::make_shared<const WorldSourceToolCommand>(
+                    WorldSourceToolCommand{.action = WorldSourceToolAction::Create,
+                                           .expected = root->fence,
+                                           .draft = std::make_shared<const PartitionedWorldSource>(source),
+                                           .globalOrigin = {},
+                                           .viewRevision = controller->ViewModel().World().viewport.viewRevision});
                 controller->ProcessCommand(edit);
             }
 

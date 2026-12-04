@@ -6,6 +6,7 @@
 
 #include "Horo/Extensions/ExtensionCapabilityAdmission.h"
 #include "Horo/Extensions/ExtensionManifest.h"
+#include "Horo/Packages/PackageActivationTypes.h"
 #include "Horo/Packages/PackageInstall.h"
 
 #include <memory>
@@ -21,49 +22,6 @@ namespace Horo::Packages {
         class PackageComposition;
     }  // namespace Detail
     class PackageLifecycleService;
-
-    /** @brief Required work rolls back its candidate composition; optional failure is an attributed role outcome. */
-    enum class PackageModuleRequirement : std::uint8_t {
-        Required,
-        Optional
-    };
-
-    /** @brief Explicit enablement selection; trust and compatibility are independently checked against installed bytes. */
-    struct EnabledPackageModule final {
-        HoroPackageId package;
-        PackagePath descriptor;
-        std::string module;
-        Extensions::ExtensionModuleRole role{Extensions::ExtensionModuleRole::BackendCapability};
-        PackageModuleRequirement requirement{PackageModuleRequirement::Required};
-    };
-
-    /** @brief One role's immutable lifecycle disposition, separate from package installation. */
-    enum class PackageModuleOutcome : std::uint8_t {
-        Installed,
-        Enabled,
-        Trusted,
-        Compatible,
-        Loaded,
-        Active,
-        Unavailable,
-        Denied,
-        Incompatible,
-        Failed,
-        Retiring,
-        Retired
-    };
-
-    /** @brief Bounded attributed evidence; the original error remains actionable across the host boundary. */
-    struct PackageModuleReport final {
-        HoroPackageId package;
-        std::string module;
-        Extensions::ExtensionModuleRole role;
-        std::string host;
-        std::uint64_t generation{};
-        PackageModuleOutcome outcome{PackageModuleOutcome::Installed};
-        std::optional<Error> diagnostic;
-        std::vector<PackageModuleOutcome> phases; /**< Actual completed admission/host milestones in order. */
-    };
 
     /** @brief Read-only, unforgeable exact install/descriptor/module/grant handoff; owns no native handle or raw host path. */
     class VerifiedPackageModule final {

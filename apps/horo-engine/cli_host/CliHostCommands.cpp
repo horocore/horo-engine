@@ -286,10 +286,6 @@ namespace Horo::Application::Internal {
                                                                         PackageCliHost *packages, NavigationCliHost *navigation) {
         std::vector<Cli::CliCommandAdapterRegistration> adapters;
         for (const auto &descriptor : descriptors) {
-            if (auto workspace = BindWorkspaceLiveCommand(descriptor)) {
-                adapters.push_back(std::move(*workspace));
-                continue;
-            }
             if (SelectCommand(descriptor.path) == HostCommand::Unknown)
                 continue;
             adapters.push_back({.adapter = std::make_unique<HostCommandAdapter>(descriptor, session, help, packages, navigation),

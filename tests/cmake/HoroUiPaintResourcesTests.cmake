@@ -1,0 +1,7 @@
+add_executable(HoroRuntimeUiImageResourceTests unit/runtime/ui/UiImageResourceTests.cpp)
+target_link_libraries(HoroRuntimeUiImageResourceTests PRIVATE HoroEngine::UiPaintResources)
+horo_register_catch_test(HoroRuntimeUiImageResourceTests LABELS "native")
+
+add_executable(HoroRuntimeUiCanvasSpaceTests unit/runtime/ui/UiCanvasSpaceTests.cpp)
+target_link_libraries(HoroRuntimeUiCanvasSpaceTests PRIVATE HoroEngine::UiPaintResources)
+horo_register_catch_test(HoroRuntimeUiCanvasSpaceTests LABELS "native")

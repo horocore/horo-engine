@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Sequence
 import json
 from pathlib import Path
 import subprocess
@@ -10,7 +11,7 @@ import sys
 import tempfile
 from typing import Any
 
-from select_pr_debug_scope import LinuxExecutable, read_linux_focus_selection
+from select_pr_debug_scope import LinuxExecutable, LinuxFocusSelection, read_linux_focus_selection
 
 
 PRESET = "ci-linux-debug"
@@ -34,12 +35,13 @@ BASELINE_TESTS = (
 )
 
 
-def ctest_indices(inventory: dict[str, Any], executables: dict[str, LinuxExecutable], build_directory: Path) -> list[int]:
+def ctest_indices(inventory: dict[str, Any], executables: dict[str, LinuxExecutable], build_directory: Path,
+                  baseline_tests: Sequence[str]) -> list[int]:
     if inventory.get("kind") != "ctestInfo" or not isinstance(inventory.get("tests"), list):
         raise ValueError("CTest did not provide a recognizable inventory")
     affected_executables = {(build_directory / executable.artifact).resolve(): name for name, executable in executables.items()}
     required_executables = {artifact: name for artifact, name in affected_executables.items() if executables[name].run_tests}
-    required_tests = set(BASELINE_TESTS)
+    required_tests = set(baseline_tests)
     runnable_executables: set[Path] = set()
     runnable_baseline: set[str] = set()
     indices = []
@@ -65,18 +67,31 @@ def ctest_indices(inventory: dict[str, Any], executables: dict[str, LinuxExecuta
     return indices
 
 
-def run_tests(executables: dict[str, LinuxExecutable]) -> int:
-    command = ["ctest", "--preset", PRESET, "--output-on-failure", "--no-tests=error"]
+def run_selected_tests(command: list[str], executables: dict[str, LinuxExecutable], directory: Path,
+                       baseline: Sequence[str]) -> int:
     with tempfile.TemporaryDirectory(prefix="horo-focused-linux-") as temporary:
         scratch = Path(temporary)
         discovery = subprocess.check_output(
             [*command, "--output-junit", str(scratch / "discovery.xml"), "--show-only=json-v1"], encoding="utf-8",
         )
-        indices = ctest_indices(json.loads(discovery), executables, BUILD_DIRECTORY.resolve())
+        indices = ctest_indices(json.loads(discovery), executables, directory, baseline)
         selection = scratch / "tests.txt"
         selection.write_text("0,0,0," + ",".join(map(str, indices)) + "\n", encoding="ascii")
-        print(f"Running {len(indices)} focused and baseline Linux Debug CTest cases.", flush=True)
+        print(f"Running {len(indices)} selected Linux Debug CTest cases.", flush=True)
         return subprocess.run([*command, "-I", str(selection)]).returncode
+
+
+def run_tests(scope: LinuxFocusSelection) -> int:
+    command = ["ctest", "--preset", PRESET, "--output-on-failure", "--no-tests=error"]
+    baseline = BASELINE_TESTS if scope.requires_product_qualification else ()
+    return run_selected_tests(command, scope.executables, BUILD_DIRECTORY.resolve(), baseline)
+
+
+def build_scope(scope: LinuxFocusSelection) -> int:
+    baseline = BASELINE_TARGETS if scope.requires_product_qualification else ()
+    targets = dict.fromkeys((*baseline, *scope.build_targets))
+    command = ["cmake", "--build", "--preset", PRESET, "--parallel", "4", "--target", *targets]
+    return subprocess.run(command).returncode
 
 
 def main() -> int:
@@ -91,10 +106,8 @@ def main() -> int:
         if not selection:
             raise ValueError("the report does not authorize a focused Linux Debug run")
         if args.action == "build":
-            targets = dict.fromkeys((*BASELINE_TARGETS, *selection.build_targets))
-            command = ["cmake", "--build", "--preset", PRESET, "--parallel", "4", "--target", *targets]
-            return subprocess.run(command).returncode
-        return run_tests(selection.executables)
+            return build_scope(selection)
+        return run_tests(selection)
     except (OSError, ValueError, TypeError, KeyError, subprocess.CalledProcessError) as error:
         print(f"Focused Linux Debug validation failed ({error}).", file=sys.stderr)
         return 1

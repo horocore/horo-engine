@@ -68,7 +68,8 @@ def public_header_declarations() -> dict[str, list[str]]:
     registry = ROOT / "cmake/HoroPublicHeaderOwnership.cmake"
     declarations = registry.read_text(encoding="utf-8").split("horo_verify_public_header_inventory()", 1)[0]
     headers: dict[str, list[str]] = {}
-    for owner, paths in re.findall(r"horo_configure_target_header_boundary\((\w+)\s+PUBLIC_HEADERS\s+([^)]*)\)", declarations):
+    direct = r"horo_configure_target_header_boundary\((\w+)(?:\s+NO_PRIVATE_SOURCE_ROOT)?\s+PUBLIC_HEADERS\s+([^)]*)\)"
+    for owner, paths in re.findall(direct, declarations):
         headers.setdefault(owner, []).extend(re.findall(r"Horo/[^\s]+", paths))
     for owner, path in re.findall(
         r'horo_configure_target_header_boundary_from_manifest\((\w+)\s+"\$\{CMAKE_CURRENT_LIST_DIR\}/([^"]+)"\)', declarations
@@ -123,7 +124,9 @@ WINDOWS_NON_AUDIO_TARGETS = frozenset({
     "HoroEditorDecisionGraphHistoryTests",
     "HoroEditorDecisionLayoutStorageTests",
     "HoroEditorDecisionSaveJournalTests",
+    "HoroEditorBlackboardUsageReviewTests",
     "HoroPrefabSceneCookHostTests",
+    "HoroPhysicsTriggerVolumeHostTests",
     "HoroPrefabAIGroupTests", "HoroPrefabBuiltinProjectionPublicConsumer",
     "HoroCharacterSceneProductTests", "HoroEditorPlaySessionControllerTests", "HoroProjectPhysicsCaptureBoundaryConsumer",
     "HoroPhysicsTriggerVolumeHostContractConsumer",
@@ -464,7 +467,9 @@ def test_linux_pr_impact_preserves_debug_qualifications_and_complete_fallback():
     assert "build/ci/linux-focused-tests.tsv" in focused_build
     assert "steps.linux_pr_debug_scope.outcome != 'success' || steps.linux_pr_debug_scope.outputs.focused != 'true'" in build
     assert 'run: cmake --build --preset "${{ matrix.preset }}"' in build
-    assert "steps.debug_build.outcome == 'success' || steps.linux_debug_build.outcome == 'success'" in smoke
+    assert "steps.debug_build.outcome == 'success' ||" in smoke
+    assert ("steps.linux_debug_build.outcome == 'success' && steps.linux_pr_debug_scope.outputs.product_qualification == 'true'"
+            in smoke)
     assert "xvfb-run" in smoke and "GALLIUM_DRIVER: llvmpipe" in smoke
     assert "steps.linux_debug_build.outcome == 'success'" in focused_test
     assert "run_focused_linux_debug.py test build/ci/pr-build-impact.json" in focused_test
@@ -483,7 +488,6 @@ def test_linux_header_evidence_publication_requires_completed_canonical_main_deb
     build = workflow_step(native, "Build Debug")
     capture = workflow_step(native, "Capture main Linux Debug header evidence")
     publish = workflow_step(native, "Publish main Linux Debug header evidence")
-    restore = workflow_step(native, "Restore exact Linux Debug header evidence")
     assert "steps: *native_steps" in main
     assert "packages: write" in main
     assert "packages: read" in native and "packages: write" not in native
@@ -499,25 +503,25 @@ def test_linux_header_evidence_publication_requires_completed_canonical_main_deb
     assert 'scripts/capture_header_dependencies.py -B build/ci --revision "$GITHUB_SHA"' in capture
     assert re.findall(r"--within-target (\w+)", capture) == preset("buildPresets", "ci-linux-debug")["targets"]
     assert "--prepare-generated" not in capture
-    for step, operation in ((restore, "restore"), (publish, "save")):
-        assert f"uses: actions/cache/{operation}@caa296126883cff596d87d8935842f9db880ef25" in step
-        assert "path: ${{ runner.temp }}/horo-linux-debug-header-evidence.json" in step
-        assert "key: ${{ steps.linux_header_evidence_key.outputs.key }}" in step
-        assert "restore-keys:" not in step
+    assert "linux_isolated_debug.py capture" in capture
+    assert "uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a" in publish
+    assert "path: ${{ runner.temp }}/horo-linux-debug-header-evidence.json" in publish
+    assert "name: ${{ steps.linux_header_evidence_key.outputs.key }}-${{ github.run_attempt }}" in publish
+    assert "if-no-files-found: error" in publish
 
 
 def test_linux_pr_header_profile_audit_is_diagnostic_and_requires_an_exact_hit():
     native = workflow_job("test")
     intent = workflow_step(native, "Resolve Linux PR build scope")
     key = workflow_step(native, "Identify Linux Debug header evidence key")
-    restore = workflow_step(native, "Restore exact Linux Debug header evidence")
+    restore = workflow_step(native, "Restore canonical Linux Debug header evidence")
     audit = workflow_step(native, "Audit Linux PR Debug header dependencies")
     focused = workflow_step(native, "Build focused Linux PR Debug scope")
     full = workflow_step(native, "Build Debug")
     assert "github.repository == 'horocore/horo-engine'" in key
     assert "runner.os == 'Linux' && matrix.preset == 'ci-linux-debug'" in key
     assert "github.event_name == 'pull_request' && github.base_ref == 'main'" in key
-    assert "steps.linux_pr_debug_scope.outcome != 'success' || steps.linux_pr_debug_scope.outputs.focused != 'true'" in key
+    assert "linux_isolated_debug.py identify" in key
     assert 'revision="$HORO_PR_BASE_SHA"' in key
     assert "linux-debug-header-evidence-v1-" in key
     assert '"$RUNNER_ARCH" "$ImageOS" "$ImageVersion" "$revision"' in key
@@ -526,12 +530,18 @@ def test_linux_pr_header_profile_audit_is_diagnostic_and_requires_an_exact_hit()
         assert "steps.linux_header_evidence_key.outputs.key != ''" in step
         assert "continue-on-error: true" in step
     assert "steps.restore_linux_header_evidence.outcome == 'success'" in audit
-    assert "steps.restore_linux_header_evidence.outputs.cache-hit == 'true'" in audit
+    assert "steps.restore_linux_header_evidence.outputs.run-id" in audit
+    assert "actions: read" in native
+    assert "GITHUB_TOKEN: ${{ github.token }}" in restore
+    assert "scripts/restore_header_evidence.py" in restore
+    assert "actions/cache" not in restore
     assert "HORO_PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}" in audit
     assert '--revision "$GITHUB_SHA" --base "$HORO_PR_BASE_SHA" --prepare-generated' in audit
     assert '--check-profile "$RUNNER_TEMP/horo-linux-debug-header-evidence.json"' in audit
+    assert "build/ci/linux-focused-tests.tsv --linux-header-audit" in audit
     assert re.findall(r"--within-target (\w+)", audit) == preset("buildPresets", "ci-linux-debug")["targets"]
-    assert native.index(intent) < native.index(key) < native.index(restore) < native.index(audit) < native.index(focused)
+    assert "steps.linux_header_evidence_key.outputs.kind == 'headers'" in audit
+    assert native.index(key) < native.index(restore) < native.index(intent) < native.index(audit) < native.index(focused)
     assert "GITHUB_OUTPUT" not in audit
     for extension in ("json", "log"):
         path = f"build/ci/pr-header-dependency-audit.{extension}"
@@ -540,33 +550,109 @@ def test_linux_pr_header_profile_audit_is_diagnostic_and_requires_an_exact_hit()
 
 
 @pytest.mark.skipif(sys.platform != "linux" or not shutil.which("bash"), reason="Native Linux Bash is required")
-@pytest.mark.parametrize("event, files, missing_base, revision", [
-    ("push", None, False, "f" * 40),
-    ("pull_request", ["include/Horo/Example.HPP"], False, "a" * 40),
-    ("pull_request", ["src/Example.cpp"], False, None),
-    ("pull_request", ["src/Example.cpp", "src/Example.h"], False, None),
-    ("pull_request", None, False, None),
-    ("pull_request", ["src/Example.h"], True, None),
-], ids=("main", "header-pr", "source-pr", "mixed-pr", "missing-plan", "missing-base"))
-def test_linux_header_evidence_key_uses_revision_and_filters_ordinary_inputs(tmp_path, event, files, missing_base, revision):
+@pytest.mark.parametrize("event, kind, missing_base, revision", [
+    ("push", "", False, "f" * 40),
+    ("pull_request", "headers", False, "a" * 40),
+    ("pull_request", "isolated", False, "a" * 40),
+    ("pull_request", "", False, None),
+    ("pull_request", "headers", True, None),
+], ids=("main", "header-pr", "isolated-pr", "ordinary-pr", "missing-base"))
+def test_linux_header_evidence_key_uses_revision_and_filters_ordinary_inputs(tmp_path, event, kind, missing_base, revision):
     step = workflow_step(workflow_job("test"), "Identify Linux Debug header evidence key")
-    if files is not None:
-        plan = tmp_path / "build/ci/pr-build-impact.json"
-        plan.parent.mkdir(parents=True)
-        plan.write_text(json.dumps({"files": files}), encoding="utf-8")
+    classifier = tmp_path / ".github/scripts/linux_isolated_debug.py"
+    classifier.parent.mkdir(parents=True)
+    classifier.write_text(
+        'import os, sys\n'
+        'assert sys.argv[1:] == ["identify", "--base", os.environ["HORO_PR_BASE_SHA"], "--revision", os.environ["GITHUB_SHA"]]\n'
+        'if not sys.argv[3]: sys.exit(1)\n'
+        'print(os.environ["CHANGE_KIND"])\n',
+        encoding="utf-8",
+    )
     output = tmp_path / "outputs.txt"
     result = subprocess.run(
         ["bash", "-eo", "pipefail", "-c", workflow_bash_script(step)], cwd=tmp_path, check=False, capture_output=True,
         env=dict(os.environ, HORO_QUALIFICATION_PYTHON=sys.executable, GITHUB_SHA="f" * 40, GITHUB_EVENT_NAME=event,
                  HORO_PR_BASE_SHA="" if missing_base else "a" * 40, RUNNER_ARCH="X64", ImageOS="ubuntu24",
-                 ImageVersion="20261201.1.0", GITHUB_OUTPUT=str(output), GITHUB_STEP_SUMMARY=str(tmp_path / "summary.txt")),
+                 ImageVersion="20261201.1.0", CHANGE_KIND=kind, GITHUB_OUTPUT=str(output),
+                 GITHUB_STEP_SUMMARY=str(tmp_path / "summary.txt")),
         timeout=10,
     )
     assert result.returncode == (1 if missing_base else 0)
     if revision:
-        assert output.read_text(encoding="utf-8") == f"key=linux-debug-header-evidence-v1-X64-ubuntu24-20261201.1.0-{revision}\n"
+        prefix = f"kind={kind}\n" if kind else ""
+        assert output.read_text(encoding="utf-8") == (
+            f"{prefix}key=linux-debug-header-evidence-v1-X64-ubuntu24-20261201.1.0-{revision}\n"
+            f"auxiliary-key=linux-native-auxiliary-evidence-v1-X64-ubuntu24-20261201.1.0-{revision}\n"
+        )
     else:
         assert not output.exists()
+
+
+def test_linux_isolated_scope_can_skip_the_product_graph_but_test_failures_stay_visible():
+    native = workflow_job("test")
+    restore = workflow_step(native, "Restore canonical Linux Debug header evidence")
+    prepare = workflow_step(native, "Prepare isolated Linux PR Debug scope")
+    configure = workflow_step(native, "Configure Debug")
+    resolve = workflow_step(native, "Resolve Linux PR build scope")
+    full_build = workflow_step(native, "Build Debug")
+    run = workflow_step(native, "Build and test isolated Linux PR Debug scope")
+    assert native.index(restore) < native.index(prepare) < native.index(configure) < native.index(run)
+    assert "steps.restore_linux_header_evidence.outcome == 'success'" in prepare
+    assert "steps.linux_header_evidence_key.outputs.kind == 'isolated'" in prepare
+    assert "continue-on-error: true" in prepare
+    fallback = "steps.linux_isolated_debug.outcome != 'success' || steps.linux_isolated_debug.outputs.selected != 'true'"
+    assert all(fallback in step for step in (configure, resolve, full_build))
+    assert "steps.linux_isolated_debug.outcome == 'success' && steps.linux_isolated_debug.outputs.selected == 'true'" in run
+    assert "continue-on-error" not in run
+    assert "build/ci-isolated-plan.json" in workflow_step(native, "Upload test reports")
+
+
+def test_linux_auxiliary_scope_uses_only_successful_matching_receipts():
+    native = workflow_job("test")
+    resolve = workflow_step(native, "Resolve Linux auxiliary scope")
+    assert "steps.linux_isolated_debug.outcome == 'success' && steps.linux_isolated_debug.outputs.selected == 'true'" in resolve
+    assert "continue-on-error: true" in resolve
+    for configure, build, identifier, preset in (
+        ("Release audio checks", "Release audio checks", "release", "audio-release"),
+        ("navigation without Recast Detour", "navigation without Recast Detour", "navigation", "navigation-null"),
+        ("navigation qualification without Physics", "navigation qualification without Physics",
+         "navigation_physics_null", "navigation-physics-null"),
+        ("navigation qualification without both native providers", "navigation qualification without both native providers",
+         "navigation_providers_null", "navigation-providers-null"),
+        ("OpenXR native lifecycle qualification", "OpenXR lifecycle and header boundaries", "xr", "xr-openxr"),
+    ):
+        assert (
+            f"steps.linux_auxiliary_scope.outcome != 'success' || steps.linux_auxiliary_scope.outputs.skip-{preset} != 'true'"
+            in workflow_step(native, f"Configure {configure}")
+        )
+        assert f"steps.{identifier}_configure.outcome == 'success'" in workflow_step(native, f"Build {build}")
+    assert "linux_auxiliary_scope" not in workflow_step(native, "Configure headless network with GNS")
+    assert "linux_auxiliary_scope" not in workflow_step(native, "Verify OpenXR omitted target graph")
+    capture = workflow_step(native, "Capture main Linux auxiliary evidence")
+    assert "github.ref == 'refs/heads/main'" in capture
+    assert "runner.os == 'Linux'" in capture
+    assert "steps.capture_linux_header_evidence.outcome == 'success'" in capture
+    publish = workflow_step(native, "Publish main Linux auxiliary evidence")
+    assert "steps.capture_linux_auxiliary_evidence.outputs.ready == 'true'" in publish
+    assert "steps.linux_header_evidence_key.outputs.auxiliary-key" in publish
+
+
+@pytest.mark.skipif(sys.platform != "linux" or not shutil.which("bash"), reason="Native Linux Bash is required")
+def test_linux_auxiliary_capture_passes_only_successful_test_presets(tmp_path):
+    script = tmp_path / ".github/scripts/linux_auxiliary_scope.py"
+    script.parent.mkdir(parents=True)
+    script.write_text('printf "%s\\n" "$@" > invoked.txt\n', encoding="utf-8")
+    step = workflow_step(workflow_job("test"), "Capture main Linux auxiliary evidence")
+    subprocess.run(
+        ["bash", "-eo", "pipefail", "-c", workflow_bash_script(step)], cwd=tmp_path, check=True,
+        env=dict(os.environ, HORO_QUALIFICATION_PYTHON=shutil.which("bash"), GITHUB_SHA="f" * 40,
+                 RUNNER_TEMP=str(tmp_path), HORO_AUDIO_TESTS="success", HORO_NAVIGATION_TESTS="failure",
+                 HORO_NAVIGATION_PHYSICS_NULL_TESTS="success", HORO_NAVIGATION_PROVIDERS_NULL_TESTS="skipped",
+                 HORO_XR_TESTS="failure"), timeout=10,
+    )
+    arguments = (tmp_path / "invoked.txt").read_text(encoding="utf-8").splitlines()
+    assert arguments[:3] == ["capture", "--revision", "f" * 40]
+    assert arguments[-4:] == ["--preset", "ci-audio-release", "--preset", "ci-navigation-physics-null"]
 
 
 @pytest.mark.skipif(sys.platform != "linux" or not shutil.which("bash"), reason="Native Linux Bash is required")
@@ -581,10 +667,16 @@ def test_linux_header_audit_shell_publishes_only_complete_reports(tmp_path, hit,
         'if [[ "$AUDIT_STATUS" != 0 ]]; then echo "profile mismatch" >&2; exit "$AUDIT_STATUS"; fi\n',
         encoding="utf-8",
     )
+    (tmp_path / ".github/scripts").mkdir(parents=True)
+    (tmp_path / ".github/scripts/select_pr_debug_scope.py").write_text(
+        '[[ "$3" == "--linux-header-audit" ]]\n'
+        'echo "Registered header scope"\n',
+        encoding="utf-8",
+    )
     result = subprocess.run(
         ["bash", "-eo", "pipefail", "-c", workflow_bash_script(audit)], cwd=tmp_path, check=False, capture_output=True,
         env=dict(os.environ, HORO_QUALIFICATION_PYTHON=shutil.which("bash"), GITHUB_SHA="f" * 40,
-                 HORO_PR_BASE_SHA="a" * 40, RUNNER_TEMP=str(tmp_path), HORO_HEADER_EVIDENCE_HIT=hit,
+                 HORO_PR_BASE_SHA="a" * 40, RUNNER_TEMP=str(tmp_path), HORO_HEADER_EVIDENCE_RUN="57" if hit == "true" else "",
                  GITHUB_STEP_SUMMARY=str(tmp_path / "summary.txt"), AUDIT_STATUS=str(status)), timeout=10,
     )
     assert result.returncode == (1 if status else 0)
@@ -601,6 +693,7 @@ def test_linux_header_audit_shell_publishes_only_complete_reports(tmp_path, hit,
             assert "profile mismatch" in log.read_text(encoding="utf-8")
         else:
             assert json.loads(report.read_text(encoding="utf-8"))["observed_compile_candidates"] == ["test.o"]
+            assert "Registered header scope" in log.read_text(encoding="utf-8")
     else:
         assert not (tmp_path / "invoked.txt").exists()
         assert "exact base evidence is unavailable" in log.read_text(encoding="utf-8")
@@ -678,18 +771,19 @@ def test_linux_pr_accepts_only_audited_direct_test_objects(tmp_path, case):
         return
     assert result.returncode == 0, result.stdout + result.stderr
     if case in {"audited unit files", "dynamic CMake registration"}:
-        assert output.read_text(encoding="utf-8") == "focused=true\n"
+        assert output.read_text(encoding="utf-8") == "focused=true\nproduct_qualification=false\n"
         assert f"Debug selection is {suite}" in result.stdout
     else:
         assert not output.exists()
         assert "complete preset" in result.stdout
 
 
+@pytest.mark.parametrize("mode", ["source", "header audit"])
 @pytest.mark.parametrize("case", [
     "production", "mixed", "wrong owner", "unregistered source", "header", "unexpected native target",
     "unexpected artifact", "loadable consumer", "missing production registry", "duplicate production source",
 ])
-def test_linux_production_focus_requires_closed_registered_artifact_reach(tmp_path, case):
+def test_linux_production_focus_requires_closed_registered_artifact_reach(tmp_path, case, mode):
     source = "src/editor/core/animation/AnimationGraphDocument.cpp"
     owner = "HoroEditorAnimationDocument"
     suite = "HoroAnimationDocumentTests"
@@ -734,19 +828,39 @@ def test_linux_production_focus_requires_closed_registered_artifact_reach(tmp_pa
     }
     plan = tmp_path / "impact.json"
     output = tmp_path / "github-output"
+    flag = "--linux"
+    if mode == "header audit":
+        flag = "--linux-header-audit"
+        report = {
+            "targets": report["within_targets"], "compiler_profile_matches": True, "compiler_output_count": 100,
+            "observed_compile_candidates": report["compile_outputs"],
+            "header_candidate_reach": {
+                "sources": list(inputs), "owners": inputs, "unmapped_compile_outputs": [],
+                "executable_consumers": report["executable_consumers"],
+                "executable_artifacts": report["executable_artifacts"],
+                "loadable_library_consumers": report["loadable_library_consumers"],
+            },
+        }
     plan.write_text(json.dumps(report), encoding="utf-8")
     result = subprocess.run(
-        [sys.executable, str(ROOT / ".github/scripts/select_pr_debug_scope.py"), str(plan), str(registrations), "--linux"],
+        [sys.executable, str(ROOT / ".github/scripts/select_pr_debug_scope.py"), str(plan), str(registrations), flag],
         capture_output=True, text=True, env={**os.environ, "GITHUB_OUTPUT": str(output)},
     )
     if case in {"production", "mixed"}:
         assert result.returncode == 0, result.stdout + result.stderr
-        assert output.read_text(encoding="utf-8") == "focused=true\n"
-        assert "fixed Linux qualification targets" in result.stdout
+        if mode == "header audit":
+            assert not output.exists()
+            assert "Registered Linux Debug header candidates reach" in result.stdout
+        else:
+            assert output.read_text(encoding="utf-8") == "focused=true\nproduct_qualification=true\n"
+            assert "fixed Linux qualification targets" in result.stdout
     else:
         assert result.returncode == int(case == "duplicate production source"), result.stdout + result.stderr
         assert not output.exists()
-        assert "complete" in result.stdout and "preset" in result.stdout
+        if mode == "header audit" and result.returncode == 0:
+            assert "no closed Linux Debug focus registration" in result.stdout
+        else:
+            assert "complete" in result.stdout and "preset" in result.stdout
 
 
 @pytest.mark.skipif(sys.platform != "linux" or not all(shutil.which(tool) for tool in ("cmake", "ninja", "c++")),
@@ -831,8 +945,11 @@ horo_generate_linux_focused_test_registry()
         assert "does not compile Other.cpp" in " ".join(result.stderr.split())
 
 
-@pytest.mark.parametrize("missing", [None, "HoroEditorClusteredLightingShaderCookContract", "HoroCliCommandRegistryTests"])
-def test_linux_focused_ctest_requires_runnable_suites_and_named_baseline(monkeypatch, tmp_path, missing):
+@pytest.mark.parametrize(("product", "missing"), [
+    (True, None), (True, "HoroEditorClusteredLightingShaderCookContract"), (True, "HoroCliCommandRegistryTests"),
+    (False, None), (False, "HoroCliCommandRegistryTests"),
+])
+def test_linux_focused_ctest_requires_runnable_suites_and_named_baseline(monkeypatch, tmp_path, product, missing):
     monkeypatch.syspath_prepend(str(ROOT / ".github/scripts"))
     runner = importlib.import_module("run_focused_linux_debug")
     assert {"HoroEditorViewportOpenGLSmoke", "HoroEditorUiPaintShaderCook", "HoroEditorClusteredLightingShaderCook"} <= set(
@@ -856,14 +973,35 @@ def test_linux_focused_ctest_requires_runnable_suites_and_named_baseline(monkeyp
     inventory = {"kind": "ctestInfo", "tests": records}
     executables = {suite: runner.LinuxExecutable(f"tests/{suite}", run_tests=True),
                    "HoroEditor": runner.LinuxExecutable("apps/HoroEditor", run_tests=False)}
+    baseline = runner.BASELINE_TESTS if product else ()
     if missing:
         with pytest.raises(ValueError, match=missing):
-            runner.ctest_indices(inventory, executables, tmp_path)
+            runner.ctest_indices(inventory, executables, tmp_path, baseline)
     else:
-        expected = list(range(1, len(runner.BASELINE_TESTS) + 2))
-        assert runner.ctest_indices(inventory, executables, tmp_path) == expected
+        suite_index = len(runner.BASELINE_TESTS) + 1
+        expected = list(range(1, suite_index + 1)) if product else [suite_index]
+        assert runner.ctest_indices(inventory, executables, tmp_path, baseline) == expected
         inventory["tests"].append({"name": "Editor direct check", "command": [str(tmp_path / "apps/HoroEditor")]})
-        assert runner.ctest_indices(inventory, executables, tmp_path) == [*expected, len(inventory["tests"])]
+        assert runner.ctest_indices(inventory, executables, tmp_path, baseline) == [*expected, len(inventory["tests"])]
+
+
+@pytest.mark.parametrize("product", [False, True])
+def test_linux_focused_build_requests_product_targets_only_for_production(monkeypatch, product):
+    monkeypatch.syspath_prepend(str(ROOT / ".github/scripts"))
+    runner = importlib.import_module("run_focused_linux_debug")
+    commands = []
+
+    def run(command):
+        commands.append(command)
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(runner.subprocess, "run", run)
+    suite = "HoroCliCommandRegistryTests"
+    targets = [suite, "HoroEditor"] if product else [suite]
+    selection = runner.LinuxFocusSelection(targets, {}, product)
+    assert runner.build_scope(selection) == 0
+    expected = [*runner.BASELINE_TARGETS, suite] if product else [suite]
+    assert commands == [["cmake", "--build", "--preset", runner.PRESET, "--parallel", "4", "--target", *expected]]
 
 
 def test_windows_multiview_consumer_shares_build_and_execution_closure() -> None:
@@ -1209,7 +1347,9 @@ def test_shader_job_keeps_vulkan_native_commands_in_the_same_build() -> None:
     assert "ctest --test-dir build/ci" in native_job
     build_arguments = native_job.split("cmake --build build/ci", 1)[1].split("      - name:", 1)[0]
     for target in ("HoroRenderVulkanTests", "HoroVulkanCommandExecutionSmoke", "HoroRenderGraphTests",
-                   "HoroRenderGraphWorkloadTests", "HoroRenderFrontendTests", "HoroRenderBackendRegistryTests", "HoroXROpenXRTests"):
+                   "HoroRenderGraphWorkloadTests", "HoroRenderFrontendTests", "HoroRenderBackendRegistryTests",
+                   "HoroUiRenderIntegrationTests", "HoroTerrainRenderIntegrationTests", "HoroVfxRenderFrontendIntegrationTests",
+                   "HoroXROpenXRTests"):
         assert target in native_job, f"Shader job must build {target}"
         if target != "HoroVulkanCommandExecutionSmoke":
             assert target in build_arguments
@@ -1229,7 +1369,8 @@ def test_shader_job_keeps_vulkan_native_commands_in_the_same_build() -> None:
     assert selection is not None
     selected = re.compile(selection.group(1))
     for target in ("HoroRenderVulkanTests", "HoroRenderGraphTests", "HoroRenderGraphWorkloadTests", "HoroRenderFrontendTests",
-                   "HoroRenderBackendRegistryTests", "HoroXROpenXRTests"):
+                   "HoroRenderBackendRegistryTests", "HoroUiRenderIntegrationTests", "HoroTerrainRenderIntegrationTests",
+                   "HoroVfxRenderFrontendIntegrationTests", "HoroXROpenXRTests"):
         assert selected.search(f"{target}::representative case [tag]")
         assert not selected.search(f"{target}Unrelated::case")
     smoke_selection = re.search(r"--timeout 90 -R '([^']+)'", native_job)
@@ -1422,7 +1563,7 @@ def test_vfx_extraction_has_execution_and_owned_compile_consumer_closure() -> No
 def test_windows_trigger_migration_builds_real_runtime_and_cook_oracles() -> None:
     tests_cmake = (ROOT / "tests/CMakeLists.txt").read_text(encoding="utf-8")
     closure = targets("HORO_CI_WINDOWS_TARGETS")
-    assert {"HoroPhysicsTests", "HoroPrefabSceneCookHostTests", "HoroRuntimeSceneCellPayloadTests",
+    assert {"HoroPhysicsTests", "HoroPhysicsTriggerVolumeHostTests", "HoroRuntimeSceneCellPayloadTests",
             "HoroWorldCookIntegrationTests", "HoroSceneRuntimeConversionTests",
             "HoroPhysicsTriggerVolumeHostContractConsumer", "HoroTriggerVolumeConversionPublicHeaderConsumer"} <= closure
     for source in ("unit/runtime/physics/PhysicsTriggerVolumeRuntimeTests.cpp",
@@ -1447,7 +1588,8 @@ def test_vulkan_shader_qualification_keeps_material_packing_and_native_transform
     build_targets = re.search(r"cmake --build build/ci --target\s+(.*?) --parallel 2", shader_workflow, re.S)
     assert build_targets is not None
     expected_targets |= {"HoroRenderGraphTests", "HoroRenderGraphWorkloadTests", "HoroRenderFrontendTests", "HoroRenderBackendRegistryTests",
-                         "HoroXROpenXRHostInterfaceConsumer"}
+                         "HoroUiRenderIntegrationTests", "HoroTerrainRenderIntegrationTests",
+                         "HoroVfxRenderFrontendIntegrationTests", "HoroXROpenXRHostInterfaceConsumer"}
     assert set(build_targets.group(1).split()) == expected_targets
     regression = workflow_step(shader_workflow, "Run Vulkan native-call and lifecycle regressions")
     test_selection = re.search(r"ctest --test-dir build/ci .*?\s+-R '([^']+)'", regression, re.S)

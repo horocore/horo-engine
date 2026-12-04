@@ -3,7 +3,8 @@ include("${CMAKE_CURRENT_LIST_DIR}/ApiTargets.cmake")
 add_library(HoroNavigationBakeJobs STATIC ${CMAKE_CURRENT_LIST_DIR}/runtime/NavigationBakeJobs.cpp)
 add_library(HoroEngine::NavigationBakeJobs ALIAS HoroNavigationBakeJobs)
 target_compile_features(HoroNavigationBakeJobs PUBLIC cxx_std_20)
-target_link_libraries(HoroNavigationBakeJobs PUBLIC HoroEngine::Foundation PRIVATE HoroEngine::NavigationApi)
+target_link_libraries(HoroNavigationBakeJobs PUBLIC HoroEngine::Foundation HoroEngine::NavigationAuthoringModel
+    PRIVATE HoroEngine::NavigationApi)
 
 add_library(HoroNavigationRuntime STATIC
         ${CMAKE_CURRENT_LIST_DIR}/runtime/NavigationCrowdBatch.cpp

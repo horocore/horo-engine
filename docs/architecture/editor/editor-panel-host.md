@@ -35,9 +35,26 @@ The editor workspace shown in the screenshots is structured as:
 Each visible region has a clear architectural owner.
 
 The workspace controller owns one presentation model for the lifetime of the
-workspace. Readers include `EditorWorkspaceViewModel.h` where they access the
-borrowed projection. The controller declaration uses a forward declaration
-so operations that only use the controller avoid its presentation dependencies.
+workspace. The composition layer includes `EditorWorkspaceViewModel.h` to
+publish and route borrowed projections. AI authoring and Terrain define their
+state in `WorkspaceAiPresentation.h` and `TerrainWorkspacePresentation.h`.
+Terrain surfaces borrow the current tool state, camera and Play editing gate
+through `ProjectTerrainWorkspace`. AI history resolves a focused document via
+`EditorWorkspaceActiveDocument.h`. These consumers can compile from their
+feature declarations. The controller declaration forward-declares the
+presentation model.
+Gameplay build and test environments, command endpoints and session state live
+in `EditorWorkspaceGameplayToolingState.h`. Blackboard document ownership,
+recovery jobs and coordinated reference edits live in
+`EditorWorkspaceBlackboardState.h`. The workspace owns both and retires their
+operations during its existing shutdown sequence. Callers that submit a
+Blackboard or Environment Query revision include that feature's fence
+declaration where they construct or inspect the value.
+`HoroEditorBlackboardUsageReviewInternal` owns admission, cancellation and
+terminal delivery for one usage review on the host's I/O lane. The workspace
+supplies the project capture and rechecks the document revision and review
+authority before publishing the result. The `editor-decision` profile builds
+and tests the review session independently of the Editor and its GUI.
 The controller composes a `WorkspacePanelHost` with the model's
 `WorkspacePanelPresentation` and the session's document identity registry.
 The host updates layout, tab order, dirty flags and focus in place on the
@@ -46,18 +63,33 @@ outlive the host. Use `EditorWorkspaceViewModel::ActiveDocument()` to check
 focus. Code that reads tabs includes `WorkspaceDocumentTab.h` and takes a fresh
 span through `DocumentTabs()` after host mutations. Include `WorkspaceLayout.h`
 where the dock tree is inspected through `Layout()`.
+The workspace screen maps admitted input actions to document commands. Menu
+and keyboard history use the same focused AI document and revision. A
+read-only AI tab holds focus and leaves keyboard history actions unconsumed.
 Command producers such as asset drag and drop and source review include
 `EditorWorkspaceViewCommandData.h` for their typed requests. A declaration
 that only receives or returns a command can forward-declare the command type.
+The source language surface selects one typed action in `SourceLanguageAction.h`.
+The workspace passes it to the source controller with its captured publication
+or result. Language intent definitions stay with the source surface and its
+handlers.
 Both workspace contracts use detached Scene identity and revision types.
-Asset placement carries the exact drag-start session and revision in
-`AssetSceneDropFence.h`. The workspace command carries an accepted destination
+The view model owns the asset drop fence, physics edit fence, and prefab
+selection in its presentation storage. Code that publishes or consumes these
+values includes `AssetSceneDropFence.h`, `SceneTransactionContext.h`, or
+`PrefabHierarchyTarget.h` at the point of use. Code that compares Play,
+transform, or prefab recovery enumerators includes the corresponding enum header.
+Asset placement carries the exact drag-start session and revision in the
+drop fence. The workspace command carries an accepted destination
 through `AssetSceneDropRequest.h`. The drag adapters use `AssetSceneDrop.h` for
 shared payload encoding, decoding and drop policy. The `editor-dock` profile
 tests that policy and the Content Browser interface independently.
 The view model takes directory data from `ContentBrowserProjection.h` and
 camera values from `EditorViewportCamera.h`. Code that loads directories or
 reads retained streaming geometry includes those definitions at the point of use.
+The camera value is independent of axis-alignment controls. Code that selects
+an axis includes `EditorViewportAxisView.h` at the point of use. Terrain authoring
+owns the Scene camera it restores when Terrain loses focus.
 The view model completes the Sequence document, collider and Navigation snapshot
 collections in its implementation. Timeline state, the Scene transaction fence,
 and the detached Physics and Navigation requests have their own headers.
@@ -108,13 +140,46 @@ in the workspace's private query state.
 the bound Input context and the focused selection kind. The workspace supplies
 the active document and selection evidence and translates the selected action
 into a typed workspace edit.
+`HoroEditorNavigationBakePresentationInternal` owns the Navigation panel and
+its cancellation confirmation. The workspace mounts the panel with explicit
+project bake capabilities. The panel draws from the attached project and
+borrowed GUI services. `HoroEditorNavigationBakeRenderTests` exercises the
+same rendering and exact-operation confirmation independently of the workspace
+view model and dock render tests. `NavigationBakeWorkspace.h` exposes the
+projection and request callbacks through `NavigationBakeCommandTypes.h`.
+Consumers that inspect cooked publication values include
+`NavigationBakePublication.h`. Viewport geometry consumers include
+`NavigationViewportSnapshot.h` and link `HoroEngine::EditorNavigationViewport`.
+Workspace composition can bind the existing callback contract through
+`HoroEngine::EditorNavigationViewportAccess`. The geometry target continues to
+export access to that contract for its consumers.
+The Viewport panel owns its overlay only while the host supplies Navigation
+access. It releases that view on detach and completes its type in the viewport
+implementation.
+The executable keeps the bake automation and the viewport adapter at its
+composition boundary.
 `HoroEditorInputMappingPresentationInternal` owns binding capture, profile
-presentation, accessibility and gyroscope controls. The mounted Input Mapping
-panel supplies project context and routes emitted modal requests.
+presentation, accessibility and gyroscope controls. The Input Mapping panel
+captures the native project root when it mounts and routes emitted modal requests.
+The XR simulator view reads the shared Play state and returns a typed Play action.
+Its workspace adapter owns binding and command routing.
+The project toolbar draws from the project identity and the same Play state.
+`HoroEditorWorkspaceToolbarInternal` returns the activated action to the
+workspace. The `editor-widgets` profile tests localized layout, keyboard
+activation, and lifecycle guards. The screen test covers row placement and
+the route from a toolbar action to the workspace command.
 The accessibility contrast panel borrows the active renderer's color-preview
 request while attached. Its contrast, theme, and control-inspection view builds
 with the design system and exchanges preview requests through a narrow port.
+The same profile tests that view at narrow and wide bounds in both locales.
 The mount adapter withdraws the preview before releasing the renderer binding.
+Scene, Game, and accessibility panels receive the viewport owner through
+`PanelContext::viewportRenderer` as `IEditorViewportSurface`. This internal
+interface exposes the image and presentation requests needed by the panels.
+The host retains the renderer's frame execution, preparation, and capture
+capabilities. Existing renderer implementations supply the surface through their
+renderer base. Panel code that uses the surface includes `EditorViewportSurface.h`
+and links `HoroEditorViewportSurfaceInternal`.
 The workspace model owns the AI and Canvas projections by value. Its
 implementation completes the feature types where it copies and releases them.
 Code that reads a particular feature includes that projection directly.
@@ -138,12 +203,21 @@ AI document actions derived from a view snapshot use
 `WorkspaceAiDocumentCommands.h`. The presentation model carries source code
 action intent through `SourceCodeActionIntent.h`.
 Physics Inspector drafts produce an owned `PhysicsInspectorRequest.h` payload
-after explicit Apply. A copied command owns independent authored draft values.
+after explicit Apply. The workspace carries it through `PhysicsInspectorCommand.h`.
+A copied command owns independent authored draft values.
 The Physics edit frame draws the body, collider, and constraint cards from the
 panel's draft and returns Apply or Cancel. The mounted Inspector resolves
 selection and commits the request through the existing session.
 Collider selection and transforms travel through `ColliderViewportRequest.h`
 using the IDs and transforms in `ColliderEditTypes.h`.
+Prefab authoring carries the action and source revision together in
+`PrefabWorkspaceDocumentRequest.h`. The world source tool publishes its request
+through `WorldSourceToolCommand.h` after the viewport accepts a gesture.
+The workspace passes both requests as immutable values to their owning handlers.
+The viewport uses `HoroEngine::EditorColliderPresentation` for detached geometry,
+picking and preview transforms. `HoroEngine::EditorSceneTransactionContracts`
+supplies the shared edit fence and rejection vocabulary. The document preparation
+owner validates submitted changes against the authored Scene.
 `HoroEditorInspectorComponentViewInternal` draws built-in Scene, Audio,
 Character and Behavior fields from component drafts. The panel stages their edits through
 the Inspector session. `HoroEditorNavigationInspectorPresentationInternal`

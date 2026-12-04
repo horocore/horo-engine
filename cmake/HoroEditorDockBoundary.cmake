@@ -20,7 +20,7 @@ function(horo_verify_editor_dock_links root)
         HoroEditorControlMetadataInternal HoroEditorGuiLiveApi HoroEditorLocalization
         HoroEditorGlobalDockContract HoroEditorGuiContext HoroEditorPresentationContracts
         HoroEditorWorkspacePanelContract HoroWorkspaceCommandContracts HoroEditorDataBus
-        HoroGameplayBuildContracts HoroNetworkDebuggerApplication HoroNetworkApi HoroNetworkPreviewPreferences
+        HoroGameplayBuildContracts HoroNetworkDebuggerApplication HoroNetworkApi HoroNetworkProjectPolicy HoroNetworkPreviewPreferences
         HoroAssetIdentity HoroAssetPreviewContract HoroInput HoroEditorSourceSnapshots
         HoroEditorAssetDropPolicyInternal HoroEditorDocumentRevisionInternal HoroSceneIdentity
         HoroInputPresentation HoroUiAccessibilityTypes HoroFoundation HoroFoundationJsonInternal

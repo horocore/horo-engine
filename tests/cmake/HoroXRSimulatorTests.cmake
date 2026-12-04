@@ -23,3 +23,12 @@ if(TARGET HoroEditorXRSimulatorControlsViewInternal)
         HoroEngine::XRSimulator HoroEngine::EditorLocalization HoroThirdParty::ImGui)
     horo_register_catch_test(HoroEditorXRSimulatorControlsTests LABELS "native;headless;editor;xr;simulator")
 endif()
+
+if(TARGET HoroEditorXRSimulatorPanelViewInternal)
+    add_executable(HoroEditorXRSimulatorPanelTests unit/editor/EditorXRSimulatorPanelTests.cpp)
+    target_link_libraries(HoroEditorXRSimulatorPanelTests PRIVATE HoroEditorXRSimulatorPanelViewInternal
+        HoroEditorGuiContext HoroEngine::EditorDataBus HoroEngine::EditorLocalization HoroEngine::EditorSettings
+        HoroEngine::EditorTheme HoroEngine::Foundation HoroEngine::Input HoroThirdParty::ImGui)
+    horo_register_catch_test(HoroEditorXRSimulatorPanelTests LINUX_FOCUSED LINUX_ISOLATED_PROFILE editor-xr-simulator
+        LABELS "native;headless;editor;xr;simulator")
+endif()

@@ -1,4 +1,4 @@
-#include "Horo/Editor/SceneTransactionTypes.h"
+#include "Horo/Editor/SceneTransactionPolicy.h"
 
 #include <array>
 

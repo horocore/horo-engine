@@ -1,12 +1,13 @@
 #include "../../docking/WorkspacePathText.h"
 #include "editor/screens/workspace/viewport/EditorWorkspaceViewportPublication.h"
 #include "Horo/Editor/EditorWorkspaceEvents.h"
-#include "Horo/Runtime/Scene/RuntimeScene.h"
+#include "Horo/Runtime/Scene/RuntimeSceneView.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "editor/document/EditorViewportPicking.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/core/prefab/hierarchy/PrefabHierarchyTarget.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 
 #include <algorithm>
@@ -37,12 +38,12 @@ namespace Horo::Editor {
             LOG_ERROR("editor.viewport_picking", "Viewport pick failed: %s", picked.ErrorValue().message.c_str());
             return;
         }
-        if (const std::optional<Runtime::RuntimeSceneView> active = m_runtimeScene.ActiveScene();
+        if (const std::optional<Runtime::RuntimeSceneView> active = ReadAuthoredRuntimeScene();
             !active || picked.Value().runtimeScene != active->RuntimeId()) {
             LOG_WARN("editor.viewport_picking", "Discarded a stale runtime-scene pick result.");
             return;
         }
-        m_viewModel->prefabSelection.reset();
+        m_viewModel->PrefabSelection().reset();
         ApplyViewportPickSelection(picked.Value(), request);
         RefreshSelectionProjection();
     }

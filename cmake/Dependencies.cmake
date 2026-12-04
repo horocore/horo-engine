@@ -1,4 +1,5 @@
 include(FetchContent)
+include("${CMAKE_CURRENT_LIST_DIR}/HoroHeaderPreparation.cmake")
 
 # Presets can share FETCHCONTENT_BASE_DIR for sources and population stamps.
 # Each declaration keeps generated headers, objects and archives in this build.
@@ -344,15 +345,7 @@ endif()
 include("${CMAKE_CURRENT_LIST_DIR}/HoroCatchDependency.cmake")
 
 if(HORO_BUILD_RENDER_OPENGL)
-    find_package(OpenGL REQUIRED)
-    add_library(HoroThirdPartyGlad STATIC
-        ${CMAKE_CURRENT_LIST_DIR}/../vendor/glad/src/gl.c
-    )
-    add_library(HoroThirdParty::Glad ALIAS HoroThirdPartyGlad)
-    target_include_directories(HoroThirdPartyGlad
-        PUBLIC
-            ${CMAKE_CURRENT_LIST_DIR}/../vendor/glad/include
-    )
+    horo_populate_renderer_opengl()
 endif()
 
 if(HORO_BUILD_RENDER_VULKAN OR HORO_BUILD_RENDER_VULKAN_ANDROID OR (BUILD_TESTING AND HORO_BUILD_XR_OPENXR))
@@ -393,6 +386,24 @@ if(HORO_BUILD_EDITOR_GUI OR HORO_BUILD_AUDIO_SDL3 OR HORO_BUILD_INPUT_SDL3 OR
         set(HORO_SDL3_TARGET SDL3)
     else()
         message(FATAL_ERROR "SDL3 dependency did not provide a usable CMake target")
+    endif()
+
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_GENERATOR STREQUAL "Ninja")
+        # SDL's pinned Wayland integration lists its scanner-generated C
+        # sources on the owning target. Each source depends on its client header.
+        get_target_property(_horo_sdl_binary_dir ${HORO_SDL3_TARGET} BINARY_DIR)
+        get_target_property(_horo_sdl_sources ${HORO_SDL3_TARGET} SOURCES)
+        set(_horo_wayland_protocols "${_horo_sdl_binary_dir}/wayland-generated-protocols")
+        foreach(_source IN LISTS _horo_sdl_sources)
+            if(_source MATCHES "-protocol\\.c$")
+                cmake_path(IS_PREFIX _horo_wayland_protocols "${_source}" NORMALIZE _horo_is_wayland_protocol)
+                if(_horo_is_wayland_protocol)
+                    string(REGEX REPLACE "-protocol\\.c$" "-client-protocol.h" _header "${_source}")
+                    horo_register_preparable_compile_product("${_source}" stable)
+                    horo_register_preparable_compile_product("${_header}" stable)
+                endif()
+            endif()
+        endforeach()
     endif()
 endif()
 

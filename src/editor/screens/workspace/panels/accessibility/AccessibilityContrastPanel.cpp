@@ -2,7 +2,7 @@
 
 #include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/WorkspacePanelContext.h"
-#include "editor/renderer/EditorViewportRenderer.h"
+#include "editor/renderer/EditorViewportSurface.h"
 
 namespace Horo::Editor {
     /** @copydoc AccessibilityContrastPanel::GetId */

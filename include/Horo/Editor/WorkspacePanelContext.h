@@ -59,7 +59,7 @@ namespace Horo::Editor {
     class XRSimulatorModel;
     class IXRSimulatorArtifacts;
     class IEditorGuiRenderer;
-    class IEditorViewportRenderer;
+    class IEditorViewportSurface;
     class SourceDocumentSnapshot;
     struct SourceContextRange;
     struct EditorWorkspaceViewCommandData;
@@ -92,7 +92,7 @@ namespace Horo::Editor {
     struct PanelContext {
         EditorDataBus &dataBus;
         IEditorGuiRenderer *guiRenderer{nullptr};
-        IEditorViewportRenderer *viewportRenderer{nullptr};
+        IEditorViewportSurface *viewportRenderer{nullptr}; /**< Borrowed presentation surface supplied by the active viewport owner. */
         Input::InputRouter *inputRouter{nullptr};
         Input::InputContextToken *workspaceInputContext{nullptr};
         const Log::IStructuredLogQuery *logQuery{nullptr};

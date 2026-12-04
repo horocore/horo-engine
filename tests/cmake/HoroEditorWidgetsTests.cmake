@@ -4,7 +4,8 @@ add_executable(HoroEditorUiTableTests unit/editor/EditorUiTableTests.cpp)
 target_include_directories(HoroEditorUiTableTests PRIVATE "${PROJECT_SOURCE_DIR}/tests")
 target_link_libraries(HoroEditorUiTableTests PRIVATE HoroEngine::EditorUiTable)
 add_dependencies(HoroEditorUiTableTests HoroEditorUiTablePublicHeaderConsumer)
-horo_register_catch_test(HoroEditorUiTableTests LABELS "native;headless;editor")
+horo_register_catch_test(HoroEditorUiTableTests LINUX_FOCUSED LINUX_ISOLATED_PROFILE editor-widgets
+    LABELS "native;headless;editor")
 
 add_executable(HoroEditorWidgetTests unit/editor/ActivityButtonIdentityTests.cpp)
 target_link_libraries(HoroEditorWidgetTests PRIVATE HoroEngine::EditorDesignSystem)
@@ -12,7 +13,8 @@ target_link_libraries(HoroEditorWidgetTests PRIVATE HoroEngine::EditorDesignSyst
 add_executable(HoroEditorSnackbarTests unit/editor/EditorSnackbarHostTests.cpp)
 target_link_libraries(HoroEditorSnackbarTests PRIVATE HoroEngine::EditorSnackbar)
 add_dependencies(HoroEditorSnackbarTests HoroEditorSnackbarPublicHeaderConsumer)
-horo_register_catch_test(HoroEditorSnackbarTests LABELS "editor;headless;sonar-coverage")
+horo_register_catch_test(HoroEditorSnackbarTests LINUX_FOCUSED LINUX_ISOLATED_PROFILE editor-widgets
+    LABELS "editor;headless;sonar-coverage")
 
 add_executable(HoroEditorSequenceTimelineTests unit/editor/SequenceTimelineRenderTests.cpp)
 target_link_libraries(HoroEditorSequenceTimelineTests PRIVATE HoroEngine::EditorSequenceTimeline)
@@ -36,13 +38,23 @@ target_link_libraries(HoroEditorUiComponentsRenderTests
 horo_register_catch_test(HoroEditorWidgetTests LABELS "native")
 horo_register_catch_test(HoroEditorSequenceTimelineTests LABELS "native")
 horo_register_catch_test(HoroEditorSequenceDocumentViewTests LABELS "native;headless;editor")
-horo_register_catch_test(HoroEditorUiComponentsRenderTests LABELS "native")
+horo_register_catch_test(HoroEditorUiComponentsRenderTests LABELS "native"
+    LINUX_ISOLATED_PROFILE editor-widgets
+    LINUX_FOCUSED_SOURCES unit/editor/EditorUiComponentsRenderTests.cpp)
 
 add_executable(HoroEditorAccessibilityContrastViewTests unit/editor/AccessibilityContrastViewTests.cpp)
 target_include_directories(HoroEditorAccessibilityContrastViewTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(HoroEditorAccessibilityContrastViewTests PRIVATE HoroEditorAccessibilityContrastViewInternal
     HoroEngine::EditorDesignSystem)
-horo_register_catch_test(HoroEditorAccessibilityContrastViewTests LABELS "unit;editor;accessibility;headless;sonar-coverage")
+horo_register_catch_test(HoroEditorAccessibilityContrastViewTests LINUX_FOCUSED LINUX_ISOLATED_PROFILE editor-widgets
+    LABELS "unit;editor;accessibility;headless;sonar-coverage")
+
+add_executable(HoroEditorWorkspaceToolbarTests unit/editor/WorkspaceToolbarTests.cpp)
+target_include_directories(HoroEditorWorkspaceToolbarTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(HoroEditorWorkspaceToolbarTests PRIVATE HoroEditorWorkspaceToolbarInternal
+    HoroEditorControlMetadataInternal HoroEngine::EditorUiLayout HoroEngine::EditorTheme HoroEngine::EditorLocalization HoroThirdParty::ImGui)
+horo_register_catch_test(HoroEditorWorkspaceToolbarTests LINUX_FOCUSED LINUX_ISOLATED_PROFILE editor-widgets
+    LABELS "native;unit;editor;headless;toolbar")
 
 if(HORO_EDITOR_WIDGETS_ONLY)
     include(cmake/HoroEditorThemeLiveReloadTests.cmake)

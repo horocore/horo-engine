@@ -2,6 +2,7 @@
 
 namespace Horo::AI {
     struct AiCapabilitySet;
+    class BlackboardSchema;
     struct BuiltinPerceptionQuerySettings;
     struct BuiltinPointQuerySettings;
     struct QueryContextProviderAccess;
@@ -17,10 +18,14 @@ namespace Horo::Assets {
 }
 
 namespace Horo::Application {
+    struct GameplayBuildEnvironment;
+    struct GameplayBuildSnapshot;
+    struct GameplayTestEnvironment;
     struct TerrainAuthoringCookFence;
     struct TerrainAuthoringCookRequest;
     class TerrainAuthoringCookSession;
     class WorldBakeApplication;
+    struct WorldBakeDependencySource;
 }
 
 namespace Horo::Audio {
@@ -37,6 +42,8 @@ namespace Horo::Extensions {
 }
 
 namespace Horo::Editor {
+    struct BlackboardReferenceEditPreview;
+    struct BlackboardSchemaSource;
     struct AssetSceneDragPayload;
     struct AssetSceneDropPolicyResult;
     class CreateSceneObjectUseCase;
@@ -103,8 +110,15 @@ namespace {
     static_assert(!CompleteType<Horo::AI::BuiltinPerceptionQuerySettings>);
     static_assert(!CompleteType<Horo::AI::BuiltinPointQuerySettings>);
     static_assert(!CompleteType<Horo::AI::BlackboardSchema>);
-    static_assert(CompleteType<Horo::Editor::BlackboardDocumentFence>);
-    static_assert(CompleteType<Horo::Editor::BlackboardReferenceEditPreview>);
+    static_assert(!CompleteType<Horo::Editor::BlackboardDocumentFence>);
+    static_assert(!CompleteType<Horo::Editor::BlackboardReferenceEditPreview>);
+    static_assert(!CompleteType<Horo::Editor::EnvironmentQueryDocumentFence>);
+    static_assert(!CompleteType<Horo::Editor::EditorWorkspaceBlackboardState>);
+    static_assert(!CompleteType<Horo::Editor::EditorWorkspaceGameplayToolingState>);
+    static_assert(!CompleteType<Horo::Application::GameplayBuildEnvironment>);
+    static_assert(!CompleteType<Horo::Application::GameplayBuildRequest>);
+    static_assert(!CompleteType<Horo::Application::GameplayBuildSnapshot>);
+    static_assert(!CompleteType<Horo::Application::GameplayTestEnvironment>);
     static_assert(!CompleteType<Horo::Editor::BlackboardSchemaDocumentSnapshot>);
     static_assert(!CompleteType<Horo::Editor::BlackboardSchemaSource>);
     static_assert(!CompleteType<Horo::AI::DecisionGraphSource>);
@@ -142,7 +156,9 @@ namespace {
     static_assert(!CompleteType<Horo::Editor::UiCanvasWorkspaceAction>);
     static_assert(!CompleteType<Horo::Editor::EditorWorkspaceViewportPublication>);
     static_assert(!CompleteType<Horo::Editor::EditorViewportModel>);
+    static_assert(!CompleteType<Horo::Editor::EditorViewportCamera>);
     static_assert(!CompleteType<Horo::Editor::EditorViewportSceneSnapshot>);
+    static_assert(!CompleteType<Horo::Editor::SceneObjectTransformUpdate>);
     static_assert(!CompleteType<Horo::Runtime::LightComponent>);
     static_assert(!CompleteType<Horo::Editor::ViewportRevision>);
     static_assert(!CompleteType<Horo::Editor::EditorAssetMeshCache>);

@@ -6,14 +6,17 @@
 #include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "EditorPlayState.h"
 #include "editor/screens/workspace/world/WorldWorkspacePresentation.h"
 #include "editor/screens/workspace/panels/viewport/ViewportPanel.h"
+#include "editor/screens/workspace/viewport/WorldSourceToolCommand.h"
 #include "helpers/editor_ui/WorldSourceViewportTestFixture.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <limits>
+#include <memory>
 #include <string>
 #include <string_view>
 
@@ -40,7 +43,7 @@ namespace {
 
     /** @brief Reuses source-tool ImGui frames with the actual panel's routed input and presentation lifecycle. */
     struct PanelHarness : Harness {
-        Horo::Editor::Tests::ViewportRenderSupport::FakeViewportRenderer renderer;
+        Horo::Editor::Tests::ViewportRenderSupport::FakeViewportSurface renderer;
         Input::RawInputCollector collector;
         Input::InputRouter router;
         Input::InputContextToken workspace =
@@ -97,7 +100,8 @@ namespace {
     /** @brief Submits the typed source intent to the existing document dispatcher. */
     void ProcessSourceIntent(EditorWorkspaceController &controller, const Harness::StepResult &result) {
         REQUIRE(result.intent.has_value());
-        controller.ProcessCommand({.command = EditorWorkspaceViewCommand::WorldSourceTool, .worldSource = result.intent});
+        controller.ProcessCommand({.command = EditorWorkspaceViewCommand::WorldSourceTool,
+                                   .worldSource = std::make_shared<const WorldSourceToolCommand>(*result.intent)});
     }
 
     TEST_CASE("Actual viewport handle drag commits once through canonical source history", "[unit][editor][gui][world_document]") {
@@ -144,7 +148,7 @@ namespace {
                 CHECK(route.command == EditorWorkspaceViewCommand::SaveScene);
             }
             const auto released = harness.StepPanel(view, {340, 240}, false);
-            CHECK(released.worldSource.has_value() == !hide);
+            CHECK(static_cast<bool>(released.worldSource) == !hide);
             if (!hide)
                 CHECK(released.command == EditorWorkspaceViewCommand::WorldSourceTool);
             CHECK(world.Snapshot().Value() == original);

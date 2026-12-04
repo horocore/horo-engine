@@ -1,0 +1,2 @@
+horo_add_isolated_sources(runtime/navigation/SceneModelTargets.cmake)
+horo_add_isolated_tests(cmake/HoroNavigationSceneModelTests.cmake)

@@ -1,5 +1,5 @@
 #include "Horo/Foundation/Logging/Logger.h"
-#include "Horo/Runtime/Scene/RuntimeScene.h"
+#include "Horo/Runtime/Scene/RuntimeSceneView.h"
 #include "Horo/Runtime/Camera/CameraErrors.h"
 #include "EditorWorkspaceCameraPreviewState.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
@@ -67,7 +67,7 @@ namespace Horo::Editor {
                                                                   const Runtime::CameraViewContextId view,
                                                                   const Runtime::CameraTransitionSupport transitions,
                                                                   const std::optional<Runtime::CameraCrossFadeAdmission> crossFade) {
-        const auto scene = m_runtimeScene.ActiveScene();
+        const auto scene = ReadAuthoredRuntimeScene();
         if (!scene || !EligiblePreview(activation, m_playSession->IsActive()))
             return Result<void>::Failure(MakeError(Runtime::CameraErrors::InvalidContext));
         auto camera =
@@ -96,7 +96,7 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::AdvanceCameraCutPreview */
     Result<void> EditorWorkspaceController::AdvanceCameraCutPreview(const Cinematic::SequenceTime delta) {
-        const auto scene = m_runtimeScene.ActiveScene();
+        const auto scene = ReadAuthoredRuntimeScene();
         if (!m_cameraPreview || !scene)
             return Result<void>::Failure(MakeError(Runtime::CameraErrors::Closed));
         const Cinematic::SequenceFrameScratch scratch{{},
@@ -118,7 +118,7 @@ namespace Horo::Editor {
             return Result<void>::Failure(MakeError(Runtime::CameraErrors::Closed));
         if (const auto seeked = m_cameraPreview->runtime.Seek(m_cameraPreview->playback->Player(), position); seeked.HasError())
             return Result<void>::Failure(seeked.ErrorValue());
-        const auto scene = m_runtimeScene.ActiveScene();
+        const auto scene = ReadAuthoredRuntimeScene();
         if (!scene) {
             StopCameraCutPreview();
             return Result<void>::Failure(MakeError(Runtime::CameraErrors::InvalidContext));

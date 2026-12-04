@@ -6,7 +6,9 @@
 #include "EditorWorkspaceController.h"
 #include "editor/core/workspace/WorkspaceDockLayoutState.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "EditorPlayState.h"
 #include "editor/screens/workspace/assets/browser/ContentBrowserWorkspacePresentation.h"
+#include "editor/screens/workspace/prefab/workspace/PrefabWorkspaceDocumentRequest.h"
 #include "editor/screens/workspace/source/SourceWorkspacePresentation.h"
 #include "editor/screens/workspace/ui_canvas/UiCanvasWorkspaceAction.h"
 #include "Horo/Application/GameplayBuildService.h"
@@ -398,14 +400,16 @@ namespace Horo::Editor::WorkspaceScreenDetail {
             OpenPlayTopologyProfilesModal();
             return true;
         }
-        if (command.command == PrefabDocument && command.prefabAction == PrefabDocumentAction::CompareExternal && command.prefabFence) {
-            OpenPrefabExternalComparison(*command.prefabFence);
-            return true;
-        }
-        if (command.command == PrefabDocument && command.prefabAction == PrefabDocumentAction::SaveAs && command.prefabFence &&
-            !command.prefabSaveDestination) {
-            SavePrefabAs(*command.prefabFence);
-            return true;
+        if (command.command == PrefabDocument && command.prefabDocument) {
+            const auto &request = *command.prefabDocument;
+            if (request.action == PrefabDocumentAction::CompareExternal) {
+                OpenPrefabExternalComparison(request.fence);
+                return true;
+            }
+            if (request.action == PrefabDocumentAction::SaveAs && !request.saveDestination) {
+                SavePrefabAs(request.fence);
+                return true;
+            }
         }
         if (command.command == ReviewPrefabApplyRecovery) {
             OpenPrefabApplyRecovery(command.prefabApplyRecovery);

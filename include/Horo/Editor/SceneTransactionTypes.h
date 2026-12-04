@@ -3,6 +3,7 @@
 /** @file SceneTransactionTypes.h @brief Detached inputs, results, and validation for authored scene edits. */
 
 #include "Horo/Editor/SceneTransactionContext.h"
+#include "Horo/Editor/SceneTransactionPolicy.h"
 #include "Horo/Foundation/Result.h"
 #include "Horo/Foundation/Sha256.h"
 #include "Horo/Scene/SceneSourceModel.h"
@@ -14,19 +15,6 @@
 #include <vector>
 
 namespace Horo::Editor {
-    /** @brief Closed zero-mutation transaction rejection vocabulary. */
-    enum class SceneTransactionFailure : std::uint8_t {
-        Closed,
-        WrongThread,
-        Stale,
-        Unauthorized,
-        Cancelled,
-        Invalid,
-        Capacity
-    };
-    /** @brief Return the stable descriptor for a rejected transaction. @param reason Closed cause. @return Descriptor. */
-    [[nodiscard]] const ErrorCodeDescriptor &SceneTransactionError(SceneTransactionFailure reason) noexcept;
-
     /** @brief Exact immutable authored state and generation ownership captured from one canonical Scene document. */
     struct SceneTransactionSnapshot final {
         SceneTransactionSession session;
@@ -55,13 +43,6 @@ namespace Horo::Editor {
         std::optional<SceneSource::SceneGeneratedOwnership> expectedOwnership;
         std::optional<SceneSource::SceneObjectSnapshot> desired;
         SceneObjectResourceBudget resources;
-    };
-
-    /** @brief Finite per-transaction limits, bounded further by the existing Scene semantic-history ceiling. */
-    struct SceneTransactionLimits final {
-        std::size_t maximumChanges{1024};
-        std::size_t maximumPreparedBytes{32 * 1024 * 1024};
-        std::size_t maximumSnapshotObjects{16'384};
     };
 
     /** @brief One coherent Scene/history publication; false means an idempotent zero-mutation request. */

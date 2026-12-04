@@ -18,6 +18,7 @@
 #include "editor/screens/workspace/prefab/workspace/EditorWorkspacePrefabHierarchyState.h"
 #include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/ai/WorkspaceAiPresentation.h"
 #include "editor/screens/workspace/assets/browser/ContentBrowserWorkspacePresentation.h"
 #include "editor/screens/workspace/assets/browser/EditorWorkspaceControllerContentBrowserInternal.h"
 #include "editor/screens/workspace/gameplay/GameplayBehaviorRequestValidation.h"
@@ -94,7 +95,7 @@ namespace Horo::Editor {
         const auto importers = CaptureProjectImporters();
         m_viewModel->ContentBrowser().directory =
             BuildContentBrowserDirectory(projectRoot, requestedDirectory, m_assetRegistry, importers.get());
-        auto &schemas = m_viewModel->decisionSchemaChoices;
+        auto &schemas = m_viewModel->Ai().decisionSchemaChoices;
         schemas.clear();
         for (const auto &record : m_assetRegistry.Records()) {
             if (record.type.Value() != AI::BlackboardSchemaAssetType)
@@ -106,7 +107,7 @@ namespace Horo::Editor {
             schemas.push_back({record.id, std::string{record.sourcePath.String()}});
         }
         std::ranges::sort(schemas, {}, &DecisionSchemaChoice::path);
-        auto &subtrees = m_viewModel->behaviorTreeSubtreeChoices;
+        auto &subtrees = m_viewModel->Ai().behaviorTreeSubtreeChoices;
         subtrees.clear();
         for (const auto &record : m_assetRegistry.Records()) {
             if (record.type.Value() != AI::DecisionAssetType(AI::DecisionPlanKind::BehaviorTree))
@@ -118,7 +119,7 @@ namespace Horo::Editor {
             subtrees.push_back({record.id, std::string{record.sourcePath.String()}});
         }
         std::ranges::sort(subtrees, {}, &DecisionSchemaChoice::path);
-        auto &queries = m_viewModel->behaviorTreeQueryChoices;
+        auto &queries = m_viewModel->Ai().behaviorTreeQueryChoices;
         queries.clear();
         for (const auto &record : m_assetRegistry.Records()) {
             if (record.type.Value() != AI::EnvironmentQuerySourceAssetType)

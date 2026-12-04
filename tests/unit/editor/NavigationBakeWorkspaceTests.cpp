@@ -1,5 +1,7 @@
 #include "EditorNavigationBakeHost.h"
+#include "Horo/Application/NavigationBakePublication.h"
 #include "Horo/Editor/NavigationBakeWorkspace.h"
+#include "Horo/Editor/NavigationViewportSnapshot.h"
 #include "Horo/Foundation/OperationStore.h"
 #include "navigation/NavigationProjectBakeInputFixture.h"
 

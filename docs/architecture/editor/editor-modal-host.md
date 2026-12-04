@@ -3,9 +3,15 @@
 ## Purpose
 
 The package modal session lives in `src/editor/modals/packages/`. Its
-`HoroEditorPackageAdapters` target uses the same package application contract
-as the CLI and MCP adapters. The graphical Editor composes the session with
-its modal UI, and headless tests can link the session directly.
+`HoroEditorPackageAdapters` target uses `IPackageOperationAccess` to submit
+explicit commands and read immutable plans and progress. The production
+`PackageApplication` implements this contract. The executable passes that same
+project-bound service to the workspace through the interface, preserving its
+shared lifetime and typed errors. Hosts implementing `PackageWorkspaceAccess`
+return `Result<std::shared_ptr<IPackageOperationAccess>>` from `acquire`.
+The `editor-packages` profile builds the modal, its session and offscreen tests
+without configuring the package application, native activation or publisher
+verification. CLI and MCP adapters use the concrete application owner.
 
 The Build and Release views and shared activity projection are owned by
 `HoroEditorBuildReleasePresentationInternal`. The workspace host composes the

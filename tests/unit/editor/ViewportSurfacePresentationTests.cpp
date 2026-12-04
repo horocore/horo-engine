@@ -1,3 +1,4 @@
+#include "ViewportPanelRenderSupport.h"
 #include "ViewportRenderTestSupport.h"
 #include "editor/screens/workspace/panels/viewport/ViewportOverlay.h"
 #include "editor/screens/workspace/panels/viewport/ViewportSceneReview.h"
@@ -8,7 +9,16 @@
 #include <catch2/catch_test_macros.hpp>
 #include <limits>
 
+namespace Horo::Editor {
+    class IEditorViewportRenderer;
+}
+
 namespace {
+    template <typename T>
+    concept CompleteType = requires { sizeof(T); };
+
+    static_assert(!CompleteType<Horo::Editor::IEditorViewportRenderer>);
+
     /** @brief Keeps logical coordinates and item identity stable between offscreen frames. */
     void BeginViewportHost() {
         ImGui::SetNextWindowPos({0, 0});
@@ -35,6 +45,38 @@ TEST_CASE("Scene viewport requests its visible framebuffer extent", "[unit][edit
     const auto overflow = ResolveViewportSurfaceExtent({400, 280}, {std::numeric_limits<float>::max(), 2});
     CHECK(overflow.width == 0);
     CHECK(overflow.height == 0);
+}
+
+TEST_CASE("Scene viewport submits presentation requests through its bound surface", "[unit][editor][viewport]") {
+    using namespace Horo::Editor;
+    const Tests::HeadlessEditorGuiFixture gui{{900, 600}};
+    Tests::ViewportRenderSupport::FakeViewportSurface surface;
+    constexpr ImVec2 size{400, 280};
+    constexpr ImVec2 scale{2, 1.5F};
+    const Horo::Render::RenderLight light{.stableIdentity = 42};
+
+    const auto drawFrame = [&](IEditorViewportSurface *binding, const bool grid, const Horo::Render::RenderLight *selection) {
+        gui.BeginFrame();
+        BeginViewportHost();
+        const ViewportSurfaceLayout layout{ImGui::GetCursorScreenPos(), size.x, size.y};
+        const auto drawn = DrawBoundViewportSurface(*ImGui::GetWindowDrawList(), layout, scale, binding, grid, selection);
+        ImGui::End();
+        gui.EndFrame();
+        return drawn;
+    };
+
+    CHECK(drawFrame(&surface, false, &light));
+    CHECK((surface.requestedExtent == EditorViewportExtent{800, 420}));
+    CHECK_FALSE(surface.gridOptions.visible);
+    REQUIRE(surface.lightVisualizerOptions.selectedLight);
+    CHECK(surface.lightVisualizerOptions.selectedLight->stableIdentity == light.stableIdentity);
+
+    surface.ready = false;
+    CHECK_FALSE(drawFrame(&surface, true, nullptr));
+    CHECK(surface.gridOptions.visible);
+    CHECK_FALSE(surface.lightVisualizerOptions.selectedLight);
+    CHECK_FALSE(drawFrame(nullptr, false, nullptr));
+    CHECK(surface.gridOptions.visible);
 }
 
 TEST_CASE("Scene review reserves space before the viewport draws its borrowed image", "[unit][editor][viewport]") {

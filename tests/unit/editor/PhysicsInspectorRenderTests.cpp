@@ -8,6 +8,7 @@
 #include "editor/core/workspace/PhysicsInspectorChoices.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "Horo/Editor/SceneTransactionContext.h"
 #include "editor/screens/workspace/panels/inspector/InspectorPanel.h"
 #include "editor/screens/workspace/panels/inspector/add_component/AddComponentMenu.h"
 
@@ -58,7 +59,7 @@ namespace {
         view.objects = {{.id = {7}, .name = "Physics"}};
         view.primarySelection = SceneObjectId{7};
         view.selectedObjects = {{7}};
-        view.physicsContext.canEdit = true;
+        view.PhysicsContext().canEdit = true;
         auto &components = view.objects.front().components;
         components.rigidBody = Runtime::RigidBodyComponent{.id = {1}, .body = {10}};
         components.colliders.push_back({.id = {2}, .collider = {20}, .body = {{7}, {10}}});
@@ -115,7 +116,7 @@ TEST_CASE("Physics Inspector shared controls render portable shapes and unsuppor
         components.colliders.front().materials.push_back({Physics::PhysicsMaterialSlotId::FromValue(1), material.Value()});
     }
     SECTION("disabled owner") {
-        view.physicsContext.canEdit = false;
+        view.PhysicsContext().canEdit = false;
     }
     SECTION("locked object") {
         view.objects.front().effectivelyLocked = true;
@@ -162,7 +163,7 @@ TEST_CASE("Add Component exposes script creation through its Scripts category", 
     AddComponentRegistry registry;
     REQUIRE(registry.SynchronizeBehaviors(view.projectRoot, 1, view.availableBehaviors).HasValue());
     PhysicsInspectorSession session;
-    session.Begin(view.objects.front(), view.physicsContext, 1);
+    session.Begin(view.objects.front(), view.PhysicsContext(), 1);
     const auto state = MakeAddComponentContext(view.objects.front(), session.Draft(), true, true);
     EditorWorkspaceViewCommandData command;
     for (int index = 0; index < 3; ++index) {

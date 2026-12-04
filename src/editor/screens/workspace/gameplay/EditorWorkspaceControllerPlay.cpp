@@ -4,7 +4,9 @@
 #include "editor/gameplay/EditorPlayInspection.h"
 #include "EditorPlayXrHost.h"
 #include "Horo/Application/GameplayBuildService.h"
-#include "Horo/Runtime/Scene/RuntimeScene.h"
+#include "Horo/Runtime/FrameScheduler.h"
+#include "Horo/Runtime/Scene/RuntimeSceneDefinition.h"
+#include "Horo/Runtime/Scene/RuntimeSceneView.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "Horo/Editor/NotificationService.h"
 #include "Horo/Foundation/BuildOutputStore.h"
@@ -13,11 +15,14 @@
 #include "editor/document/RuntimeSceneConversion.h"
 #include "editor/gameplay/ProjectGameplayRegistry.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/gameplay/EditorWorkspaceGameplayToolingState.h"
 #include "editor/project_model/EditorViewportModel.h"
 #include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
 #include "editor/gameplay/EditorPlaySessionController.h"
 #include "editor/core/workspace/WorkspaceDockLayoutState.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "EditorPlayState.h"
+#include "editor/core/prefab/hierarchy/PrefabHierarchyTarget.h"
 #include "editor/screens/workspace/gameplay/PlayWorkspaceInspection.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/docking/BuildDiagnosticNavigation.h"
@@ -60,7 +65,7 @@ namespace Horo::Editor {
     Application::GameplayBuildRequest EditorWorkspaceController::MakeGameplayBuildRequest() const {
         return Application::GameplayBuildRequest{
             .projectRoot = ProjectRoot(),
-            .environment = m_gameplayBuildEnvironment,
+            .environment = m_gameplayTooling->buildEnvironment,
         };
     }
 
@@ -85,9 +90,10 @@ namespace Horo::Editor {
     }
 
     void EditorWorkspaceController::StartGameplayBuild(const bool playWhenReady) {
+        auto &tooling = *m_gameplayTooling;
         LOG_INFO("editor.gameplay", "StartGameplayBuild requested (playWhenReady=%s, project='%s').", playWhenReady ? "true" : "false",
                  m_viewModel->projectRoot.c_str());
-        if (m_gameplayBuilds == nullptr || m_gameplayBuildEnvironment.gameplaySdkPackage.empty()) {
+        if (tooling.builds == nullptr || tooling.buildEnvironment.gameplaySdkPackage.empty()) {
             LOG_ERROR("editor.gameplay", "Gameplay build failed to start: build service or SDK package is unavailable.");
             if (playWhenReady) {
                 m_viewModel->playState = EditorPlayState::Failed;
@@ -95,7 +101,7 @@ namespace Horo::Editor {
             }
             return;
         }
-        const Result<Application::GameplayBuildSessionId> started = m_gameplayBuilds->Start(MakeGameplayBuildRequest());
+        const Result<Application::GameplayBuildSessionId> started = tooling.builds->Start(MakeGameplayBuildRequest());
         if (started.HasError()) {
             LOG_ERROR("editor.gameplay", "Gameplay build service failed to start build: %s", started.ErrorValue().message.c_str());
             if (playWhenReady) {
@@ -104,9 +110,9 @@ namespace Horo::Editor {
             }
             return;
         }
-        m_gameplayBuildSession = started.Value();
-        LOG_INFO("editor.gameplay", "Gameplay build session #%" PRIu64 " started.", *m_gameplayBuildSession);
-        m_playAfterGameplayBuild = m_playAfterGameplayBuild || playWhenReady;
+        tooling.workspaceBuildSession = started.Value();
+        LOG_INFO("editor.gameplay", "Gameplay build session #%" PRIu64 " started.", *tooling.workspaceBuildSession);
+        tooling.playAfterBuild = tooling.playAfterBuild || playWhenReady;
         if (playWhenReady) {
             InvalidateAgentViewport();
             m_prePlayDocumentPanelId = m_viewModel->DockLayout().activeDocumentPanelId;
@@ -118,6 +124,7 @@ namespace Horo::Editor {
     }
 
     void EditorWorkspaceController::UpdateGameplayBuild(const float elapsedSeconds) {
+        auto &tooling = *m_gameplayTooling;
         if (m_nativeBuildDebounceSeconds >= 0.0F && std::isfinite(elapsedSeconds) && elapsedSeconds > 0.0F) {
             m_nativeBuildDebounceSeconds -= elapsedSeconds;
             if (m_nativeBuildDebounceSeconds <= 0.0F) {
@@ -125,17 +132,17 @@ namespace Horo::Editor {
                 StartGameplayBuild(false);
             }
         }
-        if (!m_gameplayBuildSession.has_value() || m_gameplayBuilds == nullptr)
+        if (!tooling.workspaceBuildSession.has_value() || tooling.builds == nullptr)
             return;
-        const std::optional<Application::GameplayBuildSnapshot> snapshot = m_gameplayBuilds->Query(*m_gameplayBuildSession);
+        const std::optional<Application::GameplayBuildSnapshot> snapshot = tooling.builds->Query(*tooling.workspaceBuildSession);
         if (!snapshot.has_value())
             return;
         switch (snapshot->state) {
             case Application::GameplayBuildState::Succeeded: {
-                LOG_INFO("editor.gameplay", "Gameplay build session #%" PRIu64 " succeeded.", *m_gameplayBuildSession);
-                const bool startPlay = m_playAfterGameplayBuild;
-                m_gameplayBuildSession.reset();
-                m_playAfterGameplayBuild = false;
+                LOG_INFO("editor.gameplay", "Gameplay build session #%" PRIu64 " succeeded.", *tooling.workspaceBuildSession);
+                const bool startPlay = tooling.playAfterBuild;
+                tooling.workspaceBuildSession.reset();
+                tooling.playAfterBuild = false;
                 RefreshGameplayRegistry();
                 PrepareSourceLanguage();
                 if (startPlay)
@@ -151,11 +158,11 @@ namespace Horo::Editor {
                     outcome = "failed";
                 else if (snapshot->state == Application::GameplayBuildState::Cancelled)
                     outcome = "was cancelled";
-                LOG_ERROR("editor.gameplay", "Gameplay build session #%" PRIu64 " %s: %s", *m_gameplayBuildSession, outcome,
+                LOG_ERROR("editor.gameplay", "Gameplay build session #%" PRIu64 " %s: %s", *tooling.workspaceBuildSession, outcome,
                           errorMsg.c_str());
-                m_gameplayBuildSession.reset();
-                if (m_playAfterGameplayBuild) {
-                    m_playAfterGameplayBuild = false;
+                tooling.workspaceBuildSession.reset();
+                if (tooling.playAfterBuild) {
+                    tooling.playAfterBuild = false;
                     m_viewModel->playState = EditorPlayState::Failed;
                     m_viewModel->playError = errorMsg;
                 }
@@ -175,7 +182,7 @@ namespace Horo::Editor {
             LOG_ERROR("editor.play_session", "%s", m_viewModel->playError.c_str());
             return;
         }
-        if (HasNativeGameplaySources() && (m_gameplayBuilds == nullptr || !m_gameplayBuilds->IsUpToDate(MakeGameplayBuildRequest()))) {
+        if (HasNativeGameplaySources() && (m_gameplayTooling->builds == nullptr || !m_gameplayTooling->builds->IsUpToDate(MakeGameplayBuildRequest()))) {
             LOG_INFO("editor.play_session", "Native gameplay build required before play. Starting gameplay build...");
             StartGameplayBuild(true);
             return;
@@ -615,7 +622,7 @@ namespace Horo::Editor {
         if (m_viewModel->selectionRevision != selection.revision.value)
             InvalidateAgentSceneSelection();
         if (selection.primary || !selection.objects.empty())
-            m_viewModel->prefabSelection.reset();
+            m_viewModel->PrefabSelection().reset();
         m_viewModel->primarySelection = selection.primary;
         m_viewModel->selectedObjects = selection.objects;
         m_viewModel->selectionRevision = selection.revision.value;
@@ -624,7 +631,7 @@ namespace Horo::Editor {
         m_viewModel->primarySelectionPreviewWorldTransform.reset();
         m_viewModel->primarySelectionParentWorldTransform.reset();
         m_viewModel->primarySelectionWorldBounds.reset();
-        if (const std::optional<Runtime::RuntimeSceneView> active = m_runtimeScene.ActiveScene();
+        if (const std::optional<Runtime::RuntimeSceneView> active = ReadAuthoredRuntimeScene();
             selection.primary && active && viewportScene.runtimeSceneId == active->RuntimeId()) {
             const Result<SceneObjectWorldTransforms> transforms = ResolveSceneObjectWorldTransforms(*active, *selection.primary);
             if (transforms.HasValue()) {

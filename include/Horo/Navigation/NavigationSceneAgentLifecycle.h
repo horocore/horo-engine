@@ -6,7 +6,7 @@
 
 #include "Horo/Foundation/CancellationToken.h"
 #include "Horo/Navigation/NavigationVelocityPipeline.h"
-#include "Horo/Runtime/Scene/RuntimeScene.h"
+#include "Horo/Runtime/Scene/RuntimeSceneView.h"
 
 namespace Horo::Navigation {
     /** @brief Exact host-published identity used to admit one Scene navigation lifecycle owner. */

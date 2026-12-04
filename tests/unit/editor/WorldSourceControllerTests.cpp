@@ -5,11 +5,13 @@
 #include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/viewport/WorldSourceToolCommand.h"
 #include "editor/screens/workspace/world/WorldWorkspacePresentation.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <limits>
 #include <memory>
+#include <utility>
 
 namespace {
     using namespace Horo;
@@ -29,18 +31,19 @@ namespace {
                              .grid = WS::WorldCellQuantizationPolicy::Create({}, 1000, {-1, 1, -1, 1, -1, 1}, 1).Value()}};
     }
 
-    EditorWorkspaceViewCommandData Create(const WorldViewportBinding &binding) {
+    WorldSourceToolCommand Create(const WorldViewportBinding &binding) {
         const PartitionedWorldSource source{.shape = WS::StreamingSourceSphere{binding.globalOrigin, 1000},
                                             .priority = WS::StreamingSourcePriority::Create(1).Value()};
-        EditorWorkspaceViewCommandData command;
-        command.command = EditorWorkspaceViewCommand::WorldSourceTool;
-        command.worldSource =
-            WorldSourceToolCommand{.action = WorldSourceToolAction::Create,
-                                   .expected = binding.snapshot->fence,
-                                   .draft = std::make_shared<const PartitionedWorldSource>(source),
-                                   .globalOrigin = binding.globalOrigin,
-                                   .viewRevision = binding.viewRevision};
-        return command;
+        return {.action = WorldSourceToolAction::Create,
+                .expected = binding.snapshot->fence,
+                .draft = std::make_shared<const PartitionedWorldSource>(source),
+                .globalOrigin = binding.globalOrigin,
+                .viewRevision = binding.viewRevision};
+    }
+
+    void ProcessSource(EditorWorkspaceController &controller, WorldSourceToolCommand request) {
+        controller.ProcessCommand({.command = EditorWorkspaceViewCommand::WorldSourceTool,
+                                   .worldSource = std::make_shared<const WorldSourceToolCommand>(std::move(request))});
     }
 
     TEST_CASE("Viewport source commands use the composed canonical owner and exact world view", "[editor][world_document][viewport]") {
@@ -50,12 +53,12 @@ namespace {
         EditorWorkspaceController controller{"test-project", runtime, {}, {.world = {.partitionedWorld = &world}}};
         const WorldViewportBinding binding{root, Point::FromMillimeters(9'000'000'000'000'000, 0, 0), 1};
         REQUIRE(controller.SetWorldViewportBinding(binding).HasValue());
-        controller.ProcessCommand(Create(binding));
+        ProcessSource(controller, Create(binding));
         const auto sourceRoot = world.Snapshot().Value();
         REQUIRE(sourceRoot->document.sources.size() == 1);
         CHECK(controller.ViewModel().World().viewport.snapshot == sourceRoot);
         CHECK(std::get<WS::StreamingSourceSphere>(sourceRoot->document.sources[0].shape).center == binding.globalOrigin);
-        controller.ProcessCommand(Create(binding));
+        ProcessSource(controller, Create(binding));
         REQUIRE(controller.ViewModel().World().sourceError.has_value());
         CHECK(controller.ViewModel().World().sourceError->code.Value() == "world_document.stale");
         CHECK(world.Snapshot().Value() == sourceRoot);
@@ -64,13 +67,13 @@ namespace {
         replacement.viewRevision = 2;
         REQUIRE(controller.SetWorldViewportBinding(replacement).HasValue());
         auto oldView = Create(binding);
-        oldView.worldSource->expected = sourceRoot->fence;
-        controller.ProcessCommand(oldView);
+        oldView.expected = sourceRoot->fence;
+        ProcessSource(controller, std::move(oldView));
         CHECK(controller.ViewModel().World().sourceError->code.Value() == "world_document.stale");
         CHECK(world.Snapshot().Value() == sourceRoot);
         auto undo = Create(replacement);
-        undo.worldSource->action = WorldSourceToolAction::Undo;
-        controller.ProcessCommand(undo);
+        undo.action = WorldSourceToolAction::Undo;
+        ProcessSource(controller, std::move(undo));
         CHECK(world.Snapshot().Value()->document.sources.empty());
         CHECK(controller.ViewModel().World().viewport.snapshot == world.Snapshot().Value());
     }
@@ -85,7 +88,7 @@ namespace {
         controller.DetachWorldSourceOwner();
         world.reset();
         controller.RefreshWorldSourceProjection();
-        controller.ProcessCommand(Create(binding));
+        ProcessSource(controller, Create(binding));
         CHECK_FALSE(controller.ViewModel().World().viewport.snapshot);
         CHECK(controller.ViewModel().World().sourceError->code.Value() == "world_document.lifecycle");
         CHECK(root->document.sources.empty());
@@ -99,24 +102,24 @@ namespace {
         auto root = canonical.Open(Document()).Value();
         const WorldViewportBinding binding{root, {}, 1};
         REQUIRE(controller.SetWorldViewportBinding(canonical, binding).HasValue());
-        controller.ProcessCommand(Create(binding));
+        ProcessSource(controller, Create(binding));
         REQUIRE(controller.HasDirtyWorldDocuments());
         root = canonical.Snapshot().Value();
         auto malformed = Create({root, {}, 1});
-        malformed.worldSource->action = WorldSourceToolAction::Edit;
-        malformed.worldSource->source = root->document.sources[0].id;
-        malformed.worldSource->draft.reset();
-        controller.ProcessCommand(malformed);
+        malformed.action = WorldSourceToolAction::Edit;
+        malformed.source = root->document.sources[0].id;
+        malformed.draft.reset();
+        ProcessSource(controller, std::move(malformed));
         CHECK(controller.ViewModel().World().sourceError->code.Value() == "world_document.invalid");
         CHECK(canonical.Snapshot().Value() == root);
         const auto replacement = canonical.Replace(Document(), root->fence, WorldDocumentDisposition::Discard).Value();
         controller.RefreshWorldSourceProjection();
         CHECK_FALSE(controller.ViewModel().World().viewport.snapshot);
         CHECK(controller.SetWorldViewportBinding(canonical, {replacement, {}, 1}).HasError());
-        controller.ProcessCommand(Create({replacement, {}, 1}));
+        ProcessSource(controller, Create({replacement, {}, 1}));
         CHECK(controller.ViewModel().World().sourceError->code.Value() == "world_document.lifecycle");
         REQUIRE(controller.SetWorldViewportBinding(canonical, {replacement, {}, 2}).HasValue());
-        controller.ProcessCommand(Create({replacement, {}, 2}));
+        ProcessSource(controller, Create({replacement, {}, 2}));
         CHECK(canonical.Snapshot().Value()->document.sources.size() == 1);
     }
 
@@ -156,17 +159,16 @@ namespace {
         EditorWorkspaceController controller{"test-project", runtime, {}, {.world = {.partitionedWorld = &world}}};
         const WorldViewportBinding binding{root, {}, 1};
         REQUIRE(controller.SetWorldViewportBinding(binding).HasValue());
-        controller.ProcessCommand(Create(binding));
+        ProcessSource(controller, Create(binding));
         REQUIRE(controller.ViewModel().World().sourceError.has_value());
         CHECK(controller.ViewModel().World().sourceError->code.Value() == "world_document.exhausted");
         CHECK(world.Snapshot().Value() == root);
         auto unsupported = Create(binding);
-        unsupported.worldSource->action = static_cast<WorldSourceToolAction>(255);
-        controller.ProcessCommand(unsupported);
+        unsupported.action = static_cast<WorldSourceToolAction>(255);
+        ProcessSource(controller, std::move(unsupported));
         CHECK(controller.ViewModel().World().sourceError->code.Value() == "world_document.unsupported");
         CHECK(world.Snapshot().Value() == root);
-        unsupported.worldSource.reset();
-        controller.ProcessCommand(unsupported);
+        controller.ProcessCommand({.command = EditorWorkspaceViewCommand::WorldSourceTool});
         CHECK(controller.ViewModel().World().sourceError->code.Value() == "world_document.lifecycle");
         CHECK(world.Snapshot().Value() == root);
     }

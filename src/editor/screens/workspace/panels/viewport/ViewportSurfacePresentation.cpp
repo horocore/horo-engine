@@ -2,6 +2,7 @@
 
 #include "ViewportOverlay.h"
 #include "ViewportSceneReview.h"
+#include "editor/renderer/EditorViewportSurface.h"
 
 #include <algorithm>
 #include <limits>
@@ -63,6 +64,20 @@ namespace Horo::Editor {
         drawList.AddImage(static_cast<ImTextureID>(image.textureId), origin, {origin.x + width, origin.y + height}, {image.u0, image.v0},
                           {image.u1, image.v1});
         return true;
+    }
+
+    /** @copydoc DrawBoundViewportSurface */
+    bool DrawBoundViewportSurface(ImDrawList &drawList, const ViewportSurfaceLayout &layout, const ImVec2 framebufferScale,
+                                  IEditorViewportSurface *surface, const bool gridVisible, const Render::RenderLight *selectedLight) {
+        if (!surface)
+            return DrawViewportSurface(drawList, layout, {}, false);
+        const auto extent = ResolveViewportSurfaceExtent({layout.width, layout.height}, framebufferScale);
+        surface->RequestExtent({extent.width, extent.height});
+        surface->RequestGrid({.visible = gridVisible});
+        surface->RequestLightVisualizer({.selectedLight = selectedLight ? std::optional{*selectedLight} : std::nullopt});
+        const auto texture = surface->TextureView();
+        return DrawViewportSurface(drawList, layout, {texture.textureId, texture.u0, texture.v0, texture.u1, texture.v1},
+                                   surface->IsReady());
     }
 
     /** @copydoc PrepareViewportSurfaceInput */

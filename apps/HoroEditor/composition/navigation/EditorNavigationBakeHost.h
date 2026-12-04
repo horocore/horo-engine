@@ -4,6 +4,10 @@
  */
 #include "Horo/Editor/NavigationBakeWorkspace.h"
 
+namespace Horo {
+    class OperationStore;
+}
+
 namespace Horo::Editor {
     /** @brief Host-owned project sessions, independent of workspace and modal surfaces.
      * @details All calls run on the editor lane. Dedicated bounded workers own preparation/capture;

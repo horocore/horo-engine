@@ -5,7 +5,9 @@
  */
 #include "Horo/Animation/AnimationGraphInstance.h"
 #include "Horo/Foundation/AssetCookTargetId.h"
-#include "Horo/Runtime/Scene/RuntimeScene.h"
+#include "Horo/Runtime/RuntimeLifecycle.h"
+#include "Horo/Runtime/Scene/SceneActivationParticipant.h"
+#include "Horo/Runtime/Scene/SceneStructuralParticipant.h"
 
 #include <functional>
 

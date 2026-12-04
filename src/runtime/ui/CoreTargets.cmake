@@ -1,3 +1,5 @@
+include("${CMAKE_CURRENT_LIST_DIR}/paint/Targets.cmake")
+
 # Portable document, layout, interaction and lifecycle implementation.
 add_library(HoroRuntimeUiCore STATIC
     runtime/ui/RuntimeUiAccessErrors.cpp
@@ -12,8 +14,6 @@ add_library(HoroRuntimeUiCore STATIC
     runtime/ui/RuntimeUiEvents.cpp
     runtime/ui/UiAssetDependencyInternal.h
     runtime/ui/UiAssetErrors.cpp
-    runtime/ui/UiImageResourceErrors.cpp
-    runtime/ui/UiImageResource.cpp
     runtime/ui/UiFocusErrors.cpp
     runtime/ui/UiAccessibilityErrors.cpp
     runtime/ui/UiControlErrors.cpp
@@ -24,7 +24,6 @@ add_library(HoroRuntimeUiCore STATIC
     runtime/ui/UiBindingWrites.cpp
     runtime/ui/UiBindingWriteAdmission.cpp
     runtime/ui/UiBindingStorePreparation.cpp
-    runtime/ui/UiCanvasSpace.cpp
     runtime/ui/UiLocalization.cpp
     runtime/ui/UiCaptions.cpp
     runtime/ui/UiCaptionRenderer.cpp
@@ -108,7 +107,6 @@ add_library(HoroRuntimeUiCore STATIC
     runtime/ui/UiLayoutFlowArrangement.cpp
     runtime/ui/UiLayoutGridArrangement.cpp
     runtime/ui/UiLayoutTypes.cpp
-    runtime/ui/UiTextLayoutErrors.cpp
     runtime/ui/UiStyle.cpp
     runtime/ui/UiAnimationTrackSampling.cpp
     runtime/ui/UiAnimationLayoutProjection.cpp
@@ -145,17 +143,15 @@ add_library(HoroRuntimeUiCore STATIC
     runtime/ui/UiHitTesting.cpp
     runtime/ui/UiRenderSnapshot.cpp
     runtime/ui/UiRenderPaintValidation.cpp
-    runtime/ui/UiRenderGeometry.cpp
-    runtime/ui/UiRenderGeometryInternal.cpp
     runtime/ui/UiPresentationReceipt.cpp
     runtime/ui/UiTextEditing.cpp
-    runtime/ui/UiTextErrors.cpp
 )
 add_library(HoroEngine::RuntimeUiCore ALIAS HoroRuntimeUiCore)
 target_compile_features(HoroRuntimeUiCore PUBLIC cxx_std_20)
 target_include_directories(HoroRuntimeUiCore PRIVATE ${PROJECT_SOURCE_DIR}/src/foundation/json)
-target_link_libraries(HoroRuntimeUiCore PUBLIC HoroEngine::SceneIdentity HoroEngine::Foundation HoroEngine::AssetRuntime HoroEngine::CaptionTransport HoroEngine::UiSceneContracts HoroEngine::UiAccessibilityTypes
+target_link_libraries(HoroRuntimeUiCore PUBLIC HoroEngine::SceneIdentity HoroEngine::Foundation HoroEngine::AssetRuntime HoroEngine::CaptionTransport HoroEngine::UiSceneContracts HoroEngine::UiAccessibilityTypes HoroEngine::UiPaintResources
         PRIVATE nlohmann_json::nlohmann_json utf8proc)
 target_include_directories(HoroRuntimeUiCore PRIVATE
-        $<TARGET_PROPERTY:HoroRationalDurationInternal,INTERFACE_INCLUDE_DIRECTORIES>)
+        $<TARGET_PROPERTY:HoroRationalDurationInternal,INTERFACE_INCLUDE_DIRECTORIES>
+        $<TARGET_PROPERTY:HoroUiPaintStorageInternal,INTERFACE_INCLUDE_DIRECTORIES>)
 add_dependencies(HoroRuntimeUiCore HoroRationalDurationInternal)

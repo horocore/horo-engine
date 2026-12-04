@@ -9,6 +9,7 @@
 #include "editor/screens/workspace/EditorWorkspaceView.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/ai/WorkspaceAiPresentation.h"
 #include "editor/screens/workspace/ai/AuthoredAiSourceInventory.h"
 #include "panels/DecisionTaskPalette.h"
 #include "panels/UtilityGraphAuthoring.h"
@@ -248,7 +249,7 @@ namespace Horo::Editor {
         bool propertyInputOwned = outCommand.sourceTextInputOwned;
         if (auto edit = m_decisionGraphAuthoring.DrawUtilityTaskProperties(
                 {document.identity.instance, document.revision}, selected,
-                {viewModel.behaviorTreeTaskChoices, viewModel.availableBehaviorsRevision}, propertyInputOwned)) {
+                {viewModel.Ai().behaviorTreeTaskChoices, viewModel.availableBehaviorsRevision}, propertyInputOwned)) {
             outCommand = {.command = EditorWorkspaceViewCommand::EditDecisionUtilityGraph,
                           .ai = WorkspaceAiAuthoringRequests{.utilityGraphEdit = std::move(edit)}};
         }
@@ -307,7 +308,7 @@ namespace Horo::Editor {
         if (button("workspace.decision_graph.edit_utility_delete_score", draft.row.has_value() && option.considerations.size() > 1))
             submit(DeleteConsideration);
 
-        const auto *schema = FindSavedDecisionSchema(viewModel.blackboardDocuments, *document.graph);
+        const auto *schema = FindSavedDecisionSchema(viewModel.Ai().blackboardDocuments, *document.graph);
         if (!schema) {
             Ui::WrappedText(ImGui::GetContentRegionAvail().x, text("workspace.decision_graph.open_scoring_schema"), Theme::Muted(), fonts);
             return;
@@ -345,8 +346,8 @@ namespace Horo::Editor {
         }
 
         bool textInputOwned = outCommand.sourceTextInputOwned;
-        const auto *task = DrawDecisionTaskPalette({viewModel.decisionTaskPaletteChoices, viewModel.availableBehaviorsRevision,
-                                                    viewModel.decisionProviderMetadata.get(), schema->schema.get(), false},
+        const auto *task = DrawDecisionTaskPalette({viewModel.Ai().decisionTaskPaletteChoices, viewModel.availableBehaviorsRevision,
+                                                    viewModel.Ai().decisionProviderMetadata.get(), schema->schema.get(), false},
                                                    draft.palette, m_context, textInputOwned);
         if (button("workspace.decision_graph.edit_utility_add_option",
                    task && score && priority && compensation && source.options.size() < AI::UtilitySelector::MaximumOptions)) {

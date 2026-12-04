@@ -20,6 +20,7 @@
 #include "editor/gameplay/ProjectGameplayRegistry.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/ai/WorkspaceAiPresentation.h"
 
 #include <algorithm>
 #include <limits>
@@ -121,7 +122,7 @@ namespace Horo::Editor {
             fail("workspace.environment_query.invalid");
             return;
         }
-        auto &documents = m_viewModel->environmentQueryDocuments;
+        auto &documents = m_viewModel->Ai().environmentQueryDocuments;
         constexpr std::size_t MaximumDocuments = 16;
         if (documents.empty())
             documents.reserve(MaximumDocuments);
@@ -228,7 +229,7 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::CloseEnvironmentQuerySource */
     bool EditorWorkspaceController::CloseEnvironmentQuerySource(DocumentInstanceId instance) {
-        auto &documents = m_viewModel->environmentQueryDocuments;
+        auto &documents = m_viewModel->Ai().environmentQueryDocuments;
         const auto opened = std::ranges::find_if(documents, [instance](const auto &document) {
             return document.identity.instance == instance;
         });
@@ -258,7 +259,7 @@ namespace Horo::Editor {
         using Closed = Result<bool>;
         if (decision == SourceCloseDecision::Cancel)
             return Closed::Success(true);
-        auto &documents = m_viewModel->environmentQueryDocuments;
+        auto &documents = m_viewModel->Ai().environmentQueryDocuments;
         const auto document = std::ranges::find_if(documents, [fence](const auto &entry) {
             return entry.identity.instance == fence.instance && entry.revision == fence.revision;
         });
@@ -431,7 +432,7 @@ namespace Horo::Editor {
     /** @copydoc EditorWorkspaceController::EnvironmentQueryRevisions */
     std::vector<EnvironmentQueryDocumentFence> EditorWorkspaceController::EnvironmentQueryRevisions() const {
         std::vector<EnvironmentQueryDocumentFence> revisions;
-        for (const auto &document : m_viewModel->environmentQueryDocuments) {
+        for (const auto &document : m_viewModel->Ai().environmentQueryDocuments) {
             if (document.settings || document.perception)
                 revisions.push_back({document.identity.instance, document.revision});
         }
@@ -440,7 +441,7 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::SaveEnvironmentQueryDocuments */
     Result<void> EditorWorkspaceController::SaveEnvironmentQueryDocuments() {
-        for (auto &document : m_viewModel->environmentQueryDocuments) {
+        for (auto &document : m_viewModel->Ai().environmentQueryDocuments) {
             if (!document.dirty)
                 continue;
             auto saved = SaveEnvironmentQueryDraft(document, m_environmentQuery->drafts.at(document.identity.instance));
@@ -476,7 +477,7 @@ namespace Horo::Editor {
         if (m_viewModel->ActiveDocument() != request.fence.instance)
             return;
         const auto draft = m_environmentQuery->drafts.find(request.fence.instance);
-        auto &documents = m_viewModel->environmentQueryDocuments;
+        auto &documents = m_viewModel->Ai().environmentQueryDocuments;
         const auto document = std::ranges::find_if(documents, [&](const auto &entry) {
             return entry.identity.instance == request.fence.instance;
         });

@@ -1,8 +1,13 @@
 #pragma once
 
-#include "Horo/Gameplay/GameModuleHost.h"
+#include "Horo/Gameplay/GameplayPersistenceDeclaration.h"
+#include "Horo/Gameplay/PersistenceInstallation.h"
 
 #include <memory>
+
+namespace Horo::Runtime {
+    class GameplayPersistenceAdapter;
+}
 
 namespace Horo::Editor {
     /** @brief Actual native registration metadata and privately issued installation/source leases for one Play activation.

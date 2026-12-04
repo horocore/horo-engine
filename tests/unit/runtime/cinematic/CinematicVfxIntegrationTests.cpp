@@ -4,6 +4,7 @@
 #include "Horo/Cinematic/ScriptEventCook.h"
 #include "Horo/Cinematic/VfxEventAdapter.h"
 #include "Horo/Gameplay/GameplayVfxScene.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "support/AllocationProbe.h"
 #include "support/VfxTestSupport.h"
 

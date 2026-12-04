@@ -13,6 +13,7 @@
 #include "Horo/Foundation/Logging/Logger.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/ai/WorkspaceAiPresentation.h"
 
 #include <algorithm>
 #include <chrono>
@@ -210,7 +211,7 @@ namespace Horo::Editor {
         const auto draft = m_environmentQuery->drafts.find(instance);
         if (draft == m_environmentQuery->drafts.end())
             return false;
-        const auto &documents = m_viewModel->environmentQueryDocuments;
+        const auto &documents = m_viewModel->Ai().environmentQueryDocuments;
         const auto document = std::ranges::find_if(documents, [instance](const auto &entry) {
             return entry.identity.instance == instance;
         });
@@ -250,7 +251,7 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::DiscardEnvironmentQueryAutosaves */
     Result<void> EditorWorkspaceController::DiscardEnvironmentQueryAutosaves() {
-        for (const auto &document : m_viewModel->environmentQueryDocuments) {
+        for (const auto &document : m_viewModel->Ai().environmentQueryDocuments) {
             const auto draft = m_environmentQuery->drafts.find(document.identity.instance);
             if (draft != m_environmentQuery->drafts.end()) {
                 if (auto cleared = ClearEnvironmentQueryRecovery(document, draft->second); cleared.HasError())
@@ -263,7 +264,7 @@ namespace Horo::Editor {
     /** @copydoc EditorWorkspaceController::FlushEnvironmentQueryRecovery */
     void EditorWorkspaceController::FlushEnvironmentQueryRecovery() {
         DocumentRecoveryService recovery(ProjectRoot(), *m_mutations, *m_durableFiles);
-        for (const auto &document : m_viewModel->environmentQueryDocuments) {
+        for (const auto &document : m_viewModel->Ai().environmentQueryDocuments) {
             const auto found = m_environmentQuery->drafts.find(document.identity.instance);
             if (found == m_environmentQuery->drafts.end() || document.recovery)
                 continue;

@@ -6,6 +6,8 @@
 #include "Horo/Prefab/PrefabErrors.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/ai/WorkspaceAiPresentation.h"
+#include "editor/screens/workspace/assets/AssetSceneDropFence.h"
 #include "editor/screens/workspace/assets/browser/ContentBrowserWorkspacePresentation.h"
 #include "editor/screens/workspace/panels/global_dock/panes/asset_browser/AssetBrowserPane.h"
 #include "editor/screens/workspace/panels/global_dock/panes/asset_browser/AssetBrowserView.h"
@@ -22,21 +24,21 @@ namespace Horo::Editor {
         [[nodiscard]] AssetBrowserView ProjectAssetBrowser(const EditorWorkspaceViewModel &model) {
             const auto &browser = model.ContentBrowser();
             const bool isAssetRoot = browser.directory.rootKind == ContentBrowserRootKind::Assets;
-            const bool canCreateBlackboard = isAssetRoot && model.blackboardCreationAvailable;
-            const bool canCreateStateMachine = canCreateBlackboard && !model.decisionSchemaChoices.empty();
+            const bool canCreateBlackboard = isAssetRoot && model.Ai().blackboardCreationAvailable;
+            const bool canCreateStateMachine = canCreateBlackboard && !model.Ai().decisionSchemaChoices.empty();
             return {.directory = browser.directory,
                     .clipboard = browser.clipboard,
-                    .dropFence = model.assetDropFence,
+                    .dropFence = model.AssetDropFence(),
                     .migrationRequired = Prefab::PrefabErrors::MigrationRequired,
                     .recentAiAssets = browser.recentAiAssets,
                     .operationError = model.contentBrowserOperationError,
                     .taskCatalogRevision = model.availableBehaviorsRevision,
                     .canNavigateBack = browser.canNavigateBack,
                     .canNavigateForward = browser.canNavigateForward,
-                    .canCreateQuery = isAssetRoot && model.environmentQueryCreationAvailable,
+                    .canCreateQuery = isAssetRoot && model.Ai().environmentQueryCreationAvailable,
                     .canCreateBlackboard = canCreateBlackboard,
                     .canCreateStateMachine = canCreateStateMachine,
-                    .canCreateTask = canCreateStateMachine && !model.decisionTaskChoices.empty()};
+                    .canCreateTask = canCreateStateMachine && !model.Ai().decisionTaskChoices.empty()};
         }
     }  // namespace
 
@@ -45,12 +47,12 @@ namespace Horo::Editor {
         const auto &model = context.viewModel;
         const auto view = ProjectAssetBrowser(model);
         const AssetBrowserDialogsView dialogs{.currentDirectory = view.directory.absoluteCurrentPath,
-                                              .decisionSchemas = model.decisionSchemaChoices,
-                                              .taskChoices = model.decisionTaskPaletteChoices,
-                                              .blackboards = model.blackboardDocuments,
-                                              .providers = model.decisionProviderMetadata.get(),
+                                              .decisionSchemas = model.Ai().decisionSchemaChoices,
+                                              .taskChoices = model.Ai().decisionTaskPaletteChoices,
+                                              .blackboards = model.Ai().blackboardDocuments,
+                                              .providers = model.Ai().decisionProviderMetadata.get(),
                                               .taskCatalogRevision = model.availableBehaviorsRevision,
-                                              .packageTrustRequired = model.decisionPackageActivationTrustRequired};
+                                              .packageTrustRequired = model.Ai().decisionPackageActivationTrustRequired};
         const auto enqueue = [&command = context.command](AssetBrowserCommand request) {
             ApplyAssetBrowserCommand(std::move(request), command);
         };

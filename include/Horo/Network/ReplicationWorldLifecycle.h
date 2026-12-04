@@ -20,6 +20,10 @@
 #include <span>
 #include <vector>
 
+namespace Horo::Runtime {
+    class SceneStructuralCandidate;
+}
+
 namespace Horo::Network {
     class NetworkMetrics;
     struct NetworkPrefabLifecycleRecord;

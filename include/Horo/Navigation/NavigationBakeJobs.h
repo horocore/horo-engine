@@ -9,6 +9,7 @@
 #include "Horo/Foundation/JobSystem.h"
 #include "Horo/Foundation/OperationId.h"
 #include "Horo/Foundation/Result.h"
+#include "Horo/Navigation/NavigationBakeTypes.h"
 
 #include <atomic>
 #include <cstddef>
@@ -25,13 +26,6 @@ namespace Horo {
 
 namespace Horo::Navigation {
     struct NavigationBakeJobSnapshot;
-
-    /** @brief Closed execution contracts; validation owns neither builder work nor publication acknowledgement. */
-    enum class NavigationBakeExecutionMode : std::uint8_t {
-        BuildAndPublish,
-        ValidateOnly,
-        Count,
-    };
 
     namespace NavigationBakeJobDetail {
         struct SharedState;
@@ -63,16 +57,6 @@ namespace Horo::Navigation {
         Succeeded,
         Failed,
         Cancelled,
-    };
-
-    /** @brief Hard resource and drain bounds copied from one grounded bake profile. */
-    struct NavigationBakeJobBudget final {
-        std::size_t maximumConcurrentJobs{1};
-        std::uint64_t maximumResidentBytes{1};
-        std::uint64_t maximumTemporaryBytes{1};
-        std::size_t maximumWorkItems{1};
-        std::uint64_t maximumWorkUnits{1};
-        Duration childDrainTimeout{Duration::FromMilliseconds(30'000)};
     };
 
     /** @brief One owned, bounded unit executed in its typed bake stage. */

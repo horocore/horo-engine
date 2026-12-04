@@ -16,6 +16,7 @@
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/core/workspace/WorkspaceDockLayoutState.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/viewport/WorldSourceToolCommand.h"
 #include "editor/screens/workspace/world/WorldWorkspacePresentation.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -100,11 +101,12 @@ namespace Horo::Editor::WorldCompositionTests {
                                           .priority = WorldStreaming::StreamingSourcePriority::Create(1).Value()};
             EditorWorkspaceViewCommandData command;
             command.command = EditorWorkspaceViewCommand::WorldSourceTool;
-            command.worldSource = WorldSourceToolCommand{.action = WorldSourceToolAction::Create,
-                                                         .expected = binding.snapshot->fence,
-                                                         .draft = std::make_shared<const PartitionedWorldSource>(source),
-                                                         .globalOrigin = binding.globalOrigin,
-                                                         .viewRevision = binding.viewRevision};
+            command.worldSource = std::make_shared<const WorldSourceToolCommand>(
+                WorldSourceToolCommand{.action = WorldSourceToolAction::Create,
+                                       .expected = binding.snapshot->fence,
+                                       .draft = std::make_shared<const PartitionedWorldSource>(source),
+                                       .globalOrigin = binding.globalOrigin,
+                                       .viewRevision = binding.viewRevision});
             return command;
         }
     }  // namespace

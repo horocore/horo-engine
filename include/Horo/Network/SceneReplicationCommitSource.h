@@ -6,6 +6,7 @@
 
 #include "Horo/Network/ReplicationStateCapture.h"
 #include "Horo/Runtime/RuntimeDispatchEvidence.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 
 #include <functional>
 #include <thread>

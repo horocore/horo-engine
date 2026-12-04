@@ -1,6 +1,6 @@
 #include "editor/renderer/xr/EditorXrSceneGeometry.h"
 
-#include "Horo/Runtime/Scene/RuntimeScene.h"
+#include "Horo/Runtime/Scene/RuntimeSceneView.h"
 #include "editor/core/document/SceneDocument.h"
 #include "editor/document/EditorAssetMeshCache.h"
 #include "editor/document/EditorRenderExtractionErrors.h"

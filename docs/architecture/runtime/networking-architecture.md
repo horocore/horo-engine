@@ -1073,6 +1073,12 @@ existing sessions keep their negotiated generations until bounded replacement or
 shutdown.
 
 The portable `NetworkProjectSettings` codec accepts a closed, bounded JSON object.
+It is owned by `HoroEngine::NetworkProjectPolicy` together with the address,
+protocol identity, replication declaration and transport capability contracts
+used by the settings. Project readers and migration stages can link this
+target directly. `HoroEngine::NetworkApi` re-exports it for existing consumers.
+The public include paths and wire formats remain stable.
+
 Version 2 adds a canonical optional default endpoint and a public numeric credential
 requirement ID. Version 1 documents omit those two fields; pure migration supplies
 an absent endpoint and no credential requirement before complete validation. Unknown

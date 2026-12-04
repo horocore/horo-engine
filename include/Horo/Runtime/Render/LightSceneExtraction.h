@@ -3,9 +3,14 @@
 /** @file LightSceneExtraction.h
  * @brief Scene-owner adapter producing canonical renderer light values without backend policy.
  */
+#include "Horo/Foundation/CancellationToken.h"
 #include "Horo/Runtime/Render/LightCulling.h"
 #include "Horo/Runtime/Render/SceneColorEncoding.h"
-#include "Horo/Runtime/Scene/RuntimeScene.h"
+#include "Horo/Runtime/Scene/RuntimeSceneView.h"
+
+namespace Horo::Runtime {
+    struct LightComponent;
+}
 
 namespace Horo::Render {
     /** @brief Scene-domain evidence accompanying every extracted canonical light table. */

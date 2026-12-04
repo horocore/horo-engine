@@ -1,8 +1,11 @@
 #include "EditorPlaySaveRetirement.h"
 
 #include "EditorPlaySceneHost.h"
+#include "EditorPlaySaveSession.h"
 #include "Horo/Foundation/Logging/LogContext.h"
 #include "Horo/Foundation/Logging/Logger.h"
+#include "Horo/Runtime/FrameScheduler.h"
+#include "Horo/Runtime/Save/SaveErrors.h"
 #include "ProjectGameplayRegistry.h"
 
 #include <algorithm>

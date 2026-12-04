@@ -1,6 +1,9 @@
 #include "editor/screens/workspace/panels/inspector/InspectorPanel.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "EditorPlayState.h"
+#include "Horo/Editor/SceneTransactionContext.h"
+#include "editor/core/prefab/hierarchy/PrefabHierarchyTarget.h"
 
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Editor/EditorUiComponents.h"
@@ -276,7 +279,7 @@ namespace Horo::Editor {
             return;
         }
 
-        if (!vm.prefabSelection) {
+        if (!vm.PrefabSelection()) {
             m_prefabEntry = nullptr;
             m_prefabPresentedTarget.reset();
             m_prefabPresentation.reset();
@@ -287,7 +290,7 @@ namespace Horo::Editor {
             fallbackSelection.front() = *vm.primarySelection;
             selectedObjects = fallbackSelection;
         }
-        if (vm.prefabSelection) {
+        if (vm.PrefabSelection()) {
             AdoptEditAction(cmd, m_editSession.Clear());
             m_nameInputContext.Reset();
             DrawPrefabSelection(vm, cmd, ctx);
@@ -434,16 +437,16 @@ namespace Horo::Editor {
     void InspectorPanel::DrawNavigationInspector(const EditorWorkspaceViewModel &view, EditorWorkspaceViewCommandData &command,
                                                  const EditorGuiContext &context) {
         const NavigationInspectorView frame{
-            .selection = {.context = view.physicsContext,
+            .selection = {.context = view.PhysicsContext(),
                           .selectionRevision = view.selectionRevision,
                           .selection = view.selectedObjects,
                           .objects = view.objects,
-                          .prefab = view.prefabSelection,
+                          .prefab = view.PrefabSelection(),
                           .publication = view.prefabHierarchy,
                           .definitions = view.navigationDefinitions},
             .editError = view.navigationEditError,
             .canEdit = !view.sceneExternalConflict && view.playState == EditorPlayState::Idle &&
-                       (!view.prefabSelection || !view.prefabHierarchyUnavailable),
+                       (!view.PrefabSelection() || !view.prefabHierarchyUnavailable),
             .canSubmit = command.command == EditorWorkspaceViewCommand::None,
         };
         if (auto request = DrawNavigationInspectorView(m_navigationSession, frame, context)) {
@@ -484,7 +487,7 @@ namespace Horo::Editor {
                 synchronized.HasError()) {
                 Ui::ErrorText(synchronized.ErrorValue().message.c_str(), context.theme.fonts);
             } else {
-                const auto state = MakeAddComponentContext(object, m_physicsSession.Draft(), viewModel.physicsContext.canEdit,
+                const auto state = MakeAddComponentContext(object, m_physicsSession.Draft(), viewModel.PhysicsContext().canEdit,
                                                           !viewModel.projectRoot.empty(), command.command == EditorWorkspaceViewCommand::None);
                 if (const auto action = DrawAddComponentMenu(m_addComponents, state, context))
                     ApplyAddComponentAction(*action, object, viewModel.projectRoot, m_physicsSession, command);

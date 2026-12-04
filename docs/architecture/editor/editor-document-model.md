@@ -86,6 +86,14 @@ visibility rules with document edits through `HoroEditorSceneObjectEditorStateIn
 The live document borrow for XR geometry belongs to `HoroEditorXrSceneInternal`.
 Play checks authored gameplay components through `HoroEditorSceneGameplayInspectionInternal`
 using the frozen project registry and the captured object values.
+The internal Play host header declares Scene service and definition borrows.
+The host implementation owns Scene preparation and publication calls and
+links the Scene service privately. EQS Navigation preview carries the supplied
+definition and read view by reference and exposes the scored path results.
+The host consumes Gameplay capability bindings, query tests and persistence
+metadata through `HoroGameplaySceneContracts`. The Play session owns Behavior
+execution and links `HoroGameplayRuntime`. The project gameplay registry owns
+native module loading.
 
 Hierarchy and prefab document intents carry stable placement identities from
 `Horo/Prefab/PrefabObjectIdentity.h`. `HoroSceneAuthoring` stages the visibility
@@ -718,6 +726,12 @@ Intermediate transaction state is not observable by tabs or panels until the
 transaction commits, unless the transaction is explicitly marked as a preview
 transaction.
 
+Prefab creation reads behavior registrations through the metadata registry and
+uses the built-in prefab component codec with the authored Scene transaction
+port. Thumbnail generation uses the same component codec with the asset
+preview contract and CPU primitive geometry. Neither feature requires a live
+Scene, gameplay execution or a renderer backend.
+
 ## Prefab Document Sessions And Stages
 
 `PrefabDocumentSession` owns the sole editable `PrefabDocument` for one shared
@@ -757,9 +771,12 @@ is focused; navigation, document switching and workspace layout remain available
 Failed required component or
 asset preparation produces an explicit unavailable preview, preserving source and
 recovery rather than publishing a partial hierarchy. The application explicitly
-injects the same project/native/committed-asset composition used by Scene into a
-separate authoring-stage capability and identity range. Bounded owner-lane ticks
-advance pending asset preparation; preview revision advances only after complete
+injects the same project/native/committed-asset composition used by Scene through
+`EditorProjectPrefabStageFactory`. The workspace binds it to the authorized project
+and supplies an `EditorPrefabStageFactory` to the document. The document owns only
+the stage's preparation and read-only view contract. The product adapter owns
+Scene startup, cancellation and shutdown. Bounded owner-lane ticks advance pending
+asset preparation; preview revision advances only after complete
 Scene activation. Cancellation and host shutdown retire prepared and resident
 resources. No behavior runtime or fixed update is started. Unknown portable project
 components remain typed opaque runtime payloads. An omitted factory admits only

@@ -10,7 +10,7 @@
 #include "Horo/Foundation/Sha256.h"
 #include "Horo/Network/NetworkObjectIdentity.h"
 #include "Horo/Network/ReplicationIdentity.h"
-#include "Horo/Runtime/Scene/RuntimeScene.h"
+#include "Horo/Runtime/Scene/EntityIdentity.h"
 
 #include <compare>
 #include <cstddef>

@@ -7,7 +7,7 @@
 
 #include "Horo/Foundation/Result.h"
 #include "Horo/Math/SceneMath.h"
-#include "Horo/Runtime/Render/RenderResource.h"
+#include "Horo/Runtime/Render/RenderResourceIdentity.h"
 #include "Horo/Runtime/Render/ShaderReflection.h"
 
 #include <compare>
@@ -18,18 +18,6 @@
 #include <vector>
 
 namespace Horo::Render {
-    /** @brief Process-local semantic identity of one material-table entry. */
-    struct MaterialRuntimeId {
-        std::uint64_t value{0};
-
-        /** @brief Reports whether the identity can name a material entry. @return True for a non-zero identity. */
-        [[nodiscard]] constexpr bool IsValid() const noexcept {
-            return value != 0;
-        }
-
-        [[nodiscard]] constexpr auto operator<=>(const MaterialRuntimeId &) const noexcept = default;
-    };
-
     /** @brief Authored alpha and depth-write classification for the standard material. */
     enum class MaterialAlphaMode : std::uint8_t {
         Opaque,

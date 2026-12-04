@@ -1,6 +1,7 @@
 #include "Horo/Runtime/Ui/UiErrors.h"
 #include "Horo/Runtime/Ui/UiTextUnicode.h"
 #include "UiCpuWorkProbe.h"
+#include "UiFontFaceStorage.h"
 #include "UiTextShapingInternal.h"
 
 #include <algorithm>

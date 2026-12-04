@@ -8,7 +8,7 @@
 #include "EditorRendererErrors.h"
 #include "EditorViewportColorTypes.h"
 #include "EditorViewportLighting.h"
-#include "EditorViewportTextureView.h"
+#include "EditorViewportSurface.h"
 #include "Horo/Foundation/Result.h"
 #include "Horo/Runtime/Render/DirectionalShadow.h"
 #include "Horo/Runtime/Render/RenderBackend.h"
@@ -24,31 +24,6 @@ namespace Horo::Render {
 }  // namespace Horo::Render
 
 namespace Horo::Editor {
-    /** @brief Pixel extent requested by the editor viewport panel. */
-    struct EditorViewportExtent {
-        std::uint32_t width{0};
-        std::uint32_t height{0};
-
-        /** @brief Reports whether the extent can back a render target. */
-        [[nodiscard]] constexpr bool IsValid() const noexcept {
-            return width > 0 && height > 0;
-        }
-
-        [[nodiscard]] constexpr bool operator==(const EditorViewportExtent &) const noexcept = default;
-    };
-
-    /** @brief Per-frame editor grid presentation options requested by the viewport panel. */
-    struct EditorViewportGridOptions {
-        bool visible{true};
-        float targetMinorSpacingPixels{48.0F};
-        float targetLineWidthPixels{1.5F};
-    };
-
-    /** @brief Selected Light influence visualizer requested by the viewport panel. */
-    struct EditorViewportLightVisualizerOptions {
-        std::optional<Render::RenderLight> selectedLight;
-    };
-
     /**
      * @brief Editor-private adapter that renders one viewport image with the selected graphics backend.
      *
@@ -56,7 +31,7 @@ namespace Horo::Editor {
      * The returned texture identity is consumed only by the matching editor GUI renderer bridge; it is
      * not a public RHI resource handle. Calls are serialized on the render-capable UI thread.
      */
-    class IEditorViewportRenderer : public Render::IStaticMeshPassExecutor {
+    class IEditorViewportRenderer : public Render::IStaticMeshPassExecutor, public IEditorViewportSurface {
     public:
         virtual ~IEditorViewportRenderer() = default;
 
@@ -206,35 +181,11 @@ namespace Horo::Editor {
             return Result<std::optional<Render::RenderTargetHandle>>::Success(std::nullopt);
         }
 
-        /**
-         * @brief Records the panel's desired render-target extent for the current frame and next resource boundary.
-         * @param extent Physical-pixel extent, or an invalid extent when the panel cannot render.
-         */
-        virtual void RequestExtent(EditorViewportExtent extent) noexcept = 0;
-
-        /** @brief Records the panel's world-grid presentation options for the current frame. */
-        virtual void RequestGrid(const EditorViewportGridOptions &options) noexcept = 0;
-
-        /** @brief Records the selected Light visualizer requested for the next viewport pass. */
-        virtual void RequestLightVisualizer(const EditorViewportLightVisualizerOptions &options) noexcept = 0;
-
         /** @brief Returns the active target extent when this frame has a panel request, otherwise an invalid extent. */
         [[nodiscard]] virtual EditorViewportExtent RequestedExtent() const noexcept = 0;
 
-        /** @brief Returns the clip-depth convention used by this renderer's viewport projection. */
-        [[nodiscard]] virtual Math::ClipDepthRange ClipDepthRange() const noexcept = 0;
-
-        /** @brief Returns the matching GUI bridge texture view, including backend-specific orientation. */
-        [[nodiscard]] virtual EditorViewportTextureView TextureView() const noexcept = 0;
-
-        /** @brief Reports whether a complete viewport image is available for presentation. */
-        [[nodiscard]] virtual bool IsReady() const noexcept = 0;
-
-        /** @brief Selects a transient display-linear accessibility transform for the next viewport frame.
-         * @param preview Desired preview settings, or no override to restore the admitted output transform.
-         * @return Success or a typed unsupported/invalid result before changing the preview.
-         */
-        [[nodiscard]] virtual Result<void> RequestColorAccessibilityPreview(const std::optional<Accessibility::ColorblindSettings> &preview) {
+        /** @copydoc IEditorViewportSurface::RequestColorAccessibilityPreview */
+        [[nodiscard]] Result<void> RequestColorAccessibilityPreview(const std::optional<Accessibility::ColorblindSettings> &preview) override {
             return preview ? Result<void>::Failure(MakeError(Render::ColorPipelineErrors::UnsupportedOutput)) : Result<void>::Success();
         }
 

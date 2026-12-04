@@ -74,8 +74,8 @@ function(_horo_write_build_header_provenance)
         endif()
     endif()
 
-    file(REAL_PATH "${PROJECT_SOURCE_DIR}" real_source_root)
-    file(REAL_PATH "${CMAKE_BINARY_DIR}" real_build_root)
+    # This file declares the configured origin. The compiler evidence reader
+    # checks the actual checkout and build paths when it needs provenance.
     get_property(keys GLOBAL PROPERTY HORO_BUILD_HEADER_PROVENANCE_KEYS)
     set(rows)
     foreach(key IN LISTS keys)
@@ -83,18 +83,8 @@ function(_horo_write_build_header_provenance)
         if(NOT row MATCHES "^([^\t]+)\t([^\t]+)\t(forward|copy)$")
             continue()
         endif()
-        set(output "${CMAKE_MATCH_1}")
         set(source "${CMAKE_MATCH_2}")
-        if(NOT DEFINED "tracked_${source}")
-            continue()
-        endif()
-        set(source_path "${real_source_root}/${source}")
-        set(output_path "${real_build_root}/${output}")
-        file(REAL_PATH "${source_path}" real_source)
-        file(REAL_PATH "${output_path}" real_output)
-        if(real_source STREQUAL source_path AND real_output STREQUAL output_path
-                AND EXISTS "${source_path}" AND EXISTS "${output_path}"
-                AND NOT IS_DIRECTORY "${source_path}" AND NOT IS_DIRECTORY "${output_path}")
+        if(DEFINED "tracked_${source}")
             list(APPEND rows "${row}")
         endif()
     endforeach()
@@ -143,7 +133,7 @@ function(horo_write_forwarded_header_inventory)
 endfunction()
 
 function(horo_configure_target_header_boundary target)
-    cmake_parse_arguments(ARG "" "" "PUBLIC_HEADERS" ${ARGN})
+    cmake_parse_arguments(ARG "NO_PRIVATE_SOURCE_ROOT" "" "PUBLIC_HEADERS" ${ARGN})
     if(ARG_UNPARSED_ARGUMENTS)
         message(FATAL_ERROR "Unknown arguments for ${target}: ${ARG_UNPARSED_ARGUMENTS}")
     endif()
@@ -196,9 +186,11 @@ function(horo_configure_target_header_boundary target)
             )
             set_property(TARGET "${target}" PROPERTY INCLUDE_DIRECTORIES "${private_includes}")
         endif()
-        # Implementation headers remain source-tree-private. They are never a
-        # usage requirement and therefore cannot leak to target consumers.
-        target_include_directories("${target}" PRIVATE "${PROJECT_SOURCE_DIR}/src")
+        if(NOT ARG_NO_PRIVATE_SOURCE_ROOT)
+            # Keep the legacy include root private while targets migrate to
+            # owning directories and explicitly declared header views.
+            target_include_directories("${target}" PRIVATE "${PROJECT_SOURCE_DIR}/src")
+        endif()
     endif()
 
     set(stage_root "${HORO_TARGET_INCLUDE_ROOT}/${target}/public")

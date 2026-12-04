@@ -20,6 +20,7 @@ artifact_module = importlib.util.module_from_spec(SPEC)
 sys.modules["dependency_package"] = sdk
 sys.modules["metal_test_artifact"] = artifact_module
 SPEC.loader.exec_module(artifact_module)
+actions = sys.modules["actions_artifact"]
 IDENTITY = {"repository": "horocore/horo-engine", "run": 7, "attempt": 1,
             "commit": "a" * 40, "head": "b" * 40, "tree": "c" * 40}
 
@@ -138,10 +139,10 @@ def test_artifact_redirect_rejects_untrusted_storage_without_forwarding_token(tm
     def redirect(_):
         raise urllib.error.HTTPError("https://api.github.com/", 302, "redirect", {"Location": location}, None)
 
-    monkeypatch.setattr(artifact_module, "api_request", redirect)
-    monkeypatch.setattr(artifact_module.urllib.request, "build_opener", lambda *_: pytest.fail("Untrusted network access"))
+    monkeypatch.setattr(actions, "api_request", redirect)
+    monkeypatch.setattr(actions.urllib.request, "build_opener", lambda *_: pytest.fail("Untrusted network access"))
     with pytest.raises(ValueError, match="storage origin"):
-        artifact_module.download_artifact("8", tmp_path / "artifact_module.zip", 100, "1" * 64)
+        actions.download_artifact("8", tmp_path / "artifact_module.zip", 100, "1" * 64, max_bytes=100)
 
 
 
@@ -158,10 +159,10 @@ def test_signed_storage_download_receives_no_api_authorization(tmp_path: Path, m
             assert timeout == 120
             return io.BytesIO(data)
 
-    monkeypatch.setattr(artifact_module, "api_request", redirect)
-    monkeypatch.setattr(artifact_module.urllib.request, "build_opener", lambda *_: Storage())
+    monkeypatch.setattr(actions, "api_request", redirect)
+    monkeypatch.setattr(actions.urllib.request, "build_opener", lambda *_: Storage())
     output = tmp_path / "artifact_module.zip"
-    artifact_module.download_artifact("8", output, len(data), hashlib.sha256(data).hexdigest())
+    actions.download_artifact("8", output, len(data), hashlib.sha256(data).hexdigest(), max_bytes=100)
     assert output.read_bytes() == data
 
 

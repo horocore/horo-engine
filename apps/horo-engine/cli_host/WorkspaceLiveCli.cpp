@@ -123,6 +123,11 @@ namespace Horo::Application::Internal {
         return {Describe(Commands[0]), Describe(Commands[1])};
     }
 
+    /** @copydoc IsWorkspaceLiveInvocation */
+    bool IsWorkspaceLiveInvocation(const std::span<const std::string_view> arguments) noexcept {
+        return !arguments.empty() && arguments.front() == CommandFamily;
+    }
+
     /** @copydoc BindWorkspaceLiveCommand */
     std::optional<Cli::CliCommandAdapterRegistration> BindWorkspaceLiveCommand(const Cli::CliCommandDescriptor &descriptor) {
         const auto &segments = descriptor.path.segments;

@@ -60,17 +60,6 @@ namespace Horo::Assets {
             AppendBytes(out, std::span{digest.bytes.data(), digest.bytes.size()});
         }
 
-        /**
-         * @brief Formats a digest as lowercase hex for filesystem paths.
-         */
-        std::string FormatHex(const Sha256Digest &digest) {
-            std::string result;
-            result.reserve(64);
-            for (const auto byte : digest.bytes) {
-                std::format_to(std::back_inserter(result), "{:02x}", byte);
-            }
-            return result;
-        }
     }  // namespace
 
     // ---------------------------------------------------------------------------
@@ -155,7 +144,8 @@ namespace Horo::Assets {
 
     /** @copydoc AssetCookCache::PathForKey */
     std::string AssetCookCache::PathForKey(const Sha256Digest &digest) const {
-        const auto hex = FormatHex(digest);
+        auto hex = FormatSha256(digest);
+        hex.erase(0, std::string_view{"sha256:"}.size());
         return hex.substr(0, 2) + "/" + hex.substr(2) + ".cooked";
     }
 

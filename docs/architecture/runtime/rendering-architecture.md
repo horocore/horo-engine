@@ -19,6 +19,19 @@ The equal first-class obligations of interactive backend modules are defined by
   descriptors. CPU-only consumers can include `Horo/Runtime/Render/MeshData.h`
   and link `HoroEngine::MeshData`.
 - Backend-specific API types remain private to backend targets.
+- The standalone Vulkan, OpenGL, D3D12 and Metal build profiles use the product's
+  corresponding backend targets. Each backend library builds against its
+  declared portable render contracts and native SDK dependencies.
+- The private graph contents interface carries validated backend-neutral
+  execution proofs to the Vulkan command recorder. The private frontend
+  resource interface exposes the typed resource handoff to editor
+  presentation targets. Both link through the same targets in the product and
+  standalone builds.
+- UI submission retains exact font generations and glyph atlas pages through
+  `HoroEngine::UiGlyphResources` and immutable draw data through
+  `HoroEngine::UiPaintResources`. The presentation host composes the document
+  tree, paint extraction, text shaping, and layout producers. The frontend links
+  only the UI paint and glyph consumers.
 - `HoroEngine::RenderSurface` owns backend-neutral adapter and display data,
   presentation policy, frame pacing, and primary-surface lifecycle. Editor
   surface coordination can link it independently. Full renderer consumers
@@ -36,11 +49,20 @@ The equal first-class obligations of interactive backend modules are defined by
   lifetime analysis, and backend-neutral execution plans. Inspection uses these
   plans directly. Backend callers keep pass identities through `RenderBackend.h`.
   Graph-only callers can use `RenderGraph.h` or `RenderSubmission.h`.
-- `HoroEngine::RenderMaterialData` owns canonical PBR material values, raster options and
-  shader-layout validation. `HoroEngine::VfxRenderData` owns particle layout,
-  GPU preparation values, and immutable VFX snapshots shared by Scene and
-  Renderer. Native draw and compute scheduling stay in renderer composition.
-  The gameplay VFX SDK retains the mesh descriptor through `RenderSceneData`.
+- `HoroEngine::RenderResourceIdentity` owns generation-checked resource handles
+  and material identities. Surface and material consumers retain those types
+  through their existing headers and targets.
+- `HoroEngine::RenderMaterialData` owns canonical PBR material values, raster
+  options and shader-layout validation. `HoroEngine::VfxFrameContracts` owns
+  particle layout and the immutable VFX snapshot, including GPU preparation
+  receipts and pending step values. Scene can retain this snapshot independently
+  of renderer submission, shader and material processing.
+  `HoroEngine::VfxRenderData` owns GPU admission, kernel validation and submission
+  acknowledgement contracts, and re-exports the frame values. Callers that use
+  those operations include `VfxGpuSimulation.h` or `VfxGpuKernel.h` and link
+  `VfxRenderData`. The Gameplay VFX SDK exposes both targets.
+  Run the frame and layout tests independently with
+  `python3 scripts/dev.py test --module vfx-frame --suite HoroGpuParticleLayoutTests`.
 - The renderer consumes immutable frame snapshots, not mutable scene storage.
   Primitive meshes are generated on demand and cached; their render instances
   are indistinguishable from imported mesh instances in the render snapshot.

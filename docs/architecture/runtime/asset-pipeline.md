@@ -803,7 +803,29 @@ state precedence. Fresh/cache/load admission binds one host-owned provider/defau
 fingerprint and actual resource-envelope digests. The style contract and its
 migration/limits are defined in [Runtime UI](game-ui-and-hud.md#runtime-style-source-and-cook-contract).
 
+### Source Import and Preview Services
+
+Source provenance readers can link `HoroEngine::AssetImportMetadata` for
+`Horo/Assets/AssetImportMetadata.h`. The Editor Content Browser model and terrain
+source tools use that target. Hosts with an injected preview provider can link
+`HoroEngine::AssetPreviewService` for `Horo/Assets/AssetPreviewService.h`.
+Import and reimport workflows link `HoroEngine::AssetImportOperations` and take
+a catalog supplied by their host. The Editor shell registers the built-in OBJ
+and FBX providers explicitly through `HoroEngine::BuiltinMeshImporters`.
+`HoroEngine::Assets` remains the umbrella for CMake consumers, and the import,
+reimport, preview and pre-fractured source header paths remain valid.
+Run `python scripts/dev.py build --module asset-source-tooling` to build the
+provider-independent libraries without configuring an Editor or player host.
+
 ### Modular Cooker Catalog
+
+Cook consumers link the target that owns the contract they use. Audio cook
+uses the asset catalog and runtime provider. UI template capture uses
+`HoroEngine::AssetCookInputs`. Animation, Decision, and Prefab cook use
+`HoroEngine::AssetCore` for transactions and outputs. Decision cook reads project
+source through `HoroEngine::ProjectCompatibility`, and Prefab cook consumes
+`HoroEngine::ReleaseBuild` for the release pipeline contract. Import operations
+and built-in mesh providers stay outside these build graphs.
 
 The canonical host-owned authority invariant is: the host owns bounded immutable
 source storage, the typed cooker registry, cache keys, output placement, operation

@@ -9,6 +9,7 @@
 #include "Horo/Foundation/ErrorCode.h"
 #include "Horo/Prefab/PrefabDocument.h"
 #include "PrefabNameDrafts.h"
+#include "PrefabWorkspaceDocumentRequest.h"
 #include "editor/screens/workspace/EditorWorkspaceActiveDocument.h"
 #include "editor/screens/workspace/EditorWorkspaceView.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
@@ -22,6 +23,7 @@
 #include <imgui.h>
 #include <memory>
 #include <string>
+#include <utility>
 
 namespace Horo::Editor {
     /** @copydoc EditorWorkspaceView::PrefabNameDrafts::Refresh */
@@ -63,9 +65,8 @@ namespace Horo::Editor {
                 if (Ui::InputTextControl("##name", draft.data(), draft.size(), m_context.theme.fonts,
                                          {.hint = m_context.localization.Get("editor", "workspace.prefab_document.name").c_str(),
                                           .componentSize = Ui::ComponentSize::Medium})) {
-                    outCommand.command = EditorWorkspaceViewCommand::PrefabDocument;
-                    outCommand.prefabFence = source.fence;
-                    outCommand.prefabEdit = RenamePrefabObject{object.localId, std::string{draft.data()}};
+                    StagePrefabDocumentCommand(outCommand, {.fence = source.fence,
+                                                            .edit = RenamePrefabObject{object.localId, std::string{draft.data()}}});
                 }
                 ImGui::EndDisabled();
                 ImGui::PopID();
@@ -83,13 +84,12 @@ namespace Horo::Editor {
         const auto action = [&](const char *key, const PrefabDocumentAction intent, const bool enabled) {
             if (Ui::Button(
                     {.label = m_context.localization.Get("editor", key).c_str(), .enabled = enabled, .font = m_context.theme.fonts.sans})) {
-                outCommand.command = EditorWorkspaceViewCommand::PrefabDocument;
-                outCommand.prefabFence = source.fence;
-                outCommand.prefabAction = intent;
+                PrefabWorkspaceDocumentRequest request{.fence = source.fence, .action = intent};
                 if (intent == PrefabDocumentAction::Recover || intent == PrefabDocumentAction::DiscardRecovery)
-                    outCommand.prefabRecovery = document.recovery;
+                    request.recovery = document.recovery;
                 if (intent == PrefabDocumentAction::Reload || intent == PrefabDocumentAction::DiscardAndReload)
-                    outCommand.prefabExternalComparison = source.externalComparison;
+                    request.externalComparison = source.externalComparison;
+                StagePrefabDocumentCommand(outCommand, std::move(request));
             }
         };
         action("workspace.documents.save", PrefabDocumentAction::Save, source.dirty && !source.externalConflict);

@@ -1,0 +1,4 @@
+add_executable(HoroGpuParticleLayoutTests unit/runtime/renderer/GpuParticleLayoutTests.cpp)
+target_compile_features(HoroGpuParticleLayoutTests PRIVATE cxx_std_20)
+target_link_libraries(HoroGpuParticleLayoutTests PRIVATE HoroEngine::VfxFrameContracts)
+horo_register_catch_test(HoroGpuParticleLayoutTests LABELS "unit;renderer;vfx;headless")

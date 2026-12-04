@@ -1,5 +1,6 @@
 #include "editor/screens/workspace/prefab/assets/PrefabCreation.h"
 
+#include "Horo/Gameplay/BehaviorRegistry.h"
 #include "Horo/Prefab/PrefabErrors.h"
 #include "Horo/Runtime/Scene/BuiltinSceneComponents.h"
 #include "Horo/Scene/PrefabComponentProjection.h"

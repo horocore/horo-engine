@@ -180,7 +180,9 @@ jobs:
           cmake --build build/ci --target
           HoroMultiviewSceneExtractionTests HoroMultiviewSceneExtractionPublicHeaderConsumer HoroXRApiTests HoroXRCoreTests HoroXROpenXRTests
           HoroRenderVulkanTests HoroPipelineCacheTests HoroShaderPermutationTests HoroMaterialBindingTests HoroMaterialBindingPublicHeaderConsumer
-          HoroRenderGraphTests HoroRenderGraphWorkloadTests HoroRenderFrontendTests HoroRenderBackendRegistryTests HoroXROpenXRHostInterfaceConsumer --parallel 2
+          HoroRenderGraphTests HoroRenderGraphWorkloadTests HoroRenderFrontendTests HoroRenderBackendRegistryTests
+          HoroUiRenderIntegrationTests HoroTerrainRenderIntegrationTests HoroVfxRenderFrontendIntegrationTests
+          HoroXROpenXRHostInterfaceConsumer --parallel 2
       - name: Build the matching Vulkan editor composition
         if: runner.os == 'Linux'
         run: |
@@ -258,7 +260,7 @@ jobs:
       - name: Run Vulkan native-call and lifecycle regressions
         run: >-
           ctest --test-dir build/ci --no-tests=error --parallel 1 --timeout 90 --output-on-failure
-          -R '^(HoroMultiviewSceneExtractionTests::|HoroMultiviewSceneExtractionPublicHeaderConsumer$|HoroXRApiTests::|HoroXRCoreTests::|HoroXROpenXRTests::|HoroRenderVulkanTests::|HoroPipelineCacheTests::|HoroShaderPermutationTests::|HoroMaterialBindingTests::|HoroMaterialBindingPublicHeaderConsumer$|HoroRenderGraphTests::|HoroRenderGraphWorkloadTests::|HoroRenderFrontendTests::|HoroRenderBackendRegistryTests::)'
+          -R '^(HoroMultiviewSceneExtractionTests::|HoroMultiviewSceneExtractionPublicHeaderConsumer$|HoroXRApiTests::|HoroXRCoreTests::|HoroXROpenXRTests::|HoroRenderVulkanTests::|HoroPipelineCacheTests::|HoroShaderPermutationTests::|HoroMaterialBindingTests::|HoroMaterialBindingPublicHeaderConsumer$|HoroRenderGraphTests::|HoroRenderGraphWorkloadTests::|HoroRenderFrontendTests::|HoroRenderBackendRegistryTests::|HoroUiRenderIntegrationTests::|HoroTerrainRenderIntegrationTests::|HoroVfxRenderFrontendIntegrationTests::)'
           --output-junit ctest.xml
       - name: Compile Vulkan shaders
         if: runner.os == 'Linux'
@@ -390,6 +392,7 @@ jobs:
     needs: tooling
     if: ${{ !cancelled() && needs.tooling.result == 'success' && !(github.repository == 'horocore/horo-engine' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) }}
     permissions:
+      actions: read
       contents: read
       packages: read
     runs-on: ${{ matrix.runner }}
@@ -491,7 +494,89 @@ jobs:
         with:
           version: 1.3.0
 
+      - name: Identify Linux Debug header evidence key
+        id: linux_header_evidence_key
+        if: >-
+          runner.os == 'Linux' && matrix.preset == 'ci-linux-debug' && github.repository == 'horocore/horo-engine' &&
+          ((github.event_name == 'pull_request' && github.base_ref == 'main') ||
+          (github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')))
+        continue-on-error: true
+        env:
+          HORO_PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          revision="$GITHUB_SHA"
+          if [[ "$GITHUB_EVENT_NAME" == 'pull_request' ]]; then
+            revision="$HORO_PR_BASE_SHA"
+            kind=$("$HORO_QUALIFICATION_PYTHON" .github/scripts/linux_isolated_debug.py identify \
+              --base "$revision" --revision "$GITHUB_SHA")
+            if [[ -z "$kind" ]]; then
+              exit 0
+            fi
+            printf 'kind=%s\n' "$kind" >> "$GITHUB_OUTPUT"
+          fi
+          if [[ ! "${ImageOS:-}" =~ ^[a-zA-Z0-9._-]+$ || ! "${ImageVersion:-}" =~ ^[a-zA-Z0-9._-]+$ ||
+                ! "$revision" =~ ^[0-9a-f]{40}$ ]]; then
+            echo 'Linux Debug evidence requires a hosted image identity and exact Git revision.' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          printf 'key=linux-debug-header-evidence-v1-%s-%s-%s-%s\n' \
+            "$RUNNER_ARCH" "$ImageOS" "$ImageVersion" "$revision" >> "$GITHUB_OUTPUT"
+          printf 'auxiliary-key=linux-native-auxiliary-evidence-v1-%s-%s-%s-%s\n' \
+            "$RUNNER_ARCH" "$ImageOS" "$ImageVersion" "$revision" >> "$GITHUB_OUTPUT"
+
+      - name: Restore canonical Linux Debug header evidence
+        id: restore_linux_header_evidence
+        if: >-
+          github.event_name == 'pull_request' && steps.linux_header_evidence_key.outcome == 'success' &&
+          steps.linux_header_evidence_key.outputs.key != ''
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          HORO_PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HORO_HEADER_EVIDENCE_NAME: ${{ steps.linux_header_evidence_key.outputs.key }}
+        run: >-
+          "$HORO_QUALIFICATION_PYTHON" .github/scripts/restore_header_evidence.py
+          --base "$HORO_PR_BASE_SHA" --name "$HORO_HEADER_EVIDENCE_NAME"
+          --destination "$RUNNER_TEMP/horo-linux-debug-header-evidence.json"
+
+      - name: Prepare isolated Linux PR Debug scope
+        id: linux_isolated_debug
+        if: >-
+          steps.linux_header_evidence_key.outputs.kind == 'isolated' &&
+          steps.restore_linux_header_evidence.outcome == 'success' &&
+          steps.restore_linux_header_evidence.outputs.run-id != ''
+        continue-on-error: true
+        timeout-minutes: 4
+        env:
+          HORO_PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          "$HORO_QUALIFICATION_PYTHON" .github/scripts/linux_isolated_debug.py prepare \
+            --base "$HORO_PR_BASE_SHA" --revision "$GITHUB_SHA" \
+            --evidence "$RUNNER_TEMP/horo-linux-debug-header-evidence.json" \
+            --dependency-cache "$RUNNER_TEMP/horo-dependency-sdk" \
+            --plan build/ci-isolated-plan.json | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Resolve Linux auxiliary scope
+        id: linux_auxiliary_scope
+        if: steps.linux_isolated_debug.outcome == 'success' && steps.linux_isolated_debug.outputs.selected == 'true'
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          HORO_PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HORO_AUXILIARY_EVIDENCE_NAME: ${{ steps.linux_header_evidence_key.outputs.auxiliary-key }}
+        run: |
+          evidence="$RUNNER_TEMP/horo-linux-native-auxiliary-evidence.json"
+          "$HORO_QUALIFICATION_PYTHON" .github/scripts/restore_header_evidence.py \
+            --base "$HORO_PR_BASE_SHA" --name "$HORO_AUXILIARY_EVIDENCE_NAME" --destination "$evidence"
+          if [[ -s "$evidence" ]]; then
+            "$HORO_QUALIFICATION_PYTHON" .github/scripts/linux_auxiliary_scope.py select \
+              --base "$HORO_PR_BASE_SHA" --revision "$GITHUB_SHA" --evidence "$evidence" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Configure Debug
+        if: steps.linux_isolated_debug.outcome != 'success' || steps.linux_isolated_debug.outputs.selected != 'true'
         run: >-
           cmake --preset "${{ matrix.preset }}" -DPython3_EXECUTABLE="$HORO_QUALIFICATION_PYTHON"
           -DHORO_DEPENDENCY_SDK_CACHE="$RUNNER_TEMP/horo-dependency-sdk"
@@ -526,7 +611,9 @@ jobs:
 
       - name: Resolve Linux PR build scope
         id: linux_pr_debug_scope
-        if: github.event_name == 'pull_request' && runner.os == 'Linux'
+        if: >-
+          github.event_name == 'pull_request' && runner.os == 'Linux' &&
+          (steps.linux_isolated_debug.outcome != 'success' || steps.linux_isolated_debug.outputs.selected != 'true')
         continue-on-error: true
         timeout-minutes: 3
         env:
@@ -543,74 +630,21 @@ jobs:
             build/ci/linux-focused-tests.tsv --linux >> "$GITHUB_STEP_SUMMARY"
           cat "$report"
 
-      - name: Identify Linux Debug header evidence key
-        id: linux_header_evidence_key
-        if: >-
-          runner.os == 'Linux' && matrix.preset == 'ci-linux-debug' && github.repository == 'horocore/horo-engine' &&
-          ((github.event_name == 'pull_request' && github.base_ref == 'main' &&
-          (steps.linux_pr_debug_scope.outcome != 'success' || steps.linux_pr_debug_scope.outputs.focused != 'true')) ||
-          (github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')))
-        continue-on-error: true
-        env:
-          HORO_PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          revision="$GITHUB_SHA"
-          if [[ "$GITHUB_EVENT_NAME" == 'pull_request' ]]; then
-            revision="$HORO_PR_BASE_SHA"
-            # Use the existing plan to skip cache work for ordinary inputs.
-            # The later profile audit verifies the exact Git diff independently.
-            if ! "$HORO_QUALIFICATION_PYTHON" - <<'PYTHON'
-          import json
-          from pathlib import Path
-          import sys
-
-          try:
-              files = json.loads(Path("build/ci/pr-build-impact.json").read_text(encoding="utf-8"))["files"]
-              suffixes = {".h", ".hh", ".hpp", ".hxx", ".inl", ".ipp", ".tpp"}
-              eligible = isinstance(files, list) and files and all(Path(name).suffix.lower() in suffixes for name in files)
-          except (OSError, KeyError, TypeError, ValueError):
-              eligible = False
-          sys.exit(0 if eligible else 1)
-          PYTHON
-            then
-              exit 0
-            fi
-          fi
-          if [[ ! "${ImageOS:-}" =~ ^[a-zA-Z0-9._-]+$ || ! "${ImageVersion:-}" =~ ^[a-zA-Z0-9._-]+$ ||
-                ! "$revision" =~ ^[0-9a-f]{40}$ ]]; then
-            echo 'Linux Debug header dependency evidence requires a hosted image identity and exact Git revision.' >> "$GITHUB_STEP_SUMMARY"
-            exit 1
-          fi
-          printf 'key=linux-debug-header-evidence-v1-%s-%s-%s-%s\n' \
-            "$RUNNER_ARCH" "$ImageOS" "$ImageVersion" "$revision" >> "$GITHUB_OUTPUT"
-
-      - name: Restore exact Linux Debug header evidence
-        id: restore_linux_header_evidence
-        if: >-
-          github.event_name == 'pull_request' && steps.linux_header_evidence_key.outcome == 'success' &&
-          steps.linux_header_evidence_key.outputs.key != ''
-        continue-on-error: true
-        timeout-minutes: 2
-        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
-        with:
-          path: ${{ runner.temp }}/horo-linux-debug-header-evidence.json
-          key: ${{ steps.linux_header_evidence_key.outputs.key }}
-
       # Audit observes the already-resolved Debug choice. Include visibility
       # still needs proof before candidates can participate in build selection.
       - name: Audit Linux PR Debug header dependencies
         if: >-
           github.event_name == 'pull_request' && steps.linux_header_evidence_key.outcome == 'success' &&
-          steps.linux_header_evidence_key.outputs.key != ''
+          steps.linux_header_evidence_key.outputs.kind == 'headers' && steps.linux_header_evidence_key.outputs.key != ''
         continue-on-error: true
         timeout-minutes: 4
         env:
           HORO_PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HORO_HEADER_EVIDENCE_HIT: ${{ steps.restore_linux_header_evidence.outcome == 'success' && steps.restore_linux_header_evidence.outputs.cache-hit == 'true' }}
+          HORO_HEADER_EVIDENCE_RUN: ${{ steps.restore_linux_header_evidence.outcome == 'success' && steps.restore_linux_header_evidence.outputs.run-id || '' }}
         run: |
           report=build/ci/pr-header-dependency-audit.json
           log=build/ci/pr-header-dependency-audit.log
-          if [[ "$HORO_HEADER_EVIDENCE_HIT" != 'true' ]]; then
+          if [[ -z "$HORO_HEADER_EVIDENCE_RUN" ]]; then
             echo 'Linux Debug header dependency audit skipped because exact base evidence is unavailable.' | tee "$log" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
@@ -622,11 +656,13 @@ jobs:
               --within-target all --within-target HoroEditorUiPaintShaderCook \
               --within-target HoroEditorClusteredLightingShaderCook > "$pending" 2> "$log"; then
             cat "$log" >&2
-            echo 'Linux Debug header dependency audit rejected the restored evidence. See the audit log.' >> "$GITHUB_STEP_SUMMARY"
+            echo 'Linux Debug header dependency audit rejected the canonical evidence. See the audit log.' >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
           mv -- "$pending" "$report"
-          echo 'Linux Debug header dependency audit recorded compiler candidates for inspection.' >> "$GITHUB_STEP_SUMMARY"
+          echo "Linux Debug header dependency audit recorded compiler candidates from main run $HORO_HEADER_EVIDENCE_RUN." >> "$GITHUB_STEP_SUMMARY"
+          "$HORO_QUALIFICATION_PYTHON" .github/scripts/select_pr_debug_scope.py "$report" \
+            build/ci/linux-focused-tests.tsv --linux-header-audit | tee -a "$log" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Build focused Linux PR Debug scope
         id: linux_debug_build
@@ -639,8 +675,15 @@ jobs:
         id: debug_build
         if: >-
           (steps.pr_debug_scope.outcome != 'success' || steps.pr_debug_scope.outputs.focused != 'true') &&
-          (steps.linux_pr_debug_scope.outcome != 'success' || steps.linux_pr_debug_scope.outputs.focused != 'true')
+          (steps.linux_pr_debug_scope.outcome != 'success' || steps.linux_pr_debug_scope.outputs.focused != 'true') &&
+          (steps.linux_isolated_debug.outcome != 'success' || steps.linux_isolated_debug.outputs.selected != 'true')
         run: cmake --build --preset "${{ matrix.preset }}"
+
+      - name: Build and test isolated Linux PR Debug scope
+        if: steps.linux_isolated_debug.outcome == 'success' && steps.linux_isolated_debug.outputs.selected == 'true'
+        run: >-
+          "$HORO_QUALIFICATION_PYTHON" .github/scripts/linux_isolated_debug.py run
+          --plan build/ci-isolated-plan.json
 
       - name: Capture main Linux Debug header evidence
         id: capture_linux_header_evidence
@@ -654,12 +697,17 @@ jobs:
         run: |
           evidence="$RUNNER_TEMP/horo-linux-debug-header-evidence.json"
           pending="$evidence.pending"
-          trap 'rm -f -- "$pending"' EXIT
+          isolated="$evidence.isolated"
+          trap 'rm -f -- "$pending" "$isolated"' EXIT
           if ! "$HORO_QUALIFICATION_PYTHON" scripts/capture_header_dependencies.py -B build/ci --revision "$GITHUB_SHA" \
               --within-target all --within-target HoroEditorUiPaintShaderCook \
               --within-target HoroEditorClusteredLightingShaderCook > "$pending"; then
             echo 'Main Linux Debug build could not provide complete compiler dependency evidence.' >> "$GITHUB_STEP_SUMMARY"
             exit 1
+          fi
+          if "$HORO_QUALIFICATION_PYTHON" .github/scripts/linux_isolated_debug.py capture \
+              --revision "$GITHUB_SHA" --build-dir build/ci --evidence "$pending" > "$isolated"; then
+            mv -- "$isolated" "$pending"
           fi
           mv -- "$pending" "$evidence"
 
@@ -671,10 +719,12 @@ jobs:
           steps.capture_linux_header_evidence.outcome == 'success'
         continue-on-error: true
         timeout-minutes: 2
-        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
+          name: ${{ steps.linux_header_evidence_key.outputs.key }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/horo-linux-debug-header-evidence.json
-          key: ${{ steps.linux_header_evidence_key.outputs.key }}
+          if-no-files-found: error
+          retention-days: 7
 
       # Preserve Debug's working set before Release/Metal/provider variants
       # compete for the bounded compiler cache. Later failures retain this
@@ -699,7 +749,9 @@ jobs:
           compiler-ready: 'false'
 
       - name: Qualify OpenGL editor GUI composition with Mesa
-        if: ${{ !cancelled() && runner.os == 'Linux' && (steps.debug_build.outcome == 'success' || steps.linux_debug_build.outcome == 'success') }}
+        if: >-
+          !cancelled() && runner.os == 'Linux' && (steps.debug_build.outcome == 'success' ||
+          (steps.linux_debug_build.outcome == 'success' && steps.linux_pr_debug_scope.outputs.product_qualification == 'true'))
         timeout-minutes: 2
         env:
           LIBGL_ALWAYS_SOFTWARE: '1'
@@ -756,6 +808,7 @@ jobs:
           cmake --build build/ci-metal --parallel 2 --target
           HoroEditor HoroMetalShaderPreparationSmoke HoroMetalGraphExecutionSmoke
           HoroRenderDisplayTests HoroRenderFrontendTests HoroRenderBackendRegistryTests HoroRenderMetalTests
+          HoroUiRenderIntegrationTests HoroTerrainRenderIntegrationTests HoroVfxRenderFrontendIntegrationTests
           HoroEditorViewportMetalSmoke HoroMetalUploadShutdownSmoke
           HoroRenderApiPublicHeaderConsumer HoroRenderFrontendPublicHeaderConsumer
 
@@ -767,10 +820,13 @@ jobs:
       # Debug audio is already in the build above. Release verifies NDEBUG
       # behavior using only the real-time audio group, on this same runner.
       - name: Configure Release audio checks
+        id: release_configure
+        if: steps.linux_auxiliary_scope.outcome != 'success' || steps.linux_auxiliary_scope.outputs.skip-audio-release != 'true'
         run: cmake --preset ci-audio-release
 
       - name: Build Release audio checks
         id: release_build
+        if: steps.release_configure.outcome == 'success'
         run: cmake --build --preset ci-audio-release --parallel ${{ runner.os == 'Windows' && 4 || 2 }}
 
       # MSVC Debug container moves may allocate iterator proxies inside noexcept.
@@ -781,30 +837,39 @@ jobs:
         run: cmake --build --preset ci-audio-release --parallel 4 --target HoroMcpSessionTests HoroRuntimeSaveRestoreTransactionTests HoroPhysicsTests HoroSceneRuntimeConversionTests HoroSceneDocumentTests HoroEditorPrefabDocumentSessionTests HoroRuntimeSaveSlotLifecycleTests HoroNavigationProjectSettingsTests HoroNavigationDataQualificationTests HoroProjectCollisionSettingsTests HoroExtensionManagerTests HoroWorkspaceLayoutPersistenceTests HoroFoundationJsonTests HoroGameplayRuntimeTests HoroPrefabPersistenceTests HoroPrefabMetricsTests
 
       - name: Configure navigation without Recast Detour
-        if: runner.os == 'Linux'
+        id: navigation_configure
+        if: >-
+          runner.os == 'Linux' &&
+          (steps.linux_auxiliary_scope.outcome != 'success' || steps.linux_auxiliary_scope.outputs.skip-navigation-null != 'true')
         run: cmake --preset ci-navigation-null
 
       - name: Build navigation without Recast Detour
         id: navigation_build
-        if: runner.os == 'Linux'
+        if: steps.navigation_configure.outcome == 'success'
         run: cmake --build --preset ci-navigation-null
 
       - name: Configure navigation qualification without Physics
-        if: runner.os == 'Linux'
+        id: navigation_physics_null_configure
+        if: >-
+          runner.os == 'Linux' &&
+          (steps.linux_auxiliary_scope.outcome != 'success' || steps.linux_auxiliary_scope.outputs.skip-navigation-physics-null != 'true')
         run: cmake --preset ci-navigation-physics-null
 
       - name: Build navigation qualification without Physics
         id: navigation_physics_null_build
-        if: runner.os == 'Linux'
+        if: steps.navigation_physics_null_configure.outcome == 'success'
         run: cmake --build --preset ci-navigation-physics-null
 
       - name: Configure navigation qualification without both native providers
-        if: runner.os == 'Linux'
+        id: navigation_providers_null_configure
+        if: >-
+          runner.os == 'Linux' &&
+          (steps.linux_auxiliary_scope.outcome != 'success' || steps.linux_auxiliary_scope.outputs.skip-navigation-providers-null != 'true')
         run: cmake --preset ci-navigation-providers-null
 
       - name: Build navigation qualification without both native providers
         id: navigation_providers_null_build
-        if: runner.os == 'Linux'
+        if: steps.navigation_providers_null_configure.outcome == 'success'
         run: cmake --build --preset ci-navigation-providers-null
 
       - name: Install macOS network crypto library
@@ -831,7 +896,9 @@ jobs:
       # existing matrix. Injected native dispatch is not physical-device evidence.
       - name: Configure OpenXR native lifecycle qualification
         id: xr_configure
-        if: ${{ !cancelled() && steps.cache.outcome == 'success' }}
+        if: >-
+          !cancelled() && steps.cache.outcome == 'success' &&
+          (steps.linux_auxiliary_scope.outcome != 'success' || steps.linux_auxiliary_scope.outputs.skip-xr-openxr != 'true')
         run: cmake --preset ci-xr-openxr
 
       - name: Build OpenXR lifecycle and header boundaries
@@ -1013,6 +1080,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Test Release audio checks
+        id: audio_release_tests
         if: ${{ !cancelled() && steps.release_build.outcome == 'success' }}
         run: ctest --preset ci-audio-release
 
@@ -1147,14 +1215,17 @@ jobs:
         run: python scripts/dev.py qualify-save build/ci-audio-release/save-allocation-ctest.xml
 
       - name: Test navigation without Recast Detour
+        id: navigation_tests
         if: ${{ !cancelled() && runner.os == 'Linux' && steps.navigation_build.outcome == 'success' }}
         run: ctest --preset ci-navigation-null
 
       - name: Test navigation qualification without Physics
+        id: navigation_physics_null_tests
         if: ${{ !cancelled() && runner.os == 'Linux' && steps.navigation_physics_null_build.outcome == 'success' }}
         run: ctest --preset ci-navigation-physics-null
 
       - name: Test navigation qualification without both native providers
+        id: navigation_providers_null_tests
         if: ${{ !cancelled() && runner.os == 'Linux' && steps.navigation_providers_null_build.outcome == 'success' }}
         run: ctest --preset ci-navigation-providers-null
 
@@ -1163,8 +1234,50 @@ jobs:
         run: ctest --preset ci-network-gns
 
       - name: Test OpenXR rollback replacement and shutdown
+        id: xr_tests
         if: ${{ !cancelled() && steps.xr_build.outcome == 'success' }}
         run: ctest --preset ci-xr-openxr
+
+      - name: Capture main Linux auxiliary evidence
+        id: capture_linux_auxiliary_evidence
+        if: >-
+          !cancelled() && github.repository == 'horocore/horo-engine' && github.ref == 'refs/heads/main' &&
+          (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+          runner.os == 'Linux' && matrix.preset == 'ci-linux-debug' &&
+          steps.capture_linux_header_evidence.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 6
+        env:
+          HORO_AUDIO_TESTS: ${{ steps.audio_release_tests.outcome }}
+          HORO_NAVIGATION_TESTS: ${{ steps.navigation_tests.outcome }}
+          HORO_NAVIGATION_PHYSICS_NULL_TESTS: ${{ steps.navigation_physics_null_tests.outcome }}
+          HORO_NAVIGATION_PROVIDERS_NULL_TESTS: ${{ steps.navigation_providers_null_tests.outcome }}
+          HORO_XR_TESTS: ${{ steps.xr_tests.outcome }}
+        run: |
+          variants=()
+          [[ "$HORO_AUDIO_TESTS" != success ]] || variants+=(--preset ci-audio-release)
+          [[ "$HORO_NAVIGATION_TESTS" != success ]] || variants+=(--preset ci-navigation-null)
+          [[ "$HORO_NAVIGATION_PHYSICS_NULL_TESTS" != success ]] || variants+=(--preset ci-navigation-physics-null)
+          [[ "$HORO_NAVIGATION_PROVIDERS_NULL_TESTS" != success ]] || variants+=(--preset ci-navigation-providers-null)
+          [[ "$HORO_XR_TESTS" != success ]] || variants+=(--preset ci-xr-openxr)
+          if (( ${#variants[@]} )); then
+            "$HORO_QUALIFICATION_PYTHON" .github/scripts/linux_auxiliary_scope.py capture --revision "$GITHUB_SHA" \
+              --debug-evidence "$RUNNER_TEMP/horo-linux-debug-header-evidence.json" \
+              --output "$RUNNER_TEMP/horo-linux-native-auxiliary-evidence.json" "${variants[@]}"
+          fi
+
+      - name: Publish main Linux auxiliary evidence
+        if: >-
+          !cancelled() && steps.capture_linux_auxiliary_evidence.outcome == 'success' &&
+          steps.capture_linux_auxiliary_evidence.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: ${{ steps.linux_header_evidence_key.outputs.auxiliary-key }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/horo-linux-native-auxiliary-evidence.json
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Upload Windows source edit allocation stack evidence
         if: ${{ always() && ((github.event_name == 'pull_request' && github.head_ref == 'fix/HORO-224_source_edit_allocation_recovery') || (github.event_name == 'workflow_dispatch' && inputs.source_allocation_diagnostics == true)) && runner.os == 'Windows' }}
@@ -1217,6 +1330,7 @@ jobs:
           name: test-results-${{ runner.os }}
           path: |
             build/ci*/ctest.xml
+            build/ci-isolated-plan.json
             build/ci/pr-build-impact.json
             build/ci/pr-header-dependency-audit.json
             build/ci/pr-header-dependency-audit.log

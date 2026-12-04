@@ -16,6 +16,7 @@
 #include "Horo/Foundation/PathUtils.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/ai/WorkspaceAiPresentation.h"
 #include "graph/DecisionGraphCanvasModel.h"
 #include "graph/DecisionGraphLayout.h"
 #include "graph/DecisionGraphLayoutStorage.h"
@@ -228,7 +229,7 @@ namespace Horo::Editor {
 
     void EditorWorkspaceController::ResolveExternalDecisionGraph(const DecisionGraphDocumentFence fence,
                                                                  const DecisionExternalAction action) {
-        const auto &documents = m_viewModel->decisionGraphDocuments;
+        const auto &documents = m_viewModel->Ai().decisionGraphDocuments;
         const auto document = std::ranges::find_if(documents, [fence](const auto &entry) {
             return entry.identity.instance == fence.instance && entry.revision == fence.revision;
         });
@@ -245,7 +246,7 @@ namespace Horo::Editor {
         const auto [instance, revision] = request.fence;
         if (m_viewModel->ActiveDocument() != instance || !m_mutations || !m_durableFiles)
             return;
-        auto &documents = m_viewModel->decisionGraphDocuments;
+        auto &documents = m_viewModel->Ai().decisionGraphDocuments;
         const auto document = std::ranges::find_if(documents, [instance, revision](const auto &entry) {
             return entry.identity.instance == instance && entry.revision == revision && entry.conflict;
         });

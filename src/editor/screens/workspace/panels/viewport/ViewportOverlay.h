@@ -6,11 +6,13 @@
 #include "editor/core/project_model/EditorViewportCamera.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <imgui.h>
 #include <optional>
 
 namespace Horo::Editor {
     class ILocalizationService;
+    enum class EditorViewportAxisView : std::uint8_t;
 
     namespace Theme {
         struct Fonts;

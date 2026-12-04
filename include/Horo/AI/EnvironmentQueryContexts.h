@@ -9,7 +9,7 @@
 #include "Horo/AI/BuiltinQuerySchema.h"
 #include "Horo/AI/QueryContextProviderAccess.h"
 #include "Horo/Math/WorldCoordinate64.h"
-#include "Horo/Runtime/Scene/RuntimeScene.h"
+#include "Horo/Runtime/Scene/RuntimeSceneView.h"
 
 #include <array>
 #include <cstddef>

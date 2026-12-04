@@ -6,6 +6,7 @@
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "Horo/Editor/WorkspaceDocumentTab.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/screen/EditorWorkspaceHostServices.h"
 #include "PCGWorkspace.h"
 #include "PCGWorkspaceState.h"
 

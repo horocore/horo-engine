@@ -18,7 +18,8 @@
 #include "Horo/AI/PerceptionMemory.h"
 #include "Horo/Foundation/Time.h"
 #include "Horo/Math/WorldCoordinate64.h"
-#include "Horo/Runtime/Scene/RuntimeScene.h"
+#include "Horo/Runtime/Scene/SceneActivationParticipant.h"
+#include "Horo/Runtime/Scene/SceneStructuralParticipant.h"
 
 #include <cstddef>
 #include <cstdint>

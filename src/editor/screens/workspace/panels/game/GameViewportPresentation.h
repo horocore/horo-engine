@@ -2,7 +2,7 @@
 
 /** @file GameViewportPresentation.h @brief Backend-neutral frame policy for the Editor Game viewport. */
 
-#include "editor/gameplay/host/EditorPlayState.h"
+#include "EditorPlayState.h"
 
 #include <cstdint>
 #include <string_view>

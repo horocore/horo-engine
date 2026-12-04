@@ -8,6 +8,7 @@
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/assets/AssetSceneDropFence.h"
 #include "editor/screens/workspace/panels/viewport/ViewportSceneReview.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 
@@ -28,7 +29,7 @@ namespace Horo::Editor {
             workspace.SynchronizeRuntimeScenePreview();
             REQUIRE(workspace.ViewModel().objects.size() == 1);
             const auto original = workspace.ViewModel().objects.front();
-            const auto fence = workspace.ViewModel().assetDropFence;
+            const auto fence = workspace.ViewModel().AssetDropFence();
             const auto endpoint = workspace.BindSceneInspection(std::string{Project}, 3);
             auto opened = EditorCommandMcpSession::Create({.inspection = endpoint},
                 {"immersive-replay", std::string{Project}, 3, {std::string{EditorSceneProposalGrant}}}, Mcp::Test::Authorization());

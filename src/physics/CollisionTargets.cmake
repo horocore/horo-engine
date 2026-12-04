@@ -15,4 +15,4 @@ add_library(HoroPhysicsCollision STATIC
 add_library(HoroEngine::PhysicsCollision ALIAS HoroPhysicsCollision)
 set_target_properties(HoroPhysicsCollision PROPERTIES EXPORT_NAME PhysicsCollision POSITION_INDEPENDENT_CODE ON)
 target_compile_features(HoroPhysicsCollision PUBLIC cxx_std_20)
-target_link_libraries(HoroPhysicsCollision PUBLIC HoroEngine::AssetCatalog HoroEngine::PhysicsModel)
+target_link_libraries(HoroPhysicsCollision PUBLIC HoroEngine::AssetCatalog HoroEngine::PhysicsModel HoroEngine::PhysicsAuthoring)

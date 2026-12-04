@@ -10,8 +10,8 @@ set(horo_gui_live_owners HoroGui HoroEditorDesignSystem HoroEditorFormRowsIntern
     HoroEditorProjectCreationViewInternal HoroEditorAiAuthoringWidgetsInternal
     HoroEditorSettingsPresentationInternal HoroEditorWorldCompositionPresentationInternal HoroEditorSourceDocumentViewInternal
     HoroEditorUiCanvasPresentationInternal HoroEditorViewportInteractionInternal HoroEditorViewportPresentationInternal
-    HoroEditorViewportPlayCaptionsInternal HoroEditorAccessibilityContrastViewInternal
-    HoroEditorNavigationOverlayInternal
+    HoroEditorViewportPlayCaptionsInternal HoroEditorAccessibilityContrastViewInternal HoroEditorWorkspaceToolbarInternal
+    HoroEditorNavigationOverlayInternal HoroEditorNavigationBakePresentationInternal
     HoroEditorDecisionAuthoringViewInternal HoroEditorBlackboardPresentationInternal
     HoroEditorEnvironmentQueryAuthoringInternal HoroEditorSequenceDocumentViewInternal
     HoroEditorInputMappingPresentationInternal
@@ -19,6 +19,7 @@ set(horo_gui_live_owners HoroGui HoroEditorDesignSystem HoroEditorFormRowsIntern
     HoroEditorInspectorContributionViewInternal HoroEditorExtensionFormResourcesInternal
     HoroEditorGameplayBehaviorModalInternal HoroEditorBuildReleasePresentationInternal HoroEditorWorldLayerPresentationInternal
     HoroEditorPlayTopologyModalInternal HoroEditorSourceDocumentCloseModalInternal HoroEditorPrefabCreationModalInternal
+    HoroEditorPackageModalInternal
     HoroEditorSaveLoadManagerModalInternal HoroEditorSceneConflictCompareModalInternal HoroEditorPCGPreviewPresentationInternal
     HoroEditorPhysicsInspectorPresentationInternal HoroEditorNavigationInspectorSessionInternal ${horo_dock_live_owners})
 set_property(TARGET HoroGui PROPERTY HORO_GUI_LIVE_SOURCE_OWNERS "${horo_gui_live_owners}")
@@ -34,6 +35,7 @@ foreach(owner IN LISTS horo_gui_live_owners)
 endforeach()
 set(horo_workspace_live_view_sources
     editor/screens/workspace/EditorWorkspaceView.cpp
+    editor/screens/workspace/toolbar/WorkspaceToolbar.cpp
     editor/screens/workspace/ai/blackboard/BlackboardKeyWidgets.cpp
     editor/screens/workspace/ai/blackboard/BlackboardDocumentView.cpp
     editor/screens/workspace/ai/blackboard/EditorWorkspaceViewBlackboard.cpp

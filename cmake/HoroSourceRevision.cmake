@@ -27,7 +27,7 @@ endfunction()
 
 function(horo_configure_source_revision)
     set(header "${HORO_GENERATED_DIR}/GeneratedSourceRevision.h")
-    horo_register_preparable_header("${header}" git-revision)
+    horo_register_preparable_compile_product("${header}" git-revision)
     set(stamp "${HORO_GENERATED_DIR}/SourceRevision.stamp")
     set(depfile "${HORO_GENERATED_DIR}/SourceRevision.d")
     set(sdk "${HORO_EXTENSION_SDK_PACKAGE_DIR}/share/horo/extension-sdk")

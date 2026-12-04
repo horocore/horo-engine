@@ -19,9 +19,12 @@
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/ai/WorkspaceAiPresentation.h"
+#include "EditorPlayState.h"
 #include "Horo/Editor/WorkspaceDocumentTab.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/ai/queries/preview/EnvironmentQueryPreviewNavigation.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "editor/screens/workspace/ai/queries/preview/EnvironmentQueryPreviewPhysics.h"
 #include "editor/screens/workspace/docking/WorkspacePathText.h"
 #include "editor/screens/workspace/panels/global_dock/panes/asset_browser/AssetBrowserWorkspaceCommand.h"
@@ -126,7 +129,7 @@ TEST_CASE("Environment Query sources open saved typed tabs and duplicate through
                                           .mutations = &project.mutations,
                                           .durableFiles = &project.files});
     Project::Open(controller, Project::Path);
-    const auto &documents = controller.ViewModel().environmentQueryDocuments;
+    const auto &documents = controller.ViewModel().Ai().environmentQueryDocuments;
     REQUIRE(documents.size() == 1);
     const auto instance = documents.front().identity.instance;
     CHECK(documents.front().identity.key.kind == DocumentKind::EnvironmentQuery);
@@ -205,7 +208,7 @@ TEST_CASE("Environment Query workspace uses the composed native descriptor regis
     REQUIRE(registry.HasValue());
     EditorWorkspaceController controller(project.root, project.runtime, project.registry.Snapshot(), {.querySchema = &registry.Value()});
     Project::Open(controller, Project::Path);
-    const auto &documents = controller.ViewModel().environmentQueryDocuments;
+    const auto &documents = controller.ViewModel().Ai().environmentQueryDocuments;
     REQUIRE(documents.size() == 1);
     CHECK(documents.front().descriptors == QueryDescriptorAvailability::Incompatible);
     CHECK(documents.front().query->Stages().front().kind == QueryStageKind::Unknown);
@@ -304,8 +307,8 @@ TEST_CASE("Environment Query workspace previews the saved native lattice from an
     REQUIRE(active);
 
     Project::Open(controller, Project::Path);
-    REQUIRE(model.environmentQueryDocuments.size() == 1);
-    const auto &document = model.environmentQueryDocuments.front();
+    REQUIRE(model.Ai().environmentQueryDocuments.size() == 1);
+    const auto &document = model.Ai().environmentQueryDocuments.front();
     REQUIRE(document.descriptors == QueryDescriptorAvailability::Validated);
     const auto pinned = EnvironmentQueryPreviewRequest{document.identity.instance, document.source, model.documentRevision, object};
     const auto submit = [&](EnvironmentQueryPreviewRequest request) {
@@ -739,8 +742,8 @@ TEST_CASE("Authoring preview ranks mixed path, distance and visibility evidence 
     const auto sceneRevision = model.documentRevision;
     const auto structureRevision = project.runtime.ActiveScene()->StructuralRevision();
     Project::Open(controller, Project::Path);
-    REQUIRE(model.environmentQueryDocuments.size() == 1);
-    const auto &document = model.environmentQueryDocuments.front();
+    REQUIRE(model.Ai().environmentQueryDocuments.size() == 1);
+    const auto &document = model.Ai().environmentQueryDocuments.front();
     auto request = EnvironmentQueryPreviewRequest{document.identity.instance, document.source, model.documentRevision, anchor};
     controller.ProcessCommand({.command = EditorWorkspaceViewCommand::PreviewEnvironmentQuery, .environmentQueryPreview = request});
     using enum EnvironmentQueryPreviewStatus;
@@ -808,8 +811,8 @@ TEST_CASE("Environment Query checkpoints recover only over the same registered s
     {
         EditorWorkspaceController writer(project.root, project.runtime, project.registry.Snapshot(), dependencies(31));
         Project::Open(writer, Project::Path);
-        REQUIRE(writer.ViewModel().environmentQueryDocuments.size() == 1);
-        const auto &query = writer.ViewModel().environmentQueryDocuments.front();
+        REQUIRE(writer.ViewModel().Ai().environmentQueryDocuments.size() == 1);
+        const auto &query = writer.ViewModel().Ai().environmentQueryDocuments.front();
         REQUIRE(query.settings);
         auto changed = *query.settings;
         changed.lattice.stepMillimeters = 800;
@@ -822,8 +825,8 @@ TEST_CASE("Environment Query checkpoints recover only over the same registered s
 
     EditorWorkspaceController reopened(project.root, project.runtime, project.registry.Snapshot(), dependencies(32));
     Project::Open(reopened, Project::Path);
-    REQUIRE(reopened.ViewModel().environmentQueryDocuments.size() == 1);
-    const auto &query = reopened.ViewModel().environmentQueryDocuments.front();
+    REQUIRE(reopened.ViewModel().Ai().environmentQueryDocuments.size() == 1);
+    const auto &query = reopened.ViewModel().Ai().environmentQueryDocuments.front();
     REQUIRE(query.recovery);
     const auto inspected = query.recovery;
     REQUIRE(inspected->acceptedSource == saved.Value().identity);
@@ -910,7 +913,7 @@ TEST_CASE("Registered Query settings use shared history and tracked source publi
     const auto before = disk();
     REQUIRE(before.HasValue());
     Project::Open(controller, Project::Path);
-    const auto &documents = controller.ViewModel().environmentQueryDocuments;
+    const auto &documents = controller.ViewModel().Ai().environmentQueryDocuments;
     REQUIRE(documents.size() == 1);
     const auto &document = documents.front();
     REQUIRE(document.settings);
@@ -1215,7 +1218,7 @@ TEST_CASE("Environment Query workspace saves built-in changes alongside a gamepl
                                           .latticeQueryFactory = CreateBuiltinLatticeQuery,
                                           .querySchema = &registry.Value()});
     Project::Open(controller, Project::Path);
-    const auto &documents = controller.ViewModel().environmentQueryDocuments;
+    const auto &documents = controller.ViewModel().Ai().environmentQueryDocuments;
     REQUIRE(documents.size() == 1);
     const auto &document = documents.front();
     REQUIRE(document.descriptors == QueryDescriptorAvailability::Validated);
@@ -1276,7 +1279,7 @@ TEST_CASE("Environment Query New creates the first registered source from explic
                                           .durableFiles = &project.files,
                                           .latticeQueryFactory = CreateBuiltinLatticeQuery,
                                           .querySchema = &registry.Value()});
-    REQUIRE(controller.ViewModel().environmentQueryCreationAvailable);
+    REQUIRE(controller.ViewModel().Ai().environmentQueryCreationAvailable);
     AssetBrowserInteractionSession browser;
     browser.OpenCreateQuery(WorkspacePathText(project.root / "assets"));
     auto &draft = browser.State().createQuery;
@@ -1294,7 +1297,7 @@ TEST_CASE("Environment Query New creates the first registered source from explic
         const auto command = AssetBrowserInteractionSession::ConfirmCreateQuery(draft);
         REQUIRE(command);
         controller.ProcessCommand(ToWorkspaceCommand(*command));
-        const auto &documents = controller.ViewModel().environmentQueryDocuments;
+        const auto &documents = controller.ViewModel().Ai().environmentQueryDocuments;
         REQUIRE(documents.size() == 1);
         const auto &document = documents.front();
         REQUIRE(document.settings);
@@ -1374,7 +1377,7 @@ TEST_CASE("Environment Query New creates the first registered source from explic
         const auto command = AssetBrowserInteractionSession::ConfirmCreateQuery(draft);
         REQUIRE(command);
         controller.ProcessCommand(ToWorkspaceCommand(*command));
-        const auto &documents = controller.ViewModel().environmentQueryDocuments;
+        const auto &documents = controller.ViewModel().Ai().environmentQueryDocuments;
         REQUIRE(documents.size() == 1);
         const auto &document = documents.front();
         REQUIRE(document.settings);
@@ -1430,7 +1433,7 @@ TEST_CASE("Environment Query New creates the first registered source from explic
         REQUIRE(command);
         controller.ProcessCommand(ToWorkspaceCommand(*command));
         REQUIRE(controller.ViewModel().contentBrowserOperationError.empty());
-        const auto &documents = controller.ViewModel().environmentQueryDocuments;
+        const auto &documents = controller.ViewModel().Ai().environmentQueryDocuments;
         REQUIRE(documents.size() == 1);
         const auto &document = documents.front();
         REQUIRE(document.perception);
@@ -1487,7 +1490,7 @@ TEST_CASE("Environment Query New creates the first registered source from explic
         REQUIRE(command);
         controller.ProcessCommand(ToWorkspaceCommand(*command));
         REQUIRE(controller.ViewModel().contentBrowserOperationError.empty());
-        const auto &documents = controller.ViewModel().environmentQueryDocuments;
+        const auto &documents = controller.ViewModel().Ai().environmentQueryDocuments;
         REQUIRE(documents.size() == 1);
         const auto document = documents.front().identity.instance;
         controller.ProcessCommand({.command = EditorWorkspaceViewCommand::CloseWorkspaceDocument, .documentInstance = document});
@@ -1518,7 +1521,7 @@ TEST_CASE("Environment Query New creates the first registered source from explic
         CHECK(record->type.Value() == EnvironmentQuerySourceAssetType);
         CHECK(std::filesystem::is_regular_file(project.root / path));
         CHECK(std::filesystem::is_regular_file(project.root / (std::string{path} + ".horo")));
-        const auto &documents = controller.ViewModel().environmentQueryDocuments;
+        const auto &documents = controller.ViewModel().Ai().environmentQueryDocuments;
         REQUIRE(documents.size() == 1);
         CHECK(documents.front().asset == record->id);
         CHECK(documents.front().query->DisplayName() == name);

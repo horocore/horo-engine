@@ -1,7 +1,7 @@
 add_library(HoroEditorPlaySaveRetirementInternal STATIC editor/gameplay/EditorPlaySaveRetirement.cpp)
 target_compile_features(HoroEditorPlaySaveRetirementInternal PUBLIC cxx_std_20)
 target_link_libraries(HoroEditorPlaySaveRetirementInternal
-    PUBLIC HoroEditorPlaySceneHostInternal
+    PUBLIC HoroEditorPlaySceneHostInternal HoroEditorPlaySaveBindingInternal
     PRIVATE HoroEditorProjectGameplayRegistryInternal)
 
 add_library(HoroEditorPlaySessionInternal STATIC
@@ -13,7 +13,7 @@ add_library(HoroEditorPlaySessionInternal STATIC
 target_compile_features(HoroEditorPlaySessionInternal PUBLIC cxx_std_20)
 target_link_libraries(HoroEditorPlaySessionInternal
     PUBLIC HoroEditorPlaySaveRetirementInternal HoroEditorPlayXrHostInterface HoroScriptModuleHostInternal
-        HoroEngine::VisualAccessibility HoroEngine::NetworkDebuggerApplication HoroEngine::EditorSceneRuntimeConversion
+        HoroEngine::VisualAccessibility HoroEngine::NetworkDebuggerApplication HoroEngine::EditorSceneRuntimeConversion HoroEngine::GameplayRuntime
     PRIVATE HoroEditorProjectGameplayRegistryInternal HoroEditorSceneGameplayInspectionInternal HoroEngine::ExtensionSchema
         HoroEngine::GameplayAccessibility HoroEngine::SceneSource)
 

@@ -25,10 +25,14 @@ namespace Horo::Editor {
     class EditorViewportModel;
     struct EnvironmentQueryEditRequest;
     struct PhysicsInspectorValues;
+    struct PrefabDocumentFence;
     struct PrefabDocumentSnapshot;
+    struct PrefabExternalComparison;
     struct PrefabExternalDifferences;
     struct SceneObjectLightPreview;
     struct SceneObjectTransformPreview;
+    struct SourceCodeActionIntent;
+    struct SourceLanguageIntent;
     struct WorldBrowserSnapshot;
     struct StateMachineEditRequest;
     struct TaskDecisionCreationRequest;
@@ -49,11 +53,27 @@ namespace {
     template <typename T>
     concept CompleteType = requires { sizeof(T); };
 
+    template <typename T>
+    concept DefinesAxisAlignment = requires { T::PositiveX; };
+
+    template <typename T>
+    concept DefinesTransformTool = requires { T::Move; };
+
+    template <typename T>
+    concept DefinesTransformSpace = requires { T::World; };
+
+    static_assert(!DefinesAxisAlignment<Horo::Editor::EditorViewportAxisView>);
+    static_assert(!DefinesTransformTool<Horo::Editor::EditorTransformTool>);
+    static_assert(!DefinesTransformSpace<Horo::Editor::EditorTransformSpace>);
     static_assert(std::is_aggregate_v<Horo::Editor::EditorWorkspaceViewCommandData>);
     static_assert(!CompleteType<Horo::Audio::AudioFrontend>);
     static_assert(!CompleteType<Horo::Audio::AudioFrontendSnapshot>);
     static_assert(CompleteType<Horo::Editor::AudioComponentPreviewOutputSwitch>);
     using FrameCommand = Horo::Editor::EditorWorkspaceViewCommandData;
+    static_assert(std::is_same_v<decltype(FrameCommand::sourceLanguage), std::shared_ptr<const Horo::Editor::SourceLanguageAction>>);
+    static_assert(!CompleteType<Horo::Editor::SourceLanguageAction>);
+    static_assert(!CompleteType<Horo::Editor::SourceLanguageIntent>);
+    static_assert(!CompleteType<Horo::Editor::SourceCodeActionIntent>);
     static_assert(std::is_same_v<decltype(FrameCommand::cameraPayload), std::shared_ptr<const Horo::Runtime::CameraComponent>>);
     static_assert(std::is_same_v<decltype(FrameCommand::lightPayload), std::optional<Horo::Runtime::LightComponent>>);
     static_assert(
@@ -84,7 +104,10 @@ namespace {
     static_assert(!CompleteType<Horo::Editor::InspectorExtensionEdit>);
     static_assert(CompleteType<Horo::Editor::EnvironmentQueryPreviewRequest>);
     static_assert(!CompleteType<Horo::Editor::PhysicsInspectorValues>);
-    static_assert(CompleteType<Horo::Editor::PrefabDocumentFence>);
+    static_assert(!CompleteType<Horo::Editor::PhysicsInspectorRequest>);
+    static_assert(!CompleteType<Horo::Editor::PrefabDocumentFence>);
+    static_assert(!CompleteType<Horo::Editor::PrefabWorkspaceDocumentRequest>);
+    static_assert(!CompleteType<Horo::Editor::WorldSourceToolCommand>);
     static_assert(!CompleteType<Horo::Editor::PrefabDocumentSnapshot>);
     static_assert(!CompleteType<Horo::Editor::PrefabExternalComparison>);
     static_assert(!CompleteType<Horo::Editor::PrefabExternalDifferences>);

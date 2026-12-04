@@ -7,9 +7,10 @@
 #include "Horo/Editor/WorkspacePanelContext.h"
 #include "ViewportPanelRenderSupport.h"
 #include "editor/core/project_model/SceneObjectPresentation.h"
-#include "editor/renderer/EditorViewportRenderer.h"
+#include "editor/renderer/EditorViewportSurface.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/project_model/EditorTransformTool.h"
 #include "editor/screens/workspace/panels/viewport/ViewportOverlay.h"
 #include "editor/screens/workspace/panels/viewport/ViewportPanel.h"
 #include "editor/screens/workspace/panels/viewport/visualizers/light/ViewportLightPresentation.h"
@@ -27,7 +28,7 @@
 
 namespace {
     using TestLocalization = Horo::Editor::Tests::ViewportRenderSupport::TestLocalization;
-    using FakeViewportRenderer = Horo::Editor::Tests::ViewportRenderSupport::FakeViewportRenderer;
+    using FakeViewportSurface = Horo::Editor::Tests::ViewportRenderSupport::FakeViewportSurface;
 }  // namespace
 
 TEST_CASE("Viewport Panel Render Tests", "[unit][editor]") {
@@ -57,7 +58,7 @@ TEST_CASE("Viewport Panel Render Tests", "[unit][editor]") {
                                    .settings = settings};
     EditorWorkspaceViewModel viewModel;
     EditorWorkspaceViewCommandData command;
-    FakeViewportRenderer renderer;
+    FakeViewportSurface renderer;
     Input::RawInputCollector inputCollector;
     Input::InputRouter inputRouter;
     auto workspaceInput = inputRouter.PushContext(Input::InputContextId{"editor.workspace"}, Input::InputContextKind::EditorWorkspace);
@@ -411,7 +412,7 @@ TEST_CASE("Viewport Panel Render Tests", "[unit][editor]") {
     for (int listIndex = 0; listIndex < drawData->CmdListsCount; ++listIndex) {
         const ImDrawList *drawList = drawData->CmdLists[listIndex];
         for (const ImDrawCmd &drawCommand : drawList->CmdBuffer) {
-            foundViewportTexture = foundViewportTexture || drawCommand.GetTexID() == FakeViewportRenderer::textureId;
+            foundViewportTexture = foundViewportTexture || drawCommand.GetTexID() == FakeViewportSurface::textureId;
         }
         for (const ImDrawVert &vertex : drawList->VtxBuffer) {
             foundAdapterUv0 = foundAdapterUv0 || (vertex.uv.x == 0.25F && vertex.uv.y == 0.75F);

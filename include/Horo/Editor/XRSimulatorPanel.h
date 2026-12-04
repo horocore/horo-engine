@@ -1,20 +1,25 @@
 #pragma once
 /** @file XRSimulatorPanel.h @brief Localized explicit synthetic control surface for the existing canonical Play owner. */
 #include "Horo/Editor/IWorkspacePanel.h"
-#include "Horo/Editor/XRSimulatorModel.h"
 
-#include <array>
-#include <cstddef>
 #include <memory>
 #include <string>
 #include <vector>
 
 namespace Horo::Editor {
+    class XRSimulatorPanelView;
+
+    /** @brief Routes synthetic simulator Play requests through the workspace. */
     class XRSimulatorPanel final : public IWorkspacePanel {
     public:
         static constexpr GuiLocalizationScope kTextScope{"workspace.xr_simulator"};
 
-        XRSimulatorPanel() : IWorkspacePanel(kTextScope) {}
+        /** @brief Creates a workspace panel with its own view state. */
+        XRSimulatorPanel();
+        /** @brief Copies the existing UI state and attached capabilities. @param other Panel to copy on the UI lane. */
+        XRSimulatorPanel(const XRSimulatorPanel &other);
+        /** @brief Releases the independently owned view. */
+        ~XRSimulatorPanel() override;
 
         [[nodiscard]] std::string GetId() const override {
             return "horo.xr_simulator";
@@ -39,22 +44,6 @@ namespace Horo::Editor {
                        EditorWorkspaceViewCommandData &command, const EditorGuiContext &context) override;
 
     private:
-        void ResultMessage(const Result<void> &result);
-        void DrawPlay(const XRSimulatorView &snapshot, const EditorWorkspaceViewModel &viewModel, EditorWorkspaceViewCommandData &command,
-                      const EditorGuiContext &context);
-        [[nodiscard]] bool DrawSource(XR::XRSimulatorStep &controls, std::size_t index, const EditorGuiContext &context);
-        void DrawHands(const XRSimulatorView &snapshot, const EditorGuiContext &context);
-        void DrawControls(const XRSimulatorView &snapshot, const EditorGuiContext &context);
-        void DrawEvents(const XRSimulatorView &snapshot, const EditorGuiContext &context);
-        void DrawArtifacts(const XRSimulatorView &snapshot, const EditorGuiContext &context);
-        void DrawCapture(const XRSimulatorView &snapshot, const EditorGuiContext &context);
-        void Apply(const XRSimulatorView &snapshot, XRSimulatorCommandKind kind);
-        [[nodiscard]] bool Button(const EditorGuiContext &context, const char *key) const;
-        XRSimulatorModel *model_{};
-        std::weak_ptr<IXRSimulatorArtifacts> artifacts_;
-        std::array<char, 256> importPath_{};
-        std::array<char, 96> captureName_{'c', 'a', 'p', 't', 'u', 'r', 'e', '.', 'j', 's', 'o', 'n'};
-        std::string status_;
-        int selectedJoint_{};
+        std::unique_ptr<XRSimulatorPanelView> view_;
     };
 }  // namespace Horo::Editor

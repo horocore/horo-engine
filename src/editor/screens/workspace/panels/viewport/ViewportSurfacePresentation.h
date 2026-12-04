@@ -9,7 +9,12 @@
 #include <imgui.h>
 #include <optional>
 
+namespace Horo::Render {
+    struct RenderLight;
+}
+
 namespace Horo::Editor {
+    class IEditorViewportSurface;
     class ILocalizationService;
     struct AgentSceneReviewView;
 
@@ -86,6 +91,19 @@ namespace Horo::Editor {
      */
     [[nodiscard]] bool DrawViewportSurface(ImDrawList &drawList, const ViewportSurfaceLayout &layout, const ViewportSurfaceImage &image,
                                            bool rendererReady);
+
+    /** @brief Requests the current Scene presentation and draws the available viewport image.
+     * @param drawList Borrowed draw list for the current frame.
+     * @param layout Visible logical bounds.
+     * @param framebufferScale Conversion factors for that viewport.
+     * @param surface Bound presentation owner, or null when unavailable.
+     * @param gridVisible Whether to request the editor grid.
+     * @param selectedLight Current world-space light to visualize, or null to clear the visualization.
+     * @return Whether a ready image was drawn.
+     */
+    [[nodiscard]] bool DrawBoundViewportSurface(ImDrawList &drawList, const ViewportSurfaceLayout &layout, ImVec2 framebufferScale,
+                                                IEditorViewportSurface *surface, bool gridVisible,
+                                                const Render::RenderLight *selectedLight);
 
     /** @brief Current pointer ownership relevant to the surface underneath viewport controls. */
     struct ViewportSurfaceInputState final {

@@ -23,6 +23,7 @@
 #include "editor/project_model/EditorSelectionModel.h"
 #include "editor/project_model/EditorViewportRevision.h"
 #include "prefab/document/PrefabDocumentPresentation.h"
+#include "screen/WorkspaceSourceDocumentCommands.h"
 
 #include <array>
 #include <cstdint>
@@ -104,6 +105,7 @@ namespace Horo::Editor {
     struct PCGEditorCatalog;
     struct PCGPreviewInputs;
     struct PrefabApplyRecoveryCandidate;
+    struct PrefabDocumentFence;
     class ProjectMutationCoordinator;
     class ProjectOpenService;
     class UiInspectorResources;
@@ -217,26 +219,6 @@ namespace Horo::Editor::WorkspaceScreenDetail {
         std::vector<std::pair<DocumentInstanceId, std::uint64_t>> terrainRevisions;
         std::vector<std::pair<DocumentInstanceId, std::uint64_t>> decisionGraphRevisions;
         std::vector<EnvironmentQueryDocumentFence> environmentQueryRevisions;
-    };
-
-    /** @brief Routes source document commands while fencing delayed close decisions to the workspace session. */
-    class WorkspaceSourceDocumentCommands final {
-    public:
-        /** @brief Starts the close-decision lifetime after controller preparation. */
-        void BeginSession();
-        /** @brief Expires delayed close decisions before the controller is retired. */
-        void EndSession();
-        /** @brief Routes active source Save/Undo/Redo before scene fallback; the controller may be absent. */
-        bool HandleMenuAction(EditorWorkspaceController *controller, const EditorMenuAction action) const;
-        /** @brief Borrows the current owner and modal services to capture an exact dirty source revision. */
-        bool OpenCloseModal(EditorWorkspaceController &controller, const EditorWorkspaceViewCommandData &command,
-                            EditorModalHost &modalHost, const EditorGuiContext &context);
-        /** @brief Routes current-frame input through the borrowed workspace owner and input context. */
-        void RouteInput(Input::InputRouter &router, const Input::InputContextToken &inputContext,
-                        const EditorWorkspaceController &controller, EditorWorkspaceViewCommandData &command) const;
-
-    private:
-        std::shared_ptr<const void> closeLifetime_;
     };
 
     /** @brief Owns workspace presentation and controller lifetime inside the GUI host. */

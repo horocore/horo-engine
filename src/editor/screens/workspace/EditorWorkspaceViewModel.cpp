@@ -1,29 +1,37 @@
 #include "EditorWorkspaceViewModel.h"
 #include "EditorWorkspaceActiveDocument.h"
 
+#include "EditorPlayState.h"
+#include "Horo/Editor/ColliderPresentation.h"
 #include "Horo/Editor/NavigationDefinitionSnapshot.h"
-#include "Horo/Editor/PhysicsInspectorTypes.h"
+#include "Horo/Editor/SceneTransactionContext.h"
 #include "Horo/Editor/SequenceDocument.h"
 #include "Horo/Editor/WorkspacePanelPresentation.h"
 #include "Horo/Gameplay/BehaviorDescriptor.h"
+#include "editor/core/prefab/hierarchy/PrefabHierarchyTarget.h"
 #include "editor/core/project_model/SceneObjectPresentation.h"
 #include "editor/core/workspace/PhysicsInspectorChoices.h"
 #include "editor/core/workspace/WorkspaceDockLayoutState.h"
+#include "editor/project_model/EditorTransformTool.h"
+#include "editor/screens/workspace/ai/WorkspaceAiPresentation.h"
 #include "editor/screens/workspace/ai/blackboard/BlackboardWorkspaceDocument.h"
 #include "editor/screens/workspace/ai/decisions/DecisionGraphDocument.h"
 #include "editor/screens/workspace/ai/decisions/panels/DecisionTaskPaletteTypes.h"
 #include "editor/screens/workspace/ai/queries/EnvironmentQueryChannelChoice.h"
 #include "editor/screens/workspace/ai/queries/EnvironmentQueryWorkspaceDocument.h"
+#include "editor/screens/workspace/assets/AssetSceneDropFence.h"
 #include "editor/screens/workspace/assets/browser/ContentBrowserWorkspacePresentation.h"
 #include "editor/screens/workspace/extensions/InspectorProviderApproval.h"
 #include "editor/screens/workspace/gameplay/PlayWorkspaceInspection.h"
 #include "editor/screens/workspace/panels/viewport/ViewportSceneReview.h"
 #include "editor/screens/workspace/panels/viewport/visualizers/light/ViewportLightPresentation.h"
 #include "editor/screens/workspace/pcg/PCGWorkspaceTypes.h"
+#include "editor/screens/workspace/prefab/PrefabApplyRecoveryState.h"
 #include "editor/screens/workspace/prefab/document/PrefabDocumentPresentation.h"
 #include "editor/screens/workspace/project_settings/WorkspaceAudioPreviewPresentation.h"
 #include "editor/screens/workspace/sequence/SequenceWorkspaceDocument.h"
 #include "editor/screens/workspace/source/SourceWorkspacePresentation.h"
+#include "editor/screens/workspace/terrain/TerrainWorkspacePresentation.h"
 #include "editor/screens/workspace/terrain/document/TerrainDocumentHost.h"
 #include "editor/screens/workspace/ui_canvas/UiCanvasWorkspaceDocument.h"
 #include "editor/screens/workspace/world/WorldWorkspacePresentation.h"
@@ -42,6 +50,13 @@ namespace Horo::Editor {
         }
     }  // namespace
 
+    WorkspaceAiPresentation::WorkspaceAiPresentation() = default;
+    WorkspaceAiPresentation::~WorkspaceAiPresentation() = default;
+    WorkspaceAiPresentation::WorkspaceAiPresentation(const WorkspaceAiPresentation &) = default;
+    WorkspaceAiPresentation::WorkspaceAiPresentation(WorkspaceAiPresentation &&) = default;
+    WorkspaceAiPresentation &WorkspaceAiPresentation::operator=(const WorkspaceAiPresentation &) = default;
+    WorkspaceAiPresentation &WorkspaceAiPresentation::operator=(WorkspaceAiPresentation &&) = default;
+
     struct EditorWorkspaceViewModel::PresentationData final {
         WorkspacePanelPresentation panels;
         WorkspaceDockLayoutState dock;
@@ -51,6 +66,11 @@ namespace Horo::Editor {
         ContentBrowserWorkspacePresentation contentBrowser;
         PlayWorkspaceInspection playInspection;
         WorkspaceAudioPreviewPresentation audioPreview;
+        AssetSceneDropFence assetDropFence;
+        SceneTransactionContext physicsContext;
+        std::optional<PrefabHierarchyTarget> prefabSelection;
+        WorkspaceAiPresentation ai;
+        TerrainWorkspacePresentation terrain;
     };
 
     EditorWorkspaceViewModel::PresentationStorage::PresentationStorage() : value(std::make_unique<PresentationData>()) {}
@@ -74,7 +94,10 @@ namespace Horo::Editor {
     }
 
     // Complete feature projections at their owner while keeping value-copy semantics for consumers.
-    EditorWorkspaceViewModel::EditorWorkspaceViewModel() = default;
+    EditorWorkspaceViewModel::EditorWorkspaceViewModel()
+        : activeTransformTool(EditorTransformTool::Select), activeTransformSpace(EditorTransformSpace::Local),
+          prefabApplyRecoveryNotice(PrefabApplyRecoveryNotice::None), playState(EditorPlayState::Idle),
+          playViewSource(EditorPlayViewSource::AuthoredCamera) {}
     EditorWorkspaceViewModel::~EditorWorkspaceViewModel() = default;
     EditorWorkspaceViewModel::EditorWorkspaceViewModel(const EditorWorkspaceViewModel &) = default;
     EditorWorkspaceViewModel::EditorWorkspaceViewModel(EditorWorkspaceViewModel &&) = default;
@@ -132,6 +155,36 @@ namespace Horo::Editor {
         return m_presentation.value->audioPreview;
     }
 
+    /** @copydoc EditorWorkspaceViewModel::AssetDropFence */
+    AssetSceneDropFence &EditorWorkspaceViewModel::AssetDropFence() noexcept {
+        return m_presentation.value->assetDropFence;
+    }
+
+    /** @copydoc EditorWorkspaceViewModel::AssetDropFence */
+    const AssetSceneDropFence &EditorWorkspaceViewModel::AssetDropFence() const noexcept {
+        return m_presentation.value->assetDropFence;
+    }
+
+    /** @copydoc EditorWorkspaceViewModel::PhysicsContext */
+    SceneTransactionContext &EditorWorkspaceViewModel::PhysicsContext() noexcept {
+        return m_presentation.value->physicsContext;
+    }
+
+    /** @copydoc EditorWorkspaceViewModel::PhysicsContext */
+    const SceneTransactionContext &EditorWorkspaceViewModel::PhysicsContext() const noexcept {
+        return m_presentation.value->physicsContext;
+    }
+
+    /** @copydoc EditorWorkspaceViewModel::PrefabSelection */
+    std::optional<PrefabHierarchyTarget> &EditorWorkspaceViewModel::PrefabSelection() noexcept {
+        return m_presentation.value->prefabSelection;
+    }
+
+    /** @copydoc EditorWorkspaceViewModel::PrefabSelection */
+    const std::optional<PrefabHierarchyTarget> &EditorWorkspaceViewModel::PrefabSelection() const noexcept {
+        return m_presentation.value->prefabSelection;
+    }
+
     /** @copydoc EditorWorkspaceViewModel::ActiveDocument */
     std::optional<DocumentInstanceId> EditorWorkspaceViewModel::ActiveDocument() const noexcept {
         return m_presentation.value->panels.ActiveDocument();
@@ -172,6 +225,31 @@ namespace Horo::Editor {
         return m_presentation.value->world;
     }
 
+    /** @copydoc EditorWorkspaceViewModel::Ai */
+    WorkspaceAiPresentation &EditorWorkspaceViewModel::Ai() noexcept {
+        return m_presentation.value->ai;
+    }
+
+    /** @copydoc EditorWorkspaceViewModel::Ai */
+    const WorkspaceAiPresentation &EditorWorkspaceViewModel::Ai() const noexcept {
+        return m_presentation.value->ai;
+    }
+
+    /** @copydoc EditorWorkspaceViewModel::Terrain */
+    TerrainWorkspacePresentation &EditorWorkspaceViewModel::Terrain() noexcept {
+        return m_presentation.value->terrain;
+    }
+
+    /** @copydoc EditorWorkspaceViewModel::Terrain */
+    const TerrainWorkspacePresentation &EditorWorkspaceViewModel::Terrain() const noexcept {
+        return m_presentation.value->terrain;
+    }
+
+    /** @copydoc ProjectTerrainWorkspace */
+    TerrainWorkspaceProjection ProjectTerrainWorkspace(const EditorWorkspaceViewModel &view) noexcept {
+        return {view.Terrain(), view.viewportCamera, view.playState == EditorPlayState::Idle};
+    }
+
     /** @copydoc EditorWorkspaceViewModel::HasWorldDocument */
     bool EditorWorkspaceViewModel::HasWorldDocument() const noexcept {
         return static_cast<bool>(World().document);
@@ -179,7 +257,22 @@ namespace Horo::Editor {
 
     /** @copydoc FindActiveBlackboardDocument */
     const BlackboardWorkspaceDocument *FindActiveBlackboardDocument(const EditorWorkspaceViewModel &view) {
-        return FindActive(view, view.blackboardDocuments, [](const auto &document) { return document.snapshot.document.instance; });
+        return FindActive(view, view.Ai().blackboardDocuments, [](const auto &document) { return document.snapshot.document.instance; });
+    }
+
+    /** @copydoc FindActiveEnvironmentQueryDocument */
+    const EnvironmentQueryWorkspaceDocument *FindActiveEnvironmentQueryDocument(const EditorWorkspaceViewModel &view) {
+        return FindActive(view, view.Ai().environmentQueryDocuments, [](const auto &document) { return document.identity.instance; });
+    }
+
+    /** @copydoc FindActiveDecisionGraphDocument */
+    const DecisionGraphWorkspaceDocument *FindActiveDecisionGraphDocument(const EditorWorkspaceViewModel &view) {
+        return FindActive(view, view.Ai().decisionGraphDocuments, [](const auto &document) { return document.identity.instance; });
+    }
+
+    /** @copydoc FindActiveSourceDocument */
+    const SourceDocumentSnapshot *FindActiveSourceDocument(const EditorWorkspaceViewModel &view) {
+        return FindActive(view, view.Source().documents, [](const auto &document) { return document.Identity().instance; });
     }
 
     /** @copydoc FindActiveNavigationDocument */
@@ -212,7 +305,7 @@ namespace Horo::Editor {
 
     /** @copydoc FindActiveTerrainDocument */
     const TerrainDocumentHost *FindActiveTerrainDocument(const EditorWorkspaceViewModel &view) {
-        const auto *host = FindActive(view, view.terrainDocuments, [](const auto &document) { return document->Identity().instance; });
+        const auto *host = FindActive(view, view.Terrain().terrainDocuments, [](const auto &document) { return document->Identity().instance; });
         return host ? host->get() : nullptr;
     }
 

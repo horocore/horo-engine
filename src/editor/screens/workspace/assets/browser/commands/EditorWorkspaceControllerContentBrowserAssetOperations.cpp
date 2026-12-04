@@ -11,6 +11,7 @@
 #include "editor/menu/EditorMenuPlatform.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/ai/WorkspaceAiPresentation.h"
 #include "editor/screens/workspace/assets/browser/ContentBrowserWorkspacePresentation.h"
 #include "editor/screens/workspace/ai/AiAssetCreationRequests.h"
 #include "editor/screens/workspace/ai/queries/EnvironmentQueryCreationRequest.h"
@@ -110,7 +111,7 @@ namespace Horo::Editor {
     void EditorWorkspaceController::CreateContentBrowserEnvironmentQuery(const EnvironmentQueryCreationRequest &request) {
         auto &error = m_viewModel->contentBrowserOperationError;
         error.clear();
-        if (!m_viewModel->environmentQueryCreationAvailable) {
+        if (!m_viewModel->Ai().environmentQueryCreationAvailable) {
             error = "workspace.environment_query.descriptors_unavailable";
             return;
         }
@@ -124,7 +125,7 @@ namespace Horo::Editor {
     void EditorWorkspaceController::CreateContentBrowserBlackboard(const BlackboardCreationRequest &request) {
         auto &error = m_viewModel->contentBrowserOperationError;
         error.clear();
-        if (!m_viewModel->blackboardCreationAvailable) {
+        if (!m_viewModel->Ai().blackboardCreationAvailable) {
             error = "workspace.content_browser.operation.unavailable";
             return;
         }
@@ -138,7 +139,7 @@ namespace Horo::Editor {
     void EditorWorkspaceController::CreateContentBrowserStateMachine(const StateMachineCreationRequest &request) {
         auto &error = m_viewModel->contentBrowserOperationError;
         error.clear();
-        if (!m_viewModel->blackboardCreationAvailable) {
+        if (!m_viewModel->Ai().blackboardCreationAvailable) {
             error = "workspace.content_browser.operation.unavailable";
             return;
         }
@@ -152,7 +153,7 @@ namespace Horo::Editor {
     void EditorWorkspaceController::CreateContentBrowserTaskDecision(const TaskDecisionCreationRequest &request) {
         auto &error = m_viewModel->contentBrowserOperationError;
         error.clear();
-        if (!m_viewModel->blackboardCreationAvailable) {
+        if (!m_viewModel->Ai().blackboardCreationAvailable) {
             error = "workspace.content_browser.operation.unavailable";
             return;
         }

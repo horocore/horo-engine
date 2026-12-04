@@ -4,7 +4,6 @@
 #include "Horo/Editor/EditorSettingsStore.h"
 #include "Horo/Editor/WorkspacePanelContext.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/docking/WorkspacePathText.h"
 
 #include <imgui.h>
@@ -27,12 +26,18 @@ namespace Horo::Editor {
     /** @copydoc IWorkspacePanel::OnAttach */
     void InputMappingPanel::OnAttach(PanelContext &context) {
         input_ = context.inputRouter;
+        const auto root = context.projectFileRoot ? *context.projectFileRoot : WorkspaceNativePath(context.projectRoot);
+        if (root != projectRoot_) {
+            presentation_.CancelPresentation();
+            projectRoot_ = root;
+        }
     }
 
     /** @copydoc IWorkspacePanel::OnDetach */
     void InputMappingPanel::OnDetach() {
         presentation_.Detach();
         input_ = nullptr;
+        projectRoot_.clear();
     }
 
     /** @copydoc IWorkspacePanel::OnPresentationHidden */
@@ -50,13 +55,8 @@ namespace Horo::Editor {
     }
 
     /** @copydoc IWorkspacePanel::DrawPanel */
-    void InputMappingPanel::DrawPanel(const ImVec2 &position, const ImVec2 &size, const EditorWorkspaceViewModel &viewModel,
+    void InputMappingPanel::DrawPanel(const ImVec2 &position, const ImVec2 &size, const EditorWorkspaceViewModel &,
                                       EditorWorkspaceViewCommandData &command, const EditorGuiContext &context) {
-        if (projectRootText_ != viewModel.projectRoot) {
-            presentation_.CancelPresentation();
-            projectRoot_ = WorkspaceNativePath(viewModel.projectRoot);
-            projectRootText_ = viewModel.projectRoot;
-        }
         auto request = presentation_.Draw(position, size, input_, {projectRoot_, kResolveWorkspaceProfile}, context);
         if (request) {
             command.command = EditorWorkspaceViewCommand::OpenGyroscopeBinding;

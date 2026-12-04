@@ -4,6 +4,7 @@
 #include "Horo/Editor/SourceDocumentService.h"
 #include "Horo/Editor/WorkspaceDocumentErrors.h"
 #include "Horo/Prefab/PrefabErrors.h"
+#include "Horo/Runtime/Scene/RuntimeSceneView.h"
 
 #include <algorithm>
 #include <cstddef>

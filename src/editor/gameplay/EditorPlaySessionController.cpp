@@ -1,9 +1,11 @@
 #include "editor/gameplay/EditorPlaySessionController.h"
 
 #include "EditorPlayModulePrograms.h"
+#include "EditorPlaySaveSession.h"
 #include "EditorPlayXrHost.h"
 #include "Horo/Gameplay/GameplayAccessibility.h"
 #include "Horo/Gameplay/GameplayErrors.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "Horo/Scene/SceneSource.h"
 #include "ProjectGameplayRegistry.h"
 #include "editor/core/document/SceneGameplayInspection.h"

@@ -96,7 +96,9 @@ set(HORO_CI_WINDOWS_TARGETS
     HoroEditorDecisionGraphHistoryTests
     HoroEditorDecisionLayoutStorageTests
     HoroEditorDecisionSaveJournalTests
+    HoroEditorBlackboardUsageReviewTests
     HoroPrefabSceneCookHostTests
+    HoroPhysicsTriggerVolumeHostTests
     HoroPrefabAIGroupTests
     HoroPrefabBuiltinProjectionPublicConsumer
     HoroPhysicsTriggerVolumeHostContractConsumer
@@ -418,6 +420,7 @@ if(NOT HORO_RUNTIME_CONSOLE_PROFILE STREQUAL "Editor" AND NOT HORO_RUNTIME_CONSO
 endif()
 
 set(HORO_CI_NAVIGATION_TARGETS
+    HoroNavigationSceneModelTests
     HoroNavigationAuthoringModelTests
     HoroNavigationBakeJobsTests
     HoroNavigationBakeJobsPublicHeaderConsumer
@@ -648,6 +651,8 @@ function(horo_generate_linux_focused_test_registry)
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_GENERATOR STREQUAL "Ninja")
         get_property(focused_tests GLOBAL PROPERTY HORO_CI_LINUX_FOCUSED_TESTS)
         file(GENERATE OUTPUT "${PROJECT_BINARY_DIR}/linux-focused-tests.tsv" CONTENT "${focused_tests}")
+        get_property(isolated_tests GLOBAL PROPERTY HORO_CI_LINUX_ISOLATED_TESTS)
+        file(GENERATE OUTPUT "${PROJECT_BINARY_DIR}/linux-isolated-tests.tsv" CONTENT "${isolated_tests}")
         get_property(focused_production GLOBAL PROPERTY HORO_CI_LINUX_FOCUSED_PRODUCTION)
         file(GENERATE OUTPUT "${PROJECT_BINARY_DIR}/linux-focused-production.tsv" CONTENT "${focused_production}")
     endif()

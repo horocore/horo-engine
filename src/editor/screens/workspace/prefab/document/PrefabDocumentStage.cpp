@@ -1,14 +1,41 @@
-#include "EditorPlaySceneHost.h"
+#include "editor/screens/workspace/prefab/document/PrefabDocumentSession.h"
+
 #include "Horo/Prefab/PrefabErrors.h"
 #include "Horo/Prefab/PrefabSceneExpansion.h"
 #include "Horo/Prefab/PrefabValueOverrides.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "Horo/Scene/PrefabComponentProjection.h"
-#include "editor/screens/workspace/prefab/document/PrefabDocumentSession.h"
 
 #include <limits>
 
 namespace Horo::Editor {
     namespace {
+        /** @brief Synchronous assetless stage for headless document compositions. */
+        class AssetlessStage final : public EditorPrefabStage {
+        public:
+            explicit AssetlessStage(std::unique_ptr<Runtime::RuntimeScene> scene) : scene_(std::move(scene)) {}
+
+            Result<void> Advance() override {
+                return Result<void>::Success();
+            }
+
+            std::optional<Runtime::RuntimeSceneView> View() const noexcept override {
+                return scene_->View();
+            }
+
+        private:
+            std::unique_ptr<Runtime::RuntimeScene> scene_;
+        };
+
+        /** @brief Admits an isolated definition without supplying any native or asset authority. */
+        Result<std::unique_ptr<EditorPrefabStage>> PrepareAssetlessStage(Runtime::SceneRuntimeId id,
+                                                                        const Runtime::RuntimeSceneDefinition &definition) {
+            auto scene = Runtime::RuntimeScene::Create(definition, id);
+            if (scene.HasError())
+                return Result<std::unique_ptr<EditorPrefabStage>>::Failure(scene.ErrorValue());
+            return Result<std::unique_ptr<EditorPrefabStage>>::Success(std::make_unique<AssetlessStage>(std::move(scene).Value()));
+        }
+
         /** @brief Projects complete source payloads without instantiating gameplay providers or executing callbacks. */
         Result<std::vector<Prefab::PrefabRuntimeComponentProjection>> Components(const Prefab::EffectivePrefabCandidate &candidate) {
             std::vector<Prefab::PrefabRuntimeComponentProjection> result;
@@ -53,16 +80,10 @@ namespace Horo::Editor {
         }
     }  // namespace
 
-    /** @copydoc PrefabDocumentSession::PreviewState::PreviewState */
-    PrefabDocumentSession::PreviewState::PreviewState() = default;
-
-    /** @copydoc PrefabDocumentSession::PreviewState::~PreviewState */
-    PrefabDocumentSession::PreviewState::~PreviewState() = default;
-
     /** @copydoc PrefabDocumentSession::ActivateStage */
     Result<void> PrefabDocumentSession::ActivateStage(const Assets::AssetRegistrySnapshot &registry,
                                                       const Prefab::PrefabSourceResolverSnapshot &dependencies,
-                                                      const Runtime::SceneRuntimeId runtimeId, const EditorPlaySceneFactory &factory) {
+                                                      const Runtime::SceneRuntimeId runtimeId, const EditorPrefabStageFactory &factory) {
         if (auto admitted = Admit({owner_, identity_.instance, revision_}); admitted.HasError())
             return admitted;
         if (preview_.revision == std::numeric_limits<std::uint64_t>::max())
@@ -86,40 +107,17 @@ namespace Horo::Editor {
         auto definition = Definition(candidate.Value(), limits_, {identity_.instance.Value()}, {preview_.revision + 1});
         if (definition.HasError())
             return Result<void>::Failure(definition.ErrorValue());
-        return InstallStage(std::move(definition).Value(), runtimeId, factory);
-    }
+        auto prepared = factory ? factory(runtimeId, definition.Value()) : PrepareAssetlessStage(runtimeId, definition.Value());
+        if (prepared.HasError())
+            return Result<void>::Failure(prepared.ErrorValue());
+        if (!prepared.Value())
+            return Result<void>::Failure(MakeError(Prefab::PrefabErrors::DependencyUnavailable));
 
-    /** @copydoc PrefabDocumentSession::InstallStage */
-    Result<void> PrefabDocumentSession::InstallStage(Runtime::RuntimeSceneDefinition definition, Runtime::SceneRuntimeId runtimeId,
-                                                     const EditorPlaySceneFactory &factory) {
-        if (factory) {
-            auto prepared = factory(runtimeId, definition);
-            if (prepared.HasError())
-                return Result<void>::Failure(prepared.ErrorValue());
-            if (!prepared.Value())
-                return Result<void>::Failure(MakeError(Prefab::PrefabErrors::DependencyUnavailable));
-            CancellationSource cancellation;
-            auto &scenes = prepared.Value()->Scenes();
-            if (auto started = scenes.Startup(cancellation.Token()); started.HasError()) {
-                prepared.Value()->Shutdown();
-                return started;
-            }
-            if (auto queued = scenes.QueuePreparation(definition); queued.HasError()) {
-                prepared.Value()->Shutdown();
-                return queued;
-            }
-            ReleaseStage();
-            preview_.cancellation = std::move(cancellation);
-            preview_.host = std::move(prepared).Value();
-            preview_.frame = 1;
-        } else {
-            auto runtime = Runtime::RuntimeScene::Create(definition, runtimeId);
-            if (runtime.HasError())
-                return Result<void>::Failure(runtime.ErrorValue());
-            ReleaseStage();
-            preview_.scene = std::move(runtime).Value();
+        ReleaseStage();
+        preview_.stage = std::move(prepared).Value();
+        preview_.published = preview_.stage->View().has_value();
+        if (preview_.published)
             ++preview_.revision;
-        }
         return Result<void>::Success();
     }
 
@@ -127,18 +125,15 @@ namespace Horo::Editor {
     Result<bool> PrefabDocumentSession::AdvanceStage() {
         if (auto admitted = Admit({owner_, identity_.instance, revision_}); admitted.HasError())
             return Result<bool>::Failure(admitted.ErrorValue());
-        if (!preview_.host)
-            return Result<bool>::Success(preview_.scene != nullptr);
+        if (!preview_.stage)
+            return Result<bool>::Success(false);
         if (preview_.published)
             return Result<bool>::Success(true);
-        const Runtime::FrameContext frame{.frameNumber = preview_.frame++, .cancellation = preview_.cancellation.Token()};
-        auto advanced = preview_.host->CommitSceneChanges(frame);
-        if (auto failure = advanced.HasError() ? std::optional<Error>{advanced.ErrorValue()} : preview_.host->Scenes().TakeOperationError();
-            failure) {
+        if (auto advanced = preview_.stage->Advance(); advanced.HasError()) {
             ReleaseStage();
-            return Result<bool>::Failure(*failure);
+            return Result<bool>::Failure(advanced.ErrorValue());
         }
-        if (!preview_.host->Scenes().ActiveScene())
+        if (!preview_.stage->View())
             return Result<bool>::Success(false);
         preview_.published = true;
         ++preview_.revision;
@@ -147,18 +142,12 @@ namespace Horo::Editor {
 
     /** @copydoc PrefabDocumentSession::StageView */
     std::optional<Runtime::RuntimeSceneView> PrefabDocumentSession::StageView() const noexcept {
-        if (preview_.scene)
-            return preview_.scene->View();
-        return preview_.host && preview_.published ? preview_.host->Scenes().ActiveScene() : std::nullopt;
+        return preview_.published ? preview_.stage->View() : std::nullopt;
     }
 
     /** @copydoc PrefabDocumentSession::ReleaseStage */
     void PrefabDocumentSession::ReleaseStage() noexcept {
-        preview_.cancellation.RequestCancellation();
-        if (preview_.host)
-            preview_.host->Shutdown();
-        preview_.host.reset();
-        preview_.scene.reset();
         preview_.published = false;
+        preview_.stage.reset();
     }
 }  // namespace Horo::Editor

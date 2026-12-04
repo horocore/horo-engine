@@ -1,5 +1,7 @@
 """Exercise the generated include view and its ownership checks with Ninja."""
 
+import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -87,6 +89,39 @@ def _configure_inventory(source, build, generator, *, check=True):
         text=True,
         timeout=30,
     )
+
+
+@pytest.mark.skipif(
+    not all(shutil.which(tool) for tool in ("cmake", "ninja", "cl" if os.name == "nt" else "c++")),
+    reason="CMake, Ninja, and a native C++ compiler are required",
+)
+def test_target_can_use_scoped_private_includes_without_the_legacy_source_root(tmp_path):
+    module = Path(__file__).resolve().parents[2] / "cmake/HoroTargetBoundaries.cmake"
+    source, build = tmp_path / "source", tmp_path / "build"
+    private = source / "src/feature"
+    public = source / "include/Horo"
+    private.mkdir(parents=True)
+    public.mkdir(parents=True)
+    (private / "PrivateValue.h").write_text("#define PRIVATE_VALUE 2\n", encoding="utf-8")
+    (public / "Narrow.h").write_text("#define PUBLIC_VALUE 1\n", encoding="utf-8")
+    (source / "src/Narrow.cpp").write_text(
+        '#include "Horo/Narrow.h"\n#include "PrivateValue.h"\nstatic_assert(PUBLIC_VALUE + PRIVATE_VALUE == 3);\n',
+        encoding="utf-8",
+    )
+    (source / "CMakeLists.txt").write_text(f"""
+cmake_minimum_required(VERSION 3.25)
+project(PrivateIncludeViews LANGUAGES CXX)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+include("{module.as_posix()}")
+add_library(Narrow STATIC src/Narrow.cpp)
+target_include_directories(Narrow PRIVATE "${{PROJECT_SOURCE_DIR}}/src" "${{PROJECT_SOURCE_DIR}}/src/feature")
+horo_configure_target_header_boundary(Narrow NO_PRIVATE_SOURCE_ROOT PUBLIC_HEADERS Horo/Narrow.h)
+""", encoding="utf-8")
+    _configure_inventory(source, build, "Ninja")
+    _build_inventory(build, "Narrow")
+    command, = json.loads((build / "compile_commands.json").read_text(encoding="utf-8"))
+    assert f"{source.as_posix()}/src " not in command["command"].replace("\\", "/").replace('"', "")
+    assert (build / "target-includes/Narrow/public/Horo/Narrow.h").is_file()
 
 
 @pytest.mark.skipif(

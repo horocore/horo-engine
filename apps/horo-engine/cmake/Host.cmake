@@ -26,7 +26,7 @@ target_compile_features(HoroNetworkProductHost PUBLIC cxx_std_20)
 target_link_libraries(HoroNetworkProductHost PRIVATE HoroNetworkModeHostInternal nlohmann_json::nlohmann_json)
 target_link_libraries(HoroNetworkProductHost PRIVATE HoroEngine::GameplayVfxSceneIntegration)
 target_link_libraries(HoroNetworkProductHost PRIVATE HoroEngine::GameplayAnimationScene)
-target_link_libraries(HoroNetworkProductHost PRIVATE HoroEngine::RuntimeUi)
+target_link_libraries(HoroNetworkProductHost PRIVATE HoroEngine::RuntimeUiCore)
 target_link_libraries(HoroNetworkProductHost PRIVATE HoroEngine::Platform HoroEngine::PlatformProjectIo)
 target_link_libraries(HoroNetworkProductHost PRIVATE HoroEngine::PrefabProjectSettings HoroEngine::ProjectSurfaceSettings HoroEngine::ProjectSettings)
 target_link_libraries(HoroNetworkProductHost PRIVATE HoroAnimationCookedAssets)
@@ -65,11 +65,12 @@ target_link_libraries(HoroXRSimulatorSample PRIVATE HoroXRSimulatorProjectWorkfl
 add_library(HoroNativePrefabCookHost STATIC shared/prefab/NativePrefabCookComposition.cpp)
 target_include_directories(HoroNativePrefabCookHost PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/shared/prefab")
 target_compile_features(HoroNativePrefabCookHost PUBLIC cxx_std_20)
-target_link_libraries(HoroNativePrefabCookHost PUBLIC HoroEngine::Assets
+target_link_libraries(HoroNativePrefabCookHost PUBLIC HoroEngine::AssetCore
     PRIVATE HoroEngine::PrefabCookHost HoroEngine::ProjectAssetRegistrySource HoroEngine::PlatformProjectIo
         HoroEngine::Platform HoroEngine::ProjectMutationGuard HoroBuiltinAssetCookerHostInternal HoroEngine::DecisionCookHost
-        HoroEngine::ProjectSettings)
+        HoroEngine::ProjectAiSettings)
 
+include("${CMAKE_CURRENT_LIST_DIR}/../cli_host/NativeCliInvocationTargets.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/../cli_host/WorkspaceLiveTargets.cmake")
 
 # The terminal/headless composition remains available without GUI or GPU targets.
@@ -77,9 +78,7 @@ add_executable(horo-engine
     horo-engine/main.cpp
     horo-engine/OpenXRPackageProbe.cpp
     horo-engine/cli_host/CliHost.cpp
-    horo-engine/cli_host/CliHostProgressPump.cpp
     horo-engine/cli_host/CliHostErrorTranslation.cpp
-    horo-engine/cli_host/CliHostInterrupts.cpp
     horo-engine/cli_host/PackageCliHost.cpp
     horo-engine/cli_host/NavigationCliHost.cpp
     horo-engine/cli_host/PlatformServicesCliHost.cpp
@@ -97,7 +96,8 @@ target_sources(horo-engine PRIVATE
     horo-engine/cli_host/ExtensionScriptCliHost.cpp
     horo-engine/cli_host/ExtensionScriptCliCommand.cpp)
 target_link_libraries(horo-engine PRIVATE HoroEngine::ExtensionLuaBindings HoroHostSignatureDocuments)
-target_link_libraries(horo-engine PRIVATE HoroWorkspaceLiveCliInternal HoroWorkspaceLivePipeInternal nlohmann_json::nlohmann_json)
+target_link_libraries(horo-engine PRIVATE HoroWorkspaceLiveCliInternal nlohmann_json::nlohmann_json)
+target_link_libraries(horo-engine PRIVATE HoroNativeCliInvocationInternal)
 target_link_libraries(horo-engine PRIVATE HoroEngine::AnimationCookedAssets)
 target_sources(horo-engine PRIVATE horo-engine/cli_host/ModuleScriptCliExecution.cpp)
 target_link_libraries(horo-engine PRIVATE HoroScriptModuleHostInternal HoroModuleScriptPackageInternal)

@@ -1,5 +1,6 @@
 #include "Horo/Runtime/Camera/CameraErrors.h"
 #include "Horo/Runtime/Camera/CameraService.h"
+#include "Horo/Runtime/Scene/RuntimeSceneDefinition.h"
 
 namespace Horo::Runtime {
     namespace {

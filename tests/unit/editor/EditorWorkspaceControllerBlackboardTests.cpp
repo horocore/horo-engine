@@ -16,6 +16,7 @@
 #include "Horo/Foundation/Platform.h"
 #include "Horo/Foundation/BuildOutputStore.h"
 #include "Horo/Gameplay/GameModule.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "NativeCacheFiles.h"
 #include "NativePublicationFiles.h"
 #include "ProjectReplicationTestSupport.h"
@@ -24,6 +25,7 @@
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/ai/WorkspaceAiPresentation.h"
 #include "editor/screens/workspace/assets/browser/ContentBrowserWorkspacePresentation.h"
 #include "Horo/Editor/WorkspaceDocumentTab.h"
 #include "Horo/Editor/WorkspaceLayout.h"
@@ -134,7 +136,7 @@ namespace {
             ImGui::SetNextWindowSize({920, 650});
             ImGui::Begin("Decision gesture", nullptr, ImGuiWindowFlags_NoSavedSettings);
             const auto gesture = canvas.Draw(document, gui.context.localization, gui.context.theme.fonts,
-                                             controller.ViewModel().decisionProviderMetadata);
+                                             controller.ViewModel().Ai().decisionProviderMetadata);
             viewportMin = ImGui::GetItemRectMin();
             viewportMax = ImGui::GetItemRectMax();
             ImGui::End();
@@ -247,7 +249,7 @@ namespace {
         }
 
         [[nodiscard]] static BlackboardDocumentFence Current(const EditorWorkspaceController &controller) {
-            const auto &documents = controller.ViewModel().blackboardDocuments;
+            const auto &documents = controller.ViewModel().Ai().blackboardDocuments;
             REQUIRE(documents.size() == 1);
             const auto &snapshot = documents.front().snapshot;
             return {snapshot.document.instance, snapshot.revision};
@@ -261,7 +263,7 @@ namespace {
         }
 
         [[nodiscard]] static const auto &Snapshot(const EditorWorkspaceController &controller) {
-            const auto &documents = controller.ViewModel().blackboardDocuments;
+            const auto &documents = controller.ViewModel().Ai().blackboardDocuments;
             REQUIRE(documents.size() == 1);
             return documents.front().snapshot;
         }
@@ -300,7 +302,7 @@ TEST_CASE("Blackboard draft recovery preserves canonical bytes and the issued ke
                 {.command = EditorWorkspaceViewCommand::BlackboardDocument,
                  .ai = WorkspaceAiAuthoringRequests{
                      .blackboard = BlackboardWorkspaceRequest{.fence = project.Current(*workspace), .edit = std::move(candidate)}}});
-            REQUIRE_FALSE(workspace->ViewModel().blackboardDocuments.front().diagnostic);
+            REQUIRE_FALSE(workspace->ViewModel().Ai().blackboardDocuments.front().diagnostic);
         };
         auto key = snapshot.source->rows.front().descriptor;
         key.key = consumed;
@@ -316,7 +318,7 @@ TEST_CASE("Blackboard draft recovery preserves canonical bytes and the issued ke
     CHECK(disk().Value().identity == saved.Value().identity);
 
     auto workspace = reopen(32);
-    const auto &tab = workspace->ViewModel().blackboardDocuments.front();
+    const auto &tab = workspace->ViewModel().Ai().blackboardDocuments.front();
     REQUIRE(tab.recovery);
     const auto checkpoint = tab.recovery;
     DocumentRecoveryService service(project.root, project.mutations, project.files);
@@ -399,8 +401,8 @@ TEST_CASE("Blackboard external choices merge independent rows and fence later sa
                                          .mutations = &project.mutations,
                                          .durableFiles = &project.files});
     workspace.ProcessCommand(BlackboardWorkspaceFixture::Open());
-    REQUIRE(workspace.ViewModel().blackboardDocuments.size() == 1);
-    const auto &tab = workspace.ViewModel().blackboardDocuments.front();
+    REQUIRE(workspace.ViewModel().Ai().blackboardDocuments.size() == 1);
+    const auto &tab = workspace.ViewModel().Ai().blackboardDocuments.front();
     project.Rename(workspace, project.Current(workspace), "Local first");
     REQUIRE(tab.snapshot.dirty);
     using enum BlackboardDocumentOperation;
@@ -477,7 +479,7 @@ TEST_CASE("Blackboard New atomically creates and opens a schema with an authored
                                          {.assets = {.mutableAssetRegistry = &project.registry},
                                           .mutations = &project.mutations,
                                           .durableFiles = &project.files});
-    REQUIRE(controller.ViewModel().blackboardCreationAvailable);
+    REQUIRE(controller.ViewModel().Ai().blackboardCreationAvailable);
     AssetBrowserInteractionSession browser;
     browser.OpenCreateBlackboard(WorkspacePathText(project.root / "assets"));
     auto &draft = browser.State().createBlackboard;
@@ -520,7 +522,7 @@ TEST_CASE("Blackboard New atomically creates and opens a schema with an authored
         CHECK(project.registry.Snapshot().Revision() == registry.Revision());
 
         controller.ProcessCommand({.command = EditorWorkspaceViewCommand::CloseWorkspaceDocument, .documentInstance = instance});
-        REQUIRE(controller.ViewModel().blackboardDocuments.empty());
+        REQUIRE(controller.ViewModel().Ai().blackboardDocuments.empty());
         controller.ProcessCommand({.command = EditorWorkspaceViewCommand::RenameContentBrowserEntry,
                                    .stringPayload = WorkspacePathText(project.root / path),
                                    .secondaryStringPayload = "Relocated.horo_bb"});
@@ -540,7 +542,7 @@ TEST_CASE("Blackboard New atomically creates and opens a schema with an authored
         CHECK_FALSE(std::filesystem::exists(project.root / path));
         CHECK_FALSE(std::filesystem::exists(project.root / (std::string{path} + ".horo")));
         CHECK(project.registry.Snapshot().Records().empty());
-        CHECK(controller.ViewModel().blackboardDocuments.empty());
+        CHECK(controller.ViewModel().Ai().blackboardDocuments.empty());
     }
     SECTION("malformed saved schema leaves the semantic namespace unavailable without replacing it") {
         {
@@ -588,8 +590,8 @@ TEST_CASE("Fresh workspace Decision authoring cooks the exact saved schema and g
     REQUIRE(createGraph);
     workspace.ProcessCommand(ToWorkspaceCommand(*createGraph));
     REQUIRE(workspace.ViewModel().contentBrowserOperationError.empty());
-    REQUIRE(workspace.ViewModel().decisionGraphDocuments.size() == 1);
-    const auto &openedGraph = workspace.ViewModel().decisionGraphDocuments.front();
+    REQUIRE(workspace.ViewModel().Ai().decisionGraphDocuments.size() == 1);
+    const auto &openedGraph = workspace.ViewModel().Ai().decisionGraphDocuments.front();
     REQUIRE(openedGraph.graph);
     CHECK(openedGraph.graph->blackboard == schemaIdentity);
     const auto graphIdentity = openedGraph.graph->asset;
@@ -693,7 +695,7 @@ TEST_CASE("Recent AI assets resolve current registered identity after an ordinar
     };
     controller.ProcessCommand(recent);
     CHECK(controller.ViewModel().contentBrowserOperationError == "workspace.source_open.unavailable");
-    REQUIRE(controller.ViewModel().blackboardDocuments.empty());
+    REQUIRE(controller.ViewModel().Ai().blackboardDocuments.empty());
     controller.ProcessCommand(project.Open());
     auto &history = controller.ViewModel().ContentBrowser().recentAiAssets;
     REQUIRE(history.size() == 1);
@@ -710,7 +712,7 @@ TEST_CASE("Recent AI assets resolve current registered identity after an ordinar
     }
 
     controller.ProcessCommand({.command = EditorWorkspaceViewCommand::CloseWorkspaceDocument, .documentInstance = instance});
-    REQUIRE(controller.ViewModel().blackboardDocuments.empty());
+    REQUIRE(controller.ViewModel().Ai().blackboardDocuments.empty());
     SECTION("moving the pair reopens its current path and the same typed source") {
         controller.ProcessCommand({.command = EditorWorkspaceViewCommand::RenameContentBrowserEntry,
                                    .stringPayload = WorkspacePathText(project.root / project.Path),
@@ -749,7 +751,7 @@ TEST_CASE("Recent AI assets resolve current registered identity after an ordinar
         controller.ProcessCommand(recent);
         CHECK(controller.ViewModel().contentBrowserOperationError == "workspace.source_open.unavailable");
         CHECK(controller.ViewModel().DocumentTabs().empty());
-        CHECK(controller.ViewModel().blackboardDocuments.empty());
+        CHECK(controller.ViewModel().Ai().blackboardDocuments.empty());
     }
     SECTION("missing identity leaves the visible untyped source unchanged") {
         controller.ProcessCommand(
@@ -770,7 +772,7 @@ TEST_CASE("Recent AI assets resolve current registered identity after an ordinar
         REQUIRE(project.registry.Snapshot().Find(project.asset));
         controller.ProcessCommand(recent);
         CHECK(controller.ViewModel().contentBrowserOperationError == "workspace.source_open.unavailable");
-        CHECK(controller.ViewModel().blackboardDocuments.empty());
+        CHECK(controller.ViewModel().Ai().blackboardDocuments.empty());
         const auto rebuilt = Assets::RebuildAssetRegistry(project.registry, project.root, Assets::AssetRegistryOpenMode::ReadOnly);
         REQUIRE(rebuilt.HasValue());
         REQUIRE(rebuilt.Value().status == Assets::AssetRegistryBuildStatus::Degraded);
@@ -784,7 +786,7 @@ TEST_CASE("Recent AI assets resolve current registered identity after an ordinar
 
         controller.ProcessCommand(project.Open());
         CHECK(controller.ViewModel().contentBrowserOperationError == "workspace.blackboard.invalid");
-        CHECK(controller.ViewModel().blackboardDocuments.empty());
+        CHECK(controller.ViewModel().Ai().blackboardDocuments.empty());
         const auto preserved = Assets::CaptureAssetSource(project.root, sourcePath, AI::BlackboardSchemaSourceCodec::MaximumBytes);
         REQUIRE(preserved.HasValue());
         CHECK(preserved.Value().bytes == original.Value().bytes);
@@ -816,8 +818,8 @@ TEST_CASE("Decision autosave preserves graph and layout without replacing regist
                                                 .jobs = &jobs});
     auto &workspace = *workspaceOwner;
     workspace.ProcessCommand(ToWorkspaceCommand(*command));
-    REQUIRE(workspace.ViewModel().decisionGraphDocuments.size() == 1);
-    const auto &view = workspace.ViewModel().decisionGraphDocuments.front();
+    REQUIRE(workspace.ViewModel().Ai().decisionGraphDocuments.size() == 1);
+    const auto &view = workspace.ViewModel().Ai().decisionGraphDocuments.front();
     const auto node = std::get<AI::StateMachineAssetDescriptor>(view.graph->body).initial;
     const auto instance = view.identity.instance;
     const auto source = project.root / path;
@@ -901,8 +903,8 @@ TEST_CASE("Decision autosave preserves graph and layout without replacing regist
     auto &restarted = *restartedOwner;
     restarted.ProcessCommand({.command = EditorWorkspaceViewCommand::OpenSourceFile,
                               .sourceOpenRequest = SourceOpenRequest{.path = path, .origin = SourceOpenOrigin::AssetActivation}});
-    REQUIRE(restarted.ViewModel().decisionGraphDocuments.size() == 1);
-    const auto &opened = restarted.ViewModel().decisionGraphDocuments.front();
+    REQUIRE(restarted.ViewModel().Ai().decisionGraphDocuments.size() == 1);
+    const auto &opened = restarted.ViewModel().Ai().decisionGraphDocuments.front();
     REQUIRE(opened.recovery);
     REQUIRE(*opened.recovery == *recovered.Value());
     const auto request = [&](EditorWorkspaceViewCommand action) {
@@ -956,8 +958,8 @@ namespace {
         std::optional<EditorWorkspaceViewCommandData> command;
 
         StateMachineWorkspaceFixture() : controllerOwner(PrepareController()), controller(*controllerOwner) {
-            REQUIRE(controller.ViewModel().decisionSchemaChoices.size() == 1);
-            CHECK(controller.ViewModel().decisionSchemaChoices.front().asset == project.asset);
+            REQUIRE(controller.ViewModel().Ai().decisionSchemaChoices.size() == 1);
+            CHECK(controller.ViewModel().Ai().decisionSchemaChoices.front().asset == project.asset);
             AssetBrowserInteractionSession browser;
             browser.OpenCreateStateMachine(WorkspacePathText(project.root / "assets"));
             auto &draft = browser.State().createStateMachine;
@@ -991,7 +993,7 @@ TEST_CASE_METHOD(StateMachineWorkspaceFixture,
     SECTION("intrinsic topology commands validate complete drafts before undo, redo or durable save") {
         controller.ProcessCommand(*command);
         REQUIRE(controller.ViewModel().contentBrowserOperationError.empty());
-        const auto &documents = controller.ViewModel().decisionGraphDocuments;
+        const auto &documents = controller.ViewModel().Ai().decisionGraphDocuments;
         REQUIRE(documents.size() == 1);
         REQUIRE(documents.front().editable);
         const auto instance = documents.front().identity.instance;
@@ -1147,7 +1149,7 @@ TEST_CASE_METHOD(StateMachineWorkspaceFixture,
     SECTION("signed transition priority uses canonical history and survives an exact durable save") {
         controller.ProcessCommand(*command);
         REQUIRE(controller.ViewModel().contentBrowserOperationError.empty());
-        const auto &documents = controller.ViewModel().decisionGraphDocuments;
+        const auto &documents = controller.ViewModel().Ai().decisionGraphDocuments;
         REQUIRE(documents.size() == 1);
         const auto &view = documents.front();
         REQUIRE(view.editable);
@@ -1262,7 +1264,7 @@ TEST_CASE_METHOD(StateMachineWorkspaceFixture,
 
     SECTION("an external layout change is noticed without modifying the graph source") {
         controller.ProcessCommand(*command);
-        const auto &documents = controller.ViewModel().decisionGraphDocuments;
+        const auto &documents = controller.ViewModel().Ai().decisionGraphDocuments;
         REQUIRE(documents.size() == 1);
         const auto &view = documents.front();
         REQUIRE(view.layoutWritable);
@@ -1310,7 +1312,7 @@ TEST_CASE_METHOD(StateMachineWorkspaceFixture,
 
     SECTION("a malformed external layout does not replace a clean working view") {
         controller.ProcessCommand(*command);
-        const auto &documents = controller.ViewModel().decisionGraphDocuments;
+        const auto &documents = controller.ViewModel().Ai().decisionGraphDocuments;
         REQUIRE(documents.size() == 1);
         const auto &view = documents.front();
         const auto node = std::get<AI::StateMachineAssetDescriptor>(view.graph->body).initial;
@@ -1354,7 +1356,7 @@ TEST_CASE_METHOD(StateMachineWorkspaceFixture, "State Machine canvas interaction
     SECTION("a native canvas drag goes through workspace history and is fenced at mouse-down") {
         controller.ProcessCommand(*command);
         REQUIRE(controller.ViewModel().contentBrowserOperationError.empty());
-        const auto &documents = controller.ViewModel().decisionGraphDocuments;
+        const auto &documents = controller.ViewModel().Ai().decisionGraphDocuments;
         REQUIRE(documents.size() == 1);
         const auto &view = documents.front();
         REQUIRE(view.layoutWritable);
@@ -1450,7 +1452,7 @@ TEST_CASE_METHOD(StateMachineWorkspaceFixture, "State Machine canvas interaction
     SECTION("native pin drag admits valid connections and leaves rejected connections out of the graph") {
         controller.ProcessCommand(*command);
         REQUIRE(controller.ViewModel().contentBrowserOperationError.empty());
-        const auto &documents = controller.ViewModel().decisionGraphDocuments;
+        const auto &documents = controller.ViewModel().Ai().decisionGraphDocuments;
         REQUIRE(documents.size() == 1);
         const auto &view = documents.front();
         REQUIRE(view.editable);
@@ -1552,7 +1554,7 @@ TEST_CASE_METHOD(StateMachineWorkspaceFixture, "State Machine canvas interaction
     SECTION("canvas layout shares document history and saves separately across paired rename") {
         controller.ProcessCommand(*command);
         REQUIRE(controller.ViewModel().contentBrowserOperationError.empty());
-        const auto &documents = controller.ViewModel().decisionGraphDocuments;
+        const auto &documents = controller.ViewModel().Ai().decisionGraphDocuments;
         REQUIRE(documents.size() == 1);
         const auto &view = documents.front();
         REQUIRE(view.layoutWritable);
@@ -1675,8 +1677,8 @@ TEST_CASE_METHOD(StateMachineWorkspaceFixture, "State Machine recovery reconcile
             const auto writerOwner = makeController(dependencies(31));
             auto &writer = *writerOwner;
             writer.ProcessCommand(open);
-            REQUIRE(writer.ViewModel().decisionGraphDocuments.size() == 1);
-            const auto &view = writer.ViewModel().decisionGraphDocuments.front();
+            REQUIRE(writer.ViewModel().Ai().decisionGraphDocuments.size() == 1);
+            const auto &view = writer.ViewModel().Ai().decisionGraphDocuments.front();
             moved = {std::get<AI::StateMachineAssetDescriptor>(view.graph->body).initial, 100, 200};
             writer.ProcessCommand(
                 {.command = EditorWorkspaceViewCommand::EditDecisionLayout,
@@ -1725,8 +1727,8 @@ TEST_CASE_METHOD(StateMachineWorkspaceFixture, "State Machine recovery reconcile
         const auto restartedOwner = makeController(dependencies(32));
         auto &restarted = *restartedOwner;
         restarted.ProcessCommand(open);
-        REQUIRE(restarted.ViewModel().decisionGraphDocuments.size() == 1);
-        const auto &view = restarted.ViewModel().decisionGraphDocuments.front();
+        REQUIRE(restarted.ViewModel().Ai().decisionGraphDocuments.size() == 1);
+        const auto &view = restarted.ViewModel().Ai().decisionGraphDocuments.front();
         REQUIRE(view.recovery);
         REQUIRE_FALSE(view.dirty);
         const auto recover = [&](EditorWorkspaceViewCommand action) {
@@ -1780,7 +1782,7 @@ TEST_CASE_METHOD(StateMachineWorkspaceFixture, "State Machine recovery reconcile
     SECTION("layout publication rejects a new external sidecar without dropping the draft") {
         controller.ProcessCommand(*command);
         REQUIRE(controller.ViewModel().contentBrowserOperationError.empty());
-        const auto &view = controller.ViewModel().decisionGraphDocuments.front();
+        const auto &view = controller.ViewModel().Ai().decisionGraphDocuments.front();
         const auto node = std::get<AI::StateMachineAssetDescriptor>(view.graph->body).initial;
         const auto instance = view.identity.instance;
         const auto metadata = DecisionLayoutPath(project.root / path);
@@ -1838,8 +1840,8 @@ TEST_CASE_METHOD(StateMachineWorkspaceFixture, "State Machine recovery reconcile
 
     SECTION("external merge preserves independent edits and refuses overlapping placements") {
         controller.ProcessCommand(*command);
-        REQUIRE(controller.ViewModel().decisionGraphDocuments.size() == 1);
-        const auto &view = controller.ViewModel().decisionGraphDocuments.front();
+        REQUIRE(controller.ViewModel().Ai().decisionGraphDocuments.size() == 1);
+        const auto &view = controller.ViewModel().Ai().decisionGraphDocuments.front();
         REQUIRE(view.editable);
         const auto node = std::get<AI::StateMachineAssetDescriptor>(view.graph->body).initial;
         const auto instance = view.identity.instance;
@@ -1929,8 +1931,8 @@ TEST_CASE_METHOD(StateMachineWorkspaceFixture, "State Machine recovery reconcile
 
     SECTION("reviewed external decisions rebase only the exact graph and layout without writing them") {
         controller.ProcessCommand(*command);
-        REQUIRE(controller.ViewModel().decisionGraphDocuments.size() == 1);
-        const auto &view = controller.ViewModel().decisionGraphDocuments.front();
+        REQUIRE(controller.ViewModel().Ai().decisionGraphDocuments.size() == 1);
+        const auto &view = controller.ViewModel().Ai().decisionGraphDocuments.front();
         const auto node = std::get<AI::StateMachineAssetDescriptor>(view.graph->body).initial;
         const auto source = project.root / path;
         const auto metadata = DecisionLayoutPath(source);
@@ -2023,8 +2025,8 @@ TEST_CASE_METHOD(StateMachineWorkspaceFixture, "State Machine recovery reconcile
 
     SECTION("three-way source merge combines independent states and rejects a competing state edit") {
         controller.ProcessCommand(*command);
-        REQUIRE(controller.ViewModel().decisionGraphDocuments.size() == 1);
-        const auto &view = controller.ViewModel().decisionGraphDocuments.front();
+        REQUIRE(controller.ViewModel().Ai().decisionGraphDocuments.size() == 1);
+        const auto &view = controller.ViewModel().Ai().decisionGraphDocuments.front();
         const auto initial = std::get<AI::StateMachineAssetDescriptor>(view.graph->body).initial;
         const auto edit = [&](StateMachineEditOperation operation, AI::DecisionNodeId node, AI::DecisionStateTerminal terminal) {
             controller.ProcessCommand(
@@ -2114,10 +2116,10 @@ TEST_CASE_METHOD(StateMachineWorkspaceFixture, "State Machine durable save recei
     SECTION("tracked save receipts distinguish layout refusal from uncertain committed replacement") {
         controller.ProcessCommand(*command);
         REQUIRE(controller.ViewModel().contentBrowserOperationError.empty());
-        REQUIRE(controller.ViewModel().decisionGraphDocuments.size() == 1);
+        REQUIRE(controller.ViewModel().Ai().decisionGraphDocuments.size() == 1);
         controller.ProcessCommand({.command = EditorWorkspaceViewCommand::CloseWorkspaceDocument,
-                                   .documentInstance = controller.ViewModel().decisionGraphDocuments.front().identity.instance});
-        REQUIRE(controller.ViewModel().decisionGraphDocuments.empty());
+                                   .documentInstance = controller.ViewModel().Ai().decisionGraphDocuments.front().identity.instance});
+        REQUIRE(controller.ViewModel().Ai().decisionGraphDocuments.empty());
 
         DecisionSaveFaultFiles files;
         files.graph = project.root / path;
@@ -2128,8 +2130,8 @@ TEST_CASE_METHOD(StateMachineWorkspaceFixture, "State Machine durable save recei
         auto &faulted = *faultedOwner;
         faulted.ProcessCommand({.command = EditorWorkspaceViewCommand::OpenSourceFile,
                                 .sourceOpenRequest = SourceOpenRequest{.path = path, .origin = SourceOpenOrigin::AssetActivation}});
-        REQUIRE(faulted.ViewModel().decisionGraphDocuments.size() == 1);
-        const auto &view = faulted.ViewModel().decisionGraphDocuments.front();
+        REQUIRE(faulted.ViewModel().Ai().decisionGraphDocuments.size() == 1);
+        const auto &view = faulted.ViewModel().Ai().decisionGraphDocuments.front();
         REQUIRE(view.editable);
         REQUIRE(view.layoutWritable);
         const auto original = view.source;
@@ -2179,8 +2181,8 @@ TEST_CASE_METHOD(StateMachineWorkspaceFixture, "State Machine durable save recei
             auto &reopened = *reopenedOwner;
             reopened.ProcessCommand({.command = EditorWorkspaceViewCommand::OpenSourceFile,
                                      .sourceOpenRequest = SourceOpenRequest{.path = path, .origin = SourceOpenOrigin::AssetActivation}});
-            REQUIRE(reopened.ViewModel().decisionGraphDocuments.size() == 1);
-            const auto &restored = reopened.ViewModel().decisionGraphDocuments.front();
+            REQUIRE(reopened.ViewModel().Ai().decisionGraphDocuments.size() == 1);
+            const auto &restored = reopened.ViewModel().Ai().decisionGraphDocuments.front();
             CHECK(restored.source == original);
             CHECK(restored.layout->empty());
             CHECK_FALSE(restored.dirty);
@@ -2217,8 +2219,8 @@ TEST_CASE_METHOD(StateMachineWorkspaceFixture, "State Machine durable save recei
             const auto reopenedOwner = makeController({.mutations = &mutations, .durableFiles = &files});
             auto &reopened = *reopenedOwner;
             reopened.ProcessCommand(open);
-            REQUIRE(reopened.ViewModel().decisionGraphDocuments.size() == 1);
-            const auto &disk = reopened.ViewModel().decisionGraphDocuments.front();
+            REQUIRE(reopened.ViewModel().Ai().decisionGraphDocuments.size() == 1);
+            const auto &disk = reopened.ViewModel().Ai().decisionGraphDocuments.front();
             REQUIRE(disk.interruptedSave);
             REQUIRE(disk.conflict);
             const auto resolve = [&](DecisionExternalAction action, std::optional<DecisionExternalReview> review = std::nullopt) {
@@ -2322,7 +2324,7 @@ TEST_CASE_METHOD(StateMachineWorkspaceFixture, "State Machine durable save recei
             auto &reopened = *reopenedOwner;
             reopened.ProcessCommand({.command = EditorWorkspaceViewCommand::OpenSourceFile,
                                      .sourceOpenRequest = SourceOpenRequest{.path = path, .origin = SourceOpenOrigin::AssetActivation}});
-            CHECK(reopened.ViewModel().decisionGraphDocuments.empty());
+            CHECK(reopened.ViewModel().Ai().decisionGraphDocuments.empty());
             CHECK(reopened.ViewModel().contentBrowserOperationError == "workspace.decision_graph.reconciliation_required");
             CHECK(files.graphWrites == 1);
             return;
@@ -2345,8 +2347,8 @@ TEST_CASE_METHOD(StateMachineWorkspaceFixture, "State Machine durable save recei
             auto &reopened = *reopenedOwner;
             reopened.ProcessCommand({.command = EditorWorkspaceViewCommand::OpenSourceFile,
                                      .sourceOpenRequest = SourceOpenRequest{.path = path, .origin = SourceOpenOrigin::AssetActivation}});
-            REQUIRE(reopened.ViewModel().decisionGraphDocuments.size() == 1);
-            const auto &accepted = reopened.ViewModel().decisionGraphDocuments.front();
+            REQUIRE(reopened.ViewModel().Ai().decisionGraphDocuments.size() == 1);
+            const auto &accepted = reopened.ViewModel().Ai().decisionGraphDocuments.front();
             CHECK(accepted.source == view.source);
             CHECK(*accepted.layout == *positions);
             CHECK_FALSE(accepted.dirty);
@@ -2366,7 +2368,7 @@ TEST_CASE_METHOD(StateMachineWorkspaceFixture, "State Machine durable save recei
 
     SECTION("the durable source and sidecar open the same stable Decision document") {
         controller.ProcessCommand(BlackboardWorkspaceFixture::Open());
-        REQUIRE(controller.ViewModel().blackboardDocuments.size() == 1);
+        REQUIRE(controller.ViewModel().Ai().blackboardDocuments.size() == 1);
         controller.ProcessCommand(*command);
         REQUIRE(controller.ViewModel().contentBrowserOperationError.empty());
         REQUIRE(controller.ViewModel().DocumentTabs().size() == 2);
@@ -2375,8 +2377,8 @@ TEST_CASE_METHOD(StateMachineWorkspaceFixture, "State Machine durable save recei
         REQUIRE(record);
         CHECK(record->type.Value() == Application::DecisionStateMachineSourceType);
         CHECK(std::filesystem::is_regular_file(project.root / (std::string{path} + ".horo")));
-        REQUIRE(controller.ViewModel().decisionGraphDocuments.size() == 1);
-        const auto &document = controller.ViewModel().decisionGraphDocuments.front();
+        REQUIRE(controller.ViewModel().Ai().decisionGraphDocuments.size() == 1);
+        const auto &document = controller.ViewModel().Ai().decisionGraphDocuments.front();
         CHECK(document.asset == record->id);
         CHECK(document.identity.key.kind == DocumentKind::DecisionGraph);
         CHECK(ParseDocumentKind("decision_graph").Value() == DocumentKind::DecisionGraph);
@@ -2398,16 +2400,16 @@ TEST_CASE_METHOD(StateMachineWorkspaceFixture, "State Machine durable save recei
         controller.ProcessCommand(
             {.command = EditorWorkspaceViewCommand::OpenSourceFile,
              .sourceOpenRequest = SourceOpenRequest{.path = "assets/Relocated.horo_sm", .origin = SourceOpenOrigin::AssetActivation}});
-        REQUIRE(controller.ViewModel().decisionGraphDocuments.size() == 1);
+        REQUIRE(controller.ViewModel().Ai().decisionGraphDocuments.size() == 1);
         REQUIRE(controller.ViewModel().DocumentTabs().size() == 2);
-        const auto &moved = controller.ViewModel().decisionGraphDocuments.front();
+        const auto &moved = controller.ViewModel().Ai().decisionGraphDocuments.front();
         CHECK(moved.asset == record->id);
         CHECK(moved.graph->asset == graph);
         CHECK(moved.graph->location.source == "assets/Relocated.horo_sm");
         controller.ProcessCommand(
             {.command = EditorWorkspaceViewCommand::CloseWorkspaceDocument, .documentInstance = moved.identity.instance});
-        CHECK(controller.ViewModel().decisionGraphDocuments.empty());
-        CHECK(controller.ViewModel().blackboardDocuments.size() == 1);
+        CHECK(controller.ViewModel().Ai().decisionGraphDocuments.empty());
+        CHECK(controller.ViewModel().Ai().blackboardDocuments.size() == 1);
     }
     SECTION("stale synthetic schema selections never publish") {
         command->ai.Values()->newStateMachine->schema = Assets::AssetId::FromBytes({0x99});
@@ -2469,8 +2471,8 @@ TEST_CASE("Decision query output review fences writable keys and saved source be
                                           .durableFiles = &project.files,
                                           .querySchema = &schema.Value()});
     const auto &model = controller.ViewModel();
-    REQUIRE(model.decisionTaskChoices.size() == 1);
-    const auto starter = model.decisionTaskChoices.front();
+    REQUIRE(model.Ai().decisionTaskChoices.size() == 1);
+    const auto starter = model.Ai().decisionTaskChoices.front();
     controller.ProcessCommand(
         {.command = EditorWorkspaceViewCommand::CreateTaskDecision,
          .ai = WorkspaceAiAuthoringRequests{
@@ -2478,8 +2480,8 @@ TEST_CASE("Decision query output review fences writable keys and saved source be
                                                             DecisionPlanKind::BehaviorTree, starter.type, starter.provider, starter.version,
                                                             model.availableBehaviorsRevision}}});
     REQUIRE(model.contentBrowserOperationError.empty());
-    REQUIRE(model.decisionGraphDocuments.size() == 1);
-    const auto &document = model.decisionGraphDocuments.front();
+    REQUIRE(model.Ai().decisionGraphDocuments.size() == 1);
+    const auto &document = model.Ai().decisionGraphDocuments.front();
     REQUIRE(document.editable);
     const auto tree = [&]() -> const BehaviorTreeAsset & {
         return *std::get<std::shared_ptr<const BehaviorTreeAsset>>(document.graph->body);
@@ -2496,8 +2498,8 @@ TEST_CASE("Decision query output review fences writable keys and saved source be
     const auto group = std::ranges::find(tree().Nodes(), BehaviorTreeNodeKind::Composite, &BehaviorTreeNode::kind);
     REQUIRE(group != tree().Nodes().end());
     const auto parent = DecisionNodeId::Create(group->id.Value()).Value();
-    const auto choice = std::ranges::find(model.behaviorTreeTaskChoices, true, &DecisionTaskChoice::queryOutput);
-    REQUIRE(choice != model.behaviorTreeTaskChoices.end());
+    const auto choice = std::ranges::find(model.Ai().behaviorTreeTaskChoices, true, &DecisionTaskChoice::queryOutput);
+    REQUIRE(choice != model.Ai().behaviorTreeTaskChoices.end());
     const DecisionTaskSelection selected{choice->type, choice->provider, choice->version, model.availableBehaviorsRevision};
     const auto review = [&](DecisionNodeId node, std::optional<DecisionTaskSelection> task = {}) {
         edit({.operation = ReviewQueryOutput, .node = node, .task = task, .queryOutput = BehaviorTreeQueryOutputEdit{asset}});
@@ -2552,11 +2554,11 @@ TEST_CASE("Decision query output review fences writable keys and saved source be
     const auto savedPath = document.graph->location.source;
     controller.ProcessCommand(
         {.command = EditorWorkspaceViewCommand::CloseWorkspaceDocument, .documentInstance = document.identity.instance});
-    REQUIRE(model.decisionGraphDocuments.empty());
+    REQUIRE(model.Ai().decisionGraphDocuments.empty());
     controller.ProcessCommand({.command = EditorWorkspaceViewCommand::OpenSourceFile,
                                .sourceOpenRequest = SourceOpenRequest{.path = savedPath, .origin = SourceOpenOrigin::AssetActivation}});
-    REQUIRE(model.decisionGraphDocuments.size() == 1);
-    const auto &saved = *std::get<std::shared_ptr<const BehaviorTreeAsset>>(model.decisionGraphDocuments.front().graph->body);
+    REQUIRE(model.Ai().decisionGraphDocuments.size() == 1);
+    const auto &saved = *std::get<std::shared_ptr<const BehaviorTreeAsset>>(model.Ai().decisionGraphDocuments.front().graph->body);
     REQUIRE(saved.FindNode(node));
     CHECK(std::get<BehaviorTreeQueryOutput>(saved.FindNode(node)->properties.front().value) == expected);
 }
@@ -2577,7 +2579,7 @@ TEST_CASE("Behavior Tree and Utility New use the current registered native task 
                                           .durableFiles = &project.files,
                                           .sourceNavigation = {.diagnosticOutput = &diagnosticOutput}});
     controller.ProcessCommand(BlackboardWorkspaceFixture::Open());
-    const auto &choices = controller.ViewModel().decisionTaskChoices;
+    const auto &choices = controller.ViewModel().Ai().decisionTaskChoices;
     const auto providerType = AI::DecisionNodeTypeId::Create(101).Value();
     const auto provider = std::ranges::find(choices, providerType, &DecisionTaskChoice::type);
     REQUIRE(provider != choices.end());
@@ -2607,7 +2609,7 @@ TEST_CASE("Behavior Tree and Utility New use the current registered native task 
         REQUIRE(controller.ViewModel().contentBrowserOperationError.empty());
         controller.ProcessCommand(make(AI::DecisionPlanKind::Utility, "First utility"));
         REQUIRE(controller.ViewModel().contentBrowserOperationError.empty());
-        const auto &graphs = controller.ViewModel().decisionGraphDocuments;
+        const auto &graphs = controller.ViewModel().Ai().decisionGraphDocuments;
         REQUIRE(graphs.size() == 2);
         CHECK(controller.ViewModel().DocumentTabs().size() == 3);
         const auto &tree = std::get<std::shared_ptr<const AI::BehaviorTreeAsset>>(graphs[0].graph->body);
@@ -2681,10 +2683,10 @@ TEST_CASE("Behavior Tree and Utility New use the current registered native task 
 
         const auto &view = controller.ViewModel();
         CHECK(view.DocumentTabs().size() == 5);
-        CHECK(view.blackboardDocuments.size() == 1);
-        CHECK(view.decisionGraphDocuments.size() == 3);
-        REQUIRE(view.environmentQueryDocuments.size() == 1);
-        CHECK(view.environmentQueryDocuments.front().asset == queryAsset);
+        CHECK(view.Ai().blackboardDocuments.size() == 1);
+        CHECK(view.Ai().decisionGraphDocuments.size() == 3);
+        REQUIRE(view.Ai().environmentQueryDocuments.size() == 1);
+        CHECK(view.Ai().environmentQueryDocuments.front().asset == queryAsset);
         const auto *central = view.Layout().FindTabStack("workspace.document");
         REQUIRE(central);
         CHECK(std::ranges::find(central->tabs, "horo.viewport") != central->tabs.end());
@@ -2709,16 +2711,16 @@ TEST_CASE("Behavior Tree and Utility New use the current registered native task 
         controller.ProcessCommand(make(AI::DecisionPlanKind::BehaviorTree, "Editable task properties"));
         REQUIRE(controller.ViewModel().contentBrowserOperationError.empty());
         const auto &model = controller.ViewModel();
-        REQUIRE(model.decisionGraphDocuments.size() == 1);
-        const auto &document = model.decisionGraphDocuments.front();
+        REQUIRE(model.Ai().decisionGraphDocuments.size() == 1);
+        const auto &document = model.Ai().decisionGraphDocuments.front();
         const auto initial = document.graph;
         const auto &tree = *std::get<std::shared_ptr<const AI::BehaviorTreeAsset>>(initial->body);
         const auto leaf = tree.Edges().front().targetNode;
         const auto node = AI::DecisionNodeId::Create(leaf.Value()).Value();
         REQUIRE(tree.FindNode(leaf));
         CHECK(tree.FindNode(leaf)->properties.empty());
-        const auto task = std::ranges::find(model.behaviorTreeTaskChoices, providerType, &DecisionTaskChoice::type);
-        REQUIRE(task != model.behaviorTreeTaskChoices.end());
+        const auto task = std::ranges::find(model.Ai().behaviorTreeTaskChoices, providerType, &DecisionTaskChoice::type);
+        REQUIRE(task != model.Ai().behaviorTreeTaskChoices.end());
         REQUIRE(task->editableProperties.size() == 1);
         const auto declared = task->editableProperties.front();
         CHECK(declared.value == AI::BehaviorTreePropertyValue{false});
@@ -2782,11 +2784,11 @@ TEST_CASE("Behavior Tree and Utility New use the current registered native task 
         const auto path = document.graph->location.source;
         controller.ProcessCommand(
             {.command = EditorWorkspaceViewCommand::CloseWorkspaceDocument, .documentInstance = document.identity.instance});
-        REQUIRE(model.decisionGraphDocuments.empty());
+        REQUIRE(model.Ai().decisionGraphDocuments.empty());
         controller.ProcessCommand({.command = EditorWorkspaceViewCommand::OpenSourceFile,
                                    .sourceOpenRequest = SourceOpenRequest{.path = path, .origin = SourceOpenOrigin::AssetActivation}});
-        REQUIRE(model.decisionGraphDocuments.size() == 1);
-        checkOverride(model.decisionGraphDocuments.front());
+        REQUIRE(model.Ai().decisionGraphDocuments.size() == 1);
+        checkOverride(model.Ai().decisionGraphDocuments.front());
     }
     SECTION("Utility and State Machine provider properties use the same durable command history") {
         using namespace AI::DecisionGraphTestSupport;
@@ -2836,13 +2838,13 @@ TEST_CASE("Behavior Tree and Utility New use the current registered native task 
         }
         REQUIRE(controller.ViewModel().contentBrowserOperationError.empty());
         const auto &model = controller.ViewModel();
-        REQUIRE(model.decisionGraphDocuments.size() == 1);
-        const auto &document = model.decisionGraphDocuments.front();
+        REQUIRE(model.Ai().decisionGraphDocuments.size() == 1);
+        const auto &document = model.Ai().decisionGraphDocuments.front();
         REQUIRE(document.editable);
         if (machineFamily)
             CHECK_FALSE(document.layoutWritable);
-        const auto task = std::ranges::find(model.behaviorTreeTaskChoices, providerType, &DecisionTaskChoice::type);
-        REQUIRE(task != model.behaviorTreeTaskChoices.end());
+        const auto task = std::ranges::find(model.Ai().behaviorTreeTaskChoices, providerType, &DecisionTaskChoice::type);
+        REQUIRE(task != model.Ai().behaviorTreeTaskChoices.end());
         REQUIRE(task->editableProperties.size() == 1);
         const auto propertyId = task->editableProperties.front().id;
         const DecisionTaskSelection selected{task->type, task->provider, task->version, model.availableBehaviorsRevision};
@@ -2926,16 +2928,16 @@ TEST_CASE("Behavior Tree and Utility New use the current registered native task 
         const auto path = document.graph->location.source;
         controller.ProcessCommand(
             {.command = EditorWorkspaceViewCommand::CloseWorkspaceDocument, .documentInstance = document.identity.instance});
-        REQUIRE(model.decisionGraphDocuments.empty());
+        REQUIRE(model.Ai().decisionGraphDocuments.empty());
         controller.ProcessCommand({.command = EditorWorkspaceViewCommand::OpenSourceFile,
                                    .sourceOpenRequest = SourceOpenRequest{.path = path, .origin = SourceOpenOrigin::AssetActivation}});
-        REQUIRE(model.decisionGraphDocuments.size() == 1);
-        checkOverride(model.decisionGraphDocuments.front());
+        REQUIRE(model.Ai().decisionGraphDocuments.size() == 1);
+        checkOverride(model.Ai().decisionGraphDocuments.front());
     }
     SECTION("Behavior Tree edits preserve reachability, installed identity, sibling order and durable history") {
         controller.ProcessCommand(make(AI::DecisionPlanKind::BehaviorTree, "Working tree"));
         REQUIRE(controller.ViewModel().contentBrowserOperationError.empty());
-        const auto &documents = controller.ViewModel().decisionGraphDocuments;
+        const auto &documents = controller.ViewModel().Ai().decisionGraphDocuments;
         REQUIRE(documents.size() == 1);
         const auto &view = documents.front();
         REQUIRE(view.editable);
@@ -3083,7 +3085,7 @@ TEST_CASE("Behavior Tree and Utility New use the current registered native task 
     }
     SECTION("subtree authoring reviews saved targets and compiles the actual reachable closure") {
         using enum BehaviorTreeEditOperation;
-        const auto &documents = controller.ViewModel().decisionGraphDocuments;
+        const auto &documents = controller.ViewModel().Ai().decisionGraphDocuments;
         const auto active = [&]() -> const DecisionGraphWorkspaceDocument & {
             const auto selected = controller.ViewModel().ActiveDocument();
             const auto result = std::ranges::find_if(documents, [&](const auto &doc) {
@@ -3295,7 +3297,7 @@ TEST_CASE("Behavior Tree and Utility New use the current registered native task 
         const auto digest = *schema.sourceDigest;
         controller.ProcessCommand(make(AI::DecisionPlanKind::Utility, "Working utility"));
         REQUIRE(controller.ViewModel().contentBrowserOperationError.empty());
-        const auto &documents = controller.ViewModel().decisionGraphDocuments;
+        const auto &documents = controller.ViewModel().Ai().decisionGraphDocuments;
         REQUIRE(documents.size() == 1);
         const auto &view = documents.front();
         REQUIRE(view.editable);
@@ -3345,7 +3347,7 @@ TEST_CASE("Behavior Tree and Utility New use the current registered native task 
         navigate(view.revision + 1, wrongKind);
         CHECK(controller.ViewModel().ActiveDocument() == instance);
         navigate(view.revision, wrongKind);
-        const auto &blackboard = controller.ViewModel().blackboardDocuments.front();
+        const auto &blackboard = controller.ViewModel().Ai().blackboardDocuments.front();
         CHECK(controller.ViewModel().contentBrowserOperationError.empty());
         CHECK(controller.ViewModel().ActiveDocument() == blackboard.snapshot.document.instance);
         CHECK(blackboard.diagnosticKey == wrongKind);
@@ -3471,7 +3473,7 @@ TEST_CASE("Behavior Tree and Utility New use the current registered native task 
         controller.ProcessCommand(command);
         CHECK(controller.ViewModel().contentBrowserOperationError == "workspace.decision_graph.create_failed");
         CHECK_FALSE(std::filesystem::exists(project.root / "assets/First tree.horo_bt"));
-        CHECK(controller.ViewModel().decisionGraphDocuments.empty());
+        CHECK(controller.ViewModel().Ai().decisionGraphDocuments.empty());
     }
     SECTION("the score cannot silently bind to changed durable schema bytes") {
         const auto command = make(AI::DecisionPlanKind::Utility, "First utility");
@@ -3544,13 +3546,13 @@ TEST_CASE("Decision assets open canonical family tabs even with unavailable task
     open("assets/guard.horo_bt");
     open("assets/score.horo_utility");
     open("assets/priority.horo_sm");
-    const auto &documents = controller.ViewModel().decisionGraphDocuments;
+    const auto &documents = controller.ViewModel().Ai().decisionGraphDocuments;
     REQUIRE(documents.size() == 3);
     CHECK(documents[0].graph->asset == tree.asset);
     CHECK(documents[1].graph->asset == utility.asset);
     CHECK(std::holds_alternative<std::shared_ptr<const AI::BehaviorTreeAsset>>(documents[0].graph->body));
     CHECK(std::holds_alternative<AI::UtilityDecisionSource>(documents[1].graph->body));
-    const auto &catalog = controller.ViewModel().decisionProviderMetadata;
+    const auto &catalog = controller.ViewModel().Ai().decisionProviderMetadata;
     CHECK(static_cast<bool>(catalog) == installed);
     const auto projectCanvas = [&](const auto &document) {
         auto projected = ProjectDecisionCanvas(*document.graph, {document.identity.instance, document.revision}, document.editable);
@@ -3622,7 +3624,7 @@ TEST_CASE("Blackboard asset activation saves, reloads and reopens its real works
     const auto closed = controller.ResolveBlackboardClose(project.Current(controller), SourceCloseDecision::Save);
     REQUIRE(closed.HasValue());
     REQUIRE(closed.Value());
-    CHECK(controller.ViewModel().blackboardDocuments.empty());
+    CHECK(controller.ViewModel().Ai().blackboardDocuments.empty());
     CHECK(controller.ViewModel().DocumentTabs().empty());
 
     controller.ProcessCommand(project.Open());
@@ -3678,7 +3680,7 @@ TEST_CASE("Blackboard workspace cannot shrink a typed collection below its autho
     edit(EditBlackboardKey{key});
     CHECK(project.Snapshot(controller).source == admitted.source);
     CHECK(project.Snapshot(controller).revision == admitted.revision);
-    REQUIRE(controller.ViewModel().blackboardDocuments.front().diagnostic);
+    REQUIRE(controller.ViewModel().Ai().blackboardDocuments.front().diagnostic);
 
     key.maximumCollectionElements = 2;
     edit(EditBlackboardKey{key});
@@ -3713,7 +3715,7 @@ TEST_CASE("Blackboard workspace publishes a Project usage review only for an unc
                                        .edit = EditBlackboardKey{replacement}};
     controller.ProcessCommand(
         {.command = EditorWorkspaceViewCommand::BlackboardDocument, .ai = WorkspaceAiAuthoringRequests{.blackboard = std::move(request)}});
-    REQUIRE(controller.ViewModel().blackboardDocuments.front().reviewingUsages);
+    REQUIRE(controller.ViewModel().Ai().blackboardDocuments.front().reviewingUsages);
     bool changed = false;
     SECTION("review publishes on the normal workspace owner lane") {}
     SECTION("editing the source revokes the pending document review") {
@@ -3724,15 +3726,15 @@ TEST_CASE("Blackboard workspace publishes a Project usage review only for an unc
         const auto closed = controller.ResolveBlackboardClose(issued, SourceCloseDecision::Save);
         REQUIRE(closed.HasValue());
         REQUIRE(closed.Value());
-        REQUIRE(controller.ViewModel().blackboardDocuments.empty());
+        REQUIRE(controller.ViewModel().Ai().blackboardDocuments.empty());
         controller.ProcessCommand(project.Open());
         REQUIRE(project.Current(controller).instance != issued.instance);
         changed = true;
     }
     jobs.Shutdown(ShutdownPolicy::Drain);
     controller.UpdateBlackboardUsageReview();
-    REQUIRE(controller.ViewModel().blackboardDocuments.size() == 1);
-    const auto &view = controller.ViewModel().blackboardDocuments.front();
+    REQUIRE(controller.ViewModel().Ai().blackboardDocuments.size() == 1);
+    const auto &view = controller.ViewModel().Ai().blackboardDocuments.front();
     CHECK_FALSE(view.reviewingUsages);
     const auto diagnostic = view.diagnostic ? std::format("{} {}", view.diagnostic->code.Value(), view.diagnostic->message) : std::string{};
     INFO(diagnostic);
@@ -3772,10 +3774,10 @@ TEST_CASE("Blackboard workspace pins the selected replacement to a removal propo
                                                                                      .operation = BlackboardDocumentOperation::ReviewUsages,
                                                                                      .edit = RemoveBlackboardKey{project.key},
                                                                                      .replacement = replacement}}});
-    REQUIRE(controller.ViewModel().blackboardDocuments.front().reviewingUsages);
+    REQUIRE(controller.ViewModel().Ai().blackboardDocuments.front().reviewingUsages);
     jobs.Shutdown(ShutdownPolicy::Drain);
     controller.UpdateBlackboardUsageReview();
-    const auto &view = controller.ViewModel().blackboardDocuments.front();
+    const auto &view = controller.ViewModel().Ai().blackboardDocuments.front();
     REQUIRE(view.usageReview);
     CHECK(view.usageReview->selection.replacement == replacement);
     REQUIRE(view.usageReview->decisionValidation);
@@ -3841,7 +3843,7 @@ TEST_CASE("Blackboard workspace applies and saves an exact reviewed Decision mig
                                           .durableFiles = &project.files,
                                           .jobs = &jobs});
     const auto key = [&] {
-        const auto &opened = controller.ViewModel().decisionGraphDocuments.front();
+        const auto &opened = controller.ViewModel().Ai().decisionGraphDocuments.front();
         return std::get<AI::StateMachineAssetDescriptor>(opened.graph->body).transitions.front().guards.front().key;
     };
     const auto selectGraph = [&] {
@@ -3858,7 +3860,7 @@ TEST_CASE("Blackboard workspace applies and saves an exact reviewed Decision mig
                                                                                      .replacement = replacement}}});
     jobs.Shutdown(ShutdownPolicy::Drain);
     controller.UpdateBlackboardUsageReview();
-    const auto &view = controller.ViewModel().blackboardDocuments.front();
+    const auto &view = controller.ViewModel().Ai().blackboardDocuments.front();
     REQUIRE(view.usageReview);
     INFO(view.usageReview->gaps.size());
     REQUIRE(view.usageReview->decisionValidation);
@@ -3876,8 +3878,8 @@ TEST_CASE("Blackboard workspace applies and saves an exact reviewed Decision mig
     apply();
     CHECK(view.snapshot.revision == issue.revision);
     selectGraph();
-    REQUIRE(controller.ViewModel().decisionGraphDocuments.size() == 1);
-    REQUIRE(controller.ViewModel().decisionGraphDocuments.front().editable);
+    REQUIRE(controller.ViewModel().Ai().decisionGraphDocuments.size() == 1);
+    REQUIRE(controller.ViewModel().Ai().decisionGraphDocuments.front().editable);
     CHECK(key() == project.key);
     controller.ProcessCommand(project.Open());
     controller.UpdateBlackboardUsageReview();
@@ -3916,7 +3918,7 @@ TEST_CASE("Blackboard workspace applies and saves an exact reviewed Decision mig
         REQUIRE_FALSE(view.diagnostic);
         CHECK_FALSE(view.referenceEditStaged);
         CHECK_FALSE(view.snapshot.dirty);
-        CHECK_FALSE(controller.ViewModel().decisionGraphDocuments.front().dirty);
+        CHECK_FALSE(controller.ViewModel().Ai().decisionGraphDocuments.front().dirty);
         CHECK(view.snapshot.durableSchema->Keys().size() == 1);
         CHECK(key() == replacement);
     }
@@ -3936,7 +3938,7 @@ TEST_CASE("Blackboard workspace applies and saves an exact reviewed Decision mig
         REQUIRE(durable.HasValue());
         CHECK(durable.Value().identity.digest == ComputeSha256(std::as_bytes(std::span{encoded.Value()})));
         CHECK(view.snapshot.dirty);
-        CHECK(controller.ViewModel().decisionGraphDocuments.front().dirty);
+        CHECK(controller.ViewModel().Ai().decisionGraphDocuments.front().dirty);
     }
 }
 
@@ -3950,7 +3952,7 @@ TEST_CASE("workspace Decision palette reprojects attached and withdrawn package 
                                           .mutations = &project.mutations,
                                           .durableFiles = &project.files});
     const auto &model = controller.ViewModel();
-    CHECK(model.decisionTaskPaletteChoices.empty());
+    CHECK(model.Ai().decisionTaskPaletteChoices.empty());
     AI::DecisionNodeContract contract;
     const auto type = AI::DecisionNodeTypeId::Create(903).Value();
     contract.descriptor = {type,
@@ -3967,16 +3969,16 @@ TEST_CASE("workspace Decision palette reprojects attached and withdrawn package 
         return Result<Leaves>::Success({std::move(captured).Value()});
     });
     controller.SetPackageDecisionNodeSource(source);
-    REQUIRE(model.decisionTaskPaletteChoices.size() == 1);
-    CHECK(model.decisionTaskPaletteChoices.front().type == type);
-    CHECK(model.decisionTaskPaletteChoices.front().source == AI::DecisionDescriptorSourceKind::Package);
-    CHECK(model.decisionTaskChoices.empty());
+    REQUIRE(model.Ai().decisionTaskPaletteChoices.size() == 1);
+    CHECK(model.Ai().decisionTaskPaletteChoices.front().type == type);
+    CHECK(model.Ai().decisionTaskPaletteChoices.front().source == AI::DecisionDescriptorSourceKind::Package);
+    CHECK(model.Ai().decisionTaskChoices.empty());
     const auto revision = model.availableBehaviorsRevision;
     controller.SetPackageDecisionNodeSource(source);
     CHECK(model.availableBehaviorsRevision == revision);
     controller.SetPackageDecisionNodeSource({});
     CHECK(model.availableBehaviorsRevision > revision);
-    CHECK(model.decisionTaskPaletteChoices.empty());
+    CHECK(model.Ai().decisionTaskPaletteChoices.empty());
 }
 
 TEST_CASE("Behavior Tree provider node references validate the current graph and round-trip through workspace history",
@@ -4033,11 +4035,11 @@ TEST_CASE("Behavior Tree provider node references validate the current graph and
     };
     open();
     const auto &model = controller.ViewModel();
-    REQUIRE(model.decisionGraphDocuments.size() == 1);
-    const auto &document = model.decisionGraphDocuments.front();
+    REQUIRE(model.Ai().decisionGraphDocuments.size() == 1);
+    const auto &document = model.Ai().decisionGraphDocuments.front();
     REQUIRE(document.editable);
-    REQUIRE(model.behaviorTreeTaskChoices.size() == 1);
-    const auto &choice = model.behaviorTreeTaskChoices.front();
+    REQUIRE(model.Ai().behaviorTreeTaskChoices.size() == 1);
+    const auto &choice = model.Ai().behaviorTreeTaskChoices.front();
     REQUIRE(choice.editableProperties.size() == 1);
     CHECK(choice.editableProperties.front().kind == AI::BehaviorTreePropertyKind::NodeReference);
     const DecisionTaskSelection task{choice.type, choice.provider, choice.version, model.availableBehaviorsRevision};
@@ -4095,10 +4097,10 @@ TEST_CASE("Behavior Tree provider node references validate the current graph and
     REQUIRE_FALSE(document.dirty);
     controller.ProcessCommand(
         {.command = EditorWorkspaceViewCommand::CloseWorkspaceDocument, .documentInstance = document.identity.instance});
-    REQUIRE(model.decisionGraphDocuments.empty());
+    REQUIRE(model.Ai().decisionGraphDocuments.empty());
     open();
-    REQUIRE(model.decisionGraphDocuments.size() == 1);
-    CHECK(readTarget(model.decisionGraphDocuments.front()) == target);
+    REQUIRE(model.Ai().decisionGraphDocuments.size() == 1);
+    CHECK(readTarget(model.Ai().decisionGraphDocuments.front()) == target);
     CHECK(owner->probe.factories == 0);
 }
 
@@ -4125,11 +4127,11 @@ TEST_CASE("registered project Lua tasks can author and reopen a Behavior Tree", 
                                           .mutations = &project.mutations,
                                           .durableFiles = &project.files});
     const auto &model = controller.ViewModel();
-    REQUIRE(model.decisionTaskChoices.size() == 1);
-    const auto &starter = model.decisionTaskChoices.front();
+    REQUIRE(model.Ai().decisionTaskChoices.size() == 1);
+    const auto &starter = model.Ai().decisionTaskChoices.front();
     CHECK(starter.source == AI::DecisionDescriptorSourceKind::Script);
-    REQUIRE(model.decisionTaskPaletteChoices.size() == 1);
-    CHECK(model.decisionTaskPaletteChoices.front().type == starter.type);
+    REQUIRE(model.Ai().decisionTaskPaletteChoices.size() == 1);
+    CHECK(model.Ai().decisionTaskPaletteChoices.front().type == starter.type);
     controller.ProcessCommand(
         {.command = EditorWorkspaceViewCommand::CreateTaskDecision,
          .ai = WorkspaceAiAuthoringRequests{
@@ -4137,22 +4139,22 @@ TEST_CASE("registered project Lua tasks can author and reopen a Behavior Tree", 
                                                             AI::DecisionPlanKind::BehaviorTree, starter.type, starter.provider,
                                                             starter.version, model.availableBehaviorsRevision}}});
     REQUIRE(model.contentBrowserOperationError.empty());
-    REQUIRE(model.decisionGraphDocuments.size() == 1);
-    REQUIRE(model.decisionGraphDocuments.front().editable);
-    const auto instance = model.decisionGraphDocuments.front().identity.instance;
+    REQUIRE(model.Ai().decisionGraphDocuments.size() == 1);
+    REQUIRE(model.Ai().decisionGraphDocuments.front().editable);
+    const auto instance = model.Ai().decisionGraphDocuments.front().identity.instance;
     const auto assets = project.registry.Snapshot();
     const auto *record = assets.FindByPath("assets/Script patrol.horo_bt");
     REQUIRE(record);
     const auto asset = record->id;
     controller.ProcessCommand({.command = EditorWorkspaceViewCommand::CloseWorkspaceDocument, .documentInstance = instance});
-    REQUIRE(model.decisionGraphDocuments.empty());
+    REQUIRE(model.Ai().decisionGraphDocuments.empty());
     controller.ProcessCommand(
         {.command = EditorWorkspaceViewCommand::OpenSourceFile,
          .sourceOpenRequest = SourceOpenRequest{.path = "assets/Script patrol.horo_bt", .origin = SourceOpenOrigin::AssetActivation}});
-    REQUIRE(model.decisionGraphDocuments.size() == 1);
-    CHECK(model.decisionGraphDocuments.front().asset == asset);
-    CHECK(model.decisionGraphDocuments.front().editable);
-    CHECK_FALSE(model.decisionGraphDocuments.front().diagnostic);
+    REQUIRE(model.Ai().decisionGraphDocuments.size() == 1);
+    CHECK(model.Ai().decisionGraphDocuments.front().asset == asset);
+    CHECK(model.Ai().decisionGraphDocuments.front().editable);
+    CHECK_FALSE(model.Ai().decisionGraphDocuments.front().diagnostic);
 }
 
 TEST_CASE("Blackboard workspace reviews the loaded native Decision catalog and rejects its retired stamp",
@@ -4197,7 +4199,7 @@ TEST_CASE("Blackboard workspace reviews the loaded native Decision catalog and r
                                                                                      .operation = BlackboardDocumentOperation::ReviewUsages,
                                                                                      .edit = RemoveBlackboardKey{project.key},
                                                                                      .replacement = replacement}}});
-    REQUIRE(controller.ViewModel().blackboardDocuments.front().reviewingUsages);
+    REQUIRE(controller.ViewModel().Ai().blackboardDocuments.front().reviewingUsages);
 
     bool replaced = false;
     SECTION("the declared node resolves through the real manifest-selected catalog") {}
@@ -4208,7 +4210,7 @@ TEST_CASE("Blackboard workspace reviews the loaded native Decision catalog and r
     }
     jobs.Shutdown(ShutdownPolicy::Drain);
     controller.UpdateBlackboardUsageReview();
-    const auto &view = controller.ViewModel().blackboardDocuments.front();
+    const auto &view = controller.ViewModel().Ai().blackboardDocuments.front();
     CHECK_FALSE(view.reviewingUsages);
     if (replaced) {
         CHECK_FALSE(view.usageReview);

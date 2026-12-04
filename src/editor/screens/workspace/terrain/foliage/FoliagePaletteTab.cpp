@@ -1,7 +1,7 @@
 #include "FoliagePaletteTab.h"
 
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/terrain/TerrainWorkspacePresentation.h"
 #include "editor/screens/workspace/terrain/TerrainToolSelection.h"
 #include "editor/screens/workspace/terrain/document/TerrainDocumentHost.h"
 #include "editor/screens/workspace/terrain/foliage/FoliagePaletteView.h"
@@ -35,16 +35,15 @@ namespace Horo::Editor {
     /** @copydoc FoliagePaletteTab::DrawPanel */
     void FoliagePaletteTab::DrawPanel(const ImVec2 &position, const ImVec2 &size, const EditorWorkspaceViewModel &model,
                                       EditorWorkspaceViewCommandData &command, const EditorGuiContext &context) {
-        const auto &selection = model.terrainToolSelection;
-        const auto document = model.terrainPaletteDocument && selection
-                                  ? std::optional{model.terrainPaletteDocument->View()}
-                                  : std::nullopt;
+        const auto view = ProjectTerrainWorkspace(model);
+        const auto &selection = view.terrain.terrainToolSelection;
+        const auto &paletteDocument = view.terrain.terrainPaletteDocument;
+        const auto document = paletteDocument && selection ? std::optional{paletteDocument->View()} : std::nullopt;
         const bool current = document && !document->closed && selection->document == document->instance;
-        const bool canEdit = model.playState == EditorPlayState::Idle;
         const FoliagePaletteFrame frame{
             .palette = current ? &selection->palette : nullptr,
-            .canEdit = canEdit,
-            .canCreate = canEdit && model.terrainAssetCreationAvailable,
+            .canEdit = view.editingAllowed,
+            .canCreate = view.editingAllowed && view.terrain.terrainAssetCreationAvailable,
         };
         const auto intent = DrawFoliagePalette(position, size, frame, context);
         if (!current)

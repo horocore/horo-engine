@@ -330,6 +330,39 @@ unrelated owners, platform guards, and renderer compositions must not be folded
 into a monolithic executable. Each behavior is a separately named and tagged
 Catch2 `TEST_CASE`.
 
+`HoroRenderFrontendTests` exercises the backend-neutral renderer with injected
+providers. Tests that construct real UI trees, publish terrain tiles, or run
+the VFX simulator belong to `HoroUiRenderIntegrationTests`,
+`HoroTerrainRenderIntegrationTests`, and `HoroVfxRenderFrontendIntegrationTests`,
+respectively. Build the relevant target and use its CTest prefix. The Vulkan
+and Metal qualification selections include all four suites.
+
+The renderer frontend, memory budget and backend registry suites can run in a standalone build.
+
+```bash
+python scripts/dev.py test --module render-frontend --suite HoroRenderFrontendTests --suite HoroRenderMemoryBudgetTests --suite HoroRenderBackendRegistryTests
+```
+
+The profile shares the product's portable renderer targets and uses the Null
+backend for unit tests. Run cross-module or native backend qualification in
+the product composition.
+
+Run the injected native dispatch suites with the backend's own profile.
+
+```bash
+python scripts/dev.py test --module render-vulkan --suite HoroRenderVulkanTests
+python scripts/dev.py test --module render-opengl --suite HoroRenderOpenGLTests
+python scripts/dev.py test --module render-d3d12 --suite HoroD3D12InitializationTests --suite HoroD3D12ResourceTests --suite HoroD3D12CommandTests
+python scripts/dev.py test --module render-metal --suite HoroRenderMetalTests
+```
+
+The Vulkan profile uses the pinned official headers. The OpenGL profile uses
+the system OpenGL library and the vendored loader. Both share target and test
+definitions with the product. D3D12 test targets use the typed startup,
+resource and command seams directly. The Metal profile requires an Apple
+target. The product test composition adds OpenXR, editor and VFX-world
+scenarios when their owning targets are available.
+
 ## Downstream Game Project Tests
 
 Downstream games run their own tests through the `horo-engine test` command, not

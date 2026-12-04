@@ -14,10 +14,6 @@
 #include <variant>
 
 namespace Horo::Runtime {
-    struct PrefabInstanceIdentityTag;
-    /** @brief Stable identity of one durable prefab occurrence. */
-    using SavePrefabInstanceId = PersistentSaveIdentity<PrefabInstanceIdentityTag>;
-
     /** @brief Durable one-byte tags; numeric values are part of the persistent wire contract. */
     enum class SaveReferenceWireTag : std::uint8_t {
         Null = 0x00,

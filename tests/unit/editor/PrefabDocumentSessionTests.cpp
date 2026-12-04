@@ -1,5 +1,4 @@
 #include "../../support/NativePublicationFiles.h"
-#include "EditorPlaySceneHost.h"
 #include "Horo/Editor/DocumentRecoveryService.h"
 #include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/Editor/ProjectMutation.h"
@@ -7,6 +6,7 @@
 #include "Horo/Editor/SourceFileOpenService.h"
 #include "Horo/Foundation/JobSystem.h"
 #include "Horo/Runtime/Scene/PrimitiveMesh.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "PrefabDocumentSessionTestSupport.h"
 #include "editor/document/EditorViewportSceneExtractor.h"
 
@@ -29,36 +29,44 @@ namespace Horo::Editor {
     namespace {
         struct StageProbe final {
             bool hold{true};
-            std::size_t shutdowns{}, fixedUpdates{};
+            std::size_t shutdowns{};
         };
 
-        /** @brief Real Scene service behind an explicitly owned deferred-preparation test host. */
-        class StageHost final : public EditorPlaySceneHost {
+        /** @brief Controls publication of a real assetless view independently of document edits. */
+        class StageHost final : public EditorPrefabStage {
         public:
-            StageHost(Runtime::SceneRuntimeId id, std::shared_ptr<StageProbe> probe) : scenes_(id), probe_(std::move(probe)) {}
+            StageHost(std::unique_ptr<Runtime::RuntimeScene> scene, std::shared_ptr<StageProbe> probe)
+                : scene_(std::move(scene)), probe_(std::move(probe)) {}
 
-            Runtime::RuntimeSceneService &Scenes() noexcept override {
-                return scenes_;
+            ~StageHost() override {
+                ++probe_->shutdowns;
             }
 
-            Result<void> CommitSceneChanges(const Runtime::FrameContext &frame) override {
-                return probe_->hold ? Result<void>::Success() : EditorPlaySceneHost::CommitSceneChanges(frame);
-            }
-
-            Result<void> FixedUpdate(Gameplay::FixedDeltaTime) override {
-                ++probe_->fixedUpdates;
+            Result<void> Advance() override {
+                ready_ = !probe_->hold;
                 return Result<void>::Success();
             }
 
-            void Shutdown() noexcept override {
-                ++probe_->shutdowns;
-                scenes_.Shutdown();
+            std::optional<Runtime::RuntimeSceneView> View() const noexcept override {
+                return ready_ ? std::optional{scene_->View()} : std::nullopt;
             }
 
         private:
-            Runtime::RuntimeSceneService scenes_;
+            std::unique_ptr<Runtime::RuntimeScene> scene_;
             std::shared_ptr<StageProbe> probe_;
+            bool ready_{};
         };
+
+        /** @brief Creates a deferred stage controlled by the test owner. */
+        EditorPrefabStageFactory DeferredStageFactory(std::shared_ptr<StageProbe> probe) {
+            return [probe = std::move(probe)](Runtime::SceneRuntimeId id, const Runtime::RuntimeSceneDefinition &definition) {
+                using Prepared = Result<std::unique_ptr<EditorPrefabStage>>;
+                auto scene = Runtime::RuntimeScene::Create(definition, id);
+                if (scene.HasError())
+                    return Prepared::Failure(scene.ErrorValue());
+                return Prepared::Success(std::make_unique<StageHost>(std::move(scene).Value(), probe));
+            };
+        }
 
         /** @brief Exercises reentrant owner admission while native source publication is inside the busy guard. */
         struct ReentrantFiles final : Horo::TestSupport::NativePublicationFiles {
@@ -169,21 +177,21 @@ namespace Horo::Editor {
         const auto initial = fixture.document->Snapshot();
         auto sources = fixture.Capture();
         REQUIRE(fixture.document->ActivateStage(fixture.project.registry.Snapshot(), sources.sources.resolver, {41}).HasValue());
-        REQUIRE(fixture.document->Stage() != nullptr);
-        CHECK(fixture.document->Stage()->View().SlotCount() == 2);
+        REQUIRE(fixture.document->StageView().has_value());
+        CHECK(fixture.document->StageView()->SlotCount() == 2);
         const auto preview = fixture.document->Snapshot();
         CHECK(preview.previewRevision == 1);
         CHECK(preview.sourceRevision == initial.sourceRevision);
         CHECK(preview.fence.revision == initial.fence.revision);
         CHECK_FALSE(preview.dirty);
         fixture.document->ReleaseStage();
-        CHECK(fixture.document->Stage() == nullptr);
+        CHECK_FALSE(fixture.document->StageView().has_value());
         CHECK(fixture.document->Snapshot().previewRevision == preview.previewRevision);
         REQUIRE(fixture.document->ActivateStage(fixture.project.registry.Snapshot(), sources.sources.resolver, {42}).HasValue());
         CHECK(fixture.document->Snapshot().previewRevision == 2);
         CHECK(fixture.document->Snapshot().sourceRevision == initial.sourceRevision);
         fixture.Rename("Unsaved source");
-        CHECK(fixture.document->Stage() == nullptr);
+        CHECK_FALSE(fixture.document->StageView().has_value());
         REQUIRE(fixture.document->ActivateStage(fixture.project.registry.Snapshot(), sources.sources.resolver, {43}).HasValue());
         CHECK(fixture.document->Snapshot().dirty);
         CHECK(fixture.document->Snapshot().previewRevision == 3);
@@ -209,7 +217,9 @@ namespace Horo::Editor {
         auto sources = fixture.Capture();
         REQUIRE(fixture.document->ActivateStage(fixture.project.registry.Snapshot(), sources.sources.resolver, {61}).HasValue());
         Runtime::PrimitiveMeshCache meshes;
-        auto extracted = ExtractEditorViewportScene(fixture.document->Stage()->View(), {1}, {}, meshes);
+        const auto view = fixture.document->StageView();
+        REQUIRE(view.has_value());
+        auto extracted = ExtractEditorViewportScene(*view, {1}, {}, meshes);
         REQUIRE(extracted.HasValue());
         REQUIRE(extracted.Value().instances.size() == 1);
         REQUIRE(extracted.Value().meshLeases.size() == 1);
@@ -222,10 +232,7 @@ namespace Horo::Editor {
         Fixture fixture;
         auto sources = fixture.Capture();
         auto probe = std::make_shared<StageProbe>();
-        EditorPlaySceneFactory factory = [probe](Runtime::SceneRuntimeId id,
-                                                 const Runtime::RuntimeSceneDefinition &) -> Result<std::unique_ptr<EditorPlaySceneHost>> {
-            return Result<std::unique_ptr<EditorPlaySceneHost>>::Success(std::make_unique<StageHost>(id, probe));
-        };
+        const auto factory = DeferredStageFactory(probe);
         const auto initial = fixture.document->Snapshot();
         REQUIRE(fixture.document->ActivateStage(fixture.project.registry.Snapshot(), sources.sources.resolver, {81}, factory).HasValue());
         CHECK(fixture.document->HasStage());
@@ -244,8 +251,17 @@ namespace Horo::Editor {
         CHECK(fixture.document->Snapshot().previewRevision == 1);
         CHECK(fixture.document->Snapshot().sourceRevision == initial.sourceRevision);
         CHECK(fixture.document->Snapshot().fence.revision == initial.fence.revision);
-        CHECK(probe->fixedUpdates == 0);
+        const auto published = fixture.document->StageView();
+        const EditorPrefabStageFactory failedFactory = [](Runtime::SceneRuntimeId, const Runtime::RuntimeSceneDefinition &) {
+            return Result<std::unique_ptr<EditorPrefabStage>>::Success(nullptr);
+        };
+        CHECK(fixture.document->ActivateStage(fixture.project.registry.Snapshot(), sources.sources.resolver, {83}, failedFactory).HasError());
+        REQUIRE(fixture.document->StageView().has_value());
+        CHECK(fixture.document->StageView()->SameIncarnation(*published));
+        CHECK(fixture.document->Snapshot().previewRevision == 1);
+        CHECK(probe->shutdowns == 1);
         REQUIRE(fixture.document->Close(fixture.document->Snapshot().fence, false).HasValue());
+        CHECK_FALSE(published->IsCurrent());
         CHECK(probe->shutdowns == 2);
     }
 
@@ -255,10 +271,7 @@ namespace Horo::Editor {
         const auto initial = fixture.document->Snapshot();
         auto sources = fixture.Capture();
         auto probe = std::make_shared<StageProbe>();
-        EditorPlaySceneFactory factory = [probe](Runtime::SceneRuntimeId id,
-                                                 const Runtime::RuntimeSceneDefinition &) -> Result<std::unique_ptr<EditorPlaySceneHost>> {
-            return Result<std::unique_ptr<EditorPlaySceneHost>>::Success(std::make_unique<StageHost>(id, probe));
-        };
+        const auto factory = DeferredStageFactory(probe);
         REQUIRE(fixture.document->ActivateStage(fixture.project.registry.Snapshot(), sources.sources.resolver, {91}, factory).HasValue());
         REQUIRE_FALSE(fixture.document->AdvanceStage().Value());
         REQUIRE(fixture.document->HasStage());
@@ -288,7 +301,6 @@ namespace Horo::Editor {
             CHECK_FALSE(advanced.Value());
         CHECK_FALSE(fixture.document->StageView().has_value());
         CHECK(fixture.document->Snapshot().previewRevision == initial.previewRevision);
-        CHECK(probe->fixedUpdates == 0);
         CHECK(probe->shutdowns == 1);
     }
 
@@ -608,7 +620,7 @@ namespace Horo::Editor {
         const auto original = fixture.document->Snapshot();
         std::ofstream(fixture.project.source, std::ios::trunc) << "{malformed";
         CHECK(fixture.document->Reload(original.fence, true).HasError());
-        CHECK(fixture.document->Stage() != nullptr);
+        CHECK(fixture.document->StageView().has_value());
         CHECK(fixture.document->Snapshot().source == original.source);
         CHECK(fixture.document->Snapshot().fence.revision == original.fence.revision);
     }

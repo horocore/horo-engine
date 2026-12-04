@@ -8,11 +8,13 @@
 #include "../runtime/terrain/FoliageAuthoringTestSupport.h"
 #include "EditorWorkspaceControllerFilesystemTestSupport.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/terrain/TerrainWorkspacePresentation.h"
 #include "Horo/Foundation/Platform.h"
 #include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Application/ProjectAssetImportCommitter.h"
 #include "OwnedTestDirectory.h"
 #include "TerrainWorkspaceTestAsset.h"
+#include "editor/core/project_model/EditorViewportAxisView.h"
 #include "terrain/foliage/FoliagePaletteTab.h"
 #include "editor/screens/workspace/terrain/assets/TerrainAssetCreationModal.h"
 #include "editor/screens/workspace/terrain/document/TerrainDocumentHost.h"
@@ -76,11 +78,11 @@ namespace {
             command.command = EditorWorkspaceViewCommand::OpenSourceFile;
             command.sourceOpenRequest = SourceOpenRequest{.path = terrain};
             controller->ProcessCommand(command);
-            REQUIRE(controller->ViewModel().terrainDocuments.size() == 1);
+            REQUIRE(controller->ViewModel().Terrain().terrainDocuments.size() == 1);
         }
 
         std::shared_ptr<const TerrainDocumentHost> Host() const {
-            return controller->ViewModel().terrainDocuments.front();
+            return controller->ViewModel().Terrain().terrainDocuments.front();
         }
 
         void Send(TerrainToolAction action, TerrainSculptMode mode = TerrainSculptMode::Raise,
@@ -121,11 +123,11 @@ namespace {
         REQUIRE(publisher.CommitAuthored(batch).HasValue());
         project.controller->RefreshAssets(project.registry.Snapshot());
         project.Send(TerrainToolAction::RefreshFoliage);
-        REQUIRE_FALSE(project.controller->ViewModel().terrainDocumentError.has_value());
+        REQUIRE_FALSE(project.controller->ViewModel().Terrain().terrainDocumentError.has_value());
     }
 
     void SendFoliage(Project &project, TerrainToolMode mode) {
-        const auto &state = project.controller->ViewModel().terrainToolSelection;
+        const auto &state = project.controller->ViewModel().Terrain().terrainToolSelection;
         REQUIRE(state);
         REQUIRE(state->palette.Active());
         auto intent = std::make_shared<TerrainToolCommand>();
@@ -140,7 +142,7 @@ namespace {
         command.command = EditorWorkspaceViewCommand::TerrainTool;
         command.terrainTool = std::move(intent);
         project.controller->ProcessCommand(command);
-        REQUIRE_FALSE(project.controller->ViewModel().terrainDocumentError.has_value());
+        REQUIRE_FALSE(project.controller->ViewModel().Terrain().terrainDocumentError.has_value());
     }
 }  // namespace
 
@@ -151,7 +153,7 @@ TEST_CASE("Workspace opens real terrain assets and routes all five tools without
     for (const auto mode : {TerrainSculptMode::Raise, TerrainSculptMode::Lower, TerrainSculptMode::Smooth, TerrainSculptMode::Flatten,
                             TerrainSculptMode::Noise}) {
         project.Send(TerrainToolAction::Stroke, mode);
-        REQUIRE_FALSE(project.controller->ViewModel().terrainDocumentError.has_value());
+        REQUIRE_FALSE(project.controller->ViewModel().Terrain().terrainDocumentError.has_value());
     }
     REQUIRE(project.controller->HasDirtySourceDocuments());
     REQUIRE(project.controller->ViewModel().documentRevision == sceneRevision);
@@ -159,7 +161,7 @@ TEST_CASE("Workspace opens real terrain assets and routes all five tools without
     EditorWorkspaceViewCommandData save;
     save.command = EditorWorkspaceViewCommand::SaveAllSourceDocuments;
     project.controller->ProcessCommand(save);
-    REQUIRE_FALSE(project.controller->ViewModel().terrainDocumentError.has_value());
+    REQUIRE_FALSE(project.controller->ViewModel().Terrain().terrainDocumentError.has_value());
     REQUIRE_FALSE(project.controller->HasDirtySourceDocuments());
     REQUIRE(Assets::CaptureAssetSource(project.directory.Path(), project.scene, 4096).Value().identity == sceneBefore);
 }
@@ -170,20 +172,42 @@ TEST_CASE("Workspace dirty-close guards and retained terrain intents obey exact 
     const auto old = original->View();
     project.Send(TerrainToolAction::Stroke);
     project.Send(TerrainToolAction::Stroke, TerrainSculptMode::Raise, old);
-    REQUIRE(project.controller->ViewModel().terrainDocumentError.has_value());
+    REQUIRE(project.controller->ViewModel().Terrain().terrainDocumentError.has_value());
     project.Send(TerrainToolAction::Close);
-    REQUIRE(project.controller->ViewModel().terrainDocuments.size() == 1);
-    REQUIRE(project.controller->ViewModel().terrainDocumentError.has_value());
+    REQUIRE(project.controller->ViewModel().Terrain().terrainDocuments.size() == 1);
+    REQUIRE(project.controller->ViewModel().Terrain().terrainDocumentError.has_value());
     REQUIRE(project.controller->ShutdownTerrainDocuments().HasError());
     project.Send(TerrainToolAction::Discard);
-    REQUIRE(project.controller->ViewModel().terrainDocuments.empty());
+    REQUIRE(project.controller->ViewModel().Terrain().terrainDocuments.empty());
     REQUIRE(original->BorrowSource() == nullptr);
     project.Open();
     REQUIRE(project.Host()->View().instance != old.instance);
     project.Send(TerrainToolAction::Stroke, TerrainSculptMode::Raise, old);
-    REQUIRE(project.controller->ViewModel().terrainDocumentError.has_value());
+    REQUIRE(project.controller->ViewModel().Terrain().terrainDocumentError.has_value());
     REQUIRE_FALSE(project.Host()->View().dirty);
     REQUIRE(project.controller->ShutdownTerrainDocuments().HasValue());
+}
+
+TEST_CASE("Terrain workspace restores the Scene camera after leaving a preview", "[terrain][workspace][viewport]") {
+    Project project;
+    project.Send(TerrainToolAction::Close);
+    REQUIRE(project.controller->ViewModel().Terrain().terrainDocuments.empty());
+
+    EditorWorkspaceViewCommandData align;
+    align.command = EditorWorkspaceViewCommand::AlignViewportToAxis;
+    align.viewportAxisPayload = EditorViewportAxisView::NegativeY;
+    project.controller->ProcessCommand(align);
+    const auto sceneCamera = project.controller->ViewModel().viewportCamera;
+    REQUIRE(sceneCamera.position.y < sceneCamera.target.y);
+
+    project.Open();
+    REQUIRE(project.controller->ViewModel().viewportCamera.position != sceneCamera.position);
+    project.Send(TerrainToolAction::Close);
+    const auto &restored = project.controller->ViewModel().viewportCamera;
+    CHECK(restored.position == sceneCamera.position);
+    CHECK(restored.target == sceneCamera.target);
+    CHECK(restored.up == sceneCamera.up);
+    CHECK(restored.projection == sceneCamera.projection);
 }
 
 TEST_CASE("Workspace explicit conversion routes hole edits and preserves saved source across reopen",
@@ -191,7 +215,7 @@ TEST_CASE("Workspace explicit conversion routes hole edits and preserves saved s
     Project project;
     const auto legacy = project.Host()->View();
     project.Send(TerrainToolAction::ConvertSource);
-    REQUIRE_FALSE(project.controller->ViewModel().terrainDocumentError.has_value());
+    REQUIRE_FALSE(project.controller->ViewModel().Terrain().terrainDocumentError.has_value());
     REQUIRE(project.Host()->View().containerSource);
     CHECK(project.Host()->View().fence.session != legacy.fence.session);
     auto sendHole = [&](TerrainToolMode mode, TerrainPaintMode paintMode) {
@@ -210,7 +234,7 @@ TEST_CASE("Workspace explicit conversion routes hole edits and preserves saved s
         project.controller->ProcessCommand(command);
     };
     sendHole(TerrainToolMode::CarveHole, TerrainPaintMode::CarveHole);
-    REQUIRE_FALSE(project.controller->ViewModel().terrainDocumentError.has_value());
+    REQUIRE_FALSE(project.controller->ViewModel().Terrain().terrainDocumentError.has_value());
     REQUIRE(project.Host()->BorrowSource()->holes[40] == 1);
     const auto carved = project.Host()->BorrowSource()->holes;
     project.Send(TerrainToolAction::Undo);
@@ -218,17 +242,17 @@ TEST_CASE("Workspace explicit conversion routes hole edits and preserves saved s
     project.Send(TerrainToolAction::Redo);
     REQUIRE(project.Host()->BorrowSource()->holes == carved);
     project.Send(TerrainToolAction::Save);
-    REQUIRE_FALSE(project.controller->ViewModel().terrainDocumentError.has_value());
+    REQUIRE_FALSE(project.controller->ViewModel().Terrain().terrainDocumentError.has_value());
     CHECK_FALSE(project.Host()->View().dirty);
     project.Send(TerrainToolAction::Close);
-    REQUIRE(project.controller->ViewModel().terrainDocuments.empty());
+    REQUIRE(project.controller->ViewModel().Terrain().terrainDocuments.empty());
     project.Open();
     REQUIRE(project.Host()->BorrowSource()->holes == carved);
     sendHole(TerrainToolMode::RestoreHole, TerrainPaintMode::RestoreHole);
-    REQUIRE_FALSE(project.controller->ViewModel().terrainDocumentError.has_value());
+    REQUIRE_FALSE(project.controller->ViewModel().Terrain().terrainDocumentError.has_value());
     CHECK(project.Host()->BorrowSource()->holes[40] == 0);
     project.Send(TerrainToolAction::Stroke, TerrainSculptMode::Raise, legacy);
-    REQUIRE(project.controller->ViewModel().terrainDocumentError.has_value());
+    REQUIRE(project.controller->ViewModel().Terrain().terrainDocumentError.has_value());
     CHECK(project.Host()->BorrowSource()->holes[40] == 0);
 }
 
@@ -236,9 +260,9 @@ TEST_CASE("Workspace actual foliage palette paints selects erases and reopens ex
           "[terrain][workspace][foliage-tools]") {
     Project project;
     project.Send(TerrainToolAction::ConvertSource);
-    REQUIRE_FALSE(project.controller->ViewModel().terrainDocumentError.has_value());
+    REQUIRE_FALSE(project.controller->ViewModel().Terrain().terrainDocumentError.has_value());
     PublishFoliageType(project);
-    const auto state = project.controller->ViewModel().terrainToolSelection;
+    const auto state = project.controller->ViewModel().Terrain().terrainToolSelection;
     REQUIRE(state);
     REQUIRE(state->palette.Items().size() == 1);
     auto choose = std::make_shared<TerrainToolCommand>();
@@ -249,7 +273,7 @@ TEST_CASE("Workspace actual foliage palette paints selects erases and reopens ex
     command.command = EditorWorkspaceViewCommand::TerrainTool;
     command.terrainTool = std::move(choose);
     project.controller->ProcessCommand(command);
-    REQUIRE_FALSE(project.controller->ViewModel().terrainDocumentError.has_value());
+    REQUIRE_FALSE(project.controller->ViewModel().Terrain().terrainDocumentError.has_value());
     SendFoliage(project, TerrainToolMode::FoliagePaint);
     const auto placements = project.Host()->BorrowDocument()->Placements();
     REQUIRE(placements.size() == 5);
@@ -258,20 +282,20 @@ TEST_CASE("Workspace actual foliage palette paints selects erases and reopens ex
     CHECK(project.Host()->BorrowDocument()->Placements() == placements);
     CHECK(project.Host()->View().fence.expectedRevision == revision);
     SendFoliage(project, TerrainToolMode::FoliageSelect);
-    CHECK(project.controller->ViewModel().terrainToolSelection->selection.Ids().size() == 5);
+    CHECK(project.controller->ViewModel().Terrain().terrainToolSelection->selection.Ids().size() == 5);
     CHECK(project.Host()->View().fence.expectedRevision == revision);
     SendFoliage(project, TerrainToolMode::FoliageErase);
     REQUIRE(project.Host()->BorrowDocument()->Placements().empty());
     project.Send(TerrainToolAction::Undo);
     REQUIRE(project.Host()->BorrowDocument()->Placements() == placements);
     project.Send(TerrainToolAction::Save);
-    REQUIRE_FALSE(project.controller->ViewModel().terrainDocumentError.has_value());
+    REQUIRE_FALSE(project.controller->ViewModel().Terrain().terrainDocumentError.has_value());
     project.Send(TerrainToolAction::Close);
-    REQUIRE(project.controller->ViewModel().terrainDocuments.empty());
+    REQUIRE(project.controller->ViewModel().Terrain().terrainDocuments.empty());
     CHECK(state->selection.Ids().empty());
     project.Open();
     CHECK(project.Host()->BorrowDocument()->Placements() == placements);
-    CHECK(project.controller->ViewModel().terrainToolSelection->selection.Ids().empty());
+    CHECK(project.controller->ViewModel().Terrain().terrainToolSelection->selection.Ids().empty());
 }
 
 TEST_CASE("Workspace resource creation publishes actual definitions and fences late document replacement",
@@ -309,7 +333,7 @@ TEST_CASE("Workspace resource creation publishes actual definitions and fences l
     REQUIRE(typeRecord);
     CHECK(typeRecord->type.Value() == "core.foliage.type");
     CHECK(typeRecord->sourcePath.String() == type.destination.String());
-    const auto state = project.controller->ViewModel().terrainToolSelection;
+    const auto state = project.controller->ViewModel().Terrain().terrainToolSelection;
     REQUIRE(state->palette.Active());
     CHECK(state->palette.Active()->source.asset == definition.Value()->asset);
     const auto actualFactory = project.assetFactory;
@@ -323,8 +347,8 @@ TEST_CASE("Workspace resource creation publishes actual definitions and fences l
     REQUIRE(late.HasValue());
     REQUIRE(late.Value()->publication.registryPublished);
     REQUIRE(late.Value()->failure);
-    CHECK(project.controller->ViewModel().terrainAssetCreationOutcome == late.Value());
-    CHECK(project.controller->ViewModel().terrainDocuments.empty());
+    CHECK(project.controller->ViewModel().Terrain().terrainAssetCreationOutcome == late.Value());
+    CHECK(project.controller->ViewModel().Terrain().terrainDocuments.empty());
     CHECK(project.registry.Snapshot().Find(late.Value()->asset));
 }
 

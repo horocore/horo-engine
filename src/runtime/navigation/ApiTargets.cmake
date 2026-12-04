@@ -1,3 +1,5 @@
+include("${CMAKE_CURRENT_LIST_DIR}/AuthoringTargets.cmake")
+
 add_library(HoroNavigationApi STATIC
         ${CMAKE_CURRENT_LIST_DIR}/api/NavMeshData.cpp
         ${CMAKE_CURRENT_LIST_DIR}/api/NavigationBakeFingerprint.cpp

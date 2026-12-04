@@ -1,0 +1,5 @@
+add_library(HoroProjectPhysicsCapture STATIC application/assets/ProjectPhysicsCapture.cpp)
+add_library(HoroEngine::ProjectPhysicsCapture ALIAS HoroProjectPhysicsCapture)
+target_compile_features(HoroProjectPhysicsCapture PUBLIC cxx_std_20)
+target_link_libraries(HoroProjectPhysicsCapture PUBLIC
+    HoroEngine::AssetCatalog HoroEngine::PhysicsModel HoroEngine::PhysicsAuthoring HoroEngine::SceneTriggerBinding)

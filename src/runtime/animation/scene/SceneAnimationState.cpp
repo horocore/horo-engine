@@ -1,5 +1,7 @@
 #include "SceneAnimationState.h"
 
+#include "Horo/Runtime/Scene/RuntimeSceneDefinition.h"
+
 #include <algorithm>
 #include <exception>
 #include <limits>

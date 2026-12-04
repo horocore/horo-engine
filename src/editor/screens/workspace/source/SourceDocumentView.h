@@ -8,8 +8,7 @@
 #include "Horo/Editor/SourceEditingTypes.h"
 #include "Horo/Editor/SourceSaveRequest.h"
 #include "Horo/Foundation/Result.h"
-#include "SourceCodeActionIntent.h"
-#include "SourceLanguageIntents.h"
+#include "SourceLanguageAction.h"
 #include "editor/source_editor/SourceSyntax.h"
 
 #include <memory>
@@ -59,9 +58,7 @@ namespace Horo::Editor {
     };
 
     /** @brief At most one typed action emitted by the source surface. */
-    using SourceDocumentViewAction =
-        std::variant<std::monostate, SourceSaveRequest, SourceEditingCommand, SourceLanguageIntent, SourceCompletionIntent,
-                     SourceReferenceIntent, SourceSymbolIntent, SourceCodeActionIntent>;
+    using SourceDocumentViewAction = std::variant<std::monostate, SourceSaveRequest, SourceEditingCommand, SourceLanguageAction>;
 
     /** @brief A selected action and the input capture of the presented editor and tools. */
     struct SourceDocumentViewOutput final {

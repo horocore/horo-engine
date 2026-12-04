@@ -1,4 +1,5 @@
 #include "Horo/Runtime/Scene/AudioSceneExtraction.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 
 #include "AllocationProbe.h"
 

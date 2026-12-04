@@ -17,11 +17,24 @@ Scene activation, save, physics sight and navigation adapters link to the core
 from separate integration targets. The `ai-core` build profile configures the
 portable targets, their tests and their public-header consumers.
 
-`HoroEngine::NavigationAuthoringModel` owns authored profiles, areas, source
-geometry, and the navigation definition codec. Scene validation and the Editor
-navigation document use this target independently of NavMesh data, bake inputs,
-and tile codecs. `HoroEngine::NavigationApi` exposes the authoring headers and
-symbols to existing SDK consumers.
+`HoroEngine::AISceneModel` exposes the inert Scene budgets through
+`AITaskSchedulerSettings.h` and `QueryResultCacheLimits.h`. Editor Play
+inspection and other settings readers can use those values with only the Scene
+model. Existing scheduler and query schema headers still expose the same types.
+Scheduler policy validation and query execution remain in the AI implementation
+and its integration targets.
+
+`HoroEngine::NavigationSceneModel` owns identities, errors, authored profiles,
+areas, links and source geometry. Scene validation and Scene source use this
+model independently of Navigation definition files and the runtime provider.
+`HoroEngine::NavigationAuthoringModel` owns definition validation, authored
+record codecs and bake limits. It re-exports the Scene model for existing
+authoring callers. The Editor navigation document links this full authoring
+target. `HoroEngine::NavigationApi` continues to expose both sets of headers
+and symbols to existing SDK consumers.
+
+Run the portable value and validation tests with
+`python3 scripts/dev.py test --module navigation-scene-model`.
 
 The `navigation-runtime` build profile exercises authored data, neutral
 NavMesh codecs, bake jobs, agent coordination, crowd management, and
@@ -32,6 +45,7 @@ The arrows show compile/link dependencies. Runtime dispatch uses injected interf
 
 ```text
 NavigationRuntime -------> NavigationApi -------> NavigationAuthoringModel
+NavigationAuthoringModel -> NavigationSceneModel <- SceneAuthoring
 NavigationRuntime -------> NavigationBakeJobs --> NavigationApi
 NavigationRecastDetour ---> NavigationApi
 NavigationNull ----------> NavigationApi
@@ -45,9 +59,10 @@ NavigationRuntime never links or includes a concrete provider.
 
 | Target | Direct Horo dependencies | Private vendor dependency | Public-header owner |
 |---|---|---|---|
-| `HoroEngine::NavigationAuthoringModel` | `Foundation` | None | Authored areas, profiles, geometry, and definition codec |
+| `HoroEngine::NavigationSceneModel` | `Foundation` | None | Identities, diagnostics, authored areas, profiles, links and source geometry |
+| `HoroEngine::NavigationAuthoringModel` | `Foundation`, `NavigationSceneModel` | None | Authored definition, record codecs, settings errors and bake limits |
 | `HoroEngine::NavigationApi` | `Foundation`, `NavigationAuthoringModel` | None | Neutral types, requests, handles, provider interfaces |
-| `HoroEngine::NavigationBakeJobs` | `Foundation`, `NavigationApi` (private) | None | `NavigationBakeJobs.h` |
+| `HoroEngine::NavigationBakeJobs` | `Foundation`, `NavigationAuthoringModel`, `NavigationApi` (private) | None | `NavigationBakeJobs.h` |
 | `HoroEngine::NavigationRuntime` | `NavigationApi`, `NavigationBakeJobs` | None | `NavigationCoordinator.h`, `NavigationDynamicRegistry.h` |
 | `HoroEngine::NavigationRecastDetour` | `NavigationApi` | Selected Recast/Detour components only | Horo-only `Backends/RecastDetourProvider.h` factory/descriptor |
 | `HoroEngine::NavigationNull` | `NavigationApi`, `Foundation` | None | Horo-only `Backends/NullProvider.h` factory/descriptor |
@@ -57,6 +72,15 @@ CMake target. These dependencies provide `WorldCoordinate64`, `Vec3`, `Aabb`, an
 `Quaternion`; navigation does not invent another math library. Asset, world-streaming,
 and scene adapters are composed by the host; they do not add reverse dependencies
 from these navigation targets to application, Gameplay, Rendering, or GUI.
+
+The application-level `HoroEngine::NavigationBakeContracts` exposes commands,
+status and immutable publication values to clients. Import
+`NavigationBakeCommandTypes.h` to submit or observe a command and
+`NavigationBakePublication.h` to inspect its retained output. The bake service
+and automation keep their existing public headers, which re-export the values
+they use. The tracked cook-generation value is now owned by
+`HoroEngine::AssetCookResultTypes`. `HoroEngine::AssetCore` re-exports it for
+cook callers.
 
 ### Default Provider And Module Profile
 

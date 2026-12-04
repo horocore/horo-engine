@@ -83,7 +83,9 @@ authority.
 
 ## Ownership
 
-`HoroEngine::PhysicsAuthoring` owns portable pose validation, analytic shape
+`HoroEngine::PhysicsDiagnostics` owns the shared error codes used by both the
+Scene component model and the simulation-facing Physics descriptors.
+`HoroEngine::PhysicsAuthoring` re-exports these diagnostics and owns portable pose validation, analytic shape
 resolution, material encoding and decoding, and Physics errors. It links
 Foundation and Assets. The Physics model and simulation targets expose the
 same headers to existing consumers through their public dependencies. Native
@@ -137,6 +139,13 @@ Runtime/filter activation generations stay in the operation capture and never
 enter cooked content. Workers reject changed captures even under unchanged source
 revisions. Cook/cache/cell reconstruction preserves proof in canonical object order
 and rejects duplicates or conflicting semantic authorities before publication.
+
+`HoroEngine::ProjectPhysicsCapture` validates that proof through the portable
+Physics model and Scene trigger binding contracts. Its public header exposes
+the simulation binding value and trigger evidence. The offline trigger cook
+host uses that capture alongside the Prefab cook service. Run
+`python scripts/dev.py test --module project-physics-capture --suite HoroProjectPhysicsCaptureBoundaryConsumer`
+to verify the capture independently of the solver, Scene conversion and Save.
 
 The Physics scene participant verifies this evidence against the installed Project
 schema and resolved immutable material payload before native world allocation.

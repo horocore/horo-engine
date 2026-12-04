@@ -5,7 +5,8 @@
  */
 #include "PhysicsInspectorDraft.h"
 #include "Horo/Editor/PhysicsInspectorTypes.h"
-#include "editor/core/workspace/PhysicsInspectorRequest.h"
+#include "Horo/Editor/SceneTransactionContext.h"
+#include "editor/core/workspace/PhysicsInspectorCommand.h"
 
 namespace Horo::Editor {
     struct SceneObject;
@@ -19,7 +20,7 @@ namespace Horo::Editor {
         /** @brief Restore the captured authored baseline, retaining no previous invalid text. */
         void Cancel();
         /** @brief Assemble a detached request after text validation; publishes no state. */
-        [[nodiscard]] Result<PhysicsInspectorRequest> Request() const;
+        [[nodiscard]] Result<PhysicsInspectorCommand> Request() const;
         /** @brief Stage a complete body/box producer set with explicit unresolved project references. */
         void AddBody();
         /** @brief Stage a collider or trigger with a valid local body; project bindings must be supplied before Apply.

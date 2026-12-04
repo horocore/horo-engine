@@ -33,6 +33,7 @@ class LinuxProductionOwner:
 class LinuxFocusSelection:
     build_targets: list[str]
     executables: dict[str, LinuxExecutable]
+    requires_product_qualification: bool
 
 
 def read_contracts(path: Path) -> dict[str, set[str]]:
@@ -136,21 +137,20 @@ def build_inputs(report: dict[str, Any]) -> list[str]:
     return [path for path in report["files"] if path not in documentation]
 
 
-def linux_focus_selection(report: dict[str, Any], contracts: dict[str, str],
-                          production: dict[str, LinuxProductionOwner]) -> LinuxFocusSelection | None:
-    if (report.get("within_targets") != list(LINUX_DEBUG_BOUNDARY) or not has_focused_evidence(report, "all")
-            or report["loadable_library_consumers"] != []):
+def registered_linux_selection(reach: dict[str, Any], files: list[str], contracts: dict[str, str],
+                               production: dict[str, LinuxProductionOwner]) -> LinuxFocusSelection | None:
+    if reach["loadable_library_consumers"] != []:
         return None
     owners: set[str] = set()
     executables: dict[str, LinuxExecutable] = {}
-    for path in build_inputs(report):
+    for path in files:
         if suite := contracts.get(path):
             owner, consumers = suite, {suite: LinuxExecutable(f"tests/{suite}", run_tests=True)}
         elif contract := production.get(path):
             owner, consumers = contract.target, contract.executables
         else:
             return None
-        if report["owners"].get(path) != [owner]:
+        if reach["owners"].get(path) != [owner]:
             return None
         owners.add(owner)
         for target, executable in consumers.items():
@@ -158,17 +158,42 @@ def linux_focus_selection(report: dict[str, Any], contracts: dict[str, str],
                 return None
     selected = sorted(owners.union(executables))
     artifacts = sorted(executable.artifact for executable in executables.values())
-    if (selected and len(set(artifacts)) == len(artifacts) and report["build_targets"] == selected
-            and report["executable_consumers"] == sorted(executables) and report["executable_artifacts"] == artifacts):
-        return LinuxFocusSelection(selected, executables)
+    if (selected and len(set(artifacts)) == len(artifacts)
+            and reach["executable_consumers"] == sorted(executables) and reach["executable_artifacts"] == artifacts):
+        return LinuxFocusSelection(selected, executables, any(path in production for path in files))
     return None
 
 
-def read_linux_focus_selection(report: dict[str, Any], registrations: Path) -> LinuxFocusSelection | None:
+def linux_focus_selection(report: dict[str, Any], contracts: dict[str, str],
+                          production: dict[str, LinuxProductionOwner]) -> LinuxFocusSelection | None:
+    if report.get("within_targets") != list(LINUX_DEBUG_BOUNDARY) or not has_focused_evidence(report, "all"):
+        return None
+    selection = registered_linux_selection(report, build_inputs(report), contracts, production)
+    if selection and selection.build_targets == report["build_targets"]:
+        return selection
+    return None
+
+
+def linux_header_candidate_selection(report: dict[str, Any], contracts: dict[str, str],
+                                     production: dict[str, LinuxProductionOwner]) -> LinuxFocusSelection | None:
+    if (report["targets"] != list(LINUX_DEBUG_BOUNDARY) or report["compiler_profile_matches"] is not True
+            or not 0 < len(report["observed_compile_candidates"]) < report["compiler_output_count"]):
+        return None
+    reach = report["header_candidate_reach"]
+    if reach["unmapped_compile_outputs"]:
+        return None
+    return registered_linux_selection(reach, sorted(reach["sources"]), contracts, production)
+
+
+def read_linux_registrations(registrations: Path) -> tuple[dict[str, str], dict[str, LinuxProductionOwner]]:
     contracts = read_linux_contracts(registrations)
     registry = registrations.with_name(LINUX_PRODUCTION_REGISTRY)
     production = read_linux_production_contracts(registry) if registry.is_file() else {}
-    return linux_focus_selection(report, contracts, production)
+    return contracts, production
+
+
+def read_linux_focus_selection(report: dict[str, Any], registrations: Path) -> LinuxFocusSelection | None:
+    return linux_focus_selection(report, *read_linux_registrations(registrations))
 
 
 def main() -> int:
@@ -176,16 +201,26 @@ def main() -> int:
     parser.add_argument("report", type=Path)
     parser.add_argument("registrations", type=Path)
     parser.add_argument("--reference-target")
-    parser.add_argument("--linux", action="store_true", help="admit audited Linux test and production translation units")
+    linux = parser.add_mutually_exclusive_group()
+    linux.add_argument("--linux", action="store_true", help="admit audited Linux test and production translation units")
+    linux.add_argument("--linux-header-audit", action="store_true", help="report registered reach of observed header candidates")
     args = parser.parse_args()
-    if args.linux and args.reference_target:
+    if (args.linux or args.linux_header_audit) and args.reference_target:
         parser.error("--linux selects the Linux Debug preset graph")
-    if not args.linux and not args.reference_target:
+    if not (args.linux or args.linux_header_audit or args.reference_target):
         parser.error("provide --reference-target for Windows registrations")
 
     try:
         report = json.loads(args.report.read_text(encoding="utf-8"))
+        if args.linux_header_audit:
+            proposal = linux_header_candidate_selection(report, *read_linux_registrations(args.registrations))
+            if proposal:
+                print(f"Registered Linux Debug header candidates reach {', '.join(proposal.build_targets)}.")
+            else:
+                print("Observed header candidates have no closed Linux Debug focus registration.")
+            return 0
         files = build_inputs(report)
+        linux_selection = None
         if args.linux:
             linux_selection = read_linux_focus_selection(report, args.registrations)
             targets = linux_selection.build_targets if linux_selection else []
@@ -203,13 +238,16 @@ def main() -> int:
         else:
             print(f"Focused scope could not be confirmed for {len(report['reasons'])} inputs.")
         selection = ", ".join(targets) if targets else "complete preset"
-        if args.linux and targets:
+        if linux_selection and linux_selection.requires_product_qualification:
             print(f"\nDebug selection is {selection}, plus the fixed Linux qualification targets.")
         else:
             print(f"\nDebug selection is {selection}.")
         if targets and (output_path := os.environ.get("GITHUB_OUTPUT")):
             with Path(output_path).open("a", encoding="utf-8") as output:
                 print("focused=true", file=output)
+                if linux_selection:
+                    value = "true" if linux_selection.requires_product_qualification else "false"
+                    print(f"product_qualification={value}", file=output)
     except (OSError, ValueError, TypeError, KeyError) as error:
         print(f"The complete Debug preset will run because the focus evidence is unavailable ({error}).")
         return 1

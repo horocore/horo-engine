@@ -14,7 +14,7 @@ horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/${_horo_game_panel_header
 target_include_directories(HoroEditorGamePanelPresentationInternal PUBLIC "$<BUILD_INTERFACE:${_horo_game_panel_headers}>")
 
 horo_verify_isolated_links(HoroEditorGamePanelPresentationInternal
-    HoroEditorGameViewportPresentationInternal HoroEditorGameInspectionInternal
+    HoroEditorGameViewportPresentationInternal HoroEditorGameInspectionInternal HoroEditorPlayStateInternal
     HoroAIInspectionTypes HoroAI HoroAISceneModel HoroSceneIdentity HoroFoundation HoroAssetIdentity
     HoroEditorLocalization HoroEditorDesignSystem HoroEditorUiLayout HoroEditorTheme HoroEditorIcons
     HoroEditorControlMetadataInternal HoroEditorGuiLiveApi HoroUiAccessibilityTypes

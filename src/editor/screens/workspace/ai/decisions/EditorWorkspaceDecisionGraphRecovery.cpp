@@ -14,7 +14,9 @@
 #include "Horo/Foundation/Logging/Logger.h"
 #include "Horo/Foundation/PathUtils.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/ai/blackboard/EditorWorkspaceBlackboardState.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/ai/WorkspaceAiPresentation.h"
 #include "graph/DecisionGraphCanvasModel.h"
 #include "graph/DecisionGraphLayout.h"
 #include "graph/DecisionGraphLayoutStorage.h"
@@ -244,7 +246,7 @@ namespace Horo::Editor {
         }
         if (AcknowledgeEnvironmentQueryRecovery(work.instance, work.revision, work.acceptedCheckpoint))
             return;
-        if (const auto blackboard = m_blackboardRecovery.find(work.instance); blackboard != m_blackboardRecovery.end())
+        if (const auto blackboard = m_blackboardAuthoring->recovery.find(work.instance); blackboard != m_blackboardAuthoring->recovery.end())
             acknowledge(blackboard->second);
     }
 
@@ -269,13 +271,13 @@ namespace Horo::Editor {
         }
         if (due && m_aiRecoveryQueue.empty()) {
             m_aiRecoverySeconds = 0;
-            for (const auto &document : m_viewModel->decisionGraphDocuments)
+            for (const auto &document : m_viewModel->Ai().decisionGraphDocuments)
                 if (document.dirty)
                     m_aiRecoveryQueue.push_back(document.identity.instance);
-            for (const auto &document : m_viewModel->environmentQueryDocuments)
+            for (const auto &document : m_viewModel->Ai().environmentQueryDocuments)
                 if (document.dirty)
                     m_aiRecoveryQueue.push_back(document.identity.instance);
-            for (const auto &document : m_viewModel->blackboardDocuments)
+            for (const auto &document : m_viewModel->Ai().blackboardDocuments)
                 if (document.snapshot.dirty)
                     m_aiRecoveryQueue.push_back(document.snapshot.document.instance);
         }
@@ -286,13 +288,13 @@ namespace Horo::Editor {
     void EditorWorkspaceController::StartQueuedAiDocumentRecovery() {
         const auto instance = m_aiRecoveryQueue.back();
         m_aiRecoveryQueue.pop_back();
-        if (m_blackboardRecovery.contains(instance)) {
+        if (m_blackboardAuthoring->recovery.contains(instance)) {
             CheckpointBlackboard(instance, false);
             return;
         }
         if (TryStartEnvironmentQueryRecovery(instance))
             return;
-        const auto &documents = m_viewModel->decisionGraphDocuments;
+        const auto &documents = m_viewModel->Ai().decisionGraphDocuments;
         const auto document = std::ranges::find_if(documents, [instance](const auto &entry) {
             return entry.identity.instance == instance;
         });
@@ -325,7 +327,7 @@ namespace Horo::Editor {
         if (m_aiAutosaveDiscarded || !m_mutations || !m_durableFiles || !m_workspaceSession.IsValid())
             return;
         auto &drafts = m_decisionAuthoring->drafts;
-        for (auto &document : m_viewModel->decisionGraphDocuments) {
+        for (auto &document : m_viewModel->Ai().decisionGraphDocuments) {
             const auto draft = drafts.find(document.identity.instance);
             if (draft == drafts.end() || HasPendingBlackboardReferenceEdit(document.identity.instance))
                 continue;
@@ -341,7 +343,7 @@ namespace Horo::Editor {
     Result<void> EditorWorkspaceController::DiscardAiDocumentAutosaves() {
         JoinAiDocumentRecovery();
         auto &drafts = m_decisionAuthoring->drafts;
-        for (const auto &document : m_viewModel->decisionGraphDocuments) {
+        for (const auto &document : m_viewModel->Ai().decisionGraphDocuments) {
             const auto draft = drafts.find(document.identity.instance);
             if (draft != drafts.end()) {
                 if (auto cleared = DiscardOwnedDecisionRecovery(document, draft->second); cleared.HasError())
@@ -350,7 +352,7 @@ namespace Horo::Editor {
         }
         if (auto cleared = DiscardEnvironmentQueryAutosaves(); cleared.HasError())
             return cleared;
-        for (const auto &document : m_viewModel->blackboardDocuments) {
+        for (const auto &document : m_viewModel->Ai().blackboardDocuments) {
             if (const auto cleared = ClearBlackboardRecovery(document.snapshot); cleared.HasError())
                 return cleared;
         }
@@ -398,7 +400,7 @@ namespace Horo::Editor {
             return;
         if (m_viewModel->ActiveDocument() != fence.instance)
             return;
-        auto &documents = m_viewModel->decisionGraphDocuments;
+        auto &documents = m_viewModel->Ai().decisionGraphDocuments;
         const auto document = std::ranges::find_if(documents, [fence](const auto &entry) {
             return entry.identity.instance == fence.instance && entry.revision == fence.revision;
         });

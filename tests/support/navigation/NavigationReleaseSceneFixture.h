@@ -3,6 +3,7 @@
 #include "Horo/Application/NavigationContentIntegration.h"
 #include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Navigation/NavigationAssetSceneActivation.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>

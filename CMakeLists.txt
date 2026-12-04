@@ -136,7 +136,9 @@ set(HORO_GAMEPLAY_SDK_PACKAGE_DIR "${CMAKE_BINARY_DIR}/sdk/gameplay" CACHE INTER
 file(MAKE_DIRECTORY "${HORO_GAMEPLAY_SDK_PACKAGE_DIR}")
 set_target_properties(HoroSecurityEnvelope PROPERTIES EXPORT_NAME SecurityEnvelope)
 set_target_properties(HoroNetworkApi PROPERTIES EXPORT_NAME NetworkApi POSITION_INDEPENDENT_CODE ON)
+set_target_properties(HoroNetworkProjectPolicy PROPERTIES EXPORT_NAME NetworkProjectPolicy POSITION_INDEPENDENT_CODE ON)
 set_target_properties(HoroSaveApi PROPERTIES EXPORT_NAME SaveApi POSITION_INDEPENDENT_CODE ON)
+set_target_properties(HoroSaveSceneContracts PROPERTIES POSITION_INDEPENDENT_CODE ON)
 set_target_properties(HoroGameplaySceneContracts PROPERTIES EXPORT_NAME GameplaySceneContracts POSITION_INDEPENDENT_CODE ON)
 set_target_properties(HoroGameplayApi PROPERTIES EXPORT_NAME GameplayApi POSITION_INDEPENDENT_CODE ON)
 set_target_properties(HoroGameplayBuildFingerprint PROPERTIES EXPORT_NAME GameplayBuildFingerprint POSITION_INDEPENDENT_CODE ON)
@@ -144,7 +146,8 @@ set_target_properties(HoroAI PROPERTIES EXPORT_NAME AI POSITION_INDEPENDENT_CODE
 set_target_properties(HoroVisualAccessibility PROPERTIES EXPORT_NAME VisualAccessibility POSITION_INDEPENDENT_CODE ON)
 set_target_properties(HoroCaptionTransport PROPERTIES EXPORT_NAME CaptionTransport)
 set_target_properties(HoroGameplayAccessibility PROPERTIES EXPORT_NAME GameplayAccessibility POSITION_INDEPENDENT_CODE ON)
-export(TARGETS HoroFoundation HoroFoundationCore HoroSecurityEnvelope HoroNetworkApi HoroNetworkPreviewPreferences HoroSaveApi HoroGameplayApi
+export(TARGETS HoroFoundation HoroFoundationCore HoroSecurityEnvelope HoroNetworkApi HoroNetworkProjectPolicy HoroNetworkPreviewPreferences
+       HoroSaveApi HoroSaveSceneContracts HoroGameplayApi
        HoroGameplayAuthoringModel HoroGameplayTypeIdentity HoroGameplaySceneContracts HoroAI HoroAISceneModel
        HoroVisualAccessibility HoroGameplayAccessibility HoroCaptionTransport HoroGameplayBuildFingerprint
        NAMESPACE HoroEngine::
@@ -153,15 +156,18 @@ export(TARGETS HoroFoundation HoroFoundationCore HoroSecurityEnvelope HoroNetwor
 # opting in exports the reviewed private static-link closure, never repository-wide includes.
 set(HORO_GAMEPLAY_COMMON_SDK_TARGETS HoroSceneIdentity HoroAssetIdentity HoroAssetSourceTypes HoroAssetSourcePublication
     HoroAssetRegistrySnapshot HoroAssetCatalog HoroAssetRuntime
-    HoroAssetCore HoroAssetCookInputs HoroAssets HoroAssetImporterCatalog HoroAssetCookCache HoroAssetPreviewContract
+    HoroAssetCore HoroAssetCookInputs HoroAssetCookResultTypes HoroAssets HoroAssetImporterCatalog HoroAssetImportMetadata
+    HoroAssetCookCache HoroAssetPreviewContract HoroAssetPreviewService HoroAssetImportOperations HoroBuiltinMeshImporters
     HoroRuntimeFrame HoroRuntime HoroSaveCanonicalData HoroSaveCatalog
     HoroThirdPartyUfbx miniz utf8proc nlohmann_json)
 set(HORO_GAMEPLAY_PHYSICS_SDK_TARGETS HoroGameplayPhysicsIntegration HoroGameplayCharacterIntegration
-    HoroPhysics HoroPhysicsCollision HoroPhysicsModel HoroPhysicsAuthoring)
-set(HORO_GAMEPLAY_UI_SDK_TARGETS HoroRuntimeUi HoroRuntimeUiCore HoroUiSceneContracts HoroUiAccessibilityTypes harfbuzz HoroThirdPartyUnicode)
+    HoroPhysics HoroPhysicsCollision HoroPhysicsModel HoroPhysicsAuthoring HoroPhysicsDiagnostics)
+set(HORO_GAMEPLAY_UI_SDK_TARGETS
+    HoroRuntimeUi HoroRuntimeUiCore HoroUiPaintResources HoroUiGlyphResources HoroUiSceneContracts HoroUiAccessibilityTypes
+    harfbuzz HoroThirdPartyUnicode)
 set(HORO_GAMEPLAY_VFX_SDK_TARGETS
-    HoroGameplayVfxIntegration HoroVfxApi HoroVfxSimulationData HoroVfxFrameContracts
-    HoroRenderApi HoroRenderSurface HoroRenderLightTypes HoroRenderSceneData HoroShaderContracts HoroRenderGraphData
+    HoroGameplayVfxIntegration HoroVfxApi HoroVfxSceneContracts HoroVfxSimulationData HoroVfxFrameContracts
+    HoroRenderApi HoroRenderSurface HoroRenderResourceIdentity HoroRenderLightTypes HoroRenderSceneData HoroShaderContracts HoroRenderGraphData
     HoroRenderMaterialData HoroVfxRenderData HoroMeshData)
 set_target_properties(HoroRuntimeUi PROPERTIES EXPORT_NAME RuntimeUi)
 set_target_properties(HoroRuntimeUiCore PROPERTIES EXPORT_NAME RuntimeUiCore)
@@ -184,6 +190,7 @@ set_target_properties(HoroRuntimeConsole PROPERTIES EXPORT_NAME RuntimeConsole P
 set_target_properties(HoroGameplayVfxIntegration PROPERTIES EXPORT_NAME GameplayVfxIntegration)
 set_target_properties(HoroVfxApi PROPERTIES EXPORT_NAME VfxApi)
 set_target_properties(HoroVfxFrameContracts PROPERTIES EXPORT_NAME VfxFrameContracts)
+set_target_properties(HoroVfxSceneContracts PROPERTIES EXPORT_NAME VfxSceneContracts)
 set_target_properties(HoroVfxSimulationData PROPERTIES EXPORT_NAME VfxSimulationData)
 set_target_properties(HoroRenderApi PROPERTIES EXPORT_NAME RenderApi)
 set_target_properties(HoroRenderSurface PROPERTIES EXPORT_NAME RenderSurface)
@@ -201,7 +208,7 @@ endforeach()
 # Native prefab gameplay fixtures link the Scene runtime closure into a module.
 # Keep this host-only link closure independent from the exported Physics SDK.
 foreach(target HoroPrefabRuntime HoroPrefab HoroRuntimeScene HoroRuntimeSceneService HoroRuntimeSceneCore HoroSceneModel HoroPrimitiveMesh HoroSceneAuthoring HoroAnimationApi
-        HoroGameplayAiIntegration HoroAISceneIntegration
+        HoroAnimationSceneModel HoroGameplayAiIntegration HoroAISceneIntegration
         HoroRuntimeUi HoroAudioApi HoroAudioSceneModel HoroVfxApi HoroAI HoroNavigationApi HoroRenderApi harfbuzz)
     get_target_property(target_type ${target} TYPE)
     if(target_type STREQUAL "STATIC_LIBRARY")
@@ -215,7 +222,7 @@ export(TARGETS ${HORO_GAMEPLAY_UI_SDK_TARGETS}
        NAMESPACE HoroEngine::
        FILE "${HORO_GAMEPLAY_SDK_PACKAGE_DIR}/HoroEngineGameplayRuntimeUiTargets.cmake")
 set_target_properties(HoroGameplayAnimationApi PROPERTIES EXPORT_NAME GameplayAnimationApi)
-export(TARGETS HoroAnimationApi HoroGameplayAnimationApi
+export(TARGETS HoroAnimationSceneModel HoroAnimationApi HoroGameplayAnimationApi
        NAMESPACE HoroEngine::
        FILE "${HORO_GAMEPLAY_SDK_PACKAGE_DIR}/HoroEngineGameplayAnimationTargets.cmake")
 export(TARGETS HoroRuntimeConsole
@@ -231,7 +238,8 @@ set_target_properties(HoroNavigationApi PROPERTIES EXPORT_NAME NavigationApi)
 set_target_properties(HoroNavigationBakeJobs PROPERTIES EXPORT_NAME NavigationBakeJobs)
 set_target_properties(HoroNavigationRuntime PROPERTIES EXPORT_NAME NavigationRuntime)
 set_target_properties(HoroGameplayNavigationIntegration PROPERTIES EXPORT_NAME GameplayNavigationIntegration)
-export(TARGETS HoroNavigationAuthoringModel HoroNavigationApi HoroNavigationBakeJobs HoroNavigationRuntime HoroGameplayNavigationIntegration
+export(TARGETS HoroNavigationSceneModel HoroNavigationAuthoringModel HoroNavigationApi HoroNavigationBakeJobs HoroNavigationRuntime
+               HoroGameplayNavigationIntegration
        NAMESPACE HoroEngine::
        FILE "${HORO_GAMEPLAY_SDK_PACKAGE_DIR}/HoroEngineGameplayNavigationTargets.cmake")
 # VFX is an explicit neutral SDK component; Scene/cinematic host services stay private.
@@ -286,15 +294,103 @@ if(TARGET HoroEditorGlobalDockChromeInternal)
 endif()
 include(HoroEditorSceneDocumentBoundary)
 horo_configure_editor_core_build()
+horo_verify_editor_prefab_authoring_boundaries()
+horo_verify_editor_play_host_boundary()
 horo_verify_editor_render_extraction_boundary()
 
-foreach(root HoroRuntimeUiCore HoroUiCanvasSourceHostInternal HoroUiInspectorInternal HoroUiStyleWorkspaceApplication)
+horo_verify_isolated_links(HoroProjectCompatibility HoroProjectVersion HoroFoundation nlohmann_json)
+horo_verify_isolated_links(HoroNetworkProjectPolicy HoroNetworkPreviewPreferences HoroFoundation)
+horo_verify_isolated_links(HoroPlatformAccessibility HoroFoundation)
+foreach(root HoroEditorProjectMetadataInternal HoroEditorRecentProjects HoroEditorWelcome HoroProjectSettings
+        HoroPlatformServicesAuthoring HoroProjectMigrationCore HoroProjectMigrations HoroEditorProjectOpen HoroEditorProjectCreation
+        HoroNavigationBakeAutomation HoroDecisionCookHost)
+    horo_collect_linked_targets(project_dependencies "${root}")
+    foreach(target HoroApplication HoroReleaseBuild HoroReleaseVerification HoroSecurity mbedcrypto)
+        if(target IN_LIST project_dependencies)
+            message(FATAL_ERROR "${root} reaches ${target}. Use the project's compatibility or migration target.")
+        endif()
+    endforeach()
+endforeach()
+
+foreach(root HoroProjectMigrations HoroEditorProjectOpen HoroNavigationBakeService HoroNavigationBakeAutomation
+        HoroWorldCookIntegration HoroWorldBakeApplication HoroUiStyleWorkspaceApplication
+        HoroAudioCook HoroAnimationAssetCook HoroDecisionCookHost HoroUiTemplateHost HoroPrefabCookHost
+        HoroProjectPhysicsCapture HoroNativePrefabCookHost HoroScenePhysicsHost HoroMountedWorldHostInternal)
+    if(NOT TARGET "${root}")
+        continue()
+    endif()
+    horo_collect_linked_targets(asset_tool_dependencies "${root}")
+    foreach(target HoroAssets HoroAssetImporterCatalog HoroAssetImportOperations HoroBuiltinMeshImporters HoroThirdPartyUfbx)
+        if(target IN_LIST asset_tool_dependencies)
+            message(FATAL_ERROR "${root} reaches ${target}. Link the specific asset catalog or cook target.")
+        endif()
+    endforeach()
+endforeach()
+
+foreach(root HoroAssetImportMetadata HoroAssetImportOperations HoroAssetPreviewService HoroProjectAssetImportApplication
+        HoroEditorContentBrowserModelInternal HoroEditorAssetImportModal
+        HoroEditorTerrainAssetFormatInternal HoroEditorTerrainDocumentHostInternal)
+    if(NOT TARGET "${root}")
+        continue()
+    endif()
+    horo_collect_linked_targets(asset_source_dependencies "${root}")
+    foreach(target HoroAssets HoroAssetCore HoroBuiltinMeshImporters HoroThirdPartyUfbx)
+        if(target IN_LIST asset_source_dependencies)
+            message(FATAL_ERROR "${root} reaches ${target}. Keep source tooling independent of cooking and built-in importers.")
+        endif()
+    endforeach()
+endforeach()
+
+foreach(root HoroTerrainAuthoringApplication HoroBuiltinAssetCookerHostInternal)
+    horo_collect_linked_targets(cook_dependencies "${root}")
+    if(HoroBuiltinMeshImporters IN_LIST cook_dependencies)
+        message(FATAL_ERROR "${root} reaches built-in mesh importers. Link the cook service directly.")
+    endif()
+endforeach()
+
+foreach(root HoroProjectPhysicsCapture HoroPhysicsTriggerVolumeHost)
+    horo_collect_linked_targets(trigger_capture_dependencies "${root}")
+    foreach(target HoroPhysics HoroPhysicsSceneIntegration HoroRuntimeScene HoroRuntime Jolt)
+        if(target IN_LIST trigger_capture_dependencies)
+            message(FATAL_ERROR "${root} reaches ${target}. Compose the physics runtime at the application host.")
+        endif()
+    endforeach()
+endforeach()
+
+foreach(root HoroProjectNetworkSettings HoroProjectMigrations HoroEditorProjectOpen)
+    horo_collect_linked_targets(project_policy_dependencies "${root}")
+    foreach(target HoroProjectSettings HoroProjectAiSettings HoroAI HoroAISceneIntegration HoroNetworkApi HoroNetworkRuntime HoroRuntimeScene)
+        if(target IN_LIST project_policy_dependencies)
+            message(FATAL_ERROR "${root} reaches ${target}. Use the project's network and navigation settings contracts.")
+        endif()
+    endforeach()
+endforeach()
+horo_collect_linked_targets(project_ai_policy_dependencies HoroProjectAiSettings)
+if(HoroNetworkApi IN_LIST project_ai_policy_dependencies OR HoroNetworkProjectPolicy IN_LIST project_ai_policy_dependencies
+        OR HoroNavigationProjectSettings IN_LIST project_ai_policy_dependencies)
+    message(FATAL_ERROR "HoroProjectAiSettings reaches an unrelated project settings contract.")
+endif()
+
+foreach(root HoroRuntimeUiCore HoroUiCanvasSourceHostInternal HoroUiInspectorInternal HoroUiStyleWorkspaceApplication
+        HoroUiTemplateInstances HoroUiAnimationRuntimeIntegration HoroUiAnimationIntegrationInternal
+        HoroRuntimeUiInput HoroGameplayRuntime HoroGameplayModuleHost HoroGameplayLua
+        HoroNpcDialogueScenePresentationInternal HoroNetworkProductHost)
+    if(NOT TARGET "${root}")
+        continue()
+    endif()
     horo_collect_linked_targets(ui_dependencies "${root}")
     foreach(target HoroRuntimeUi HoroThirdPartyUnicode harfbuzz)
         if(target IN_LIST ui_dependencies)
             message(FATAL_ERROR "${root} reaches optional text shaping target ${target}")
         endif()
     endforeach()
+endforeach()
+
+horo_collect_linked_targets(render_ui_dependencies HoroRenderFrontend)
+foreach(target HoroRuntimeUiCore HoroRuntimeUi HoroThirdPartyUnicode)
+    if(target IN_LIST render_ui_dependencies)
+        message(FATAL_ERROR "RenderFrontend reaches UI authoring or text producer target ${target}. Use the paint or glyph resource target.")
+    endif()
 endforeach()
 
 if(TARGET HoroGui)
@@ -358,12 +454,12 @@ foreach(target HoroRuntimeSceneCore HoroAudioSceneExtraction HoroCameraRuntime H
     endif()
 endforeach()
 
-foreach(target HoroRuntimeSceneDefinition HoroPrefabComponentProjection HoroPrefabSceneExpansion
+foreach(target HoroSceneSource HoroRuntimeSceneDefinition HoroPrefabComponentProjection HoroPrefabSceneExpansion
         HoroSceneRuntimeConversion HoroSceneCook HoroEditorNavigationInspectorSessionInternal)
     if(TARGET "${target}")
         horo_collect_linked_targets(scene_definition_dependencies "${target}")
         foreach(runtime_target HoroRuntimeSceneCore HoroRuntimeSceneService HoroRuntimeScene HoroRuntime HoroRuntimeFrame
-                HoroSaveCanonicalData HoroRenderSurface)
+                HoroSaveCanonicalData HoroRenderSurface HoroAnimationApi)
             if(runtime_target IN_LIST scene_definition_dependencies)
                 message(FATAL_ERROR "${target} reaches ${runtime_target}. Link Scene definition and authoring targets.")
             endif()
@@ -383,6 +479,16 @@ foreach(target HoroVfxApi HoroRuntimeSceneService HoroRuntimeScene)
     if(HoroRenderApi IN_LIST scene_render_dependencies)
         message(FATAL_ERROR "${target} reaches native backend contracts. Link the VFX scene data contract.")
     endif()
+endforeach()
+
+foreach(target HoroRuntimeSceneCore HoroRuntimeSceneService)
+    horo_collect_linked_targets(scene_dependencies "${target}")
+    foreach(implementation HoroAnimationApi HoroNavigationAuthoringModel HoroPhysicsAuthoring HoroSaveApi HoroSaveCanonicalData
+            HoroVfxApi HoroVfxRenderData HoroRenderGraphData HoroRenderMaterialData HoroRenderSurface HoroShaderContracts)
+        if(implementation IN_LIST scene_dependencies)
+            message(FATAL_ERROR "${target} reaches ${implementation}. Link the Scene-facing model contract.")
+        endif()
+    endforeach()
 endforeach()
 
 foreach(target HoroShaderCompilation HoroShaderBuild HoroShaderHotReload)

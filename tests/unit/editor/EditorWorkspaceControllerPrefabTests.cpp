@@ -1,6 +1,8 @@
 #include "NativePublicationFiles.h"
 #include "editor/core/project_model/SceneObjectPresentation.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/core/prefab/hierarchy/PrefabHierarchyTarget.h"
+#include "editor/screens/workspace/prefab/PrefabApplyRecoveryState.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/Foundation/Platform.h"
@@ -311,9 +313,7 @@ namespace Horo::Editor {
             const auto reopened = model.prefabDocuments.front().fence;
             CHECK(reopened.instance != oldFence.instance);
             CHECK(sourceTransform() == original);
-            owner.ProcessCommand({.command = EditorWorkspaceViewCommand::PrefabDocument,
-                                  .prefabFence = oldFence,
-                                  .prefabAction = PrefabDocumentAction::Redo});
+            owner.ProcessCommand(MakePrefabDocumentCommand({.fence = oldFence, .action = PrefabDocumentAction::Redo}));
             CHECK(model.prefabHierarchy->entries.front().hasOverrides);
             workspace.Action(PrefabDocumentAction::Redo);
             REQUIRE_FALSE(model.prefabDocumentError);
@@ -382,7 +382,7 @@ namespace Horo::Editor {
         const auto revision = model.documentRevision;
         const auto cache = model.prefabHierarchy;
         owner.ProcessCommand(Intent(model, member, PrefabHierarchyAction::Select));
-        CHECK(model.prefabSelection == member);
+        CHECK(model.PrefabSelection() == member);
         CHECK_FALSE(model.primarySelection.has_value());
         CHECK(model.selectedObjects.empty());
         CHECK(model.documentRevision == revision);
@@ -397,18 +397,18 @@ namespace Horo::Editor {
         CHECK(model.prefabDocuments.front().stageActive);
         CHECK_FALSE(workspace.navigated.has_value());
         owner.ProcessCommand(Intent(model, member, PrefabHierarchyAction::LocateInstance));
-        CHECK(model.prefabSelection == member);
+        CHECK(model.PrefabSelection() == member);
         CHECK(model.documentRevision == revision);
         owner.ProcessCommand({.command = EditorWorkspaceViewCommand::CloseWorkspaceDocument,
                               .documentInstance = model.prefabDocuments.front().identity.instance});
         REQUIRE(model.prefabDocuments.empty());
         CHECK_FALSE(model.ActiveDocument().has_value());
-        CHECK(model.prefabSelection == member);
+        CHECK(model.PrefabSelection() == member);
         CHECK(model.documentRevision == revision);
         owner.ProcessCommand(Intent(model, member, PrefabHierarchyAction::LocateInstance));
-        REQUIRE(model.prefabSelection.has_value());
-        CHECK_FALSE(model.prefabSelection->member.has_value());
-        CHECK(model.prefabSelection->instance == workspace.project.instance);
+        REQUIRE(model.PrefabSelection().has_value());
+        CHECK_FALSE(model.PrefabSelection()->member.has_value());
+        CHECK(model.PrefabSelection()->instance == workspace.project.instance);
     }
 
     TEST_CASE("Workspace prefab source opening preserves native Unicode paths and UTF-8 identity", "[editor][prefab][native]") {
@@ -621,7 +621,7 @@ namespace Horo::Editor {
         REQUIRE(owner.ViewModel().prefabHierarchy != nullptr);
         CHECK(owner.ViewModel().prefabHierarchy->publication != publication->publication);
         owner.ProcessCommand(stale);
-        CHECK_FALSE(owner.ViewModel().prefabSelection.has_value());
+        CHECK_FALSE(owner.ViewModel().PrefabSelection().has_value());
         CHECK_FALSE(owner.ViewModel().isDirty);
     }
 

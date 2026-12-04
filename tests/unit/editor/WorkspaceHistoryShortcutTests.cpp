@@ -1,5 +1,5 @@
-#include "editor/input/WorkspaceHistoryShortcut.h"
-#include "editor/input/WorkspaceSceneShortcut.h"
+#include "editor/input/EditorInputActions.h"
+#include "editor/input/WorkspaceInputShortcut.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -18,8 +18,10 @@ namespace Horo::Editor {
         input.SetKey(Key::Z, true);
         router.BeginFrame(input.Commit());
 
-        const bool allowHistory = GENERATE(false, true);
-        CHECK(ReadWorkspaceHistoryShortcut(router, context, allowHistory) == WorkspaceHistoryShortcut::Save);
+        const bool textInputOwned = GENERATE(false, true);
+        const bool popupOpen = GENERATE(false, true);
+        CHECK(ReadWorkspaceInputShortcut(router, context, {.textInputOwned = textInputOwned, .popupOpen = popupOpen}) ==
+              WorkspaceInputShortcut{WorkspaceHistoryShortcut::Save});
         CHECK(router.ReadAction(context, ActionId{kActionUndo}).pressed);
     }
 
@@ -36,10 +38,12 @@ namespace Horo::Editor {
         input.SetKey(Key::Z, true);
         router.BeginFrame(input.Commit());
 
-        CHECK_FALSE(ReadWorkspaceHistoryShortcut(router, context, false).has_value());
+        const bool textInputOwned = GENERATE(false, true);
+        CHECK(ReadWorkspaceInputShortcut(router, context, {.textInputOwned = textInputOwned, .popupOpen = !textInputOwned}) ==
+              WorkspaceInputShortcut{});
         const auto expected = redo ? WorkspaceHistoryShortcut::Redo : WorkspaceHistoryShortcut::Undo;
-        CHECK(ReadWorkspaceHistoryShortcut(router, context, true) == expected);
-        CHECK_FALSE(ReadWorkspaceHistoryShortcut(router, context, true).has_value());
+        CHECK(ReadWorkspaceInputShortcut(router, context, {}) == WorkspaceInputShortcut{expected});
+        CHECK(ReadWorkspaceInputShortcut(router, context, {}) == WorkspaceInputShortcut{});
     }
 
     TEST_CASE("Workspace viewport preserves transform tool priority", "[unit][editor][input][headless]") {
@@ -54,9 +58,28 @@ namespace Horo::Editor {
         input.SetKey(Key::W, true);
         router.BeginFrame(input.Commit());
 
-        const auto shortcut = ReadWorkspaceSceneShortcut(router, context, WorkspaceSceneShortcutTarget::Viewport);
-        CHECK(shortcut == WorkspaceSceneShortcut{EditorTransformTool::Select});
+        const auto shortcut = ReadWorkspaceInputShortcut(router, context, {.sceneTarget = WorkspaceSceneShortcutTarget::Viewport});
+        CHECK(shortcut == WorkspaceInputShortcut{EditorTransformTool::Select});
         CHECK(router.ReadAction(context, ActionId{kActionToolMove}).pressed);
+    }
+
+    TEST_CASE("Document and captured workspace shortcuts leave scene keys available", "[unit][editor][input][headless]") {
+        using namespace Input;
+        InputRouter router;
+        REQUIRE(router.SetActionMap(BuildEditorInputActions()).HasValue());
+        auto context = router.PushContext(InputContextId{kEditorWorkspaceInputContext}, InputContextKind::EditorWorkspace);
+
+        RawInputCollector input;
+        input.BeginFrame(1);
+        input.SetKey(Key::Delete, true);
+        router.BeginFrame(input.Commit());
+
+        const auto scene = WorkspaceSceneShortcutTarget::ObjectSelection;
+        CHECK(ReadWorkspaceInputShortcut(router, context, {}) == WorkspaceInputShortcut{});
+        CHECK(ReadWorkspaceInputShortcut(router, context, {.sceneTarget = scene, .textInputOwned = true}) == WorkspaceInputShortcut{});
+        CHECK(ReadWorkspaceInputShortcut(router, context, {.sceneTarget = scene, .popupOpen = true}) == WorkspaceInputShortcut{});
+        CHECK(ReadWorkspaceInputShortcut(router, context, {.sceneTarget = scene}) ==
+              WorkspaceInputShortcut{WorkspaceSelectionShortcut::DeleteObject});
     }
 
     TEST_CASE("Workspace scene shortcuts respect object and graph selection", "[unit][editor][input][headless]") {

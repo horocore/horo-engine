@@ -7,6 +7,7 @@
 #include "Horo/Assets/AssetImporter.h"
 #include "Horo/Extensions/ExtensionCapabilityAdmission.h"
 #include "Horo/Extensions/ExtensionManager.h"
+#include "Horo/Packages/PackageActivationTypes.h"
 #include "Horo/Packages/PackageInstall.h"
 #include "Horo/Packages/PackageModuleHost.h"
 
@@ -99,12 +100,6 @@ namespace Horo::Packages {
         const PackageRestorePackage &package, const PackageRemovalLease &reservation,
         std::vector<PackageRuntimeRoleDeclaration> &verifiedOnFailure);
 
-    /** @brief Explicit portable enablement selection; it carries no execution trust or host path. */
-    struct EnabledPackageExtension final {
-        HoroPackageId package;
-        PackagePath descriptor;
-    };
-
     /** @brief Local/policy approval bound to the exact installed package bytes, separate from enablement. */
     struct PackageExtensionTrustApproval final {
         Sha256Digest artifactDigest;
@@ -126,12 +121,6 @@ namespace Horo::Packages {
                                                                             const Extensions::ExtensionManifest &descriptor) const = 0;
     };
 
-    /** @brief Runtime boundaries where composition is permitted; normal runtime mutation is rejected. */
-    enum class PackageActivationBoundary : std::uint8_t {
-        Startup,
-        Quiescent,
-        Running
-    };
     /** @brief Last attempt disposition; live state remains separate and survives a failed attempt. */
     enum class PackageActivationOutcome : std::uint8_t {
         NotAttempted,

@@ -6,7 +6,7 @@
  */
 
 #include "Horo/Runtime/Save/SaveReference.h"
-#include "Horo/Runtime/Scene/RuntimeScene.h"
+#include "Horo/Runtime/Scene/EntityIdentity.h"
 
 #include <cstddef>
 #include <cstdint>

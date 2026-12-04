@@ -1,3 +1,5 @@
+include("${CMAKE_CURRENT_LIST_DIR}/HoroHeaderPreparation.cmake")
+
 set(_HORO_RELEASES_ROOT "${PROJECT_SOURCE_DIR}/releases")
 set(_HORO_PROJECT_CONTRACT "${_HORO_RELEASES_ROOT}/${PROJECT_VERSION}/project-contract.json")
 set(_HORO_RELEASE_MANIFEST "${_HORO_RELEASES_ROOT}/${PROJECT_VERSION}/release.json")
@@ -43,3 +45,4 @@ add_custom_command(
 add_custom_target(HoroProjectCompatibilityCatalog ALL
     DEPENDS "${_HORO_PROJECT_COMPATIBILITY_OUTPUT}")
 add_dependencies(HoroProjectCompatibilityCatalog HoroProjectMigrationCatalog)
+horo_register_preparable_compile_product("${_HORO_PROJECT_COMPATIBILITY_OUTPUT}" stable)

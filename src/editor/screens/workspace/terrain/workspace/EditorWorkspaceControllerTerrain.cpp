@@ -1,7 +1,10 @@
 #include "../../EditorWorkspaceController.h"
+#include "EditorWorkspaceTerrainAuthoringState.h"
 #include "editor/project_model/EditorViewportModel.h"
 #include "Horo/Editor/WorkspacePanelHost.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/terrain/TerrainWorkspacePresentation.h"
+#include "EditorPlayState.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "Horo/Assets/AssetSourcePublication.h"
 #include "../document/TerrainDocumentHost.h"
@@ -18,7 +21,7 @@ namespace Horo::Editor {
     namespace {
         /** @brief Keep typed diagnostics in the model and route original evidence through the existing console. */
         void Failure(EditorWorkspaceViewModel &view, const Error &error) {
-            view.terrainDocumentError = error;
+            view.Terrain().terrainDocumentError = error;
             LOG_WARN("editor.terrain", "%s: %s", error.code.Value().c_str(), error.message.c_str());
         }
     }  // namespace
@@ -47,7 +50,7 @@ namespace Horo::Editor {
                                                                 const std::string &path) {
         m_terrainDocuments.reserve(4);
         m_terrainToolSelections.reserve(4);
-        m_viewModel->terrainDocuments.reserve(4);
+        m_viewModel->Terrain().terrainDocuments.reserve(4);
         auto source = SourceDocumentId::Parse(path);
         if (source.HasError())
             return Result<void>::Failure(source.ErrorValue());
@@ -110,7 +113,7 @@ namespace Horo::Editor {
         m_terrainDocuments.push_back(std::move(opened).Value());
         prepared.accepted = true;
         admission.owned = false;
-        m_viewModel->terrainDocumentError.reset();
+        m_viewModel->Terrain().terrainDocumentError.reset();
         RefreshTerrainDocuments();
         return Result<void>::Success();
     }
@@ -159,8 +162,9 @@ namespace Horo::Editor {
 
     /** @brief Enter isolated asset framing while preserving the prior Scene camera for focus restoration. */
     void EditorWorkspaceController::ActivateTerrainCamera(const TerrainDocumentHost &document) {
-        if (!m_terrainPriorCamera)
-            m_terrainPriorCamera = m_viewport.Current().camera;
+        auto &priorSceneCamera = m_terrainAuthoring->priorSceneCamera;
+        if (!priorSceneCamera)
+            priorSceneCamera = m_viewport.Current().camera;
         const auto *source = document.BorrowSource();
         if (!source)
             return;
@@ -174,16 +178,17 @@ namespace Horo::Editor {
 
     /** @brief Publish focus-dependent camera and retained palette projections after observing all open documents. */
     void EditorWorkspaceController::PublishTerrainFocus(std::optional<DocumentInstanceId> terrain, bool wasTerrain) {
-        if (!terrain && m_activeTerrainDocument && m_terrainPriorCamera) {
+        auto &priorSceneCamera = m_terrainAuthoring->priorSceneCamera;
+        if (!terrain && m_activeTerrainDocument && priorSceneCamera) {
             InvalidateAgentViewport();
-            static_cast<void>(m_viewport.SetCamera(*m_terrainPriorCamera));
-            m_terrainPriorCamera.reset();
+            static_cast<void>(m_viewport.SetCamera(*priorSceneCamera));
+            priorSceneCamera.reset();
         }
         m_activeTerrainDocument = terrain;
-        if (m_viewModel->terrainPaletteDocument && m_viewModel->terrainPaletteDocument->View().closed)
-            m_viewModel->terrainPaletteDocument.reset();
-        m_viewModel->terrainToolSelection =
-            m_viewModel->terrainPaletteDocument ? TerrainSelection(m_viewModel->terrainPaletteDocument->Identity().instance) : nullptr;
+        if (m_viewModel->Terrain().terrainPaletteDocument && m_viewModel->Terrain().terrainPaletteDocument->View().closed)
+            m_viewModel->Terrain().terrainPaletteDocument.reset();
+        m_viewModel->Terrain().terrainToolSelection =
+            m_viewModel->Terrain().terrainPaletteDocument ? TerrainSelection(m_viewModel->Terrain().terrainPaletteDocument->Identity().instance) : nullptr;
         if (terrain || wasTerrain)
             m_viewModel->viewportCamera = m_viewport.Current().camera;
     }
@@ -191,7 +196,7 @@ namespace Horo::Editor {
     /** @copydoc EditorWorkspaceController::RefreshTerrainDocuments */
     void EditorWorkspaceController::RefreshTerrainDocuments() {
         const bool wasTerrain = m_activeTerrainDocument.has_value();
-        auto &model = m_viewModel->terrainDocuments;
+        auto &model = m_viewModel->Terrain().terrainDocuments;
         model.clear();
         model.reserve(4);
         const auto active = m_viewModel->ActiveDocument();
@@ -204,7 +209,7 @@ namespace Horo::Editor {
             ObserveTerrainDocument(*document);
             if (active != view.instance)
                 continue;
-            m_viewModel->terrainPaletteDocument = document;
+            m_viewModel->Terrain().terrainPaletteDocument = document;
             terrain = view.instance;
             if (m_activeTerrainDocument != terrain)
                 ActivateTerrainCamera(*document);
@@ -307,7 +312,7 @@ namespace Horo::Editor {
             Failure(*m_viewModel, target.ErrorValue());
             return;
         }
-        m_viewModel->terrainDocumentError.reset();
+        m_viewModel->Terrain().terrainDocumentError.reset();
         try {
             if (auto result = ExecuteTerrainTool(*target.Value(), intent); result.HasError())
                 Failure(*m_viewModel, result.ErrorValue());

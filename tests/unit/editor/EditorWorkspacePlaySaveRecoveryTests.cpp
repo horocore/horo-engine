@@ -2,6 +2,7 @@
 #include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "editor/core/project_model/SceneObjectPresentation.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "EditorPlayState.h"
 #include "Horo/Foundation/Platform.h"
 #include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Application/ProjectSourceDocument.h"

@@ -1,0 +1,4 @@
+add_library(HoroSceneTriggerBinding INTERFACE)
+add_library(HoroEngine::SceneTriggerBinding ALIAS HoroSceneTriggerBinding)
+target_compile_features(HoroSceneTriggerBinding INTERFACE cxx_std_20)
+target_link_libraries(HoroSceneTriggerBinding INTERFACE HoroEngine::AssetCatalog HoroEngine::Foundation HoroEngine::PhysicsModel)

@@ -4,6 +4,7 @@
 #include "Horo/AI/AIErrors.h"
 #include "Horo/AI/AIRuntimeCapability.h"
 #include "Horo/AI/DecisionGraphCompiler.h"
+#include "Horo/Runtime/Scene/RuntimeSceneDefinition.h"
 
 #include <algorithm>
 #include <functional>

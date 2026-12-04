@@ -12,13 +12,16 @@ namespace Horo {
 
 namespace Horo::Editor {
     struct BlackboardWorkspaceDocument;
+    struct DecisionGraphWorkspaceDocument;
     struct DocumentRecoveryRecord;
     struct EditorWorkspaceViewModel;
+    struct EnvironmentQueryWorkspaceDocument;
     struct NavigationDefinitionEditorState;
     struct PCGEditorCatalog;
     struct PCGWorkspaceDocument;
     struct PrefabDocumentSnapshot;
     struct SequenceWorkspaceDocument;
+    class SourceDocumentSnapshot;
     class TerrainDocumentHost;
     struct UiCanvasWorkspaceDocument;
 
@@ -45,6 +48,10 @@ namespace Horo::Editor {
 
     /** @brief Borrows the Blackboard publication for the focused instance, if present. */
     [[nodiscard]] const BlackboardWorkspaceDocument *FindActiveBlackboardDocument(const EditorWorkspaceViewModel &view);
+    /** @brief Borrows the Decision graph publication for the focused instance, if present. */
+    [[nodiscard]] const DecisionGraphWorkspaceDocument *FindActiveDecisionGraphDocument(const EditorWorkspaceViewModel &view);
+    /** @brief Borrows the Environment Query publication for the focused instance, if present. */
+    [[nodiscard]] const EnvironmentQueryWorkspaceDocument *FindActiveEnvironmentQueryDocument(const EditorWorkspaceViewModel &view);
     /** @brief Borrows the Navigation editor for the focused instance, if present. */
     [[nodiscard]] ActiveNavigationDocument FindActiveNavigationDocument(const EditorWorkspaceViewModel &view);
     /** @brief Borrows the PCG publication and catalog for the focused instance. */
@@ -53,6 +60,8 @@ namespace Horo::Editor {
     [[nodiscard]] ActivePrefabDocument FindActivePrefabDocument(const EditorWorkspaceViewModel &view);
     /** @brief Borrows the Sequence publication for the focused instance, if present. */
     [[nodiscard]] const SequenceWorkspaceDocument *FindActiveSequenceDocument(const EditorWorkspaceViewModel &view);
+    /** @brief Borrows the source publication for the focused instance, if present. */
+    [[nodiscard]] const SourceDocumentSnapshot *FindActiveSourceDocument(const EditorWorkspaceViewModel &view);
     /** @brief Borrows the Terrain host for the focused instance, if present. */
     [[nodiscard]] const TerrainDocumentHost *FindActiveTerrainDocument(const EditorWorkspaceViewModel &view);
     /** @brief Borrows the Canvas publication for the focused instance, if present. */

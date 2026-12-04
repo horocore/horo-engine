@@ -5,11 +5,11 @@
 #include "Horo/AI/AiAgentInspection.h"
 #include "Horo/Editor/WorkspacePanelContext.h"
 #include "editor/gameplay/EditorPlayInspection.h"
-#include "editor/renderer/EditorRendererErrors.h"
-#include "editor/renderer/EditorViewportRenderer.h"
+#include "editor/renderer/EditorViewportSurface.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/core/workspace/WorkspaceDockLayoutState.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "EditorPlayState.h"
 #include "editor/screens/workspace/gameplay/PlayWorkspaceInspection.h"
 #include "editor/screens/workspace/panels/game/GamePanel.h"
 #include "editor/screens/workspace/panels/input_mapping/InputMappingIdentity.h"
@@ -21,16 +21,8 @@
 
 namespace Horo::Editor::Tests {
     namespace {
-        class LogicalViewport final : public IEditorViewportRenderer {
+        class LogicalViewport final : public IEditorViewportSurface {
         public:
-            Result<void> ExecutePreparedFrame(Render::RenderFrameScope &, std::span<const Render::RenderPassDescriptor>) override {
-                return Result<void>::Failure(MakeError(RendererErrors::ViewportNotInitialized));
-            }
-
-            Result<void> ExecuteStaticMeshPass(const Render::StaticMeshPassDescriptor &) override {
-                return Result<void>::Failure(MakeError(RendererErrors::ViewportNotInitialized));
-            }
-
             void RequestExtent(EditorViewportExtent value) noexcept override {
                 extent = value;
             }
@@ -38,10 +30,6 @@ namespace Horo::Editor::Tests {
             void RequestGrid(const EditorViewportGridOptions &) noexcept override {}
 
             void RequestLightVisualizer(const EditorViewportLightVisualizerOptions &) noexcept override {}
-
-            EditorViewportExtent RequestedExtent() const noexcept override {
-                return extent;
-            }
 
             Math::ClipDepthRange ClipDepthRange() const noexcept override {
                 return Math::ClipDepthRange::ZeroToOne;
@@ -53,6 +41,10 @@ namespace Horo::Editor::Tests {
 
             bool IsReady() const noexcept override {
                 return ready;
+            }
+
+            Result<void> RequestColorAccessibilityPreview(const std::optional<Accessibility::ColorblindSettings> &) override {
+                return Result<void>::Success();
             }
 
             EditorViewportExtent extent;

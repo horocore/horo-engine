@@ -9,6 +9,9 @@ include("${HORO_GAMEPLAY_HELPER}")
 horo_add_gameplay_module(Primary MODULE_ID game.primary NO_MANIFEST SOURCES Primary.cpp)
 horo_add_gameplay_module(Secondary MODULE_ID game.secondary NO_MANIFEST
     INPUT_MANIFEST_OUTPUT "${CMAKE_BINARY_DIR}/Secondary/inputs.txt" SOURCES Secondary.cpp)
+add_library(LinkedCode STATIC Linked.cpp)
+target_link_libraries(Primary PRIVATE LinkedCode)
+file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/linked-artifact.txt" CONTENT "$<TARGET_FILE:LinkedCode>")
 
 foreach(target Primary Secondary)
     get_property(revision TARGET ${target} PROPERTY HORO_GAMEPLAY_DESCRIPTOR_REVISION_FILE)

@@ -4,6 +4,9 @@
 #include "EditorWorkspaceControllerFilesystemTestSupport.h"
 #include "editor/core/project_model/SceneObjectPresentation.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/ai/WorkspaceAiPresentation.h"
+#include "EditorPlayState.h"
+#include "editor/screens/workspace/assets/AssetSceneDropFence.h"
 #include "editor/screens/workspace/gameplay/PlayWorkspaceInspection.h"
 #include "editor/screens/workspace/panels/viewport/ViewportSceneReview.h"
 #include "EditorWorkspaceControllerPolicyTestSupport.h"
@@ -23,6 +26,7 @@
 #include "ProjectReplicationTestSupport.h"
 #include "editor/core/document/SceneDocumentPersistence.h"
 #include "editor/core/project_model/EditorModelErrors.h"
+#include "editor/core/project_model/EditorViewportAxisView.h"
 #include "editor/document/EditorViewportSceneExtractor.h"
 #include "editor/renderer/EditorViewportRenderer.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
@@ -241,7 +245,7 @@ namespace {
         TestWorkspaceController controller;
         const SceneObject original = controller.ViewModel().objects.front();
         const auto revision = [&] {
-            const auto fence = controller.ViewModel().assetDropFence;
+            const auto fence = controller.ViewModel().AssetDropFence();
             return InspectionSceneRevision{fence.replacementEpoch, fence.revision.value};
         };
         const auto endpoint = controller.Controller().BindSceneInspection("test-project", 1).lock();
@@ -308,7 +312,7 @@ namespace {
         REQUIRE(scenes.OnPhase(Runtime::RuntimePhase::CommitDeferredLifecycleChanges, frame).HasValue());
         controller.SynchronizeRuntimeScenePreview();
         const auto original = controller.ViewModel().objects.front();
-        const auto fence = controller.ViewModel().assetDropFence;
+        const auto fence = controller.ViewModel().AssetDropFence();
         const InspectionSceneRevision revision{fence.replacementEpoch, fence.revision.value};
         const auto endpoint = controller.BindSceneInspection("test-project", 1).lock();
         REQUIRE(endpoint);
@@ -546,7 +550,7 @@ namespace {
 
         REQUIRE(controller.ViewModel().objects.size() == 1);
         const auto object = controller.ViewModel().objects.front();
-        const auto fence = controller.ViewModel().assetDropFence;
+        const auto fence = controller.ViewModel().AssetDropFence();
         const InspectionSceneRevision revision{fence.replacementEpoch, fence.revision.value};
         const auto origin = [&] {
             return Math::TransformPoint(controller.ViewportScene().instances.front().localToWorld, {});
@@ -955,7 +959,7 @@ namespace {
         const Runtime::FrameContext frame{1, {}, 0.0, 0, {}, false, process.Token()};
         REQUIRE(scenes.OnPhase(Runtime::RuntimePhase::CommitDeferredLifecycleChanges, frame).HasValue());
         controller.SynchronizeRuntimeScenePreview();
-        const auto fence = controller.ViewModel().assetDropFence;
+        const auto fence = controller.ViewModel().AssetDropFence();
         const InspectionSceneRevision revision{fence.replacementEpoch, fence.revision.value};
         const std::array removals{AgentSceneObjectRemoval{7}, AgentSceneObjectRemoval{8}};
         const auto single = controller.PreviewAgentSceneEdits(revision, {}, {}, {}, {}, {}, std::span{removals}.first(1));
@@ -998,7 +1002,7 @@ namespace {
         REQUIRE(scenes.OnPhase(Runtime::RuntimePhase::CommitDeferredLifecycleChanges, frame).HasValue());
         controller.SynchronizeRuntimeScenePreview();
 
-        const auto fence = controller.ViewModel().assetDropFence;
+        const auto fence = controller.ViewModel().AssetDropFence();
         const std::array rename{AgentSceneObjectRename{source.id.value, "Approved name"}};
         const auto preview = controller.PreviewAgentSceneEdits({fence.replacementEpoch, fence.revision.value}, {}, rename, {});
         REQUIRE(preview.HasValue());
@@ -1093,7 +1097,7 @@ namespace {
         REQUIRE(light.components.light);
         REQUIRE(light.components.light->enabled);
 
-        const auto fence = controller.ViewModel().assetDropFence;
+        const auto fence = controller.ViewModel().AssetDropFence();
         const InspectionSceneRevision revision{fence.replacementEpoch, fence.revision.value};
         const std::array renames{AgentSceneObjectRename{object.id.value, "Reviewed box"}};
         const std::array lights{AgentSceneLightUpdate{light.id.value, false}};
@@ -1847,15 +1851,15 @@ namespace {
                                                            PlayDecisionGraphNavigationRequest{first.scene, first.tick, first.agent,
                                                                                               first.graph, Node(999)}};
         workspace.ProcessCommand(graphNavigation);
-        CHECK(workspace.ViewModel().decisionGraphDocuments.empty());
+        CHECK(workspace.ViewModel().Ai().decisionGraphDocuments.empty());
         graphNavigation.playDecisionGraphNavigation->node = node;
         const EditorWorkspaceViewCommandData outputNavigation{
             .command = EditorWorkspaceViewCommand::NavigatePlayDecisionDiagnostic,
             .playDecisionDiagnosticSequence = emitted->records.front().sequence,
         };
         workspace.ProcessCommand(outputNavigation);
-        REQUIRE(workspace.ViewModel().decisionGraphDocuments.size() == 1);
-        const auto &opened = workspace.ViewModel().decisionGraphDocuments.front();
+        REQUIRE(workspace.ViewModel().Ai().decisionGraphDocuments.size() == 1);
+        const auto &opened = workspace.ViewModel().Ai().decisionGraphDocuments.front();
         CHECK(opened.asset == graphAsset);
         REQUIRE(workspace.ViewModel().PlayInspection().decisionGraphFocus);
         CHECK(workspace.ViewModel().PlayInspection().decisionGraphFocus->fence.instance == opened.identity.instance);

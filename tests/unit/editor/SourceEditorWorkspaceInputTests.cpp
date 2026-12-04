@@ -3,12 +3,18 @@
 #include "Horo/Editor/ProposedChangeSet.h"
 #include "Horo/Editor/SourceEditingPlan.h"
 #include "Horo/Editor/SourceSaveResult.h"
+#include "Horo/Editor/WorkspacePanelHost.h"
 #include "editor/input/EditorInputActions.h"
 #include "editor/screens/workspace/EditorWorkspaceScreen.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/ai/WorkspaceAiPresentation.h"
 #include "editor/screens/workspace/EditorWorkspaceView.h"
+#include "editor/screens/workspace/ai/queries/EnvironmentQueryWorkspaceDocument.h"
+#include "editor/screens/workspace/commands/WorkspaceAiAuthoringRequests.h"
+#include "editor/screens/workspace/commands/WorkspaceAiHistoryTarget.h"
 #include "editor/screens/workspace/screen/EditorWorkspaceInputRouting.h"
+#include "editor/screens/workspace/source/SourceLanguageAction.h"
 #include "editor/screens/workspace/source/SourceLanguageStatus.h"
 #include "editor/screens/workspace/source/SourceWorkspacePresentation.h"
 #include "editor/source_editor/SourceReviewOverlay.h"
@@ -77,10 +83,14 @@ TEST_CASE("Workspace language requests require the focused source publication", 
     const auto focused = controller.ViewModel().ActiveDocument();
     REQUIRE(focused == source.documents.back().Identity().instance);
     const auto request = [&](const SourceDocumentSnapshot &publication) {
-        EditorWorkspaceViewCommandData command{.command = EditorWorkspaceViewCommand::RequestSourceLanguage};
-        command.sourceLanguageIntent = SourceLanguageIntent{publication.PublicationFence(), SourceLanguageRequestKind::Completion, {}};
+        const auto action = SourceLanguageAction{
+            SourceLanguageIntent{publication.PublicationFence(), SourceLanguageRequestKind::Completion, {}}};
+        const EditorWorkspaceViewCommandData command{.command = EditorWorkspaceViewCommand::SourceLanguage,
+                                                    .sourceLanguage = std::make_shared<const SourceLanguageAction>(action)};
         controller.ProcessCommand(command);
     };
+    controller.ProcessCommand({.command = EditorWorkspaceViewCommand::SourceLanguage});
+    CHECK_FALSE(source.status.has_value());
     request(source.documents.front());
     CHECK_FALSE(source.status.has_value());
     request(source.documents.back());
@@ -269,6 +279,53 @@ TEST_CASE("Application Save remains source-document scoped while first-frame sou
     controller.ProcessCommand(command);
     REQUIRE(controller.SourceSaveOutcome());
     CHECK(controller.SourceSaveOutcome()->HasValue());
+}
+
+TEST_CASE("Focused query history shares one revision fence and blocks scene fallback while read-only", "[editor][source][input][eqs]") {
+    using namespace Horo;
+    using namespace Horo::Editor;
+    EditorWorkspaceViewModel model;
+    DocumentIdentityRegistry identities;
+    WorkspacePanelHost host{model.PanelPresentation(), identities};
+    const auto source = SourceDocumentId::Parse("assets/line_of_sight.horo_eqs");
+    REQUIRE(source.HasValue());
+    const auto opened = host.OpenDocument({DocumentKind::EnvironmentQuery, source.Value()});
+    REQUIRE(opened.HasValue());
+    const auto &identity = opened.Value().identity;
+    model.Ai().environmentQueryDocuments.push_back({.identity = identity, .revision = 7});
+
+    Input::InputRouter input;
+    REQUIRE(input.SetActionMap(BuildEditorInputActions()).HasValue());
+    auto context = input.PushContext(Input::InputContextId{kEditorWorkspaceInputContext}, Input::InputContextKind::EditorWorkspace);
+    Input::RawInputCollector collector;
+    collector.BeginFrame(1);
+    collector.SetModifiers({.control = true});
+    collector.SetKey(Input::Key::S, true);
+    input.BeginFrame(collector.Commit());
+
+    const WorkspaceAiHistoryTarget readOnly{model};
+    REQUIRE(readOnly.OwnsHistory());
+    CHECK_FALSE(readOnly.CanRequestHistory());
+    CHECK(readOnly.MakeCommand(WorkspaceHistoryShortcut::Save).command == EditorWorkspaceViewCommand::None);
+    EditorWorkspaceViewCommandData command;
+    RouteWorkspaceInputAction(input, context, model, command, false, {});
+    CHECK(command.command == EditorWorkspaceViewCommand::None);
+
+    model.Ai().environmentQueryDocuments.front().settings.emplace();
+    command.sourceTextInputOwned = true;
+    RouteWorkspaceInputAction(input, context, model, command, false, {.popupOpen = true});
+    const WorkspaceAiHistoryTarget editable{model};
+    const auto menu = editable.MakeCommand(WorkspaceHistoryShortcut::Save);
+    REQUIRE(command.command == EditorWorkspaceViewCommand::EditEnvironmentQuery);
+    REQUIRE(menu.command == command.command);
+    REQUIRE(command.ai.Values());
+    REQUIRE(command.ai.Values()->environmentQueryEdit);
+    REQUIRE(menu.ai.Values());
+    REQUIRE(menu.ai.Values()->environmentQueryEdit);
+    CHECK(command.ai.Values()->environmentQueryEdit->fence == EnvironmentQueryDocumentFence{identity.instance, 7});
+    CHECK(command.ai.Values()->environmentQueryEdit->action == EnvironmentQueryEditAction::Save);
+    CHECK(menu.ai.Values()->environmentQueryEdit->fence == command.ai.Values()->environmentQueryEdit->fence);
+    CHECK(command.sourceTextInputOwned);
 }
 
 TEST_CASE("Graph shortcuts retain source capture and route through the graph-owning controller", "[editor][source][widget][input][pcg]") {

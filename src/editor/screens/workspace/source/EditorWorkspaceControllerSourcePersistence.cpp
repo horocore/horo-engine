@@ -17,6 +17,7 @@
 #include "Horo/Foundation/Platform.h"
 #include "editor/modals/settings/NavigationSettingsDraft.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/ai/blackboard/EditorWorkspaceBlackboardState.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "Horo/Editor/WorkspaceDocumentTab.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
@@ -99,7 +100,7 @@ namespace Horo::Editor {
                 return saved;
         }
         RefreshUiCanvasProjection();
-        for (const auto &document : m_blackboardDocuments) {
+        for (const auto &document : m_blackboardAuthoring->documents) {
             const auto snapshot = document->Snapshot();
             if (snapshot.HasError())
                 return Result<void>::Failure(snapshot.ErrorValue());
@@ -303,25 +304,9 @@ namespace Horo::Editor {
             case EditorWorkspaceViewCommand::TestSourceReview:
                 RunSourceReviewValidation(command);
                 return true;
-            case EditorWorkspaceViewCommand::RequestSourceLanguage:
-                if (command.sourceLanguageIntent)
-                    RequestSourceLanguage(*command.sourceLanguageIntent);
-                return true;
-            case EditorWorkspaceViewCommand::ApplySourceCompletion:
-                if (command.sourceCompletionIntent)
-                    ApplySourceCompletion(*command.sourceCompletionIntent);
-                return true;
-            case EditorWorkspaceViewCommand::OpenSourceReference:
-                if (command.sourceReferenceIntent)
-                    OpenSourceReference(*command.sourceReferenceIntent);
-                return true;
-            case EditorWorkspaceViewCommand::SelectSourceSymbol:
-                if (command.sourceSymbolIntent)
-                    SelectSourceSymbol(*command.sourceSymbolIntent);
-                return true;
-            case EditorWorkspaceViewCommand::ReviewSourceCodeAction:
-                if (command.sourceCodeActionIntent)
-                    ReviewSourceCodeAction(*command.sourceCodeActionIntent);
+            case EditorWorkspaceViewCommand::SourceLanguage:
+                if (command.sourceLanguage)
+                    ProcessSourceLanguageAction(*command.sourceLanguage);
                 return true;
             case EditorWorkspaceViewCommand::SourceDocumentInteraction:
                 m_viewModel->Source().editingResult =

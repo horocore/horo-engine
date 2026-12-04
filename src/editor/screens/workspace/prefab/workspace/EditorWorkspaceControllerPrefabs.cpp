@@ -14,6 +14,8 @@
 #include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
 #include "editor/gameplay/EditorPlaySessionController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/core/prefab/hierarchy/PrefabHierarchyTarget.h"
+#include "editor/screens/workspace/prefab/PrefabApplyRecoveryState.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/assets/browser/EditorWorkspaceControllerContentBrowserInternal.h"
 #include "editor/screens/workspace/prefab/assets/PrefabApplyTransaction.h"
@@ -205,7 +207,7 @@ namespace Horo::Editor {
             return true;
         // These canonical selection changes allocate no storage. Derived views may be rebuilt independently afterward.
         const bool selectionChanged = m_selection.ClearForTransaction();
-        m_viewModel->prefabSelection = PrefabHierarchyTarget{outcome->instance, std::nullopt};
+        m_viewModel->PrefabSelection() = PrefabHierarchyTarget{outcome->instance, std::nullopt};
         NotifyPrefabCreation(selectionChanged, observerFailure);
         return true;
     }
@@ -289,7 +291,7 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::RetirePrefabHierarchy */
     void EditorWorkspaceController::RetirePrefabHierarchy() noexcept {
-        m_viewModel->prefabSelection.reset();
+        m_viewModel->PrefabSelection().reset();
         m_viewModel->prefabHierarchy.reset();
         m_prefabHierarchy->sources.reset();
         m_viewModel->prefabHierarchyError.reset();
@@ -352,8 +354,8 @@ namespace Horo::Editor {
         m_viewModel->prefabHierarchy = std::move(publication);
         m_viewModel->prefabHierarchyError.reset();
         m_viewModel->prefabHierarchyUnavailable = false;
-        if (m_viewModel->prefabSelection && !m_viewModel->prefabHierarchy->Find(*m_viewModel->prefabSelection))
-            m_viewModel->prefabSelection.reset();
+        if (m_viewModel->PrefabSelection() && !m_viewModel->prefabHierarchy->Find(*m_viewModel->PrefabSelection()))
+            m_viewModel->PrefabSelection().reset();
     }
 
     /** @copydoc EditorWorkspaceController::RevertPrefabHierarchyOverrides */
@@ -573,7 +575,7 @@ namespace Horo::Editor {
         }
         if (request.action == PrefabHierarchyAction::Select || request.action == PrefabHierarchyAction::LocateInstance) {
             m_selection.Clear();
-            m_viewModel->prefabSelection = request.action == PrefabHierarchyAction::LocateInstance
+            m_viewModel->PrefabSelection() = request.action == PrefabHierarchyAction::LocateInstance
                                               ? PrefabHierarchyTarget{request.target.instance, std::nullopt}
                                               : request.target;
             RefreshSelectionProjection();

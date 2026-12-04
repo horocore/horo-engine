@@ -1,4 +1,5 @@
 #include "Horo/Runtime/Render/LightSceneExtraction.h"
+#include "Horo/Runtime/Scene/RuntimeSceneDefinition.h"
 
 #include <algorithm>
 #include <cmath>

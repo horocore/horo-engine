@@ -46,6 +46,14 @@ requires a `VerifiedPackageBundle` that binds the canonical package-manifest,
 file-manifest and archive digests plus verified signature evidence. Lifecycle
 state, source policy, trust and selected host artifacts remain separate records.
 
+The lifecycle library links the importer catalog for activating importer
+modules. Its activation selections, outcomes and typed errors are exposed by
+`HoroEngine::PackageActivationTypes`. Package clients can use
+`HoroEngine::PackageOperationContracts` for the project-bound operation port,
+plans and status. Publisher identity and recorded verification decisions are
+available from `HoroEngine::PackagePublisherEvidence`. The verification service
+retains the verification policy, signature provider and audit state.
+
 ## Transactional Install
 
 Package install uses the same safety posture as distribution staging:

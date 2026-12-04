@@ -6,7 +6,7 @@
 #include "Horo/AI/AISceneComponents.h"
 #include "Horo/AI/AITaskLifecycle.h"
 #include "Horo/AI/BlackboardInstance.h"
-#include "Horo/Runtime/Scene/RuntimeScene.h"
+#include "Horo/Runtime/Scene/EntityIdentity.h"
 
 #include <memory>
 #include <thread>

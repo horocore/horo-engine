@@ -7,10 +7,6 @@
 
 namespace Horo::Runtime::Ui {
     namespace {
-        template <typename T = void> [[nodiscard]] Result<T> Failure(const ErrorCodeDescriptor &descriptor) {
-            return Result<T>::Failure(MakeError(descriptor));
-        }
-
         template <typename Enum> [[nodiscard]] constexpr bool IsKnown(const Enum value, const Enum last) noexcept {
             return value < last;
         }
@@ -25,18 +21,6 @@ namespace Horo::Runtime::Ui {
             return first <= size && count <= size - first;
         }
     }  // namespace
-
-    /** @copydoc UiTextScale::Create */
-    Result<UiTextScale> UiTextScale::Create(const std::uint32_t value) {
-        if (value == 0 || value > MaximumUiTextLayoutScale)
-            return Failure<UiTextScale>(UiErrors::TextLayoutInputInvalid);
-        return Result<UiTextScale>::Success({value});
-    }
-
-    /** @copydoc UiTextScale::IsValid */
-    bool UiTextScale::IsValid() const noexcept {
-        return value > 0 && value <= MaximumUiTextLayoutScale;
-    }
 
     /** @copydoc UiTextLayoutOptions::IsValid */
     bool UiTextLayoutOptions::IsValid() const noexcept {

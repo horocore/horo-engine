@@ -24,8 +24,10 @@ function(horo_configure_editor_widgets_build)
         HoroEditorStatusBarModel HoroEditorDesignSystem HoroEditorLocalization ${design_system_dependencies})
     horo_verify_isolated_links(HoroEditorThemeLiveReloadInternal
         HoroEditorTheme HoroEditorDataBus HoroFoundation HoroFoundationJsonInternal HoroThirdPartyImGui nlohmann_json)
+    horo_verify_isolated_links(HoroEditorWorkspaceToolbarInternal
+        HoroEditorPlayStateInternal HoroEditorDesignSystem HoroEditorLocalization ${design_system_dependencies})
     add_custom_target(HoroEditorWidgets
         DEPENDS HoroEditorDesignSystem HoroEditorUiTable HoroEditorSequenceTimeline HoroEditorSequenceDocumentViewInternal
             HoroEditorSnackbar HoroEditorStatusBarInternal HoroEditorThemeLiveReloadInternal
-            HoroEditorAccessibilityContrastViewInternal)
+            HoroEditorAccessibilityContrastViewInternal HoroEditorWorkspaceToolbarInternal)
 endfunction()

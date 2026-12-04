@@ -1,4 +1,5 @@
 #include "Horo/Editor/NavigationBakeWorkspace.h"
+#include "Horo/Navigation/NavigationErrors.h"
 
 namespace Horo::Editor {
     /** @copydoc NavigationBakeCancelDecision::Confirm */

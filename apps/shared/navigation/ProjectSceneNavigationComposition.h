@@ -7,6 +7,10 @@
 #include "Horo/Platform/ProjectReadFiles.h"
 #include "ProjectNavigationLinkClearance.h"
 
+namespace Horo::Runtime {
+    class RuntimeSceneService;
+}
+
 namespace Horo::Navigation {
     class NavigationDefinition;
 }

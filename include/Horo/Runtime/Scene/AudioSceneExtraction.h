@@ -4,7 +4,7 @@
  * @brief Single-owner scene-to-audio extraction with bounded motion history and explicit listener policy.
  */
 #include "Horo/Audio/AudioSpatialModel.h"
-#include "Horo/Runtime/Scene/RuntimeScene.h"
+#include "Horo/Runtime/Scene/RuntimeSceneView.h"
 
 namespace Horo::Runtime {
     /** @brief Typed extraction failures; rejected captures never advance history. */

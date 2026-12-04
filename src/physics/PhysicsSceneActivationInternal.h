@@ -2,6 +2,8 @@
 
 #include "Horo/Physics/CharacterWorld.h"
 #include "Horo/Physics/PhysicsSceneActivation.h"
+#include "Horo/Runtime/Scene/PhysicsSceneComponents.h"
+#include "Horo/Scene/TriggerVolumeBinding.h"
 
 #include <cstddef>
 #include <cstdint>

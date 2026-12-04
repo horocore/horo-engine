@@ -4,9 +4,10 @@
 #include "EditorWorkspaceViewCommandData.h"
 #include "editor/core/workspace/WorkspaceDockLayoutState.h"
 #include "EditorWorkspaceViewModel.h"
+#include "toolbar/WorkspaceToolbar.h"
+#include "editor/screens/workspace/prefab/PrefabApplyRecoveryState.h"
 #include "Horo/Editor/WorkspaceDocumentTab.h"
 #include "Horo/Editor/WorkspaceLayout.h"
-#include "Horo/Editor/EditorIcons.h"
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Editor/EditorUiLayout.h"
 #include "Horo/Editor/EditorUiComponents.h"
@@ -25,7 +26,6 @@
 
 namespace Horo::Editor {
     constexpr float kMenuBarH = 36.0F;
-    constexpr float kWorkspaceToolbarH = 36.0F;
     constexpr float kRecoveryBarH = 40.0F;
     constexpr float kActivityBarW = 42.0F;
     constexpr float kMinimumDocumentW = 120.0F;
@@ -479,7 +479,7 @@ namespace Horo::Editor {
         const ImVec2 display{contentRegion.width, contentRegion.height};
 
         const float menuH = UsesNativeEditorMenuBar() ? 0.0F : Ui::ScaledLayoutValue(kMenuBarH);
-        const float toolbarH = Ui::ScaledLayoutValue(kWorkspaceToolbarH);
+        const float toolbarH = Ui::ScaledLayoutValue(kWorkspaceToolbarHeight);
         const float recoveryH = viewModel.recoveryAvailable ? kRecoveryBarH : 0.0F;
         const bool pairedRecovery = viewModel.prefabApplyRecovery || viewModel.prefabApplyRecoveryNotice != PrefabApplyRecoveryNotice::None;
         const float pairedRecoveryH = pairedRecovery ? kRecoveryBarH : 0.0F;
@@ -579,93 +579,6 @@ namespace Horo::Editor {
             }
         }
 
-        /** @brief Presents cached project identity without overlapping the transport controls. */
-        void DrawProjectIdentity(const EditorWorkspaceViewModel &viewModel, const EditorGuiContext &context) {
-            if (viewModel.projectName.empty())
-                return;
-            const float gap = Ui::ScaledLayoutValue(8);
-            const float iconSize = Ui::ScaledLayoutValue(20);
-            const float available = ImGui::GetWindowWidth() - ImGui::GetCursorPosX() - Ui::ScaledLayoutValue(140);
-            const float width = std::min(ImGui::GetWindowWidth() * 0.25F, available);
-            if (width < iconSize + gap)
-                return;
-            ImGui::SetCursorPosY(0);
-            const ImVec2 start = ImGui::GetCursorScreenPos();
-            const float height = ImGui::GetWindowHeight();
-            ImGui::Dummy({width, height});
-            auto *drawList = ImGui::GetWindowDrawList();
-            Ui::DrawEditorIcon(drawList, Ui::UiIcon::Folder, {start.x, start.y + (height - iconSize) * 0.5F}, {iconSize, iconSize},
-                               Theme::U32(Theme::Accent()));
-            const float y = start.y + (height - ImGui::GetTextLineHeight()) * 0.5F;
-            ImGui::RenderTextEllipsis(drawList, {start.x + iconSize + gap, y}, {start.x + width, y + ImGui::GetTextLineHeight()},
-                                      start.x + width, start.x + width, viewModel.projectName.c_str(), nullptr, nullptr);
-            if (ImGui::IsItemHovered())
-                Ui::ShowTooltip(viewModel.projectName.c_str(), &context.theme.fonts);
-            ImGui::SameLine(0, gap);
-        }
-
-        /** @brief Draws stable transport slots from the canonical play lifecycle without selecting a runtime backend. */
-        void DrawPlayControls(const float availableRight, const EditorWorkspaceViewModel &viewModel,
-                              EditorWorkspaceViewCommandData &outCommand, const EditorGuiContext &context) {
-            const bool idle = viewModel.playState == EditorPlayState::Idle || viewModel.playState == EditorPlayState::Failed;
-            const bool paused = viewModel.playState == EditorPlayState::Paused;
-            const bool playing = viewModel.playState == EditorPlayState::Playing;
-            const bool interactive = !viewModel.projectRoot.empty() && (idle || paused || playing);
-            const float gap = Ui::ScaledLayoutValue(4);
-            const float controlSize = Ui::ScaledLayoutValue(32);
-            const float transportWidth = controlSize * 3 + gap * 2;
-            const auto label = context.localization.Get("editor", "workspace.play_topology.button");
-            const auto metrics = DesignSystem::MetricsFor(Theme::GetActiveTokens(), Ui::ComponentSize::Small);
-            float profileWidth{};
-            {
-                Theme::ScopedTextStyle text(context.theme.fonts.sans, metrics.fontSize, Theme::FontPx::Sans);
-                profileWidth = ImGui::CalcTextSize(label.c_str()).x + metrics.paddingX * 2;
-            }
-            const float firstAvailable = ImGui::GetCursorPosX() + gap;
-            const float centeredX = (ImGui::GetWindowWidth() - transportWidth) * 0.5F;
-            if (availableRight - firstAvailable < transportWidth)
-                return;
-            const float x = std::clamp(centeredX, firstAvailable, availableRight - transportWidth);
-            const float profileX = availableRight - profileWidth;
-            const float controlY = (ImGui::GetWindowHeight() - controlSize) * 0.5F;
-            ImGui::SetCursorPos({x, controlY});
-            const auto action = [&](const char *id, const Ui::IconButtonGlyph icon, const char *tooltipKey, const bool enabled,
-                                    const bool selected, const EditorWorkspaceViewCommand command) {
-                ImGui::SetCursorPosY(controlY);
-                const auto &tooltip = context.localization.Get("editor", tooltipKey);
-                if (Ui::IconButton({.id = id,
-                                    .glyph = icon,
-                                    .size = {32, 32},
-                                    .tooltip = tooltip.c_str(),
-                                    .enabled = enabled,
-                                    .componentSize = Ui::ComponentSize::Small,
-                                    .borderless = true,
-                                    .selected = selected}))
-                    outCommand.command = command;
-            };
-            action("workspace_play_toggle", idle ? Ui::IconButtonGlyph::Play : Ui::IconButtonGlyph::Stop,
-                   idle ? "web_workspace.toolbar.play" : "workspace.play.stop", interactive, !idle,
-                   idle ? EditorWorkspaceViewCommand::StartPlay : EditorWorkspaceViewCommand::StopPlay);
-            ImGui::SameLine(0, gap);
-            action("workspace_play_pause", paused ? Ui::IconButtonGlyph::Play : Ui::IconButtonGlyph::Pause,
-                   paused ? "workspace.play.resume" : "workspace.play.pause", interactive && (playing || paused), paused,
-                   paused ? EditorWorkspaceViewCommand::ResumePlay : EditorWorkspaceViewCommand::PausePlay);
-            ImGui::SameLine(0, gap);
-            action("workspace_play_step", Ui::IconButtonGlyph::Step, "workspace.play.step", interactive && paused, false,
-                   EditorWorkspaceViewCommand::StepPlay);
-            if (profileX >= x + transportWidth + gap * 3) {
-                ImGui::SetCursorPos({profileX, (ImGui::GetWindowHeight() - Ui::ScaledLayoutValue(28)) * 0.5F});
-                const auto stableLabel = label + "###workspace_play_profiles";
-                if (Ui::Button({.label = stableLabel.c_str(),
-                                .size = {0, 28},
-                                .variant = Ui::ButtonVariant::Secondary,
-                                .enabled = idle,
-                                .font = context.theme.fonts.sans,
-                                .componentSize = Ui::ComponentSize::Small}))
-                    outCommand.command = EditorWorkspaceViewCommand::OpenPlayTopologyProfiles;
-            }
-        }
-
         /** @brief Draws the fallback menu model while preserving each dropdown's balanced begin/end lifetime. */
         void DrawFallbackMenus(const EditorWorkspaceViewModel &viewModel, EditorWorkspaceViewCommandData &outCommand,
                                const EditorGuiContext &context) {
@@ -731,27 +644,29 @@ namespace Horo::Editor {
     /** @copydoc EditorWorkspaceView::DrawWorkspaceToolbar */
     void EditorWorkspaceView::DrawWorkspaceToolbar(const ImVec2 &position, const ImVec2 &size, const EditorWorkspaceViewModel &viewModel,
                                                    EditorWorkspaceViewCommandData &outCommand) const {
-        const float padding = Ui::ScaledLayoutValue(12);
-        ImGui::SetNextWindowPos(position);
-        ImGui::SetNextWindowSize(size);
-        ImGui::SetNextWindowContentSize({std::max(0.0F, size.x - padding * 2.0F), size.y});
-        ImGui::PushStyleColor(ImGuiCol_WindowBg, Theme::Bg0());
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0F);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0F);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {padding, 0.0F});
-        ImGui::Begin("##WorkspaceToolbar", nullptr,
-                     ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar |
-                         ImGuiWindowFlags_NoSavedSettings);
-        {
-            const Theme::ScopedTextStyle text(m_context.theme.fonts.sans, Theme::TextPx::Label(), Theme::FontPx::Sans);
-            DrawProjectIdentity(viewModel, m_context);
-            DrawPlayControls(size.x - padding, viewModel, outCommand, m_context);
+        const WorkspaceToolbarFrame frame{viewModel.projectName, viewModel.playState, !viewModel.projectRoot.empty()};
+        switch (DrawWorkspaceProjectToolbar(position, size, frame, m_context.localization, m_context.theme.fonts)) {
+            case WorkspaceToolbarAction::None:
+                break;
+            case WorkspaceToolbarAction::Start:
+                outCommand.command = EditorWorkspaceViewCommand::StartPlay;
+                break;
+            case WorkspaceToolbarAction::Stop:
+                outCommand.command = EditorWorkspaceViewCommand::StopPlay;
+                break;
+            case WorkspaceToolbarAction::Pause:
+                outCommand.command = EditorWorkspaceViewCommand::PausePlay;
+                break;
+            case WorkspaceToolbarAction::Resume:
+                outCommand.command = EditorWorkspaceViewCommand::ResumePlay;
+                break;
+            case WorkspaceToolbarAction::Step:
+                outCommand.command = EditorWorkspaceViewCommand::StepPlay;
+                break;
+            case WorkspaceToolbarAction::OpenProfiles:
+                outCommand.command = EditorWorkspaceViewCommand::OpenPlayTopologyProfiles;
+                break;
         }
-        ImGui::GetWindowDrawList()->AddLine({position.x, position.y + size.y - 1.0F}, {position.x + size.x, position.y + size.y - 1.0F},
-                                            Theme::U32(Theme::Border()));
-        ImGui::End();
-        ImGui::PopStyleVar(3);
-        ImGui::PopStyleColor();
     }
 
     /** @copydoc EditorWorkspaceView::DrawRecoveryBar */

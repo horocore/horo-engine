@@ -189,12 +189,6 @@ namespace Horo::Application {
         }
     };
 
-    /** @copydoc NavigationBakeCommandSnapshot::IsTerminal */
-    bool NavigationBakeCommandSnapshot::IsTerminal() const noexcept {
-        using enum OperationState;
-        return state == Succeeded || state == Failed || state == Cancelled;
-    }
-
     /** @copydoc NavigationBakeApplication::Create */
     Result<std::unique_ptr<NavigationBakeApplication>> NavigationBakeApplication::Create(NavigationBakeApplicationConfig config,
                                                                                          OperationStore &operations, JobSystem &jobs) {

@@ -1,5 +1,6 @@
 #include "Horo/Network/ReplicationDescriptorRegistry.h"
 #include "ReplicationDescriptorTestSupport.h"
+#include "NetworkTestUtils.h"
 
 #include <array>
 #include <catch2/catch_test_macros.hpp>

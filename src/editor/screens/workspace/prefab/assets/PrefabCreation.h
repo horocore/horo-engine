@@ -6,7 +6,6 @@
 #include "Horo/Assets/AssetRegistrySnapshot.h"
 #include "Horo/Editor/SceneDocumentTransaction.h"
 #include "Horo/Foundation/Platform.h"
-#include "Horo/Gameplay/BehaviorRegistry.h"
 #include "Horo/Prefab/PrefabDocument.h"
 #include "editor/screens/workspace/prefab/assets/PrefabCreationIntent.h"
 
@@ -15,6 +14,10 @@
 #include <optional>
 #include <string>
 #include <vector>
+
+namespace Horo::Gameplay {
+    class BehaviorRegistry;
+}
 
 namespace Horo::Editor {
     class ProjectMutationCoordinator;

@@ -20,7 +20,4 @@ target_link_libraries(HoroEditorXrSceneInternal
         HoroEngine::PrimitiveMesh HoroEngine::RuntimeSceneCore HoroEngine::RuntimeSceneDefinition HoroEngine::SceneSource HoroEngine::XRApi)
 
 # Simulator controls and copied presentation state stay usable without the GUI.
-add_library(HoroEditorXRSimulatorModel STATIC editor/xr/EditorXRSimulatorModel.cpp)
-add_library(HoroEngine::EditorXRSimulatorModel ALIAS HoroEditorXRSimulatorModel)
-target_compile_features(HoroEditorXRSimulatorModel PUBLIC cxx_std_20)
-target_link_libraries(HoroEditorXRSimulatorModel PUBLIC HoroEngine::XRSimulator)
+include("${CMAKE_CURRENT_LIST_DIR}/ModelTargets.cmake")

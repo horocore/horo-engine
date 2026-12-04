@@ -24,7 +24,7 @@ horo_add_isolated_sources(
     ${query_test_sources})
 
 horo_verify_isolated_links(HoroEditorEnvironmentQueryAuthoringInternal
-    HoroAI HoroAISceneModel HoroFoundation HoroAssetIdentity HoroSceneIdentity HoroPhysicsModel HoroPhysicsAuthoring
+    HoroAI HoroAISceneModel HoroFoundation HoroAssetIdentity HoroSceneIdentity HoroPhysicsModel HoroPhysicsDiagnostics
     HoroWorkspaceCommandContracts HoroEditorDocumentRevisionInternal HoroEditorDesignSystem HoroEditorLocalization
     HoroEditorUiLayout HoroEditorTheme HoroEditorIcons HoroEditorControlMetadataInternal HoroEditorGuiLiveApi
     HoroInputPresentation HoroUiAccessibilityTypes HoroFoundationJsonInternal HoroThirdPartyImGui nlohmann_json)

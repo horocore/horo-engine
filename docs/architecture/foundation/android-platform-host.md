@@ -46,6 +46,14 @@ The private AndroidHost process composition root selects the application profile
 optional XR backend. The Android host does not discover and activate arbitrary
 renderers after a native surface has already been bound to another backend.
 
+The Android Vulkan qualification library uses the same portable render API,
+graph values, shader contracts and backend registry as the desktop targets.
+Android composes its own native window and Vulkan implementation. The OpenXR
+diagnostic profile uses the platform error and dynamic library targets without
+pulling in the renderer or the desktop platform umbrella. Packaging applies
+reproducible source and debug path mappings to the source-built libraries in
+the qualification library's link graph.
+
 For an XR-enabled product, packaging records one verified OpenXR backend and loader
 artifact per shipped ABI. The application passes Android application/activity
 initialization inputs through a private host capability to XROpenXR. Android Platform

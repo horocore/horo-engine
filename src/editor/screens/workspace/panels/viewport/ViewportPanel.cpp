@@ -3,10 +3,13 @@
 #include "Horo/Editor/PartitionedWorldSnapshot.h"
 #include "editor/core/project_model/SceneObjectPresentation.h"
 #include "editor/core/workspace/ColliderViewportRequest.h"
-#include "editor/renderer/EditorViewportRenderer.h"
+#include "editor/renderer/EditorViewportSurface.h"
 #include "editor/screens/workspace/EditorWorkspaceActiveDocument.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/viewport/WorldSourceToolCommand.h"
+#include "EditorPlayState.h"
+#include "Horo/Editor/SceneTransactionContext.h"
 #include "editor/screens/workspace/world/WorldWorkspacePresentation.h"
 
 #include "Horo/Editor/EditorSettingsService.h"
@@ -18,6 +21,7 @@
 #include "ViewportStreamingPreview.h"
 #include "ViewportSurfacePresentation.h"
 #include "editor/screens/workspace/terrain/viewport/TerrainViewportTool.h"
+#include "navigation/NavigationOverlayLayer.h"
 #include "visualizers/light/LightMarkerLayer.h"
 #include "visualizers/light/ViewportLightPresentation.h"
 
@@ -62,7 +66,7 @@ namespace Horo::Editor {
                 .primarySelection = view.primarySelection,
                 .viewportColliders = view.viewportColliders,
                 .selectedColliders = view.selectedColliders,
-                .physicsContext = view.physicsContext,
+                .physicsContext = view.PhysicsContext(),
                 .colliderSelectionRevision = view.colliderSelectionRevision,
                 .sceneEditMode = view.playState == EditorPlayState::Idle,
                 .hasSelectionBounds = view.primarySelectionWorldBounds.has_value(),
@@ -155,6 +159,14 @@ namespace Horo::Editor {
             return editable;
         }
 
+        /** @brief Borrows the authored selection's light for this frame outside isolated prefab stages. */
+        const Render::RenderLight *SelectedViewportLight(const EditorWorkspaceViewModel &view, bool prefabActive) {
+            if (prefabActive || !view.primarySelection)
+                return nullptr;
+            const auto selected = std::ranges::find(view.viewportLights, *view.primarySelection, &ViewportLightPresentation::object);
+            return selected != view.viewportLights.end() ? &selected->light : nullptr;
+        }
+
         /** @brief Resolves provider semantic tones through the active host theme without exposing rendering resources. */
         [[nodiscard]] ImU32 ContributionLineColor(const Extensions::EditorViewportTone tone) {
             switch (tone) {
@@ -206,12 +218,19 @@ namespace Horo::Editor {
         return {"SceneDocumentChangedEvent", "SelectionChangedEvent"};
     }
 
+    /** @copydoc ViewportPanel::ViewportPanel */
+    ViewportPanel::ViewportPanel() : IWorkspacePanel(kTextScope), terrainTool_(std::make_unique<TerrainViewportTool>()) {}
+
+    /** @copydoc ViewportPanel::~ViewportPanel */
+    ViewportPanel::~ViewportPanel() = default;
+
     /** @copydoc ViewportPanel::OnAttach */
     void ViewportPanel::OnAttach(PanelContext &context) {
         contributions_ = context.extensionViewport;
         offerAgentViewportReview_ = context.offerAgentViewportReview;
-        viewportRenderer_ = context.viewportRenderer;
+        viewportSurface_ = context.viewportRenderer;
         navigationOverlays_ = context.navigationOverlays;
+        navigationLayer_ = navigationOverlays_ ? std::make_unique<NavigationOverlayLayer>() : nullptr;
         navigationProjectRoot_ = context.projectRoot;
         inputRouter_ = context.inputRouter;
         workspaceInputContext_ = context.workspaceInputContext;
@@ -229,10 +248,10 @@ namespace Horo::Editor {
         activeContribution_ = {};
         inputRouter_ = nullptr;
         workspaceInputContext_ = nullptr;
-        viewportRenderer_ = nullptr;
+        viewportSurface_ = nullptr;
         gridOverride_.reset();
         navigationOverlays_ = nullptr;
-        navigationLayer_ = {};
+        navigationLayer_.reset();
         navigationProjectRoot_.clear();
     }
 
@@ -275,13 +294,10 @@ namespace Horo::Editor {
         if (DrawTerrainSource(drawList, surfaceLayout, viewModel, command, context))
             return;
         const bool prefabActive = FindActivePrefabDocument(viewModel).document != nullptr;
-        RequestViewportExtent(width, height);
-        ConfigureRenderer(viewModel, context, prefabActive);
-        const EditorViewportTextureView textureView =
-            viewportRenderer_ != nullptr ? viewportRenderer_->TextureView() : EditorViewportTextureView{};
-        const bool hasRenderedViewport =
-            DrawViewportSurface(drawList, surfaceLayout, {textureView.textureId, textureView.u0, textureView.v0, textureView.u1, textureView.v1},
-                                viewportRenderer_ != nullptr && viewportRenderer_->IsReady());
+        const bool hasRenderedViewport = DrawBoundViewportSurface(
+            drawList, surfaceLayout, ImGui::GetIO().DisplayFramebufferScale, viewportSurface_,
+            gridOverride_.value_or(context.settings.settings.gridOverlay),
+            viewportSurface_ ? SelectedViewportLight(viewModel, prefabActive) : nullptr);
 
         if (prefabActive) {
             OnPresentationHidden(command);
@@ -292,13 +308,13 @@ namespace Horo::Editor {
             return;
         }
 
-        if (navigationOverlays_ && hasRenderedViewport)
-            navigationLayer_.Draw(*navigationOverlays_, {.projectRoot = navigationProjectRoot_,
+        if (navigationLayer_ && hasRenderedViewport)
+            navigationLayer_->Draw(*navigationOverlays_, {.projectRoot = navigationProjectRoot_,
                                                          .scenePath = viewModel.navigationScenePath,
                                                          .camera = viewModel.viewportCamera,
                                                          .origin = origin,
                                                          .size = {width, height},
-                                                         .depthRange = viewportRenderer_->ClipDepthRange(),
+                                                         .depthRange = viewportSurface_->ClipDepthRange(),
                                                          .fonts = context.theme.fonts,
                                                          .localization = context.localization,
                                                          .dirty = viewModel.isDirty || viewModel.sceneExternalConflict});
@@ -308,7 +324,7 @@ namespace Horo::Editor {
             activeContribution_ = {};
         }
         if (hasRenderedViewport && width > 0.0F && height > 0.0F) {
-            const auto depthRange = viewportRenderer_->ClipDepthRange();
+            const auto depthRange = viewportSurface_->ClipDepthRange();
             DrawInteractiveViewport(drawList, surfaceLayout, viewModel, command, context, depthRange);
             const auto &world = viewModel.World();
             DrawViewportStreamingPreview(drawList, origin, {width, height},
@@ -350,24 +366,6 @@ namespace Horo::Editor {
             offerAgentViewportReview_(command);
         if (!hasRenderedViewport)
             DrawViewportMissingRendererMessage(origin, {width, height}, context.localization);
-    }
-
-    /** @copydoc ViewportPanel::ConfigureRenderer */
-    void ViewportPanel::ConfigureRenderer(const EditorWorkspaceViewModel &viewModel, const EditorGuiContext &context,
-                                           const bool prefabActive) const {
-        if (viewportRenderer_ == nullptr)
-            return;
-        viewportRenderer_->RequestGrid(EditorViewportGridOptions{
-            .visible = gridOverride_.value_or(context.settings.settings.gridOverlay),
-        });
-        EditorViewportLightVisualizerOptions lightVisualizer;
-        if (!prefabActive && viewModel.primarySelection.has_value()) {
-            const auto selected =
-                std::ranges::find(viewModel.viewportLights, *viewModel.primarySelection, &ViewportLightPresentation::object);
-            if (selected != viewModel.viewportLights.end())
-                lightVisualizer.selectedLight = selected->light;
-        }
-        viewportRenderer_->RequestLightVisualizer(lightVisualizer);
     }
 
     /** @copydoc ViewportPanel::CancelUnavailableContribution */
@@ -426,7 +424,7 @@ namespace Horo::Editor {
         const auto [surfaceInteractive, surfaceHovered] =
             PrepareViewportSurfaceInput(layout,
                                         {.objectCount = viewModel.objects.size(),
-                                         .navigationCapturesPointer = navigationLayer_.CapturesPointer(),
+                                         .navigationCapturesPointer = navigationLayer_ && navigationLayer_->CapturesPointer(),
                                          .ownsCapture = interaction_.IsActive(),
                                          .inputEligible = inputEligible},
                                         context.localization);
@@ -458,8 +456,8 @@ namespace Horo::Editor {
         std::optional<WorldSourceToolCommand> sourceIntent;
         const bool sourceToolActive = worldSourceTool_.Draw(sourceFrame, sourceIntent, context);
         if (sourceIntent) {
+            command.worldSource = std::make_shared<const WorldSourceToolCommand>(std::move(*sourceIntent));
             command.command = EditorWorkspaceViewCommand::WorldSourceTool;
-            command.worldSource = std::move(sourceIntent);
         }
         const Result<std::optional<SceneObjectId>> clickedLight =
             DrawViewportLightMarkers({.drawList = drawList,
@@ -500,9 +498,9 @@ namespace Horo::Editor {
 
     /** @copydoc ViewportPanel::RequestViewportExtent */
     void ViewportPanel::RequestViewportExtent(const float width, const float height) const noexcept {
-        if (viewportRenderer_ == nullptr)
+        if (viewportSurface_ == nullptr)
             return;
         const auto extent = ResolveViewportSurfaceExtent({width, height}, ImGui::GetIO().DisplayFramebufferScale);
-        viewportRenderer_->RequestExtent({extent.width, extent.height});
+        viewportSurface_->RequestExtent({extent.width, extent.height});
     }
 }  // namespace Horo::Editor

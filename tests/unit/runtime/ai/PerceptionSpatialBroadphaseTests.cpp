@@ -2,6 +2,7 @@
 #include "AllocationProbe.h"
 #include "Horo/AI/AIErrors.h"
 #include "Horo/AI/PerceptionSpatialBroadphase.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 
 #include <algorithm>
 #include <array>

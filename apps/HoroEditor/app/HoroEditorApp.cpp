@@ -4658,7 +4658,11 @@ namespace Horo::Editor {
             RegisterProjectCreationScreen(screenRegistry);
             RegisterProjectLoadingScreen(screenRegistry);
             const PackageWorkspaceAccess packageWorkspace{.acquire = [&packages](const std::filesystem::path &root) {
-                return packages->Acquire(root);
+                using Access = Result<std::shared_ptr<Application::IPackageOperationAccess>>;
+                auto service = packages->Acquire(root);
+                if (service.HasError())
+                    return Access::Failure(std::move(service).ErrorValue());
+                return Access::Success(std::move(service).Value());
             }, .pump = [&packages](const std::filesystem::path &root, Packages::PackageActivationBoundary boundary) {
                 return packages->PumpProject(root, boundary);
             }, .retire = [&packages](const std::filesystem::path &root) {

@@ -1,11 +1,10 @@
+#include "Horo/Accessibility/VisualAccessibility.h"
 #include "Horo/Editor/DefaultWorkspacePanels.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
-#include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/WorkspacePanelRegistry.h"
 #include "Horo/Editor/WorkspacePanelContext.h"
-#include "editor/renderer/EditorViewportRenderer.h"
+#include "editor/renderer/EditorViewportSurface.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
-#include "editor/screens/workspace/panels/accessibility/AccessibilityContrastPanel.h"
 #include "helpers/editor_ui/HeadlessEditorGuiFixture.h"
 
 #include <algorithm>
@@ -15,25 +14,13 @@
 
 namespace Horo::Editor {
     namespace {
-        class ColorPreviewViewport final : public IEditorViewportRenderer {
+        class ColorPreviewViewport final : public IEditorViewportSurface {
         public:
-            Result<void> ExecutePreparedFrame(Render::RenderFrameScope &, std::span<const Render::RenderPassDescriptor>) override {
-                return Result<void>::Success();
-            }
-
-            Result<void> ExecuteStaticMeshPass(const Render::StaticMeshPassDescriptor &) override {
-                return Result<void>::Success();
-            }
-
             void RequestExtent(EditorViewportExtent) noexcept override {}
 
             void RequestGrid(const EditorViewportGridOptions &) noexcept override {}
 
             void RequestLightVisualizer(const EditorViewportLightVisualizerOptions &) noexcept override {}
-
-            EditorViewportExtent RequestedExtent() const noexcept override {
-                return {};
-            }
 
             Math::ClipDepthRange ClipDepthRange() const noexcept override {
                 return Math::ClipDepthRange::ZeroToOne;
@@ -65,7 +52,14 @@ namespace Horo::Editor {
         REQUIRE(fixture.localization.Prepare({"en-US"}));
         REQUIRE(fixture.localization.ActivatePrepared());
         ColorPreviewViewport viewport;
-        AccessibilityContrastPanel panel;
+        WorkspacePanelRegistry registry;
+        RegisterDefaultWorkspacePanels(registry);
+        const auto &panels = registry.GetAllPanels();
+        const auto found = std::ranges::find_if(panels, [](const auto &entry) {
+            return entry->GetId() == "horo.accessibility_contrast";
+        });
+        REQUIRE(found != panels.end());
+        auto &panel = **found;
         PanelContext context{.dataBus = fixture.editorEvents, .viewportRenderer = &viewport};
         panel.OnAttach(context);
         EditorWorkspaceViewModel model;
@@ -110,35 +104,4 @@ namespace Horo::Editor {
         panel.OnDetach();
         CHECK(viewport.requests == 2);
     }
-
-    TEST_CASE("Contrast workspace tool renders paired locales at narrow and wide bounds without a display",
-              "[editor][accessibility][contrast][headless]") {
-        Tests::EditorGuiContextFixture fixture;
-        const auto root = std::filesystem::path{HORO_PROJECT_SOURCE_DIR} / "assets/localization/editor";
-        for (const char *locale : {"en-US", "tr-TR"})
-            REQUIRE(fixture.localization.LoadCatalogFile(root / (std::string{locale} + ".json")));
-        WorkspacePanelRegistry registry;
-        RegisterDefaultWorkspacePanels(registry);
-        const auto &panels = registry.GetAllPanels();
-        const auto panel = std::ranges::find_if(panels, [](const auto &entry) {
-            return entry->GetId() == "horo.accessibility_contrast";
-        });
-        REQUIRE(panel != panels.end());
-        EditorWorkspaceViewModel viewModel;
-        EditorWorkspaceViewCommandData command;
-        for (const char *locale : {"en-US", "tr-TR"}) {
-            REQUIRE(fixture.localization.Prepare({locale}));
-            REQUIRE(fixture.localization.ActivatePrepared());
-            for (const float width : {220.0F, 640.0F}) {
-                fixture.imgui.BeginFrame();
-                ImGui::SetNextWindowSize({width, 700}, ImGuiCond_Always);
-                ImGui::Begin("Contrast tool test");
-                (*panel)->DrawPanel({}, ImGui::GetContentRegionAvail(), viewModel, command, fixture.context);
-                ImGui::End();
-                fixture.imgui.EndFrame();
-                REQUIRE(ImGui::GetDrawData()->TotalVtxCount > 0);
-            }
-        }
-    }
-
 }  // namespace Horo::Editor

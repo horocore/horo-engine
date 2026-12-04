@@ -4,7 +4,6 @@
 #include "Horo/Extensions/EditorViewportHost.h"
 #include "ViewportAssetDropInteraction.h"
 #include "editor/screens/workspace/panels/viewport/interaction/ViewportInteractionController.h"
-#include "navigation/NavigationOverlayLayer.h"
 #include "sources/WorldSourceViewportTool.h"
 
 #include <filesystem>
@@ -14,9 +13,12 @@
 #include <optional>
 
 namespace Horo::Editor {
-    class IEditorViewportRenderer;
+    class IEditorViewportSurface;
+    class NavigationOverlayLayer;
+    struct NavigationViewportAccess;
     class TerrainDocumentHost;
     class TerrainViewportTool;
+    struct TerrainWorkspaceProjection;
 
     class ViewportPanel final : public IWorkspacePanel {
     public:
@@ -58,27 +60,25 @@ namespace Horo::Editor {
         [[nodiscard]] bool ViewportInputEligible() const noexcept;
         /** @brief Publishes the desired framebuffer extent to the bound viewport renderer. */
         void RequestViewportExtent(float width, float height) const noexcept;
-        /** @brief Publishes Scene renderer presentation settings and any selected authored light. */
-        void ConfigureRenderer(const EditorWorkspaceViewModel &viewModel, const EditorGuiContext &context, bool prefabActive) const;
         /** @brief Present an explicitly selected asset-local terrain source without Scene interaction or runtime fallback. */
         bool DrawTerrainSource(ImDrawList &draw, const ViewportSurfaceLayout &layout, const EditorWorkspaceViewModel &model,
                                EditorWorkspaceViewCommandData &command, const EditorGuiContext &context);
-        void DrawTerrainTool(ImDrawList &draw, const ViewportSurfaceLayout &layout, const EditorWorkspaceViewModel &model,
+        void DrawTerrainTool(ImDrawList &draw, const ViewportSurfaceLayout &layout, const TerrainWorkspaceProjection &view,
                              EditorWorkspaceViewCommandData &command, const EditorGuiContext &context, const TerrainDocumentHost &document);
-        void DrawTerrainDocumentError(const ViewportSurfaceLayout &layout, const EditorWorkspaceViewModel &model,
+        void DrawTerrainDocumentError(const ViewportSurfaceLayout &layout, const Error &error,
                                       const EditorGuiContext &context) const;
         void DrawInteractiveViewport(ImDrawList &drawList, const ViewportSurfaceLayout &layout, const EditorWorkspaceViewModel &viewModel,
                                      EditorWorkspaceViewCommandData &command, const EditorGuiContext &context,
                                      Math::ClipDepthRange depthRange);
 
-        IEditorViewportRenderer *viewportRenderer_{nullptr};
+        IEditorViewportSurface *viewportSurface_{nullptr};
         Input::InputRouter *inputRouter_{nullptr};
         Input::InputContextToken *workspaceInputContext_{nullptr};
         ViewportInteractionController interaction_;
         WorldSourceViewportTool worldSourceTool_;
         std::unique_ptr<TerrainViewportTool> terrainTool_;
         const NavigationViewportAccess *navigationOverlays_{};
-        NavigationOverlayLayer navigationLayer_;
+        std::unique_ptr<NavigationOverlayLayer> navigationLayer_;
         std::filesystem::path navigationProjectRoot_;
         Extensions::EditorViewportHost *contributions_{};
         Extensions::EditorViewportFrame contributionFrame_;

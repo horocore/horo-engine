@@ -4,6 +4,7 @@
  */
 #include "CookedDecisionSceneAdmission.h"
 #include "Horo/AI/EnvironmentQuerySchema.h"
+#include "Horo/Runtime/Scene/RuntimeSceneDefinition.h"
 #include "Horo/WorldStreaming/WorldStreamingIdentity.h"
 
 #include <functional>

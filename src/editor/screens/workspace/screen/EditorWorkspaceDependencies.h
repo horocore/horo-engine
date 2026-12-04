@@ -11,6 +11,7 @@
 #include "Horo/Application/TerrainAuthoringCookControl.h"
 #include "Horo/Scene/TriggerVolumeBinding.h"
 #include "editor/gameplay/host/EditorPlaySceneComposition.h"
+#include "editor/screens/workspace/prefab/document/EditorPrefabStage.h"
 #include "editor/screens/workspace/prefab/hierarchy/PrefabHierarchySourceCapture.h"
 
 #include <memory>
@@ -77,7 +78,7 @@ namespace Horo::Editor {
     /** @brief Explicit host composition for prefab source capture and isolated authoring previews. */
     struct EditorWorkspacePrefabServices {
         PrefabHierarchySourceCapture sources;
-        EditorPlaySceneFactory stageFactory;
+        EditorPrefabStageFactory stageFactory;
     };
 
     /** @brief Host presentation routes for validated source opens and diagnostic locations. Empty callbacks retain workspace defaults. */

@@ -1,0 +1,6 @@
+include_guard(GLOBAL)
+
+add_library(HoroEditorSceneTransactionContracts STATIC editor/core/document/SceneDocumentTransactionErrors.cpp)
+add_library(HoroEngine::EditorSceneTransactionContracts ALIAS HoroEditorSceneTransactionContracts)
+target_compile_features(HoroEditorSceneTransactionContracts PUBLIC cxx_std_20)
+target_link_libraries(HoroEditorSceneTransactionContracts PUBLIC HoroEngine::AssetIdentity HoroEngine::FoundationCore)

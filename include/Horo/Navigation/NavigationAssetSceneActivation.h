@@ -6,7 +6,8 @@
 #include "Horo/Navigation/NavMeshAssetLoading.h"
 #include "Horo/Navigation/NavigationRuntimeTileRebuild.h"
 #include "Horo/Navigation/NavigationWorldLifecycle.h"
-#include "Horo/Runtime/Scene/RuntimeScene.h"
+#include "Horo/Runtime/Scene/SceneActivationParticipant.h"
+#include "Horo/Runtime/Scene/SceneStructuralParticipant.h"
 
 #include <functional>
 

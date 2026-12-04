@@ -67,8 +67,4 @@ namespace Horo::Editor {
         std::function<Result<std::unique_ptr<EditorPlaySceneHost>>(const std::filesystem::path &, Runtime::SceneRuntimeId,
                                                                    const Runtime::RuntimeSceneDefinition &)>;
 
-    /** @brief Separate application capability for isolated authoring stages; never grants Play or gameplay execution. */
-    struct EditorProjectPrefabStageFactory final {
-        EditorProjectPlaySceneFactory create;
-    };
 }  // namespace Horo::Editor

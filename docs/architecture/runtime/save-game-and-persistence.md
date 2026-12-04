@@ -7,6 +7,10 @@ owned by `HoroEngine::SaveCanonicalData`. Readers and writers that use only
 these contracts can link this target directly. `HoroEngine::Runtime` still
 exports the same headers and symbols through its dependency on the target.
 Existing include paths and serialized wire formats stay the same.
+Durable identities, participant registration, reference reconciliation context
+and synchronous restore publication belong to `HoroEngine::SaveSceneContracts`.
+`HoroEngine::SaveApi` re-exports these declarations and owns the operation
+progress snapshots used by callers such as the Play save projection.
 
 This document defines runtime save authority, coherent snapshot capture, durable
 archives, transactional restore, migration, host isolation and security for
@@ -258,9 +262,9 @@ service identities before module startup. Explicit host composition acquires an
 adapter from `LoadedGameModule::AcquirePersistence` and registers it through the
 participation client. Adapter acquisition closes with native reload admission;
 retained registry snapshots and staged receipts prevent code unload. The exported
-SDK's canonical identity/error/participant declarations belong to Foundation-only
-`SaveApi`; archive and restore execution remain in Runtime, with gameplay adapters
-in GameplayRuntime.
+SDK's canonical identity, error and participant declarations come from the
+Foundation-only `SaveSceneContracts` target re-exported by `SaveApi`. Runtime owns
+archive and restore execution, with gameplay adapters in GameplayRuntime.
 
 Gameplay save/load requests contain only an opaque `SaveGameSlotId` and typed policy
 mode. The injected application operation host resolves the active namespace, project

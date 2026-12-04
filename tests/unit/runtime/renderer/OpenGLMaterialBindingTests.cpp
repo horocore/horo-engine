@@ -3,8 +3,6 @@
 #include "Horo/Runtime/Render/MaterialBindingErrors.h"
 #include "Horo/Runtime/Render/RenderShaderResourceErrors.h"
 #include "Horo/Runtime/Render/VfxFrameUpload.h"
-#include "Horo/Runtime/Render/VfxShaderParameters.h"
-#include "Horo/Vfx/VfxWorld.h"
 #include "OpenGLBackendInternal.h"
 #include "OpenGLMaterialFixture.h"
 #include "OpenGLRenderBackendErrors.h"
@@ -26,8 +24,9 @@ namespace Horo::Render::OpenGLResourceTests {
 }  // namespace Horo::Render::OpenGLResourceTests
 
 namespace Horo::Render::OpenGLMaterialTests {
-// The following cases and VFX chunks share this deterministic dispatch and resource fixture.
+namespace {
 #include "OpenGLMaterialDispatchFixture.inl"
+}  // namespace
 
     TEST_CASE("Prepared OpenGL material consumption retains sampler and program through exact completion", "[renderer][opengl][material]") {
         OpenGLResourceTests::ResourcePresentationPort port;
@@ -335,10 +334,8 @@ namespace Horo::Render::OpenGLMaterialTests {
         CHECK(native.shadersDeleted == 2);
     }
 
+#include "OpenGLVfxMaterialFixture.inl"
 #include "OpenGLVfxFrameTests.inl"
-
-// Draw preparation consumes the material/slot fixture declarations from the preceding chunk.
-#include "OpenGLVfxDrawPreparationTests.inl"
 }  // namespace Horo::Render::OpenGLMaterialTests
 
 namespace Horo::Render::OpenGLMaterialTests {

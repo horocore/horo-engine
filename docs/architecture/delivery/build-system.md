@@ -120,6 +120,7 @@ python3 scripts/dev.py test --module editor-workspace --suite HoroWorkspaceDockR
 python3 scripts/dev.py test --module editor-viewport
 python3 scripts/dev.py test --module editor-viewport --suite HoroEditorViewportProjectionTests
 python3 scripts/dev.py test --module editor-viewport --suite HoroEditorViewportNavigationTests
+python3 scripts/dev.py test --module editor-viewport-interaction --suite HoroEditorViewportInteractionTests
 python3 scripts/dev.py test --module editor-viewport-scene --suite HoroEditorViewportSceneTests
 python3 scripts/dev.py test --module editor-viewport-scene --suite HoroEditorViewportPickingCoreTests
 python3 scripts/dev.py test --module editor-viewport-scene --suite HoroEditorViewportSnapshotTests
@@ -145,15 +146,20 @@ python3 scripts/dev.py test --module editor-ui-canvas --suite HoroEditorUiCanvas
 python3 scripts/dev.py test --module editor-decision --suite HoroEditorDecisionCanvasRenderTests
 python3 scripts/dev.py test --module editor-environment-query --suite HoroEditorEnvironmentQueryAuthoringTests
 python3 scripts/dev.py test --module editor-environment-query --suite HoroEditorEnvironmentQueryWorkspaceSourceTests
+python3 scripts/dev.py test --module editor-packages --suite HoroEditorPackageModalTests
+python3 scripts/dev.py test --module editor-navigation-bake --suite HoroEditorNavigationBakeRenderTests
 python3 scripts/dev.py test --module editor-input-mapping --suite HoroEditorInputMappingTests
 python3 scripts/dev.py test --module editor-widgets --suite HoroEditorSequenceDocumentViewTests
+python3 scripts/dev.py test --module editor-widgets --suite HoroEditorWorkspaceToolbarTests --suite HoroEditorAccessibilityContrastViewTests
 python3 scripts/dev.py test --module host-protocols -R Mcp
 python3 scripts/dev.py test --module render-graph
+python3 scripts/dev.py test --module vfx-frame
 python3 scripts/dev.py test --module input
 python3 scripts/dev.py test --module asset-runtime
 python3 scripts/dev.py test --module xr-runtime
 python3 scripts/dev.py test --module ai-core
 python3 scripts/dev.py test --module navigation-runtime
+python3 scripts/dev.py test --module navigation-scene-model
 python3 scripts/dev.py test --module physics-collision
 python3 scripts/dev.py test --module audio-core
 python3 scripts/dev.py test --module editor-audio-preview
@@ -173,8 +179,8 @@ The supported module names include `editor-core`, `editor-workspace`,
 `extension-editor-icons`, `extension-host`, `editor-modals`, `editor-settings`,
 `editor-source-widget`, `editor-startup-views`, `editor-ui-canvas`, `editor-decision`,
 `editor-environment-query`, `editor-input-mapping`, `editor-audio-preview`,
-`host-protocols`, `render-graph`, `input`, `asset-runtime`, `xr-runtime`, `ai-core`,
-`navigation-runtime`, `physics-collision`, `audio-core`, `network-core`,
+`host-protocols`, `render-graph`, `vfx-frame`, `input`, `asset-runtime`, `xr-runtime`, `ai-core`,
+`navigation-runtime`, `navigation-scene-model`, `physics-collision`, `audio-core`, `network-core`,
 `animation-core`, and `scene-source`. Each uses its own
 CMake graph and output directory under
 `build/modules/`. Both commands accept `-B` to reuse another output directory
@@ -295,6 +301,17 @@ the profile runs Catch2 tests. `horo_verify_isolated_links` can enforce the
 production target's transitive link boundary. The full product and the profile
 include the same target and test definitions.
 
+For project metadata and network policy changes, the `project-network-settings`
+profile builds the portable source reader and network settings against the
+same generated compatibility catalog as the full product. It uses
+`HoroNetworkProjectPolicy` for the network settings codec and its value
+contracts. It configures no Editor, network messaging, transport backend
+or migration executor.
+
+```bash
+python3 scripts/dev.py test --module project-network-settings --suite HoroProjectCompatibilityTests
+```
+
 The application, engine source and test directories use response files for
 MSVC Ninja compile commands. The compiler reads staged include paths from the
 file, keeping the Windows process command line within its length limit.
@@ -303,6 +320,11 @@ For daily changes in a configured checkout, select the actual module or test
 target. This reuses the existing cache, compiler and feature options and lets the
 generator rebuild the selected dependency graph. A generator still reconfigures
 when a real configuration input changes.
+
+The regular `dev.py build` and `dev.py test` commands also reuse a complete
+Ninja configuration when their requested settings match its cache. A change
+to the build type, test options, profile or explicit configure arguments
+still runs CMake before building.
 
 ```bash
 python3 scripts/dev.py build -B build/debug --target HoroEditorCore
@@ -396,12 +418,13 @@ python3 scripts/dev.py test --module editor-ui-canvas --suite HoroEditorUiCanvas
 python3 scripts/dev.py test --module editor-ui-canvas --suite HoroEditorViewportPlayCaptionsTests
 ```
 
-Use `editor-xr-simulator` for the headset-free simulator and its editor controls.
-The profile builds the production control draw code with the backend-neutral
-simulator, Input, Localization and offscreen ImGui.
+Use `editor-xr-simulator` for the headset-free simulator and its editor panel.
+The profile builds production panel and control drawing with the backend-neutral
+simulator, Input, and Localization. Its tests use offscreen ImGui and run
+independently of the workspace and native XR backends.
 
 ```bash
-python3 scripts/dev.py test --module editor-xr-simulator --suite HoroEditorXRSimulatorControlsTests --suite HoroXRSimulatorTests
+python3 scripts/dev.py test --module editor-xr-simulator --suite HoroEditorXRSimulatorPanelTests --suite HoroEditorXRSimulatorControlsTests --suite HoroXRSimulatorTests
 ```
 
 Use `editor-source-interaction` for lexical analysis, detached edit planning,
@@ -499,10 +522,15 @@ python3 scripts/dev.py impact --module auto --base origin/main --compile-graph
 ```
 
 For a single implementation change, name the suite that exercises that code.
-The host-protocol profile covers CLI registry and MCP tool registration. The
-input profile covers the runtime input collector:
+The Editor layout and live-workspace CLI suites build in their own profiles.
+A Runtime Scene Core change can use the scene lifetime suite in an existing
+product graph. The host-protocol profile also covers CLI registry and MCP tool
+registration. The input profile covers the runtime input collector.
 
 ```bash
+python3 scripts/dev.py impact --module editor-ui-layout --source src/editor/widgets/controls/EditorUiLayout.cpp --within-target HoroEditorUiLayoutTests --test
+python3 scripts/dev.py impact -B build/debug --source src/runtime/scene/RuntimeSceneView.cpp --within-target HoroRuntimeSceneVfxBoundaryTests --test
+python3 scripts/dev.py impact --module host-protocols --source apps/horo-engine/cli_host/WorkspaceLiveCli.cpp --within-target HoroWorkspaceLiveCliTests --test
 python3 scripts/dev.py impact --module host-protocols --source src/cli/CliCommandRegistry.cpp --within-target HoroCliCommandRegistryTests --test
 python3 scripts/dev.py impact --module host-protocols --source src/mcp/McpToolRegistry.cpp --within-target HoroMcpRegistryTests --test
 python3 scripts/dev.py impact --module input --source src/runtime/input/RawInputCollector.cpp --within-target HoroInputTests --test
@@ -541,12 +569,16 @@ When the build lease is available, the planner runs Ninja's public-header
 inventory check in one configured profile. Profiles using the same CMake and
 validated inventory can reuse that result for the current routing pass when
 their Ninja regeneration inputs are present, current, and have a supported
-layout. Changed inputs and other regeneration rules go through Ninja serially.
-The selected graph also refreshes before resolving the build or test scope.
-Source queries use up to two graph readers within the `--jobs` budget shared
-with the serial manifest checks. An `impact`
-request that only reports can run while another command holds the lease. It uses the configured Ninja
-graphs without changing them and marks its JSON report with
+layout. Once a receipt can be reused, independent profile checks share the
+`--jobs` budget. Each worker refreshes stale manifests and reads the resulting
+graph for one profile at a time. CMake continues to serialize configuration
+for profiles with the same FetchContent cache. The selected graph also
+refreshes before resolving the build or test scope. With `--within-target`,
+source queries inspect only the requested targets' prerequisites. A source
+qualifies for a profile when its compiler rule belongs to the requested graph.
+An `impact` request that only reports can run while another command holds the
+lease. It uses the configured Ninja graphs without changing them and marks its
+JSON report with
 `"graph_source": "configured-snapshot"`. A header report also needs current
 compiler dependency records. Retry after the active build if the graphs or
 required records change during the read, or if the graph is missing or the
@@ -585,6 +617,9 @@ require a single graph.
 Translation units are queried in batches so large diffs reuse each Ninja graph
 load. Missing owners leave the scope unresolved, including when Ninja returns
 only part of a batch before encountering an unknown source.
+The impact planner asks Ninja to run CMake's built-in help target before
+querying ownership. This refreshes the manifest once, with its normal glob
+checks and no product compilation.
 
 Use `--compile-only` to check a diff by passing its exact `compile_outputs` to
 Ninja. It compiles those objects and their prerequisites without requesting the
@@ -655,7 +690,9 @@ record in the requested boundary before the capture is emitted. Paths in the
 report are relative to the checkout or the build tree. Generated headers are
 listed separately because the compiler can open a configured copy without
 opening its tracked source. The capture records the exact compiler recipe
-fingerprint and hashes the observed build headers.
+fingerprint, the observed build header hashes, and an ordered dependency digest
+per compiler output. The dependency digest binds the resolved paths and file
+contents, including dependencies outside the tracked header inventory.
 
 A configure-only successor can check that evidence against the expected base.
 
@@ -667,24 +704,77 @@ python3 scripts/capture_header_dependencies.py -B build/ci --revision HEAD --wit
 The comparison requires the exact Git merge base, in-place tracked header
 edits, and matching compile recipes. Use the same checkout and build path
 spelling because include search paths are part of the recipe fingerprint.
-CMake records re-exports and copies in `target-includes/header-provenance.tsv`
-using build-relative output, checkout-relative source, and operation. An
-observed generated header must match its captured digest. A declared copy may
+CMake declares re-exports and copies in `target-includes/header-provenance.tsv`
+using build-relative output, checkout-relative source, and operation. The
+evidence reader admits rows only when the source is tracked as a regular
+file and both paths resolve to regular files at their recorded locations.
+An observed generated header must match its captured digest. A declared copy may
 change when its tracked source changed and the configured bytes match that
-source. The header preparation declarations in
-`target-includes/preparable-headers.tsv` let Ninja refresh only observed,
-explicitly registered outputs. The audit rejects a preparation graph that
-reaches a compiler, linker, or unrecognized rule. The generated source
+source. The build-input preparation declarations in
+`target-includes/preparable-compile-products.tsv` let Ninja refresh explicitly
+registered outputs. The audit rejects a preparation graph that reaches a
+compiler, linker, or unrecognized rule. The generated source
 revision may change when its entire contents correspond to the exact base
 and successor revisions. Its recorded consumers join the candidate scope.
 
-Canonical Linux `main` Debug runs capture evidence after the full build.
-Linux PR jobs can audit an exact cache hit for their event base and runner
-image, with the candidate report kept in the workflow logs and artifacts.
-The audit leaves the Debug selection unchanged. CI admission needs an
-authenticated base artifact and proof that the successor cannot resolve
-additional headers. Clean PR jobs use the full profile when they lack
-current header evidence.
+Canonical Linux `main` Debug runs publish an immutable Actions artifact
+after the full build. The PR job looks up the exact event base SHA in the
+canonical CI workflow's main-branch push or manual runs. The runner profile
+and producer attempt are part of the artifact name. The download checks
+the repository and run identity, size, archive digest and payload name
+before the profile audit reads the report.
+
+On Linux with GNU compilers and no precompiled headers, add
+`--verify-head-dependencies` to recheck the proposed exclusions. Ninja's
+declared custom-command outputs before compilation must match the built base
+and exist as regular files. This includes sibling outputs that the base compiler
+may only have checked for existence. When requested, preparation runs the
+registered generators before the audit. SDL's pinned Wayland scanner outputs
+are derived from its configured target sources. The gameplay generator
+registers each module's descriptor source in engine builds, and release-note
+and project metadata generators register their owning outputs. Preparing a
+registered output also materializes the other files from that same Ninja
+command. With CMake 3.27 or newer, the gameplay command uses its explicit
+source and input dependencies for Ninja generation. Linking the gameplay
+module still requires its linked libraries. A Ninja dry run rejects products
+that would still be regenerated.
+
+The verifier then uses the configured compiler recipes in dependency-only
+mode. Ninja reads the compiler depfiles in a temporary directory. The audit
+compares each excluded output with its base record and reports how many
+outputs it verified. Unrecognized recipes, missing inputs, and changed
+dependency paths or bytes reject the proposed scope.
+
+A successful scan maps the affected compile outputs to their configured
+sources and owners, then follows the Ninja link graph to their executable and
+loadable consumers. Compiler outputs affected only by the validated Git
+revision header are listed separately so ownership checks can distinguish
+routine provenance updates from feature code.
+
+Use `--linux-header-audit` with
+`.github/scripts/select_pr_debug_scope.py` to compare the observed header
+candidates with the existing Linux source ownership and executable registry
+without running a compiler scan.
+Unregistered owners, an unexpected executable, and a loadable consumer all
+leave the header edit outside the focused registration.
+
+An existence query such as `__has_include` can change the tokens seen by the
+compiler while leaving the dependency list identical. Add
+`--preprocessor-proof` when capturing a GNU base, and pass it with
+`--verify-head-dependencies` when verifying a successor. The base capture
+checks the preprocessor's dependency records against the compiled records.
+The successor compares dependency and preprocessed-output digests for every
+omitted translation unit. Preprocessor output is hashed as it streams.
+
+Pass one `--focused-target` per proposed build target, including the fixed
+qualification targets, to verify the proposal's Ninja closure before running
+GCC. Every candidate, including the Git revision object, must be present in
+that closure. The proposal must build a strict subset of the reference
+objects. The scan then checks only outputs outside the proposed closure.
+
+The workflow uses these candidates for diagnostics. Admission also needs a
+proof that costs less than the full Debug build. Clean PR jobs use the full
+profile when they lack current header evidence.
 
 The native Editor and CLI both read Git revision metadata from
 `HoroProductSourceRevisionInternal`. The generated header belongs to that
@@ -774,9 +864,14 @@ Auxiliary configurations keep their existing validation paths.
 python3 scripts/dev.py impact -B build/ci --base origin/main --within-target HoroCiWindowsChecks --compare-target HoroCiWindowsChecks
 ```
 
-Linux PR jobs check the combined Ninja graph of `all` and the two explicit
-shader cookers. Focused validation covers audited CLI and Editor unit-test
-translation units and the Animation document and Audio preview host implementations.
+Linux PR jobs using the product Debug configuration check the combined Ninja
+graph of `all` and the two explicit shader cookers. Focused validation covers
+audited CLI and Editor unit-test
+translation units, including layout, tables, notifications, UI components and
+the status bar. It also covers the Animation document and Audio preview host implementations.
+Editor console startup, image providers, Navigation Bake, presentation surface,
+and user-state migration use their focused suites when the configured graph
+matches their registrations.
 CMake emits
 `build/ci/linux-focused-tests.tsv` from Catch suite opt-ins. `LINUX_FOCUSED`
 derives a suite's sole C++ source. A mixed target lists its qualifying sources
@@ -793,11 +888,39 @@ consumers use the complete Debug preset. Declared header ownership alone is
 insufficient on a clean runner, where implementation targets can see the full
 private `src` tree and lack compiler dependency records.
 
-Both Linux paths build the editor composition and run its OpenGL smoke with
-Mesa. The focused path also builds the two offline shader cookers and the CLI
-and reference SDK qualification targets. The selected native cases, both wrapped
-shader contracts, CLI output and MCP stdio contracts, and SDK examples and ABI
-consumer share the normal preset-filtered `build/ci/ctest.xml` report.
+When the focused selection consists of registered unit-test sources, the Debug
+job builds the selected test executables and their normal prerequisites. It
+runs the discovered CTest cases for those executables. The complete Debug
+preset and focused production changes, including mixed production and test
+changes, build the Editor composition and run its OpenGL smoke with Mesa.
+Focused production changes also keep the offline shader cookers and the CLI
+and reference SDK qualifications. The selected cases use the normal
+preset-filtered `build/ci/ctest.xml` report.
+
+A suite can opt into early isolated Debug qualification by naming a profile
+with `LINUX_ISOLATED_PROFILE` alongside its focused source registration. The
+canonical main artifact records the owning test executable, its compile recipes,
+and which compiler outputs consumed the source. When the exact PR base on the
+same runner image supplies that evidence, a diff limited to edits of covered
+test sources can select the recorded profiles before configuring the product.
+Each isolated graph must register the same suites and match their product
+compile recipes after normalizing checkout and build paths. Missing or
+mismatched evidence sends the PR through the configured product path. Once
+a plan passes, the job builds its selected test executables and writes the
+JUnit results per profile. A failed selected build or test fails the job.
+
+For an isolated Debug PR, a separate receipt from the same canonical main run
+can also omit unchanged Linux qualification variants. Each variant needs a
+successful native CTest run and a complete Ninja graph and compiler dependency
+record. All edited test sources must be outside its declared inputs, observed
+compiler inputs and CTest invocation metadata. Opted-in C++ files are test
+implementation sources. Any runtime fixture they supply must be declared in
+the build graph or the CTest command.
+
+The receipt covers Release Audio, the three Navigation provider variants and
+native OpenXR independently. A missing, incomplete or inapplicable receipt
+keeps that variant's full configure, build and test path. Network validation
+and the configure-only check for the disabled OpenXR graph have separate gates.
 
 ### Editor dependency map
 
@@ -810,6 +933,12 @@ flowchart TD
     Editor --> Services[HoroEditorServices]
     Editor --> ProductAdapters[HoroEditorScreenProductAdaptersInternal]
     Gui --> Shell[HoroGuiScreenHost]
+    Gui --> NavigationBakeView[HoroEditorNavigationBakePresentationInternal]
+    NavigationBakeView --> NavigationBakeWorkspace[HoroEditorNavigationBakeWorkspace]
+    NavigationBakeWorkspace --> NavigationBakeContracts[HoroNavigationBakeContracts]
+    Gui --> PackageView[HoroEditorPackageModalInternal]
+    PackageView --> PackageSession[HoroEditorPackageAdapters]
+    PackageSession --> PackageOperations[HoroPackageOperationContracts]
     Gui --> Startup[HoroEditorStartupScreens]
     Startup --> Shell
     ProductAdapters --> Shell
@@ -922,8 +1051,9 @@ flowchart TD
     Command --> Workspace
     Panel --> Pipe[HoroWorkspaceLivePipeInternal]
     Panel --> Protocol[HoroWorkspaceLiveProtocolInternal]
-    CLI[horo-engine] --> Pipe
+    CLI[horo-engine] --> Invocation[HoroNativeCliInvocationInternal]
     CLI --> WorkspaceCLI[HoroWorkspaceLiveCliInternal]
+    WorkspaceCLI --> Invocation
     WorkspaceCLI --> Pipe
     WorkspaceCLI --> Protocol
     Editor --> Immersive[HoroMcpEditorImmersiveInternal]
@@ -935,7 +1065,7 @@ flowchart TD
 ```
 
 Run `HoroWorkspaceLiveProtocolTests` for serialization and
-`HoroWorkspaceLiveCliTests` for terminal command admission in the
+`HoroWorkspaceLiveCliTests` for terminal command admission and native dispatch in the
 `host-protocols` profile. Both suites build the production libraries.
 
 ```bash
@@ -1109,6 +1239,17 @@ line is identical, so a CMake reconfigure leaves unrelated C++ consumers current
 The GUI live-reload export and response files also retain their timestamps
 when regenerating from an equivalent compiler database. Its host export
 inventory follows the targets that own the reloadable drawing sources.
+
+The `editor-navigation-bake` profile builds the panel, confirmation dialog and
+offscreen tests from the shared bake contracts. Product composition links the
+same presentation target alongside its separately owned bake service. The
+`editor-packages` profile similarly builds the package modal, its session and
+offscreen tests against the operation contract.
+
+```bash
+python3 scripts/dev.py test --module editor-navigation-bake --suite HoroEditorNavigationBakeRenderTests
+python3 scripts/dev.py test --module editor-packages --suite HoroEditorPackageModalTests
+```
 
 ### Editor command tests
 
@@ -1567,6 +1708,10 @@ and populated only when the canonical test option is enabled. The same
 `BUILD_TESTING` guard controls `add_subdirectory(tests)`, so CLI,
 runtime-only, and production release configurations do not download or
 configure Catch2.
+
+The desktop and Android renderer configurations reuse `Vulkan::Headers`.
+Horo disables the upstream Vulkan C++ module in that dependency's
+configuration so a default Ninja build does not compile an unused module.
 
 Every selected FetchContent dependency is registered manually immediately
 after its successful `FetchContent_MakeAvailable()` call and inside the same

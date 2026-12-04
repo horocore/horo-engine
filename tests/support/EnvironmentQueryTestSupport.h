@@ -4,6 +4,7 @@
 #include "Horo/AI/AIErrors.h"
 #include "Horo/AI/EnvironmentQueryContexts.h"
 #include "Horo/AI/EnvironmentQueryGenerators.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 
 #include <array>
 #include <catch2/catch_test_macros.hpp>

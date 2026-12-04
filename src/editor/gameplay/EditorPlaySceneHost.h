@@ -4,27 +4,34 @@
 /** @file EditorPlaySceneHost.h
  * @brief Non-installed app-injected ownership boundary for isolated Editor Play Scene services.
  */
-#include "EditorPlaySaveSession.h"
 #include "EditorPlayInspection.h"
 #include "PlaySaveGameplayBinding.h"
-#include "host/EditorPlaySceneComposition.h"
+#include "EditorPlaySceneComposition.h"
 #include "Horo/AI/AIIdentity.h"
-#include "Horo/AI/AITaskScheduler.h"
-#include "Horo/AI/DecisionIdentity.h"
-#include "Horo/AI/EnvironmentQuerySchema.h"
+#include "Horo/Foundation/Result.h"
 #include "Horo/Foundation/Sha256.h"
-#include "Horo/Gameplay/BehaviorRuntimeRestore.h"
-#include "Horo/Gameplay/GameModuleHost.h"
-#include "Horo/Runtime/Scene/RuntimeScene.h"
+#include "Horo/Gameplay/Behavior.h"
+#include "Horo/Gameplay/BehaviorRuntimeServiceBindings.h"
+#include "Horo/Gameplay/GameplayQueryTests.h"
+#include "Horo/Runtime/Scene/EntityIdentity.h"
 
 #include <array>
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string_view>
+#include <vector>
+
+namespace Horo {
+    class CancellationToken;
+}
 
 namespace Horo::Gameplay {
+    class BehaviorRegistry;
+    class BehaviorRuntimeSceneOwner;
     class ComponentRegistry;
 }
 
@@ -32,16 +39,22 @@ namespace Horo::AI {
     struct AiAgentInspectionSnapshot;
     class DecisionStepTrace;
     class DecisionNodeGeneration;
+    class EnvironmentQueryAsset;
     class PerceptionSenseGeneration;
     struct QueryDebugSnapshot;
 }  // namespace Horo::AI
 
 namespace Horo::Runtime {
-    class SceneAnimationRuntime;
+    struct FixedStepContext;
+    struct FrameContext;
     class PrimitiveMeshCache;
+    class RuntimeSceneDefinition;
+    class RuntimeSceneService;
+    class SceneAnimationRuntime;
 }  // namespace Horo::Runtime
 
 namespace Horo::Editor {
+    class EditorPlaySaveSession;
     inline constexpr std::uint64_t EditorPlayAgentInspectionTickSpacing = 4;
 
     /** @brief Contact and trigger transitions from one exact Scene and completed Physics tick. */
@@ -172,9 +185,7 @@ namespace Horo::Editor {
 
         /** @brief Admits exactly the selected cooked controllers before Scene startup, with the current provider lease. */
         [[nodiscard]] virtual Result<void> ConfigureDecisionProviders(const Runtime::RuntimeSceneDefinition &,
-                                                                      const EditorPlayDecisionProviderSource &, const CancellationToken &) {
-            return Result<void>::Failure(MakeError(Runtime::SaveErrors::CompositionUnsupported));
-        }
+                                                                      const EditorPlayDecisionProviderSource &, const CancellationToken &);
 
         /** @brief Executes bounded Decision phases before Gameplay on the authenticated fixed owner lane.
          * @return True when Decision state advanced. Aborting this fixed attempt then retires the Play owner.
@@ -208,9 +219,7 @@ namespace Horo::Editor {
          * @return Original preparation failure, including explicit unsupported when this host has no selected save composition.
          */
         [[nodiscard]] virtual Result<void> ConfigureSaveSession(std::vector<PlaySaveGameplayBinding>,
-                                                                std::shared_ptr<Gameplay::BehaviorRuntimeSceneOwner> = {}) {
-            return Result<void>::Failure(MakeError(Runtime::SaveErrors::CompositionUnsupported));
-        }
+                                                                std::shared_ptr<Gameplay::BehaviorRuntimeSceneOwner> = {});
 
         /** @brief Resolves explicitly granted gameplay services after aggregate readiness.
          * @param registry The exact frozen behavior registry selected for this Play generation.
@@ -231,19 +240,11 @@ namespace Horo::Editor {
 
         /** @brief Cancels and retires the selected save owner before module replacement, retaining it while work remains.
          * @return Actual settlement; hosts without save composition have nothing to retire. */
-        [[nodiscard]] virtual bool RetireSaveSession() noexcept {
-            auto *save = SaveSession();
-            if (!save)
-                return true;
-            save->BeginRetirement();
-            return save->IsSettled();
-        }
+        [[nodiscard]] virtual bool RetireSaveSession() noexcept;
 
         /** @brief Drives owned pending prefab preparation and the sole Scene safe-point transaction.
          * @param frame Actual owner-lane frame/cancellation boundary. @return Original preparation/commit failure. */
-        [[nodiscard]] virtual Result<void> CommitSceneChanges(const Runtime::FrameContext &frame) {
-            return Scenes().OnPhase(Runtime::RuntimePhase::CommitDeferredLifecycleChanges, frame);
-        }
+        [[nodiscard]] virtual Result<void> CommitSceneChanges(const Runtime::FrameContext &frame);
 
         /** @brief Advances producers that require scheduler-issued structural dispatch evidence.
          * @param frame Real scheduler cutoff, distinct from local Play preparation polling.
@@ -292,9 +293,7 @@ namespace Horo::Editor {
             return Result<void>::Success();
         }
 
-        [[nodiscard]] virtual Result<void> OnRuntimeFixedUpdate(const Runtime::FixedStepContext &context) {
-            return FixedUpdate(Gameplay::FixedDeltaTime{static_cast<double>(context.fixedDelta.ToNanoseconds()) / 1'000'000'000.0});
-        }
+        [[nodiscard]] virtual Result<void> OnRuntimeFixedUpdate(const Runtime::FixedStepContext &context);
 
         /** @brief Records presentation input for this attempt. External effects require the fixed commit callback.
          * @param input Borrowed input valid only during this callback.

@@ -139,12 +139,19 @@ consumer. Existing callers require no migration; new built-in node consumers lin
 | `HoroAgentPolicy` (`HoroEngine::AgentPolicy`) | Always | Owns agent context and tool authorization policy. | Foundation (public) |
 | `HoroSecurityCore` (`HoroEngine::SecurityCore`) | Always | Owns credential services and trust verification with an injected provider. | Foundation, SecurityEnvelope, SecureMemory, AgentPolicy (public) |
 | `HoroSecurity` (`HoroEngine::Security`) | Always | Supplies the concrete MbedTLS signature provider and re-exports SecurityCore. | SecurityCore (public), mbedcrypto (private) |
-| `HoroPackages` (`HoroEngine::Packages`) | Always | Owns canonical package paths, the typed file inventory, immutable archive verification, and content-addressed cache/quarantine under `Packages/**`. JSON, miniz and Unicode normalization remain private. | Foundation, SecurityEnvelope (public) |
+| `HoroPackageResolution` (`HoroEngine::PackageResolution`) | Always | Owns package identities, version resolution and bounded lockfile codecs. | Foundation (public), JSON (private) |
+| `HoroPackages` (`HoroEngine::Packages`) | Always | Owns canonical package paths, the typed file inventory, immutable archive verification, and content-addressed cache/quarantine under `Packages/**`. JSON, miniz and Unicode normalization remain private. | Foundation, SecurityEnvelope, PackageResolution (public) |
 | `HoroPackageSecurity` (`HoroEngine::PackageSecurity`) | Always | Owns publisher verification and the cancellable package restore orchestration under `Packages/**`; restore composes exact lockfile validation, verified cache/quarantine, optional publisher policy, and atomic graph publication without executing package code. | Foundation, Packages, Security (public) |
 | `HoroReleaseVerification` (`HoroEngine::ReleaseVerification`) | Always | Owns manifest and inventory validation, candidate verification, distribution and release version contracts. | Foundation, ProjectVersion (public) |
 | `HoroReleaseBuild` (`HoroEngine::ReleaseBuild`) | Always | Owns release execution, packaging, provenance, publication and signing orchestration. | ReleaseVerification (public) |
-| `HoroApplication` (`HoroEngine::Application`) | Always | Owns project compatibility, migration planning/execution and host observability. Generated compatibility data is private. | Foundation, ProjectVersion, ReleaseBuild (public); Security (private) |
-| `HoroProjectMigrations` (`HoroEngine::ProjectMigrations`) | Always | Owns generated concrete migration catalog composition. It intentionally exposes the Application migration contract rather than a separate header family. | Application (public) |
+| `HoroProjectCompatibility` (`HoroEngine::ProjectCompatibility`) | Product graph | Owns compatibility decisions, project source documents and project error descriptors. Generated compatibility data is private. | Foundation, ProjectVersion (public); JSON (private) |
+| `HoroNetworkProjectPolicy` (`HoroEngine::NetworkProjectPolicy`) | Product graph, network core and project network settings profiles | Owns network settings, endpoint values, protocol identities, replication declarations and transport capability contracts. | Foundation, NetworkPreviewPreferences (public); JSON (private) |
+| `HoroProjectNetworkSettings` (`HoroEngine::ProjectNetworkSettings`) | Product graph and project network settings profile | Resolves optional network policy from the project source document. | ProjectCompatibility, NetworkProjectPolicy (public) |
+| `HoroProjectAiSettings` (`HoroEngine::ProjectAiSettings`) | Product graph | Resolves gameplay AI policy from the project source document. | ProjectCompatibility, AssetIdentity, AI (public); JSON (private) |
+| `HoroProjectSettings` (`HoroEngine::ProjectSettings`) | Product graph | Compatibility interface for consumers of multiple project policies. | ProjectNetworkSettings, ProjectAiSettings, NavigationProjectSettings (interface) |
+| `HoroProjectMigrationCore` (`HoroEngine::ProjectMigrationCore`) | Product graph | Owns the migration registry, planning and execution with host-supplied entropy. | Foundation, ProjectCompatibility (public); SecureMemory, SecurityCore (private) |
+| `HoroApplication` (`HoroEngine::Application`) | Product graph | Owns host observability and re-exports existing application targets. | Foundation, ProjectMigrationCore, ReleaseBuild (public) |
+| `HoroProjectMigrations` (`HoroEngine::ProjectMigrations`) | Product graph | Owns generated concrete migration catalog composition and project migration transactions. | ProjectMigrationCore, ProjectMutationGuard (public), AssetCatalog (private) |
 | `HoroSceneIdentity` (`HoroEngine::SceneIdentity`) | Always | Inert interface owning only `Runtime/Scene/SceneIdentity.h`, including persistent scene/object identities and the exact Scene-issued `SceneRuntimeId`. No service, runtime implementation, registration or backend dependency. | None |
 | `HoroRuntimeFrame` (`HoroEngine::RuntimeFrame`) | Always | Owns frame scheduling, dispatch evidence, lifecycle, and runtime host contracts. | Foundation (public) |
 | `HoroRuntime` (`HoroEngine::Runtime`) | Full engine | Implements Save operations, restore, storage and archive handling. | Foundation, SceneIdentity, SaveApi, RuntimeFrame, SaveCanonicalData, SaveCatalog (public). miniz and codecs (private). |
@@ -153,12 +160,17 @@ consumer. Existing callers require no migration; new built-in node consumers lin
 | `HoroSaveAutomation` (`HoroEngine::SaveAutomation`) | Always | Owns autosave scheduling and event-driven admission at runtime safe points. | Runtime (public) |
 | `HoroSaveInteraction` (`HoroEngine::SaveInteraction`) | Always | Owns the save-manager projection and explicit user save and load command admission. | Runtime (public) |
 | `HoroSaveTestCompositions` (`HoroEngine::SaveTestCompositions`) | Always | Provides null and deterministic in-memory save compositions. | Runtime (public) |
-| `HoroRuntimeUi` (`HoroEngine::RuntimeUi`) | Always | Owns backend-neutral identities, authored/cooked document contracts, canvas modes and deterministic logical-to-screen resolution, typed viewport evidence and safe-area/UI/font-scale/pixel-snap policy resolution, canvas references, mutable instance lifecycle, bounded retained element trees, deferred structural transactions, typed style assets/tokens/classes, deterministic element inheritance and visual-state resolution, incremental measure-arrange caching, immutable style/layout/render snapshots, per-view render extraction, dependency enumeration, and typed stale-value rejection under `Runtime/Ui/**`. Platform owns native evidence publication and Renderer owns native realization; Runtime UI does not query either. Owns transactional semantic UI scene reconciliation over actual generation publishers and explicit Scene provider lineage. | Foundation, AssetRuntime, SceneIdentity, CaptionTransport, UiSceneContracts, UiAccessibilityTypes (public) |
+| `HoroRuntimeUiCore` (`HoroEngine::RuntimeUiCore`) | Product graph and isolated Runtime UI profiles | Owns authored and cooked documents, retained trees, styles, incremental measure and arrange, paint extraction, and transactional UI scene reconciliation. | Foundation, AssetRuntime, SceneIdentity, CaptionTransport, UiSceneContracts, UiAccessibilityTypes, UiPaintResources (public) |
+| `HoroRuntimeUi` (`HoroEngine::RuntimeUi`) | Product graph | Owns Unicode analysis, shaping, and text layout. Preserves the existing entry point for consumers that need Core, glyph resources, and text together. | RuntimeUiCore, UiGlyphResources (public), utf8proc, HarfBuzz, Unicode (private) |
 | `HoroAssetRuntime` (`HoroEngine::AssetRuntime`) | Always | Owns byte providers, payload caching, chunk planning, and the archive format. | Foundation, AssetCatalog (public) |
 | `HoroAssetCookCache` (`HoroEngine::AssetCookCache`) | Always | Owns deterministic cook keys and the cache view over host storage. | AssetCatalog (public) |
 | `HoroAssetImporterCatalog` (`HoroEngine::AssetImporterCatalog`) | Always | Owns importer registration, validation, and immutable snapshots. | AssetCatalog, AssetPreviewContract (public) |
 | `HoroAssetCore` (`HoroEngine::AssetCore`) | Always | Owns cook execution, cook generation storage, and archiving directly from verified cook generations. | AssetRuntime, AssetSourcePublication, AssetCookCache (public) |
-| `HoroAssets` (`HoroEngine::Assets`) | Always | Owns source import, reimport, and source preview. | AssetCore, AssetImporterCatalog (public), ufbx (private) |
+| `HoroAssetImportMetadata` (`HoroEngine::AssetImportMetadata`) | Product graph | Owns import provenance, metadata codecs, and source-byte helpers. | AssetImporterCatalog (public) |
+| `HoroAssetPreviewService` (`HoroEngine::AssetPreviewService`) | Product graph | Owns asynchronous preview scheduling and cache lifetime for supplied providers. | AssetPreviewContract, Foundation (public), AssetCatalog (private) |
+| `HoroAssetImportOperations` (`HoroEngine::AssetImportOperations`) | Product graph | Owns initial import and reimport with a supplied importer catalog. | AssetImportMetadata (public), AssetSourcePublication (private) |
+| `HoroBuiltinMeshImporters` (`HoroEngine::BuiltinMeshImporters`) | Product graph | Owns built-in OBJ and FBX providers plus pre-fractured FBX source parsing. | AssetImporterCatalog (public), AssetRuntime and ufbx (private) |
+| `HoroAssets` (`HoroEngine::Assets`) | Product graph | Re-exports the existing asset tooling and providers. | AssetCore, AssetImportOperations, AssetPreviewService, BuiltinMeshImporters (interface) |
 | `HoroAnimationApi` (`HoroEngine::AnimationApi`) | Always | Owns backend-neutral persistent animation asset identities, generation-safe runtime handles, stable validation errors, inert component contracts, immutable bounded skeleton, skinning, and clip assets, exact bounded clip traversal/sampling, plus preallocated frame pose storage with deterministic hierarchy evaluation and move-only immutable leases under `Animation/**`. Renderer resources, presentation palette publication, graph evaluation, and backend integration remain outside this target. | Foundation, Assets (public) |
 | `HoroAnimationClipProgramInternal` | Always | Non-installed AnimationApi-owned direct-clip execution-plan bridge; exact Clip lineage and no synthetic Graph asset ID. Uses the existing validator, dependency binder and runtime executor. | AnimationApi (interface) |
 | `HoroAnimationHostIdentityInternal` | Always | Non-installed application helper issuing non-reusable animation-runtime owner identities from an explicit root-assigned range; copied factory pins share one owner-thread nonwrapping sequence. Actual factory composition remains a separate obligation. | AnimationApi (interface) |
@@ -168,16 +180,16 @@ consumer. Existing callers require no migration; new built-in node consumers lin
 | `HoroAnimationCookedFieldsInternal` | Always | One non-installed canonical portable-field header shared with the offline source codec. No directory exposure. | AnimationCookedAssets (interface) |
 | `HoroAnimationAssetSourceCodec` (`HoroEngine::AnimationAssetSourceCodec`) | Always | Owns strict offline Skeleton/Clip source transport; runtime consumes binary payloads. | AnimationCookedAssets (public); cooked-field bridge and JSON (private) |
 | `HoroAnimationSourceCodecInternal` | Always | Two non-installed canonical source-codec headers for the cold cook owner. | AssetSourceCodec, GraphSourceCodec, cooked-field bridge, JSON (interface) |
-| `HoroAnimationAssetCook` (`HoroEngine::AnimationAssetCook`) | Always | Prepares immutable native Animation semantics from the exact Assets capture for existing cook/Prefab phases. No independent cache or publication authority. | AssetSourceCodec, Assets (public); AnimationApi, GraphSourceCodec, cooked assets, narrow source/Clip bridges, JSON (private) |
+| `HoroAnimationAssetCook` (`HoroEngine::AnimationAssetCook`) | Always | Prepares immutable native Animation semantics from the exact Assets capture for existing cook/Prefab phases. No independent cache or publication authority. | AssetSourceCodec, AssetCore (public); AnimationApi, GraphSourceCodec, cooked assets, narrow source/Clip bridges, JSON (private) |
 | `HoroAnimationSceneIntegration` (`HoroEngine::AnimationSceneIntegration`) | Always | Owns Scene activation/discovery, structural Animation candidates and exact fixed-attempt evaluation/prepare/publication/abort. Actual application factory composition remains required. | RuntimeScene, AnimationRuntime, Foundation (public); cooked assets and narrow Animation bridges (private) |
 | `HoroAnimationEditorModel` (`HoroEngine::AnimationEditorModel`) | Always | Owns isolated editor clip transport, revision-fenced replacement and atomic prepared pose sampling. Source persistence/history and actual preview scene/mesh/camera composition remain with their separate owners; see the [integration guide](../../guides/animation-preview-session.md). | AnimationApi (public) |
 | `HoroInputPresentation` (`HoroEngine::InputPresentation`) | Input or widgets | Owns portable binding values and canonical labels in `Runtime/InputPresentation.h`. | C++ standard library |
 | `HoroInput` (`HoroEngine::Input`) | Full and Android qualification | Owns collection, routing and profiles in `Runtime/Input.h` and related headers. It exposes the portable presentation contract. | Foundation, InputPresentation (public) |
-| `HoroRuntimeUiInput` (`HoroEngine::RuntimeUiInput`) | Always | Owns public `Runtime/Ui/UiNavigationInput.h` canonical navigation/modality/glyph composition plus the target-private focused-text adapter. Borrows the existing Input router, Runtime UI focus graph and action queue; creates no independent UI owner or device assignment. | Input, RuntimeUi (public) |
+| `HoroRuntimeUiInput` (`HoroEngine::RuntimeUiInput`) | Always | Owns public `Runtime/Ui/UiNavigationInput.h` canonical navigation/modality/glyph composition plus the target-private focused-text adapter. Borrows the existing Input router, Runtime UI focus graph and action queue; creates no independent UI owner or device assignment. | Input, RuntimeUiCore (public) |
 | `HoroAudioMemory` (`HoroEngine::AudioMemory`) | Always | Owns `Audio/AudioMemory.h`, bounded scratch storage and generation-safe fixed pools with explicit deferred reuse. Aligned allocation details remain target-private. | AudioApi (public) |
 | `HoroAudioCommands` (`HoroEngine::AudioCommands`) | Always | Owns `Audio/AudioCommands.h`, `Audio/AudioCommandBuffer.h` and `Audio/AudioCommandStaging.h`: typed intents, normalization/coalescing, bounded MPSC/control/SPSC transport and scene/barrier admission. | AudioMemory (public) |
 | `HoroAudioMixer` (`HoroEngine::AudioMixer`) | Always | Owns `Audio/MixerGraphCompiler.h`: detached constrained-DAG compiler, fixed pull executor, prepared insert storage, two-generation publication and acknowledged control retirement. Public-header consumer verifies the additive surface. | AudioDsp, AudioCommands (public) |
-| `HoroAudioCook` (`HoroEngine::AudioCook`) | Always | Owns `Audio/AudioCookProfile.h` and `Audio/AudioCooker.h`: immutable exact-target quality policy, deterministic PCM payloads, compatibility manifests and an inert AST cooker contribution. It neither caches nor publishes on its own. | AudioImport, Assets (public) |
+| `HoroAudioCook` (`HoroEngine::AudioCook`) | Always | Owns `Audio/AudioCookProfile.h` and `Audio/AudioCooker.h`: immutable exact-target quality policy, deterministic PCM payloads, compatibility manifests and an inert AST cooker contribution. It neither caches nor publishes on its own. | AudioImport, AssetCatalog, AssetRuntime (public) |
 | `HoroInputSdl` (`HoroEngine::InputSdl`) | Editor GUI only | Owns the SDL input adapter. It has no dedicated public Horo header; its implementation path is nevertheless exported as a public include directory. | Input (public) |
 
 ### Gameplay And Extensions
@@ -213,7 +225,9 @@ consumer. Existing callers require no migration; new built-in node consumers lin
 | `HoroVfxRenderData` (`HoroEngine::VfxRenderData`) | Always | Owns particle layout, validated GPU preparation, and immutable VFX snapshots. | Foundation, RenderMaterialData, RenderGraphData, VfxSimulationData (public) |
 | `HoroRenderApi` (`HoroEngine::RenderApi`) | Always | Owns frame, resource binding, runtime shader selection, workload, and backend contracts. Exposes the narrower renderer contracts to existing consumers. | Foundation, RenderSurface, RenderSceneData, RenderGraphData, ShaderContracts, RenderMaterialData, VfxRenderData, VfxSimulationData, VisualAccessibility, MeshData (public) |
 | `HoroRenderBackendRegistry` (`HoroEngine::RenderBackendRegistry`) | Always | Owns `Runtime/Render/RenderBackendRegistry.h` and backend registration/selection state. | RenderApi (public) |
-| `HoroRenderFrontend` (`HoroEngine::RenderFrontend`) | Always | Owns `Runtime/Render/RenderFrontend.h` and frontend submission/resource coordination. | RenderApi, RenderBackendRegistry (public) |
+| `HoroUiPaintResources` (`HoroEngine::UiPaintResources`) | Product graph and Paint Resources profile | Owns logical paint and canvas values, image registry, immutable snapshot leases, and geometry realization. | UiSceneContracts (public) |
+| `HoroUiGlyphResources` (`HoroEngine::UiGlyphResources`) | Product graph and Glyph Resources profile | Owns immutable font faces, shared logical text scale, and glyph atlas residency. | UiSceneContracts (public), HarfBuzz (private) |
+| `HoroRenderFrontend` (`HoroEngine::RenderFrontend`) | Always | Owns `Runtime/Render/RenderFrontend.h` and frontend submission/resource coordination. | RenderApi, RenderBackendRegistry, RenderGraphInspection, UiPaintResources, UiGlyphResources (public) |
 | `HoroRenderNull` (`HoroEngine::RenderNull`) | Always | Owns `Runtime/Render/NullBackendModule.h`; implementation is private and deterministic/headless. | RenderApi, RenderBackendRegistry (public) |
 | `HoroXRApi` (`HoroEngine::XRApi`) | Always | Owns backend-neutral XR contract versions, generation-safe live identities, immutable fixed-capacity capability snapshots, coordinate/pose evidence, bounded tracking snapshots, allocation-free pose queries, admission results, and stable error descriptors under `XR/**`. It owns no OpenXR/native state and performs no runtime discovery or activation. | Foundation (public) |
 | `HoroTerrainApi` (`HoroEngine::TerrainApi`) | Always | Owns deterministic stable project/dataset/tile/foliage identities, independent Terrain revisions, generation-safe runtime foliage handles, bounded catalog validation, and stable errors under `Terrain/**`. It owns no native Render/Physics/Navigation resource, world-streaming authority, runtime scheduler, or editor state. | Foundation (public) |
@@ -369,7 +383,7 @@ conflicts are recorded rather than treated as additional implementations.
 | `HoroEngine::Foundation` | Implemented | `HoroFoundation` |
 | `HoroEngine::Platform` | Implemented | `HoroPlatform` |
 | `HoroEngine::Runtime` | Implemented | `HoroRuntime` |
-| `HoroEngine::RuntimeUi` | Partial | `HoroRuntimeUi` owns typed identities plus distinct authored, cooked, scene-reference, mutable-instance, bounded retained-tree, atomic structural-command, typed style registry/resolution, incremental measure-arrange, immutable style/layout, and immutable render-extraction contracts. Service composition, concrete layout algorithms, and interaction routing remain planned. |
+| `HoroEngine::RuntimeUi` | Implemented | `HoroRuntimeUi` provides shaped text layout and includes the `HoroRuntimeUiCore` and `HoroUiGlyphResources` contracts. |
 | `HoroEngine::Assets` | Partial | Target exists, but registry, import, cook, cache, and preview are combined beyond the narrower ownership described by System Design. |
 | `HoroEngine::SceneModel` | Partial | Target exists but publicly depends on RenderApi, contrary to the documented Foundation-only level. |
 | `HoroEngine::RuntimeScene` | Implemented | `HoroRuntimeScene`; Build System still calls this `HoroEngine::SceneRuntime`. |
@@ -561,8 +575,9 @@ existing consumers. Admission-only consumers can link the new target.
 ### Navigation project source capture
 
 `HoroNavigationBakeAutomation` owns the application source-capture contract and
-links ProjectSettings, SceneSource, Assets, ProjectReadFilesApi, NavigationApi and
-Physics, with private ProjectAssetRegistrySource composition. NavigationApi owns
+links NavigationProjectSettings, ProjectCompatibility, SceneSource,
+ProjectReadFilesApi, NavigationApi and PhysicsAuthoring, with private
+AssetCatalog and ProjectAssetRegistrySource composition. NavigationApi owns
 the neutral source-validation interface. The target has no editor, renderer or
 concrete provider dependency; hosts retain root authority explicitly. No existing
 caller or persisted format requires migration in this additive source layer.
@@ -571,30 +586,32 @@ caller or persisted format requires migration in this additive source layer.
 
 `HoroNavigationBakeAutomation` additionally owns `NavigationBakeApplication` and
 publicly depends on `HoroNavigationBakeService` for its typed configuration,
-operation and publication contract. This forward application edge is declared in
+operation and publication contract. BakeService uses AssetCore for cook
+transactions and outputs. Neither target requires the asset importer catalog.
+This forward application edge is declared in
 `HoroDependencyPolicy.cmake`; BakeService has no dependency on Automation.
 Source capture uses the scheduler I/O lane before owner-lane service admission.
 Hosts inject concrete builders and retain source authority; no editor, CLI, MCP
 or concrete-provider dependency is added to Automation. Its public-header
 consumer validates the new additive API and transitive declared contracts.
 
-Platform Services identity adoption preparation uses the existing HoroApplication
-migration executor with an explicit optional operation-owned Security entropy
-capability. HoroApplication links HoroSecurity privately; its existing public
-ProjectMigration.h only forward-declares that interface. Native provider selection
+Platform Services identity adoption preparation uses the `HoroProjectMigrationCore`
+executor with an explicit optional operation-owned entropy capability. The executor
+links `HoroSecureMemory` and `HoroSecurityCore` privately. Its public
+`ProjectMigration.h` only forward-declares that interface. Native provider selection
 remains in host composition. HoroProjectMigrations privately consumes the separate
-HoroPlatformServicesAuthoring adapters for its 0.4.0 platform adoption stage;
-those codecs must not move into HoroApplication and create a reverse cycle.
+HoroPlatformServicesAuthoring adapters for its 0.4.0 platform adoption stage.
 
 HoroEditorServices publicly consumes HoroPlatformServicesAuthoring for its exposed
 owned project-session source snapshot and privately consumes HoroSecurity for injected
-first-generation preparation. HoroPlatformServicesAuthoring publicly declares HoroAssets
-for its bounded source witness types and shared capture implementation.
+first-generation preparation. HoroPlatformServicesAuthoring publicly declares
+ProjectCompatibility for project source documents and AssetSourcePublication for
+its bounded source witness types and shared capture implementation.
 It also owns PlatformServicesProjectCook.h and the synchronous paired publisher,
 which reuses Assets tracked file publication with a final domain revision fence.
 The fixed derived pair is the existing Platform Services cook fingerprint preimage;
 no new dependency edge, asset identity allocation or native provider activation is added.
 HoroEditorApp explicitly supplies native entropy to creation and migration services.
-The public ProjectMigrationErrors.h under HoroApplication owns the existing stage
+The public `ProjectMigrationErrors.h` under `HoroProjectCompatibility` owns the existing stage
 failure/cancellation declarations; no additional broad source usage requirement
 is introduced for the independent 0.4.0 migration stage.

@@ -1,0 +1,4 @@
+add_library(HoroEditorXRSimulatorModel STATIC "${CMAKE_CURRENT_LIST_DIR}/EditorXRSimulatorModel.cpp")
+add_library(HoroEngine::EditorXRSimulatorModel ALIAS HoroEditorXRSimulatorModel)
+target_compile_features(HoroEditorXRSimulatorModel PUBLIC cxx_std_20)
+target_link_libraries(HoroEditorXRSimulatorModel PUBLIC HoroEngine::XRSimulator)

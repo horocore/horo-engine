@@ -5,6 +5,7 @@
 #include "editor/screens/workspace/ai/decisions/panels/DecisionStateMachineAuthoring.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/ai/WorkspaceAiPresentation.h"
 #include "editor/screens/workspace/gameplay/PlayWorkspaceInspection.h"
 #include "editor/screens/workspace/commands/WorkspaceAiDocumentCommands.h"
 #include "../panels/DecisionProblemsView.h"
@@ -311,11 +312,11 @@ namespace Horo::Editor {
     /** @copydoc EditorWorkspaceView::DrawDecisionGraphDocument */
     bool EditorWorkspaceView::DrawDecisionGraphDocument(const EditorWorkspaceViewModel &viewModel,
                                                         EditorWorkspaceViewCommandData &outCommand) const {
-        m_decisionGraphCanvas.Retain(viewModel.decisionGraphDocuments);
-        const auto opened = std::ranges::find_if(viewModel.decisionGraphDocuments, [&](const auto &document) {
+        m_decisionGraphCanvas.Retain(viewModel.Ai().decisionGraphDocuments);
+        const auto opened = std::ranges::find_if(viewModel.Ai().decisionGraphDocuments, [&](const auto &document) {
             return document.identity.instance == viewModel.ActiveDocument();
         });
-        if (opened == viewModel.decisionGraphDocuments.end())
+        if (opened == viewModel.Ai().decisionGraphDocuments.end())
             return false;
         const auto summary = Summarize(*opened->graph);
         const auto text = [&](std::string_view key) -> const std::string & {
@@ -325,7 +326,7 @@ namespace Horo::Editor {
             Ui::WrappedText(ImGui::GetContentRegionAvail().x, value, color, m_context.theme.fonts);
         };
         label(text(summary.familyLabel), Theme::Text());
-        DrawDecisionPackageTrustRequired(viewModel.decisionPackageActivationTrustRequired, m_context);
+        DrawDecisionPackageTrustRequired(viewModel.Ai().decisionPackageActivationTrustRequired, m_context);
         label(std::format("{} {}", text("workspace.decision_graph.nodes"), summary.nodes), Theme::Text());
         if (summary.unknown)
             label(std::format("{} {}", text("workspace.decision_graph.unknown"), summary.unknown), Theme::Muted());
@@ -399,7 +400,7 @@ namespace Horo::Editor {
         };
         const auto instance = opened->identity.instance;
         const DecisionGraphDocumentFence fence{instance, opened->revision};
-        const DecisionTaskPropertyCatalog catalog{viewModel.behaviorTreeTaskChoices, viewModel.availableBehaviorsRevision};
+        const DecisionTaskPropertyCatalog catalog{viewModel.Ai().behaviorTreeTaskChoices, viewModel.availableBehaviorsRevision};
         const auto selectedNode = [&]() -> AI::DecisionNodeId {
             using enum AI::DecisionPlanKind;
             if (opened->family == StateMachine && m_stateMachineSelection.instance == instance)
@@ -423,7 +424,7 @@ namespace Horo::Editor {
                 history("workspace.decision_graph.edit_redo", opened->canRedo, DecisionHistoryAction::Redo);
             }
             const auto canvas =
-                m_decisionGraphCanvas.Draw(*opened, m_context.localization, m_context.theme.fonts, viewModel.decisionProviderMetadata);
+                m_decisionGraphCanvas.Draw(*opened, m_context.localization, m_context.theme.fonts, viewModel.Ai().decisionProviderMetadata);
             ApplyDecisionCanvasInteraction(*opened, {.node = canvas.node, .transition = canvas.transition}, outCommand);
             if (propertyOnly) {
                 const auto selected = selectedNode();
@@ -455,21 +456,21 @@ namespace Horo::Editor {
             m_decisionGraphCanvas.RequestFocus({instance, opened->revision}, selected);
 
         const auto canvas =
-            m_decisionGraphCanvas.Draw(*opened, m_context.localization, m_context.theme.fonts, viewModel.decisionProviderMetadata);
+            m_decisionGraphCanvas.Draw(*opened, m_context.localization, m_context.theme.fonts, viewModel.Ai().decisionProviderMetadata);
         ApplyDecisionCanvasInteraction(*opened, canvas, outCommand);
         if (canvas.edit || canvas.layout)
             return true;
         if (opened->family == AI::DecisionPlanKind::BehaviorTree) {
-            const auto *schema = FindSavedDecisionSchema(viewModel.blackboardDocuments, *opened->graph);
+            const auto *schema = FindSavedDecisionSchema(viewModel.Ai().blackboardDocuments, *opened->graph);
             const BehaviorTreeAuthoringFrame frame{
                 .fence = fence,
                 .asset = opened->asset,
                 .tree = *std::get<std::shared_ptr<const AI::BehaviorTreeAsset>>(opened->graph->body),
                 .propertyChoices = catalog.choices,
-                .palette = {viewModel.decisionTaskPaletteChoices, catalog.revision, viewModel.decisionProviderMetadata.get(),
+                .palette = {viewModel.Ai().decisionTaskPaletteChoices, catalog.revision, viewModel.Ai().decisionProviderMetadata.get(),
                             schema ? schema->schema.get() : nullptr},
-                .subtrees = viewModel.behaviorTreeSubtreeChoices,
-                .queries = viewModel.behaviorTreeQueryChoices,
+                .subtrees = viewModel.Ai().behaviorTreeSubtreeChoices,
+                .queries = viewModel.Ai().behaviorTreeQueryChoices,
                 .subtreeReview = opened->subtreeReview ? &*opened->subtreeReview : nullptr,
                 .queryReview = opened->queryReview ? &*opened->queryReview : nullptr,
                 .registryRevision = viewModel.assetRegistryRevision.value,

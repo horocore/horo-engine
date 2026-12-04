@@ -26,7 +26,7 @@ function(horo_add_script_module_binding_identity directory)
     list(JOIN inputs "\n" input_manifest)
     set(manifest "${directory}/binding-inputs.txt")
     set(header "${directory}/ScriptModuleBindingIdentity.h")
-    horo_register_preparable_header("${header}" stable)
+    horo_register_preparable_compile_product("${header}" stable)
     set(writer "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/WriteHoroScriptModuleBindingIdentity.cmake")
     file(CONFIGURE OUTPUT "${manifest}" CONTENT "@input_manifest@\n" @ONLY)
     add_custom_command(OUTPUT "${header}"
