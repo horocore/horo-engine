@@ -665,6 +665,38 @@ namespace Horo::Tests::OpenXRAction {
         CHECK(fixture.actions.owner.BorrowWorldSpace(world.Value()).HasError());
     }
 
+    TEST_CASE("OpenXR reference reads prevent reentrant space retirement", "[xr][native][spaces]") {
+        TrackingFixture fixture;
+        REQUIRE(fixture.Prepare(Math::Transform{}).HasValue());
+        fixture.Activate(4);
+        auto &owner = fixture.actions.owner;
+        const auto session = fixture.actions.session.owner.Session();
+        const auto world = owner.WorldSpace(session);
+        const auto references = owner.References(session);
+        REQUIRE(world.HasValue());
+        REQUIRE(references.HasValue());
+        auto &fence = fixture.actions.session.fence;
+        unsigned validationCalls{};
+        fence.onValidate = [&] {
+            ++validationCalls;
+            RequireFailureIdentity(owner.Close(), XRErrors::OperationUnavailable);
+        };
+        SECTION("read the committed World identity") {
+            CHECK(owner.WorldSpace(session).HasValue());
+        }
+        SECTION("borrow the calibrated native World space") {
+            CHECK(owner.BorrowWorldSpace(world.Value()).HasValue());
+        }
+        SECTION("borrow the native presentation reference") {
+            CHECK(owner.BorrowPresentationReference(references.Value().local).HasValue());
+        }
+        fence.onValidate = {};
+        CHECK(validationCalls == 1);
+        REQUIRE(owner.Close().HasValue());
+        CHECK(owner.BorrowWorldSpace(world.Value()).HasError());
+        CHECK(owner.BorrowPresentationReference(references.Value().local).HasError());
+    }
+
     TEST_CASE("OpenXR Stage bounds are cold, finite, and owned by the issued reference", "[xr][native][spaces]") {
         TrackingFixture fixture;
         auto &tracking = fixture.actions.script.tracking;
