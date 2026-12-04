@@ -248,6 +248,12 @@ namespace Horo::Input {
             std::uint64_t gyroEventTimestamp{};
             std::uint64_t gyroSensorTimestamp{};
 
+            /** @brief Cancels this device's vibration before its input ownership is retired. */
+            void StopRumble() const noexcept {
+                if (gamepad)
+                    (void)SDL_RumbleGamepad(gamepad, 0, 0, 0);
+            }
+
             /** @brief Retires this owner's sensor interest before releasing either native device reference. */
             void Close() noexcept {
                 if (gamepad) {
@@ -312,8 +318,7 @@ namespace Horo::Input {
     void SdlInputBackend::Impl::StopRumble() noexcept {
         for (const auto &[nativeId, device] : devices) {
             static_cast<void>(nativeId);
-            if (device.gamepad)
-                (void)SDL_RumbleGamepad(device.gamepad, 0, 0, 0);
+            device.StopRumble();
         }
     }
 
@@ -601,14 +606,12 @@ namespace Horo::Input {
         const auto found = devices.find(native);
         if (found == devices.end() || !found->second.gamepad)
             return;
-        (void)SDL_RumbleGamepad(found->second.gamepad, 0, 0, 0);
+        found->second.StopRumble();
         (void)collector.DisconnectGamepad(found->second.id);
         const char *name = SDL_GetGamepadName(found->second.gamepad);
         found->second.id = collector.ConnectGamepad(name ? name : "SDL Gamepad", true);
         if (!found->second.id.IsValid()) {
-            if (found->second.gyroTouched)
-                (void)SDL_SetGamepadSensorEnabled(found->second.gamepad, SDL_SENSOR_GYRO, false);
-            SDL_CloseGamepad(found->second.gamepad);
+            found->second.Close();
             devices.erase(found);
         } else {
             ConfigureGyroscope(found->second);
@@ -617,17 +620,13 @@ namespace Horo::Input {
 
     /** @brief Removes exactly one native incarnation, regardless of which removal event arrives first. */
     void SdlInputBackend::Impl::CloseDevice(const SDL_JoystickID native) {
-        const auto found = devices.find(native);
-        if (found == devices.end())
+        auto retired = devices.extract(native);
+        if (retired.empty())
             return;
-        (void)collector.DisconnectGamepad(found->second.id);
-        if (found->second.gamepad) {
-            if (found->second.gyroTouched)
-                (void)SDL_SetGamepadSensorEnabled(found->second.gamepad, SDL_SENSOR_GYRO, false);
-            SDL_CloseGamepad(found->second.gamepad);
-        } else if (found->second.joystick)
-            SDL_CloseJoystick(found->second.joystick);
-        devices.erase(found);
+        auto &device = retired.mapped();
+        (void)collector.DisconnectGamepad(device.id);
+        device.StopRumble();
+        device.Close();
     }
 
     /** @brief Applies native lifecycle events and forwards canonical button/axis state. */

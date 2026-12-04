@@ -1,8 +1,11 @@
+#include "Horo/XR/XRErrors.h"
 #include "Horo/XR/XRInputProjection.h"
 #include "support/TypedIdentityTestSupport.h"
 
+#include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <memory>
+#include <span>
 #include <thread>
 
 namespace Horo::XR {
@@ -40,6 +43,12 @@ namespace Horo::XR {
              * @param binding Exact authored snapshot binding revision. @return Cold-owned real immutable snapshot. */
             std::unique_ptr<XRTrackingSnapshot> Snapshot(const std::uint64_t binding = 4) const {
                 const std::array actions{XRTrackedActionRecord{device.id, 0, XRTrackedActionKind::Boolean, true, 1, 0}};
+                return SnapshotWithActions(actions, binding);
+            }
+
+            /** @brief Builds an immutable snapshot with exact action evidence for this device. */
+            std::unique_ptr<XRTrackingSnapshot> SnapshotWithActions(std::span<const XRTrackedActionRecord> actions,
+                                                                    const std::uint64_t binding = 4) const {
                 auto value = XRTrackingSnapshot::Create({.session = session,
                                                          .revision = revision,
                                                          .sequence = 1,
@@ -48,7 +57,7 @@ namespace Horo::XR {
                                                          .focus = XRTrackingFocusState::Focused,
                                                          .visibility = XRTrackingVisibilityState::Visible,
                                                          .state = XRTrackingState::Active,
-                                                         .limits = {1, 1, 1},
+                                                         .limits = {.maximumDevices = 1, .maximumPoses = 1, .maximumActions = 2},
                                                          .devices = std::span{&device, 1},
                                                          .bindingRevision = binding,
                                                          .actions = actions},
@@ -103,6 +112,29 @@ namespace Horo::XR {
         CHECK(projection.Append(*fixture.Snapshot(), fixture.session, fixture.revision, fixture.origin, 5, frame).HasError());
         REQUIRE(frame.Commit().HasValue());
         CHECK_FALSE(fixture.router.ReadAction(fixture.context, fixture.action.id).down);
+    }
+
+    TEST_CASE("An out-of-plan XR action cannot publish an earlier valid action in the same cutoff", "[unit][xr][input]") {
+        ProjectionFixture fixture;
+        auto port = fixture.Port();
+        auto created = XRInputProjection::Create(port, fixture.session, fixture.bindings, 4);
+        REQUIRE(created.HasValue());
+        const auto projection = std::move(created).Value();
+        fixture.collector.BeginFrame(1);
+        auto opened = port.Begin(fixture.collector.Commit());
+        REQUIRE(opened.HasValue());
+        auto frame = std::move(opened).Value();
+        const std::array actions{XRTrackedActionRecord{fixture.device.id, 0, XRTrackedActionKind::Boolean, true, 1, 0},
+                                 XRTrackedActionRecord{fixture.device.id, 1, XRTrackedActionKind::Scalar, true, 0.5F, 0}};
+        const auto snapshot = fixture.SnapshotWithActions(actions);
+        const auto rejected = projection.Append(*snapshot, fixture.session, fixture.revision, fixture.origin, 4, frame);
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == XRErrors::TrackingSnapshotInvalid.code.Value());
+        REQUIRE(frame.Commit().HasValue());
+        CHECK_FALSE(fixture.router.ReadAction(fixture.context, fixture.action.id).down);
+
+        fixture.CommitProjection(2, port, projection);
+        CHECK(fixture.router.ReadAction(fixture.context, fixture.action.id).pressed);
     }
 
     TEST_CASE("Assigned XR actions remain with the exact host player and context through replacement", "[unit][xr][input]") {
