@@ -87,6 +87,11 @@ source tab presents the diff for per-file or per-hunk decisions. Apply publishes
 accepted text to source buffers. Save and Save All persist those buffers.
 Delete and rename also require a separate file-operation confirmation.
 
+An approved validation build rechecks the exact saved review before configure
+and again before compile. If a source changes during configure, validation
+reports stale evidence and skips the compiler. Unsaved edits stay in the
+document buffer until the user saves or undoes them.
+
 Build the focused targets with `BUILD_TESTING` and `HORO_BUILD_EDITOR_GUI`
 enabled. The chat and loopback tests use an in-memory ImGui context. Substitute
 the actual build directory for `build/skeleton`.

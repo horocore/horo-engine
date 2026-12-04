@@ -426,7 +426,8 @@ TEST_CASE("Gameplay build service consumes exported SDK and preserves last succe
         for (const auto &record : buildOutput->records)
             UNSCOPED_INFO(record.message);
     const std::optional<BuildOutputSessionId> successfulOutputSession = AssertSuccessfulBuildOutput(*buildOutput, success);
-    CHECK(*observations == 3U);
+    // Lock admission, configure, compile, artifact validation, and publication each recheck the review.
+    CHECK(*observations == 5U);
     request.validateSources = {};
     REQUIRE(service.IsUpToDate(request));
     REQUIRE(std::filesystem::is_regular_file(project.root / ".horo/local/gameplay_module.json"));
@@ -575,6 +576,26 @@ TEST_CASE("A stale approved source review prevents the isolated build from start
     REQUIRE(result.error);
     CHECK(result.error->code.Value() == "stale_review");
     CHECK(processes.calls == 0U);
+}
+
+TEST_CASE("An isolated build rechecks approved sources after configure before launching compile", "[unit][gameplay][build]") {
+    TerminalProcessRunner processes{ProcessTerminationReason::Exited};
+    GameplayBuildFixture fixture{processes};
+    auto request = fixture.Request();
+    request.validateSources = [&processes](const CancellationToken &) {
+        static const ErrorCodeDescriptor Stale{ErrorDomainId{"validation"}, ErrorCode{"stale_review"}, ErrorSeverity::Warning,
+                                               "The reviewed sources changed."};
+        if (processes.calls.load(std::memory_order_relaxed) != 0)
+            return Result<void>::Failure(MakeError(Stale));
+        return Result<void>::Success();
+    };
+    const auto started = fixture.service.StartIsolated(request, {});
+    REQUIRE(started.HasValue());
+    const auto result = AwaitTerminal(fixture.service, started.Value());
+    CHECK(result.state == GameplayBuildState::Failed);
+    REQUIRE(result.error);
+    CHECK(result.error->code.Value() == "stale_review");
+    CHECK(processes.calls == 1U);
 }
 
 TEST_CASE("An isolated native failure reports stale approval if source evidence changed during the process", "[unit][gameplay][build]") {
