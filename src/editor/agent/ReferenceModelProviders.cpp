@@ -103,9 +103,13 @@ namespace Horo::Agent {
 
         /** @brief Keeps endpoint admission independent from credentials, query text and local transport policy. */
         bool ValidEndpoint(std::string_view endpoint, Protocol protocol, const bool local) {
-            const bool secure = endpoint.starts_with("https://");
-            return endpoint.size() >= 9 && (secure || local) && (protocol != Protocol::Ollama || local) &&
-                   endpoint.find_first_of("@?#\\") == std::string_view::npos;
+            constexpr std::string_view https = "https://";
+            const bool secure = endpoint.starts_with(https) && endpoint.size() > https.size() && endpoint[https.size()] != '/';
+            const auto invalidByte = [](const unsigned char byte) {
+                return byte <= 0x20 || byte == 0x7f;
+            };
+            return (secure || local) && (protocol != Protocol::Ollama || local) &&
+                   endpoint.find_first_of("@?#\\") == std::string_view::npos && std::ranges::none_of(endpoint, invalidByte);
         }
 
         /** @brief Validates the endpoint and timeout before accessing credential material. */
@@ -448,6 +452,10 @@ namespace Horo::Agent {
                 }
                 std::string body;
                 const auto credential = ResolveCredential();
+                if (cancellation.stop_requested()) {
+                    discovery.outcome = {ModelError{ModelErrorCode::Cancelled, "Model request cancelled", std::nullopt}};
+                    return discovery;
+                }
                 if (m_protocol == Protocol::OpenAI && !ValidBearer(credential)) {
                     discovery.outcome = {ModelError{ModelErrorCode::CredentialUnavailable, "Model credential unavailable", std::nullopt}};
                     return discovery;
@@ -483,6 +491,8 @@ namespace Horo::Agent {
                 if (payload.is_null())
                     return {ModelError{ModelErrorCode::InvalidRequest, "Invalid tool schema or conversation history", std::nullopt}};
                 const auto credential = ResolveCredential();
+                if (cancellation.stop_requested())
+                    return {ModelError{ModelErrorCode::Cancelled, "Model request cancelled", std::nullopt}};
                 if (m_protocol == Protocol::OpenAI && !ValidBearer(credential))
                     return {ModelError{ModelErrorCode::CredentialUnavailable, "Model credential unavailable", std::nullopt}};
                 const std::string body = payload.dump();

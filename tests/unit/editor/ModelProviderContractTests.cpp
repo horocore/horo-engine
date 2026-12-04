@@ -536,6 +536,19 @@ TEST_CASE("Typed cloud credential lookup requires HTTPS and an opaque reference"
         CHECK(stream.error->code == ModelErrorCode::InvalidRequest);
         CHECK(credentials->references.empty());
     }
+    SECTION("malformed HTTPS routes are rejected before accessing the secure provider") {
+        using namespace std::string_literals;
+        const auto endpoint = GENERATE("https://provider.invalid\0/path"s, "https:///provider.invalid"s,
+                                       "https://provider.invalid/private path"s, "https://provider.invalid/\npath"s);
+        auto provider = CreateOpenAIModelProviderWithCredentials({endpoint, reference}, credentials);
+        const auto discovery = provider->Discover({});
+        const auto stream = provider->Stream(Request("normal"), sink, {});
+        REQUIRE(discovery.outcome.error);
+        REQUIRE(stream.error);
+        CHECK(discovery.outcome.error->code == ModelErrorCode::InvalidRequest);
+        CHECK(stream.error->code == ModelErrorCode::InvalidRequest);
+        CHECK(credentials->references.empty());
+    }
     SECTION("malformed references never reach the secure provider") {
         auto provider = CreateOpenAIModelProviderWithCredentials({"https://provider.invalid", "malformed"}, credentials);
         const auto discovery = provider->Discover({});
@@ -557,6 +570,30 @@ TEST_CASE("Typed cloud credential lookup requires HTTPS and an opaque reference"
         REQUIRE(credentials->times.size() == 2);
         CHECK(credentials->times[1] >= credentials->times[0]);
     }
+}
+
+TEST_CASE("Cancellation during cloud credential lookup wins over the lookup result", "[agent][model][credentials]") {
+    std::stop_source operation;
+    const auto lookup = GENERATE(std::optional<std::string>{}, std::optional<std::string>{"fixture-token"});
+    auto provider = CreateOpenAIModelProvider({"https://provider.invalid", "opaque-ref"}, [&](std::string_view) {
+        operation.request_stop();
+        return lookup;
+    });
+
+    SECTION("discovery") {
+        const auto discovery = provider->Discover(operation.get_token());
+        REQUIRE(discovery.outcome.error);
+        CHECK(discovery.outcome.error->code == ModelErrorCode::Cancelled);
+    }
+    SECTION("generation") {
+        const auto outcome = provider->Stream(Request("normal"), [](const ModelEvent &) {
+            FAIL("A cancelled credential lookup cannot deliver model events");
+            return false;
+        }, operation.get_token());
+        REQUIRE(outcome.error);
+        CHECK(outcome.error->code == ModelErrorCode::Cancelled);
+    }
+    CHECK(operation.stop_requested());
 }
 
 TEST_CASE("Real adapters reject unconfirmed tool support before network dispatch", "[agent][model]") {
