@@ -326,7 +326,10 @@ namespace Horo::XR::OpenXRInternal {
         [[nodiscard]] Result<void> Activate(const NativeSessionRequest &request);
         /** @brief Acquires one exact instance/system/session atomically or rolls candidate resources back. */
         [[nodiscard]] Result<void> Create(const NativeSessionRequest &request);
-        /** @brief Fences retained Horo identity before downstream native use. */
+        /** @brief Fences retained Horo identity on the control lane before downstream native use.
+         * @param session Retained Horo session to validate.
+         * @return Success or a typed owner-lane, stale identity, or host validation failure.
+         */
         [[nodiscard]] Result<void> Validate(const XRSessionId &session) const;
         /** @brief Idempotently retires native resources; failed destruction retains handles/loader for explicit retry. */
         [[nodiscard]] Result<void> Close();
@@ -341,7 +344,7 @@ namespace Horo::XR::OpenXRInternal {
          * history and native child creation receipts are never reset. A full Close retirement cannot be reopened here.
          */
         [[nodiscard]] Result<void> RetireSession();
-        /** @brief Returns only Horo identity, invalid until complete candidate creation succeeds. */
+        /** @brief Returns the Horo identity, invalid off the control lane or before successful creation. */
         [[nodiscard]] XRSessionId Session() const noexcept;
         /** @brief Returns whether negotiation enabled an exact extension; false while unpublished. */
         [[nodiscard]] bool HasExtension(std::string_view name) const noexcept;
@@ -688,6 +691,7 @@ namespace Horo::XR::OpenXRInternal {
         std::shared_ptr<const NativeFeatureProviderIssuer> providerIssuer_;
         std::uint64_t providerGeneration_{};
         bool registeringProvider_{};
+        mutable bool validatingOwner_{}; /**< Control-lane validation pins the retained tuple against reentrant retirement. */
         std::uint32_t discoveredExtensionCount_{};
         std::size_t extensionEvidenceCount_{};
 

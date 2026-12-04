@@ -8,6 +8,7 @@
 #include <array>
 #include <functional>
 #include <string>
+#include <thread>
 
 namespace Horo::Tests::OpenXR {
     namespace {
@@ -866,6 +867,52 @@ namespace Horo::Tests::OpenXR {
         backend->RevokeFeatureProvider(first.Value());
         CHECK(backend->BorrowFeatureProvider(replacement.Value()).HasValue());
         REQUIRE(backend->Close().HasValue());
+    }
+
+    TEST_CASE("OpenXR provider borrows hold the owner across nested validation", "[unit][xr][native]") {
+        Fixture fixture;
+        constexpr std::string_view extension = "XR_TEST_borrow_fence";
+        auto request = fixture.Request();
+        const std::array extensions{NativeExtensionRequest{.name = extension, .promotedToCore = request.preflight.LoaderApiVersion()}};
+        request.extensions = extensions;
+        REQUIRE(fixture.owner.Create(request).HasValue());
+        const auto provider = fixture.owner.RegisterFeatureProvider(request.candidate, {extension, {}, "xrGetSystem"});
+        REQUIRE(provider.HasValue());
+
+        SECTION("a foreign thread cannot reach the host fence or read the native tuple") {
+            unsigned validationCalls{};
+            fixture.fence.onValidate = [&] {
+                ++validationCalls;
+            };
+            bool rejected{};
+            bool unpublished{};
+            std::thread other{[&] {
+                const auto outcome = fixture.owner.Borrow(request.candidate);
+                rejected = outcome.HasError() && outcome.ErrorValue().code.Value() == XRErrors::OperationIncompatible.code.Value();
+                unpublished = !fixture.owner.Session().IsValid();
+            }};
+            other.join();
+            CHECK(rejected);
+            CHECK(unpublished);
+            CHECK(validationCalls == 0);
+        }
+        SECTION("a nested borrow preserves the outer retirement reservation") {
+            bool nested{};
+            fixture.fence.onValidate = [&] {
+                if (nested)
+                    return;
+                nested = true;
+                REQUIRE(fixture.owner.Borrow(request.candidate).HasValue());
+                RequireFailureIdentity(fixture.owner.RetireSession(), XRErrors::OperationUnavailable);
+                RequireFailureIdentity(fixture.owner.Close(), XRErrors::OperationUnavailable);
+            };
+            REQUIRE(fixture.owner.BorrowFeatureProvider(provider.Value()).HasValue());
+            CHECK(nested);
+            CHECK(fixture.script.liveSessions == 1);
+        }
+        fixture.fence.onValidate = {};
+        REQUIRE(fixture.owner.Close().HasValue());
+        CHECK(fixture.owner.BorrowFeatureProvider(provider.Value()).HasError());
     }
 
     TEST_CASE("OpenXR extension evidence distinguishes host rejection and optional provider failure", "[unit][xr][native]") {
