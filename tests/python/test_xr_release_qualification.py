@@ -1019,7 +1019,8 @@ def desktop_receipt(row, *, host=None):
 
 
 @pytest.mark.parametrize("source", ["android-receipt", "android-apk", "desktop-receipt", "desktop-probe", "desktop-display-probe",
-                                     "desktop-failed-probe", "desktop-padded-probe"])
+                                     "desktop-failed-probe", "desktop-padded-probe", "desktop-prefixed-probe",
+                                     "desktop-split-probe", "desktop-final-probe"])
 def test_preflight_artifact_cannot_supply_a_physical_check(release, source):
     matrix, evidence = release
     extra_args = []
@@ -1044,6 +1045,9 @@ def test_preflight_artifact_cannot_supply_a_physical_check(release, source):
             "desktop-display-probe": b"\xef\xbb\xbf  horo-xr-package-probe-v2\tdisplay-preflight\n",
             "desktop-failed-probe": b"horo-xr-package-probe-failure-v1\n",
             "desktop-padded-probe": b" " * (1024 * 1024 - 4) + b"horo-xr-package-probe-v2 runtime-preflight\n",
+            "desktop-prefixed-probe": b"[runtime launch]\nhoro-xr-package-probe-v2 runtime-preflight\n",
+            "desktop-split-probe": b"[runtime launch] " + b" " * (1024 * 1024 - 21) + b"horo-xr-package-probe-v2 output\n",
+            "desktop-final-probe": b"[runtime launch] horo-xr-package-probe-failure-v1",
         }.get(source)
         if probe is not None:
             preflight = store(evidence, probe)

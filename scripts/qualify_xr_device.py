@@ -32,6 +32,9 @@ DESKTOP_PREFLIGHT_MARKERS = frozenset(name.encode("ascii") for name in (
     "horo-xr-package-probe-v1", "horo-xr-package-probe-v2", "horo-xr-package-probe-failure-v1",
 ))
 OBSERVATION_PREFIX_BYTES = max(map(len, DESKTOP_PREFLIGHT_MARKERS)) + 1
+DESKTOP_PREFLIGHT_TOKEN = re.compile(
+    rb"(?<=\s)(?:" + b"|".join(map(re.escape, sorted(DESKTOP_PREFLIGHT_MARKERS))) + rb")(?=\s)"
+)
 ANDROID_RECEIPT_FIELDS = {"schema", "status", "stage", "artifact", "qualification", "device", "observed", "cleanup"}
 DESKTOP_CONNECTIONS = {"Tethered": "tethered", "WirelessStreaming": "wireless-streaming"}
 DESKTOP_PREFLIGHT_MAXIMA = (65535, 65535, 4294967295, 4294967295, 4294967295, 4294967295, 16, 128, 15)
@@ -133,9 +136,16 @@ def verify_artifact(path: Path, digest: str, *, bounded_json: bool = False) -> b
     size = 0
     first_content = b""
     last_content = b""
+    observation_tail = b"\n"
     record_bytes = bytearray()
     with path.open("rb") as source:
         while chunk := source.read(1024 * 1024):
+            if bounded_json:
+                observation_chunk = chunk if size else chunk.removeprefix(UTF8_BOM)
+                window = observation_tail + observation_chunk
+                require(b"horo-xr-" not in window or not DESKTOP_PREFLIGHT_TOKEN.search(window),
+                        "Physical observation refers to an XR preflight receipt")
+                observation_tail = window[-OBSERVATION_PREFIX_BYTES:]
             if bounded_json and len(first_content) < OBSERVATION_PREFIX_BYTES:
                 prefix = chunk if size else chunk.removeprefix(UTF8_BOM)
                 if not first_content:
@@ -153,8 +163,8 @@ def verify_artifact(path: Path, digest: str, *, bounded_json: bool = False) -> b
     require(not first_content.startswith(b"[") or last_content != b"]" or size <= MAX_RECORD_BYTES,
             "Physical observation JSON exceeds the size limit")
     require(size > 0 and hasher.hexdigest() == digest, f"Artifact content does not match {digest}")
-    marker = first_content.split(maxsplit=1)
-    require(not marker or marker[0] not in DESKTOP_PREFLIGHT_MARKERS, "Physical observation refers to an XR preflight receipt")
+    require(not DESKTOP_PREFLIGHT_TOKEN.search(observation_tail + b"\n"),
+            "Physical observation refers to an XR preflight receipt")
     return bytes(record_bytes) if size <= MAX_RECORD_BYTES else None
 
 

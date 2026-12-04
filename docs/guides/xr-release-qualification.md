@@ -267,6 +267,28 @@ their owners. Passing the command verifies the matrix and referenced bytes.
 The release qualification owner reviews the captured observations, grants
 approval, and records known limitations before publishing a support claim.
 
+## Future and conditional headset routes
+
+Start with the [shared smoke protocol](xr-device-qualification.md) and
+record each route as a separate planning row with `releaseClaim` false
+and `recordSha256` null. Promote a route to a release category only after
+the qualification owner approves the required evidence. The device and
+release checkers reject Desktop OpenXR preflight
+tokens in physical observations, including when a launch log surrounds them.
+Keep deployment diagnostics with the package setup evidence.
+
+| Ticket | Candidate route | Qualification prerequisites |
+| --- | --- | --- |
+| [XRA-007.24](https://github.com/horocore/horo-engine/issues/2283) | Conditional native PlayStation XR | Obtain licensed platform access, use the official toolchain, and ship a test package for an approved Horo console target. Record the console and headset versions and run the shared smoke checks there. The Windows PS VR2 adapter path has its own runtime and feature inventory, including different haptics and eye-tracking availability. [PlayStation PC and console comparison](https://www.playstation.com/en-us/support/hardware/ps-vr2-console-pc-difference/). |
+| [XRA-007.25](https://github.com/horocore/horo-engine/issues/2284) | Future Android XR standalone | Qualify the exact Android OS, API level, ABI, device and renderer through the [Android host matrix](https://github.com/horocore/horo-engine/issues/2265). Select the on-device runtime by the measured configuration. The Khronos registry lists Galaxy XR and Aura separately. Enumerate the interaction profiles, refresh rates and view extents on the selected device. [Android XR OpenXR guide](https://developer.android.com/develop/xr/openxr), [Khronos conformance registry](https://www.khronos.org/conformance/adopters/conformant-products/openxr). |
+| [XRA-007.26](https://github.com/horocore/horo-engine/issues/2285) | Future Vision Pro interoperability | Use the path-specific decision below to scope a host, client and runtime combination before scheduling a physical run. |
+| [XRA-007.27](https://github.com/horocore/horo-engine/issues/2286) | Future Magic Leap 2 standalone mixed reality | Qualify the Android host tuple and signed package, then observe controller and spatial input, runtime permission denial and withdrawal, and environment blending for the admitted MR capabilities. Record the blend mode and observed behavior. The separately registered remote-render route is deprecated by Magic Leap and remains available to previously licensed Enterprise users. [Magic Leap OpenXR manifest guide](https://developer-docs.magicleap.cloud/docs/guides/openxr/getting-started/android-manifest-settings/), [Magic Leap remote rendering guide](https://developer-docs.magicleap.cloud/docs/guides/remote-rendering/remote-rendering-openxr/). |
+
+These routes are `NotRun` for Horo. Record results against the exact host,
+package, renderer, connection and headset tuple. Evaluate optional
+capabilities against the declared profile and retain permission or runtime
+limitations in the qualification record.
+
 ## Apple Vision Pro interoperability decision
 
 The Apple Vision Pro target stays in **Future investigation** under
