@@ -217,6 +217,17 @@ namespace {
             REQUIRE(receipt.Value().sources.size() == 1);
             CHECK(receipt.Value().sources.front().SharesStateWith(saved.Value().snapshot));
         }
+        SECTION("Save All includes an empty approved draft and records it as saved") {
+            const auto saved = open.Documents().SaveAll(files);
+            REQUIRE(saved.HasValue());
+            REQUIRE(saved.Value().size() == 1);
+            CHECK(saved.Value().front().instance == id->instance);
+            REQUIRE(saved.Value().front().result.HasValue());
+            CHECK_FALSE(saved.Value().front().result.Value().snapshot.Dirty());
+            REQUIRE(std::filesystem::is_regular_file(native));
+            CHECK(std::filesystem::file_size(native) == 0);
+            CHECK(reviews.Status().disposition == SourceReviewDisposition::Saved);
+        }
         SECTION("Undo retires the exact unsaved draft") {
             SourceReviewCommand undo;
             REQUIRE(reviews.QueueUndo(lifetime.Token(), undo));
@@ -1042,7 +1053,7 @@ namespace {
             const auto previousTime = std::filesystem::last_write_time(path);
             workspace.project.Put(expectedDisk, "b.cpp");
             std::filesystem::last_write_time(path, previousTime);
-            REQUIRE(std::filesystem::last_write_time(path) == previousTime);
+            REQUIRE((std::filesystem::last_write_time(path) == previousTime));
         }
         SECTION("workspace closes after the worker completes") {
             workspace.lifetime.RequestCancellation();

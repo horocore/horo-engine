@@ -1092,6 +1092,8 @@ A review decision set binds its canonical file and hunk indices to the
 proposal digest. File and bulk decisions update their selected units
 atomically. Structural operations have one file decision. Acceptance and
 undo validate current workspace evidence before publishing a decision.
+The proposed replacement must match the preview bytes at decision, recovery
+and application time.
 The detached review encoding retains the current unit states and proposal
 digest for recovery. It carries no source bytes or mutation authority.
 The chat shows one change range at a time for each selected edit. Its

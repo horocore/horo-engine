@@ -104,6 +104,24 @@ TEST_CASE("Review decisions target exact hunks and undo an entire decision batch
     CHECK((std::string{std::istreambuf_iterator<char>{disk}, {}} == "one two\n"));
 }
 
+TEST_CASE("A substituted source preview cannot authorize a different replacement", "[editor][proposal][review]") {
+    Workspace workspace;
+    const auto source = workspace.Open("src/edit.cpp", "one two\n");
+    const auto proposal = workspace.Build({EditFile{FileBase::Capture(source).Value(), {{4, "two", "second"}}}});
+    const std::array observations{SourcePathObservation{source.Identity().key.source, source}};
+    const auto canonical = PlanWorkspaceEdits(proposal, workspace.policy, observations).Value();
+    auto replaced = canonical;
+    std::get<FilePreview>(replaced.entries.front()).after = "one masked\n";
+
+    ReviewDecisions decisions{proposal};
+    REQUIRE(decisions.Decide(replaced, {0, 0}, ReviewChoice::Accept).HasError());
+    CHECK(decisions.State().Value() == ReviewState::Pending);
+    REQUIRE(decisions.Decide(canonical, {0, 0}, ReviewChoice::Accept).HasValue());
+    CHECK(decisions.PrepareAccepted(workspace.policy, replaced).HasError());
+    CHECK(ReviewDecisions::Decode(proposal, replaced, decisions.Encode()).HasError());
+    CHECK(workspace.documents.Snapshot(source.Identity().instance).Value().SharesStateWith(source));
+}
+
 TEST_CASE("Bulk acceptance fails atomically when any selected operation conflicts", "[editor][proposal][review]") {
     Workspace workspace;
     const auto a = workspace.Open("src/a.cpp", "one");

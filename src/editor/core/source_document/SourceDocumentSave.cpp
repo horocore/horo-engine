@@ -569,7 +569,7 @@ namespace Horo::Editor {
             requests.reserve(storage_->records.size());
             results.reserve(storage_->records.size());
             for (const auto &record : storage_->records)
-                if (record.root->saveUnconfirmed || record.root->text->bytes != record.root->base->bytes)
+                if (SourceDocumentSnapshot{record.root}.Dirty())
                     requests.emplace_back(record.root->identity.instance, record.root->revision, std::nullopt);
             // Reserve every result/error before any disk publication, so a later
             // allocation failure cannot erase evidence of earlier successful saves.
