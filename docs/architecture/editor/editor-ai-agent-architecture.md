@@ -401,6 +401,8 @@ During authored Play, the local Agent panel can also request the current
 selection without microphone permission, speech recognition or a model. The
 owner returns the same bounded reference receipt, and the panel withdraws it
 when the selection, scene or Play mode changes.
+Selection and Physics diagnostics are local read-only views available with
+either provider selected. Their receipts stay outside model requests.
 
 Immersive requests follow an explicit presentation state machine:
 

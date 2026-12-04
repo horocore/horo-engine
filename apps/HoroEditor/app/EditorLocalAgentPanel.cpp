@@ -424,18 +424,19 @@ namespace Horo::Editor {
                 DrawProviderOperationUsage(locale);
                 if (cloudMode_) {
                     CancelListening();
-                    ResetContactReview();
-                    ResetPlaySelectionReview();
+                } else {
+                    ReviewOfferedViewport();
+                    DrawProvider(locale, fonts);
+                    DrawOptionalListening(context);
+                }
+                DrawSelectedPlayReferences(context);
+                DrawPlayContacts(context);
+                if (cloudMode_) {
                     DrawCloud(locale, fonts);
                     UpdateTextInputFocus();
                     ImGui::EndChild();
                     return;
                 }
-                ReviewOfferedViewport();
-                DrawProvider(locale, fonts);
-                DrawOptionalListening(context);
-                DrawSelectedPlayReferences(context);
-                DrawPlayContacts(context);
                 Ui::WrappedText(ImGui::GetContentRegionAvail().x, LocalizedText(locale, "prompt"), Theme::Text(), fonts);
                 ImGui::BeginDisabled(awaitingCheckpoint_ || ContextLocksComposer() || sceneQueryReview_);
                 static_cast<void>(DrawTextField("##Prompt", prompt_, 4096, fonts));

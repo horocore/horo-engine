@@ -504,6 +504,44 @@ namespace {
         CHECK(reads == 1);
     }
 
+    TEST_CASE("Cloud provider selection leaves local Play diagnostics available", "[editor][agent][gui][play]") {
+        Horo::Tests::OwnedTestDirectory directory{"cloud-play-diagnostics"};
+        const auto probe = std::make_shared<CloudCredentialProbe>();
+        auto profiles = std::make_shared<EditorCloudModelProfileStore>(
+            directory.Path() / "connection.profile",
+            std::make_shared<Security::PersistentCredentialStore>(probe, Platform::CreateNativeSecureRandomSource()));
+        unsigned reads{};
+        bool current = true;
+        LocalAgentFixture fixture{"tr-TR", [&](PanelContext &context) {
+            context.canReviewSelectedPlayReferences = [] { return true; };
+            context.readSelectedPlayReferences = [&] {
+                ++reads;
+                AgentSceneReferenceReview review{.documentRevision = 9};
+                review.candidates[0] = {42, AgentSceneReferenceState::Available};
+                review.count = 1;
+                return std::optional{review};
+            };
+            context.agentSceneReferencesCurrent = [&](const auto &) { return current; };
+        }, std::move(profiles)};
+        Theme::ApplyUiScale(150, 1.0F);
+        fixture.Draw(420);
+        fixture.Activate("###cloud_use");
+        const auto cloud = fixture.Draw(330, true, true);
+        CHECK(cloud.find("Yerel model kullan") != std::string::npos);
+        CHECK(cloud.find("Play modundaki güncel seçimi incele") != std::string::npos);
+        CHECK(reads == 0);
+
+        fixture.Activate("###xr_play_selection_review");
+        const auto reviewed = fixture.Draw(330, true, true);
+        CHECK(reviewed.find("Kullanılabilir #42") != std::string::npos);
+        CHECK(reads == 1);
+        current = false;
+        const auto retired = fixture.Draw(330, true, true);
+        CHECK(retired.find("Kullanılabilir #42") == std::string::npos);
+        CHECK(retired.find("Kaydedilen seçim veya Play sahnesi artık güncel değil.") != std::string::npos);
+        CHECK(probe->resolutions == 0);
+    }
+
     TEST_CASE("Viewport numbers are captured only after a user opens their review", "[editor][agent][gui][viewport]") {
         CancellationSource owner;
         int captured{};
