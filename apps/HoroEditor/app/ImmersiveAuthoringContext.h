@@ -273,7 +273,8 @@ namespace Horo::Editor {
          */
         [[nodiscard]] ImmersiveAdmission Admit(const ImmersivePlanningContext &context, ImmersiveRequestKind kind) const noexcept;
 
-        /** @brief Binds a bounded text-only model request to the current admitted context before queueing.
+        /** @brief Binds a bounded text-only model request to a local context before queueing.
+         * Command-bound contexts use the authenticated catalog path to retain the session lifetime.
          * @param context Snapshot of the owner observation to use.
          * @param kind Explicit planning or diagnostics intent from the host.
          * @param request Provider payload without tools or tool results. Moved only on successful capture.

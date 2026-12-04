@@ -366,6 +366,10 @@ Ownership rules:
   selection for the plan and pins the project identity before inference.
   Disconnect, principal expiry, or withdrawal of the selected tools invalidates
   retained drafts without giving the planner an MCP execution channel.
+  A command-bound context uses that authenticated catalog path for model
+  dispatch. Its context generation alone cannot admit a text-only request.
+  Runtime replication authority does not authorize an editor proposal or its
+  approval.
   A local Edit action can take one validated batched Scene proposal to the
   normal viewport preview owner. The exact session's workspace endpoint
   revalidates each target first, then uses the same typed decoder as the MCP

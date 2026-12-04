@@ -544,6 +544,8 @@ namespace Horo::Editor {
             const auto context = owner.Publish(identity, {}, sourceLifetime.Token());
             REQUIRE(context);
             CHECK_FALSE(unbound->IsCurrent());
+            CHECK_FALSE(owner.CaptureRequest(*context, ImmersiveRequestKind::Plan, Prompt()));
+            CHECK_FALSE(owner.CaptureRequest(*context, ImmersiveRequestKind::Diagnostics, Prompt()));
             auto other = EditorCommandMcpSession::Create({.inspection = endpoint},
                                                          {"other-immersive-fixture",
                                                           std::string{projectIdentity},
@@ -700,6 +702,9 @@ namespace Horo::Editor {
             SECTION("closing the command session withdraws the retained plan") {
                 REQUIRE(session.Close().HasValue());
                 CHECK_FALSE(owner.CaptureMcpCatalog(*context, session, projectIdentity, tools, toolApproval.Token()));
+                CHECK(context->IsCurrent());
+                CHECK_FALSE(owner.CaptureRequest(*context, ImmersiveRequestKind::Plan, Prompt()));
+                CHECK_FALSE(owner.CaptureRequest(*context, ImmersiveRequestKind::Diagnostics, Prompt()));
             }
             SECTION("withdrawing plan consent retires the draft while the command session stays live") {
                 toolApproval.RequestCancellation();

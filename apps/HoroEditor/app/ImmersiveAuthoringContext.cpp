@@ -329,7 +329,8 @@ namespace Horo::Editor {
     std::optional<ImmersiveAgentRequest> ImmersiveAuthoringContext::CaptureRequest(const ImmersivePlanningContext &context,
                                                                                    const ImmersiveRequestKind kind,
                                                                                    Agent::ModelRequest &&request) const {
-        if (context.Identity().localSpeechOnly || kind == ImmersiveRequestKind::SpeechCapture)
+        const auto &identity = context.Identity();
+        if (identity.localSpeechOnly || identity.commandSession.principal || kind == ImmersiveRequestKind::SpeechCapture)
             return std::nullopt;
         if (Admit(context, kind) != ImmersiveAdmission::Admitted || !ValidFreshRequest(request, false))
             return std::nullopt;
