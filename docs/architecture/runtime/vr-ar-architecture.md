@@ -714,6 +714,9 @@ individual view's recommendation. Evaluation requires completed Renderer
 submission and native release for those exact images. Only a successful native
 projection establishes history. Skipped frames, session or origin replacement,
 and incompatible views, allocations, or prediction times break that history.
+An admitted frame can use one motion array and one depth array. Their target
+slots must be distinct from each other and from the ordinary projection, even
+when the image identities have different generations.
 Failed optional inputs leave a separately valid ordinary projection available.
 The Vulkan graph can record one projection pass and one auxiliary motion/depth
 pass in the same graphics submission. It validates the shared publication and

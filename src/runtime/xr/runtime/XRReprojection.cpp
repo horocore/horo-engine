@@ -162,6 +162,14 @@ namespace Horo::XR {
             return status;
         if (const auto status = ValidateReprojectionImage(image); status != XRFrameStatus::Ok)
             return status;
+        if (current_.phase == XRFramePhase::ImagesAcquired && image.image.IsValid() && image.image.target.session == frame.session) {
+            for (std::uint32_t index = 0; index < current_.acquiredImages; ++index) {
+                const auto &registered = reprojectionImages_[index];
+                if (images_[index].target.slot.index == image.image.target.slot.index ||
+                    (registered && registered->kind == image.kind))
+                    return XRFrameStatus::Duplicate;
+            }
+        }
         if (const auto status = Acquire(frame, image.image); status != XRFrameStatus::Ok)
             return status;
         reprojectionImages_[current_.acquiredImages - 1] = image;

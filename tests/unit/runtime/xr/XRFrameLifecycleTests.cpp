@@ -223,7 +223,17 @@ namespace Horo::XR {
             motion.allocation.layerCount = 1;
             CHECK(frames.AcquireReprojectionImage(second, motion) == XRFrameStatus::InvalidInput);
             motion.allocation.layerCount = 2;
+            auto aliased = motion;
+            aliased.image = currentColor;
+            ++aliased.image.slot.generation;
+            CHECK(frames.AcquireReprojectionImage(second, aliased) == XRFrameStatus::Duplicate);
+            CHECK(frames.Snapshot().acquiredImages == 1);
             REQUIRE(frames.AcquireReprojectionImage(second, motion) == XRFrameStatus::Ok);
+            auto otherMotion = motion;
+            otherMotion.image = Image(session, 4);
+            CHECK(frames.AcquireReprojectionImage(second, otherMotion) == XRFrameStatus::Duplicate);
+            CHECK(frames.Acquire(second, Image(session, motion.image.target.slot.index, 2)) == XRFrameStatus::Duplicate);
+            CHECK(frames.Snapshot().acquiredImages == 2);
             const XRReprojectionImage depth{Image(session, 3),
                                             XRReprojectionImageKind::Depth,
                                             {.extent = {64, 64}, .format = policy.depthFormat, .layerCount = 2, .usage = usage}};

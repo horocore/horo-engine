@@ -152,8 +152,11 @@ namespace Horo::XR {
             return XRFrameStatus::InvalidInput;
         if (image.target.session != frame.session)
             return XRFrameStatus::StaleSession;
-        if (FindImage(image) != XRFrameHardLimits::MaximumImages)
-            return XRFrameStatus::Duplicate;
+        for (std::uint32_t index = 0; index < current_.acquiredImages; ++index) {
+            const auto &acquired = images_[index];
+            if (acquired == image || (reprojectionImages_[index] && acquired.target.slot.index == image.target.slot.index))
+                return XRFrameStatus::Duplicate;
+        }
         if (current_.acquiredImages >= limits_.maximumImages)
             return XRFrameStatus::CapacityExceeded;
 
