@@ -419,7 +419,7 @@ namespace Horo::Editor::Proposals {
 
     /** @copydoc ProjectPolicy::Capture */
     Result<ProjectPolicy> ProjectPolicy::Capture(std::string project, std::uint64_t revision, std::vector<PathRule> rules) {
-        if (!Identifier(project) || !revision || rules.empty() || rules.size() > 32)
+        if (!Identifier(project) || !revision || rules.empty() || rules.size() > MaximumPathRules)
             return Fail<ProjectPolicy>(Errors::Invalid);
         try {
             std::ranges::sort(rules, {}, [](const auto &rule) {

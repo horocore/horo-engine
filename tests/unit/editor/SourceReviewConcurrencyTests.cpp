@@ -1167,4 +1167,92 @@ namespace {
         CHECK(std::ranges::equal(first.Value(), std::string_view{"base"}));
         CHECK(std::ranges::equal(second.Value(), expectedDisk));
     }
+
+    TEST_CASE("Source review applies the file limit atomically and preserves rejected sources", "[editor][source][review][concurrency]") {
+        TestSupport::SourceProject project;
+        SourceDocumentService documents{project.directory};
+        SourceReviewTransactions reviews;
+        NativeDurableFileSystem files;
+        JobSystem jobs{JobSystemConfig{.workerCount = 1, .ioWorkerCount = 1}};
+        CancellationSource lifetime;
+
+        const auto maximumFiles = Limits{}.maximumFiles;
+        const std::string original(16 * 1024, 'a');
+        const std::string proposed(original.size(), 'b');
+        const std::string externalEdit(original.size(), 'c');
+        std::vector<PathRule> rules;
+        std::vector<SourcePathObservation> observations;
+        std::vector<SourceDocumentSnapshot> before;
+        Draft draft{"full-review", 1, {"provider", "model", "request"}, {}};
+        for (std::size_t index = 0; index < maximumFiles; ++index) {
+            const auto name = "source-" + std::to_string(index) + ".cpp";
+            const auto identity = project.Identity(name.c_str(), index + 1);
+            project.Put(original, name.c_str());
+            REQUIRE(documents.Open(identity, project.directory / name).HasValue());
+            const auto captured = documents.Snapshot(identity.instance);
+            REQUIRE(captured.HasValue());
+            const auto &snapshot = before.emplace_back(captured.Value());
+            rules.push_back({identity.key.source, false});
+            observations.emplace_back(identity.key.source, snapshot);
+            auto base = FileBase::Capture(snapshot);
+            REQUIRE(base.HasValue());
+            draft.files.emplace_back(EditFile{std::move(base).Value(), {{0, original, proposed}}});
+        }
+        const auto policy = ProjectPolicy::Capture("workspace", 1, std::move(rules));
+        REQUIRE(policy.HasValue());
+        const auto proposal = ChangeSet::Capture(policy.Value(), std::move(draft));
+        REQUIRE(proposal.HasValue());
+        auto planned = PlanWorkspaceEdits(proposal.Value(), policy.Value(), observations);
+        REQUIRE(planned.HasValue());
+        const auto plan = std::make_shared<const WorkspaceEditPlan>(std::move(planned).Value());
+        ReviewDecisions decisions{proposal.Value()};
+        REQUIRE(decisions.Decide(*plan, {}, ReviewChoice::Accept).HasValue());
+        constexpr std::size_t rejected = 0;
+        REQUIRE(decisions.Decide(*plan, {rejected}, ReviewChoice::Reject).HasValue());
+        SourceReviewCommand apply;
+        REQUIRE(QueueSourceReview(policy.Value().Project(), decisions, policy.Value(), plan, lifetime.Token(), apply));
+        REQUIRE(reviews.Process(apply, documents, &jobs, project.directory, &files));
+
+        using Feedback = SourceTransactionFeedback;
+        auto expected = Feedback::Applied;
+        const auto lastPath = project.directory / before.back().Identity().key.source.Value();
+        SECTION("all accepted sources are current") {}
+        SECTION("the last accepted source changes before publication") {
+            project.Put(externalEdit, lastPath.filename().string().c_str());
+            expected = Feedback::Conflict;
+        }
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{5};
+        while (reviews.Status().feedback == Feedback::Preparing && std::chrono::steady_clock::now() < deadline) {
+            static_cast<void>(reviews.Poll(documents, &files));
+            std::this_thread::sleep_for(std::chrono::milliseconds{1});
+        }
+        REQUIRE(reviews.Status().feedback == expected);
+        CHECK(reviews.Status().canUndo == (expected == Feedback::Applied));
+        for (std::size_t index = 0; index < before.size(); ++index) {
+            CAPTURE(index);
+            const auto &snapshot = before[index];
+            const auto current = documents.Snapshot(snapshot.Identity().instance);
+            REQUIRE(current.HasValue());
+            const bool changed = expected == Feedback::Applied && index != rejected;
+            CHECK(current.Value().Text() == (changed ? proposed : original));
+            CHECK(current.Value().Dirty() == changed);
+            CHECK(snapshot.IsCurrent() == !changed);
+            const auto file = files.ReadFileBounded(project.directory / snapshot.Identity().key.source.Value(), original.size(), {});
+            REQUIRE(file.HasValue());
+            const bool external = expected == Feedback::Conflict && index + 1 == before.size();
+            CHECK(std::ranges::equal(file.Value(), external ? externalEdit : original));
+        }
+        if (expected == Feedback::Applied) {
+            SourceReviewCommand undo;
+            REQUIRE(reviews.QueueUndo(lifetime.Token(), undo));
+            REQUIRE(reviews.Process(undo, documents, &jobs, project.directory, &files));
+            REQUIRE(reviews.Status().feedback == Feedback::Undone);
+            for (const auto &snapshot : before) {
+                const auto restored = documents.Snapshot(snapshot.Identity().instance);
+                REQUIRE(restored.HasValue());
+                CHECK(restored.Value().Text() == original);
+                CHECK_FALSE(restored.Value().Dirty());
+            }
+        }
+    }
 }  // namespace

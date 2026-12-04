@@ -413,6 +413,17 @@ TEST_CASE("Source proposal policy admits only canonical portable paths and colli
         std::get<RenameFile>(draft.files.back()).destination = Path("outside.cpp");
         CHECK(ChangeSet::Capture(fixture.policy, std::move(draft)).HasError());
     }
+    SECTION("a full set of exact rename endpoints stays bounded") {
+        std::vector<PathRule> rules;
+        for (std::size_t index = 0; index < 2 * Limits{}.maximumFiles; ++index)
+            rules.push_back({Path("src/file-" + std::to_string(index) + ".cpp"), false});
+        const auto policy = ProjectPolicy::Capture("p", 1, rules);
+        REQUIRE(policy.HasValue());
+        CHECK(policy.Value().Allows(rules.back().path));
+        CHECK_FALSE(policy.Value().Allows(Path("src/other.cpp")));
+        rules.push_back({Path("src/other.cpp"), false});
+        CHECK(ProjectPolicy::Capture("p", 1, std::move(rules)).HasError());
+    }
     CHECK(ProjectPolicy::Capture("p", 1, {}).HasError());
     CHECK(ProjectPolicy::Capture("p", 0, {{Path("src"), true}}).HasError());
 }

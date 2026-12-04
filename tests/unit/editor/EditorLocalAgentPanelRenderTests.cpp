@@ -1327,6 +1327,37 @@ namespace {
         CHECK(LoadEditorPatchCheckpoint(project.directory, "layout-test", std::span{&latest, 1}, {}).HasError());
     }
 
+    TEST_CASE("A review checkpoint retains the full set of offered source paths", "[editor][agent][source]") {
+        using namespace Proposals;
+        TestSupport::SourceProject project;
+        SourceDocumentService documents{project.directory};
+        EditorLocalAgentPatchSource offered{{}, "test", 1};
+        for (std::size_t index = 0; index < Limits{}.maximumFiles; ++index) {
+            const auto name = "source-" + std::to_string(index) + ".cpp";
+            project.Put("original", name.c_str());
+            const auto opened = documents.Open(project.Identity(name.c_str(), index + 1), project.directory / name);
+            REQUIRE(opened.HasValue());
+            offered.sources.push_back(opened.Value());
+        }
+        auto prepared = PrepareEditorLocalPatchReview(
+            R"({"version":1,"files":[{"kind":"edit","path":"source-0.cpp","hunks":[{"offset":0,"before":"original","after":"proposed"}]}]})",
+            offered, "workspace", 1);
+        REQUIRE(prepared.HasValue());
+        auto review = std::move(prepared).Value();
+        REQUIRE(review.decisions.Decide(*review.plan, {0}, ReviewChoice::Accept).HasValue());
+        NativeDurableFileSystem files;
+        REQUIRE(
+            SaveEditorPatchCheckpoint(files, project.directory, {review.proposal, review.decisions, review.offeredPaths}, {}).HasValue());
+        const auto loaded = LoadEditorPatchCheckpoint(project.directory, "workspace", offered.sources, {});
+        REQUIRE(loaded.HasValue());
+        REQUIRE(loaded.Value());
+        CHECK(loaded.Value()->offeredPaths == review.offeredPaths);
+        CHECK(loaded.Value()->proposal.Digest() == review.proposal.Digest());
+        CHECK(loaded.Value()->decisions.State({0}).Value() == ReviewState::Accepted);
+        CHECK(offered.sources.front().IsCurrent());
+        CHECK(offered.sources.front().Text() == "original");
+    }
+
     TEST_CASE("A restored hunk review shows both texts and pages through the entire proposal", "[editor][agent][source]") {
         TestSupport::SourceProject project;
         project.Put("old value", "review.cpp");
