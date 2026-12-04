@@ -177,6 +177,8 @@ namespace Horo::XR {
             std::array batch{plane, plane, plane};
             RequireFailureIdentity(publication.Publish(scope, next, batch), XRErrors::CapacityExceeded);
             RequireFailureIdentity(publication.Publish(scope, next, std::span{batch}.first(2)), XRErrors::TrackingSnapshotInvalid);
+            batch[1].id = {session, {1, 2}};
+            RequireFailureIdentity(publication.Publish(scope, next, std::span{batch}.first(2)), XRErrors::TrackingSnapshotInvalid);
             batch[1].id = {session, {2, 1}};
             batch[1].extentMeters.x = -1.0F;
             RequireFailureIdentity(publication.Publish(scope, next, std::span{batch}.first(2)), XRErrors::TrackingSnapshotInvalid);
@@ -184,6 +186,10 @@ namespace Horo::XR {
             batch[1].extentMeters.x = 1.0F;
             REQUIRE(publication.Publish(scope, next, std::span{batch}.first(2)).HasValue());
             REQUIRE(publication.Read(scope, next).Value().Planes().size() == 2);
+            const auto replacementTime = XRRuntimeTime::Create(220).Value();
+            batch[0].id = {session, {1, 2}};
+            REQUIRE(publication.Publish(scope, replacementTime, std::span{batch}.first(2)).HasValue());
+            CHECK(publication.Read(scope, replacementTime).Value().Planes().front().id == batch[0].id);
 
             publication.Revoke();
             RequireFailureIdentity(publication.Read(scope, next), XRErrors::OperationUnavailable);
@@ -265,6 +271,39 @@ namespace Horo::XR {
             RequireFailureIdentity(QueryXRPlaneHits(snapshot.Value(), request), XRErrors::IdentityStale);
             publication.Revoke();
             RequireFailureIdentity(publication.Read(scope, sampledAt), XRErrors::OperationUnavailable);
+        }
+
+        TEST_CASE("XR environment queries evaluate asymmetric extents in the observed plane basis", "[unit][xr][spatial]") {
+            const auto session = MakeSession(MakeSystem());
+            const XRPlaneScope scope{session,
+                                     {{session, {2, 1}}, XRSpaceKind::World, MakeGeneration<XRWorldOriginRevision>(1)},
+                                     MakeGeneration<XRPlaneGrant>(1)};
+            const auto now = XRRuntimeTime::Create(100).Value();
+            XRPlanePublication publication;
+            REQUIRE(publication.Activate(scope, {1, Duration::FromNanoseconds(10), Duration::FromNanoseconds(30)}).HasValue());
+            const auto orientation = Math::Quaternion::FromAxisAngle({0.0F, 1.0F, 0.0F}, 1.5707963F);
+            const XRPlaneObservation plane{.id = {session, {1, 1}},
+                                           .centerMeters = {2.0F, 0.0F, 3.0F},
+                                           .orientation = orientation,
+                                           .extentMeters = {4.0F, 1.0F},
+                                           .confidence = XRTrackingConfidence::High};
+            REQUIRE(publication.Publish(scope, now, std::span{&plane, 1}).HasValue());
+            const auto snapshot = publication.Read(scope, now);
+            REQUIRE(snapshot.HasValue());
+            XRSpatialHitRequest request{scope,
+                                        {{2.25F, 1.0F, 4.5F}, {0.0F, -1.0F, 0.0F}, 0.0F, 2.0F},
+                                        now,
+                                        Duration::FromNanoseconds(30),
+                                        1};
+            const auto hit = QueryXRPlaneHits(snapshot.Value(), request);
+            REQUIRE(hit.HasValue());
+            REQUIRE(hit.Value().Hits().size() == 1);
+            CHECK(hit.Value().Hits().front().plane == plane.id);
+
+            request.ray.origin = {3.5F, 1.0F, 3.25F};
+            const auto miss = QueryXRPlaneHits(snapshot.Value(), request);
+            REQUIRE(miss.HasValue());
+            CHECK(miss.Value().Hits().empty());
         }
 
         TEST_CASE("XR capability snapshot owns exact immutable versioned evidence", "[unit][xr][capability]") {

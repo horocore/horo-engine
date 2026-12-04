@@ -66,7 +66,9 @@ namespace Horo::XR {
         candidate.scope_ = scope;
         candidate.sampledAt_ = sampledAt;
         for (const auto &plane : planes) {
-            if (!ValidPlane(plane, scope.session) || (candidate.count_ != 0 && candidate.planes_[candidate.count_ - 1].id >= plane.id))
+            // Every validated plane belongs to this session, so slot order also excludes two live generations of one slot.
+            if (!ValidPlane(plane, scope.session) ||
+                (candidate.count_ != 0 && candidate.planes_[candidate.count_ - 1].id.slot.index >= plane.id.slot.index))
                 return Result<void>::Failure(MakeError(XRErrors::TrackingSnapshotInvalid));
             const auto orientation = plane.orientation.TryNormalized();
             if (orientation.HasError())
