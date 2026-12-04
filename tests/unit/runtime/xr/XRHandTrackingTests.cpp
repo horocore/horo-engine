@@ -3,6 +3,7 @@
 #include "support/AllocationProbe.h"
 #include "support/xr/XRHandTestSupport.h"
 
+#include <cmath>
 #include <limits>
 #include <type_traits>
 
@@ -248,6 +249,16 @@ namespace Horo::XR {
         CHECK(ray.direction.x < -0.999F);
         CHECK(Math::LengthSquared(ray.direction) >= 0.999F);
         CHECK(ray.maximumDistance == 4.0F);
+        auto scaled = probes.front();
+        constexpr auto large = std::numeric_limits<float>::max();
+        scaled.shape = XRInteractionRayProbe{{large, 0.0F, -large}, 4.0F};
+        const auto scaledGeometry = BuildXRInteractionCandidates(sample.Value(), cutoff, std::span{&scaled, 1});
+        REQUIRE(scaledGeometry.HasValue());
+        const auto scaledRay = std::get<Math::Ray>(scaledGeometry.Value().Candidates().front().shape);
+        CHECK(scaledRay.direction.x < -0.7F);
+        CHECK(scaledRay.direction.z < -0.7F);
+        CHECK(std::abs(Math::LengthSquared(scaledRay.direction) - 1.0F) < 1.0e-5F);
+        CHECK(scaledRay.maximumDistance == ray.maximumDistance);
         const auto point = std::get<Math::Vec3>(candidates[1].shape);
         CHECK((point == Math::Vec3{1, 2, 3}));
         const auto sphere = std::get<Math::BoundingSphere>(candidates[2].shape);

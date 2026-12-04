@@ -89,7 +89,16 @@ namespace Horo::Runtime::Ui::ReloadTests {
             REQUIRE(captured.Value().actions->actions.size() == 1);
             CHECK(captured.Value().actions->actions.front().request == request.Value());
             CHECK(captured.Value().route == route);
+            const auto tooSmall = publisher.Inspect(lease, canvas.id, {.actions = 0}, route);
+            REQUIRE(tooSmall.HasError());
+            CHECK(tooSmall.ErrorValue().code.Value() == UiErrors::ActionQueueCapacityExceeded.code.Value());
+            CHECK(canvas.routes->Actions(route)->QueuedCount() == 1);
             CHECK_FALSE(publisher.Inspect(lease, canvas.id).Value().actions);
+            REQUIRE(canvas.routes->Pop().Value().IsCommitted());
+            const auto retired = publisher.Inspect(lease, canvas.id, {}, route);
+            REQUIRE(retired.HasError());
+            CHECK(retired.ErrorValue().code.Value() == UiErrors::RouteOperationStale.code.Value());
+            CHECK(captured.Value().actions->actions.front().request == request.Value());
         }
 
         TEST_CASE("UI reload preserves compatible draft focus route and scroll through actual owners", "[runtime_ui][reload]") {

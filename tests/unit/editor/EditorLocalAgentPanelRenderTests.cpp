@@ -541,6 +541,7 @@ namespace {
         CancellationSource owner;
         CancellationSource replacement;
         bool replaceSelection = false;
+        bool moveCamera = false;
         AgentSceneSelectionSnapshot selection{.documentEpoch = 1,
                                               .objects = {42},
                                               .objectCount = 1,
@@ -563,6 +564,12 @@ namespace {
                     result.lifetime = replacement.Token();
                     result.selectionRevision = 2;
                     result.objects.front() = 77;
+                }
+                if (moveCamera) {
+                    owner.RequestCancellation();
+                    result.lifetime = replacement.Token();
+                    ++result.viewport->revision;
+                    result.viewport->position[0] = 20;
                 }
                 if (scope == AgentViewportComponents::LocalTransforms) {
                     result.transforms[0] = {result.objects.front(), {7, 8, 9}, {0, 0, 0, 1}, {1, 1, 1}};
@@ -587,6 +594,14 @@ namespace {
             const auto drawn = fixture.DrawnText();
             CHECK(drawn.find("camera.position") == std::string::npos);
             CHECK(drawn.find("object 77 local transform") == std::string::npos);
+            CHECK(drawn.find(fixture.gui.localization.Get("editor", "workspace.local_agent.context_stale")) != std::string::npos);
+        }
+        SECTION("a camera moved during the component read needs its own review") {
+            moveCamera = true;
+            fixture.Activate("###context_viewport_add_transforms");
+            const auto drawn = fixture.DrawnText();
+            CHECK(drawn.find("camera.position") == std::string::npos);
+            CHECK(drawn.find("object 42 local transform") == std::string::npos);
             CHECK(drawn.find(fixture.gui.localization.Get("editor", "workspace.local_agent.context_stale")) != std::string::npos);
         }
     }
