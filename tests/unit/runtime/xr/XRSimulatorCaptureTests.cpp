@@ -1,3 +1,4 @@
+#include "support/AllocationProbe.h"
 #include "support/xr/XRSimulatorTestSupport.h"
 
 #include <algorithm>
@@ -34,6 +35,27 @@ namespace {
         REQUIRE(replay->Tick(Cutoff(2)).Value().consumed);
         REQUIRE(replay->Snapshot().relativeNanoseconds == runtime->Snapshot().relativeNanoseconds);
         REQUIRE(replay->Snapshot().session.session != runtime->Snapshot().session.session);
+    }
+
+    TEST_CASE("Simulator capture allocation failure preserves the previous export", "[xr][simulator][capture]") {
+        auto runtime = Runtime();
+        REQUIRE(runtime->ArmCapture({.maximumSteps = 1}).HasValue());
+        REQUIRE(runtime->Step(Cutoff(1)).HasValue());
+        REQUIRE(runtime->StopCapture().HasValue());
+
+        const auto rearm = [&] {
+            Horo::Tests::AllocationProbe::ScopedFailure failure;
+            return runtime->ArmCapture({.maximumSteps = 2});
+        }();
+        REQUIRE(rearm.HasError());
+        CHECK(rearm.ErrorValue().code.Value() == XRErrors::CapacityExceeded.code.Value());
+        CHECK(runtime->Snapshot().capture.state == XRSimulatorCaptureState::Complete);
+        const auto retained = runtime->RecordedScenario();
+        REQUIRE(retained.HasValue());
+        CHECK(retained.Value().Complete());
+        CHECK(retained.Value().Steps().size() == 1);
+        REQUIRE(runtime->ArmCapture({.maximumSteps = 2}).HasValue());
+        CHECK(runtime->Snapshot().capture.state == XRSimulatorCaptureState::Armed);
     }
 
     TEST_CASE("Simulator finite capture exhaustion remains partial after artifact roundtrip", "[xr][simulator][capture]") {

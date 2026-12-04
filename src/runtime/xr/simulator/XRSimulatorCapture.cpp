@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <new>
 #include <type_traits>
 
 namespace Horo::XR {
@@ -45,9 +46,12 @@ namespace Horo::XR {
         const auto initial = Initial(host.Snapshot().state);
         if (!initial)
             return Result<void>::Failure(MakeError(XRSimulatorErrors::CaptureUnavailable));
-        std::vector<XRSimulatorStep> storage;
-        storage.reserve(limits.maximumSteps);  // Only Arm allocates capture storage.
-        recorded.swap(storage);
+        try {
+            recorded.reserve(limits.maximumSteps);  // Only Arm allocates capture storage.
+        } catch (const std::bad_alloc &) {
+            return Result<void>::Failure(MakeError(XRErrors::CapacityExceeded));
+        }
+        recorded.clear();
         captureLimits = limits;
         captureInitial = *initial;
         captureFingerprint = activeBindings.fingerprint;

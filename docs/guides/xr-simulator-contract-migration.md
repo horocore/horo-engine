@@ -97,8 +97,10 @@ bounds (hard maximum 60 seconds). Byte accounting reserves the manifest and
 measures encoded steps, not RSS or `sizeof` storage. Exhaustion preserves a
 partial result and dropped-step count. Cancellation exports nothing; successful
 session replacement finalizes an existing nonempty recording as partial. A
-rejected replacement preserves the prior owner and recording. Export retains
-complete/partial status, actual elapsed duration and capture limits.
+rejected replacement preserves the prior owner and recording. If arming needs
+more capture storage and allocation fails, it returns `CapacityExceeded` and
+the previous recording remains exportable. Export retains complete/partial
+status, actual elapsed duration and capture limits.
 
 The connected developer workflow is documented in `examples/xr-simulator/README.md`.
 Explicit `--xr-simulator` selection composes the same shared `SimulatorPlayHost`

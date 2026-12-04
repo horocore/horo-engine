@@ -919,6 +919,34 @@ namespace {
         }
     }
 
+    TEST_CASE("A competing proposal cannot replace completed preparation before publication", "[editor][source][review][concurrency]") {
+        SourceReviewTestWorkspace workspace;
+        const auto first = workspace.Queue("first", "first");
+        const auto second = workspace.Queue("second", "other");
+        REQUIRE(workspace.Process(first));
+        workspace.AwaitPrepared();
+        const auto before = workspace.Snapshots();
+
+        REQUIRE(workspace.Process(second));
+        CHECK(workspace.reviews.Status().feedback == SourceTransactionFeedback::Preparing);
+        CHECK(before[0].IsCurrent());
+        CHECK(before[1].IsCurrent());
+        workspace.Drain();
+
+        REQUIRE(workspace.reviews.Status().feedback == SourceTransactionFeedback::Applied);
+        for (const auto &source : workspace.Snapshots()) {
+            CHECK(source.Text() == "first");
+            CHECK(source.Revision() == 2);
+        }
+        REQUIRE(workspace.Process(second));
+        workspace.Drain();
+        CHECK(workspace.reviews.Status().feedback == SourceTransactionFeedback::Conflict);
+        for (const auto &source : workspace.Snapshots()) {
+            CHECK(source.Text() == "first");
+            CHECK(source.Revision() == 2);
+        }
+    }
+
     TEST_CASE("Source review disposition requires exact in-place saves for the entire applied group", "[editor][source][review][history]") {
         SourceReviewTestWorkspace workspace;
         REQUIRE(workspace.Process(workspace.Queue("proposal", "agent")));

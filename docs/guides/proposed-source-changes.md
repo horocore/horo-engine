@@ -113,6 +113,12 @@ with different bytes of the same size and timestamp prevents the complete
 apply. Both buffers and disk files stay as observed just before publication,
 and the audit and undo state remain empty.
 
+`HoroSourceReviewTests` also alternates the winning proposal across 24
+overlapping two-file applications and undoes each group. A competing Apply
+submitted after the first worker finishes cannot replace the prepared result.
+Once the first group publishes, retrying the competing proposal reports a
+conflict and leaves both revisions unchanged.
+
 Run the native storage cases on Windows, Linux and macOS when qualifying those
 platforms. Keep results per platform because path identity, exclusive moves and
 directory durability depend on the filesystem. The loopback fixture can run
