@@ -192,6 +192,28 @@ namespace {
         }
     }
 
+    TEST_CASE("Unavailable viewport geometry preserves authored inspection on both MCP transports",
+              "[unit][editor][mcp][inspection]") {
+        auto fixture = FixtureEndpoint();
+        fixture.readGeometry = [](const ObjectInspectionRequest &) {
+            return Result<GeometryInspectionPage>::Failure(MakeError(ErrorCodeDescriptor{
+                .domain = ErrorDomainId{"editor.inspection"}, .code = ErrorCode{"geometry_unavailable"},
+                .defaultSeverity = ErrorSeverity::Warning,
+            }));
+        };
+        const auto endpoint = std::make_shared<const EditorInspectionCommandEndpoint>(std::move(fixture));
+        const InspectionAdapterPair adapters(endpoint);
+        const Json arguments{{"scene", {{"epoch", Scene.epoch}, {"revision", Scene.revision}}}, {"objects", {42}}};
+        const auto unavailable = adapters.Compare("inspect.rendering", arguments);
+        CHECK(unavailable.at("status") == "failed");
+        CHECK(unavailable["error"]["code"] == "geometry_unavailable");
+        CHECK(unavailable.at("result").is_null());
+
+        const auto authored = adapters.Compare("inspect.transforms", arguments);
+        REQUIRE(authored.at("status") == "succeeded");
+        CHECK(authored["result"]["records"][0]["object"] == 42);
+    }
+
     TEST_CASE("Scene proposal inspection reports scoped objects without opening a preview", "[mcp][editor][plan]") {
         auto fixture = FixtureEndpoint();
         unsigned invocations{};

@@ -968,11 +968,19 @@ executes, and the editor command system owns mutation.
 | ---------------------------- | --------------------------------------------------- | ----- |
 | `inspect.transforms`         | Return transforms, pivots, and local/world matrices | No    |
 | `inspect.bounds`             | Return AABBs/OBBs, extents, centers, and volumes    | No    |
+| `inspect.components`         | Count authored components for the requested objects | No    |
+| `inspect.rendering`          | Read geometry counts from the committed viewport   | No    |
 | `inspect.distances`          | Measure gaps, overlaps, angles, and nearest points  | No    |
 | `inspect.surfaces`           | Sample normals, slopes, and hit positions           | No    |
-| `inspect.collisions`         | Return collider shapes and penetration reports      | No    |
+| `inspect.collisions`         | Return authored collider shapes                     | No    |
+| `inspect.penetrations`       | Measure penetration between an explicit body pair   | No    |
 | `inspect.grid_offsets`       | Return snap/grid deltas for selected objects        | No    |
 | `inspect.visual_issues`      | Generate numeric issue reports for visible region   | No    |
+
+The local and in-process MCP adapters expose the same results and errors. A
+rendering query requires matching committed viewport geometry. When that
+geometry is unavailable, the query returns a typed error and the authored
+transform and component queries remain available.
 
 ### Debug And Telemetry Tools
 
@@ -1835,6 +1843,7 @@ frame cost and native renderer parity to backend qualification.
 
 | Configuration | Evidence |
 |---|---|
+| macOS arm64 focused editor and MCP | `HoroEditorViewportPresentationTests` checks that the review action is inert without agent admission. `HoroEditorAgentWorkspaceTests` and the chat panel fixture cover the exact, opt-in viewport evidence. `HoroMcpEditorTestTests` compares numeric results and failures across the two authenticated transports. |
 | Windows editor panel | The `[viewport]` cases in `HoroEditorLocalAgentPanelRenderTests` exercise the numeric preview and the transform disclosure controls. A selection replaced during the component read withdraws the review. A new selection needs its own review. |
 | Windows workspace lifecycle | The `[debug-capture]` cases in `HoroEditorWorkspaceControllerTests` verify that a Play attempt cancels the renderer's authored capture. In the scene without an authored camera, returning to Edit rejects the old capture approval and admits a fresh one. |
 | Windows native OpenGL | The `[image-capture]` case in `HoroEditorViewportOpenGLSmoke` checks the requested crop pixels and withdrawal after authorization ends. |
