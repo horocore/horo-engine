@@ -493,16 +493,18 @@ namespace {
             return;
         }
         if (expected == SourceTransactionFeedback::Deleted || expected == SourceTransactionFeedback::DeleteRecovery) {
+            std::optional<SavedSourceReview> validation;
             if (expected == SourceTransactionFeedback::Deleted) {
                 CHECK_FALSE(std::filesystem::exists(native));
                 CHECK_FALSE(open.DocumentRegistry().Find(identity.instance));
                 CHECK(reviews.Status().disposition == SourceReviewDisposition::Saved);
-                const auto receipt = reviews.CaptureSavedReview(open.Documents());
+                auto receipt = reviews.CaptureSavedReview(open.Documents());
                 REQUIRE(receipt.HasValue());
                 CHECK(receipt.Value().sources.empty());
                 REQUIRE(receipt.Value().removed.size() == 1);
                 CHECK(receipt.Value().removed.front() == identity.key.source);
                 CHECK(receipt.Value().VerifyDisk(project.directory, files, lifetime.Token()).HasValue());
+                validation = std::move(receipt).Value();
             } else {
                 CHECK(open.DocumentRegistry().Find(identity.instance) == identity);
                 CHECK(reviews.Status().disposition == SourceReviewDisposition::Stale);
@@ -563,6 +565,11 @@ namespace {
             REQUIRE(reopened.HasValue());
             REQUIRE(reopened.Value().sourceSnapshot);
             CHECK(reopened.Value().sourceSnapshot->Text() == "saved content");
+            REQUIRE(validation);
+            REQUIRE(std::filesystem::remove(native));
+            const auto stale = validation->VerifyDisk(project.directory, files, lifetime.Token());
+            REQUIRE(stale.HasError());
+            CHECK(stale.ErrorValue().code.Value() == Errors::StaleBase.code.Value());
             CHECK_FALSE(reopened.Value().sourceSnapshot->Dirty());
         } else {
             CHECK(open.DocumentRegistry().Find(identity.instance) == identity);

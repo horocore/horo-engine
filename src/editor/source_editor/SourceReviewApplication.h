@@ -30,6 +30,9 @@ namespace Horo::Editor {
         std::shared_ptr<const Proposals::WorkspaceEditPlan> plan;
     };
 
+    /** @brief Lifetime of the currently applied review, owned only by its transaction owner. */
+    struct SourceReviewValidationLifetime final {};
+
     /** @brief Live owner evidence for one exact saved proposal, ready for a separate disk verification.
      * @details The receipt carries no permission to save, build, or run tests.
      */
@@ -37,6 +40,7 @@ namespace Horo::Editor {
         std::shared_ptr<const Proposals::SourceReviewAudit> audit;
         std::vector<SourceDocumentSnapshot> sources;
         std::vector<SourceDocumentId> removed;
+        std::weak_ptr<const SourceReviewValidationLifetime> lifetime;
 
         /** @brief Checks the saved bytes and removed names without changing the workspace.
          * @param root Authorized canonical project root.
@@ -123,6 +127,10 @@ namespace Horo::Editor {
         [[nodiscard]] bool QueueUndo(const CancellationToken &lifetime, SourceReviewCommand &command) const;
 
     private:
+        /** @brief Replaces the live application and withdraws validation of its predecessor. */
+        void PublishAudit(std::shared_ptr<const Proposals::SourceReviewAudit> audit) noexcept;
+        /** @brief Records a completed undo and withdraws validation of the reverted application. */
+        void MarkUndone() noexcept;
         /** @brief Classifies the latest successful group's owner or save evidence. */
         [[nodiscard]] Proposals::SourceReviewDisposition Disposition() const noexcept;
         /** @brief Schedules the initial read only when no earlier read was submitted or attempted. */
@@ -193,6 +201,7 @@ namespace Horo::Editor {
                                                                        const CancellationToken &lifetime);
         std::optional<DeletedSource> deleted_;
         std::shared_ptr<const Proposals::SourceReviewAudit> audit_;
+        mutable std::shared_ptr<const SourceReviewValidationLifetime> validationLifetime_;
         Proposals::SourceTransactionFeedback feedback_{};
         bool reverted_{};
         std::optional<Proposals::SourceReviewDisposition> committedFileOutcome_;

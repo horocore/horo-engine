@@ -340,6 +340,8 @@ namespace Horo::Editor {
             return cancelled();
         if (!audit || (sources.empty() && removed.empty()))
             return Result<void>::Failure(MakeError(Proposals::Errors::Invalid));
+        if (lifetime.expired())
+            return Result<void>::Failure(MakeError(Proposals::Errors::StaleBase));
         if (!sources.empty()) {
             const auto observed = SourceBatchDiskEvidence::Capture(root, sources, files, cancellation);
             if (observed.HasError())
@@ -354,7 +356,7 @@ namespace Horo::Editor {
         }
         if (cancellation.IsCancellationRequested())
             return cancelled();
-        if (!std::ranges::all_of(sources, &SourceDocumentSnapshot::IsCurrent))
+        if (lifetime.expired() || !std::ranges::all_of(sources, &SourceDocumentSnapshot::IsCurrent))
             return Result<void>::Failure(MakeError(Proposals::Errors::StaleBase));
         return Result<void>::Success();
     }
@@ -433,7 +435,30 @@ namespace Horo::Editor {
             removed(deleted_->source);
         if (receipt.sources.empty() && receipt.removed.empty())
             return stale();
+        if (!validationLifetime_) {
+            try {
+                validationLifetime_ = std::make_shared<const SourceReviewValidationLifetime>();
+            } catch (const std::bad_alloc &) {
+                return Output::Failure(MakeError(Proposals::Errors::Bounds));
+            }
+        }
+        receipt.lifetime = validationLifetime_;
         return Output::Success(std::move(receipt));
+    }
+
+    /** @copydoc SourceReviewTransactions::PublishAudit */
+    void SourceReviewTransactions::PublishAudit(std::shared_ptr<const Proposals::SourceReviewAudit> audit) noexcept {
+        validationLifetime_.reset();
+        audit_ = std::move(audit);
+        reverted_ = false;
+        auditSequence_ = 0;
+    }
+
+    /** @copydoc SourceReviewTransactions::MarkUndone */
+    void SourceReviewTransactions::MarkUndone() noexcept {
+        validationLifetime_.reset();
+        reverted_ = true;
+        feedback_ = Feedback::Undone;
     }
 
     /** @copydoc SourceReviewTransactions::Disposition */
@@ -688,9 +713,7 @@ namespace Horo::Editor {
         beforeRename_ = {};
         deleted_.reset();
         committedFileOutcome_.reset();
-        audit_ = std::move(outcome.audit);
-        reverted_ = false;
-        auditSequence_ = 0;
+        PublishAudit(std::move(outcome.audit));
         feedback_ = Feedback::Applied;
         if (host && fileGroup_) {
             for (const auto &draft : fileGroup_->drafts)
@@ -733,9 +756,7 @@ namespace Horo::Editor {
         deleted_.reset();
         batch_ = {};
         committedFileOutcome_.reset();
-        audit_ = std::move(creation.audit);
-        reverted_ = false;
-        auditSequence_ = 0;
+        PublishAudit(std::move(creation.audit));
         feedback_ = Feedback::Applied;
         return true;
     }
@@ -825,9 +846,7 @@ namespace Horo::Editor {
         if (closed)
             deleted_.emplace(std::move(receipt));
         committedFileOutcome_ = closed ? Proposals::SourceReviewDisposition::Saved : Proposals::SourceReviewDisposition::Stale;
-        audit_ = std::move(deletion.audit);
-        reverted_ = false;
-        auditSequence_ = 0;
+        PublishAudit(std::move(deletion.audit));
         feedback_ = closed ? Feedback::Deleted : Feedback::DeleteRecovery;
         return true;
     }
@@ -855,9 +874,7 @@ namespace Horo::Editor {
         committedFileOutcome_.reset();
         if (!renamed_.Dirty())
             committedFileOutcome_ = Proposals::SourceReviewDisposition::Saved;
-        audit_ = std::move(rename.audit);
-        reverted_ = false;
-        auditSequence_ = 0;
+        PublishAudit(std::move(rename.audit));
         feedback_ = Feedback::Renamed;
         return true;
     }
@@ -874,6 +891,7 @@ namespace Horo::Editor {
             if (restored.HasError()) {
                 feedback_ = RenameFailure(restored.ErrorValue(), Feedback::UndoFailed);
                 if (feedback_ == Feedback::RenameRecovery) {
+                    validationLifetime_.reset();
                     committedFileOutcome_ = Proposals::SourceReviewDisposition::Stale;
                     renamed_ = {};
                     beforeRename_ = {};
@@ -882,8 +900,7 @@ namespace Horo::Editor {
             }
             renamed_ = {};
             beforeRename_ = {};
-            reverted_ = true;
-            feedback_ = Feedback::Undone;
+            MarkUndone();
             return true;
         } catch (const std::bad_alloc &) {
             return false;
@@ -917,6 +934,7 @@ namespace Horo::Editor {
             feedback_ = FailureFeedback(error, Feedback::UndoFailed);
             if (error.code.Value() == SourceDocumentErrors::SaveOutcomeUnknown.code.Value()) {
                 feedback_ = Feedback::FileGroupRecovery;
+                validationLifetime_.reset();
                 committedFileOutcome_ = Proposals::SourceReviewDisposition::Stale;
                 fileGroup_.reset();
                 fileGroupTrash_.clear();
@@ -933,8 +951,7 @@ namespace Horo::Editor {
         }
         fileGroup_.reset();
         fileGroupTrash_.clear();
-        reverted_ = true;
-        feedback_ = Feedback::Undone;
+        MarkUndone();
         return true;
     }
 
@@ -1056,8 +1073,7 @@ namespace Horo::Editor {
             return;
         }
         batch_ = {};
-        reverted_ = true;
-        feedback_ = Feedback::Undone;
+        MarkUndone();
     }
 
     /** @copydoc SourceReviewTransactions::UndoDraft */
@@ -1076,8 +1092,7 @@ namespace Horo::Editor {
             return;
         }
         draft_ = {};
-        reverted_ = true;
-        feedback_ = Feedback::Undone;
+        MarkUndone();
     }
 
     /** @copydoc SourceReviewTransactions::UndoDraftGroup */
@@ -1097,8 +1112,7 @@ namespace Horo::Editor {
         }
         fileGroup_.reset();
         fileGroupTrash_.clear();
-        reverted_ = true;
-        feedback_ = Feedback::Undone;
+        MarkUndone();
     }
 
     /** @copydoc SourceReviewTransactions::RestoreDeletedFile */
@@ -1162,8 +1176,9 @@ namespace Horo::Editor {
             feedback_ = RestoreDeletedFile(*deleted_, *open, *files, *mutations, lifetime);
             if (feedback_ == Feedback::Undone) {
                 deleted_.reset();
-                reverted_ = true;
+                MarkUndone();
             } else if (feedback_ == Feedback::DeleteRecovery) {
+                validationLifetime_.reset();
                 deleted_.reset();
                 committedFileOutcome_ = Proposals::SourceReviewDisposition::Stale;
             }

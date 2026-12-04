@@ -1247,6 +1247,8 @@ Later edits, closed buffers, and history restored on reopen cannot supply that
 receipt. The disk check compares the saved bytes and verifies that deleted or
 renamed source paths are still absent. It runs on an I/O worker and may reject
 changes that the workspace has not observed yet.
+Undo or a newer application withdraws the earlier validation receipt. A deleted
+path becoming absent again cannot restore validation of a reverted review.
 The source review panel offers separate build and test approvals. Build
 approval captures the saved application on the workspace command lane and
 starts an isolated native build. Test approval is available after that
