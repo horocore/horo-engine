@@ -87,15 +87,18 @@ source tab presents the diff for per-file or per-hunk decisions. Apply publishes
 accepted text to source buffers. Save and Save All persist those buffers.
 Delete and rename also require a separate file-operation confirmation.
 
-Build the existing test targets in a configured build directory with
-`BUILD_TESTING` and `HORO_ENABLE_IMGUI_UI_TESTS` enabled to include the chat
-and source-tab workflows. Substitute the actual build directory for
-`build/skeleton`.
+Build the focused targets with `BUILD_TESTING` and `HORO_BUILD_EDITOR_GUI`
+enabled. The chat and loopback tests use an in-memory ImGui context. Substitute
+the actual build directory for `build/skeleton`.
 
 ```sh
 cmake --build build/skeleton --target HoroProposedChangeSetTests HoroEditorLocalAgentPanelRenderTests HoroModelProviderTests --parallel 1
 ctest --test-dir build/skeleton --output-on-failure -R '^(HoroProposedChangeSetTests|HoroEditorLocalAgentPanelRenderTests|HoroEditorLocalAgentDockHttpTests|HoroModelProviderContractTests)(::|$)'
 ```
+
+Run the `[source][review]` cases in `HoroEditorWorkspaceControllerTests` for
+the source review recovery and validation scenarios that use the full workspace
+controller.
 
 | Configuration | Evidence to collect |
 |---|---|

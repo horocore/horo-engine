@@ -1,6 +1,7 @@
 #pragma once
 
 #include "EditorProviderOperationBudget.h"
+#include "Horo/Editor/IWorkspacePanel.h"
 
 #include <functional>
 #include <memory>
@@ -12,9 +13,27 @@ namespace Horo {
 }  // namespace Horo
 
 namespace Horo::Editor {
-    class IWorkspacePanel;
     class EditorCloudModelProfileStore;
     class EditorImmersiveListening;
+
+    /** @brief Presents chat through the workspace without consuming its document view model. */
+    class EditorLocalAgentPanel : public IWorkspacePanel {
+    public:
+        using IWorkspacePanel::IWorkspacePanel;
+
+        /** @brief Draws the chat in the allotted workspace bounds.
+         * @param size Available panel size.
+         * @param command Workspace command output for this frame.
+         * @param context Current editor presentation services.
+         */
+        virtual void DrawChat(const ImVec2 &size, EditorWorkspaceViewCommandData &command, const EditorGuiContext &context) = 0;
+
+        /** @copydoc IWorkspacePanel::DrawPanel */
+        void DrawPanel(const ImVec2 &, const ImVec2 &size, const EditorWorkspaceViewModel &, EditorWorkspaceViewCommandData &command,
+                       const EditorGuiContext &context) final {
+            DrawChat(size, command, context);
+        }
+    };
 
     /** @brief Selects which model-provider residences the editor host can expose. */
     enum class EditorModelProviderPolicy {
@@ -30,7 +49,7 @@ namespace Horo::Editor {
 
     /** @brief Editor ownership of model work and panel publication, including while the dock is hidden. */
     struct EditorLocalAgentPanelHost final {
-        std::shared_ptr<IWorkspacePanel> panel;
+        std::shared_ptr<EditorLocalAgentPanel> panel;
         std::function<void()> poll;
     };
 

@@ -285,12 +285,12 @@ namespace Horo::Editor {
         }
 
         /** @brief Presents and reviews results from the editor-owned background operation. */
-        class LocalAgentPanel final : public IWorkspacePanel {
+        class LocalAgentPanel final : public EditorLocalAgentPanel {
         public:
             LocalAgentPanel(const JobSystem &jobs, DurableFileSystem &files, std::shared_ptr<BackgroundTurn> background,
                             std::shared_ptr<EditorCloudModelProfileStore> cloudProfiles, IExternalProcessRunner *processes,
                             [[maybe_unused]] EditorImmersiveListening *listening, const EditorModelProviderOptions options)
-                : IWorkspacePanel("workspace.local_agent"),
+                : EditorLocalAgentPanel("workspace.local_agent"),
                   cloudProfiles_(options.policy == EditorModelProviderPolicy::AllowCloud ? std::move(cloudProfiles) : nullptr),
                   background_(std::move(background)), providerPolicy_(options.policy), providerBudget_(options.limits),
                   history_(jobs, files), files_(files), processes_(processes) {
@@ -414,8 +414,7 @@ namespace Horo::Editor {
                 draw->AddLine({low.x + size.x * 0.15F, high.y}, {low.x + size.x * 0.15F, high.y + size.y * 0.12F}, color);
             }
 
-            void DrawPanel(const ImVec2 &, const ImVec2 &size, const EditorWorkspaceViewModel &, EditorWorkspaceViewCommandData &command,
-                           const EditorGuiContext &context) override {
+            void DrawChat(const ImVec2 &size, EditorWorkspaceViewCommandData &command, const EditorGuiContext &context) override {
                 const auto &locale = context.localization;
                 const auto &fonts = context.theme.fonts;
                 ImGui::BeginChild("##LocalAgent", size, false, ImGuiWindowFlags_NoSavedSettings);

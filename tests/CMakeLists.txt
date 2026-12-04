@@ -3607,6 +3607,9 @@ if (HORO_BUILD_EDITOR_GUI)
 
     add_executable(HoroEditorWorkspaceControllerTests
             support/AllocationProbe.cpp
+            unit/editor/SourceReviewWorkspaceValidationTests.cpp
+            ../apps/HoroEditor/app/EditorLocalAgentPatch.cpp
+            ../apps/HoroEditor/app/EditorLocalAgentPatchCheckpoint.cpp
             unit/editor/EditorWorkspaceControllerTests.cpp
             unit/editor/EditorWorkspaceControllerHeaderBoundary.cpp
             unit/editor/EnvironmentQueryPreviewNavigationHeaderBoundary.cpp
@@ -3667,7 +3670,7 @@ if (HORO_BUILD_EDITOR_GUI)
     )
     target_link_libraries(HoroEditorWorkspaceControllerTests PRIVATE HoroEngine::Gui HoroEngine::EditorUiTable nlohmann_json::nlohmann_json
         HoroEditorAudioPreviewInternal HoroEngine::AudioNull HoroEngine::EditorRenderExtraction
-        HoroEngine::PlatformProjectReadFiles HoroEditorPCGPreviewSandboxInternal)
+        HoroEngine::GameplayBuild HoroEngine::PlatformProjectReadFiles HoroEditorPCGPreviewSandboxInternal)
     target_link_libraries(HoroEditorWorkspaceControllerTests PRIVATE
         HoroEditorPlaySaveHostInternal HoroEditorSourceDocumentViewInternal HoroEditorWorkspaceDockRoutingInternal
         HoroEngine::Application HoroEngine::Platform)
@@ -3787,9 +3790,11 @@ if (HORO_BUILD_EDITOR_GUI)
             HoroEngine::AISceneIntegration
             HoroEngine::DecisionCookHost
     )
+    # Exercise the real panel and workspace command values without composing a workspace screen.
     add_executable(HoroEditorLocalAgentPanelRenderTests
         unit/editor/EditorLocalAgentPanelRenderTests.cpp
-        unit/editor/SourceReviewWorkspaceValidationTests.cpp
+        ../src/editor/screens/workspace/commands/WorkspaceAiAuthoringCommand.cpp
+        ../src/editor/screens/workspace/source/EditorSourceReviewCommands.cpp
         support/AllocationProbe.cpp
         ../apps/HoroEditor/app/EditorLocalAgentPanel.cpp
         ../apps/HoroEditor/app/EditorCloudModelProfile.cpp
@@ -3798,11 +3803,24 @@ if (HORO_BUILD_EDITOR_GUI)
     target_include_directories(HoroEditorLocalAgentPanelRenderTests PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}" "${PROJECT_SOURCE_DIR}/src" "${PROJECT_SOURCE_DIR}/src/editor/screens/workspace")
     target_link_libraries(HoroEditorLocalAgentPanelRenderTests PRIVATE
-        HoroEngine::Gui HoroEngine::Platform HoroThirdParty::ImGui HoroEngine::AISceneIntegration HoroEngine::DecisionCookHost
-        HoroEngine::EditorRenderExtraction
+        HoroEditorPresentationContracts HoroEngine::EditorDesignSystem HoroEngine::EditorSettings
+        HoroEngine::EditorWorkspaceLayout HoroEngine::EditorWorkspacePanelRegistry HoroEngine::EditorMenuModel
+        HoroEngine::Platform HoroThirdParty::ImGui HoroEngine::AISceneModel
+        HoroEditorAudioPreview HoroEditorWorldDocumentTypes HoroGameplayTypeIdentity HoroSceneCameraContract
+        HoroSceneComponentValues HoroSceneAuthoring HoroPrefab HoroEditorPCGDocument HoroEngine::ProjectMutationGuard
+        HoroEngine::EditorPhysicsEditPreparation HoroEngine::AI HoroEditorBlackboardSnapshotTypes
+        HoroEditorSourceReviewInternal HoroEditorSourceWidgetInternal
+        HoroEditorLanguageToolsInternal HoroEditorScriptAuthoringInternal
         HoroMcpEditorAgentToolsInternal HoroMcpEditorLocalSceneTurnInternal
         HoroMcpEditorContextReviewInternal HoroEditorLocalAgentHistoryViewInternal
-        HoroEngine::ModelProviderAdapters HoroEngine::Assets)
+        HoroEngine::ModelProviderAdapters HoroEngine::AssetSourcePublication
+        HoroEngine::GameplayBuild HoroEngine::ProjectCodeQuery)
+    horo_collect_linked_targets(_horo_local_agent_panel_dependencies HoroEditorLocalAgentPanelRenderTests)
+    foreach(dependency IN ITEMS HoroGui HoroEditorServices HoroRuntime HoroRenderOpenGL HoroRenderVulkan HoroRenderMetal HoroRenderD3D12)
+        if(dependency IN_LIST _horo_local_agent_panel_dependencies)
+            message(FATAL_ERROR "The local agent panel test must remain independent of ${dependency}")
+        endif()
+    endforeach()
     horo_register_catch_test(HoroEditorLocalAgentPanelRenderTests LABELS "unit;editor;agent;gui;headless")
     add_test(NAME HoroEditorLocalAgentDockHttpTests
         COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/python/model_provider_http_fixture.py"
@@ -4530,7 +4548,7 @@ endforeach ()
 
 if(TARGET HoroEditorWorkspaceTestContracts)
     foreach(target IN ITEMS HoroCameraCutEditorIntegrationTests HoroEditorIntegratedPanelRenderTests
-            HoroEditorLocalAgentPanelRenderTests HoroEditorPresentationTests HoroEditorUiAutomationTests
+            HoroEditorPresentationTests HoroEditorUiAutomationTests
             HoroEditorViewportResourceTests HoroEditorWorkspaceCliIntegrationTests HoroEditorWorkspaceControllerTests
             HoroExtensionActivityViewTests HoroGlobalDockPanelRenderTests HoroInspectorPanelRenderTests
             HoroInspectorWorkspaceInteractionTests HoroSourceEditorWorkspaceTests HoroTerrainWorkspaceTests HoroViewportPanelRenderTests)
@@ -4538,7 +4556,6 @@ if(TARGET HoroEditorWorkspaceTestContracts)
             target_link_libraries(${target} PRIVATE HoroEditorWorkspaceTestContracts)
         endif()
     endforeach()
-    target_link_libraries(HoroEditorLocalAgentPanelRenderTests PRIVATE HoroEngine::GameplayBuild HoroEngine::ProjectCodeQuery)
     target_link_libraries(HoroEditorWorkspaceControllerTests PRIVATE HoroEngine::EditorNativeAssetRegistrySource
         HoroEngine::EditorUiCanvasDocument HoroEngine::EditorWorkspaceReadSources HoroEngine::PrefabPersistence
         HoroEngine::SceneCook HoroEngine::PlatformImmutableFileStorage)

@@ -8,13 +8,13 @@
 #include "../../support/CloudModelCredentialProbe.h"
 #include "../../support/OwnedTestDirectory.h"
 #include "../../support/SourceDocumentTestProject.h"
-#include "EditorWorkspaceViewModel.h"
 #include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Editor/IWorkspacePanel.h"
 #include "Horo/Editor/SourceFileOpenService.h"
 #include "Horo/Editor/WorkspaceMcpControls.h"
 #include "Horo/Editor/WorkspacePanelRegistry.h"
 #include "Horo/Editor/WorkspacePanelHost.h"
+#include "Horo/Editor/WorkspacePanelPresentation.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "Horo/Foundation/Logging/StructuredLogStore.h"
 #include "Horo/Foundation/Platform.h"
@@ -52,9 +52,9 @@ namespace {
         Input::InputContextToken workspace{
             gui.input.PushContext(Input::InputContextId{"workspace"}, Input::InputContextKind::EditorWorkspace)};
         Input::RawInputCollector collector;
-        EditorWorkspaceViewModel model;
+        WorkspacePanelPresentation presentation;
         DocumentIdentityRegistry documents;
-        WorkspacePanelHost tabHost{model.PanelPresentation(), documents};
+        WorkspacePanelHost tabHost{presentation, documents};
         EditorWorkspaceViewCommandData command;
         EditorLocalAgentPanelHost agent;
 
@@ -97,7 +97,7 @@ namespace {
             if (log)
                 ImGui::LogToBuffer();
             if (show)
-                agent.panel->DrawPanel(ImGui::GetCursorScreenPos(), ImGui::GetContentRegionAvail(), model, command, gui.context);
+                agent.panel->DrawChat(ImGui::GetContentRegionAvail(), command, gui.context);
             std::string drawn;
             if (log) {
                 drawn = ImGui::GetCurrentContext()->LogBuffer.c_str();
