@@ -324,14 +324,19 @@ namespace Horo::Runtime::Ui {
         if (found->modality != sample.modality || found->capture.Request().button != sample.button)
             return Result<void>::Failure(MakeError(UiErrors::PointerCaptureInvalid));
         const auto position = resolved.position.value_or(found->position);
-        const auto previous = ObservePosition(*found, position);
-        const SampleContext context{environment, sample, resolved.hit, position, nextSequence, result};
         UiGestureEvent gesture{UiGestureKind::Cancel, sample.pointer.Value(), target};
         if (sample.edge == UiPointerEdge::Cancel || !found->capture.IsActive()) {
             *found = {};
             const auto emitted = Emit(environment, target, gesture, position, nextSequence, result);
             return emitted.HasError() ? Result<void>::Failure(emitted.ErrorValue()) : Result<void>::Success();
         }
+        if (sample.edge == UiPointerEdge::Move && !resolved.position) {
+            // Keep the held button captured, but a missing intersection cannot prove a stationary press.
+            found->exceededSlop = true;
+            return Result<void>::Success();
+        }
+        const auto previous = ObservePosition(*found, position);
+        const SampleContext context{environment, sample, resolved.hit, position, nextSequence, result};
         if (sample.edge == UiPointerEdge::Move)
             return MoveContact(*found, previous, gesture, context);
         return ReleaseContact(*found, gesture, context);

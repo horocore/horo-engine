@@ -443,6 +443,9 @@ retains both until its own completion, including when the mirror presents first.
 The shared pointer recognizer accepts bounded world rays for capture and
 gestures. A ray that crosses the plane outside the canvas can still move a
 captured contact. A tracking-loss cancellation can release it without geometry.
+When a valid ray stops intersecting the plane, the held button stays captured
+until release or cancellation. The missing intersection disqualifies tap
+and long press for that contact and produces no drag or pan update.
 World samples use the presented plane and share the same gesture dispatch and
 control defaults as viewport pointers.
 The application World pointer port routes an admitted context through the
