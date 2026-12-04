@@ -1018,7 +1018,8 @@ def desktop_receipt(row, *, host=None):
             f"{host} system-default vulkan sha256:{target} {connection} preflight 1 2 3 1 3 0 2 2 3\n").encode()
 
 
-@pytest.mark.parametrize("source", ["android-receipt", "android-apk", "desktop-receipt"])
+@pytest.mark.parametrize("source", ["android-receipt", "android-apk", "desktop-receipt", "desktop-probe", "desktop-display-probe",
+                                     "desktop-failed-probe", "desktop-padded-probe"])
 def test_preflight_artifact_cannot_supply_a_physical_check(release, source):
     matrix, evidence = release
     extra_args = []
@@ -1038,6 +1039,14 @@ def test_preflight_artifact_cannot_supply_a_physical_check(release, source):
     else:
         row = matrix["tuples"][1]
         preflight = row["desktopPreflightSha256"]
+        probe = {
+            "desktop-probe": b"horo-xr-package-probe-v1 runtime-preflight\n",
+            "desktop-display-probe": b"\xef\xbb\xbf  horo-xr-package-probe-v2\tdisplay-preflight\n",
+            "desktop-failed-probe": b"horo-xr-package-probe-failure-v1\n",
+            "desktop-padded-probe": b" " * (1024 * 1024 - 4) + b"horo-xr-package-probe-v2 runtime-preflight\n",
+        }.get(source)
+        if probe is not None:
+            preflight = store(evidence, probe)
 
     record = json.loads((evidence / row["recordSha256"]).read_bytes())
     receipt = json.loads((evidence / record["checks"]["input"]["evidenceSha256"]).read_bytes())

@@ -237,6 +237,9 @@ checker verifies the exact diagnostic APK bytes and the receipt's source
 revision, Android system build, OpenXR runtime version, declared ADB transport,
 and process retirement. Cold discovery remains setup evidence. Neither the
 diagnostic APK nor its preflight receipt can satisfy a physical observation.
+Desktop qualification receipts and the child probe's success and failure
+records are setup evidence too. The verifier rejects them as physical
+observations, including when they are saved in a padded log artifact.
 The deployment receipt must include the observed Android API level and the
 diagnostic package's application ID, declared renderer and packaged ABI list.
 The APK digest and the contents of its reported native images are checked on

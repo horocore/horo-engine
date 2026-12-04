@@ -29,7 +29,9 @@ DESKTOP_PREFLIGHT_RECORD = "horo-xr-desktop-qualification-v2"
 DESKTOP_DISPLAY_PREFLIGHT_RECORD = "horo-xr-desktop-qualification-v3"
 DESKTOP_PREFLIGHT_MARKERS = frozenset(name.encode("ascii") for name in (
     "horo-xr-desktop-qualification-v1", DESKTOP_PREFLIGHT_RECORD, DESKTOP_DISPLAY_PREFLIGHT_RECORD,
+    "horo-xr-package-probe-v1", "horo-xr-package-probe-v2", "horo-xr-package-probe-failure-v1",
 ))
+OBSERVATION_PREFIX_BYTES = max(map(len, DESKTOP_PREFLIGHT_MARKERS)) + 1
 ANDROID_RECEIPT_FIELDS = {"schema", "status", "stage", "artifact", "qualification", "device", "observed", "cleanup"}
 DESKTOP_CONNECTIONS = {"Tethered": "tethered", "WirelessStreaming": "wireless-streaming"}
 DESKTOP_PREFLIGHT_MAXIMA = (65535, 65535, 4294967295, 4294967295, 4294967295, 4294967295, 16, 128, 15)
@@ -134,21 +136,25 @@ def verify_artifact(path: Path, digest: str, *, bounded_json: bool = False) -> b
     record_bytes = bytearray()
     with path.open("rb") as source:
         while chunk := source.read(1024 * 1024):
-            if bounded_json and not first_content:
+            if bounded_json and len(first_content) < OBSERVATION_PREFIX_BYTES:
                 prefix = chunk if size else chunk.removeprefix(UTF8_BOM)
-                first_content = prefix.lstrip()[:1]
-            if first_content == b"[":
+                if not first_content:
+                    prefix = prefix.lstrip()
+                first_content += prefix[:OBSERVATION_PREFIX_BYTES - len(first_content)]
+            if first_content.startswith(b"["):
                 last_content = chunk.rstrip()[-1:] or last_content
             size += len(chunk)
             require(size <= MAX_ARTIFACT_BYTES, f"Artifact exceeds the size budget: {digest}")
-            if first_content == b"{":
+            if first_content.startswith(b"{"):
                 require(size <= MAX_RECORD_BYTES, "Physical observation JSON exceeds the size limit")
             hasher.update(chunk)
             if size <= MAX_RECORD_BYTES:
                 record_bytes.extend(chunk)
-    require(first_content != b"[" or last_content != b"]" or size <= MAX_RECORD_BYTES,
+    require(not first_content.startswith(b"[") or last_content != b"]" or size <= MAX_RECORD_BYTES,
             "Physical observation JSON exceeds the size limit")
     require(size > 0 and hasher.hexdigest() == digest, f"Artifact content does not match {digest}")
+    marker = first_content.split(maxsplit=1)
+    require(not marker or marker[0] not in DESKTOP_PREFLIGHT_MARKERS, "Physical observation refers to an XR preflight receipt")
     return bytes(record_bytes) if size <= MAX_RECORD_BYTES else None
 
 
@@ -494,8 +500,6 @@ def verify_physical_observations(root: Path, record: dict, observations: set[str
         if data is None:
             continue
         candidate = data.removeprefix(UTF8_BOM).lstrip()
-        require(candidate.partition(b" ")[0] not in DESKTOP_PREFLIGHT_MARKERS,
-                "Physical observation refers to an XR preflight receipt")
         for capture in observation_records(candidate):
             verify_observation_record(capture, record)
 
