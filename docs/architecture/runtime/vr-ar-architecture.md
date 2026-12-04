@@ -579,6 +579,9 @@ requested and admitted by the runtime census and host space budget, a Stage
 space. The Stage snapshot carries the optional finite X/Z play rectangle from
 the runtime's natural Stage origin. Space identities and bounds are copied by
 the exact published session with no native calls on read.
+Preparation rejects a nonfinite inverse World offset before passing calibration
+to OpenXR. A Stage boundary advisory requires an admitted Stage reference and a
+finite, nonnegative warning clearance.
 
 An admitted reference-change notification carries the session, reference kind,
 effective runtime time, and whether its relative pose was available. The

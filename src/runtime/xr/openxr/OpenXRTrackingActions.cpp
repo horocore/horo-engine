@@ -38,15 +38,23 @@ namespace Horo::XR::OpenXRInternal {
             (bindingRequest.tracking->base != XRSpaceKind::Local && bindingRequest.tracking->base != XRSpaceKind::Stage) ||
             bindingRequest.posePaths.size() > XRActionBindingLimits::MaximumProfiles * 4)
             return Result<void>::Failure(MakeError(XRErrors::OperationInvalid));
-        if (bindingRequest.tracking->worldFromBase) {
-            const auto &worldFromBase = *bindingRequest.tracking->worldFromBase;
+        const auto &tracking = *bindingRequest.tracking;
+        if (const auto warning = tracking.stageBoundaryWarningMeters;
+            warning && (!std::isfinite(*warning) || *warning < 0.0F ||
+                        (tracking.base != XRSpaceKind::Stage && !tracking.alternateReferenceAvailable)))
+            return Result<void>::Failure(
+                MakeError(XRErrors::OperationInvalid, "Stage boundary advisory requires a finite clearance and Stage space."));
+        if (tracking.worldFromBase) {
+            const auto &worldFromBase = *tracking.worldFromBase;
             const auto rotation = worldFromBase.rotation.TryNormalized();
             if (!Math::IsFinite(worldFromBase.translation) || !Math::IsFinite(worldFromBase.scale) ||
                 std::abs(worldFromBase.scale.x - 1.0F) > 0.00001F || std::abs(worldFromBase.scale.y - 1.0F) > 0.00001F ||
                 std::abs(worldFromBase.scale.z - 1.0F) > 0.00001F || rotation.HasError())
                 return Result<void>::Failure(MakeError(XRErrors::OperationInvalid));
-            if (rotation.Value().Inverse().TryRotate(-worldFromBase.translation).HasError())
-                return Result<void>::Failure(MakeError(XRErrors::OperationInvalid));
+            const auto offset = rotation.Value().Inverse().TryRotate(-worldFromBase.translation);
+            if (offset.HasError() || !Math::IsFinite(offset.Value()))
+                return Result<void>::Failure(
+                    MakeError(XRErrors::OperationInvalid, "World reference calibration has a nonfinite inverse offset."));
         }
         std::size_t unique = 0;
         for (std::size_t index = 0; index < bindingRequest.posePaths.size(); ++index) {

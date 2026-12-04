@@ -623,6 +623,32 @@ namespace Horo::Tests::OpenXRAction {
         REQUIRE(fixture.actions.owner.Close().HasValue());
     }
 
+    TEST_CASE("OpenXR rejects a World calibration whose inverse translation overflows", "[xr][native][spaces]") {
+        TrackingFixture fixture;
+        constexpr float largest = std::numeric_limits<float>::max();
+        const Math::Transform calibration{.translation = {largest, largest, 0},
+                                          .rotation = Math::Quaternion::FromAxisAngle({0, 0, 1}, 0.78539816339F)};
+        const auto prepared = fixture.Prepare(calibration);
+        REQUIRE(prepared.HasError());
+        CHECK(prepared.ErrorValue().code.Value() == XRErrors::OperationInvalid.code.Value());
+        CHECK(fixture.actions.script.tracking.references.empty());
+        CHECK(fixture.actions.script.tracking.spaces == 0);
+    }
+
+    TEST_CASE("OpenXR admits boundary advisory only with finite policy and a Stage reference", "[xr][native][spaces][comfort]") {
+        TrackingFixture fixture;
+        bool stage = true;
+        float warning = 0.3F;
+        SECTION("missing Stage") { stage = false; }
+        SECTION("negative clearance") { warning = -1.0F; }
+        SECTION("nonfinite clearance") { warning = std::numeric_limits<float>::infinity(); }
+        const auto prepared = fixture.Prepare(std::nullopt, stage, std::nullopt, warning);
+        REQUIRE(prepared.HasError());
+        CHECK(prepared.ErrorValue().code.Value() == XRErrors::OperationInvalid.code.Value());
+        CHECK(fixture.actions.script.tracking.references.empty());
+        CHECK(fixture.actions.script.tracking.boundsReads == 0);
+    }
+
     TEST_CASE("OpenXR calibrated World is a distinct native rigid inverse with exact retirement fences", "[xr][native][poses]") {
         TrackingFixture fixture;
         const Math::Transform worldFromBase{{2.0F, 3.0F, 4.0F},
