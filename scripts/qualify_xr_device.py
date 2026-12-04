@@ -500,9 +500,10 @@ def verify_observation_record(capture: dict, record: dict) -> None:
 
 
 def verify_physical_observations(root: Path, record: dict, observations: set[str],
-                                 *, preflight_artifacts: frozenset[str] = frozenset()) -> None:
+                                 *, preflight_artifacts: frozenset[str] = frozenset(),
+                                 other_products: frozenset[str] = frozenset()) -> None:
     """Validate direct observations, including embedded qualification identities."""
-    product_artifacts = {record["tuple"]["buildSha256"], record["tuple"]["packageReceiptSha256"]}
+    product_artifacts = other_products | {record["tuple"]["buildSha256"], record["tuple"]["packageReceiptSha256"]}
     require(observations.isdisjoint(preflight_artifacts), "Physical observation refers to an XR preflight artifact")
     for artifact in sorted(observations):
         require(artifact not in product_artifacts, "Physical observation refers to a product build or package receipt")

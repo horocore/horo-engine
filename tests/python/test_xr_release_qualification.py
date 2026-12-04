@@ -720,6 +720,33 @@ def test_android_discovery_can_accompany_physical_evidence_with_its_own_apk(rele
     assert "Standalone (xr-platform): Missing or invalid artifact digest" in result.stderr
 
 
+@pytest.mark.parametrize(("source", "reason"), [
+    ("buildSha256", "Physical observation refers to a product build or package receipt"),
+    ("packageReceiptSha256", "Physical observation refers to a product build or package receipt"),
+    ("apkSha256", "Physical observation refers to an XR preflight artifact"),
+])
+def test_physical_observation_cannot_reuse_other_tuple_product_or_diagnostic_bytes(release, source, reason):
+    matrix, evidence = release
+    standalone, desktop = matrix["tuples"]
+    if source == "apkSha256":
+        capture_android_smoke(standalone, evidence)
+        receipt = android_receipt(standalone, evidence)
+        standalone["androidPreflight"]["receiptSha256"] = store(evidence, json.dumps(receipt).encode())
+        artifact = standalone["androidPreflight"][source]
+    else:
+        artifact = standalone["declaration"]["tuple"][source]
+    record = json.loads((evidence / desktop["recordSha256"]).read_bytes())
+    observation = json.loads((evidence / record["checks"]["input"]["evidenceSha256"]).read_bytes())
+    observation["artifactSha256"] = artifact
+    record["checks"]["input"]["evidenceSha256"] = store(evidence, json.dumps(observation).encode())
+    desktop["recordSha256"] = store(evidence, json.dumps(record).encode())
+    matrix["tuples"].reverse()
+
+    result = run_matrix(release)
+    assert result.returncode == 1
+    assert f"Tethered (xr-platform): {reason}" in result.stderr
+
+
 @pytest.mark.parametrize(("change", "reason"), [
     (None, None),
     ("apk", "Android diagnostic APK does not match the approved digest"),

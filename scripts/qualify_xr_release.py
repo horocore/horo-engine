@@ -44,8 +44,8 @@ class Evidence:
         if view_count is not None:
             require(view_count == PRIMARY_STEREO_VIEW_COUNT, "Desktop preflight must report primary stereo for XR 1.0")
 
-    def android_preflight(self, expected: dict, record: dict) -> frozenset[str]:
-        return check_android_preflight_file(self.path(expected["receiptSha256"]), self.path(expected["apkSha256"]), expected, record)
+    def android_preflight(self, expected: dict, record: dict) -> None:
+        check_android_preflight_file(self.path(expected["receiptSha256"]), self.path(expected["apkSha256"]), expected, record)
 
     def smoke_record(self, digest: str) -> dict:
         with self.path(digest).open("rb") as source:
@@ -124,7 +124,17 @@ def verify_desktop_route(row: dict, evidence: Evidence, identity: dict) -> None:
     evidence.desktop_preflight(expected, identity, component)
 
 
-def verify_claim(row: dict, evidence: Evidence, revision: str) -> tuple[str, set[str]]:
+def declared_preflight_artifacts(row: dict) -> set[str]:
+    """Return digests reserved for setup by a validated matrix row."""
+    artifacts = {row.get("desktopPreflightSha256"), row.get("desktopComponentSha256")} - {None}
+    if "androidPreflight" in row:
+        android = row["androidPreflight"]
+        artifacts.update((android["receiptSha256"], android["apkSha256"]))
+    return artifacts
+
+
+def verify_claim(row: dict, evidence: Evidence, revision: str, *, product_artifacts: frozenset[str],
+                 preflight_artifacts: frozenset[str]) -> tuple[str, set[str]]:
     record = evidence.smoke_record(row["recordSha256"])
     require(record["category"] == row["category"], "Evidence category does not match the matrix row")
     optional = set(row["requiredOptionalChecks"])
@@ -139,7 +149,8 @@ def verify_claim(row: dict, evidence: Evidence, revision: str) -> tuple[str, set
     evidence.verify(identity["buildSha256"])
     evidence.verify(identity["packageReceiptSha256"])
     verify_desktop_route(row, evidence, identity)
-    android_artifacts = evidence.android_preflight(row["androidPreflight"], record) if "androidPreflight" in row else frozenset()
+    if "androidPreflight" in row:
+        evidence.android_preflight(row["androidPreflight"], record)
     evidence.display_capture(record)
     evidence.render_timing(record, row["renderTimingLimits"])
     observations = {record["display"]["evidenceSha256"], record["checks"]["renderTiming"]["evidenceSha256"]}
@@ -147,7 +158,8 @@ def verify_claim(row: dict, evidence: Evidence, revision: str) -> tuple[str, set
         observations.add(record["checks"]["optionalMR"]["evidenceSha256"])
     receipts, physical_observations = physical_check_evidence(evidence.root, record, optional)
     check_digests = {check["evidenceSha256"] for check in record["checks"].values()} - observations - receipts - {None}
-    verify_physical_observations(evidence.root, record, physical_observations, preflight_artifacts=android_artifacts)
+    verify_physical_observations(evidence.root, record, physical_observations, preflight_artifacts=preflight_artifacts,
+                                 other_products=product_artifacts)
     for digest in sorted(check_digests - physical_observations):
         evidence.verify(digest)
     return record["status"], observations | receipts | physical_observations
@@ -167,6 +179,8 @@ def assess(value: object, evidence: Evidence) -> tuple[list[str], list[str]]:
     identities = [row["declaration"]["tuple"] for row in claims]
     require(all(identity not in identities[:position] for position, identity in enumerate(identities)),
             "Duplicate claimed product tuple")
+    product_artifacts = frozenset(identity[name] for identity in identities for name in ("buildSha256", "packageReceiptSha256"))
+    preflight_artifacts = frozenset(artifact for row in claims for artifact in declared_preflight_artifacts(row))
     messages = []
     failures = []
     reference_modes = {row["declaration"]["tuple"]["connectionMode"] for row in claims if row["category"] == "Reference"}
@@ -188,7 +202,8 @@ def assess(value: object, evidence: Evidence) -> tuple[list[str], list[str]]:
             messages.append(f"{label}: {row['category']} planning")
             continue
         try:
-            status, observations = verify_claim(row, evidence, revision)
+            status, observations = verify_claim(row, evidence, revision, product_artifacts=product_artifacts,
+                                                preflight_artifacts=preflight_artifacts)
             require(claimed_observations.isdisjoint(observations), "Physical observation artifact was reused across smoke runs")
             claimed_observations.update(observations)
             messages.append(f"{label}: {status}")
