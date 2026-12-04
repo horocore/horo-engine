@@ -17,7 +17,7 @@ Run them from a build configured with `BUILD_TESTING=ON`.
 | Example | Run | Observe |
 | --- | --- | --- |
 | Controller input | `HoroXRActionBindingTests "[unit][xr][input]"` | Submit a scalar sample through the existing Input cutoff. Replace the session and verify stale provenance is refused. |
-| Hand tracking | `HoroXRApiTests "[xr][hands]"` | Inspect the bounded joint snapshot and exact gesture policy. Inject tracking loss and verify that the next snapshot has no stale joints. |
+| Hand tracking | `HoroXRCoreTests "[xr][hands]"` | Inspect the bounded joint snapshot and exact gesture policy. Inject tracking loss and verify that the next snapshot has no stale joints. |
 | World-space UI | `HoroRuntimeUiCanvasSpaceTests "[runtime_ui][canvas]"` | Resolve a logical world canvas. The fixture requires external projection before pointing at it. |
 | Comfort | `HoroXRCharacterLocomotionTests "[xr][character][locomotion]"` | Exercise movement and recenter ownership, reject unsupported input, and check that shutdown withdraws comfort hints. |
 
@@ -32,6 +32,22 @@ Keep exported evidence redacted and scoped to the permission and consent that
 were active during the run.
 
 ## Reproduce OpenXR backend checks
+
+In a test build with `HORO_BUILD_XR_OPENXR=ON`, exercise the native adapter
+with scripted dispatch and run the package evidence validators independently.
+This lane needs the OpenXR and Vulkan headers supplied by the test build.
+
+```sh
+cmake --build build --target HoroXROpenXRTests HoroOpenXRInputClockTests
+ctest --test-dir build -R '^(HoroXROpenXRTests|HoroOpenXRInputClockTests)::' --no-tests=error --output-on-failure
+python -m pytest -q tests/python/test_xr_device_qualification.py tests/python/test_xr_release_qualification.py
+```
+
+On macOS arm64 in Debug, the scripted dispatch and clock suites passed 202
+CTest cases with the Vulkan renderer disabled. The Python suite passed 229
+cases covering package receipt validation and release evidence admission.
+Record these results as deterministic evidence. Keep installed-product and
+physical runtime/device results in their own matrix entries.
 
 On Linux, configure the build with testing, Editor, Vulkan, and the OpenXR
 backend enabled. Build the native application fixture and terminal launcher.
