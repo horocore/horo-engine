@@ -1,0 +1,129 @@
+#include "../../helpers/editor_ui/HeadlessEditorGuiFixture.h"
+#include "Horo/XR/XRFeatureNegotiation.h"
+#include "Horo/XR/XRSessionLifecycle.h"
+#include "Horo/XR/XRTrackingSnapshot.h"
+#include "editor/modals/xr_setup/XrSetupModal.h"
+
+#include <algorithm>
+#include <catch2/catch_test_macros.hpp>
+#include <filesystem>
+#include <imgui_internal.h>
+#include <memory>
+#include <string>
+#include <string_view>
+
+namespace {
+    using namespace Horo;
+    using namespace Horo::Editor;
+
+    /** @brief Records the cold commands submitted through the production modal's setup port. */
+    struct SetupPort final : IEditorXrSetup {
+        EditorXrSetupReport report;
+        EditorXrInspectionSnapshot inspection;
+        EditorXrSetupTestId cancelled;
+        unsigned refreshes{};
+        unsigned requests{};
+
+        EditorXrSetupReport ReadSetup() const noexcept override {
+            return report;
+        }
+
+        EditorXrInspectionSnapshot ReadInspection() const noexcept override {
+            return inspection;
+        }
+
+        Result<EditorXrSetupTestId> RequestSetupTest() override {
+            ++requests;
+            report.mayRequestTest = false;
+            report.test = EditorXrSetupTestState::Queued;
+            return Result<EditorXrSetupTestId>::Success({requests});
+        }
+
+        void CancelSetupTest(EditorXrSetupTestId request) noexcept override {
+            cancelled = request;
+        }
+
+        void RequestSetupRefresh() noexcept override {
+            ++refreshes;
+        }
+    };
+
+    /** @brief Drives the production modal and modal host without any native XR or renderer. */
+    struct SetupFixture final {
+        Tests::EditorGuiContextFixture gui{{560.0F, 520.0F}};
+        SetupPort setup;
+        EditorModalHost host{gui.editorEvents, gui.input};
+        ModalId modalId{0};
+
+        SetupFixture() {
+            const auto catalog = std::filesystem::path{HORO_PROJECT_SOURCE_DIR} / "assets/localization/editor/en-US.json";
+            REQUIRE(gui.localization.LoadCatalogFile(catalog));
+            auto modal = std::make_unique<XrSetupModal>(gui.context, &setup);
+            modalId = modal->Id();
+            REQUIRE(host.OpenRoot(std::move(modal)).HasValue());
+        }
+
+        [[nodiscard]] std::string Draw() {
+            gui.imgui.BeginFrame();
+            ImGui::LogToBuffer();
+            host.Draw();
+            const std::string text{ImGui::GetCurrentContext()->LogBuffer.c_str()};
+            ImGui::LogFinish();
+            gui.imgui.EndFrame();
+            return text;
+        }
+
+        [[nodiscard]] const std::string &Label(const std::string_view key) const {
+            return gui.localization.Get("editor", std::string{"workspace.xr_setup."}.append(key));
+        }
+
+        void PressSessionTest() {
+            const auto *modal = ImGui::FindWindowByName("XrSetup");
+            REQUIRE(modal);
+            const auto &windows = ImGui::GetCurrentContext()->Windows;
+            const auto footer = std::ranges::find_if(windows, [modal](const ImGuiWindow *window) {
+                return window->ParentWindow == modal && std::string_view{window->Name}.find("##ModalFooter") != std::string_view::npos;
+            });
+            REQUIRE(footer != windows.end());
+            ImGui::ActivateItemByID((*footer)->GetID(Label("run_test").c_str()));
+            static_cast<void>(Draw());
+        }
+    };
+
+    TEST_CASE("XR Setup queues and cancels only its exact session test", "[editor][xr][setup]") {
+        SetupFixture fixture;
+        fixture.setup.report.requestedProfile = XR::XRFeatureProfile::FoveatedInsetProjection;
+        const auto first = fixture.Draw();
+        CHECK(fixture.setup.refreshes == 1);
+        CHECK(first.find(fixture.Label("test_not_run")) != std::string::npos);
+        CHECK(first.find(fixture.Label("profile_foveated_inset")) != std::string::npos);
+        fixture.PressSessionTest();
+        CHECK(fixture.setup.requests == 0);
+
+        fixture.setup.report.mayRequestTest = true;
+        static_cast<void>(fixture.Draw());
+        fixture.PressSessionTest();
+        REQUIRE(fixture.setup.requests == 1);
+        CHECK(fixture.Draw().find(fixture.Label("test_queued")) != std::string::npos);
+        REQUIRE(fixture.host.RequestClose(fixture.modalId, ModalCloseReason::Completed).HasValue());
+        fixture.host.OnUpdate(0.0F);
+        CHECK(fixture.setup.cancelled == EditorXrSetupTestId{1});
+        CHECK_FALSE(fixture.host.HasOpenModal());
+    }
+
+    TEST_CASE("XR Setup hides retained tracking observations outside the current inspection", "[editor][xr][setup][inspection]") {
+        SetupFixture fixture;
+        auto &inspection = fixture.setup.inspection;
+        inspection.session = XR::XRSessionState::Focused;
+        inspection.status = EditorXrInspectionStatus::Current;
+        inspection.tracking = XR::XRTrackingState::Active;
+        inspection.deviceCount = 2;
+        CHECK(fixture.Draw().find(fixture.Label("inspect_devices")) != std::string::npos);
+
+        for (const auto status : {EditorXrInspectionStatus::Stale, EditorXrInspectionStatus::Unfocused,
+                                  EditorXrInspectionStatus::EventsPending, EditorXrInspectionStatus::WaitingForSample}) {
+            inspection.status = status;
+            CHECK(fixture.Draw().find(fixture.Label("inspect_devices")) == std::string::npos);
+        }
+    }
+}  // namespace

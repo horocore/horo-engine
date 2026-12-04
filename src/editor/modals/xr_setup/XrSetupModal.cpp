@@ -71,6 +71,8 @@ namespace Horo::Editor {
                     return "profile_projection";
                 case TrackedInteraction1_0:
                     return "profile_tracked";
+                case FoveatedInsetProjection:
+                    return "profile_foveated_inset";
                 case Count:
                     return "profile_unavailable";
             }
@@ -232,7 +234,7 @@ namespace Horo::Editor {
                 rows.Cell(Text(InspectionKey(entry.decision, DecisionKeys)));
             }
         }
-        if (report.tracking) {
+        if (report.status == EditorXrInspectionStatus::Current && report.tracking) {
             rows.Text(Text("inspect_tracking"), Text(InspectionKey(*report.tracking, TrackingKeys)));
             constexpr std::array boundaryKeys{"inspect_stage_inside", "inspect_stage_near", "inspect_stage_outside"};
             if (report.stageBoundary)

@@ -4273,6 +4273,7 @@
     "workspace.xr_setup.renderer_missing": {"text": "Seçilen görüntüleyici için XR grafik bağlantısı yok."},
     "workspace.xr_setup.profile_projection": {"text": "İstenen profil Projeksiyon 1.0."},
     "workspace.xr_setup.profile_tracked": {"text": "İstenen profil İzlemeli Etkileşim 1.0."},
+    "workspace.xr_setup.profile_foveated_inset": {"text": "İstenen profil Odak Bölgeli Projeksiyon."},
     "workspace.xr_setup.profile_unavailable": {"text": "İstenen XR profili kullanılamıyor."},
     "workspace.xr_setup.test_not_run": {"text": "Oturum testi henüz çalıştırılmadı."},
     "workspace.xr_setup.test_queued": {"text": "Oturum testi sıraya alındı."},

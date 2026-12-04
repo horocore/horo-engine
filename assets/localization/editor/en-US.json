@@ -4273,6 +4273,7 @@
     "workspace.xr_setup.renderer_missing": {"text": "No XR graphics binding is available for the selected renderer."},
     "workspace.xr_setup.profile_projection": {"text": "Requested profile is Projection 1.0."},
     "workspace.xr_setup.profile_tracked": {"text": "Requested profile is Tracked Interaction 1.0."},
+    "workspace.xr_setup.profile_foveated_inset": {"text": "Requested profile is Foveated Inset Projection."},
     "workspace.xr_setup.profile_unavailable": {"text": "The requested XR profile is unavailable."},
     "workspace.xr_setup.test_not_run": {"text": "Session test has not run."},
     "workspace.xr_setup.test_queued": {"text": "Session test queued."},

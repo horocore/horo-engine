@@ -569,6 +569,7 @@ namespace {
             "workspace.xr_setup.display_view_extents",
             "workspace.xr_setup.profile_projection",
             "workspace.xr_setup.profile_tracked",
+            "workspace.xr_setup.profile_foveated_inset",
             "workspace.xr_setup.profile_unavailable",
             "workspace.xr_setup.test_not_run",
             "workspace.xr_setup.test_queued",

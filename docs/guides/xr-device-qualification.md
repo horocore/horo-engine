@@ -17,6 +17,14 @@ requires a new exact declaration and matching evidence.
 XR Setup shows the rates and ordered view sizes measured by its session test.
 The session test can inform setup and troubleshooting. Record physical display
 measurements for the exact product run in the release display capture.
+The inspector lists tracking, device and action observations only for the
+current sample. After focus loss, pending events or session retirement, use
+the displayed session status to diagnose the missing observations.
+
+`HoroEditorXrSetupModalTests` exercises the production modal against its typed
+setup port. It verifies that opening requests a refresh, running queues one
+test, and closing cancels the exact queued request. Pair this host-independent
+check with a packaged native session test when qualifying a runtime.
 
 Use the existing package inspection and launch receipt to populate package and
 loader provenance. Hash that receipt into `packageReceiptSha256` and the exact
