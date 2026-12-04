@@ -101,6 +101,9 @@ rejected replacement preserves the prior owner and recording. If arming needs
 more capture storage and allocation fails, it returns `CapacityExceeded` and
 the previous recording remains exportable. Export retains complete/partial
 status, actual elapsed duration and capture limits.
+Recording during replay finalizes after the last consumed step. A replay of
+an incomplete source produces a partial recording. Failed or stopped playback
+and exhausted replay reject arming and preserve the previous export.
 
 The connected developer workflow is documented in `examples/xr-simulator/README.md`.
 Explicit `--xr-simulator` selection composes the same shared `SimulatorPlayHost`

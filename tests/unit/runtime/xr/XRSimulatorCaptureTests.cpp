@@ -2,6 +2,7 @@
 #include "support/xr/XRSimulatorTestSupport.h"
 
 #include <algorithm>
+#include <catch2/generators/catch_generators.hpp>
 
 namespace {
     using namespace Horo::XR;
@@ -250,5 +251,45 @@ namespace {
         REQUIRE(captured.Value().InitialState() == XRSimulatorInitialState::Visible);
         REQUIRE(captured.Value().Steps().size() == 1);
         REQUIRE_FALSE(captured.Value().Complete());
+    }
+
+    TEST_CASE("Simulator recording finalizes at the last replayed step without losing source completeness",
+              "[xr][simulator][capture]") {
+        const bool complete = GENERATE(false, true);
+        auto runtime = Runtime();
+        const std::array steps{runtime->Controls()};
+        const auto source = XRSimulatorScenario::Create({.steps = steps, .complete = complete, .droppedSteps = complete ? 0U : 1U});
+        REQUIRE(source.HasValue());
+        REQUIRE(runtime->LoadScenario(source.Value()).HasValue());
+        REQUIRE(runtime->Replay().HasValue());
+        REQUIRE(runtime->ArmCapture().HasValue());
+        REQUIRE(runtime->Tick(Cutoff(1)).Value().consumed);
+        CHECK(runtime->Tracking() != nullptr);
+        const auto capture = runtime->RecordedScenario();
+        REQUIRE(capture.HasValue());
+        CHECK(capture.Value().Complete() == complete);
+        CHECK(capture.Value().DroppedSteps() == 0);
+        CHECK(capture.Value().Steps().size() == 1);
+        CHECK(runtime->ArmCapture().HasError());
+        REQUIRE_FALSE(runtime->Tick(Cutoff(2)).Value().consumed);
+        CHECK(runtime->Tracking() == nullptr);
+        CHECK(runtime->RecordedScenario().HasValue());
+    }
+
+    TEST_CASE("Simulator cannot overwrite an export while its playback is failed", "[xr][simulator][capture]") {
+        auto runtime = Runtime();
+        REQUIRE(runtime->ArmCapture().HasValue());
+        REQUIRE(runtime->Step(Cutoff(1)).HasValue());
+        REQUIRE(runtime->StopCapture().HasValue());
+        REQUIRE(runtime->SetControls(Event(XRSessionEvent::Ready)).HasValue());
+        REQUIRE_FALSE(runtime->Step(Cutoff(2)).Value().consumed);
+        REQUIRE(runtime->Snapshot().playback == XRSimulatorPlayback::Failed);
+        REQUIRE(runtime->Snapshot().session.state == XRSessionState::Focused);
+
+        const auto rejected = runtime->ArmCapture();
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == XRSimulatorErrors::CaptureUnavailable.code.Value());
+        REQUIRE(runtime->RecordedScenario().HasValue());
+        CHECK(runtime->RecordedScenario().Value().Complete());
     }
 }  // namespace

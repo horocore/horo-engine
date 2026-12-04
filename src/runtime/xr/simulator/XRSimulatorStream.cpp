@@ -272,7 +272,8 @@ namespace Horo::XR {
         if (actual.session.state == XRSessionState::Lost) {
             playback = XRSimulatorPlayback::Failed;
             EndCapture(XRSimulatorCaptureState::Partial);
-        }
+        } else if (replay && scenario && cursor == scenario->Steps().size())
+            EndCapture(scenario->Complete() ? XRSimulatorCaptureState::Complete : XRSimulatorCaptureState::Partial);
         return Result<XRSimulatorAdvance>::Success({actual, true, cursor, time});
     }
 }  // namespace Horo::XR
