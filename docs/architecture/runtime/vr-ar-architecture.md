@@ -679,8 +679,11 @@ chaperone composition never become Horo passes.
 
 OpenXR Play compares completed Vulkan projection GPU time with the predicted
 display period. The controller reserves a quarter of that period for the
-compositor and applies bounded changes across later frames. Missing timestamp
-support uses the full recommended projection rectangles. Fixed foveation and
+compositor and applies bounded changes across later frames. A frame from a
+retired plan in the same session cannot replace the current timing sample.
+Invalid timing classifications leave the current frame eligible for valid
+completion evidence. Missing timestamp support uses the full recommended
+projection rectangles. Fixed foveation and
 motion-reprojection routes keep their own extent and history contracts.
 
 A project can request optional space warp through `xr.features.space_warp` with

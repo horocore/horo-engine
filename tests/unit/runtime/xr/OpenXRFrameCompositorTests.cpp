@@ -792,9 +792,19 @@ namespace Horo::Tests::OpenXR {
             replacement.capabilityRevision = IdentityValue<XRCapabilityRevision>(frame.capabilityRevision.Value() + 1);
             ++replacement.sequence;
             CHECK(begin(replacement, true, 2) == 100);
+            CHECK(begin(frame, true, 1) == 100);
+            CHECK(resolution.AwaitsCompletion(replacement));
             resolution.ObserveCompletion({.frame = frame, .predictedPeriodNanoseconds = 10'000'000, .deadline = DisplayMissed},
                                          std::chrono::milliseconds{9});
             CHECK(resolution.AwaitsCompletion(replacement));
+            resolution.ObserveCompletion({.frame = replacement,
+                                          .predictedPeriodNanoseconds = 10'000'000,
+                                          .deadline = static_cast<NativeFrameDeadline>(255)},
+                                         std::chrono::milliseconds{9});
+            CHECK(resolution.AwaitsCompletion(replacement));
+            resolution.ObserveCompletion({.frame = replacement, .predictedPeriodNanoseconds = 10'000'000, .deadline = WithinBudget},
+                                         std::chrono::milliseconds{9});
+            CHECK_FALSE(resolution.AwaitsCompletion(replacement));
             CHECK(begin(replacement, false, 2) == 100);
             CHECK_FALSE(resolution.AwaitsCompletion(replacement));
             CHECK(begin({}) == 100);

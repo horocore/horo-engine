@@ -245,12 +245,12 @@ namespace Horo::XR::OpenXRInternal {
             *this = {};
             return scale_;
         }
+        if (frame.session == frame_.session && frame.sequence <= frame_.sequence)
+            return frameScale_;
         if (frame.session != frame_.session || frame.configuration != frame_.configuration ||
             frame.capabilityRevision != frame_.capabilityRevision || deviceIncarnation != deviceIncarnation_ ||
             rendererRevision != rendererRevision_)
             *this = {};
-        if (frame.sequence <= frame_.sequence)
-            return frameScale_;
         if (!completed_ || frame.sequence - frame_.sequence != 1) {
             late_ = 0;
             headroom_ = 0;
@@ -270,7 +270,8 @@ namespace Horo::XR::OpenXRInternal {
     /** @copydoc NativeProjectionResolution::ObserveCompletion */
     void NativeProjectionResolution::ObserveCompletion(const NativeFramePacingObservation &observation,
                                                        const std::chrono::nanoseconds gpuElapsed) noexcept {
-        if (!AwaitsCompletion(observation.frame) || observation.predictedPeriodNanoseconds <= 0 || gpuElapsed.count() <= 0)
+        if (!AwaitsCompletion(observation.frame) || observation.predictedPeriodNanoseconds <= 0 || gpuElapsed.count() <= 0 ||
+            observation.deadline > NativeFrameDeadline::DisplayMissed)
             return;
         completed_ = true;
         // Keep one quarter of the native refresh interval outside scene rendering for the compositor.
