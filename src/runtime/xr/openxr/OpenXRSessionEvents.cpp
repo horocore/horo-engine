@@ -115,20 +115,28 @@ namespace Horo::XR::OpenXRInternal {
             return Result<void>::Success();
         if (event.state <= XR_SESSION_STATE_UNKNOWN || event.state > XR_SESSION_STATE_EXITING)
             return Result<void>::Failure(MakeError(XRErrors::OperationInvalid));
-        if ((sessions_->Snapshot().state == XRSessionState::Focused && event.state != XR_SESSION_STATE_FOCUSED) ||
+        const auto previous = sessions_->Snapshot().state;
+        if (auto applied = ApplyState(event.state, previous); applied.HasError())
+            return applied;
+        if ((previous == XRSessionState::Focused && event.state != XR_SESSION_STATE_FOCUSED) ||
             event.state == XR_SESSION_STATE_STOPPING || event.state == XR_SESSION_STATE_EXITING)
             native_->RevokeCompositionObservations();
         observed_ = event.state;
-        switch (event.state) {
+        return Result<void>::Success();
+    }
+
+    /** @copydoc OpenXRSessionEvents::ApplyState */
+    Result<void> OpenXRSessionEvents::ApplyState(const XrSessionState next, const XRSessionState previous) {
+        switch (next) {
             using enum Horo::XR::XRSessionEvent;
             case XR_SESSION_STATE_READY:
                 return sessions_->ApplyEvent(session_, Ready);
             case XR_SESSION_STATE_VISIBLE:
-                return sessions_->ApplyEvent(session_, sessions_->Snapshot().state == XRSessionState::Focused ? FocusLost : BecameVisible);
+                return sessions_->ApplyEvent(session_, previous == XRSessionState::Focused ? FocusLost : BecameVisible);
             case XR_SESSION_STATE_FOCUSED:
                 return sessions_->ApplyEvent(session_, BecameFocused);
             case XR_SESSION_STATE_SYNCHRONIZED:
-                if (sessions_->Snapshot().state == XRSessionState::Visible || sessions_->Snapshot().state == XRSessionState::Focused)
+                if (previous == XRSessionState::Visible || previous == XRSessionState::Focused)
                     return sessions_->ApplyEvent(session_, VisibilityLost);
                 return Result<void>::Success();
             case XR_SESSION_STATE_STOPPING:
