@@ -77,12 +77,33 @@ namespace Horo::Editor {
                    std::holds_alternative<XR::XRControllerInteractionPose>(observation.candidate.pose);
         }
 
+        /** @brief Requires an authored object and finite press-time geometry in world units. */
+        bool ValidPointingHit(const ImmersivePointingHits::Hit &hit) noexcept {
+            return hit.object.IsValid() && Math::IsFinite(hit.worldPosition) && std::isfinite(hit.distanceMeters) &&
+                   hit.distanceMeters >= 0.0F;
+        }
+
+        /** @brief Matches copied Scene hits to the world-space segment used by the geometry query. */
+        bool MatchesPointingRay(const ImmersivePointingHits &hits, const Math::Ray &ray) noexcept {
+            const auto segment = Math::TryMakeRay(ray.origin, ray.direction, ray.minimumDistance, ray.maximumDistance);
+            if (segment.HasError() || hits.count > hits.hits.size())
+                return false;
+            const auto &measured = segment.Value();
+            return std::ranges::all_of(std::span{hits.hits}.first(hits.count), [&measured](const auto &hit) {
+                const auto distance = hit.distanceMeters;
+                return ValidPointingHit(hit) && distance >= measured.minimumDistance - Math::DefaultEpsilon &&
+                       distance <= measured.maximumDistance + Math::DefaultEpsilon &&
+                       Math::NearlyEqual(hit.worldPosition, measured.origin + measured.direction * distance);
+            });
+        }
+
         /** @brief Admits only bounded lookup receipts owned by this press and World generation. */
         bool ValidLookupReceipts(const ImmersiveSpatialObservation &sample, const std::uint64_t world) noexcept {
             if ((sample.pointing || sample.surfaces) && !IsPressedRay(sample))
                 return false;
             if (const auto &hits = sample.pointing;
-                hits && (hits->worldGeneration != world || hits->structuralRevision == 0 || hits->count > hits->hits.size()))
+                hits && (hits->worldGeneration != world || hits->structuralRevision == 0 ||
+                         !MatchesPointingRay(*hits, std::get<Math::Ray>(sample.candidate.shape))))
                 return false;
             const auto &surfaces = sample.surfaces;
             return !surfaces || (surfaces->worldGeneration == world && surfaces->scope.session == sample.cutoff.session &&
@@ -185,12 +206,6 @@ namespace Horo::Editor {
                     return AmbiguousTiming;
             }
             return Aligned;
-        }
-
-        /** @brief Requires an authored object and finite press-time geometry in world units. */
-        bool ValidPointingHit(const ImmersivePointingHits::Hit &hit) noexcept {
-            return hit.object.IsValid() && Math::IsFinite(hit.worldPosition) && std::isfinite(hit.distanceMeters) &&
-                   hit.distanceMeters >= 0.0F;
         }
 
         /** @brief Adds a complete support set without picking a preferred hit. */

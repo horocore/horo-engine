@@ -678,6 +678,12 @@ namespace Horo::Editor {
             SECTION("a valid pressed ray can carry verified misses") {
                 admitted = true;
             }
+            SECTION("a valid Scene hit uses the measured segment and its reported distance") {
+                sample.candidate.shape = Math::Ray{{1, 2, 3}, {0, 0, -1}, 1, 5};
+                sample.pointing->hits[0] = {{42}, 2, {1, 2, 1}};
+                sample.pointing->count = 1;
+                admitted = true;
+            }
             SECTION("a pose without a press carries Scene results") {
                 sample.controllerPress.reset();
             }
@@ -701,6 +707,18 @@ namespace Horo::Editor {
             }
             SECTION("the Scene receipt exceeds its capacity") {
                 sample.pointing->count = sample.pointing->hits.size() + 1;
+            }
+            SECTION("the Scene receipt cites a position off the measured ray") {
+                sample.pointing->hits[0] = {{42}, 2, {1, 0, -2}};
+                sample.pointing->count = 1;
+            }
+            SECTION("the Scene receipt cites a hit beyond the measured segment") {
+                sample.pointing->hits[0] = {{42}, 6, {0, 0, -6}};
+                sample.pointing->count = 1;
+            }
+            SECTION("the Scene receipt cites a distance for a different point on the ray") {
+                sample.pointing->hits[0] = {{42}, 2, {0, 0, -3}};
+                sample.pointing->count = 1;
             }
             SECTION("the room receipt belongs to another World") {
                 ++sample.surfaces->worldGeneration;
