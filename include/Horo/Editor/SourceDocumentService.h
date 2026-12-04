@@ -138,8 +138,10 @@ namespace Horo::Editor {
                                                                     const SourceBatchDiskEvidence &evidence, const DurableFileSystem &files,
                                                                     CancellationToken cancellation = {});
         /** @brief Replays all changed documents in an exact batch receipt backward as one owner-lane operation.
-         * @param batch Receipt for the current publications. @param cancellation Cooperative observer.
+         * @param batch Receipt for current publications or their immediate durable in-place saves.
+         * @param cancellation Cooperative observer.
          * @return Updated snapshots in the order of changed items, or failure preserving all buffers and history.
+         * @details Only buffers change. A durable saved base remains on disk until the user saves again.
          */
         [[nodiscard]] Result<std::vector<SourceDocumentSnapshot>> UndoBatch(const SourceEditBatch &batch,
                                                                             CancellationToken cancellation = {});

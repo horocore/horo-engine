@@ -1237,6 +1237,11 @@ revisions. Undo, edits, or workspace retirement invalidate that result.
 Source Save As, later edits, and unconfirmed writes cannot supply that proof.
 An explicit group undo records a reverted application. An invalidated unsaved
 revision or an applied-only record reopened without live ownership is stale.
+For a text-only group, the source owner also accepts each exact reviewed
+revision's immediate durable in-place save as the current undo base. Undo
+restores the previous text in the buffers and preserves the saved disk bytes.
+A later edit, reload, or other source publication invalidates this undo
+authority for the whole group.
 The reader retains older records without outcome evidence as historical
 attribution. It never authorizes replay or replaces source bytes.
 

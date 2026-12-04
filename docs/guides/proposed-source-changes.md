@@ -86,6 +86,9 @@ that the user explicitly shared. Review cards list admitted operations, and the
 source tab presents the diff for per-file or per-hunk decisions. Apply publishes
 accepted text to source buffers. Save and Save All persist those buffers.
 Delete and rename also require a separate file-operation confirmation.
+For a text-only review, Undo Applied Changes restores the previous text after
+an in-place save of the exact reviewed version. The saved bytes remain on disk
+and the restored buffers are dirty until the next explicit save.
 
 An approved validation build rechecks the exact saved review before configure
 and again before compile. If a source changes during configure, validation

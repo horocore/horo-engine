@@ -373,7 +373,7 @@ namespace Horo::Editor {
     /** @copydoc SourceReviewTransactions::Status */
     Proposals::SourceTransactionStatus SourceReviewTransactions::Status() const noexcept {
         const bool groupUndo = batch_.CanUndo() && std::ranges::all_of(batch_.Items(), [](const auto &item) {
-            return !item.changed || item.snapshot.IsCurrent();
+            return !item.changed || item.snapshot.IsCurrent() || item.snapshot.IsCurrentInPlaceSave();
         });
         const bool renameUndo = renamed_.IsCurrent() && feedback_ != Feedback::RenameRecovery;
         const bool fileGroupUndo = fileGroup_ && CanUndoFileGroup(*fileGroup_) && TrashReceiptsCurrent(*fileGroup_, fileGroupTrash_);

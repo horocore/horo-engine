@@ -1621,13 +1621,24 @@ namespace {
         CHECK(appliedTwo.IsCurrent());
         fixture.panels.AttachAll(next);
         CHECK(fixture.DrawnText().find("The source review action was cancelled.") != std::string::npos);
-        SECTION("Only explicitly saving both reviewed buffers admits saved validation") {
+        SECTION("Saving admits validation and group undo changes only the buffers") {
             REQUIRE(owner.Save({one.Identity().instance, appliedOne.Revision(), {}}, fixture.files).HasValue());
             CHECK(transactions.CaptureSavedReview(owner).HasError());
             REQUIRE(owner.Save({two.Identity().instance, appliedTwo.Revision(), {}}, fixture.files).HasValue());
             const auto saved = transactions.CaptureSavedReview(owner);
             REQUIRE(saved.HasValue());
             REQUIRE(saved.Value().VerifyDisk(project.directory, fixture.files, CancellationToken{}).HasValue());
+            fixture.Activate("###source_patch_revert");
+            REQUIRE(fixture.command.command == EditorWorkspaceViewCommand::UndoSourceReview);
+            REQUIRE(ProcessSourceReviewCommand(transactions, std::exchange(fixture.command, {}), owner, &sourceJobs, project.directory,
+                                               &fixture.files));
+            CHECK(transactions.Status().disposition == Proposals::SourceReviewDisposition::Reverted);
+            const auto undoneOne = owner.Snapshot(one.Identity().instance).Value();
+            const auto undoneTwo = owner.Snapshot(two.Identity().instance).Value();
+            CHECK(undoneOne.Text() == one.Text());
+            CHECK(undoneTwo.Text() == two.Text());
+            CHECK(undoneOne.Dirty());
+            CHECK(undoneTwo.Dirty());
             SourceDocumentService savedDisk(project.directory);
             CHECK(savedDisk.Open(project.Identity("one.cpp", 1), project.directory / "one.cpp").Value().Text() == appliedOne.Text());
             CHECK(savedDisk.Open(project.Identity(longPath, 2), project.directory / longPath).Value().Text() == appliedTwo.Text());
