@@ -328,7 +328,10 @@ XRApi headers stay owned by XRApi. Consumers needing lifecycle events or admissi
 now depend on `HoroEngine::XRRuntime` instead of adding native policy to XRApi.
 The host-owned `IXRSessionResources` port must outlive the coordinator, clean a
 failing preparation stage before returning, and retire each completed stage for
-the exact generation without affecting a replacement. This is a new boundary;
+the exact generation without affecting a replacement. Resource callbacks cannot
+reenter activation, retirement or event publication. Shutdown during a callback
+closes admission immediately and lets the current resource transition unwind
+before releasing the remaining owner. This is a new boundary;
 there is no previous lifecycle API to migrate. Native session, predicted-frame,
 and OpenXR adapter implementations remain separate follow-up capabilities.
 `XRSessionErrors::Descriptors()` is XRRuntime's distinct `horo.xr` diagnostic
