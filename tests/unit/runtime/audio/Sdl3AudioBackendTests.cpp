@@ -41,6 +41,7 @@ namespace Horo::Audio::Backend {
 
         struct Trace final {
             std::atomic<std::size_t> calls{};
+            std::atomic<std::size_t> renderingCalls{};
             std::atomic<bool> invalidResponse{};
             std::atomic<bool> safetyHooks{};
         };
@@ -48,6 +49,8 @@ namespace Horo::Audio::Backend {
         RenderResult Render(void *context, const RenderInvocation &invocation) noexcept {
             auto &trace = *static_cast<Trace *>(context);
             trace.calls.fetch_add(1, std::memory_order_relaxed);
+            if (invocation.phase == RenderPhase::Rendering)
+                trace.renderingCalls.fetch_add(1, std::memory_order_relaxed);
             if (trace.safetyHooks.load(std::memory_order_relaxed)) {
                 AudioCallbackWatchdog::OnAllocationAttempt();
                 AudioCallbackWatchdog::OnLockAttempt();
@@ -182,6 +185,15 @@ namespace Horo::Audio::Backend {
         /** @brief Independently exercised reasons for stopping the bound live source. */
         enum class MonitorRetirement { QuiesceOutput, WithdrawConsent };
 
+        /** @brief Waits for output to advance after capture is withdrawn. */
+        bool OutputAdvances(const Trace &trace) {
+            const auto previous = trace.renderingCalls.load(std::memory_order_relaxed);
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{2};
+            while (trace.renderingCalls.load(std::memory_order_relaxed) == previous && std::chrono::steady_clock::now() < deadline)
+                std::this_thread::sleep_for(std::chrono::milliseconds{1});
+            return trace.renderingCalls.load(std::memory_order_relaxed) != previous;
+        }
+
         /** @brief Pipes real SDL capture through the sole live stream and proves both routes close together. */
         void VerifyMonitorStream(Sdl3AudioBackend &backend, Sdl3CaptureGrant grant, const AudioCaptureBufferDescriptor &capture,
                                  const AudioDeviceEpoch &epoch, const MonitorRetirement retirement,
@@ -282,6 +294,8 @@ namespace Horo::Audio::Backend {
             });
             VerifyMonitorBinding(backend, grant, capture, service, prepared.Value());
             VerifyMonitorStream(backend, grant, capture, fixture.epoch, retirement, port.Value());
+            if (retirement == MonitorRetirement::WithdrawConsent)
+                CHECK(OutputAdvances(trace));
         }
 
         TEST_CASE("SDL3 audio drives the Horo render port and detaches before close", "[unit][audio][sdl3]") {

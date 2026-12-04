@@ -3072,6 +3072,20 @@ Required applicable tests cover:
 - speech consumers cannot obtain native device handles or convert transcripts
   into implicit editor approval
 
+### Capture and recording qualification
+
+`HoroAudioSdl3Tests` exercises SDL's dummy recording callback through bounded PCM
+overflow and capture restart. It checks that withdrawing monitor consent silences
+the private source while output callbacks keep running. `HoroAudioOfflineTests`
+covers background WAV publication, cancellation, and a retry after running out
+of staging space. `HoroAudioApiTests` verifies that a revoked live PCM stream
+reports zero playable frames while keeping its reservation until retirement.
+
+Core Audio discovery and permission observation can run without opening a
+microphone. The supported-platform matrix also requires physical-device evidence
+for sustained recording, input disconnect and replacement, permission changes,
+and a monitored output route switch while playback is active.
+
 ## Editor UI Wireframes
 
 Audio editor surfaces must include an ASCII wireframe or equivalent design note
