@@ -1309,7 +1309,7 @@ def deploy_device_identity(device: AdmittedAdbDevice, minimum_api: int, abis: fr
 
 
 def deploy_device_build_digest(device: AdmittedAdbDevice) -> str:
-    """Bind XR evidence to the Android system build without exporting the raw fingerprint."""
+    """Identify the Android system build without exporting the raw fingerprint."""
     fingerprint = device.run("shell", "getprop", "ro.build.fingerprint")
     if re.fullmatch(r"[!-~]{1,256}", fingerprint) is None:
         raise AndroidDeployError("device_build_unverifiable")
@@ -1866,7 +1866,7 @@ class AndroidPackageLaunch:
         return True
 
     def require_rollback_target(self, device: AdmittedAdbDevice) -> None:
-        """Fence retirement against ADB transport replacement and, for XR, reboot."""
+        """Fence retirement against ADB transport replacement and any recorded boot change."""
         device.require_identity()
         require_deploy_boot(device, self.device_boot_time)
 
@@ -2033,7 +2033,7 @@ def android_deploy_main(argv=None) -> int:
     parser.add_argument("--expect-runtime-version", type=expected_openxr_runtime_version,
                         help="Require this exact OpenXR runtime version from the cold process.")
     parser.add_argument("--expect-apk-sha256", help="Require the exact verified APK SHA-256 before contacting the device.")
-    parser.add_argument("--expect-device-build-sha256", help="Require the SHA-256 of the selected Android build fingerprint for OpenXR.")
+    parser.add_argument("--expect-device-build-sha256", help="Require the SHA-256 of the selected Android build fingerprint.")
     parser.add_argument("--java", default="java", help="Native Java executable for the locked signature verifier.")
     parser.add_argument("--timeout", type=int, default=120,
                         help=f"Total host command deadline in seconds (1-{DEPLOY_MAX_SECONDS}).")
@@ -2050,11 +2050,9 @@ def android_deploy_main(argv=None) -> int:
         parser.error("--expect-runtime-version requires --runtime openxr.")
     if arguments.observe_seconds is not None and not 1 <= arguments.observe_seconds <= DEPLOY_OBSERVATION_MAX_SECONDS:
         parser.error(f"--observe-seconds must be from 1 to {DEPLOY_OBSERVATION_MAX_SECONDS}.")
-    if arguments.expect_device_build_sha256 is not None:
-        if not re.fullmatch(r"[a-f0-9]{64}", arguments.expect_device_build_sha256):
-            parser.error("--expect-device-build-sha256 requires 64 lowercase hexadecimal digits.")
-        if arguments.runtime != "openxr":
-            parser.error("--expect-device-build-sha256 requires --runtime openxr.")
+    expected_build = arguments.expect_device_build_sha256
+    if expected_build is not None and not re.fullmatch(r"[a-f0-9]{64}", expected_build):
+        parser.error("--expect-device-build-sha256 requires 64 lowercase hexadecimal digits.")
     deadline = time.monotonic() + arguments.timeout
     host = android_deploy_host()
     runtime = {"requested": arguments.runtime, "status": "not_requested" if arguments.runtime == "none" else "not_observed"}
@@ -2114,15 +2112,15 @@ def android_deploy_main(argv=None) -> int:
             report["device"] = {"androidApi": api, "abi": abi}
             device_boot_time = None
             device_build = None
-            if openxr:
+            if openxr or expected_build is not None:
                 device_boot_time = deploy_device_boot_time(device)
                 device_build = deploy_device_build_digest(device)
                 report["device"]["buildSha256"] = device_build
-                expected_build = arguments.expect_device_build_sha256
                 if expected_build is not None:
                     report["device"]["expectedBuildSha256"] = expected_build
                     if expected_build != device_build:
                         raise AndroidDeployError("device_build_mismatch")
+            if openxr:
                 report["artifact"]["openxrImages"] = select_openxr_device_images(artifact, abi)
             report["stage"] = "install"
             if device.process_id(application) is not None:
@@ -2157,8 +2155,9 @@ def android_deploy_main(argv=None) -> int:
                 if openxr:
                     check_openxr_discovery(runtime_candidate, observed["openxr"], abi)
             except AndroidDeployError:
-                if openxr:
+                if device_build is not None:
                     launch.confirm_capture_target(device_build)
+                if openxr:
                     runtime.update(runtime_candidate)
                 report["observed"] = observed
                 raise

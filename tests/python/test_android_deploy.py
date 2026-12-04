@@ -344,6 +344,30 @@ class AndroidDeployTests(unittest.TestCase):
                 else:
                     self.assertEqual(commands.count(DEVICE_BUILD_QUERY), 2)
 
+    def test_vulkan_deployment_accepts_only_the_pinned_system_build(self):
+        for digest in (DEVICE_BUILD_DIGEST, "f" * 64):
+            with self.subTest(matches=digest == DEVICE_BUILD_DIGEST):
+                options = ("--expect-device-build-sha256", digest)
+                status, report, commands = self.execute(options=options, profile_name=VULKAN_PROFILE)
+                self.assertEqual(report["device"]["expectedBuildSha256"], digest)
+                self.assertEqual(report["device"]["buildSha256"], DEVICE_BUILD_DIGEST)
+                self.assertNotIn(DEVICE_BUILD, json.dumps(report))
+                if digest == DEVICE_BUILD_DIGEST:
+                    self.assertEqual((status, report["status"]), (0, "complete"))
+                    self.assertEqual(commands.count(DEVICE_BUILD_QUERY), 2)
+                else:
+                    self.assertEqual((status, report["error"]), (1, "device_build_mismatch"))
+                    self.assertFalse(any(command[0] == "install" for command in commands))
+
+    def test_vulkan_drops_partial_crash_observation_from_changed_system_build(self):
+        log = log_line("FATAL EXCEPTION: private-thread", tag="E/AndroidRuntime")
+        status, report, _ = self.execute(
+            {DEVICE_BUILD_QUERY: [DEVICE_BUILD, "example/changed:14/build"], LOGCAT: log},
+            ("--expect-device-build-sha256", DEVICE_BUILD_DIGEST), VULKAN_PROFILE)
+        self.assertEqual((status, report["status"], report["error"]), (1, "partial", "device_build_changed"))
+        self.assertNotIn("observed", report)
+        self.assertNotIn("private-thread", json.dumps(report))
+
     def test_openxr_usb_deployment_report_matches_release_preflight_contract(self):
         name = project.OPENXR_QUEST_DEVELOPMENT_PROFILE
         serial = "TESTHEADSET"

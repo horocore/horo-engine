@@ -404,7 +404,9 @@ OpenXR evidence also records the SHA-256 of the selected device's Android build
 fingerprint, excluding the raw fingerprint. The digest covers the ASCII output of
 `getprop ro.build.fingerprint` without its trailing newline. Supply
 `--expect-device-build-sha256` to require a previously recorded build before
-installation. The same build must still be present before accepting the result.
+installation for any Android deployment profile. A build-pinned run rechecks
+the build and boot before publishing captured diagnostics, including partial
+observations. The build fingerprint and boot timestamp stay private.
 
 The command emits one JSON record. Process evidence is restricted to the
 matching package UID, PID and kernel start ticks. The log query accepts only

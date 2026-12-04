@@ -206,6 +206,39 @@ The pinned NDK 28.2.13676358 and CMake 3.31.6 are available locally. GameActivit
 assembly policy remains Linux-only; a macOS native compile does not establish a
 qualified Linux package or physical Android tuple.
 
+### Physical host matrix run
+
+For [Android Runtime Host Cross-Device Qualification](https://github.com/horocore/horo-engine/issues/2265),
+declare one row per device, Android OS/API, ABI and renderer path. Record the
+device class, firmware build digest, transport, package digest and source
+revision. Keep phone, tablet and standalone headset rows independent, and log
+the renderer or ABI restriction when a declared combination is unavailable.
+Maintain a separate record for each emulator run.
+
+Use the signed Vulkan development package. Select the expected digests from
+the package output and device inventory before deployment.
+
+```bash
+python3 scripts/project.py android-deploy \
+  --artifact "$PACKAGE_OUTPUT" --profile qualification-vulkan-development \
+  --sdk "$ANDROID_HOME" --device "$DEVICE" --connection usb \
+  --expect-apk-sha256 "$APK_SHA256" --expect-device-build-sha256 "$DEVICE_BUILD_SHA256" \
+  --timeout 180 --observe-seconds 120 --diagnostic-bundle "$CAPTURE_ZIP"
+```
+
+| Scenario | Record for each declared tuple |
+| --- | --- |
+| Lifecycle and presentation | Cold launch, background/resume, Activity recreation and window replacement. Record generation and extent changes, frame-attempt suspension and recovery, and the visible result. |
+| Input, permission and storage | Observe input neutralization over focus loss, relevant grant/denial/revocation, and the storage operations permitted by the test application. Use an application that exercises any capability absent from the Vulkan diagnostic activity. |
+| Pressure and recovery | Record a baseline, the applied workload and refresh mode, observed thermal or memory pressure, pacing changes, and recovery after pressure clears. Repeat with separate windows when one capture cannot cover the sequence. |
+| Deployment and interruption | Retain the redacted completion or partial result, including any disconnect, timeout or cleanup failure. Reuse the declared device selection and digests on reruns. |
+
+Record each scenario's actual outcome and limitation. A deployment result of
+`complete` proves capture completion for the selected build. Approve the
+matrix row after reviewing the required scenarios and keep untested rows
+`NotRun`. Use the resulting host evidence alongside the separate
+[XR device smoke run](xr-device-qualification.md) for a standalone headset.
+
 ### Native correction-batch runtime evidence
 
 The alpha-selection and exact one-fence zero-time polling correction passed
