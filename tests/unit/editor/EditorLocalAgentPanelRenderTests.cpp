@@ -1327,6 +1327,42 @@ namespace {
         CHECK(LoadEditorPatchCheckpoint(project.directory, "layout-test", std::span{&latest, 1}, {}).HasError());
     }
 
+    TEST_CASE("A restored hunk review shows both texts and pages through the entire proposal", "[editor][agent][source]") {
+        TestSupport::SourceProject project;
+        project.Put("old value", "review.cpp");
+        SourceFileOpenService owner{project.directory};
+        const auto source = *owner.Open({.path = "review.cpp"}).Value().sourceSnapshot;
+        const std::array sources{source};
+        const std::string replacement = "new value " + std::string(1013, 'a') + "ğ final value";
+        auto prepared = PrepareEditorLocalPatchReview(
+            R"({"version":1,"files":[{"kind":"edit","path":"review.cpp","hunks":[{"offset":0,"before":"old value","after":")" +
+                replacement + R"("}]}]})",
+            {{source}, "test", 1}, "layout-test", 1);
+        REQUIRE(prepared.HasValue());
+        const auto &review = prepared.Value();
+        NativeDurableFileSystem files;
+        REQUIRE(SaveEditorPatchCheckpoint(files, project.directory, {review.proposal, review.decisions, review.offeredPaths}, {})
+                    .HasValue());
+        LocalAgentFixture fixture{"en-US", [&](PanelContext &panel) {
+            panel.projectFileRoot = &project.directory;
+            panel.openSourceSnapshots = [&] { return std::span<const SourceDocumentSnapshot>{sources}; };
+            panel.requestSourceReview = [](const auto &, const auto &, auto, auto &) { return false; };
+        }};
+        fixture.Draw(420);
+        fixture.Activate("###source_patch_checkpoint_load");
+        REQUIRE(Await([&] { return fixture.DrawnText().find("Saved source review restored.") != std::string::npos; }));
+        fixture.Activate("###source_patch_hunks");
+        const auto first = fixture.DrawnText();
+        REQUIRE(first.find("Change 1/1") != std::string::npos);
+        CHECK(first.find("old value") != std::string::npos);
+        CHECK(first.find("new value") != std::string::npos);
+        CHECK(first.find("final value") == std::string::npos);
+        fixture.Activate("###source_patch_next_text_page");
+        CHECK(fixture.DrawnText().find("final value") != std::string::npos);
+        CHECK(fixture.command.command == EditorWorkspaceViewCommand::None);
+        CHECK(owner.Documents().Snapshot(source.Identity().instance).Value().SharesStateWith(source));
+    }
+
     TEST_CASE("Chat checks detached proposed HoroScript and hides results after the source changes", "[editor][agent][source]") {
         TestSupport::SourceProject project;
         project.Put("return 1", "check.lua");

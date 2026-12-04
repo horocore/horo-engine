@@ -1846,56 +1846,104 @@ namespace Horo::Editor {
 
             /** @brief Navigates the bounded list while retaining the exact proposal hunk index. */
             void DrawHunkNavigation(EditorLocalAgentPatchReview &review, const std::size_t count, const ILocalizationService &locale) {
-                if (Button(locale, "source_patch_previous_hunk", review.displayedHunk != 0))
+                if (Button(locale, "source_patch_previous_hunk", review.displayedHunk != 0)) {
                     --review.displayedHunk;
-                if (Button(locale, "source_patch_next_hunk", review.displayedHunk + 1 < count))
+                    review.displayedTextPage = 0;
+                }
+                if (Button(locale, "source_patch_next_hunk", review.displayedHunk + 1 < count)) {
                     ++review.displayedHunk;
+                    review.displayedTextPage = 0;
+                }
             }
 
-            /** @brief Displays one hunk's original byte range without editing or retaining its text in the view. */
+            static constexpr std::size_t PatchTextPageBytes = 1024;
+
+            /** @brief Slices borrowed UTF-8 without losing or duplicating a scalar at page boundaries. */
+            static std::string_view PatchTextPage(const std::string_view text, const std::size_t page) noexcept {
+                const auto boundary = [text](std::size_t offset) {
+                    offset = std::min(offset, text.size());
+                    while (offset < text.size() && (static_cast<unsigned char>(text[offset]) & 0xc0U) == 0x80U)
+                        ++offset;
+                    return offset;
+                };
+                const auto begin = boundary(page * PatchTextPageBytes);
+                const auto end = boundary((page + 1) * PatchTextPageBytes);
+                return text.substr(begin, end - begin);
+            }
+
+            /** @brief Keeps the visible diff bounded while making the entire proposed text available. */
+            void DrawPatchText(EditorLocalAgentPatchReview &review, const std::string_view before, const std::string_view after,
+                               const ILocalizationService &locale, const Theme::Fonts &fonts) {
+                const auto bytes = std::max(before.size(), after.size());
+                const auto pages = std::max(std::size_t{1}, (bytes + PatchTextPageBytes - 1) / PatchTextPageBytes);
+                auto &page = review.displayedTextPage;
+                if (pages > 1) {
+                    if (Button(locale, "source_patch_previous_text_page", page > 0))
+                        --page;
+                    if (Button(locale, "source_patch_next_text_page", page + 1 < pages))
+                        ++page;
+                    const auto position = std::format("{} {}/{}", LocalizedText(locale, "source_patch_text_page"), page + 1, pages);
+                    Ui::WrappedText(ImGui::GetContentRegionAvail().x, position, Theme::Muted(), fonts);
+                }
+                const auto draw = [&](const std::string_view text, const char *label) {
+                    const auto slice = PatchTextPage(text, page);
+                    if (slice.empty())
+                        return;
+                    const auto width = ImGui::GetContentRegionAvail().x;
+                    Ui::WrappedText(width, LocalizedText(locale, label), Theme::Muted(), fonts);
+                    Ui::WrappedText(width, slice, Theme::Text(), fonts);
+                };
+                draw(before, "source_patch_before_text");
+                draw(after, "source_patch_after_text");
+            }
+
+            /** @brief Displays one edit or rename hunk without applying its text. */
             void DrawHunkReview(EditorLocalAgentPatchReview &review, const std::size_t file, const bool conflict,
                                 const ILocalizationService &locale, const Theme::Fonts &fonts) {
-                const auto *edit = std::get_if<Proposals::EditFile>(&review.proposal.Files()[file]);
-                if (!edit)
+                const auto &operation = review.proposal.Files()[file];
+                const auto *edit = std::get_if<Proposals::EditFile>(&operation);
+                std::span<const Proposals::TextHunk> hunks;
+                if (edit)
+                    hunks = edit->hunks;
+                else if (const auto *rename = std::get_if<Proposals::RenameFile>(&operation))
+                    hunks = rename->hunks;
+                if (hunks.empty())
                     return;
                 if (Button(locale, "source_patch_hunks", true)) {
                     review.expandedFile = review.expandedFile == file ? std::nullopt : std::optional{file};
                     review.displayedHunk = 0;
+                    review.displayedTextPage = 0;
                 }
                 if (review.expandedFile != file)
                     return;
-                DrawHunkNavigation(review, edit->hunks.size(), locale);
+                DrawHunkNavigation(review, hunks.size(), locale);
                 const auto index = review.displayedHunk;
-                const auto &hunk = edit->hunks[index];
+                const auto &hunk = hunks[index];
                 const auto range =
-                    std::format("{} {}/{} · {} {}–{}", LocalizedText(locale, "source_patch_range"), index + 1, edit->hunks.size(),
+                    std::format("{} {}/{} · {} {}–{}", LocalizedText(locale, "source_patch_range"), index + 1, hunks.size(),
                                 LocalizedText(locale, "source_patch_offset"), hunk.offset, hunk.offset + hunk.before.size());
-                const auto state = review.decisions.State({file, index}).Value();
-                const auto width = ImGui::GetContentRegionAvail().x;
-                Ui::WrappedText(width, range, Theme::Text(), fonts);
-                Ui::WrappedText(width, LocalizedText(locale, PatchDecisionLabel(state)), Theme::Muted(), fonts);
-                DrawUnitDecisions(review, {file, index}, state, conflict, locale);
+                Ui::WrappedText(ImGui::GetContentRegionAvail().x, range, Theme::Text(), fonts);
+                DrawPatchText(review, hunk.before, hunk.after, locale, fonts);
+                if (edit) {
+                    const auto state = review.decisions.State({file, index}).Value();
+                    Ui::WrappedText(ImGui::GetContentRegionAvail().x, LocalizedText(locale, PatchDecisionLabel(state)), Theme::Muted(), fonts);
+                    DrawUnitDecisions(review, {file, index}, state, conflict, locale);
+                }
             }
 
-            /** @brief Shows a bounded whole-scalar excerpt without opening or creating the destination. */
+            /** @brief Shows proposed source text without opening or creating the destination. */
             void DrawCreatePreview(EditorLocalAgentPatchReview &review, const std::size_t index, const ILocalizationService &locale,
                                    const Theme::Fonts &fonts) {
                 const auto *preview = std::get_if<Proposals::FilePreview>(&review.plan->entries[index]);
                 if (!preview || !preview->after)
                     return;
-                if (Button(locale, "source_patch_create_preview", true))
+                if (Button(locale, "source_patch_create_preview", true)) {
                     review.expandedFile = review.expandedFile == index ? std::nullopt : std::optional{index};
+                    review.displayedTextPage = 0;
+                }
                 if (review.expandedFile != index)
                     return;
-                const auto &text = *preview->after;
-                constexpr std::size_t MaximumPreviewBytes = 4096;
-                auto boundary = std::min(text.size(), MaximumPreviewBytes);
-                while (boundary < text.size() && (static_cast<unsigned char>(text[boundary]) & 0xc0U) == 0x80U)
-                    --boundary;
-                const auto width = ImGui::GetContentRegionAvail().x;
-                Ui::WrappedText(width, std::string_view{text}.substr(0, boundary), Theme::Text(), fonts);
-                if (boundary < text.size())
-                    Ui::WrappedText(width, LocalizedText(locale, "source_patch_create_excerpt"), Theme::Muted(), fonts);
+                DrawPatchText(review, {}, *preview->after, locale, fonts);
             }
 
             /** @brief Runs the selected language provider on immutable proposal bytes off the draw lane. */

@@ -1114,9 +1114,10 @@ The proposed replacement must match the preview bytes at decision, recovery
 and application time.
 The detached review encoding retains the current unit states and proposal
 digest for recovery. It carries no source bytes or mutation authority.
-The chat shows one change range at a time for each selected edit. Its
-controls use the original byte range and the canonical hunk index for the
-decision, even if the displayed file later becomes stale.
+The chat shows one change range at a time for each selected edit or rename.
+Original and proposed text can be read in bounded pages that preserve UTF-8
+characters. Per-hunk edit decisions use the original byte range and the canonical
+hunk index. A rename remains one file-level decision.
 Deleting a source with unsaved edits is a planning conflict, even when the
 proposal captures the current revision. The review also identifies a case-only
 rename as a portable path conflict. Both checks reject acceptance independently
@@ -1125,7 +1126,7 @@ For create or rename review the user may name one exact project-relative
 destination for the current reply. An I/O worker walks the existing parent
 directories and distinguishes absent leaves, occupied names, missing parents,
 case aliases and redirects. The destination grants read-only review scope.
-New file text is shown as a bounded excerpt. Restoring a saved review checks
+New file text uses the same paged preview. Restoring a saved review checks
 its structural destinations again before restoring accepted decisions.
 Applying one accepted creation stages an ordinary dirty Source tab without a
 disk base. Even an empty draft stays dirty until an explicit Save or Save All

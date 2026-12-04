@@ -58,6 +58,7 @@ namespace Horo::Editor {
         std::vector<SourceDocumentId> offeredPaths;
         std::optional<std::size_t> expandedFile;
         std::size_t displayedHunk{};
+        std::size_t displayedTextPage{};
     };
 
     /** @brief Gives the available apply route for the accepted selection, including single-file confirmation.
