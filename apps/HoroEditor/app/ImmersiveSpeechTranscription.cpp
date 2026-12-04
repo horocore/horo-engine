@@ -277,6 +277,8 @@ namespace Horo::Editor {
 
     SpeechTranscriptionStatus ImmersiveSpeechTranscription::CloseWith(const SpeechTranscriptionStatus status) noexcept {
         release_.request_stop();
+        if (providerWindow_)
+            providerWindow_->providerStop.request_stop();
         if (stream_) {
             stream_->Cancel();
             stream_.reset();

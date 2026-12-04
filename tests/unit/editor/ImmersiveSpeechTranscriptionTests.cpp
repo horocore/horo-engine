@@ -253,6 +253,25 @@ namespace Horo::Editor {
             CHECK_FALSE(retired.evidence);
         }
 
+        TEST_CASE("Immersive speech signals provider stop before abandoning its stream", "[agent][immersive][speech]") {
+            bool stoppedAtClose{};
+            SpeechFixture fixture;
+            fixture.StartWithAudio();
+            fixture.provider.onClose = [&](std::stop_token stop) { stoppedAtClose = stop.stop_requested(); };
+
+            SECTION("explicit cancellation") {
+                fixture.stream->Cancel();
+            }
+            SECTION("interrupted capture") {
+                CHECK(fixture.stream->Append(fixture.source, fixture.FirstBlock(), SpeechFixture::Samples) == Status::CaptureInterrupted);
+            }
+
+            CHECK_FALSE(fixture.stop.stop_requested());
+            CHECK(fixture.provider.cancelled == 1);
+            CHECK(fixture.provider.stopRequestedAtCancel);
+            CHECK(stoppedAtClose);
+        }
+
         TEST_CASE("Speech usage counts admitted PCM frames and revokes with the transcript", "[agent][immersive][speech]") {
             SpeechFixture fixture;
             const auto transcript = FinalEvidence(fixture);

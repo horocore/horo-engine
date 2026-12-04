@@ -48,6 +48,7 @@ namespace Horo::Editor::Tests::ImmersiveSpeech {
 
             void Cancel() noexcept override {
                 ++fixture.cancelled;
+                fixture.stopRequestedAtCancel = stop_.stop_requested();
             }
 
             SpeechFixtureProvider &fixture;
@@ -90,6 +91,7 @@ namespace Horo::Editor::Tests::ImmersiveSpeech {
         unsigned cancelled{};
         bool available{true};
         bool observedStop{};
+        bool stopRequestedAtCancel{};
     };
 
     /** @brief Owns one true authoring generation and one checked microphone source. */
