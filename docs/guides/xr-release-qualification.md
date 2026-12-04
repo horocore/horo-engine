@@ -173,6 +173,16 @@ Record failed or unavailable device work in the smoke check status. Keep raw
 images, geometry, gaze, anchor tokens, and diagnostic payloads out of this record.
 The release owner verifies the underlying observations before approving a claim.
 
+For each declared MR capability, start with consent denied and record the
+fallback. Grant access in a new admitted session, exercise the feature, then
+withdraw consent while an observation or native operation is active. Verify
+that the feature stops publishing and that shutdown retires the provider.
+For anchors, compare a fresh localization with a stale or missing restore
+after session replacement. For planes and hit testing, check that previously
+observed geometry cannot satisfy a placement query after withdrawal. For light
+estimation, verify the renderer returns to its neutral environment input.
+Record only the result and the capability state for each transition.
+
 The packaged PCVR route requires Windows or Linux with Vulkan and a
 successful Desktop OpenXR preflight receipt. Use Windows or Linux for
 `hostPlatform` and keep the operating system version in `hostVersion`.

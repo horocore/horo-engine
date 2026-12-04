@@ -1018,7 +1018,9 @@ failure states.
   dumps, metrics, replay, analytics, AI context and support bundles.
 - Structured log admission and support-bundle export redact named capture
   fields, including camera frames, gaze, joint and pose history, speech, and
-  environment geometry. Diagnostic producers publish allowed summaries only.
+  environment geometry. Bundle export applies the same policy to nested XR
+  fields, including gaze origins and protected anchor references. Diagnostic
+  producers publish allowed summaries only.
 - Permission revocation removes derived capability state and invalidates
   outstanding work.
 - Signed OpenXR Setup checks eye-gaze hardware support using the selected
