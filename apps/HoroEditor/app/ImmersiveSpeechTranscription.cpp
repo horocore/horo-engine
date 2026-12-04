@@ -312,8 +312,10 @@ namespace Horo::Editor {
         owned.textSize_ = hypothesis.text.size();
         std::ranges::copy(hypothesis.text, owned.text_.begin());
         if (isFinal) {
-            providerWindow_.reset();
             stream_.reset();
+            providerWindow_.reset();
+            if (const auto live = CheckLive(); live != Accepted)
+                return {live, {}};
             status_ = Finished;
         }
         return {status_, std::move(owned)};

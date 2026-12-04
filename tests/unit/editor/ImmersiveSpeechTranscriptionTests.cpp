@@ -225,6 +225,34 @@ namespace Horo::Editor {
             CHECK(provider.cancelled == 1);
         }
 
+        TEST_CASE("Provider teardown cannot publish a final transcript after revocation", "[agent][immersive][speech]") {
+            auto expected = Status::Cancelled;
+            bool relayedDuringClose{};
+            SpeechFixture fixture;
+            fixture.StartWithAudio();
+            REQUIRE(fixture.stream->FinishInput() == Status::Accepted);
+            fixture.provider.next = Transcript(Kind::Final);
+
+            SECTION("capture permission is withdrawn during teardown") {
+                fixture.provider.onClose = [&](std::stop_token providerStop) {
+                    fixture.stop.request_stop();
+                    relayedDuringClose = providerStop.stop_requested();
+                };
+            }
+            SECTION("the authoring context is retired during teardown") {
+                fixture.provider.onClose = [&](std::stop_token) { fixture.owner.Revoke(); };
+                expected = Status::StaleContext;
+            }
+
+            const auto final = fixture.stream->Poll();
+            CHECK(relayedDuringClose == (expected == Status::Cancelled));
+            CHECK(final.status == expected);
+            CHECK_FALSE(final.evidence);
+            const auto retired = fixture.stream->Poll();
+            CHECK(retired.status == expected);
+            CHECK_FALSE(retired.evidence);
+        }
+
         TEST_CASE("Speech usage counts admitted PCM frames and revokes with the transcript", "[agent][immersive][speech]") {
             SpeechFixture fixture;
             const auto transcript = FinalEvidence(fixture);
