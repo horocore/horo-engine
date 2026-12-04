@@ -244,6 +244,12 @@ namespace Horo::XR::OpenXRInternal {
 
         /** @brief Emits only a closed native result, without session or tracking identifiers. */
         void RecordOutcome(NativeFrameMetricOutcome outcome) const noexcept;
+
+        /** @brief Closes admission and records the exact transition that reported session loss.
+         * @param outcome Finite metric for the wait, begin or end transition.
+         * @return The retained loss error to pass to the host.
+         */
+        [[nodiscard]] const Error &RecordPendingSessionLoss(NativeFrameMetricOutcome outcome);
         /** @brief Observes host projection cadence and clears continuity on an empty frame or failure. */
         void RecordProjectionInterval(bool acceptedProjection) noexcept;
 

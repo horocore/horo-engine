@@ -1324,6 +1324,10 @@ separate fields. Editors validate drafts and invoke application commands; they n
 native XR or persist local discovery/evidence into project settings. Metrics admit only
 finite dimensions such as registered backend/profile/phase/outcome classes—never device
 names, serials, native strings/paths, live IDs, poses, gaze or environment geometry.
+Native frame metrics distinguish the session-loss grace period at wait, begin
+and end. An end during that period clears its native call obligation and
+withdraws projection history without publishing presentation or cadence
+evidence. Loss closes admission until the host retires the session.
 
 The editor's XR Setup command reads the selected application's discovery and graphics
 evidence through the same typed port available to non-graphical consumers. A session

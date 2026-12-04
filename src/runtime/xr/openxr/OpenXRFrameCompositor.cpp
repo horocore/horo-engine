@@ -131,6 +131,14 @@ namespace Horo::XR::OpenXRInternal {
         metrics_.outcomes[static_cast<std::size_t>(outcome)].Add();
     }
 
+    /** @copydoc OpenXRFrameCompositor::RecordPendingSessionLoss */
+    const Error &OpenXRFrameCompositor::RecordPendingSessionLoss(const NativeFrameMetricOutcome outcome) {
+        RecordOutcome(outcome);
+        RecordProjectionInterval(false);
+        fault_ = MakeError(XRErrors::OperationUnavailable, "The OpenXR runtime reported pending session loss during frame composition.");
+        return *fault_;
+    }
+
     /** @copydoc OpenXRFrameCompositor::RecordProjectionInterval */
     void OpenXRFrameCompositor::RecordProjectionInterval(const bool acceptedProjection) noexcept {
         if (!acceptedProjection || !metrics_.acceptedProjectionInterval) {
@@ -165,8 +173,10 @@ namespace Horo::XR::OpenXRInternal {
             return Outcome::Failure(NativeError("wait frame", result));
         }
         nativeFrame_ = reservation.frame;
-        RecordOutcome(NativeFrameMetricOutcome::WaitCompleted);
         metrics_.frameDepth.Observe(1);
+        if (result == XR_SESSION_LOSS_PENDING)
+            return Outcome::Failure(RecordPendingSessionLoss(NativeFrameMetricOutcome::WaitLossPending));
+        RecordOutcome(NativeFrameMetricOutcome::WaitCompleted);
         if (state.predictedDisplayPeriod > 0)
             metrics_.predictedPeriod.Observe(static_cast<double>(state.predictedDisplayPeriod) / 1'000'000'000.0);
         period_ = state.predictedDisplayPeriod;
@@ -203,6 +213,10 @@ namespace Horo::XR::OpenXRInternal {
             return Result<void>::Failure(native.ErrorValue());
         const XrFrameBeginInfo info{XR_TYPE_FRAME_BEGIN_INFO};
         const XrResult result = begin_(native.Value().session, &info);
+        if (result == XR_SESSION_LOSS_PENDING) {
+            begun_ = true;
+            return Result<void>::Failure(RecordPendingSessionLoss(NativeFrameMetricOutcome::BeginLossPending));
+        }
         if (result != XR_SUCCESS)
             RecordProjectionInterval(false);
         if (XR_FAILED(result)) {
@@ -687,13 +701,20 @@ namespace Horo::XR::OpenXRInternal {
                          : NativeError("end frame", result);
             return Result<void>::Failure(*fault_);
         }
-        metrics_.RecordAcceptedEnd(projection);
+        const bool lossPending = result == XR_SESSION_LOSS_PENDING;
+        if (!lossPending)
+            metrics_.RecordAcceptedEnd(projection);
         metrics_.frameDepth.Observe(0);
-        const auto ended = projection ? frames_->EndProjection(frame, *projection) : frames_->End(frame, 0);
+        // A grace-period end clears the native call obligation without publishing projection history.
+        if (lossPending && projection)
+            static_cast<void>(frames_->Abort(frame));
+        const auto ended = projection && !lossPending ? frames_->EndProjection(frame, *projection) : frames_->End(frame, 0);
         nativeFrame_ = {};
         begun_ = false;
         period_ = 0;
         nativeDisplayTime_ = 0;
+        if (lossPending)
+            return Result<void>::Failure(RecordPendingSessionLoss(NativeFrameMetricOutcome::EndLossPending));
         return ended == XRFrameStatus::Ok ? Result<void>::Success() : Result<void>::Failure(MakeError(XRErrors::OperationIncompatible));
     }
 
