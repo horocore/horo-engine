@@ -1522,6 +1522,9 @@ the proposed bytes against the project's compilation database. A separate
 language process owns the one-file preview, with a deadline and indexing
 disabled. The result describes that file's compilation context and stays within
 the review. It does not replace the open editor buffer's language publication.
+Cancellation is checked again when the preview receives diagnostics. A retired
+language process drains its pipes without sending queued requests or retaining
+late protocol output.
 
 The workspace can also capture up to sixteen selected IDs from the current
 ordinary Scene for a separate local-model review. The capture identifies the
