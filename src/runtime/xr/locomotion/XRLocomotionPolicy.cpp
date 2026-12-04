@@ -255,7 +255,10 @@ namespace Horo::XR {
         if (destination.HasError())
             return Result<Operation>::Failure(destination.ErrorValue());
         if (destination.Value()) {
-            next.snapArmed = false;
+            if (const auto &turn = profile_.turn) {
+                const float action = std::abs(sample.turn);
+                next.snapArmed = action <= turn->release || (next.snapArmed && action < turn->engage);
+            }
             return Result<Operation>::Success(*std::move(destination).Value());
         }
         const auto turn = SnapHeading(profile_.turn, sample.turn, sample.gameplayYawRadians, next.snapArmed);

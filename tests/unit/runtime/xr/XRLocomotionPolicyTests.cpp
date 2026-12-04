@@ -291,6 +291,46 @@ namespace {
             CHECK(owner->observed == 1);
     }
 
+    TEST_CASE("XR teleport preserves a released snap action and consumes a simultaneous turn", "[xr][locomotion][comfort]") {
+        auto owner = std::make_shared<DestinationOwner>();
+        auto policy = Policy({.translation = XRSmoothMove{4.0F, 0.0F},
+                              .turn = XRSnapTurn{0.5F, 0.8F, 0.3F},
+                              .comfort = {.reducedMotion = true, .teleportWhenReduced = true}},
+                             owner);
+        const auto tracking = Tracking(1, Step);
+        REQUIRE(policy.EvaluateFrame(Sample(*tracking, 1), *tracking).HasValue());
+        auto sample = Sample(*tracking, 2);
+        sample.teleportPressed = true;
+        SECTION("a released turn is ready on the next tick") {
+            sample.turn = 0.3F;
+            const auto teleport = policy.EvaluateFrame(sample, *tracking);
+            REQUIRE(teleport.HasValue());
+            REQUIRE(teleport.Value().intent);
+            CHECK(std::holds_alternative<XRLocomotionTeleport>(teleport.Value().intent->operation));
+
+            sample.tick = sample.sequence = 3;
+            sample.turn = -1.0F;
+            CHECK(Motion(policy, sample, *tracking).heading == Math::Quaternion::FromAxisAngle({0, 1, 0}, -0.5F));
+        }
+        SECTION("a simultaneous press requires release before it can turn") {
+            sample.turn = 1.0F;
+            const auto teleport = policy.EvaluateFrame(sample, *tracking);
+            REQUIRE(teleport.HasValue());
+            REQUIRE(teleport.Value().intent);
+            CHECK(std::holds_alternative<XRLocomotionTeleport>(teleport.Value().intent->operation));
+
+            sample.tick = sample.sequence = 3;
+            REQUIRE_FALSE(policy.Evaluate(sample, *tracking).Value());
+            sample.tick = sample.sequence = 4;
+            sample.turn = 0.0F;
+            REQUIRE_FALSE(policy.Evaluate(sample, *tracking).Value());
+            sample.tick = sample.sequence = 5;
+            sample.turn = 1.0F;
+            CHECK(Motion(policy, sample, *tracking).heading == Math::Quaternion::FromAxisAngle({0, 1, 0}, 0.5F));
+        }
+        CHECK(owner->observed == 1);
+    }
+
     TEST_CASE("XR room scale submits a fresh horizontal displacement only once per tracking sample", "[xr][locomotion]") {
         auto policy = Policy({XRRoomScaleMove{4.0F, 0.5F}, {}, MaxGap});
         const auto first = Tracking(1, Step);
