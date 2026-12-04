@@ -156,6 +156,8 @@ preflight fields for those receipts.
 The release checker reserves product and preflight artifacts across all claimed
 tuples before validating any observation. A build, package receipt or
 diagnostic artifact from another tuple cannot fill a physical check.
+An Android diagnostic APK or preflight receipt also cannot identify the product
+build or package receipt of any claimed tuple in the matrix.
 Display, render-timing, and required mixed-reality captures also belong to the
 original run and cannot be referenced as another tuple's physical observation.
 Adding metadata to these captures preserves their specialized evidence role.

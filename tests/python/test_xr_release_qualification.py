@@ -747,6 +747,26 @@ def test_physical_observation_cannot_reuse_other_tuple_product_or_diagnostic_byt
     assert f"Tethered (xr-platform): {reason}" in result.stderr
 
 
+@pytest.mark.parametrize("source", ["apkSha256", "receiptSha256"])
+@pytest.mark.parametrize("target", ["buildSha256", "packageReceiptSha256"])
+def test_product_identity_cannot_reuse_another_tuples_android_preflight(release, source, target):
+    matrix, evidence = release
+    standalone, desktop = matrix["tuples"]
+    capture_android_smoke(standalone, evidence)
+    receipt = android_receipt(standalone, evidence)
+    preflight = standalone["androidPreflight"]
+    preflight["receiptSha256"] = store(evidence, json.dumps(receipt).encode())
+
+    update_claim_identity(desktop, evidence, **{target: preflight[source]})
+    desktop["desktopPreflightSha256"] = store(evidence, desktop_receipt(desktop))
+    matrix["tuples"].reverse()
+
+    result = run_matrix(release)
+    assert result.returncode == 1
+    assert "Tethered (xr-platform): Android preflight artifacts cannot identify the qualified product" in result.stderr
+    assert "Standalone (xr-platform): Passed" in result.stdout
+
+
 @pytest.mark.parametrize(("change", "reason"), [
     (None, None),
     ("apk", "Android diagnostic APK does not match the approved digest"),

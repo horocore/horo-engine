@@ -124,13 +124,16 @@ def verify_desktop_route(row: dict, evidence: Evidence, identity: dict) -> None:
     evidence.desktop_preflight(expected, identity, component)
 
 
+def declared_android_preflight_artifacts(row: dict) -> set[str]:
+    """Return identities that can only serve as Android diagnostic setup evidence."""
+    android = row.get("androidPreflight")
+    return {android["receiptSha256"], android["apkSha256"]} if android is not None else set()
+
+
 def declared_preflight_artifacts(row: dict) -> set[str]:
     """Return digests reserved for setup by a validated matrix row."""
     artifacts = {row.get("desktopPreflightSha256"), row.get("desktopComponentSha256")} - {None}
-    if "androidPreflight" in row:
-        android = row["androidPreflight"]
-        artifacts.update((android["receiptSha256"], android["apkSha256"]))
-    return artifacts
+    return artifacts | declared_android_preflight_artifacts(row)
 
 
 def verify_claim(row: dict, evidence: Evidence, revision: str, *, product_artifacts: frozenset[str],
@@ -181,6 +184,7 @@ def assess(value: object, evidence: Evidence) -> tuple[list[str], list[str]]:
             "Duplicate claimed product tuple")
     product_artifacts = frozenset(identity[name] for identity in identities for name in ("buildSha256", "packageReceiptSha256"))
     preflight_artifacts = frozenset(artifact for row in claims for artifact in declared_preflight_artifacts(row))
+    android_diagnostics = frozenset(artifact for row in claims for artifact in declared_android_preflight_artifacts(row))
     messages = []
     failures = []
     reference_modes = {row["declaration"]["tuple"]["connectionMode"] for row in claims if row["category"] == "Reference"}
@@ -202,6 +206,9 @@ def assess(value: object, evidence: Evidence) -> tuple[list[str], list[str]]:
             messages.append(f"{label}: {row['category']} planning")
             continue
         try:
+            identity = row["declaration"]["tuple"]
+            require(android_diagnostics.isdisjoint((identity["buildSha256"], identity["packageReceiptSha256"])),
+                    "Android preflight artifacts cannot identify the qualified product")
             status, observations = verify_claim(row, evidence, revision, product_artifacts=product_artifacts,
                                                 preflight_artifacts=preflight_artifacts)
             require(claimed_observations.isdisjoint(observations), "Physical observation artifact was reused across smoke runs")
