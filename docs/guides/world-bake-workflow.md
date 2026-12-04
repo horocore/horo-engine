@@ -5,10 +5,15 @@ SceneRuntimeConversion, SceneCellPayload, WorldStreaming, Assets and the root-bo
 ProjectReadFilesApi capability and existing ProjectMutationGuard. Native reader
 construction remains explicit host/test composition; this target does not export
 the concrete PlatformProjectReadFiles implementation. It is deliberately separate from HoroApplication and
-from the editor model. No lower owner depends on this target. Its public header is
-owned by this target alone, with an independent public consumer. The controller
-owns the service; detaching World Composition or Global Dock presentation does not
-cancel accepted work or release its captures.
+from the editor model. The controller owns the service, so accepted work and its
+captures survive detaching World Composition or Global Dock presentation.
+
+`HoroEngine::WorldBakeProjectCapture` owns the by-value project capture, selected
+dependency source and bake mode. Workspace host services and the graphical host
+include `Horo/Application/WorldBakeProjectCapture.h` for those values. The capture
+uses the inert component and behavior descriptors owned by
+`HoroEngine::SceneCellSchemas`. The World Bake feature uses the full application
+contract to submit work, retain source leases, and observe publication.
 
 ## Capture and real production path
 
@@ -101,7 +106,10 @@ Existing metadata, residency, source-edit, selection and browser APIs are unchan
 New GUI commands carry `WorldDocumentFence` and are routed after drawing. Only the
 controller queues work. Existing Build Output source navigation consumes the same
 `BuildOutputRecord::source`; Operations consumes the same OperationStore entries.
-New public consumers need only `HoroEngine::WorldBakeApplication`.
+Cooking callers continue to include `Horo/Application/WorldBakeApplication.h`
+and link `HoroEngine::WorldBakeApplication`, which still provides the capture
+types. Scene cell payload callers can continue to access the schema descriptors
+through `RuntimeSceneCellPayload.h`.
 
 ## Operation and publication lifecycle
 
@@ -131,7 +139,9 @@ bytes used and future publication must acquire the durable owner's source reserv
 ## Qualification
 
 `HoroWorldBakeApplicationTests` and `HoroWorldBakeApplicationPublicHeaderConsumer`
-are explicit Windows and Sonar coverage members. Tests exercise populated real
+are explicit Windows and Sonar coverage members. The standalone
+`HoroWorldBakeProjectCapturePublicHeaderConsumer` compiles the capture with its
+own staged dependencies. Tests exercise populated real
 SceneDocuments, equal page-local IDs, deterministic encoded bytes, native unloaded
 source capture including spaces/non-ASCII paths, changed source bytes, aggregate
 budgets, navigable validation findings, cancellation, replacement, new operation

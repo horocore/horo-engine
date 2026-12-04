@@ -2,11 +2,10 @@
 
 /** @file EditorWorkspaceHostServices.h @brief Private inert value groups for the workspace composition root. */
 
-#include "Horo/Application/WorldBakeApplication.h"
+#include "EditorWorkspaceHostPorts.h"
+#include "Horo/Assets/AssetId.h"
 
-#include <functional>
 #include <memory>
-#include <optional>
 
 namespace Horo {
     class OperationStore;
@@ -19,21 +18,39 @@ namespace Horo::Assets {
     class AssetImporterCatalogSnapshot;
 }  // namespace Horo::Assets
 
+namespace Horo::Application {
+    struct WorldBakeDependencySource;
+    struct WorldBakeProjectCapture;
+}
+
 namespace Horo::Platform {
     class IProjectReadFiles;
 }
 
+namespace Horo::PCG {
+    class IPCGGraphSourceMigrator;
+}
+
 namespace Horo::Editor {
     class PartitionedWorldWorkspace;
+    struct PCGEditorCatalog;
+    struct PCGPreviewInputs;
     struct WorldStreamingPreviewRuntimePolicy;
     class WorldStreamingPreviewHost;
+
+    /** @brief Explicit procedural source catalog, optional migrator and detached preview inputs. */
+    struct EditorWorkspaceProceduralServices {
+        const PCG::IPCGGraphSourceMigrator *migrator{};
+        std::shared_ptr<const PCGEditorCatalog> catalog;
+        const PCGPreviewInputs *previewInputs{}; /**< Borrowed until the workspace copies the recipe during construction. */
+    };
 
     /** @brief Host asset catalog inputs; the registry and importer publisher outlive the workspace. */
     struct EditorWorkspaceAssetServices {
         Assets::AssetRegistry *mutableAssetRegistry{};
         std::shared_ptr<const Assets::IAssetRegistrySource> source;
         const Assets::AssetImporterCatalogSnapshot *importerCatalog{};
-        std::function<Result<std::shared_ptr<const Assets::AssetImporterCatalogSnapshot>>(const std::filesystem::path &)> acquireImporters;
+        AssetImporterCatalogAcquisition acquireImporters;
     };
 
     /** @brief One document incarnation and its explicit canonical world/source and preview owners. */
@@ -49,8 +66,8 @@ namespace Horo::Editor {
     struct EditorWorkspaceWorldBakeServices {
         OperationStore *operations{};
         BuildOutputStore *output{};
-        std::optional<Application::WorldBakeProjectCapture> project;
-        std::optional<Application::WorldBakeDependencySource> dependencies;
+        const Application::WorldBakeProjectCapture *project{}; /**< Read and copied only during workspace construction. */
+        const Application::WorldBakeDependencySource *dependencies{}; /**< Optional default capture, copied during construction. */
     };
 
 }  // namespace Horo::Editor

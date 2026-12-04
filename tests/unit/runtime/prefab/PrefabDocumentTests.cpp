@@ -1,3 +1,7 @@
+#include "Horo/Assets/AssetRegistry.h"
+#include "Horo/Gameplay/BehaviorDescriptor.h"
+#include "Horo/Gameplay/ComponentRegistry.h"
+#include "Horo/Gameplay/GameAssetTypeRegistry.h"
 #include "Horo/Prefab/PrefabDocument.h"
 #include "Horo/Prefab/PrefabErrors.h"
 #include "PrefabTestUtils.h"

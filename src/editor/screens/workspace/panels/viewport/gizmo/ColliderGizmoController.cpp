@@ -3,15 +3,16 @@
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "Horo/Foundation/Logging/Logger.h"
-#include "editor/renderer/EditorViewportScene.h"
+#include "editor/renderer/EditorViewportProjection.h"
 #include "editor/screens/workspace/panels/viewport/interaction/ViewportInteractionCapture.h"
 
 #include <algorithm>
+#include <utility>
 
 namespace Horo::Editor {
     namespace {
         /** @brief Restrict frame-hot guides to the selected body/contributor or explicit child selection. */
-        bool GuideSelected(const EditorWorkspaceViewModel &view, const ColliderPresentation &collider) {
+        bool GuideSelected(const ViewportInteractionView &view, const ColliderPresentation &collider) {
             if (!view.selectedColliders.empty())
                 return std::ranges::find(view.selectedColliders, collider.target) != view.selectedColliders.end();
             return view.primarySelection &&
@@ -67,34 +68,34 @@ namespace Horo::Editor {
 
     /** @copydoc ColliderGizmoController::ConsumePendingCancellation */
     bool ColliderGizmoController::ConsumePendingCancellation() noexcept {
-        EditorWorkspaceViewCommandData ignored;
-        return gizmo_.ConsumePendingCancellation(ignored);
+        return gizmo_.ConsumePendingCancellation();
     }
 
     /** @copydoc ColliderGizmoController::Adapt */
-    void ColliderGizmoController::Adapt(const EditorWorkspaceViewModel &view, const ColliderPresentation &primary) {
-        adapter_.viewportCamera = view.viewportCamera;
-        adapter_.activeTransformTool = view.activeTransformTool;
-        adapter_.activeTransformSpace = view.activeTransformSpace;
-        adapter_.primarySelection = primary.target.object;
-        adapter_.objects.resize(1);
-        adapter_.objects.front().id = primary.target.object;
-        adapter_.objects.front().localTransform = primary.localTransform;
-        adapter_.objects.front().effectivelyLocked = !primary.editable;
-        adapter_.primarySelectionParentWorldTransform = primary.bodyToWorld;
-        adapter_.primarySelectionWorldTransform = Math::Multiply(primary.bodyToWorld, primary.localTransform.ToMatrix());
-        adapter_.primarySelectionPreviewWorldTransform.reset();
+    TransformGizmoView ColliderGizmoController::Adapt(const TransformGizmoView &view, const ColliderPresentation &primary) const {
+        TransformGizmoView adapted{
+            .viewportCamera = view.viewportCamera,
+            .activeTransformTool = view.activeTransformTool,
+            .activeTransformSpace = view.activeTransformSpace,
+            .target = TransformGizmoTarget{primary.target.object, primary.localTransform, !primary.editable},
+            .primarySelectionWorldTransform = Math::Multiply(primary.bodyToWorld, primary.localTransform.ToMatrix()),
+            .primarySelectionPreviewWorldTransform = std::nullopt,
+            .primarySelectionParentWorldTransform = primary.bodyToWorld,
+        };
         if (const auto preview = std::ranges::find(preview_, primary.target, &ColliderTransformEdit::target); preview != preview_.end())
-            adapter_.primarySelectionPreviewWorldTransform = Math::Multiply(primary.bodyToWorld, preview->transform.ToMatrix());
+            adapted.primarySelectionPreviewWorldTransform = Math::Multiply(primary.bodyToWorld, preview->transform.ToMatrix());
+        return adapted;
     }
 
     /** @copydoc ColliderGizmoController::DrawGuides */
-    void ColliderGizmoController::DrawGuides(ImDrawList &drawList, const TransformGizmoDrawContext &context) const {
-        if (context.width <= 0 || context.height <= 0)
+    void ColliderGizmoController::DrawGuides(ImDrawList &drawList, const ColliderGizmoDrawContext &context) const {
+        const auto &frame = context.frame;
+        const auto &view = context.view;
+        if (frame.width <= 0 || frame.height <= 0)
             return;
-        drawList.PushClipRect(context.origin, {context.origin.x + context.width, context.origin.y + context.height}, true);
-        for (const auto &committed : context.viewModel.viewportColliders) {
-            if (!committed.visible || committed.diagnostic || !GuideSelected(context.viewModel, committed))
+        drawList.PushClipRect(frame.origin, {frame.origin.x + frame.width, frame.origin.y + frame.height}, true);
+        for (const auto &committed : view.viewportColliders) {
+            if (!committed.visible || committed.diagnostic || !GuideSelected(view, committed))
                 continue;
             auto collider = committed;
             if (const auto preview = std::ranges::find(preview_, collider.target, &ColliderTransformEdit::target);
@@ -103,28 +104,28 @@ namespace Horo::Editor {
             const auto wire = BuildColliderWireframe(collider);
             if (wire.HasError())
                 continue;
-            const bool selected =
-                std::ranges::find(context.viewModel.selectedColliders, collider.target) != context.viewModel.selectedColliders.end();
-            DrawGuideWire(drawList, context, wire.Value(), selected);
+            const bool selected = std::ranges::find(view.selectedColliders, collider.target) != view.selectedColliders.end();
+            DrawGuideWire(drawList, frame, wire.Value(), selected);
         }
         drawList.PopClipRect();
     }
 
     /** @copydoc ColliderGizmoController::Advance */
-    void ColliderGizmoController::Advance(const TransformGizmoDrawContext &context, const EditorWorkspaceViewCommandData &gesture) {
+    void ColliderGizmoController::Advance(const ColliderGizmoDrawContext &context, const TransformGizmoIntent &gesture) {
+        const auto &view = context.view;
         if (!request_) {
-            request_ = ColliderViewportRequest{context.viewModel.physicsContext,
-                                               context.viewModel.colliderSelectionRevision,
-                                               context.viewModel.selectedColliders,
+            request_ = ColliderViewportRequest{view.physicsContext,
+                                               view.colliderSelectionRevision,
+                                               {view.selectedColliders.begin(), view.selectedColliders.end()},
                                                {}};
             baseline_.clear();
             for (const auto target : request_->selection) {
-                const auto child = std::ranges::find(context.viewModel.viewportColliders, target, &ColliderPresentation::target);
-                if (child != context.viewModel.viewportColliders.end())
+                const auto child = std::ranges::find(view.viewportColliders, target, &ColliderPresentation::target);
+                if (child != view.viewportColliders.end())
                     baseline_.push_back(*child);
             }
         }
-        if (!gesture.transformPayload)
+        if (gesture.action == TransformGizmoAction::None)
             return;
         const auto primaryWorld =
             Math::TryDecomposeAffineTRS(Math::Multiply(baseline_.front().bodyToWorld, baseline_.front().localTransform.ToMatrix()));
@@ -134,8 +135,8 @@ namespace Horo::Editor {
             return;
         }
         const Math::Quaternion axes =
-            context.viewModel.activeTransformSpace == EditorTransformSpace::Local ? primaryWorld.Value().rotation : Math::Quaternion{};
-        auto evaluated = EvaluateColliderGroupTransform(baseline_, *gesture.transformPayload, context.input.modifiers.control, axes);
+            view.transform.activeTransformSpace == EditorTransformSpace::Local ? primaryWorld.Value().rotation : Math::Quaternion{};
+        auto evaluated = EvaluateColliderGroupTransform(baseline_, gesture.transform, context.frame.input.modifiers.control, axes);
         if (evaluated.HasError()) {
             if (!diagnostic_)
                 LOG_ERROR("editor.collider_gizmo", "%s", evaluated.ErrorValue().message.c_str());
@@ -145,10 +146,9 @@ namespace Horo::Editor {
         }
         diagnostic_.reset();
         preview_ = std::move(evaluated).Value();
-        if (gesture.command == EditorWorkspaceViewCommand::CommitObjectTransform) {
-            context.command.command = EditorWorkspaceViewCommand::CommitPhysicsColliders;
+        if (gesture.action == TransformGizmoAction::Commit) {
             request_->edits = preview_;
-            context.command.colliderPayload = std::move(request_);
+            context.intent = ColliderViewportIntent{ColliderViewportAction::Commit, std::move(*request_)};
             baseline_.clear();
             preview_.clear();
             request_.reset();
@@ -156,17 +156,17 @@ namespace Horo::Editor {
     }
 
     /** @copydoc ColliderGizmoController::Draw */
-    bool ColliderGizmoController::Draw(ImDrawList &drawList, const TransformGizmoDrawContext &context, ViewportInteractionCapture &capture,
-                                       const EditorGuiContext &gui) {
-        const auto &view = context.viewModel;
+    bool ColliderGizmoController::Draw(ImDrawList &drawList, const ColliderGizmoDrawContext &context, ViewportInteractionCapture &capture,
+                                       const ILocalizationService &localization) {
+        const auto &view = context.view;
         if (HasStaleRequest(view)) {
             capture.Cancel(Input::CaptureCancellationReason::Explicit);
             Reset();
-            if (view.playState == EditorPlayState::Idle)
+            if (view.sceneEditMode)
                 DrawGuides(drawList, context);
             return true;
         }
-        if (view.playState != EditorPlayState::Idle) {
+        if (!view.sceneEditMode) {
             Reset();
             return false;
         }
@@ -184,34 +184,35 @@ namespace Horo::Editor {
             Reset();
             return true;
         }
-        Adapt(view, *primary);
-        const bool consumed = AdvanceGizmo(drawList, context, capture);
-        DrawHint(drawList, context, gui);
+        const bool consumed = AdvanceGizmo(drawList, context, *primary, capture);
+        DrawHint(drawList, context.frame, localization);
         if (consumed)
             return true;
         return PickChild(context);
     }
 
     /** @copydoc ColliderGizmoController::AdvanceGizmo */
-    bool ColliderGizmoController::AdvanceGizmo(ImDrawList &drawList, const TransformGizmoDrawContext &context,
-                                               ViewportInteractionCapture &capture) {
-        EditorWorkspaceViewCommandData gesture;
+    bool ColliderGizmoController::AdvanceGizmo(ImDrawList &drawList, const ColliderGizmoDrawContext &context,
+                                               const ColliderPresentation &primary, ViewportInteractionCapture &capture) {
+        const auto &frame = context.frame;
+        const auto view = Adapt(context.view.transform, primary);
+        TransformGizmoIntent gesture;
         const bool consumed = gizmo_.Draw(drawList,
-                                          {.origin = context.origin,
-                                           .width = context.width,
-                                           .height = context.height,
-                                           .hovered = context.hovered,
-                                           .input = context.input,
-                                           .viewModel = adapter_,
-                                           .command = gesture,
-                                           .depthRange = context.depthRange},
+                                          {.origin = frame.origin,
+                                           .width = frame.width,
+                                           .height = frame.height,
+                                           .hovered = frame.hovered,
+                                           .input = frame.input,
+                                           .viewModel = view,
+                                           .intent = gesture,
+                                           .depthRange = frame.depthRange},
                                           capture);
-        if (gesture.command == EditorWorkspaceViewCommand::CancelObjectTransformPreview) {
+        if (gesture.action == TransformGizmoAction::Cancel) {
             baseline_.clear();
             preview_.clear();
             request_.reset();
             diagnostic_.reset();
-        } else if (gizmo_.IsActive() || gesture.command == EditorWorkspaceViewCommand::CommitObjectTransform) {
+        } else if (gizmo_.IsActive() || gesture.action == TransformGizmoAction::Commit) {
             Advance(context, gesture);
         } else if (request_) {
             request_.reset();
@@ -222,20 +223,22 @@ namespace Horo::Editor {
     }
 
     /** @copydoc ColliderGizmoController::PickChild */
-    bool ColliderGizmoController::PickChild(const TransformGizmoDrawContext &context) const {
-        const auto &view = context.viewModel;
-        if (!context.hovered || context.input.modifiers.alt || !context.input.State(Input::PointerButton::Primary).pressed)
+    bool ColliderGizmoController::PickChild(const ColliderGizmoDrawContext &context) const {
+        const auto &view = context.view;
+        const auto &frame = context.frame;
+        if (!frame.hovered || frame.input.modifiers.alt || !frame.input.State(Input::PointerButton::Primary).pressed)
             return false;
-        const auto ray = BuildEditorViewportRay(view.viewportCamera, (context.input.pointer.x - context.origin.x) / context.width,
-                                                (context.input.pointer.y - context.origin.y) / context.height,
-                                                context.width / context.height, context.depthRange);
+        const auto ray = BuildEditorViewportRay(view.transform.viewportCamera, (frame.input.pointer.x - frame.origin.x) / frame.width,
+                                                (frame.input.pointer.y - frame.origin.y) / frame.height,
+                                                frame.width / frame.height, frame.depthRange);
         if (ray.HasError())
             return true;
         const auto picked = PickPhysicsCollider(view.viewportColliders, ray.Value());
         if (picked.HasError())
             return true;
-        auto selection =
-            context.input.modifiers.control || context.input.modifiers.command ? view.selectedColliders : std::vector<ColliderEditTarget>{};
+        std::vector<ColliderEditTarget> selection;
+        if (frame.input.modifiers.control || frame.input.modifiers.command)
+            selection.assign(view.selectedColliders.begin(), view.selectedColliders.end());
         if (picked.Value()) {
             const auto found = std::ranges::find(selection, *picked.Value());
             if (found == selection.end())
@@ -243,17 +246,15 @@ namespace Horo::Editor {
             else
                 selection.erase(found);
         }
-        context.command.command = EditorWorkspaceViewCommand::SelectPhysicsColliders;
-        context.command.colliderPayload =
-            ColliderViewportRequest{view.physicsContext, view.colliderSelectionRevision, std::move(selection), {}};
+        context.intent = ColliderViewportIntent{ColliderViewportAction::Select,
+                                                {view.physicsContext, view.colliderSelectionRevision, std::move(selection), {}}};
         return true;
     }
 
     /** @copydoc ColliderGizmoController::DrawHint */
     void ColliderGizmoController::DrawHint(ImDrawList &drawList, const TransformGizmoDrawContext &context,
-                                           const EditorGuiContext &gui) const {
-        const auto &hint =
-            gui.localization.Get("editor", diagnostic_ ? "workspace.physics.gizmo_rejected" : "workspace.physics.gizmo_hint");
+                                          const ILocalizationService &localization) const {
+        const auto &hint = localization.Get("editor", diagnostic_ ? "workspace.physics.gizmo_rejected" : "workspace.physics.gizmo_hint");
         const float wrapWidth = std::max(1.0F, context.width - 32);
         const float textHeight = ImGui::CalcTextSize(hint.c_str(), nullptr, false, wrapWidth).y;
         const float top = std::max(context.origin.y, context.origin.y + context.height - textHeight - 16);
@@ -264,10 +265,11 @@ namespace Horo::Editor {
     }
 
     /** @copydoc ColliderGizmoController::HasStaleRequest */
-    bool ColliderGizmoController::HasStaleRequest(const EditorWorkspaceViewModel &view) const noexcept {
+    bool ColliderGizmoController::HasStaleRequest(const ViewportInteractionView &view) const noexcept {
         return request_ &&
                (request_->context.session != view.physicsContext.session || request_->context.revision != view.physicsContext.revision ||
                 request_->context.state != view.physicsContext.state || request_->selectionRevision != view.colliderSelectionRevision ||
-                request_->selection != view.selectedColliders || !view.physicsContext.canEdit || view.playState != EditorPlayState::Idle);
+                !std::ranges::equal(request_->selection, view.selectedColliders) || !view.physicsContext.canEdit ||
+                !view.sceneEditMode);
     }
 }  // namespace Horo::Editor

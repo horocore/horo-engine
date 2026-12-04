@@ -9,6 +9,13 @@ integration, and observability for Horo Engine.
 Networking is an optional engine capability. Hosts, tools, and games that do not need it
 do not construct, link, or activate concrete transport backends.
 
+`HoroEngine::NetworkTransportPolicy` owns backend selection and lifecycle
+composition against the neutral `HoroEngine::NetworkApi` contracts. Existing
+`HoroEngine::NetworkRuntime` consumers inherit the policy header and symbols
+through its public link. The `network-core` profile builds contracts and policy
+without the Scene runtime or a native transport. Its tests use the deterministic
+Null transport when they need a backend.
+
 Future Character replication/rollback must consume
 [ADR-092](../../adr/092-character-controller-determinism-and-state-composition.md)'s
 canonical typed state/codec rather than defining another authoritative Character
@@ -1066,6 +1073,12 @@ existing sessions keep their negotiated generations until bounded replacement or
 shutdown.
 
 The portable `NetworkProjectSettings` codec accepts a closed, bounded JSON object.
+It is owned by `HoroEngine::NetworkProjectPolicy` together with the address,
+protocol identity, replication declaration and transport capability contracts
+used by the settings. Project readers and migration stages can link this
+target directly. `HoroEngine::NetworkApi` re-exports it for existing consumers.
+The public include paths and wire formats remain stable.
+
 Version 2 adds a canonical optional default endpoint and a public numeric credential
 requirement ID. Version 1 documents omit those two fields; pure migration supplies
 an absent endpoint and no credential requirement before complete validation. Unknown

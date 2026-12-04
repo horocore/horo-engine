@@ -1,6 +1,9 @@
 #include "PlatformProjectSettingsOwner.h"
+#include "Horo/Assets/AssetSourcePublication.h"
 
+#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/PlatformServices/PlatformProjectSettings.h"
+#include "Horo/Foundation/Platform.h"
 
 namespace Horo::Editor::WorkspaceScreenDetail {
     namespace {

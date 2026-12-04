@@ -1,13 +1,37 @@
 #include "AddComponentMenu.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "Horo/Foundation/Paths.h"
+#include "editor/core/project_model/SceneObjectPresentation.h"
 #include "editor/screens/workspace/docking/WorkspacePathText.h"
 
 #include <type_traits>
 
 namespace Horo::Editor {
+    /** @copydoc MakeAddComponentContext */
+    AddComponentContext MakeAddComponentContext(const SceneObject &object, const PhysicsInspectorDraft &physics,
+                                                const bool physicsEditable, const bool hasProject, const bool canIssueCommand) {
+        const auto &components = object.components;
+        return {
+            .behaviors = components.behaviors,
+            .objectLocked = object.effectivelyLocked,
+            .hasCamera = components.camera.has_value(),
+            .hasLight = components.light.has_value(),
+            .hasAudioListener = components.audioListener.has_value(),
+            .hasAudioSource = components.audioSource.has_value(),
+            .hasTriggerVolume = components.triggerVolume.has_value(),
+            .hasCharacterController = components.characterController.has_value(),
+            .physicsEditable = physicsEditable,
+            .hasPhysicsBody = physics.body.has_value(),
+            .hasColliderCapacity = physics.colliders.size() < Runtime::MaximumPhysicsCollidersPerBody,
+            .hasConstraintCapacity = physics.constraints.size() < Runtime::MaximumPhysicsConstraintsPerObject,
+            .hasProject = hasProject,
+            .canIssueCommand = canIssueCommand,
+        };
+    }
+
     /** @copydoc DrawAddComponentMenu */
     std::optional<AddComponentAction> DrawAddComponentMenu(const AddComponentRegistry &registry, const AddComponentContext &state,
                                                            const EditorGuiContext &context) {

@@ -1,8 +1,11 @@
 #include "../docking/WorkspacePathText.h"
 #include "Horo/Editor/EditorWorkspaceEvents.h"
 #include "Horo/Foundation/Logging/Logger.h"
-#include "editor/document/SceneDocumentPersistence.h"
+#include "editor/core/document/SceneDocumentPersistence.h"
+#include "editor/core/document/SceneFileWatchService.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 
 #include <algorithm>
 #include <cmath>
@@ -16,12 +19,12 @@ namespace Horo::Editor {
         UpdatePrefabAutosave(elapsedSeconds, intervalMinutes);
         UpdateUiCanvasAutosave(elapsedSeconds, intervalMinutes);
         UpdateAiDocumentRecovery(elapsedSeconds, intervalMinutes);
-        const auto currentState = m_document.State();
-        const auto dirty = m_document.IsDirty();
-        if (m_requestedSceneRecovery && (!dirty || !m_requestedSceneRecovery->Matches(m_document.Revision(), currentState)))
+        const auto currentState = SceneState().document.State();
+        const auto dirty = SceneState().document.IsDirty();
+        if (m_requestedSceneRecovery && (!dirty || !m_requestedSceneRecovery->Matches(SceneState().document.Revision(), currentState)))
             m_requestedSceneRecovery.reset();
         if (intervalMinutes <= 0 || !std::isfinite(elapsedSeconds) || elapsedSeconds <= 0.0F || !dirty ||
-            m_viewModel.recoveryAvailable || m_autosaveSuppressedForDiscard) {
+            m_viewModel->recoveryAvailable || m_autosaveSuppressedForDiscard) {
             if (!dirty)
                 m_autosaveElapsedSeconds = 0.0F;
             return;
@@ -44,13 +47,9 @@ namespace Horo::Editor {
     void EditorWorkspaceController::FlushAutosave() {
         FlushPrefabAutosave();
         FlushAiDocumentRecovery();
-        if (auto graphRecovery = m_pcgDocumentsShutdown ? Result<void>::Success() : m_pcgDocuments.FlushRecovery();
-            graphRecovery.HasError() && !m_pcgAutosaveErrorPresented) {
-            m_pcgAutosaveErrorPresented = true;
-            LOG_ERROR("editor.pcg_recovery", "Graph recovery checkpoint failed: %s", graphRecovery.ErrorValue().message.c_str());
-        }
-        if (m_document.IsDirty() && !m_viewModel.recoveryAvailable && !m_autosaveSuppressedForDiscard &&
-            m_document.State() != m_lastAutosavedState)
+        FlushPCGAutosave();
+        if (SceneState().document.IsDirty() && !m_viewModel->recoveryAvailable && !m_autosaveSuppressedForDiscard &&
+            SceneState().document.State() != m_lastAutosavedState)
             WriteAutosaveRecovery();
     }
 
@@ -58,11 +57,12 @@ namespace Horo::Editor {
     void EditorWorkspaceController::WriteAutosaveRecovery() {
         if (!m_defaultScenePath.has_value() || m_mutations == nullptr || m_durableFiles == nullptr)
             return;
-        const SceneDocumentSnapshot snapshot = m_document.Snapshot();
+        const SceneDocumentSnapshot snapshot = SceneState().document.Snapshot();
         const auto approval = m_requestedSceneRecovery && m_requestedSceneRecovery->Matches(snapshot.revision, snapshot.state)
                                   ? m_requestedSceneRecovery : std::nullopt;
-        if (const Result<void> written = WriteProjectSceneRecovery(ProjectRoot(), *m_defaultScenePath, snapshot, m_document.SavedRevision(),
-                                                                   m_document.SavedState(), *m_mutations, *m_durableFiles, approval);
+        if (const Result<void> written =
+                WriteProjectSceneRecovery(ProjectRoot(), *m_defaultScenePath, snapshot, SceneState().document.SavedRevision(),
+                                          SceneState().document.SavedState(), *m_mutations, *m_durableFiles, approval);
             written.HasError()) {
             m_autosaveRetryDelaySeconds = 30.0F;
             LOG_ERROR("editor.scene_recovery", "Autosave recovery write failed: %s", written.ErrorValue().message.c_str());
@@ -78,10 +78,9 @@ namespace Horo::Editor {
     }
 
     bool EditorWorkspaceController::CommitSceneSave(const DocumentRevision revision, const DocumentStateId state,
-                                                    SceneFileFingerprint fingerprint,
-                                                    const std::optional<std::filesystem::path> &newActivePath,
-                                                    const DocumentChangeKind kind) {
-        if (const Result<void> marked = m_document.MarkSaved(revision, state); marked.HasError()) {
+                                                    SceneFileFingerprint fingerprint, const DocumentChangeKind kind,
+                                                    const std::optional<std::filesystem::path> &newActivePath) {
+        if (const Result<void> marked = SceneState().document.MarkSaved(revision, state); marked.HasError()) {
             LOG_ERROR("editor.scene_document", "Saved scene state could not be acknowledged: %s", marked.ErrorValue().message.c_str());
             return false;
         }
@@ -91,7 +90,7 @@ namespace Horo::Editor {
         m_sceneFingerprint = std::move(fingerprint);
         if (m_sceneFileWatch != nullptr)
             m_sceneFileWatch->Reset();
-        m_viewModel.sceneExternalConflict = false;
+        m_viewModel->sceneExternalConflict = false;
         m_sceneFileWatchErrorPresented = false;
         m_sceneFileWatchElapsedSeconds = 0.0F;
         if (const Result<void> recoveryDiscarded = DiscardProjectSceneRecovery(ProjectRoot(), *m_mutations, *m_durableFiles);
@@ -99,11 +98,15 @@ namespace Horo::Editor {
             LOG_WARN("editor.scene_recovery", "Saved scene but could not clean recovery state: %s",
                      recoveryDiscarded.ErrorValue().message.c_str());
         } else {
-            m_viewModel.recoveryAvailable = false;
+            m_viewModel->recoveryAvailable = false;
             m_lastAutosavedState = {};
         }
         m_autosaveSuppressedForDiscard = false;
-        m_dataBus.Publish(SceneDocumentChangedEvent{m_document.Revision(), m_document.State(), kind, m_document.IsDirty(), {}});
+        m_dataBus.Publish(SceneDocumentChangedEvent{SceneState().document.Revision(),
+                                                    SceneState().document.State(),
+                                                    kind,
+                                                    SceneState().document.IsDirty(),
+                                                    {}});
         RefreshSceneProjections();
         return true;
     }
@@ -125,7 +128,7 @@ namespace Horo::Editor {
             return;
         }
 
-        const SceneDocumentSnapshot snapshot = m_document.Snapshot();
+        const SceneDocumentSnapshot snapshot = SceneState().document.Snapshot();
         if (!m_sceneFingerprint.has_value()) {
             LOG_ERROR("editor.scene_document", "Save rejected because the canonical scene identity is unavailable.");
             return;
@@ -138,13 +141,13 @@ namespace Horo::Editor {
             return;
         }
         if (saved.Value().status == ProjectSceneSaveStatus::Conflict) {
-            m_viewModel.sceneExternalConflict = true;
+            m_viewModel->sceneExternalConflict = true;
             LOG_WARN("editor.scene_document", "Save paused because '%s' changed outside this document session.",
                      WorkspacePathText(*m_defaultScenePath).c_str());
             return;
         }
 
-        if (!CommitSceneSave(snapshot.revision, snapshot.state, saved.Value().fingerprint))
+        if (!CommitSceneSave(snapshot.revision, snapshot.state, saved.Value().fingerprint, DocumentChangeKind::SaveStateChanged))
             return;
         LOG_INFO("editor.scene_document", "Saved scene revision %llu to '%s'.", static_cast<unsigned long long>(snapshot.revision.value),
                  WorkspacePathText(*m_defaultScenePath).c_str());
@@ -204,7 +207,7 @@ namespace Horo::Editor {
         if (!copyOnly && !PrepareNavigationSceneReplacement("Save As"))
             return;
 
-        const SceneDocumentSnapshot snapshot = m_document.Snapshot();
+        const SceneDocumentSnapshot snapshot = SceneState().document.Snapshot();
         auto saved = SaveProjectSceneToPath(ProjectRoot(), *destination, snapshot, true, *m_mutations, *m_durableFiles);
         if (saved.HasError()) {
             LOG_ERROR("editor.scene_document", "%s failed for '%s': %s", copyOnly ? "Save Copy As" : "Save As",
@@ -239,7 +242,7 @@ namespace Horo::Editor {
 
         if (auto closed = ShutdownCollisionSettings(); closed.HasError())
             return;
-        if (!CommitSceneSave(snapshot.revision, snapshot.state, fingerprint, destination))
+        if (!CommitSceneSave(snapshot.revision, snapshot.state, fingerprint, DocumentChangeKind::SaveStateChanged, destination))
             return;
         LOG_INFO("editor.scene_document", "Saved scene revision %llu as '%s'; active document identity was updated.",
                  static_cast<unsigned long long>(snapshot.revision.value), WorkspacePathText(destination).c_str());

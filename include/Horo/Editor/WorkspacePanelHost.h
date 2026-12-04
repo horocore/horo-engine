@@ -1,44 +1,46 @@
 #pragma once
 
-#include "Horo/Editor/WorkspaceLayout.h"
-#include "Horo/Editor/WorkspaceLayoutPersistence.h"
+#include "Horo/Editor/WorkspaceDocumentErrors.h"
+#include "Horo/Editor/WorkspacePanelDropKind.h"
+#include "Horo/Editor/WorkspacePanelPresentation.h"
 
 #include <cstdint>
+#include <filesystem>
 #include <optional>
 #include <span>
 #include <string_view>
 #include <vector>
 
-namespace Horo::Editor {
-    namespace WorkspaceDocumentErrors {
-        extern const ErrorCodeDescriptor DirtyDocument;   /**< The document has unsaved changes and close was not confirmed. */
-        extern const ErrorCodeDescriptor DocumentUnknown; /**< The requested document instance is not open in the host. */
-    }  // namespace WorkspaceDocumentErrors
+namespace Horo {
+    class AtomicFileReplacementReceipt;
+    class DurableFileSystem;
+}
 
+namespace Horo::Editor {
     /** @brief Policy applied when a persistent workspace document is closed. */
     enum class WorkspaceDocumentClosePolicy : std::uint8_t {
         RequireClean,
         DiscardChanges,
     };
 
-    /** @brief Workspace-owned projection of one persistent document tab. */
-    struct WorkspaceDocumentTab final {
-        DocumentIdentity identity;
-        bool dirty{false}; /**< True when the owning document has unsaved authored state. */
-    };
-
     /** @brief Owns the editor workspace layout and applies validated panel mutations. */
     class WorkspacePanelHost {
     public:
-        enum class DropKind : std::uint8_t {
-            TabCenter,
-            SplitLeft,
-            SplitRight,
-            SplitTop,
-            SplitBottom,
-        };
+        /** @brief Source-compatible name for the shared panel drop intent. */
+        using DropKind = WorkspacePanelDropKind;
 
+        /** @brief Starts a standalone host with its own presentation and document registry. */
         WorkspacePanelHost();
+
+        /**
+         * @brief Composes a host with workspace-owned presentation and document identity storage.
+         * @param presentation Fresh workspace presentation updated by this host.
+         * @param registry Session registry shared with document owners.
+         * @pre Both arguments outlive the host. This host is the sole writer of the presentation.
+         */
+        WorkspacePanelHost(WorkspacePanelPresentation &presentation, DocumentIdentityRegistry &registry) noexcept;
+        WorkspacePanelHost(const WorkspacePanelHost &) = delete;
+        WorkspacePanelHost &operator=(const WorkspacePanelHost &) = delete;
 
         /**
          * @brief Attaches the workspace to a shared document identity registry.
@@ -49,11 +51,11 @@ namespace Horo::Editor {
         void AttachDocumentIdentityRegistry(DocumentIdentityRegistry &registry) noexcept;
 
         [[nodiscard]] WorkspaceLayout &Layout() noexcept {
-            return m_layout;
+            return m_presentation.m_layout;
         }
 
         [[nodiscard]] const WorkspaceLayout &Layout() const noexcept {
-            return m_layout;
+            return m_presentation.Layout();
         }
 
         /** @brief Opens a panel in an existing tab stack and activates it. */
@@ -100,17 +102,17 @@ namespace Horo::Editor {
 
         /** @brief Returns the current document tabs in workspace order. */
         [[nodiscard]] std::span<const WorkspaceDocumentTab> DocumentTabs() const noexcept {
-            return m_documentTabs;
+            return m_presentation.DocumentTabs();
         }
 
         /** @brief Transfers focus to a workspace panel without closing or changing document tabs. */
         void ClearDocumentFocus() noexcept {
-            m_activeDocument.reset();
+            m_presentation.m_activeDocument.reset();
         }
 
         /** @brief Returns the focused document instance, if a document currently owns presentation. */
         [[nodiscard]] std::optional<DocumentInstanceId> ActiveDocument() const noexcept {
-            return m_activeDocument;
+            return m_presentation.ActiveDocument();
         }
 
         /** @brief Publishes through the host's composed filesystem; inspect the receipt on failure before claiming rollback.
@@ -129,10 +131,9 @@ namespace Horo::Editor {
         [[nodiscard]] Result<std::vector<WorkspaceDocumentTab>> OpenRestoredDocumentTabs(
             std::span<const SerializedDocumentOpenKey> documents, std::string *error);
 
-        WorkspaceLayout m_layout;
+        std::optional<WorkspacePanelPresentation> m_ownedPresentation;
+        WorkspacePanelPresentation &m_presentation;
         DocumentIdentityRegistry m_ownedDocumentRegistry;
         DocumentIdentityRegistry *m_documentRegistry_{&m_ownedDocumentRegistry};
-        std::vector<WorkspaceDocumentTab> m_documentTabs;
-        std::optional<DocumentInstanceId> m_activeDocument;
     };
 }  // namespace Horo::Editor

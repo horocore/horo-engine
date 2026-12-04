@@ -1,5 +1,5 @@
 #include "Horo/Editor/EditorConfiguration.h"
-#include "editor/modals/settings/SettingsModalInternal.h"
+#include "SettingsModalInternal.h"
 #include "helpers/editor_ui/HeadlessEditorGuiFixture.h"
 #include "support/PrefabSettingsTestSupport.h"
 

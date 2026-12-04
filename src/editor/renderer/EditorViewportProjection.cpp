@@ -1,0 +1,98 @@
+#include "EditorViewportProjection.h"
+
+#include "EditorRendererErrors.h"
+
+#include <cmath>
+
+namespace Horo::Editor {
+    /** @copydoc BuildEditorViewportViewProjection */
+    Result<Math::Mat4> BuildEditorViewportViewProjection(const EditorViewportCamera &camera, const float aspect,
+                                                         const Math::ClipDepthRange depthRange) noexcept {
+        if (!camera.IsValid() || !std::isfinite(aspect) || aspect <= 0.0F) {
+            return Result<Math::Mat4>::Failure(MakeError(RendererErrors::InvalidCamera, "Viewport camera or aspect ratio is invalid."));
+        }
+        const Result<Math::Mat4> view = Math::TryLookAt(camera.position, camera.target, camera.up);
+        if (view.HasError())
+            return Result<Math::Mat4>::Failure(view.ErrorValue());
+        const Result<Math::Mat4> projection =
+            camera.projection == Runtime::CameraProjection::Perspective
+                ? Math::TryPerspective(camera.verticalFovRadians, aspect, camera.nearPlane, camera.farPlane, depthRange)
+                : Math::TryOrthographic(camera.orthographicHeight, aspect, camera.nearPlane, camera.farPlane, depthRange);
+        if (projection.HasError())
+            return Result<Math::Mat4>::Failure(projection.ErrorValue());
+        return Result<Math::Mat4>::Success(Math::Multiply(projection.Value(), view.Value()));
+    }
+
+    /** @copydoc ProjectEditorViewportPoint */
+    Result<std::optional<EditorViewportPointProjection>> ProjectEditorViewportPoint(const EditorViewportCamera &camera,
+                                                                                    const Math::Vec3 worldPoint, const float aspect,
+                                                                                    const Math::ClipDepthRange depthRange) noexcept {
+        const Result<Math::Mat4> viewProjection = BuildEditorViewportViewProjection(camera, aspect, depthRange);
+        if (viewProjection.HasError())
+            return Result<std::optional<EditorViewportPointProjection>>::Failure(viewProjection.ErrorValue());
+        if (!Math::IsFinite(worldPoint))
+            return Result<std::optional<EditorViewportPointProjection>>::Failure(
+                MakeError(RendererErrors::InvalidCoordinates, "Viewport projection point must be finite."));
+        if (const Math::Vec4 clip = Math::TransformHomogeneous(viewProjection.Value(), {worldPoint.x, worldPoint.y, worldPoint.z, 1.0F});
+            Math::IsFinite(clip) && clip.w <= Math::DefaultEpsilon) {
+            return Result<std::optional<EditorViewportPointProjection>>::Success(std::nullopt);
+        }
+        const Result<Math::Vec3> projected = Math::TryProject(viewProjection.Value(), worldPoint);
+        if (projected.HasError())
+            return Result<std::optional<EditorViewportPointProjection>>::Failure(projected.ErrorValue());
+        if (const float minimumDepth = depthRange == Math::ClipDepthRange::NegativeOneToOne ? -1.0F : 0.0F;
+            projected.Value().z < minimumDepth || projected.Value().z > 1.0F) {
+            return Result<std::optional<EditorViewportPointProjection>>::Success(std::nullopt);
+        }
+        return Result<std::optional<EditorViewportPointProjection>>::Success(EditorViewportPointProjection{
+            .viewportPosition = {projected.Value().x * 0.5F + 0.5F, 0.5F - projected.Value().y * 0.5F},
+            .ndcDepth = projected.Value().z,
+        });
+    }
+
+    /** @copydoc MapEditorViewportPointToPixels */
+    Result<Math::Vec2> MapEditorViewportPointToPixels(const EditorViewportPointProjection &projection, const Math::Vec2 origin,
+                                                      const Math::Vec2 extent) noexcept {
+        if (!Math::IsFinite(projection.viewportPosition) || !Math::IsFinite(origin) || !Math::IsFinite(extent) || extent.x <= 0.0F ||
+            extent.y <= 0.0F) {
+            return Result<Math::Vec2>::Failure(
+                MakeError(RendererErrors::InvalidCoordinates, "Viewport projection and pixel bounds must be finite and positive."));
+        }
+        const Math::Vec2 pixels{
+            origin.x + projection.viewportPosition.x * extent.x,
+            origin.y + projection.viewportPosition.y * extent.y,
+        };
+        if (!Math::IsFinite(pixels)) {
+            return Result<Math::Vec2>::Failure(
+                MakeError(RendererErrors::InvalidCoordinates, "Viewport projection does not map to representable pixel coordinates."));
+        }
+        return Result<Math::Vec2>::Success(pixels);
+    }
+
+    /** @copydoc BuildEditorViewportRay */
+    Result<Math::Ray> BuildEditorViewportRay(const EditorViewportCamera &camera, const float normalizedX, const float normalizedY,
+                                             const float aspect, const Math::ClipDepthRange depthRange) noexcept {
+        if (!std::isfinite(normalizedX) || !std::isfinite(normalizedY) || normalizedX < 0.0F || normalizedX > 1.0F || normalizedY < 0.0F ||
+            normalizedY > 1.0F) {
+            return Result<Math::Ray>::Failure(
+                MakeError(RendererErrors::InvalidCoordinates, "Viewport coordinates are outside normalized bounds."));
+        }
+        const Result<Math::Mat4> viewProjection = BuildEditorViewportViewProjection(camera, aspect, depthRange);
+        if (viewProjection.HasError())
+            return Result<Math::Ray>::Failure(viewProjection.ErrorValue());
+        const Result<Math::Mat4> inverse = Math::TryInverse(viewProjection.Value());
+        if (inverse.HasError())
+            return Result<Math::Ray>::Failure(inverse.ErrorValue());
+        const Math::Vec2 ndc{normalizedX * 2.0F - 1.0F, 1.0F - normalizedY * 2.0F};
+        const float nearDepth = depthRange == Math::ClipDepthRange::NegativeOneToOne ? -1.0F : 0.0F;
+        const Result<Math::Vec3> nearPoint = Math::TryUnproject(inverse.Value(), {ndc.x, ndc.y, nearDepth});
+        const Result<Math::Vec3> farPoint = Math::TryUnproject(inverse.Value(), {ndc.x, ndc.y, 1.0F});
+        if (nearPoint.HasError())
+            return Result<Math::Ray>::Failure(nearPoint.ErrorValue());
+        if (farPoint.HasError())
+            return Result<Math::Ray>::Failure(farPoint.ErrorValue());
+        if (camera.projection == Runtime::CameraProjection::Perspective)
+            return Math::TryMakeRay(camera.position, farPoint.Value() - camera.position, camera.nearPlane, camera.farPlane);
+        return Math::TryMakeRay(nearPoint.Value(), farPoint.Value() - nearPoint.Value(), 0.0F, camera.farPlane - camera.nearPlane);
+    }
+}  // namespace Horo::Editor

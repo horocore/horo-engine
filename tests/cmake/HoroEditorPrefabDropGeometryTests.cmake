@@ -1,0 +1,3 @@
+add_executable(HoroEditorPrefabDropGeometryTests unit/editor/EditorPrefabDropGeometryTests.cpp)
+target_link_libraries(HoroEditorPrefabDropGeometryTests PRIVATE HoroEditorPrefabDropGeometryInternal HoroRuntimeSceneDefinition)
+horo_register_catch_test(HoroEditorPrefabDropGeometryTests LABELS "unit;editor;viewport;prefab;headless;native")

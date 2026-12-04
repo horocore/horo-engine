@@ -8,6 +8,7 @@
 #include "Horo/AI/PerceptionSight.h"
 #include "Horo/Physics/PhysicsErrors.h"
 #include "Horo/Physics/PhysicsWorld.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <string_view>

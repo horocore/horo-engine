@@ -47,6 +47,12 @@ Not covered:
 
 ## Core Decisions
 
+The `animation-core` build profile shares the product's portable animation
+model, graph evaluation and source and cooked codecs. It runs clip sampling,
+blend trees, state machines and codec tests independently of Scene activation,
+the asset cook service and renderer backends. The product build covers those
+integrations with their own fixtures.
+
 - Animations are data assets. The runtime samples them; it does not author them.
 - Poses are the primary runtime currency: animation outputs a pose, IK modifies
   it, physics may override parts of it, and skinning consumes it.
@@ -70,8 +76,12 @@ Not covered:
 
 ### Identity And Component Contract
 
-`HoroEngine::AnimationApi` owns the backend-neutral ANI-001.2 contract in
-`Horo/Animation/AnimationIdentity.h` and `AnimationComponents.h`. Persistent
+`HoroEngine::AnimationSceneModel` owns the backend-neutral ANI-001.2 contract in
+`Horo/Animation/AnimationIdentity.h`, `AnimationComponents.h` and
+`AnimationErrors.h`. Consumers of component values, handle validation and
+diagnostics can link this target without graph, clip, skeleton or skinning code.
+`HoroEngine::AnimationApi` re-exports these headers and symbols for existing
+Animation and Gameplay SDK consumers. Persistent
 skeleton, clip, graph, and retarget identities wrap canonical Assets identities in
 distinct C++ types. Stable component and joint identities do not depend on names,
 entity slots, hierarchy positions, memory addresses, or load order.

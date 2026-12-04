@@ -1,0 +1,13 @@
+add_library(HoroEditorRendererAvailabilityInternal STATIC editor/project_model/RendererAvailability.cpp)
+target_compile_features(HoroEditorRendererAvailabilityInternal PUBLIC cxx_std_20)
+set(_horo_renderer_availability_headers "${CMAKE_CURRENT_BINARY_DIR}/internal/editor-renderer-availability")
+horo_forward_build_header("${CMAKE_CURRENT_LIST_DIR}/RendererAvailability.h"
+    "${_horo_renderer_availability_headers}/editor/project_model/RendererAvailability.h")
+target_include_directories(HoroEditorRendererAvailabilityInternal INTERFACE
+    "$<BUILD_INTERFACE:${_horo_renderer_availability_headers}>")
+
+add_library(HoroEditorProjectCreationController STATIC editor/project_model/ProjectCreationController.cpp)
+add_library(HoroEngine::EditorProjectCreationController ALIAS HoroEditorProjectCreationController)
+target_compile_features(HoroEditorProjectCreationController PUBLIC cxx_std_20)
+target_link_libraries(HoroEditorProjectCreationController
+    PRIVATE HoroEngine::Foundation HoroEditorRendererAvailabilityInternal)

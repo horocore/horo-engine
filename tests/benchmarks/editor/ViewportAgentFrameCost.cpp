@@ -2,10 +2,15 @@
  * @brief Opt-in CPU measurement of the editor viewport when the agent is disabled.
  */
 #include "Horo/Editor/EditorDataBus.h"
+#include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/EditorSettingsService.h"
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Foundation/DataBus.h"
+#include "Horo/Editor/WorkspacePanelContext.h"
 #include "ViewportPanelRenderSupport.h"
+#include "editor/core/project_model/SceneObjectPresentation.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/panels/viewport/ViewportPanel.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -57,7 +62,7 @@ TEST_CASE("Measure disabled viewport agent panel cost", "[.][viewport-agent-fram
     EditorWorkspaceViewModel viewModel;
     viewModel.objects.resize(4'096);
     EditorWorkspaceViewCommandData command;
-    Horo::Editor::Tests::ViewportRenderSupport::FakeViewportRenderer renderer;
+    Horo::Editor::Tests::ViewportRenderSupport::FakeViewportSurface renderer;
     ViewportPanel panel;
     PanelContext panelContext{.dataBus = editorEvents, .viewportRenderer = &renderer};
     panel.OnAttach(panelContext);

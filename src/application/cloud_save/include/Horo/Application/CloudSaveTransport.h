@@ -6,7 +6,7 @@
  */
 
 #include "Horo/Application/CloudSaveUpload.h"
-#include "Horo/Foundation/OperationStore.h"
+#include "Horo/Foundation/OperationId.h"
 #include "Horo/PlatformServices/PlatformServicesFrontend.h"
 #include "Horo/Runtime/Save/SaveCloudRevisionMetadata.h"
 

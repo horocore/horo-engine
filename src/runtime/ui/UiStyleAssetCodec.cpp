@@ -123,13 +123,12 @@ namespace Horo::Runtime::Ui {
             std::vector<UiStyleStateOverride> out;
             for (const auto &value : values) {
                 Fields(value, {"required", "forbidden", "layer", "assignments"});
-                if ((Unsigned<std::uint16_t>(value.at("required")) & ~StyleInternal::KnownVisualStateBits) != 0 ||
-                    (Unsigned<std::uint16_t>(value.at("forbidden")) & ~StyleInternal::KnownVisualStateBits) != 0 ||
-                    !StyleInternal::IsKnownLayer(static_cast<UiStateLayer>(Unsigned<std::uint8_t>(value.at("layer")))))
+                const UiVisualStateMask required{Unsigned<std::uint16_t>(value.at("required"))};
+                const UiVisualStateMask forbidden{Unsigned<std::uint16_t>(value.at("forbidden"))};
+                const auto layer = static_cast<UiStateLayer>(Unsigned<std::uint8_t>(value.at("layer")));
+                if (!required.IsValid() || !forbidden.IsValid() || !StyleInternal::IsKnownLayer(layer))
                     throw std::invalid_argument("style selector");
-                out.push_back({UiVisualStateMask{Unsigned<std::uint16_t>(value.at("required"))},
-                               UiVisualStateMask{Unsigned<std::uint16_t>(value.at("forbidden"))},
-                               static_cast<UiStateLayer>(Unsigned<std::uint8_t>(value.at("layer"))), Assignments(value.at("assignments"))});
+                out.push_back({required, forbidden, layer, Assignments(value.at("assignments"))});
             }
             return out;
         }

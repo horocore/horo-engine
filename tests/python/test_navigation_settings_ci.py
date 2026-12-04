@@ -7,6 +7,8 @@ from test_ci_workflow_grouping import ROOT, cmake_conditions_at, targets
 def test_navigation_settings_has_real_build_and_discovery_closure() -> None:
     cmake = (ROOT / "tests/CMakeLists.txt").read_text(encoding="utf-8")
     names = {
+        "HoroEditorNavigationDocumentTests",
+        "HoroNavigationProjectPolicyTests",
         "HoroNavigationProjectSettingsTests",
         "HoroNavigationProjectSettingsPublicConsumer",
     }

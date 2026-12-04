@@ -8,6 +8,7 @@
 #include "Horo/AI/AITaskScheduler.h"
 #include "Horo/AI/BlackboardInstance.h"
 #include "Horo/AI/DecisionControl.h"
+#include "Horo/AI/UtilityConsideration.h"
 
 #include <memory>
 #include <optional>
@@ -15,26 +16,6 @@
 #include <vector>
 
 namespace Horo::AI {
-    /** @brief Response applied to a normalized scalar. */
-    enum class UtilityResponseCurve : std::uint8_t {
-        Linear,
-        Power,
-        Logistic,
-        Step,
-        Count,
-    };
-
-    /** @brief One typed scalar key and its fixed-range utility policy. */
-    struct UtilityConsideration final {
-        BlackboardKeyId key;
-        double minimum{};
-        double maximum{1};
-        double weight{1};
-        UtilityResponseCurve curve{UtilityResponseCurve::Linear};
-        double parameter{1}; /**< Exponent, logistic slope, or normalized step threshold. */
-        bool invert{};
-    };
-
     /** @brief One stable action and the bounded considerations that contribute to its priority. */
     struct UtilityOption final {
         DecisionNodeId id;

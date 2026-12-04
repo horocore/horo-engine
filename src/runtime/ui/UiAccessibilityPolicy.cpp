@@ -58,18 +58,6 @@ namespace Horo::Runtime::Ui::AccessibilityInternal {
         return false;
     }
 
-    bool IsKnownValueKind(const UiAccessibilityValueKind kind) noexcept {
-        switch (kind) {
-            case UiAccessibilityValueKind::None:
-            case UiAccessibilityValueKind::Boolean:
-            case UiAccessibilityValueKind::Integer:
-            case UiAccessibilityValueKind::Number:
-            case UiAccessibilityValueKind::Text:
-                return true;
-        }
-        return false;
-    }
-
     bool IsKnownSelectionMode(const UiAccessibilitySelectionMode mode) noexcept {
         return mode == UiAccessibilitySelectionMode::None || mode == UiAccessibilitySelectionMode::Single ||
                mode == UiAccessibilitySelectionMode::Multiple;

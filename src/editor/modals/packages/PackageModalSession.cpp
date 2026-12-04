@@ -11,7 +11,7 @@ namespace Horo::Editor {
     }  // namespace
 
     /** @copydoc PackageModalSession::PackageModalSession */
-    PackageModalSession::PackageModalSession(std::shared_ptr<Application::PackageApplication> application)
+    PackageModalSession::PackageModalSession(std::shared_ptr<Application::IPackageOperationAccess> application)
         : application_(std::move(application)) {}
 
     /** @copydoc PackageModalSession::Validate */

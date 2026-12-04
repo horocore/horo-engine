@@ -1,9 +1,11 @@
 #include "Horo/Assets/AssetProvider.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Foundation/JobSystem.h"
 #include "Horo/Network/NetworkAuthoredScenePage.h"
 #include "Horo/Network/NetworkErrors.h"
 #include "Horo/Network/NetworkMetrics.h"
 #include "Horo/Network/ReplicationWorldLifecycle.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "NetworkTestUtils.h"
 
 #include <array>

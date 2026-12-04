@@ -1,4 +1,5 @@
 #include "ShaderHotReloadInternal.h"
+#include "Horo/Foundation/OperationStore.h"
 
 namespace Horo::Application {
     namespace {

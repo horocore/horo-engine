@@ -4,6 +4,7 @@
 
 #include "Horo/Application/PlatformServicesProjectSources.h"
 #include "Horo/Application/ProjectSurfaceSettings.h"
+#include "Horo/Editor/ProjectSessionIdentity.h"
 #include "Horo/Foundation/Result.h"
 
 #include <cstdint>
@@ -17,12 +18,6 @@ namespace Horo::Editor {
     struct ProjectOpenOperationId {
         std::uint64_t value{};
         [[nodiscard]] bool operator==(const ProjectOpenOperationId &) const noexcept = default;
-    };
-
-    /** @brief Generation-safe identity of one unpublished project session candidate. */
-    struct ProjectSessionCandidateId {
-        std::uint64_t value{};
-        [[nodiscard]] bool operator==(const ProjectSessionCandidateId &) const noexcept = default;
     };
 
     /** @brief Immutable project data verified before an editor workspace may be constructed.

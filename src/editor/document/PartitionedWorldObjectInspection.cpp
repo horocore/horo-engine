@@ -1,4 +1,5 @@
 #include "Horo/Editor/PartitionedWorldWorkspace.h"
+#include "Horo/Scene/SceneSourceModel.h"
 
 #include <algorithm>
 #include <memory>

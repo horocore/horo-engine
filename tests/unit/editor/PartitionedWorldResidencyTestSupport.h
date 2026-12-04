@@ -1,5 +1,6 @@
 #pragma once
 #include "Horo/Editor/PartitionedWorldWorkspace.h"
+#include "Horo/Scene/SceneSourceModel.h"
 
 #include <array>
 #include <catch2/catch_test_macros.hpp>

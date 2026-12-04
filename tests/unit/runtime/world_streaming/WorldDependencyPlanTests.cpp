@@ -1,4 +1,5 @@
 #include "Horo/WorldStreaming/WorldDependencyPlan.h"
+#include "Horo/WorldStreaming/WorldPartitionDescriptor.h"
 #include "Horo/WorldStreaming/WorldStreamingErrors.h"
 #include "WorldStreamingTestUtils.h"
 

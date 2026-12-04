@@ -5,10 +5,16 @@
  */
 
 #include "Horo/AI/AITaskContinuation.h"
-#include "Horo/Foundation/JobSystem.h"
+#include "Horo/Foundation/CancellationToken.h"
+#include "Horo/Foundation/Result.h"
 
-#include <utility>
+#include <cstddef>
+#include <memory>
 #include <vector>
+
+namespace Horo {
+    class JobSystem;
+}
 
 namespace Horo::AI {
     /** @brief Detached task work; implementations own immutable inputs and hold no mutable Scene capabilities. */

@@ -3,13 +3,12 @@
 #include "Horo/Runtime/Ui/UiAnimationOwner.h"
 #include "Horo/Runtime/Ui/UiErrors.h"
 #include "UiCpuWorkProbe.h"
+#include "UiPaintSnapshotStorage.h"
 #include "UiRenderPaintValidation.h"
 
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <cmath>
-#include <exception>
 #include <limits>
 #include <new>
 #include <utility>
@@ -58,17 +57,6 @@ namespace Horo::Runtime::Ui {
                 return std::isfinite(value) && value >= 0.0F && value <= 1.0F;
             }) && uv[0] <= uv[2] &&
                    uv[1] <= uv[3];
-        }
-
-        bool ValidPaintLimits(const UiRenderSnapshotLimits &limits) noexcept {
-            return limits.commands <= MaximumUiRenderCommands && limits.textRuns <= MaximumUiRenderTextRuns &&
-                   limits.glyphs <= MaximumUiRenderGlyphs && limits.resources <= MaximumUiRenderResources &&
-                   limits.groups <= MaximumUiRenderOpacityGroups;
-        }
-
-        bool ValidProjectionLimits(const UiRenderSnapshotLimits &limits) noexcept {
-            return limits.clips <= MaximumUiRenderClips && limits.masks <= MaximumUiRenderMasks && limits.transforms > 0 &&
-                   limits.transforms <= MaximumUiRenderTransforms;
         }
 
         Result<void> ValidateTreeDescriptor(const UiElementTree &tree, const UiRenderSnapshotDescriptor &descriptor) {
@@ -228,101 +216,38 @@ namespace Horo::Runtime::Ui {
                                     projection.transforms, projection.resources);
         }
 
-        template <typename Value> void CopyInto(std::vector<Value> &destination, const std::span<const Value> source) {
-            destination.resize(source.size());
-            std::ranges::copy(source, destination.begin());
-        }
     }  // namespace
-
-    /** @copydoc UiLinearColor::IsValid */
-    bool UiLinearColor::IsValid() const noexcept {
-        return UnitInterval(red) && UnitInterval(green) && UnitInterval(blue) && UnitInterval(alpha);
-    }
-
-    /** @copydoc UiRenderSnapshotLimits::IsValid */
-    bool UiRenderSnapshotLimits::IsValid() const noexcept {
-        return ValidPaintLimits(*this) && ValidProjectionLimits(*this);
-    }
 
     /** @copydoc UiRenderExtractorDescriptor::IsValid */
     bool UiRenderExtractorDescriptor::IsValid() const noexcept {
         return view.IsValid() && limits.IsValid() && concurrentSnapshots > 0 && concurrentSnapshots <= MaximumUiRenderSnapshotsInFlight;
     }
 
-    /** @brief One preallocated frame-owned slot guarded by an explicit immutable lease count. */
-    struct UiRenderSnapshot::Storage final {
-        /** @brief Releases an acquired slot unless publication commits it to a snapshot. */
-        class PublishLease final {
-        public:
-            explicit PublishLease(Storage &storage) noexcept : storage_(&storage) {}
-
-            PublishLease(const PublishLease &) = delete;
-            PublishLease &operator=(const PublishLease &) = delete;
-
-            ~PublishLease() {
-                if (storage_)
-                    storage_->leases.store(0);
-            }
-
-            void Commit() noexcept {
-                storage_ = nullptr;
-            }
-
-        private:
-            Storage *storage_;
-        };
-
-        mutable std::atomic<std::uint64_t> leases{};
-        UiRenderSnapshotDescriptor descriptor;
-        bool preparationOnly{};
-        mutable UiAnimationFrameLease sourceFrame;
-        std::vector<UiDrawCommand> commands;
-        std::vector<UiTextRun> textRuns;
-        std::vector<UiPositionedGlyph> glyphs;
-        std::vector<UiClip> clips;
-        std::vector<UiMask> masks;
-        std::vector<UiOpacityGroup> groups;
-        std::vector<UiLogicalTransform> transforms;
-        std::vector<UiRenderResourceReference> resources;
-
-        explicit Storage(const UiRenderSnapshotLimits &limits) {
-            commands.reserve(limits.commands);
-            textRuns.reserve(limits.textRuns);
-            glyphs.reserve(limits.glyphs);
-            clips.reserve(limits.clips);
-            masks.reserve(limits.masks);
-            groups.reserve(limits.groups);
-            transforms.reserve(limits.transforms);
-            resources.reserve(limits.resources);
-        }
-
-        /** @brief Copies a validated projection without exceeding the capacities reserved during extractor creation. */
-        void Publish(const UiRenderSnapshotDescriptor &sourceDescriptor, const UiRenderProjection &projection) {
-            descriptor = sourceDescriptor;
-            CopyInto(commands, projection.commands);
-            CopyInto(textRuns, projection.textRuns);
-            CopyInto(glyphs, projection.glyphs);
-            CopyInto(clips, projection.clips);
-            CopyInto(masks, projection.masks);
-            CopyInto(groups, projection.groups);
-            CopyInto(transforms, projection.transforms);
-            CopyInto(resources, projection.resources);
-        }
-    };
-
     /** @brief Preallocated snapshot slots and owner-thread admission state for one exact view. */
     struct UiRenderExtractor::Storage final {
+        /** @brief Producer-owned source pin tied to an otherwise independent paint slot. */
+        struct Slot final : UiRenderSnapshot::Storage {
+            mutable UiAnimationFrameLease sourceFrame;
+
+            explicit Slot(const UiRenderSnapshotLimits &limits) : UiRenderSnapshot::Storage(limits, &ReleaseFrame) {}
+
+            /** @brief Clears this slot's source pin before the paint lease makes it reusable. */
+            static void ReleaseFrame(const UiRenderSnapshot::Storage &storage) noexcept {
+                static_cast<const Slot &>(storage).sourceFrame = {};
+            }
+        };
+
         UiRenderExtractorDescriptor descriptor;
         UiCpuWorkStatistics cpuWork{descriptor.measureCpuWork};
         UiRenderExtractorState lifecycle{UiRenderExtractorState::Active};
-        std::vector<std::shared_ptr<UiRenderSnapshot::Storage>> slots;
+        std::vector<std::shared_ptr<Slot>> slots;
         std::size_t nextSlot{};
         UiRenderSnapshotRevision lastRevision;
 
         explicit Storage(const UiRenderExtractorDescriptor &source) : descriptor(source) {
             slots.reserve(source.concurrentSnapshots);
             for (std::uint32_t index = 0; index < source.concurrentSnapshots; ++index)
-                slots.push_back(std::make_shared<UiRenderSnapshot::Storage>(source.limits));
+                slots.push_back(std::make_shared<Slot>(source.limits));
         }
 
         /** @brief Validates one transaction against the exact tree, view, revision lineage, and reserved bounds. */
@@ -341,7 +266,7 @@ namespace Horo::Runtime::Ui {
         }
 
         /** @brief Acquires one free slot in deterministic round-robin order. */
-        std::shared_ptr<UiRenderSnapshot::Storage> TryAcquire() noexcept {
+        std::shared_ptr<Slot> TryAcquire() noexcept {
             for (std::size_t offset = 0; offset < slots.size(); ++offset) {
                 const auto index = (nextSlot + offset) % slots.size();
                 std::uint64_t expected{};
@@ -360,128 +285,6 @@ namespace Horo::Runtime::Ui {
             });
         }
     };
-
-    /** @copydoc UiRenderSnapshot::UiRenderSnapshot(std::shared_ptr<const Storage>) */
-    UiRenderSnapshot::UiRenderSnapshot(std::shared_ptr<const Storage> storage) noexcept : storage_(std::move(storage)) {}
-
-    /** @copydoc UiRenderSnapshot::~UiRenderSnapshot */
-    UiRenderSnapshot::~UiRenderSnapshot() {
-        Release();
-    }
-
-    /** @copydoc UiRenderSnapshot::UiRenderSnapshot(const UiRenderSnapshot&) */
-    UiRenderSnapshot::UiRenderSnapshot(const UiRenderSnapshot &other) noexcept : storage_(other.storage_) {
-        Retain();
-    }
-
-    /** @copydoc UiRenderSnapshot::operator=(const UiRenderSnapshot&) */
-    UiRenderSnapshot &UiRenderSnapshot::operator=(const UiRenderSnapshot &other) noexcept {
-        if (this != &other) {
-            UiRenderSnapshot replacement{other};
-            *this = std::move(replacement);
-        }
-        return *this;
-    }
-
-    /** @copydoc UiRenderSnapshot::UiRenderSnapshot(UiRenderSnapshot&&) */
-    UiRenderSnapshot::UiRenderSnapshot(UiRenderSnapshot &&other) noexcept : storage_(std::move(other.storage_)) {}
-
-    /** @copydoc UiRenderSnapshot::operator=(UiRenderSnapshot&&) */
-    UiRenderSnapshot &UiRenderSnapshot::operator=(UiRenderSnapshot &&other) noexcept {
-        if (this != &other) {
-            Release();
-            storage_ = std::move(other.storage_);
-        }
-        return *this;
-    }
-
-    /** @copydoc UiRenderSnapshot::Retain */
-    void UiRenderSnapshot::Retain() const noexcept {
-        if (!storage_)
-            return;
-        auto current = storage_->leases.load();
-        while (current > 0 && current < std::numeric_limits<std::uint64_t>::max() - 1) {
-            if (storage_->leases.compare_exchange_weak(current, current + 1))
-                return;
-        }
-        std::terminate();
-    }
-
-    /** @copydoc UiRenderSnapshot::Release */
-    void UiRenderSnapshot::Release() noexcept {
-        if (!storage_)
-            return;
-        auto current = storage_->leases.load(std::memory_order_seq_cst);
-        bool released = false;
-        while (!released) {
-            if (current == 1) {
-                // Reserve the slot until its final source pin is gone; publishing zero first permits concurrent reuse.
-                if (!storage_->leases.compare_exchange_weak(current, std::numeric_limits<std::uint64_t>::max(), std::memory_order_seq_cst))
-                    continue;
-                storage_->sourceFrame = {};
-                storage_->leases.store(0, std::memory_order_seq_cst);
-                released = true;
-            } else {
-                released = storage_->leases.compare_exchange_weak(current, current - 1, std::memory_order_seq_cst);
-            }
-        }
-        storage_.reset();
-    }
-
-    /** @copydoc UiRenderSnapshot::Descriptor */
-    const UiRenderSnapshotDescriptor &UiRenderSnapshot::Descriptor() const noexcept {
-        return storage_->descriptor;
-    }
-
-    /** @copydoc UiRenderSnapshot::IsValid */
-    bool UiRenderSnapshot::IsValid() const noexcept {
-        return static_cast<bool>(storage_);
-    }
-
-    /** @copydoc UiRenderSnapshot::IsPreparationOnly */
-    bool UiRenderSnapshot::IsPreparationOnly() const noexcept {
-        return storage_ && storage_->preparationOnly;
-    }
-
-    /** @copydoc UiRenderSnapshot::Commands */
-    std::span<const UiDrawCommand> UiRenderSnapshot::Commands() const noexcept {
-        return storage_->commands;
-    }
-
-    /** @copydoc UiRenderSnapshot::TextRuns */
-    std::span<const UiTextRun> UiRenderSnapshot::TextRuns() const noexcept {
-        return storage_->textRuns;
-    }
-
-    /** @copydoc UiRenderSnapshot::Glyphs */
-    std::span<const UiPositionedGlyph> UiRenderSnapshot::Glyphs() const noexcept {
-        return storage_->glyphs;
-    }
-
-    /** @copydoc UiRenderSnapshot::Clips */
-    std::span<const UiClip> UiRenderSnapshot::Clips() const noexcept {
-        return storage_->clips;
-    }
-
-    /** @copydoc UiRenderSnapshot::Masks */
-    std::span<const UiMask> UiRenderSnapshot::Masks() const noexcept {
-        return storage_->masks;
-    }
-
-    /** @copydoc UiRenderSnapshot::Groups */
-    std::span<const UiOpacityGroup> UiRenderSnapshot::Groups() const noexcept {
-        return storage_->groups;
-    }
-
-    /** @copydoc UiRenderSnapshot::Transforms */
-    std::span<const UiLogicalTransform> UiRenderSnapshot::Transforms() const noexcept {
-        return storage_->transforms;
-    }
-
-    /** @copydoc UiRenderSnapshot::Resources */
-    std::span<const UiRenderResourceReference> UiRenderSnapshot::Resources() const noexcept {
-        return storage_->resources;
-    }
 
     /** @copydoc UiRenderExtractor::Create */
     Result<UiRenderExtractor> UiRenderExtractor::Create(const UiRenderExtractorDescriptor &descriptor) {
@@ -510,9 +313,10 @@ namespace Horo::Runtime::Ui {
     /** @copydoc UiRenderExtractor::operator=(UiRenderExtractor&&) */
     UiRenderExtractor &UiRenderExtractor::operator=(UiRenderExtractor &&) noexcept = default;
 
-    /** @copydoc UiRenderExtractor::Extract */
-    Result<UiRenderSnapshot> UiRenderExtractor::Extract(const UiElementTree &tree, const UiRenderSnapshotDescriptor &descriptor,
-                                                        const UiRenderProjection &projection) {
+    /** @copydoc UiRenderExtractor::PublishSnapshot */
+    Result<UiRenderSnapshot> UiRenderExtractor::PublishSnapshot(const UiElementTree &tree, const UiRenderSnapshotDescriptor &descriptor,
+                                                                 const UiRenderProjection &projection, const Purpose purpose,
+                                                                 const UiAnimationFrameLease *sourceFrame) {
         if (!storage_)
             return Failure<UiRenderSnapshot>(UiErrors::RenderSnapshotLifecycleUnavailable);
         UiCpuWorkProbe work{storage_->cpuWork};
@@ -526,14 +330,22 @@ namespace Horo::Runtime::Ui {
         UiRenderSnapshot::Storage::PublishLease publishLease{*slot};
         try {
             slot->Publish(descriptor, projection);
-            slot->preparationOnly = false;
         } catch (const std::bad_alloc &) {
             return Failure<UiRenderSnapshot>(UiErrors::CapacityExceeded);
         }
+        slot->preparationOnly = purpose == Purpose::Preparation;
+        if (sourceFrame)
+            slot->sourceFrame = *sourceFrame;
         publishLease.Commit();
         storage_->lastRevision = descriptor.snapshotRevision;
         work.Succeed();
         return Result<UiRenderSnapshot>::Success(UiRenderSnapshot{std::move(slot)});
+    }
+
+    /** @copydoc UiRenderExtractor::Extract */
+    Result<UiRenderSnapshot> UiRenderExtractor::Extract(const UiElementTree &tree, const UiRenderSnapshotDescriptor &descriptor,
+                                                        const UiRenderProjection &projection) {
+        return PublishSnapshot(tree, descriptor, projection, Purpose::Presentation);
     }
 
     /** @copydoc UiRenderExtractor::Extract */
@@ -546,29 +358,13 @@ namespace Horo::Runtime::Ui {
             layout.document != descriptor.document || layout.sources.document != descriptor.documentRevision ||
             layout.sources.tree != descriptor.treeRevision || layout.interaction != descriptor.interactionRevision)
             return Failure<UiRenderSnapshot>(UiErrors::RevisionStale);
-        auto extracted = Extract(tree, descriptor, projection);
-        if (extracted.HasValue()) {
-            // The only issued snapshot has not escaped. Installing this noexcept pin cannot introduce a partial publication.
-            const auto slot = std::ranges::find_if(storage_->slots, [&](const auto &entry) {
-                return entry.get() == extracted.Value().storage_.get();
-            });
-            (*slot)->sourceFrame = frame;
-        }
-        return extracted;
+        return PublishSnapshot(tree, descriptor, projection, Purpose::Presentation, &frame);
     }
 
     /** @copydoc UiRenderExtractor::ExtractPrototype */
     Result<UiRenderSnapshot> UiRenderExtractor::ExtractPrototype(const UiElementTree &tree, const UiRenderSnapshotDescriptor &descriptor,
                                                                  const UiRenderProjection &projection) {
-        auto extracted = Extract(tree, descriptor, projection);
-        if (extracted.HasValue()) {
-            // Extract still owns the only issued lease; mark its slot before it can escape to any consumer.
-            const auto slot = std::ranges::find_if(storage_->slots, [&](const auto &entry) {
-                return entry.get() == extracted.Value().storage_.get();
-            });
-            (*slot)->preparationOnly = true;
-        }
-        return extracted;
+        return PublishSnapshot(tree, descriptor, projection, Purpose::Preparation);
     }
 
     /** @copydoc UiRenderExtractor::Close */

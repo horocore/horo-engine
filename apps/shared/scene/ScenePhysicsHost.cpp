@@ -3,6 +3,7 @@
 #include "Horo/Foundation/JobSystem.h"
 #include "Horo/Physics/CharacterErrors.h"
 #include "Horo/Physics/PhysicsErrors.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "Horo/Runtime/Scene/SceneAnimationRuntime.h"
 
 #include <algorithm>

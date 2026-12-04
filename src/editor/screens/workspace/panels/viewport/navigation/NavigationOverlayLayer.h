@@ -2,13 +2,29 @@
 /** @file NavigationOverlayLayer.h
  * @brief Presentation-only navigation controls and bounded neutral geometry drawing.
  */
-#include "Horo/Editor/EditorGuiContext.h"
-#include "Horo/Editor/NavigationViewportSnapshot.h"
-#include "editor/project_model/EditorViewportCamera.h"
+#include "Horo/Editor/NavigationOverlayFilter.h"
+#include "Horo/Math/SceneMath.h"
 
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
 #include <imgui.h>
+#include <memory>
+#include <string>
+#include <vector>
 
 namespace Horo::Editor {
+    struct EditorViewportCamera;
+    class ILocalizationService;
+    struct NavigationOverlayScene;
+    struct NavigationViewportAccess;
+    class NavigationViewportSnapshot;
+
+    namespace Theme {
+        struct Fonts;
+    }
+
     /** @brief Fixed-size projected polygon or segment after clipping; no per-frame allocation. */
     struct ProjectedNavigationOverlay final {
         std::array<Math::Vec2, 12> points{};
@@ -32,7 +48,8 @@ namespace Horo::Editor {
         ImVec2 origin;
         ImVec2 size;
         Math::ClipDepthRange depthRange;
-        const EditorGuiContext &gui;
+        const Theme::Fonts &fonts;
+        const ILocalizationService &localization;
         bool dirty{};
     };
 
@@ -67,16 +84,17 @@ namespace Horo::Editor {
 
         /** @brief Caches bounded identity choices only when immutable Scene evidence changes. @param scene Exact Scene. */
         void Choices(const NavigationOverlayScene &scene);
-        /** @brief Draws shared localized filter controls. @param context Current presentation tokens. */
-        void Controls(const EditorGuiContext &context);
+        /** @brief Draws shared localized filter controls. @param fonts Viewport fonts. @param localization Current localization. */
+        void Controls(const Theme::Fonts &fonts, const ILocalizationService &localization);
         /** @brief Applies the selected stable identity to its typed presentation filter.
          * @param field Identity field index in the bounded profile/area/surface choice arrays.
          */
         void ApplyIdentityFilter(std::size_t field);
         /** @brief Renders one localized identity choice and commits only its presentation filter.
-         * @param context Current GUI services. @param field Bounded identity field index. @param key Localized field key.
+         * @param fonts Viewport fonts. @param localization Current localization.
+         * @param field Bounded identity field index. @param key Localized field key.
          */
-        void IdentityControl(const EditorGuiContext &context, std::size_t field, const char *key);
+        void IdentityControl(const Theme::Fonts &fonts, const ILocalizationService &localization, std::size_t field, const char *key);
         /** @brief Draws localized geometry-interest choices without retaining snapshot leases.
          * @param access Explicit owner capability. @param snapshot Current independent geometry.
          * @param scene Matched Scene or absence. @param frame Current immutable presentation inputs.

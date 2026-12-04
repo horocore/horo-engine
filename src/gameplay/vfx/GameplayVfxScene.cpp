@@ -1,6 +1,7 @@
 #include "Horo/Gameplay/GameplayVfxScene.h"
 
 #include "GameplayVfxHostAccess.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 
 #include <new>
 #include <thread>
@@ -285,13 +286,15 @@ namespace Horo::Gameplay {
         if (scope.HasError())
             return Result<void>::Failure(scope.ErrorValue());
         const auto recipes = state_->Recipes();
-        auto world = Vfx::VfxWorld::PrepareSpawns(scope.Value(), recipes, state_->config.spawn, state_->config.extraction);
-        if (world.HasError())
-            return Result<void>::Failure(world.ErrorValue());
-        if (auto attached = scene.AttachVfxWorld(std::move(world).Value(), state_->config.origin, state_->config.originRevision);
+        auto prepared = Vfx::VfxWorld::PrepareSpawns(scope.Value(), recipes, state_->config.spawn, state_->config.extraction);
+        if (prepared.HasError())
+            return Result<void>::Failure(prepared.ErrorValue());
+        auto world = std::move(prepared).Value();
+        auto *const worldAccess = world.get();
+        if (auto attached = scene.AttachVfxWorld(std::move(world), state_->config.origin, state_->config.originRevision);
             attached.HasError())
             return attached;
-        state_->pending = {scene.View(), scene.VfxWorld()};
+        state_->pending = {scene.View(), worldAccess};
         return Result<void>::Success();
     }
 

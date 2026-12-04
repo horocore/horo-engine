@@ -1,9 +1,12 @@
 #pragma once
 
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
-#include "editor/screens/workspace/ai/decisions/panels/DecisionTaskPalette.h"
+#include "../AssetBrowserCommand.h"
+#include "AssetBrowserBrowseState.h"
+#include "Horo/AI/EnvironmentQuerySchema.h"
+#include "editor/screens/workspace/ai/decisions/panels/DecisionTaskPaletteTypes.h"
 
 #include <array>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -48,11 +51,7 @@ namespace Horo::Editor {
     /** @brief Cross-frame presentation state for one Content Browser panel. */
     struct AssetBrowserInteractionState {
         std::optional<ContentBrowserEntry> popupEntry;
-        std::string selectedAbsolutePath;
-        std::array<char, 160> search{};
-        std::string assetTypeFilter;
-        ContentBrowserSortField sortField{ContentBrowserSortField::Name};
-        ContentBrowserSortDirection sortDirection{ContentBrowserSortDirection::Ascending};
+        AssetBrowserBrowseState browse;
         AssetBrowserViewMode viewMode{AssetBrowserViewMode::Grid};
         std::array<char, 256> renameBuffer{};
         std::array<char, 256> createFolderBuffer{};
@@ -71,7 +70,6 @@ namespace Horo::Editor {
         float utilityMinimum{};
         float utilityMaximum{1};
         bool openCreateTaskDecision{};
-        bool scrollToSelection{};
     };
 
     /**
@@ -87,16 +85,6 @@ namespace Horo::Editor {
 
         /** @brief Returns the current presentation state. */
         [[nodiscard]] const AssetBrowserInteractionState &State() const noexcept;
-
-        /** @brief Projects filtered and sorted entry indices. */
-        [[nodiscard]] std::vector<std::size_t> ProjectEntries(const ContentBrowserDirectory &directory) const;
-
-        /** @brief Selects one absolute entry path. */
-        void Select(std::string_view absolutePath);
-        /** @brief Clears search/type filters, selects the path and requests one scroll when it is drawn. */
-        void RevealSelection(std::string_view absolutePath);
-        /** @brief Consumes the pending scroll only for the exact selected card. */
-        [[nodiscard]] bool ConsumeReveal(std::string_view absolutePath) noexcept;
 
         /** @brief Prepares the rename workflow for an entry. */
         void OpenRename(const ContentBrowserEntry &entry);
@@ -114,16 +102,16 @@ namespace Horo::Editor {
         void OpenCreateTaskDecision(std::string_view directory, AI::DecisionPlanKind family, std::uint64_t catalogRevision);
         /** @brief Checks the explicit native task, schema and Utility score input. */
         [[nodiscard]] static bool CanConfirmTaskDecision(const TaskDecisionCreationRequest &draft) noexcept;
-        /** @brief Reduces a valid task-based Decision draft to a normal Project command. */
-        [[nodiscard]] static std::optional<EditorWorkspaceViewCommandData> ConfirmTaskDecision(const TaskDecisionCreationRequest &draft);
+        /** @brief Returns a typed creation request for a valid task-based Decision draft. */
+        [[nodiscard]] static std::optional<TaskDecisionCreationRequest> ConfirmTaskDecision(const TaskDecisionCreationRequest &draft);
 
         /** @brief Captures the selected folder for the initial State Machine modal. */
         void OpenCreateStateMachine(std::string_view directory);
 
         /** @brief Checks that a registered schema and terminal outcome are explicitly selected. */
         [[nodiscard]] static bool CanConfirmStateMachine(const StateMachineCreationRequest &draft) noexcept;
-        /** @brief Reduces a complete State Machine request to the normal Project command. */
-        [[nodiscard]] static std::optional<EditorWorkspaceViewCommandData> ConfirmStateMachine(const StateMachineCreationRequest &draft);
+        /** @brief Returns the confirmed initial State Machine request. */
+        [[nodiscard]] static std::optional<StateMachineCreationRequest> ConfirmStateMachine(const StateMachineCreationRequest &draft);
 
         /** @brief Captures the selected Assets directory for the first schema modal. */
         void OpenCreateBlackboard(std::string_view directory);
@@ -131,8 +119,8 @@ namespace Horo::Editor {
         /** @brief Checks that required values and initial display labels are authored. */
         [[nodiscard]] static bool CanConfirmCreateBlackboard(const BlackboardCreationDraft &draft) noexcept;
 
-        /** @brief Reduces a complete Blackboard draft to the normal project command. */
-        [[nodiscard]] static std::optional<EditorWorkspaceViewCommandData> ConfirmCreateBlackboard(const BlackboardCreationDraft &draft);
+        /** @brief Returns a creation request for a complete Blackboard draft. */
+        [[nodiscard]] static std::optional<BlackboardCreationRequest> ConfirmCreateBlackboard(const BlackboardCreationDraft &draft);
 
         /** @brief Captures the active asset folder for the independent query creation modal. */
         void OpenCreateQuery(std::string_view directory);
@@ -140,59 +128,47 @@ namespace Horo::Editor {
         /** @brief Checks signed draft input and native lattice bounds without allocating. */
         [[nodiscard]] static bool CanConfirmCreateQuery(const EnvironmentQueryCreationDraft &draft) noexcept;
 
-        /** @brief Creates a typed workspace confirmation only for representable, bounded authoring inputs. */
-        [[nodiscard]] static std::optional<EditorWorkspaceViewCommandData> ConfirmCreateQuery(const EnvironmentQueryCreationDraft &draft);
+        /** @brief Returns a creation request for representable, bounded query inputs. */
+        [[nodiscard]] static std::optional<EnvironmentQueryCreationRequest> ConfirmCreateQuery(const EnvironmentQueryCreationDraft &draft);
 
         /** @brief Creates an absolute directory-navigation command. */
-        [[nodiscard]] static EditorWorkspaceViewCommandData Navigate(std::string_view absolutePath);
-
-        /** @brief Creates a history/back/up navigation command. */
-        [[nodiscard]] static EditorWorkspaceViewCommandData Navigate(EditorWorkspaceViewCommand navigationCommand);
-
-        /** @brief Creates a refresh command. */
-        [[nodiscard]] static EditorWorkspaceViewCommandData Refresh();
+        [[nodiscard]] static AssetBrowserCommand Navigate(std::string_view absolutePath);
 
         /** @brief Creates a validated rename command. */
-        [[nodiscard]] static EditorWorkspaceViewCommandData Rename(std::string_view absolutePath, std::string_view name);
+        [[nodiscard]] static AssetBrowserCommand Rename(std::string_view absolutePath, std::string_view name);
 
         /** @brief Creates a delete command. */
-        [[nodiscard]] static EditorWorkspaceViewCommandData Delete(std::string_view absolutePath);
+        [[nodiscard]] static AssetBrowserCommand Delete(std::string_view absolutePath);
 
         /** @brief Creates a create-folder command. */
-        [[nodiscard]] static EditorWorkspaceViewCommandData CreateFolder(std::string_view absoluteDirectory, std::string_view name);
+        [[nodiscard]] static AssetBrowserCommand CreateFolder(std::string_view absoluteDirectory, std::string_view name);
 
         /** @brief Creates an asset duplicate command. */
-        [[nodiscard]] static EditorWorkspaceViewCommandData Duplicate(std::string_view absolutePath);
+        [[nodiscard]] static AssetBrowserCommand Duplicate(std::string_view absolutePath);
 
         /** @brief Creates an asset copy command. */
-        [[nodiscard]] static EditorWorkspaceViewCommandData Copy(std::string_view absolutePath);
+        [[nodiscard]] static AssetBrowserCommand Copy(std::string_view absolutePath);
 
         /** @brief Creates an asset cut command. */
-        [[nodiscard]] static EditorWorkspaceViewCommandData Cut(std::string_view absolutePath);
+        [[nodiscard]] static AssetBrowserCommand Cut(std::string_view absolutePath);
 
         /** @brief Creates an asset paste command. */
-        [[nodiscard]] static EditorWorkspaceViewCommandData Paste(std::string_view absoluteDirectory);
-
-        /** @brief Creates a clipboard-cancellation command. */
-        [[nodiscard]] static EditorWorkspaceViewCommandData CancelClipboard();
+        [[nodiscard]] static AssetBrowserCommand Paste(std::string_view absoluteDirectory);
 
         /** @brief Creates an absolute drag/drop transfer command. */
-        [[nodiscard]] static EditorWorkspaceViewCommandData Transfer(std::string_view absoluteSource,
-                                                                     std::string_view absoluteDestinationDirectory,
-                                                                     ContentBrowserTransferMode mode);
+        [[nodiscard]] static AssetBrowserCommand Transfer(std::string_view absoluteSource, std::string_view absoluteDestinationDirectory,
+                                                          ContentBrowserTransferMode mode);
 
         /** @brief Creates an asset reimport command. */
-        [[nodiscard]] static EditorWorkspaceViewCommandData Reimport(std::string_view absolutePath);
+        [[nodiscard]] static AssetBrowserCommand Reimport(std::string_view absolutePath);
 
         /** @brief Creates a native-file-manager reveal command. */
-        [[nodiscard]] static EditorWorkspaceViewCommandData Reveal(std::string_view absolutePath);
+        [[nodiscard]] static AssetBrowserCommand Reveal(std::string_view absolutePath);
 
         /** @brief Creates an asset-import menu invocation for a directory. */
-        [[nodiscard]] static EditorWorkspaceViewCommandData ImportHere(std::string_view absoluteDirectory);
+        [[nodiscard]] static AssetBrowserCommand ImportHere(std::string_view absoluteDirectory);
 
     private:
-        [[nodiscard]] static EditorWorkspaceViewCommandData PathCommand(EditorWorkspaceViewCommand command, std::string_view absolutePath);
-
         AssetBrowserInteractionState m_state;
     };
 }  // namespace Horo::Editor

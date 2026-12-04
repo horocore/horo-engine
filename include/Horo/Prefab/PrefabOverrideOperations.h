@@ -4,7 +4,8 @@
  * preparation.
  */
 #include "Horo/Foundation/CancellationToken.h"
-#include "Horo/Gameplay/ComponentRegistry.h"
+#include "Horo/Gameplay/BehaviorTypeId.h"
+#include "Horo/Gameplay/Component.h"
 #include "Horo/Prefab/PrefabLimits.h"
 #include "Horo/Prefab/PrefabOverrideBaseline.h"
 #include "Horo/Prefab/PrefabValueOverrideTypes.h"
@@ -108,22 +109,6 @@ namespace Horo::Prefab {
         std::size_t redundantRecords{};
         Sha256Digest appliedDigest{};
     };
-    /** @brief Typed transactional authoring intent; revert removes a record rather
-     * than persisting an operation. */
-    enum class PrefabValueEditKind : std::uint8_t {
-        Assign,
-        Revert,
-        Rebase
-    };
-
-    /** @brief One owner-committed instance value edit, independent from any
-     * UI/widget. */
-    struct PrefabValueEdit final {
-        PrefabValueEditKind kind{PrefabValueEditKind::Assign};
-        PrefabValueOverrideTarget target;
-        PrefabOverrideValue value;
-    };
-
     /** @brief Validate canonical storage and exact count/byte budgets without
      * requiring live schemas.
      * @param set Owned authoring intent. @param limits Captured resource policy.

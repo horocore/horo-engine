@@ -3,10 +3,15 @@
 /** @file CharacterSceneComponents.h
  * @brief Durable Character authoring values without backend handles or runtime generation evidence.
  */
+#include "Horo/Foundation/Result.h"
+#include "Horo/Math/SceneVector.h"
 #include "Horo/Physics/CharacterPolicies.h"
+#include "Horo/Physics/PhysicsFilterIdentity.h"
 #include "Horo/Physics/SurfaceMaterial.h"
-#include "Horo/Runtime/Scene/PhysicsSceneComponents.h"
+#include "Horo/Runtime/Scene/PhysicsColliderValues.h"
+#include "Horo/Runtime/Scene/PhysicsComponentIdentity.h"
 
+#include <cstdint>
 #include <optional>
 
 namespace Horo::Runtime {

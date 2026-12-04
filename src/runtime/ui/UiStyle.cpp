@@ -95,11 +95,6 @@ namespace Horo::Runtime::Ui {
         return true;
     }
 
-    /** @copydoc UiVisualStateMask::IsValid */
-    bool UiVisualStateMask::IsValid() const noexcept {
-        return (bits & static_cast<std::uint16_t>(~StyleInternal::KnownVisualStateBits)) == 0;
-    }
-
     /** @copydoc UiStyleSourceRevisions::IsValid */
     bool UiStyleSourceRevisions::IsValid() const noexcept {
         return document.IsValid() && tree.IsValid() && registry.IsValid() && content.IsValid() && policy.IsValid() && interaction.IsValid();

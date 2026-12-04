@@ -1,4 +1,5 @@
 #include "../runtime/prefab/PrefabValueOverrideTestSupport.h"
+#include "Horo/Prefab/PrefabValueSnapshot.h"
 #include "Horo/Scene/SceneSource.h"
 #include "SceneDocumentTestSupport.h"
 #include "TriggerVolumeConversionTestValues.h"

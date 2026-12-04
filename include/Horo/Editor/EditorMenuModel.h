@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Horo/Runtime/Scene/PrimitiveCatalog.h"
+#include "Horo/Runtime/Scene/PrimitiveId.h"
 
 #include <filesystem>
 #include <optional>

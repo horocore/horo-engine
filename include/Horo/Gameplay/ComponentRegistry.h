@@ -6,21 +6,12 @@
  */
 
 #include "Horo/Gameplay/Component.h"
+#include "Horo/Gameplay/ComponentInspectionStatus.h"
 
 #include <span>
 #include <vector>
 
 namespace Horo::Gameplay {
-    /** @brief Compatibility state of one persistent payload against the active registry. */
-    enum class ComponentInspectionStatus : std::uint8_t {
-        Current,
-        MigrationRequired,
-        MissingDescriptor,
-        UnsupportedOlderSchema,
-        NewerSchema,
-        InvalidEnvelope,
-    };
-
     /** @brief Immutable inspection result suitable for headless tools or generic editor presentation. */
     struct ComponentInspection {
         ComponentInspectionStatus status{ComponentInspectionStatus::MissingDescriptor};

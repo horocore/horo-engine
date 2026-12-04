@@ -16,13 +16,13 @@ function(horo_stage_prefab_internal target)
     set(stage "${CMAKE_CURRENT_BINARY_DIR}/${target}-headers")
     foreach(header IN LISTS ARGN)
         get_filename_component(name "${header}" NAME)
-        configure_file("${PROJECT_SOURCE_DIR}/${header}" "${stage}/${name}" COPYONLY)
+        horo_forward_build_header("${PROJECT_SOURCE_DIR}/${header}" "${stage}/${name}")
     endforeach()
     target_include_directories(${target} INTERFACE "$<BUILD_INTERFACE:${stage}>")
 endfunction()
 
-# Called after the existing Prefab/Runtime/Authoring owners have been declared.
-function(horo_add_prefab_persistence_targets)
+# Expose source override contracts below runtime persistence.
+function(horo_add_prefab_override_targets)
     add_library(HoroPrefabOverrides STATIC
         "${PROJECT_SOURCE_DIR}/src/runtime/prefab/PrefabComponentOverrideResolution.cpp"
         "${PROJECT_SOURCE_DIR}/src/runtime/prefab/PrefabComponentEdits.cpp"
@@ -51,6 +51,9 @@ function(horo_add_prefab_persistence_targets)
     target_link_libraries(HoroPrefabOverrideInternal INTERFACE HoroPrefabOverrides)
     target_link_libraries(HoroPrefabAuthoring PUBLIC HoroEngine::PrefabOverrides
         PRIVATE HoroPrefabOverrideInternal)
+endfunction()
+
+function(horo_add_prefab_runtime_persistence_targets)
     target_link_libraries(HoroPrefabRuntime PUBLIC HoroEngine::PrefabOverrides HoroEngine::SaveApi)
     target_link_libraries(HoroRuntimeScene PUBLIC HoroEngine::SaveApi)
     horo_stage_prefab_internal(HoroPrefabRuntimeProjectionInternal

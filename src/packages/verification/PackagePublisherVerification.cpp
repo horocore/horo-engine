@@ -2,6 +2,7 @@
 
 #include "Horo/Packages/PackagePublisherVerificationErrors.h"
 #include "Horo/Security/SecurityErrors.h"
+#include "PackagePublisherIdentityRules.h"
 
 #include <algorithm>
 #include <mutex>
@@ -10,10 +11,6 @@
 
 namespace Horo::Packages {
     namespace {
-        [[nodiscard]] bool IsCanonicalIdentityCharacter(const unsigned char value) noexcept {
-            return (value >= 'a' && value <= 'z') || (value >= '0' && value <= '9') || value == '.' || value == '-' || value == '_';
-        }
-
         [[nodiscard]] bool ValidBound(const std::size_t value, const std::size_t maximum) noexcept {
             return value != 0U && value <= maximum;
         }
@@ -21,22 +18,9 @@ namespace Horo::Packages {
         constexpr std::size_t MaximumAuditCapacity = 100'000U;
         constexpr std::size_t MaximumArtifactBytes = 1024U * 1024U * 1024U;
         constexpr std::size_t MaximumPublisherRecords = 1024U;
-        constexpr std::size_t MaximumPublisherIdBytes = 255U;
         constexpr std::size_t MaximumKeyIdBytes = 256U;
         constexpr std::size_t MaximumPublicKeyBytes = 1024U;
         constexpr std::size_t MaximumSignatureBytes = 1024U;
-
-        [[nodiscard]] bool IsCanonicalIdentity(const std::string_view text, const std::size_t maximum) noexcept {
-            if (text.empty())
-                return false;
-            if (text.size() > maximum)
-                return false;
-            if (text.front() == '.' || text.back() == '.')
-                return false;
-            if (text.find("..") != std::string_view::npos)
-                return false;
-            return std::ranges::all_of(text, IsCanonicalIdentityCharacter);
-        }
 
         [[nodiscard]] bool IsPrintableIdentity(const std::string_view text, const std::size_t maximum) noexcept {
             return !text.empty() && text.size() <= maximum && std::ranges::all_of(text, [](const unsigned char value) {
@@ -83,7 +67,7 @@ namespace Horo::Packages {
                 return false;
             if (!ValidBound(limits.maximumPublisherRecords, MaximumPublisherRecords))
                 return false;
-            if (!ValidBound(limits.maximumPublisherIdBytes, MaximumPublisherIdBytes))
+            if (!ValidBound(limits.maximumPublisherIdBytes, Detail::MaximumPublisherIdBytes))
                 return false;
             if (!ValidBound(limits.maximumKeyIdBytes, MaximumKeyIdBytes))
                 return false;
@@ -96,7 +80,7 @@ namespace Horo::Packages {
 
         [[nodiscard]] bool ValidTrustRecord(const PackagePublisherTrustRecord &publisher,
                                             const PackagePublisherVerificationLimits &limits) noexcept {
-            return IsCanonicalIdentity(publisher.publisher.Value(), limits.maximumPublisherIdBytes) &&
+            return Detail::IsCanonicalPublisherIdentity(publisher.publisher.Value(), limits.maximumPublisherIdBytes) &&
                    IsPrintableIdentity(publisher.keyId, limits.maximumKeyIdBytes) && IsSupportedAlgorithm(publisher.algorithm) &&
                    !publisher.publicKey.empty() && publisher.publicKey.size() <= limits.maximumPublicKeyBytes;
         }
@@ -277,21 +261,6 @@ namespace Horo::Packages {
                            PackagePublisherVerificationLifecycleState::Ready, std::nullopt, {}, artifactDigest);
         }
     }  // namespace
-
-    /** @copydoc PackagePublisherId::Parse */
-    Result<PackagePublisherId> PackagePublisherId::Parse(const std::string_view text) {
-        if (!IsCanonicalIdentity(text, 255U))
-            return Result<PackagePublisherId>::Failure(MakeError(PublisherVerificationErrors::InvalidInput));
-        return Result<PackagePublisherId>::Success(PackagePublisherId{std::string{text}});
-    }
-
-    /** @copydoc PackagePublisherId::PackagePublisherId */
-    PackagePublisherId::PackagePublisherId(std::string value) : value_(std::move(value)) {}
-
-    /** @copydoc PackagePublisherId::Value */
-    const std::string &PackagePublisherId::Value() const noexcept {
-        return value_;
-    }
 
     /** @copydoc PackagePublisherVerificationService::Create */
     Result<PackagePublisherVerificationService> PackagePublisherVerificationService::Create(

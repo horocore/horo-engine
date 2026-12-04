@@ -1,4 +1,7 @@
 #include "Horo/Editor/SourceDocumentService.h"
+#include "Horo/Assets/AssetSourcePublication.h"
+
+#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Foundation/Platform.h"
 #include "NativePublicationFiles.h"
 #include "OwnedTestDirectory.h"

@@ -1,4 +1,4 @@
-#include "editor/modals/settings/SettingsModalCollisionInternal.h"
+#include "SettingsModalCollisionInternal.h"
 #include "helpers/editor_ui/HeadlessEditorGuiFixture.h"
 #include "support/CollisionSettingsTestSupport.h"
 

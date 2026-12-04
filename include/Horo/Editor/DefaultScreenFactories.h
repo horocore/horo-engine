@@ -1,6 +1,9 @@
 #pragma once
 
-#include "Horo/Application/PackageApplication.h"
+/** @file DefaultScreenFactories.h @brief Product workspace screen registration and project package access. */
+
+#include "Horo/Application/PackageOperationAccess.h"
+#include "Horo/Editor/StartupScreenFactories.h"
 
 #include <compare>
 #include <cstdint>
@@ -16,16 +19,6 @@ namespace Horo::AI {
 
 namespace Horo::Editor {
 
-    class ScreenRegistry;
-
-    /**
-     * @file DefaultScreenFactories.h
-     * @brief Registration helpers for default application GUI screens.
-     */
-    void RegisterWelcomeScreen(ScreenRegistry &registry);
-    void RegisterProjectCreationScreen(ScreenRegistry &registry);
-    void RegisterProjectLoadingScreen(ScreenRegistry &registry);
-
     /** @brief Exact application project binding and already published package role composition. */
     struct PackageWorkspaceDecisionCatalog final {
         std::uint64_t project{};
@@ -38,7 +31,7 @@ namespace Horo::Editor {
      * admission, while the executable retains pending session owners through its independent shutdown drain.
      */
     struct PackageWorkspaceAccess final {
-        std::function<Result<std::shared_ptr<Application::PackageApplication>>(const std::filesystem::path &)> acquire;
+        std::function<Result<std::shared_ptr<Application::IPackageOperationAccess>>(const std::filesystem::path &)> acquire;
         std::function<Result<void>(const std::filesystem::path &, Packages::PackageActivationBoundary)> pump;
         std::function<Result<void>(const std::filesystem::path &)> retire;
         std::function<bool(const std::filesystem::path &)> activationTrustRequired; /**< Read-only evidence for the exact project. */
@@ -48,8 +41,6 @@ namespace Horo::Editor {
             acquireDecisionNodes;
         bool gameplayModuleOwner{}; /**< The executable supplied a gameplay host. Its execution approval remains separately enforced. */
         bool importerModuleOwner{}; /**< The executable supplied an importer host for explicit module activation. */
-        std::function<Result<std::shared_ptr<const Assets::AssetImporterCatalogSnapshot>>(
-            const std::filesystem::path &, std::shared_ptr<const Assets::AssetImporterCatalogSnapshot>)> composeImporters;
     };
 
     /** @brief Registers the workspace with explicit optional package access; missing access remains unavailable.

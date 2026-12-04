@@ -3,6 +3,7 @@
 /** @file Contrast.h
  * @brief Display-independent WCAG numeric text contrast evaluation for composed sRGB.
  */
+#include "Horo/Foundation/ProcessDataImport.h"
 #include "Horo/Foundation/Result.h"
 
 #include <cstdint>
@@ -42,6 +43,6 @@ namespace Horo::Accessibility {
 
     namespace ContrastErrors {
         /** @brief Contrast input is not finite normalized composed sRGB, or text category is invalid. */
-        extern const ErrorCodeDescriptor InvalidColor;
+        extern HORO_ERROR_DESCRIPTOR_IMPORT const ErrorCodeDescriptor InvalidColor;
     }  // namespace ContrastErrors
 }  // namespace Horo::Accessibility

@@ -86,7 +86,9 @@ device or freeing unjoined callback memory.
 
 ## Additive migration and qualification
 
-Rebuild consumers for AudioFrontend and EditorServices' AudioEditorDocument.
+Audio preview consumers link `HoroEngine::EditorAudioPreview` for
+`AudioEditorDocument` and the component preview contract. Editor Services
+also exposes the target through its public link interface.
 Only application roots opt into the non-installed composition interface. There
 is no persistent format or existing playback API change. Later audio tools supply
 their source captures and commands through these owners instead of native APIs.

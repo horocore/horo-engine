@@ -11,5 +11,7 @@ int main() {
                                  std::span<const Horo::Assets::AssetArchiveMember>>);
     static_assert(
         std::is_same_v<decltype(std::declval<const Horo::Assets::AssetArchiveProvider &>().Target()), const Horo::AssetCookTargetId &>);
-    return 0;
+    const Horo::Application::NavigationReleaseContentSmokeProbe smoke{
+        "assets.horo", Horo::AssetCookTargetId{}, Horo::Release::DistributionProductKind::GameRuntime};
+    return smoke.Kind() == Horo::Release::ReleaseCandidateSmokeKind::RuntimeAssets ? 0 : 1;
 }

@@ -1,0 +1,18 @@
+horo_add_isolated_sources(
+    cmake/InputPresentationTargets.cmake
+    cmake/InputTargets.cmake
+    runtime/scene/CameraContractTargets.cmake
+    editor/core/project_model/ViewportCameraTargets.cmake
+    editor/renderer/ViewportProjectionTargets.cmake
+    editor/screens/workspace/panels/game/Targets.cmake
+    editor/screens/workspace/panels/viewport/CoreTargets.cmake)
+horo_verify_isolated_links(HoroEditorTransformGizmoMathInternal HoroFoundationCore)
+horo_verify_isolated_links(HoroEditorViewportCaptureInternal HoroInput HoroInputPresentation HoroFoundationCore nlohmann_json)
+horo_verify_isolated_links(HoroEditorViewportNavigationInternal HoroEditorViewportCameraInternal HoroEditorViewportCaptureInternal
+    HoroInput HoroInputPresentation HoroSceneCameraContract HoroFoundationCore nlohmann_json)
+horo_verify_isolated_links(HoroEditorViewportProjectionInternal HoroEditorViewportCameraInternal HoroSceneCameraContract HoroFoundationCore)
+horo_verify_isolated_links(HoroEditorGameViewportPresentationInternal HoroEditorPlayStateInternal)
+add_custom_target(HoroEditorViewportCore
+    DEPENDS HoroEditorTransformGizmoMathInternal HoroEditorViewportCaptureInternal HoroEditorViewportNavigationInternal
+        HoroEditorViewportProjectionInternal HoroEditorGameViewportPresentationInternal)
+horo_add_isolated_tests(cmake/HoroEditorViewportTests.cmake)

@@ -1,17 +1,18 @@
 # Non-installed development GUI; public RuntimeConsole remains independent of ImGui/editor.
 set(HORO_EDITOR_RUNTIME_CONSOLE_HEADERS "${CMAKE_CURRENT_BINARY_DIR}/editor_runtime_console_headers")
 file(MAKE_DIRECTORY "${HORO_EDITOR_RUNTIME_CONSOLE_HEADERS}")
-configure_file(editor/development/console/RuntimeConsoleView.h
-    "${HORO_EDITOR_RUNTIME_CONSOLE_HEADERS}/RuntimeConsoleView.h" COPYONLY)
-configure_file(editor/design_system/components/RuntimeConsoleRecordList.h
-    "${HORO_EDITOR_RUNTIME_CONSOLE_HEADERS}/RuntimeConsoleRecordList.h" COPYONLY)
+horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/editor/development/console/RuntimeConsoleView.h"
+    "${HORO_EDITOR_RUNTIME_CONSOLE_HEADERS}/RuntimeConsoleView.h")
+horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/editor/development/console/RuntimeConsoleRecordList.h"
+    "${HORO_EDITOR_RUNTIME_CONSOLE_HEADERS}/RuntimeConsoleRecordList.h")
 add_library(HoroEditorRuntimeConsoleViewInternal STATIC
     editor/development/console/RuntimeConsoleView.cpp
     editor/development/console/RuntimeOverlayPanels.cpp
     editor/development/console/RuntimeOverlayPanelDrawing.cpp
-    editor/design_system/components/RuntimeConsoleRecordList.cpp)
+    editor/development/console/RuntimeConsoleRecordList.cpp)
 target_compile_features(HoroEditorRuntimeConsoleViewInternal PUBLIC cxx_std_20)
 target_include_directories(HoroEditorRuntimeConsoleViewInternal PUBLIC "${HORO_EDITOR_RUNTIME_CONSOLE_HEADERS}"
-    PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/editor/design_system/components")
-target_link_libraries(HoroEditorRuntimeConsoleViewInternal PUBLIC HoroEngine::Gui HoroEngine::RuntimeConsoleUi)
+    PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/editor/development/console")
+target_link_libraries(HoroEditorRuntimeConsoleViewInternal PUBLIC
+    HoroEngine::EditorDesignSystem HoroEngine::EditorLocalization HoroEngine::RuntimeConsoleUi)
 target_link_libraries(HoroEditorRuntimeConsoleViewInternal PRIVATE HoroRuntimeConsoleSceneInternal HoroNetworkConsoleInspectionInternal)

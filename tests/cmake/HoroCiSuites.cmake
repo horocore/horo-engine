@@ -28,7 +28,7 @@ set(HORO_CI_WINDOWS_TARGETS
     HoroSecurityBaselineTests
     HoroEditorSettingsStoreTests
     HoroFoundationPublicHeaderConsumer
-    HoroSecurityPublicHeaderConsumer
+    HoroSecurityCorePublicHeaderConsumer
     HoroPlatformPublicHeaderConsumer
     HoroFoundationResultTests
     HoroDynamicLibraryTests
@@ -44,6 +44,7 @@ set(HORO_CI_WINDOWS_TARGETS
     HoroRuntimeSaveCloudRevisionMetadataTests
     HoroAnimationGraphValueAllocationTests
     HoroAnimationDocumentTests
+    HoroBlackboardSchemaDocumentTests
     HoroUiStyleWorkspaceTests
     HoroFoundationJobSystemTests
     HoroAssetLoadResultAllocationTests
@@ -58,30 +59,46 @@ set(HORO_CI_WINDOWS_TARGETS
     HoroPrefabOverridesPublicHeaderConsumer
     HoroPrefabPersistencePublicHeaderConsumer
     HoroScriptModuleRuntimeAdapterTests
+    HoroModuleScriptHeadlessTests
     HoroModuleScriptProductHostTests
+    HoroModuleScriptCliTests
     HoroScriptModuleRuntimePublicHeaderConsumer
     HoroLuaScriptModuleRuntimePublicHeaderConsumer
     HoroJavaScriptModuleRuntimePublicHeaderConsumer
     HoroFoundationJsonTests
     HoroSceneSourceTests
+    HoroPrefabComponentProjectionTests
     HoroColorPipelineTests
     HoroColorCreativeLookPackageTests
     HoroVisualAccessibilityTests
     HoroVisualAccessibilityContractConsumer
     HoroContrastContractConsumer
+    HoroCollisionPolicyTests
     HoroProjectCollisionSettingsTests
     HoroCollisionSettingsPublicConsumer
     HoroPublicationLockFoundationConsumer
     HoroProjectCollisionSettingsPublicHeaderConsumer
     HoroWorkspaceLayoutPersistenceTests
+    HoroWorkspaceLiveProtocolTests
+    HoroWorkspaceLiveCliTests
     HoroWorkspaceRecoveryPublicHeaderConsumer
+    HoroEditorNavigationDocumentTests
+    HoroNavigationInspectorSessionTests
+    HoroNavigationProjectPolicyTests
     HoroNavigationProjectSettingsTests
     HoroNavigationProjectSettingsPublicConsumer
     HoroPhysicsTests
+    HoroPhysicsCollisionTests
     HoroCharacterSceneProductTests
     HoroEditorPlaySessionControllerTests
     HoroProjectPhysicsCaptureBoundaryConsumer
+    HoroEditorDecisionGraphModelTests
+    HoroEditorDecisionGraphHistoryTests
+    HoroEditorDecisionLayoutStorageTests
+    HoroEditorDecisionSaveJournalTests
+    HoroEditorBlackboardUsageReviewTests
     HoroPrefabSceneCookHostTests
+    HoroPhysicsTriggerVolumeHostTests
     HoroPrefabAIGroupTests
     HoroPrefabBuiltinProjectionPublicConsumer
     HoroPhysicsTriggerVolumeHostContractConsumer
@@ -93,6 +110,7 @@ set(HORO_CI_WINDOWS_TARGETS
     HoroPhysicsPublicHeaderConsumer
     HoroGameplayPhysicsTests
     HoroGameplayRuntimeTests
+    HoroGameplayTypeIdentityTests
     HoroGameModuleHostTests
     HoroLuaBehaviorTests
     HoroGameplayCharacterIntegrationPublicHeaderConsumer
@@ -114,6 +132,7 @@ set(HORO_CI_WINDOWS_TARGETS
     HoroDestructionReplicationTests
     HoroDestructionReplicationPublicHeaderConsumer
     HoroRuntimeSceneCellPayloadTests
+    HoroAudioSceneExtractionTests
     HoroSceneCellPayloadPublicHeaderConsumer
     HoroWorldCookIntegrationTests
     HoroWorldCookIntegrationConsumer
@@ -124,6 +143,7 @@ set(HORO_CI_WINDOWS_TARGETS
     HoroAnimationApiTests
     HoroAnimationGraphPublicHeaderConsumer
     HoroLightCullingTests
+    HoroLightSceneExtractionTests
     HoroLightFramePoolTests
     HoroAITaskSchedulerTests
     HoroAIFoundationQualificationTests
@@ -136,6 +156,10 @@ set(HORO_CI_WINDOWS_TARGETS
     HoroGameplayModuleHostPublicHeaderConsumer
     HoroExtensionsPublicHeaderConsumer
     HoroAITests
+    HoroAICoreTests
+    HoroDecisionGraphCompilerTests
+    HoroAISceneModelTests
+    HoroAISceneModelPublicHeaderConsumer
     HoroAISightTests
     HoroAINavigationTests
     HoroAINavigationIntegrationPublicHeaderConsumer
@@ -166,16 +190,27 @@ set(HORO_CI_WINDOWS_TARGETS
     HoroPCGSceneBakeTests
     HoroPCGSceneBakeContractConsumer
     HoroPCGSceneBakePublicHeaderConsumer
-    HoroEditorModelPublicHeaderConsumer
+    HoroEditorNavigationSettingsWorkflowPublicHeaderConsumer
     HoroWorldBakeApplicationTests
     HoroWorldBakeApplicationPublicHeaderConsumer
     HoroPartitionedWorldWorkspaceTests
+    HoroWorldSourceGeometryTests
+    HoroTransformGizmoMathTests
+    HoroEditorViewportCaptureTests
+    HoroGameViewportPresentationTests
+    HoroGameInspectionTests
+    HoroAssetBrowserViewTests
+    HoroEditorAiAuthoringWidgetsTests
+    HoroEditorViewportNavigationTests
+    HoroEditorInspectorRegistryTests
     HoroInspectorBehaviorBindingTests
     HoroInspectorBehaviorPublicHeaderConsumer
     HoroPCGDocumentTests
+    HoroPCGWorkspaceModelTests
     HoroPCGDocumentPublicHeaderConsumer
     HoroMixerDocumentTests
     HoroAudioApiTests
+    HoroAudioSceneModelTests
     ${HORO_CI_AUDIO_TARGETS}
     HoroCliCommandRegistryTests
     HoroCliOutputPublicHeaderConsumer
@@ -196,6 +231,8 @@ set(HORO_CI_WINDOWS_TARGETS
     HoroRenderApiPublicHeaderConsumer
     HoroRenderFrontendPublicHeaderConsumer
     HoroRuntimeScenePublicHeaderConsumer
+    HoroRuntimeSceneCorePublicHeaderConsumer
+    HoroAudioSceneExtractionPublicHeaderConsumer
     HoroCinematicModelTests
     HoroFractureDocumentTests
     HoroFractureDocumentPublicHeaderConsumer
@@ -205,7 +242,13 @@ set(HORO_CI_WINDOWS_TARGETS
     HoroCinematicPropertyIntegrationTests
     HoroCinematicModelPublicHeaderConsumer
     HoroCinematicRuntimePublicHeaderConsumer
-    HoroEditorServicesPublicHeaderConsumer
+    HoroEditorServiceRegistryPublicHeaderConsumer
+    HoroEditorWorkspaceLayoutPublicHeaderConsumer
+    HoroEditorAudioPreviewPublicHeaderConsumer
+    HoroEditorSettingsPublicHeaderConsumer
+    HoroEditorMicrophoneControlsPublicHeaderConsumer
+    HoroWorkspaceCommandContractsPublicHeaderConsumer
+    HoroGameplayBuildContractsPublicHeaderConsumer
     HoroEditorSurfaceIdentityTests
     HoroSourceFileOpenServiceTests
     HoroPrefabTests
@@ -216,12 +259,24 @@ set(HORO_CI_WINDOWS_TARGETS
     HoroSceneRuntimeConversionPublicHeaderConsumer
     HoroSceneRuntimeConversionTests
     HoroSceneDocumentTests
+    HoroEditorPrefabCreationTests
+    HoroEditorPrefabAssetPreviewTests
+    HoroEditorPrefabApplyTests
+    HoroEditorPrefabDocumentSessionTests
+    HoroEditorPrefabHierarchyModelTests
+    HoroEditorPrefabHierarchyTests
+    HoroEditorPrefabSourceCaptureTests
+    HoroSceneDocumentCoreTests
+    HoroEditorSceneFileWatchTests
     HoroPrefabSceneExpansionTests
     HoroPrefabSceneExpansionContractConsumer
+    HoroAssetIdentityTests
+    HoroAssetSourcePublicationTests
     HoroAssetRegistryTests
     HoroAssetCookServiceTests
     HoroAssetsPublicHeaderConsumer
     HoroInputTests
+    HoroInputPresentationTests
     HoroRuntimeConsoleTests
     HoroRuntimeConsolePublicHeaderConsumer
     HoroRuntimeConsoleStartupPublicHeaderConsumer
@@ -254,6 +309,7 @@ set(HORO_CI_WINDOWS_TARGETS
     HoroRuntimeUiTextShapingTests
     HoroRuntimeUiTextLayoutTests
     HoroRuntimeUiPublicHeaderConsumer
+    HoroRuntimeUiCorePublicHeaderConsumer
     HoroRuntimeUiOverlayLifecycleTests
     HoroRuntimeUiHudAssociationTests
     HoroRuntimeUiHudPublicHeaderConsumer
@@ -308,6 +364,7 @@ set(HORO_CI_WINDOWS_TARGETS
     HoroRuntimeSaveEventTriggersTests
     HoroSaveEventTriggersPublicHeaderConsumer
     HoroRuntimePublicHeaderConsumer
+    HoroSaveCanonicalDataPublicHeaderConsumer
     HoroTerrainSourceArtifactTests
     HoroTerrainSourceArtifactPublicHeaderConsumer
     HoroTerrainPayloadManifestTests
@@ -317,6 +374,8 @@ set(HORO_CI_WINDOWS_TARGETS
     HoroTerrainRenderIntegrationTests
     HoroTerrainRenderIntegrationPublicHeaderConsumer
     HoroNavigationRuntimeTests
+    HoroNavigationBakeJobsTests
+    HoroNavigationBakeJobsPublicHeaderConsumer
     HoroNavigationTransportReservationTests
     HoroNavigationCharacterAdapterTests
     HoroNavigationRuntimeQualificationTests
@@ -340,6 +399,10 @@ set(HORO_CI_WINDOWS_TARGETS
     HoroEditorNavigationBakeHostTests
 )
 
+if(HORO_BUILD_EDITOR_GUI OR HORO_EDITOR_WORLD_COMPOSITION_ONLY)
+    list(APPEND HORO_CI_WINDOWS_TARGETS HoroWorldSourceViewportTests)
+endif()
+
 if(WIN32)
     list(APPEND HORO_CI_WINDOWS_TARGETS
         HoroProcessImageIdentityTests
@@ -357,6 +420,12 @@ if(NOT HORO_RUNTIME_CONSOLE_PROFILE STREQUAL "Editor" AND NOT HORO_RUNTIME_CONSO
 endif()
 
 set(HORO_CI_NAVIGATION_TARGETS
+    HoroNavigationSceneModelTests
+    HoroNavigationAuthoringModelTests
+    HoroNavigationBakeJobsTests
+    HoroNavigationBakeJobsPublicHeaderConsumer
+    HoroEditorNavigationDocumentTests
+    HoroNavigationProjectPolicyTests
     HoroNavigationProjectSettingsTests
     HoroNavigationProjectSettingsPublicConsumer
     HoroGameplayNavigationIntegrationPublicHeaderConsumer
@@ -394,7 +463,10 @@ set(HORO_SONAR_EDITOR_TARGETS
     HoroSourceSyntaxTests
     HoroEditorPlaySessionControllerTests
     HoroSettingsModalLifecycleTests
+    HoroSettingsModalPresentationTests
     HoroEditorWorkspaceControllerTests
+    HoroEditorNavigationDocumentTests
+    HoroNavigationProjectPolicyTests
     HoroNavigationProjectSettingsTests
     HoroNavigationProjectSettingsPublicConsumer
     HoroPackageApplicationTests
@@ -504,11 +576,98 @@ function(horo_ci_catch_properties target)
     set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES "${properties_file}")
 endfunction()
 
+function(horo_register_windows_focused_test target owner)
+    if(NOT TARGET ${owner} OR NOT target IN_LIST HORO_CI_WINDOWS_TARGETS)
+        message(FATAL_ERROR "Invalid Windows focused test registration: ${owner} -> ${target}")
+    endif()
+    set_property(GLOBAL APPEND_STRING PROPERTY HORO_CI_WINDOWS_FOCUSED_TESTS "${owner}\t${target}\n")
+endfunction()
+
+function(horo_register_linux_focused_test target)
+    get_target_property(target_sources ${target} SOURCES)
+    get_target_property(source_directory ${target} SOURCE_DIR)
+    set(focused_sources ${ARGN})
+    if(NOT focused_sources)
+        set(focused_sources ${target_sources})
+        list(FILTER focused_sources INCLUDE REGEX "\\.cpp$")
+        list(LENGTH focused_sources source_count)
+        if(NOT source_count EQUAL 1)
+            message(FATAL_ERROR "Linux focused test registration for ${target} requires an explicit source list")
+        endif()
+    endif()
+    foreach(source IN LISTS focused_sources)
+        if(NOT source IN_LIST target_sources)
+            message(FATAL_ERROR "Linux focused test ${target} does not compile ${source}")
+        endif()
+        cmake_path(ABSOLUTE_PATH source BASE_DIRECTORY "${source_directory}" NORMALIZE)
+        cmake_path(RELATIVE_PATH source BASE_DIRECTORY "${PROJECT_SOURCE_DIR}")
+        if(NOT source MATCHES "^tests/unit/[^\t\r\n]+\\.cpp$")
+            message(FATAL_ERROR "Linux focused test ${target} requires a unit-test C++ source: ${source}")
+        endif()
+        set_property(GLOBAL APPEND_STRING PROPERTY HORO_CI_LINUX_FOCUSED_TESTS "${source}\t${target}\n")
+    endforeach()
+endfunction()
+
+function(horo_register_linux_focused_production owner)
+    if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR NOT CMAKE_GENERATOR STREQUAL "Ninja")
+        return()
+    endif()
+    cmake_parse_arguments(PARSE_ARGV 1 ARG "" "" "SOURCES;TESTS;BUILD_ONLY")
+    if(NOT TARGET "${owner}" OR NOT ARG_SOURCES OR NOT ARG_TESTS OR ARG_UNPARSED_ARGUMENTS OR ARG_KEYWORDS_MISSING_VALUES)
+        message(FATAL_ERROR "Invalid Linux focused production registration: ${owner}")
+    endif()
+    get_target_property(target_sources "${owner}" SOURCES)
+    get_target_property(source_directory "${owner}" SOURCE_DIR)
+    foreach(source IN LISTS ARG_SOURCES)
+        if(NOT source IN_LIST target_sources)
+            message(FATAL_ERROR "Linux focused production target ${owner} does not compile ${source}")
+        endif()
+        cmake_path(ABSOLUTE_PATH source BASE_DIRECTORY "${source_directory}" NORMALIZE)
+        cmake_path(RELATIVE_PATH source BASE_DIRECTORY "${PROJECT_SOURCE_DIR}")
+        if(NOT source MATCHES "^(src|apps)/[^\t\r\n]+\\.cpp$")
+            message(FATAL_ERROR "Linux focused production target ${owner} requires a production C++ source: ${source}")
+        endif()
+        set_property(GLOBAL APPEND_STRING PROPERTY HORO_CI_LINUX_FOCUSED_PRODUCTION "source\t${owner}\t${source}\n")
+    endforeach()
+    foreach(target IN LISTS ARG_TESTS ARG_BUILD_ONLY)
+        if(NOT TARGET "${target}")
+            message(FATAL_ERROR "Linux focused production target ${owner} requires executable ${target}")
+        endif()
+        get_target_property(type "${target}" TYPE)
+        if(NOT type STREQUAL "EXECUTABLE")
+            message(FATAL_ERROR "Linux focused production target ${owner} requires executable ${target}")
+        endif()
+        if(target IN_LIST ARG_TESTS)
+            set(role "test")
+        else()
+            set(role "build-only")
+        endif()
+        set(artifact "$<PATH:RELATIVE_PATH,$<TARGET_FILE:${target}>,${PROJECT_BINARY_DIR}>")
+        set_property(GLOBAL APPEND_STRING PROPERTY HORO_CI_LINUX_FOCUSED_PRODUCTION "${role}\t${owner}\t${target}\t${artifact}\n")
+    endforeach()
+endfunction()
+
+function(horo_generate_linux_focused_test_registry)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_GENERATOR STREQUAL "Ninja")
+        get_property(focused_tests GLOBAL PROPERTY HORO_CI_LINUX_FOCUSED_TESTS)
+        file(GENERATE OUTPUT "${PROJECT_BINARY_DIR}/linux-focused-tests.tsv" CONTENT "${focused_tests}")
+        get_property(isolated_tests GLOBAL PROPERTY HORO_CI_LINUX_ISOLATED_TESTS)
+        file(GENERATE OUTPUT "${PROJECT_BINARY_DIR}/linux-isolated-tests.tsv" CONTENT "${isolated_tests}")
+        get_property(focused_production GLOBAL PROPERTY HORO_CI_LINUX_FOCUSED_PRODUCTION)
+        file(GENERATE OUTPUT "${PROJECT_BINARY_DIR}/linux-focused-production.tsv" CONTENT "${focused_production}")
+    endif()
+endfunction()
+
 function(horo_finalize_ci_suites)
     add_custom_target(HoroCiAudioRealtimeChecks DEPENDS ${HORO_CI_AUDIO_TARGETS})
     if(HORO_BUILD_INPUT_SDL3)
         add_custom_target(HoroCiWindowsChecks DEPENDS ${HORO_CI_WINDOWS_TARGETS})
+        if(WIN32)
+            get_property(focused_tests GLOBAL PROPERTY HORO_CI_WINDOWS_FOCUSED_TESTS)
+            file(GENERATE OUTPUT "${PROJECT_BINARY_DIR}/windows-focused-tests.tsv" CONTENT "${focused_tests}")
+        endif()
     endif()
+    horo_generate_linux_focused_test_registry()
     add_custom_target(HoroCiNavigationChecks DEPENDS ${HORO_CI_NAVIGATION_TARGETS})
     if(HORO_BUILD_NETWORK_GNS)
         add_custom_target(HoroCiNetworkGnsChecks DEPENDS ${HORO_CI_NETWORK_TARGETS})

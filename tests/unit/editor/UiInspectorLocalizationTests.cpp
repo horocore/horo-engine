@@ -6,6 +6,7 @@
 
 namespace {
     constexpr std::array InspectorKeys{
+        "workspace.ui_canvas.reload",
         "workspace.ui_canvas.recover",
         "workspace.ui_canvas.discard_recovery",
         "workspace.ui_canvas.preview.clear_guides",

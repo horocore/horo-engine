@@ -1,0 +1,98 @@
+add_executable(HoroMcpAuditPaneTests unit/editor/McpAuditPaneTests.cpp)
+target_include_directories(HoroMcpAuditPaneTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(HoroMcpAuditPaneTests PRIVATE
+    HoroEditorGlobalDockMcpPaneInternal HoroEditorPresentationContracts HoroEngine::EditorDesignSystem
+    HoroEngine::EditorSettings HoroEngine::Foundation)
+horo_register_catch_test(HoroMcpAuditPaneTests LABELS "unit;editor;mcp;headless")
+
+add_executable(HoroGlobalDockNetworkPaneTests unit/editor/GlobalDockNetworkPaneTests.cpp)
+target_include_directories(HoroGlobalDockNetworkPaneTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
+target_link_libraries(HoroGlobalDockNetworkPaneTests PRIVATE
+    HoroEditorGlobalDockNetworkPaneInternal HoroEditorGlobalDockChromeInternal HoroEditorPresentationContracts
+    HoroEngine::EditorSettings HoroEngine::NetworkTransportNull)
+horo_register_catch_test(HoroGlobalDockNetworkPaneTests LABELS "unit;editor;network;headless")
+
+add_executable(HoroGlobalDockConsolePaneTests unit/editor/GlobalDockConsolePaneTests.cpp)
+target_include_directories(HoroGlobalDockConsolePaneTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(HoroGlobalDockConsolePaneTests PRIVATE
+    HoroEditorGlobalDockConsolePaneInternal HoroEditorPresentationContracts HoroEngine::EditorDesignSystem
+    HoroEngine::EditorSettings)
+horo_register_catch_test(HoroGlobalDockConsolePaneTests LABELS "unit;editor;console;headless")
+
+add_executable(HoroGlobalDockOperationsPaneTests unit/editor/GlobalDockOperationsPaneTests.cpp)
+target_link_libraries(HoroGlobalDockOperationsPaneTests PRIVATE HoroEditorGlobalDockOperationsPaneInternal)
+horo_register_catch_test(HoroGlobalDockOperationsPaneTests LABELS "unit;editor;operations;headless")
+
+add_executable(HoroGlobalDockBuildOutputTests
+        unit/editor/GlobalDockBuildOutputPaneTests.cpp
+        unit/editor/GlobalDockBuildOutputToolbarRenderTests.cpp)
+target_link_libraries(HoroGlobalDockBuildOutputTests PRIVATE
+    HoroEditorGlobalDockBuildOutputInternal HoroEditorPresentationContracts HoroEngine::EditorSettings)
+horo_register_catch_test(HoroGlobalDockBuildOutputTests LABELS "unit;editor;build-output;headless")
+
+add_executable(HoroGlobalDockPreviewPaneTests unit/editor/GlobalDockPreviewPaneTests.cpp)
+target_include_directories(HoroGlobalDockPreviewPaneTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(HoroGlobalDockPreviewPaneTests PRIVATE
+    HoroEditorGlobalDockAudioPaneInternal HoroEditorGlobalDockPerformancePaneInternal HoroEditorGlobalDockPhysicsPaneInternal
+    HoroEditorPresentationContracts HoroEngine::EditorDesignSystem HoroEngine::EditorSettings)
+horo_register_catch_test(HoroGlobalDockPreviewPaneTests LABELS "unit;editor;headless")
+
+add_executable(HoroContentBrowserProjectionTests unit/editor/ContentBrowserProjectionTests.cpp)
+target_link_libraries(HoroContentBrowserProjectionTests PRIVATE
+    HoroEditorContentBrowserProjectionInternal HoroEditorGlobalDockAssetLayoutInternal)
+horo_register_catch_test(HoroContentBrowserProjectionTests LABELS "unit;editor;assets;headless")
+
+add_executable(HoroAssetBrowserInteractionSessionTests unit/editor/AssetBrowserInteractionSessionTests.cpp)
+target_link_libraries(HoroAssetBrowserInteractionSessionTests PRIVATE HoroEditorAssetBrowserInteractionInternal)
+horo_register_catch_test(HoroAssetBrowserInteractionSessionTests LABELS "unit;editor;assets;headless")
+
+add_executable(HoroAssetBrowserViewTests unit/editor/AssetBrowserViewTests.cpp)
+target_include_directories(HoroAssetBrowserViewTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(HoroAssetBrowserViewTests PRIVATE HoroEditorGlobalDockAssetViewInternal HoroEditorGlobalDockAssetCardsInternal
+    HoroEditorGlobalDockAssetLayoutInternal HoroEditorAssetDropPolicyInternal
+    HoroEditorPresentationContracts HoroEngine::EditorSettings HoroEngine::EditorTheme)
+horo_register_catch_test(HoroAssetBrowserViewTests LABELS "unit;editor;assets;headless"
+    WINDOWS_FOCUSED_OWNER HoroEditorGlobalDockAssetViewInternal)
+
+add_executable(HoroEditorAiAuthoringWidgetsTests unit/editor/AiAuthoringWidgetsTests.cpp)
+target_include_directories(HoroEditorAiAuthoringWidgetsTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(HoroEditorAiAuthoringWidgetsTests PRIVATE HoroEditorGlobalDockAssetViewInternal
+    HoroEditorAiAuthoringWidgetsInternal HoroEditorPresentationContracts HoroEngine::EditorSettings HoroEngine::EditorTheme)
+add_dependencies(HoroEditorAiAuthoringWidgetsTests HoroEditorBlackboardSnapshotTypesPublicHeaderConsumer
+    HoroAssetPreviewContractPublicHeaderConsumer)
+horo_register_catch_test(HoroEditorAiAuthoringWidgetsTests LABELS "unit;editor;assets;decision;blackboard;headless"
+    WINDOWS_FOCUSED_OWNER HoroEditorAiAuthoringWidgetsInternal)
+
+add_executable(HoroAssetBrowserCardsTests unit/editor/AssetBrowserCardsTests.cpp)
+target_include_directories(HoroAssetBrowserCardsTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(HoroAssetBrowserCardsTests PRIVATE
+    HoroEditorGlobalDockAssetCardsInternal HoroEditorContentBrowserProjectionInternal HoroEngine::EditorTheme)
+horo_register_catch_test(HoroAssetBrowserCardsTests LABELS "unit;editor;assets;headless")
+
+add_executable(HoroAiAssetPresentationTests unit/editor/AiAssetPresentationTests.cpp)
+target_link_libraries(HoroAiAssetPresentationTests PRIVATE HoroEditorAiAssetPresentationInternal
+    HoroEngine::AISceneModel HoroEngine::WorkspaceCommandContracts HoroEngine::EditorIcons)
+add_dependencies(HoroAiAssetPresentationTests HoroAISceneModelPublicHeaderConsumer)
+horo_register_catch_test(HoroAiAssetPresentationTests LABELS "unit;editor;ai;assets;headless")
+
+add_executable(HoroGlobalDockHostTests unit/editor/GlobalDockHostTests.cpp)
+target_link_libraries(HoroGlobalDockHostTests PRIVATE HoroEditorGlobalDockHostInternal HoroEditorPresentationContracts)
+horo_register_catch_test(HoroGlobalDockHostTests LABELS "unit;editor;headless")
+
+set(_horo_dock_checks
+    HoroGlobalDockHostTests HoroAssetBrowserCardsTests HoroAssetBrowserInteractionSessionTests HoroAssetBrowserViewTests
+    HoroAiAssetPresentationTests HoroEditorAiAuthoringWidgetsTests
+    HoroMcpAuditPaneTests HoroGlobalDockNetworkPaneTests HoroGlobalDockConsolePaneTests
+    HoroGlobalDockOperationsPaneTests HoroGlobalDockBuildOutputTests HoroGlobalDockPreviewPaneTests HoroContentBrowserProjectionTests)
+if(HORO_EDITOR_DOCK_ONLY)
+    include("${CMAKE_CURRENT_LIST_DIR}/HoroAssetSceneDropPolicyTests.cmake")
+    list(APPEND _horo_dock_checks HoroAssetSceneDropPolicyTests)
+endif()
+foreach(target IN LISTS _horo_dock_checks)
+    horo_verify_editor_dock_links("${target}"
+        Catch2 Catch2WithMain HoroNetworkTransportNull HoroEditorSettings HoroEditorSettingsStore
+        HoroEditorInputActionsInternal HoroEditorServiceErrorsInternal HoroPlatformFileStorage HoroPlatformErrors
+        HoroRootedStorageNativeInternal HoroRootedProjectOwnersInternal HoroRootedFileNativeInternal
+        HoroPlatformProjectReadFiles HoroProjectReadFilesApi)
+endforeach()
+add_custom_target(HoroEditorDockChecks DEPENDS ${_horo_dock_checks})

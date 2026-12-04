@@ -3,9 +3,11 @@
 /** @file RenderWorldSnapshot.h
  * @brief Immutable frame-owned CPU VFX output shared with renderer graph scheduling.
  */
-#include "Horo/Runtime/Render/StandardPbrMaterial.h"
-#include "Horo/Runtime/Render/VfxGpuSimulation.h"
+#include "Horo/Math/SceneVector.h"
+#include "Horo/Runtime/Render/RenderResourceIdentity.h"
+#include "Horo/Runtime/Render/VfxGpuFrameValues.h"
 
+#include <compare>
 #include <cstdint>
 #include <memory>
 #include <optional>

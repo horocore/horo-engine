@@ -128,6 +128,10 @@ namespace Horo::Runtime {
     /** @brief Stable logical world identity recorded by save metadata. */
     using SaveWorldId = PersistentSaveIdentity<SaveWorldIdentityTag>;
 
+    struct PrefabInstanceIdentityTag;
+    /** @brief Stable identity of one durable prefab occurrence. */
+    using SavePrefabInstanceId = PersistentSaveIdentity<PrefabInstanceIdentityTag>;
+
     /** @brief Stable entity target inside a logical world. */
     struct SaveEntityReference final {
         SaveWorldId world;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Horo/Assets/AssetCook.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Gameplay/BehaviorRuntime.h"
 #include "Horo/Prefab/PrefabSpawnService.h"
 #include "PrefabTestUtils.h"

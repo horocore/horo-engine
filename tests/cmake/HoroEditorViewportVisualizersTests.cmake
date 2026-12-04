@@ -1,0 +1,17 @@
+add_executable(HoroEditorViewportLightMarkersTests unit/editor/ViewportLightMarkerTests.cpp)
+target_include_directories(HoroEditorViewportLightMarkersTests PRIVATE "${PROJECT_SOURCE_DIR}/tests")
+target_link_libraries(HoroEditorViewportLightMarkersTests PRIVATE HoroEditorViewportLightMarkersInternal
+    HoroEditorViewportProjectionInternal HoroEngine::EditorTheme)
+add_dependencies(HoroEditorViewportLightMarkersTests
+    HoroRenderLightTypesPublicHeaderConsumer HoroEditorIconsPublicHeaderConsumer)
+horo_register_catch_test(HoroEditorViewportLightMarkersTests LABELS "editor;viewport;headless;sonar-coverage")
+
+add_executable(HoroTransformGizmoGeometryTests unit/editor/TransformGizmoGeometryTests.cpp)
+target_link_libraries(HoroTransformGizmoGeometryTests PRIVATE HoroEditorTransformGizmoGeometryInternal)
+horo_register_catch_test(HoroTransformGizmoGeometryTests LABELS "unit;editor;viewport;gizmo")
+
+add_executable(HoroTransformGizmoControllerTests unit/editor/TransformGizmoControllerTests.cpp)
+target_include_directories(HoroTransformGizmoControllerTests PRIVATE "${PROJECT_SOURCE_DIR}/tests")
+target_link_libraries(HoroTransformGizmoControllerTests PRIVATE HoroEditorTransformGizmoControllerInternal
+    HoroEditorViewportCaptureInternal HoroEditorViewportCameraInternal HoroEngine::EditorTheme)
+horo_register_catch_test(HoroTransformGizmoControllerTests LABELS "unit;editor;viewport;gizmo;headless")

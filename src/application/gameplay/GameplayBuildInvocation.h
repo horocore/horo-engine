@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Horo/Application/GameplayBuildService.h"
+#include "Horo/Application/GameplayBuildRequest.h"
 #include "Horo/Platform/ExternalProcess.h"
 
 #include <filesystem>

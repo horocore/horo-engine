@@ -1,6 +1,7 @@
 #include "AITaskSchedulerTestSupport.h"
 #include "BehaviorTreeAsyncTestSupport.h"
 #include "Horo/AI/AITaskScheduler.h"
+#include "Horo/Foundation/JobSystem.h"
 
 #include <catch2/generators/catch_generators.hpp>
 #include <limits>

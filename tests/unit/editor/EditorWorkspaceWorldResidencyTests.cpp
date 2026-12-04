@@ -1,6 +1,9 @@
 #include "OwnedTestDirectory.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "PartitionedWorldResidencyTestSupport.h"
+#include "editor/project_model/EditorWorldSelection.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
 
 namespace Horo::Editor::WorldResidencyTests {
     TEST_CASE("Actual editor workspace retains loaded world payloads and page-aware selection across failed teardown",

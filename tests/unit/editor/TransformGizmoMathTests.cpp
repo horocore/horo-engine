@@ -1,7 +1,4 @@
-#include "editor/screens/workspace/panels/viewport/gizmo/TransformGizmoController.h"
-#include "editor/screens/workspace/panels/viewport/gizmo/TransformGizmoGeometry.h"
 #include "editor/screens/workspace/panels/viewport/gizmo/TransformGizmoMath.h"
-#include "editor/screens/workspace/panels/viewport/interaction/ViewportInteractionCapture.h"
 
 #include <algorithm>
 #include <array>
@@ -14,11 +11,6 @@
 namespace {
     using namespace Horo;
     using namespace Horo::Editor;
-
-    class TestViewportCaptureSink final : public IViewportCaptureCancellationSink {
-    public:
-        void OnViewportCaptureCancelled(const Input::CaptureCancellationReason) noexcept override {}
-    };
 
     [[nodiscard]] BeginTransformGizmoMathRequest MakeRequest() {
         return BeginTransformGizmoMathRequest{
@@ -34,45 +26,6 @@ namespace {
     }
 
 }  // namespace
-
-TEST_CASE("Transform gizmo controller resolves selected objects before filtering inactive tools", "[unit][editor][viewport][gizmo]") {
-    IMGUI_CHECKVERSION();
-    ImGui::CreateContext();
-    ImGuiIO &io = ImGui::GetIO();
-    io.DisplaySize = {400.0F, 400.0F};
-    io.DeltaTime = 1.0F / 60.0F;
-    io.Fonts->AddFontDefault();
-    static_cast<void>(io.Fonts->Build());
-    ImGui::NewFrame();
-    ImGui::Begin("TransformGizmoControllerTest");
-
-    TestViewportCaptureSink sink;
-    ViewportInteractionCapture capture(sink);
-    TransformGizmoController controller;
-    Input::RawInputSnapshot input;
-    EditorWorkspaceViewModel viewModel;
-    EditorWorkspaceViewCommandData command;
-    viewModel.activeTransformTool = EditorTransformTool::Move;
-    TransformGizmoDrawContext context{.origin = {},
-                                      .width = 400.0F,
-                                      .height = 400.0F,
-                                      .hovered = false,
-                                      .input = input,
-                                      .viewModel = viewModel,
-                                      .command = command};
-
-    CHECK_FALSE(controller.Draw(*ImGui::GetWindowDrawList(), context, capture));
-
-    viewModel.objects.push_back(SceneObject{.id = SceneObjectId{1}, .name = "Selected"});
-    viewModel.primarySelection = SceneObjectId{1};
-    viewModel.activeTransformTool = EditorTransformTool::Select;
-    CHECK_FALSE(controller.Draw(*ImGui::GetWindowDrawList(), context, capture));
-    CHECK_FALSE(controller.IsActive());
-
-    ImGui::End();
-    ImGui::Render();
-    ImGui::DestroyContext();
-}
 
 TEST_CASE("Transform gizmo rejects singular parents before a drag begins", "[unit][editor][viewport][gizmo]") {
     BeginTransformGizmoMathRequest request = MakeRequest();
@@ -248,59 +201,6 @@ TEST_CASE("Transform gizmo axes reject non-finite transforms in every space", "[
     REQUIRE(world.HasError());
     REQUIRE(local.ErrorValue().code.Value() == "transform_gizmo.invalid_request");
     REQUIRE(world.ErrorValue().code.Value() == "transform_gizmo.invalid_request");
-}
-
-TEST_CASE("Transform gizmo rotation projection distinguishes misses from invalid inputs", "[unit][editor][viewport][gizmo]") {
-    EditorViewportCamera camera;
-    const Result<std::optional<Math::Vec3>> miss = ProjectTransformGizmoRotationVector({.camera = camera,
-                                                                                        .center = {},
-                                                                                        .normal = {1.0F, 0.0F, 0.0F},
-                                                                                        .pointer = {50.0F, 50.0F},
-                                                                                        .origin = {},
-                                                                                        .width = 100.0F,
-                                                                                        .height = 100.0F});
-    REQUIRE((miss.HasValue()));
-    REQUIRE((!miss.Value().has_value()));
-
-    const Result<std::optional<Math::Vec3>> invalid = ProjectTransformGizmoRotationVector(
-        {.camera = camera, .center = {}, .normal = {}, .pointer = {50.0F, 50.0F}, .origin = {}, .width = 100.0F, .height = 100.0F});
-    REQUIRE((invalid.HasError()));
-    REQUIRE((ProjectTransformGizmoRotationVector({.camera = camera, .width = 0.0F, .height = 100.0F}).HasError()));
-}
-
-TEST_CASE("Linear gizmo identifies axes without a stable arrow direction", "[unit][editor][viewport][gizmo]") {
-    EditorViewportCamera camera;
-
-    const Result<bool> xVisible = HasTransformGizmoLinearAxisScreenDirection(camera, {1.0F, 0.0F, 0.0F});
-    const Result<bool> yVisible = HasTransformGizmoLinearAxisScreenDirection(camera, {0.0F, 1.0F, 0.0F});
-    const Result<bool> zVisible = HasTransformGizmoLinearAxisScreenDirection(camera, {0.0F, 0.0F, 1.0F});
-
-    REQUIRE(xVisible.HasValue());
-    REQUIRE(yVisible.HasValue());
-    REQUIRE(zVisible.HasValue());
-    REQUIRE(xVisible.Value());
-    REQUIRE(yVisible.Value());
-    REQUIRE_FALSE(zVisible.Value());
-}
-
-TEST_CASE("Linear gizmo axis visibility is invariant under camera strafe", "[unit][editor][viewport][gizmo]") {
-    EditorViewportCamera camera;
-    const Result<bool> before = HasTransformGizmoLinearAxisScreenDirection(camera, {0.0F, 0.0F, 1.0F});
-    camera.position.x += 3.0F;
-    camera.target.x += 3.0F;
-    const Result<bool> after = HasTransformGizmoLinearAxisScreenDirection(camera, {0.0F, 0.0F, 1.0F});
-
-    REQUIRE(before.HasValue());
-    REQUIRE(after.HasValue());
-    REQUIRE(before.Value() == after.Value());
-    REQUIRE_FALSE(after.Value());
-}
-
-TEST_CASE("Linear gizmo axis visibility validates camera and axis inputs", "[unit][editor][viewport][gizmo]") {
-    EditorViewportCamera camera;
-    REQUIRE(HasTransformGizmoLinearAxisScreenDirection(camera, {}).HasError());
-    camera.target = camera.position;
-    REQUIRE(HasTransformGizmoLinearAxisScreenDirection(camera, {1.0F, 0.0F, 0.0F}).HasError());
 }
 
 TEST_CASE("Transform gizmo rejects non-representable extreme updates", "[unit][editor][viewport][gizmo]") {

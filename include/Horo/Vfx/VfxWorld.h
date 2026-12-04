@@ -3,9 +3,9 @@
  * @brief Scene-owned prepared live CPU effects and their immutable extraction channel.
  */
 #include "Horo/Math/WorldCoordinate64.h"
-#include "Horo/Runtime/Render/RenderWorldSnapshot.h"
 #include "Horo/Vfx/CpuParticleBuffer.h"
 #include "Horo/Vfx/GpuParticleSimulator.h"
+#include "Horo/Vfx/SceneVfxWorld.h"
 #include "Horo/Vfx/VfxSpawnPreparation.h"
 
 #include <thread>
@@ -17,12 +17,6 @@ namespace Horo::Vfx {
         struct VfxSpawnAsset;
         struct VfxSpawnInstance;
     }  // namespace Detail
-
-    /** @brief Host-projected preference for tagged particle output at the immutable extraction cutoff. */
-    enum class VfxFlashPolicy : std::uint8_t {
-        Present,
-        Suppress
-    };
 
     /** @brief Fixed cooked emitter binding realized before scene activation. */
     struct VfxEmitterPreparation final {
@@ -56,44 +50,6 @@ namespace Horo::Vfx {
         std::uint32_t processed{}, pending{}, rejected{};
     };
 
-    /** @brief Aggregate host-ledger reservation, shared across all effects in one scene.
-     * @details Draw credits reserve the worst permitted depth/color/shadow multiplicity per batch.
-     * The host subtracts ordinary scene draws before assigning this slice. No independent per-effect allowance exists.
-     */
-    struct VfxExtractionBudget final {
-        std::uint32_t maximumBatches{};
-        std::uint32_t maximumInstances{};
-        std::uint32_t maximumDrawCalls{};
-        std::uint32_t frameSlots{};
-        std::size_t maximumBytes{}; /**< Includes all prepared immutable frame payload copies. */
-    };
-    /** @brief Typed frame-hot outcome; failure/overrun builds no heap-backed diagnostic. */
-    enum class VfxExtractionStatus : std::uint8_t {
-        Complete,
-        BudgetExceeded,
-        FramesRetained,
-        InvalidFrame,
-        ThreadViolation,
-        InvalidParticleData,
-        ShutDown
-    };
-
-    /** @brief Full frame admission/omission evidence. A batch is never partially packed. */
-    struct VfxExtractionReport final {
-        VfxExtractionStatus status{VfxExtractionStatus::Complete};
-        std::uint32_t admittedBatches{};
-        std::uint32_t admittedInstances{};
-        std::uint32_t reservedDrawCalls{};
-        std::uint32_t omittedBatches{};
-        std::uint64_t omittedInstances{};
-        Render::VfxBatchId firstOmitted{};
-    };
-
-    /** @brief Retained immutable values plus non-allocating overload report. */
-    struct VfxExtractionOutcome final {
-        Render::RenderWorldSnapshot snapshot;
-        VfxExtractionReport report;
-    };
     class VfxWorld;
 
     /** @brief One bounded immutable frame ring; never submits graph work or mutates simulation. */
@@ -163,7 +119,7 @@ namespace Horo::Vfx {
      * its simulation and advances generation before reuse. Immutable snapshots own copies, so stopped effects
      * and destroyed scenes cannot invalidate readers. GPU logical owners share this world; all native resources remain renderer-owned.
      */
-    class VfxWorld final {
+    class VfxWorld final : public ISceneVfxWorld {
     public:
         static constexpr std::size_t MaximumGpuAcknowledgements = 64;
         VfxWorld(const VfxWorld &) = delete;
@@ -173,7 +129,7 @@ namespace Horo::Vfx {
         /** @brief Replaces quiescent prepared ownership. @return This world. */
         VfxWorld &operator=(VfxWorld &&) noexcept;
         /** @brief Destroys Scene-owned prepared state after all external users retire. */
-        ~VfxWorld();
+        ~VfxWorld() override;
         /** @brief Prepares fixed live emitters and aggregate frame capacity before scene activation.
          * @param scene Exact scene incarnation. @param emitters Immutable cooked bindings, grouped by effect.
          * @param budget Host-reserved aggregate extraction slice. @return Owned world or typed preparation failure.
@@ -250,16 +206,12 @@ namespace Horo::Vfx {
          * @return Accepted or typed missing/thread/lifecycle outcome.
          */
         [[nodiscard]] VfxSpawnStatus InspectSpawnAsset(Assets::AssetId asset, VfxSpawnAssetInfo &output) const noexcept;
-        /** @brief Captures all live effects into the sole immutable channel.
-         * @param frame Increasing frame ordinal. @param origin Captured render origin. @param originRevision Captured revision.
-         * @param flashes Preference to hide tagged particle output. Simulation, lifetime and events continue unchanged.
-         * @return Immutable values and typed bounds/backpressure evidence.
-         */
+        /** @copydoc ISceneVfxWorld::Extract */
         [[nodiscard]] VfxExtractionOutcome Extract(std::uint64_t frame, const Math::WorldCoordinate64 &origin, std::uint64_t originRevision,
-                                                   VfxFlashPolicy flashes = VfxFlashPolicy::Present) noexcept;
+                                                   VfxFlashPolicy flashes = VfxFlashPolicy::Present) noexcept override;
 
-        /** @brief Returns the exact scene incarnation. */
-        [[nodiscard]] VfxIdentityScope Scene() const noexcept {
+        /** @copydoc ISceneVfxWorld::Scene */
+        [[nodiscard]] VfxIdentityScope Scene() const noexcept override {
             return scene_;
         }
 

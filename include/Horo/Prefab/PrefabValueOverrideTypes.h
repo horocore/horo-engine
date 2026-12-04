@@ -20,6 +20,20 @@ namespace Horo::Prefab {
     /** @brief Exact prefab-local transform or registered component/property target. */
     using PrefabValueOverrideTarget = std::variant<PrefabObjectAddress, PrefabPropertyAddress>;
 
+    /** @brief Typed transactional authoring intent; revert removes a record rather than persisting an operation. */
+    enum class PrefabValueEditKind : std::uint8_t {
+        Assign,
+        Revert,
+        Rebase
+    };
+
+    /** @brief One owner-committed instance value edit, independent from any UI/widget. */
+    struct PrefabValueEdit final {
+        PrefabValueEditKind kind{PrefabValueEditKind::Assign};
+        PrefabValueOverrideTarget target;
+        PrefabOverrideValue value;
+    };
+
     /** @brief One AssignValue operation with an exact immediate-source precondition. */
     struct PrefabValueOverrideRecord final {
         PrefabValueOverrideTarget target;

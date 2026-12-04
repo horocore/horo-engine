@@ -1,3 +1,4 @@
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/Foundation/PathUtils.h"
 #include "TerrainAuthoringCookInternal.h"

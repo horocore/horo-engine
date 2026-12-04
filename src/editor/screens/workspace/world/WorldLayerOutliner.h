@@ -5,35 +5,27 @@
  */
 
 #include "Horo/Editor/EditorGuiContext.h"
-#include "Horo/Editor/PartitionedWorldWorkspace.h"
+#include "editor/document/WorldLayerIntent.h"
+
+#include <cstddef>
+#include <memory>
+#include <optional>
+#include <vector>
 
 namespace Horo::Editor {
-    struct EditorWorkspaceViewCommandData;
-    /** @brief One host-routed action; creation opens the host-owned transient modal. */
-    enum class WorldLayerOutlinerAction : std::uint8_t {
-        None,
-        Execute,
-        Undo,
-        Redo,
-        Create
+    /** @brief Read-only layer data from one immutable world publication. */
+    struct WorldLayerOutlinerFrame final {
+        WorldDocumentFence fence;
+        std::shared_ptr<const std::vector<WorldStreaming::WorldLayerDescriptor>> layers; /**< Retains the publication's layer storage. */
+        const WorldLayerOutlinerFilter &layerFilter;
+        std::optional<WorldStreaming::StreamingLayerId> currentLayer;
+        std::size_t layerUndoCount{};
+        std::size_t layerRedoCount{};
     };
-
-    /** @brief Intent from a captured immutable publication; the controller owns execution and error presentation. */
-    struct WorldLayerOutlinerIntent final {
-        WorldLayerOutlinerAction action{};
-        WorldDocumentFence expected;
-        std::optional<WorldLayerCommand> command;
-    };
-
-    /** @brief Routes a presentation intent into the existing controller/screen command boundary.
-     * @param intent At most one captured outliner action. @param command Existing host output; unchanged for None.
-     */
-    void RouteWorldLayerOutlinerIntent(WorldLayerOutlinerIntent intent, EditorWorkspaceViewCommandData &command);
 
     /** @brief Draws shared themed controls for exact authored order, filtering and current context.
-     * @param snapshot Current immutable owner publication. @param context Localized GUI services.
+     * @param frame Layer data for the current publication with a valid layer lease. @param context Localized GUI services.
      * @return At most one typed intent; no document or history mutation occurs in drawing.
      */
-    [[nodiscard]] WorldLayerOutlinerIntent DrawWorldLayerOutliner(const PartitionedWorldSnapshot &snapshot,
-                                                                  const EditorGuiContext &context);
+    [[nodiscard]] WorldLayerIntent DrawWorldLayerOutliner(const WorldLayerOutlinerFrame &frame, const EditorGuiContext &context);
 }  // namespace Horo::Editor

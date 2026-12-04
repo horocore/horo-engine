@@ -1,5 +1,7 @@
 #include "Horo/Prefab/PrefabDebugSnapshot.h"
 
+#include "Horo/Prefab/PrefabSourceResolver.h"
+
 #include <algorithm>
 #include <new>
 

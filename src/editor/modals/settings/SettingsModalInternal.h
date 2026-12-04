@@ -1,12 +1,17 @@
 #pragma once
 
-#include "Horo/Editor/EditorUiComponents.h"
+#include "Horo/Editor/EditorTheme.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "Horo/Editor/SettingsModal.h"
 
+#include <cstdint>
 #include <span>
 #include <string>
 #include <string_view>
+
+namespace Horo::Editor::Ui {
+    enum class BadgeTone : std::uint8_t;
+}
 
 namespace Horo::Editor::SettingsModalInternal {
     /** @brief Draws explicit local listening controls backed by the optional editor host. */

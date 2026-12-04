@@ -2,13 +2,21 @@
 #include "EditorPlaySaveHost.h"
 #include "GameplayBehaviorRestoreFixture.h"
 #include "GameplayRetirementTestSupport.h"
+#include "Horo/Foundation/Platform.h"
+#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Application/ProjectSourceDocument.h"
 #include "Horo/Platform/SecureRandom.h"
 #include "ProjectReplicationTestSupport.h"
 #include "SaveFilesystemTestSupport.h"
-#include "editor/document/SceneDocumentPersistence.h"
+#include "editor/core/project_model/SceneObjectPresentation.h"
+#include "editor/core/document/SceneDocumentPersistence.h"
 #include "editor/gameplay/EditorPlaySessionController.h"
+#include "editor/core/document/SceneDocumentComparison.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "EditorPlayState.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>

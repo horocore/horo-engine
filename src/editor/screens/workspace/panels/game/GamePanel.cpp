@@ -1,104 +1,102 @@
 #include "editor/screens/workspace/panels/game/GamePanel.h"
 
-#include "Horo/Editor/EditorUiComponents.h"
-#include "Horo/Editor/Localization/ILocalizationService.h"
-#include "editor/screens/workspace/panels/input_mapping/InputMappingPanel.h"
+#include "GamePanelView.h"
+#include "Horo/Editor/EditorGuiContext.h"
+#include "Horo/Editor/WorkspacePanelContext.h"
+#include "editor/renderer/EditorViewportSurface.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/core/workspace/WorkspaceDockLayoutState.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "EditorPlayState.h"
+#include "editor/screens/workspace/gameplay/PlayWorkspaceInspection.h"
+#include "editor/screens/workspace/panels/input_mapping/InputMappingIdentity.h"
 
-#include <algorithm>
-#include <cstdint>
-#include <format>
+#include <imgui.h>
+#include <memory>
+#include <optional>
+#include <string>
+#include <variant>
 
 namespace Horo::Editor {
     namespace {
-        /** @brief Selects a localized label for the typed runtime phase. */
-        std::string_view DecisionProblemPhaseText(EditorPlayDecisionPhase phase) {
-            switch (phase) {
-                case EditorPlayDecisionPhase::TaskProvider:
-                    return "ai_problem_provider";
-                case EditorPlayDecisionPhase::Commit:
-                    return "ai_problem_commit";
-                case EditorPlayDecisionPhase::Evaluate:
-                    return "ai_problem_evaluate";
+        /** @brief Uses the existing viewport binding for one synchronous panel draw. */
+        class BoundGameViewport final : public GamePanelViewport {
+        public:
+            explicit BoundGameViewport(IEditorViewportSurface &renderer) noexcept : renderer_(renderer) {}
+
+            /** @copydoc GamePanelViewport::RequestImage */
+            GamePanelImage RequestImage(const GameViewportPixelExtent extent) noexcept override {
+                renderer_.RequestExtent({extent.width, extent.height});
+                renderer_.RequestGrid({.visible = false});
+                renderer_.RequestLightVisualizer({});
+                const auto texture = renderer_.TextureView();
+                return {texture.textureId, texture.u0, texture.v0, texture.u1, texture.v1};
             }
-            return "ai_problem_evaluate";
+
+            /** @copydoc GamePanelViewport::IsReady */
+            bool IsReady() const noexcept override {
+                return renderer_.IsReady();
+            }
+
+        private:
+            IEditorViewportSurface &renderer_;
+        };
+
+        /** @brief Resolves the current placement of the Input Mapping panel while paused. */
+        std::optional<WorkspaceDockArea> PausedInputMappingDock(const EditorWorkspaceViewModel &viewModel) {
+            if (viewModel.playState != EditorPlayState::Paused)
+                return std::nullopt;
+            const auto &areas = viewModel.DockLayout().panelDockAreas;
+            const auto placement = areas.find(kInputMappingPanelId);
+            return placement == areas.end() ? std::nullopt : std::optional{placement->second};
         }
 
-        /** @brief Displays an owner-correlated runtime diagnostic and emits a typed selection intent. */
-        void DrawDecisionProblem(const EditorWorkspaceViewModel &viewModel, EditorWorkspaceViewCommandData &command,
-                                 const EditorGuiContext &context) {
-            const auto &problem = viewModel.playDecisionProblem;
-            if (!problem)
-                return;
-            const auto text = [&](std::string_view key) -> const std::string & {
-                return GamePanel::kTextScope.Text(context.localization, key);
-            };
-            const auto &fonts = context.theme.fonts;
-            const auto color = problem->error.severity >= ErrorSeverity::Error ? Theme::Err() : Theme::Warn();
-            const auto &phase = text(DecisionProblemPhaseText(problem->phase));
-            Ui::WrappedText(ImGui::GetContentRegionAvail().x,
-                            std::format("{} · {} · {} {} · {} · {}", text("ai_problem"), phase, text("ai_problem_tick"), problem->tick,
-                                        problem->error.code.Value(), problem->error.message),
-                            color, fonts);
-            if (problem->graph.IsValid() && problem->node.IsValid()) {
-                Ui::WrappedText(ImGui::GetContentRegionAvail().x,
-                                std::format("{} {} · {} {}", text("ai_problem_graph"), problem->graph.Value(), text("ai_problem_node"),
-                                            problem->node.Value()),
-                                Theme::Muted(), fonts);
-                if (Ui::Button({.label = text("ai_problem_open_graph").c_str(),
-                                .variant = Ui::ButtonVariant::Secondary,
-                                .font = fonts.sans,
-                                .componentSize = Ui::ComponentSize::Small}) &&
-                    command.command == EditorWorkspaceViewCommand::None) {
-                    command.command = EditorWorkspaceViewCommand::NavigatePlayDecisionGraphProblem;
-                    command.playDecisionGraphNavigation =
-                        PlayDecisionGraphNavigationRequest{problem->scene, problem->tick, problem->agent, problem->graph, problem->node};
+        /** @brief Routes the chosen action using the same displayed diagnostic and dock placement. */
+        struct WorkspaceGameActionWriter {
+            EditorWorkspaceViewCommandData &command;
+            std::optional<WorkspaceDockArea> inputMappingDock;
+            const EditorPlayDecisionProblem *problem;
+
+            void operator()(std::monostate) const noexcept {}
+
+            void operator()(GameOpenInputMapping) const {
+                command.command = EditorWorkspaceViewCommand::ChangeActivePanel;
+                command.targetIndex = static_cast<int>(*inputMappingDock);
+                command.stringPayload = std::string{kInputMappingPanelId};
+            }
+
+            void operator()(const EditorPlayDecisionDebugCommand &action) const {
+                command.command = EditorWorkspaceViewCommand::ControlPlayDecision;
+                command.playDecisionDebugCommand = std::make_shared<const EditorPlayDecisionDebugCommand>(action);
+            }
+
+            void operator()(GameDecisionProblemAction action) const {
+                switch (action) {
+                    case GameDecisionProblemAction::None:
+                        break;
+                    case GameDecisionProblemAction::OpenGraph:
+                        command.command = EditorWorkspaceViewCommand::NavigatePlayDecisionGraphProblem;
+                        command.playDecisionGraphNavigation =
+                            PlayDecisionGraphNavigationRequest{problem->scene, problem->tick, problem->agent, problem->graph,
+                                                               problem->node};
+                        break;
+                    case GameDecisionProblemAction::SelectObject:
+                        command.command = EditorWorkspaceViewCommand::NavigatePlayDecisionProblem;
+                        command.playDecisionNavigation = PlayDecisionNavigationRequest{problem->tick, problem->agent, *problem->entity};
+                        break;
                 }
             }
-            if (viewModel.playDecisionGraphUnavailable)
-                Ui::WrappedText(ImGui::GetContentRegionAvail().x, text("ai_problem_graph_unavailable"), Theme::Muted(), fonts);
-            if (!problem->entity || !viewModel.playDecisionObjectAvailable) {
-                Ui::WrappedText(ImGui::GetContentRegionAvail().x, text("ai_problem_object_unavailable"), Theme::Muted(), fonts);
-                return;
-            }
-            if (Ui::Button({.label = text("ai_problem_select_object").c_str(),
-                            .variant = Ui::ButtonVariant::Secondary,
-                            .font = fonts.sans,
-                            .componentSize = Ui::ComponentSize::Small}) &&
-                command.command == EditorWorkspaceViewCommand::None) {
-                command.command = EditorWorkspaceViewCommand::NavigatePlayDecisionProblem;
-                command.playDecisionNavigation = PlayDecisionNavigationRequest{problem->tick, problem->agent, *problem->entity};
-            }
-        }
-
-        /** @brief Opens the existing project Input Mapping surface from paused Play. */
-        void DrawPausedInputMapping(const EditorWorkspaceViewModel &viewModel, EditorWorkspaceViewCommandData &command,
-                                    const EditorGuiContext &context) {
-            if (viewModel.playState != EditorPlayState::Paused)
-                return;
-            constexpr auto panelId = InputMappingPanel::kPanelId;
-            const auto placement = viewModel.panelDockAreas.find(panelId);
-            if (placement == viewModel.panelDockAreas.end())
-                return;
-            const auto &label = InputMappingPanel::kTextScope.Text(context.localization, "title");
-            if (Ui::Button({.label = label.c_str(),
-                            .variant = Ui::ButtonVariant::Secondary,
-                            .font = context.theme.fonts.sans,
-                            .componentSize = Ui::ComponentSize::Small})) {
-                command.command = EditorWorkspaceViewCommand::ChangeActivePanel;
-                command.targetIndex = static_cast<int>(placement->second);
-                command.stringPayload = std::string{panelId};
-            }
-        }
+        };
     }  // namespace
 
     /** @copydoc GamePanel::OnAttach */
     void GamePanel::OnAttach(PanelContext &context) {
-        viewportRenderer_ = context.viewportRenderer;
+        viewportSurface_ = context.viewportRenderer;
     }
 
     /** @copydoc GamePanel::OnDetach */
     void GamePanel::OnDetach() {
-        viewportRenderer_ = nullptr;
+        viewportSurface_ = nullptr;
     }
 
     /** @copydoc GamePanel::DrawIcon */
@@ -110,65 +108,33 @@ namespace Horo::Editor {
                                     ImVec2(originX + 5.0F, originY + 9.5F), color);
     }
 
-    void GamePanel::RequestViewport(const float width, const float height) {
-        if (!viewportRenderer_)
-            return;
-        const auto scale = ImGui::GetIO().DisplayFramebufferScale;
-        viewportRenderer_->RequestExtent(width > 0 && height > 0
-                                             ? EditorViewportExtent{static_cast<std::uint32_t>(std::max(1.0F, width * scale.x)),
-                                                                    static_cast<std::uint32_t>(std::max(1.0F, height * scale.y))}
-                                             : EditorViewportExtent{});
-        viewportRenderer_->RequestGrid({.visible = false});
-        viewportRenderer_->RequestLightVisualizer({});
-    }
-
-    bool GamePanel::CanDraw(const EditorWorkspaceViewModel &viewModel, const EditorViewportTextureView &texture) const {
-        if (viewModel.playViewSource == EditorPlayViewSource::Simulator && !viewModel.simulatorPreviewAvailable)
-            return false;
-        const bool playing = viewModel.playState == EditorPlayState::Playing || viewModel.playState == EditorPlayState::Paused;
-        return viewportRenderer_ && texture.IsValid() && playing &&
-               (viewModel.playViewSource == EditorPlayViewSource::SelectedXr || viewportRenderer_->IsReady());
-    }
-
-    void GamePanel::DrawUnavailable(const ImVec2 &origin, const float width, const float height, const EditorWorkspaceViewModel &viewModel,
-                                    const EditorGuiContext &context) const {
-        const auto fallback = viewModel.playViewSource == EditorPlayViewSource::Simulator ? "simulator_unavailable" : "idle";
-        const std::string message = !viewModel.playError.empty() ? viewModel.playError : kTextScope.Text(context.localization, fallback);
-        const ImVec2 extent = ImGui::CalcTextSize(message.c_str());
-        ImGui::SetCursorScreenPos(
-            ImVec2(origin.x + std::max(0.0F, (width - extent.x) * 0.5F), origin.y + std::max(0.0F, (height - extent.y) * 0.5F)));
-        ImGui::TextUnformatted(message.c_str());
-    }
-
     /** @copydoc GamePanel::DrawPanel */
     void GamePanel::DrawPanel(const ImVec2 &, const ImVec2 &size, const EditorWorkspaceViewModel &viewModel,
                               EditorWorkspaceViewCommandData &command, const EditorGuiContext &context) {
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
-        const bool visible =
-            ImGui::BeginChild("##GameContent", size, false, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoSavedSettings);
-        if (!visible) {
-            ImGui::EndChild();
-            ImGui::PopStyleVar();
-            return;
-        }
-        if (viewModel.playViewSource != EditorPlayViewSource::AuthoredCamera) {
-            const auto key = viewModel.playViewSource == EditorPlayViewSource::Simulator ? "simulator_preview" : "xr_mirror";
-            ImGui::TextWrapped("%s", kTextScope.Text(context.localization, key).c_str());
-        }
-        DrawPausedInputMapping(viewModel, command, context);
-        DrawDecisionProblem(viewModel, command, context);
-        DrawAgentInspection(viewModel, command, context);
-        const auto origin = ImGui::GetCursorScreenPos();
-        const float height = std::max(0.0F, ImGui::GetContentRegionAvail().y);
-        RequestViewport(size.x, height);
-        if (const auto texture = viewportRenderer_ ? viewportRenderer_->TextureView() : EditorViewportTextureView{};
-            CanDraw(viewModel, texture)) {
-            ImGui::GetWindowDrawList()->AddImage(static_cast<ImTextureID>(texture.textureId), origin,
-                                                 ImVec2(origin.x + size.x, origin.y + height), ImVec2(texture.u0, texture.v0),
-                                                 ImVec2(texture.u1, texture.v1));
-        } else
-            DrawUnavailable(origin, size.x, height, viewModel, context);
-        ImGui::EndChild();
-        ImGui::PopStyleVar();
+        const auto inputMappingDock = PausedInputMappingDock(viewModel);
+        const auto &inspection = viewModel.PlayInspection();
+        const auto *problem = inspection.decisionProblem ? &*inspection.decisionProblem : nullptr;
+        const GamePanelFrame frame{
+            .state = viewModel.playState,
+            .source = viewModel.playViewSource,
+            .simulatorAvailable = viewModel.simulatorPreviewAvailable,
+            .playError = viewModel.playError,
+            .decisionProblem = problem ? std::optional{GameDecisionProblemView{.problem = *problem,
+                                                                               .graphUnavailable = inspection.decisionGraphUnavailable,
+                                                                               .objectAvailable = inspection.decisionObjectAvailable}}
+                                       : std::nullopt,
+            .agentHistory = inspection.agents,
+            .debug = inspection.decisionDebug ? &*inspection.decisionDebug : nullptr,
+            .inputMappingLabel = inputMappingDock ? &kInputMappingTextScope.Text(context.localization, "title") : nullptr,
+            .canRequestDecisionAction = command.command == EditorWorkspaceViewCommand::None,
+        };
+        std::optional<BoundGameViewport> viewport;
+        if (viewportSurface_)
+            viewport.emplace(*viewportSurface_);
+        const auto draw =
+            DrawGamePanel(size, frame, viewport ? &*viewport : nullptr, agentInspection_, {context.localization, context.theme.fonts});
+        if (draw.visibleAgent)
+            command.visiblePlayDecisionInspector = draw.visibleAgent;
+        std::visit(WorkspaceGameActionWriter{command, inputMappingDock, problem}, draw.action);
     }
 }  // namespace Horo::Editor

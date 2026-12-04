@@ -5,7 +5,7 @@
  * @brief Presentation of immutable bounded runtime network diagnostics.
  */
 #include "Horo/Application/NetworkDebugger.h"
-#include "Horo/Editor/EditorUiComponents.h"
+#include "Horo/Editor/EditorUiTable.h"
 
 #include <array>
 #include <optional>

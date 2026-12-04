@@ -1,8 +1,15 @@
 #include "EditorWorkspaceControllerFilesystemTestSupport.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
+#include "Horo/Assets/AssetRegistry.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "EditorWorkspaceControllerPolicyTestSupport.h"
+#include "Horo/Foundation/Platform.h"
+#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Assets/MeshEditorPayload.h"
-#include "editor/document/SceneDocumentPersistence.h"
+#include "editor/core/document/SceneDocumentPersistence.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/gameplay/GameplayBehaviorRequestValidation.h"
 
 #include <algorithm>

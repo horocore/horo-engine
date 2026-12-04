@@ -1,0 +1,5 @@
+add_executable(HoroWorldSourceGeometryTests unit/editor/WorldSourceGeometryTests.cpp)
+target_link_libraries(HoroWorldSourceGeometryTests PRIVATE HoroEngine::EditorWorldSourceGeometry)
+add_dependencies(HoroWorldSourceGeometryTests HoroEditorWorldSourceGeometryPublicHeaderConsumer HoroWorldPartitionModelPublicHeaderConsumer)
+horo_register_catch_test(HoroWorldSourceGeometryTests LABELS "unit;editor;world_document;headless;native"
+    WINDOWS_FOCUSED_OWNER HoroEditorWorldSourceGeometry)

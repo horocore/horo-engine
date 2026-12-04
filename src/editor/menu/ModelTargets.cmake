@@ -1,0 +1,4 @@
+add_library(HoroEditorMenuModel STATIC editor/menu/EditorMenuModel.cpp)
+add_library(HoroEngine::EditorMenuModel ALIAS HoroEditorMenuModel)
+target_compile_features(HoroEditorMenuModel PUBLIC cxx_std_20)
+target_link_libraries(HoroEditorMenuModel PUBLIC HoroEngine::ScenePrimitiveValues PRIVATE HoroEngine::ScenePrimitiveCatalog)

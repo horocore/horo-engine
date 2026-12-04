@@ -100,6 +100,15 @@ existing path-independent asset identity rather than a competing identifier.
 Serialized layout, cooked checksums, streaming volumes, and residency lifecycle
 state remain owned by their later contracts and are not inferred here.
 
+`HoroWorldPartitionModel` owns the shared `WorldLayerDescriptor.h` and
+`WorldPartitionBounds.h` contracts. Layer commands, filters, and browser rows
+include the layer values directly. Spatial object metadata and source range
+queries include the bounds value directly. Spatial assignment borrows the
+partition descriptor for cooked assignment and owns the grid values needed by
+the authoring query. Callers constructing a full partition include
+`WorldPartitionDescriptor.h`, which exposes the layer and bounds values alongside
+the admitted grid and cell model.
+
 `WorldPartitionProjectSettings` is the immutable WST-001.9 admission result for
 grid size, canonical precision, LOD, descriptor/query capacities, and cell package
 mode. The project supplies an exact profile and settings revision; the host supplies

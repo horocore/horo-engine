@@ -6,6 +6,7 @@
  */
 
 #include "Horo/Assets/AssetCook.h"
+#include "Horo/Assets/AssetCookResult.h"
 #include "Horo/Foundation/Platform.h"
 #include "Horo/Foundation/Result.h"
 #include "Horo/Foundation/Sha256.h"
@@ -20,8 +21,6 @@
 #include <vector>
 
 namespace Horo::Assets {
-    struct AssetCookGeneration;
-
     /** @brief Optional host transaction policy; every writer holds .cook-writer.lock until publication and adoption return. */
     struct AssetCookPublicationPolicy {
         DurableFileSystem *files{};                 /**< Required host-owned durable filesystem through publication. */
@@ -36,17 +35,6 @@ namespace Horo::Assets {
             afterCommit;                                 /**< Nonthrowing live adoption while the native writer lease is retained. */
         std::function<Result<AssetId>()> newOperationId; /**< Host entropy source for unguessable private attempt identity. */
         const ExclusiveFileLock *writerLease{};          /**< Required native lease for this exact target root's .cook-writer.lock. */
-    };
-
-    /**
-     * @brief A published immutable cooked generation resolved from current.json.
-     */
-    struct AssetCookGeneration {
-        AssetCookTargetId target;             /**< Target this generation was cooked for. */
-        Sha256Digest manifestDigest;          /**< SHA-256 of the manifest.json bytes. */
-        std::filesystem::path generationRoot; /**< Absolute path to the generation directory. */
-        std::size_t artifactCount{};          /**< Number of artifacts in this generation. */
-        std::optional<Error> durabilityError; /**< Current pointer committed, but subsequent durability confirmation failed. */
     };
 
     /**

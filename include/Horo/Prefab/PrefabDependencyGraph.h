@@ -5,7 +5,7 @@
  * @brief Immutable revision-pinned prefab dependency graph and closure queries.
  */
 
-#include "Horo/Assets/AssetRegistry.h"
+#include "Horo/Assets/AssetRegistryRevision.h"
 #include "Horo/Prefab/PrefabDocument.h"
 
 #include <compare>
@@ -13,6 +13,10 @@
 #include <optional>
 #include <span>
 #include <vector>
+
+namespace Horo::Assets {
+    class AssetRegistrySnapshot;
+}
 
 namespace Horo::Prefab {
     /** @brief Semantic role of one direct dependency owned by a prefab source. */

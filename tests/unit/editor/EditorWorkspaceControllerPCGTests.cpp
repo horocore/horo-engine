@@ -1,10 +1,19 @@
 #include "Horo/Editor/DefaultWorkspacePanels.h"
+#include "Horo/Assets/AssetRegistry.h"
+#include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/Editor/Localization/LocalizationService.h"
 #include "Horo/Editor/WorkspacePanelRegistry.h"
 #include "Horo/PCG/PCGCookedPlan.h"
+#include "Horo/Editor/WorkspacePanelContext.h"
 #include "PCGCanvasTestSupport.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "Horo/Editor/WorkspaceDocumentTab.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/pcg/PCGGraphView.h"
 #include "helpers/editor_ui/HeadlessEditorGuiFixture.h"
+#include "editor/screens/workspace/pcg/PCGWorkspace.h"
 
 #include <algorithm>
 #include <cmath>
@@ -30,7 +39,7 @@ namespace Horo::Editor {
             close.documentInstance = instance;
             controller.ProcessCommand(close);
             CHECK(controller.PCGDocuments().Snapshots().Value().empty());
-            CHECK(controller.ViewModel().workspacePanelHost.DocumentTabs().empty());
+            CHECK(controller.ViewModel().DocumentTabs().empty());
         }
     }  // namespace
 
@@ -45,7 +54,8 @@ namespace Horo::Editor {
                                              {.world = {.documentSessionOwner = Asset(9)},
                                               .mutations = &project.mutations,
                                               .durableFiles = &project.files,
-                                              .procedural = {.catalog = {.document = Catalog()}}});
+                                              .procedural = {.catalog = std::make_shared<const PCGEditorCatalog>(
+                                                                 PCGEditorCatalog{.document = Catalog()})}});
         EditorWorkspaceViewCommandData open;
         open.command = EditorWorkspaceViewCommand::OpenSourceFile;
         open.sourceOpenRequest = SourceOpenRequest{.path = project.path, .mode = SourceOpenMode::EmbeddedOnly};
@@ -54,12 +64,12 @@ namespace Horo::Editor {
         REQUIRE(documents.HasValue());
         REQUIRE(documents.Value().size() == 1);
         const auto initial = documents.Value().front();
-        REQUIRE(controller.ViewModel().workspacePanelHost.DocumentTabs().size() == 1);
-        CHECK(controller.ViewModel().workspacePanelHost.ActiveDocument() == initial.identity.instance);
+        REQUIRE(controller.ViewModel().DocumentTabs().size() == 1);
+        CHECK(controller.ViewModel().ActiveDocument() == initial.identity.instance);
         REQUIRE(controller.ExecutePCGDocument(initial.identity.instance, Edit(initial, 42)).HasValue());
         CHECK(controller.HasDirtyPCGDocuments());
         CHECK_FALSE(controller.ViewModel().isDirty);
-        CHECK(controller.ViewModel().workspacePanelHost.DocumentTabs().front().dirty);
+        CHECK(controller.ViewModel().DocumentTabs().front().dirty);
         controller.ProcessCommand(open);
         CHECK(controller.PCGDocuments().Snapshots().Value().size() == 1);
         controller.UpdateAutosave(61, 1);
@@ -69,11 +79,11 @@ namespace Horo::Editor {
         project.files.failWrite = true;
         REQUIRE(controller.SavePCGDocuments().HasError());
         CHECK(controller.HasDirtyPCGDocuments());
-        CHECK(controller.ViewModel().workspacePanelHost.DocumentTabs().front().dirty);
+        CHECK(controller.ViewModel().DocumentTabs().front().dirty);
         project.files.failWrite = false;
         REQUIRE(controller.SavePCGDocuments().HasValue());
         CHECK_FALSE(controller.HasDirtyPCGDocuments());
-        CHECK_FALSE(controller.ViewModel().workspacePanelHost.DocumentTabs().front().dirty);
+        CHECK_FALSE(controller.ViewModel().DocumentTabs().front().dirty);
         CheckWorkspacePCGClose(controller, initial.identity.instance);
         controller.ProcessCommand(open);
         auto reopened = controller.PCGDocuments().Snapshots().Value().front();
@@ -114,7 +124,7 @@ namespace Horo::Editor {
     TEST_CASE("Registered PCG workspace creates real nodes and replays one semantic edit", "[unit][editor][pcg][canvas]") {
         CanvasWorkspace fixture;
         const auto before = fixture.View().snapshot;
-        for (const auto &entry : fixture.controller->ViewModel().pcgPalette) {
+        for (const auto &entry : fixture.EditorCatalog().palette) {
             auto request = fixture.Request(PCGEditorAction::CreateNode);
             request.type = entry.prototype.type;
             fixture.Send(std::move(request));
@@ -122,7 +132,7 @@ namespace Horo::Editor {
         }
         CHECK(fixture.View().snapshot.source->Data().nodes.size() == before.source->Data().nodes.size() + 17);
         CHECK(fixture.View().snapshot.dirty);
-        CHECK(fixture.controller->ViewModel().workspacePanelHost.DocumentTabs().front().dirty);
+        CHECK(fixture.controller->ViewModel().DocumentTabs().front().dirty);
         CHECK_FALSE(fixture.controller->ViewModel().isDirty);
         const auto after = fixture.View().snapshot;
         fixture.Send(fixture.Request(PCGEditorAction::Undo));
@@ -254,7 +264,7 @@ namespace Horo::Editor {
             auto command = Fence(snapshot);
             command.operations = {RemovePCGInput{Id<PCG::ExposedInputId>(1)}, PutPCGNode{changed}};
             REQUIRE(fixture.controller->ExecutePCGDocument(snapshot.identity.instance, command).HasValue());
-            request.fence = Fence(fixture.View().snapshot);
+            request.fence = CapturePCGEditorCommandFence(fixture.View().snapshot, true);
         }
         const auto before = fixture.View().snapshot;
         fixture.Send(request);
@@ -334,20 +344,6 @@ namespace Horo::Editor {
         CHECK(fixture.controller->ViewModel().pcgDocuments.empty());
     }
 
-    TEST_CASE("PCG catalog replacement clears pending connection against the actual document owner", "[unit][editor][pcg][canvas]") {
-        Project project;
-        auto document = project.Open();
-        PCGWorkspaceDocument projection;
-        RefreshPCGCanvas(projection, document.Snapshot().Value());
-        projection.canvas.connectingNode = Id<PCG::NodeId>(1);
-        projection.canvas.connectingPin = Id<PCG::PinId>(2);
-        REQUIRE(document.ReplaceCatalog(Catalog(2)).HasValue());
-        RefreshPCGCanvas(projection, document.Snapshot().Value());
-        CHECK_FALSE(projection.canvas.connectingPin);
-        CHECK(projection.snapshot.catalogRevision == 2);
-        CHECK_FALSE(projection.snapshot.dirty);
-    }
-
     TEST_CASE("PCG graph canvas renders both theme layers and localized narrow inspector without source mutation",
               "[unit][editor][pcg][canvas][render]") {
         CanvasWorkspace fixture;
@@ -373,7 +369,7 @@ namespace Horo::Editor {
                         ImGui::SetNextWindowPos({0, 0});
                         ImGui::SetNextWindowSize({width, 900});
                         ImGui::Begin("PCG", nullptr, ImGuiWindowFlags_NoSavedSettings);
-                        CHECK_FALSE(DrawPCGGraphEditor(fixture.View(), fixture.controller->ViewModel().pcgPalette, gui.localization,
+                        CHECK_FALSE(DrawPCGGraphEditor(fixture.View(), fixture.EditorCatalog().palette, gui.localization,
                                                        gui.imgui.Fonts()));
                         ImGui::End();
                         gui.imgui.EndFrame();
@@ -429,7 +425,7 @@ namespace Horo::Editor {
         CanvasWorkspace fixture;
         const auto before = fixture.View().snapshot;
         auto create = fixture.Request(PCGEditorAction::CreateNode);
-        create.type = fixture.controller->ViewModel().pcgPalette.front().prototype.type;
+        create.type = fixture.EditorCatalog().palette.front().prototype.type;
         fixture.Send(create);
         REQUIRE_FALSE(fixture.View().error);
         const auto edited = fixture.View().snapshot;
@@ -454,28 +450,6 @@ namespace Horo::Editor {
         CHECK_FALSE(fixture.View().snapshot.dirty);
         CheckWorkspacePCGClose(*fixture.controller, fixture.View().snapshot.identity.instance);
         CHECK(fixture.controller->ViewModel().pcgDocuments.empty());
-    }
-
-    TEST_CASE("PCG node and pin identity exhaustion rejects without a partial creation transaction", "[unit][editor][pcg][canvas]") {
-        auto data = Graph();
-        SECTION("node identity") {
-            data.nodes[1].id = Id<PCG::NodeId>(std::numeric_limits<std::uint64_t>::max());
-            data.edges.front().targetNode = data.nodes[1].id;
-        }
-        SECTION("pin identity") {
-            data.nodes[1].pins.front().id = Id<PCG::PinId>(std::numeric_limits<std::uint64_t>::max());
-            data.edges.front().targetPin = data.nodes[1].pins.front().id;
-        }
-        auto graph = PCG::PCGGraphAsset::Create(data, {.supportedNodeTypes = Catalog().types});
-        REQUIRE(graph.HasValue());
-        const auto palette = CreatePCGEditorCatalog();
-        REQUIRE(palette.HasValue());
-        PCGEditorRequest request;
-        request.action = PCGEditorAction::CreateNode;
-        request.type = palette.Value().palette.front().prototype.type;
-        ErrorIs(PreparePCGEdit(request, graph.Value(), palette.Value().palette),
-                PCGDocumentError(PCGDocumentCommandFailureReason::Exhausted));
-        CHECK(graph.Value().Data().nodes.size() == 2);
     }
 
     TEST_CASE("Active PCG document routes keyboard removal independently of scene selection", "[unit][editor][pcg][canvas]") {

@@ -1,4 +1,5 @@
 #pragma once
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Prefab/PrefabValueOverrides.h"
 
 #include <array>

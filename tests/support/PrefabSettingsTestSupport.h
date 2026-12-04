@@ -1,4 +1,5 @@
 #pragma once
+#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Editor/PrefabProjectSettingsSession.h"
 #include "Horo/Prefab/PrefabErrors.h"
 #include "NativePublicationFiles.h"

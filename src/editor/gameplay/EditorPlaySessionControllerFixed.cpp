@@ -1,4 +1,5 @@
 #include "Horo/Gameplay/GameplayErrors.h"
+#include "Horo/Runtime/FrameScheduler.h"
 #include "editor/gameplay/EditorPlaySessionController.h"
 
 #include <exception>

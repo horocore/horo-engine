@@ -2,13 +2,22 @@
 
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Editor/EditorUiComponents.h"
+#include "Horo/Editor/EditorUiModal.h"
 #include "Horo/Editor/GuiLiveReload.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "Horo/Runtime/Save/SaveErrors.h"
+#include "SaveLoadManagerModalFactory.h"
 
 #include <array>
+#include <utility>
 
 namespace Horo::Editor {
+    /** @copydoc MakeSaveLoadManagerModal */
+    std::unique_ptr<EditorModal> MakeSaveLoadManagerModal(const EditorGuiContext &context,
+                                                          std::weak_ptr<EditorPlayRuntimeBinding> binding) {
+        return std::make_unique<SaveLoadManagerModal>(context, std::move(binding));
+    }
+
     /** @copydoc SaveLoadManagerModal::SaveLoadManagerModal */
     SaveLoadManagerModal::SaveLoadManagerModal(const EditorGuiContext &context, std::weak_ptr<EditorPlayRuntimeBinding> binding)
         : EditorModal(kTextScope), context_(context), binding_(std::move(binding)) {}

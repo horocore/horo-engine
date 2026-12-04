@@ -1,0 +1,4 @@
+add_library(HoroNetworkPreviewPreferences INTERFACE)
+add_library(HoroEngine::NetworkPreviewPreferences ALIAS HoroNetworkPreviewPreferences)
+set_target_properties(HoroNetworkPreviewPreferences PROPERTIES EXPORT_NAME NetworkPreviewPreferences)
+target_compile_features(HoroNetworkPreviewPreferences INTERFACE cxx_std_20)

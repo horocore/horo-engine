@@ -4,15 +4,19 @@
 #include "../modals/extension_pages/EditorPageThemeCapture.h"
 #include "EditorControlMetadata.h"
 #include "EditorPageFileStore.h"
-#include "EditorPlayXrHost.h"
 #include "Horo/Application/ProjectAssetImportCommitter.h"
+#include "Horo/Assets/AssetImporter.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Editor/AssetImportModal.h"
 #include "Horo/Editor/AudioComponentPreview.h"
-#include "Horo/Editor/DefaultScreenFactories.h"
 #include "Horo/Editor/EditorGuiContext.h"
+#include "Horo/Editor/EditorMicrophoneControls.h"
 #include "Horo/Editor/EditorModalHost.h"
 #include "Horo/Editor/EditorSettingsService.h"
+#include "Horo/Editor/EditorTheme.h"
 #include "Horo/Editor/EditorUiComponents.h"
+#include "Horo/Editor/EditorUiLayout.h"
+#include "Horo/Editor/EditorUiModal.h"
 #include "Horo/Editor/GuiLiveReload.h"
 #include "Horo/Editor/Localization/LocalizationService.h"
 #include "Horo/Editor/ProjectCreationService.h"
@@ -33,22 +37,19 @@
 #include "Horo/Foundation/DataBus.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "Horo/Foundation/OperationStore.h"
-#include "Horo/Gameplay/GameModuleRetirement.h"
 #include "Horo/Runtime/Input.h"
 #include "LeaveConfirmationView.h"
 #include "NavigationErrors.h"
 #include "ScriptModuleHostServices.h"
-#include "editor/gameplay/EditorPlaySaveRetirement.h"
 #include "editor/input/EditorInputActions.h"
 #include "editor/modals/build_release/BuildActivity.h"
 #include "editor/modals/build_release/BuildModal.h"
 #include "editor/modals/build_release/BuildReleaseModal.h"
-#include "editor/modals/xr_setup/XrSetupModal.h"
 #include "editor/project_model/RendererAvailability.h"
+#include "editor/screens/workspace/terrain/assets/TerrainAssetFormat.h"
 #include "editor/status_bar/EditorStatusBar.h"
 #include "editor/update/UpdateExperienceSession.h"
 #include "runtime/assets/importer/builtin/obj_mesh/ObjMeshImporter.h"
-#include "workspace/terrain/assets/TerrainAssetFormat.h"
 
 #include <algorithm>
 #include <array>
@@ -192,13 +193,13 @@ namespace Horo::Editor {
           engineEvents_(&composition.engineEvents), logoTexture_(composition.logoTexture),
           extensionInventory_(composition.extensionInventory), extensionMarketplace_(composition.extensionMarketplace),
           nativeDialogs_(composition.nativeDialogs), screenRegistry_(std::move(composition.screenRegistry)),
-          workspacePanelRegistry_(std::move(composition.workspacePanelRegistry)), dispatchSource_(std::move(composition.dispatchSource)) {
+          workspacePanelRegistry_(std::move(composition.workspacePanelRegistry)), retirement_(composition.retirement),
+          createXrSetupModal_(composition.createXrSetupModal), composeImporters_(composition.composeImporters),
+          dispatchSource_(std::move(composition.dispatchSource)) {
         static_cast<void>(controlMetadata_->Bind(ImGui::GetCurrentContext()));
-        gameplayRetirements_ = composition.gameplayRetirements ? std::move(composition.gameplayRetirements)
-                                                               : std::make_shared<Gameplay::GameModuleRetirementQueue>();
         RegisterApplicationServices(composition);
         InitializeExtensions(composition);
-        statusBar_ = std::make_unique<EditorStatusBar>(context, statusItemRegistry_);
+        statusBar_ = std::make_unique<EditorStatusBar>(context.theme.fonts, context.localization, statusItemRegistry_);
         activeStatusPanelIds_.reserve(16);
         InitializeStatusItems(composition.rendererAvailability);
     }
@@ -219,12 +220,6 @@ namespace Horo::Editor {
         services_.Register<ScreenRegistry>(screenRegistry_);
         services_.Register<WorkspacePanelRegistry>(workspacePanelRegistry_);
         services_.Register<EditorStatusItemRegistry>(statusItemRegistry_);
-        terrainCookFactory_ = composition.terrainCook;
-        terrainAssetFactory_ = composition.terrainAssets;
-        if (terrainCookFactory_)
-            services_.RegisterConst<Application::TerrainAuthoringCookFactory>(*terrainCookFactory_);
-        if (terrainAssetFactory_)
-            services_.RegisterConst<Application::TerrainAuthoringAssetFactory>(*terrainAssetFactory_);
         if (extensionInventory_ != nullptr)
             services_.Register<Extensions::ExtensionInventory>(*extensionInventory_);
         if (extensionMarketplace_ != nullptr)
@@ -416,23 +411,6 @@ namespace Horo::Editor {
         return Result<void>::Success();
     }
 
-    namespace {
-        /** @brief Defers module admission shutdown while the explicit Play queue still owns accepted callbacks. */
-        void CloseUnborrowedGameplayModules(const EditorServiceRegistry &services, Gameplay::GameModuleRetirementQueue &modules) {
-            const auto *retirement = services.TryGet<EditorPlaySaveRetirement>();
-            if (!retirement || !retirement->HasPending())
-                (void)modules.Close();
-        }
-
-        /** @brief Pumps real deferred Play settlement once without waiting or borrowing an old screen/controller. */
-        void PollPlaySaveRetirement(const EditorServiceRegistry &services) {
-            if (auto *retirement = services.TryGet<EditorPlaySaveRetirement>()) {
-                if (const auto result = retirement->Poll(); result.HasError())
-                    LOG_ERROR("editor.play.save", "Deferred Play retirement: %s", result.ErrorValue().message.c_str());
-            }
-        }
-    }  // namespace
-
     /** @copydoc GuiScreenHost::Shutdown */
     void GuiScreenHost::Shutdown() noexcept {
         if (auto *recorder = context_.microphoneRecorder)
@@ -453,7 +431,8 @@ namespace Horo::Editor {
             activeScreen_.reset();
         }
         ShutdownExtensions();
-        CloseUnborrowedGameplayModules(services_, *gameplayRetirements_);
+        if (retirement_)
+            retirement_->Shutdown();
         services_.Clear();
     }
 
@@ -478,7 +457,7 @@ namespace Horo::Editor {
 
     /** @copydoc GuiScreenHost::GameplayRetirements */
     std::shared_ptr<Gameplay::GameModuleRetirementQueue> GuiScreenHost::GameplayRetirements() const noexcept {
-        return gameplayRetirements_;
+        return retirement_ ? retirement_->GameplayModules() : nullptr;
     }
 
     bool GuiScreenHost::IsShutdown() const noexcept {
@@ -794,8 +773,10 @@ namespace Horo::Editor {
             Shutdown();
         if (shutdown_)
             return;
-        (void)gameplayRetirements_->Drain();
-        PollPlaySaveRetirement(services_);
+        if (retirement_) {
+            retirement_->DrainModules();
+            retirement_->PollDeferred();
+        }
         UpdateBuildStatus(dt);
         if (auto *audio = services_.TryGet<IAudioComponentPreview>())
             static_cast<void>(audio->Pump());
@@ -840,7 +821,8 @@ namespace Horo::Editor {
     void GuiScreenHost::OnFixedUpdate(const std::uint64_t simulationTick, const double fixedDeltaSeconds) {
         if (fixedScreen_)
             return;
-        (void)gameplayRetirements_->Drain();
+        if (retirement_)
+            retirement_->DrainModules();
         if (activeScreen_) {
             isScreenCallbackActive_ = true;
             activeScreen_->OnFixedUpdate(simulationTick, fixedDeltaSeconds);
@@ -1024,9 +1006,8 @@ namespace Horo::Editor {
     /** @copydoc GuiScreenHost::AcquireImporterCatalog */
     Result<std::shared_ptr<const Assets::AssetImporterCatalogSnapshot>> GuiScreenHost::AcquireImporterCatalog(
         const std::filesystem::path &root) const {
-        const auto *packages = services_.TryGetConst<PackageWorkspaceAccess>();
-        if (packages && packages->composeImporters)
-            return packages->composeImporters(root, importerCatalog_);
+        if (composeImporters_ && *composeImporters_)
+            return (*composeImporters_)(root, importerCatalog_);
         return Result<std::shared_ptr<const Assets::AssetImporterCatalogSnapshot>>::Success(importerCatalog_);
     }
 
@@ -1069,7 +1050,8 @@ namespace Horo::Editor {
                 OpenEditorSettingsModal();
                 return;
             case OpenXrSetup:
-                static_cast<void>(modalHost_->OpenRoot(std::make_unique<XrSetupModal>(context_, services_.TryGet<IEditorXrSetup>())));
+                if (createXrSetupModal_)
+                    static_cast<void>(modalHost_->OpenRoot(createXrSetupModal_(context_, services_)));
                 return;
             case ExitApplication:
                 static_cast<void>(RequestCloseApplication());
@@ -1177,9 +1159,11 @@ namespace Horo::Editor {
             activeScreen_->OnLeave();
             activeScreen_.reset();
         }
-        if (auto closed = gameplayRetirements_->Close(); closed.HasError()) {
-            gameplayClosePending_ = true;
-            return closed;
+        if (retirement_) {
+            if (auto closed = retirement_->CloseModules(); closed.HasError()) {
+                gameplayClosePending_ = true;
+                return closed;
+            }
         }
         gameplayClosePending_ = false;
         closeRequested_ = true;

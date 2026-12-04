@@ -5,6 +5,7 @@
  */
 
 #include "Horo/Application/NavigationBakeDiagnostics.h"
+#include "Horo/Application/NavigationBakePublication.h"
 #include "Horo/Application/NavigationBakeSourceAuthority.h"
 #include "Horo/Assets/AssetCookOutput.h"
 #include "Horo/Foundation/ImmutableFileStorage.h"
@@ -80,14 +81,6 @@ namespace Horo::Application {
          * @details Unqualified link input fails on the gather worker after source freshness validation, before cache or builder work.
          */
         std::vector<Navigation::NavigationScopedBakeLinkInput> authoredLinks;
-    };
-
-    /** @brief Last successfully published immutable generation; retained readers survive subsequent submissions. */
-    struct NavigationBakePublication {
-        Assets::AssetCookGeneration generation;
-        Navigation::NavigationCookedTileSet tiles;
-        std::size_t rebuiltTiles{};
-        std::size_t reusedTiles{};
     };
 
     /** @brief Resolves a verified complete definition artifact through the sole AssetCook current pointer.

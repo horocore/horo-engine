@@ -1,0 +1,50 @@
+add_executable(HoroNetworkApiTests
+        unit/runtime/networking/MessageEnvelopeTests.cpp
+        unit/runtime/networking/MessageDeliveryGateTests.cpp
+        unit/runtime/networking/NetworkAddressTests.cpp
+        unit/runtime/networking/NetworkHandleTests.cpp
+        unit/runtime/networking/NetworkFailureTests.cpp
+        unit/runtime/networking/NetworkIoServiceTests.cpp
+        unit/runtime/networking/NetworkLifecycleTests.cpp
+        unit/runtime/networking/NetworkMetricsTests.cpp
+        unit/runtime/networking/NetworkProjectSettingsTests.cpp
+        unit/runtime/networking/NetworkTargetCapabilitiesTests.cpp
+        unit/runtime/networking/PacketQueueTests.cpp
+        unit/runtime/networking/ProtocolIdentityTests.cpp
+        unit/runtime/networking/ReplicationDescriptorTests.cpp
+        unit/runtime/networking/ReplicationMetadataCaptureTests.cpp
+        unit/runtime/networking/ReplicationDeclarationPolicyTests.cpp
+        unit/runtime/networking/NetworkReplicationInventoryTests.cpp
+        unit/runtime/networking/ReplicationDescriptorRegistryTests.cpp
+        unit/runtime/networking/ReplicationSerializerTests.cpp
+        unit/runtime/networking/ReplicationRolesTests.cpp
+        unit/runtime/networking/RpcDescriptorTests.cpp
+        unit/runtime/networking/TransportCapabilitiesTests.cpp
+        unit/runtime/networking/TransportBudgetTests.cpp
+)
+target_compile_features(HoroNetworkApiTests PRIVATE cxx_std_20)
+target_link_libraries(HoroNetworkApiTests PRIVATE HoroEngine::NetworkApi)
+target_include_directories(HoroNetworkApiTests PRIVATE $<TARGET_PROPERTY:nlohmann_json::nlohmann_json,INTERFACE_INCLUDE_DIRECTORIES>)
+horo_register_catch_test(HoroNetworkApiTests LABELS "unit;network;headless")
+add_executable(HoroReplicationDeclarationPublicHeaderConsumer support/ReplicationDeclarationPublicHeaderConsumer.cpp)
+target_compile_features(HoroReplicationDeclarationPublicHeaderConsumer PRIVATE cxx_std_20)
+target_link_libraries(HoroReplicationDeclarationPublicHeaderConsumer PRIVATE HoroEngine::NetworkApi)
+add_test(NAME HoroReplicationDeclarationPublicHeaderConsumer COMMAND HoroReplicationDeclarationPublicHeaderConsumer)
+set_tests_properties(HoroReplicationDeclarationPublicHeaderConsumer PROPERTIES LABELS "unit;network;headless;public_headers")
+add_executable(HoroNetworkTransportNullTests
+        support/AllocationProbe.cpp
+        unit/runtime/networking/DeterministicTransportTests.cpp
+        unit/runtime/networking/DeterministicTransportQualificationTests.cpp
+)
+target_compile_features(HoroNetworkTransportNullTests PRIVATE cxx_std_20)
+target_include_directories(HoroNetworkTransportNullTests PRIVATE ${PROJECT_SOURCE_DIR}/tests/support)
+target_link_libraries(HoroNetworkTransportNullTests PRIVATE HoroEngine::NetworkTransportNull HoroEngine::NetworkChaosHarness)
+horo_register_catch_test(HoroNetworkTransportNullTests LABELS "unit;network;headless")
+
+add_executable(HoroNetworkTransportCompositionTests
+        unit/runtime/networking/TransportBackendCompositionTests.cpp
+)
+target_compile_features(HoroNetworkTransportCompositionTests PRIVATE cxx_std_20)
+target_link_libraries(HoroNetworkTransportCompositionTests PRIVATE HoroEngine::NetworkTransportPolicy HoroEngine::NetworkTransportNull)
+horo_register_catch_test(HoroNetworkTransportCompositionTests LABELS "unit;network;headless")
+add_dependencies(HoroNetworkTransportCompositionTests HoroNetworkTransportPolicyPublicHeaderConsumer HoroNetworkApiPublicHeaderConsumer)

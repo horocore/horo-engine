@@ -3,8 +3,10 @@
 
 /** @file EditorBuildCommandEndpoint.h @brief Editor-owned lease for explicit native gameplay builds. */
 
-#include "Horo/Application/GameplayBuildService.h"
+#include "Horo/Application/GameplayBuildContracts.h"
+#include "Horo/Foundation/Result.h"
 
+#include <functional>
 #include <thread>
 
 namespace Horo::Editor {

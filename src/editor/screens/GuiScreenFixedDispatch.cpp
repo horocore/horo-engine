@@ -1,3 +1,4 @@
+#include "Horo/Editor/CollisionProjectSettingsSession.h"
 #include "Horo/Editor/GuiScreenHost.h"
 #include "Horo/Runtime/FrameScheduler.h"
 #include "NavigationErrors.h"
@@ -33,6 +34,12 @@ namespace Horo::Editor {
             return Result<void>::Failure(MakeError(NavigationErrors::FixedDispatchInvalid));
         }
     }  // namespace
+
+    /** @copydoc GuiScreen::CollisionSettings */
+    Result<std::shared_ptr<CollisionProjectSettingsSession>> GuiScreen::CollisionSettings() {
+        return Result<std::shared_ptr<CollisionProjectSettingsSession>>::Failure(
+            MakeError(CollisionSettingsError(CollisionSettingsFailure::Unsupported), "Open a project to edit collision settings."));
+    }
 
     Result<void> GuiScreen::OnRuntimeFixedUpdate(const Runtime::FixedStepContext &context) {
         OnFixedUpdate(context.simulationTick, static_cast<double>(context.fixedDelta.ToNanoseconds()) / 1'000'000'000.0);

@@ -1,8 +1,8 @@
 # Process image evidence stays Platform-owned and outside the installed Physics SDK.
 set(_horo_image_headers "${CMAKE_CURRENT_BINARY_DIR}/internal/process-image")
 file(MAKE_DIRECTORY "${_horo_image_headers}")
-file(WRITE "${_horo_image_headers}/ProcessImageIdentity.h"
-    "#pragma once\n#include \"${PROJECT_SOURCE_DIR}/src/platform/process_image/ProcessImageIdentity.h\"\n")
+horo_forward_build_header("${PROJECT_SOURCE_DIR}/src/platform/process_image/ProcessImageIdentity.h"
+    "${_horo_image_headers}/ProcessImageIdentity.h")
 add_library(HoroPlatformProcessImageInternal STATIC)
 target_compile_features(HoroPlatformProcessImageInternal PUBLIC cxx_std_20)
 target_include_directories(HoroPlatformProcessImageInternal PUBLIC "$<BUILD_INTERFACE:${_horo_image_headers}>")
@@ -21,12 +21,14 @@ endif()
 
 set(_horo_state_identity_headers "${CMAKE_CURRENT_BINARY_DIR}/internal/physics-state-identity")
 file(MAKE_DIRECTORY "${_horo_state_identity_headers}")
-configure_file(physics/state/identity/PhysicsStateImagesInternal.h
-    "${_horo_state_identity_headers}/PhysicsStateImagesInternal.h" COPYONLY)
+horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/physics/state/identity/PhysicsStateImagesInternal.h"
+    "${_horo_state_identity_headers}/PhysicsStateImagesInternal.h")
 add_library(HoroPhysicsStateIdentityInternal INTERFACE)
 target_include_directories(HoroPhysicsStateIdentityInternal INTERFACE "$<BUILD_INTERFACE:${_horo_state_identity_headers}>")
 target_link_libraries(HoroPhysicsStateIdentityInternal INTERFACE HoroEngine::Physics)
 if(HORO_BUILD_PHYSICS_NATIVE)
     target_include_directories(HoroPhysicsStateIdentityInternal INTERFACE "${CMAKE_CURRENT_BINARY_DIR}/physics-state/$<CONFIG>")
-    add_dependencies(HoroPhysicsStateIdentityInternal HoroPhysicsStateBuildFacts)
+    if(NOT CMAKE_GENERATOR STREQUAL "Ninja")
+        add_dependencies(HoroPhysicsStateIdentityInternal HoroPhysicsStateBuildFacts)
+    endif()
 endif()

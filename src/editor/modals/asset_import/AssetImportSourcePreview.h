@@ -13,12 +13,12 @@ namespace Horo::Assets {
 }  // namespace Horo::Assets
 
 namespace Horo::Editor {
-    class IEditorGuiRenderer;
+    class IEditorUiTextures;
 
     /** @brief UI-owned texture projection of a source file prepared by its registered importer. */
     class AssetImportSourcePreview final {
     public:
-        AssetImportSourcePreview(JobSystem &jobs, IEditorGuiRenderer &renderer) noexcept;
+        AssetImportSourcePreview(JobSystem &jobs, IEditorUiTextures &textures) noexcept;
         ~AssetImportSourcePreview();
 
         AssetImportSourcePreview(const AssetImportSourcePreview &) = delete;
@@ -38,7 +38,7 @@ namespace Horo::Editor {
                                                           const CancellationToken &cancellation);
 
         JobSystem &jobs_;
-        IEditorGuiRenderer &renderer_;
+        IEditorUiTextures &textures_;
         std::string requestedPath_;
         std::string requestedContribution_;
         std::shared_ptr<ResultState> result_;

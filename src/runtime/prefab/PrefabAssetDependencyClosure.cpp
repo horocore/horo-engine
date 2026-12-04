@@ -1,5 +1,6 @@
 #include "Horo/Prefab/PrefabAssetDependencyClosure.h"
 
+#include "Horo/Assets/AssetRegistrySnapshot.h"
 #include "Horo/Prefab/PrefabErrors.h"
 
 #include <algorithm>

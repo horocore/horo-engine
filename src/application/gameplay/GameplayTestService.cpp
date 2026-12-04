@@ -2,6 +2,7 @@
 
 #include "GameplayBuildInputs.h"
 #include "GameplayBuildInvocation.h"
+#include "Horo/Foundation/OperationStore.h"
 #include "Horo/Foundation/Platform.h"
 
 #include <algorithm>

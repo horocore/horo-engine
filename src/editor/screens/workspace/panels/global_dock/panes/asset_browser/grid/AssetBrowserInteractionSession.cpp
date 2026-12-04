@@ -1,6 +1,7 @@
 #include "editor/screens/workspace/panels/global_dock/panes/asset_browser/grid/AssetBrowserInteractionSession.h"
 
 #include "Horo/AI/DecisionPlanCodec.h"
+#include "AssetBrowserPath.h"
 
 #include <algorithm>
 #include <cmath>
@@ -10,15 +11,26 @@
 
 namespace Horo::Editor {
     namespace {
-        [[nodiscard]] bool IsAbsolute(const std::string_view path) {
-            return !path.empty() && std::filesystem::path{path}.is_absolute();
-        }
-
         [[nodiscard]] bool IsEntryName(const std::string_view name) {
             if (name.empty())
                 return false;
             const std::filesystem::path path{name};
             return path == path.filename() && name != "." && name != "..";
+        }
+
+        /** @brief Fences a path operation to an absolute browser entry. */
+        [[nodiscard]] AssetBrowserCommand PathCommand(const AssetBrowserPathRequest::Action action, const std::string_view path) {
+            if (!IsAbsoluteAssetBrowserPath(path))
+                return {};
+            return AssetBrowserPathRequest{action, std::string{path}};
+        }
+
+        /** @brief Validates the shared single-component name rule for rename and folder creation. */
+        [[nodiscard]] AssetBrowserCommand NameCommand(const AssetBrowserNameRequest::Action action, const std::string_view path,
+                                                      const std::string_view name) {
+            if (!IsAbsoluteAssetBrowserPath(path) || !IsEntryName(name))
+                return {};
+            return AssetBrowserNameRequest{action, std::string{path}, std::string{name}};
         }
     }  // namespace
 
@@ -30,40 +42,6 @@ namespace Horo::Editor {
     /** @copydoc AssetBrowserInteractionSession::State */
     const AssetBrowserInteractionState &AssetBrowserInteractionSession::State() const noexcept {
         return m_state;
-    }
-
-    /** @copydoc AssetBrowserInteractionSession::ProjectEntries */
-    std::vector<std::size_t> AssetBrowserInteractionSession::ProjectEntries(const ContentBrowserDirectory &directory) const {
-        return ProjectContentBrowserEntries(directory, ContentBrowserEntryQuery{
-                                                           .name = m_state.search.data(),
-                                                           .assetType = m_state.assetTypeFilter,
-                                                           .sortField = m_state.sortField,
-                                                           .sortDirection = m_state.sortDirection,
-                                                       });
-    }
-
-    /** @copydoc AssetBrowserInteractionSession::Select */
-    void AssetBrowserInteractionSession::Select(const std::string_view absolutePath) {
-        m_state.selectedAbsolutePath = IsAbsolute(absolutePath) ? std::string{absolutePath} : std::string{};
-        m_state.scrollToSelection = false;
-    }
-
-    /** @copydoc AssetBrowserInteractionSession::Reveal */
-    void AssetBrowserInteractionSession::RevealSelection(const std::string_view absolutePath) {
-        if (!IsAbsolute(absolutePath))
-            return;
-        Select(absolutePath);
-        m_state.search.fill('\0');
-        m_state.assetTypeFilter.clear();
-        m_state.scrollToSelection = true;
-    }
-
-    /** @copydoc AssetBrowserInteractionSession::ConsumeReveal */
-    bool AssetBrowserInteractionSession::ConsumeReveal(const std::string_view absolutePath) noexcept {
-        if (!m_state.scrollToSelection || m_state.selectedAbsolutePath != absolutePath)
-            return false;
-        m_state.scrollToSelection = false;
-        return true;
     }
 
     /** @copydoc AssetBrowserInteractionSession::OpenRename */
@@ -117,11 +95,11 @@ namespace Horo::Editor {
     }
 
     /** @copydoc AssetBrowserInteractionSession::ConfirmTaskDecision */
-    std::optional<EditorWorkspaceViewCommandData> AssetBrowserInteractionSession::ConfirmTaskDecision(
+    std::optional<TaskDecisionCreationRequest> AssetBrowserInteractionSession::ConfirmTaskDecision(
         const TaskDecisionCreationRequest &draft) {
         if (!CanConfirmTaskDecision(draft))
             return {};
-        return EditorWorkspaceViewCommandData{.command = EditorWorkspaceViewCommand::CreateTaskDecision, .newTaskDecision = draft};
+        return draft;
     }
 
     /** @copydoc AssetBrowserInteractionSession::OpenCreateStateMachine */
@@ -137,11 +115,11 @@ namespace Horo::Editor {
     }
 
     /** @copydoc AssetBrowserInteractionSession::ConfirmStateMachine */
-    std::optional<EditorWorkspaceViewCommandData> AssetBrowserInteractionSession::ConfirmStateMachine(
+    std::optional<StateMachineCreationRequest> AssetBrowserInteractionSession::ConfirmStateMachine(
         const StateMachineCreationRequest &draft) {
         if (!CanConfirmStateMachine(draft))
             return {};
-        return EditorWorkspaceViewCommandData{.command = EditorWorkspaceViewCommand::CreateStateMachine, .newStateMachine = draft};
+        return draft;
     }
 
     /** @copydoc AssetBrowserInteractionSession::OpenCreateBlackboard */
@@ -160,12 +138,10 @@ namespace Horo::Editor {
     }
 
     /** @copydoc AssetBrowserInteractionSession::ConfirmCreateBlackboard */
-    std::optional<EditorWorkspaceViewCommandData> AssetBrowserInteractionSession::ConfirmCreateBlackboard(
-        const BlackboardCreationDraft &draft) {
+    std::optional<BlackboardCreationRequest> AssetBrowserInteractionSession::ConfirmCreateBlackboard(const BlackboardCreationDraft &draft) {
         if (!CanConfirmCreateBlackboard(draft))
             return {};
-        return EditorWorkspaceViewCommandData{.command = EditorWorkspaceViewCommand::CreateBlackboardSchema,
-                                              .newBlackboard = draft.request};
+        return draft.request;
     }
 
     /** @copydoc AssetBrowserInteractionSession::OpenCreateQuery */
@@ -192,12 +168,10 @@ namespace Horo::Editor {
     }
 
     /** @copydoc AssetBrowserInteractionSession::ConfirmCreateQuery */
-    std::optional<EditorWorkspaceViewCommandData> AssetBrowserInteractionSession::ConfirmCreateQuery(
+    std::optional<EnvironmentQueryCreationRequest> AssetBrowserInteractionSession::ConfirmCreateQuery(
         const EnvironmentQueryCreationDraft &draft) {
         if (!CanConfirmCreateQuery(draft))
             return {};
-        EditorWorkspaceViewCommandData command;
-        command.command = EditorWorkspaceViewCommand::CreateEnvironmentQuery;
         EnvironmentQueryCreationRequest request{.directory = draft.directory,
                                                 .name = {draft.name.begin(), std::ranges::find(draft.name, char{})},
                                                 .maximumResults = static_cast<std::uint32_t>(draft.maximumResults)};
@@ -221,133 +195,77 @@ namespace Horo::Editor {
             if (draft.distance)
                 request.distance = AI::QueryPointDistanceTest{static_cast<std::uint32_t>(draft.radiusMillimeters), draft.preferNearer};
         }
-        command.newEnvironmentQuery = std::move(request);
-        return command;
+        return request;
     }
 
     /** @copydoc AssetBrowserInteractionSession::Navigate */
-    EditorWorkspaceViewCommandData AssetBrowserInteractionSession::Navigate(const std::string_view absolutePath) {
-        return PathCommand(EditorWorkspaceViewCommand::NavigateContentBrowser, absolutePath);
-    }
-
-    /** @copydoc AssetBrowserInteractionSession::Navigate */
-    EditorWorkspaceViewCommandData AssetBrowserInteractionSession::Navigate(const EditorWorkspaceViewCommand navigationCommand) {
-        using enum EditorWorkspaceViewCommand;
-        switch (navigationCommand) {
-            case NavigateContentBrowserBack:
-            case NavigateContentBrowserForward:
-            case NavigateContentBrowserUp:
-                return {.command = navigationCommand};
-            default:
-                return {};
-        }
-    }
-
-    /** @copydoc AssetBrowserInteractionSession::Refresh */
-    EditorWorkspaceViewCommandData AssetBrowserInteractionSession::Refresh() {
-        return {.command = EditorWorkspaceViewCommand::RefreshContentBrowser};
+    AssetBrowserCommand AssetBrowserInteractionSession::Navigate(const std::string_view absolutePath) {
+        return PathCommand(AssetBrowserPathRequest::Action::Navigate, absolutePath);
     }
 
     /** @copydoc AssetBrowserInteractionSession::Rename */
-    EditorWorkspaceViewCommandData AssetBrowserInteractionSession::Rename(const std::string_view absolutePath,
-                                                                          const std::string_view name) {
-        if (!IsAbsolute(absolutePath) || !IsEntryName(name))
-            return {};
-        EditorWorkspaceViewCommandData result;
-        result.command = EditorWorkspaceViewCommand::RenameContentBrowserEntry;
-        result.stringPayload = std::string{absolutePath};
-        result.secondaryStringPayload = std::string{name};
-        return result;
+    AssetBrowserCommand AssetBrowserInteractionSession::Rename(const std::string_view absolutePath, const std::string_view name) {
+        return NameCommand(AssetBrowserNameRequest::Action::Rename, absolutePath, name);
     }
 
     /** @copydoc AssetBrowserInteractionSession::Delete */
-    EditorWorkspaceViewCommandData AssetBrowserInteractionSession::Delete(const std::string_view absolutePath) {
-        return PathCommand(EditorWorkspaceViewCommand::DeleteContentBrowserEntry, absolutePath);
+    AssetBrowserCommand AssetBrowserInteractionSession::Delete(const std::string_view absolutePath) {
+        return PathCommand(AssetBrowserPathRequest::Action::Delete, absolutePath);
     }
 
     /** @copydoc AssetBrowserInteractionSession::CreateFolder */
-    EditorWorkspaceViewCommandData AssetBrowserInteractionSession::CreateFolder(const std::string_view absoluteDirectory,
-                                                                                const std::string_view name) {
-        if (!IsAbsolute(absoluteDirectory) || !IsEntryName(name))
-            return {};
-        EditorWorkspaceViewCommandData result;
-        result.command = EditorWorkspaceViewCommand::CreateContentBrowserFolder;
-        result.stringPayload = std::string{absoluteDirectory};
-        result.secondaryStringPayload = std::string{name};
-        return result;
+    AssetBrowserCommand AssetBrowserInteractionSession::CreateFolder(const std::string_view absoluteDirectory,
+                                                                     const std::string_view name) {
+        return NameCommand(AssetBrowserNameRequest::Action::CreateFolder, absoluteDirectory, name);
     }
 
     /** @copydoc AssetBrowserInteractionSession::Duplicate */
-    EditorWorkspaceViewCommandData AssetBrowserInteractionSession::Duplicate(const std::string_view absolutePath) {
-        return PathCommand(EditorWorkspaceViewCommand::DuplicateContentBrowserAsset, absolutePath);
+    AssetBrowserCommand AssetBrowserInteractionSession::Duplicate(const std::string_view absolutePath) {
+        return PathCommand(AssetBrowserPathRequest::Action::Duplicate, absolutePath);
     }
 
     /** @copydoc AssetBrowserInteractionSession::Copy */
-    EditorWorkspaceViewCommandData AssetBrowserInteractionSession::Copy(const std::string_view absolutePath) {
-        return PathCommand(EditorWorkspaceViewCommand::CopyContentBrowserAsset, absolutePath);
+    AssetBrowserCommand AssetBrowserInteractionSession::Copy(const std::string_view absolutePath) {
+        return PathCommand(AssetBrowserPathRequest::Action::Copy, absolutePath);
     }
 
     /** @copydoc AssetBrowserInteractionSession::Cut */
-    EditorWorkspaceViewCommandData AssetBrowserInteractionSession::Cut(const std::string_view absolutePath) {
-        return PathCommand(EditorWorkspaceViewCommand::CutContentBrowserAsset, absolutePath);
+    AssetBrowserCommand AssetBrowserInteractionSession::Cut(const std::string_view absolutePath) {
+        return PathCommand(AssetBrowserPathRequest::Action::Cut, absolutePath);
     }
 
     /** @copydoc AssetBrowserInteractionSession::Paste */
-    EditorWorkspaceViewCommandData AssetBrowserInteractionSession::Paste(const std::string_view absoluteDirectory) {
-        return PathCommand(EditorWorkspaceViewCommand::PasteContentBrowserAsset, absoluteDirectory);
-    }
-
-    /** @copydoc AssetBrowserInteractionSession::CancelClipboard */
-    EditorWorkspaceViewCommandData AssetBrowserInteractionSession::CancelClipboard() {
-        return {.command = EditorWorkspaceViewCommand::CancelContentBrowserClipboard};
+    AssetBrowserCommand AssetBrowserInteractionSession::Paste(const std::string_view absoluteDirectory) {
+        return PathCommand(AssetBrowserPathRequest::Action::Paste, absoluteDirectory);
     }
 
     /** @copydoc AssetBrowserInteractionSession::Transfer */
-    EditorWorkspaceViewCommandData AssetBrowserInteractionSession::Transfer(const std::string_view absoluteSource,
-                                                                            const std::string_view absoluteDestinationDirectory,
-                                                                            const ContentBrowserTransferMode mode) {
-        if (!IsAbsolute(absoluteSource) || !IsAbsolute(absoluteDestinationDirectory)) {
+    AssetBrowserCommand AssetBrowserInteractionSession::Transfer(const std::string_view absoluteSource,
+                                                                 const std::string_view absoluteDestinationDirectory,
+                                                                 const ContentBrowserTransferMode mode) {
+        if (!IsAbsoluteAssetBrowserPath(absoluteSource) || !IsAbsoluteAssetBrowserPath(absoluteDestinationDirectory))
             return {};
-        }
-        EditorWorkspaceViewCommandData result;
-        result.command = EditorWorkspaceViewCommand::TransferContentBrowserAsset;
-        result.contentBrowserTransfer = ContentBrowserAssetTransferRequest{
+        return ContentBrowserAssetTransferRequest{
             .absoluteSourcePath = std::string{absoluteSource},
             .absoluteDestinationDirectory = std::string{absoluteDestinationDirectory},
             .mode = mode,
         };
-        return result;
     }
 
     /** @copydoc AssetBrowserInteractionSession::Reimport */
-    EditorWorkspaceViewCommandData AssetBrowserInteractionSession::Reimport(const std::string_view absolutePath) {
-        return PathCommand(EditorWorkspaceViewCommand::ReimportContentBrowserAsset, absolutePath);
+    AssetBrowserCommand AssetBrowserInteractionSession::Reimport(const std::string_view absolutePath) {
+        return PathCommand(AssetBrowserPathRequest::Action::Reimport, absolutePath);
     }
 
     /** @copydoc AssetBrowserInteractionSession::Reveal */
-    EditorWorkspaceViewCommandData AssetBrowserInteractionSession::Reveal(const std::string_view absolutePath) {
-        return PathCommand(EditorWorkspaceViewCommand::RevealContentBrowserEntry, absolutePath);
+    AssetBrowserCommand AssetBrowserInteractionSession::Reveal(const std::string_view absolutePath) {
+        return PathCommand(AssetBrowserPathRequest::Action::Reveal, absolutePath);
     }
 
     /** @copydoc AssetBrowserInteractionSession::ImportHere */
-    EditorWorkspaceViewCommandData AssetBrowserInteractionSession::ImportHere(const std::string_view absoluteDirectory) {
-        if (!IsAbsolute(absoluteDirectory))
+    AssetBrowserCommand AssetBrowserInteractionSession::ImportHere(const std::string_view absoluteDirectory) {
+        if (!IsAbsoluteAssetBrowserPath(absoluteDirectory))
             return {};
-        EditorWorkspaceViewCommandData result;
-        result.menuInvocation = EditorMenuInvocation{
-            .action = EditorMenuAction::ImportAssets,
-            .assetDestination = std::filesystem::path{absoluteDirectory}.lexically_normal(),
-        };
-        return result;
-    }
-
-    EditorWorkspaceViewCommandData AssetBrowserInteractionSession::PathCommand(const EditorWorkspaceViewCommand command,
-                                                                               const std::string_view absolutePath) {
-        if (!IsAbsolute(absolutePath))
-            return {};
-        EditorWorkspaceViewCommandData result;
-        result.command = command;
-        result.stringPayload = std::string{absolutePath};
-        return result;
+        return AssetBrowserImportRequest{std::filesystem::path{absoluteDirectory}.lexically_normal()};
     }
 }  // namespace Horo::Editor

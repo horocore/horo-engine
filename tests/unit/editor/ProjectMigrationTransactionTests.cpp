@@ -1,6 +1,8 @@
 #include "../../support/OwnedTestDirectory.h"
 #include "../../support/project/ProjectMigrationFailingFilesystem.h"
+#include "Horo/Foundation/Platform.h"
 #include "Horo/Application/PrefabSourceMigrationPlan.h"
+#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Editor/ProjectMigrationTransaction.h"
 #include "Horo/Editor/ProjectOpenService.h"
 #include "Horo/Platform/SecureRandom.h"

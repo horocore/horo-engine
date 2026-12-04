@@ -1,11 +1,10 @@
 #pragma once
-#include "Horo/Runtime/Render/RenderFrontend.h"
 
 /** @file ViewportPanelRenderSupport.h
  * @brief Private render-surface and localization fixtures shared by one viewport test target.
  */
 #include "Horo/Editor/Localization/ILocalizationService.h"
-#include "editor/renderer/EditorViewportRenderer.h"
+#include "editor/renderer/EditorViewportSurface.h"
 
 #include <cstdint>
 #include <string>
@@ -31,7 +30,7 @@ namespace Horo::Editor::Tests::ViewportRenderSupport {
     };
 
     /** @brief Supply only the viewport texture surface and capture neutral renderer requests; no UI behavior is mocked. */
-    class FakeViewportRenderer final : public Horo::Editor::IEditorViewportRenderer {
+    class FakeViewportSurface final : public Horo::Editor::IEditorViewportSurface {
     public:
         void RequestExtent(const Horo::Editor::EditorViewportExtent extent) noexcept override {
             requestedExtent = extent;
@@ -45,21 +44,8 @@ namespace Horo::Editor::Tests::ViewportRenderSupport {
             lightVisualizerOptions = options;
         }
 
-        [[nodiscard]] Horo::Editor::EditorViewportExtent RequestedExtent() const noexcept override {
-            return requestedExtent;
-        }
-
         [[nodiscard]] Horo::Math::ClipDepthRange ClipDepthRange() const noexcept override {
             return depthRange;
-        }
-
-        [[nodiscard]] Horo::Result<void> ExecutePreparedFrame(Horo::Render::RenderFrameScope &frame,
-                                                              std::span<const Horo::Render::RenderPassDescriptor> passes) override {
-            return frame.Execute(passes);
-        }
-
-        [[nodiscard]] Horo::Result<void> ExecuteStaticMeshPass(const Horo::Render::StaticMeshPassDescriptor &) override {
-            return Horo::Result<void>::Success();
         }
 
         [[nodiscard]] Horo::Editor::EditorViewportTextureView TextureView() const noexcept override {
@@ -74,6 +60,10 @@ namespace Horo::Editor::Tests::ViewportRenderSupport {
 
         [[nodiscard]] bool IsReady() const noexcept override {
             return ready;
+        }
+
+        Result<void> RequestColorAccessibilityPreview(const std::optional<Accessibility::ColorblindSettings> &) override {
+            return Result<void>::Success();
         }
 
         bool ready{true};

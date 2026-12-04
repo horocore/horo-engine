@@ -4,6 +4,8 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
+import shlex
 import sys
 
 import pytest
@@ -286,27 +288,40 @@ def test_python_api_has_no_tool_selection_or_process_launch_authority() -> None:
     assert '--gcov gcov --jobs 4 --process-gcno' in host
 
 
-@pytest.mark.parametrize("target_name", ["HoroAudioComponentPreviewHostTests", "HoroEditorNavigationBakeHostTests"])
-def test_executable_host_test_sources_are_collected(target_name: str) -> None:
-    """Application sources exercised by the headless host must reach the report."""
+@pytest.mark.parametrize(("test_target", "library", "directory"), [
+    ("HoroAudioComponentPreviewHostTests", "HoroEditorAudioPreviewInternal", "audio_preview"),
+    ("HoroAudioComponentPreviewHostTests", "HoroEditorMicrophoneMonitorInternal", "audio_preview"),
+    ("HoroEditorNavigationBakeHostTests", "HoroEditorNavigationBakeHostInternal", "navigation"),
+    ("HoroEditorUserStateMigrationTests", "HoroEditorUserStateMigrationInternal", "user_state"),
+    ("HoroConfiguredEditorUpdateBackendTests", "HoroEditorUpdateHostInternal", "update"),
+    ("HoroGlobalDockPanelRenderTests", "HoroEditorRenderGraphPaneInternal", "render_graph"),
+    ("HoroEditorAgentWorkspaceTests", "HoroMcpEditorContextReviewInternal", "agent"),
+    ("HoroEditorLocalAgentPanelRenderTests", "HoroEditorLocalAgentHistoryViewInternal", "agent"),
+])
+def test_shared_host_test_sources_are_collected(test_target: str, library: str, directory: str) -> None:
+    """Coverage follows the shared production libraries linked by the headless tests."""
     repository = SCRIPTS.parent
-    cmake = (repository / "tests/CMakeLists.txt").read_text()
-    target = cmake.split(f"add_executable({target_name}", 1)[1].split(")", 1)[0]
-    application_sources = [
-        token.strip('"').removeprefix("${PROJECT_SOURCE_DIR}/")
-        for token in target.split()
-        if "${PROJECT_SOURCE_DIR}/apps/" in token
-    ]
-    assert application_sources
-    host = (repository / ".github/scripts/collect_sonar_coverage.sh").read_text()
-    for source in application_sources:
-        assert f'"$workspace/{source}"' in host
+    tests_cmake = (repository / "tests/CMakeLists.txt").read_text()
+    links = re.findall(rf"target_link_libraries\({test_target}\s+PRIVATE\s+([^)]*)\)", tests_cmake)
+    assert any(library in group.split() for group in links)
+
+    module = Path("apps/HoroEditor/composition") / directory
+    module_cmake = (repository / module / "CMakeLists.txt").read_text()
+    declaration = re.search(rf"add_library\({library}\s+([^)]*)\)", module_cmake)
+    assert declaration
+    sources = [module / token for token in shlex.split(declaration[1]) if token.endswith(".cpp")]
+    assert sources
+
+    script = (repository / ".github/scripts/collect_sonar_coverage.sh").read_text()
+    selection = script.split("includes=(", 1)[1].split("\n)", 1)[0]
+    prefixes = [item.removeprefix("$workspace/") for item in shlex.split(selection)]
+    for source in sources:
+        assert (repository / source).is_file()
+        assert any(source.as_posix().startswith(prefix) for prefix in prefixes)
 
 
 def test_xr_bootstrap_coverage_is_selected_without_widening_the_editor_host_root() -> None:
     """Keep the exercised production bootstrap while preserving the executable-root boundary."""
-    import shlex
-
     host = (SCRIPTS.parent / ".github/scripts/collect_sonar_coverage.sh").read_text()
     selection = host.split("includes=(", 1)[1].split("\n)", 1)[0]
     includes = shlex.split(selection)

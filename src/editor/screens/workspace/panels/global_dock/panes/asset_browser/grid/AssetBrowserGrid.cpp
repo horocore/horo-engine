@@ -4,24 +4,22 @@
 #include "Horo/Editor/EditorIcons.h"
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Editor/EditorUiComponents.h"
-#include "Horo/Editor/GuiLiveReload.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
-#include "Horo/Prefab/PrefabErrors.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "Horo/Foundation/ErrorCode.h"
+#include "editor/screens/workspace/ai/AiAssetPresentation.h"
 #include "editor/screens/workspace/assets/AssetSceneDrop.h"
 #include "editor/screens/workspace/panels/global_dock/GlobalDockPaneChrome.h"
-#include "editor/screens/workspace/panels/global_dock/panes/asset_browser/AssetBrowserPane.h"
+#include "editor/screens/workspace/panels/global_dock/panes/asset_browser/AssetBrowserLabels.h"
 #include "editor/screens/workspace/panels/global_dock/panes/asset_browser/AssetBrowserPaneLayout.h"
 #include "editor/screens/workspace/panels/global_dock/panes/asset_browser/AssetBrowserToolbar.h"
+#include "editor/screens/workspace/panels/global_dock/panes/asset_browser/AssetBrowserView.h"
 #include "editor/screens/workspace/panels/global_dock/panes/asset_browser/commands/AssetBrowserActions.h"
-#include "editor/screens/workspace/panels/global_dock/panes/asset_browser/commands/AssetBrowserDialogs.h"
 #include "editor/screens/workspace/panels/global_dock/panes/asset_browser/grid/AssetBrowserCards.h"
 #include "editor/screens/workspace/panels/global_dock/panes/asset_browser/grid/AssetBrowserInteractionSession.h"
 
 #include <algorithm>
 #include <array>
 #include <cfloat>
-#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
@@ -70,7 +68,7 @@ namespace Horo::Editor {
         }
 
         void HandleDirectoryDragDropTarget(const ContentBrowserEntry &entry, const ImVec2 &cardMin, const float cardWidth,
-                                           const float cardHeight, ImDrawList *drawList, EditorWorkspaceViewCommandData &command) {
+                                           const float cardHeight, ImDrawList *drawList, const AssetBrowserCommandSink &emit) {
             if (entry.kind != ContentBrowserEntryKind::Directory || !ImGui::BeginDragDropTarget()) {
                 return;
             }
@@ -83,9 +81,9 @@ namespace Horo::Editor {
                 drawList->AddRect(cardMin, {cardMin.x + cardWidth, cardMin.y + cardHeight},
                                   Theme::U32(validTarget ? Theme::Accent() : Theme::Err()), CardRadius, 0, 2.0F);
                 if (validTarget && acceptedPayload->IsDelivery()) {
-                    command = AssetBrowserInteractionSession::Transfer(*source, entry.absolutePath,
-                                                                       copy ? ContentBrowserTransferMode::Copy
-                                                                            : ContentBrowserTransferMode::Move);
+                    emit(AssetBrowserInteractionSession::Transfer(*source, entry.absolutePath,
+                                                                  copy ? ContentBrowserTransferMode::Copy
+                                                                       : ContentBrowserTransferMode::Move));
                 }
             }
             ImGui::EndDragDropTarget();
@@ -101,13 +99,12 @@ namespace Horo::Editor {
             ImGui::SetDragDropPayload(AssetSceneDragPayloadType, &payload, sizeof(payload), ImGuiCond_Once);
             ImGui::TextUnformatted(entry.displayName.c_str());
             const bool copy = ImGui::GetIO().KeyCtrl || ImGui::GetIO().KeySuper;
-            ImGui::TextColored(Theme::Dim(), "%s",
-                               AssetBrowserPane::kTextScope.Text(localization, copy ? "action.copy" : "action.move_here").c_str());
+            ImGui::TextColored(Theme::Dim(), "%s", AssetBrowserText.Text(localization, copy ? "action.copy" : "action.move_here").c_str());
             ImGui::EndDragDropSource();
         }
 
         void DrawAssetLocationRail(const ImVec2 minimum, const float height, const ContentBrowserDirectory &directory,
-                                   EditorWorkspaceViewCommandData &command, const EditorGuiContext &context) {
+                                   const AssetBrowserCommandSink &emit, const EditorGuiContext &context) {
             using enum Ui::UiIcon;
             ImDrawList *drawList = ImGui::GetWindowDrawList();
             const float width = AssetBrowserLayout::LocationRailWidth;
@@ -120,7 +117,7 @@ namespace Horo::Editor {
                 ImGui::SetCursorScreenPos(position);
                 ImGui::PushID(static_cast<int>(root.kind));
                 if (ImGui::InvisibleButton("##location", {width - 1.0F, 30.0F}))
-                    command = AssetBrowserInteractionSession::Navigate(root.absolutePath);
+                    emit(AssetBrowserInteractionSession::Navigate(root.absolutePath));
                 const bool hovered = ImGui::IsItemHovered();
                 const bool active = root.absolutePath == directory.absoluteRootPath;
                 if (active || hovered) {
@@ -137,8 +134,7 @@ namespace Horo::Editor {
                 Ui::DrawEditorIcon(drawList, root.kind == ContentBrowserRootKind::Assets ? Folder : Storage, iconPosition,
                                    {iconSize, iconSize}, iconColor, context.theme.fonts.icon);
                 if (hovered) {
-                    const std::string &tooltip =
-                        AssetBrowserPane::kTextScope.Text(context.localization, AssetBrowserPane::RootLabelKey(root.kind));
+                    const std::string &tooltip = AssetBrowserText.Text(context.localization, AssetBrowserRootLabel(root.kind));
                     Ui::ShowTooltip(tooltip.c_str(), &context.theme.fonts);
                 }
                 ImGui::PopID();
@@ -146,35 +142,34 @@ namespace Horo::Editor {
         }
 
         [[nodiscard]] std::string EntrySecondaryText(const ContentBrowserEntry &entry, const ILocalizationService &localization,
+                                                     const ErrorCodeDescriptor &migration,
                                                      const ContentBrowserRootKind rootKind = ContentBrowserRootKind::Assets) {
             if (entry.kind == ContentBrowserEntryKind::Directory) {
-                const std::string &unit =
-                    AssetBrowserPane::kTextScope.Text(localization, entry.containedItemCount == 1 ? "count.item" : "count.items");
+                const std::string &unit = AssetBrowserText.Text(localization, entry.containedItemCount == 1 ? "count.item" : "count.items");
                 return std::format("{} {}", entry.containedItemCount, unit);
             }
             if (rootKind == ContentBrowserRootKind::NativeSources)
-                return AssetBrowserPane::kTextScope.Text(localization, "asset.native_source");
+                return AssetBrowserText.Text(localization, "asset.native_source");
             if (entry.previewError) {
-                const auto &migration = GuiLive::HostSymbol<&Prefab::PrefabErrors::MigrationRequired>();
                 const bool needsMigration = entry.previewError->domain.Value() == migration.domain.Value() &&
                                             entry.previewError->code.Value() == migration.code.Value();
-                return AssetBrowserPane::kTextScope.Text(localization,
-                                                         needsMigration ? "prefab.migration_required" : "preview.unavailable");
+                return AssetBrowserText.Text(localization, needsMigration ? "prefab.migration_required" : "preview.unavailable");
             }
             if (entry.previewState == ContentBrowserPreviewState::Queued)
-                return AssetBrowserPane::kTextScope.Text(localization, "preview.queued");
+                return AssetBrowserText.Text(localization, "preview.queued");
             if (!entry.registered)
-                return AssetBrowserPane::kTextScope.Text(localization, "asset.unregistered");
+                return AssetBrowserText.Text(localization, "asset.unregistered");
             if (entry.IsPrefab())
-                return AssetBrowserPane::kTextScope.Text(localization, "prefab.type");
+                return AssetBrowserText.Text(localization, "prefab.type");
             return entry.assetType;
         }
 
         /** @brief Presents preserved thumbnail/source diagnostics without changing asset or document authority. */
-        void ShowPreviewDiagnostic(const ContentBrowserEntry &entry, const EditorGuiContext &context) {
+        void ShowPreviewDiagnostic(const ContentBrowserEntry &entry, const EditorGuiContext &context,
+                                   const ErrorCodeDescriptor &migration) {
             if (!entry.previewError)
                 return;
-            const auto diagnostic = std::format("{}\n{}\n{}", EntrySecondaryText(entry, context.localization),
+            const auto diagnostic = std::format("{}\n{}\n{}", EntrySecondaryText(entry, context.localization, migration),
                                                 entry.previewError->code.Value(), entry.previewError->message);
             Ui::ShowTooltip(diagnostic.c_str(), &context.theme.fonts);
         }
@@ -202,8 +197,8 @@ namespace Horo::Editor {
             float y;
             const std::vector<std::size_t> &visibleEntries;
             const ContentBrowserDirectory &directory;
-            const EditorWorkspaceViewModel &viewModel;
-            EditorWorkspaceViewCommandData &command;
+            const AssetBrowserView &viewModel;
+            const AssetBrowserCommandSink &emit;
             const EditorGuiContext &gui;
             AssetBrowserInteractionSession &interactionSession;
             AssetBrowserCardRenderer &cardRenderer;
@@ -248,14 +243,17 @@ namespace Horo::Editor {
             ImGui::PushID(static_cast<int>(index));
             ImGui::SetCursorScreenPos(interactionMin);
             if (ImGui::InvisibleButton("##AssetCard", {metrics.cardWidth, metrics.cardHeight}))
-                context.interactionSession.Select(entry.absolutePath);
-            if (context.interactionSession.ConsumeReveal(entry.absolutePath))
+                context.interactionSession.State().browse.Select(entry.absolutePath);
+            if (context.interactionSession.State().browse.ConsumeReveal(entry.absolutePath))
                 ImGui::SetScrollHereY(0.5F);
             const bool hovered = ImGui::IsItemHovered();
-            const bool cut = context.viewModel.contentBrowserClipboard.mode == ContentBrowserClipboardMode::Move &&
-                             context.viewModel.contentBrowserClipboard.absoluteSourcePath == entry.absolutePath;
+            const bool cut = context.viewModel.clipboard.mode == ContentBrowserClipboardMode::Move &&
+                             context.viewModel.clipboard.absoluteSourcePath == entry.absolutePath;
             const std::optional<std::string> draggedAssetPath = AbsoluteAssetPathFromPayload(ImGui::GetDragDropPayload());
             const bool dragging = draggedAssetPath.has_value() && *draggedAssetPath == entry.absolutePath;
+            const auto *presentation = entry.kind != ContentBrowserEntryKind::Directory && entry.registeredType
+                                           ? FindAiAssetPresentation(entry.registeredType->Value())
+                                           : nullptr;
             context.cardRenderer.Draw({.drawList = &context.drawList,
                                        .font = context.font,
                                        .iconFont = context.gui.theme.fonts.icon,
@@ -265,29 +263,30 @@ namespace Horo::Editor {
                                        .cardHeight = metrics.cardHeight,
                                        .previewWidth = metrics.previewWidth,
                                        .previewHeight = metrics.previewHeight,
-                                       .secondaryText = EntrySecondaryText(entry, context.gui.localization, context.directory.rootKind),
+                                       .secondaryText = EntrySecondaryText(entry, context.gui.localization,
+                                                                           context.viewModel.migrationRequired, context.directory.rootKind),
                                        .listView = listView,
                                        .hovered = hovered,
-                                       .selected = context.interactionSession.State().selectedAbsolutePath == entry.absolutePath,
-                                       .dimmed = cut || dragging},
+                                       .selected = context.interactionSession.State().browse.SelectedPath() == entry.absolutePath,
+                                       .dimmed = cut || dragging,
+                                       .assetIcon = presentation ? std::optional{presentation->icon} : std::nullopt},
                                       entry);
             if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
                 if (entry.kind == ContentBrowserEntryKind::Directory) {
-                    context.command = AssetBrowserInteractionSession::Navigate(entry.absolutePath);
+                    context.emit(AssetBrowserInteractionSession::Navigate(entry.absolutePath));
                 } else if (entry.kind == ContentBrowserEntryKind::Asset) {
-                    context.command.command = EditorWorkspaceViewCommand::OpenSourceFile;
-                    context.command.sourceOpenRequest = SourceOpenRequest{
+                    context.emit(SourceOpenRequest{
                         .path = entry.absolutePath,
                         .origin = SourceOpenOrigin::AssetActivation,
                         .mode = entry.IsPrefab() ? SourceOpenMode::EmbeddedOnly : SourceOpenMode::AllowExternalFallback,
-                    };
+                    });
                 }
             }
             if (hovered)
-                ShowPreviewDiagnostic(entry, context.gui);
-            HandleAssetDragDropSource(entry, context.gui.localization, context.viewModel.assetDropFence);
-            HandleDirectoryDragDropTarget(entry, interactionMin, metrics.cardWidth, metrics.cardHeight, &context.drawList, context.command);
-            DrawAssetBrowserEntryActions(entry, context.viewModel, context.interactionSession, context.command, context.gui);
+                ShowPreviewDiagnostic(entry, context.gui, context.viewModel.migrationRequired);
+            HandleAssetDragDropSource(entry, context.gui.localization, context.viewModel.dropFence);
+            HandleDirectoryDragDropTarget(entry, interactionMin, metrics.cardWidth, metrics.cardHeight, &context.drawList, context.emit);
+            DrawAssetBrowserEntryActions(entry, context.viewModel, context.interactionSession, context.emit, context.gui);
             ImGui::PopID();
         }
 
@@ -300,15 +299,15 @@ namespace Horo::Editor {
             const float gridHeight = static_cast<float>(rowCount) * metrics.cardHeight + static_cast<float>(rowCount - 1U) * metrics.gap;
             ImGui::SetCursorScreenPos({context.origin.x, context.y + gridHeight + AssetBrowserLayout::GridPaddingBottom});
             ImGui::Dummy({context.width, 1.0F});
-            HandleAssetBrowserShortcuts(context.visibleEntries, context.viewModel, context.interactionSession, context.command);
+            HandleAssetBrowserShortcuts(context.visibleEntries, context.viewModel, context.interactionSession, context.emit);
         }
 
         struct AssetBrowserViewportContext {
             ImVec2 bodyOrigin;
             float bodyHeight;
             float contentWidth;
-            const EditorWorkspaceViewModel &viewModel;
-            EditorWorkspaceViewCommandData &command;
+            const AssetBrowserView &viewModel;
+            const AssetBrowserCommandSink &emit;
             const EditorGuiContext &context;
             AssetBrowserInteractionSession &interactionSession;
             AssetBrowserCardRenderer &cardRenderer;
@@ -333,8 +332,8 @@ namespace Horo::Editor {
                                     contentStart.y + AssetBrowserLayout::GridPaddingTop};
             const float gridWidth = std::max(1.0F, gridViewportWidth - AssetBrowserLayout::GridPaddingX * 2.0F - 5.0F);
             float gridY = gridOrigin.y;
-            if (!viewport.viewModel.contentBrowserOperationError.empty()) {
-                const std::string &errorText = localization.Get("editor", viewport.viewModel.contentBrowserOperationError);
+            if (!viewport.viewModel.operationError.empty()) {
+                const std::string &errorText = localization.Get("editor", viewport.viewModel.operationError);
                 gridDrawList->AddText(viewport.font, HeaderFontSize(), {gridOrigin.x, gridY}, Theme::U32(Theme::Err()), errorText.c_str());
                 gridY += PreviewRowHeight + 4.0F;
             }
@@ -348,55 +347,38 @@ namespace Horo::Editor {
                                   .visibleEntries = visibleEntries,
                                   .directory = directory,
                                   .viewModel = viewport.viewModel,
-                                  .command = viewport.command,
+                                  .emit = viewport.emit,
                                   .gui = viewport.context,
                                   .interactionSession = viewport.interactionSession,
                                   .cardRenderer = viewport.cardRenderer,
                                   .drawList = *gridDrawList,
                                   .font = viewport.font});
             }
-            DrawAssetBrowserBackgroundActions(viewport.viewModel, viewport.interactionSession, viewport.command, viewport.context);
+            DrawAssetBrowserBackgroundActions(viewport.viewModel, viewport.interactionSession, viewport.emit, viewport.context);
             ImGui::EndChild();
             ImGui::PopStyleColor(3);
             ImGui::PopStyleVar(2);
         }
 
         void DrawAssetBrowserViewport(const AssetBrowserViewportContext &viewport) {
-            const ContentBrowserDirectory &directory = viewport.viewModel.contentBrowser;
-            const std::vector<std::size_t> visibleEntries = viewport.interactionSession.ProjectEntries(directory);
-            if (AssetBrowserInteractionState &state = viewport.interactionSession.State();
-                !state.selectedAbsolutePath.empty() &&
-                std::ranges::none_of(visibleEntries, [&directory, &state](const std::size_t entryIndex) {
-                return directory.entries[entryIndex].absolutePath == state.selectedAbsolutePath;
-            })) {
-                state.selectedAbsolutePath.clear();
-                state.scrollToSelection = false;
-            }
+            const ContentBrowserDirectory &directory = viewport.viewModel.directory;
+            const auto visibleEntries = viewport.interactionSession.State().browse.RefreshVisibleEntries(directory);
             viewport.cardRenderer.RetainVisible(directory, visibleEntries);
 
-            DrawAssetLocationRail(viewport.bodyOrigin, viewport.bodyHeight, directory, viewport.command, viewport.context);
+            DrawAssetLocationRail(viewport.bodyOrigin, viewport.bodyHeight, directory, viewport.emit, viewport.context);
             const ImVec2 gridViewportOrigin{viewport.bodyOrigin.x + AssetBrowserLayout::LocationRailWidth, viewport.bodyOrigin.y};
             const float gridViewportWidth = std::max(1.0F, viewport.contentWidth - AssetBrowserLayout::LocationRailWidth);
             DrawAssetBrowserGridContent(viewport, directory, visibleEntries, gridViewportOrigin, gridViewportWidth);
         }
     }  // namespace
 
-    AssetBrowserGridMetrics ComputeAssetBrowserGridMetrics(const float availableWidth) noexcept {
-        const float safeWidth = std::max(1.0F, availableWidth);
-        const float track = AssetBrowserLayout::CardMaximumWidth + AssetBrowserLayout::GridGap;
-        const auto columns = static_cast<std::size_t>(std::max(1.0F, std::floor((safeWidth + AssetBrowserLayout::GridGap) / track)));
-        const float cardWidth = std::min(safeWidth, AssetBrowserLayout::CardMaximumWidth);
-        return {.columns = columns, .cardWidth = cardWidth};
-    }
-
     /** @copydoc DrawAssetBrowserGrid */
-    void DrawAssetBrowserGrid(const ImVec2 &contentOrigin, const float contentWidth, const EditorWorkspaceViewModel &viewModel,
-                              EditorWorkspaceViewCommandData &command, const EditorGuiContext &context,
+    void DrawAssetBrowserGrid(const ImVec2 &contentOrigin, const float contentWidth, const AssetBrowserView &viewModel,
+                              const AssetBrowserCommandSink &emit, const EditorGuiContext &context,
                               AssetBrowserInteractionSession &interactionSession, AssetBrowserCardRenderer &cardRenderer) {
         ImDrawList *drawList = ImGui::GetWindowDrawList();
         ImFont *font = ResolveFont(context.theme.fonts.sansCompact);
         AssetBrowserInteractionState &state = interactionSession.State();
-        const ContentBrowserDirectory &directory = viewModel.contentBrowser;
         const float contentHeight = std::max(1.0F, ImGui::GetContentRegionAvail().y);
         const float toolbarHeight = AssetBrowserLayout::ToolbarHeight;
         const float bodyHeight = std::max(1.0F, contentHeight - toolbarHeight);
@@ -408,20 +390,18 @@ namespace Horo::Editor {
         DrawGlobalDockToolbarSurface(contentOrigin, contentWidth, toolbarHeight);
         const ImVec2 toolbarPosition{contentOrigin.x + AssetBrowserLayout::ToolbarPaddingX,
                                      contentOrigin.y + (toolbarHeight - AssetBrowserLayout::ToolbarControlHeight) * 0.5F};
-        DrawAssetBrowserToolbar(toolbarPosition, std::max(1.0F, contentWidth - AssetBrowserLayout::ToolbarPaddingX * 2.0F), viewModel,
-                                command, state, context);
+        DrawAssetBrowserToolbar(toolbarPosition, std::max(1.0F, contentWidth - AssetBrowserLayout::ToolbarPaddingX * 2.0F), viewModel, emit,
+                                state, context);
 
         const AssetBrowserViewportContext viewport{.bodyOrigin = bodyOrigin,
                                                    .bodyHeight = bodyHeight,
                                                    .contentWidth = contentWidth,
                                                    .viewModel = viewModel,
-                                                   .command = command,
+                                                   .emit = emit,
                                                    .context = context,
                                                    .interactionSession = interactionSession,
                                                    .cardRenderer = cardRenderer,
                                                    .font = font};
         DrawAssetBrowserViewport(viewport);
-
-        DrawAssetBrowserDialogs(state, viewModel, command, context);
     }
 }  // namespace Horo::Editor

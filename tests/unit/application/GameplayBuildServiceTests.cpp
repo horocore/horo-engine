@@ -1,6 +1,7 @@
 #include "Horo/Application/CompilerDiagnosticParser.h"
 #include "Horo/Application/GameplayBuildService.h"
 #include "Horo/Application/GameplayTestService.h"
+#include "Horo/Foundation/OperationStore.h"
 #include "Horo/Foundation/Platform.h"
 #include "Horo/Platform/ExternalProcess.h"
 

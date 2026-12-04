@@ -7,12 +7,6 @@
 #include <nlohmann/json.hpp>
 
 namespace Horo::Input {
-    /** @copydoc GyroscopeBindingPolicy::IsValid */
-    bool GyroscopeBindingPolicy::IsValid() const noexcept {
-        return source < GyroscopeSource::Count && axis < SensorAxis::Count && std::isfinite(radiansPerSecondAtFullScale) &&
-               radiansPerSecondAtFullScale >= 0.001F && radiansPerSecondAtFullScale <= 1000.0F;
-    }
-
     /** @copydoc Detail::ReadGyroscopeAxis */
     float Detail::ReadGyroscopeAxis(const SensorSample &sample, const GyroscopeBindingPolicy &policy) noexcept {
         if (!policy.IsValid() || sample.availability != SensorAvailability::Available || sample.timestampNanoseconds <= 0 ||

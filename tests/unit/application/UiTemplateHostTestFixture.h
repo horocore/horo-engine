@@ -1,7 +1,9 @@
 #pragma once
 
 #include "../packages/PackageArchiveTestSupport.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "../ui_templates/UiTemplateOwnerTestFixture.h"
+#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Application/UiTemplateHost.h"
 #include "Horo/UiTemplates/UiTemplateSource.h"
 

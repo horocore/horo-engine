@@ -1,6 +1,7 @@
 #include "NavigationBakeCancelModal.h"
 
 #include "Horo/Editor/EditorUiComponents.h"
+#include "Horo/Editor/EditorUiModal.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 
 namespace Horo::Editor {

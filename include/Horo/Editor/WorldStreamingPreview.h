@@ -4,11 +4,22 @@
  * @brief Bounded immutable viewport projection of canonical streaming intent, residency and reasons.
  */
 
-#include "Horo/Editor/PartitionedWorldWorkspace.h"
+#include "Horo/Editor/WorldViewportBinding.h"
+#include "Horo/Foundation/Result.h"
+#include "Horo/Math/SceneMath.h"
 #include "Horo/WorldStreaming/StreamingSourcePlanner.h"
 #include "Horo/WorldStreaming/WorldStreamingDiagnosticSnapshot.h"
 
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <span>
+#include <stop_token>
+#include <thread>
 #include <utility>
+#include <vector>
 
 namespace Horo::Editor {
     /** @brief Exact source, runtime, planner and viewport publications joined by a preview. */

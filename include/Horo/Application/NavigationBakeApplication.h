@@ -4,24 +4,12 @@
  * @brief Shared project navigation operation owner for editor, CLI and MCP adapters.
  */
 
+#include "Horo/Application/NavigationBakeCommandTypes.h"
 #include "Horo/Application/NavigationBakeService.h"
 #include "Horo/Application/NavigationProjectBakeInput.h"
+#include "Horo/Foundation/OperationTypes.h"
 
 namespace Horo::Application {
-    /** @brief Owned invocation fence retained by source capture through final adoption. */
-    struct NavigationBakeInvocation final {
-        CancellationToken cancellation;
-        std::chrono::steady_clock::time_point deadline{std::chrono::steady_clock::time_point::max()};
-        std::function<bool()> authorityStopped; /**< Thread-safe owned revocation view; no borrowed protocol callbacks. */
-    };
-
-    /** @brief One complete project operation; selection never filters the captured replacement closure. */
-    struct NavigationBakeCommandRequest final {
-        Navigation::NavigationBakeExecutionMode execution{Navigation::NavigationBakeExecutionMode::BuildAndPublish};
-        std::optional<std::vector<Navigation::NavigationBakeSurfaceKey>> surfaces;
-        NavigationBakeInvocation invocation;
-    };
-
     /** @brief Explicit host binding; constructing an application does not capture source or start a bake. */
     struct NavigationBakeApplicationConfig final {
         NavigationBakeServiceConfig service;
@@ -33,25 +21,6 @@ namespace Horo::Application {
          */
         std::function<Result<std::shared_ptr<const NavigationProjectBakeSource>>(const NavigationBakeInvocation &)> captureSource;
         NavigationProjectBakeInputLimits limits;
-    };
-
-    /** @brief Immutable bounded operation projection. Publication is present only for this successful build. */
-    struct NavigationBakeCommandSnapshot final {
-        std::uint64_t id{};
-        std::uint64_t revision{};
-        OperationState state{OperationState::Queued};
-        std::string phase;
-        std::optional<float> progress;
-        std::optional<Error> diagnostic;
-        Navigation::NavigationBakeExecutionMode execution{Navigation::NavigationBakeExecutionMode::BuildAndPublish};
-        std::optional<OperationId> bakeOperation;
-        std::optional<Sha256Digest> inputFingerprint;
-        std::size_t surfaceCount{};
-        std::size_t tileCount{};
-        std::shared_ptr<const NavigationBakePublication> publication;
-
-        /** @brief Reports whether capture and bake have both stopped. @return True for a terminal operation. */
-        [[nodiscard]] bool IsTerminal() const noexcept;
     };
 
     /** @brief Single-owner project operation with nonblocking capture-to-bake handoff.

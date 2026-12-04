@@ -6,7 +6,6 @@
 
 #include "Horo/Editor/EditorIcons.h"
 #include "Horo/Editor/EditorTheme.h"
-#include "Horo/Editor/SequenceDocument.h"
 
 #include <algorithm>
 #include <array>
@@ -24,25 +23,6 @@ namespace Horo::Input {
 }
 
 namespace Horo::Editor::Ui {
-
-    /** @brief Localized copy supplied by the workspace host to the shared timeline control. */
-    struct SequenceTimelineLabels {
-        std::string zoom;
-        std::string scroll;
-        std::string playhead;
-        std::string noContext;
-        std::string unavailable;
-        std::string empty;
-        std::string keys;
-        std::array<std::string, static_cast<std::size_t>(Cinematic::SequenceTrackType::Count)> trackTypes;
-    };
-
-    /** @brief Draws themed native navigation controls and token-backed track lanes without authoring mutations.
-     * @param asset Immutable authored sequence metadata. @param state Transient timeline state updated by interaction.
-     * @param labels Localized visible copy. @param fonts Shared editor typography.
-     * @return True when transient presentation changed; source data is never modified. */
-    [[nodiscard]] bool SequenceTimeline(const Cinematic::SequenceAsset &asset, SequenceTimelineState &state,
-                                        const SequenceTimelineLabels &labels, const Theme::Fonts &fonts);
 
     // ── Semantic button variant ──────────────────────────────────────────
 
@@ -67,13 +47,6 @@ namespace Horo::Editor::Ui {
         std::optional<SpacingSize> paddingX{};    /**< Horizontal token override; empty inherits the size preset. */
         std::optional<SpacingSize> paddingY{};    /**< Vertical token override; empty inherits the size preset. */
     };
-
-    /**
-     * @brief Resolves one logical layout dimension through the active global UI scale.
-     * @param value Unscaled logical UI value.
-     * @return Display-scaled value.
-     */
-    [[nodiscard]] float ScaledLayoutValue(float value) noexcept;
 
     /** @brief RAII scope for theme-backed tooltip chrome and typography. */
     class ScopedTooltip {
@@ -138,44 +111,6 @@ namespace Horo::Editor::Ui {
      */
     [[nodiscard]] bool Button(const ButtonProps &props);
 
-    // ── Configurable data table primitive ────────────────────────────────
-
-    /** @brief One visible/configurable column in a shared data table. */
-    struct TableColumn {
-        std::string id;
-        std::string label;
-        float width{0.0F};
-        bool visible{true};
-    };
-
-    /** @brief One selectable cell in a shared data table row. */
-    struct TableCell {
-        std::string text;
-        ImVec4 color{Theme::Text()};
-    };
-
-    /** @brief Row data consumed by the shared data table primitive. */
-    struct TableRow {
-        std::vector<TableCell> cells;
-    };
-
-    /** @brief Rendering options for a shared data table. */
-    struct TableProps {
-        const char *id{"##Table"};
-        ComponentSize componentSize{ComponentSize::Small};
-        bool selectableCells{true};
-    };
-
-    /** @brief Optional activation produced by one selectable table cell. */
-    struct TableInteraction {
-        std::optional<std::size_t> activatedRow;
-        std::optional<std::size_t> activatedColumn;
-    };
-
-    /** @brief Draws a themed table with runtime column visibility and selectable cells. */
-    [[nodiscard]] TableInteraction DrawTable(const TableProps &props, std::span<const TableColumn> columns, std::span<const TableRow> rows,
-                                             const Theme::Fonts &fonts);
-
     // ── Card / surface primitives ────────────────────────────────────────
 
     /** @brief RAII child surface matching the shared card visual contract. */
@@ -190,15 +125,6 @@ namespace Horo::Editor::Ui {
     };
 
     // ── Icon helpers ─────────────────────────────────────────────────────
-
-    /** @brief Visual weight of a close icon inside its full-size hit target. */
-    enum class CloseButtonVariant {
-        Default,
-        Compact
-    };
-
-    /** @brief Draws an icon-only close button using vector strokes, not glyph text. */
-    [[nodiscard]] bool IconCloseButton(const char *id, ImVec2 size, CloseButtonVariant variant = CloseButtonVariant::Default);
 
     /** @brief Direction rendered by the compact navigation icon button. */
     enum class NavigationIcon : std::uint8_t {
@@ -763,170 +689,7 @@ namespace Horo::Editor::Ui {
     /** @brief Draws a colour-theme chip (swatch dot + label). Returns true when clicked. */
     [[nodiscard]] bool ThemeChip(const char *label, ImVec4 swatch, bool active, const Theme::Fonts &fonts);
 
-    // ── Modal layout primitives ──────────────────────────────────────────
-
-    /** @brief Optional screen-space region in which a modal is centered and dragged. */
-    struct ModalPlacementRegion {
-        ImVec2 position{};
-        ImVec2 size{};
-    };
-
-    /** @brief Shared geometry and chrome configuration for an editor workflow modal. */
-    struct ModalShellProps {
-        const char *id = "EditorModal"; /**< Stable ImGui window identity. */
-        const char *title = "";         /**< Visible title-bar text. */
-        ImVec2 requestedSize = {Theme::Layout::ModalW, Theme::Layout::ModalH};
-        float viewportPadding = 48.0F;
-        float minimumWidth = 360.0F;  /**< Preferred lower bound, limited by the usable placement region. */
-        float minimumHeight = 360.0F; /**< Preferred lower bound, limited by the usable placement region. */
-        float headerHeight = Theme::Layout::HeaderH;
-        float headerHorizontalPadding = 22.0F; /**< Title inset; keeps the shared default unless a modal requests a compact header. */
-        float footerHeight = Theme::Layout::FooterH;
-        std::optional<ModalPlacementRegion> placementRegion; /**< Defaults to the main viewport's usable area. */
-        ImTextureID logo = 0;
-        bool showBrandMark = false;
-        bool showClose = true;
-        bool foregroundBorder = false; /**< Redraw the rounded outline above child chrome. */
-        CloseButtonVariant closeButtonVariant = CloseButtonVariant::Default;
-        float titleFontSize = Theme::TextPx::Title();
-        ComponentSize componentSize = ComponentSize::Medium;
-        bool modalPopup = false; /**< Use native ImGui modal blocking for host-owned confirmation workflows. */
-    };
-
-    /**
-     * @brief RAII modal window with shared positioning, title bar, body geometry,
-     *        footer surface, and close action.
-     *
-     * EditorModalHost normally owns exclusive focus. Host-owned leave confirmations may
-     * opt into native popup blocking; their action/close policy remains with the host.
-     */
-    class ScopedModalShell {
-    public:
-        /**
-         * @brief Begins a modal window and draws its shared title-bar chrome.
-         * @param props Modal identity, geometry, title, and optional brand treatment.
-         * @param fonts Editor typography handles.
-         */
-        ScopedModalShell(const ModalShellProps &props, const Theme::Fonts &fonts);
-
-        /** @brief Ends any open footer and releases the modal ImGui style stack. */
-        ~ScopedModalShell();
-
-        ScopedModalShell(const ScopedModalShell &) = delete;
-        ScopedModalShell &operator=(const ScopedModalShell &) = delete;
-
-        /** @brief Returns whether the modal window opened; false requires skipping body/footer rendering. */
-        [[nodiscard]] bool IsOpen() const noexcept;
-
-        /** @brief Returns the vertical space between title bar and footer. */
-        [[nodiscard]] float BodyHeight() const noexcept;
-
-        /** @brief Returns the local Y coordinate where the footer begins. */
-        [[nodiscard]] float FooterStartY() const noexcept;
-
-        /** @brief Returns true when the title-bar close action was activated. */
-        [[nodiscard]] bool CloseRequested() const noexcept;
-
-        /**
-         * @brief Begins the shared fixed footer surface.
-         * @param padding Inner footer padding.
-         * @param border Whether the footer child owns a border.
-         */
-        void BeginFooter(ImVec2 padding, bool border = false);
-
-        /** @brief Ends the footer surface opened by @ref BeginFooter. */
-        void EndFooter();
-
-    private:
-        float bodyHeight_{};
-        float footerStartY_{};
-        float footerHeight_{};
-        bool closeRequested_{};
-        bool footerOpen_{};
-        bool foregroundBorder_{};
-        bool modalPopup_{};
-        bool open_{true};
-    };
-
-    /** @brief Presentation configuration for a modal sidebar/content split. */
-    struct ModalSplitPaneProps {
-        const char *id = "ModalSplitPane";
-        ImVec2 size = {0.0F, 0.0F};
-        float leadingWidth = Theme::Layout::SidebarW;
-        float gap = 0.0F;
-        ImVec2 leadingPadding = {Theme::Layout::SidebarPadX, Theme::Layout::SidebarPadY};
-        ImVec2 contentPadding = {Theme::Layout::BodyPadX, Theme::Layout::BodyPadY};
-        ImVec4 leadingBackground = Theme::Bg0();
-        ImVec4 contentBackground = Theme::Bg1();
-        bool drawDivider = true;
-        bool leadingScrollable = false;
-        bool contentScrollable = true;
-    };
-
-    /**
-     * @brief Draws an optional-navigation modal layout without retaining callbacks.
-     * @param props Split geometry and semantic surfaces.
-     * @param drawLeading Draws sidebar/navigation content.
-     * @param drawContent Draws the primary pane content.
-     */
-    template <typename LeadingFn, typename ContentFn>
-    void ModalSplitPane(const ModalSplitPaneProps &props, LeadingFn &&drawLeading, ContentFn &&drawContent) {
-        ImGui::PushID(props.id);
-        const ImGuiWindowFlags leadingFlags =
-            props.leadingScrollable
-                ? ImGuiWindowFlags_AlwaysUseWindowPadding
-                : ImGuiWindowFlags_AlwaysUseWindowPadding | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
-        const ImGuiWindowFlags contentFlags =
-            props.contentScrollable
-                ? ImGuiWindowFlags_AlwaysUseWindowPadding
-                : ImGuiWindowFlags_AlwaysUseWindowPadding | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
-
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, props.leadingPadding);
-        ImGui::PushStyleColor(ImGuiCol_ChildBg, props.leadingBackground);
-        ImGui::BeginChild("##leading", {props.leadingWidth, props.size.y}, false, leadingFlags);
-        drawLeading();
-        const ImVec2 leadingPosition = ImGui::GetWindowPos();
-        const ImVec2 leadingSize = ImGui::GetWindowSize();
-        ImGui::EndChild();
-        ImGui::PopStyleColor();
-        ImGui::PopStyleVar();
-
-        if (props.drawDivider) {
-            ImGui::GetWindowDrawList()->AddLine({leadingPosition.x + leadingSize.x - 1.0F, leadingPosition.y},
-                                                {leadingPosition.x + leadingSize.x - 1.0F, leadingPosition.y + leadingSize.y},
-                                                Theme::U32(Theme::Border()), 1.0F);
-        }
-
-        ImGui::SameLine(0.0F, props.gap);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, props.contentPadding);
-        ImGui::PushStyleColor(ImGuiCol_ChildBg, props.contentBackground);
-        ImGui::BeginChild("##content", {0.0F, props.size.y}, false, contentFlags);
-        drawContent();
-        ImGui::EndChild();
-        ImGui::PopStyleColor();
-        ImGui::PopStyleVar();
-        ImGui::PopID();
-    }
-
     // ── Dock UI ───────────────────────────────────────────────────────────
-
-    /** @brief Typography and border treatment for a dock tab strip. */
-    enum class DockTabStyle : std::uint8_t {
-        Default,
-        GlobalDock,
-    };
-
-    /**
-     * @brief Draws a horizontal editor dock tab strip.
-     * @param tabs Localized visible tab labels in display order.
-     * @param activeTab Zero-based active tab index.
-     * @param fonts Editor font handles valid for this component call.
-     * @param height Exact strip height.
-     * @param style Semantic visual role for typography and border tokens.
-     * @return The activated tab index, or @p activeTab when no tab was pressed.
-     */
-    int DrawDockTabs(std::span<const char *const> tabs, int activeTab, const Theme::Fonts &fonts, float height = 26.0F,
-                     DockTabStyle style = DockTabStyle::Default);
 
     /**
      * @brief Draws the compact 36-pixel tab strip used by left and right workspace docks.

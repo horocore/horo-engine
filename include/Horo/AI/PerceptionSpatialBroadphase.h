@@ -10,7 +10,7 @@
 #include "Horo/AI/PerceptionFiltering.h"
 #include "Horo/Foundation/CancellationToken.h"
 #include "Horo/Math/WorldCoordinate64.h"
-#include "Horo/Runtime/Scene/RuntimeScene.h"
+#include "Horo/Runtime/Scene/RuntimeSceneView.h"
 
 #include <array>
 #include <cstddef>

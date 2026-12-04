@@ -1,24 +1,42 @@
 #pragma once
 
-#include "Horo/Editor/EditorGuiContext.h"
-#include "Horo/Runtime/Input.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/core/workspace/EditorViewportNavigationTypes.h"
 
-#include <imgui.h>
+#include <variant>
+
+namespace Horo::Input {
+    struct RawInputSnapshot;
+}
 
 namespace Horo::Editor {
+    struct EditorViewportCamera;
     class ViewportInteractionCapture;
+
+    /** @brief Requests that the host frame its current selection at this aspect ratio. */
+    struct ViewportFocusSelection {
+        float aspect;
+    };
+
+    /** @brief At most one intent from a routed navigation frame. */
+    using ViewportNavigationIntent = std::variant<std::monostate, ViewportFocusSelection, EditorViewportNavigationDelta, ViewportPickRequest>;
+
+    /** @brief Committed navigation preferences for this frame. */
+    struct ViewportNavigationPreferences {
+        int orbitSensitivity{100};
+        int panSensitivity{100};
+        bool invertOrbitY{};
+    };
 
     /** @brief Frame-local inputs used to update viewport navigation. */
     struct ViewportNavigationUpdateContext {
-        ImVec2 origin{};
+        Math::Vec2 origin{};
         float width{0.0F};
         float height{0.0F};
         bool hovered{false};
         const Input::RawInputSnapshot &input;
-        const EditorWorkspaceViewModel &viewModel;
-        EditorWorkspaceViewCommandData &command;
-        const EditorGuiContext &gui;
+        const EditorViewportCamera &camera;
+        ViewportNavigationPreferences preferences;
+        bool hasSelectionBounds{};
         float deltaSeconds{0.0F};
         Math::ClipDepthRange depthRange{Math::ClipDepthRange::NegativeOneToOne};
     };
@@ -30,7 +48,11 @@ namespace Horo::Editor {
 
         [[nodiscard]] bool IsActive() const noexcept;
 
-        void Update(const ViewportNavigationUpdateContext &context, ViewportInteractionCapture &capture);
+        /** @brief Advances the pointer session and resolves the highest-priority input.
+         * @param context Borrowed frame state.
+         * @param capture Routed pointer owner.
+         * @return Focus, navigation, picking, or no intent for the frame. */
+        [[nodiscard]] ViewportNavigationIntent Update(const ViewportNavigationUpdateContext &context, ViewportInteractionCapture &capture);
 
     private:
         enum class Mode {
@@ -46,8 +68,10 @@ namespace Horo::Editor {
         void ApplyPointerNavigation(const ViewportNavigationUpdateContext &context, float orbitSensitivity, float panSensitivity,
                                     EditorViewportNavigationDelta &navigation) const;
         void ApplyFlyNavigation(const ViewportNavigationUpdateContext &context, EditorViewportNavigationDelta &navigation) const;
-        void EmitNavigationCommand(const ViewportNavigationUpdateContext &context, const EditorViewportNavigationDelta &navigation,
-                                   const ViewportInteractionCapture &capture) const;
+        /** @brief Resolves focus before camera motion and camera motion before picking. */
+        [[nodiscard]] ViewportNavigationIntent ResolveIntent(const ViewportNavigationUpdateContext &context,
+                                                             const EditorViewportNavigationDelta &navigation,
+                                                             const ViewportInteractionCapture &capture) const;
 
         Mode mode_{Mode::None};
     };

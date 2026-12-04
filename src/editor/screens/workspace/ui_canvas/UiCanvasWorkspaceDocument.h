@@ -1,0 +1,56 @@
+#pragma once
+
+/** @file UiCanvasWorkspaceDocument.h
+ * @brief Immutable document projection for the UI Canvas renderer and inspector.
+ */
+
+#include "Horo/Assets/AssetRegistryRevision.h"
+#include "Horo/Editor/UiCanvasEditTypes.h"
+#include "Horo/Runtime/Ui/UiDiagnostics.h"
+#include "Horo/Runtime/Ui/UiDocument.h"
+#include "editor/ui/UiCanvasPreviewTypes.h"
+
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace Horo::Editor {
+    struct DocumentRecoveryRecord;
+
+    /** @brief Workspace-only preview session and its correlated immutable layout result or typed diagnostic. */
+    struct UiCanvasPreviewPresentation final {
+        UiCanvasPreviewState state;
+        std::optional<UiCanvasPreview> layout;
+        std::optional<UiCanvasPreviewBox> selectedLayout;
+        std::optional<Error> diagnostic;
+        std::optional<Runtime::Ui::UiDiagnosticRecord> problem;
+        Runtime::Ui::UiStylePropertyId problemStyleProperty;
+    };
+
+    /** @brief Cached immutable hierarchy presentation; no source data is rebuilt during drawing. */
+    struct UiCanvasWorkspaceDocument final {
+        DocumentIdentity identity;
+        UiCanvasDocumentStateId state;
+        Runtime::Ui::UiElementId root;
+        UiCanvasPreviewPresentation preview;
+        Runtime::Ui::UiElementId selection;
+        std::uint64_t selectionRevision{1};
+        Assets::AssetRegistryRevision inspectorAssets;
+        Runtime::Ui::RuntimeStyleGeneration inspectorStyles;
+        std::uint64_t inspectorResourcePublication{};
+        std::shared_ptr<const std::vector<UiInspectorTheme>> inspectorThemes;
+        Runtime::Ui::RuntimeStyleAssetId inspectorTheme;
+        bool inspectorStylePending{};
+        Runtime::Ui::UiDocumentRevision documentRevision;
+        std::optional<Runtime::Ui::UiDocumentElement> selectedElement;
+        std::vector<UiCanvasHierarchyRow> rows;
+        std::string search;
+        std::shared_ptr<const DocumentRecoveryRecord> recovery;
+        std::optional<Error> diagnostic;
+        bool canUndo{};
+        bool canRedo{};
+        bool dirty{};
+    };
+}  // namespace Horo::Editor

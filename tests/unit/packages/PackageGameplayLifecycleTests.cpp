@@ -16,6 +16,7 @@
 #include "Horo/Packages/PackageCache.h"
 #include "Horo/Packages/PackageRequest.h"
 #include "Horo/Platform/NativeProjectReadFiles.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "HostSignatureDocument.h"
 #include "OpenXRProductSigningTestSupport.h"
 #include "PackageApplicationServiceTestSupport.h"

@@ -2,17 +2,23 @@
 
 /** @file EnvironmentQueryWorkspaceSource.h @brief Private saved Query source admission used by the editor document and preview. */
 
+#include "EnvironmentQuerySavedSource.h"
 #include "Horo/AI/EnvironmentQueryAuthoring.h"
-#include "Horo/Assets/AssetCookInputSnapshot.h"
-#include "Horo/Assets/AssetSourcePublication.h"
+#include "Horo/Assets/AssetSourceIdentity.h"
+#include "Horo/Foundation/Result.h"
 
 #include <cstdint>
+#include <filesystem>
 #include <variant>
 
 namespace Horo::AI {
     class EnvironmentQueryAsset;
     class QuerySchemaRegistry;
 }  // namespace Horo::AI
+
+namespace Horo::Assets {
+    struct AssetRecord;
+}
 
 namespace Horo::Editor {
     enum class QueryDescriptorAvailability : std::uint8_t;
@@ -28,10 +34,6 @@ namespace Horo::Editor {
         /** @brief Projects a single typed settings family into the document view. */
         void SetEditableSettings(EnvironmentQueryWorkspaceDocument &document, const EditableEnvironmentQuerySettings &settings);
 
-        /** @brief Captures a registered saved source and its validated identity sidecar. */
-        [[nodiscard]] Result<Assets::AssetCookInputSnapshot> CaptureQuerySource(const std::filesystem::path &root,
-                                                                                const Assets::AssetRegistrySnapshot &registry,
-                                                                                Assets::AssetId source);
         /** @brief Captures the exact registered identity sidecar using the source metadata limit. */
         [[nodiscard]] Result<Assets::AssetSourceIdentity> CaptureQuerySidecar(const std::filesystem::path &root,
                                                                               const Assets::AssetRecord &record);

@@ -1,6 +1,9 @@
 #include "Horo/Application/ProjectCompatibility.h"
 #include "Horo/Assets/AssetRegistry.h"
+#include "Horo/Editor/CollisionProjectSettingsSession.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
+#include "editor/gameplay/EditorPlaySessionController.h"
 
 #include <limits>
 
@@ -73,14 +76,15 @@ namespace Horo::Editor {
     }  // namespace
 
     Result<void> EditorWorkspaceController::BindCollisionScene() {
-        if (m_collisionScene.has_value())
+        if (SceneState().collisionTransactions.has_value())
             return Result<void>::Success();
         if (!m_collisionSceneOwner.IsValid() || m_collisionSceneGeneration == std::numeric_limits<std::uint64_t>::max())
             return Result<void>::Failure(Unavailable());
-        auto port = SceneDocumentTransactions::Bind(m_document, m_history, {m_collisionSceneOwner, ++m_collisionSceneGeneration});
+        auto port = SceneDocumentTransactions::Bind(SceneState().document, SceneState().history,
+                                                    {m_collisionSceneOwner, ++m_collisionSceneGeneration});
         if (port.HasError())
             return Result<void>::Failure(port.ErrorValue());
-        m_collisionScene.emplace(std::move(port).Value());
+        SceneState().collisionTransactions.emplace(std::move(port).Value());
         return Result<void>::Success();
     }
 
@@ -98,8 +102,9 @@ namespace Horo::Editor {
         if (auto bound = BindCollisionScene(); bound.HasError())
             return Opening::Failure(bound.ErrorValue());
         RefreshCollisionActivation();
-        const CollisionProjectSettingsOwners owners{*m_mutableAssetRegistry, *m_durableFiles,    *m_mutations,        *m_collisionInventory,
-                                                    *m_assetRegistrySource,  &*m_collisionScene, *m_defaultScenePath, m_triggerBinding};
+        const CollisionProjectSettingsOwners owners{*m_mutableAssetRegistry, *m_durableFiles,        *m_mutations,
+                                                    *m_collisionInventory,   *m_assetRegistrySource, &*SceneState().collisionTransactions,
+                                                    *m_defaultScenePath,     m_triggerBinding};
         auto opened = CollisionProjectSettingsSession::Open(ProjectRoot(), metadata.Value().projectId, owners, *m_collisionActivation);
         if (opened.HasError())
             return opened;
@@ -133,9 +138,9 @@ namespace Horo::Editor {
         if (m_collisionSettings)
             m_collisionSettings->Close();
         m_collisionSettings.reset();
-        if (m_collisionScene)
-            m_collisionScene->Shutdown();
-        m_collisionScene.reset();
+        if (SceneState().collisionTransactions)
+            SceneState().collisionTransactions->Shutdown();
+        SceneState().collisionTransactions.reset();
         return Result<void>::Success();
     }
 
@@ -143,9 +148,9 @@ namespace Horo::Editor {
         if (!m_collisionActivation)
             return;
         const bool running =
-            m_playSession.State() != EditorPlaySessionState::Idle && m_playSession.State() != EditorPlaySessionState::Failed;
+            m_playSession->State() != EditorPlaySessionState::Idle && m_playSession->State() != EditorPlaySessionState::Failed;
         if (m_previewCollisionReceipt)
-            RefreshReceipt(*m_collisionActivation, *m_previewCollisionReceipt, m_playSession, running);
+            RefreshReceipt(*m_collisionActivation, *m_previewCollisionReceipt, *m_playSession, running);
         else if (m_collisionActivation->playRunning != running) {
             if (m_collisionActivation->revision == std::numeric_limits<std::uint64_t>::max()) {
                 m_collisionActivation->state = CollisionActivationState::Unknown;

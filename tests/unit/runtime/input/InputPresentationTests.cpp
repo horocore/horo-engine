@@ -1,4 +1,4 @@
-#include "Horo/Runtime/Input.h"
+#include "Horo/Runtime/InputPresentation.h"
 #include "support/AllocationProbe.h"
 
 #include <array>
@@ -7,6 +7,21 @@
 
 namespace Horo {
     namespace {
+        TEST_CASE("Portable input bindings expose validation and canonical labels", "[input][runtime_ui][glyph]") {
+            Input::InputBinding binding{.key = Input::Key::K};
+            CHECK(binding.accessibility.IsValid());
+            CHECK_FALSE(binding.accessibility.IsEnabled());
+            CHECK(binding.gyroscope.IsValid());
+
+            binding.accessibility.digital.repeat = true;
+            binding.accessibility.digital.repeatIntervalMicroseconds = 0;
+            binding.gyroscope.radiansPerSecondAtFullScale = 0.0F;
+            CHECK(binding.accessibility.IsEnabled());
+            CHECK_FALSE(binding.accessibility.IsValid());
+            CHECK_FALSE(binding.gyroscope.IsValid());
+            CHECK(Input::CanonicalGlyph(Input::CanonicalActionSource(binding).glyph).label == "K");
+        }
+
         TEST_CASE("Canonical glyph vocabulary has stable supported controls and typed missing capabilities", "[input][runtime_ui][glyph]") {
             using enum Input::BindingControlKind;
             const std::array kinds{Key, PointerButton, GamepadButton, GamepadAxis, RawGamepadButton, RawGamepadAxis};

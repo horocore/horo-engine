@@ -11,6 +11,7 @@
 #include "PackageCliHost.h"
 #include "PlatformServicesCliHost.h"
 #include "PrefabCliHost.h"
+#include "WorkspaceLiveCli.h"
 
 #include <algorithm>
 #include <memory>
@@ -108,7 +109,6 @@ namespace Horo::Application::Internal {
                         return BundleResult(request, context);
                     case McpServe:
                         return Serve(request, context);
-
                     case Unknown:
                         return Result<Cli::CliCommandResult>::Failure(MakeError(Cli::CliErrors::CommandUnavailable));
                 }
@@ -207,6 +207,7 @@ namespace Horo::Application::Internal {
             descriptor.sideEffects = Cli::CliSideEffectPolicy::WritesFiles;
             descriptor.stdinPolicy = Cli::CliStdinPolicy::BinaryStream;
         }
+
     }  // namespace
 
     /** @copydoc EmitHostObservabilitySmoke */
@@ -259,6 +260,8 @@ namespace Horo::Application::Internal {
             }
             descriptors.push_back(std::move(descriptor));
         }
+        for (auto &descriptor : DescribeWorkspaceLiveCommands())
+            descriptors.push_back(std::move(descriptor));
         descriptors.push_back(DescribeExtensionScriptCommand());
         descriptors.push_back(DescribeModuleScriptCommand());
         auto packages = Cli::DescribePackageCommands();

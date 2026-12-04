@@ -1,5 +1,6 @@
 #include "Horo/Extensions/ExtensionErrors.h"
 #include "JavaScriptModuleInternal.h"
+#include "ScriptModuleBindingIdentity.h"
 
 #include <cassert>
 #include <stdexcept>

@@ -1,10 +1,22 @@
 #include "Horo/Assets/AssetId.h"
 
-#include "../AssetErrors.h"
+#include "../AssetIdentityErrors.h"
 
 #include <algorithm>
 #include <array>
 #include <string>
+
+namespace Horo::Assets::AssetErrors {
+    namespace {
+        const ErrorDomainId IdentityDomain{DomainName};
+    }
+
+    const ErrorCodeDescriptor IdentityInvalid{IdentityDomain, ErrorCode{"asset.identity.invalid"}, ErrorSeverity::Error,
+                                              "Asset identity is not a canonical non-zero UUID.",
+                                              "Restore the committed identity or explicitly re-import the asset."};
+    const ErrorCodeDescriptor TypeInvalid{IdentityDomain, ErrorCode{"asset.type.invalid"}, ErrorSeverity::Error,
+                                          "Asset type identity is invalid.", "Use a canonical lowercase dotted type ID."};
+}  // namespace Horo::Assets::AssetErrors
 
 namespace Horo::Assets {
     namespace {

@@ -1,8 +1,14 @@
 #include "../../docking/WorkspacePathText.h"
+#include "editor/screens/workspace/viewport/EditorWorkspaceViewportPublication.h"
 #include "Horo/Editor/EditorWorkspaceEvents.h"
+#include "Horo/Runtime/Scene/RuntimeSceneView.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "editor/document/EditorViewportPicking.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/core/prefab/hierarchy/PrefabHierarchyTarget.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 
 #include <algorithm>
 #include <optional>
@@ -21,22 +27,23 @@ namespace Horo::Editor {
     }
 
     void EditorWorkspaceController::HandleViewportPick(const ViewportPickRequest &request) {
-        const Result<EditorViewportPickResult> picked = PickEditorViewportScene(m_viewportScene, EditorViewportPickQuery{
-                                                                                                     .normalizedX = request.normalizedX,
-                                                                                                     .normalizedY = request.normalizedY,
-                                                                                                     .aspect = request.aspect,
-                                                                                                     .depthRange = request.depthRange,
-                                                                                                 });
+        const EditorViewportPickQuery query{
+            .normalizedX = request.normalizedX,
+            .normalizedY = request.normalizedY,
+            .aspect = request.aspect,
+            .depthRange = request.depthRange,
+        };
+        const auto picked = PickEditorViewportScene(m_viewportPublication->scene.PickingView(), query);
         if (picked.HasError()) {
             LOG_ERROR("editor.viewport_picking", "Viewport pick failed: %s", picked.ErrorValue().message.c_str());
             return;
         }
-        if (const std::optional<Runtime::RuntimeSceneView> active = m_runtimeScene.ActiveScene();
+        if (const std::optional<Runtime::RuntimeSceneView> active = ReadAuthoredRuntimeScene();
             !active || picked.Value().runtimeScene != active->RuntimeId()) {
             LOG_WARN("editor.viewport_picking", "Discarded a stale runtime-scene pick result.");
             return;
         }
-        m_viewModel.prefabSelection.reset();
+        m_viewModel->PrefabSelection().reset();
         ApplyViewportPickSelection(picked.Value(), request);
         RefreshSelectionProjection();
     }
@@ -81,10 +88,10 @@ namespace Horo::Editor {
                 break;
             case EditorWorkspaceViewCommand::CommitObjectTransform:
                 if (cmd.transformUpdates.has_value()) {
-                    HandleDocumentCommandResult(m_documentCommands.Execute(SetSceneObjectTransformsCommand{*cmd.transformUpdates}),
+                    HandleDocumentCommandResult(SceneState().commands.Execute(SetSceneObjectTransformsCommand{*cmd.transformUpdates}),
                                                 "Transform objects");
                 } else if (cmd.objectPayload.has_value() && cmd.transformPayload.has_value()) {
-                    HandleDocumentCommandResult(m_documentCommands.Execute(
+                    HandleDocumentCommandResult(SceneState().commands.Execute(
                                                     SetSceneObjectTransformCommand{*cmd.objectPayload, *cmd.transformPayload}),
                                                 "Transform object");
                 }
@@ -123,8 +130,9 @@ namespace Horo::Editor {
         return true;
     }
 
-    bool EditorWorkspaceController::ProcessComponentCommand(const EditorWorkspaceViewCommandData &cmd) {
-        return ProcessObjectPropertyCommand(cmd) || ProcessBehaviorCommand(cmd);
+    bool EditorWorkspaceController::ProcessComponentCommand(const EditorWorkspaceViewCommandData &cmd,
+                                                              const NavigationInspectorRequest *navigationRequest) {
+        return ProcessObjectPropertyCommand(cmd, navigationRequest) || ProcessBehaviorCommand(cmd);
     }
 
     bool EditorWorkspaceController::ProcessContentBrowserCommand(const EditorWorkspaceViewCommandData &cmd) {

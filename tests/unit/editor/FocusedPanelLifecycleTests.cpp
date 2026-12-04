@@ -1,4 +1,6 @@
+#include "editor/core/project_model/SceneObjectPresentation.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/panels/hierarchy/HierarchyPanel.h"
 #include "editor/screens/workspace/panels/inspector/InspectorPanel.h"
 #include "helpers/editor_ui/HeadlessEditorGuiFixture.h"
@@ -6,6 +8,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <imgui_internal.h>
+#include "Horo/Editor/WorkspacePanelContext.h"
 
 namespace {
     using namespace Horo;

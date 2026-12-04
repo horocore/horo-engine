@@ -1,18 +1,18 @@
 #pragma once
 
-#include "Horo/Editor/EditorGuiContext.h"
+#include "GameAgentInspection.h"
 #include "Horo/Editor/IWorkspacePanel.h"
-#include "editor/renderer/EditorViewportRenderer.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 
-#include <imgui.h>
+#include <string>
 
 namespace Horo::Editor {
+    class IEditorViewportSurface;
+
     /** @brief Persistent document panel presenting the active authored camera or explicitly selected XR left-eye mirror. */
     class GamePanel final : public IWorkspacePanel {
     public:
         /** @brief Catalog scope shared by this surface and its view helpers. */
-        static constexpr GuiLocalizationScope kTextScope{"workspace.game"};
+        static constexpr GuiLocalizationScope kTextScope{kGameTextScope};
 
         /** @brief Creates a surface with its required localization scope. */
         GamePanel() : IWorkspacePanel(kTextScope) {}
@@ -40,16 +40,7 @@ namespace Horo::Editor {
                        EditorWorkspaceViewCommandData &command, const EditorGuiContext &context) override;
 
     private:
-        void RequestViewport(float width, float height);
-        [[nodiscard]] bool CanDraw(const EditorWorkspaceViewModel &viewModel, const EditorViewportTextureView &texture) const;
-        void DrawUnavailable(const ImVec2 &origin, float width, float height, const EditorWorkspaceViewModel &viewModel,
-                             const EditorGuiContext &context) const;
-        void DrawAgentInspection(const EditorWorkspaceViewModel &viewModel, EditorWorkspaceViewCommandData &command,
-                                 const EditorGuiContext &context);
-        AI::AgentHandle inspectedAgent_;
-        std::string inspectionFilter_;
-        std::uint64_t comparisonTick_{};
-        bool inspectionOpen_{};
-        IEditorViewportRenderer *viewportRenderer_{};
+        GameAgentInspection agentInspection_;
+        IEditorViewportSurface *viewportSurface_{};
     };
 }  // namespace Horo::Editor

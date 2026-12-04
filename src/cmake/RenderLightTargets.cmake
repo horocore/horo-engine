@@ -1,0 +1,5 @@
+add_library(HoroRenderLightTypes INTERFACE)
+add_library(HoroEngine::RenderLightTypes ALIAS HoroRenderLightTypes)
+set_target_properties(HoroRenderLightTypes PROPERTIES EXPORT_NAME RenderLightTypes)
+target_compile_features(HoroRenderLightTypes INTERFACE cxx_std_20)
+target_link_libraries(HoroRenderLightTypes INTERFACE HoroEngine::FoundationCore)

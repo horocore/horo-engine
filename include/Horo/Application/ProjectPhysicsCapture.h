@@ -5,8 +5,8 @@
  */
 #include "Horo/Assets/AssetCook.h"
 #include "Horo/Physics/PhysicsMaterialAsset.h"
-#include "Horo/Physics/PhysicsWorld.h"
-#include "Horo/Scene/SceneRuntimeConversion.h"
+#include "Horo/Physics/PhysicsWorldSimulationBinding.h"
+#include "Horo/Scene/TriggerVolumeBinding.h"
 
 namespace Horo::Application {
     /** @brief Captures real immutable project authorities without selecting or activating a backend.

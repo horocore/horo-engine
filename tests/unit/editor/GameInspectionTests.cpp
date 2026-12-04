@@ -1,0 +1,163 @@
+#include "Horo/AI/AiAgentInspection.h"
+#include "Horo/Editor/Localization/LocalizationService.h"
+#include "editor/screens/workspace/panels/game/GameAgentInspection.h"
+#include "editor_ui/HeadlessImGuiFixture.h"
+
+#include <array>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <filesystem>
+#include <imgui_internal.h>
+#include <memory>
+#include <string_view>
+#include <utility>
+
+namespace Horo::Editor::Tests {
+    namespace {
+        /** @brief Uses the catalog shipped to the Game panel for the requested locale. */
+        void LoadCatalog(LocalizationService &localization, const char *locale) {
+            REQUIRE(localization.LoadCatalogFile(std::filesystem::path{HORO_PROJECT_SOURCE_DIR} / "assets/localization/editor" /
+                                                 (std::string{locale} + ".json")));
+            REQUIRE(localization.Prepare(LocaleTag{locale}));
+            REQUIRE(localization.ActivatePrepared());
+        }
+
+        /** @brief Models one published tick of read-only evidence for the given agent. */
+        EditorPlayAgentInspection Snapshot(const AI::AgentHandle agent, const std::uint64_t tick) {
+            auto snapshot = std::make_shared<AI::AiAgentInspectionSnapshot>();
+            snapshot->agent = agent;
+            snapshot->decisionTick = tick;
+            snapshot->blackboardRevision = tick;
+            snapshot->keys.push_back({AI::BlackboardKeyId::Create(1).Value(),
+                                      AI::BlackboardValueKind::SignedInteger,
+                                      AI::BlackboardValueCardinality::Scalar,
+                                      AI::AiInspectionValueStatus::Redacted,
+                                      {}});
+            return {.agent = agent, .tick = tick, .snapshot = std::move(snapshot), .navigation = EditorPlayAgentNavigation{7, 8, true}};
+        }
+
+        /** @brief Finds the rendered inspector child whose controls can receive keyboard activation. */
+        ImGuiWindow *FindInspectionChild(const ImGuiWindow *parent) {
+            for (auto *window : ImGui::GetCurrentContext()->Windows) {
+                const std::string_view name{window->Name};
+                if (window->Active && window->ParentWindow == parent && name.find("##AgentInspection") != std::string_view::npos)
+                    return window;
+            }
+            return nullptr;
+        }
+
+        /** @brief Activates a named localized control through keyboard navigation. */
+        void Activate(ImGuiWindow &window, const LocalizationService &localization, const std::string_view key) {
+            ImGui::FocusWindow(&window);
+            ImGui::ActivateItemByID(window.GetID(kGameTextScope.Text(localization, key).c_str()));
+        }
+    }  // namespace
+
+    TEST_CASE("Game inspection reports the visible agent while fencing debugger actions", "[unit][editor][game][ai]") {
+        HeadlessEditorGuiFixture gui;
+        LocalizationService localization{LocaleTag{"en-US"}};
+        const auto *locale = GENERATE("en-US", "tr-TR");
+        LoadCatalog(localization, locale);
+        const GameInspectionDrawContext context{localization, gui.Fonts()};
+        const auto &label = kGameTextScope.Text(localization, "ai_inspection_title");
+        REQUIRE(label == (std::string_view{locale} == "en-US" ? "AI agent inspector" : "AI ajan denetleyicisi"));
+
+        GameAgentInspection inspection;
+        const auto incarnation = AI::AiRuntimeIncarnation::Create(7).Value();
+        const AI::AgentHandle first{incarnation, {0, 1}};
+        const AI::AgentHandle replacement{incarnation, {0, 2}};
+        const std::array history{Snapshot(first, 1), Snapshot(first, 5)};
+        const std::array newHistory{Snapshot(replacement, 6)};
+        const EditorPlayDecisionDebugState debug{.agent = first};
+        const auto draw = [&](const std::span<const EditorPlayAgentInspection> frames, const EditorPlayDecisionDebugState *state = nullptr,
+                              const bool canRequestAction = true) {
+            gui.BeginFrame();
+            ImGui::SetNextWindowSize({190, 300});
+            ImGui::Begin("Game inspection test", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
+            const auto result = inspection.Draw(frames, state, canRequestAction, context);
+            ImGui::End();
+            gui.EndFrame();
+            return result;
+        };
+
+        CHECK_FALSE(draw(history).visibleAgent);
+        auto *window = ImGui::FindWindowByName("Game inspection test");
+        REQUIRE(window);
+        CHECK_FALSE(FindInspectionChild(window));
+        Activate(*window, localization, "ai_inspection_title");
+        const auto opened = draw(history);
+        CHECK(opened.visibleAgent == first);
+        CHECK_FALSE(opened.action);
+
+        auto *child = FindInspectionChild(window);
+        REQUIRE(child);
+        Activate(*child, localization, "ai_debug_pause");
+        CHECK_FALSE(draw(history).action);
+
+        static_cast<void>(draw(history, &debug));
+        Activate(*child, localization, "ai_debug_pause");
+        const auto blocked = draw(history, &debug, false);
+        CHECK(blocked.visibleAgent == first);
+        CHECK_FALSE(blocked.action);
+
+        Activate(*child, localization, "ai_debug_pause");
+        const auto paused = draw(history, &debug);
+        CHECK(paused.visibleAgent == first);
+        REQUIRE(paused.action);
+        CHECK(paused.action->action == EditorPlayDecisionDebugAction::Pause);
+        CHECK(paused.action->agent == first);
+
+        Activate(*child, localization, "ai_debug_pause");
+        const auto changed = draw(newHistory, &debug);
+        CHECK(changed.visibleAgent == replacement);
+        CHECK_FALSE(changed.action);
+
+        CHECK_FALSE(draw({}).visibleAgent);
+        CHECK_FALSE(FindInspectionChild(window));
+        CHECK_FALSE(draw(newHistory).visibleAgent);
+    }
+
+    TEST_CASE("Game diagnostic navigation honors the current problem evidence and command slot", "[unit][editor][game][ai]") {
+        HeadlessEditorGuiFixture gui;
+        LocalizationService localization{LocaleTag{"en-US"}};
+        LoadCatalog(localization, "en-US");
+        const GameInspectionDrawContext context{localization, gui.Fonts()};
+        EditorPlayDecisionProblem problem{.scene = {13},
+                                          .tick = 7,
+                                          .agent = AI::AgentId::Create(2).Value(),
+                                          .phase = EditorPlayDecisionPhase::Commit,
+                                          .error = {.code = ErrorCode{"ai.inspection.fixture"}},
+                                          .entity = Runtime::EntityRef{{13}, {5, 1}},
+                                          .graph = AI::DecisionGraphAssetId::Create(4).Value(),
+                                          .node = AI::DecisionNodeId::Create(8).Value()};
+        const auto draw = [&](const bool graphUnavailable, const bool objectAvailable, const bool canRequestAction = true) {
+            gui.BeginFrame();
+            ImGui::SetNextWindowSize({320, 420});
+            ImGui::Begin("Game diagnostic test", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
+            const auto result = DrawGameDecisionProblem({problem, graphUnavailable, objectAvailable}, canRequestAction, context);
+            ImGui::End();
+            gui.EndFrame();
+            return result;
+        };
+        using enum GameDecisionProblemAction;
+        CHECK(draw(false, true) == None);
+        auto *window = ImGui::FindWindowByName("Game diagnostic test");
+        REQUIRE(window);
+
+        Activate(*window, localization, "ai_problem_open_graph");
+        CHECK(draw(false, true, false) == None);
+        Activate(*window, localization, "ai_problem_open_graph");
+        CHECK(draw(false, true) == OpenGraph);
+        Activate(*window, localization, "ai_problem_select_object");
+        CHECK(draw(false, true) == SelectObject);
+        Activate(*window, localization, "ai_problem_select_object");
+        CHECK(draw(false, false) == None);
+
+        problem.node = {};
+        Activate(*window, localization, "ai_problem_open_graph");
+        CHECK(draw(true, true) == None);
+        problem.entity.reset();
+        Activate(*window, localization, "ai_problem_select_object");
+        CHECK(draw(true, true) == None);
+    }
+}  // namespace Horo::Editor::Tests

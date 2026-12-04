@@ -6,7 +6,6 @@
  */
 
 #include "Horo/Assets/AssetCook.h"
-#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Foundation/CancellationToken.h"
 #include "Horo/Foundation/Result.h"
 

@@ -5,7 +5,12 @@
  * @brief Deterministic authored-object to world-cell cook-stage assignment contract.
  */
 
+#include "Horo/Foundation/Result.h"
+#include "Horo/WorldStreaming/WorldCellQuantization.h"
+#include "Horo/WorldStreaming/WorldLayerDescriptor.h"
+#include "Horo/WorldStreaming/WorldPartitionBounds.h"
 #include "Horo/WorldStreaming/WorldSpatialObjectDescriptor.h"
+#include "Horo/WorldStreaming/WorldStreamingIdentity.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -13,6 +18,8 @@
 #include <vector>
 
 namespace Horo::WorldStreaming {
+    class WorldPartitionDescriptor;
+
     /** @brief One immutable authored-object snapshot presented to the spatial cook stage. */
     struct WorldSpatialAssignmentCandidate final {
         WorldAuthoringObjectAddress address{}; /**< Stable page-scoped object address. */

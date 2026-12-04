@@ -1,6 +1,5 @@
 #include "EditorActivityPackageSupport.h"
 #include "EditorInspectorTestSupport.h"
-#include "GameplayRetirementTestSupport.h"
 #include "Horo/Editor/EditorConfiguration.h"
 #include "Horo/Editor/EditorDataBus.h"
 #include "Horo/Editor/EditorGuiContext.h"
@@ -20,9 +19,10 @@
 #include "Horo/Extensions/ExtensionInventory.h"
 #include "Horo/Foundation/DataBus.h"
 #include "Horo/Foundation/JobSystem.h"
-#include "Horo/Gameplay/GameModuleRetirement.h"
 #include "Horo/Navigation/NavigationSettingsErrors.h"
-#include "Horo/Runtime/RuntimeHost.h"
+#include "Horo/Runtime/FrameScheduler.h"
+#include "Horo/Runtime/Input.h"
+#include "Horo/Runtime/RuntimeLifecycle.h"
 #include "SecurityTestSupport.h"
 #include "editor/modals/build_release/BuildModal.h"
 #include "editor/modals/build_release/BuildReleaseModal.h"
@@ -34,13 +34,13 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <chrono>
-#include <future>
 #include <imgui.h>
 #include <memory>
 #include <optional>
 #include <stdexcept>
 #include <thread>
 #include <type_traits>
+#include <utility>
 
 namespace Horo::Editor::Theme {
     struct Fonts;
@@ -560,42 +560,73 @@ namespace {
         CHECK(stats.destructions == 1);
     }
 
-    void CheckNativeCallbackClose(GuiScreenHost &host, ScreenStats &stats) {
-        Horo::Tests::NativeGameplayFailureControl native{2};
-        auto queue = host.GameplayRetirements();
-        auto reserved = queue->Reserve();
-        REQUIRE(reserved.HasValue());
-        Gameplay::GameModuleHost loader;
-        auto loaded = loader.Load(HORO_TEST_GAME_MODULE_PATH, Horo::Tests::NativeRetirementExpectation());
-        REQUIRE(loaded.HasValue());
-        auto candidate = std::move(loaded).Value();
-        REQUIRE(candidate.diagnostic);
-        REQUIRE(native.callback);
-        auto admission = std::move(reserved).Value();
-        admission.Retain(std::move(candidate.owner));
-        CHECK(host.RequestCloseApplication().HasError());
+    class RecordingRetirement final : public IGuiScreenHostRetirement {
+    public:
+        [[nodiscard]] std::shared_ptr<Gameplay::GameModuleRetirementQueue> GameplayModules() const noexcept override {
+            return {};
+        }
+
+        void DrainModules() override {
+            ++moduleDrains;
+        }
+
+        void PollDeferred() override {
+            ++deferredPolls;
+        }
+
+        void Shutdown() noexcept override {
+            ++shutdowns;
+        }
+
+        [[nodiscard]] Result<void> CloseModules() override {
+            ++closeAttempts;
+            if (pending)
+                return Result<void>::Failure(MakeError(pendingError));
+            return Result<void>::Success();
+        }
+
+        const ErrorCodeDescriptor pendingError{.domain = ErrorDomainId{"horo.tests.screen_retirement"},
+                                               .code = ErrorCode{"retirement.pending"},
+                                               .summary = "The test retirement owner still retains work."};
+        bool pending{};
+        int moduleDrains{};
+        int deferredPolls{};
+        int closeAttempts{};
+        int shutdowns{};
+    };
+
+    void CheckDeferredRetirementClose(GuiScreenHost &host, ScreenStats &stats, RecordingRetirement &retirement) {
+        retirement.pending = true;
+        const auto closed = host.RequestCloseApplication();
+        REQUIRE(closed.HasError());
+        CHECK(closed.ErrorValue().code.Value() == retirement.pendingError.code.Value());
         CHECK_FALSE(host.IsApplicationCloseRequested());
         CHECK(stats.leaves == 1);
         CHECK(stats.destructions == 1);
-        CHECK(native.control.destroyed == 0);
-        std::async(std::launch::async, [callback = std::move(native.callback)]() mutable {
-            callback.reset();
-        }).get();
-        CHECK(native.control.destroyed == 0);
+        CHECK(retirement.closeAttempts == 1);
+        const int moduleDrains = retirement.moduleDrains;
+        const int deferredPolls = retirement.deferredPolls;
+        host.OnUpdate(0.0F);
+        CHECK_FALSE(host.IsApplicationCloseRequested());
+        CHECK(retirement.moduleDrains == moduleDrains + 1);
+        CHECK(retirement.deferredPolls == deferredPolls + 1);
+        retirement.pending = false;
         host.OnFixedUpdate(1, 1.0 / 60.0);
         CHECK(host.IsApplicationCloseRequested());
-        CHECK(queue->Close().HasValue());
-        CHECK(native.control.destroyed == 1);
+        CHECK(retirement.moduleDrains == moduleDrains + 2);
+        CHECK(retirement.deferredPolls == deferredPolls + 1);
+        CHECK(retirement.closeAttempts == 3);
     }
 
-    void CheckRetirementCloseAndShutdown(GuiScreenHost &host, ScreenStats &stats, JobSystem &jobs) {
+    void CheckRetirementCloseAndShutdown(GuiScreenHost &host, ScreenStats &stats, JobSystem &jobs, RecordingRetirement &retirement) {
         SECTION("Application close requested inside a screen callback defers destruction") {
             CheckCallbackClose(host, stats);
         }
-        SECTION("Application close retains a failed native callback until its worker completes") {
-            CheckNativeCallbackClose(host, stats);
+        SECTION("Application close stays pending until the retirement owner settles") {
+            CheckDeferredRetirementClose(host, stats, retirement);
         }
         ShutdownAndCheckGuiScreenHost(host, stats, jobs);
+        CHECK(retirement.shutdowns == 1);
     }
 
     TEST_CASE("Gui Screen Host Registers Core Status And Shuts Down Safely", "[unit][editor]") {
@@ -627,6 +658,7 @@ namespace {
             return std::make_unique<RecordingScreen>(services.Get<ScreenStats>());
         });
         WorkspacePanelRegistry panels;
+        RecordingRetirement retirement;
 
         GuiScreenHost host{gui, GuiScreenHostComposition{.modalHost = modals,
                                                          .settingsService = settings,
@@ -637,7 +669,8 @@ namespace {
                                                          .inputRouter = input,
                                                          .rendererAvailability = renderers,
                                                          .screenRegistry = std::move(screens),
-                                                         .workspacePanelRegistry = std::move(panels)}};
+                                                         .workspacePanelRegistry = std::move(panels),
+                                                         .retirement = &retirement}};
         REQUIRE((host.StatusItems().Find("horo.status.backend") != nullptr));
         const auto *backgroundBuild = host.StatusItems().Find("horo.status.build");
         REQUIRE(backgroundBuild != nullptr);
@@ -680,7 +713,7 @@ namespace {
             REQUIRE(modals.RequestClose(ModalId{SettingsModal::kModalId}, ModalCloseReason::Cancelled).HasValue());
             modals.OnUpdate(0.0F);
         }
-        CheckRetirementCloseAndShutdown(host, stats, jobs);
+        CheckRetirementCloseAndShutdown(host, stats, jobs, retirement);
     }
 
 }  // namespace

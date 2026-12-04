@@ -8,10 +8,11 @@
 #include "Horo/Foundation/Result.h"
 
 #include <array>
+#include <compare>
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <string_view>
-#include <utility>
 
 namespace Horo::Assets {
     /** @brief Stable 128-bit logical identity stored in sidecars and persistent references. */

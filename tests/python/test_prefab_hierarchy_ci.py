@@ -10,8 +10,11 @@ class PrefabHierarchyCiTests(unittest.TestCase):
     def test_prefab_test_translation_units_have_exact_existing_target_membership(self):
         cmake = (ROOT / "tests/CMakeLists.txt").read_text(encoding="utf-8")
         expected = {
-            "HoroSceneDocumentTests": (
-                "PrefabDocumentSessionTests.cpp", "PrefabDocumentSessionByteBoundaryTests.cpp",
+            "HoroEditorPrefabDocumentSessionTests": (
+                "PrefabDocumentSessionTests.cpp", "PrefabDocumentSessionByteBoundaryTests.cpp", "PrefabDocumentLayerTests.cpp",
+            ),
+            "HoroEditorPrefabCreationTests": (
+                "PrefabCreationTests.cpp", "PrefabCreationSchemaTests.cpp",
             ),
             "HoroEditorWorkspaceControllerTests": (
                 "EditorWorkspaceControllerPrefabTests.cpp",
@@ -38,19 +41,21 @@ class PrefabHierarchyCiTests(unittest.TestCase):
         )
 
     def test_headless_sources_belong_to_real_owner_targets(self):
-        source = (ROOT / "src/CMakeLists.txt").read_text(encoding="utf-8")
-        model = source.split("add_library(HoroEditorModel STATIC", 1)[1].split(")", 1)[0]
-        services = source.split("add_library(HoroEditorServices STATIC", 1)[1].split(")", 1)[0]
+        model = (ROOT / "src/editor/core/prefab/hierarchy/Targets.cmake").read_text(encoding="utf-8")
+        capture = (ROOT / "src/editor/screens/workspace/prefab/hierarchy/SourceCaptureTargets.cmake").read_text(encoding="utf-8")
         self.assertIn("PrefabHierarchyProjection.cpp", model)
         self.assertIn("PrefabHierarchyCommand.cpp", model)
-        self.assertIn("PrefabHierarchySources.cpp", services)
-        tests = (ROOT / "tests/CMakeLists.txt").read_text(encoding="utf-8")
-        document = tests.split("add_executable(HoroSceneDocumentTests", 1)[1].split(")", 1)[0]
-        for name in ("PrefabHierarchyProjectionTests.cpp", "PrefabHierarchySourcesTests.cpp"):
-            self.assertIn(name, document)
+        self.assertIn("PrefabHierarchySources.cpp", capture)
+        tests = (ROOT / "tests/cmake/HoroEditorPrefabHierarchyTests.cmake").read_text(encoding="utf-8")
+        self.assertIn("add_executable(HoroEditorPrefabHierarchyModelTests unit/editor/PrefabHierarchyModelTests.cpp)", tests)
+        self.assertIn("target_link_libraries(HoroEditorPrefabHierarchyModelTests PRIVATE HoroEditorPrefabHierarchy)", tests)
+        self.assertIn("add_executable(HoroEditorPrefabHierarchyTests unit/editor/PrefabHierarchyProjectionTests.cpp)", tests)
+        self.assertIn("add_executable(HoroEditorPrefabSourceCaptureTests unit/editor/PrefabHierarchySourcesTests.cpp)", tests)
         windows = (ROOT / "tests/cmake/HoroCiSuites.cmake").read_text(encoding="utf-8")
         windows = windows.split("set(HORO_CI_WINDOWS_TARGETS", 1)[1].split(")", 1)[0]
-        for target in ("HoroSceneDocumentTests", "HoroAssetCookServiceTests", "HoroAssetsPublicHeaderConsumer"):
+        for target in ("HoroEditorPrefabHierarchyModelTests", "HoroEditorPrefabHierarchyTests",
+                       "HoroEditorPrefabSourceCaptureTests", "HoroAssetCookServiceTests",
+                       "HoroAssetsPublicHeaderConsumer"):
             self.assertIn(target, windows)
 
     def test_gui_routes_and_exported_sdk_keep_actual_implementation_coverage(self):
@@ -60,9 +65,13 @@ class PrefabHierarchyCiTests(unittest.TestCase):
         for platform in ("ci-linux-debug", "ci-macos-debug"):
             self.assertEqual(configure[platform]["inherits"], "ci-native-debug")
         source = (ROOT / "tests/CMakeLists.txt").read_text(encoding="utf-8")
-        for name in ("EditorWorkspaceControllerPrefabTests.cpp", "PrefabHierarchyEditSessionTests.cpp",
-                     "PrefabHierarchyPanelRenderTests.cpp", "AssetSelectedCapturePublicContract.cpp"):
+        for name in ("EditorWorkspaceControllerPrefabTests.cpp", "PrefabHierarchyPanelRenderTests.cpp",
+                     "AssetSelectedCapturePublicContract.cpp"):
             self.assertIn(name, source)
+        self.assertIn("include(cmake/HoroEditorHierarchyProjectionTests.cmake)", source)
+        hierarchy = (ROOT / "tests/cmake/HoroEditorHierarchyProjectionTests.cmake").read_text(encoding="utf-8")
+        session_sources = hierarchy.split("add_executable(HoroHierarchyEditSessionTests", 1)[1].split(")", 1)[0].split()
+        self.assertEqual(session_sources.count("unit/editor/PrefabHierarchyEditSessionTests.cpp"), 1)
         module = (ROOT / "tests/fixtures/gameplay_physics_sdk/PhysicsModule.cpp").read_text(encoding="utf-8")
         self.assertIn("Assets::AssetCookInputSnapshot::CaptureSelected", module)
 

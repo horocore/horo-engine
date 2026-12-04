@@ -1,0 +1,4 @@
+add_library(HoroEditorStartupViewModel INTERFACE)
+add_library(HoroEngine::EditorStartupViewModel ALIAS HoroEditorStartupViewModel)
+target_compile_features(HoroEditorStartupViewModel INTERFACE cxx_std_20)
+target_link_libraries(HoroEditorStartupViewModel INTERFACE HoroEngine::ProjectVersion)

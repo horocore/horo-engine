@@ -6,6 +6,7 @@
  */
 
 #include "Horo/Foundation/ErrorCode.h"
+#include "Horo/Gameplay/GameplayTypeIdentityErrors.h"
 
 namespace Horo::Gameplay::GameplayErrors {
     extern const ErrorCodeDescriptor InvalidGameAssetTypeId;
@@ -16,7 +17,6 @@ namespace Horo::Gameplay::GameplayErrors {
     extern const ErrorCodeDescriptor GameAssetHandlerUnavailable;
     extern const ErrorCodeDescriptor InvalidGameAssetProcessingInput;
     extern const ErrorCodeDescriptor GameAssetProcessingFailed;
-    extern const ErrorCodeDescriptor InvalidComponentTypeId;
     extern const ErrorCodeDescriptor InvalidComponentDescriptor;
     extern const ErrorCodeDescriptor InvalidSerializedComponent;
     extern const ErrorCodeDescriptor InvalidComponentMigration;
@@ -53,7 +53,6 @@ namespace Horo::Gameplay::GameplayErrors {
     extern const ErrorCodeDescriptor GameplayReloadRestartRequired;
     extern const ErrorCodeDescriptor GameplayReloadSnapshotInvalid;
     extern const ErrorCodeDescriptor GameplayReloadRestoreFailed;
-    extern const ErrorCodeDescriptor InvalidBehaviorTypeId;
     extern const ErrorCodeDescriptor InvalidBehaviorInstanceId;
     extern const ErrorCodeDescriptor InvalidBehaviorComponent;
     extern const ErrorCodeDescriptor DuplicateBehaviorInstance;

@@ -13,6 +13,12 @@ reuse prefab `EntityId`, component payload, transform, behavior callback or runt
 spawn semantics; common stable-identity and deterministic-expansion principles do
 not merge their authorities.
 
+`Horo/Scene/ScenePrefabProjection.h` exposes authored placement resolution,
+retained value inspection, and invalidation. Authoring tools link
+`HoroEngine::ScenePrefabProjection` or `HoroEditorCore::ScenePrefabProjection`
+from the installed SDK. `Horo/Scene/SceneRuntimeConversion.h` includes this
+contract and adds conversion into validated runtime definitions.
+
 ## Core Decisions And Dual-Role Model
 
 Horo Engine resolves the tension between authoring convenience, static scene
@@ -459,6 +465,10 @@ namespace Horo::Prefab {
 ## Prefab Document Schema And Explicit Bounds
 
 `PrefabHardLimits` is the single code authority for immutable engine safety ceilings.
+Code that only needs those ceilings can include `Horo/Prefab/PrefabHardLimits.h`
+through `HoroEngine::Prefab`. `Horo/Prefab/PrefabLimits.h` continues to provide
+the ceilings and owns the declarations for project policy and expansion budgets.
+Clients that use those policy types should include `PrefabLimits.h` directly.
 `PrefabProjectPolicy` may lower the configurable subset, and
 `PrefabLimitProfile::Create` validates and owns that policy before an operation starts.
 No raw project setting is accepted by a Prefab operation.
@@ -1194,6 +1204,9 @@ component payload schemas require no migration.
 owns bounded schema capture, canonical encoding, detached resolution and semantic
 edit preparation. `HoroPrefabOverrideModel` exposes these source-model values without
 requiring authoring services; `HoroPrefabAuthoring` owns the executable operations.
+`HoroPrefabAuthoring` uses `HoroProjectVersion` for canonical project version
+parsing and formatting. Application lifecycle and signing remain outside the
+prefab authoring, scene source, and scene document targets.
 `PrefabSourceRevision` moved to its own model header. Existing callers including
 `PrefabDocument.h` continue to see the same type and representation.
 
@@ -1277,8 +1290,17 @@ Scene replacement epoch and document revision, then delegated to the existing Sc
 Expanded members never gain ordinary reparent/delete authority through a panel.
 
 The non-installed HoroPrefabHierarchyInternal interface stages exactly the
-projection, command and source-capture headers. EditorModel owns pure projection;
-EditorServices owns host capture; Gui owns presentation and command routing.
+projection, command and source-capture headers. HoroEditorPrefabHierarchy owns
+the projection and command validation. EditorServices owns host capture, and Gui
+owns presentation and command routing. The `editor-prefab-hierarchy` build
+profile composes the projection and, when tests are enabled, the authoritative
+Scene Document fixture. It can be configured independently of the Editor Core
+aggregate and graphical host.
+Projection readers can include `Horo/Scene/ScenePrefabProjectionModel.h` and
+link `HoroEngine::ScenePrefabProjectionModel` for detached results and their
+status queries. Callers that resolve or invalidate a projection continue to use
+`Horo/Scene/ScenePrefabProjection.h` and link `HoroEngine::ScenePrefabProjection`.
+The original header and CMake target continue to expose the model transitively.
 Named include guards preserve single definitions when target-private source and
 staged paths meet in tests. The additive Assets CaptureSelected factory does not
 replace the authoritative Asset Registry or narrow canonical Prefab source limits.
@@ -1297,11 +1319,14 @@ the network/headless host also directly links `HoroAISceneIntegration`. These
 edges compose peer services at the host boundary, without adding dependencies
 from Scene Runtime to Prefab, AI or Gameplay.
 
-`HoroRuntimeScene` owns the inert built-in component identity/count metadata in
-`BuiltinSceneComponents.h`. `HoroSceneRuntimeConversion` owns the bounded
-canonical Scene codec adapter in `PrefabComponentProjection.h`. The application
-supplies that adapter to runtime prefab spawning; Prefab Runtime neither
-discovers a codec nor reads authoring source files. Unsupported native component
+`HoroRuntimeSceneDefinition` owns the inert built-in component identity and count metadata
+in `BuiltinSceneComponents.h`. Link `HoroEngine::PrefabComponentProjection` for the
+bounded canonical adapter in `PrefabComponentProjection.h`. This lets the Navigation
+Inspector decode detached prefab fields without building Scene service publication,
+Save storage, or whole-scene conversion. Existing conversion consumers receive the
+adapter through `HoroEngine::SceneRuntimeConversion`. The application supplies the
+adapter to runtime prefab spawning. Prefab Runtime receives the codec from that host
+and works with the supplied payload bytes. Unsupported native component
 representations fail explicitly, and unknown project-owned payloads retain their
 registered component identity and complete bytes.
 

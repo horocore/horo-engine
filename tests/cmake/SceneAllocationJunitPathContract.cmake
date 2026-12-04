@@ -13,7 +13,7 @@ set(case_names
     "HoroSceneRuntimeConversionTests::Recursive canonical copies preserve source and destination at every allocation failure - SortedWireValue"
     "HoroSceneRuntimeConversionTests::Cache pressure after validated worker completion does not discard complete Scene output"
     "HoroSceneRuntimeConversionTests::Cancellation during completion memoization cannot publish a validated definition"
-    "HoroSceneDocumentTests::Source layer preparation preserves source revision and history at each injected allocation failure"
+    "HoroEditorPrefabDocumentSessionTests::Source layer preparation preserves source revision and history at each injected allocation failure"
     "HoroFoundationJsonTests::Canonical writer cross-policy conversion unwinds every nested allocation safely"
     "HoroFoundationJsonTests::Canonical DOM bridge preserves exact values and unwinds every conversion allocation safely"
     "HoroFoundationJsonTests::Owned JSON move replacement and nested retirement allocate nothing even with the next allocation armed"

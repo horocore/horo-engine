@@ -1,7 +1,6 @@
 #include "Horo/Runtime/Render/FramePacing.h"
 
 #include "Horo/Runtime/Render/FramePacingErrors.h"
-#include "Horo/Runtime/Render/RenderBackend.h"
 
 #include <algorithm>
 #include <limits>
@@ -73,16 +72,6 @@ namespace Horo::Render {
             return Result<std::optional<std::int64_t>>::Success(interval);
         }
     }  // namespace
-
-    /** @copydoc IRenderBackend::PresentWithTiming */
-    Result<void> IRenderBackend::PresentWithTiming(const FrameToken frame, const PresentationTimingRequest &) {
-        return Present(frame);
-    }
-
-    /** @copydoc IRenderBackend::PollNativePresentTiming */
-    Result<std::optional<NativePresentTiming>> IRenderBackend::PollNativePresentTiming() {
-        return Result<std::optional<NativePresentTiming>>::Failure(MakeError(FramePacingErrors::NativeTimingUnsupported));
-    }
 
     /** @copydoc FramePacer::FramePacer */
     FramePacer::FramePacer() noexcept : ownerThread_(std::this_thread::get_id()) {}

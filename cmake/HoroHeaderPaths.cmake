@@ -1,0 +1,33 @@
+include_guard(DIRECTORY)
+
+# A glob traverses each directory once. The suffix regex removes non-header
+# candidates from ownership and fingerprint inputs.
+block(PROPAGATE HORO_HEADER_CANDIDATE_GLOB HORO_HEADER_SUFFIX_REGEX HORO_REGISTERED_HEADER_REGEX)
+    set(extensions h hh hpp hxx inl ipp tpp)
+    list(JOIN extensions "|" registered_suffixes)
+    set(HORO_REGISTERED_HEADER_REGEX "^Horo/.+\\.(${registered_suffixes})$")
+
+    set(initials)
+    set(suffixes)
+    foreach(extension IN LISTS extensions)
+        string(SUBSTRING "${extension}" 0 1 initial)
+        list(APPEND initials "${initial}")
+        if(CMAKE_HOST_WIN32 OR CMAKE_HOST_APPLE)
+            # CMake's glob matching on these hosts is case-insensitive.
+            set(suffix)
+            string(REGEX MATCHALL "." letters "${extension}")
+            foreach(letter IN LISTS letters)
+                string(TOUPPER "${letter}" uppercase)
+                string(APPEND suffix "[${letter}${uppercase}]")
+            endforeach()
+        else()
+            set(suffix "${extension}")
+        endif()
+        list(APPEND suffixes "${suffix}")
+    endforeach()
+    list(REMOVE_DUPLICATES initials)
+    list(JOIN initials "" glob_letters)
+    list(JOIN suffixes "|" glob_suffixes)
+    set(HORO_HEADER_CANDIDATE_GLOB "*.[${glob_letters}]*")
+    set(HORO_HEADER_SUFFIX_REGEX "\\.(${glob_suffixes})$")
+endblock()

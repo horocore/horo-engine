@@ -5,6 +5,7 @@
  * @brief Typed configuration schema, deterministic source resolution, and immutable snapshots.
  */
 
+#include "Horo/Foundation/ConfigurationRevision.h"
 #include "Horo/Foundation/CredentialReference.h"
 #include "Horo/Foundation/DataBus.h"
 #include "Horo/Foundation/Result.h"
@@ -83,7 +84,6 @@ namespace Horo {
         SecretReference
     };
     using SettingValue = std::variant<bool, std::int64_t, std::string, CredentialReference>;
-    using ConfigurationRevision = std::uint64_t;
     enum class ConfigurationDomain : std::uint8_t {
         Engine,
         User,

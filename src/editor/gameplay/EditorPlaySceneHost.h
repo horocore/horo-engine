@@ -4,24 +4,34 @@
 /** @file EditorPlaySceneHost.h
  * @brief Non-installed app-injected ownership boundary for isolated Editor Play Scene services.
  */
-#include "EditorPlaySaveSession.h"
+#include "EditorPlayInspection.h"
+#include "PlaySaveGameplayBinding.h"
+#include "EditorPlaySceneComposition.h"
 #include "Horo/AI/AIIdentity.h"
-#include "Horo/AI/AITaskScheduler.h"
-#include "Horo/AI/DecisionIdentity.h"
-#include "Horo/AI/EnvironmentQuerySchema.h"
+#include "Horo/Foundation/Result.h"
 #include "Horo/Foundation/Sha256.h"
-#include "Horo/Gameplay/BehaviorRuntimeRestore.h"
-#include "Horo/Gameplay/GameModuleHost.h"
-#include "Horo/Runtime/Scene/RuntimeScene.h"
+#include "Horo/Gameplay/Behavior.h"
+#include "Horo/Gameplay/BehaviorRuntimeServiceBindings.h"
+#include "Horo/Gameplay/GameplayQueryTests.h"
+#include "Horo/Runtime/Scene/EntityIdentity.h"
 
 #include <array>
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string_view>
+#include <vector>
+
+namespace Horo {
+    class CancellationToken;
+}
 
 namespace Horo::Gameplay {
+    class BehaviorRegistry;
+    class BehaviorRuntimeSceneOwner;
     class ComponentRegistry;
 }
 
@@ -29,20 +39,22 @@ namespace Horo::AI {
     struct AiAgentInspectionSnapshot;
     class DecisionStepTrace;
     class DecisionNodeGeneration;
+    class EnvironmentQueryAsset;
     class PerceptionSenseGeneration;
     struct QueryDebugSnapshot;
 }  // namespace Horo::AI
 
 namespace Horo::Runtime {
-    class SceneAnimationRuntime;
+    struct FixedStepContext;
+    struct FrameContext;
     class PrimitiveMeshCache;
+    class RuntimeSceneDefinition;
+    class RuntimeSceneService;
+    class SceneAnimationRuntime;
 }  // namespace Horo::Runtime
 
 namespace Horo::Editor {
-    /** @brief Host-reserved namespace divider; edit preview admission stays strictly below this value. */
-    inline constexpr std::uint64_t EditorPlaySceneNamespace = 0x8000000000000000ULL;
-    /** @brief First Play identity; the divider itself is never issued. */
-    inline constexpr Runtime::SceneRuntimeId EditorFirstPlayScene{EditorPlaySceneNamespace + 1};
+    class EditorPlaySaveSession;
     inline constexpr std::uint64_t EditorPlayAgentInspectionTickSpacing = 4;
 
     /** @brief Contact and trigger transitions from one exact Scene and completed Physics tick. */
@@ -67,44 +79,6 @@ namespace Horo::Editor {
         std::size_t count{};
     };
 
-    /** @brief Exact live entity and authenticated cooked query requested by the active EQS document. */
-    struct EditorPlayQueryInspectionSelection final {
-        Runtime::EntityRef owner;
-        AI::QueryId query;
-        Sha256Digest cooked;
-        bool operator==(const EditorPlayQueryInspectionSelection &) const = default;
-    };
-
-    struct EditorPlayQueryInspection final {
-        bool admitted{};
-        std::shared_ptr<const AI::QueryDebugSnapshot> snapshot;
-    };
-
-    /** @brief Actual application-owned peer lifecycle, independent of editor draft/publication policy. */
-    enum class EditorScenePhysicsState : std::uint8_t {
-        NoPhysics,
-        Inactive,
-        Active
-    };
-
-    /** @brief Owner-lane synchronous receipt borrowing immutable capture identity from its actual host.
-     * @details The projectId view expires at host shutdown/destruction. Never retain it in a job, snapshot or callback.
-     * Active is reported only after the real aggregate participant publishes; capture fields remain available
-     * while inactive solely to compare preview/Play authorities. No native handles or mutable authority escape.
-     */
-    struct EditorSceneCollisionReceipt final {
-        EditorScenePhysicsState state{EditorScenePhysicsState::NoPhysics};
-        std::string_view projectId;
-        std::uint64_t documentRevision{};
-        std::uint64_t generation{};
-        std::uint64_t fingerprint{};
-    };
-
-    /** @brief Application-injected observer; callable only synchronously while its preview host remains alive. */
-    struct EditorPreviewCollisionReceiptSource final {
-        std::function<std::optional<EditorSceneCollisionReceipt>()> read;
-    };
-
     /** @brief Owns one configured Scene service and every borrowed native/asset authority required by its candidates.
      * @details Scene remains the only candidate owner. Application implementations select their explicit backend and
      * capture project inputs before construction; Editor does not discover or instantiate native backends.
@@ -115,83 +89,6 @@ namespace Horo::Editor {
     struct EditorPlayChildSceneSource final {
         std::filesystem::path projectRelativeSource;
         Sha256Digest sourceDigest;
-    };
-
-    /** @brief Runtime stage reported by an exact completed Decision tick. */
-    enum class EditorPlayDecisionPhase : std::uint8_t {
-        Evaluate,
-        Commit,
-        TaskProvider
-    };
-
-    /** @brief Detached runtime Problem from the selected Play scene. */
-    struct EditorPlayDecisionProblem final {
-        Runtime::SceneRuntimeId scene;
-        std::uint64_t tick{};
-        AI::AgentId agent;
-        EditorPlayDecisionPhase phase{};
-        Error error;
-        std::optional<Runtime::EntityRef> entity; /**< Available only when the runtime verified the original entity generation. */
-        AI::DecisionGraphAssetId graph;           /**< Cooked graph identity when the failing callback reported a source. */
-        AI::DecisionNodeId node;                  /**< Cooked source node within graph, when available. */
-    };
-
-    /** @brief Copied Navigation registration for the exact selected Play entity. */
-    struct EditorPlayAgentNavigation final {
-        std::uint64_t profile{};
-        std::uint64_t filter{};
-        bool enabled{};
-    };
-
-    /** @brief Scheduler and subsystem budgets admitted by the active Play Scene. */
-    struct EditorPlayAiPolicy final {
-        AI::AiTaskSchedulerSettings scheduler;
-        std::size_t perceptionLimit{};
-        std::optional<std::size_t> scenePerceptionWork;
-        std::size_t queryLimit{};
-        std::optional<AI::QueryResultCacheLimits> queryCache;
-    };
-
-    /** @brief Owned observations captured for the exact Play Scene and agent. */
-    struct EditorPlayAgentInspection final {
-        Runtime::EntityRef owner;
-        AI::AgentHandle agent;
-        std::uint64_t tick{};
-        std::shared_ptr<const AI::AiAgentInspectionSnapshot> snapshot;
-        std::optional<EditorPlayAgentNavigation> navigation;
-        std::shared_ptr<const AI::DecisionStepTrace> decisionTrace;
-        std::optional<EditorPlayAiPolicy> policy;
-    };
-
-    /** @brief A node in one exact cooked graph occurrence. */
-    struct EditorPlayDecisionBreakpoint final {
-        AI::DecisionGraphAssetId graph;
-        AI::DecisionNodeId node;
-        std::uint32_t occurrence{};
-        bool operator==(const EditorPlayDecisionBreakpoint &) const = default;
-    };
-
-    /** @brief Owner-lane commands scoped to the current Editor Play inspection view. */
-    enum class EditorPlayDecisionDebugAction : std::uint8_t {
-        Pause,
-        Step,
-        Resume,
-        SetBreakpoint,
-        ClearBreakpoint
-    };
-
-    struct EditorPlayDecisionDebugCommand final {
-        AI::AgentHandle agent;
-        EditorPlayDecisionDebugAction action{};
-        std::optional<EditorPlayDecisionBreakpoint> breakpoint;
-    };
-
-    struct EditorPlayDecisionDebugState final {
-        AI::AgentHandle agent;
-        bool paused{};
-        bool stepPending{};
-        std::optional<EditorPlayDecisionBreakpoint> breakpoint;
-        std::shared_ptr<const AI::DecisionStepTrace> trace;
     };
 
     /** @brief Independent synchronous acquisitions from the current Project's existing provider owner. */
@@ -288,9 +185,7 @@ namespace Horo::Editor {
 
         /** @brief Admits exactly the selected cooked controllers before Scene startup, with the current provider lease. */
         [[nodiscard]] virtual Result<void> ConfigureDecisionProviders(const Runtime::RuntimeSceneDefinition &,
-                                                                      const EditorPlayDecisionProviderSource &, const CancellationToken &) {
-            return Result<void>::Failure(MakeError(Runtime::SaveErrors::CompositionUnsupported));
-        }
+                                                                      const EditorPlayDecisionProviderSource &, const CancellationToken &);
 
         /** @brief Executes bounded Decision phases before Gameplay on the authenticated fixed owner lane.
          * @return True when Decision state advanced. Aborting this fixed attempt then retires the Play owner.
@@ -324,9 +219,7 @@ namespace Horo::Editor {
          * @return Original preparation failure, including explicit unsupported when this host has no selected save composition.
          */
         [[nodiscard]] virtual Result<void> ConfigureSaveSession(std::vector<PlaySaveGameplayBinding>,
-                                                                std::shared_ptr<Gameplay::BehaviorRuntimeSceneOwner> = {}) {
-            return Result<void>::Failure(MakeError(Runtime::SaveErrors::CompositionUnsupported));
-        }
+                                                                std::shared_ptr<Gameplay::BehaviorRuntimeSceneOwner> = {});
 
         /** @brief Resolves explicitly granted gameplay services after aggregate readiness.
          * @param registry The exact frozen behavior registry selected for this Play generation.
@@ -347,19 +240,11 @@ namespace Horo::Editor {
 
         /** @brief Cancels and retires the selected save owner before module replacement, retaining it while work remains.
          * @return Actual settlement; hosts without save composition have nothing to retire. */
-        [[nodiscard]] virtual bool RetireSaveSession() noexcept {
-            auto *save = SaveSession();
-            if (!save)
-                return true;
-            save->BeginRetirement();
-            return save->IsSettled();
-        }
+        [[nodiscard]] virtual bool RetireSaveSession() noexcept;
 
         /** @brief Drives owned pending prefab preparation and the sole Scene safe-point transaction.
          * @param frame Actual owner-lane frame/cancellation boundary. @return Original preparation/commit failure. */
-        [[nodiscard]] virtual Result<void> CommitSceneChanges(const Runtime::FrameContext &frame) {
-            return Scenes().OnPhase(Runtime::RuntimePhase::CommitDeferredLifecycleChanges, frame);
-        }
+        [[nodiscard]] virtual Result<void> CommitSceneChanges(const Runtime::FrameContext &frame);
 
         /** @brief Advances producers that require scheduler-issued structural dispatch evidence.
          * @param frame Real scheduler cutoff, distinct from local Play preparation polling.
@@ -408,9 +293,7 @@ namespace Horo::Editor {
             return Result<void>::Success();
         }
 
-        [[nodiscard]] virtual Result<void> OnRuntimeFixedUpdate(const Runtime::FixedStepContext &context) {
-            return FixedUpdate(Gameplay::FixedDeltaTime{static_cast<double>(context.fixedDelta.ToNanoseconds()) / 1'000'000'000.0});
-        }
+        [[nodiscard]] virtual Result<void> OnRuntimeFixedUpdate(const Runtime::FixedStepContext &context);
 
         /** @brief Records presentation input for this attempt. External effects require the fixed commit callback.
          * @param input Borrowed input valid only during this callback.
@@ -450,26 +333,6 @@ namespace Horo::Editor {
             return std::nullopt;
         }
     };
-
-    /** @brief Load-time factory whose owned result pins all native/assets through Scene retirement.
-     * @details The requested identity belongs to the host's reserved Play namespace. The result is configured but not
-     * started; Play owns asynchronous Scene startup/preparation and publishes no gameplay before readiness.
-     */
-    using EditorPlaySceneFactory =
-        std::function<Result<std::unique_ptr<EditorPlaySceneHost>>(Runtime::SceneRuntimeId, const Runtime::RuntimeSceneDefinition &)>;
-    /** @brief Application policy bound to an exact project by the workspace before asynchronous Play admission. */
-    using EditorProjectPlaySceneFactory =
-        std::function<Result<std::unique_ptr<EditorPlaySceneHost>>(const std::filesystem::path &, Runtime::SceneRuntimeId,
-                                                                   const Runtime::RuntimeSceneDefinition &)>;
-
-    /** @brief Separate application capability for isolated authoring stages; never grants Play or gameplay execution. */
-    struct EditorProjectPrefabStageFactory final {
-        EditorProjectPlaySceneFactory create;
-    };
-
-    inline constexpr std::uint64_t EditorPrefabStageNamespace = 0x4000000000000000ULL;
-    inline constexpr Runtime::SceneRuntimeId EditorFirstPrefabStage{EditorPrefabStageNamespace + 1};
-    inline constexpr Runtime::SceneRuntimeId EditorLastPrefabStage{0x7fffffffffffffffULL};
 }  // namespace Horo::Editor
 
 #endif  // HORO_EDITOR_INTERNAL_PLAY_SCENE_HOST_H

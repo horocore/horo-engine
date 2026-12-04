@@ -1,6 +1,10 @@
 # Decision authoring panels
 
-The panel helpers present task choices, properties, problems, and state machine or utility
-graph controls. [DecisionTreeSubtreeCatalog.cpp](DecisionTreeSubtreeCatalog.cpp) builds the
-subtree choices for behavior tree authoring. The [graph view](../graph/README.md) combines
-these controls with the canvas.
+[DecisionGraphAuthoringView](DecisionGraphAuthoringView.h) draws the Behavior Tree controls
+and the editable task properties for Behavior Tree, State Machine and Utility graphs. Its
+drafts belong to the view. It reads the current authored tree, installed choices and saved
+review evidence, then returns an edit for the displayed document revision.
+
+The [workspace graph view](../graph/README.md) coordinates the canvas selection and routes
+those edits to the document owner. The owner resolves the saved subtree closure through
+[DecisionTreeSubtreeCatalog.cpp](DecisionTreeSubtreeCatalog.cpp).

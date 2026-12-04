@@ -2,10 +2,13 @@
 
 /** @file GameplayTestService.h @brief Owner-lane application service for tests from a configured gameplay build. */
 
-#include "Horo/Application/GameplayBuildService.h"
+#include "Horo/Application/GameplayBuildContracts.h"
+#include "Horo/Application/GameplayBuildRequest.h"
+#include "Horo/Application/GameplayTestEnvironment.h"
 #include "Horo/Foundation/BuildOutputStore.h"
 #include "Horo/Foundation/JobSystem.h"
-#include "Horo/Foundation/OperationStore.h"
+#include "Horo/Foundation/OperationId.h"
+#include "Horo/Foundation/OperationTypes.h"
 
 #include <filesystem>
 #include <thread>
@@ -13,28 +16,15 @@
 namespace Horo {
     class DurableFileSystem;
     class IExternalProcessRunner;
+    class OperationStore;
     struct ExternalProcessRequest;
 }  // namespace Horo
 
 namespace Horo::Application {
-    /** @brief Host-selected CTest executable and build configuration. */
-    struct GameplayTestEnvironment final {
-        std::filesystem::path ctest;
-        std::string configuration{"Debug"};
-    };
-
     /** @brief The exact native input identity from a successful gameplay build. */
     struct GameplayTestBuildInput final {
         GameplayBuildRequest request;
         std::string successfulInputHash;
-    };
-
-    /** @brief Latest native status of the test operation. */
-    struct GameplayTestSnapshot final {
-        OperationId operation{};
-        OperationState state{OperationState::Queued};
-        bool cancellationRequested{};
-        std::optional<Error> error;
     };
 
     /** @brief Runs one admitted test operation using the native output and operation stores. */

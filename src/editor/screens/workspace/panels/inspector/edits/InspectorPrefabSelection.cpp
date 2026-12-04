@@ -1,6 +1,12 @@
 #include "Horo/Editor/EditorUiComponents.h"
+#include "editor/core/prefab/hierarchy/PrefabHierarchyProjection.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "EditorPlayState.h"
+#include "editor/core/prefab/hierarchy/PrefabHierarchyTarget.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "editor/screens/workspace/panels/inspector/InspectorPanel.h"
+#include "editor/screens/workspace/prefab/document/PrefabDocumentPresentation.h"
 
 #include <algorithm>
 
@@ -49,12 +55,12 @@ namespace Horo::Editor {
     /** @copydoc InspectorPanel::DrawPrefabSelection */
     void InspectorPanel::DrawPrefabSelection(const EditorWorkspaceViewModel &viewModel, EditorWorkspaceViewCommandData &command,
                                              const EditorGuiContext &context) {
-        if (!viewModel.prefabHierarchy || !viewModel.prefabSelection)
+        if (!viewModel.prefabHierarchy || !viewModel.PrefabSelection())
             return;
-        if (m_prefabPresentation != viewModel.prefabHierarchy || m_prefabPresentedTarget != viewModel.prefabSelection) {
+        if (m_prefabPresentation != viewModel.prefabHierarchy || m_prefabPresentedTarget != viewModel.PrefabSelection()) {
             m_prefabEntry = nullptr;
             m_prefabPresentation = viewModel.prefabHierarchy;
-            m_prefabPresentedTarget = viewModel.prefabSelection;
+            m_prefabPresentedTarget = viewModel.PrefabSelection();
             m_prefabEntry = m_prefabPresentation->Find(*m_prefabPresentedTarget);
         }
         const auto *entry = m_prefabEntry;

@@ -1,5 +1,6 @@
 #include "Horo/Prefab/PrefabTemplateCook.h"
 
+#include "Horo/Assets/AssetRegistrySnapshot.h"
 #include "Horo/Prefab/PrefabAssetDependencyClosure.h"
 
 #include <algorithm>

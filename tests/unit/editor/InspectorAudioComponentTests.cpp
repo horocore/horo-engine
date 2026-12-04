@@ -1,7 +1,9 @@
+#include "editor/core/project_model/SceneObjectPresentation.h"
 #include "editor/screens/workspace/panels/inspector/edits/InspectorEditSession.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <limits>
+#include <variant>
 
 namespace {
     using namespace Horo;
@@ -32,13 +34,17 @@ namespace {
                            .priority = 255,
                            .concurrency = {Audio::AudioConcurrencyGroupId::Create(17).Value(), 2, Audio::AudioConcurrencyMode::Replace}};
         source.sceneLifecycle = Audio::AudioSceneLifecyclePolicy::KeepAliveInHostContext;
-        const auto command = session.ApplyAudioSourceEdit({.committed = true}, object, true);
-        REQUIRE(command.command == EditorWorkspaceViewCommand::UpdateAudioSourceComponent);
-        CHECK(command.audioSourcePayload == source);
+        const auto action = session.ApplyAudioSourceEdit({.committed = true}, object, true);
+        const auto *updated = std::get_if<InspectorActions::UpdateAudioSource>(&action);
+        REQUIRE(updated != nullptr);
+        REQUIRE(updated->value);
+        CHECK(updated->object == object.id);
+        CHECK(*updated->value == source);
         CHECK(object.components.audioSource == Runtime::AudioSourceComponent{});
-        CHECK(session.ApplyAudioSourceEdit({.committed = true}, object, false).command == EditorWorkspaceViewCommand::None);
+        CHECK(std::holds_alternative<std::monostate>(session.ApplyAudioSourceEdit({.committed = true}, object, false)));
         static_cast<void>(session.ApplyAudioSourceEdit({.cancelRequested = true}, object, true));
         CHECK(session.Draft().audioSource == object.components.audioSource);
+        CHECK(updated->value->playback.gain == 0.25F);
     }
 
     TEST_CASE("Inspector listener draft validates cancellation and emits only typed listener commands", "[editor][audio][inspector]") {
@@ -46,13 +52,17 @@ namespace {
         InspectorEditSession session;
         static_cast<void>(session.BeginObject(object, {1}));
         session.Draft().audioListener = Runtime::AudioListenerComponent{16, -50, 0.125F, false};
-        auto command = session.ApplyAudioListenerEdit({.committed = true}, object, true);
-        REQUIRE(command.command == EditorWorkspaceViewCommand::UpdateAudioListenerComponent);
-        CHECK(command.audioListenerPayload == session.Draft().audioListener);
+        const auto action = session.ApplyAudioListenerEdit({.committed = true}, object, true);
+        const auto *updated = std::get_if<InspectorActions::UpdateAudioListener>(&action);
+        REQUIRE(updated != nullptr);
+        REQUIRE(updated->value);
+        CHECK(updated->object == object.id);
+        CHECK(*updated->value == *session.Draft().audioListener);
         session.Draft().audioListener->weight = std::numeric_limits<float>::quiet_NaN();
         CHECK_FALSE(session.IsAudioListenerValid());
-        CHECK(session.ApplyAudioListenerEdit({.committed = true}, object, true).command == EditorWorkspaceViewCommand::None);
+        CHECK(std::holds_alternative<std::monostate>(session.ApplyAudioListenerEdit({.committed = true}, object, true)));
         static_cast<void>(session.ApplyAudioListenerEdit({.cancelRequested = true}, object, true));
         CHECK(session.Draft().audioListener == object.components.audioListener);
+        CHECK(updated->value->weight == 0.125F);
     }
 }  // namespace

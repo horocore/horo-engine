@@ -5,6 +5,7 @@
 #include "Horo/Gameplay/SaveGameplayPersistence.h"
 #include "Horo/Runtime/Save/SaveCanonicalCodec.h"
 #include "Horo/Runtime/Scene/PersistentEntityIdentity.h"
+#include "Horo/Runtime/Scene/SceneActivationParticipant.h"
 
 #include <functional>
 

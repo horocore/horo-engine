@@ -1,24 +1,75 @@
 #include "EditorWorkspaceScreen.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 
+#include "EditorPlaySceneHost.h"
+#include "EditorPlayXrHost.h"
+#include "EditorWorkspaceController.h"
+#include "editor/core/workspace/WorkspaceDockLayoutState.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "EditorPlayState.h"
+#include "editor/screens/workspace/assets/browser/ContentBrowserWorkspacePresentation.h"
+#include "editor/screens/workspace/prefab/workspace/PrefabWorkspaceDocumentRequest.h"
+#include "editor/screens/workspace/source/SourceWorkspacePresentation.h"
+#include "editor/screens/workspace/ui_canvas/UiCanvasWorkspaceAction.h"
+#include "Horo/Application/GameplayBuildService.h"
+#include "Horo/Application/GameplayTestService.h"
+#include "Horo/Editor/CollisionProjectSettingsSession.h"
+#include "Horo/Application/NetworkDebugger.h"
+#include "Horo/Assets/AssetImporter.h"
+#include "Horo/Assets/AssetRegistry.h"
+#include "Horo/Editor/EditorGuiContext.h"
+#include "Horo/Editor/EditorMicrophoneControls.h"
+#include "Horo/Editor/EditorModalHost.h"
+#include "Horo/Editor/EditorServiceRegistry.h"
+#include "Horo/Editor/EditorSettingsService.h"
+#include "Horo/Editor/EditorSnackbarHost.h"
+#include "Horo/Editor/EditorStatusBarModel.h"
+#include "Horo/Editor/GuiLiveReload.h"
+#include "Horo/Editor/GuiScreenHost.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
+#include "Horo/Editor/ProjectMutation.h"
+#include "Horo/Editor/ProjectOpenService.h"
 #include "Horo/Editor/ScreenRegistry.h"
+#include "Horo/Editor/UiInspectorResources.h"
+#include "Horo/Editor/WorkspacePanelRegistry.h"
 #include "Horo/Editor/XRSimulatorModel.h"
 #include "Horo/Extensions/EditorActivityHost.h"
+#include "Horo/Foundation/BuildOutputStore.h"
 #include "Horo/Foundation/DataBus.h"
 #include "Horo/Foundation/Logging/Logger.h"
+#include "Horo/Foundation/Logging/StructuredLogStore.h"
+#include "Horo/Foundation/OperationSnapshot.h"
+#include "Horo/Foundation/Platform.h"
 #include "Horo/PlatformServices/PlatformDiagnostics.h"
+#include "Horo/Runtime/FrameScheduler.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "docking/WorkspacePathText.h"
+#include "editor/document/EditorViewportSceneSnapshot.h"
+#include "editor/renderer/EditorGuiRenderer.h"
+#include "editor/renderer/EditorViewportRenderer.h"
 #include "editor/screens/NavigationErrors.h"
-#include "editor/screens/workspace/panels/global_dock/GlobalDockPanel.h"
+#include "editor/screens/workspace/panels/global_dock/GlobalDockBuiltInPanes.h"
 #include "editor/screens/workspace/panels/input_mapping/InputGyroscopeEditor.h"
+#include "editor/screens/workspace/panels/inspector/InspectorPanel.h"
 #include "editor/source_editor/SourceReviewOverlay.h"
 #include "screen/EditorWorkspaceInputRouting.h"
 
 #include <algorithm>
 #include <imgui.h>
+#include <optional>
 #include <utility>
 
 namespace Horo::Editor::WorkspaceScreenDetail {
+    namespace {
+        /** @brief Retrieves the built-in Inspector's request only when its command won the current draw. */
+        std::optional<NavigationInspectorRequest> TakeNavigationInspectorRequest(const WorkspacePanelRegistry &registry) {
+            for (const auto &panel : registry.GetAllPanels())
+                if (auto *inspector = dynamic_cast<InspectorPanel *>(panel.get()))
+                    return inspector->TakeNavigationInspectorRequest();
+            return std::nullopt;
+        }
+    }  // namespace
+
     /** @copydoc WorkspaceInputState::ConsumeGameplay */
     std::span<const Gameplay::GameplayInputAction> WorkspaceInputState::ConsumeGameplay(Input::SimulationTick tick) noexcept {
         const auto command = gameplayFrames.Consume(tick);
@@ -148,7 +199,7 @@ namespace Horo::Editor::WorkspaceScreenDetail {
             auto *dock = dynamic_cast<GlobalDockPanel *>(panel.get());
             if (!dock)
                 continue;
-            if (const auto path = controller_->RevealRecordedAsset(*id); path && dock->RevealAsset(*path)) {
+            if (const auto path = controller_->RevealRecordedAsset(*id); path && RevealGlobalDockAsset(*dock, *path)) {
                 EditorWorkspaceViewCommandData command;
                 controller_->StagePanelActivation(dock->GetId(), dock->GetDefaultDockArea(), command);
                 controller_->ProcessCommand(command);
@@ -191,11 +242,8 @@ namespace Horo::Editor::WorkspaceScreenDetail {
                         packageDecisionCatalog_ = catalog;
                     }
                 }
-                const auto active = model.workspacePanelHost.ActiveDocument();
-                const bool decisionActive = std::ranges::any_of(model.decisionGraphDocuments, [active](const auto &document) {
-                    return document.identity.instance == active;
-                });
-                controller_->SetDecisionPackageActivationTrustRequired(decisionActive && packages_.activationTrustRequired &&
+                controller_->SetDecisionPackageActivationTrustRequired(controller_->HasActiveDecisionGraphDocument() &&
+                                                                       packages_.activationTrustRequired &&
                                                                        packages_.activationTrustRequired(root));
             }
             controller_->UpdateNavigationSettingsProjection();
@@ -294,6 +342,7 @@ namespace Horo::Editor::WorkspaceScreenDetail {
         controller_->RefreshWorldDocumentProjection();
         ReconcileEditorDiagnostics();
         GuiLive::Invoke<&EditorWorkspaceView::Draw>(context_.theme.liveReload, view_, controller_->ViewModel(), command, contentRegion);
+        const auto canvasAction = view_.TakeUiCanvasWorkspaceAction();
         controller_->SetPlayDecisionInspectorVisibility(command.visiblePlayDecisionInspector);
 
         if (command.command == None && !command.menuInvocation.has_value()) {
@@ -304,7 +353,10 @@ namespace Horo::Editor::WorkspaceScreenDetail {
             host_.DispatchMenuInvocation(*command.menuInvocation);
         }
 
-        DispatchWorkspaceCommand(command);
+        const auto navigationRequest = command.command == UpdateNavigationComponents ? TakeNavigationInspectorRequest(contributions_.panels)
+                                                                                    : std::nullopt;
+        DispatchWorkspaceCommand(command, command.command == UiCanvas ? &canvasAction : nullptr,
+                                 navigationRequest ? &*navigationRequest : nullptr);
         PublishViewportSceneIfChanged();
         DrawWorkspaceSnackbar();
 
@@ -330,7 +382,7 @@ namespace Horo::Editor::WorkspaceScreenDetail {
         }
         if (command.command == CreateLuaBehavior || command.command == CreateNativeBehavior) {
             const auto kind = command.command == CreateNativeBehavior ? GameplayBehaviorKind::Native : GameplayBehaviorKind::Lua;
-            const auto directory = command.stringPayload.value_or(controller_->ViewModel().contentBrowser.absoluteCurrentPath);
+            const auto directory = command.stringPayload.value_or(controller_->ViewModel().ContentBrowser().directory.absoluteCurrentPath);
             OpenGameplayBehaviorModal(kind, directory);
             return true;
         }
@@ -340,22 +392,24 @@ namespace Horo::Editor::WorkspaceScreenDetail {
     /** @brief Resolve document-specific decisions before the controller receives an ordinary source command. */
     bool EditorWorkspaceScreen::TryOpenDocumentModal(const EditorWorkspaceViewCommandData &command) {
         using enum EditorWorkspaceViewCommand;
-        if (command.command == OpenCreateWorldLayer && command.worldLayerIntent) {
-            OpenWorldLayerCreation(command.worldLayerIntent->expected);
+        if (command.command == OpenCreateWorldLayer && command.worldDocumentFence) {
+            OpenWorldLayerCreation(*command.worldDocumentFence);
             return true;
         }
         if (command.command == OpenPlayTopologyProfiles) {
             OpenPlayTopologyProfilesModal();
             return true;
         }
-        if (command.command == PrefabDocument && command.prefabAction == PrefabDocumentAction::CompareExternal && command.prefabFence) {
-            OpenPrefabExternalComparison(*command.prefabFence);
-            return true;
-        }
-        if (command.command == PrefabDocument && command.prefabAction == PrefabDocumentAction::SaveAs && command.prefabFence &&
-            !command.prefabSaveDestination) {
-            SavePrefabAs(*command.prefabFence);
-            return true;
+        if (command.command == PrefabDocument && command.prefabDocument) {
+            const auto &request = *command.prefabDocument;
+            if (request.action == PrefabDocumentAction::CompareExternal) {
+                OpenPrefabExternalComparison(request.fence);
+                return true;
+            }
+            if (request.action == PrefabDocumentAction::SaveAs && !request.saveDestination) {
+                SavePrefabAs(request.fence);
+                return true;
+            }
         }
         if (command.command == ReviewPrefabApplyRecovery) {
             OpenPrefabApplyRecovery(command.prefabApplyRecovery);
@@ -371,12 +425,14 @@ namespace Horo::Editor::WorkspaceScreenDetail {
     }
 
     /** @brief Preserve controller command authority and navigate only after the requested workspace transition. */
-    void EditorWorkspaceScreen::DispatchWorkspaceCommand(const EditorWorkspaceViewCommandData &command) {
+    void EditorWorkspaceScreen::DispatchWorkspaceCommand(const EditorWorkspaceViewCommandData &command,
+                                                          const UiCanvasWorkspaceAction *canvasAction,
+                                                          const NavigationInspectorRequest *navigationRequest) {
         using enum EditorWorkspaceViewCommand;
         if (command.command == None)
             return;
         if (command.command == ReviewSourceProposal) {
-            const auto &documents = controller_->ViewModel().sourceDocuments;
+            const auto &documents = controller_->ViewModel().Source().documents;
             if (command.sourceReview &&
                 std::ranges::any_of(documents,
                                     [&](const auto &source) {
@@ -388,7 +444,7 @@ namespace Horo::Editor::WorkspaceScreenDetail {
             return;
         }
         if (!TryOpenDocumentModal(command) && !TryOpenCreationModal(command))
-            controller_->ProcessCommand(command);
+            controller_->ProcessCommand(command, canvasAction, navigationRequest);
         ReconcileEditorDiagnostics();
         if (command.command == ReturnToWelcome)
             static_cast<void>(host_.Navigate(GuiRoute{GuiRouteKind::Welcome, WelcomeRouteParameters{}}));
@@ -410,22 +466,22 @@ namespace Horo::Editor::WorkspaceScreenDetail {
         if (!controller_) {
             return;
         }
-        const EditorWorkspaceViewModel &viewModel = controller_->ViewModel();
+        const auto &dock = controller_->ViewModel().DockLayout();
         const auto append = [&output](const std::string &panelId) {
             if (!panelId.empty()) {
                 output.push_back(panelId);
             }
         };
-        append(viewModel.activeLeftPanelId);
-        append(viewModel.activeRightPanelId);
-        append(viewModel.activeLeftTopPanelId);
-        append(viewModel.activeLeftBottomPanelId);
-        append(viewModel.activeRightTopPanelId);
-        append(viewModel.activeRightBottomPanelId);
-        append(viewModel.activeBottomPanelId);
-        append(viewModel.activeBottomLeftPanelId);
-        append(viewModel.activeBottomRightPanelId);
-        append(viewModel.activeDocumentPanelId);
+        append(dock.left.full);
+        append(dock.right.full);
+        append(dock.left.first);
+        append(dock.left.second);
+        append(dock.right.first);
+        append(dock.right.second);
+        append(dock.bottom.full);
+        append(dock.bottom.first);
+        append(dock.bottom.second);
+        append(dock.activeDocumentPanelId);
     }
 
     /** @copydoc EditorWorkspaceScreen::CollisionSettings */

@@ -1,5 +1,6 @@
 #include "Horo/Application/NavigationBakeApplication.h"
 
+#include "Horo/Foundation/OperationStore.h"
 #include "Horo/Navigation/NavigationErrors.h"
 
 #include <algorithm>
@@ -187,12 +188,6 @@ namespace Horo::Application {
                 snapshot->publication = service->Published();
         }
     };
-
-    /** @copydoc NavigationBakeCommandSnapshot::IsTerminal */
-    bool NavigationBakeCommandSnapshot::IsTerminal() const noexcept {
-        using enum OperationState;
-        return state == Succeeded || state == Failed || state == Cancelled;
-    }
 
     /** @copydoc NavigationBakeApplication::Create */
     Result<std::unique_ptr<NavigationBakeApplication>> NavigationBakeApplication::Create(NavigationBakeApplicationConfig config,

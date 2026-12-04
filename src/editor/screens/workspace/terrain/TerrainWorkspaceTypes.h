@@ -1,9 +1,9 @@
 #pragma once
 /** @file TerrainWorkspaceTypes.h @brief Private copied terrain document projections and complete revision-fenced intents. */
-#include "brushes/FoliagePaintProducer.h"
 #include "Horo/Editor/EditorSurfaceIdentity.h"
-#include "brushes/TerrainPaintProducer.h"
-#include "brushes/TerrainSculptProducer.h"
+#include "editor/screens/workspace/terrain/brushes/FoliagePaintProducer.h"
+#include "editor/screens/workspace/terrain/brushes/TerrainPaintProducer.h"
+#include "editor/screens/workspace/terrain/brushes/TerrainSculptProducer.h"
 
 #include <array>
 

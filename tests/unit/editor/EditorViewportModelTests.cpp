@@ -1,3 +1,4 @@
+#include "editor/core/project_model/EditorViewportAxisView.h"
 #include "editor/project_model/EditorViewportModel.h"
 
 #include <array>

@@ -1,13 +1,14 @@
 #pragma once
 
-#include "Horo/Editor/CollisionProjectSettingsSession.h"
 #include "Horo/Editor/EditorMenuModel.h"
+#include "Horo/Editor/GuiContentRegion.h"
 #include "Horo/Editor/GuiRoute.h"
 #include "Horo/Editor/Localization/LocalizedGui.h"
 #include "Horo/Foundation/Diagnostics.h"
 #include "Horo/Foundation/Result.h"
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string_view>
 #include <variant>
@@ -23,6 +24,7 @@ namespace Horo::Editor {
     class NavigationProjectSettingsSession;
     class PrefabProjectSettingsSession;
     class ConfigurationSettingsSession;
+    class CollisionProjectSettingsSession;
 
     /**
      * @file GuiScreen.h
@@ -54,14 +56,6 @@ namespace Horo::Editor {
     using ScreenInstanceId = std::uint64_t;
     using NavigationAttemptId = std::uint64_t;
     using ProjectCreationOperationId = std::uint64_t;
-
-    /** @brief Screen-space region reserved by the editor shell for active screen content. */
-    struct GuiContentRegion {
-        float x = 0.0F;
-        float y = 0.0F;
-        float width = 0.0F;
-        float height = 0.0F;
-    };
 
     /** @brief Description of a pending leave blocker requiring resolution. */
     struct LeaveRequirement {
@@ -222,10 +216,7 @@ namespace Horo::Editor {
 
         /** @brief Explicit active-project collision authoring route; no service lookup or schema fallback.
          * @return Owner-thread session or typed unavailable error outside a supported project screen. */
-        [[nodiscard]] virtual Result<std::shared_ptr<CollisionProjectSettingsSession>> CollisionSettings() {
-            return Result<std::shared_ptr<CollisionProjectSettingsSession>>::Failure(
-                MakeError(CollisionSettingsError(CollisionSettingsFailure::Unsupported), "Open a project to edit collision settings."));
-        }
+        [[nodiscard]] virtual Result<std::shared_ptr<CollisionProjectSettingsSession>> CollisionSettings();
 
         /** @brief Queries whether navigation to target is permitted right now. */
         [[nodiscard]] virtual LeaveDecision CanLeave(const LeaveTarget &target) const = 0;

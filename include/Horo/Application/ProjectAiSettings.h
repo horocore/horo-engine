@@ -3,10 +3,10 @@
 /** @file ProjectAiSettings.h
  * @brief Validated project policy for gameplay AI simulation and development controls.
  */
-#include "Horo/AI/AITaskScheduler.h"
-#include "Horo/AI/EnvironmentQuerySchema.h"
+#include "Horo/AI/AITaskSchedulerSettings.h"
 #include "Horo/AI/LocalLearnedPolicy.h"
 #include "Horo/AI/NpcDialogue.h"
+#include "Horo/AI/QueryResultCacheLimits.h"
 #include "Horo/Application/ProjectSourceDocument.h"
 #include "Horo/Assets/AssetId.h"
 #include "Horo/Foundation/AssetCookTargetId.h"

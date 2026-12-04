@@ -19,6 +19,10 @@
 #include <unordered_map>
 #include <vector>
 
+namespace Horo {
+    class OperationStore;
+}
+
 namespace Horo::Release {
     /** @brief Creates one isolated stage worker for each accepted release job. */
     class IReleaseWorkerFactory {

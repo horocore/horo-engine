@@ -1,8 +1,15 @@
 #include "EditorUiTestHarness.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "Horo/Editor/EditorSettingsService.h"
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Editor/Localization/LocalizationService.h"
+#include "Horo/Editor/WorkspacePanelContext.h"
+#include "editor/core/project_model/SceneObjectPresentation.h"
+#include "editor/core/workspace/PhysicsInspectorChoices.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/panels/inspector/InspectorPanel.h"
 
 #include <algorithm>

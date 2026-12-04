@@ -236,24 +236,19 @@ namespace Horo::Application::PrefabEditorProductTest {
         CHECK(factory.create(fixture.project.dir.path, Editor::EditorFirstPlayScene, definition.Value()).HasError());
         auto prepared = factory.create(fixture.project.dir.path, Editor::EditorFirstPrefabStage, definition.Value());
         REQUIRE(prepared.HasValue());
-        auto &host = *prepared.Value();
-        CancellationSource cancellation;
-        const auto token = cancellation.Token();
-        REQUIRE(host.Scenes().Startup(token).HasValue());
-        REQUIRE(host.Scenes().QueuePreparation(definition.Value()).HasValue());
+        auto stage = std::move(prepared).Value();
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{5};
-        std::uint64_t frame = 1;
-        while (!host.Scenes().ActiveScene() && std::chrono::steady_clock::now() < deadline) {
-            REQUIRE(host.CommitSceneChanges({.frameNumber = frame++, .cancellation = token}).HasValue());
-            REQUIRE_FALSE(host.Scenes().TakeOperationError().has_value());
+        while (!stage->View() && std::chrono::steady_clock::now() < deadline) {
+            REQUIRE(stage->Advance().HasValue());
             std::this_thread::sleep_for(std::chrono::milliseconds{1});
         }
-        REQUIRE(host.Scenes().ActiveScene().has_value());
-        CHECK(host.Scenes().ActiveScene()->RuntimeId() == Editor::EditorFirstPrefabStage);
-        CHECK(host.Scenes().ActiveScene()->FindAsset(fixture.prefabId).has_value());
+        const auto view = stage->View();
+        REQUIRE(view.has_value());
+        CHECK(view->RuntimeId() == Editor::EditorFirstPrefabStage);
+        CHECK(view->FindAsset(fixture.prefabId).has_value());
         CHECK(observation.calls == 0);
-        host.Shutdown();
-        CHECK_FALSE(host.Scenes().ActiveScene().has_value());
+        stage.reset();
+        CHECK_FALSE(view->IsCurrent());
     }
 
     TEST_CASE("Actual Editor Play promotes a cooked parent with its exact independent Core ECS child",

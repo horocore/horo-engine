@@ -2,6 +2,16 @@
 
 ## Purpose And Core Decisions
 
+The archive metadata, canonical value codec and durable references are
+owned by `HoroEngine::SaveCanonicalData`. Readers and writers that use only
+these contracts can link this target directly. `HoroEngine::Runtime` still
+exports the same headers and symbols through its dependency on the target.
+Existing include paths and serialized wire formats stay the same.
+Durable identities, participant registration, reference reconciliation context
+and synchronous restore publication belong to `HoroEngine::SaveSceneContracts`.
+`HoroEngine::SaveApi` re-exports these declarations and owns the operation
+progress snapshots used by callers such as the Play save projection.
+
 This document defines runtime save authority, coherent snapshot capture, durable
 archives, transactional restore, migration, host isolation and security for
 HORO-1391 #1391 [SAV-001.1]. These are normative implementation requirements; the
@@ -252,9 +262,9 @@ service identities before module startup. Explicit host composition acquires an
 adapter from `LoadedGameModule::AcquirePersistence` and registers it through the
 participation client. Adapter acquisition closes with native reload admission;
 retained registry snapshots and staged receipts prevent code unload. The exported
-SDK's canonical identity/error/participant declarations belong to Foundation-only
-`SaveApi`; archive and restore execution remain in Runtime, with gameplay adapters
-in GameplayRuntime.
+SDK's canonical identity, error and participant declarations come from the
+Foundation-only `SaveSceneContracts` target re-exported by `SaveApi`. Runtime owns
+archive and restore execution, with gameplay adapters in GameplayRuntime.
 
 Gameplay save/load requests contain only an opaque `SaveGameSlotId` and typed policy
 mode. The injected application operation host resolves the active namespace, project
@@ -402,9 +412,12 @@ a failed save never consumes the last good ring entry.
 containing the original operation descriptor, exact host catalog address and optional
 retry capability. Hosts migrate the previous separate operation/address/retry
 arguments into this value without changing capture evidence or worker ownership.
-The six-argument entry point is the sole contract; it does not retain a parallel
-legacy overload. Header ownership remains with Runtime, and the isolated autosave
-consumer plus all admission/capture regressions exercise this migration.
+The current entry point accepts six arguments.
+`HoroEngine::SaveAutomation` owns the scheduler and event-trigger contracts.
+Hosts link it when they opt into automatic save admission. The null and
+deterministic in-memory composition contracts are available through
+`HoroEngine::SaveTestCompositions`. Both targets use the Runtime capture and
+storage contracts and retain their existing header paths.
 
 `SaveSlotLifecycle::CommitSave` implements opt-in durable automatic rotation in the
 existing lifecycle owner (SAV-005.8). Its immutable policy grants no capabilities:
@@ -1465,14 +1478,22 @@ expected catalog revisions; it never loads/deletes by label, timestamp or row in
 `SaveManagerProjection` is the read-only presentation boundary over a published
 `SaveSlotIndex`, the active namespace binding, host-provided opaque profile summaries,
 generation-specific compatibility/integrity assessments, operation progress, and
-typed diagnostic categories. The producer deep-copies bounded values into a shared
-const publication before an editor, runtime UI, CLI, or test adapter can retain it.
-It never retains archive bytes, storage providers, account handles, live operation
-handles, mutable index objects, paths, or raw terminal error text. Profile display
-metadata and account authority remain with the profile owner; this projection exposes
+typed diagnostic categories. Presentation consumers link
+`HoroEngine::SaveManagerProjection`. The catalog models and namespace binding
+are provided by `HoroEngine::SaveCatalog`. `HoroEngine::SaveInteraction`
+continues to expose the projection and owns manual save, quick save and load
+command admission. The producer deep-copies bounded
+values into a shared const publication before an editor, runtime UI, CLI, or test
+adapter can retain it.
+The projection never retains archive bytes, storage providers, account handles,
+live operation handles, mutable index objects, paths, or raw terminal error text.
+Profile display metadata and account authority remain with the profile owner. This projection exposes
 only typed namespace IDs and availability. A host increments the publication revision
 for any changed row, assessment, operation or diagnostic, even when the catalog itself
 does not change.
+
+Runtime owns the command error descriptors shared by diagnostics and gameplay
+checkpoints. The catalog owns validation errors for its detached values.
 
 Queries use stable slot-identity order, bounded exact-byte filters and pages. A
 continuation cursor binds the exact namespace/binding/catalog/publication revisions

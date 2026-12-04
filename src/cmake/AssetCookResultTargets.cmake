@@ -1,0 +1,5 @@
+add_library(HoroAssetCookResultTypes INTERFACE)
+add_library(HoroEngine::AssetCookResultTypes ALIAS HoroAssetCookResultTypes)
+set_target_properties(HoroAssetCookResultTypes PROPERTIES EXPORT_NAME AssetCookResultTypes)
+target_compile_features(HoroAssetCookResultTypes INTERFACE cxx_std_20)
+target_link_libraries(HoroAssetCookResultTypes INTERFACE HoroEngine::Foundation)

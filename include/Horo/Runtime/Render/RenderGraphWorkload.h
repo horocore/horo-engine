@@ -8,7 +8,9 @@
 #include "Horo/Runtime/Render/LightCullingKernel.h"
 #include "Horo/Runtime/Render/MultiviewGraphWorkload.h"
 #include "Horo/Runtime/Render/NativeReconstructionKernel.h"
+#include "Horo/Runtime/Render/RenderBackend.h"
 #include "Horo/Runtime/Render/RenderGraphExecution.h"
+#include "Horo/Runtime/Render/RenderMaterialRasterTypes.h"
 #include "Horo/Runtime/Render/UiPaintWorkload.h"
 #include "Horo/Runtime/Render/VfxGpuKernel.h"
 #include "Horo/Runtime/Render/VfxGpuSimulation.h"
@@ -179,11 +181,6 @@ namespace Horo::Render {
         std::shared_ptr<IResidentVfxGpuSimulation> simulationLease;
     };
 
-    /** @brief Bounded raster subrectangle within the retained target extent. */
-    struct RenderMaterialRegion {
-        std::uint32_t x{}, y{}, width{}, height{};
-    };
-
     /** @brief One exact mesh/material generation with declared graph vertex and index fetch inputs. */
     struct RenderGraphMaterialDraw final {
         RenderMeshHandle mesh;
@@ -205,7 +202,7 @@ namespace Horo::Render {
      * Native admission verifies exact view parents and mesh buffers against declared graph instances before encoding.
      */
     struct RenderGraphMaterialRaster final {
-        static constexpr std::size_t MaximumDraws = 128;
+        static constexpr std::size_t MaximumDraws = MaximumMaterialRasterDraws;
         static constexpr std::size_t MaximumReads = RenderGraphLimits::HardMaxResources;
         /** @brief Bounds four shadow cascades, three guides, scene color and three display passes. */
         static constexpr std::size_t MaximumRetainedPasses = 11;

@@ -1,25 +1,71 @@
 # Register drawing here; common host call sites dispatch without guards in GUI bodies.
 # Headers/state layouts remain host ABI: rebuild the editor after changing them.
-get_target_property(horo_gui_owned_sources HoroGui SOURCES)
+horo_editor_dock_targets(horo_dock_live_owners)
+set(horo_gui_live_owners HoroGui HoroEditorDesignSystem HoroEditorFormRowsInternal HoroEditorUiLayout HoroEditorUiDockLayout HoroEditorUiTable
+    HoroGuiScreenHost HoroEditorStartupScreens HoroEditorAssetImportModal
+    HoroEditorTerrainBrushesInternal HoroEditorTerrainViewportGeometryInternal HoroEditorTerrainViewportToolInternal
+    HoroEditorSequenceTimeline HoroEditorSnackbar
+    HoroEditorStatusBarInternal HoroEditorHierarchyProjectionInternal HoroEditorViewportLightMarkersInternal HoroEditorStartupViewsInternal
+    HoroEditorHierarchyPresentationInternal HoroEditorInspectorEditSessionInternal HoroEditorGameInspectionInternal HoroEditorGamePanelPresentationInternal
+    HoroEditorProjectCreationViewInternal HoroEditorAiAuthoringWidgetsInternal
+    HoroEditorSettingsPresentationInternal HoroEditorWorldCompositionPresentationInternal HoroEditorSourceDocumentViewInternal
+    HoroEditorUiCanvasPresentationInternal HoroEditorViewportInteractionInternal HoroEditorViewportPresentationInternal
+    HoroEditorViewportPlayCaptionsInternal HoroEditorAccessibilityContrastViewInternal HoroEditorWorkspaceToolbarInternal
+    HoroEditorNavigationOverlayInternal HoroEditorNavigationBakePresentationInternal
+    HoroEditorDecisionAuthoringViewInternal HoroEditorBlackboardPresentationInternal
+    HoroEditorEnvironmentQueryAuthoringInternal HoroEditorSequenceDocumentViewInternal
+    HoroEditorInputMappingPresentationInternal
+    HoroEditorInspectorComponentViewInternal HoroEditorNavigationInspectorPresentationInternal
+    HoroEditorInspectorContributionViewInternal HoroEditorExtensionFormResourcesInternal
+    HoroEditorGameplayBehaviorModalInternal HoroEditorBuildReleasePresentationInternal HoroEditorWorldLayerPresentationInternal
+    HoroEditorPlayTopologyModalInternal HoroEditorSourceDocumentCloseModalInternal HoroEditorPrefabCreationModalInternal
+    HoroEditorPackageModalInternal
+    HoroEditorSaveLoadManagerModalInternal HoroEditorSceneConflictCompareModalInternal HoroEditorPCGPreviewPresentationInternal
+    HoroEditorPhysicsInspectorPresentationInternal HoroEditorNavigationInspectorSessionInternal ${horo_dock_live_owners})
+set_property(TARGET HoroGui PROPERTY HORO_GUI_LIVE_SOURCE_OWNERS "${horo_gui_live_owners}")
+set(horo_gui_owned_sources "")
+foreach(owner IN LISTS horo_gui_live_owners)
+    get_target_property(owned_sources ${owner} SOURCES)
+    foreach(source IN LISTS owned_sources)
+        if(IS_ABSOLUTE "${source}")
+            file(RELATIVE_PATH source "${PROJECT_SOURCE_DIR}/src" "${source}")
+        endif()
+        list(APPEND horo_gui_owned_sources "${source}")
+    endforeach()
+endforeach()
 set(horo_workspace_live_view_sources
     editor/screens/workspace/EditorWorkspaceView.cpp
+    editor/screens/workspace/toolbar/WorkspaceToolbar.cpp
+    editor/screens/workspace/ai/blackboard/BlackboardKeyWidgets.cpp
+    editor/screens/workspace/ai/blackboard/BlackboardDocumentView.cpp
     editor/screens/workspace/ai/blackboard/EditorWorkspaceViewBlackboard.cpp
     editor/screens/workspace/ai/decisions/graph/EditorWorkspaceViewDecisionGraph.cpp
+    editor/screens/workspace/ai/decisions/panels/DecisionTaskPalette.cpp
+    editor/screens/workspace/ai/decisions/panels/BehaviorTreeAuthoringView.cpp
+    editor/screens/workspace/ai/decisions/panels/DecisionTaskPropertyEditor.cpp
+    editor/screens/workspace/ai/decisions/panels/DecisionTaskPropertiesView.cpp
+    editor/screens/workspace/ai/queries/EnvironmentQueryAuthoringView.cpp
+    editor/screens/workspace/ai/queries/EnvironmentQueryGameplayTestView.cpp
     editor/screens/workspace/extensions/ExtensionRecoveryView.cpp
     editor/screens/workspace/extensions/activity/ExtensionActivityPlot.cpp
     editor/screens/workspace/extensions/activity/ExtensionActivityView.cpp
     editor/screens/workspace/pcg/EditorWorkspaceViewPCG.cpp
     editor/screens/workspace/pcg/preview/PCGPreviewView.cpp
+    editor/screens/workspace/prefab/workspace/EditorWorkspaceViewPrefabDocument.cpp
     editor/screens/workspace/sequence/EditorWorkspaceViewSequence.cpp
+    editor/screens/workspace/sequence/SequenceDocumentView.cpp
+    editor/screens/workspace/source/EditorWorkspaceViewSource.cpp
+    editor/screens/workspace/source/SourceDocumentView.cpp
     editor/screens/workspace/terrain/workspace/EditorWorkspaceViewTerrain.cpp
     editor/screens/workspace/ui_canvas/EditorWorkspaceViewUiCanvas.cpp
+    editor/screens/workspace/ui_canvas/UiCanvasDocumentView.cpp
     editor/screens/workspace/world/WorldLayerOutliner.cpp)
 set(HORO_GUI_LIVE_SHARED_SOURCES "")
 foreach(source IN LISTS horo_gui_owned_sources)
     # Presentation families share one compiled component implementation. Screen controllers,
     # theme/font ownership and native source-widget backends remain in the host.
     if(source IN_LIST horo_workspace_live_view_sources OR
-            source MATCHES "^editor/(design_system/|status_bar/|modals/|navigation/|pcg/|screens/workspace/panels/|source_editor/SourceEditorTools\\.cpp)")
+            source MATCHES "^editor/(design_system/|widgets/controls/|status_bar/|modals/|navigation/|pcg/|screens/workspace/panels/|source_editor/SourceEditorTools\\.cpp)")
         list(APPEND HORO_GUI_LIVE_SHARED_SOURCES "${PROJECT_SOURCE_DIR}/src/${source}")
     endif()
 endforeach()

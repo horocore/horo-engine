@@ -1,5 +1,7 @@
 #include "Horo/Application/ProjectAssetImportCommitter.h"
+#include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/Assets/AssetReimport.h"
+#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Editor/SourceDocumentService.h"
 #include "Horo/Foundation/Paths.h"
 #include "Horo/Foundation/Platform.h"

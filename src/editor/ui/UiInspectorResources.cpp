@@ -1,4 +1,5 @@
 #include "Horo/Editor/UiInspectorResources.h"
+#include "Horo/Assets/AssetRegistry.h"
 
 #include <algorithm>
 #include <limits>

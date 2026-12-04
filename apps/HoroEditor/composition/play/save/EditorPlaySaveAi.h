@@ -5,6 +5,10 @@
 #include "Horo/AI/AISaveCapture.h"
 #include "Horo/Runtime/Save/SaveArchiveReader.h"
 
+namespace Horo::Runtime {
+    class RuntimeSceneService;
+}
+
 namespace Horo::Application::Internal {
     /** @brief Binds one Play Scene owner to AI across Save capture and detached Scene preparation. */
     class PlaySaveAiServices final {

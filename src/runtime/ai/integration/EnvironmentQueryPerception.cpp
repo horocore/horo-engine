@@ -1,5 +1,7 @@
 #include "Horo/AI/EnvironmentQueryPerception.h"
 
+#include <BuiltinQuerySourceProperties.h>
+#include "BuiltinQueryDescriptorIds.h"
 #include "Horo/AI/AIErrors.h"
 #include "Horo/AI/PerceptionSenseProvider.h"
 
@@ -11,19 +13,9 @@
 
 namespace Horo::AI {
     namespace {
-        constexpr auto PerceptionProvider = 0x484f524f00030000ULL;
-        constexpr QueryVersionRange Version{1, 1};
-        constexpr auto Actor = PerceptionProvider + 1;
-        constexpr auto Generator = PerceptionProvider + 2;
-        constexpr auto ConfidenceTest = PerceptionProvider + 3;
-        constexpr auto CurrentlySensed = PerceptionProvider + 4;
-
+        using namespace Detail::PerceptionQuery;
         using Generation = Result<QueryGenerationResult>;
         using Admission = Result<std::unique_ptr<QueryExecution>>;
-
-        QueryDescriptorOrigin NativeOrigin() {
-            return {.provider = QueryProviderId::Create(PerceptionProvider).Value(), .version = Version.minimum};
-        }
 
         template <class T> Result<T> KernelFailure(const ErrorCodeDescriptor &error) noexcept {
             return Result<T>::Failure({.code = error.code, .domain = error.domain, .severity = error.defaultSeverity});
@@ -118,26 +110,6 @@ namespace Horo::AI {
             PerceptionQueryInput input_;
             QueryPerceptionTest test_;
         };
-
-        /** @brief Resolves the single native filter/score stage from the immutable plan. */
-        Result<QueryPerceptionMatch> CaptureMatch(const EnvironmentQueryPlan &plan, const QuerySchemaRegistry &registry) {
-            using Match = Result<QueryPerceptionMatch>;
-            const auto stages = plan.Stages();
-            if (stages.size() != 2 || !UsesBuiltinPerceptionQuery(plan) ||
-                plan.ResultSchema().itemType != QueryItemTypeId::Create(Actor).Value() ||
-                stages[1].test != QueryTestId::Create(ConfidenceTest).Value())
-                return Match::Failure(MakeError(AIErrors::EnvironmentQueryDescriptorUnavailable));
-            const auto *generator = registry.Find(stages.front().generator);
-            const auto *test = registry.Find(stages[1].test);
-            if (!generator || !test || generator->origin != NativeOrigin() || test->origin != NativeOrigin())
-                return Match::Failure(MakeError(AIErrors::EnvironmentQueryDescriptorUnavailable));
-            const auto required =
-                std::ranges::find(stages[1].properties, QueryPropertyId::Create(CurrentlySensed).Value(), &QueryPropertyValue::id);
-            const auto *value = required == stages[1].properties.end() ? nullptr : std::get_if<bool>(&required->value);
-            if (!value)
-                return Match::Failure(MakeError(AIErrors::EnvironmentQuerySchemaInvalid));
-            return Match::Success(*value ? QueryPerceptionMatch::CurrentlySensed : QueryPerceptionMatch::Remembered);
-        }
     }  // namespace
 
     /** @copydoc EvaluateQueryPerception */
@@ -168,22 +140,6 @@ namespace Horo::AI {
         return ProjectActors(current.Value().memory, source.scene.RuntimeId(), output);
     }
 
-    /** @copydoc DescribeBuiltinPerceptionQuery */
-    BuiltinPerceptionQueryDescriptors DescribeBuiltinPerceptionQuery() {
-        const auto origin = NativeOrigin();
-        const auto item = QueryItemTypeId::Create(Actor).Value();
-        return {.item = {.id = item, .origin = origin, .kind = QueryItemKind::Actor},
-                .generator = {.id = QueryGeneratorId::Create(Generator).Value(),
-                              .origin = origin,
-                              .outputItemType = item,
-                              .outputItemVersion = Version},
-                .test = {.id = QueryTestId::Create(ConfidenceTest).Value(),
-                         .origin = origin,
-                         .inputItemType = item,
-                         .inputItemVersion = Version,
-                         .properties = {{QueryPropertyId::Create(CurrentlySensed).Value(), QueryPropertyKind::Boolean, true}}}};
-    }
-
     /** @copydoc CreateBuiltinPerceptionQuery */
     Result<EnvironmentQueryAsset> CreateBuiltinPerceptionQuery(QueryId query, QueryStageId generator, QueryStageId test,
                                                                QueryResultSchemaId result, std::string displayName,
@@ -210,19 +166,6 @@ namespace Horo::AI {
                                                                            match == QueryPerceptionMatch::CurrentlySensed}}}}});
     }
 
-    /** @copydoc ReadBuiltinPerceptionQuerySettings */
-    Result<BuiltinPerceptionQuerySettings> ReadBuiltinPerceptionQuerySettings(const EnvironmentQueryAsset &source,
-                                                                              const QuerySchemaRegistry &registry) {
-        using Settings = Result<BuiltinPerceptionQuerySettings>;
-        const auto plan = EnvironmentQueryPlan::Compile(source, registry);
-        if (plan.HasError())
-            return Settings::Failure(plan.ErrorValue());
-        const auto match = CaptureMatch(plan.Value(), registry);
-        if (match.HasError())
-            return Settings::Failure(match.ErrorValue());
-        return Settings::Success({match.Value(), source.ResultSchema().maximumResults});
-    }
-
     /** @copydoc EditBuiltinPerceptionQuerySettings */
     Result<EnvironmentQueryAsset> EditBuiltinPerceptionQuerySettings(const EnvironmentQueryAsset &source,
                                                                      const QuerySchemaRegistry &registry,
@@ -247,8 +190,7 @@ namespace Horo::AI {
 
     /** @copydoc UsesBuiltinPerceptionQuery */
     bool UsesBuiltinPerceptionQuery(const EnvironmentQueryPlan &plan) noexcept {
-        const auto stages = plan.Stages();
-        return !stages.empty() && stages.front().generator == QueryGeneratorId::Create(Generator).Value();
+        return Detail::PerceptionQuery::UsesPerceptionGenerator(plan);
     }
 
     /** @copydoc AdmitBuiltinPerceptionQuery */

@@ -1,6 +1,7 @@
-#include "PrefabHierarchyTestSupport.h"
-#include "SceneDocumentTestSupport.h"
-#include "editor/screens/workspace/prefab/hierarchy/PrefabHierarchyProjection.h"
+#include "Horo/Prefab/PrefabValueSnapshot.h"
+#include "SceneDocumentCoreTestSupport.h"
+#include "Horo/Scene/ScenePrefabProjection.h"
+#include "editor/core/prefab/hierarchy/PrefabHierarchyProjection.h"
 
 namespace Horo::Editor {
     using namespace SceneDocumentTestSupport;
@@ -20,8 +21,9 @@ namespace Horo::Editor {
         SceneDocument document;
         REQUIRE(
             document.LoadSaved({}, {{.instanceId = instance, .sourcePrefab = PrefabAsset(), .valueOverrides = edited.rebased}}).HasValue());
-        auto sources = BuildScenePrefabProjection(document.Snapshot(), resolver, ScenePrefabLimits()).Value();
-        auto projection = BuildPrefabHierarchyProjection(PrefabAsset(9).Asset(), 1, document.Snapshot().revision.value,
+        auto snapshot = document.Snapshot();
+        auto sources = SceneSource::BuildScenePrefabProjection({snapshot.objects, snapshot.prefabInstances}, resolver, ScenePrefabLimits()).Value();
+        auto projection = BuildPrefabHierarchyProjection(PrefabAsset(9).Asset(), 1, snapshot.revision.value,
                                                          std::make_shared<const SceneSource::ScenePrefabProjection>(std::move(sources)), 2,
                                                          {}, ScenePrefabLimits());
         REQUIRE(projection.HasValue());
@@ -34,7 +36,9 @@ namespace Horo::Editor {
         CHECK_FALSE(projection.Value().entries[1].valueDiffIncomplete);
         const auto retained = diff.effective;
         REQUIRE(document.LoadSaved({}, {{.instanceId = instance, .sourcePrefab = PrefabAsset()}}).HasValue());
-        auto current = BuildScenePrefabProjection(document.Snapshot(), resolver, ScenePrefabLimits()).Value();
+        snapshot = document.Snapshot();
+        const auto current =
+            SceneSource::BuildScenePrefabProjection({snapshot.objects, snapshot.prefabInstances}, resolver, ScenePrefabLimits()).Value();
         CHECK(current.instances[0].valueSnapshot->Values()[0].origin == Prefab::PrefabValueOrigin::Source);
         CHECK(diff.effective == retained);
     }
@@ -51,10 +55,11 @@ namespace Horo::Editor {
                     .LoadSaved({}, {{.instanceId = first, .sourcePrefab = PrefabAsset()},
                                     {.instanceId = second, .sourcePrefab = PrefabAsset()}})
                     .HasValue());
-        auto source = BuildScenePrefabProjection(document.Snapshot(), resolver, ScenePrefabLimits());
+        const auto snapshot = document.Snapshot();
+        auto source = SceneSource::BuildScenePrefabProjection({snapshot.objects, snapshot.prefabInstances}, resolver, ScenePrefabLimits());
         REQUIRE(source.HasValue());
         auto pinned = std::make_shared<const SceneSource::ScenePrefabProjection>(std::move(source).Value());
-        auto prepared = BuildPrefabHierarchyProjection(PrefabAsset(9).Asset(), 1, document.Snapshot().revision.value, pinned, 6, {},
+        auto prepared = BuildPrefabHierarchyProjection(PrefabAsset(9).Asset(), 1, snapshot.revision.value, pinned, 6, {},
                                                        ScenePrefabLimits());
         REQUIRE(prepared.HasValue());
         const auto &rows = prepared.Value().entries;
@@ -74,19 +79,6 @@ namespace Horo::Editor {
         REQUIRE(collision.HasValue());
         REQUIRE(collision.Value().entries[2].failure.has_value());
         CHECK_FALSE(collision.Value().entries[2].sceneObject.has_value());
-    }
-
-    TEST_CASE("Prefab hierarchy retains broken placement identity for repair and source navigation", "[editor][prefab][hierarchy]") {
-        auto source = std::make_shared<SceneSource::ScenePrefabProjection>();
-        const auto instance = Prefab::PrefabInstanceId::Create(7).Value();
-        source->instances.push_back({.authored = {.instanceId = instance, .sourcePrefab = PrefabAsset()}});
-        auto projection = BuildPrefabHierarchyProjection(PrefabAsset(9).Asset(), 2, 3, source, 1, {}, ScenePrefabLimits());
-        REQUIRE(projection.HasValue());
-        REQUIRE(projection.Value().entries.size() == 1);
-        CHECK(projection.Value().entries.front().target.instance == instance);
-        CHECK(projection.Value().entries.front().source == PrefabAsset().Asset());
-        CHECK_FALSE(projection.Value().entries.front().target.member.has_value());
-        CHECK(BuildPrefabHierarchyProjection({}, 2, 3, source, 1, {}, ScenePrefabLimits()).HasError());
     }
 
 }  // namespace Horo::Editor

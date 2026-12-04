@@ -1,0 +1,4 @@
+add_library(HoroNetworkDebuggerApplication STATIC application/network/NetworkDebugger.cpp)
+add_library(HoroEngine::NetworkDebuggerApplication ALIAS HoroNetworkDebuggerApplication)
+target_compile_features(HoroNetworkDebuggerApplication PUBLIC cxx_std_20)
+target_link_libraries(HoroNetworkDebuggerApplication PUBLIC HoroEngine::NetworkApi)

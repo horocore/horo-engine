@@ -1,0 +1,5 @@
+add_library(HoroSceneCellSchemas INTERFACE)
+add_library(HoroEngine::SceneCellSchemas ALIAS HoroSceneCellSchemas)
+target_compile_features(HoroSceneCellSchemas INTERFACE cxx_std_20)
+target_link_libraries(HoroSceneCellSchemas INTERFACE HoroEngine::GameplayTypeIdentity)
+horo_verify_isolated_links(HoroSceneCellSchemas HoroGameplayTypeIdentity HoroFoundationCore)

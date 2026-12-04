@@ -1,6 +1,7 @@
 #include "EditorPlaySaveAi.h"
 
 #include "Horo/Runtime/Save/SaveErrors.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 
 #include <algorithm>
 #include <new>

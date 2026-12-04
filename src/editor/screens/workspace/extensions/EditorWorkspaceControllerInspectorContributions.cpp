@@ -1,6 +1,13 @@
+#include "Horo/Editor/InspectorBehaviorBinding.h"
 #include "Horo/Extensions/EditorInspectorHost.h"
 #include "Horo/Foundation/Logging/Logger.h"
+#include "editor/gameplay/ProjectGameplayRegistry.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "InspectorExtensionEdit.h"
+#include "InspectorProviderApproval.h"
 
 #include <algorithm>
 #include <limits>
@@ -96,50 +103,52 @@ namespace Horo::Editor {
     /** @copydoc EditorWorkspaceController::InvalidateInspectorBehaviorBindings */
     void EditorWorkspaceController::InvalidateInspectorBehaviorBindings() {
         m_inspectorApprovals.clear();
-        m_viewModel.inspectorApprovals.clear();
+        m_viewModel->inspectorApprovals.clear();
         if (m_inspectorBehaviorRegistryRevision == std::numeric_limits<std::uint64_t>::max()) {
             m_inspectorAdmissionClosed = true;
-            m_viewModel.inspectorDocumentGeneration = 0;
+            m_viewModel->inspectorDocumentGeneration = 0;
             return;
         }
-        m_viewModel.inspectorBehaviorRegistryRevision = ++m_inspectorBehaviorRegistryRevision;
+        m_viewModel->inspectorBehaviorRegistryRevision = ++m_inspectorBehaviorRegistryRevision;
     }
 
     /** @copydoc EditorWorkspaceController::RefreshInspectorDocumentPort */
     void EditorWorkspaceController::RefreshInspectorDocumentPort() {
         if (m_inspectorAdmissionClosed) {
-            m_viewModel.inspectorDocumentGeneration = 0;
+            m_viewModel->inspectorDocumentGeneration = 0;
             return;
         }
-        const auto current = m_inspectorDocument.CheckCurrent();
+        const auto current = SceneState().inspectorTransactions.CheckCurrent();
         if (current.HasError() &&
             current.ErrorValue().code.Value() == SceneTransactionError(SceneTransactionFailure::WrongThread).code.Value())
             return;  // An invalid caller cannot retire/rebind this port onto a different owner lane.
         if (current.HasValue()) {
-            m_viewModel.inspectorDocumentGeneration = m_inspectorDocumentGeneration;
+            m_viewModel->inspectorDocumentGeneration = m_inspectorDocumentGeneration;
             return;
         }
-        m_inspectorDocument.Shutdown();
+        SceneState().inspectorTransactions.Shutdown();
         m_inspectorApprovals.clear();
-        m_viewModel.inspectorApprovals.clear();
-        m_viewModel.inspectorDocumentGeneration = 0;
+        m_viewModel->inspectorApprovals.clear();
+        m_viewModel->inspectorDocumentGeneration = 0;
         if (!m_inspectorHost || !m_inspectorDocumentOwner.IsValid() || m_inspectorAdmissionClosed)
             return;
         if (m_inspectorDocumentGeneration == std::numeric_limits<std::uint64_t>::max()) {
             m_inspectorAdmissionClosed = true;
             return;
         }
-        auto bound = SceneDocumentTransactions::Bind(m_document, m_history, {m_inspectorDocumentOwner, ++m_inspectorDocumentGeneration});
+        auto bound = SceneDocumentTransactions::Bind(SceneState().document, SceneState().history,
+                                                     {m_inspectorDocumentOwner, ++m_inspectorDocumentGeneration});
         if (bound.HasError())
             return;
-        m_inspectorDocument = std::move(bound).Value();
-        m_viewModel.inspectorDocumentGeneration = m_inspectorDocumentGeneration;
+        SceneState().inspectorTransactions = std::move(bound).Value();
+        m_viewModel->inspectorDocumentGeneration = m_inspectorDocumentGeneration;
     }
 
     /** @copydoc EditorWorkspaceController::ApplyInspectorBehaviorEdit */
     Result<SceneTransactionResult> EditorWorkspaceController::ApplyInspectorBehaviorEdit(const InspectorExtensionEdit &request) {
         if (!m_inspectorHost || !m_gameplayRegistry || !request.documentGeneration ||
-            request.documentGeneration != m_inspectorDocumentGeneration || request.documentRevision != m_document.Revision().value ||
+            request.documentGeneration != m_inspectorDocumentGeneration ||
+            request.documentRevision != SceneState().document.Revision().value ||
             request.behaviorRegistryRevision != m_inspectorBehaviorRegistryRevision || m_inspectorAdmissionClosed ||
             !SameSelection(request, m_selection.Current()))
             return Reject<SceneTransactionResult>();
@@ -157,7 +166,7 @@ namespace Horo::Editor {
         auto lease = AcquireEdit(request, *contribution, m_inspectorApprovals);
         if (lease.HasError())
             return Result<SceneTransactionResult>::Failure(lease.ErrorValue());
-        auto snapshot = m_inspectorDocument.Snapshot();
+        auto snapshot = SceneState().inspectorTransactions.Snapshot();
         if (snapshot.HasError())
             return Result<SceneTransactionResult>::Failure(snapshot.ErrorValue());
         auto captured = CaptureInspectorBehavior(snapshot.Value(), request.targets, behavior->descriptor, request.selectionRevision);
@@ -169,7 +178,7 @@ namespace Horo::Editor {
         if (!lease.Value().IsUsable() || !contribution->context.IsUsable() || !SameSelection(request, m_selection.Current()))
             return Reject<SceneTransactionResult>();
         const auto &current = snapshot.Value();
-        return m_inspectorDocument.Execute({current.session, current.revision, current.state, true, {}}, changes.Value());
+        return SceneState().inspectorTransactions.Execute({current.session, current.revision, current.state, true, {}}, changes.Value());
     }
 
     /** @copydoc EditorWorkspaceController::ProcessInspectorContributionCommand */

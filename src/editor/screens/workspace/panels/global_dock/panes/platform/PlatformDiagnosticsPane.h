@@ -25,12 +25,7 @@ namespace Horo::Editor {
         }
 
         /** @copydoc IGlobalDockPane::Attach */
-        void Attach(PanelContext &context) override {
-            diagnostics_ = context.platformDiagnostics;
-            commandFailed_ = false;
-            observedProvider_ = {};
-            observedQueue_ = {};
-        }
+        void Attach(PanelContext &context) override;
 
         /** @copydoc IGlobalDockPane::Detach */
         void Detach() override {

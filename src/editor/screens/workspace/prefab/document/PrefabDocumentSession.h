@@ -1,40 +1,34 @@
 #pragma once
 /** @file PrefabDocumentSession.h @brief Persistent prefab source authority and disposable runtime stage. */
-#include "EditorPlaySceneHost.h"
-#include "Horo/Assets/AssetSourcePublication.h"
-#include "Horo/Editor/DocumentRecoveryService.h"
+#include "editor/screens/workspace/prefab/document/EditorPrefabStage.h"
+#include "Horo/Assets/AssetSourceTypes.h"
+#include "Horo/Editor/DocumentRecoveryRecord.h"
 #include "Horo/Editor/SemanticDocumentHistory.h"
+#include "Horo/Foundation/CancellationToken.h"
+#include "Horo/Foundation/Result.h"
 #include "Horo/Prefab/PrefabSourceResolver.h"
 #include "Horo/Prefab/PrefabValueOverrides.h"
-#include "Horo/Runtime/Scene/RuntimeScene.h"
+#include "PrefabDocumentCommands.h"
+#include "PrefabDocumentPresentation.h"
+#include "editor/screens/workspace/prefab/PrefabReviewState.h"
 
 #include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <thread>
 #include <variant>
 
+namespace Horo {
+    class DurableFileSystem;
+}
+
 namespace Horo::Editor {
-    /** @brief Exact source command admission; preview generations never authorize edits. */
-    struct PrefabDocumentFence final {
-        Assets::AssetId owner;
-        DocumentInstanceId instance;
-        std::uint64_t revision{};
-    };
-
-    /** @brief Semantic name edit of one source-owned local object. */
-    struct RenamePrefabObject final {
-        Prefab::LocalObjectId object;
-        std::string name;
-    };
-
-    /** @brief Semantic local transform edit; derived scene IDs never enter source history. */
-    struct TransformPrefabObject final {
-        Prefab::LocalObjectId object;
-        Math::Transform transform;
-    };
-
-    using PrefabSourceEdit = std::variant<RenamePrefabObject, TransformPrefabObject>;
+    class DocumentRecoveryService;
+    class ProjectMutationCoordinator;
 
     /** @brief Exact matching Scene history state for one cross-document source edit. */
     struct PrefabApplyHistoryGroup final {
@@ -42,32 +36,6 @@ namespace Horo::Editor {
         std::uint64_t sceneOpening{};
         std::uint64_t sceneState{};
         auto operator<=>(const PrefabApplyHistoryGroup &) const noexcept = default;
-    };
-
-    /** @brief Stable source-local member difference between a retained draft and one exact disk revision. */
-    enum class PrefabExternalChange : std::uint8_t {
-        DraftOnly,
-        DiskOnly,
-        Modified
-    };
-
-    /** @brief One local member's compared labels and modified field categories. */
-    struct PrefabExternalMemberDifference final {
-        Prefab::LocalObjectId object;
-        PrefabExternalChange change;
-        std::string draftName;
-        std::string diskName;
-        bool parentChanged{};
-        bool transformChanged{};
-        bool payloadChanged{};
-    };
-
-    /** @brief Immutable comparison captured without publishing either side as authoritative. */
-    struct PrefabExternalComparison final {
-        Assets::AssetSourceIdentity observed;
-        std::vector<PrefabExternalMemberDifference> members;
-        std::optional<Error> diskError; /**< Deleted, malformed or unreadable external source. */
-        bool compositionChanged{};
     };
 
     /** @brief One immutable inspection request, independent of the live workspace and document lifetime. */
@@ -84,25 +52,6 @@ namespace Horo::Editor {
     /** @brief Reads and compares a bounded exact disk source on the existing project I/O lane. */
     [[nodiscard]] Result<std::shared_ptr<const PrefabExternalComparison>> ComparePrefabExternal(const PrefabExternalInspection &request,
                                                                                                 const CancellationToken &cancellation = {});
-
-    /** @brief Immutable source/session projection; dirty/saved/recovery and runtime state are independent. */
-    struct PrefabDocumentSnapshot final {
-        DocumentIdentity identity;
-        PrefabDocumentFence fence;
-        std::shared_ptr<const Prefab::PrefabDocument> source;
-        Prefab::PrefabSourceRevision sourceRevision;
-        Assets::AssetSourceIdentity acceptedSource;
-        Sha256Digest savedState;
-        std::uint64_t recoveryRevision{};
-        std::uint64_t previewRevision{};
-        bool dirty{};
-        bool externalConflict{};
-        bool canUndo{};
-        bool canRedo{};
-        bool stageActive{};
-        std::shared_ptr<const PrefabExternalComparison> externalComparison;
-        bool keepExternalDraft{};
-    };
 
     /** @brief Detached immutable source and exact recovery metadata owned until its I/O attempt settles. */
     struct PrefabRecoveryCheckpoint final {
@@ -246,7 +195,7 @@ namespace Horo::Editor {
          */
         [[nodiscard]] Result<void> ActivateStage(const Assets::AssetRegistrySnapshot &registry,
                                                  const Prefab::PrefabSourceResolverSnapshot &dependencies,
-                                                 Runtime::SceneRuntimeId runtimeId, const EditorPlaySceneFactory &factory = {});
+                                                 Runtime::SceneRuntimeId runtimeId, const EditorPrefabStageFactory &factory = {});
         /** @brief Advances one bounded owner-lane preparation frame without simulation/gameplay callbacks.
          * @return Whether a complete runtime scene is ready, or typed preparation failure.
          */
@@ -256,16 +205,11 @@ namespace Horo::Editor {
 
         /** @brief Reports pending/active resource ownership. @return Whether a stage is owned. */
         [[nodiscard]] bool HasStage() const noexcept {
-            return preview_.scene || preview_.host;
+            return preview_.stage != nullptr;
         }
 
         /** @brief Releases every preview/runtime resource without changing source, history or saved/recovery state. */
         void ReleaseStage() noexcept;
-
-        /** @brief Borrows active runtime for immediate extraction. @return Stage or null. */
-        [[nodiscard]] const Runtime::RuntimeScene *Stage() const noexcept {
-            return preview_.scene.get();
-        }
 
         /** @brief Closes after explicit dirty decision. @param fence Exact admission. @param discardDirty User decision.
          * @return Success or retained live session. */
@@ -323,9 +267,6 @@ namespace Horo::Editor {
         [[nodiscard]] Result<void> Admit(const PrefabDocumentFence &fence) const;
         [[nodiscard]] Result<std::shared_ptr<const Prefab::PrefabDocument>> Apply(const Edit &edit) const;
         [[nodiscard]] Result<void> Replace(const Assets::AssetSourceCapture &capture);
-        /** @brief Installs only a complete definition, retaining the old stage on preparation rejection. */
-        [[nodiscard]] Result<void> InstallStage(Runtime::RuntimeSceneDefinition definition, Runtime::SceneRuntimeId id,
-                                                const EditorPlaySceneFactory &factory);
         std::filesystem::path root_;
         std::filesystem::path path_;
         DocumentIdentity identity_;
@@ -341,10 +282,7 @@ namespace Horo::Editor {
 
         /** @brief Owns one preview incarnation while retaining its successful publication counter across retirement. */
         struct PreviewState final {
-            std::unique_ptr<Runtime::RuntimeScene> scene;
-            std::unique_ptr<EditorPlaySceneHost> host;
-            CancellationSource cancellation;
-            std::uint64_t frame{};
+            std::unique_ptr<EditorPrefabStage> stage;
             std::uint64_t revision{};
             bool published{};
         };

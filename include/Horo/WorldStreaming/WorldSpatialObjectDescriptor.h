@@ -7,7 +7,9 @@
 
 #include "Horo/Assets/AssetId.h"
 #include "Horo/Foundation/Result.h"
-#include "Horo/WorldStreaming/WorldPartitionDescriptor.h"
+#include "Horo/Math/WorldCoordinate64.h"
+#include "Horo/WorldStreaming/WorldPartitionBounds.h"
+#include "Horo/WorldStreaming/WorldStreamingIdentity.h"
 
 #include <compare>
 #include <cstddef>

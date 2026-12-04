@@ -12,6 +12,7 @@
 #include "Horo/Physics/CharacterErrors.h"
 #include "Horo/Prefab/PrefabErrors.h"
 #include "Horo/Prefab/PrefabSpawnService.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "Horo/Runtime/Ui/RuntimeUiClient.h"
 
 #include <algorithm>

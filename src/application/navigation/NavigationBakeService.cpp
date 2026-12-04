@@ -1,4 +1,5 @@
 #include "NavigationBakeInternal.h"
+#include "Horo/Foundation/OperationStore.h"
 
 #include <algorithm>
 #include <limits>

@@ -1,4 +1,5 @@
 #include "Horo/Editor/EditorUiComponents.h"
+#include "Horo/Editor/EditorUiLayout.h"
 #include "RuntimeConsoleRecordList.h"
 #include "RuntimeOverlayPanels.h"
 

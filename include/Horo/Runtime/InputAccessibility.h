@@ -3,6 +3,7 @@
 /** @file InputAccessibility.h
  * @brief Allocation-free digital affordance state consumed by semantic mapping.
  */
+#include "Horo/Foundation/ProcessDataImport.h"
 #include "Horo/Runtime/Input.h"
 
 namespace Horo::Input {
@@ -77,7 +78,7 @@ namespace Horo::Input {
 
     namespace InputAccessibilityErrors {
         /** @brief Hold/repeat policy exceeds deterministic mapping bounds. */
-        extern const ErrorCodeDescriptor InvalidPolicy;
+        extern HORO_ERROR_DESCRIPTOR_IMPORT const ErrorCodeDescriptor InvalidPolicy;
         /** @brief Fixed semantic mapping inventory or setup identity storage cannot admit this request. */
         extern const ErrorCodeDescriptor CapacityExceeded;
         /** @brief A timed semantic binding cannot advance without explicit host sample time. */

@@ -1,16 +1,20 @@
 #include "EditorInspectorControllerSupport.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "Horo/Editor/EditorDataBus.h"
 #include "Horo/Editor/EditorSettingsService.h"
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Editor/Localization/LocalizationService.h"
 #include "Horo/Foundation/DataBus.h"
 #include "editor/modals/extension_pages/EditorPageThemeCapture.h"
+#include "editor/screens/workspace/extensions/InspectorProviderApproval.h"
 #include "editor/screens/workspace/panels/inspector/contributions/InspectorContributionView.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <imgui.h>
 #include <limits>
+#include <memory>
 
 namespace Horo::Editor::Tests {
     namespace {
@@ -72,9 +76,9 @@ namespace Horo::Editor::Tests {
             const auto &model = snapshot ? *snapshot : owner.controller->ViewModel();
             view.Synchronize(model, model.selectedObjects);
             if (model.selectedObjects.size() > 1)
-                view.DrawMulti(model, command, gui.context);
+                view.DrawMulti(command, gui.context);
             else
-                view.Draw(owner.attachment, model, command, gui.context);
+                view.Draw(owner.attachment, command, gui.context);
             const auto minimum = ImGui::GetItemRectMin();
             const auto maximum = ImGui::GetItemRectMax();
             const auto window = ImGui::GetWindowPos();
@@ -82,7 +86,7 @@ namespace Horo::Editor::Tests {
             const Geometry result{{(minimum.x + maximum.x) / 2, (minimum.y + maximum.y) / 2},
                                   {(window.x + ImGui::GetWindowContentRegionMin().x + minimum.x) / 2, (minimum.y + maximum.y) / 2},
                                   {window.x + size.x - 8, window.y + size.y - 8},
-                                  view.CoveredFields(owner.attachment, gui.context).size()};
+                                  view.CoveredFields(owner.attachment).size()};
             ImGui::End();
             ImGui::Render();
             return result;
@@ -472,7 +476,7 @@ namespace Horo::Editor::Tests {
         revoked.value = proposed + 0.1;
         owner.provider.admission->Revoke();
         command.command = EditorWorkspaceViewCommand::UpdateInspectorBehaviorField;
-        command.inspectorEdit = std::move(revoked);
+        command.inspectorEdit = std::make_shared<const InspectorExtensionEdit>(std::move(revoked));
         owner.Process(command);
         CHECK(ScalarValue(owner) == proposed);
         owner.provider.registration->Reset();

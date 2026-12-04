@@ -1,7 +1,13 @@
 #include "InspectorEditSession.h"
 
+#include "Horo/Runtime/Scene/CharacterSceneComponents.h"
+#include "editor/core/project_model/SceneObjectPresentation.h"
+
 #include <charconv>
+#include <cstdint>
+#include <memory>
 #include <string_view>
+#include <utility>
 
 namespace Horo::Editor {
     namespace {
@@ -90,8 +96,8 @@ namespace Horo::Editor {
     }
 
     /** @copydoc InspectorEditSession::ApplyCharacterEdit */
-    EditorWorkspaceViewCommandData InspectorEditSession::ApplyCharacterEdit(const InspectorCharacterEdit &edit, const SceneObject &object,
-                                                                            const bool allowCommands) {
+    InspectorEditAction InspectorEditSession::ApplyCharacterEdit(const InspectorCharacterEdit &edit, const SceneObject &object,
+                                                                 const bool allowCommands) {
         if (m_baselines.size() != 1 || m_draft.object != object.id || !object.components.characterController ||
             !m_draft.characterController)
             return {};
@@ -107,10 +113,7 @@ namespace Horo::Editor {
         if (!allowCommands || !edit.committed || !IsCharacterValid() ||
             *m_draft.characterController == *object.components.characterController)
             return {};
-        EditorWorkspaceViewCommandData command;
-        command.command = EditorWorkspaceViewCommand::UpdateCharacterComponent;
-        command.objectPayload = object.id;
-        command.characterPayload = m_draft.characterController;
-        return command;
+        return InspectorActions::UpdateCharacter{
+            object.id, std::make_shared<const Runtime::CharacterControllerComponent>(*m_draft.characterController)};
     }
 }  // namespace Horo::Editor

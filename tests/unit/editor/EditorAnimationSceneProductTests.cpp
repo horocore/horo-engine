@@ -371,7 +371,14 @@ namespace Horo::Application::EditorAnimationProductTest {
         const auto definition = Take(SceneSource::ConvertSceneSourceToRuntime({fixture.authoring.objects, {}}, {88}, {1}));
         const auto stageFactory = Internal::MakeEditorProjectPrefabStageFactory(fixture.project.jobs, fixture.policy);
         auto stage = Take(stageFactory.create(fixture.project.project.dir.path, Editor::EditorFirstPrefabStage, definition));
-        REQUIRE(stage->AnimationRuntime());
+        REQUIRE(stage);
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{5};
+        while (!stage->View() && std::chrono::steady_clock::now() < deadline) {
+            REQUIRE(stage->Advance().HasValue());
+            std::this_thread::sleep_for(std::chrono::milliseconds{1});
+        }
+        REQUIRE(stage->View().has_value());
+        CHECK(stage->View()->RuntimeId() == Editor::EditorFirstPrefabStage);
         fixture.play.Stop();
         fixture.owner = nullptr;
         fixture.Start();

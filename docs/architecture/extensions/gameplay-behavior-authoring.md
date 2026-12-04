@@ -347,6 +347,12 @@ shape and obey the same lifecycle and access rules. The editor does not need to
 know whether a behavior is implemented by C++, script, or generated code in
 order to attach it to an object.
 
+Consumers that only register or inspect behavior descriptors link
+`HoroEngine::BehaviorRegistry` and include `Horo/Gameplay/BehaviorRegistry.h`
+directly. The header path and registry contract stay the same.
+`HoroEngine::GameplayRuntime` re-exports that target for existing runtime
+consumers.
+
 At runtime, the scene instantiates behavior objects from registered descriptors.
 Behavior instances are scene-scoped unless explicitly documented otherwise and
 follow the same module ownership and hot-reload rules as systems. Native C++,

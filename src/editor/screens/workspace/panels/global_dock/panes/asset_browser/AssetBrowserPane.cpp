@@ -1,11 +1,12 @@
-#include "editor/screens/workspace/panels/global_dock/panes/asset_browser/AssetBrowserPane.h"
+#include "AssetBrowserPane.h"
 
-#include "editor/screens/workspace/panels/global_dock/panes/asset_browser/grid/AssetBrowserGrid.h"
+#include "commands/AssetBrowserDialogs.h"
+#include "grid/AssetBrowserGrid.h"
 
 namespace Horo::Editor {
     /** @copydoc AssetBrowserPane::Attach */
-    void AssetBrowserPane::Attach(IEditorGuiRenderer *guiRenderer) noexcept {
-        m_cardRenderer.Attach(guiRenderer);
+    void AssetBrowserPane::Attach(IEditorUiTextures *textures) noexcept {
+        m_cardRenderer.Attach(textures);
     }
 
     /** @copydoc AssetBrowserPane::Detach */
@@ -15,12 +16,14 @@ namespace Horo::Editor {
 
     /** @copydoc AssetBrowserPane::Reveal */
     void AssetBrowserPane::Reveal(const std::string_view absolutePath) {
-        m_interactionSession.RevealSelection(absolutePath);
+        m_interactionSession.State().browse.RevealSelection(absolutePath);
     }
 
     /** @copydoc AssetBrowserPane::Draw */
-    void AssetBrowserPane::Draw(const ImVec2 &contentOrigin, const float contentWidth, const EditorWorkspaceViewModel &viewModel,
-                                EditorWorkspaceViewCommandData &command, const EditorGuiContext &context) {
-        DrawAssetBrowserGrid(contentOrigin, contentWidth, viewModel, command, context, m_interactionSession, m_cardRenderer);
+    void AssetBrowserPane::Draw(const ImVec2 &contentOrigin, const float contentWidth, const AssetBrowserView &view,
+                                const AssetBrowserDialogsView &dialogs, const AssetBrowserCommandSink &emit,
+                                const EditorGuiContext &context, bool &textInputOwned) {
+        DrawAssetBrowserGrid(contentOrigin, contentWidth, view, emit, context, m_interactionSession, m_cardRenderer);
+        DrawAssetBrowserDialogs(m_interactionSession.State(), dialogs, emit, context, textInputOwned);
     }
 }  // namespace Horo::Editor

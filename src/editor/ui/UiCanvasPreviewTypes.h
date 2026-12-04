@@ -1,0 +1,67 @@
+#pragma once
+
+/** @file UiCanvasPreviewTypes.h
+ * @brief Canvas preview controls and evaluated geometry that can be copied into a presentation.
+ */
+
+#include "Horo/Runtime/Ui/UiCanvasSpace.h"
+#include "Horo/Runtime/Ui/UiLayout.h"
+#include "Horo/Runtime/Ui/UiPresentationProfiles.h"
+
+#include <array>
+#include <cstdint>
+#include <optional>
+#include <vector>
+
+namespace Horo::Editor {
+    enum class UiCanvasPreviewDevice : std::uint8_t {
+        Desktop,
+        Phone,
+        Tablet,
+        Count
+    };
+    enum class UiCanvasLayoutTool : std::uint8_t {
+        Select,
+        Move,
+        Resize,
+        Anchors,
+        Count
+    };
+
+    /** @brief Workspace values only; none enters a source document or undo history. */
+    struct UiCanvasPreviewState final {
+        UiCanvasPreviewDevice device{UiCanvasPreviewDevice::Desktop};
+        bool rotated{};
+        std::uint32_t zoomPercent{100};
+        Runtime::Ui::UiLogicalPoint pan;
+        Runtime::Ui::UiScalar grid{8 * 64};
+        bool snap{true};
+        UiCanvasLayoutTool tool{UiCanvasLayoutTool::Select};
+        std::array<Runtime::Ui::UiScalar, 8> horizontalGuides{};
+        std::array<Runtime::Ui::UiScalar, 8> verticalGuides{};
+        std::uint8_t horizontalGuideCount{};
+        std::uint8_t verticalGuideCount{};
+
+        /** @brief Checks device, tool and bounded viewport controls. @return Whether preview input is valid. */
+        [[nodiscard]] bool IsValid() const noexcept {
+            return device < UiCanvasPreviewDevice::Count && tool < UiCanvasLayoutTool::Count && zoomPercent >= 10 && zoomPercent <= 800 &&
+                   grid > 0 && horizontalGuideCount <= horizontalGuides.size() && verticalGuideCount <= verticalGuides.size();
+        }
+        [[nodiscard]] bool operator==(const UiCanvasPreviewState &) const noexcept = default;
+    };
+
+    /** @brief Evaluated geometry and measurement for one stable authored element. */
+    struct UiCanvasPreviewBox final {
+        Runtime::Ui::UiElementId element;
+        Runtime::Ui::UiLogicalRect bounds;
+        Runtime::Ui::UiLayoutMeasurement measurement;
+    };
+
+    /** @brief Copied actual layout output; a failed refresh discards stale interaction geometry. */
+    struct UiCanvasPreview final {
+        Runtime::Ui::UiCanvasViewportEvidence viewport;
+        Runtime::Ui::UiResolvedScreenCanvas canvas;
+        std::optional<Runtime::Ui::UiPresentationProfileId> profile;
+        std::vector<UiCanvasPreviewBox> boxes;
+    };
+}  // namespace Horo::Editor

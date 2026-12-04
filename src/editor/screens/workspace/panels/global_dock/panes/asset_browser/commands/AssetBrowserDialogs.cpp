@@ -1,14 +1,16 @@
 #include "editor/screens/workspace/panels/global_dock/panes/asset_browser/commands/AssetBrowserDialogs.h"
 
 #include "Horo/AI/DecisionPlanCodec.h"
+#include "Horo/Assets/AssetImportReason.h"
 #include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Editor/EditorUiComponents.h"
+#include "Horo/Editor/EditorUiModal.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/ai/blackboard/BlackboardKeyWidgets.h"
+#include "editor/screens/workspace/ai/decisions/panels/DecisionTaskPalette.h"
+#include "editor/screens/workspace/panels/global_dock/panes/asset_browser/AssetBrowserLabels.h"
 #include "editor/screens/workspace/panels/global_dock/panes/asset_browser/grid/AssetBrowserInteractionSession.h"
-#include "editor/screens/workspace/panels/global_dock/panes/asset_browser/AssetBrowserPane.h"
 
 #include <algorithm>
 #include <array>
@@ -16,6 +18,7 @@
 #include <format>
 #include <span>
 #include <string>
+#include <utility>
 
 namespace Horo::Editor {
     namespace {
@@ -128,9 +131,9 @@ namespace Horo::Editor {
         }
 
         [[nodiscard]] std::string FormatReimportState(const ContentBrowserEntry &entry, const ILocalizationService &localization) {
-            std::string reimportState = AssetBrowserPane::kTextScope.Text(localization, "info.reimport_manual");
+            std::string reimportState = AssetBrowserText.Text(localization, "info.reimport_manual");
             if (entry.sourceChanged) {
-                reimportState = AssetBrowserPane::kTextScope.Text(localization, "info.reimport_source_stale");
+                reimportState = AssetBrowserText.Text(localization, "info.reimport_source_stale");
             }
             if (entry.importerChanged || entry.moduleChanged) {
                 if (entry.sourceChanged) {
@@ -139,7 +142,7 @@ namespace Horo::Editor {
                     reimportState.clear();
                 }
                 const char *key = entry.moduleChanged ? "info.reimport_module_changed" : "info.reimport_importer_changed";
-                reimportState += AssetBrowserPane::kTextScope.Text(localization, key);
+                reimportState += AssetBrowserText.Text(localization, key);
             }
             return reimportState;
         }
@@ -170,7 +173,7 @@ namespace Horo::Editor {
                     if (!lastImport.empty()) {
                         lastImport += ", ";
                     }
-                    lastImport += AssetBrowserPane::kTextScope.Text(localization, key);
+                    lastImport += AssetBrowserText.Text(localization, key);
                 }
             }
             return lastImport;
@@ -183,41 +186,38 @@ namespace Horo::Editor {
                 return;
             }
             const std::string dependencyCount = std::to_string(entry.dependencyCount);
-            DrawInfoRow(AssetBrowserPane::kTextScope.Text(context.localization, "delete.dependencies").c_str(), dependencyCount.c_str(),
-                        context);
+            DrawInfoRow(AssetBrowserText.Text(context.localization, "delete.dependencies").c_str(), dependencyCount.c_str(), context);
             if (entry.dependencyCount > 0) {
                 ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 400.0F);
-                ImGui::TextColored(Theme::Warn(), "%s",
-                                   AssetBrowserPane::kTextScope.Text(context.localization, "delete.dependency_warning").c_str());
+                ImGui::TextColored(Theme::Warn(), "%s", AssetBrowserText.Text(context.localization, "delete.dependency_warning").c_str());
                 ImGui::PopTextWrapPos();
             }
         }
 
         void DrawAssetDetailsRows(const ContentBrowserEntry &entry, const EditorGuiContext &context) {
-            const std::string &none = AssetBrowserPane::kTextScope.Text(context.localization, "info.none");
+            const std::string &none = AssetBrowserText.Text(context.localization, "info.none");
             const std::string size = FormatByteSize(entry.byteSize);
-            DrawInfoRow(AssetBrowserPane::kTextScope.Text(context.localization, "info.type").c_str(),
+            DrawInfoRow(AssetBrowserText.Text(context.localization, "info.type").c_str(),
                         entry.assetType.empty() ? none.c_str() : entry.assetType.c_str(), context);
-            DrawInfoRow(AssetBrowserPane::kTextScope.Text(context.localization, "info.asset_id").c_str(),
+            DrawInfoRow(AssetBrowserText.Text(context.localization, "info.asset_id").c_str(),
                         entry.assetId.empty() ? none.c_str() : entry.assetId.c_str(), context);
-            DrawInfoRow(AssetBrowserPane::kTextScope.Text(context.localization, "info.registration").c_str(),
-                        AssetBrowserPane::kTextScope.Text(context.localization, entry.registered ? "info.registered" : "info.unregistered")
-                            .c_str(),
+            DrawInfoRow(AssetBrowserText.Text(context.localization, "info.registration").c_str(),
+                        AssetBrowserText.Text(context.localization, entry.registered ? "info.registered" : "info.unregistered").c_str(),
                         context);
-            DrawInfoRow(AssetBrowserPane::kTextScope.Text(context.localization, "info.size").c_str(), size.c_str(), context);
+            DrawInfoRow(AssetBrowserText.Text(context.localization, "info.size").c_str(), size.c_str(), context);
             const std::string importer = FormatImporterInfo(entry, none);
-            DrawInfoRow(AssetBrowserPane::kTextScope.Text(context.localization, "info.importer").c_str(), importer.c_str(), context);
+            DrawInfoRow(AssetBrowserText.Text(context.localization, "info.importer").c_str(), importer.c_str(), context);
             const std::string moduleInfo = FormatModuleInfo(entry, none);
-            DrawInfoRow(AssetBrowserPane::kTextScope.Text(context.localization, "info.module").c_str(), moduleInfo.c_str(), context);
-            DrawInfoRow(AssetBrowserPane::kTextScope.Text(context.localization, "info.source").c_str(),
+            DrawInfoRow(AssetBrowserText.Text(context.localization, "info.module").c_str(), moduleInfo.c_str(), context);
+            DrawInfoRow(AssetBrowserText.Text(context.localization, "info.source").c_str(),
                         entry.absoluteImportSourcePath.empty() ? none.c_str() : entry.absoluteImportSourcePath.c_str(), context);
             const std::string reimportState = FormatReimportState(entry, context.localization);
-            DrawInfoRow(AssetBrowserPane::kTextScope.Text(context.localization, "info.reimport_status").c_str(),
+            DrawInfoRow(AssetBrowserText.Text(context.localization, "info.reimport_status").c_str(),
                         entry.canReimport ? reimportState.c_str() : none.c_str(), context);
             const std::string lastImport = FormatLastImportReasons(entry, context.localization);
-            DrawInfoRow(AssetBrowserPane::kTextScope.Text(context.localization, "info.last_import_reason").c_str(),
+            DrawInfoRow(AssetBrowserText.Text(context.localization, "info.last_import_reason").c_str(),
                         lastImport.empty() ? none.c_str() : lastImport.c_str(), context);
-            DrawInfoRow(AssetBrowserPane::kTextScope.Text(context.localization, "info.metadata").c_str(),
+            DrawInfoRow(AssetBrowserText.Text(context.localization, "info.metadata").c_str(),
                         entry.absoluteMetadataPath.empty() ? none.c_str() : entry.absoluteMetadataPath.c_str(), context);
         }
 
@@ -235,15 +235,13 @@ namespace Horo::Editor {
             if (ImGui::BeginPopupModal(popupId, nullptr,
                                        ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar |
                                            ImGuiWindowFlags_NoSavedSettings)) {
-                if (DrawClosableModalHeading(AssetBrowserPane::kTextScope.Text(context.localization, "info.title"), context))
+                if (DrawClosableModalHeading(AssetBrowserText.Text(context.localization, "info.title"), context))
                     ImGui::CloseCurrentPopup();
                 if (state.popupEntry.has_value()) {
                     const auto &entry = *state.popupEntry;
-                    DrawInfoRow(AssetBrowserPane::kTextScope.Text(context.localization, "info.name").c_str(), entry.displayName.c_str(),
-                                context);
+                    DrawInfoRow(AssetBrowserText.Text(context.localization, "info.name").c_str(), entry.displayName.c_str(), context);
                     ImGui::Dummy({0.0F, 2.0F});
-                    DrawInfoRow(AssetBrowserPane::kTextScope.Text(context.localization, "info.path").c_str(), entry.absolutePath.c_str(),
-                                context);
+                    DrawInfoRow(AssetBrowserText.Text(context.localization, "info.path").c_str(), entry.absolutePath.c_str(), context);
                     if (entry.kind == ContentBrowserEntryKind::Asset) {
                         DrawAssetDetailsRows(entry, context);
                     }
@@ -253,7 +251,7 @@ namespace Horo::Editor {
             PopModalStyle();
         }
 
-        void DrawRenamePopup(AssetBrowserInteractionState &state, EditorWorkspaceViewCommandData &command,
+        void DrawRenamePopup(AssetBrowserInteractionState &state, const AssetBrowserCommandSink &emit,
                              const EditorGuiContext &context) {
             constexpr const char *popupId = "##ContentBrowserRename";
             if (state.openRename) {
@@ -268,13 +266,13 @@ namespace Horo::Editor {
             if (ImGui::BeginPopupModal(popupId, nullptr,
                                        ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar |
                                            ImGuiWindowFlags_NoSavedSettings)) {
-                DrawModalHeading(AssetBrowserPane::kTextScope.Text(context.localization, "rename.title"), context);
-                Ui::FieldLabel(AssetBrowserPane::kTextScope.Text(context.localization, "rename.name").c_str(), context.theme.fonts);
+                DrawModalHeading(AssetBrowserText.Text(context.localization, "rename.title"), context);
+                Ui::FieldLabel(AssetBrowserText.Text(context.localization, "rename.name").c_str(), context.theme.fonts);
                 static_cast<void>(Ui::InputTextControl("##ContentBrowserRenameInput", state.renameBuffer.data(), state.renameBuffer.size(),
                                                        context.theme.fonts));
                 ImGui::Dummy({0.0F, 12.0F});
                 if (Ui::Button({
-                        .label = AssetBrowserPane::kTextScope.Text(context.localization, "action.cancel").c_str(),
+                        .label = AssetBrowserText.Text(context.localization, "action.cancel").c_str(),
                         .size = {92.0F, 32.0F},
                         .variant = Ui::ButtonVariant::Secondary,
                         .font = context.theme.fonts.sans,
@@ -283,14 +281,14 @@ namespace Horo::Editor {
                 }
                 ImGui::SameLine();
                 if (Ui::Button({
-                        .label = AssetBrowserPane::kTextScope.Text(context.localization, "action.rename").c_str(),
+                        .label = AssetBrowserText.Text(context.localization, "action.rename").c_str(),
                         .size = {92.0F, 32.0F},
                         .variant = Ui::ButtonVariant::Primary,
                         .enabled = state.renameBuffer[0] != '\0',
                         .font = context.theme.fonts.sans,
                     }) &&
                     state.popupEntry.has_value()) {
-                    command = AssetBrowserInteractionSession::Rename(state.popupEntry->absolutePath, state.renameBuffer.data());
+                    emit(AssetBrowserInteractionSession::Rename(state.popupEntry->absolutePath, state.renameBuffer.data()));
                     ImGui::CloseCurrentPopup();
                 }
                 ImGui::EndPopup();
@@ -298,7 +296,7 @@ namespace Horo::Editor {
             PopModalStyle();
         }
 
-        void DrawDeletePopup(AssetBrowserInteractionState &state, EditorWorkspaceViewCommandData &command,
+        void DrawDeletePopup(AssetBrowserInteractionState &state, const AssetBrowserCommandSink &emit,
                              const EditorGuiContext &context) {
             constexpr const char *popupId = "##ContentBrowserDelete";
             if (state.openDeleteConfirmation) {
@@ -313,9 +311,9 @@ namespace Horo::Editor {
             if (ImGui::BeginPopupModal(popupId, nullptr,
                                        ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar |
                                            ImGuiWindowFlags_NoSavedSettings)) {
-                DrawModalHeading(AssetBrowserPane::kTextScope.Text(context.localization, "delete.title"), context);
+                DrawModalHeading(AssetBrowserText.Text(context.localization, "delete.title"), context);
                 ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 400.0F);
-                ImGui::TextColored(Theme::Muted(), "%s", AssetBrowserPane::kTextScope.Text(context.localization, "delete.message").c_str());
+                ImGui::TextColored(Theme::Muted(), "%s", AssetBrowserText.Text(context.localization, "delete.message").c_str());
                 ImGui::PopTextWrapPos();
                 if (state.popupEntry.has_value()) {
                     DrawDeleteDialogEntryDetails(*state.popupEntry, context);
@@ -323,7 +321,7 @@ namespace Horo::Editor {
 
                 ImGui::Dummy({0.0F, 12.0F});
                 if (Ui::Button({
-                        .label = AssetBrowserPane::kTextScope.Text(context.localization, "action.cancel").c_str(),
+                        .label = AssetBrowserText.Text(context.localization, "action.cancel").c_str(),
                         .size = {92.0F, 32.0F},
                         .variant = Ui::ButtonVariant::Secondary,
                         .font = context.theme.fonts.sans,
@@ -332,13 +330,13 @@ namespace Horo::Editor {
                 }
                 ImGui::SameLine();
                 if (Ui::Button({
-                        .label = AssetBrowserPane::kTextScope.Text(context.localization, "action.delete").c_str(),
+                        .label = AssetBrowserText.Text(context.localization, "action.delete").c_str(),
                         .size = {92.0F, 32.0F},
                         .variant = Ui::ButtonVariant::Primary,
                         .font = context.theme.fonts.sans,
                     }) &&
                     state.popupEntry.has_value()) {
-                    command = AssetBrowserInteractionSession::Delete(state.popupEntry->absolutePath);
+                    emit(AssetBrowserInteractionSession::Delete(state.popupEntry->absolutePath));
                     ImGui::CloseCurrentPopup();
                 }
                 ImGui::EndPopup();
@@ -346,8 +344,8 @@ namespace Horo::Editor {
             PopModalStyle();
         }
 
-        void DrawCreateFolderPopup(AssetBrowserInteractionState &state, const ContentBrowserDirectory &directory,
-                                   EditorWorkspaceViewCommandData &command, const EditorGuiContext &context) {
+        void DrawCreateFolderPopup(AssetBrowserInteractionState &state, const std::string_view directory,
+                                   const AssetBrowserCommandSink &emit, const EditorGuiContext &context) {
             constexpr const char *popupId = "##ContentBrowserCreateFolder";
             if (state.openCreateFolder) {
                 ImGui::OpenPopup(popupId);
@@ -361,13 +359,13 @@ namespace Horo::Editor {
             if (ImGui::BeginPopupModal(popupId, nullptr,
                                        ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar |
                                            ImGuiWindowFlags_NoSavedSettings)) {
-                DrawModalHeading(AssetBrowserPane::kTextScope.Text(context.localization, "create_folder.title"), context);
-                Ui::FieldLabel(AssetBrowserPane::kTextScope.Text(context.localization, "create_folder.name").c_str(), context.theme.fonts);
+                DrawModalHeading(AssetBrowserText.Text(context.localization, "create_folder.title"), context);
+                Ui::FieldLabel(AssetBrowserText.Text(context.localization, "create_folder.name").c_str(), context.theme.fonts);
                 static_cast<void>(Ui::InputTextControl("##ContentBrowserCreateFolderInput", state.createFolderBuffer.data(),
                                                        state.createFolderBuffer.size(), context.theme.fonts));
                 ImGui::Dummy({0.0F, 12.0F});
                 if (Ui::Button({
-                        .label = AssetBrowserPane::kTextScope.Text(context.localization, "action.cancel").c_str(),
+                        .label = AssetBrowserText.Text(context.localization, "action.cancel").c_str(),
                         .size = {92.0F, 32.0F},
                         .variant = Ui::ButtonVariant::Secondary,
                         .font = context.theme.fonts.sans,
@@ -376,13 +374,13 @@ namespace Horo::Editor {
                 }
                 ImGui::SameLine();
                 if (Ui::Button({
-                        .label = AssetBrowserPane::kTextScope.Text(context.localization, "action.create_folder").c_str(),
+                        .label = AssetBrowserText.Text(context.localization, "action.create_folder").c_str(),
                         .size = {112.0F, 32.0F},
                         .variant = Ui::ButtonVariant::Primary,
                         .enabled = state.createFolderBuffer[0] != '\0',
                         .font = context.theme.fonts.sans,
                     })) {
-                    command = AssetBrowserInteractionSession::CreateFolder(directory.absoluteCurrentPath, state.createFolderBuffer.data());
+                    emit(AssetBrowserInteractionSession::CreateFolder(directory, state.createFolderBuffer.data()));
                     ImGui::CloseCurrentPopup();
                 }
                 ImGui::EndPopup();
@@ -407,9 +405,9 @@ namespace Horo::Editor {
         }
 
         /** @brief Picks a clean opened schema for the selected registered asset. Save-time validation still owns publication. */
-        const BlackboardSchemaDocumentSnapshot *FindCreationSchema(const EditorWorkspaceViewModel &model, Assets::AssetId asset) {
+        const BlackboardSchemaDocumentSnapshot *FindCreationSchema(std::span<const BlackboardWorkspaceDocument> documents, Assets::AssetId asset) {
             const BlackboardSchemaDocumentSnapshot *matched{};
-            for (const auto &document : model.blackboardDocuments) {
+            for (const auto &document : documents) {
                 const auto &snapshot = document.snapshot;
                 if (!snapshot.source || snapshot.source->asset != asset || !snapshot.schema || !snapshot.sourceDigest || snapshot.dirty ||
                     snapshot.conflict)
@@ -422,20 +420,19 @@ namespace Horo::Editor {
         }
 
         /** @brief Uses the shared Decision palette and projects its visible selection into the modal submission. */
-        void ChooseDecisionTask(AssetBrowserInteractionState &state, const EditorWorkspaceViewModel &model,
-                                const BlackboardSchemaDocumentSnapshot *schema, const EditorGuiContext &context,
-                                EditorWorkspaceViewCommandData &command) {
+        void ChooseDecisionTask(AssetBrowserInteractionState &state, const AssetBrowserDialogsView &view,
+                                const BlackboardSchemaDocumentSnapshot *schema, const EditorGuiContext &context, bool &textInputOwned) {
             auto &draft = state.createTaskDecision;
-            DrawDecisionPackageTrustRequired(model.decisionPackageActivationTrustRequired, context);
+            DrawDecisionPackageTrustRequired(view.packageTrustRequired, context);
             const DecisionTaskPaletteCatalog catalog{
-                .choices = model.decisionTaskPaletteChoices,
-                .revision = model.availableBehaviorsRevision,
-                .providers = model.decisionProviderMetadata.get(),
+                .choices = view.taskChoices,
+                .revision = view.taskCatalogRevision,
+                .providers = view.providers,
                 .schema = schema ? schema->schema.get() : nullptr,
                 .allowQueryOutput = draft.family == AI::DecisionPlanKind::BehaviorTree,
                 .initialFamily = draft.family,
             };
-            const auto *selected = DrawDecisionTaskPalette(catalog, state.initialTaskPalette, context, command);
+            const auto *selected = DrawDecisionTaskPalette(catalog, state.initialTaskPalette, context, textInputOwned);
             draft.task = selected ? selected->type : AI::DecisionNodeTypeId{};
             draft.provider = selected ? selected->provider : AI::DecisionProviderId{};
             draft.version = selected ? selected->version : 0;
@@ -504,8 +501,8 @@ namespace Horo::Editor {
             score.maximum = state.utilityMaximum;
         }
 
-        void DrawCreateTaskDecisionPopup(AssetBrowserInteractionState &state, const EditorWorkspaceViewModel &model,
-                                         EditorWorkspaceViewCommandData &command, const EditorGuiContext &context) {
+        void DrawCreateTaskDecisionPopup(AssetBrowserInteractionState &state, const AssetBrowserDialogsView &view,
+                                         const AssetBrowserCommandSink &emit, const EditorGuiContext &context, bool &textInputOwned) {
             constexpr const char *popupId = "##ContentBrowserCreateTaskDecision";
             if (state.openCreateTaskDecision) {
                 ImGui::OpenPopup(popupId);
@@ -531,15 +528,15 @@ namespace Horo::Editor {
                 static_cast<void>(Ui::InputTextControl("##NewTaskDecisionName", draft.name,
                                                        AI::BlackboardSchemaAuthoringRow::MaximumLabelBytes + 1, fonts));
                 const bool schemaSelected =
-                    ChooseDecisionSchema(model.decisionSchemaChoices, draft.schema, context, "##NewTaskDecisionSchema");
-                const auto *schema = FindCreationSchema(model, draft.schema);
-                ChooseDecisionTask(state, model, schema, context, command);
+                    ChooseDecisionSchema(view.decisionSchemas, draft.schema, context, "##NewTaskDecisionSchema");
+                const auto *schema = FindCreationSchema(view.blackboards, draft.schema);
+                ChooseDecisionTask(state, view, schema, context, textInputOwned);
                 ChooseUtilityScore(state, schema, context);
-                const bool current = draft.catalogRevision == model.availableBehaviorsRevision;
+                const bool current = draft.catalogRevision == view.taskCatalogRevision;
                 if (!current)
                     Ui::ErrorText(text("workspace.decision_graph.catalog_changed").c_str(), fonts);
                 ImGui::Dummy({0.0F, 12.0F});
-                if (Ui::Button({.label = AssetBrowserPane::kTextScope.Text(context.localization, "action.cancel").c_str(),
+                if (Ui::Button({.label = AssetBrowserText.Text(context.localization, "action.cancel").c_str(),
                                 .variant = Ui::ButtonVariant::Secondary,
                                 .font = fonts.sans}))
                     ImGui::CloseCurrentPopup();
@@ -549,7 +546,7 @@ namespace Horo::Editor {
                                 .enabled = current && schemaSelected && AssetBrowserInteractionSession::CanConfirmTaskDecision(draft),
                                 .font = fonts.sans})) {
                     if (auto confirmed = AssetBrowserInteractionSession::ConfirmTaskDecision(draft)) {
-                        command = std::move(*confirmed);
+                        emit(std::move(*confirmed));
                         ImGui::CloseCurrentPopup();
                     }
                 }
@@ -559,7 +556,7 @@ namespace Horo::Editor {
         }
 
         void DrawCreateStateMachinePopup(AssetBrowserInteractionState &state, std::span<const DecisionSchemaChoice> schemas,
-                                         EditorWorkspaceViewCommandData &command, const EditorGuiContext &context) {
+                                         const AssetBrowserCommandSink &emit, const EditorGuiContext &context) {
             constexpr const char *popupId = "##ContentBrowserCreateStateMachine";
             if (state.openCreateStateMachine) {
                 ImGui::OpenPopup(popupId);
@@ -590,7 +587,7 @@ namespace Horo::Editor {
                 if (Ui::ComboControl("##NewStateMachineOutcome", &outcome, labels.data(), static_cast<int>(labels.size()), fonts))
                     draft.outcome = outcome == 0 ? AI::DecisionStateTerminal::Succeeded : AI::DecisionStateTerminal::Failed;
                 ImGui::Dummy({0.0F, 12.0F});
-                if (Ui::Button({.label = AssetBrowserPane::kTextScope.Text(context.localization, "action.cancel").c_str(),
+                if (Ui::Button({.label = AssetBrowserText.Text(context.localization, "action.cancel").c_str(),
                                 .variant = Ui::ButtonVariant::Secondary,
                                 .font = fonts.sans}))
                     ImGui::CloseCurrentPopup();
@@ -600,7 +597,7 @@ namespace Horo::Editor {
                                 .enabled = schemaSelected && AssetBrowserInteractionSession::CanConfirmStateMachine(draft),
                                 .font = fonts.sans})) {
                     if (auto confirmed = AssetBrowserInteractionSession::ConfirmStateMachine(draft)) {
-                        command = std::move(*confirmed);
+                        emit(std::move(*confirmed));
                         ImGui::CloseCurrentPopup();
                     }
                 }
@@ -609,8 +606,8 @@ namespace Horo::Editor {
             PopModalStyle();
         }
 
-        void DrawCreateBlackboardPopup(AssetBrowserInteractionState &state, EditorWorkspaceViewCommandData &command,
-                                       const EditorGuiContext &context) {
+        void DrawCreateBlackboardPopup(AssetBrowserInteractionState &state, const AssetBrowserCommandSink &emit,
+                                       const EditorGuiContext &context, bool &textInputOwned) {
             constexpr const char *popupId = "##ContentBrowserCreateBlackboard";
             if (state.openCreateBlackboard) {
                 ImGui::OpenPopup(popupId);
@@ -636,11 +633,11 @@ namespace Horo::Editor {
                 };
                 name("##NewBlackboardName", "workspace.blackboard.create_schema_name", draft.request.name);
                 name("##NewBlackboardKey", "workspace.blackboard.create_key_name", draft.request.keyName);
-                DrawBlackboardDraftKey(context, draft.request.key, draft.numericDefault, command);
+                DrawBlackboardKeyFields({context.localization, fonts, textInputOwned}, draft.request.key, draft.numericDefault, true);
                 if (draft.request.key.presence == AI::BlackboardKeyPresence::Required && !draft.request.key.defaultValue)
                     Ui::ErrorText(text("workspace.blackboard.create_required_default").c_str(), fonts);
                 ImGui::Dummy({0.0F, 12.0F});
-                if (Ui::Button({.label = AssetBrowserPane::kTextScope.Text(context.localization, "action.cancel").c_str(),
+                if (Ui::Button({.label = AssetBrowserText.Text(context.localization, "action.cancel").c_str(),
                                 .variant = Ui::ButtonVariant::Secondary,
                                 .font = fonts.sans}))
                     ImGui::CloseCurrentPopup();
@@ -650,7 +647,7 @@ namespace Horo::Editor {
                                 .enabled = AssetBrowserInteractionSession::CanConfirmCreateBlackboard(draft),
                                 .font = fonts.sans})) {
                     if (auto confirmed = AssetBrowserInteractionSession::ConfirmCreateBlackboard(draft)) {
-                        command = std::move(*confirmed);
+                        emit(std::move(*confirmed));
                         ImGui::CloseCurrentPopup();
                     }
                 }
@@ -679,7 +676,7 @@ namespace Horo::Editor {
             ImGui::EndCombo();
         }
 
-        void DrawCreateQueryPopup(AssetBrowserInteractionState &state, EditorWorkspaceViewCommandData &command,
+        void DrawCreateQueryPopup(AssetBrowserInteractionState &state, const AssetBrowserCommandSink &emit,
                                   const EditorGuiContext &context) {
             constexpr const char *popupId = "##ContentBrowserCreateEnvironmentQuery";
             if (state.openCreateQuery) {
@@ -729,7 +726,7 @@ namespace Horo::Editor {
                     }
                 }
                 ImGui::Dummy({0.0F, 12.0F});
-                if (Ui::Button({.label = AssetBrowserPane::kTextScope.Text(context.localization, "action.cancel").c_str(),
+                if (Ui::Button({.label = AssetBrowserText.Text(context.localization, "action.cancel").c_str(),
                                 .variant = Ui::ButtonVariant::Secondary,
                                 .font = fonts.sans}))
                     ImGui::CloseCurrentPopup();
@@ -739,7 +736,7 @@ namespace Horo::Editor {
                                 .enabled = AssetBrowserInteractionSession::CanConfirmCreateQuery(draft),
                                 .font = fonts.sans})) {
                     if (auto confirmed = AssetBrowserInteractionSession::ConfirmCreateQuery(draft)) {
-                        command = std::move(*confirmed);
+                        emit(std::move(*confirmed));
                         ImGui::CloseCurrentPopup();
                     }
                 }
@@ -750,15 +747,15 @@ namespace Horo::Editor {
     }  // namespace
 
     /** @copydoc DrawAssetBrowserDialogs */
-    void DrawAssetBrowserDialogs(AssetBrowserInteractionState &state, const EditorWorkspaceViewModel &model,
-                                 EditorWorkspaceViewCommandData &command, const EditorGuiContext &context) {
+    void DrawAssetBrowserDialogs(AssetBrowserInteractionState &state, const AssetBrowserDialogsView &view,
+                                 const AssetBrowserCommandSink &emit, const EditorGuiContext &context, bool &textInputOwned) {
         DrawInfoPopup(state, context);
-        DrawRenamePopup(state, command, context);
-        DrawDeletePopup(state, command, context);
-        DrawCreateFolderPopup(state, model.contentBrowser, command, context);
-        DrawCreateStateMachinePopup(state, model.decisionSchemaChoices, command, context);
-        DrawCreateTaskDecisionPopup(state, model, command, context);
-        DrawCreateBlackboardPopup(state, command, context);
-        DrawCreateQueryPopup(state, command, context);
+        DrawRenamePopup(state, emit, context);
+        DrawDeletePopup(state, emit, context);
+        DrawCreateFolderPopup(state, view.currentDirectory, emit, context);
+        DrawCreateStateMachinePopup(state, view.decisionSchemas, emit, context);
+        DrawCreateTaskDecisionPopup(state, view, emit, context, textInputOwned);
+        DrawCreateBlackboardPopup(state, emit, context, textInputOwned);
+        DrawCreateQueryPopup(state, emit, context);
     }
 }  // namespace Horo::Editor

@@ -1,6 +1,7 @@
 #include "AISceneRuntimeDetail.h"
 #include "Horo/AI/AIErrors.h"
 #include "Horo/AI/AISceneActivation.h"
+#include "Horo/Runtime/Scene/RuntimeSceneDefinition.h"
 
 #include <algorithm>
 #include <limits>

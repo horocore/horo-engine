@@ -1,5 +1,6 @@
 #include "Horo/Debug/ConsoleProduct.h"
 #include "Horo/Debug/ConsoleTelemetryBindings.h"
+#include "Horo/Foundation/OperationStore.h"
 #include "Horo/Foundation/Telemetry/Telemetry.h"
 
 #include <algorithm>

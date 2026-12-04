@@ -5,8 +5,9 @@
  * @brief Bounded backend-neutral Runtime UI glyph atlas residency and upload contracts.
  */
 
-#include "Horo/Runtime/Ui/UiTextLayout.h"
-#include "Horo/Runtime/Ui/UiTextShaping.h"
+#include "Horo/Runtime/Ui/UiFontFace.h"
+#include "Horo/Runtime/Ui/UiIdentity.h"
+#include "Horo/Runtime/Ui/UiTextScale.h"
 
 #include <array>
 #include <cstddef>

@@ -2,11 +2,13 @@
 #include "../support/AssetImportTestSupport.h"
 #include "Horo/Application/ProjectAssetImportCommitter.h"
 #include "Horo/Assets/AssetImporter.h"
+#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Editor/AssetImportModal.h"
 #include "Horo/Editor/EditorDataBus.h"
 #include "Horo/Editor/EditorModalHost.h"
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Foundation/JobSystem.h"
+#include "Horo/Foundation/OperationStore.h"
 #include "Horo/Foundation/Platform.h"
 #include "Horo/Runtime/Input.h"
 

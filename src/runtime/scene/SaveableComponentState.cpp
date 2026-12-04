@@ -1,5 +1,6 @@
 #include "Horo/Runtime/Scene/SaveableComponentState.h"
 
+#include "Horo/Gameplay/ComponentRegistry.h"
 #include "RuntimeSceneErrors.h"
 
 #include <algorithm>

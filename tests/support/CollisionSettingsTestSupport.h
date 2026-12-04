@@ -1,6 +1,9 @@
 #pragma once
+#include "CollisionPolicyTestSupport.h"
+#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Editor/CollisionProjectSettingsSession.h"
 #include "Horo/Editor/NativeAssetRegistrySource.h"
+#include "Horo/Foundation/Platform.h"
 #include "Horo/Scene/SceneSource.h"
 #include "OwnedTestDirectory.h"
 
@@ -9,29 +12,6 @@
 #include <fstream>
 
 namespace Horo::Tests::CollisionSettings {
-    template <typename Id> Id IdOf(const std::uint8_t value) {
-        std::array<std::uint8_t, 16> bytes{};
-        bytes.back() = value;
-        return Id::FromBytes(bytes);
-    }
-
-    inline Application::ProjectCollisionSettingsInput Input() {
-        const auto layer = IdOf<Physics::CollisionLayerId>(1);
-        const auto profile = IdOf<Physics::CollisionProfileId>(2);
-        const auto spare = IdOf<Physics::CollisionProfileId>(3);
-        const auto channel = IdOf<Physics::PhysicsQueryChannelId>(4);
-        return {.projectId = "collision-project",
-                .schema = {.defaultProfile = profile,
-                           .layers = {{layer}},
-                           .pairs = {{layer, layer, Physics::SimulationPairResponse::Block}},
-                           .queryChannels = {{channel}},
-                           .profiles = {{profile, layer, true, true, true, {{channel, Physics::CollisionQueryResponse::Block}}},
-                                        {spare, layer, true, true, true, {{channel, Physics::CollisionQueryResponse::Overlap}}}}},
-                .layers = {{layer, "World", "Shared layer"}},
-                .profiles = {{profile, "Solid", {}}, {spare, "Sensor", {}}},
-                .channels = {{channel, "Visibility", {}}}};
-    }
-
     inline void Write(const std::filesystem::path &path, const std::string_view source) {
         std::filesystem::create_directories(path.parent_path());
         std::ofstream output(path, std::ios::binary | std::ios::trunc);

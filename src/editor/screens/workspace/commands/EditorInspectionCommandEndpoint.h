@@ -82,6 +82,15 @@ namespace Horo::Editor {
         std::optional<InspectionViewportRegion> viewportRegion;
     };
 
+    /** @brief Authored values from the open document, independent of its runtime projection and save state. */
+    struct SceneSnapshotPage final {
+        static constexpr std::size_t MaximumOffset = 1'000'000;
+        InspectionSceneRevision scene;
+        std::vector<AgentViewportTransform> records;
+        std::optional<std::size_t> nextOffset;
+        bool dirty{};
+    };
+
     /** @brief Authored TRS, local and world matrices, and the authored object's world pivot. */
     struct InspectedTransform {
         AgentViewportTransform local;
@@ -317,6 +326,7 @@ namespace Horo::Editor {
         std::string project;
         std::uint64_t authorizationRevision{};
         std::thread::id owner;
+        std::function<Result<SceneSnapshotPage>(const ObjectInspectionRequest &)> readScene;
         std::function<Result<TransformInspectionPage>(const ObjectInspectionRequest &)> readTransforms;
         std::function<Result<BoundsInspectionPage>(const ObjectInspectionRequest &)> readBounds;
         std::function<Result<ComponentInspectionPage>(const ObjectInspectionRequest &)> readComponents;

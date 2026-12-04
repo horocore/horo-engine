@@ -2,20 +2,20 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import nullcontext
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from enum import Enum
-from pathlib import Path, PurePosixPath, PureWindowsPath
-from typing import Any, Callable, Iterator, Mapping, Sequence
-from urllib.parse import quote, urlencode
+from functools import partial
+from pathlib import Path
+from typing import Any, Callable, Iterable, Iterator, Mapping, Sequence
+from urllib.parse import urlencode
 import argparse
 import asyncio
-import calendar
 import contextlib
 import ctypes
-import datetime
 import errno
 import hashlib
 import http.client
@@ -26,15 +26,14 @@ import re
 import shlex
 import shutil
 import signal
+import stat
 import struct
 import subprocess
 import sys
-import tarfile
 import tempfile
 import textwrap
 import time
 import uuid
-import zipfile
 
 
 # Error
@@ -1043,393 +1042,6 @@ def ci_cache_main(argv: list[str] | None = None) -> None:
     print(f"Compiler: {identities['compiler']}; C compiler: {identities['c-compiler']}; CMake: {identities['cmake']}")
 
 
-# Notes
-
-#!/usr/bin/env python3
-
-
-MAX_SOURCE_BYTES = 262144
-MAX_SNAPSHOT_BYTES = 32768
-MAX_ITEM_BYTES = 2048
-MAX_ITEMS = 64
-CATEGORIES = ("Added", "Changed", "Deprecated", "Removed", "Fixed", "Security")
-HEADER = re.compile(r"^## \[([^\]]+)\](?: [—-] (\d{4}-\d{2}-\d{2}))?$", re.MULTILINE)
-
-
-class NotesError(ValueError):
-    """Actionable release-notes validation failure."""
-
-
-def parse_version_core(core: str, text: str) -> tuple[int, int, int]:
-    components = core.split(".")
-    if len(components) != 3:
-        raise NotesError(f"invalid semantic version '{text}'")
-    for part in components:
-        if not part.isascii() or not part.isdecimal() or (len(part) > 1 and part[0] == "0"):
-            raise NotesError(f"invalid semantic version '{text}'")
-    values = tuple(map(int, components))
-    if any(value > 0xffffffff for value in values):
-        raise NotesError(f"semantic version core overflows 32 bits: '{text}'")
-    return values
-
-
-def validate_identifiers(identifiers: str, numeric_leading_zero: bool, text: str) -> None:
-    for part in identifiers.split("."):
-        if not part or not part.isascii() or not all(char.isalnum() or char == "-" for char in part):
-            raise NotesError(f"invalid semantic version '{text}'")
-        if numeric_leading_zero and part.isdecimal() and len(part) > 1 and part[0] == "0":
-            raise NotesError(f"noncanonical prerelease version '{text}'")
-
-
-def version_parts(text: str) -> tuple:
-    if not text or len(text) > 128:
-        raise NotesError(f"invalid semantic version '{text[:128]}'")
-    core_and_prerelease, separator, build = text.partition("+")
-    core, prerelease_separator, prerelease = core_and_prerelease.partition("-")
-    if (separator and not build) or (prerelease_separator and not prerelease):
-        raise NotesError(f"invalid semantic version '{text}'")
-    values = parse_version_core(core, text)
-    if prerelease_separator:
-        validate_identifiers(prerelease, True, text)
-    if separator:
-        validate_identifiers(build, False, text)
-    return values + (prerelease, build)
-
-
-def unsafe_markdown(item: str) -> bool:
-    return (any(ord(char) < 32 or ord(char) == 127 for char in item)
-            or "<" in item or ">" in item or re.search(r"!\[|\]\((?!https://)", item) is not None
-            or item.count("`") % 2 != 0 or item.count("[") != item.count("]")
-            or item.count("(") != item.count(")"))
-
-
-def validate_item(item: str, version: str) -> str:
-    if not item or len(item.encode("utf-8")) > MAX_ITEM_BYTES:
-        raise NotesError(f"{version}: missing or oversized note item")
-    if unsafe_markdown(item):
-        raise NotesError(f"{version}: unsafe or malformed Markdown item")
-    return item
-
-
-def validate_date(version: str, date: str | None) -> None:
-    try:
-        if not date:
-            raise ValueError()
-        datetime.date.fromisoformat(date)
-    except ValueError as error:
-        raise NotesError(f"{version}: missing or invalid ISO release date") from error
-
-
-def start_category(line: str, version: str, sections: list[dict]) -> dict:
-    category = line[4:]
-    if category not in CATEGORIES or any(part["category"] == category for part in sections):
-        raise NotesError(f"{version}: unknown or repeated category '{category}'")
-    section = {"category": category, "items": []}
-    sections.append(section)
-    return section
-
-
-def parse_sections(version: str, lines: str) -> list[dict]:
-    sections = []
-    current = None
-    count = 0
-    for raw in lines.splitlines():
-        line = raw.strip()
-        if not line:
-            continue
-        if line.startswith("### "):
-            current = start_category(line, version, sections)
-        elif line.startswith("- ") and current is not None:
-            count += 1
-            if count > MAX_ITEMS:
-                raise NotesError(f"{version}: too many note items")
-            current["items"].append(validate_item(line[2:].strip(), version))
-        else:
-            raise NotesError(f"{version}: expected category heading or bullet near '{line[:64]}'")
-    if not sections or any(not part["items"] for part in sections):
-        raise NotesError(f"{version}: every category must have bullets")
-    return sections
-
-
-def parse_entry(version: str, date: str | None, lines: str) -> dict:
-    version_parts(version)
-    validate_date(version, date)
-    return {"version": version, "date": date, "sections": parse_sections(version, lines)}
-
-
-def release_headings(text: str) -> list[re.Match]:
-    for line in text.splitlines():
-        if line.startswith("## ") and HEADER.fullmatch(line) is None:
-            raise NotesError(f"malformed release heading: {line[:80]}")
-    headings = list(HEADER.finditer(text))
-    if not headings:
-        raise NotesError("CHANGELOG.md has no version headings")
-    return headings
-
-
-def parse_changelog(text: str) -> list[dict]:
-    """Parse bounded released entries; Unreleased is never candidate content."""
-    if len(text.encode("utf-8")) > MAX_SOURCE_BYTES:
-        raise NotesError(f"CHANGELOG.md exceeds {MAX_SOURCE_BYTES} bytes")
-    headings = release_headings(text)
-    entries = []
-    seen = set()
-    for index, heading in enumerate(headings):
-        version, date = heading.groups()
-        if version == "Unreleased":
-            if date:
-                raise NotesError("[Unreleased] must not have a date")
-            continue
-        if version in seen:
-            raise NotesError(f"duplicate release notes for {version}")
-        seen.add(version)
-        end = headings[index + 1].start() if index + 1 < len(headings) else len(text)
-        entries.append(parse_entry(version, date, text[heading.end():end]))
-    return entries
-
-
-def select_version(entries: list[dict], version: str) -> dict:
-    version_parts(version)
-    for entry in entries:
-        if entry["version"] == version:
-            return entry
-    raise NotesError(f"missing release notes for exact candidate version {version}")
-
-
-def select_range(entries: list[dict], lower: str, upper: str) -> list[dict]:
-    """Select released notes in (lower, upper], excluding Unreleased."""
-    def precedence(version: str) -> tuple:
-        major, minor, patch, prerelease, _build = version_parts(version)
-        identifiers = tuple((0, int(part)) if part.isdigit() else (1, part)
-                            for part in prerelease.split(".")) if prerelease else ()
-        return major, minor, patch, bool(not prerelease), identifiers
-
-    low, high = precedence(lower), precedence(upper)
-    if low >= high:
-        raise NotesError("release notes range must advance")
-    return [entry for entry in entries if low < precedence(entry["version"]) <= high]
-
-
-def render_markdown(entry: dict) -> str:
-    lines = [f'## [{entry["version"]}] — {entry["date"]}']
-    for section in entry["sections"]:
-        lines += ["", f'### {section["category"]}']
-        lines += [f"- {item}" for item in section["items"]]
-    return "\n".join(lines) + "\n"
-
-
-def snapshot_bytes(snapshot: dict) -> bytes:
-    return (json.dumps(snapshot, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8")
-
-
-def make_snapshot(entry: dict, product: str, locale: str = "en-US") -> dict:
-    if not re.fullmatch(r"[a-z][a-z0-9-]{1,63}", product):
-        raise NotesError("product identity must be a bounded lowercase slug")
-    if not re.fullmatch(r"[a-z]{2}-[A-Z]{2}", locale):
-        raise NotesError("locale must be a language-region tag such as en-US")
-    snapshot = {"schemaVersion": 1, "product": product, "version": entry["version"],
-                "locale": locale, "date": entry["date"], "sections": entry["sections"],
-                "markdown": render_markdown(entry)}
-    if len(snapshot_bytes(snapshot)) > MAX_SNAPSHOT_BYTES:
-        raise NotesError(f'{entry["version"]}: snapshot exceeds {MAX_SNAPSHOT_BYTES} bytes')
-    return snapshot
-
-
-def render_header(snapshot: dict) -> str:
-    """Produce Welcome cards from exactly the frozen candidate snapshot."""
-    items = [item for section in snapshot["sections"] for item in section["items"]][:2]
-    items += [""] * (2 - len(items))
-    title = f'v{snapshot["version"]} — {calendar.month_name[int(snapshot["date"][5:7])]} {snapshot["date"][:4]}'
-    cards = [f'    {{"Release Notes", {json.dumps(title, ensure_ascii=False)}, '
-             f'{json.dumps(item[:120], ensure_ascii=False)}}}' for item in items]
-    return "\n".join((
-        "// Generated from the reviewed release-notes snapshot. Do not edit.",
-        "#pragma once", "", "namespace Horo::Generated {",
-        "struct WhatsNewEntry { const char* tag; const char* title; const char* body; };",
-        "inline constexpr int kWhatsNewCount = 2;",
-        "inline constexpr WhatsNewEntry kWhatsNewEntries[2] = {",
-        ",\n".join(cards), "};", "} // namespace Horo::Generated", ""
-    ))
-
-
-def generated_outputs() -> tuple[Path, Path]:
-    """Keep generated output names fixed beneath the invocation's build directory."""
-    directory = Path.cwd() / "generated"
-    if directory.is_symlink():
-        raise NotesError("generated output directory must not be a symlink")
-    directory.mkdir(exist_ok=True)
-    if not directory.is_dir():
-        raise NotesError("generated output directory is not a directory")
-    snapshot = directory / "ReleaseNotesSnapshot.json"
-    header = directory / "GeneratedBuildInfo.h"
-    if snapshot.is_symlink() or header.is_symlink():
-        raise NotesError("generated output must not be a symlink")
-    return snapshot, header
-
-
-def notes_main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--source", type=Path, required=True)
-    parser.add_argument("--version", required=True)
-    parser.add_argument("--product", required=True)
-    args = parser.parse_args(argv)
-    try:
-        if not args.source.is_file() or args.source.stat().st_size > MAX_SOURCE_BYTES:
-            raise NotesError("CHANGELOG.md is missing or oversized")
-        entry = select_version(parse_changelog(args.source.read_text(encoding="utf-8")), args.version)
-        snapshot = make_snapshot(entry, args.product)
-        snapshot_path, header_path = generated_outputs()
-        for path, content in ((snapshot_path, snapshot_bytes(snapshot)),
-                              (header_path, render_header(snapshot).encode("utf-8"))):
-            # Preserve timestamps so an unchanged configure does not rebuild Welcome.
-            if not path.exists() or path.read_bytes() != content:
-                path.write_bytes(content)
-    except (OSError, UnicodeError, NotesError) as error:
-        print(f"[release-notes] {error}", file=sys.stderr)
-        return 1
-    return 0
-
-
-# Archive
-
-#!/usr/bin/env python3
-
-
-def notes_member(name: str) -> bool:
-    """Accept only a root or single package-directory notes file."""
-    if not name or "\\" in name or name.startswith("/") or PureWindowsPath(name).drive:
-        raise NotesError(f"unsafe package member path: {name}")
-    if any(ord(char) < 32 or ord(char) == 127 for char in name):
-        raise NotesError(f"unsafe package member path: {name}")
-    parts = PurePosixPath(name).parts
-    if any(part in (".", "..") for part in name.split("/")) or any(not part for part in name.split("/")):
-        raise NotesError(f"unsafe package member path: {name}")
-    return parts[-1] == "release-notes.json" and len(parts) in (1, 2)
-
-
-def verify_tar(snapshot: bytes, archive: Path) -> None:
-    # Read-only tar stream: extractfile returns bytes and never materializes member paths.
-    with tarfile.open(archive, "r:gz") as package:
-        members = [member for member in package.getmembers()
-                   if notes_member(member.name.rstrip("/"))]
-        if len(members) != 1 or not members[0].isfile() or members[0].size != len(snapshot):
-            raise NotesError("package must contain exactly one matching release-notes.json")
-        content = package.extractfile(members[0])
-        if content is None or content.read(MAX_SNAPSHOT_BYTES + 1) != snapshot:
-            raise NotesError("packaged release notes differ from the reviewed snapshot")
-
-
-def verify_zip(snapshot: bytes, archive: Path) -> None:
-    with zipfile.ZipFile(archive) as package:
-        members = [member for member in package.infolist()
-                   if notes_member(member.orig_filename.rstrip("/"))]
-        if len(members) != 1 or members[0].is_dir() or members[0].file_size != len(snapshot):
-            raise NotesError("package must contain exactly one matching release-notes.json")
-        with package.open(members[0]) as content:
-            if content.read(MAX_SNAPSHOT_BYTES + 1) != snapshot:
-                raise NotesError("packaged release notes differ from the reviewed snapshot")
-
-
-def verify_archive(snapshot: bytes, archive: Path) -> None:
-    if not snapshot or len(snapshot) > MAX_SNAPSHOT_BYTES:
-        raise NotesError("reviewed notes snapshot is missing or oversized")
-    if archive.name.endswith(".tar.gz"):
-        verify_tar(snapshot, archive)
-    elif archive.suffix == ".zip":
-        verify_zip(snapshot, archive)
-    else:
-        raise NotesError(f"unsupported release archive format: {archive.name}")
-
-
-def archive_main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--snapshot", type=Path, required=True)
-    parser.add_argument("--archive", type=Path, required=True)
-    args = parser.parse_args(argv)
-    try:
-        verify_archive(args.snapshot.read_bytes(), args.archive)
-    except (OSError, ValueError, tarfile.TarError, zipfile.BadZipFile) as error:
-        print(f"[release-notes] {error}", file=sys.stderr)
-        return 1
-    return 0
-
-
-# Release
-
-#!/usr/bin/env python3
-
-
-def verify(snapshot_bytes: bytes, tag: str, cmake_text: str, release_body: str) -> None:
-    if not tag.startswith("v"):
-        raise NotesError("release tag must use v<exact-semver>")
-    version = tag[1:]
-    version_parts(version)
-    declared = [line.removeprefix('set(HORO_ENGINE_VERSION "').removesuffix('")')
-                for line in cmake_text.splitlines()
-                if line.startswith('set(HORO_ENGINE_VERSION "') and line.endswith('")')]
-    if declared != [version]:
-        raise NotesError(f"release tag {tag} does not match HORO_ENGINE_VERSION")
-    if not snapshot_bytes or len(snapshot_bytes) > MAX_SNAPSHOT_BYTES:
-        raise NotesError("reviewed notes snapshot is missing or oversized")
-    try:
-        snapshot = json.loads(snapshot_bytes)
-    except ValueError as error:
-        raise NotesError("reviewed notes snapshot is malformed") from error
-    if not isinstance(snapshot, dict):
-        raise NotesError("reviewed notes snapshot must be an object")
-    if (snapshot.get("schemaVersion") != 1 or snapshot.get("product") != "horo-editor"
-        or snapshot.get("version") != version or snapshot.get("locale") != "en-US"):
-        raise NotesError("reviewed notes snapshot product or exact version differs from release tag")
-    if release_body.replace((chr(13) + chr(10)), "\n") != snapshot.get("markdown", ""):
-        raise NotesError("GitHub Release body must equal the reviewed snapshot Markdown")
-
-
-def release_body(tag: str) -> str:
-    if not tag.startswith("v"):
-        raise NotesError("release tag must use v<exact-semver>")
-    version_parts(tag[1:])
-    repository = os.environ.get("GITHUB_REPOSITORY", "")
-    token = os.environ.get("GH_TOKEN", "")
-    parts = repository.split("/")
-    if (len(parts) != 2 or not all(part not in (".", "..") and all(char.isascii() and
-        (char.isalnum() or char in "._-") for char in part) for part in parts) or not token):
-        raise NotesError("GITHUB_REPOSITORY and GH_TOKEN are required for release verification")
-    path = f"/repos/{repository}/releases/tags/{quote(tag, safe='')}"
-    connection = http.client.HTTPSConnection("api.github.com", timeout=30)
-    try:
-        connection.request("GET", path, headers={"Accept": "application/vnd.github+json",
-                                                 "Authorization": f"Bearer {token}",
-                                                 "User-Agent": "horo-release-notes-verifier"})
-        response = connection.getresponse()
-        if response.status != 200:
-            raise NotesError(f"GitHub Release lookup failed with HTTP {response.status}")
-        body = response.read(131073)
-        if len(body) > 131072:
-            raise NotesError("GitHub Release response exceeds 128 KiB")
-        data = json.loads(body)
-    except (OSError, http.client.HTTPException, ValueError) as error:
-        raise NotesError(f"cannot read GitHub Release for {tag}: {error}") from error
-    finally:
-        connection.close()
-    if not isinstance(data, dict) or not isinstance(data.get("body"), str):
-        raise NotesError(f"GitHub Release for {tag} has no reviewed body")
-    return data["body"]
-
-
-def release_main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--snapshot", type=Path, required=True)
-    parser.add_argument("--cmake", type=Path, default=Path("CMakeLists.txt"))
-    parser.add_argument("--tag", required=True)
-    args = parser.parse_args(argv)
-    try:
-        verify(args.snapshot.read_bytes(), args.tag, args.cmake.read_text(encoding="utf-8"), release_body(args.tag))
-    except (OSError, NotesError) as error:
-        print(f"[release-notes] {error}", file=sys.stderr)
-        return 1
-    return 0
-
-
 # Pr
 
 #!/usr/bin/env python3
@@ -2019,7 +1631,7 @@ SCENE_CASES = frozenset(SCENE_PREFIX + name for name in (
     "Cache pressure after validated worker completion does not discard complete Scene output",
     "Cancellation during completion memoization cannot publish a validated definition",
 )) | frozenset({
-    "HoroSceneDocumentTests::Source layer preparation preserves source revision and history at each injected allocation failure",
+    "HoroEditorPrefabDocumentSessionTests::Source layer preparation preserves source revision and history at each injected allocation failure",
     "HoroFoundationJsonTests::Canonical writer cross-policy conversion unwinds every nested allocation safely",
     "HoroFoundationJsonTests::Canonical DOM bridge preserves exact values and unwinds every conversion allocation safely",
     "HoroFoundationJsonTests::Owned JSON move replacement and nested retirement allocate nothing even with the next allocation armed",
@@ -2570,6 +2182,7 @@ def configure_command(
     compiler_launcher: str | None = None,
     msvc_debug_information_format: str | None = None,
     extra_cmake_args: Sequence[str] | None = None,
+    isolated_profile: str | None = None,
 ) -> list[str]:
     """Build the typed, parameterizable CMake configure command."""
     if render_metal is None:
@@ -2584,29 +2197,35 @@ def configure_command(
         "-G",
         "Ninja",
         f"-DCMAKE_BUILD_TYPE={build_type}",
-        f"-DHORO_BUILD_EDITOR_GUI={'ON' if editor_gui else 'OFF'}",
-        f"-DHORO_BUILD_RENDER_OPENGL={'ON' if render_opengl else 'OFF'}",
-        f"-DHORO_BUILD_RENDER_METAL={'ON' if render_metal else 'OFF'}",
-        f"-DBUILD_TESTING={'ON' if testing else 'OFF'}",
-        f"-DHORO_ENABLE_TELEMETRY={'ON' if telemetry else 'OFF'}",
-        f"-DHORO_ENABLE_IMGUI_UI_TESTS={'ON' if imgui_ui_tests else 'OFF'}",
     ]
+    testing_option = f"-DBUILD_TESTING={'ON' if testing else 'OFF'}"
+    if isolated_profile is None:
+        command.extend([
+            f"-DHORO_BUILD_EDITOR_GUI={'ON' if editor_gui else 'OFF'}",
+            f"-DHORO_BUILD_RENDER_OPENGL={'ON' if render_opengl else 'OFF'}",
+            f"-DHORO_BUILD_RENDER_METAL={'ON' if render_metal else 'OFF'}",
+            testing_option,
+            f"-DHORO_ENABLE_TELEMETRY={'ON' if telemetry else 'OFF'}",
+            f"-DHORO_ENABLE_IMGUI_UI_TESTS={'ON' if imgui_ui_tests else 'OFF'}",
+        ])
     command.extend(_compiler_cache_arguments(compiler_launcher, msvc_debug_information_format))
     if extra_cmake_args:
         command.extend(extra_cmake_args)
+    if isolated_profile is not None:
+        command.extend([testing_option, f"-D{isolated_profile}=ON"])
     return command
 
 
 def build_command(
     build_directory: Path = DEFAULT_BUILD_DIRECTORY,
-    target: str | None = "HoroEditor",
+    target: str | Sequence[str] | None = "HoroEditor",
     parallel: bool = True,
     jobs: int | None = None,
 ) -> list[str]:
-    """Build the project or a specific target incrementally."""
+    """Build the project or selected targets incrementally."""
     command = ["cmake", "--build", str(build_directory)]
     if target:
-        command.extend(["--target", target])
+        command.extend(["--target", *([target] if isinstance(target, str) else target)])
     if parallel:
         command.append("--parallel")
         if jobs is not None:
@@ -2795,9 +2414,10 @@ def _cmake_enabled(value: str) -> bool:
     return normalized not in ("", "0", "OFF", "NO", "FALSE", "N", "IGNORE", "NOTFOUND") and not normalized.endswith("-NOTFOUND")
 
 
-def _configure_and_build(command: Sequence[str], build_directory: Path, target: str | None,
+def _configure_and_build(command: Sequence[str], build_directory: Path, target: str | Sequence[str] | None,
                          compiler_launcher: str | None = None, use_cache: bool = True,
-                         jobs: int = 2, clean: bool = False, console: _RunnerConsole | None = None) -> int:
+                         jobs: int = 2, clean: bool = False, console: _RunnerConsole | None = None,
+                         reuse_configuration: bool = False) -> int:
     """Lease a completed main checkpoint for the complete configure/build lifecycle."""
     try:
         with heavy_build_lock(REPOSITORY_ROOT):
@@ -2813,10 +2433,22 @@ def _configure_and_build(command: Sequence[str], build_directory: Path, target: 
                     arguments.extend(_compiler_cache_arguments(binding.launcher, None))
                     arguments = _cache_configure_arguments(arguments, build_directory, REPOSITORY_ROOT)
                     environment = binding.env
-                code = console.run_step(1, "Configure", arguments, environment) if console else execute_subprocess(arguments, env=environment)
-                if code:
-                    return code
+                cache = _reusable_configure_cache(build_directory, arguments) if reuse_configuration else None
                 build = build_command(build_directory, target, jobs=jobs)
+                if cache is None:
+                    if not console:
+                        print(f"Configuring project in {build_directory}...", flush=True)
+                    code = console.run_step(1, "Configure", arguments, environment) if console else execute_subprocess(arguments, env=environment)
+                    if code:
+                        return code
+                else:
+                    build[0] = cache.get("CMAKE_COMMAND") or build[0]
+                    if console:
+                        console.stage(1, "Reuse configuration")
+                    print(f"Reusing CMake configuration in {build_directory}...", flush=True)
+                if not console:
+                    names = target if isinstance(target, str) else ", ".join(target or ())
+                    print(f"Building {names or 'all targets'}...", flush=True)
                 return console.run_step(2, "Build", build, environment) if console else execute_subprocess(build, env=environment)
     except (CacheError, OSError, ValueError) as error:
         print(f"error: local build setup failed: {error}", file=sys.stderr)
@@ -2825,7 +2457,7 @@ def _configure_and_build(command: Sequence[str], build_directory: Path, target: 
 
 def run_editor(editor_arguments: Sequence[str], build_directory: Path = DEFAULT_BUILD_DIRECTORY,
                theme_file: Path | None = None, live_ui: bool = False) -> int:
-    """Configure, build, and launch HoroEditor without invoking a shell."""
+    """Build and launch HoroEditor, reusing a matching Ninja configuration."""
     if theme_file is not None:
         theme_file = theme_file.resolve()
         if not theme_file.is_file():
@@ -2838,7 +2470,8 @@ def run_editor(editor_arguments: Sequence[str], build_directory: Path = DEFAULT_
 
     build_code = _configure_and_build(
         configure_command(build_directory=build_directory,
-                          extra_cmake_args=[f"-DHORO_EDITOR_LIVE_UI={'ON' if live_ui else 'OFF'}"]), build_directory, "HoroEditor", console=console
+                          extra_cmake_args=[f"-DHORO_EDITOR_LIVE_UI={'ON' if live_ui else 'OFF'}"]),
+        build_directory, "HoroEditor", console=console, reuse_configuration=True,
     )
     if build_code != 0:
         return build_code
@@ -2863,7 +2496,7 @@ def run_editor(editor_arguments: Sequence[str], build_directory: Path = DEFAULT_
 
 
 def run_build(
-    target: str | None = None,
+    target: str | Sequence[str] | None = None,
     build_directory: Path = DEFAULT_BUILD_DIRECTORY,
     build_type: str = "Debug",
     testing: bool = True,
@@ -2875,9 +2508,9 @@ def run_build(
     fetchcontent_base_dir: Path | None = None,
     use_cache: bool = True,
     jobs: int = 2,
+    isolated_profile: str | None = None,
 ) -> int:
     """Configure and build the repository or a specific target."""
-    print(f"Configuring project in {build_directory}...", flush=True)
     cmake_arguments = list(extra_cmake_args or ())
     if fetchcontent_base_dir is not None:
         cmake_arguments.insert(0, f"-DFETCHCONTENT_BASE_DIR={fetchcontent_base_dir.resolve()}")
@@ -2893,9 +2526,15 @@ def run_build(
         compiler_launcher=compiler_launcher,
         msvc_debug_information_format=msvc_debug_information_format,
         extra_cmake_args=cmake_arguments,
+        isolated_profile=isolated_profile,
     )
-    print(f"Building {'target ' + target if target else 'all targets'}...", flush=True)
-    return _configure_and_build(cfg_cmd, build_directory, target, compiler_launcher, use_cache, jobs, clean)
+    reuse_configuration = not any((
+        clean, compiler_launcher, msvc_debug_information_format, cmake_arguments,
+    ))
+    return _configure_and_build(
+        cfg_cmd, build_directory, target, compiler_launcher, use_cache, jobs, clean,
+        reuse_configuration=reuse_configuration,
+    )
 
 
 @dataclass(frozen=True)
@@ -2906,31 +2545,1567 @@ class TestBuildCacheOptions:
     jobs: int = 2
 
 
-def _build_configured_test_targets(build_directory: Path, targets: Sequence[str], jobs: int) -> int:
-    """Build named targets in this checkout's existing CMake test tree."""
+_BUILD_PROFILE_MANIFEST = REPOSITORY_ROOT / "cmake" / "isolated-build-profiles.json"
+_ISOLATED_BUILD_PROFILES = json.loads(_BUILD_PROFILE_MANIFEST.read_text(encoding="utf-8"))
+_MODULE_BUILDS = {profile["name"]: (profile["flag"], profile["target"])
+                  for profile in _ISOLATED_BUILD_PROFILES if "target" in profile}
+_MODULE_IMPACT_OWNERS = {profile["name"]: frozenset((profile["target"], *profile.get("impact_owners", ())))
+                         for profile in _ISOLATED_BUILD_PROFILES if "target" in profile}
+_ISOLATED_BUILD_FLAGS = tuple(profile["flag"] for profile in _ISOLATED_BUILD_PROFILES)
+_NINJA_PUBLIC_HEADER_CHECK = "HORO_NINJA_PUBLIC_HEADER_CHECK_V1"
+_CONFIGURE_BOOLEAN_OPTIONS = {
+    "BUILD_TESTING", "CMAKE_DISABLE_PRECOMPILE_HEADERS", "HORO_BUILD_EDITOR_GUI",
+    "HORO_BUILD_RENDER_OPENGL", "HORO_BUILD_RENDER_METAL", "HORO_ENABLE_TELEMETRY",
+    "HORO_ENABLE_IMGUI_UI_TESTS", "HORO_EDITOR_LIVE_UI", *_ISOLATED_BUILD_FLAGS,
+}
+
+
+def _configured_build_cache(directory: Path) -> dict[str, str]:
+    """Read the relevant cache entries and verify this checkout owns the build."""
+    keys = {"CMAKE_HOME_DIRECTORY", "CMAKE_CACHEFILE_DIR", "CMAKE_GENERATOR", "CMAKE_MAKE_PROGRAM",
+            "CMAKE_COMMAND", "CMAKE_CTEST_COMMAND", "CMAKE_BUILD_TYPE", "CMAKE_SUPPRESS_REGENERATION",
+            "CMAKE_C_COMPILER_LAUNCHER", "CMAKE_CXX_COMPILER_LAUNCHER", "CMAKE_C_FLAGS", "CMAKE_CXX_FLAGS",
+            _NINJA_PUBLIC_HEADER_CHECK, *_CONFIGURE_BOOLEAN_OPTIONS}
+    cache = {}
+    for line in (directory / "CMakeCache.txt").read_text(encoding="utf-8").splitlines():
+        name, _, setting = line.partition(":")
+        if name in keys:
+            cache[name] = setting.partition("=")[2]
+    source = Path(cache.get("CMAKE_HOME_DIRECTORY", ""))
+    recorded_directory = Path(cache.get("CMAKE_CACHEFILE_DIR", ""))
+    if not source.is_absolute() or source.resolve() != REPOSITORY_ROOT.resolve():
+        raise ValueError("CMake cache belongs to a different source checkout")
+    if not recorded_directory.is_absolute() or recorded_directory.resolve() != directory:
+        raise ValueError("CMake cache belongs to a different build directory")
+    return cache
+
+
+def _reusable_configure_cache(directory: Path, configure_arguments: Sequence[str]) -> dict[str, str] | None:
+    """Reuse a complete Ninja graph only when every managed setting still matches."""
+    files = ("CMakeCache.txt", "build.ninja", "CMakeFiles/rules.ninja")
+    if not all((directory / file).is_file() for file in files):
+        return None
+    cache = _configured_build_cache(directory.resolve())
+    if cache.get("CMAKE_GENERATOR") != "Ninja" or _cmake_enabled(cache.get("CMAKE_SUPPRESS_REGENERATION", "")):
+        return None
+    if any(cache.get(tool) and not Path(cache[tool]).is_file() for tool in ("CMAKE_COMMAND", "CMAKE_MAKE_PROGRAM")):
+        return None
+
+    expected = dict(argument[2:].split("=", 1) for argument in configure_arguments if argument.startswith("-D"))
+    expected.update({flag: expected.get(flag, "OFF") for flag in _ISOLATED_BUILD_FLAGS})
+    for name, value in expected.items():
+        actual = cache.get(name, "")
+        matches = _cmake_enabled(actual) == _cmake_enabled(value) if name in _CONFIGURE_BOOLEAN_OPTIONS else actual == value
+        if not matches:
+            return None
+    if _cmake_enabled(expected["BUILD_TESTING"]) and not (directory / "CTestTestfile.cmake").is_file():
+        return None
+    return cache
+
+
+def _module_build_directory(
+    module: str, directory: Path | None, *, clean: bool = False,
+) -> tuple[Path, dict[str, str]]:
+    """Select an isolated profile and prevent repurposing another build tree."""
+    flag, _ = _MODULE_BUILDS[module]
+    directory = (directory or REPOSITORY_ROOT / "build" / "modules" / module).resolve()
+    if directory in (REPOSITORY_ROOT.resolve(), *REPOSITORY_ROOT.resolve().parents):
+        raise ValueError("module builds require an output directory separate from the source checkout")
+    cache = {}
+    if (directory / "CMakeCache.txt").is_file():
+        cache = _configured_build_cache(directory)
+        enabled_flags = {name for name in _ISOLATED_BUILD_FLAGS if _cmake_enabled(cache.get(name, ""))}
+        if enabled_flags != {flag}:
+            raise ValueError(f"{directory} is not configured for {module}; choose a separate -B directory")
+    elif clean and directory.is_dir() and any(directory.iterdir()):
+        raise ValueError(f"cannot clean unconfigured directory {directory}; choose a separate -B directory")
+
+    return directory, cache
+
+
+_CMAKE_OBJECT_OWNER = re.compile(r"(?:^|/)CMakeFiles/([A-Za-z0-9_][A-Za-z0-9_.+-]*)\.dir/")
+_TRANSLATION_UNIT_SUFFIXES = {".c", ".cc", ".cpp", ".cxx", ".m", ".mm"}
+_HEADER_SUFFIXES = {".h", ".hh", ".hpp", ".hxx", ".inl", ".ipp", ".tpp"}
+
+
+def _configured_ninja(cache: Mapping[str, str], *, single_config: bool = False) -> Path:
+    if single_config and cache.get("CMAKE_GENERATOR") != "Ninja":
+        raise ValueError("--source requires a single-config Ninja build directory")
+    ninja = Path(cache.get("CMAKE_MAKE_PROGRAM", ""))
+    if not ninja.is_absolute() or not ninja.is_file():
+        raise ValueError("the configured Ninja executable is missing")
+    return ninja
+
+
+def _ninja_log_tool_arguments(ninja: Path, tool: str, manifest: Path | None) -> list[str]:
+    arguments = [str(ninja)]
+    if manifest:
+        arguments.extend(("-n", "-f", str(manifest)))
+    return [*arguments, "-t", tool]
+
+
+def _ninja_dependency_lines(directory: Path, ninja: Path, targets: Sequence[str] = (),
+                            manifest: Path | None = None) -> Iterator[str]:
+    """Read Ninja's compiler dependency log without buffering the whole checkout."""
+    command = _ninja_log_tool_arguments(ninja, "deps", manifest)
+    batches = _ninja_target_batches(command, targets, portable_limit=True)
+    batch = next(batches, [])
+    # Ninja loads the log for each invocation. Stream it once for large selections.
+    if next(batches, None) is None:
+        command.extend(batch)
+    with subprocess.Popen(command, cwd=directory, stdout=subprocess.PIPE,
+                          encoding="utf-8", errors="replace") as process:
+        assert process.stdout is not None
+        yield from process.stdout
+        if process.wait():
+            raise ValueError("Ninja could not read compiler dependencies. Use --target for this build")
+
+
+def _configured_ninja_targets(directory: Path, ninja: Path) -> set[str]:
+    """Read generated target names, including explicit aliases outside all."""
+    listing = subprocess.run([str(ninja), "-t", "targets", "all"], cwd=directory,
+                             capture_output=True, encoding="utf-8", errors="replace", check=False)
+    if listing.returncode:
+        raise ValueError("Ninja could not read configured targets. Use --target for this build")
+    return {line.partition(": ")[0] for line in listing.stdout.splitlines()}
+
+
+def _recorded_header_outputs(directory: Path, ninja: Path, headers: Mapping[Path, Path],
+                             allowed_outputs: set[str] | None = None) -> set[str]:
+    """Find configured object and PCH outputs with recorded include dependencies."""
+    candidates = allowed_outputs if allowed_outputs is not None else _configured_ninja_targets(directory, ninja)
+    objects = {os.path.normcase(output.replace("\\", "/")): output for output in candidates
+               if output.endswith((".o", ".obj", ".pch", ".gch")) and _CMAKE_OBJECT_OWNER.search(output.replace("\\", "/"))}
+
+    missing = {os.path.normcase(path): supplied for path, supplied in headers.items()}
+    header_paths = set(missing)
+    header_names = {os.path.normcase(path.name) for path in headers}
+    outputs = set()
+    current_output = None
+    dependency_targets = sorted(objects.values()) if allowed_outputs is not None else []
+    for line in _ninja_dependency_lines(directory, ninja, dependency_targets):
+        if not line.startswith("    "):
+            output, marker, status = line.rstrip().partition(": #deps ")
+            current_output = objects.get(os.path.normcase(output.replace("\\", "/"))) if marker and status.endswith("(VALID)") else None
+            continue
+        if current_output is None:
+            continue
+        dependency = line[4:].rstrip("\r\n")
+        if os.path.normcase(os.path.basename(dependency)) not in header_names:
+            continue
+        path = os.path.normcase(os.path.normpath(os.path.join(directory, dependency)))
+        if path in header_paths:
+            outputs.add(current_output)
+            missing.pop(path, None)
+    if missing:
+        paths = ", ".join(map(str, missing.values()))
+        raise ValueError(f"no recorded compiler consumers for {paths}. Build a consumer first or use --target")
+    return outputs
+
+
+def _checked_checkout_source(supplied: Path) -> Path:
+    checkout = REPOSITORY_ROOT.resolve()
+    source = (checkout / supplied).resolve()
+    if not source.is_relative_to(checkout) or not source.is_file():
+        raise ValueError(f"source is not a file in this checkout: {supplied}")
+    return source
+
+
+def _ninja_query_compile_outputs(stdout: str) -> dict[str, set[str]]:
+    outputs: dict[str, set[str]] = {}
+    current = None
+    reading_outputs = False
+    for line in stdout.splitlines():
+        if line and not line[0].isspace():
+            key = os.path.normcase(line.removesuffix(":"))
+            current = outputs.setdefault(key, set())
+            reading_outputs = False
+        elif line == "  outputs:":
+            reading_outputs = current is not None
+        elif reading_outputs and current is not None and line.startswith("    "):
+            output = line.strip().replace("\\", "/")
+            if output.endswith((".o", ".obj")) and _CMAKE_OBJECT_OWNER.search(output):
+                current.add(output)
+    return outputs
+
+
+def _query_ninja_compile_outputs(directory: Path, ninja: Path, sources: Mapping[Path, Path],
+                                 manifest: Path | None = None) -> dict[Path, list[str]]:
+    """Query translation units together, preserving per-source ownership and failing on incomplete batches."""
+    native_sources = {source.as_posix(): supplied for supplied, source in sources.items()}
+    resolved: dict[str, list[str]] = {}
+    command = _ninja_log_tool_arguments(ninja, "query", manifest)
+    for batch in _ninja_target_batches(command, list(native_sources)):
+        result = subprocess.run([*command, *batch], cwd=directory, capture_output=True, encoding="utf-8", errors="replace", check=False)
+        queried = _ninja_query_compile_outputs(result.stdout)
+        for source in batch:
+            outputs = queried.get(os.path.normcase(source))
+            if not outputs:
+                supplied = native_sources[source]
+                raise ValueError(f"no configured CMake compile target for {supplied}. Check the selected build profile or use --target")
+            resolved[source] = sorted(outputs)
+        if result.returncode:
+            raise ValueError(result.stderr.strip() or "Ninja could not query the configured compile targets")
+    return {supplied: resolved[source.as_posix()] for supplied, source in sources.items()}
+
+
+def _configured_source_outputs(directory: Path, ninja: Path, sources: Sequence[Path],
+                               allowed_outputs: set[str] | None = None) -> list[str]:
+    """Resolve object outputs directly from source queries and recorded header consumers."""
+    outputs = set()
+    headers = {}
+    units = {}
+    for supplied in dict.fromkeys(sources):
+        source = _checked_checkout_source(supplied)
+        suffix = source.suffix.lower()
+        if suffix in _HEADER_SUFFIXES:
+            headers[source] = supplied
+            continue
+        if suffix not in _TRANSLATION_UNIT_SUFFIXES:
+            raise ValueError(f"expected a C, C++ or Objective-C file: {supplied}. Use --target for configuration files")
+        units[supplied] = source
+    allowed_keys = None if allowed_outputs is None else {os.path.normcase(output) for output in allowed_outputs}
+    for supplied, source_outputs in _query_ninja_compile_outputs(directory, ninja, units).items():
+        if allowed_keys is not None:
+            source_outputs = [output for output in source_outputs if os.path.normcase(output) in allowed_keys]
+            if not source_outputs:
+                raise ValueError(f"no compile outputs inside the selected target for {supplied}")
+        outputs.update(source_outputs)
+    if headers:
+        outputs.update(_recorded_header_outputs(directory, ninja, headers, allowed_outputs))
+    return sorted(outputs)
+
+
+def _source_output_targets(outputs: Sequence[str]) -> list[str]:
+    """Return the CMake targets owning known Ninja compile outputs."""
+    return sorted({match.group(1) for output in outputs if (match := _CMAKE_OBJECT_OWNER.search(output.replace("\\", "/")))})
+
+
+def _invoke_configured_build(directory: Path, cache: Mapping[str, str], targets: Sequence[str], jobs: int) -> int:
+    command = build_command(directory, None, jobs=jobs)
+    command[0] = cache.get("CMAKE_COMMAND") or command[0]
+    return execute_subprocess([*command, "--target", *targets])
+
+
+def _ninja_target_batches(command: Sequence[str], targets: Sequence[str], *,
+                          portable_limit: bool = False) -> Iterator[list[str]]:
+    if not targets:
+        return
+    if os.name != "nt" and not portable_limit:
+        yield list(targets)
+        return
+
+    def argument_units(arguments: Sequence[str]) -> int:
+        if os.name == "nt":
+            return len(subprocess.list2cmdline(arguments).encode("utf-16-le")) // 2
+        return sum(len(os.fsencode(argument)) + 9 for argument in arguments)
+
+    # Stay below CreateProcess's limit and keep optional POSIX queries bounded.
+    limit = 30_000
+    prefix_length = argument_units(command)
+    batch: list[str] = []
+    length = prefix_length
+    for target in targets:
+        argument_length = argument_units([target]) + 1
+        if batch and length + argument_length > limit:
+            yield batch
+            batch = []
+            length = prefix_length
+        batch.append(target)
+        length += argument_length
+    yield batch
+
+
+def _compile_ninja_outputs(directory: Path, ninja: Path, outputs: Sequence[str], jobs: int) -> int:
+    print(f"Building {len(outputs)} compile outputs", flush=True)
+    command = [str(ninja), "-j", str(jobs), "--"]
+    for batch in _ninja_target_batches(command, outputs):
+        if status := execute_subprocess([*command, *batch], cwd=directory):
+            return status
+    return 0
+
+
+def _build_configured_targets(build_directory: Path, targets: Sequence[str], jobs: int, *, testing: bool = False,
+                              sources: Sequence[Path] = (), compile_only: bool = False,
+                              within_target: str | None = None) -> tuple[int, str]:
+    """Build named targets and return the status and matching CTest executable."""
     try:
         with heavy_build_lock(REPOSITORY_ROOT):
             directory = build_directory.resolve()
-            if not (directory / "CTestTestfile.cmake").is_file():
+            if testing and not (directory / "CTestTestfile.cmake").is_file():
                 raise ValueError("target testing requires a configured CTest directory")
-            cache = {}
-            for line in (directory / "CMakeCache.txt").read_text(encoding="utf-8").splitlines():
-                name, _, setting = line.partition(":")
-                if name in {"CMAKE_HOME_DIRECTORY", "CMAKE_CACHEFILE_DIR", "BUILD_TESTING"}:
-                    cache[name] = setting.partition("=")[2]
-            source = Path(cache.get("CMAKE_HOME_DIRECTORY", ""))
-            recorded_directory = Path(cache.get("CMAKE_CACHEFILE_DIR", ""))
-            if not source.is_absolute() or source.resolve() != REPOSITORY_ROOT.resolve():
-                raise ValueError("CMake cache belongs to a different source checkout")
-            if not recorded_directory.is_absolute() or recorded_directory.resolve() != directory:
-                raise ValueError("CMake cache belongs to a different build directory")
-            if not _cmake_enabled(cache.get("BUILD_TESTING", "")):
+            cache = _configured_build_cache(directory)
+            if testing and not _cmake_enabled(cache.get("BUILD_TESTING", "")):
                 raise ValueError("CMake cache has BUILD_TESTING disabled")
-            command = build_command(directory, None, jobs=jobs)
-            return execute_subprocess([*command, "--target", *targets])
+            ctest = cache.get("CMAKE_CTEST_COMMAND") or "ctest"
+            if sources:
+                ninja = _configured_ninja(cache, single_config=True)
+                if within_target and _cmake_enabled(cache.get("CMAKE_SUPPRESS_REGENERATION", "")):
+                    raise ValueError("automatic CMake regeneration is disabled for this build")
+                # Resolve ownership after Ninja refreshes changed CMake inputs.
+                status = execute_subprocess([str(ninja), "build.ninja"], cwd=directory)
+                if status:
+                    return status, ctest
+                allowed_outputs = _configured_target_compile_outputs(directory, ninja, within_target) if within_target else None
+                outputs = _configured_source_outputs(directory, ninja, sources, allowed_outputs)
+                if compile_only:
+                    return _compile_ninja_outputs(directory, ninja, outputs, jobs), ctest
+                targets = _source_output_targets(outputs)
+                print(f"Building source targets: {', '.join(targets)}", flush=True)
+            return _invoke_configured_build(directory, cache, targets, jobs), ctest
     except (CacheError, OSError, ValueError) as error:
-        print(f"error: cannot build test targets in {build_directory}: {error}", file=sys.stderr)
+        kind = "test targets" if testing else "targets"
+        print(f"error: cannot build {kind} in {build_directory}: {error}", file=sys.stderr)
+        return 2, "ctest"
+
+
+def _ninja_object_paths(graph: str, *, include_pch: bool = False) -> set[str]:
+    suffixes = "o|obj|pch|gch" if include_pch else "o|obj"
+    node = re.compile(rf'^\s*"[^"]+"\s+\[label="([^"]+\.(?:{suffixes}))"\]$', re.MULTILINE)
+    return {path for match in node.finditer(graph) if _CMAKE_OBJECT_OWNER.search(path := match.group(1).replace("\\", "/"))}
+
+
+def _configured_target_compile_outputs(directory: Path, ninja: Path, target: str) -> set[str]:
+    result = subprocess.run([str(ninja), "-t", "graph", target], cwd=directory, capture_output=True,
+                            encoding="utf-8", errors="replace", check=False)
+    if result.returncode:
+        raise ValueError(result.stderr.strip() or f"Ninja could not read target {target}")
+    outputs = _ninja_object_paths(result.stdout, include_pch=True)
+    if not outputs:
+        raise ValueError(f"target {target} has no recognized CMake compile outputs")
+    return outputs
+
+
+def _ninja_object_counts(outputs: set[str]) -> Counter[str]:
+    """Count distinct selected CMake object outputs by their owner."""
+    return Counter(match.group(1) for path in outputs if (match := _CMAKE_OBJECT_OWNER.search(path)))
+
+
+def _ninja_compile_times(build_directory: Path, outputs: set[str]) -> dict[str, int]:
+    """Return Ninja's latest recorded elapsed milliseconds for selected objects."""
+    selected = {os.path.normcase(output): output for output in outputs}
+    elapsed: dict[str, int] = {}
+    with (build_directory / ".ninja_log").open(encoding="utf-8", errors="replace") as log:
+        if log.readline().strip() not in {"# ninja log v5", "# ninja log v6", "# ninja log v7"}:
+            raise ValueError("unrecognized Ninja build log format")
+        for line in log:
+            if not line.endswith("\n"):
+                break
+            fields = line.rstrip("\n").split("\t")
+            if len(fields) != 5:
+                continue
+            start, end, _, path, _ = fields
+            output = selected.get(os.path.normcase(path.replace("\\", "/")))
+            if output is not None and start.isdecimal() and end.isdecimal():
+                duration = int(end) - int(start)
+                if duration >= 0:
+                    elapsed[output] = duration
+    return elapsed
+
+
+def _print_compile_timings(directory: Path, outputs: set[str], scope: str) -> None:
+    elapsed = _ninja_compile_times(directory, outputs)
+    by_owner: Counter[str] = Counter()
+    counts: Counter[str] = Counter()
+    for path, duration in elapsed.items():
+        if owner := _CMAKE_OBJECT_OWNER.search(path):
+            by_owner[owner.group(1)] += duration
+            counts[owner.group(1)] += 1
+    print(f"Recorded compiler job time for {len(elapsed)}/{len(outputs)} objects in {scope}")
+    print("      time  objects  target")
+    for name, duration in sorted(by_owner.items(), key=lambda item: (-item[1], item[0])):
+        print(f"{duration / 1000:>10.3f} s  {counts[name]:>6}  {name}")
+
+
+def _print_header_fanout(directory: Path, ninja: Path, outputs: set[str], scope: str) -> None:
+    """Rank checkout headers by distinct recorded CMake object consumers."""
+    remaining = {os.path.normcase(output) for output in outputs}
+    checkout = REPOSITORY_ROOT.resolve()
+    header_paths: dict[str, Path | None] = {}
+    consumers: Counter[Path] = Counter()
+    current: set[Path] | None = None
+
+    for line in _ninja_dependency_lines(directory, ninja):
+        if not line.startswith("    "):
+            if current is not None:
+                consumers.update(current)
+            output, marker, status = line.rstrip().partition(": #deps ")
+            key = os.path.normcase(output.replace("\\", "/"))
+            current = None
+            if marker and status.endswith("(VALID)") and key in remaining:
+                remaining.remove(key)
+                current = set()
+            continue
+        if current is None:
+            continue
+        dependency = line[4:].rstrip("\r\n")
+        if dependency not in header_paths:
+            path = Path(os.path.normpath(directory / dependency))
+            relative = path.relative_to(checkout) if path.is_relative_to(checkout) else None
+            is_checkout_header = (relative is not None and relative.suffix.lower() in _HEADER_SUFFIXES
+                                  and relative.parts[0] in {"include", "src", "apps", "tests"})
+            header_paths[dependency] = relative if is_checkout_header else None
+        if header := header_paths[dependency]:
+            current.add(header)
+    if current is not None:
+        consumers.update(current)
+
+    print(f"Recorded header dependencies for {len(outputs) - len(remaining)}/{len(outputs)} objects in {scope}")
+    print(" objects  checkout header")
+    for header, count in sorted(consumers.items(), key=lambda item: (-item[1], item[0].as_posix()))[:20]:
+        print(f"{count:>8}  {header.as_posix()}")
+
+
+def run_build_graph(build_directory: Path, targets: Sequence[str], *, dot: bool = False, timings: bool = False,
+                    header_fanout: bool = False, sources: Sequence[Path] = (), direct: bool = False) -> int:
+    """Inspect the configured Ninja target graph without configuring or compiling."""
+    try:
+        directory = build_directory.resolve()
+        if direct and dot:
+            raise ValueError("graph --direct cannot be combined with --dot")
+        cache = _configured_build_cache(directory)
+        if cache.get("CMAKE_GENERATOR") not in {"Ninja", "Ninja Multi-Config"}:
+            raise ValueError("graph requires a Ninja build directory")
+        ninja = _configured_ninja(cache, single_config=bool(sources))
+        if sources:
+            targets = _source_output_targets(_configured_source_outputs(directory, ninja, sources))
+        result = subprocess.run([str(ninja), "-t", "graph", *targets], cwd=directory,
+                                capture_output=True, encoding="utf-8", errors="replace", check=False)
+        if result.returncode:
+            print(result.stderr, file=sys.stderr, end="")
+            return result.returncode
+        if dot:
+            print(result.stdout, end="")
+            return 0
+        outputs = _ninja_object_paths(result.stdout)
+        scope = ", ".join(targets)
+        if direct:
+            owners = set(targets)
+            outputs = {path for path in outputs if (match := _CMAKE_OBJECT_OWNER.search(path)) and match.group(1) in owners}
+            scope += " (direct targets only)"
+        if timings:
+            _print_compile_timings(directory, outputs, scope)
+        elif header_fanout:
+            _print_header_fanout(directory, ninja, outputs, scope)
+        else:
+            counts = _ninja_object_counts(outputs)
+            print(f"{counts.total()} CMake object outputs in {scope}")
+            for name, count in sorted(counts.items(), key=lambda item: (-item[1], item[0])):
+                print(f"{count:>6}  {name}")
+        return 0
+    except (OSError, ValueError) as error:
+        print(f"error: cannot inspect the build graph in {build_directory}: {error}", file=sys.stderr)
         return 2
+
+
+_NINJA_IMPACT_NODE = re.compile(r'^"([^"]+)" \[label="([^"]+)"(, shape=ellipse)?\]$')
+_NINJA_IMPACT_EDGE = re.compile(r'^"([^"]+)" -> "([^"]+)"(?: \[(?:label=" ([^"]+)"|.*)\])?$')
+_NINJA_GRAPH_LAYOUT = {'digraph ninja {', 'rankdir="LR"', 'node [fontsize=10, shape=box, height=0.25]',
+                       'edge [fontsize=10]', '}'}
+_NINJA_IMPACT_LINK_RULE = re.compile(r"(?:C|CXX|OBJC|OBJCXX)_(EXECUTABLE|SHARED_LIBRARY|MODULE_LIBRARY)_LINKER__(.+)")
+_IMPACT_GRAPH_FILES = ("CMakeCache.txt", "build.ninja", "CMakeFiles/rules.ninja")
+_FORWARDED_HEADER_INVENTORY = "target-includes/forwarded-headers.txt"
+_NINJA_LOG_FILES = (".ninja_deps", ".ninja_log")
+
+
+def _impact_file_signature(path: Path) -> tuple[int, int, int, int, int] | None:
+    try:
+        info = path.stat()
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError(f"configured graph snapshot input is not a regular file: {path}")
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+@dataclass
+class _ImpactSnapshot:
+    signatures: dict[Path, tuple[int, int, int, int, int] | None] = field(default_factory=dict)
+
+    def watch(self, directory: Path, files: Sequence[str] = (*_IMPACT_GRAPH_FILES, _FORWARDED_HEADER_INVENTORY)) -> None:
+        for name in files:
+            path = directory / name
+            if path not in self.signatures:
+                self.signatures[path] = _impact_file_signature(path)
+
+    def require_graph(self, directory: Path) -> None:
+        self.watch(directory)
+        if not all(self.signatures[directory / name] is not None for name in _IMPACT_GRAPH_FILES):
+            raise ValueError(f"no configured Ninja graph snapshot in {directory}. Retry after the active build")
+
+    def verify(self) -> None:
+        for path, signature in self.signatures.items():
+            if _impact_file_signature(path) != signature:
+                raise ValueError(f"{path} changed while reading the configured graph snapshot. Retry after the active build")
+
+
+@contextlib.contextmanager
+def _impact_lease(*, executing: bool) -> Iterator[_ImpactSnapshot | None]:
+    with contextlib.ExitStack() as stack:
+        try:
+            stack.enter_context(heavy_build_lock(REPOSITORY_ROOT, blocking=executing))
+        except BlockingIOError:
+            if executing:
+                raise
+            print("Build lease is busy. Reading a configured graph snapshot.", file=sys.stderr)
+            yield _ImpactSnapshot()
+        else:
+            yield None
+
+
+@contextlib.contextmanager
+def _impact_snapshot_manifest(directory: Path, *, include_logs: bool) -> Iterator[Path]:
+    # Ninja can repair even a log read by `-t query` or `-t deps`. Redirect
+    # those tools to private files while keeping the real cwd for path lookup.
+    with tempfile.TemporaryDirectory(prefix="horo-impact-snapshot-") as temporary:
+        scratch = Path(temporary).resolve()
+        manifest = scratch / "snapshot.ninja"
+        builddir = scratch.as_posix().replace("$", "$$")
+        if "\n" in builddir or "\r" in builddir:
+            raise ValueError("Ninja cannot use this temporary directory for the configured graph snapshot")
+        manifest.write_text(f"include build.ninja\nbuilddir = {builddir}\n", encoding="utf-8")
+        if include_logs:
+            for name in _NINJA_LOG_FILES:
+                try:
+                    shutil.copyfile(directory / name, scratch / name)
+                except FileNotFoundError:
+                    pass
+        logs = [_impact_file_signature(scratch / name) for name in _NINJA_LOG_FILES]
+        yield manifest
+        if [_impact_file_signature(scratch / name) for name in _NINJA_LOG_FILES] != logs:
+            raise ValueError("Ninja changed the private logs while reading compiler records. Retry after the active build")
+
+
+def _parse_ninja_impact_graph(graph: str, *, strict: bool = False) -> tuple[dict[str, str], dict[str, str], dict[str, list[str]]]:
+    paths: dict[str, str] = {}
+    rules = {}
+    dependents: dict[str, list[str]] = {}
+    for line in graph.splitlines():
+        if match := _NINJA_IMPACT_NODE.fullmatch(line):
+            node, label, is_rule = match.groups()
+            if is_rule:
+                rules[node] = label
+            else:
+                paths[node] = label.replace("\\", "/")
+        elif match := _NINJA_IMPACT_EDGE.fullmatch(line):
+            dependency, consumer, compact_rule = match.groups()
+            dependents.setdefault(dependency, []).append(consumer)
+            if compact_rule:
+                rules[consumer] = compact_rule
+        elif strict and line not in _NINJA_GRAPH_LAYOUT:
+            raise ValueError("unrecognized Ninja graph entry")
+
+    return paths, rules, dependents
+
+
+def _ninja_impact_prerequisites(dependents: Mapping[str, Sequence[str]]) -> dict[str, list[str]]:
+    prerequisites: dict[str, list[str]] = {}
+    for dependency, consumers in dependents.items():
+        for consumer in consumers:
+            prerequisites.setdefault(consumer, []).append(dependency)
+    return prerequisites
+
+
+def _impact_graph_consumers(graph: str, outputs: Sequence[str],
+                            configuration: str) -> tuple[list[str], list[str], list[str]]:
+    """Walk Ninja's reverse graph from exact objects to executable and loadable linker rules."""
+    paths, rules, dependents = _parse_ninja_impact_graph(graph)
+    labels = {path: node for node, path in paths.items()}
+    if not labels or not rules:
+        raise ValueError("Ninja did not return a recognizable default build graph")
+    pending = []
+    for output in outputs:
+        node = labels.get(output.replace("\\", "/"))
+        if node is None:
+            raise ValueError(f"compile output is outside the default build graph: {output}")
+        pending.append(node)
+
+    visited = set()
+    executables: set[str] = set()
+    loadable_libraries: set[str] = set()
+    executable_artifacts: set[str] = set()
+    suffix = f"_{configuration}"
+    while pending:
+        node = pending.pop()
+        if node in visited:
+            continue
+        visited.add(node)
+        rule = rules.get(node, "")
+        if match := _NINJA_IMPACT_LINK_RULE.fullmatch(rule):
+            kind, target = match.groups()
+            if not target.endswith(suffix):
+                raise ValueError(f"unrecognized configured link rule: {rule}")
+            name = target.removesuffix(suffix)
+            if kind == "EXECUTABLE":
+                executables.add(name)
+                # Compact rules label a direct edge. Other rules own one or more output nodes.
+                artifacts = (node,) if node in paths else dependents.get(node, ())
+                executable_artifacts.update(paths[artifact] for artifact in artifacts if artifact in paths)
+            else:
+                loadable_libraries.add(name)
+        pending.extend(dependents.get(node, ()))
+    return sorted(executables), sorted(loadable_libraries), sorted(executable_artifacts)
+
+
+def _impact_git_paths(base: str | None) -> list[Path]:
+    """Select a PR diff or only local edits, including both sides of moves."""
+    def git(*args: str) -> bytes:
+        return subprocess.check_output(["git", *args], cwd=REPOSITORY_ROOT)
+
+    if base is None:
+        # With rename detection disabled, every record is one status and one path.
+        records = git("--no-optional-locks", "status", "--porcelain=v1", "--untracked-files=all", "-z", "--no-renames").split(b"\0")
+        if records.pop() or any(len(record) < 4 or record[2:3] != b" " for record in records):
+            raise ValueError("Git returned an invalid worktree status record")
+        names = (record[3:] for record in records)
+    else:
+        base_oid = git("rev-parse", "--verify", "--end-of-options", f"{base}^{{commit}}").decode("ascii").strip()
+        diff = ("diff", "--name-only", "-z", "--no-renames")
+        changes = (git(*diff, f"{base_oid}...HEAD", "--"), git(*diff, "HEAD", "--"),
+                   git("ls-files", "--others", "--exclude-standard", "-z"))
+        names = (name for chunk in changes for name in chunk.split(b"\0") if name)
+    return sorted({Path(os.fsdecode(name)) for name in names})
+
+
+def _impact_documentation(paths: Sequence[Path]) -> set[Path]:
+    return {path for path in paths if path.parts[:2] in {("docs", "architecture"), ("docs", "adr")}
+            and path.suffix.lower() == ".md"}
+
+
+@dataclass
+class BuildImpactPlan:
+    files: list[str]
+    within_targets: tuple[str, ...] = ()
+    owners: dict[str, list[str]] = field(default_factory=dict)
+    compile_outputs: list[str] = field(default_factory=list)
+    executable_consumers: list[str] = field(default_factory=list)
+    loadable_library_consumers: list[str] = field(default_factory=list)
+    executable_artifacts: list[str] = field(default_factory=list)
+    build_targets: list[str] = field(default_factory=list)
+    reasons: list[str] = field(default_factory=list)
+    documentation: list[str] = field(default_factory=list)
+    fallback_compile_outputs: list[str] | None = None
+
+    def report(self) -> dict[str, Any]:
+        scope = "full-profile" if self.reasons else "focused"
+        details = asdict(self)
+        details.pop("within_targets")
+        if self.fallback_compile_outputs is None:
+            details.pop("fallback_compile_outputs")
+        report = {"scope": scope, "within_target": self.within_targets[0] if len(self.within_targets) == 1 else None, **details}
+        if len(self.within_targets) > 1:
+            report["within_targets"] = list(self.within_targets)
+        return report
+
+
+class _UnverifiedCompilerCoverage(ValueError):
+    """Retains a conservative object selection when the exact scope is unknown."""
+
+    def __init__(self, reason: str, compile_outputs: Iterable[str]) -> None:
+        super().__init__(reason)
+        self.compile_outputs = sorted(compile_outputs)
+
+
+def _impact_compile_inputs(graph: str) -> tuple[dict[str, list[str]], list[str]]:
+    """Find primary compiler inputs and CMake PCH side outputs in the selected graph."""
+    paths, rules, dependents = _parse_ninja_impact_graph(graph)
+    prerequisites = _ninja_impact_prerequisites(dependents)
+
+    inputs = {}
+    pch_side_outputs = []
+    suffixes = _TRANSLATION_UNIT_SUFFIXES | _HEADER_SUFFIXES
+    for node, path in paths.items():
+        if not path.endswith((".o", ".obj", ".pch", ".gch")) or not _CMAKE_OBJECT_OWNER.search(path):
+            continue
+        dependencies = prerequisites.get(node, ())
+        # CMake models a companion MSVC PCH as a phony node for the object
+        # that creates it. Ninja stores include dependencies on the object.
+        if (path.endswith(".pch") and rules.get(node) == "phony" and len(dependencies) == 1
+                and paths.get(dependencies[0]) == path.removesuffix(".pch") + ".obj"):
+            pch_side_outputs.append(path)
+            continue
+        producers = [node, *dependencies]
+        inputs[path] = [
+            paths[source] for producer in producers
+            if "_COMPILER__" in rules.get(producer, "")
+            for source in prerequisites.get(producer, ())
+            if source in paths and Path(paths[source]).suffix.lower() in suffixes
+        ]
+    return inputs, pch_side_outputs
+
+
+def _ninja_manifest_path(path: str) -> str:
+    if re.search(r"[\r\n\t|#]", path):
+        raise ValueError(f"unsupported path in a Ninja manifest: {path!r}")
+    return path.replace("$", "$$").replace(" ", "$ ").replace(":", "$:")
+
+
+def _ninja_objects_are_current(directory: Path, ninja: Path, outputs: Sequence[str]) -> bool:
+    """Ask Ninja to verify commands and inputs against its build and dependency logs."""
+    try:
+        inputs = " ".join(_ninja_manifest_path(output) for output in outputs)
+    except ValueError:
+        return False
+    target = "__horo_compile_impact_probe__"
+    with tempfile.TemporaryDirectory(prefix="horo-impact-probe-") as temporary:
+        manifest = Path(temporary) / "probe.ninja"
+        # The caller refreshed build.ninja. A distinct entry point lets a dry run
+        # reach the requested objects instead of simulating CMake regeneration.
+        manifest.write_text(f"include build.ninja\nbuild {target}: phony {inputs}\n", encoding="utf-8")
+        probe = subprocess.run([str(ninja), "-f", str(manifest), "-n", target], cwd=directory, check=False,
+                               capture_output=True, encoding="utf-8", errors="replace")
+    return probe.returncode == 0 and not probe.stderr.strip() and probe.stdout.strip() == "ninja: no work to do."
+
+
+def _impact_pch_consumers(graph: str, selected: set[str], pch_side_outputs: Sequence[str],
+                          objects: Mapping[str, Sequence[str]]) -> set[str]:
+    """Include compile outputs downstream of a rebuilt precompiled header."""
+    headers = {path for path in selected if path.endswith((".pch", ".gch"))}
+    headers.update(path for path in pch_side_outputs if path.removesuffix(".pch") + ".obj" in selected)
+    if not headers:
+        return set()
+    paths, _, dependents = _parse_ninja_impact_graph(graph)
+    pending = [node for node, path in paths.items() if path in headers]
+    visited = set()
+    consumers = set()
+    while pending:
+        node = pending.pop()
+        if node in visited:
+            continue
+        visited.add(node)
+        if (path := paths.get(node)) is not None and path in objects:
+            consumers.add(path)
+        pending.extend(dependents.get(node, ()))
+    return consumers
+
+
+def _impact_header_outputs(directory: Path, ninja: Path, graph: str,
+                           supplied_headers: Sequence[Path], *, target_scoped: bool = False,
+                           selected_sources: Iterable[str] = (),
+                           snapshot_manifest: Path | None = None,
+                           record_dependency: Callable[[str, str], None] | None = None) -> dict[Path, set[str]]:
+    """Select header consumers when complete records establish coverage outside the build selection.
+
+    The optional observer receives compiler inputs while traversing the records.
+    Use its observations only after verification returns successfully.
+    """
+    canonical_paths: dict[Path | str, str] = {}
+
+    def normalized(path: Path | str) -> str:
+        if path not in canonical_paths:
+            canonical_paths[path] = os.path.normcase((directory / path).resolve())
+        return canonical_paths[path]
+
+    changed: dict[str, Path] = {}
+    checkout = REPOSITORY_ROOT.resolve()
+    for header in supplied_headers:
+        path = (checkout / header).resolve()
+        if not path.is_relative_to(checkout) or not path.is_file():
+            raise ValueError(f"header is not a file in this checkout: {header}")
+        changed[normalized(path)] = header
+
+    inputs, pch_side_outputs = _impact_compile_inputs(graph)
+    if not inputs:
+        raise ValueError("configured profile has no compiler outputs to verify header coverage")
+    remaining = {os.path.normcase(path): path for path in inputs}
+    selected_outputs = set(selected_sources)
+    outputs = {header: set() for header in supplied_headers}
+    timestamps: dict[str, int] = {}
+    stale: dict[str, str] = {}
+
+    def timestamp(path: str) -> int:
+        if path not in timestamps:
+            timestamps[path] = Path(path).stat().st_mtime_ns
+        return timestamps[path]
+
+    def check_input(path: str, object_path: str, compiled_at: int) -> None:
+        if object_path in selected_outputs or object_path in stale:
+            return
+        try:
+            dependency = normalized(path)
+            if dependency not in changed and timestamp(dependency) > compiled_at:
+                stale[object_path] = f"compiler record predates {path} for {object_path}"
+        except OSError as error:
+            stale[object_path] = f"compiler dependency freshness could not be verified for {object_path} at {path}: {error}"
+
+    current = None
+    compiled_at = 0
+    older_records: set[str] = set()
+    try:
+        for path in pch_side_outputs:
+            if not (directory / path).is_file():
+                raise ValueError(f"configured precompiled header is missing: {path}")
+        manifests = [Path(normalized(file)) for file in ("build.ninja", "CMakeFiles/rules.ninja")]
+        manifest_times = [timestamp(str(path)) for path in manifests]
+        configured_at = max(manifest_times)
+        dependency_targets = list(inputs) if target_scoped else []
+        for line in _ninja_dependency_lines(directory, ninja, dependency_targets, snapshot_manifest):
+            if not line.startswith("    "):
+                path, marker, status = line.rstrip().partition(": #deps ")
+                key = os.path.normcase(path.replace("\\", "/"))
+                current = remaining.pop(key, None) if marker and status.endswith("(VALID)") else None
+                if current is not None:
+                    if not inputs[current]:
+                        raise ValueError(f"cannot establish primary compiler input for {current}")
+                    try:
+                        compiled_at = timestamp(normalized(current))
+                    except OSError as error:
+                        stale[current] = f"compiler output freshness could not be verified for {current}: {error}"
+                        continue
+                    if compiled_at < configured_at:
+                        older_records.add(current)
+                    for source in inputs[current]:
+                        check_input(source, current, compiled_at)
+                continue
+            if current is None:
+                continue
+            dependency = line[4:].rstrip("\r\n")
+            canonical_dependency = normalized(dependency)
+            if record_dependency is not None:
+                record_dependency(current, canonical_dependency)
+            if header := changed.get(canonical_dependency):
+                outputs[header].add(current)
+                selected_outputs.add(current)
+            else:
+                check_input(dependency, current, compiled_at)
+
+        # The compile selection is the union of the supplied sources and header
+        # consumers. Only objects outside that union need renewed proof of coverage.
+        for consumers in outputs.values():
+            consumers.update(_impact_pch_consumers(graph, consumers, pch_side_outputs, inputs))
+            selected_outputs.update(consumers)
+        unselected_stale = {path: reason for path, reason in stale.items() if path not in selected_outputs}
+        unverified = set(unselected_stale)
+        reason = next(iter(unselected_stale.values()), "")
+        unselected = sorted(older_records.difference(selected_outputs, unverified))
+        # Older records need a Ninja dry run, which can create build outputs
+        # such as response files even when it does not run commands.
+        if unselected and (snapshot_manifest or not _ninja_objects_are_current(directory, ninja, unselected)):
+            unverified.update(unselected)
+            reason = reason or ("compiler record predates the configured Ninja graph and Ninja could not verify current "
+                                f"commands and inputs among {len(unselected)} unselected outputs")
+        if [path.stat().st_mtime_ns for path in manifests] != manifest_times:
+            raise ValueError("configured Ninja graph changed during compiler dependency verification")
+    except OSError as error:
+        raise ValueError(f"compiler dependency freshness could not be verified: {error}") from error
+
+    unrecorded = set(remaining.values()).difference(selected_outputs)
+    if unrecorded:
+        unverified.update(unrecorded)
+        reason = reason or f"valid compiler dependency records are missing for {len(unrecorded)} of {len(inputs)} outputs"
+    if unverified:
+        recovery_outputs = selected_outputs | unverified
+        recovery_outputs.update(_impact_pch_consumers(graph, recovery_outputs, pch_side_outputs, inputs))
+        raise _UnverifiedCompilerCoverage(reason, recovery_outputs)
+    if not target_scoped:
+        missing = [str(header) for header, consumers in outputs.items() if not consumers]
+        if missing:
+            raise ValueError(f"no configured consumers recorded for {', '.join(missing)}")
+    return outputs
+
+
+def _refresh_impact_ninja(directory: Path, cache: Mapping[str, str]) -> Path:
+    """Refresh the configured Ninja manifest before resolving object paths."""
+    if _cmake_enabled(cache.get("CMAKE_SUPPRESS_REGENERATION", "")):
+        raise ValueError("automatic CMake regeneration is disabled for this build")
+    ninja = _configured_ninja(cache, single_config=True)
+    # Ninja refreshes its manifest before CMake's built-in help target.
+    # Requesting the manifest itself repeats its forced glob checks.
+    for target in ("help", "build.ninja"):
+        refreshed = subprocess.run([str(ninja), target], cwd=directory, check=False,
+                                   capture_output=True, encoding="utf-8", errors="replace")
+        if not refreshed.returncode:
+            return ninja
+        if target != "help" or "ninja: error: unknown target 'help'" not in refreshed.stderr:
+            break
+    diagnostic = "\n".join(filter(None, (refreshed.stdout.strip(), refreshed.stderr.strip())))
+    raise ValueError(diagnostic or "Ninja could not refresh the graph")
+
+
+def _compile_impact_fallback(directory: Path, cache: Mapping[str, str], target: str, jobs: int) -> int:
+    """Compile the selected target's prerequisites without requesting its link edge."""
+    ninja = _refresh_impact_ninja(directory, cache)
+    graph = subprocess.check_output([str(ninja), "-t", "graph", target], cwd=directory,
+                                    encoding="utf-8", errors="replace")
+    outputs = sorted(_ninja_object_paths(graph, include_pch=True))
+    if not outputs:
+        raise ValueError(f"fallback target {target} has no recognized CMake compile outputs")
+    print(f"Compiling fallback target {target} without linking affected consumers", flush=True)
+    return _compile_ninja_outputs(directory, ninja, outputs, jobs)
+
+
+def _resolve_configured_impact(directory: Path, cache: Mapping[str, str], paths: Sequence[Path],
+                               plan: BuildImpactPlan, *, compile_only: bool = False,
+                               snapshot_manifest: Path | None = None) -> None:
+    """Populate a plan from a refreshed graph or a read-only configured graph."""
+    if _cmake_enabled(cache.get("CMAKE_SUPPRESS_REGENERATION", "")):
+        plan.reasons.append("automatic CMake regeneration is disabled for this build")
+        return
+
+    ninja = (_configured_ninja(cache, single_config=True) if snapshot_manifest
+             else _refresh_impact_ninja(directory, cache))
+
+    headers = [path for path in paths if path.suffix.lower() in _HEADER_SUFFIXES]
+    try:
+        units = {path: _checked_checkout_source(path) for path in paths if path not in headers}
+        queried = _query_ninja_compile_outputs(directory, ninja, units, snapshot_manifest)
+    except ValueError as error:
+        plan.reasons.append(str(error))
+        return
+    graph = ""
+    if headers or not compile_only or plan.within_targets:
+        graph = subprocess.check_output([str(ninja), "-t", "graph", *(plan.within_targets or ("all",))], cwd=directory,
+                                        encoding="utf-8", errors="replace")
+    allowed_outputs = _ninja_object_paths(graph) if plan.within_targets else None
+    if allowed_outputs is not None and not allowed_outputs:
+        plan.reasons.append(f"no recognized CMake compile outputs for {', '.join(plan.within_targets)}")
+        return
+    selected_sources: set[str] = set()
+    for path, source_outputs in queried.items():
+        if allowed_outputs is not None:
+            source_outputs = sorted(allowed_outputs.intersection(source_outputs))
+        if source_outputs:
+            selected_sources.update(source_outputs)
+            plan.owners[path.as_posix()] = _source_output_targets(source_outputs)
+
+    outputs = set(selected_sources)
+    try:
+        if headers:
+            header_outputs = _impact_header_outputs(directory, ninja, graph, headers,
+                                                    target_scoped=bool(plan.within_targets),
+                                                    selected_sources=selected_sources,
+                                                    snapshot_manifest=snapshot_manifest)
+            for header, consumers in header_outputs.items():
+                if consumers:
+                    outputs.update(consumers)
+                    plan.owners[header.as_posix()] = _source_output_targets(consumers)
+        plan.compile_outputs = sorted(outputs)
+        if compile_only or not plan.compile_outputs:
+            return
+        (plan.executable_consumers, plan.loadable_library_consumers,
+         plan.executable_artifacts) = _impact_graph_consumers(graph, plan.compile_outputs, cache.get("CMAKE_BUILD_TYPE", ""))
+    except _UnverifiedCompilerCoverage as error:
+        plan.reasons.append(str(error))
+        if allowed_outputs and allowed_outputs.difference(error.compile_outputs):
+            plan.fallback_compile_outputs = error.compile_outputs
+        return
+    except ValueError as error:
+        plan.reasons.append(str(error))
+        return
+    owners = {owner for group in plan.owners.values() for owner in group}
+    plan.build_targets = sorted(owners.union(plan.executable_consumers, plan.loadable_library_consumers))
+
+
+def _impact_test_indices(directory: Path, model: Mapping[str, Any], artifacts: Sequence[str],
+                         *, require_all_executables: bool = False) -> list[int]:
+    """Match direct CTest commands by executable path in the ordered discovery model."""
+    if model.get("kind") != "ctestInfo" or not isinstance(model.get("tests"), list):
+        raise ValueError("CTest did not return a recognizable test inventory")
+    executables = {(directory / path).resolve(): path for path in artifacts}
+    indices = []
+    tested = set()
+    for index, test in enumerate(model["tests"], start=1):
+        command = test.get("command", ())
+        if not command:
+            continue
+        executable = (directory / command[0]).resolve()
+        if executable not in executables:
+            continue
+        properties = {prop["name"]: prop["value"] for prop in test.get("properties", ())}
+        if "gui" in properties.get("LABELS", ()) or properties.get("DISABLED") is True:
+            continue
+        indices.append(index)
+        tested.add(executable)
+    if require_all_executables and (missing := executables.keys() - tested):
+        paths = ", ".join(sorted(executables[path] for path in missing))
+        raise ValueError(f"no eligible CTest cases for affected executables: {paths}")
+    return indices
+
+
+def _run_impact_tests(directory: Path, cache: Mapping[str, str], plan: BuildImpactPlan,
+                      fallback_label: str | None, *, test_preset: str | None = None,
+                      full_profile: bool = False, require_all_executables: bool = False) -> int:
+    ctest = cache.get("CMAKE_CTEST_COMMAND") or "ctest"
+    command = [ctest, "--test-dir", str(directory)]
+    if test_preset:
+        command.extend(["--preset", test_preset])
+    run = [*command, "--output-on-failure", "--no-tests=error"]
+    if fallback_label:
+        return execute_subprocess([*run, "-L", f"^{re.escape(fallback_label)}$", "-LE", "^gui$"])
+    if full_profile:
+        return execute_subprocess(run)
+    # An index file keeps the argument list bounded and supports the minimum CMake version.
+    with tempfile.TemporaryDirectory(prefix="horo-impact-") as temporary:
+        scratch = Path(temporary)
+        # CTest may write the preset's JUnit report even during discovery.
+        discovery_output = ["--output-junit", str(scratch / "discovery.xml")] if test_preset else []
+        result = subprocess.check_output([*command, *discovery_output, "--show-only=json-v1"], cwd=REPOSITORY_ROOT,
+                                         encoding="utf-8", errors="replace")
+        indices = _impact_test_indices(directory, json.loads(result), plan.executable_artifacts,
+                                       require_all_executables=require_all_executables)
+        if not indices:
+            raise ValueError("no eligible CTest cases directly use the affected executables")
+        selection = scratch / "ctest-indices.txt"
+        selection.write_text("0,0,0," + ",".join(map(str, indices)) + "\n", encoding="ascii")
+        print(f"Running {len(indices)} affected CTest cases...", flush=True)
+        return execute_subprocess([*run, "-I", str(selection)])
+
+
+def _impact_reference_comparison(directory: Path, cache: Mapping[str, str], selected: Sequence[str],
+                                 reference: str) -> dict[str, str | int]:
+    ninja = _configured_ninja(cache, single_config=True)
+
+    def objects(targets: Sequence[str]) -> set[str]:
+        graph = subprocess.check_output([str(ninja), "-t", "graph", *targets], cwd=directory,
+                                        encoding="utf-8", errors="replace")
+        return _ninja_object_paths(graph)
+
+    baseline = objects([reference])
+    impacted = objects(selected) if selected else set()
+    return {
+        "reference_target": reference,
+        "reference_objects": len(baseline),
+        "affected_objects": len(impacted),
+        "shared_objects": len(impacted & baseline),
+        "reference_only_objects": len(baseline - impacted),
+        "affected_only_objects": len(impacted - baseline),
+    }
+
+
+def _impact_compile_graph(directory: Path, outputs: Sequence[str]) -> dict[str, Any]:
+    """Count the CMake objects in the selected Ninja object graph, including order-only prerequisites."""
+    objects: set[str] = set()
+    if outputs:
+        ninja = _configured_ninja(_configured_build_cache(directory), single_config=True)
+        command = [str(ninja), "-t", "graph"]
+        for batch in _ninja_target_batches(command, outputs):
+            graph = subprocess.check_output([*command, *batch], cwd=directory, encoding="utf-8", errors="replace")
+            objects.update(_ninja_object_paths(graph))
+
+    selected = {output.replace("\\", "/") for output in outputs}
+    prerequisites = objects - selected
+    owners = Counter(match.group(1) for path in prerequisites if (match := _CMAKE_OBJECT_OWNER.search(path)))
+    return {
+        "selected_objects": len(objects & selected),
+        "prerequisite_objects": len(prerequisites),
+        "prerequisite_objects_by_owner": dict(sorted(owners.items())),
+    }
+
+
+def _impact_has_tests(directory: Path, cache: Mapping[str, str]) -> bool:
+    return _cmake_enabled(cache.get("BUILD_TESTING", "")) and (directory / "CTestTestfile.cmake").is_file()
+
+
+def _configure_impact_module(directory: Path, flag: str, cache: Mapping[str, str], *, test: bool) -> None:
+    """Prepare a module graph without building any of its targets."""
+    if not cache:
+        command = configure_command(directory, testing=True, isolated_profile=flag)
+    else:
+        _configured_ninja(cache, single_config=True)
+        needs_tests = test and not _impact_has_tests(directory, cache)
+        if not needs_tests and all((directory / file).is_file() for file in ("build.ninja", "CMakeFiles/rules.ninja")):
+            return
+        command = [cache.get("CMAKE_COMMAND") or "cmake", "-S", str(REPOSITORY_ROOT), "-B", str(directory)]
+        if needs_tests:
+            command.append("-DBUILD_TESTING=ON")
+    result = subprocess.run(command, cwd=REPOSITORY_ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            encoding="utf-8", errors="replace", check=False)
+    print(result.stdout, end="", file=sys.stderr)
+    result.check_returncode()
+
+
+def _configured_forwarded_headers(directory: Path, *, required: bool = False) -> set[str]:
+    """Read the source paths staged by the current CMake configuration."""
+    inventory = directory / _FORWARDED_HEADER_INVENTORY
+    try:
+        return {os.path.normcase(line) for line in inventory.read_text(encoding="utf-8").splitlines() if line}
+    except FileNotFoundError:
+        if required:
+            raise ValueError(f"missing staged header inventory in {directory}") from None
+        return set()
+
+
+def _configured_module_source_owners(directory: Path, graph: str, requested: Iterable[str]) -> dict[str, set[str]]:
+    """Find exact compiler target names for the requested source paths."""
+    owners: dict[str, set[str]] = {source: set() for source in requested}
+    if len(owners) == 1:
+        filename = os.path.basename(next(iter(owners)))
+        # A matching source label must contain its filename. Resolve possible
+        # matches through the exact dependency graph, including name collisions.
+        if filename not in os.path.normcase(graph):
+            return owners
+
+    inputs, _ = _impact_compile_inputs(graph)
+    for output, paths in inputs.items():
+        owner = _CMAKE_OBJECT_OWNER.search(output)
+        if owner is None:
+            continue
+        for path in paths:
+            source = os.path.normcase(os.path.abspath(directory / path))
+            if source in owners:
+                owners[source].add(owner.group(1))
+    return owners
+
+
+def _prefer_impact_module_owners(matches: dict[Path, set[str]],
+                                 candidates: Mapping[Path, Mapping[str, frozenset[str]]]) -> dict[Path, frozenset[str]]:
+    """Prefer the declared owner profile only for equivalent compile target sets."""
+    expected = {}
+    for path, modules in candidates.items():
+        sets = set(modules.values())
+        if len(modules) < 2 or len(sets) != 1:
+            continue
+        owners = sets.pop()
+        preferred = [module for module in modules if owners <= _MODULE_IMPACT_OWNERS.get(module, frozenset())]
+        if len(preferred) == 1:
+            matches[path] = {preferred[0]}
+            expected[path] = owners
+    return expected
+
+
+def _ninja_regeneration_inputs(graph: str, stamp: str) -> tuple[list[str], int] | None:
+    """Recognize a manifest whose only generated input is the inventory check."""
+    paths, rules, dependents = _parse_ninja_impact_graph(graph, strict=True)
+    prerequisites = _ninja_impact_prerequisites(dependents)
+    manifest = next((node for node, path in paths.items() if path == "build.ninja"), None)
+    producers = prerequisites.get(manifest, ()) if manifest else ()
+    if len(producers) != 1:
+        return None
+    generator = producers[0]
+    if rules.get(generator) != "RERUN_CMAKE":
+        return None
+
+    inputs = []
+    for node in prerequisites.get(generator, ()):
+        path = paths.get(node)
+        if not path or node in rules:
+            return None
+        producers = prerequisites.get(node, ())
+        if producers or path == stamp:
+            expected_rule = "CUSTOM_COMMAND" if path == stamp else "phony"
+            if len(producers) != 1 or rules.get(producers[0]) != expected_rule or prerequisites.get(producers[0]):
+                return None
+        inputs.append(path)
+    if stamp not in inputs or "CMakeCache.txt" not in inputs:
+        return None
+    return inputs, len(dependents[generator])
+
+
+@dataclass(frozen=True)
+class _ImpactPublicHeaderInventory:
+    cmake: str
+    receipt: bytes
+    stamp: bytes
+
+
+def _current_impact_header_inventory(directory: Path, ninja: Path, cache: Mapping[str, str],
+                                     verified: _ImpactPublicHeaderInventory | None) -> _ImpactPublicHeaderInventory | None:
+    """Check whether CMake would reuse the verified inventory and keep this manifest."""
+    stamp = Path(cache.get(_NINJA_PUBLIC_HEADER_CHECK, ""))
+    cmake = cache.get("CMAKE_COMMAND", "")
+    if not stamp.parts or stamp.anchor or ".." in stamp.parts or not cmake:
+        return None
+    try:
+        include_root = directory / "target-includes"
+        receipt = (include_root / "public-header-inventory.cache").read_bytes()
+        stamp_contents = (directory / stamp).read_bytes()
+        inventory = _ImpactPublicHeaderInventory(cmake, receipt, stamp_contents)
+        if not receipt or stamp_contents not in (b"valid\n", b"valid\r\n"):
+            return None
+        if (verified is not None and inventory != verified) or not (include_root / "public-headers.txt").is_file():
+            return None
+
+        manifest = directory / "build.ninja"
+        manifest_time = manifest.stat().st_mtime_ns
+        graph = subprocess.check_output([str(ninja), "-t", "graph", "build.ninja"], cwd=directory,
+                                        encoding="utf-8", errors="strict", stderr=subprocess.DEVNULL)
+        regeneration = _ninja_regeneration_inputs(graph, stamp.as_posix())
+        if not regeneration:
+            return None
+        inputs, output_count = regeneration
+        oldest_output = manifest_time
+        if output_count > 1:
+            # CMake can regenerate several files together. Ninja's DOT tool
+            # may leave sibling output IDs unlabeled, so query the rule itself.
+            output = subprocess.check_output([str(ninja), "-t", "targets", "rule", "RERUN_CMAKE"], cwd=directory,
+                                             encoding="utf-8", errors="strict", stderr=subprocess.DEVNULL)
+            outputs = set(output.splitlines())
+            if len(outputs) != output_count or "build.ninja" not in outputs:
+                return None
+            oldest_output = min((directory / path).stat().st_mtime_ns for path in outputs)
+        for path in inputs:
+            input_file = (directory / path).stat()
+            if not stat.S_ISREG(input_file.st_mode) or input_file.st_mtime_ns > oldest_output:
+                return None
+        return inventory if manifest.stat().st_mtime_ns == manifest_time else None
+    except (OSError, ValueError, subprocess.CalledProcessError):
+        return None
+
+
+def _configured_impact_module_profiles(snapshot: _ImpactSnapshot | None) -> Iterator[tuple[str, Path, dict[str, str]]]:
+    """Collect configured profiles and register snapshot inputs on the caller's thread."""
+    if snapshot:
+        # Unselected or newly configured profiles can change the owner choice.
+        for module in _MODULE_BUILDS:
+            snapshot.watch(REPOSITORY_ROOT / "build" / "modules" / module)
+    for module in _MODULE_BUILDS:
+        try:
+            directory, cache = _module_build_directory(module, None)
+        except ValueError:
+            continue
+        except OSError:
+            if snapshot:
+                raise
+            continue
+        if (cache.get("CMAKE_GENERATOR") != "Ninja" or not (directory / "build.ninja").is_file()
+                or _cmake_enabled(cache.get("CMAKE_SUPPRESS_REGENERATION", ""))):
+            continue
+        if snapshot:
+            try:
+                snapshot.require_graph(directory)
+            except (OSError, ValueError) as error:
+                raise ValueError(f"cannot verify the configured {module} graph; select --module NAME or -B explicitly: {error}") from error
+        yield module, directory, cache
+
+
+def _verified_impact_module_graph(profile: tuple[str, Path, dict[str, str]], *, read_only: bool,
+                                  inventory: _ImpactPublicHeaderInventory | None) -> tuple[str, Path, Path]:
+    module, directory, cache = profile
+    try:
+        ninja = _configured_ninja(cache, single_config=True)
+        if not read_only and (inventory is None or _current_impact_header_inventory(directory, ninja, cache, inventory) is None):
+            ninja = _refresh_impact_ninja(directory, cache)
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        raise ValueError(f"cannot verify the configured {module} graph; select --module NAME or -B explicitly: {error}") from error
+    return module, directory, ninja
+
+
+def _scan_impact_module_profiles(
+    scan: Callable[[tuple[str, Path, Path]], tuple[str, set[str], dict[str, set[str]]]],
+    snapshot: _ImpactSnapshot | None, jobs: int,
+) -> Iterator[tuple[str, set[str], dict[str, set[str]]]]:
+    """Verify one inventory first, then share a worker budget across independent profile checks."""
+    configured = iter(list(_configured_impact_module_profiles(snapshot)))
+    read_only = snapshot is not None
+    inventory = None
+    if not read_only:
+        # Establish a reusable inventory receipt before letting other profiles
+        # check it concurrently. Legacy profiles still get their own full refresh.
+        for profile in configured:
+            graph = _verified_impact_module_graph(profile, read_only=False, inventory=None)
+            _, directory, ninja = graph
+            inventory = _current_impact_header_inventory(directory, ninja, _configured_build_cache(directory), None)
+            yield scan(graph)
+            if inventory is not None:
+                break
+
+    def probe(profile: tuple[str, Path, dict[str, str]]) -> tuple[str, set[str], dict[str, set[str]]]:
+        return scan(_verified_impact_module_graph(profile, read_only=read_only, inventory=inventory))
+
+    workers = min(2, jobs) if read_only else jobs
+    profiles = list(configured)
+    if workers <= 1 or len(profiles) <= 1:
+        yield from map(probe, profiles)
+        return
+    # Each worker refreshes and reads one build directory at a time. The
+    # caller retains the build lease until every active worker has finished.
+    with ThreadPoolExecutor(max_workers=workers) as executor:
+        pending = [executor.submit(probe, profile) for profile in profiles]
+        try:
+            for result in pending:
+                yield result.result()
+        finally:
+            for result in pending:
+                result.cancel()
+
+
+def _configured_impact_scope_graph(directory: Path, ninja: Path, boundaries: Sequence[str]) -> str | None:
+    """Read compile prerequisites, or return None for an absent requested target."""
+    graph = subprocess.run([str(ninja), "-t", "graph", *(boundaries or ("all",))], cwd=directory,
+                           capture_output=True, encoding="utf-8", errors="replace", check=False)
+    if not graph.returncode:
+        return graph.stdout
+
+    diagnostic = graph.stderr.strip()
+    missing_target = re.fullmatch(r"ninja: error: unknown target '([^']+)'(?:, did you mean '.*'\?)?", diagnostic)
+    if missing_target and missing_target[1] in boundaries:
+        return None
+    raise ValueError(diagnostic or "Ninja could not read the configured compile graph")
+
+
+def _route_impact_modules(
+    sources: Sequence[Path], snapshot: _ImpactSnapshot | None = None, *, jobs: int, product_graph: bool = False,
+    within_targets: Sequence[str] = (),
+) -> tuple[dict[str | None, list[Path]], dict[Path, frozenset[str]]]:
+    """Group inputs by configured ownership, staged visibility and requested target boundaries."""
+    supported = _TRANSLATION_UNIT_SUFFIXES | _HEADER_SUFFIXES
+    native_sources = [path for path in sources if path.suffix.lower() in supported]
+    if not product_graph and len(native_sources) != len(sources):
+        unsupported = [path.as_posix() for path in sources if path.suffix.lower() not in supported]
+        raise ValueError(f"select --module NAME or -B for these inputs: {', '.join(unsupported)}")
+    if not sources:
+        return {}, {}
+    if not native_sources:
+        return {None: list(sources)}, {}
+    matches: dict[Path, set[str]] = {path: set() for path in native_sources}
+    checkout = REPOSITORY_ROOT.resolve()
+    units: dict[Path, str] = {}
+    headers: dict[Path, str] = {}
+    for path in native_sources:
+        canonical = _checked_checkout_source(path)
+        if path.suffix.lower() in _HEADER_SUFFIXES:
+            headers[path] = os.path.normcase(canonical.relative_to(checkout))
+        else:
+            units[path] = os.path.normcase(canonical)
+
+    requested_boundaries = set(within_targets)
+    header_paths = set(headers.values())
+
+    def scan(profile: tuple[str, Path, Path]) -> tuple[str, set[str], dict[str, set[str]]]:
+        module, directory, ninja = profile
+        try:
+            staged = _configured_forwarded_headers(directory, required=snapshot is not None) if headers else set()
+            configured = {}
+            if units:
+                graph = _configured_impact_scope_graph(directory, ninja, within_targets)
+                if graph is None:
+                    return module, set(), {}
+                configured = _configured_module_source_owners(directory, graph, units.values())
+            if requested_boundaries and (not staged.isdisjoint(header_paths) or any(configured.values())):
+                if requested_boundaries.difference(_configured_ninja_targets(directory, ninja)):
+                    return module, set(), {}
+            return module, staged, configured
+        except (OSError, ValueError, subprocess.CalledProcessError) as error:
+            raise ValueError(f"cannot verify the configured {module} graph; select --module NAME or -B explicitly: {error}") from error
+
+    candidates: dict[Path, dict[str, frozenset[str]]] = {path: {} for path in units}
+    for module, staged, configured in _scan_impact_module_profiles(scan, snapshot, jobs):
+        for path, source in headers.items():
+            if source in staged:
+                matches[path].add(module)
+        for path, source in units.items():
+            if owners := configured.get(source):
+                matches[path].add(module)
+                candidates[path][module] = frozenset(owners)
+
+    remaining = [path for path in sources if not matches.get(path)]
+    if remaining and not product_graph:
+        path = remaining[0]
+        if within_targets:
+            boundaries = ", ".join(within_targets)
+            raise ValueError(f"no configured module covers {path.as_posix()} with all requested targets ({boundaries}); "
+                             "select --module NAME or -B explicitly")
+        if path in headers:
+            raise ValueError(f"no configured module stages {path.as_posix()}; select --module NAME or -B explicitly")
+        raise ValueError(f"no configured module covers {path}; select --module NAME or -B explicitly")
+
+    matches = {path: modules for path, modules in matches.items() if modules}
+    # Whole-profile owners cannot establish equivalent compile scope within a boundary.
+    expected = {} if within_targets else _prefer_impact_module_owners(matches, candidates)
+    common = set.intersection(*matches.values()) if matches else set()
+    groups: dict[str | None, list[Path]] = {}
+    if len(common) == 1:
+        groups[common.pop()] = list(matches)
+    elif common:
+        raise ValueError(f"multiple configured modules cover the supplied sources: {', '.join(sorted(common))}; select --module NAME")
+    else:
+        for path, modules in matches.items():
+            if len(modules) != 1:
+                raise ValueError(f"multiple configured modules cover {path}: {', '.join(sorted(modules))}; select --module NAME")
+            groups.setdefault(modules.pop(), []).append(path)
+    if remaining:
+        groups[None] = remaining
+    return groups, expected
+
+
+def _execute_build_impact(directory: Path, plan: BuildImpactPlan, *, compile_only: bool, test: bool, jobs: int,
+                          fallback_target: str | None, fallback_label: str | None, test_preset: str | None,
+                          require_all_executables: bool) -> int:
+    if plan.reasons:
+        print(json.dumps(plan.report(), indent=2), file=sys.stderr)
+        if compile_only:
+            if fallback_target:
+                cache = _configured_build_cache(directory)
+                if plan.within_targets == (fallback_target,) and plan.fallback_compile_outputs:
+                    ninja = _configured_ninja(cache, single_config=True)
+                    print(f"Compiling fallback target {fallback_target} using the available dependency records", flush=True)
+                    return _compile_ninja_outputs(directory, ninja, plan.fallback_compile_outputs, jobs)
+                return _compile_impact_fallback(directory, cache, fallback_target, jobs)
+            print("error: exact compile scope is unresolved; supply --fallback-target to compile a known graph",
+                  file=sys.stderr)
+            return 2
+        if not fallback_target:
+            print("error: full-profile build required; supply --fallback-target", file=sys.stderr)
+            return 2
+        if test and not (fallback_label or test_preset):
+            print("error: full-profile test scope requires --fallback-label or --test-preset", file=sys.stderr)
+            return 2
+    if compile_only and plan.compile_outputs:
+        ninja = _configured_ninja(_configured_build_cache(directory), single_config=True)
+        return _compile_ninja_outputs(directory, ninja, plan.compile_outputs, jobs)
+    targets = [fallback_target] if plan.reasons and fallback_target else plan.build_targets
+    if not targets:
+        if require_all_executables:
+            raise ValueError("no affected targets in the focused test plan")
+        scope = ", ".join(plan.within_targets)
+        print(f"No changes affect {scope} in this build." if scope else "No changed build inputs.")
+        return 0
+    cache = _configured_build_cache(directory)
+    if test and not _impact_has_tests(directory, cache):
+        raise ValueError("impact --test requires a configured CTest directory with BUILD_TESTING enabled")
+    print(f"Building {'fallback' if plan.reasons else 'affected'} targets: {', '.join(targets)}", flush=True)
+    status = _invoke_configured_build(directory, cache, targets, jobs)
+    if status or not test:
+        return status
+    return _run_impact_tests(directory, cache, plan, fallback_label if plan.reasons else None,
+                             test_preset=test_preset, full_profile=bool(plan.reasons),
+                             require_all_executables=require_all_executables)
+
+
+def run_build_impact(build_directory: Path | None, *, base: str | None, sources: Sequence[Path], dirty: bool = False,
+                     build: bool = False, test: bool = False, fallback_target: str | None = None,
+                     fallback_label: str | None = None, test_preset: str | None = None,
+                     require_all_executables: bool = False,
+                     compare_target: str | None = None, compile_only: bool = False, compile_graph: bool = False,
+                     within_targets: Sequence[str] = (), jobs: int = 2, module: str | None = None) -> int:
+    """Plan changed-file targets, using a snapshot only for a contended report."""
+    executing = build or test or compile_only
+    try:
+        with _impact_lease(executing=executing) as snapshot:
+            automatic = module == "auto"
+            if not module and build_directory is None:
+                raise ValueError("impact requires -B or --module")
+            git_base = None if dirty else base or "origin/main"
+            paths = list(dict.fromkeys(sources)) if sources else _impact_git_paths(git_base)
+            documentation = _impact_documentation(paths)
+            if automatic:
+                routes, expected_owners = _route_impact_modules(
+                    [path for path in paths if path not in documentation], snapshot, jobs=jobs,
+                    product_graph=build_directory is not None, within_targets=within_targets,
+                )
+            else:
+                routes, expected_owners = {module: paths}, {}
+            if len(routes) != 1 and compare_target:
+                raise ValueError("--compare-target requires one graph; select --module NAME or use -B without --module auto")
+            plans = []
+            reports = []
+            for name, group in routes.items():
+                output_override = None if automatic and name else build_directory
+                if snapshot:
+                    snapshot.watch(output_override or REPOSITORY_ROOT / "build" / "modules" / name)
+                if name:
+                    directory, module_cache = _module_build_directory(name, output_override)
+                else:
+                    assert build_directory is not None
+                    directory, module_cache = build_directory.resolve(), {}
+                product = automatic and name is None
+                group_docs = documentation.intersection(group)
+                build_paths = [path for path in group if path not in group_docs]
+                plan = BuildImpactPlan(
+                    files=[path.as_posix() for path in group],
+                    within_targets=tuple(within_targets),
+                    documentation=sorted(path.as_posix() for path in group_docs),
+                    reasons=[f"{path.as_posix()}: requires configured-profile validation"
+                             for path in build_paths if path.suffix.lower() not in (_TRANSLATION_UNIT_SUFFIXES | _HEADER_SUFFIXES)],
+                )
+                needs_graph = not plan.reasons and (build_paths or compare_target)
+                needs_fallback = plan.reasons and fallback_target and executing
+                if snapshot and (needs_graph or product):
+                    snapshot.require_graph(directory)
+                elif name and (needs_graph or needs_fallback):
+                    flag, _ = _MODULE_BUILDS[name]
+                    _configure_impact_module(directory, flag, module_cache, test=test)
+                if product:
+                    product_cache = _configured_build_cache(directory)
+                    if any(_cmake_enabled(product_cache.get(flag, "")) for flag in _ISOLATED_BUILD_FLAGS):
+                        raise ValueError(f"{directory} is configured for an isolated module; choose a product build directory")
+                    ninja = _configured_ninja(product_cache, single_config=True)
+                    if within_targets:
+                        if not snapshot:
+                            ninja = _refresh_impact_ninja(directory, product_cache)
+                        missing = set(within_targets).difference(_configured_ninja_targets(directory, ninja))
+                        if missing:
+                            raise ValueError(f"configured product graph lacks requested targets ({', '.join(sorted(missing))})")
+                    if test and not _impact_has_tests(directory, product_cache):
+                        raise ValueError("impact --test requires a configured CTest directory with BUILD_TESTING enabled")
+                    print(f"Selected configured product build: {directory}", file=sys.stderr)
+                elif automatic:
+                    print(f"Selected configured module: {name}", file=sys.stderr)
+                if build_paths and not plan.reasons:
+                    manifest = nullcontext()
+                    if snapshot:
+                        include_logs = any(path.suffix.lower() in _HEADER_SUFFIXES for path in build_paths)
+                        if include_logs:
+                            snapshot.watch(directory, _NINJA_LOG_FILES)
+                        manifest = _impact_snapshot_manifest(directory, include_logs=include_logs)
+                    with manifest as snapshot_manifest:
+                        _resolve_configured_impact(directory, _configured_build_cache(directory), build_paths, plan,
+                                                   compile_only=compile_only, snapshot_manifest=snapshot_manifest)
+                    for path in build_paths:
+                        if path in expected_owners and expected_owners[path] != set(plan.owners.get(path.as_posix(), ())):
+                            stage = "snapshot read" if snapshot else "graph refresh"
+                            plan.reasons.append(f"compiler ownership changed for {path.as_posix()} during {stage}")
+                    if snapshot and plan.reasons:
+                        raise ValueError(f"configured graph snapshot cannot establish impact for {directory}. "
+                                         f"{'. '.join(plan.reasons)}. Retry after the active build")
+                plans.append((directory, plan))
+                report = plan.report()
+                if automatic:
+                    report["module"] = name
+                    if build_directory is not None:
+                        report["build_directory"] = str(directory)
+                if not executing and not plan.reasons:
+                    if compare_target:
+                        report["comparison"] = _impact_reference_comparison(
+                            directory, _configured_build_cache(directory), plan.build_targets, compare_target)
+                    if compile_graph:
+                        report["compile_graph"] = _impact_compile_graph(directory, plan.compile_outputs)
+                reports.append(report)
+            unresolved = any(plan.reasons for _, plan in plans)
+            report = reports[0] if len(reports) == 1 else {
+                "scope": "unresolved" if unresolved else "focused",
+                "modules": reports,
+            }
+            if automatic:
+                report["files"] = [path.as_posix() for path in paths]
+                report["documentation"] = sorted(path.as_posix() for path in documentation)
+            if not executing:
+                if snapshot:
+                    snapshot.verify()
+                    report["graph_source"] = "configured-snapshot"
+                print(json.dumps(report, indent=2))
+                return 0
+            if automatic and unresolved:
+                print(json.dumps(report, indent=2), file=sys.stderr)
+                return 2
+            if not plans:
+                print("No changed build inputs.")
+            for directory, plan in plans:
+                status = _execute_build_impact(
+                    directory, plan, compile_only=compile_only, test=test, jobs=jobs, fallback_target=fallback_target,
+                    fallback_label=fallback_label, test_preset=test_preset, require_all_executables=require_all_executables,
+                )
+                if status:
+                    return status
+            return 0
+    except (CacheError, OSError, ValueError, subprocess.CalledProcessError) as error:
+        print(f"error: cannot process build impact in {build_directory or module}: {error}", file=sys.stderr)
+        return 2
+
+
+def _verify_ctest_suites(command: Sequence[str], suites: Sequence[str]) -> None:
+    """Ensure every requested suite is present after the CTest filters."""
+    output = subprocess.check_output([*command, "--show-only=json-v1"], encoding="utf-8", errors="replace")
+    inventory = json.loads(output)
+    if not isinstance(inventory, dict) or inventory.get("kind") != "ctestInfo" or not isinstance(inventory.get("tests"), list):
+        raise ValueError("CTest did not return a recognizable test inventory")
+    available = {
+        test["name"].split("::", 1)[0]
+        for test in inventory["tests"]
+        if not any(prop["name"] == "DISABLED" and prop["value"] is True for prop in test.get("properties", ()))
+    }
+    if missing := [suite for suite in suites if suite not in available]:
+        raise ValueError(f"no CTest cases remain for {', '.join(missing)}")
 
 
 def run_tests(
@@ -2948,11 +4123,14 @@ def run_tests(
     cache_options: TestBuildCacheOptions = TestBuildCacheOptions(),
     extra_cmake_args: Sequence[str] | None = None,
     build_targets: Sequence[str] = (),
+    isolated_profile: str | None = None,
+    test_suites: Sequence[str] = (),
 ) -> int:
     """Build unless explicitly skipped, then execute CTest with optional filters."""
+    ctest = "ctest"
     if build_targets:
         build_directory = build_directory.absolute()
-        build_code = _build_configured_test_targets(build_directory, build_targets, cache_options.jobs)
+        build_code, ctest = _build_configured_targets(build_directory, build_targets, cache_options.jobs, testing=True)
         if build_code != 0:
             return build_code
     elif skip_build:
@@ -2961,7 +4139,7 @@ def run_tests(
             return 2
     else:
         build_code = run_build(
-            target=None,
+            target=test_suites if isolated_profile else None,
             build_directory=build_directory,
             build_type=build_type,
             testing=True,
@@ -2972,12 +4150,16 @@ def run_tests(
             use_cache=cache_options.use_cache,
             jobs=cache_options.jobs,
             extra_cmake_args=extra_cmake_args,
+            isolated_profile=isolated_profile,
         )
         if build_code != 0:
             return build_code
+        if isolated_profile and (build_directory / "CMakeCache.txt").is_file():
+            cache = _configured_build_cache(build_directory.resolve())
+            ctest = cache.get("CMAKE_CTEST_COMMAND") or ctest
 
-    ctest_command = ["ctest", "--test-dir", str(build_directory), "--output-on-failure"]
-    if skip_build or build_targets:
+    ctest_command = [ctest, "--test-dir", str(build_directory), "--output-on-failure"]
+    if skip_build or build_targets or isolated_profile:
         ctest_command.append("--no-tests=error")
     if not gui:
         ctest_command.extend(["-LE", "gui"])
@@ -2985,6 +4167,12 @@ def run_tests(
         ctest_command.extend(["-R", regex])
     if exclude:
         ctest_command.extend(["-E", exclude])
+    if len(test_suites) > 1:
+        try:
+            _verify_ctest_suites(ctest_command, test_suites)
+        except (OSError, ValueError, subprocess.CalledProcessError) as error:
+            print(f"error: cannot select test suites in {build_directory}: {error}", file=sys.stderr)
+            return 2
     if junit:
         junit.parent.mkdir(parents=True, exist_ok=True)
         ctest_command.extend(["--output-junit", str(junit)])
@@ -3496,7 +4684,7 @@ def _positive_jobs(value: str) -> int:
     return jobs
 
 
-def _test_target(value: str) -> str:
+def _cmake_target(value: str) -> str:
     """Recognize a CMake target name rather than another build option."""
     if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.+-]*", value):
         raise argparse.ArgumentTypeError("expected a CMake target name")
@@ -3610,11 +4798,62 @@ def create_argument_parser() -> argparse.ArgumentParser:
     # build command
     bld = commands.add_parser("build", help="configure and build all targets or a specific target")
     bld.add_argument("target", nargs="?", default=None, help="specific target name to build (e.g. HoroEditor, HoroEditorUiAutomationTests)")
-    bld.add_argument("-B", "--dir", type=Path, default=DEFAULT_BUILD_DIRECTORY, help="build output directory")
-    bld.add_argument("--type", default="Debug", choices=("Debug", "Release", "RelWithDebInfo"), help="CMake build type")
+    build_selector = bld.add_mutually_exclusive_group()
+    build_selector.add_argument("--target", dest="configured_targets", type=_cmake_target, action="append", default=[],
+                                help="build a target in the configured -B directory (repeatable)")
+    build_selector.add_argument("--source", type=Path, action="append", default=[],
+                                help="build targets for this checkout source or recorded header in the configured -B directory (repeatable)")
+    build_selector.add_argument("--module", choices=_MODULE_BUILDS, help="configure and build an isolated module")
+    bld.add_argument("--compile-only", action="store_true",
+                     help="with --source, compile the matching Ninja object and PCH outputs without linking")
+    bld.add_argument("--within-target", type=_cmake_target,
+                     help="limit --source --compile-only to the selected target's Ninja graph")
+    bld.add_argument("-B", "--dir", type=Path, help="build output directory")
+    bld.add_argument("--type", choices=("Debug", "Release", "RelWithDebInfo"), help="CMake build type (default: Debug)")
     bld.add_argument("--clean", action="store_true", help="clean build directory before configuring")
     bld.add_argument("--no-testing", action="store_true", help="disable building tests")
     _add_compiler_cache_arguments(bld)
+
+    graph = commands.add_parser("graph", help="inspect the dependency graph of configured Ninja targets")
+    graph.add_argument("-B", "--dir", required=True, type=Path, help="configured Ninja build directory")
+    graph_selector = graph.add_mutually_exclusive_group(required=True)
+    graph_selector.add_argument("--target", type=_cmake_target, action="append", default=[], help="target to inspect (repeatable)")
+    graph_selector.add_argument("--source", type=Path, action="append", default=[],
+                                help="checkout source or recorded header whose targets to inspect (repeatable)")
+    graph_format = graph.add_mutually_exclusive_group()
+    graph_format.add_argument("--dot", action="store_true", help="emit the full Ninja graph in DOT format")
+    graph_format.add_argument("--timings", action="store_true", help="rank graph owners by their recorded compiler job time")
+    graph_format.add_argument("--header-fanout", action="store_true", help="rank checkout headers by recorded object consumers")
+    graph.add_argument("--direct", action="store_true", help="include only objects owned by the selected CMake targets")
+
+    impact = commands.add_parser("impact", help="report or build the targets affected by changed files")
+    impact.add_argument("-B", "--dir", type=Path,
+                        help="configured Ninja build directory (product graph for unmatched inputs with --module auto)")
+    impact.add_argument("--module", choices=sorted({"auto", *_MODULE_BUILDS}),
+                        help="select an isolated Ninja profile, or route changed sources and staged headers with auto")
+    impact_selector = impact.add_mutually_exclusive_group()
+    impact_selector.add_argument("--base", help="PR base ref (default: origin/main)")
+    impact_selector.add_argument("--dirty", action="store_true", help="staged, unstaged, and unignored untracked changes")
+    impact_selector.add_argument("--source", type=Path, action="append", default=[],
+                                 help="explicit changed source or header (repeatable)")
+    impact_action = impact.add_mutually_exclusive_group()
+    impact_action.add_argument("--compile-only", action="store_true", help="compile affected objects without linking consumers")
+    impact_action.add_argument("--compile-graph", action="store_true",
+                               help="report the selected objects and their Ninja prerequisites without compiling")
+    impact_action.add_argument("--build", action="store_true", help="build the selected targets")
+    impact_action.add_argument("--test", action="store_true", help="build and run affected CTest cases")
+    impact.add_argument("--within-target", type=_cmake_target, action="append", default=[],
+                        help="limit affected outputs and consumers to these target graphs (repeatable). "
+                             "With auto, require every named target in the selected profile.")
+    impact.add_argument("--fallback-target", type=_cmake_target, help="profile validation target for an unresolved scope")
+    impact_test_scope = impact.add_mutually_exclusive_group()
+    impact_test_scope.add_argument("--fallback-label", help="exact CTest label for an unresolved test scope")
+    impact_test_scope.add_argument("--test-preset", help="CTest preset for discovery, focused execution, and fallback")
+    impact.add_argument("--require-all-test-executables", action="store_true",
+                        help="require an eligible direct CTest case for each affected executable")
+    impact.add_argument("--compare-target", type=_cmake_target, help="reference target for a report-only object comparison")
+    impact.add_argument("-j", "--jobs", type=_positive_jobs, default=2,
+                        help="compiler jobs and automatic graph-check budget (default: 2)")
 
     # test command
     tst = commands.add_parser("test", help="configure with tests, compile, and run CTest suite")
@@ -3627,8 +4866,12 @@ def create_argument_parser() -> argparse.ArgumentParser:
     tst.add_argument("--junit", type=Path, default=None, help="write CTest results to JUnit XML file")
     test_build_mode = tst.add_mutually_exclusive_group()
     test_build_mode.add_argument("--skip-build", action="store_true", help="run CTest against an already built test directory")
-    test_build_mode.add_argument("--target", type=_test_target, action="append", default=[],
+    test_build_mode.add_argument("--target", type=_cmake_target, action="append", default=[],
                                  help="build a named target in the configured -B directory (repeatable, requires a test filter)")
+    test_build_mode.add_argument("--suite", type=_cmake_target, action="append", default=[],
+                                 help="build a test target and run its same-named or Target::... CTest entries (repeatable)")
+    tst.add_argument("--module", choices=_MODULE_BUILDS,
+                     help="configure and test an isolated module (combine with --suite to select test targets)")
     _add_compiler_cache_arguments(tst)
 
     # check command (CI Parity)
@@ -3797,13 +5040,83 @@ def _dispatch_command(parsed: argparse.Namespace, unparsed: Sequence[str], parse
     if parsed.command == "sonar":
         return _handle_sonar(parsed, unparsed)
 
+    if parsed.command == "graph":
+        _require_no_unparsed(parser, unparsed)
+        return run_build_graph(parsed.dir, parsed.target, dot=parsed.dot, timings=parsed.timings,
+                               header_fanout=parsed.header_fanout, sources=parsed.source, direct=parsed.direct)
+
+    if parsed.command == "impact":
+        _require_no_unparsed(parser, unparsed)
+        within_targets = tuple(dict.fromkeys(parsed.within_target))
+        if parsed.dir is None and parsed.module is None:
+            parser.error("impact requires -B or --module")
+        if parsed.module == "auto":
+            if not parsed.source and parsed.base is None and not parsed.dirty:
+                parser.error("impact --module auto requires --dirty, --base or explicit --source files")
+            if parsed.dir is None and any(path.suffix.lower() not in (_TRANSLATION_UNIT_SUFFIXES | _HEADER_SUFFIXES)
+                                          for path in parsed.source):
+                parser.error("impact --module auto requires C, C++, Objective-C or header --source inputs")
+            if parsed.fallback_target:
+                parser.error("impact --module auto cannot combine with --fallback-target")
+        if parsed.fallback_target and not (parsed.build or parsed.test or parsed.compile_only):
+            parser.error("impact --fallback-target requires --build, --test or --compile-only")
+        if parsed.fallback_target and len(within_targets) > 1:
+            parser.error("impact --fallback-target requires a single --within-target boundary")
+        if parsed.fallback_target and within_targets and parsed.fallback_target != within_targets[0]:
+            parser.error("impact --fallback-target must match --within-target when both are supplied")
+        if parsed.fallback_label is not None and not (parsed.fallback_label and parsed.test and parsed.fallback_target):
+            parser.error("impact --fallback-label requires a nonempty label, --test and --fallback-target")
+        if parsed.test_preset is not None and not (parsed.test_preset.strip() and parsed.test):
+            parser.error("impact --test-preset requires a nonempty preset name and --test")
+        if parsed.require_all_test_executables and (not parsed.test or parsed.fallback_target):
+            parser.error("impact --require-all-test-executables requires --test with a focused plan")
+        if parsed.compare_target and (parsed.build or parsed.test or parsed.compile_only):
+            parser.error("impact --compare-target is only available in report mode")
+        return run_build_impact(parsed.dir, base=parsed.base, sources=parsed.source, dirty=parsed.dirty,
+                                build=parsed.build, test=parsed.test,
+                                fallback_target=parsed.fallback_target, fallback_label=parsed.fallback_label,
+                                test_preset=parsed.test_preset,
+                                require_all_executables=parsed.require_all_test_executables,
+                                compare_target=parsed.compare_target, compile_only=parsed.compile_only,
+                                compile_graph=parsed.compile_graph,
+                                within_targets=within_targets, jobs=parsed.jobs, module=parsed.module)
+
     if parsed.command == "build":
         _require_no_unparsed(parser, unparsed)
+        if parsed.within_target and not (parsed.source and parsed.compile_only):
+            parser.error("build --within-target requires --source and --compile-only")
+        if parsed.compile_only and not parsed.source:
+            parser.error("build --compile-only requires --source")
+        if parsed.configured_targets or parsed.source:
+            selector = "--source" if parsed.source else "--target"
+            if parsed.dir is None or parsed.target:
+                parser.error(f"build {selector} requires an explicit -B directory and no positional target")
+            if any((parsed.type, parsed.clean, parsed.no_testing, parsed.compiler_launcher,
+                    parsed.msvc_debug_information_format, parsed.fetchcontent_base_dir, parsed.no_cache, parsed.cmake_arg)):
+                parser.error(f"build {selector} uses the existing CMake configuration and does not accept configure options")
+            status, _ = _build_configured_targets(parsed.dir, parsed.configured_targets, parsed.jobs,
+                                                  sources=parsed.source, compile_only=parsed.compile_only,
+                                                  within_target=parsed.within_target)
+            return status
+        build_directory = parsed.dir or DEFAULT_BUILD_DIRECTORY
+        target, testing = parsed.target, not parsed.no_testing
+        isolated_profile = None
+        if parsed.module:
+            if target:
+                parser.error("build --module selects the target and takes no positional target")
+            try:
+                build_directory, cache = _module_build_directory(
+                    parsed.module, parsed.dir, clean=parsed.clean,
+                )
+            except (OSError, ValueError) as error:
+                parser.error(str(error))
+            isolated_profile, target = _MODULE_BUILDS[parsed.module]
+            testing = testing and _cmake_enabled(cache.get("BUILD_TESTING", ""))
         return run_build(
-            target=parsed.target,
-            build_directory=parsed.dir,
-            build_type=parsed.type,
-            testing=not parsed.no_testing,
+            target=target,
+            build_directory=build_directory,
+            build_type=parsed.type or "Debug",
+            testing=testing,
             clean=parsed.clean,
             compiler_launcher=parsed.compiler_launcher,
             msvc_debug_information_format=parsed.msvc_debug_information_format,
@@ -3811,22 +5124,47 @@ def _dispatch_command(parsed: argparse.Namespace, unparsed: Sequence[str], parse
             use_cache=not parsed.no_cache,
             jobs=parsed.jobs,
             extra_cmake_args=parsed.cmake_arg,
+            isolated_profile=isolated_profile,
         )
 
     if parsed.command == "test":
         _require_no_unparsed(parser, unparsed)
+        if parsed.module and (parsed.target or parsed.skip_build):
+            parser.error("test --module only combines with --suite for focused builds")
         active_regex = parsed.regex_opt or parsed.regex
-        if parsed.target:
-            if parsed.dir is None or not active_regex:
-                parser.error("test --target requires an explicit -B directory and a test filter")
+        build_targets = parsed.target
+        suites = list(dict.fromkeys(parsed.suite))
+        if suites:
+            if parsed.regex is not None or parsed.regex_opt is not None:
+                parser.error("test --suite supplies the test filter")
+            if not parsed.module:
+                build_targets = suites
+            names = "|".join(map(re.escape, suites))
+            active_regex = f"^({names})(::|$)" if len(suites) > 1 else f"^{names}(::|$)"
+        if build_targets:
+            selector = "--suite" if parsed.suite else "--target"
+            if parsed.dir is None:
+                parser.error(f"test {selector} requires an explicit -B directory")
+            if not active_regex:
+                parser.error("test --target requires a test filter")
             if any((parsed.type, parsed.compiler_launcher, parsed.msvc_debug_information_format,
                     parsed.fetchcontent_base_dir, parsed.no_cache, parsed.cmake_arg)):
-                parser.error("test --target uses the existing CMake configuration and does not accept configure options")
+                parser.error(f"test {selector} uses the existing CMake configuration and does not accept configure options")
+        build_directory = parsed.dir or DEFAULT_CI_BUILD_DIRECTORY
+        isolated_profile = None
+        if parsed.module:
+            if parsed.gui:
+                parser.error("test --module runs headless tests")
+            try:
+                build_directory, _ = _module_build_directory(parsed.module, parsed.dir)
+            except (OSError, ValueError) as error:
+                parser.error(str(error))
+            isolated_profile, _ = _MODULE_BUILDS[parsed.module]
         return run_tests(
             regex=active_regex,
             exclude=parsed.exclude,
             gui=parsed.gui,
-            build_directory=parsed.dir or DEFAULT_CI_BUILD_DIRECTORY,
+            build_directory=build_directory,
             build_type=parsed.type or "Debug",
             junit=parsed.junit,
             compiler_launcher=parsed.compiler_launcher,
@@ -3835,7 +5173,9 @@ def _dispatch_command(parsed: argparse.Namespace, unparsed: Sequence[str], parse
             skip_build=parsed.skip_build,
             cache_options=TestBuildCacheOptions(not parsed.no_cache, parsed.jobs),
             extra_cmake_args=parsed.cmake_arg,
-            build_targets=parsed.target,
+            build_targets=build_targets,
+            isolated_profile=isolated_profile,
+            test_suites=suites,
         )
 
     if parsed.command == "check":
@@ -3973,6 +5313,8 @@ def _gui_live_exports(gui: list[dict], build_root: Path) -> set[str]:
             shared_function = undefined and ('@Horo@@' in name or name.startswith('?Im') or any(owner in name for owner in ('ImGui', 'ImFont', 'ImDraw')))
             if kind == 0x20 and (shared_function or name.startswith('??$HostAddress@')):
                 exports.add(name)
+            elif undefined and kind == 0 and "@@3UErrorCodeDescriptor@" in name and name.endswith("@B"):
+                exports.add(f"{name} DATA")
     # ImGui API imports use the very same owner-thread context as the executable.
     exports.add('?GImGui@@3PEAUImGuiContext@@EA DATA')
     if not exports or len(exports) >= 65535:
@@ -3980,28 +5322,41 @@ def _gui_live_exports(gui: list[dict], build_root: Path) -> set[str]:
     return exports
 
 
-def _generate_gui_live_bridge(database: Path, output: Path, image: str, target_platform: str = "win32"):
+def _write_gui_bridge_output(path: Path, text: str) -> None:
+    """Keep unchanged bridge files current for incremental link builds."""
+    content = text.replace("\n", os.linesep).encode("utf-8")
+    if not path.exists() or path.read_bytes() != content:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+
+
+def _gui_live_commands(entries: list[dict], target: str) -> list[dict]:
+    commands = [entry for entry in entries
+                if f"{target}.dir" in (entry.get("command") or " ".join(entry.get("arguments", [])))]
+    if not commands:
+        raise ValueError(f"No {target} compile commands in the selected build")
+    return commands
+
+
+def _generate_gui_live_bridge(database: Path, output: Path, image: str, target_platform: str = "win32",
+                              *, support_targets: Sequence[str] = ()):
     database = database.resolve(strict=True)
     build_root = database.parent
     response_path = _gui_live_build_file(output if target_platform == "darwin" else output.with_suffix(".rsp"), build_root, ".rsp")
     if target_platform != "darwin":
         output = _gui_live_build_file(output, build_root, ".def")
     entries = json.loads(database.read_text(encoding='utf-8'))
-    gui = [entry for entry in entries
-           if 'HoroGui.dir' in (entry.get('command') or ' '.join(entry.get('arguments', [])))]
-    if not gui:
-        raise ValueError('No HoroGui compile commands in the selected build')
+    gui = _gui_live_commands(entries, "HoroGui")
     if target_platform == "darwin":
         _generate_gui_live_mac_flags(gui[0], response_path)
         return
-    exports = _gui_live_exports(gui, build_root)
-    output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text('EXPORTS\n' + ''.join(f'    {name}\n' for name in sorted(exports)), encoding='utf-8')
+    support = [entry for target in support_targets for entry in _gui_live_commands(entries, target)]
+    exports = _gui_live_exports(gui + support, build_root)
+    _write_gui_bridge_output(output, 'EXPORTS\n' + ''.join(f'    {name}\n' for name in sorted(exports)))
     definitions = re.findall(r'(?:^|\s)([-/]D(?:"[^"\n]+"|\S+))', gui[0]['command'])
     # RCC++ selects /EHa for its protected runtime calls; do not override it with /EHsc.
     flags = [ '/std:c++20', '/utf-8', '/D_DEBUG', '/DNOMINMAX', '/DHORO_GUI_RUNTIME_COMPILATION=1', '/DIMGUI_API=__declspec(dllimport)', *definitions]
-    response_path.parent.mkdir(parents=True, exist_ok=True)
-    response_path.write_text('\n'.join(flags) + '\n', encoding='utf-8')
+    _write_gui_bridge_output(response_path, '\n'.join(flags) + '\n')
     print(f'Generated {len(exports)} private GUI host imports for {image}')
 
 
@@ -4020,9 +5375,8 @@ def _generate_gui_live_mac_flags(entry: dict, output: Path) -> None:
         elif argument.startswith(("-D", "-U", "-std=", "-stdlib=", "-mmacosx-version-min=", "--sysroot=", "--target=")):
             flags.append(argument)
     flags.extend(("-std=c++20", "-DHORO_GUI_RUNTIME_COMPILATION=1"))
-    output.parent.mkdir(parents=True, exist_ok=True)
     # Clang response files use double-quoted arguments, not shell quoting.
-    output.write_text("".join('"' + flag.replace('\\', '\\\\').replace('"', '\\"') + '"\n' for flag in flags), encoding="utf-8")
+    _write_gui_bridge_output(output, "".join('"' + flag.replace('\\', '\\\\').replace('"', '\\"') + '"\n' for flag in flags))
 
 
 def gui_live_bridge_main(argv=None) -> int:
@@ -4032,12 +5386,37 @@ def gui_live_bridge_main(argv=None) -> int:
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--image", required=True)
     parser.add_argument("--platform", choices=("win32", "darwin"), default="win32")
+    parser.add_argument("--support-target", action="append", default=[])
     args = parser.parse_args(argv)
-    _generate_gui_live_bridge(args.compile_commands, args.output, args.image, args.platform)
+    _generate_gui_live_bridge(args.compile_commands, args.output, args.image, args.platform,
+                              support_targets=args.support_target)
     return 0
 
 
-TOOL_COMMANDS = {"gui-live-bridge": gui_live_bridge_main, "select-lavapipe-icd": select_lavapipe_main, "setup": setup_main, "open-pr": open_pr_main, 'ci-cache-identity': ci_cache_main, 'release-notes': notes_main, 'verify-release-archive': archive_main, 'verify-release-notes': release_main, 'pr-annotations': pr_main, 'qualify-scene': scene_main, 'qualify-character': character_main, 'qualify-extension': extension_main, 'qualify-save': save_main}
+def _run_release_notes_command(command, argv):
+    """Load release tooling only for release commands."""
+    if __package__:
+        from .release_notes import COMMANDS
+    else:
+        from release_notes import COMMANDS
+    return COMMANDS[command](argv)
+
+
+TOOL_COMMANDS = {
+    "gui-live-bridge": gui_live_bridge_main,
+    "select-lavapipe-icd": select_lavapipe_main,
+    "setup": setup_main,
+    "open-pr": open_pr_main,
+    "ci-cache-identity": ci_cache_main,
+    "release-notes": partial(_run_release_notes_command, "release-notes"),
+    "verify-release-archive": partial(_run_release_notes_command, "verify-release-archive"),
+    "verify-release-notes": partial(_run_release_notes_command, "verify-release-notes"),
+    "pr-annotations": pr_main,
+    "qualify-scene": scene_main,
+    "qualify-character": character_main,
+    "qualify-extension": extension_main,
+    "qualify-save": save_main,
+}
 
 
 def main(argv=None) -> int:

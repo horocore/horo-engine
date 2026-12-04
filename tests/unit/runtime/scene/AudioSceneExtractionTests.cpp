@@ -1,11 +1,12 @@
 #include "Horo/Runtime/Scene/AudioSceneExtraction.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
+
+#include "AllocationProbe.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>
 #include <limits>
 #include <type_traits>
-
-std::size_t RuntimeSceneAllocationCount() noexcept;
 
 namespace {
     using namespace Horo;
@@ -306,13 +307,13 @@ TEST_CASE("Spatial scene capture does not allocate at simultaneous source listen
     input.motion = overrides;
     REQUIRE(extractor.Capture(scene->View(), input).HasValue());
     input.sequence = 2;
-    const auto before = RuntimeSceneAllocationCount();
+    const Tests::AllocationProbe::ScopedMeasurement probe;
     auto frame = extractor.Capture(scene->View(), input);
-    const auto after = RuntimeSceneAllocationCount();
+    const auto allocations = probe.Snapshot().requests;
     REQUIRE(frame.HasValue());
     REQUIRE(frame.Value().sourceCount == MaximumSpatialAudioSources);
     REQUIRE(frame.Value().listenerCount == MaximumSpatialAudioListeners);
-    REQUIRE(after == before);
+    REQUIRE(allocations == 0);
 }
 
 TEST_CASE("Disabled listeners and sources stay absent and malformed contexts stay rejected", "[scene][audio][spatial]") {

@@ -2,11 +2,14 @@
 /** @file WorldBakeApplication.h
  * @brief Application-owned, cancellable offline cooking of actual immutable world page content.
  */
+#include "Horo/Application/WorldBakeProjectCapture.h"
 #include "Horo/Assets/AssetCookOutput.h"
-#include "Horo/Editor/PartitionedWorldWorkspace.h"
-#include "Horo/Editor/ProjectMutation.h"
+#include "Horo/Assets/AssetRegistrySnapshot.h"
+#include "Horo/Editor/WorldDocumentFence.h"
 #include "Horo/Foundation/BuildOutputStore.h"
 #include "Horo/Foundation/JobSystem.h"
+#include "Horo/Foundation/OperationId.h"
+#include "Horo/Foundation/OperationTypes.h"
 #include "Horo/Network/ReplicationMetadataCapture.h"
 #include "Horo/Platform/ProjectReadFiles.h"
 #include "Horo/Runtime/Scene/IncrementalSceneCellCook.h"
@@ -14,6 +17,17 @@
 #include "Horo/Runtime/Scene/WorldBuildValidation.h"
 #include "Horo/Scene/SceneRuntimeConversion.h"
 #include "Horo/WorldStreaming/StreamingCellEncoding.h"
+#include "Horo/WorldStreaming/WorldAuthoringContract.h"
+
+#include <memory>
+
+namespace Horo {
+    class OperationStore;
+}
+
+namespace Horo::Editor {
+    class ProjectMutationLease;
+}
 
 namespace Horo::Application {
     /** @brief Stable inert application failures; original Scene, Assets and root-reader causes remain intact. */
@@ -37,47 +51,6 @@ namespace Horo::Application {
         /** @brief The owner is closed or called from a non-owning thread. */
         extern const ErrorCodeDescriptor Closed;
     }  // namespace WorldBakeErrors
-
-    /** @brief Exact independent project/schema publication, not an operation or runtime generation. */
-    struct WorldBakeProjectFence final {
-        Assets::AssetId project;
-        std::uint64_t revision{};
-        Sha256Digest schemas;
-        std::uint64_t registryRevision{}; /**< Exact asset catalog publication captured independently from project/schema state. */
-        Sha256Digest replication;         /**< Independent actual inert replication capture; zero only when absent. */
-        [[nodiscard]] auto operator<=>(const WorldBakeProjectFence &) const noexcept = default;
-    };
-
-    /** @brief Verified dependency evidence captured by the Assets host, including transitive edges. */
-    struct WorldBakeDependency final {
-        Assets::AssetDependency asset;
-        Sha256Digest digest;
-        std::uint64_t revision{};
-        std::vector<Assets::AssetId> dependencies;
-    };
-
-    /** @brief Explicit host-selected committed Assets source; no path, target or provider is inferred by feature code. */
-    struct WorldBakeDependencySource final {
-        std::filesystem::path targetRoot;
-        Assets::AssetCookTargetId target;
-        std::shared_ptr<const DurableFileSystem> files;
-    };
-
-    /** @brief Owned exact project inputs; no service locator, native handles or lazy provider lookup. */
-    struct WorldBakeProjectCapture final {
-        WorldBakeProjectFence fence;
-        Sha256Digest settings;
-        std::vector<Runtime::SceneCellComponentSchema> components;
-        std::vector<Runtime::SceneCellBehaviorSchema> behaviors;
-        std::vector<WorldBakeDependency> dependencies;
-        std::optional<WorldBakeDependencySource>
-            dependencySource; /**< Alternative to already captured evidence; resolved on the I/O lane. */
-        std::optional<SceneSource::TriggerVolumeConversionContext> triggers;
-        std::shared_ptr<const Prefab::PrefabSourceResolverSnapshot> prefabs;
-        std::shared_ptr<const Prefab::PrefabValueSchemaSnapshot> prefabSchemas;
-        std::optional<Prefab::PrefabLimitProfile> prefabLimits;
-        Network::ReplicationMetadataCapturePtr replication; /**< Deep engine-owned inert metadata; no gameplay code leases. */
-    };
 
     /** @brief Captures actual verified cooked generation envelopes, rather than trusting caller-provided digest strings.
      * @param files Explicit read-only durable filesystem. @param generation Exact Assets generation lease.
@@ -107,11 +80,6 @@ namespace Horo::Application {
      * @param project Complete owned project inputs. @param limits Positive finite cook bounds.
      * @return Success or typed invalid/dependency/capacity rejection; no services, source or operation state are changed. */
     [[nodiscard]] Result<void> ValidateWorldBakeProjectCapture(const WorldBakeProjectCapture &project, const WorldBakeLimits &limits = {});
-    /** @brief Bake and validate share actual conversion/cooking/qualification; validate never replaces baked output. */
-    enum class WorldBakeMode : std::uint8_t {
-        Bake,
-        Validate
-    };
 
     /** @brief One exact source page and host-authorized navigable source path. */
     struct WorldBakePageSource final {

@@ -1,4 +1,5 @@
 #include "Horo/Application/NavigationProjectBakeSource.h"
+#include "Horo/Assets/AssetRegistry.h"
 
 #include "Horo/Application/ProjectAssetRegistrySource.h"
 #include "Horo/Navigation/NavigationDefinitionSerialization.h"

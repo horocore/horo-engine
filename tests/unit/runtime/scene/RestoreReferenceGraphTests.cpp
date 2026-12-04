@@ -1,4 +1,5 @@
 #include "SceneRestoreBundleTestHelpers.h"
+#include "Horo/Assets/AssetRegistry.h"
 
 namespace Horo::Runtime {
     namespace {

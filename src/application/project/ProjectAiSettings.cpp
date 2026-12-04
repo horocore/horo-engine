@@ -1,6 +1,7 @@
 #include "Horo/Application/ProjectAiSettings.h"
 
 #include "Horo/AI/AIErrors.h"
+#include "Horo/AI/AITaskScheduler.h"
 
 #include <algorithm>
 #include <array>

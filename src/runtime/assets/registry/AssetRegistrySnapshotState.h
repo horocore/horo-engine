@@ -1,6 +1,8 @@
 #pragma once
 
-#include "Horo/Assets/AssetRegistry.h"
+#include "Horo/Assets/AssetRegistrySnapshot.h"
+
+#include <vector>
 
 namespace Horo::Assets {
     /** @brief Immutable revision and records shared by registry publications and borrowed snapshots. */

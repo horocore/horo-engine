@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Horo/AI/AIErrors.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Assets/AssetCookInputSnapshot.h"
 #include "Horo/Assets/AssetSourcePublication.h"
 

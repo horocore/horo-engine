@@ -1,7 +1,8 @@
 #pragma once
 
-#include "Horo/Editor/ProjectSession.h"
+#include "Horo/Editor/ProjectSessionIdentity.h"
 
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <variant>

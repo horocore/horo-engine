@@ -1,6 +1,7 @@
+#include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
-#include "editor/screens/workspace/panels/hierarchy/HierarchyPanel.h"
+#include "editor/screens/workspace/panels/hierarchy/HierarchyPanelView.h"
 
 #include <cstring>
 #include <type_traits>
@@ -11,7 +12,7 @@ namespace Horo::Editor {
         static_assert(std::is_trivially_copyable_v<PrefabHierarchyCommand>);
 
         /** @brief Copies one exact value-only gesture; the controller still validates every identity and revision. */
-        void AcceptPlacement(const std::optional<SceneObjectId> parent, EditorWorkspaceViewCommandData &command) {
+        void AcceptPlacement(const std::optional<SceneSource::SceneObjectId> parent, const HierarchyIntentSink &emit) {
             if (!ImGui::BeginDragDropTarget())
                 return;
             if (const auto *payload = ImGui::AcceptDragDropPayload(PlacementPayload);
@@ -20,32 +21,32 @@ namespace Horo::Editor {
                 std::memcpy(&request, payload->Data, sizeof(request));
                 request.action = PrefabHierarchyAction::ReparentInstance;
                 request.destinationParent = parent;
-                command.command = EditorWorkspaceViewCommand::PrefabHierarchy;
-                command.prefabHierarchy = request;
+                emit(HierarchyEditIntent{request});
             }
             ImGui::EndDragDropTarget();
         }
     }  // namespace
 
-    /** @copydoc HierarchyPanel::DrawPrefabDragDrop */
-    void HierarchyPanel::DrawPrefabDragDrop(const HierarchyNodeId id, EditorWorkspaceViewCommandData &command,
-                                            const EditorGuiContext &context) const {
+    /** @copydoc HierarchyPanelView::DrawPrefabDragDrop */
+    void HierarchyPanelView::DrawPrefabDragDrop(const HierarchyNodeId id, const HierarchyIntentSink &emit,
+                                                const EditorGuiContext &context) const {
         const auto *target = editSession_.PrefabTarget(id);
         if (target == nullptr) {
-            AcceptPlacement(SceneObjectId{id}, command);
+            AcceptPlacement(SceneSource::SceneObjectId{id}, emit);
             return;
         }
         if (target->member || !ImGui::BeginDragDropSource())
             return;
-        if (const auto source = editSession_.PrefabCommand(id, PrefabHierarchyAction::ReparentInstance); source.prefabHierarchy) {
-            ImGui::SetDragDropPayload(PlacementPayload, &*source.prefabHierarchy, sizeof(PrefabHierarchyCommand));
+        const auto source = editSession_.PrefabCommand(id, PrefabHierarchyAction::ReparentInstance);
+        if (const auto *request = std::get_if<PrefabHierarchyCommand>(&source)) {
+            ImGui::SetDragDropPayload(PlacementPayload, request, sizeof(PrefabHierarchyCommand));
             Ui::Hint(context.localization.Get("editor", "workspace.hierarchy.prefab.instance").c_str(), context.theme.fonts);
         }
         ImGui::EndDragDropSource();
     }
 
-    /** @copydoc HierarchyPanel::AcceptPrefabRootDrop */
-    void HierarchyPanel::AcceptPrefabRootDrop(EditorWorkspaceViewCommandData &command) const {
-        AcceptPlacement(std::nullopt, command);
+    /** @copydoc HierarchyPanelView::AcceptPrefabRootDrop */
+    void HierarchyPanelView::AcceptPrefabRootDrop(const HierarchyIntentSink &emit) const {
+        AcceptPlacement(std::nullopt, emit);
     }
 }  // namespace Horo::Editor

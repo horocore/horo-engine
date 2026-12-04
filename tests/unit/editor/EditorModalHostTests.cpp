@@ -1,12 +1,63 @@
 #include "Horo/Editor/EditorDataBus.h"
 #include "Horo/Editor/EditorModalHost.h"
+#include "Horo/Editor/GuiLiveReload.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <memory>
+#include <stdexcept>
+#include <utility>
 
 namespace {
     using namespace Horo;
     using namespace Horo::Editor;
+
+    struct ReloadableModal : EditorModal {
+        ReloadableModal() : EditorModal("test.GuiLiveReloadModal") {}
+
+        bool fail{};
+        int calls{};
+
+        ModalId Id() const override {
+            return ModalId{1};
+        }
+
+        ModalPresentation Presentation() const override {
+            return {};
+        }
+
+        ModalClosePolicy ClosePolicy() const override {
+            return {};
+        }
+
+        Horo::Result<void> OnOpen(EditorModalContext &) override {
+            return Horo::Result<void>::Success();
+        }
+
+        CloseDecision CanClose(ModalCloseReason) override {
+            return CloseDecision::Allow;
+        }
+
+        ModalFrameResult Draw() override {
+            ++calls;
+            if (fail)
+                throw std::runtime_error("deliberate draw failure");
+            return ModalFrameResult::None();
+        }
+    };
+
+    struct ModalRegistry : GuiLive::IRegistry {
+        GuiLive::Binding Find(GuiLive::Id route, GuiLive::Id signature) const noexcept override {
+            if (route != GuiLive::TypeId(typeid(ReloadableModal)))
+                return {};
+            return GuiLive::Adapter<GuiLive::MethodSignature<&EditorModal::Draw>, [](EditorModal &base) {
+                auto &modal = static_cast<ReloadableModal &>(base);
+                modal.calls += 10;
+                if (modal.fail)
+                    throw std::runtime_error("deliberate replacement failure");
+                return ModalFrameResult::None();
+            }>::Bind(signature);
+        }
+    };
 
     struct ModalStats {
         EditorModalContext *context = nullptr;
@@ -273,6 +324,26 @@ namespace {
         const Result<void> openAfterShutdown = host.OpenRoot(std::make_unique<RecordingModal>(2, rejected));
         REQUIRE((openAfterShutdown.HasError()));
         REQUIRE((openAfterShutdown.ErrorValue().code.Value() == "editor.modal_host.busy"));
+    }
+
+    TEST_CASE("Modal host dispatches replacements without storing a registry on a modal", "[editor][live-ui][unit]") {
+        EditorDataBus events;
+        Horo::Input::InputRouter input;
+        EditorModalHost host{events, input};
+        ModalRegistry registry;
+        auto owned = std::make_unique<ReloadableModal>();
+        auto *modal = owned.get();
+        REQUIRE(host.OpenRoot(std::move(owned)).HasValue());
+        host.Draw(&registry);
+        REQUIRE(modal->calls == 10);
+        host.Draw();
+        REQUIRE(modal->calls == 11);
+        modal->fail = true;
+        REQUIRE_THROWS_AS(host.Draw(&registry), std::runtime_error);
+        REQUIRE(modal->calls == 21);
+        modal->fail = false;
+        host.Draw();
+        REQUIRE(modal->calls == 22);
     }
 
     TEST_CASE("Denied Shutdown Keeps The Modal And Host Usable", "[unit][editor]") {

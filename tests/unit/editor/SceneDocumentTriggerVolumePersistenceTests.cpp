@@ -1,5 +1,5 @@
 #include "SceneDocumentPersistenceTestSupport.h"
-#include "editor/document/SceneDocumentPersistence.h"
+#include "editor/core/document/SceneDocumentPersistence.h"
 
 #include <array>
 #include <catch2/catch_test_macros.hpp>

@@ -5,7 +5,7 @@
 namespace Horo::Editor::AddComponentDefinitions {
     /** @brief Reads only current selection and detached draft availability. */
     inline bool CanAddAudioSource(const AddComponentContext &context) noexcept {
-        return !context.object.components.audioSource;
+        return !context.hasAudioSource;
     }
 
     /** @brief Inert label/category/action mapping for AudioSource. */

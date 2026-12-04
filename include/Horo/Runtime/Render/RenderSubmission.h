@@ -2,7 +2,7 @@
 
 /**
  * @file RenderSubmission.h
- * @brief Backend-neutral queue, submission-order, and GPU-completion contracts.
+ * @brief Backend-neutral pass, queue, submission-order, and GPU-completion contracts.
  */
 
 #include <chrono>
@@ -12,6 +12,37 @@
 #include <span>
 
 namespace Horo::Render {
+    /** @brief Opaque frame identity issued by the active backend. */
+    struct FrameToken {
+        std::uint64_t value{0};
+
+        /** @brief Reports whether the token was issued by a backend. */
+        [[nodiscard]] constexpr bool IsValid() const noexcept {
+            return value != 0;
+        }
+
+        [[nodiscard]] constexpr auto operator<=>(const FrameToken &) const noexcept = default;
+    };
+
+    /** @brief Stable identity of one pass in a compiled execution plan. */
+    struct RenderPassId {
+        std::uint32_t value{0};
+
+        /** @brief Reports whether the pass identity is valid. */
+        [[nodiscard]] constexpr bool IsValid() const noexcept {
+            return value != 0;
+        }
+
+        [[nodiscard]] constexpr auto operator<=>(const RenderPassId &) const noexcept = default;
+    };
+
+    /** @brief Backend-neutral category of work performed by one render pass. */
+    enum class RenderPassKind : std::uint8_t {
+        Graphics,
+        Compute,
+        Copy,
+    };
+
     /** @brief Logical queue role requested without exposing a native queue family or handle. */
     enum class RenderQueueRole : std::uint8_t {
         Graphics,

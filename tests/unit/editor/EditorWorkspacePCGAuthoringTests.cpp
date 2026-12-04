@@ -1,4 +1,5 @@
 #include "PCGCanvasTestSupport.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 
 #include <algorithm>
 
@@ -9,7 +10,7 @@ namespace Horo::Editor {
     TEST_CASE("Registered PCG inspector submits policy input and node settings through one workspace transaction",
               "[editor][workspace][pcg][authoring]") {
         CanvasWorkspace workspace;
-        const auto &palette = workspace.controller->ViewModel().pcgPalette;
+        const auto &palette = workspace.EditorCatalog().palette;
         const auto recipe = std::ranges::find(palette, PCG::PCGCpuNodeKind::GridJitter, &PCGPaletteEntry::kind);
         REQUIRE(recipe != palette.end());
         auto request = workspace.Request(PCGEditorAction::CreateNode);
@@ -17,7 +18,7 @@ namespace Horo::Editor {
         workspace.Send(request);
         REQUIRE_FALSE(workspace.View().error);
         const auto before = workspace.View().snapshot;
-        const auto &schemas = workspace.controller->ViewModel().pcgSchemas;
+        const auto &schemas = workspace.EditorCatalog().schemas;
         auto draft = PCGGraphAuthoringDraft::Capture(before, schemas).Value();
         draft.values.deterministicSeed = 0;
         draft.values.exposedInputs[0].defaultValue = 0.0;
@@ -27,7 +28,7 @@ namespace Horo::Editor {
         REQUIRE(property != draft.properties.end());
         std::get<PCG::PCGJitterGenerationSettings>(*property->settings).fraction = 0;
         request = workspace.Request(PCGEditorAction::ApplyProperties);
-        request.authoring = draft;
+        request.authoring = std::make_shared<const PCGGraphAuthoringDraft>(std::move(draft));
         workspace.Send(request);
         REQUIRE_FALSE(workspace.View().error);
         const auto after = workspace.View().snapshot;
@@ -47,29 +48,32 @@ namespace Horo::Editor {
               "[editor][workspace][pcg][authoring]") {
         CanvasWorkspace workspace;
         const auto before = workspace.View().snapshot;
-        const auto &schemas = workspace.controller->ViewModel().pcgSchemas;
+        const auto &schemas = workspace.EditorCatalog().schemas;
         auto draft = PCGGraphAuthoringDraft::Capture(before, schemas).Value();
         draft.values.deterministicSeed = 0;
+        const auto original = std::make_shared<const PCGGraphAuthoringDraft>(draft);
         auto request = workspace.Request(PCGEditorAction::ApplyProperties);
-        request.authoring = draft;
+        request.authoring = original;
         request.fence.canEdit = false;
         workspace.Send(request);
         REQUIRE(workspace.View().error);
         workspace.Unchanged(before);
         request = workspace.Request(PCGEditorAction::ApplyProperties);
-        request.authoring = draft;
-        request.authoring->values.mode = PCG::PCGGenerationMode::Runtime;
+        auto unsupported = draft;
+        unsupported.values.mode = PCG::PCGGenerationMode::Runtime;
+        request.authoring = std::make_shared<const PCGGraphAuthoringDraft>(std::move(unsupported));
         workspace.Send(request);
         REQUIRE(workspace.View().error);
         workspace.Unchanged(before);
         request = workspace.Request(PCGEditorAction::ApplyProperties);
-        request.authoring = draft;
-        ++request.authoring->executableCatalogGeneration;
+        auto staleCatalog = draft;
+        ++staleCatalog.executableCatalogGeneration;
+        request.authoring = std::make_shared<const PCGGraphAuthoringDraft>(std::move(staleCatalog));
         workspace.Send(request);
         REQUIRE(workspace.View().error);
         workspace.Unchanged(before);
         request = workspace.Request(PCGEditorAction::ApplyProperties);
-        request.authoring = draft;
+        request.authoring = original;
         REQUIRE(workspace.controller->ExecutePCGDocument(before.identity.instance, Edit(before, 42)).HasValue());
         const auto changed = workspace.View().snapshot;
         workspace.Send(request);

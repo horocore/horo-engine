@@ -2,6 +2,7 @@
 
 #include "../runtime/renderer/ShaderCompilerPipelineTestFixture.h"
 #include "Horo/Application/ShaderHotReloadService.h"
+#include "Horo/Foundation/OperationStore.h"
 #include "Horo/Runtime/Render/ShaderCompilerPipelineErrors.h"
 
 #include <atomic>

@@ -3,6 +3,7 @@
 #include "BlackboardUsageSceneSources.h"
 #include "DecisionCookState.h"
 #include "Horo/AI/DecisionPlanCodec.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Editor/ProjectMutation.h"
 
 #include <algorithm>

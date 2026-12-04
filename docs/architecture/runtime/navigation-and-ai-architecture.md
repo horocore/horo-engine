@@ -10,12 +10,43 @@ and project-configured simulation budget profiles.
 
 ## Target Ownership And Architecture Boundaries
 
-Navigation has four planned CMake targets. They are target contracts for downstream
-implementation, not a claim that all four already exist in the current CMake tree.
-Arrows below denote compile/link dependencies; runtime dispatch uses injected interfaces.
+`HoroEngine::AI` owns portable decision compilation and execution, task
+lifecycle, blackboards, and query and perception contracts. Its engine
+dependencies are `HoroEngine::Foundation` and `HoroEngine::AISceneModel`.
+Scene activation, save, physics sight and navigation adapters link to the core
+from separate integration targets. The `ai-core` build profile configures the
+portable targets, their tests and their public-header consumers.
+
+`HoroEngine::AISceneModel` exposes the inert Scene budgets through
+`AITaskSchedulerSettings.h` and `QueryResultCacheLimits.h`. Editor Play
+inspection and other settings readers can use those values with only the Scene
+model. Existing scheduler and query schema headers still expose the same types.
+Scheduler policy validation and query execution remain in the AI implementation
+and its integration targets.
+
+`HoroEngine::NavigationSceneModel` owns identities, errors, authored profiles,
+areas, links and source geometry. Scene validation and Scene source use this
+model independently of Navigation definition files and the runtime provider.
+`HoroEngine::NavigationAuthoringModel` owns definition validation, authored
+record codecs and bake limits. It re-exports the Scene model for existing
+authoring callers. The Editor navigation document links this full authoring
+target. `HoroEngine::NavigationApi` continues to expose both sets of headers
+and symbols to existing SDK consumers.
+
+Run the portable value and validation tests with
+`python3 scripts/dev.py test --module navigation-scene-model`.
+
+The `navigation-runtime` build profile exercises authored data, neutral
+NavMesh codecs, bake jobs, agent coordination, crowd management, and
+reservations using the portable providers. Native-provider and Scene/Character
+integration tests run in the product build.
+
+The arrows show compile/link dependencies. Runtime dispatch uses injected interfaces.
 
 ```text
-NavigationRuntime -------> NavigationApi -------> Foundation (includes SceneMath)
+NavigationRuntime -------> NavigationApi -------> NavigationAuthoringModel
+NavigationAuthoringModel -> NavigationSceneModel <- SceneAuthoring
+NavigationRuntime -------> NavigationBakeJobs --> NavigationApi
 NavigationRecastDetour ---> NavigationApi
 NavigationNull ----------> NavigationApi
 
@@ -28,16 +59,28 @@ NavigationRuntime never links or includes a concrete provider.
 
 | Target | Direct Horo dependencies | Private vendor dependency | Public-header owner |
 |---|---|---|---|
-| `HoroEngine::NavigationApi` | `HoroEngine::Foundation` | None | Neutral types, requests, handles, provider interfaces |
-| `HoroEngine::NavigationRuntime` | `NavigationApi`, `Foundation` | None | `NavigationCoordinator.h`, `NavigationDynamicRegistry.h` |
-| `HoroEngine::NavigationRecastDetour` | `NavigationApi`, `Foundation` | Selected Recast/Detour components only | Horo-only `Backends/RecastDetourProvider.h` factory/descriptor |
+| `HoroEngine::NavigationSceneModel` | `Foundation` | None | Identities, diagnostics, authored areas, profiles, links and source geometry |
+| `HoroEngine::NavigationAuthoringModel` | `Foundation`, `NavigationSceneModel` | None | Authored definition, record codecs, settings errors and bake limits |
+| `HoroEngine::NavigationApi` | `Foundation`, `NavigationAuthoringModel` | None | Neutral types, requests, handles, provider interfaces |
+| `HoroEngine::NavigationBakeJobs` | `Foundation`, `NavigationAuthoringModel`, `NavigationApi` (private) | None | `NavigationBakeJobs.h` |
+| `HoroEngine::NavigationRuntime` | `NavigationApi`, `NavigationBakeJobs` | None | `NavigationCoordinator.h`, `NavigationDynamicRegistry.h` |
+| `HoroEngine::NavigationRecastDetour` | `NavigationApi` | Selected Recast/Detour components only | Horo-only `Backends/RecastDetourProvider.h` factory/descriptor |
 | `HoroEngine::NavigationNull` | `NavigationApi`, `Foundation` | None | Horo-only `Backends/NullProvider.h` factory/descriptor |
 
 `SceneMath` is a Foundation-owned contract (`Horo/Math/SceneMath.h`), not a separate
 CMake target. These dependencies provide `WorldCoordinate64`, `Vec3`, `Aabb`, and
 `Quaternion`; navigation does not invent another math library. Asset, world-streaming,
 and scene adapters are composed by the host; they do not add reverse dependencies
-from these four navigation targets to application, Gameplay, Rendering, or GUI.
+from these navigation targets to application, Gameplay, Rendering, or GUI.
+
+The application-level `HoroEngine::NavigationBakeContracts` exposes commands,
+status and immutable publication values to clients. Import
+`NavigationBakeCommandTypes.h` to submit or observe a command and
+`NavigationBakePublication.h` to inspect its retained output. The bake service
+and automation keep their existing public headers, which re-export the values
+they use. The tracked cook-generation value is now owned by
+`HoroEngine::AssetCookResultTypes`. `HoroEngine::AssetCore` re-exports it for
+cook callers.
 
 ### Default Provider And Module Profile
 
@@ -875,10 +918,13 @@ tile allocations but cannot alias aggregate policy/provenance. Old two-field
 is decoded without invented evidence for non-release callers; it is not upgraded
 in place. Unknown aggregate versions return `UnsupportedCookedVersion`.
 
-The dedicated application target `HoroNavigationContentIntegration` composes
-Assets, existing Release application contracts and navigation Scene integration;
-Assets and NavigationApi acquire no reverse dependency on Release. Its explicit
-preparation reads only a pinned promoted generation, verifies actual envelopes
+The `HoroEngine::NavigationContentAdmission` target verifies published archives
+and provides the RuntimeAssets smoke probe. It uses the Release and Navigation
+runtime contracts.
+`HoroEngine::NavigationContentIntegration` also exposes preparation from a cooked
+generation and keeps the existing combined entry point. Preparation shares the
+canonical manifest record with admission. It reads only a pinned promoted
+generation, verifies actual envelopes
 and HNS2 policy, and constructs the existing validated chunk archive. It never
 opens authoring geometry, calls a builder, resolves mutable `current.json`, repairs
 an artifact or selects a backend. Required release preparation rejects HNS1,
@@ -984,7 +1030,7 @@ builder where that capability is not composed.
 NAV-002.9 implements the runtime consumer in `HoroNavigationAssetSceneIntegration`.
 This host target depends on `HoroAssets`, `HoroRuntimeScene` and
 `HoroNavigationRuntime`; `HoroNavigationApi` and `HoroNavigationRuntime` retain
-their existing dependency direction. `NavMeshAssetType.h` belongs to Assets and
+their existing dependency direction. `NavMeshAssetType.h` belongs to `HoroAssetCatalog` and
 names the canonical `core.navmesh` sidecar type. The existing generic registry
 accepts it on an imported `.horoasset` definition; generated partitions do not
 create another registry, source extension, authoring identity or catalog.
@@ -1078,6 +1124,12 @@ The asset-aware public headers and two adapters belong to the explicit
 `HoroEngine::NavigationAssetSceneIntegration` target, depending on Assets and
 the existing assetless NavigationSceneIntegration target. Consumers migrate their
 link dependency to that owning target; header paths remain stable.
+
+`HoroEngine::NavigationSceneIntegration` and `HoroEngine::AISceneIntegration`
+use `HoroEngine::RuntimeSceneCore` for their scene views and participant
+contracts. Hosts that instantiate the scene service link
+`HoroEngine::RuntimeScene` explicitly. The AI save adapter links the scene
+persistence owner for durable entity identity.
 
 Host registration uses the existing
 `RuntimeSceneService::AddActivationParticipant` before startup, with canonical
@@ -1967,6 +2019,14 @@ confirmation before reacquiring visibility.
 
 ## Environment Query System (EQS)
 
+`HoroAI` owns the built-in EQS schema and native gameplay test bindings.
+`BuiltinQuerySchema.h` exposes descriptor composition and
+`EnvironmentQueryGameplayRegistry.h` exposes native declarations and binding
+validation. Scene capture and query execution belong to `HoroAISceneIntegration`.
+The lattice source factory and the native point and Perception settings readers
+are available from `HoroAI` through `EnvironmentQueryAuthoring.h`. They share
+the native property validation used by the Scene execution adapter.
+
 ### EQS Ownership And Provider Execution
 
 Gameplay AI is the sole subsystem authority for tactical orchestration and ranking.
@@ -2447,7 +2507,11 @@ production provider qualification remain open. See
 
 ### AI Runtime Ownership And Scene Generation Safety
 
-`HoroAI` / `HoroEngine::AI` owns the canonical gameplay-AI identity contract.
+`HoroEngine::AISceneModel` owns canonical gameplay-AI identities, authored
+agent and controller values, and the validation of those values within a scene.
+Scene authoring and serialization use `Horo/AI/AISceneModel.h`.
+`HoroEngine::AI` owns runtime descriptor admission and execution and exposes the
+same authored types through the existing `Horo/AI/AISceneComponents.h` entry point.
 `AgentId`, `ControllerTypeId`, `TaskId`, `BlackboardSchemaId`, and
 `BlackboardKeyId` are distinct, persistent non-zero identities with one fixed-width
 network-byte-order encoding. Display names, graph order, and array indices never
@@ -2835,6 +2899,9 @@ Horo 1.0 standardizes on three complementary decision paradigms:
 #### 2. Hierarchical State Machines (HSM)
 
 - `StateMachineAsset` is the canonical asset family for both flat and hierarchical state topology. HSM is the execution paradigm, not a separate persisted asset type.
+- Consumers that only classify authored AI assets can include `Horo/AI/AiAssetTypes.h`
+  and link `HoroEngine::AISceneModel`. The decision identity, decision codec, and
+  environment query codec headers still expose the existing constants and plan family.
 - Hierarchical states with nested sub-state machines.
 - Explicit entry actions, update actions, and exit actions.
 - Event-triggered and condition-triggered transitions evaluated against blackboard state.
@@ -4620,3 +4687,26 @@ BakeService retains authoritative cook/cache/publication ownership and never
 links back to Automation. This forward application dependency is declared in the
 CMake dependency policy. Concrete providers remain explicitly injected by hosts;
 CLI/MCP presentation dependencies do not enter either application target.
+
+`HoroNavigationBakeJobs` owns the public `NavigationBakeJobs.h` contract and
+the bake scheduler implementation. Bake service consumers receive this target,
+Navigation API, Assets, and the header-only Scene identity contract. Integrators
+compose native file authorities at the host boundary. Existing Navigation
+Runtime consumers retain access to the bake job contract through its public
+link, and bake-only consumers can link `HoroEngine::NavigationBakeJobs` directly.
+The dedicated jobs test and generated public-header consumer exercise that
+smaller configuration.
+
+`HoroNavigationProjectSettings` owns the navigation policy codec and store.
+Its codec, provider admission and native publication tests run in
+`HoroNavigationProjectPolicyTests`. Editor session and Scene workflow coverage
+runs in `HoroNavigationProjectSettingsTests`.
+`HoroEngine::EditorNavigationDocument` owns the immutable definition snapshot,
+save ticket and document lifetime. It links Navigation and Asset Identity.
+`HoroEngine::EditorModel` publishes that document target for existing callers
+and owns the workflow coordinating it with Scene transactions. Standalone
+document save and receipt tests run in `HoroEditorNavigationDocumentTests`.
+Native bake automation and mounted Scene navigation consume that target and
+declare any other project contracts separately. The general `ProjectSettings`
+target retains the navigation contract for existing consumers alongside AI and
+network settings. The native bake identity includes the policy implementation.

@@ -125,6 +125,9 @@
     "workspace.mcp_commands.open_tests": {"text": "CTest komutlarını etkinleştir"},
     "workspace.mcp_commands.open_inspection": {"text": "Salt okunur sahne incelemesini etkinleştir"},
     "workspace.mcp_commands.open_scene_proposals": {"text": "Sahne incelemesini ve düzenleme önizlemelerini etkinleştir"},
+    "workspace.mcp_commands.open_live_workspace": {"text": "Yerel terminalin bu sahneyi incelemesine izin ver"},
+    "workspace.mcp_commands.live_workspace_session": {"text": "Bu oturum kimliğini horo-engine workspace scene veya workspace propose ile kullanın."},
+    "workspace.mcp_commands.copy_live_workspace_session": {"text": "Oturum kimliğini kopyala"},
     "workspace.mcp_commands.open_debug_capture": {"text": "Play hata ayıklama kaydını etkinleştir"},
     "workspace.mcp_commands.close": {"text": "Komut oturumunu kapat"},
     "workspace.mcp_commands.arguments": {"text": "Argümanlar (JSON nesnesi)"},
@@ -5616,10 +5619,10 @@
       "text": "Yinele"
     },
     "workspace.ui_canvas.reload": {
-    "workspace.ui_canvas.recover": {"text": "Kurtarma taslağını geri yükle"},
-    "workspace.ui_canvas.discard_recovery": {"text": "Kurtarma taslağını sil"},
       "text": "Yeniden yükle"
     },
+    "workspace.ui_canvas.recover": {"text": "Kurtarma taslağını geri yükle"},
+    "workspace.ui_canvas.discard_recovery": {"text": "Kurtarma taslağını sil"},
     "workspace.ui_canvas.command_failed": {
       "text": "Tuval işlemi başarısız oldu. Belge durumunu kontrol edip yeniden deneyin."
     },

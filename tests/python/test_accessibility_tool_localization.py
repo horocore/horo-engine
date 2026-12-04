@@ -35,7 +35,7 @@ def test_binding_accessibility_copy_covers_duration_editing_and_rejection() -> N
     assert keys == {key.removeprefix(prefix) for key in catalogs[1] if key.startswith(prefix)}
     folder = ROOT / "src/editor/screens/workspace/panels/input_mapping"
     direct_keys: set[str] = set()
-    for name in ("InputMappingPanel.cpp", "InputMappingAccessibility.cpp"):
+    for name in ("InputMappingView.cpp", "InputMappingPresentation.cpp", "InputMappingAccessibility.cpp"):
         direct_keys |= set(re.findall(r'"accessibility\.([a-z_]+)"', (folder / name).read_text(encoding="utf-8")))
     assert direct_keys <= keys
     assert {"toggle", "sticky", "repeat", "hold_ms", "delay_ms", "interval_ms", "invalid", "stale", "apply", "cancel"} <= keys
@@ -50,7 +50,7 @@ def test_gyroscope_editor_copy_is_paired_and_covers_modal_and_validation() -> No
     assert keys == {key.removeprefix(prefix) for key in catalogs[1] if key.startswith(prefix)}
     folder = ROOT / "src/editor/screens/workspace/panels/input_mapping"
     rendered: set[str] = set()
-    for filename in ("InputMappingPanel.cpp", "InputGyroscopeEditor.cpp"):
+    for filename in ("InputMappingView.cpp", "InputGyroscopeEditor.cpp"):
         rendered |= set(re.findall(r'"gyro\.([a-z_]+)"', (folder / filename).read_text(encoding="utf-8")))
     assert rendered <= keys
     assert {"add", "edit", "title", "hint", "axis", "component", "calibration", "sensitivity", "invalid", "apply_failed",

@@ -5,7 +5,9 @@
  * @brief Bounded backend-neutral Runtime UI geometry generation and paint batching.
  */
 
-#include "Horo/Runtime/Ui/UiRenderSnapshot.h"
+#include "Horo/Runtime/Ui/UiCanvasSpace.h"
+#include "Horo/Runtime/Ui/UiCpuWorkStatistics.h"
+#include "Horo/Runtime/Ui/UiPaintSnapshot.h"
 
 #include <compare>
 #include <cstddef>

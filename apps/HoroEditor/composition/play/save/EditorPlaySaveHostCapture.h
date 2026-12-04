@@ -9,6 +9,7 @@
 #include "Horo/Runtime/Save/SaveCaptureSnapshot.h"
 #include "Horo/Runtime/Scene/PersistentEntityIdentity.h"
 #include "Horo/Scene/CookedSceneDefinition.h"
+#include "PlaySaveGameplayBinding.h"
 
 namespace Horo::Application::Internal {
     class PlaySavePrefabServices;

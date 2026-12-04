@@ -1,11 +1,14 @@
+#include "Horo/Application/NavigationBakePublication.h"
 #include "Horo/Editor/EditorDataBus.h"
+#include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/EditorSettingsService.h"
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Editor/Localization/LocalizationService.h"
 #include "Horo/Foundation/DataBus.h"
+#include "Horo/Navigation/NavigationErrors.h"
+#include "Horo/Editor/WorkspacePanelContext.h"
 #include "editor/navigation/NavigationBakeCancelModal.h"
 #include "editor/navigation/NavigationTab.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 
 #include <array>
 #include <catch2/catch_test_macros.hpp>
@@ -95,7 +98,7 @@ namespace {
             ImGui::SetNextWindowPos({0, 0});
             ImGui::SetNextWindowSize({320, 800});
             ImGui::Begin("Navigation render", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
-            tab.DrawPanel(ImGui::GetCursorScreenPos(), {280, 740}, model, command, context);
+            tab.Draw({280, 740}, context);
             ImGui::End();
             ImGui::Render();
         }
@@ -129,8 +132,6 @@ namespace {
         EditorGuiContext context{engineEvents, events, localization, theme, settings};
         Input::InputRouter input;
         EditorModalHost host{events, input};
-        EditorWorkspaceViewModel model;
-        EditorWorkspaceViewCommandData command;
         NavigationBakeWorkspaceSnapshot view;
         bool rejectPreparation{};
         int prepares{};

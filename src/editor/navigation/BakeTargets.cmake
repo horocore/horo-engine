@@ -1,0 +1,5 @@
+add_library(HoroEditorNavigationBakeWorkspace STATIC editor/navigation/NavigationBakeWorkspace.cpp)
+add_library(HoroEngine::EditorNavigationBakeWorkspace ALIAS HoroEditorNavigationBakeWorkspace)
+target_compile_features(HoroEditorNavigationBakeWorkspace PUBLIC cxx_std_20)
+target_link_libraries(HoroEditorNavigationBakeWorkspace PUBLIC
+    HoroEngine::AssetIdentity HoroEngine::NavigationBakeContracts)

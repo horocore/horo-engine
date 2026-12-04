@@ -1,0 +1,12 @@
+add_library(HoroPlatformDynamicLibrary STATIC)
+add_library(HoroEngine::PlatformDynamicLibrary ALIAS HoroPlatformDynamicLibrary)
+target_compile_features(HoroPlatformDynamicLibrary PUBLIC cxx_std_20)
+target_link_libraries(HoroPlatformDynamicLibrary PUBLIC HoroEngine::Foundation PRIVATE HoroEngine::PlatformErrors)
+
+if(WIN32)
+    target_sources(HoroPlatformDynamicLibrary PRIVATE "${CMAKE_CURRENT_LIST_DIR}/windows/DynamicLibrary_Windows.cpp")
+    target_compile_definitions(HoroPlatformDynamicLibrary PRIVATE _WIN32_WINNT=0x0A00 WINVER=0x0A00)
+else()
+    target_sources(HoroPlatformDynamicLibrary PRIVATE "${CMAKE_CURRENT_LIST_DIR}/posix/DynamicLibrary_Posix.cpp")
+    target_link_libraries(HoroPlatformDynamicLibrary PRIVATE ${CMAKE_DL_LIBS})
+endif()

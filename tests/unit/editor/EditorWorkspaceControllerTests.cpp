@@ -1,27 +1,49 @@
 #include "DecisionGraphCompilerTestSupport.h"
+#include "Horo/Assets/AssetRegistry.h"
+#include "EditorPlaySceneHost.h"
 #include "EditorWorkspaceControllerFilesystemTestSupport.h"
+#include "editor/core/project_model/SceneObjectPresentation.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/ai/WorkspaceAiPresentation.h"
+#include "EditorPlayState.h"
+#include "editor/screens/workspace/assets/AssetSceneDropFence.h"
+#include "editor/screens/workspace/gameplay/PlayWorkspaceInspection.h"
+#include "editor/screens/workspace/panels/viewport/ViewportSceneReview.h"
 #include "EditorWorkspaceControllerPolicyTestSupport.h"
 #include "Horo/AI/DecisionPlanCodec.h"
 #include "Horo/Application/DecisionAssetCookHost.h"
 #include "Horo/Assets/MeshEditorPayload.h"
+#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Editor/Localization/LocalizationService.h"
+#include "Horo/Editor/SceneTransactionTypes.h"
+#include "Horo/Foundation/Platform.h"
 #include "Horo/Foundation/BuildOutputStore.h"
 #include "Horo/Gameplay/GameplayErrors.h"
+#include "Horo/Gameplay/SerializedComponent.h"
 #include "Horo/Runtime/Render/RenderGraphWorkload.h"
 #include "Horo/Scene/SceneSource.h"
 #include "OwnedTestDirectory.h"
 #include "ProjectReplicationTestSupport.h"
-#include "editor/document/SceneDocumentPersistence.h"
-#include "editor/project_model/EditorModelErrors.h"
+#include "editor/core/document/SceneDocumentPersistence.h"
+#include "editor/core/project_model/EditorModelErrors.h"
+#include "editor/core/project_model/EditorViewportAxisView.h"
+#include "editor/document/EditorViewportSceneExtractor.h"
 #include "editor/renderer/EditorViewportRenderer.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
+#include "editor/project_model/EditorViewportModel.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/ai/decisions/DecisionGraphDocument.h"
+#include "editor/screens/workspace/ai/decisions/panels/DecisionTaskPaletteTypes.h"
 #include "editor/screens/workspace/commands/EditorInspectionCommandEndpoint.h"
 #include "editor/screens/workspace/gameplay/GameplayBehaviorRequestValidation.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
+#include <cstddef>
 #include <cstring>
 #include <filesystem>
 #include <format>
@@ -35,6 +57,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <vector>
 
 namespace {
     using namespace Horo;
@@ -222,7 +245,7 @@ namespace {
         TestWorkspaceController controller;
         const SceneObject original = controller.ViewModel().objects.front();
         const auto revision = [&] {
-            const auto fence = controller.ViewModel().assetDropFence;
+            const auto fence = controller.ViewModel().AssetDropFence();
             return InspectionSceneRevision{fence.replacementEpoch, fence.revision.value};
         };
         const auto endpoint = controller.Controller().BindSceneInspection("test-project", 1).lock();
@@ -289,7 +312,7 @@ namespace {
         REQUIRE(scenes.OnPhase(Runtime::RuntimePhase::CommitDeferredLifecycleChanges, frame).HasValue());
         controller.SynchronizeRuntimeScenePreview();
         const auto original = controller.ViewModel().objects.front();
-        const auto fence = controller.ViewModel().assetDropFence;
+        const auto fence = controller.ViewModel().AssetDropFence();
         const InspectionSceneRevision revision{fence.replacementEpoch, fence.revision.value};
         const auto endpoint = controller.BindSceneInspection("test-project", 1).lock();
         REQUIRE(endpoint);
@@ -307,7 +330,7 @@ namespace {
             replacement = controller.BindSceneInspection("test-project", 2).lock();
             REQUIRE(replacement);
             CHECK(controller.ApproveAgentSceneReview(review.Value()).HasError());
-            CHECK_FALSE(controller.ViewModel().agentSceneReview);
+            CHECK_FALSE(controller.ViewModel().SceneReview());
         }
         SECTION("replacement during admission cannot publish a proposal from the old binding") {
             const auto review = endpoint->proposeEdits(revision, {}, renames, {}, {}, {}, [&] {
@@ -316,7 +339,7 @@ namespace {
             });
             REQUIRE(replacement);
             CHECK(review.HasError());
-            CHECK_FALSE(controller.ViewModel().agentSceneReview);
+            CHECK_FALSE(controller.ViewModel().SceneReview());
         }
         SECTION("workspace shutdown retires the retained callbacks") {
             controller.RevokeWorkspaceCommands();
@@ -527,7 +550,7 @@ namespace {
 
         REQUIRE(controller.ViewModel().objects.size() == 1);
         const auto object = controller.ViewModel().objects.front();
-        const auto fence = controller.ViewModel().assetDropFence;
+        const auto fence = controller.ViewModel().AssetDropFence();
         const InspectionSceneRevision revision{fence.replacementEpoch, fence.revision.value};
         const auto origin = [&] {
             return Math::TransformPoint(controller.ViewportScene().instances.front().localToWorld, {});
@@ -552,13 +575,13 @@ namespace {
         CancellationSource proposal;
         const std::array duplicate{renames.front(), renames.front()};
         CHECK(controller.PreviewAgentSceneEdits(revision, updates, duplicate, proposal.Token()).HasError());
-        CHECK_FALSE(controller.ViewModel().agentSceneReview);
+        CHECK_FALSE(controller.ViewModel().SceneReview());
         const auto denied = controller.PreviewAgentSceneEdits(revision, updates, renames, proposal.Token(), []() -> bool {
             throw std::runtime_error("fixture authorization failure");
         });
         REQUIRE(denied.HasError());
         CHECK(denied.ErrorValue().code.Value() == SceneTransactionError(SceneTransactionFailure::Unauthorized).code.Value());
-        CHECK_FALSE(controller.ViewModel().agentSceneReview);
+        CHECK_FALSE(controller.ViewModel().SceneReview());
         CHECK(origin() == baseline);
 
         CancellationSource abandoned;
@@ -569,7 +592,7 @@ namespace {
         });
         REQUIRE(cancelled.HasError());
         CHECK(cancelled.ErrorValue().code.Value() == SceneTransactionError(SceneTransactionFailure::Cancelled).code.Value());
-        CHECK_FALSE(controller.ViewModel().agentSceneReview);
+        CHECK_FALSE(controller.ViewModel().SceneReview());
         std::optional<std::uint64_t> replaceOnAuthorityCheck;
         std::optional<std::uint64_t> replacementReview;
         std::function<void()> afterReviewRetirement;
@@ -585,23 +608,23 @@ namespace {
                 REQUIRE(shown.HasValue());
                 replacementReview = shown.Value();
             }
-            if (!controller.ViewModel().agentSceneReview)
+            if (!controller.ViewModel().SceneReview())
                 if (auto retired = std::exchange(afterReviewRetirement, {}))
                     retired();
-            return !requireVisibleReview || controller.ViewModel().agentSceneReview.has_value();
+            return !requireVisibleReview || controller.ViewModel().SceneReview() != nullptr;
         });
         REQUIRE(preview.HasValue());
-        REQUIRE(controller.ViewModel().agentSceneReview);
-        CHECK(controller.ViewModel().agentSceneReview->objectCount == 1);
-        REQUIRE(controller.ViewModel().agentSceneReview->transforms.size() == 1);
-        const auto &reviewedTransform = controller.ViewModel().agentSceneReview->transforms.front();
+        REQUIRE(controller.ViewModel().SceneReview());
+        CHECK(controller.ViewModel().SceneReview()->objectCount == 1);
+        REQUIRE(controller.ViewModel().SceneReview()->transforms.size() == 1);
+        const auto &reviewedTransform = controller.ViewModel().SceneReview()->transforms.front();
         CHECK(reviewedTransform.object == object.id.value);
         CHECK(reviewedTransform.before == object.localTransform);
         CHECK(reviewedTransform.after == desired);
-        REQUIRE(controller.ViewModel().agentSceneReview->renames.size() == 1);
-        CHECK(controller.ViewModel().agentSceneReview->renames.front().before == object.name);
-        CHECK(controller.ViewModel().agentSceneReview->renames.front().after == renames.front().name);
-        REQUIRE(controller.ViewModel().agentSceneReview->hasSpatialPreview);
+        REQUIRE(controller.ViewModel().SceneReview()->renames.size() == 1);
+        CHECK(controller.ViewModel().SceneReview()->renames.front().before == object.name);
+        CHECK(controller.ViewModel().SceneReview()->renames.front().after == renames.front().name);
+        REQUIRE(controller.ViewModel().SceneReview()->hasSpatialPreview);
         const auto reviewSceneRevision = controller.CurrentViewportSceneRevision();
         CHECK(reviewSceneRevision != sceneRevisionBeforeReview);
         const auto &geometry = controller.ViewportScene();
@@ -634,12 +657,12 @@ namespace {
             invalid.primitive = "missing";
             const std::array rejected{creation, invalid};
             CHECK(endpoint->proposeEdits(revision, {}, {}, {}, {}, rejected, [] { return true; }).HasError());
-            CHECK_FALSE(controller.ViewModel().agentSceneReview);
+            CHECK_FALSE(controller.ViewModel().SceneReview());
             CHECK(controller.ViewportScene().meshResources.size() == baselineResourceCount);
             const auto stage = [&] { return endpoint->proposeEdits(revision, {}, {}, {}, {}, std::span{&creation, 1}, [] { return true; }); };
             const auto first = stage();
             REQUIRE(first.HasValue());
-            const auto &details = controller.ViewModel().agentSceneReview;
+            const auto *details = controller.ViewModel().SceneReview();
             REQUIRE(details);
             REQUIRE(details->creations.size() == 1);
             const auto proposed = details->creations.front().object;
@@ -658,7 +681,7 @@ namespace {
             CHECK(controller.ViewportScene().meshResources.size() == baselineResourceCount);
             const auto review = endpoint->proposeEdits(revision, {}, renames, {}, {}, std::span{&creation, 1}, [] { return true; });
             REQUIRE(review.HasValue());
-            CHECK(controller.ViewModel().agentSceneReview->creations.front().object == proposed);
+            CHECK(controller.ViewModel().SceneReview()->creations.front().object == proposed);
             REQUIRE(controller.ConfirmAgentSceneReviewImpact(review.Value()).HasValue());
             REQUIRE(controller.ApproveAgentSceneReview(review.Value()).HasValue());
             REQUIRE(controller.ViewModel().objects.size() == 2);
@@ -676,7 +699,7 @@ namespace {
             CHECK(controller.PreviewAgentSceneEdits(revision, updates, renames, proposal.Token(), {}, {}, removals).HasError());
             const auto removal = controller.PreviewAgentSceneEdits(revision, {}, {}, proposal.Token(), {}, {}, removals);
             REQUIRE(removal.HasValue());
-            const auto &details = controller.ViewModel().agentSceneReview;
+            const auto *details = controller.ViewModel().SceneReview();
             REQUIRE(details);
             REQUIRE(details->removals.size() == 1);
             CHECK(details->removals[0].object == object.id.value);
@@ -697,8 +720,8 @@ namespace {
         }
         SECTION("approval uses canonical history and consumes the review") {
             using Action = EditorWorkspaceViewCommandData::AgentSceneReviewDecision::Action;
-            CHECK(controller.ViewModel().agentSceneReview->requiresSpatialWarning);
-            CHECK_FALSE(controller.ViewModel().agentSceneReview->impactConfirmed);
+            CHECK(controller.ViewModel().SceneReview()->requiresSpatialWarning);
+            CHECK_FALSE(controller.ViewModel().SceneReview()->impactConfirmed);
             const auto premature = controller.ApproveAgentSceneReview(preview.Value());
             REQUIRE(premature.HasError());
             CHECK(premature.ErrorValue().code.Value() == SceneTransactionError(SceneTransactionFailure::Unauthorized).code.Value());
@@ -707,8 +730,8 @@ namespace {
             approval.command = EditorWorkspaceViewCommand::ResolveAgentSceneReview;
             approval.agentSceneReviewDecision = {preview.Value(), Action::ConfirmImpact};
             controller.ProcessCommand(approval);
-            REQUIRE(controller.ViewModel().agentSceneReview);
-            CHECK(controller.ViewModel().agentSceneReview->impactConfirmed);
+            REQUIRE(controller.ViewModel().SceneReview());
+            CHECK(controller.ViewModel().SceneReview()->impactConfirmed);
             CHECK(events.empty());
             CHECK_FALSE(controller.ViewModel().isDirty);
             CHECK_FALSE(controller.ViewModel().canUndo);
@@ -716,7 +739,7 @@ namespace {
             controller.ProcessCommand(approval);
             CHECK(controller.ViewModel().objects.front().localTransform == desired);
             CHECK(controller.ViewModel().objects.front().name == renames.front().name);
-            CHECK_FALSE(controller.ViewModel().agentSceneReview);
+            CHECK_FALSE(controller.ViewModel().SceneReview());
             REQUIRE(events.size() == 1);
             CHECK(events.front().affectedObjects == std::vector{object.id});
             CHECK(controller.ApproveAgentSceneReview(preview.Value()).HasError());
@@ -772,9 +795,9 @@ namespace {
             replaceOnAuthorityCheck = preview.Value();
             CHECK(controller.ApproveAgentSceneReview(preview.Value()).HasError());
             REQUIRE(replacementReview);
-            REQUIRE(controller.ViewModel().agentSceneReview);
-            CHECK(controller.ViewModel().agentSceneReview->id == *replacementReview);
-            CHECK_FALSE(controller.ViewModel().agentSceneReview->impactConfirmed);
+            REQUIRE(controller.ViewModel().SceneReview());
+            CHECK(controller.ViewModel().SceneReview()->id == *replacementReview);
+            CHECK_FALSE(controller.ViewModel().SceneReview()->impactConfirmed);
             CHECK(controller.ViewModel().objects.front().name == object.name);
             CHECK(controller.ViewModel().objects.front().localTransform == object.localTransform);
             CHECK_FALSE(controller.ViewModel().isDirty);
@@ -787,7 +810,7 @@ namespace {
             const auto deniedApproval = controller.ApproveAgentSceneReview(preview.Value());
             REQUIRE(deniedApproval.HasError());
             CHECK(deniedApproval.ErrorValue().code.Value() == SceneTransactionError(SceneTransactionFailure::Unauthorized).code.Value());
-            CHECK_FALSE(controller.ViewModel().agentSceneReview);
+            CHECK_FALSE(controller.ViewModel().SceneReview());
             CHECK(controller.ViewportScene().instances.size() == 1);
             CHECK(origin() == baseline);
             CHECK(controller.ViewModel().objects.front().name == object.name);
@@ -807,8 +830,8 @@ namespace {
             REQUIRE(stale.HasError());
             CHECK(stale.ErrorValue().code.Value() == SceneTransactionError(SceneTransactionFailure::Stale).code.Value());
             REQUIRE(replacementReview);
-            REQUIRE(controller.ViewModel().agentSceneReview);
-            CHECK(controller.ViewModel().agentSceneReview->id == *replacementReview);
+            REQUIRE(controller.ViewModel().SceneReview());
+            CHECK(controller.ViewModel().SceneReview()->id == *replacementReview);
             CHECK(controller.ViewModel().objects.front().name == object.name);
             CHECK(origin() == baseline);
             CHECK_FALSE(controller.ViewModel().canUndo);
@@ -827,7 +850,7 @@ namespace {
             const auto stale = controller.ApproveAgentSceneReview(preview.Value());
             REQUIRE(stale.HasError());
             CHECK(stale.ErrorValue().code.Value() == SceneTransactionError(SceneTransactionFailure::Stale).code.Value());
-            CHECK_FALSE(controller.ViewModel().agentSceneReview);
+            CHECK_FALSE(controller.ViewModel().SceneReview());
             CHECK(origin() == manual.translation);
             CHECK(controller.ViewModel().objects.front().name == object.name);
             CHECK(controller.ViewModel().objects.front().localTransform == object.localTransform);
@@ -841,7 +864,7 @@ namespace {
             const auto denied = controller.ApproveAgentSceneReview(preview.Value());
             REQUIRE(denied.HasError());
             CHECK(denied.ErrorValue().code.Value() == SceneTransactionError(SceneTransactionFailure::Stale).code.Value());
-            CHECK_FALSE(controller.ViewModel().agentSceneReview);
+            CHECK_FALSE(controller.ViewModel().SceneReview());
             CHECK(origin() == baseline);
             CHECK(controller.ViewModel().objects.front().name == object.name);
             CHECK_FALSE(controller.ViewModel().isDirty);
@@ -858,7 +881,7 @@ namespace {
             REQUIRE(denied.HasError());
             CHECK(denied.ErrorValue().code.Value() == SceneTransactionError(SceneTransactionFailure::Stale).code.Value());
             CHECK(controller.CurrentViewportSceneRevision() == beforeStage);
-            CHECK_FALSE(controller.ViewModel().agentSceneReview);
+            CHECK_FALSE(controller.ViewModel().SceneReview());
             CHECK(controller.ViewportScene().instances.size() == 1);
             CHECK(origin() == baseline);
             CHECK_FALSE(controller.ViewModel().canUndo);
@@ -878,7 +901,7 @@ namespace {
             REQUIRE(denied.HasError());
             CHECK(denied.ErrorValue().code.Value() == SceneTransactionError(SceneTransactionFailure::Cancelled).code.Value());
             CHECK(viewport.cancelledId == capture.Value());
-            CHECK_FALSE(controller.ViewModel().agentSceneReview);
+            CHECK_FALSE(controller.ViewModel().SceneReview());
             CHECK(controller.ViewportScene().instances.size() == 1);
             CHECK(origin() == baseline);
             CHECK_FALSE(controller.ViewModel().canUndo);
@@ -910,7 +933,7 @@ namespace {
         SECTION("a lost runtime scene cannot leave the retired preview visible") {
             scenes.Shutdown();
             controller.SynchronizeRuntimeScenePreview();
-            CHECK_FALSE(controller.ViewModel().agentSceneReview);
+            CHECK_FALSE(controller.ViewModel().SceneReview());
             CHECK(controller.ViewportScene().instances.empty());
             CHECK(controller.ViewportScene().transformOverrides.empty());
             CHECK(controller.ApproveAgentSceneReview(preview.Value()).HasError());
@@ -936,13 +959,13 @@ namespace {
         const Runtime::FrameContext frame{1, {}, 0.0, 0, {}, false, process.Token()};
         REQUIRE(scenes.OnPhase(Runtime::RuntimePhase::CommitDeferredLifecycleChanges, frame).HasValue());
         controller.SynchronizeRuntimeScenePreview();
-        const auto fence = controller.ViewModel().assetDropFence;
+        const auto fence = controller.ViewModel().AssetDropFence();
         const InspectionSceneRevision revision{fence.replacementEpoch, fence.revision.value};
         const std::array removals{AgentSceneObjectRemoval{7}, AgentSceneObjectRemoval{8}};
         const auto single = controller.PreviewAgentSceneEdits(revision, {}, {}, {}, {}, {}, std::span{removals}.first(1));
         REQUIRE(single.HasError());
         CHECK(single.ErrorValue().code.Value() == SceneDocumentErrors::ParentNotFound.code.Value());
-        CHECK_FALSE(controller.ViewModel().agentSceneReview);
+        CHECK_FALSE(controller.ViewModel().SceneReview());
         REQUIRE(controller.ViewModel().objects.size() == 2);
         const auto preview = controller.PreviewAgentSceneEdits(revision, {}, {}, {}, {}, {}, removals);
         INFO((preview.HasError() ? preview.ErrorValue().code.Value() : std::string_view{}));
@@ -979,7 +1002,7 @@ namespace {
         REQUIRE(scenes.OnPhase(Runtime::RuntimePhase::CommitDeferredLifecycleChanges, frame).HasValue());
         controller.SynchronizeRuntimeScenePreview();
 
-        const auto fence = controller.ViewModel().assetDropFence;
+        const auto fence = controller.ViewModel().AssetDropFence();
         const std::array rename{AgentSceneObjectRename{source.id.value, "Approved name"}};
         const auto preview = controller.PreviewAgentSceneEdits({fence.replacementEpoch, fence.revision.value}, {}, rename, {});
         REQUIRE(preview.HasValue());
@@ -1074,19 +1097,19 @@ namespace {
         REQUIRE(light.components.light);
         REQUIRE(light.components.light->enabled);
 
-        const auto fence = controller.ViewModel().assetDropFence;
+        const auto fence = controller.ViewModel().AssetDropFence();
         const InspectionSceneRevision revision{fence.replacementEpoch, fence.revision.value};
         const std::array renames{AgentSceneObjectRename{object.id.value, "Reviewed box"}};
         const std::array lights{AgentSceneLightUpdate{light.id.value, false}};
         const std::array invalid{AgentSceneLightUpdate{object.id.value, false}};
         CHECK(controller.PreviewAgentSceneEdits(revision, {}, renames, {}, {}, invalid).HasError());
-        CHECK_FALSE(controller.ViewModel().agentSceneReview);
+        CHECK_FALSE(controller.ViewModel().SceneReview());
         CHECK(controller.ViewModel().objects.front().name == object.name);
 
         const auto preview = controller.PreviewAgentSceneEdits(revision, {}, renames, {}, {}, lights);
         REQUIRE(preview.HasValue());
-        REQUIRE(controller.ViewModel().agentSceneReview);
-        const auto &review = *controller.ViewModel().agentSceneReview;
+        REQUIRE(controller.ViewModel().SceneReview());
+        const auto &review = *controller.ViewModel().SceneReview();
         CHECK(review.objectCount == 2);
         REQUIRE(review.lights.size() == 1);
         CHECK(review.lights.front().object == light.id.value);
@@ -1151,6 +1174,72 @@ namespace {
             REQUIRE(rejected.HasError());
             CHECK(rejected.ErrorValue().code.Value() == "object_unavailable");
         }
+    }
+
+    TEST_CASE("Scene inspection counts opaque components and camera edits preserve their saved payload",
+              "[unit][editor][inspection][gameplay]") {
+        Tests::OwnedTestDirectory project{"workspace-component-inventory"};
+        const auto scenePath = project.Path() / "assets/scenes/main.horo";
+        PrepareEmptyDefaultScene(project.Path(), scenePath);
+        const Gameplay::SerializedComponent first{.typeId = Gameplay::ComponentTypeId::Parse("game.tests.first").Value(),
+                                                   .schemaVersion = 2,
+                                                   .payload = {std::byte{0x00}, std::byte{0xff}}};
+        const Gameplay::SerializedComponent second{.typeId = Gameplay::ComponentTypeId::Parse("game.tests.second").Value(),
+                                                    .payload = {std::byte{0x61}}};
+        const Runtime::CameraComponent camera{};
+        const std::array objects{SceneSource::SceneObjectSnapshot{.id = {1},
+                                                                 .name = "Camera",
+                                                                 .components = {.camera = camera,
+                                                                                .gameplayComponents = {first, second}}}};
+        {
+            std::ofstream scene{scenePath, std::ios::binary};
+            scene << SceneSource::EncodeSceneSource({objects, {}});
+            REQUIRE(scene.good());
+        }
+
+        NativeDurableFileSystem files;
+        ProjectMutationCoordinator mutations(files);
+        CancellationSource process;
+        Runtime::RuntimeSceneService scenes;
+        REQUIRE(scenes.Startup(process.Token()).HasValue());
+        EditorWorkspaceController workspace{project.Path(), scenes, {}, {.mutations = &mutations, .durableFiles = &files}};
+        const auto endpoint = workspace.BindSceneInspection("component-inventory", 1).lock();
+        REQUIRE(endpoint);
+        const auto object = objects.front().id;
+        const ObjectInspectionRequest request{.objects = {object.value}, .limit = 1};
+        const auto page = endpoint->readComponents(request);
+        REQUIRE(page.HasValue());
+        REQUIRE(page.Value().records.size() == 1);
+        std::array<std::size_t, InspectedComponents::Names.size()> expected{};
+        const auto &names = InspectedComponents::Names;
+        const auto cameraField = std::ranges::find(names, "camera");
+        const auto gameplayField = std::ranges::find(names, "gameplayComponents");
+        REQUIRE(cameraField != names.end());
+        REQUIRE(gameplayField != names.end());
+        expected[static_cast<std::size_t>(cameraField - names.begin())] = 1;
+        expected[static_cast<std::size_t>(gameplayField - names.begin())] = 2;
+        CHECK(page.Value().records.front().counts == expected);
+
+        auto edited = camera;
+        edited.farPlane = 125.0F;
+        workspace.ProcessCommand({.command = EditorWorkspaceViewCommand::UpdateCameraComponent,
+                                  .objectPayload = object,
+                                  .cameraPayload = std::make_shared<const Runtime::CameraComponent>(edited)});
+        REQUIRE(workspace.ViewModel().objects.front().components.camera == edited);
+        workspace.ProcessCommand(SceneCommand(EditorWorkspaceViewCommand::SaveScene));
+        REQUIRE_FALSE(workspace.ViewModel().isDirty);
+        const auto persisted = LoadProjectDefaultScene(project.Path());
+        REQUIRE(persisted.HasValue());
+        REQUIRE(persisted.Value());
+        REQUIRE(persisted.Value()->objects.size() == 1);
+        CHECK(persisted.Value()->objects.front().components.gameplayComponents == std::vector{first, second});
+
+        workspace.ProcessCommand(SceneCommand(EditorWorkspaceViewCommand::UndoScene));
+        CHECK(workspace.ViewModel().objects.front().components.camera == camera);
+        const auto restored = endpoint->readComponents(request);
+        REQUIRE(restored.HasValue());
+        REQUIRE(restored.Value().records.size() == 1);
+        CHECK(restored.Value().records.front().counts == expected);
     }
 
     /** @brief Seeds a large authored scene in one load so repeated commands do not distort the capture workload. */
@@ -1742,9 +1831,9 @@ namespace {
             workspace.UpdatePlayPresentation(0.0F);
             INFO(workspace.ViewModel().playError);
             REQUIRE(workspace.ViewModel().playState == EditorPlayState::Playing);
-            REQUIRE(workspace.ViewModel().playDecisionProblem);
-            REQUIRE(workspace.ViewModel().playDecisionObjectAvailable);
-            return *workspace.ViewModel().playDecisionProblem;
+            REQUIRE(workspace.ViewModel().PlayInspection().decisionProblem);
+            REQUIRE(workspace.ViewModel().PlayInspection().decisionObjectAvailable);
+            return *workspace.ViewModel().PlayInspection().decisionProblem;
         };
         CHECK_FALSE(workspace.CaptureAgentSceneSelection(AgentSceneSelectionPurpose::ImmersivePlay));
         const auto first = play();
@@ -1762,21 +1851,21 @@ namespace {
                                                            PlayDecisionGraphNavigationRequest{first.scene, first.tick, first.agent,
                                                                                               first.graph, Node(999)}};
         workspace.ProcessCommand(graphNavigation);
-        CHECK(workspace.ViewModel().decisionGraphDocuments.empty());
+        CHECK(workspace.ViewModel().Ai().decisionGraphDocuments.empty());
         graphNavigation.playDecisionGraphNavigation->node = node;
         const EditorWorkspaceViewCommandData outputNavigation{
             .command = EditorWorkspaceViewCommand::NavigatePlayDecisionDiagnostic,
             .playDecisionDiagnosticSequence = emitted->records.front().sequence,
         };
         workspace.ProcessCommand(outputNavigation);
-        REQUIRE(workspace.ViewModel().decisionGraphDocuments.size() == 1);
-        const auto &opened = workspace.ViewModel().decisionGraphDocuments.front();
+        REQUIRE(workspace.ViewModel().Ai().decisionGraphDocuments.size() == 1);
+        const auto &opened = workspace.ViewModel().Ai().decisionGraphDocuments.front();
         CHECK(opened.asset == graphAsset);
-        REQUIRE(workspace.ViewModel().playDecisionGraphFocus);
-        CHECK(workspace.ViewModel().playDecisionGraphFocus->fence.instance == opened.identity.instance);
-        CHECK(workspace.ViewModel().playDecisionGraphFocus->fence.revision == opened.revision);
-        CHECK(workspace.ViewModel().playDecisionGraphFocus->node == node);
-        CHECK_FALSE(workspace.ViewModel().playDecisionGraphUnavailable);
+        REQUIRE(workspace.ViewModel().PlayInspection().decisionGraphFocus);
+        CHECK(workspace.ViewModel().PlayInspection().decisionGraphFocus->fence.instance == opened.identity.instance);
+        CHECK(workspace.ViewModel().PlayInspection().decisionGraphFocus->fence.revision == opened.revision);
+        CHECK(workspace.ViewModel().PlayInspection().decisionGraphFocus->node == node);
+        CHECK_FALSE(workspace.ViewModel().PlayInspection().decisionGraphUnavailable);
         CHECK(navigationWarnings.empty());
         const auto previousSelection = workspace.ViewModel().primarySelection;
         EditorWorkspaceViewCommandData navigate{.command = EditorWorkspaceViewCommand::NavigatePlayDecisionProblem,
@@ -1807,23 +1896,23 @@ namespace {
         workspace.ProcessCommand(SceneCommand(EditorWorkspaceViewCommand::StopPlay));
         CHECK_FALSE(workspace.AgentSceneReferencesCurrent(*selectionReview));
         CHECK_FALSE(workspace.ReadSelectedPlayReferences());
-        CHECK_FALSE(workspace.ViewModel().playDecisionProblem);
+        CHECK_FALSE(workspace.ViewModel().PlayInspection().decisionProblem);
         const auto second = play();
         CHECK(second.scene != first.scene);
         workspace.ProcessCommand(outputNavigation);
-        CHECK_FALSE(workspace.ViewModel().playDecisionGraphFocus);
+        CHECK_FALSE(workspace.ViewModel().PlayInspection().decisionGraphFocus);
         CHECK(workspace.ViewModel().contentBrowserOperationError == "workspace.global_dock.build_output.source.invalid");
         REQUIRE(navigationWarnings.size() == 1);
         CHECK(navigationWarnings.front().severity == NotificationSeverity::Warning);
         CHECK(navigationWarnings.front().message == localization.Get("editor", "workspace.global_dock.build_output.source.invalid"));
         workspace.ProcessCommand(graphNavigation);
-        CHECK_FALSE(workspace.ViewModel().playDecisionGraphFocus);
+        CHECK_FALSE(workspace.ViewModel().PlayInspection().decisionGraphFocus);
         writeGraph("duplicate", Assets::AssetId::FromBytes({0x62}));
         rebuild();
         graphNavigation.playDecisionGraphNavigation->scene = second.scene;
         workspace.ProcessCommand(graphNavigation);
-        CHECK_FALSE(workspace.ViewModel().playDecisionGraphFocus);
-        CHECK(workspace.ViewModel().playDecisionGraphUnavailable);
+        CHECK_FALSE(workspace.ViewModel().PlayInspection().decisionGraphFocus);
+        CHECK(workspace.ViewModel().PlayInspection().decisionGraphUnavailable);
         workspace.ProcessCommand({.command = EditorWorkspaceViewCommand::SelectObject,
                                   .objectSelection = ObjectSelectionRequest{.objects = {SceneObjectId{1}}, .primary = SceneObjectId{1}}});
         const auto beforeStaleNavigation = workspace.ViewModel().primarySelection;

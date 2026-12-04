@@ -1,0 +1,21 @@
+add_library(HoroEditorSemanticHistory INTERFACE)
+add_library(HoroEngine::EditorSemanticHistory ALIAS HoroEditorSemanticHistory)
+target_compile_features(HoroEditorSemanticHistory INTERFACE cxx_std_20)
+
+add_library(HoroProjectMutationGuard STATIC editor/core/project_model/ProjectMutation.cpp)
+add_library(HoroEngine::ProjectMutationGuard ALIAS HoroProjectMutationGuard)
+target_compile_features(HoroProjectMutationGuard PUBLIC cxx_std_20)
+target_link_libraries(HoroProjectMutationGuard PUBLIC HoroEngine::Foundation)
+
+add_library(HoroEditorDocumentRecoveryRecord INTERFACE)
+add_library(HoroEngine::EditorDocumentRecoveryRecord ALIAS HoroEditorDocumentRecoveryRecord)
+set_target_properties(HoroEditorDocumentRecoveryRecord PROPERTIES EXPORT_NAME DocumentRecoveryRecord)
+target_link_libraries(HoroEditorDocumentRecoveryRecord INTERFACE
+    HoroEngine::AssetIdentity HoroEngine::AssetSourceTypes HoroEngine::WorkspaceCommandContracts)
+
+add_library(HoroEditorDocumentRecovery STATIC editor/core/document/DocumentRecoveryService.cpp)
+add_library(HoroEngine::EditorDocumentRecovery ALIAS HoroEditorDocumentRecovery)
+target_compile_features(HoroEditorDocumentRecovery PUBLIC cxx_std_20)
+target_link_libraries(HoroEditorDocumentRecovery
+    PUBLIC HoroEngine::AssetSourcePublication HoroEngine::EditorDocumentRecoveryRecord
+    PRIVATE HoroEngine::ProjectMutationGuard)

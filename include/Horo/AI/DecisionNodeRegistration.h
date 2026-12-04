@@ -5,6 +5,7 @@
 #include "Horo/AI/AISceneComponents.h"
 #include "Horo/AI/BehaviorTree.h"
 #include "Horo/AI/BehaviorTreeRuntime.h"
+#include "Horo/AI/DecisionNodeRole.h"
 
 #include <atomic>
 #include <thread>
@@ -15,12 +16,6 @@ namespace Horo::Gameplay {
 }  // namespace Horo::Gameplay
 
 namespace Horo::AI {
-    enum class DecisionNodeRole : std::uint8_t {
-        Task,
-        Condition,
-        Service,
-        Count
-    };
     enum class DecisionPortDirection : std::uint8_t {
         Input,
         Output,

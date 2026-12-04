@@ -1,5 +1,7 @@
 #include "../../EditorWorkspaceView.h"
-#include "../document/TerrainDocumentHost.h"
+#include "editor/screens/workspace/EditorWorkspaceActiveDocument.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "Horo/Editor/GuiLiveReload.h"
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 
@@ -8,12 +10,7 @@
 namespace Horo::Editor {
     /** @copydoc EditorWorkspaceView::DrawTerrainDocument */
     bool EditorWorkspaceView::DrawTerrainDocument(const EditorWorkspaceViewModel &model, EditorWorkspaceViewCommandData &command) const {
-        const auto active = model.workspacePanelHost.ActiveDocument();
-        if (const auto found = std::ranges::find_if(model.terrainDocuments,
-                                                    [&](const auto &document) {
-            return document->Identity().instance == active;
-        });
-            found == model.terrainDocuments.end())
+        if (!FindActiveTerrainDocument(model))
             return false;
         const auto &panels = m_panelRegistry.GetAllPanels();
         const auto viewport = std::ranges::find_if(panels, [](const auto &panel) {

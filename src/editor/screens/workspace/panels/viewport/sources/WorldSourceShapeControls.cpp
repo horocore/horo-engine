@@ -1,11 +1,15 @@
 #include "WorldSourceShapeControls.h"
 
+#include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/GuiLiveReload.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
+#include "Horo/Editor/WorldSourceGeometry.h"
 
 #include <algorithm>
+#include <array>
 #include <limits>
+#include <variant>
 
 namespace Horo::Editor {
     namespace {

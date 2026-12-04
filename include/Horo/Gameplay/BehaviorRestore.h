@@ -2,7 +2,7 @@
 /** @file BehaviorRestore.h @brief Optional exact-module inactive restore contracts; no engine Scene ownership enters the SDK. */
 #include "Horo/Foundation/CancellationToken.h"
 #include "Horo/Gameplay/Behavior.h"
-#include "Horo/Gameplay/Component.h"
+#include "Horo/Gameplay/ComponentTypeId.h"
 #include "Horo/Gameplay/GameAsset.h"
 #include "Horo/Gameplay/GameplayRegistration.h"
 #include "Horo/Gameplay/PersistenceSource.h"

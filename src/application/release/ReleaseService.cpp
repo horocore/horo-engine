@@ -2,6 +2,7 @@
 
 #include "Horo/Foundation/Assertions.h"
 #include "Horo/Foundation/Logging/Logger.h"
+#include "Horo/Foundation/OperationStore.h"
 #include "Horo/Release/ReleaseErrors.h"
 
 #include <algorithm>

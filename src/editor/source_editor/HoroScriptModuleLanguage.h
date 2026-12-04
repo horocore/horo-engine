@@ -2,7 +2,7 @@
 
 /** @file HoroScriptModuleLanguage.h @brief Revision-bound editor queries over registered script API descriptions. */
 
-#include "editor/language/LspResultProjection.h"
+#include "editor/language/LanguageResult.h"
 
 #include <span>
 

@@ -4,11 +4,14 @@
  * @brief Transient Runtime UI inspector surface; canonical source/history stay in UiCanvasDocument.
  */
 #include "Horo/Editor/Localization/LocalizedGui.h"
+#include "Horo/Editor/UiCanvasEditTypes.h"
 #include "UiInspectorAuthoringWidgets.h"
 #include "UiInspectorWidgets.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 
 namespace Horo::Editor {
+    struct EditorGuiContext;
+    struct UiCanvasWorkspaceAction;
+    struct UiCanvasWorkspaceDocument;
     /** @brief Detached ID text; no string is used as an authored property key. */
     struct UiInspectorIdText final {
         std::array<char, 37> bytes{};
@@ -37,14 +40,14 @@ namespace Horo::Editor {
          * @param source Immutable cached host projection. @param context Shared design/localization context.
          * @param output Typed gesture receiver; drawing never mutates the document owner.
          */
-        void Draw(const UiCanvasWorkspaceDocument &source, const EditorGuiContext &context, EditorWorkspaceViewCommandData &output);
+        void Draw(const UiCanvasWorkspaceDocument &source, const EditorGuiContext &context, UiCanvasWorkspaceAction &output);
 
     private:
         /** @brief Select a real prepared namespace without requiring an active theme or selected element.
          * @param source Cached actual project themes/fences. @param context Shared controls. @param output Host command.
          * @return Whether a theme preparation command was emitted; no I/O or registry construction occurs here.
          */
-        bool DrawTheme(const UiCanvasWorkspaceDocument &source, const EditorGuiContext &context, EditorWorkspaceViewCommandData &output);
+        bool DrawTheme(const UiCanvasWorkspaceDocument &source, const EditorGuiContext &context, UiCanvasWorkspaceAction &output);
         /** @brief Capture the exact host source and reset transient values. @param source Cached source. @param context Exact fences. */
         void Capture(const UiCanvasWorkspaceDocument &source, UiInspectorContext context);
         /** @brief Restore the captured baseline and reset text without mutating authored state. */
@@ -72,7 +75,7 @@ namespace Horo::Editor {
         /** @brief Draw intrinsic sizing policy. @param context Shared controls. @return Whether values changed. */
         bool DrawIntrinsic(const EditorGuiContext &context);
         /** @brief Emit an owned fenced request. @param command Canonical command. @param output Host receiver. */
-        void Emit(const UiCanvasSetPresentation &command, EditorWorkspaceViewCommandData &output) const;
+        void Emit(const UiCanvasSetPresentation &command, UiCanvasWorkspaceAction &output) const;
 
         /** @brief Detached focus intent fenced to one document state and style-resource publication. */
         struct StyleProblemFocus final {

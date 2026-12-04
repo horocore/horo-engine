@@ -1,11 +1,20 @@
 # Render graph inspection
 
-`RenderGraphInspection.h` is an additive RenderApi contract. Explicit tooling
-capture copies one intact graph, schedule, lifetime plan and compiled execution
-into a detached immutable value. It never resolves a resident handle or retains
-a native resource, registry, frame scope or source graph. All source owners and
-the deterministic schedule must match. Capture fails transactionally on invalid
-identity, cancellation, allocation failure or capacity exhaustion.
+`HoroEngine::RenderGraphInspection` owns `RenderGraphInspection.h` and links the
+portable Render API. Consumers that capture or export graphs directly link the
+inspection target. `HoroEngine::RenderFrontend` exposes it for frame capture.
+Explicit tooling capture copies one intact graph, schedule, lifetime plan and
+compiled execution into a detached immutable value. It never resolves a resident
+handle or retains a native resource, registry, frame scope or source graph. All
+source owners and the deterministic schedule must match. Capture fails
+transactionally on invalid identity, cancellation, allocation failure or
+capacity exhaustion.
+
+Build and run the capture and export tests from a configured test build.
+
+```sh
+python3 scripts/dev.py test -B build/debug --suite HoroRenderGraphInspectionTests
+```
 
 The default allowance is 65,536 aggregate records and 16 MiB of owned record
 storage. Hard bounds are 262,144 records and 16 MiB. Storage accounting includes

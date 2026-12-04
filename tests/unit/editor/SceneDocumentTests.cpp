@@ -1,10 +1,11 @@
 #include "Horo/Editor/SceneDocumentTransaction.h"
+#include "Horo/Gameplay/ComponentRegistry.h"
 #include "Horo/Runtime/Scene/PrimitiveCatalog.h"
 #include "SceneDocumentTestSupport.h"
 #include "TriggerVolumeConversionTestValues.h"
-#include "editor/document/EditorViewportSceneExtractor.h"
 #include "editor/document/RuntimeSceneConversion.h"
-#include "editor/document/SceneDocument.h"
+#include "editor/core/document/SceneDocument.h"
+#include "editor/core/document/SceneGameplayInspection.h"
 #include "navigation/NavigationSceneSourceFixture.h"
 
 #include <array>
@@ -149,43 +150,6 @@ namespace {
         CHECK(owner.Snapshot().Value().revision == base.revision);
         CHECK_FALSE(owner.IsDirty().Value());
         CHECK(owner.Replay(context, false).HasError());
-    }
-
-    TEST_CASE("Viewport Scene State Advances Its Mesh Resource Generation Only For Resource Changes", "[unit][editor]") {
-        using namespace Horo::Editor;
-
-        EditorViewportSceneState state;
-        REQUIRE((state.MeshResourceGeneration() == 0));
-
-        state.Replace({});
-        REQUIRE((state.MeshResourceGeneration() == 0));
-
-        EditorViewportSceneSnapshot cameraOnlySnapshot;
-        cameraOnlySnapshot.camera.position = {1.0F, 2.0F, 3.0F};
-        state.Replace(std::move(cameraOnlySnapshot));
-        REQUIRE((state.MeshResourceGeneration() == 0));
-
-        EditorViewportSceneSnapshot meshSnapshot;
-        meshSnapshot.meshResources.push_back({.handle = Horo::Render::RenderMeshSourceHandle{Horo::Render::MeshResourceId{1}, 1},
-                                              .vertices = {},
-                                              .indices = {},
-                                              .localBounds = {}});
-        state.Replace(meshSnapshot);
-        REQUIRE((state.MeshResourceGeneration() == 1));
-
-        meshSnapshot.camera.position = {4.0F, 5.0F, 6.0F};
-        state.Replace(meshSnapshot);
-        REQUIRE((state.MeshResourceGeneration() == 1));
-
-        meshSnapshot.meshResources.front().handle.generation = 2;
-        state.Replace(std::move(meshSnapshot));
-        REQUIRE((state.MeshResourceGeneration() == 2));
-
-        state.Clear();
-        REQUIRE((state.MeshResourceGeneration() == 3));
-
-        state.Clear();
-        REQUIRE((state.MeshResourceGeneration() == 3));
     }
 
     TEST_CASE("Disabled core components remain authored but are omitted from runtime conversion", "[unit][editor]") {

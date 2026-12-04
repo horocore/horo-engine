@@ -3,43 +3,116 @@
 /** @file EditorWorkspaceScreen.h
  * @brief Target-private workspace host composition, frame routing and leave lifecycle.
  */
-#include "EditorPlayXrHost.h"
+#include "EditorPlayState.h"
 #include "EditorWorkspaceView.h"
-#include "Horo/Application/GameplayBuildService.h"
-#include "Horo/Application/GameplayTestService.h"
-#include "Horo/Application/NetworkDebugger.h"
 #include "Horo/Editor/DefaultScreenFactories.h"
-#include "Horo/Editor/EditorGuiContext.h"
-#include "Horo/Editor/EditorModalHost.h"
-#include "Horo/Editor/EditorServiceRegistry.h"
-#include "Horo/Editor/EditorSettingsService.h"
-#include "Horo/Editor/EditorSnackbarHost.h"
-#include "Horo/Editor/GuiScreenHost.h"
-#include "Horo/Editor/ProjectOpenService.h"
-#include "Horo/Editor/UiInspectorResources.h"
-#include "Horo/Editor/WorkspacePanelRegistry.h"
-#include "Horo/Editor/WorkspaceReadSources.h"
-#include "Horo/Foundation/BuildOutputStore.h"
-#include "Horo/Foundation/Logging/StructuredLogStore.h"
-#include "Horo/Foundation/OperationStore.h"
-#include "editor/document/EditorViewportSceneExtractor.h"
+#include "Horo/Editor/EditorSurfaceIdentity.h"
+#include "Horo/Editor/GuiScreen.h"
+#include "Horo/Editor/Localization/LocalizedGui.h"
+#include "Horo/Editor/PCGDocumentSessionId.h"
+#include "Horo/Editor/SourceDocumentSnapshot.h"
+#include "Horo/Editor/UiCanvasDocument.h"
+#include "Horo/Editor/WorldDocumentFence.h"
+#include "Horo/Foundation/CancellationToken.h"
+#include "Horo/Gameplay/GameplayInputAction.h"
+#include "Horo/Runtime/Input.h"
+#include "ai/queries/EnvironmentQueryDocumentFence.h"
+#include "editor/core/document/EditorDocumentRevision.h"
+#include "editor/core/project_model/EditorSceneObjectId.h"
 #include "editor/input/EditorInputActions.h"
-#include "editor/renderer/EditorGuiRenderer.h"
-#include "editor/renderer/EditorViewportRenderer.h"
-#include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/project_model/EditorSelectionModel.h"
+#include "editor/project_model/EditorViewportRevision.h"
+#include "prefab/document/PrefabDocumentPresentation.h"
+#include "screen/WorkspaceSourceDocumentCommands.h"
 
 #include <array>
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
+namespace Horo {
+    class DurableFileSystem;
+    class IBuildOutputQuery;
+    class IOperationControl;
+    class IOperationQuery;
+}  // namespace Horo
+
+namespace Horo::AI {
+    class DecisionAssetValidationReport;
+}  // namespace Horo::AI
+
+namespace Horo::Application {
+    class GameplayBuildService;
+    class GameplayTestService;
+    class INetworkDebuggerControl;
+    class INetworkDebuggerQuery;
+    class PlatformServicesProjectSourceSnapshot;
+    class ProjectCollisionSettings;
+}  // namespace Horo::Application
+
+namespace Horo::Assets {
+    class AssetImporterCatalogSnapshot;
+    class AssetRegistry;
+}  // namespace Horo::Assets
+
+namespace Horo::Log {
+    class IStructuredLogQuery;
+}  // namespace Horo::Log
+
+namespace Horo::Platform {
+    class IProjectReadFiles;
+}  // namespace Horo::Platform
+
+namespace Horo::PlatformServices {
+    class IPlatformDiagnostics;
+}  // namespace Horo::PlatformServices
+
+namespace Horo::Runtime {
+    class RuntimeSceneService;
+}  // namespace Horo::Runtime
+
 namespace Horo::Editor {
+    struct AgentEditorDiagnosticsSnapshot;
+    struct CollisionActivationEvidence;
+    struct CollisionInventoryEvidence;
+    struct EditorGuiContext;
+    class EditorModalHost;
+    struct EditorPreviewCollisionReceiptSource;
+    class EditorServiceRegistry;
+    class EditorSettingsService;
+    class EditorSnackbarHost;
+    class EditorStatusItemRegistry;
+    class EditorViewportSceneState;
+    class EditorWorkspaceController;
+    struct EditorWorkspaceDependencies;
+    struct EditorWorkspaceViewCommandData;
+    struct NavigationInspectorRequest;
+    struct UiCanvasWorkspaceAction;
+    struct EditorXrInputPlayerSelection;
+    enum class GameplayBehaviorKind;
+    class GuiScreenHost;
+    class IEditorGuiRenderer;
+    class IEditorPlayXrHost;
+    class IEditorViewportRenderer;
     class IEditorWorkspaceCommandHost;
-}
+    class IXRSimulatorArtifacts;
+    struct PCGEditorCatalog;
+    struct PCGPreviewInputs;
+    struct PrefabApplyRecoveryCandidate;
+    struct PrefabDocumentFence;
+    class ProjectMutationCoordinator;
+    class ProjectOpenService;
+    class UiInspectorResources;
+    class WorkspacePanelRegistry;
+    struct WorkspaceReadSources;
+    class XRSimulatorModel;
+}  // namespace Horo::Editor
 
 namespace Horo::Editor::WorkspaceScreenDetail {
     class PlatformProjectSettingsOwner;
@@ -123,12 +196,21 @@ namespace Horo::Editor::WorkspaceScreenDetail {
         Result<void> CaptureLeaveCollision(EditorWorkspaceController &controller);
         /** @brief Rejects a delayed decision after the collision draft changes. */
         Result<void> ValidateLeaveCollision(EditorWorkspaceController &controller) const;
+        /** @brief Captures the exact open graph sessions and revisions for a leave decision. */
+        Result<void> CaptureLeavePCGDocuments(EditorWorkspaceController &controller);
         /** @brief Rejects a delayed decision after any graph session or revision changes. */
         Result<void> ValidateLeavePCGDocuments(EditorWorkspaceController &controller) const;
 
+        /** @brief Exact graph identity and revisions covered by a pending leave decision. */
+        struct PCGDocumentLeaveFence final {
+            DocumentSessionId session;
+            std::uint64_t revision{};
+            std::uint64_t catalogRevision{};
+        };
+
         std::vector<SourceDocumentSnapshot> sourceDocuments;
         std::vector<UiCanvasDocumentStateId> uiCanvasStates;
-        std::vector<PCGDocumentSnapshot> pcgDocuments;
+        std::vector<PCGDocumentLeaveFence> pcgDocuments;
         std::vector<PrefabDocumentSnapshot> prefabDocuments;
         std::weak_ptr<CollisionProjectSettingsSession> collisionOwner;
         std::shared_ptr<const Application::ProjectCollisionSettings> collisionRoot;
@@ -137,26 +219,6 @@ namespace Horo::Editor::WorkspaceScreenDetail {
         std::vector<std::pair<DocumentInstanceId, std::uint64_t>> terrainRevisions;
         std::vector<std::pair<DocumentInstanceId, std::uint64_t>> decisionGraphRevisions;
         std::vector<EnvironmentQueryDocumentFence> environmentQueryRevisions;
-    };
-
-    /** @brief Routes source document commands while fencing delayed close decisions to the workspace session. */
-    class WorkspaceSourceDocumentCommands final {
-    public:
-        /** @brief Starts the close-decision lifetime after controller preparation. */
-        void BeginSession();
-        /** @brief Expires delayed close decisions before the controller is retired. */
-        void EndSession();
-        /** @brief Routes active source Save/Undo/Redo before scene fallback; the controller may be absent. */
-        bool HandleMenuAction(EditorWorkspaceController *controller, const EditorMenuAction action) const;
-        /** @brief Borrows the current owner and modal services to capture an exact dirty source revision. */
-        bool OpenCloseModal(EditorWorkspaceController &controller, const EditorWorkspaceViewCommandData &command,
-                            EditorModalHost &modalHost, const EditorGuiContext &context);
-        /** @brief Routes current-frame input through the borrowed workspace owner and input context. */
-        void RouteInput(Input::InputRouter &router, const Input::InputContextToken &inputContext,
-                        const EditorWorkspaceController &controller, EditorWorkspaceViewCommandData &command) const;
-
-    private:
-        std::shared_ptr<const void> closeLifetime_;
     };
 
     /** @brief Owns workspace presentation and controller lifetime inside the GUI host. */
@@ -236,16 +298,12 @@ namespace Horo::Editor::WorkspaceScreenDetail {
         void ReconcileEditorDiagnostics();
         /** @brief Revokes this workspace's captured Problems evidence before teardown. */
         void RevokeEditorDiagnostics() noexcept;
-        /** @brief Owns the project path and application closure across asynchronous Play preparation. */
-        EditorPlaySceneFactory BindPlayFactory(const std::filesystem::path &projectRoot) const;
-        /** @brief Binds the explicit authoring stage capability to this authorized project. */
-        EditorPlaySceneFactory BindPrefabStageFactory(const std::filesystem::path &projectRoot) const;
         /** @brief Creates the controller under the uncommitted project activation lease. */
         Result<void> InitializeController(const std::filesystem::path &projectRoot);
         /** @brief Binds admitted read and preview owners to the controller's borrowed host services. */
         EditorWorkspaceDependencies BindControllerDependencies(const std::filesystem::path &projectRoot,
                                                                UiInspectorResources *uiInspectorResources, WorkspaceReadSources &&sources,
-                                                               PCGEditorCatalog &&catalog, PCGPreviewInputs &&previewInputs) const;
+                                                               PCGEditorCatalog &&catalog, const PCGPreviewInputs &previewInputs) const;
         /** @brief Keeps native dialog input ownership through scene publication. */
         bool SaveSceneAs(const bool copyOnly);
         /** @brief Restores admitted extension surface state before presentation. */
@@ -280,7 +338,8 @@ namespace Horo::Editor::WorkspaceScreenDetail {
         void OpenPrefabCreationModal(const SceneObjectId root);
         bool TryOpenCreationModal(const EditorWorkspaceViewCommandData &command);
         bool TryOpenDocumentModal(const EditorWorkspaceViewCommandData &command);
-        void DispatchWorkspaceCommand(const EditorWorkspaceViewCommandData &command);
+        void DispatchWorkspaceCommand(const EditorWorkspaceViewCommandData &command, const UiCanvasWorkspaceAction *canvasAction,
+                                      const NavigationInspectorRequest *navigationRequest);
         void DrawWorkspaceSnackbar();
         void OpenTerrainAssetCreationModal(const EditorWorkspaceViewCommandData &command);
         /** @brief Resolves a contained destination before opening behavior creation. */

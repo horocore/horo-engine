@@ -2,17 +2,19 @@
 
 /** @file SourceDocumentCloseModal.h @brief Exclusive revision-fenced close presentation for one source document. */
 
-#include "Horo/Editor/BlackboardSchemaDocument.h"
-#include "Horo/Editor/DesignSystem/DesignTokens.h"
-#include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/EditorModalHost.h"
-#include "Horo/Editor/SourceFileOpenService.h"
-#include "Horo/Editor/UiCanvasDocument.h"
-#include "editor/screens/workspace/ai/decisions/panels/DecisionStateMachineAuthoring.h"
-#include "editor/screens/workspace/ai/queries/EnvironmentQueryDocumentFence.h"
+#include "Horo/Editor/SourceFileOpenRequest.h"
+
+#include <functional>
+#include <memory>
+#include <string>
 
 namespace Horo::Editor {
-    class EditorWorkspaceController;
+    struct EditorGuiContext;
+
+    namespace DesignSystem {
+        struct DesignTokens;
+    }
 
     /** @brief Owns the close choice, while the controller owns saving and source lifetime.
      * @details All calls belong to the GUI owner thread. The workspace revokes the weak lifetime before controller destruction. */
@@ -21,24 +23,15 @@ namespace Horo::Editor {
         /** @brief Catalog scope shared by this surface and its view helpers. */
         static constexpr GuiLocalizationScope kTextScope{"workspace.documents"};
 
-        /** @brief Captures an exact source revision and borrowed controller guarded by its workspace lifetime.
-         * @param context Shared GUI services. @param controller Source lifecycle owner.
-         * @param lifetime Revocable workspace lifetime. @param request Frozen source revision.
+        /** @brief Applies save or discard against the document revision captured by the workspace. */
+        using Close = std::function<Result<bool>(SourceCloseDecision)>;
+
+        /** @brief Creates a close confirmation for one source.
+         * @param context Borrowed GUI services.
+         * @param lifetime Revocable workspace lifetime.
+         * @param close Save/discard operation for the captured revision.
          * @param source Validated source identity shown to the user. */
-        SourceDocumentCloseModal(const EditorGuiContext &context, EditorWorkspaceController &controller, std::weak_ptr<const void> lifetime,
-                                 SourceSaveRequest request, std::string source);
-        /** @brief Captures a canvas owner state using the same workspace close presentation. */
-        SourceDocumentCloseModal(const EditorGuiContext &context, EditorWorkspaceController &controller, std::weak_ptr<const void> lifetime,
-                                 UiCanvasDocumentStateId request, std::string source);
-        /** @brief Captures an exact Blackboard schema revision for the shared close workflow. */
-        SourceDocumentCloseModal(const EditorGuiContext &context, EditorWorkspaceController &controller, std::weak_ptr<const void> lifetime,
-                                 BlackboardDocumentFence request, std::string source);
-        /** @brief Captures an exact Decision source revision for the shared close workflow. */
-        SourceDocumentCloseModal(const EditorGuiContext &context, EditorWorkspaceController &controller, std::weak_ptr<const void> lifetime,
-                                 DecisionGraphDocumentFence request, std::string source);
-        /** @brief Captures an exact authored Query revision for the shared close workflow. */
-        SourceDocumentCloseModal(const EditorGuiContext &context, EditorWorkspaceController &controller, std::weak_ptr<const void> lifetime,
-                                 EnvironmentQueryDocumentFence request, std::string source);
+        SourceDocumentCloseModal(const EditorGuiContext &context, std::weak_ptr<const void> lifetime, Close close, std::string source);
         [[nodiscard]] ModalId Id() const override;
         [[nodiscard]] ModalPresentation Presentation() const override;
         [[nodiscard]] ModalClosePolicy ClosePolicy() const override;
@@ -57,11 +50,8 @@ namespace Horo::Editor {
     private:
         [[nodiscard]] const std::string &Text(const char *suffix) const;
         const EditorGuiContext &context_;
-        EditorWorkspaceController *controller_;
         std::weak_ptr<const void> lifetime_;
-        std::variant<SourceSaveRequest, UiCanvasDocumentStateId, BlackboardDocumentFence, DecisionGraphDocumentFence,
-                     EnvironmentQueryDocumentFence>
-            request_;
+        Close close_;
         std::string source_;
         bool failed_{};
     };

@@ -1,14 +1,27 @@
 #include "SourceReviewApplication.h"
 
+#include "Horo/Editor/ProjectMutation.h"
+#include "Horo/Editor/SourceDocumentErrors.h"
 #include "Horo/Editor/SourceFileOpenService.h"
 #include "Horo/Editor/WorkspacePanelHost.h"
+#include "Horo/Foundation/Platform.h"
 #include "SourceReviewHistory.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 
 #include <algorithm>
 #include <chrono>
+#include <new>
+#include <utility>
 
 namespace Horo::Editor {
+    /** @brief Immutable receipts captured when the workspace requested undo. */
+    struct SourceReviewUndoRequest final {
+        SourceEditBatch edits;
+        SourceDocumentSnapshot draft;
+        std::shared_ptr<const SourceFileReviewBatch> fileGroup;
+        SourceDocumentSnapshot rename;
+        SourceDocumentSnapshot deletion;
+    };
+
     namespace {
         using Feedback = Proposals::SourceTransactionFeedback;
 
@@ -346,17 +359,14 @@ namespace Horo::Editor {
         return Result<void>::Success();
     }
 
-    /** @copydoc QueueSourceReviewApplication */
-    bool QueueSourceReviewApplication(const std::string_view project, const Proposals::ReviewDecisions &decisions,
-                                      const Proposals::ProjectPolicy &policy,
-                                      const std::shared_ptr<const Proposals::WorkspaceEditPlan> &plan, const CancellationToken &lifetime,
-                                      EditorWorkspaceViewCommandData &command) {
-        if (command.command != EditorWorkspaceViewCommand::None || !plan || policy.Project() != project ||
+    /** @copydoc QueueSourceReview */
+    bool QueueSourceReview(const std::string_view project, const Proposals::ReviewDecisions &decisions,
+                           const Proposals::ProjectPolicy &policy, const std::shared_ptr<const Proposals::WorkspaceEditPlan> &plan,
+                           const CancellationToken &lifetime, SourceReviewCommand &command) {
+        if (!std::holds_alternative<std::monostate>(command.request) || !plan || policy.Project() != project ||
             lifetime.IsCancellationRequested())
             return false;
-        command.sourceReviewApplication = std::make_shared<const SourceReviewApplication>(SourceReviewApplication{decisions, policy, plan});
-        command.sourceReviewLifetime = lifetime;
-        command.command = EditorWorkspaceViewCommand::ApplySourceReview;
+        command = {std::make_shared<const SourceReviewApplication>(SourceReviewApplication{decisions, policy, plan}), lifetime};
         return true;
     }
 
@@ -462,48 +472,51 @@ namespace Horo::Editor {
     }
 
     /** @copydoc SourceReviewTransactions::QueueUndo */
-    bool SourceReviewTransactions::QueueUndo(const CancellationToken &lifetime, EditorWorkspaceViewCommandData &command) const {
-        if (command.command != EditorWorkspaceViewCommand::None || !Status().canUndo || lifetime.IsCancellationRequested())
+    bool SourceReviewTransactions::QueueUndo(const CancellationToken &lifetime, SourceReviewCommand &command) const {
+        if (!std::holds_alternative<std::monostate>(command.request) || !Status().canUndo || lifetime.IsCancellationRequested())
             return false;
-        command.sourceReviewUndo = batch_;
-        command.sourceReviewDraftUndo = draft_;
-        command.sourceReviewDraftGroupUndo = fileGroup_;
-        command.sourceReviewRenameUndo = renamed_;
-        if (deleted_)
-            command.sourceReviewDeleteUndo = deleted_->source;
-        command.sourceReviewLifetime = lifetime;
-        command.command = EditorWorkspaceViewCommand::UndoSourceReview;
+        try {
+            auto receipt = std::make_shared<const SourceReviewUndoRequest>(
+                SourceReviewUndoRequest{.edits = batch_,
+                                        .draft = draft_,
+                                        .fileGroup = fileGroup_,
+                                        .rename = renamed_,
+                                        .deletion = deleted_ ? deleted_->source : SourceDocumentSnapshot{}});
+            command = {std::move(receipt), lifetime};
+        } catch (const std::bad_alloc &) {
+            return false;
+        }
         return true;
     }
 
     /** @copydoc SourceReviewTransactions::Process */
-    bool SourceReviewTransactions::Process(const EditorWorkspaceViewCommandData &command, SourceDocumentService &documents,
-                                           const JobSystem *jobs, const std::filesystem::path &root, DurableFileSystem *files,
-                                           SourceFileOpenService *open, const ProjectMutationCoordinator *mutations) {
-        switch (command.command) {
-            case EditorWorkspaceViewCommand::ApplySourceReview:
-                Start(command.sourceReviewApplication, jobs, root, files, command.sourceReviewLifetime);
-                return true;
-            case EditorWorkspaceViewCommand::UndoSourceReview:
-                if (preparing_)
-                    return true;
-                if (const auto &group = command.sourceReviewDraftGroupUndo) {
-                    if (group->renames.empty() && !group->deletions)
-                        UndoDraftGroup(group, open, command.sourceReviewLifetime);
-                    else
-                        StartGroupRestore(group, jobs, root, files, command.sourceReviewLifetime);
-                } else if (command.sourceReviewDraftUndo.Revision())
-                    UndoDraft(command.sourceReviewDraftUndo, open, command.sourceReviewLifetime);
-                else if (command.sourceReviewRenameUndo.Revision())
-                    StartRenameRestore(command.sourceReviewRenameUndo, jobs, root, files, command.sourceReviewLifetime);
-                else if (command.sourceReviewDeleteUndo.Revision())
-                    UndoDelete(command.sourceReviewDeleteUndo, open, files, mutations, command.sourceReviewLifetime);
-                else
-                    Undo(command.sourceReviewUndo, documents, command.sourceReviewLifetime);
-                return true;
-            default:
-                return false;
+    bool SourceReviewTransactions::Process(const SourceReviewCommand &command, SourceDocumentService &documents, const JobSystem *jobs,
+                                           const std::filesystem::path &root, DurableFileSystem *files, SourceFileOpenService *open,
+                                           const ProjectMutationCoordinator *mutations) {
+        if (const auto *apply = std::get_if<std::shared_ptr<const SourceReviewApplication>>(&command.request)) {
+            Start(*apply, jobs, root, files, command.lifetime);
+            return true;
         }
+        const auto *request = std::get_if<std::shared_ptr<const SourceReviewUndoRequest>>(&command.request);
+        if (!request || !*request)
+            return false;
+        if (preparing_)
+            return true;
+        const auto &undo = **request;
+        if (const auto &group = undo.fileGroup) {
+            if (group->renames.empty() && !group->deletions)
+                UndoDraftGroup(group, open, command.lifetime);
+            else
+                StartGroupRestore(group, jobs, root, files, command.lifetime);
+        } else if (undo.draft.Revision())
+            UndoDraft(undo.draft, open, command.lifetime);
+        else if (undo.rename.Revision())
+            StartRenameRestore(undo.rename, jobs, root, files, command.lifetime);
+        else if (undo.deletion.Revision())
+            UndoDelete(undo.deletion, open, files, mutations, command.lifetime);
+        else
+            Undo(undo.edits, documents, command.lifetime);
+        return true;
     }
 
     /** @copydoc SourceReviewTransactions::StartRenameRestore */

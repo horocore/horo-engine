@@ -1,5 +1,6 @@
 #include "RuntimeUiPaintProjectSources.h"
 
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Runtime/Render/ShaderCompilerPipelineErrors.h"
 #include "Horo/Runtime/Ui/UiStyleAsset.h"
 #include "Horo/Runtime/Ui/UiVisualAccessibility.h"

@@ -1,5 +1,6 @@
 #include "Horo/AI/EnvironmentQueryContexts.h"
 
+#include "BuiltinQueryDescriptorIds.h"
 #include "Horo/AI/AIErrors.h"
 
 #include <algorithm>
@@ -7,7 +8,6 @@
 
 namespace Horo::AI {
     namespace {
-        constexpr std::uint64_t BuiltinBase = 0x484f524f00010000ULL;
         constexpr std::size_t MaximumContextGroup = 64;
 
         /** @brief Validates an exact scene/entity generation without retaining its borrowed view. */
@@ -114,9 +114,7 @@ namespace Horo::AI {
                 return Result<QueryCapturedContext>::Failure(MakeError(AIErrors::EnvironmentQueryVersionIncompatible));
 
             const auto kind = BuiltinKind(requirement.id);
-            if (kind && descriptor->origin != QueryDescriptorOrigin{.kind = QueryDescriptorSourceKind::Native,
-                                                                    .provider = QueryProviderId::Create(BuiltinBase).Value(),
-                                                                    .version = 1})
+            if (kind && descriptor->origin != Detail::BuiltinQueryContextOrigin())
                 return Result<QueryCapturedContext>::Failure(MakeError(AIErrors::EnvironmentQueryContextInvalid));
 
             auto value = kind ? ResolveBuiltin(*kind, scene, source) : ResolveCustom(*descriptor, providers, scene, source);
@@ -127,26 +125,6 @@ namespace Horo::AI {
             return Result<QueryCapturedContext>::Success({.id = requirement.id, .value = std::move(value).Value()});
         }
     }  // namespace
-
-    /** @copydoc BuiltinQueryContextId */
-    QueryContextId BuiltinQueryContextId(const BuiltinQueryContext kind) {
-        if (kind >= BuiltinQueryContext::Count)
-            return {};
-        return QueryContextId::Create(BuiltinBase + static_cast<std::uint64_t>(kind)).Value();
-    }
-
-    /** @copydoc BuiltinQueryContextDescriptors */
-    std::array<QueryContextDescriptor, 6> BuiltinQueryContextDescriptors() {
-        std::array<QueryContextDescriptor, 6> descriptors{};
-        const QueryDescriptorOrigin origin{.kind = QueryDescriptorSourceKind::Native,
-                                           .provider = QueryProviderId::Create(BuiltinBase).Value(),
-                                           .version = 1};
-        for (std::size_t index = 0; index < descriptors.size(); ++index)
-            descriptors[index] = {.id = BuiltinQueryContextId(static_cast<BuiltinQueryContext>(index)),
-                                  .origin = origin,
-                                  .maximumPayloadBytes = EnvironmentQuerySchemaLimits::CanonicalBytes};
-        return descriptors;
-    }
 
     /** @copydoc QueryContextSnapshot::Scene */
     Runtime::SceneRuntimeId QueryContextSnapshot::Scene() const noexcept {

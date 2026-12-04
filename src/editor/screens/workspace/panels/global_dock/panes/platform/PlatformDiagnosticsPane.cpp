@@ -1,13 +1,23 @@
 #include "editor/screens/workspace/panels/global_dock/panes/platform/PlatformDiagnosticsPane.h"
 
 #include "Horo/Editor/EditorUiComponents.h"
+#include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
+#include "Horo/Editor/WorkspacePanelContext.h"
 
 #include <algorithm>
 #include <array>
 #include <format>
 
 namespace Horo::Editor {
+    /** @copydoc PlatformDiagnosticsPane::Attach */
+    void PlatformDiagnosticsPane::Attach(PanelContext &context) {
+        diagnostics_ = context.platformDiagnostics;
+        commandFailed_ = false;
+        observedProvider_ = {};
+        observedQueue_ = {};
+    }
+
     namespace {
         /** @brief Projects only known Horo product profiles into localizable labels. */
         [[nodiscard]] const char *ProfileKey(const PlatformServices::PlatformServicesProductProfile profile) noexcept {

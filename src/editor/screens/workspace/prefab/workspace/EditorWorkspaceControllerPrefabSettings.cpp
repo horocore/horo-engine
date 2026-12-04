@@ -1,5 +1,8 @@
+#include "Horo/Editor/PrefabProjectSettingsSession.h"
 #include "Horo/Prefab/PrefabErrors.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/prefab/document/PrefabDocumentSession.h"
 
 namespace Horo::Editor {
     /** @copydoc EditorWorkspaceController::PrefabSettings */
@@ -9,7 +12,7 @@ namespace Horo::Editor {
             return Return::Success(m_prefabSettings);
         if (!m_mutations || !m_durableFiles)
             return Return::Failure(MakeError(Prefab::PrefabErrors::DependencyUnavailable));
-        auto opened = PrefabProjectSettingsSession::Open(m_sourceOpenService.ProjectRoot(), *m_durableFiles, *m_mutations);
+        auto opened = PrefabProjectSettingsSession::Open(ValidatedDocumentProjectRoot(), *m_durableFiles, *m_mutations);
         if (opened.HasError())
             return Return::Failure(std::move(opened).ErrorValue());
         m_prefabSettings = std::move(opened).Value();
@@ -21,7 +24,7 @@ namespace Horo::Editor {
     Result<Prefab::PrefabLimitProfile> EditorWorkspaceController::PrefabLimits() {
         if (!m_durableFiles || !m_mutations) {
             // Read-only/headless hosts have no editing authority, but consume the identical project document projection.
-            auto captured = Application::LoadPrefabProjectSettings(m_sourceOpenService.ProjectRoot());
+            auto captured = Application::LoadPrefabProjectSettings(ValidatedDocumentProjectRoot());
             if (captured.HasError())
                 return Result<Prefab::PrefabLimitProfile>::Failure(std::move(captured).ErrorValue());
             return Result<Prefab::PrefabLimitProfile>::Success(captured.Value().settings->Limits());
@@ -51,7 +54,7 @@ namespace Horo::Editor {
             for (const auto &document : m_prefabDocuments) {
                 const auto checked = document->UpdateLimitProfile(accepted.Value()->Limits());
                 if (checked.HasError())
-                    m_viewModel.prefabDocumentError = checked.ErrorValue();
+                    m_viewModel->prefabDocumentError = checked.ErrorValue();
             }
         }
         // Rebuild source inspection only. Current Scene/stage runtimes and running operations retain their captured profile.

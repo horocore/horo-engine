@@ -1,11 +1,17 @@
 name: Setup build tools
 description: Install the native toolchain and Linux display dependencies used by CI and coverage
+inputs:
+  x11-fullscreen:
+    description: Install the X11 window manager required by the native fullscreen smoke test
+    default: 'false'
 runs:
   using: composite
   steps:
     - name: Install Linux build and display libraries
       if: runner.os == 'Linux'
       shell: bash
+      env:
+        HORO_CI_X11_FULLSCREEN: ${{ inputs.x11-fullscreen }}
       run: bash .github/scripts/install_linux_build_dependencies.sh
 
     - name: Install macOS build tools

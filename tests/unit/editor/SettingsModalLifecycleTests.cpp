@@ -1,4 +1,6 @@
 #include "Horo/Editor/EditorConfiguration.h"
+
+#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Editor/EditorDataBus.h"
 #include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/EditorModalHost.h"
@@ -8,6 +10,7 @@
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Editor/Localization/LocalizationService.h"
 #include "Horo/Editor/SettingsModal.h"
+#include "Horo/Foundation/Platform.h"
 #include "Horo/Foundation/DataBus.h"
 #include "support/CollisionSettingsTestSupport.h"
 #include "support/OwnedTestDirectory.h"
@@ -17,10 +20,6 @@
 #include <filesystem>
 #include <memory>
 #include <string>
-
-Horo::Editor::ModalFrameResult Horo::Editor::SettingsModal::Draw() {
-    return ModalFrameResult::None();
-}
 
 namespace {
     using namespace Horo;

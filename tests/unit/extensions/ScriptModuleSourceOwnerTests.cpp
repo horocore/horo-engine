@@ -1,4 +1,5 @@
 #include "Horo/Extensions/LuaScriptModuleRuntime.h"
+#include "Horo/Foundation/JobSystem.h"
 #include "ScriptModuleHostTestSupport.h"
 #include "ScriptModuleRuntimeFixture.h"
 

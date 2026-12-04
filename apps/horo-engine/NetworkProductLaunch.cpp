@@ -13,6 +13,7 @@
 #include "NetworkProductHost.h"
 #include "NetworkProductLaunchOptions.h"
 #include "NetworkProductTransport.h"
+#include "ProductSourceRevision.h"
 
 #include <exception>
 #if HORO_PRODUCT_HAS_GNS
@@ -128,7 +129,7 @@ namespace Horo::Application::Internal {
 
         [[nodiscard]] Net::NetworkProductCapabilityManifest BuiltProduct(const Net::NetworkProjectSettings &project) {
             Net::NetworkProductCapabilityManifest product;
-            product.build = IdentityOf<Net::NetworkProductBuildId>(BuildFingerprint(HORO_SOURCE_REVISION));
+            product.build = IdentityOf<Net::NetworkProductBuildId>(BuildFingerprint(ProductSourceRevision()));
             product.revision = IdentityOf<Net::NetworkProductCapabilityRevision>(1);
             product.platform = Platform();
             product.supportedRoles = PackagedRoles();
@@ -145,7 +146,7 @@ namespace Horo::Application::Internal {
 
         [[nodiscard]] Net::NetworkTargetPackageInventory LinkedPackageInventory(const Net::NetworkProjectSettings &project) {
             Net::NetworkTargetPackageInventory inventory;
-            inventory.build = IdentityOf<Net::NetworkProductBuildId>(BuildFingerprint(HORO_SOURCE_REVISION));
+            inventory.build = IdentityOf<Net::NetworkProductBuildId>(BuildFingerprint(ProductSourceRevision()));
             inventory.platform = Platform();
             inventory.supportedRoles = PackagedRoles();
             inventory.includesNetworkRuntime = true;

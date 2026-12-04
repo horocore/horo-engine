@@ -1,6 +1,7 @@
 #include "Horo/WorldStreaming/StreamingCellAssetRequest.h"
 
 #include "Horo/Assets/AssetProvider.h"
+#include "Horo/Assets/AssetRegistrySnapshot.h"
 #include "Horo/WorldStreaming/WorldStreamingErrors.h"
 #include "WorldStreamingInternal.h"
 

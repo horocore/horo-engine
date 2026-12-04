@@ -5,7 +5,7 @@
  */
 #include "Horo/Application/ProjectCodeQuery.h"
 #include "Horo/Foundation/BuildOutputStore.h"
-#include "Horo/Foundation/OperationStore.h"
+#include "Horo/Foundation/OperationSnapshot.h"
 
 #include <filesystem>
 

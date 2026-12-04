@@ -1,14 +1,14 @@
 #include "DecisionGraphCanvas.h"
 
 #include "DecisionGraphCanvasModel.h"
+#include "DecisionGraphLayout.h"
 #include "Horo/AI/BlackboardUsageInspection.h"
 #include "Horo/AI/DecisionAssetValidation.h"
 #include "Horo/AI/DecisionGraphCompiler.h"
-#include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "../DecisionGraphDocument.h"
 
 #include <algorithm>
 #include <array>
@@ -140,15 +140,15 @@ namespace Horo::Editor {
         }
 
         /** @brief Projects one static node and its authored pin range. */
-        void DrawNode(const GraphViewSnapshot &graph, std::size_t index, const EditorGuiContext &context, float scale) {
+        void DrawNode(const GraphViewSnapshot &graph, std::size_t index, const ILocalizationService &localization, const Theme::Fonts &fonts,
+                      float scale) {
             const auto &node = graph.nodes[index];
             const Widget::NodeId identity = WidgetId<Widget::NodeId>(index);
             Widget::BeginNode(identity);
             ImGui::PushID(static_cast<int>(index));
             {
-                const auto &fonts = context.theme.fonts;
                 Theme::ScopedTextStyle style(fonts.sans, Theme::TextPx::Label(), Theme::FontPx::Sans);
-                const auto &role = RoleLabel(node.role, context.localization);
+                const auto &role = RoleLabel(node.role, localization);
                 const auto &title = node.label.empty() ? role : node.label;
                 ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 172.0F * scale);
                 if (!node.missing || !node.label.empty())
@@ -156,18 +156,16 @@ namespace Horo::Editor {
                 if (node.missing)
                     ImGui::TextColored(Theme::Warn(), "%s", role.c_str());
                 if (node.providerIssue)
-                    ImGui::TextColored(Theme::Warn(), "%s",
-                                       context.localization.Get("editor", ProviderIssueLabel(*node.providerIssue)).c_str());
+                    ImGui::TextColored(Theme::Warn(), "%s", localization.Get("editor", ProviderIssueLabel(*node.providerIssue)).c_str());
                 if (node.validationSeverity) {
                     const auto color = *node.validationSeverity >= DiagnosticSeverity::Error ? Theme::Err() : Theme::Warn();
-                    const auto &label = context.localization.Get("editor", "workspace.decision_canvas.validation_issue");
+                    const auto &label = localization.Get("editor", "workspace.decision_canvas.validation_issue");
                     ImGui::TextColored(color, "%s", label.c_str());
                 }
                 if (node.incomingOrder) {
                     const auto label = node.role == GraphNodeRole::UtilityOption ? "workspace.decision_canvas.utility_order"
                                                                                  : "workspace.decision_graph.edit_tree_order";
-                    ImGui::TextColored(Theme::Muted(), "%s %zu", context.localization.Get("editor", label).c_str(),
-                                       *node.incomingOrder + 1);
+                    ImGui::TextColored(Theme::Muted(), "%s %zu", localization.Get("editor", label).c_str(), *node.incomingOrder + 1);
                 }
                 ImGui::PopTextWrapPos();
             }
@@ -307,7 +305,8 @@ namespace Horo::Editor {
     }
 
     /** @copydoc DecisionGraphCanvas::Draw */
-    DecisionCanvasInteraction DecisionGraphCanvas::Draw(const DecisionGraphWorkspaceDocument &document, const EditorGuiContext &context,
+    DecisionCanvasInteraction DecisionGraphCanvas::Draw(const DecisionGraphWorkspaceDocument &document,
+                                                        const ILocalizationService &localization, const Theme::Fonts &fonts,
                                                         const std::shared_ptr<const AI::DecisionBlackboardProviderMetadata> &providers) {
         DecisionCanvasInteraction out;
         auto &session = state_->sessions[document.identity.instance];
@@ -348,17 +347,15 @@ namespace Horo::Editor {
         const bool currentPointerGesture = session.pointerRevision == graph.revision;
         ScopedCanvasContext current(session.context.get());
         const auto available = ImGui::GetContentRegionAvail();
-        const auto &fonts = context.theme.fonts;
-        const auto &frameLabel = context.localization.Get("editor", "workspace.decision_canvas.fit");
+        const auto &frameLabel = localization.Get("editor", "workspace.decision_canvas.fit");
         const bool fit = Ui::Button({.label = frameLabel.c_str(), .font = fonts.sans});
         if (graph.editable) {
-            const auto &automatic = context.localization.Get("editor", "workspace.decision_canvas.auto_layout");
+            const auto &automatic = localization.Get("editor", "workspace.decision_canvas.auto_layout");
             if (Ui::Button({.label = automatic.c_str(), .enabled = document.layoutWritable, .font = fonts.sans}))
                 out.layout =
                     DecisionGraphLayoutRequest{{document.identity.instance, document.revision}, DecisionLayoutOperation::AutoLayout};
             if (!document.layoutWritable)
-                Ui::WrappedText(available.x, context.localization.Get("editor", "workspace.decision_canvas.layout_unavailable"),
-                                Theme::Muted(), fonts);
+                Ui::WrappedText(available.x, localization.Get("editor", "workspace.decision_canvas.layout_unavailable"), Theme::Muted(), fonts);
         }
         Widget::PushStyleColor(Widget::StyleColor_Bg, Theme::Bg0());
         Widget::PushStyleColor(Widget::StyleColor_Grid, Theme::Border());
@@ -375,7 +372,7 @@ namespace Horo::Editor {
             }
         }
         for (std::size_t index = 0; index < graph.nodes.size(); ++index)
-            DrawNode(graph, index, context, scale);
+            DrawNode(graph, index, localization, fonts, scale);
         for (std::size_t index = 0; index < graph.links.size(); ++index) {
             const auto &link = graph.links[index];
             const bool secondary = link.role == GraphLinkRole::Hierarchy || link.role == GraphLinkRole::Service;

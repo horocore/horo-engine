@@ -1,7 +1,9 @@
 # PCG graph document sessions and source publication
 
 HORO-2052 adds `PCGGraphDocument` and the workspace-owned
-`PCGGraphDocumentService` to `HoroEditorServices`. The existing binary
+`PCGGraphDocumentService`. The graph document is owned by
+`HoroEngine::EditorPCGDocument`. Recovery and preview sessions live in
+`HoroEngine::EditorPCGDocumentSessions`, which Editor Services links. The existing binary
 `PCGGraphAsset` codec remains the sole graph serializer. `.hpcg` routes use
 `DocumentKind::PCGGraph` / `pcg_graph` and bypass the UTF-8 text owner.
 Consumers must rebuild for the appended kind and updated source extension policy;
@@ -63,8 +65,12 @@ during publication and recheck revisions after cleanup. Shutdown requires recove
 covering latest dirty semantics, including edits during an earlier recovery write.
 Explicit discard removes only current-session or explicitly accepted recovery and
 leaves canonical source unchanged. No document-owned workers or detached callbacks
-exist. `HoroEditorServices` now publicly declares Assets and PCG dependencies;
-all new public headers have exactly one ownership-registry target.
+exist. The document library links Asset Source Publication and PCG. Scene bake
+uses the graph document, scene adapter, and scene transaction targets. The
+installed Editor Core SDK exposes `HoroEditorCore::PCGDocument`,
+`HoroEditorCore::PCGDocumentSessions`, and `HoroEditorCore::PCGSceneBake`.
+Use `python scripts/dev.py test --module editor-core --suite HoroPCGSceneBakeTests`
+to configure Editor Core and build and run the bake suite.
 
 Schema conversion requires a host-owned `IPCGGraphSourceMigrator`. No default
 legacy converter is installed because no normative schema-1.0 field mapping

@@ -1,4 +1,5 @@
 #include "../../support/SourceDocumentTestProject.h"
+#include "Horo/Editor/SourceEditingCommands.h"
 #include "Horo/Editor/SourceFileOpenService.h"
 #include "LspConnection.h"
 #include "LspResultProjection.h"

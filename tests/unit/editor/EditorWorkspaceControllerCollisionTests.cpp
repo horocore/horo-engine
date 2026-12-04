@@ -1,7 +1,10 @@
 #include "CollisionSettingsTestSupport.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "Horo/Application/ProjectCompatibility.h"
-#include "editor/document/SceneDocumentPersistence.h"
+#include "editor/core/document/SceneDocumentPersistence.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/docking/WorkspacePathText.h"
 
 #include <nlohmann/json.hpp>

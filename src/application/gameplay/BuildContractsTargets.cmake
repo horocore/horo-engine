@@ -1,0 +1,3 @@
+add_library(HoroGameplayBuildContracts INTERFACE)
+add_library(HoroEngine::GameplayBuildContracts ALIAS HoroGameplayBuildContracts)
+target_link_libraries(HoroGameplayBuildContracts INTERFACE HoroEngine::Foundation)

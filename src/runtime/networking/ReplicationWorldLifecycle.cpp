@@ -4,6 +4,7 @@
 #include "Horo/Network/NetworkErrors.h"
 #include "Horo/Network/NetworkMetrics.h"
 #include "Horo/Network/NetworkPrefabLifecycle.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 
 #include <algorithm>
 #include <exception>

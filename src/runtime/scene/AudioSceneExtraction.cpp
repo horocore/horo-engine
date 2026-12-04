@@ -1,4 +1,5 @@
 #include "Horo/Runtime/Scene/AudioSceneExtraction.h"
+#include "Horo/Runtime/Scene/RuntimeSceneDefinition.h"
 
 #include <algorithm>
 #include <cmath>

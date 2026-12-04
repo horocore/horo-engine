@@ -1,5 +1,6 @@
 #pragma once
 #include "Horo/Application/WorldBakeApplication.h"
+#include "Horo/Editor/PartitionedWorldSnapshot.h"
 
 #include <map>
 

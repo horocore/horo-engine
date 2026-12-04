@@ -1,0 +1,3 @@
+add_executable(HoroRuntimeUiGlyphAtlasTests unit/runtime/ui/UiGlyphAtlasTests.cpp)
+target_link_libraries(HoroRuntimeUiGlyphAtlasTests PRIVATE HoroEngine::UiGlyphResources)
+horo_register_catch_test(HoroRuntimeUiGlyphAtlasTests LABELS "native")

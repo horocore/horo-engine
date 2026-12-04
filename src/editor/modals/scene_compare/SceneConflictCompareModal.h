@@ -5,10 +5,8 @@
  * @brief Read-only modal presentation for an external canonical-scene conflict.
  */
 
-#include "Horo/Editor/EditorGuiContext.h"
-#include "Horo/Editor/EditorModalHost.h"
 #include "Horo/Foundation/JobSystem.h"
-#include "editor/document/SceneDocumentComparison.h"
+#include "SceneConflictCompareModalFactory.h"
 
 #include <memory>
 #include <optional>
@@ -24,11 +22,14 @@ namespace Horo::Editor {
         static constexpr std::uint64_t kModalId = 0x53434E434D504152ULL;
 
         /**
-         * @brief Creates a comparison modal from an immutable conflict snapshot.
-         * @param context Borrowed editor presentation context.
-         * @param comparison Owning typed comparison projection.
+         * @brief Creates a comparison modal before admitting its background load.
+         * @param context Borrowed presentation context that outlives the modal.
+         * @param jobs Borrowed job system that outlives the modal.
+         * @param displayPath UTF-8 scene path for display.
+         * @param load Owned comparison loader, invoked once on a worker.
          */
-        SceneConflictCompareModal(const EditorGuiContext &context, JobSystem &jobs, SceneDocumentComparisonRequest request);
+        SceneConflictCompareModal(const EditorGuiContext &context, JobSystem &jobs, std::string displayPath,
+                                  SceneConflictComparisonLoader load);
         /** @brief Cancels and joins accepted comparison work before releasing modal state. */
         ~SceneConflictCompareModal() override;
 
@@ -41,15 +42,13 @@ namespace Horo::Editor {
         [[nodiscard]] CloseDecision CanClose(ModalCloseReason reason) override;
 
     private:
-        struct Completion;
         const EditorGuiContext &context_;
         JobSystem &jobs_;
-        SceneDocumentComparisonRequest request_;
-        std::string absoluteScenePath_;
-        CancellationSource cancellation_;
+        std::string displayPath_;
+        SceneConflictComparisonLoader load_;
         std::optional<JobHandle> job_;
-        std::shared_ptr<Completion> completion_;
-        std::optional<SceneDocumentComparison> comparison_;
+        std::shared_ptr<SceneConflictComparisonProjection> pendingComparison_; /**< Read only after the job publishes its terminal state. */
+        std::optional<SceneConflictComparisonProjection> comparison_;
         std::optional<Error> error_;
     };
 }  // namespace Horo::Editor

@@ -47,7 +47,7 @@ namespace Horo::Runtime::AnimationSceneInternal {
                                                        const AssetContext &context);
 
     /** @brief Uses only checked real HCAF payload declarations for the existing Scene preparation closure callback. */
-    [[nodiscard]] Result<std::vector<SceneAssetDependency>> DiscoverAssets(const RuntimeSceneAssetView &asset,
+    [[nodiscard]] Result<std::vector<Assets::AssetDependency>> DiscoverAssets(const RuntimeSceneAssetView &asset,
                                                                            const AssetCookTargetId &target,
                                                                            const CancellationToken &cancellation,
                                                                            std::size_t maximumReturnedDependencies);

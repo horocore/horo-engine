@@ -5,7 +5,7 @@
 #include "Horo/Editor/ProjectCreationService.h"
 #include "Horo/Editor/SourceFileOpenService.h"
 #include "SourceEditorSession.h"
-#include "editor/language/LspResultProjection.h"
+#include "editor/language/LanguageResult.h"
 #include "editor/project_model/RendererAvailability.h"
 #include "helpers/editor_ui/HeadlessEditorGuiFixture.h"
 #include "support/OwnedTestDirectory.h"

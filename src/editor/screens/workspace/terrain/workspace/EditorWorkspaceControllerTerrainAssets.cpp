@@ -1,4 +1,9 @@
 #include "../../EditorWorkspaceController.h"
+#include "../assets/TerrainAssetCreation.h"
+#include "Horo/Assets/AssetRegistry.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/terrain/TerrainWorkspacePresentation.h"
+#include "EditorWorkspaceTerrainAuthoringState.h"
 #include "../document/TerrainDocumentHost.h"
 #include "../TerrainToolSelection.h"
 
@@ -82,14 +87,14 @@ namespace Horo::Editor {
         using Return = Result<std::shared_ptr<const Outcome>>;
         if (auto target = TerrainTarget(view, false); target.HasError())
             return Return::Failure(target.ErrorValue());
-        if (!m_viewModel.terrainAssetCreationAvailable)
+        if (!m_viewModel->Terrain().terrainAssetCreationAvailable)
             return Return::Failure(MakeError(TerrainEditErrors::CapabilityUnavailable));
-        if (request.root.lexically_normal() != m_sourceOpenService.ProjectRoot())
+        if (request.root.lexically_normal() != ValidatedDocumentProjectRoot())
             return Return::Failure(MakeError(TerrainEditErrors::WrongDocument));
         // Allocate the receipt and fallback failure before native publication; retained native outcomes never depend on a later allocation.
         auto retained = std::make_shared<Outcome>(Outcome{{}, request.destination, {}, {}});
         auto postPublicationFailure = MakeError(TerrainEditErrors::LimitExceeded);
-        auto created = (*m_terrainAssetFactory)(request);
+        auto created = (*m_terrainAuthoring->assetFactory)(request);
         if (created.HasError())
             return Return::Failure(created.ErrorValue());
         static_assert(std::is_nothrow_move_assignable_v<Outcome>);
@@ -101,7 +106,7 @@ namespace Horo::Editor {
             if (!retained->failure)
                 retained->failure = std::move(postPublicationFailure);
         }
-        m_viewModel.terrainAssetCreationOutcome = retained;
+        m_viewModel->Terrain().terrainAssetCreationOutcome = retained;
         return Return::Success(std::move(retained));
     }
 }  // namespace Horo::Editor

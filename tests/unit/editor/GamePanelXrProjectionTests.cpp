@@ -1,11 +1,18 @@
 /** @file GamePanelXrProjectionTests.cpp
- * @brief Actual Game panel CPU image selection; no native acquisition or renderer readiness is fabricated.
+ * @brief Game panel image admission and Play command routing with offscreen rendering.
  */
 #include "../../helpers/editor_ui/HeadlessEditorGuiFixture.h"
-#include "Horo/AI/AISceneActivation.h"
-#include "editor/renderer/EditorRendererErrors.h"
+#include "Horo/AI/AiAgentInspection.h"
+#include "Horo/Editor/WorkspacePanelContext.h"
+#include "editor/gameplay/EditorPlayInspection.h"
+#include "editor/renderer/EditorViewportSurface.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/core/workspace/WorkspaceDockLayoutState.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "EditorPlayState.h"
+#include "editor/screens/workspace/gameplay/PlayWorkspaceInspection.h"
 #include "editor/screens/workspace/panels/game/GamePanel.h"
-#include "editor/screens/workspace/panels/input_mapping/InputMappingPanel.h"
+#include "editor/screens/workspace/panels/input_mapping/InputMappingIdentity.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -14,16 +21,8 @@
 
 namespace Horo::Editor::Tests {
     namespace {
-        class LogicalViewport final : public IEditorViewportRenderer {
+        class LogicalViewport final : public IEditorViewportSurface {
         public:
-            Result<void> ExecutePreparedFrame(Render::RenderFrameScope &, std::span<const Render::RenderPassDescriptor>) override {
-                return Result<void>::Failure(MakeError(RendererErrors::ViewportNotInitialized));
-            }
-
-            Result<void> ExecuteStaticMeshPass(const Render::StaticMeshPassDescriptor &) override {
-                return Result<void>::Failure(MakeError(RendererErrors::ViewportNotInitialized));
-            }
-
             void RequestExtent(EditorViewportExtent value) noexcept override {
                 extent = value;
             }
@@ -31,10 +30,6 @@ namespace Horo::Editor::Tests {
             void RequestGrid(const EditorViewportGridOptions &) noexcept override {}
 
             void RequestLightVisualizer(const EditorViewportLightVisualizerOptions &) noexcept override {}
-
-            EditorViewportExtent RequestedExtent() const noexcept override {
-                return extent;
-            }
 
             Math::ClipDepthRange ClipDepthRange() const noexcept override {
                 return Math::ClipDepthRange::ZeroToOne;
@@ -46,6 +41,10 @@ namespace Horo::Editor::Tests {
 
             bool IsReady() const noexcept override {
                 return ready;
+            }
+
+            Result<void> RequestColorAccessibilityPreview(const std::optional<Accessibility::ColorblindSettings> &) override {
+                return Result<void>::Success();
             }
 
             EditorViewportExtent extent;
@@ -154,17 +153,18 @@ namespace Horo::Editor::Tests {
                                                  (std::string{locale} + ".json")));
         REQUIRE(gui.localization.Prepare(LocaleTag{locale}));
         REQUIRE(gui.localization.ActivatePrepared());
-        const auto &label = InputMappingPanel::kTextScope.Text(gui.localization, "title");
+        const auto &label = kInputMappingTextScope.Text(gui.localization, "title");
         REQUIRE(label == (std::string_view{locale} == "en-US" ? "Input Mapping" : "Girdi Eşleme"));
 
         GamePanel panel;
         EditorWorkspaceViewModel model;
         constexpr auto placement = WorkspaceDockArea::Left;
-        const std::string panelId{InputMappingPanel::kPanelId};
-        model.panelDockAreas.emplace(panelId, placement);
-        const auto draw = [&](const EditorPlayState state) {
+        const std::string panelId{kInputMappingPanelId};
+        model.DockLayout().panelDockAreas.emplace(panelId, placement);
+        const auto draw = [&](const EditorPlayState state, const EditorWorkspaceViewCommand current = EditorWorkspaceViewCommand::None) {
             model.playState = state;
             EditorWorkspaceViewCommandData command;
+            command.command = current;
             gui.imgui.BeginFrame();
             ImGui::SetNextWindowSize({160, 180});
             ImGui::Begin("Game pause", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
@@ -186,10 +186,81 @@ namespace Horo::Editor::Tests {
         const auto playing = draw(EditorPlayState::Playing);
         CHECK(playing.command == EditorWorkspaceViewCommand::None);
         ImGui::ActivateItemByID(content->GetID(label.c_str()));
-        const auto paused = draw(EditorPlayState::Paused);
+        const auto paused = draw(EditorPlayState::Paused, EditorWorkspaceViewCommand::NavigatePlayDecisionProblem);
         CHECK(paused.command == EditorWorkspaceViewCommand::ChangeActivePanel);
         CHECK(paused.targetIndex == static_cast<int>(placement));
         CHECK(paused.stringPayload == panelId);
+    }
+
+    TEST_CASE("Workspace presentation copies own independent Play inspection state", "[unit][editor][ai]") {
+        EditorWorkspaceViewModel original;
+        original.PlayInspection().decisionGraphUnavailable = true;
+        const EditorWorkspaceViewModel snapshot{original};
+        original.PlayInspection() = {};
+        CHECK(snapshot.PlayInspection().decisionGraphUnavailable);
+        CHECK_FALSE(original.PlayInspection().decisionGraphUnavailable);
+    }
+
+    TEST_CASE("Game panel routes exact Play Decision problem identities through workspace commands", "[unit][editor][gui][ai]") {
+        EditorGuiContextFixture gui;
+        REQUIRE(gui.localization.LoadCatalogFile(std::filesystem::path{HORO_PROJECT_SOURCE_DIR} / "assets/localization/editor/en-US.json"));
+        REQUIRE(gui.localization.Prepare(LocaleTag{"en-US"}));
+        REQUIRE(gui.localization.ActivatePrepared());
+
+        GamePanel panel;
+        EditorWorkspaceViewModel model;
+        model.playState = EditorPlayState::Playing;
+        model.PlayInspection().decisionProblem = EditorPlayDecisionProblem{.scene = {13},
+                                                              .tick = 7,
+                                                              .agent = AI::AgentId::Create(2).Value(),
+                                                              .phase = EditorPlayDecisionPhase::Commit,
+                                                              .error = {.code = ErrorCode{"ai.inspection.fixture"}},
+                                                              .entity = Runtime::EntityRef{{13}, {5, 1}},
+                                                              .graph = AI::DecisionGraphAssetId::Create(4).Value(),
+                                                              .node = AI::DecisionNodeId::Create(8).Value()};
+        model.PlayInspection().decisionObjectAvailable = true;
+        const auto draw = [&](const EditorWorkspaceViewCommand current = EditorWorkspaceViewCommand::None) {
+            EditorWorkspaceViewCommandData command;
+            command.command = current;
+            gui.imgui.BeginFrame();
+            ImGui::SetNextWindowSize({320, 420});
+            ImGui::Begin("Game decision problem", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
+            panel.DrawPanel({}, ImGui::GetContentRegionAvail(), model, command, gui.context);
+            ImGui::End();
+            gui.imgui.EndFrame();
+            return command;
+        };
+        CHECK(draw().command == EditorWorkspaceViewCommand::None);
+        ImGuiWindow *content = nullptr;
+        for (auto *window : ImGui::GetCurrentContext()->Windows)
+            if (window->Active && window->ParentWindow && std::string_view{window->Name}.find("##GameContent") != std::string_view::npos)
+                content = window;
+        REQUIRE(content);
+        ImGui::FocusWindow(content);
+        const auto &openGraph = GamePanel::kTextScope.Text(gui.localization, "ai_problem_open_graph");
+        const auto &selectObject = GamePanel::kTextScope.Text(gui.localization, "ai_problem_select_object");
+
+        ImGui::ActivateItemByID(content->GetID(openGraph.c_str()));
+        CHECK(draw(EditorWorkspaceViewCommand::ChangeActivePanel).command == EditorWorkspaceViewCommand::ChangeActivePanel);
+
+        ImGui::ActivateItemByID(content->GetID(openGraph.c_str()));
+        const auto graph = draw();
+        const auto &problem = *model.PlayInspection().decisionProblem;
+        CHECK(graph.command == EditorWorkspaceViewCommand::NavigatePlayDecisionGraphProblem);
+        REQUIRE(graph.playDecisionGraphNavigation);
+        CHECK(graph.playDecisionGraphNavigation->scene == problem.scene);
+        CHECK(graph.playDecisionGraphNavigation->tick == problem.tick);
+        CHECK(graph.playDecisionGraphNavigation->agent == problem.agent);
+        CHECK(graph.playDecisionGraphNavigation->graph == problem.graph);
+        CHECK(graph.playDecisionGraphNavigation->node == problem.node);
+
+        ImGui::ActivateItemByID(content->GetID(selectObject.c_str()));
+        const auto object = draw();
+        CHECK(object.command == EditorWorkspaceViewCommand::NavigatePlayDecisionProblem);
+        REQUIRE(object.playDecisionNavigation);
+        CHECK(object.playDecisionNavigation->tick == problem.tick);
+        CHECK(object.playDecisionNavigation->agent == problem.agent);
+        CHECK(object.playDecisionNavigation->entity == *problem.entity);
     }
 
     TEST_CASE("Game panel opens read-only AI inspection and clears it when the selected agent expires", "[unit][editor][gui][ai]") {
@@ -217,7 +288,7 @@ namespace Horo::Editor::Tests {
                                       AI::BlackboardValueCardinality::Scalar,
                                       AI::AiInspectionValueStatus::Redacted,
                                       {}});
-            model.playAgentInspection.push_back({{}, handle, tick, std::move(snapshot), EditorPlayAgentNavigation{7, 8, true}});
+            model.PlayInspection().agents.push_back({{}, handle, tick, std::move(snapshot), EditorPlayAgentNavigation{7, 8, true}});
         }
         const auto draw = [&] {
             EditorWorkspaceViewCommandData command;
@@ -252,7 +323,7 @@ namespace Horo::Editor::Tests {
         ImGui::ActivateItemByID(inspector->GetID(pauseLabel.c_str()));
         CHECK_FALSE(draw().playDecisionDebugCommand);
 
-        model.playDecisionDebug = EditorPlayDecisionDebugState{.agent = handle};
+        model.PlayInspection().decisionDebug = EditorPlayDecisionDebugState{.agent = handle};
         static_cast<void>(draw());
         ImGui::ActivateItemByID(inspector->GetID(pauseLabel.c_str()));
         const auto pause = draw();
@@ -265,7 +336,7 @@ namespace Horo::Editor::Tests {
         ImGui::ActivateItemByID(content->GetID(label.c_str()));
         CHECK_FALSE(draw().visiblePlayDecisionInspector);
         CHECK_FALSE(find("##AgentInspection"));
-        model.playAgentInspection.clear();
+        model.PlayInspection().agents.clear();
         CHECK_FALSE(draw().visiblePlayDecisionInspector);
         CHECK_FALSE(find("##AgentInspection"));
     }

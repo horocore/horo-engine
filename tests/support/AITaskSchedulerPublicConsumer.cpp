@@ -1,6 +1,7 @@
 #include "Horo/AI/AISceneActivation.h"
 #include "Horo/AI/AITaskScheduler.h"
 #include "Horo/AI/EnvironmentQueryGenerators.h"
+#include "Horo/Foundation/JobSystem.h"
 
 #include <array>
 

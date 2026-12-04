@@ -1,4 +1,5 @@
 #include "CliHostErrorTranslation.h"
+#include "Horo/Assets/AssetSourcePublication.h"
 
 #include "Horo/AI/AIErrors.h"
 #include "Horo/Animation/AnimationCookedAssets.h"
@@ -8,7 +9,6 @@
 #include "Horo/Application/PrefabSceneCookHost.h"
 #include "Horo/Application/ProjectErrorDomain.h"
 #include "Horo/Assets/AssetErrorDomain.h"
-#include "Horo/Cli/CliErrors.h"
 #include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Extensions/ExtensionErrors.h"
 #include "Horo/Foundation/Diagnostics/DiagnosticBundle.h"
@@ -24,6 +24,7 @@
 #include "Horo/Prefab/PrefabErrors.h"
 #include "Horo/Scene/SceneSource.h"
 #include "Horo/Security/SecurityErrors.h"
+#include "NativeCliAdmission.h"
 
 #include <algorithm>
 #include <array>
@@ -452,42 +453,12 @@ namespace Horo::Application::Internal {
         }
     }  // namespace
 
-    using namespace Cli;
-
     /** @copydoc MakeCliHostErrorTranslator */
     std::optional<Hosts::ErrorTranslator> MakeCliHostErrorTranslator() {
         using enum Hosts::ExitCategory;
-        const auto cliErrors = CliErrors::ErrorDomain();
         const auto bundleErrors = Diagnostics::DiagnosticBundleErrorDomain();
-        std::vector<ModuleDescriptor> modules{{.id = {"horo.cli"}, .version = {1, 0, 0}, .errorDomains = {cliErrors}},
-                                              {.id = {"horo.foundation"}, .version = {1, 0, 0}, .errorDomains = {bundleErrors}}};
-        const std::vector<std::pair<const ErrorCodeDescriptor *, Hosts::ExitCategory>>
-            scope{{&CliErrors::DescriptorInvalid, Invariant},
-                  {&CliErrors::RegistryCapacityExceeded, Invariant},
-                  {&CliErrors::CommandPathDuplicate, Invariant},
-                  {&CliErrors::OptionNameDuplicate, Invariant},
-                  {&CliErrors::OptionSchemaIncompatible, Invariant},
-                  {&CliErrors::OutputSchemaIncompatible, Invariant},
-                  {&CliErrors::CapabilityUnauthorized, Permission},
-                  {&CliErrors::HostUnsupported, Capability},
-                  {&CliErrors::ContractVersionIncompatible, Capability},
-                  {&CliErrors::ParserPolicyInvalid, Invariant},
-                  {&CliErrors::CommandUnknown, Usage},
-                  {&CliErrors::ParseFailed, Usage},
-                  {&CliErrors::InputModeUnsupported, Usage},
-                  {&CliErrors::InputCapacityExceeded, Usage},
-                  {&CliErrors::InteractiveInputUnavailable, Usage},
-                  {&CliErrors::DispatchRegistrationInvalid, Invariant},
-                  {&CliErrors::CommandUnavailable, Capability},
-                  {&CliErrors::SideEffectUnauthorized, Permission},
-                  {&CliErrors::ExecutionContextInvalid, Invariant},
-                  {&CliErrors::ExecutionCancelled, Cancelled},
-                  {&CliErrors::ExecutionTimedOut, Timeout},
-                  {&CliErrors::ExecutionCapacityExceeded, Operation},
-                  {&CliErrors::HostFailure, Invariant}};
-        std::vector<Hosts::ErrorMapping> mappings;
-        for (const auto &[descriptor, category] : scope)
-            mappings.emplace_back(descriptor->domain, descriptor->code, category);
+        auto [modules, mappings] = DescribeNativeCliErrors();
+        modules.push_back({.id = {"horo.foundation"}, .version = {1, 0, 0}, .errorDomains = {bundleErrors}});
         mappings.emplace_back(bundleErrors.id, ErrorCode{"observability.bundle.invalid_request"}, Validation);
         mappings.emplace_back(bundleErrors.id, ErrorCode{"observability.bundle.read_failed"}, Operation);
         mappings.emplace_back(bundleErrors.id, ErrorCode{"observability.bundle.write_failed"}, Operation);

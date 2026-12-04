@@ -1,53 +1,35 @@
 #pragma once
 
-#include "Horo/AI/EnvironmentQueryContexts.h"
-#include "Horo/Application/GameplayBuildService.h"
-#include "Horo/Application/GameplayTestService.h"
-#include "Horo/Application/TerrainAuthoringAssets.h"
-#include "Horo/Application/TerrainAuthoringCook.h"
-#include "Horo/Application/WorldBakeApplication.h"
-#include "Horo/Assets/AssetPreviewService.h"
-#include "Horo/Cinematic/CameraCutRuntime.h"
+#include "Horo/AI/AIIdentity.h"
+#include "Horo/Assets/AssetRegistryReadSnapshot.h"
+#include "Horo/Cinematic/CinematicTime.h"
 #include "Horo/Editor/AgentSceneSelectionSnapshot.h"
-#include "Horo/Editor/AudioComponentPreview.h"
-#include "Horo/Editor/CollisionProjectSettingsSession.h"
+#include "Horo/Editor/AudioComponentPreviewOutputSwitch.h"
 #include "Horo/Editor/EditorDataBus.h"
 #include "Horo/Editor/EditorEngineEventBridge.h"
-#include "Horo/Editor/NavigationProjectSettingsSession.h"
+#include "Horo/Editor/EditorSurfaceIdentity.h"
 #include "Horo/Editor/NotificationService.h"
-#include "Horo/Editor/PCGGraphDocumentService.h"
-#include "Horo/Editor/PrefabProjectSettingsSession.h"
-#include "Horo/Editor/ProjectMutation.h"
-#include "Horo/Editor/SemanticDocumentHistory.h"
-#include "Horo/Editor/UiCanvasDocument.h"
-#include "Horo/Editor/UiInspectorResources.h"
-#include "Horo/Editor/WorldStreamingPreviewRuntime.h"
+#include "Horo/Editor/SourceFileOpenRequest.h"
+#include "Horo/Editor/WorldDocumentFence.h"
+#include "Horo/Foundation/CancellationToken.h"
+#include "Horo/Foundation/JobHandle.h"
+#include "Horo/Foundation/OperationId.h"
 #include "Horo/Foundation/Sha256.h"
-#include "ai/queries/preview/EnvironmentQueryPreviewNavigation.h"
-#include "editor/document/EditorAssetMeshCache.h"
-#include "editor/document/EditorViewportSceneExtractor.h"
-#include "editor/document/SceneDocumentComparison.h"
-#include "editor/document/SceneDocumentPersistence.h"
-#include "editor/document/SceneFileWatchService.h"
-#include "editor/gameplay/EditorPlaySessionController.h"
-#include "editor/gameplay/ProjectGameplayRegistry.h"
-#include "editor/language/ClangdProvider.h"
-#include "editor/language/HoroScriptSyntax.h"
+#include "Horo/Runtime/Camera/CameraViewContext.h"
+#include "Horo/Runtime/Scene/EntityIdentity.h"
+#include "Horo/Scene/TriggerVolumeBinding.h"
+#include "editor/core/document/EditorDocumentRevision.h"
+#include "editor/core/document/ScenePersistenceValues.h"
+#include "editor/core/project_model/EditorSceneObjectId.h"
+#include "editor/gameplay/host/EditorPlaySceneComposition.h"
+#include "editor/screens/workspace/prefab/document/EditorPrefabStage.h"
+#include "editor/gameplay/ProjectPackageDecisionNodeSource.h"
 #include "editor/project_model/EditorSelectionModel.h"
-#include "editor/project_model/EditorViewportModel.h"
-#include "editor/renderer/xr/EditorXrSceneGeometry.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
-#include "editor/screens/workspace/ai/decisions/DecisionGraphDocumentHistory.h"
-#include "editor/screens/workspace/ai/queries/EnvironmentQueryWorkspaceSource.h"
-#include "editor/screens/workspace/pcg/PCGPreviewWorkspace.h"
-#include "editor/screens/workspace/prefab/assets/PrefabApplyTransaction.h"
-#include "editor/screens/workspace/prefab/document/PrefabDocumentSession.h"
-#include "editor/screens/workspace/prefab/hierarchy/PrefabHierarchySources.h"
-#include "editor/source_editor/SourceReviewApplication.h"
+#include "editor/renderer/EditorViewportCrossFadeCapacity.h"
 #include "inspection/EditorDebugCapture.h"
-#include "screen/EditorWorkspaceHostServices.h"
-#include "terrain/assets/TerrainAssetCreation.h"
+#include "screen/EditorWorkspaceHostPorts.h"
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -58,30 +40,155 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
 namespace Horo {
+    class ConfigurationService;
+    class DurableFileSystem;
+    class IExternalProcessRunner;
+    class JobSystem;
     class BuildOutputStore;
 }
 
 namespace Horo::Extensions {
+    struct EditorInspectorContribution;
     class EditorInspectorHost;
+    struct ScriptCallResult;
+    struct ScriptExportVersion;
+    class ScriptModuleHostServices;
+    class ScriptModuleProgram;
+    struct ScriptModuleApiMetadata;
+    struct ScriptModuleOperationPolicy;
+    struct ScriptModuleUpdateReport;
+}
+
+namespace Horo::AI {
+    class DecisionBlackboardProviderMetadata;
+    struct DecisionGraphSource;
+    class DecisionNodeGeneration;
+    enum class DecisionPlanKind : std::uint8_t;
+    class EnvironmentQueryAsset;
+    class QuerySchemaRegistry;
+    struct QueryDebugSnapshot;
+}
+
+namespace Horo::Cinematic {
+    struct CameraCutActivation;
+    struct SequencePlaybackActivation;
+}
+
+namespace Horo::Assets {
+    class AssetPreviewService;
+    class IAssetRegistrySource;
+    struct AssetCookPinnedSource;
+    struct AssetRegistryBuildReport;
+    struct AssetSourcePublication;
+}
+
+namespace Horo::Gameplay {
+    class GameModuleRetirementQueue;
+    struct GameplayInputAction;
 }
 
 namespace Horo::Platform {
     class IProjectReadFiles;
 }
 
+namespace Horo::PCG {
+    class IPCGGraphSourceMigrator;
+}
+
+namespace Horo::WorldStreaming {
+    struct WorldAuthoringObjectAddress;
+}
+
 namespace Horo::Application {
+    struct GameplayBuildRequest;
+    class NetworkDebuggerService;
     struct ProjectAssetImportReceipt;
+    struct TerrainAuthoringAssetCreated;
+    enum class TerrainAuthoringAssetKind : std::uint8_t;
+    struct TerrainAuthoringAssetRequest;
+    enum class WorldBakeMode : std::uint8_t;
+    struct WorldBakeRequest;
+    struct WorldBakeProjectCapture;
 }  // namespace Horo::Application
 
+namespace Horo::Prefab {
+    class PrefabLimitProfile;
+    class PrefabValueSchemaSnapshot;
+}
+
+namespace Horo::Runtime {
+    struct LightComponent;
+    struct PrimitiveId;
+    class RuntimeDispatchSource;
+    class RuntimeSceneDefinition;
+    class RuntimeSceneService;
+    class RuntimeSceneView;
+    struct FixedStepContext;
+    struct FrameContext;
+}
+
+namespace Horo::SceneSource {
+    struct SceneObjectSnapshot;
+}
+
+namespace Horo::Editor::Proposals {
+    struct SourceReviewAudit;
+    struct SourceTransactionStatus;
+}
+
+namespace Horo::Editor::Language {
+    struct ClangdSettings;
+    struct LanguageLocation;
+    struct LanguageResult;
+}
+
 namespace Horo::Editor {
+    struct AssetSceneDropRequest;
+    class BlackboardSchemaDocument;
+    class CollisionProjectSettingsSession;
+    class EditorPlaySaveRetirement;
+    class EditorPlaySessionController;
+    class IAudioComponentPreview;
+    class NavigationProjectSettingsSession;
+    class PartitionedWorldWorkspace;
+    class PCGGraphDocumentService;
+    class PrefabDocumentSession;
+    struct PrefabWorkspaceDocumentRequest;
+    struct PhysicsInspectorRequest;
+    class PrefabProjectSettingsSession;
+    class ProjectGameplayRegistry;
+    class ProjectMutationCoordinator;
+    class ProjectMutationLease;
+    class SceneDocumentTransactions;
+    class SceneFileWatchService;
+    class SourceDocumentSnapshot;
+    class SourceDocumentService;
+    class SourceFileOpenService;
+    class UiInspectorResources;
+    class WorkspacePanelHost;
+    class WorldStreamingPreviewHost;
+    class WorldStreamingPreviewRuntime;
+    struct WorldStreamingPreviewRuntimePolicy;
+
+    struct DocumentRecoveryRecord;
     struct EditorSourceCommandEndpoint;
+    struct PCGDocumentCommand;
+    struct PCGDocumentSnapshot;
+    struct PCGEditorCatalog;
+    struct PCGEditorRequest;
+    struct PCGPreviewInputs;
+    struct PCGWorkspaceDocument;
+    struct PCGWorkspaceState;
+    struct UiInspectorResourceSnapshot;
     struct EditorInspectionCommandEndpoint;
     struct ObjectInspectionRequest;
     struct TransformInspectionPage;
+    struct SceneSnapshotPage;
     struct BoundsInspectionPage;
     struct ComponentInspectionPage;
     struct GeometryInspectionPage;
@@ -99,93 +206,109 @@ namespace Horo::Editor {
     struct AgentSceneLightUpdate;
     struct EditorBuildCommandEndpoint;
     struct EditorTestCommandEndpoint;
+    struct EditorWorkspaceBlackboardState;
+    struct EditorWorkspaceGameplayToolingState;
+    struct BehaviorTreeEditRequest;
+    struct BlackboardCreationRequest;
+    struct BlackboardDocumentFence;
+    struct BlackboardSchemaDocumentSnapshot;
+    struct BlackboardWorkspaceDocument;
+    struct BlackboardWorkspaceRequest;
     struct CapturedDecisionExternal;
+    struct ColliderEditTarget;
+    struct ColliderViewportRequest;
+    struct CollisionActivationEvidence;
+    struct CollisionInventoryEvidence;
+    struct ContentBrowserAssetTransferRequest;
+    enum class ContentBrowserClipboardMode : std::uint8_t;
+    struct CreateGameplayBehaviorRequest;
+    struct DecisionDiagnosticKeyRequest;
+    enum class DecisionExternalAction : std::uint8_t;
+    struct DecisionExternalRequest;
+    struct DecisionGraphDocumentFence;
+    struct DecisionGraphHistoryFence;
+    class DecisionGraphHistoryReservation;
+    struct DecisionGraphLayoutRequest;
+    struct DecisionGraphWorkspaceDocument;
+    struct DiagnosticSourceRequest;
+    enum class DocumentChangeKind : std::uint8_t;
+    struct EditorWorkspaceViewCommandData;
+    struct EditorWorkspaceViewModel;
+    struct EditorViewportCamera;
+    struct SceneObjectTransformUpdate;
+    struct EditorWorkspaceViewportPublication;
+    struct EditorViewportSceneSnapshot;
+    class EditorXrSceneSourcePort;
+    struct EditorPlayDecisionProblem;
+    struct EditorPlayRuntimeBinding;
+    struct EnvironmentQueryCreationRequest;
+    struct EnvironmentQueryDocumentFence;
+    struct EnvironmentQueryEditRequest;
+    struct EnvironmentQueryPreviewRequest;
     struct EnvironmentQueryPreviewPhysics;
+    struct EnvironmentQueryPreviewNavigation;
+    struct EnvironmentQueryPreviewScene;
+    struct EnvironmentQueryWorkspaceDocument;
+    struct InspectorExtensionEdit;
+    struct InspectorProviderApproval;
+    struct LoadedProjectScene;
+    struct NavigationInspectorRequest;
+    struct PlayDecisionGraphNavigationRequest;
+    struct PlayDecisionNavigationRequest;
+    struct PrefabApplyOutcome;
+    struct PrefabApplyRecoveryCandidate;
+    struct PrefabDocumentSnapshot;
+    struct PrefabExternalComparison;
+    struct PrefabExternalInspection;
+    struct PrefabRecoveryCheckpoint;
+    struct SourceOpenResult;
+    struct PrefabCreationIntent;
+    struct PrefabCreationOutcome;
+    struct PrefabHierarchyCommand;
+    struct PrefabHierarchyEntry;
+    struct SceneCommandResult;
+    struct SceneDocumentComparisonRequest;
+    struct SceneDocumentSnapshot;
+    struct SceneObjectReplacement;
+    struct SceneTransactionContext;
+    struct SceneTransactionResult;
+    struct SceneTransactionSnapshot;
+    struct SourceCodeActionIntent;
+    struct SourceCompletionIntent;
+    struct SourceEditingView;
+    struct SourceLanguageAction;
+    struct SourceLanguageCompletions;
+    struct SourceLanguageIntent;
+    enum class SourceLanguageRequestKind : std::uint8_t;
+    struct SourceReferenceIntent;
+    struct SourceSaveAllItem;
+    struct SourceSaveResult;
+    struct SourceSymbolIntent;
+    struct StateMachineCreationRequest;
+    struct StateMachineEditRequest;
+    struct TaskDecisionCreationRequest;
+    class UiCanvasDocument;
+    struct UiCanvasDocumentStateId;
+    struct UiCanvasWorkspaceAction;
+    struct UiCanvasRecoveryCheckpoint;
+    struct UiCanvasWorkspaceDocument;
+    struct UtilityGraphEditRequest;
+    enum class WorkspaceDockArea;
+    struct WorldLayerIntent;
+    struct WorldViewportBinding;
 
+    struct TerrainCreationAssetChoice;
+    class TerrainDocumentHost;
     struct TerrainDocumentView;
+    struct TerrainToolCommand;
+    struct TerrainToolSelection;
     class IEditorPlayXrHost;
     class ILocalizationService;
+    class EditorViewportModel;
     struct EditorViewportPickResult;
-    /** @brief Host presentation adapter for one already-validated source-open result. */
-    using SourceOpenNavigator = std::function<bool(const SourceOpenResult &)>;
-    /** @brief Platform navigation capability for one validated diagnostic source location. */
-    using DiagnosticSourceNavigator = std::function<bool(const DiagnosticSourceRequest &)>;
-
-    /** @brief Host-owned collision evidence borrowed for the workspace lifetime; null members mean unavailable. */
-    struct EditorWorkspaceCollisionEvidence {
-        CollisionInventoryEvidence *inventory{};
-        CollisionActivationEvidence *activation{};
-        const EditorPreviewCollisionReceiptSource *previewReceipt{};
-    };
-
-    /** @brief Explicit gameplay build, play-scene and module-retirement services captured by the application host. */
-    struct EditorWorkspaceGameplayServices {
-        Application::GameplayBuildService *builds{};
-        Application::GameplayBuildEnvironment environment{};
-        Application::GameplayTestService *tests{};
-        Application::GameplayTestEnvironment testEnvironment{};
-        std::shared_ptr<Gameplay::GameModuleRetirementQueue> retirements;
-        std::shared_ptr<EditorPlaySaveRetirement> saveRetirement;
-        std::shared_ptr<Extensions::ScriptModuleHostServices> moduleScripts;
-        EditorPlaySceneFactory sceneFactory{};             /**< Host composition capturing the selected native and asset authorities. */
-        const ConfigurationService *assistConfiguration{}; /**< Process authority outliving the workspace. */
-    };
-
-    /** @brief Explicit host composition for prefab source capture and isolated authoring previews. */
-    struct EditorWorkspacePrefabServices {
-        PrefabHierarchySourceCapture sources;
-        EditorPlaySceneFactory stageFactory;
-    };
-
-    /** @brief Host presentation routes for validated source opens and diagnostic locations; empty callbacks retain workspace defaults. */
-    struct EditorWorkspaceSourceNavigation {
-        SourceOpenNavigator sourceOpenNavigator{};
-        DiagnosticSourceNavigator diagnosticSourceNavigator{};
-        BuildOutputStore *diagnosticOutput{}; /**< Borrowed process output store, outliving the workspace. */
-    };
-
-    /** @brief Explicit procedural source catalog, optional migrator and detached preview inputs. */
-    struct EditorWorkspaceProceduralServices {
-        const PCG::IPCGGraphSourceMigrator *migrator{};
-        PCGEditorCatalog catalog{.document = {.revision = 1}};
-        std::optional<PCGPreviewInputs> previewInputs;
-    };
-
-    /**
-     * @brief Optional host-composed services; value groups preserve borrowed/shared lifetimes and defaults.
-     * @details Private caller migration: asset registry/source/importer inputs belong to assets; canonical
-     * world/source/session/streaming inputs belong to world; bake stores and captures belong to worldBake.
-     * Hosts pass the same values through these groups. No lookup, registration or activation occurs here.
-     * The shared jobs capability remains outside all three groups for PCG, previews, watching and bake.
-     */
-    struct EditorWorkspaceDependencies {
-        EditorWorkspaceAssetServices assets{};
-        EditorWorkspaceWorldServices world{};
-        EditorWorkspaceWorldBakeServices worldBake{};
-        UiInspectorResources *uiInspectorResources{}; /**< Actual host resource publisher, outliving the workspace. */
-        EditorWorkspaceCollisionEvidence collision{};
-        ProjectMutationCoordinator *mutations{};
-        DurableFileSystem *durableFiles{};
-        JobSystem *jobs{}; /**< Shared by PCG, asset previews, source watching and world bake. */
-        EditorWorkspaceSourceNavigation sourceNavigation{};
-        EditorWorkspaceGameplayServices gameplay{};
-        const ILocalizationService *localization{};
-        EngineDataBus *engineEvents{};
-        Application::NetworkDebuggerService *networkDebugger{};
-        Extensions::EditorInspectorHost *inspectorHost{}; /**< Borrowed host, outliving this workspace. */
-        IAudioComponentPreview *audioPreview{};           /**< Explicit output capability; absent means unavailable. */
-        EditorWorkspacePrefabServices prefab;             /**< Explicit authoring composition; never discovered by panels. */
-        EditorWorkspaceProceduralServices procedural;
-        std::optional<SceneSource::TriggerVolumeConversionContext> triggerBinding; /**< Immutable project capture; omitted in Null. */
-        const Application::TerrainAuthoringCookFactory *terrainCook{};
-        const Application::TerrainAuthoringAssetFactory *terrainAssets{};
-        AI::LatticeQueryAuthoringFactory latticeQueryFactory{};
-        const AI::QuerySchemaRegistry *querySchema{}; /**< Application-owned immutable descriptor registry. */
-        AI::QueryContextProviderAccess queryContextAccess;
-        const EnvironmentQueryPreviewPhysics *queryPreviewPhysics{};
-        const EnvironmentQueryPreviewNavigation *queryPreviewNavigation{};
-        const EditorInspectionPhysics *inspectionPhysics{};
-    };
+    struct EditorWorkspaceDependencies;
+    struct ViewportPickRequest;
+    struct ViewportRevision;
 
     class IEditorViewportRenderer;
 
@@ -201,22 +324,18 @@ namespace Horo::Editor {
         [[nodiscard]] std::optional<Extensions::ScriptModuleUpdateReport> TakeModuleUpdateReport();
 
         /** @brief Supplies the SAME workspace caches/document through a weak owner-lane fence. */
-        [[nodiscard]] EditorXrSceneSourcePort XrSceneSource() const noexcept {
-            return m_xrSceneSource.Port();
-        }
+        [[nodiscard]] EditorXrSceneSourcePort XrSceneSource() const noexcept;
 
         /** @brief Selects the mounted Play source and retires receipts from the previous draw owner. */
         void SelectMountedWorldPlay(bool selected) noexcept;
 
         /** @brief Selects the actual application XR host; null preserves authored-camera desktop Play. */
-        void SelectXrPlayHost(IEditorPlayXrHost *host) noexcept {
-            m_selectedXrPlayHost = host;
-            m_viewModel.playViewSource = host ? EditorPlayViewSource::SelectedXr : EditorPlayViewSource::AuthoredCamera;
-        }
+        void SelectXrPlayHost(IEditorPlayXrHost *host) noexcept;
 
         EditorWorkspaceController(const std::filesystem::path &projectRoot, Runtime::RuntimeSceneService &runtimeScene,
-                                  const Assets::AssetRegistrySnapshot &assetRegistry = {},
-                                  const EditorWorkspaceDependencies &dependencies = {});
+                                  const Assets::AssetRegistrySnapshot &assetRegistry = {});
+        EditorWorkspaceController(const std::filesystem::path &projectRoot, Runtime::RuntimeSceneService &runtimeScene,
+                                  const Assets::AssetRegistrySnapshot &assetRegistry, const EditorWorkspaceDependencies &dependencies);
         ~EditorWorkspaceController();
 
         /** @brief Binds a source presentation endpoint to the current editor workspace and authorization revision.
@@ -333,9 +452,8 @@ namespace Horo::Editor {
         [[nodiscard]] Result<void> OpenWorldCompositionSource(std::string_view relativePath,
                                                               std::optional<WorldDocumentFence> expected = std::nullopt);
 
-        [[nodiscard]] const EditorWorkspaceViewModel &ViewModel() const noexcept {
-            return m_viewModel;
-        }
+        /** @brief Borrows the current presentation projection for the lifetime of this workspace. */
+        [[nodiscard]] const EditorWorkspaceViewModel &ViewModel() const noexcept;
 
         /** @brief Captures the ordinary Scene selection and its revocable lifetime on the owner lane.
          * @param purpose The immersive Play workflow may capture an empty selection in the active Play scene.
@@ -409,9 +527,7 @@ namespace Horo::Editor {
         /** @brief Returns the workspace-owned typed source query/edit capability, independently from widgets.
          * @return Owner-thread document service; workers receive immutable snapshots only.
          */
-        [[nodiscard]] SourceDocumentService &SourceDocuments() noexcept {
-            return m_sourceOpenService.Documents();
-        }
+        [[nodiscard]] SourceDocumentService &SourceDocuments() noexcept;
 
         /** @brief Refreshes current source roots and checks the workspace leave guard. @return True for any dirty source. */
         [[nodiscard]] bool HasDirtySourceDocuments();
@@ -435,19 +551,16 @@ namespace Horo::Editor {
             const TerrainDocumentView &document, const Application::TerrainAuthoringAssetRequest &request);
 
         /** @brief Last typed single-source save/Save As outcome from the actual workspace command route. */
-        [[nodiscard]] const std::optional<Result<SourceSaveResult>> &SourceSaveOutcome() const noexcept {
-            return m_sourceSaveOutcome;
-        }
+        [[nodiscard]] const std::optional<Result<SourceSaveResult>> &SourceSaveOutcome() const noexcept;
 
         /** @brief Last bounded Save All batch, including every independently failed document. */
-        [[nodiscard]] const std::optional<Result<std::vector<SourceSaveAllItem>>> &SourceSaveAllOutcome() const noexcept {
-            return m_sourceSaveAllOutcome;
-        }
+        [[nodiscard]] const std::optional<Result<std::vector<SourceSaveAllItem>>> &SourceSaveAllOutcome() const noexcept;
 
-        /** @brief Reads source review feedback and stages an exact undo command through the workspace lane. */
-        [[nodiscard]] const SourceReviewTransactions &SourceReviews() const noexcept {
-            return m_sourceReviews;
-        }
+        /** @brief Stages an exact source review undo through the workspace lane.
+         * @param lifetime Source review surface lifetime.
+         * @param command Workspace command populated if the published review admits undo.
+         * @return Whether a command was staged. */
+        [[nodiscard]] bool QueueSourceReviewUndo(const CancellationToken &lifetime, EditorWorkspaceViewCommandData &command) const;
 
         /** @brief Projects current source review and native validation state for the attached panel. */
         [[nodiscard]] Proposals::SourceTransactionStatus ReadSourceReviewStatus() const;
@@ -470,18 +583,14 @@ namespace Horo::Editor {
         [[nodiscard]] Result<void> ShutdownUiCanvasDocuments(bool discard = false);
 
         /** @brief Last explicit source close choice outcome. False retains the document after Cancel. */
-        [[nodiscard]] const std::optional<Result<bool>> &SourceCloseOutcome() const noexcept {
-            return m_sourceCloseOutcome;
-        }
+        [[nodiscard]] const std::optional<Result<bool>> &SourceCloseOutcome() const noexcept;
 
         /** @brief Reports whether common workspace input belongs to a live PCG document.
          * @return True only when the active instance has a canonical graph projection. */
         [[nodiscard]] bool HasActivePCGDocument() const noexcept;
 
         /** @brief Queries workspace-owned PCG source without lending mutable roots. @return Owner-thread immutable query service. */
-        [[nodiscard]] const PCGGraphDocumentService &PCGDocuments() const noexcept {
-            return m_pcgDocuments;
-        }
+        [[nodiscard]] const PCGGraphDocumentService &PCGDocuments() const noexcept;
 
         /** @brief Submits the shared typed graph command and reconciles presentation dirty state.
          * @param instance Exact persistent route. @param command Exact semantic intent. @return Typed mutation result. */
@@ -523,9 +632,7 @@ namespace Horo::Editor {
 
         /** @brief Stops play and drains native module retirement before workspace destruction. @return Typed busy if callbacks remain. */
         /** @brief Returns only revocable owner-lane UI binding; the modal never retains this controller. */
-        [[nodiscard]] std::weak_ptr<EditorPlayRuntimeBinding> PlaySaveBinding() const noexcept {
-            return m_playSession.SaveBinding();
-        }
+        [[nodiscard]] std::weak_ptr<EditorPlayRuntimeBinding> PlaySaveBinding() const noexcept;
 
         [[nodiscard]] Result<void> ShutdownGameplayModules();
 
@@ -549,34 +656,25 @@ namespace Horo::Editor {
 
         /** @brief Exposes the one editor authoring residency owner for explicit load/unload/pin commands.
          * @return Owner-thread capability; source bytes must be authorized and read by the host outside draw paths. */
-        [[nodiscard]] PartitionedWorldWorkspace &WorldDocuments() noexcept {
-            return m_worldDocuments;
-        }
+        [[nodiscard]] PartitionedWorldWorkspace &WorldDocuments() noexcept;
 
         /** @brief Queries immutable partitioned document state. @return Owner-thread capability. */
-        [[nodiscard]] const PartitionedWorldWorkspace &WorldDocuments() const noexcept {
-            return m_worldDocuments;
-        }
+        [[nodiscard]] const PartitionedWorldWorkspace &WorldDocuments() const noexcept;
 
         /** @brief Routes page-aware selection through the actual editor selection adapter.
          * @param objects Authored page-scoped addresses. @param primary Optional member. @param expected Exact publication.
          * @return Typed committed world lease or rejection. */
         [[nodiscard]] Result<PartitionedWorldSnapshotLease> SelectWorldObjects(
             std::span<const WorldStreaming::WorldAuthoringObjectAddress> objects,
-            const std::optional<WorldStreaming::WorldAuthoringObjectAddress> &primary, const WorldDocumentFence &expected) {
-            return m_selection.SetWorldObjects(m_worldDocuments, objects, primary, expected);
-        }
+            const std::optional<WorldStreaming::WorldAuthoringObjectAddress> &primary, const WorldDocumentFence &expected);
 
         /** @brief Executes one world-layer intent against the canonical residency/selection owner.
          * @param intent Captured typed action and exact document fence. @return Complete immutable result or typed atomic rejection.
          */
-        [[nodiscard]] Result<PartitionedWorldSnapshotLease> ApplyWorldLayerIntent(const WorldLayerOutlinerIntent &intent);
+        [[nodiscard]] Result<PartitionedWorldSnapshotLease> ApplyWorldLayerIntent(const WorldLayerIntent &intent);
 
         /** @brief Includes dirty loaded page content in the ordinary workspace leave guard. @return Whether unsaved content is owned. */
-        [[nodiscard]] bool HasDirtyWorldDocuments() const {
-            const auto snapshot = m_worldDocuments.Snapshot();
-            return snapshot.HasValue() && snapshot.Value()->dirty;
-        }
+        [[nodiscard]] bool HasDirtyWorldDocuments() const;
 
         /** @brief Lazily composes actual project navigation sources with this exact active Scene/history owner. */
         [[nodiscard]] Result<NavigationProjectSettingsSession *> NavigationSettings();
@@ -621,9 +719,7 @@ namespace Horo::Editor {
         }
 
         /** @brief Returns the current monotonic authoritative viewport revision. */
-        [[nodiscard]] ViewportRevision CurrentViewportRevision() const noexcept {
-            return m_viewport.Current().revision;
-        }
+        [[nodiscard]] ViewportRevision CurrentViewportRevision() const noexcept;
 
         /** @brief Captures an exact ordinary Scene subtree gesture before its filename modal opens.
          * @param root Selected ordinary object. @return Immutable revision/opening fence or typed rejection.
@@ -637,9 +733,7 @@ namespace Horo::Editor {
 
         /** @brief Returns the latest owning render snapshot extracted from the authoritative document.
          */
-        [[nodiscard]] const EditorViewportSceneSnapshot &ViewportScene() const noexcept {
-            return m_activePrefabDocument ? m_prefabViewportScene : m_viewportScene;
-        }
+        [[nodiscard]] const EditorViewportSceneSnapshot &ViewportScene() const noexcept;
 
         /** @brief Returns the active document's absolute canonical scene path when available. */
         [[nodiscard]] const std::optional<std::filesystem::path> &CurrentScenePath() const noexcept {
@@ -651,7 +745,13 @@ namespace Horo::Editor {
             return m_initializationError;
         }
 
-        void ProcessCommand(const EditorWorkspaceViewCommandData &cmd);
+        /** @brief Processes the selected workspace command and refreshes its projections.
+         * @param cmd Selected command and common fields.
+         * @param canvasAction Canvas payload borrowed for this call when the Canvas command won arbitration.
+         * @param navigationRequest Navigation request borrowed for this call when the Inspector command won arbitration.
+         */
+        void ProcessCommand(const EditorWorkspaceViewCommandData &cmd, const UiCanvasWorkspaceAction *canvasAction = nullptr,
+                            const NavigationInspectorRequest *navigationRequest = nullptr);
 
         /** @brief Stages the existing activation command for a registered panel, honoring its saved dock placement. */
         void StagePanelActivation(std::string_view panelId, WorkspaceDockArea fallback, EditorWorkspaceViewCommandData &command) const;
@@ -659,10 +759,10 @@ namespace Horo::Editor {
         void SetPlayDecisionInspectorVisibility(std::optional<AI::AgentHandle> agent);
         void UpdateFps(float fps);
 
+        /** @brief Whether the active document identity belongs to an open Decision graph. */
+        [[nodiscard]] bool HasActiveDecisionGraphDocument() const noexcept;
         /** @brief Sets only the read-only package execution evidence accompanying the Decision catalog. */
-        void SetDecisionPackageActivationTrustRequired(bool required) noexcept {
-            m_viewModel.decisionPackageActivationTrustRequired = required;
-        }
+        void SetDecisionPackageActivationTrustRequired(bool required) noexcept;
 
         /** @brief Projects an exact package catalog while the application owns its live activation.
          * @param source Owner-lane reacquisition callback, or empty to detach package declarations. */
@@ -730,6 +830,9 @@ namespace Horo::Editor {
         void AbortPlayFixedUpdate(const Runtime::FixedStepContext &context) noexcept;
 
     private:
+        /** @brief Returns the canonical source-document root, empty when the original project path could not be admitted. */
+        [[nodiscard]] const std::filesystem::path &ValidatedDocumentProjectRoot() const noexcept;
+
         /** @brief Composes the explicit controller-owned operation from host-borrowed process capabilities.
          * @param dependencies Frozen workspace composition inputs. */
         void InitializeWorldBake(const EditorWorkspaceDependencies &dependencies);
@@ -750,27 +853,17 @@ namespace Horo::Editor {
         std::optional<SceneSource::TriggerVolumeConversionContext> m_triggerBinding;
         EditorPlaySceneFactory m_playSceneFactory;
 
-        /** @brief Accepted disk identity and bounded authoring state for a single Decision session. */
-        struct DecisionGraphDraft final {
-            std::weak_ptr<const AI::DecisionBlackboardProviderMetadata> reviewedSubtreeCatalog;
-            Sha256Digest savedDigest;
-            Sha256Digest currentDigest;
-            std::size_t acceptedBytes{};
-            Assets::AssetSourceIdentity acceptedLayout;
-            std::shared_ptr<const AI::DecisionGraphSource> savedGraph;
-            std::shared_ptr<const DecisionGraphLayout> savedLayout;
-            DecisionGraphDocumentHistory history;
-            std::uint64_t recoveryRevision{};
-            bool recoveryAttempted{};
-            std::shared_ptr<const DocumentRecoveryRecord> acceptedRecovery;
-        };
-
-        std::map<DocumentInstanceId, DecisionGraphDraft> m_decisionGraphDrafts;
+        struct DecisionGraphDraft;
+        struct DecisionAuthoringState;
+        const std::unique_ptr<DecisionAuthoringState> m_decisionAuthoring;
         float m_aiRecoverySeconds{};
         void UpdateAiDocumentRecovery(float elapsedSeconds, int intervalMinutes);
         void FlushAiDocumentRecovery();
         void InspectDecisionRecovery(DecisionGraphWorkspaceDocument &document);
-        void ProcessDecisionRecovery(const EditorWorkspaceViewCommandData &command);
+        enum class DecisionRecoveryAction : std::uint8_t { Restore, Discard };
+        /** @brief Resolves the reviewed recovery record for the active Decision document revision. */
+        void ProcessDecisionRecovery(DecisionGraphDocumentFence fence, const std::shared_ptr<const DocumentRecoveryRecord> &record,
+                                     DecisionRecoveryAction action);
         void ProcessDecisionExternalChange(const DecisionExternalRequest &request);
         [[nodiscard]] Result<void> ResolveDecisionExternalChange(DecisionGraphWorkspaceDocument &document, DecisionGraphDraft &draft,
                                                                  const DecisionExternalRequest &request);
@@ -830,7 +923,7 @@ namespace Horo::Editor {
          * @return Detached reservation, or the typed decoder, stale-source or capacity failure.
          * @pre The coordinator has validated the entire candidate closure against its paired schema.
          */
-        [[nodiscard]] Result<DecisionGraphDocumentHistory::Prepared> PrepareDecisionReferenceChange(
+        [[nodiscard]] Result<DecisionGraphHistoryReservation> PrepareDecisionReferenceChange(
             const DecisionGraphWorkspaceDocument &document, const DecisionGraphDraft &draft, std::uint64_t revision,
             const Assets::AssetCookPinnedSource &source, std::uint64_t group) const;
         /** @brief Publishes one fully prepared Decision root before the coordinated view refresh.
@@ -838,16 +931,13 @@ namespace Horo::Editor {
          * @return False if the owner no longer matches the reservation. No state is changed on failure.
          */
         [[nodiscard]] bool PublishDecisionGraphChange(DecisionGraphWorkspaceDocument &document, DecisionGraphDraft &draft,
-                                                      DecisionGraphDocumentHistory::Prepared &prepared) noexcept;
+                                                      DecisionGraphHistoryReservation &prepared) noexcept;
         /** @brief Publishes the semantic draft flags to shared tab lifecycle. */
         void ProjectDecisionGraphDraft(DecisionGraphWorkspaceDocument &document, const DecisionGraphDraft &draft);
 
         Assets::AssetRegistrySnapshot m_assetRegistry;
         DocumentIdentityRegistry m_documentRegistry;
-        std::optional<Result<SourceSaveResult>> m_sourceSaveOutcome;
-        std::optional<Result<std::vector<SourceSaveAllItem>>> m_sourceSaveAllOutcome;
-        SourceReviewTransactions m_sourceReviews;
-        std::optional<Result<bool>> m_sourceCloseOutcome;
+        struct SourceState;
         /** @brief Intercept only explicitly registered terrain assets; generic source routing remains unchanged. */
         bool TryOpenTerrainDocument(const SourceOpenRequest &request);
         bool ProcessTerrainDocumentCommand(const EditorWorkspaceViewCommandData &command);
@@ -868,12 +958,12 @@ namespace Horo::Editor {
         [[nodiscard]] Result<void> EnsureTerrainCook(const std::filesystem::path &root);
         [[nodiscard]] Result<void> StartTerrainCook(TerrainDocumentHost &document, const TerrainToolCommand &intent);
         void CancelTerrainCook(DocumentInstanceId instance) noexcept;
+        /** @brief Withdraws a cook for this document when the exact adoption fence no longer matches. */
+        void RevalidateTerrainCook(DocumentInstanceId instance);
         [[nodiscard]] bool TerrainCookFenceMatches() const;
         [[nodiscard]] Result<void> RefreshTerrainAssetCreation(const TerrainDocumentView &view,
                                                                const Application::TerrainAuthoringAssetCreated &created,
                                                                Application::TerrainAuthoringAssetKind kind);
-        [[nodiscard]] Result<void> ExecuteTerrainFoliageStroke(TerrainDocumentHost &document, const TerrainToolCommand &intent,
-                                                               TerrainEditOperationId operation);
         [[nodiscard]] Result<void> ExecuteTerrainSelection(TerrainDocumentHost &document, const TerrainToolCommand &intent);
         [[nodiscard]] Result<void> AdmitTerrainOpen() const;
         bool FocusTerrainDocument(std::string_view path);
@@ -890,22 +980,12 @@ namespace Horo::Editor {
         std::vector<std::shared_ptr<TerrainDocumentHost>> m_terrainDocuments;
         std::vector<std::pair<DocumentInstanceId, std::shared_ptr<TerrainToolSelection>>> m_terrainToolSelections;
         std::optional<DocumentInstanceId> m_activeTerrainDocument;
-        std::optional<EditorViewportCamera> m_terrainPriorCamera;
         std::uint64_t m_nextTerrainOperation{1};
-        const Application::TerrainAuthoringCookFactory *m_terrainCookFactory{};
-        const Application::TerrainAuthoringAssetFactory *m_terrainAssetFactory{};
-        std::optional<Application::TerrainAuthoringCookSession> m_terrainCook;
-        std::shared_ptr<Application::TerrainAuthoringCookCompletion> m_terrainCookReceipt;
-        std::optional<Application::TerrainAuthoringCookFence> m_terrainCookFence;
-        DocumentInstanceId m_terrainCookDocument;
-        bool m_terrainCookAdoption{};
-        Assets::AssetRegistryRevision m_terrainCookRegistry;
+        struct TerrainAuthoringState;
+        const std::unique_ptr<TerrainAuthoringState> m_terrainAuthoring;
         std::filesystem::path m_projectRoot;
-        SourceFileOpenService m_sourceOpenService;
-        IExternalProcessRunner *m_sourceLanguageRunner{};
-        Language::ClangdSettings m_clangdSettings;
-        std::unique_ptr<Language::ProjectLanguageWorkspace> m_sourceLanguage;
-        std::shared_ptr<Extensions::ScriptModuleHostServices> m_scriptLanguageHost;
+        std::unique_ptr<SourceFileOpenService> m_sourceOpenService;
+        std::unique_ptr<SourceState> m_sourceState;
         std::shared_ptr<const EditorSourceCommandEndpoint> m_sourceCommandEndpoint;
         std::shared_ptr<const EditorInspectionCommandEndpoint> m_inspectionCommandEndpoint;
         std::shared_ptr<const EditorDebugCaptureEndpoint> m_debugCaptureEndpoint;
@@ -927,6 +1007,8 @@ namespace Horo::Editor {
         void UpdateDebugCapture();
         /** @brief Reads a numeric page without changing authored state, selection, or presentation. */
         [[nodiscard]] Result<TransformInspectionPage> InspectLocalTransforms(const ObjectInspectionRequest &request) const;
+        /** @brief Pages visible authored object transforms from the current unsaved document. */
+        [[nodiscard]] Result<SceneSnapshotPage> InspectAuthoredScene(const ObjectInspectionRequest &request) const;
         /** @brief Reads the world bounds of exact authored objects, using only a matching published geometry snapshot. */
         [[nodiscard]] Result<BoundsInspectionPage> InspectWorldBounds(const ObjectInspectionRequest &request) const;
         /** @brief Reads authored component counts without exposing component payloads. */
@@ -953,35 +1035,9 @@ namespace Horo::Editor {
         [[nodiscard]] bool HasCurrentInspectionGeometry(const Runtime::RuntimeSceneView &active) const noexcept;
         /** @brief Fences inspection against the authored Scene and its current editor projection. */
         [[nodiscard]] Result<InspectionSceneRevision> InspectSceneRevision() const;
-        std::shared_ptr<const EditorBuildCommandEndpoint> m_buildCommandEndpoint;
-        std::shared_ptr<const EditorTestCommandEndpoint> m_testCommandEndpoint;
-        std::optional<Application::GameplayBuildSessionId> m_commandBuildSession;
-        std::optional<OperationId> m_commandTestOperation;
-
-        struct SourceValidationRun final {
-            std::shared_ptr<const SavedSourceReview> evidence;
-            Application::GameplayBuildRequest request;
-            std::optional<Application::GameplayBuildSessionId> build;
-            std::optional<OperationId> test;
-            Proposals::SourceReviewValidation refused{};
-        };
-
-        std::optional<SourceValidationRun> m_sourceValidation;
-        Extensions::ScriptCapabilityScope m_scriptLanguageProject{Extensions::ScriptCapabilityScopeKind::Project};
-        std::uint64_t m_scriptLanguageApiRevision{};
-        Language::HoroScriptSyntaxWorkspace m_scriptSyntax;
-
-        struct PendingSourceLanguage final {
-            SourceLanguageIntent intent;
-            Language::ProjectLanguageRequest request;
-            Language::ProjectLanguageWorkspace::Clock::time_point deadline;
-        };
-
-        std::optional<PendingSourceLanguage> m_pendingSourceLanguage;
-        PCGGraphDocumentService m_pcgDocuments;
+        std::unique_ptr<PCGWorkspaceState> m_pcg;
         std::vector<std::unique_ptr<PrefabDocumentSession>> m_prefabDocuments;
         std::optional<DocumentInstanceId> m_activePrefabDocument;
-        EditorViewportSceneSnapshot m_prefabViewportScene;
         std::uint64_t m_nextPrefabRuntime{EditorFirstPrefabStage.value};
         float m_prefabAutosaveSeconds{};
 
@@ -1007,19 +1063,7 @@ namespace Horo::Editor {
         bool m_prefabRefreshing{};
         bool m_prefabStagePending{};
         std::uint64_t m_prefabStageExtractedRevision{};
-        EditorPlaySceneFactory m_prefabStageFactory;
-        JobSystem *m_pcgPreviewJobs{};
-        PCG::PCGNodeCatalogSnapshot m_pcgPreviewCatalog;
-        std::optional<PCGPreviewInputs> m_pcgPreviewInputs;
-
-        struct PCGPreviewOwner final {
-            DocumentInstanceId document;
-            std::unique_ptr<PCGPreviewSession> session;
-        };
-
-        std::vector<PCGPreviewOwner> m_pcgPreviews;
-        std::uint64_t m_nextPCGPreviewWorld{1};
-        PrefabHierarchySourceCapture m_prefabSourceCapture;
+        EditorPrefabStageFactory m_prefabStageFactory;
         Assets::AssetId m_workspaceSession;
         const WorldStreamingPreviewRuntimePolicy *m_streamingPreviewPolicy{};
         WorldStreamingPreviewHost *m_streamingPreview{};
@@ -1031,10 +1075,8 @@ namespace Horo::Editor {
         [[nodiscard]] Result<void> CommitPendingWorldStreamingPreview();
         std::uint64_t m_prefabPublication{};
         std::uint64_t m_prefabObservedDocumentEpoch{};
-        std::optional<PrefabHierarchySources> m_prefabSources;
         bool m_prefabApplyRecoveryPendingOnDisk{};
-        std::array<std::optional<PrefabApplyRecovery>, 2> m_prefabApplyRecovery;
-        std::optional<Prefab::PrefabValueSchemaSnapshot> m_navigationPrefabSchemas;
+        std::shared_ptr<const Prefab::PrefabValueSchemaSnapshot> m_navigationPrefabSchemas;
         /** @brief Explicitly compose inert built-in navigation topology metadata once for source and edit resolution. */
         [[nodiscard]] Result<void> EnsureNavigationPrefabSchemas(const Prefab::PrefabLimitProfile &limits);
         /** @brief Prepare and commit one exact Prefab-member gesture with canonical runtime graph validation. */
@@ -1044,55 +1086,18 @@ namespace Horo::Editor {
         CancellationSource m_prefabCancellation;
 
         Assets::AssetRegistry *m_mutableAssetRegistry{};
-        AI::LatticeQueryAuthoringFactory m_latticeQueryFactory{};
         const AI::QuerySchemaRegistry *m_querySchema{};
-        AI::QueryContextProviderAccess m_queryContextAccess;
-        const EnvironmentQueryPreviewPhysics *m_queryPreviewPhysics{};
-        const EnvironmentQueryPreviewNavigation *m_queryPreviewNavigation{};
+        struct EnvironmentQueryWorkspaceState;
+        std::unique_ptr<EnvironmentQueryWorkspaceState> m_environmentQuery;
         const EditorInspectionPhysics *m_inspectionPhysics{};
         UiInspectorResources *m_uiInspectorResources{};
         JobSystem *m_sourceRecoveryJobs{};
 
-        /** @brief Detached result slot written by one worker before the JobHandle publishes its terminal state. */
-        struct EnvironmentQueryPreviewWork final {
-            DocumentInstanceId instance;
-            JobHandle job;
-            std::shared_ptr<std::shared_ptr<const AI::QueryDebugSnapshot>> result;
-        };
-
-        std::optional<EnvironmentQueryPreviewWork> m_environmentQueryPreviewWork;
-        EnvironmentQueryDocumentFence m_playQueryDigestFence;
-        Runtime::SceneRuntimeId m_playQueryDigestRuntime;
-        std::optional<Sha256Digest> m_playQueryDigest;
         void RefreshLiveEnvironmentQueryPreview(std::optional<Runtime::EntityRef> owner);
         /** @brief Borrows the built-in catalog or retains the active gameplay image's inert authoring schema for this transaction. */
         [[nodiscard]] std::shared_ptr<const AI::QuerySchemaRegistry> CaptureEnvironmentQueryAuthoringSchema() const;
 
-        /** @brief Immutable semantic root retained by both history and the active Query draft. */
-        struct EnvironmentQueryState final {
-            std::shared_ptr<const AI::EnvironmentQueryAsset> source;
-            EditableEnvironmentQuerySettings settings;
-            Sha256Digest digest;
-            std::size_t bytes{};
-        };
-
-        struct EnvironmentQueryHistoryEntry final {
-            EnvironmentQueryState before;
-            EnvironmentQueryState after;
-            std::size_t bytes{};
-        };
-
-        struct EnvironmentQueryDraft final {
-            EnvironmentQueryState current;
-            std::shared_ptr<const AI::EnvironmentQueryAsset> savedSource;
-            Sha256Digest saved;
-            Sha256Digest sidecar;
-            std::size_t acceptedBytes{};
-            SemanticDocumentHistory<EnvironmentQueryHistoryEntry> history{};
-            std::uint64_t recoveryRevision{};
-            bool recoveryAttempted{};
-            std::shared_ptr<const DocumentRecoveryRecord> acceptedRecovery;
-        };
+        struct EnvironmentQueryDraft;
 
         /** @brief Stages an exact Query recovery candidate for an explicit user decision. */
         void InspectEnvironmentQueryRecovery(EnvironmentQueryWorkspaceDocument &document) const;
@@ -1108,11 +1113,23 @@ namespace Horo::Editor {
         /** @brief Applies an exact restore or discard action for the candidate the user reviewed. */
         Result<void> ResolveEnvironmentQueryRecovery(EnvironmentQueryWorkspaceDocument &document, EnvironmentQueryDraft &draft,
                                                      const EnvironmentQueryEditRequest &request);
-        /** @brief Schedules immutable Query checkpoint input on the shared workspace recovery lane. */
-        void StartQueuedEnvironmentQueryRecovery(DocumentInstanceId instance);
+        /** @brief Claims a Query-owned recovery queue entry and schedules its checkpoint when eligible.
+         * @param instance Exact document opening captured by the shared queue.
+         * @return Whether a Query draft owns the opening. An ineligible owned entry is still consumed.
+         */
+        [[nodiscard]] bool TryStartEnvironmentQueryRecovery(DocumentInstanceId instance);
+        /** @brief Acknowledges a completed checkpoint for an existing Query draft.
+         * @param instance Exact document opening that submitted the checkpoint.
+         * @param revision Published checkpoint revision.
+         * @param acceptedCheckpoint Previously accepted checkpoint captured for this write.
+         * @return Whether a Query draft owns the opening.
+         */
+        [[nodiscard]] bool AcknowledgeEnvironmentQueryRecovery(DocumentInstanceId instance, std::uint64_t revision,
+                                                               const std::shared_ptr<const DocumentRecoveryRecord> &acceptedCheckpoint);
+        /** @brief Removes owned Query checkpoints in document order. @return Success or the first failure. */
+        [[nodiscard]] Result<void> DiscardEnvironmentQueryAutosaves();
         /** @brief Checkpoints the latest dirty Query revisions at a workspace lifecycle boundary. */
         void FlushEnvironmentQueryRecovery();
-        std::map<DocumentInstanceId, EnvironmentQueryDraft> m_environmentQueryDrafts;
         CollisionInventoryEvidence *m_collisionInventory{};
         CollisionActivationEvidence *m_collisionActivation{};
         const EditorPreviewCollisionReceiptSource *m_previewCollisionReceipt{};
@@ -1122,18 +1139,13 @@ namespace Horo::Editor {
         DurableFileSystem *m_durableFiles{};
         std::shared_ptr<const Assets::IAssetRegistrySource> m_assetRegistrySource;
         const Assets::AssetImporterCatalogSnapshot *m_importerCatalog{};
-        decltype(EditorWorkspaceAssetServices::acquireImporters) m_acquireImporters;
+        AssetImporterCatalogAcquisition m_acquireImporters;
         std::unique_ptr<Assets::AssetPreviewService> m_assetPreviews;
         SourceOpenNavigator m_sourceOpenNavigator;
         DiagnosticSourceNavigator m_diagnosticSourceNavigator;
         BuildOutputStore *m_diagnosticOutput{};
-        Application::GameplayBuildService *m_gameplayBuilds{};
-        Application::GameplayBuildEnvironment m_gameplayBuildEnvironment;
-        Application::GameplayTestService *m_gameplayTests{};
-        Application::GameplayTestEnvironment m_gameplayTestEnvironment;
+        const std::unique_ptr<EditorWorkspaceGameplayToolingState> m_gameplayTooling;
         const ILocalizationService *m_localization{};
-        std::optional<Application::GameplayBuildSessionId> m_gameplayBuildSession;
-        bool m_playAfterGameplayBuild{false};
         float m_nativeBuildDebounceSeconds{-1.0F};
         bool m_nativeGameplayReloadPending{false};
         bool m_nativeGameplayReloadQuarantined{false};
@@ -1141,23 +1153,12 @@ namespace Horo::Editor {
         std::optional<SceneFileFingerprint> m_sceneFingerprint;
         std::optional<Error> m_initializationError;
         std::unique_ptr<SceneFileWatchService> m_sceneFileWatch;
-        EditorWorkspaceViewModel m_viewModel;
+        std::unique_ptr<EditorWorkspaceViewModel> m_viewModel;
+        std::unique_ptr<WorkspacePanelHost> m_workspacePanelHost;
         std::optional<CancellationSource> m_agentSceneSelectionLifetime;
         std::optional<CancellationSource> m_agentViewportLifetime;
         std::uint64_t m_agentViewportRevision{};
 
-        struct AgentSceneReview final {
-            std::uint64_t id;
-            CancellationSource lifetime;
-            SceneTransactionContext context;
-            SceneDocumentTransactions owner;
-            SceneDocumentTransactions::ReplacementPreview preview;
-            std::function<bool()> authorized;
-            DocumentChangeKind kind;
-            bool impactConfirmed{};
-        };
-
-        std::optional<AgentSceneReview> m_agentSceneReview;
         std::uint64_t m_agentSceneReviewSerial{};
         EditorDataBus m_dataBus;
         NotificationService m_notifications{m_dataBus};
@@ -1170,7 +1171,7 @@ namespace Horo::Editor {
         void RefreshPhysicsMaterials();
         /** @brief Admit one selection-fenced Physics candidate through canonical history and events. */
         /** @brief Admit one atomic navigation gesture through existing document/history owners. */
-        void ApplyNavigationInspectorCommand(const EditorWorkspaceViewCommandData &command);
+        void ApplyNavigationInspectorCommand(const NavigationInspectorRequest &request);
         /** @brief Admit the complete ordinary selection and publish one canonical Scene transaction. */
         void ApplySceneNavigationInspector(const NavigationInspectorRequest &request);
         /** @brief Capture descriptor publications outside Draw without inventing defaults in degraded projects. */
@@ -1183,107 +1184,67 @@ namespace Horo::Editor {
         /** @brief Commit an admitted collider gesture atomically and publish one canonical document event. */
         void CommitColliderViewportEdits(const ColliderViewportRequest &request, const SceneTransactionSnapshot &snapshot);
         /** @brief Check the actual selection authority and exact owner fence before candidate preparation. */
-        [[nodiscard]] Result<SceneTransactionSnapshot> CapturePhysicsInspectorSnapshot(const EditorWorkspaceViewCommandData &command) const;
+        [[nodiscard]] Result<SceneTransactionSnapshot> CapturePhysicsInspectorSnapshot(SceneObjectId object,
+                                                                                       const PhysicsInspectorRequest &request) const;
         Assets::AssetId m_physicsDocumentOwner;
         std::uint64_t m_physicsReplacementEpoch{};
         const std::thread::id m_physicsOwnerThread{std::this_thread::get_id()};
-        PartitionedWorldWorkspace m_worldDocuments;
-        std::unique_ptr<Application::WorldBakeApplication> m_worldBake;
-        Application::WorldBakeProjectCapture m_worldBakeProject;
-        OperationStore *m_worldBakeOperations{};
-        std::weak_ptr<const ProjectMutationLease> m_worldBakeSourceReservation;
-        SceneDocument m_document;
-        EditorHistory m_history;
-        SceneDocumentTransactions m_prefabSceneTransaction;
-        std::optional<SceneDocumentTransactions> m_physicsTransactions;
-        std::optional<SceneDocumentTransactions> m_collisionScene;
+        std::unique_ptr<PartitionedWorldWorkspace> m_worldDocuments;
+        struct WorldBakeState;
+        std::unique_ptr<WorldBakeState> m_worldBake;
+        struct SceneDocumentState;
+        /** @brief Borrows the Scene and its existing command owners on the workspace lane. */
+        [[nodiscard]] SceneDocumentState &SceneState() noexcept;
+        /** @brief Reads the existing Scene and its history on the workspace lane. */
+        [[nodiscard]] const SceneDocumentState &SceneState() const noexcept;
+        // Selection, transaction ports and XR geometry borrow this address until they retire.
+        const std::unique_ptr<SceneDocumentState> m_sceneDocumentState;
         std::shared_ptr<CollisionProjectSettingsSession> m_collisionSettings;
         std::unique_ptr<SceneDocumentTransactions> m_navigationScene;
         std::unique_ptr<NavigationProjectSettingsSession> m_navigationSettings;
         std::shared_ptr<PrefabProjectSettingsSession> m_prefabSettings;
         std::uint64_t m_prefabSettingsPublication{};
         std::uint64_t m_navigationOpening{1};
-        SceneDocumentCommandExecutor m_documentCommands{m_document, m_history};
         Assets::AssetId m_inspectorDocumentOwner;
-        SceneDocumentTransactions m_inspectorDocument;
         std::uint64_t m_inspectorDocumentGeneration{};
         std::uint64_t m_inspectorBehaviorRegistryRevision{};
         std::uint64_t m_inspectorApprovalRevision{};
         bool m_inspectorAdmissionClosed{};
         Extensions::EditorInspectorHost *m_inspectorHost{};
         std::vector<InspectorProviderApproval> m_inspectorApprovals;
-        CreateSceneObjectUseCase m_createSceneObject{m_document, m_documentCommands};
-        InstantiateSceneAssetUseCase m_instantiateSceneAsset{m_document, m_documentCommands};
-        EditorSelectionModel m_selection{m_document, m_dataBus};
-        EditorViewportModel m_viewport{m_dataBus};
-        Runtime::PrimitiveMeshCache m_primitiveMeshCache;
-        EditorAssetMeshCache m_assetMeshCache;
-        EditorXrSceneSourceOwner m_xrSceneSource{m_document, m_primitiveMeshCache, m_assetMeshCache};
+        EditorSelectionModel m_selection;
+        const std::unique_ptr<EditorWorkspaceViewportPublication> m_viewportPublication;
+        EditorViewportModel &m_viewport; /**< Borrowed from m_viewportPublication for this workspace. */
         IEditorPlayXrHost *m_selectedXrPlayHost{};
         bool m_mountedWorldPlaySelected{};
-        EditorViewportSceneSnapshot m_viewportScene;
 
-        struct CameraPreviewState final {
-            Cinematic::CinematicRuntimeService runtime;
-            Runtime::CameraService camera;
-            std::optional<Cinematic::CinematicCameraPlayback> playback;
-            std::vector<Cinematic::SequenceFrameCameraCutRequest> crossings;
-            Math::Vec3 shakeOffset{};
-            std::uint64_t frame{};
-            CameraPreviewState(Cinematic::CinematicRuntimeService &&runtimeValue, Runtime::CameraService &&cameraValue);
-        };
-
+        struct CameraPreviewState;
         std::unique_ptr<CameraPreviewState> m_cameraPreview;
         float m_cameraShakeScale{1.0F};
         std::uint64_t m_viewportSceneRevision{};
         bool m_assetPlacementPreviewActive{false};
 
-        /** @brief Disposable source-qualified gesture; never owns scene or history state or a project writer lease. */
-        struct PrefabDropState final {
-            AssetSceneDropFence fence;
-            Assets::AssetId asset;
-            Assets::AssetRegistryRevision registry;
-            PrefabHierarchySources sources;
-            PrefabDropGeometry geometry;
-            Assets::AssetSourceIdentity projectMetadata;
-        };
+        struct PrefabHierarchyState;
+        const std::unique_ptr<PrefabHierarchyState> m_prefabHierarchy;
 
-        std::optional<PrefabDropState> m_prefabDrop;
-
-        std::optional<SceneDocumentSnapshot> m_deferredRuntimeSnapshot;
-        std::shared_ptr<Gameplay::GameModuleRetirementQueue> m_gameplayRetirements{std::make_shared<Gameplay::GameModuleRetirementQueue>()};
+        std::shared_ptr<Gameplay::GameModuleRetirementQueue> m_gameplayRetirements;
         std::unique_ptr<ProjectGameplayRegistry> m_gameplayRegistry;
         std::shared_ptr<const ProjectPackageDecisionNodeSource> m_packageDecisionNodes;
         std::unique_ptr<ProjectGameplayRegistry> m_pendingGameplayRegistry;
         std::shared_ptr<EditorPlaySaveRetirement> m_playSaveRetirement;
-        EditorPlaySessionController m_playSession;
+        std::unique_ptr<EditorPlaySessionController> m_playSession; /**< Created with the workspace and available until teardown. */
         std::string m_prePlayDocumentPanelId{"horo.viewport"};
         std::vector<std::filesystem::path> m_contentBrowserBackHistory;
         std::vector<std::filesystem::path> m_contentBrowserForwardHistory;
         bool m_contentBrowserRefreshPending{false};
         bool m_contentBrowserLoadingPresented{false};
 
-        struct PendingContentBrowserPreview {
-            std::string absolutePath;
-            std::uint64_t generation{};
-            Assets::AssetPreviewRequest request;
-            std::optional<Assets::AssetPreviewHandle> handle;
-        };
-
+        struct PendingContentBrowserPreview;
         std::vector<PendingContentBrowserPreview> m_pendingContentBrowserPreviews;
         std::uint64_t m_contentBrowserPreviewGeneration{};
         Sha256Digest m_contentBrowserPreviewSchemaRevision;
         std::size_t m_contentBrowserNextPreviewEntry{};
-        std::vector<std::unique_ptr<BlackboardSchemaDocument>> m_blackboardDocuments;
-
-        /** @brief Exact checkpoint acknowledgement and transfer authority for one Blackboard tab. */
-        struct BlackboardRecoveryState final {
-            std::uint64_t recoveryRevision{};
-            bool recoveryAttempted{};
-            std::shared_ptr<const DocumentRecoveryRecord> acceptedRecovery;
-        };
-
-        std::map<DocumentInstanceId, BlackboardRecoveryState> m_blackboardRecovery;
+        const std::unique_ptr<EditorWorkspaceBlackboardState> m_blackboardAuthoring;
         /** @brief Projects a prior recovery candidate for an explicit Blackboard decision. */
         void InspectBlackboardRecovery(BlackboardWorkspaceDocument &view) const;
         /** @brief Runs an exact Blackboard restore or discard, keeping canonical bytes untouched. */
@@ -1295,16 +1256,6 @@ namespace Horo::Editor {
         /** @brief Removes only the checkpoint owned or accepted by this Blackboard tab. */
         Result<void> ClearBlackboardRecovery(const BlackboardSchemaDocumentSnapshot &snapshot);
 
-        struct BlackboardUsageWork final {
-            JobHandle job;
-            BlackboardDocumentFence fence;
-            std::shared_ptr<std::shared_ptr<const Application::BlackboardUsageReview>> result;
-            std::optional<BlackboardReferenceEditPreview> preview;
-            std::shared_ptr<const AI::DecisionNodeGeneration> generation;
-        };
-
-        std::optional<BlackboardUsageWork> m_blackboardUsageWork;
-        std::map<DocumentInstanceId, std::shared_ptr<const AI::DecisionNodeGeneration>> m_blackboardReviewGenerations;
         std::vector<UiCanvasDocument> m_uiCanvasDocuments;
         float m_uiCanvasAutosaveSeconds{};
 
@@ -1315,10 +1266,6 @@ namespace Horo::Editor {
 
         std::optional<CanvasRecoveryWork> m_uiCanvasRecovery;
         std::vector<DocumentInstanceId> m_uiCanvasRecoveryQueue;
-        float m_pcgAutosaveElapsedSeconds{};
-        float m_pcgAutosaveRetrySeconds{};
-        bool m_pcgAutosaveErrorPresented{};
-        bool m_pcgDocumentsShutdown{};
         float m_autosaveElapsedSeconds{0.0F};
         float m_autosaveRetryDelaySeconds{0.0F};
         float m_sceneFileWatchElapsedSeconds{0.0F};
@@ -1369,24 +1316,12 @@ namespace Horo::Editor {
         void PollContentBrowserPreviews();
         [[nodiscard]] bool PollContentBrowserPreview(PendingContentBrowserPreview &pending);
 
-        struct NativeGameplayReloadTransaction {
-            enum class Phase : std::uint8_t {
-                Begun,
-                Retired,
-                Activated,
-                RolledBack,
-                Committed,
-                Degraded,
-            };
-
-            NativeGameplayRollbackArtifact rollbackArtifact;
-            ProjectLuaGenerationSnapshot luaGeneration;
-            EditorPlayReloadSnapshot playSnapshot;
-            Gameplay::GameModuleReloadSnapshot moduleSnapshot;
-            Phase phase{Phase::Begun};
-        };
+        struct NativeGameplayReloadTransaction;
 
         [[nodiscard]] bool ProcessDocumentCommand(const EditorWorkspaceViewCommandData &cmd);
+        /** @brief Routes Play diagnostics and debugger commands independently of document focus. */
+        [[nodiscard]] bool ProcessPlayInspectionCommand(const EditorWorkspaceViewCommandData &cmd);
+        /** @brief Applies the recognized playback controls admitted by workspace routing. */
         [[nodiscard]] bool ProcessPlayCommand(const EditorWorkspaceViewCommandData &cmd);
         [[nodiscard]] bool ProcessSceneObjectCommand(const EditorWorkspaceViewCommandData &cmd);
         [[nodiscard]] bool ProcessViewportPickCommand(const EditorWorkspaceViewCommandData &cmd);
@@ -1397,8 +1332,10 @@ namespace Horo::Editor {
         void ApplyViewportCameraChange(const Result<void> &result, const char *action);
         [[nodiscard]] bool ProcessViewportCameraCommand(const EditorWorkspaceViewCommandData &cmd);
         [[nodiscard]] bool ProcessViewportEditCommand(const EditorWorkspaceViewCommandData &cmd);
-        [[nodiscard]] bool ProcessComponentCommand(const EditorWorkspaceViewCommandData &cmd);
-        [[nodiscard]] bool ProcessObjectPropertyCommand(const EditorWorkspaceViewCommandData &cmd);
+        [[nodiscard]] bool ProcessComponentCommand(const EditorWorkspaceViewCommandData &cmd,
+                                                   const NavigationInspectorRequest *navigationRequest);
+        [[nodiscard]] bool ProcessObjectPropertyCommand(const EditorWorkspaceViewCommandData &cmd,
+                                                        const NavigationInspectorRequest *navigationRequest);
         [[nodiscard]] bool ProcessObjectComponentValueCommand(const EditorWorkspaceViewCommandData &cmd);
         /** @brief Routes typed audio authoring and preview intents on the workspace owner lane.
          * @param cmd Copied workspace intent. @return True when this is an audio command. */
@@ -1411,16 +1348,17 @@ namespace Horo::Editor {
         [[nodiscard]] bool ProcessContentBrowserSourceCommand(const EditorWorkspaceViewCommandData &cmd);
         /** @brief Routes world presentation commands to the canonical world owner with exact revision fencing. */
         [[nodiscard]] bool ProcessWorldCompositionCommand(const EditorWorkspaceViewCommandData &command);
+
+        /** @brief Routes an optional layer authoring request and refreshes the published result. */
+        void ProcessWorldLayerRequest(const WorldLayerIntent *intent);
+        /** @brief Captures the current world replacement fence before opening a browser-selected World source. */
+        [[nodiscard]] Result<void> OpenWorldCompositionSourceFromBrowser(std::string_view relativePath);
         [[nodiscard]] bool ProcessActivePanelCommand(const EditorWorkspaceViewCommandData &cmd);
         [[nodiscard]] bool ProcessLayoutCommand(const EditorWorkspaceViewCommandData &cmd);
         void ReorderActivityBarItem(const EditorWorkspaceViewCommandData &cmd);
         void DockWorkspacePanel(const EditorWorkspaceViewCommandData &cmd);
         void ResizeWorkspacePanel(const EditorWorkspaceViewCommandData &cmd);
         [[nodiscard]] bool IsPanelActive(std::string_view panelId) const;
-        void RemovePanelFromDock(std::string_view panelId, WorkspaceDockArea area);
-        void ActivateBottomPanel(const EditorWorkspaceViewCommandData &cmd, std::vector<std::string> &displacedPanelIds);
-        void ActivatePanelDock(WorkspaceDockArea area, const EditorWorkspaceViewCommandData &cmd,
-                               std::vector<std::string> &displacedPanelIds);
         void SyncPanelHost(WorkspaceDockArea area, std::string_view panelId);
         void PublishPanelActivation(WorkspaceDockArea area, std::string_view panelId, bool panelWasActive,
                                     const std::vector<std::string> &displacedPanelIds);
@@ -1444,6 +1382,8 @@ namespace Horo::Editor {
         [[nodiscard]] AgentSceneSelectionSnapshot CaptureAgentSelectionValues(const CancellationSource &lifetime) const;
         /** @brief Borrows the running Play scene built from the current authoring state. */
         [[nodiscard]] std::optional<Runtime::RuntimeSceneView> ReadAgentReferenceScene() const;
+        /** @brief Borrows the currently published authoring preview on the Editor owner lane. */
+        [[nodiscard]] std::optional<Runtime::RuntimeSceneView> ReadAuthoredRuntimeScene() const noexcept;
         /** @brief Rebinds the sole borrowed transaction port at canonical Scene projection refresh with a never-reused host epoch. */
         void RefreshInspectorDocumentPort();
         /** @brief Retires approvals before an actual project behavior catalog publication; epochs never wrap. */
@@ -1516,15 +1456,20 @@ namespace Horo::Editor {
         /** @brief Localizes the current script diagnostics and refuses results from a retired registry revision. */
         void PublishScriptDiagnostics(Language::LanguageResult publication);
         /** @brief Resolves a module and queries its metadata in the exact source revision. */
-        [[nodiscard]] Result<Language::LanguageResult> QueryScriptLanguage(const SourceLanguageIntent &intent);
+        [[nodiscard]] Result<Language::LanguageResult> QueryScriptLanguage(const SourceDocumentSnapshot &source,
+                                                                          SourceLanguageRequestKind kind, std::size_t caret);
         /** @brief Publishes one explicit Lua completion or hover request. */
-        void RequestScriptLanguage(const SourceLanguageIntent &intent);
+        void RequestScriptLanguage(const SourceDocumentSnapshot &source, SourceLanguageRequestKind kind, const SourceEditingView &view);
+        /** @brief Dispatches a source action to the handler that validates its captured evidence.
+         * @param action Owning payload from the presented source or language result.
+         */
+        void ProcessSourceLanguageAction(const SourceLanguageAction &action);
         /** @brief Revalidates an accepted Lua completion against the current registered provider. */
         [[nodiscard]] bool ScriptCompletionCurrent(const SourceLanguageCompletions &result, std::size_t index);
         /** @brief Asks the synchronized provider for the active source feature. */
         void RequestSourceLanguage(const SourceLanguageIntent &intent);
         /** @brief Retires a request if its document is no longer active or its deadline passed. */
-        void ExpireSourceLanguageRequest(Language::ProjectLanguageWorkspace::Clock::time_point now);
+        void ExpireSourceLanguageRequest(std::chrono::steady_clock::time_point now);
         /** @brief Releases language projections from replaced or closed source publications. */
         void RetireStaleSourceLanguageProjections();
         /** @brief Observes the active source's background syntax check. */
@@ -1551,8 +1496,6 @@ namespace Horo::Editor {
         void AcceptSourceCodeActions(Language::LanguageResult &result, const SourceEditingView &view);
         /** @brief Previews or applies one still-current proposal using the source history owner. */
         void ReviewSourceCodeAction(const SourceCodeActionIntent &intent);
-        /** @brief Starts an isolated gameplay build and gives the native workspace its normal completion notification. */
-        [[nodiscard]] Result<Application::GameplayBuildSessionId> StartApprovedGameplayBuild(const std::function<bool()> &stop);
         /** @brief Consumes a deferred, explicitly approved build or test for the supplied audit. */
         void RunSourceReviewValidation(const EditorWorkspaceViewCommandData &command);
         /**
@@ -1577,10 +1520,10 @@ namespace Horo::Editor {
         /** @brief Refreshes changed canvas projections outside GUI draw work. */
         void RefreshUiCanvasProjection();
         /** @brief Routes revision-fenced hierarchy and persistence operations to the canonical canvas owner. */
-        bool ProcessUiCanvasCommand(const EditorWorkspaceViewCommandData &command);
+        bool ProcessUiCanvasCommand(const EditorWorkspaceViewCommandData &command, const UiCanvasWorkspaceAction *action);
         /** @brief Dispatch a validated canvas intent to its canonical owner or session preview capability. */
         [[nodiscard]] Result<void> ExecuteUiCanvasCommand(UiCanvasDocument &owner, UiCanvasWorkspaceDocument &projection,
-                                                          const EditorWorkspaceViewCommandData &command,
+                                                          const UiCanvasWorkspaceAction &action,
                                                           const UiInspectorResourceSnapshot &resources);
         /** @brief Saves one canvas through the shared project mutation boundary and returns its typed outcome. */
         [[nodiscard]] Result<void> SaveUiCanvasSource(UiCanvasDocument &owner);
@@ -1617,8 +1560,7 @@ namespace Horo::Editor {
         void CreateBootstrapScene();
         void InspectInitialSceneRecovery(const std::filesystem::path &absoluteProjectRoot);
         [[nodiscard]] bool CommitSceneSave(DocumentRevision revision, DocumentStateId state, SceneFileFingerprint fingerprint,
-                                           const std::optional<std::filesystem::path> &newActivePath = std::nullopt,
-                                           DocumentChangeKind kind = DocumentChangeKind::SaveStateChanged);
+                                           DocumentChangeKind kind, const std::optional<std::filesystem::path> &newActivePath = std::nullopt);
         /** @brief Closed owner intents; every deferred replacement retains its original authoring consent. */
         enum class PlaySceneReplacementKind {
             External,
@@ -1687,10 +1629,7 @@ namespace Horo::Editor {
         /** @brief Extract the exact current Play Scene with an explicitly admitted camera. */
         void ExtractPlayViewportWithCamera(const Runtime::RuntimeSceneView &runtimeView, const EditorViewportCamera &camera);
 
-        struct CameraPreviewFrame final {
-            EditorViewportCamera destination;
-            std::optional<EditorViewportCameraCrossFade> crossFade;
-        };
+        struct CameraPreviewFrame;
 
         [[nodiscard]] Result<CameraPreviewFrame> ResolveCameraCutPreview(Runtime::RuntimeSceneView scene,
                                                                          std::optional<EditorViewportCrossFadeCapacity> capacity);
@@ -1699,6 +1638,8 @@ namespace Horo::Editor {
                                                        Math::Transform &localTransform, bool publishFailure = true) const;
         /** @brief Tests exact source-gesture ownership and project mode admission without mutation. */
         [[nodiscard]] bool AdmitPrefabDrop(const AssetSceneDropRequest &request) const;
+        /** @brief Checks whether the workspace retains a prepared Prefab drop. */
+        [[nodiscard]] bool HasPrefabDrop() const noexcept;
         /** @brief Acquires a short writer lease and verifies exact source/project/Scene publication evidence. */
         [[nodiscard]] Result<ProjectMutationLease> ValidatePrefabDropPublication(const AssetSceneDropRequest &request) const;
         /** @brief Prepares/reuses exact canonical source geometry; failure changes no authored owner. */
@@ -1731,7 +1672,7 @@ namespace Horo::Editor {
         /** @brief Checks whether the current authored viewport can safely display or approve a review. */
         [[nodiscard]] bool CanReviewAgentSceneEdits() const;
         /** @brief Borrows a live authored object only while visible, editable and within workspace scope. */
-        [[nodiscard]] Result<const SceneObjectSnapshot *> FindAgentSceneEditTarget(SceneObjectId id) const;
+        [[nodiscard]] Result<const SceneSource::SceneObjectSnapshot *> FindAgentSceneEditTarget(SceneObjectId id) const;
         /** @brief Captures one exact visible object's replacement without altering authored state. */
         [[nodiscard]] Result<SceneObjectReplacement> CaptureAgentSceneReplacement(SceneObjectId id) const;
         /** @brief Merge an additional typed field change into the captured replacement for this object. */
@@ -1824,7 +1765,7 @@ namespace Horo::Editor {
         /** @brief Advances bounded preparation and extracts only a newly ready generation. */
         void ExtractPrefabStage(PrefabDocumentSession &document);
         /** @brief Executes an admitted durable or history action on its sole source owner. */
-        Result<void> ApplyPrefabDocumentAction(PrefabDocumentSession &document, const EditorWorkspaceViewCommandData &command);
+        Result<void> ApplyPrefabDocumentAction(PrefabDocumentSession &document, const PrefabWorkspaceDocumentRequest &request);
         /** @brief Applies source/session-fenced prefab application intents. */
         bool ProcessPrefabDocumentCommand(const EditorWorkspaceViewCommandData &command);
         /** @brief Refuses dirty closes unless explicitly discarded, then closes the shared tab. */
@@ -1833,6 +1774,12 @@ namespace Horo::Editor {
         bool ProcessPCGDocumentCommand(const EditorWorkspaceViewCommandData &command);
         /** @brief Translates common undo/redo/save intents only when the active document is PCG. */
         bool ProcessPCGDocumentShortcut(const EditorWorkspaceViewCommandData &command);
+        /** @brief Clears active graph canvas gestures before routing another workspace action. */
+        void CancelPCGCanvasGestures();
+        /** @brief Publishes dirty graph sources through the configured workspace autosave lane. */
+        void FlushPCGAutosave();
+        /** @brief Resolves whether the canonical PCG service owns the routed instance. */
+        [[nodiscard]] bool HasPCGDocument(DocumentInstanceId instance) const;
         /** @brief Validates one active-session fence and finite presentation before any edit. */
         Result<void> ApplyPCGEditorRequest(PCGWorkspaceDocument &document, const PCGEditorRequest &request);
         /** @brief Dispatches an admitted request to the one canonical document executor or workspace presentation. */
@@ -1840,6 +1787,8 @@ namespace Horo::Editor {
                                              const PCGDocumentSnapshot &snapshot);
         /** @brief Captures the current canonical source into its isolated preview owner. */
         [[nodiscard]] Result<void> RequestPCGPreview(DocumentInstanceId instance, CancellationToken cancellation);
+        /** @brief Cancels the document's current preview capture and refreshes its presentation. */
+        void CancelPCGPreview(DocumentInstanceId instance);
         /** @brief Checks the canonical catalog's explicit preview grant without granting or composing capabilities. */
         [[nodiscard]] bool HasPCGPreviewGrant() const noexcept;
         /** @brief Cancels one session and synchronously retires only on explicit canonical close/shutdown. */
@@ -1861,7 +1810,7 @@ namespace Horo::Editor {
         /** @brief Routes a Run or Cancel request for the currently active registered saved query. */
         bool ProcessEnvironmentQueryPreview(const EditorWorkspaceViewCommandData &command);
         /** @brief Routes one revision-fenced Query edit or history command to the active document. */
-        bool ProcessEnvironmentQueryEdit(const EditorWorkspaceViewCommandData &command);
+        void ProcessEnvironmentQueryEdit(const EnvironmentQueryEditRequest &request);
         /** @brief Commits one detached typed Query edit or replays one shared history entry. */
         Result<void> ApplyEnvironmentQueryEdit(EnvironmentQueryWorkspaceDocument &document, EnvironmentQueryDraft &draft,
                                                const EnvironmentQueryEditRequest &request);
@@ -1874,8 +1823,6 @@ namespace Horo::Editor {
         /** @brief Captures exact authoring inputs and submits pure bounded lattice evaluation. */
         Result<void> StartEnvironmentQueryPreview(EnvironmentQueryWorkspaceDocument &document,
                                                   const EnvironmentQueryPreviewRequest &request);
-        [[nodiscard]] Result<EnvironmentQueryPreviewNavigation::Evaluate> CaptureEnvironmentQueryNavigation(
-            const Runtime::RuntimeSceneView &scene, SceneObjectId anchor, AI::QueryStageId stage);
         /** @brief Frames a retained point from the same saved query and active authoring Scene revision. */
         void FocusEnvironmentQueryCandidate(EnvironmentQueryWorkspaceDocument &document, const EnvironmentQueryPreviewRequest &request);
         /** @brief Cancels the worker and detaches its result before retiring the controller. */
@@ -1887,7 +1834,7 @@ namespace Horo::Editor {
         /** @brief Closes the matching immutable query source tab if present. */
         bool CloseEnvironmentQuerySource(DocumentInstanceId instance);
         /** @brief Dispatches a revision-fenced Blackboard document request. */
-        bool ProcessBlackboardDocumentCommand(const EditorWorkspaceViewCommandData &cmd);
+        void ProcessBlackboardDocumentCommand(const BlackboardWorkspaceRequest &request);
         /** @brief Submits one explicit review of a durable key without blocking the workspace draw path. */
         [[nodiscard]] Result<void> StartBlackboardUsageReview(const BlackboardWorkspaceRequest &request,
                                                               const BlackboardSchemaDocument &document);
@@ -1907,30 +1854,10 @@ namespace Horo::Editor {
         /** @brief Retires a group once its source changes are saved or its unapplied redo is abandoned. */
         void RetireBlackboardReferenceEdit();
 
-        /** @brief Tracks the participants in a workspace-local history transition. */
-        struct BlackboardReferenceGroup final {
-            std::uint64_t identity{};
-            DocumentInstanceId schema;
-            std::vector<DocumentInstanceId> decisions;
-            std::shared_ptr<const Application::BlackboardUsageReview> review;
-            std::shared_ptr<const AI::DecisionNodeGeneration> nodes;
-            bool applied{true};
-            bool saving{};
-        };
-
         /** @brief Prepared root and history from one exact current Decision participant. */
-        struct PreparedDecisionReference final {
-            DecisionGraphWorkspaceDocument *document;
-            DecisionGraphDraft *draft;
-            DecisionGraphDocumentHistory::Prepared reservation;
-        };
-
+        struct PreparedBlackboardReferencePublication;
         /** @brief Checks every participant, then swaps all roots without allocating or notifying between swaps. */
-        [[nodiscard]] bool PublishBlackboardReferenceEdit(BlackboardSchemaDocument &document,
-                                                          BlackboardSchemaDocument::PreparedReferenceChange &schema,
-                                                          std::vector<PreparedDecisionReference> &decisions);
-        std::optional<BlackboardReferenceGroup> m_blackboardReferenceGroup;
-        std::uint64_t m_nextBlackboardReferenceGroup{1};
+        [[nodiscard]] bool PublishBlackboardReferenceEdit(PreparedBlackboardReferencePublication publication);
         /** @brief Revokes and joins an outstanding Project review before borrowed owners leave scope. */
         void StopBlackboardUsageReview();
         /** @brief Looks up the existing authored session by tab identity. */
@@ -1940,7 +1867,10 @@ namespace Horo::Editor {
         /** @brief Updates immutable tab data and typed diagnostic after one authorized operation. */
         void RefreshBlackboardDocument(BlackboardSchemaDocument &document, const Result<void> &result);
         /** @brief Dispatches one command to the explicit owning workspace subsystem. */
-        void DispatchWorkspaceCommand(const EditorWorkspaceViewCommandData &cmd);
+        void DispatchWorkspaceCommand(const EditorWorkspaceViewCommandData &cmd, const UiCanvasWorkspaceAction *canvasAction,
+                                      const NavigationInspectorRequest *navigationRequest);
+        /** @brief Consumes recognized AI document commands and forwards their typed requests. */
+        bool ProcessAiDocumentCommand(const EditorWorkspaceViewCommandData &cmd);
         /** @brief Routes focused prefab persistence/history and global transport without granting Scene mutation. */
         void ProcessFocusedPrefabCommand(const EditorWorkspaceViewCommandData &command);
         /** @brief Routes admitted authored documents directly to their persistent host. */
@@ -1951,7 +1881,16 @@ namespace Horo::Editor {
         void OpenEmbeddedUiCanvasSource(const SourceOpenResult &result);
         void OpenSourceFile(const SourceOpenRequest &request);
         /** @brief Executes typed state-machine authoring against the active document revision. */
-        bool ProcessDecisionGraphEdit(const EditorWorkspaceViewCommandData &cmd);
+        void ProcessDecisionGraphEdit(const StateMachineEditRequest &request);
+        /** @brief Executes typed Behavior Tree authoring against the active document revision. */
+        void ProcessDecisionGraphEdit(const BehaviorTreeEditRequest &request);
+        /** @brief Executes typed Utility Graph authoring against the active document revision. */
+        void ProcessDecisionGraphEdit(const UtilityGraphEditRequest &request);
+        /** @brief Executes a typed layout edit against the active Decision document revision. */
+        void ProcessDecisionGraphEdit(const DecisionGraphLayoutRequest &request);
+        /** @brief Applies an edit to the active Decision document after checking its instance and family. */
+        template <typename Request>
+        void ProcessActiveDecisionGraphEdit(const Request &request, std::optional<AI::DecisionPlanKind> family);
         /** @brief Reopens the exact conflicted Decision document after an explicit discard request. */
         void ReloadExternalDecisionGraph(DecisionGraphDocumentFence fence);
         /** @brief Resolves a focused dirty Decision draft against the reviewed registered disk version. */

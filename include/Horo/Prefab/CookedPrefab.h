@@ -8,8 +8,9 @@
 
 #include "Horo/Assets/AssetDependency.h"
 #include "Horo/Foundation/Sha256.h"
-#include "Horo/Gameplay/BehaviorTypes.h"
+#include "Horo/Gameplay/BehaviorComponent.h"
 #include "Horo/Prefab/PrefabIdentity.h"
+#include "Horo/Prefab/PrefabLimits.h"
 #include "Horo/Prefab/PrefabSourceRevision.h"
 
 #include <array>

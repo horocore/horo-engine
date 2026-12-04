@@ -5,8 +5,8 @@
  * @brief Shared fixtures for scene persistence contract tests.
  */
 
-#include "editor/document/SceneDocumentPersistence.h"
-#include "editor/document/SceneFileWatchService.h"
+#include "Horo/Foundation/Platform.h"
+#include "editor/core/document/SceneDocumentPersistence.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -76,6 +76,5 @@ namespace Horo::Editor::PersistenceTestSupport {
     };
 
     [[nodiscard]] SceneDocumentSnapshot AuthoredScene();
-    [[nodiscard]] SceneFileWatchUpdate WaitForWatchUpdate(SceneFileWatchService &watcher);
     void RequireSameSceneObject(const SceneObjectSnapshot &actual, const SceneObjectSnapshot &expected);
 }  // namespace Horo::Editor::PersistenceTestSupport

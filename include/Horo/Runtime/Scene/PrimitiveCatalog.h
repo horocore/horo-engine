@@ -5,25 +5,16 @@
  * @brief Stable typed identities and metadata for Horo's built-in scene primitives.
  */
 
-#include "Horo/Runtime/Scene/SceneComponents.h"
+#include "Horo/Runtime/Scene/ColliderShapeType.h"
+#include "Horo/Runtime/Scene/PrimitiveId.h"
+#include "Horo/Runtime/Scene/PrimitiveMeshType.h"
 
+#include <cstdint>
 #include <optional>
 #include <span>
 #include <string_view>
 
 namespace Horo::Runtime {
-    /** @brief Stable serialized identity of a built-in scene primitive. */
-    struct PrimitiveId {
-        std::string_view value;
-
-        /** @brief Reports whether the identity contains a non-empty stable token. */
-        [[nodiscard]] constexpr bool IsValid() const noexcept {
-            return !value.empty();
-        }
-
-        [[nodiscard]] constexpr auto operator<=>(const PrimitiveId &) const noexcept = default;
-    };
-
     /** @brief High-level category of a built-in scene primitive. */
     enum class PrimitiveCategory : std::uint8_t {
         Mesh,
@@ -51,17 +42,6 @@ namespace Horo::Runtime {
         SpotLight,
         TriggerVolume,
         AudioSource,
-    };
-
-    /** @brief Procedural mesh generators guaranteed by the core runtime. */
-    enum class PrimitiveMeshType : std::uint8_t {
-        Box,
-        Sphere,
-        Capsule,
-        Cylinder,
-        Cone,
-        Plane,
-        Quad,
     };
 
     /** @brief Stable metadata for one built-in primitive. */

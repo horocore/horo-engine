@@ -1,0 +1,3 @@
+add_library(HoroEditorHierarchyModel STATIC editor/hierarchy/HierarchyModel.cpp)
+add_library(HoroEngine::EditorHierarchyModel ALIAS HoroEditorHierarchyModel)
+target_compile_features(HoroEditorHierarchyModel PUBLIC cxx_std_20)

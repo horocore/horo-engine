@@ -1,9 +1,10 @@
 #include "editor/screens/workspace/panels/global_dock/panes/build_output/GlobalDockBuildOutputPane.h"
 
+#include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/EditorTheme.h"
+#include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "Horo/Foundation/Utf8.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/docking/WorkspacePathText.h"
 #include "editor/screens/workspace/panels/global_dock/GlobalDockPaneChrome.h"
 #include "editor/screens/workspace/panels/global_dock/GlobalDockPaneLayout.h"
@@ -181,11 +182,8 @@ namespace Horo::Editor {
     }
 
     /** @copydoc GlobalDockBuildOutputPane::Attach */
-    void GlobalDockBuildOutputPane::Attach(const IBuildOutputQuery *buildOutputQuery,
-                                           const Application::GameplayBuildService *gameplayBuilds, const std::string_view projectRoot) {
+    void GlobalDockBuildOutputPane::Attach(const IBuildOutputQuery *buildOutputQuery) {
         m_buildOutputQuery = buildOutputQuery;
-        m_gameplayBuilds = gameplayBuilds;
-        m_projectRoot = projectRoot;
         m_snapshot = {};
         m_revision = 0;
         m_filteredIndices.clear();
@@ -196,24 +194,21 @@ namespace Horo::Editor {
     /** @copydoc GlobalDockBuildOutputPane::Detach */
     void GlobalDockBuildOutputPane::Detach() noexcept {
         m_buildOutputQuery = nullptr;
-        m_gameplayBuilds = nullptr;
-        m_projectRoot.clear();
         m_snapshot = {};
         m_revision = 0;
         m_filteredIndices.clear();
     }
 
     /** @copydoc GlobalDockBuildOutputPane::Draw */
-    void GlobalDockBuildOutputPane::Draw(const ImVec2 &contentOrigin, const float contentWidth, EditorWorkspaceViewCommandData &command,
-                                         const EditorGuiContext &context) {
+    BuildOutputInteraction GlobalDockBuildOutputPane::Draw(const ImVec2 &contentOrigin, const float contentWidth,
+                                                           const EditorGuiContext &context,
+                                                           const std::optional<Application::GameplayBuildSnapshot> &activeBuild) {
         const bool snapshotChanged = RefreshSnapshot();
         if (m_filterDirty)
             RebuildFilter();
         const float availableHeight = std::max(1.0F, ImGui::GetWindowPos().y + ImGui::GetWindowHeight() - contentOrigin.y);
         GlobalDockPaneRegions regions = ResolveGlobalDockPaneRegions(contentOrigin, contentWidth, availableHeight, {.hasToolbar = true});
         const GlobalDockPaneMetrics metrics = ResolveGlobalDockPaneMetrics();
-        const auto active =
-            m_gameplayBuilds != nullptr && !m_projectRoot.empty() ? m_gameplayBuilds->QueryActiveProject(m_projectRoot) : std::nullopt;
 
         std::size_t errorCount = 0U;
         std::size_t warningCount = 0U;
@@ -222,15 +217,19 @@ namespace Horo::Editor {
             warningCount += IsWarningRecord(record) ? 1U : 0U;
         }
         DrawToolbar(regions, metrics, context, errorCount, warningCount);
-        if (active.has_value()) {
+        BuildOutputInteraction interaction;
+        if (activeBuild) {
             const float activeHeight = std::min(metrics.toolbarHeight, std::max(0.0F, regions.contentHeight - metrics.tableHeaderHeight));
             if (activeHeight >= metrics.controlHeight) {
-                DrawActiveBuild(*active, regions, metrics, context, activeHeight);
+                if (DrawActiveBuild(*activeBuild, regions, metrics, context, activeHeight))
+                    interaction.cancelBuild = activeBuild->id;
                 regions.contentOrigin.y += activeHeight;
                 regions.contentHeight -= activeHeight;
             }
         }
-        DrawTable(regions, metrics, context, command, snapshotChanged);
+        DrawTableHeader(regions, metrics, context, std::max(Theme::GetActiveTokens().sizes.uiScale, 0.01F));
+        interaction.navigation = DrawTableRows(regions, metrics, context, snapshotChanged);
+        return interaction;
     }
 
     void GlobalDockBuildOutputPane::DrawToolbar(const GlobalDockPaneRegions &regions, const GlobalDockPaneMetrics &metrics,
@@ -379,14 +378,6 @@ namespace Horo::Editor {
         static_cast<void>(DrawGlobalDockToolbarChip({x, controlY}, rebuildWidth, rebuildProps, fonts));
     }
 
-    void GlobalDockBuildOutputPane::DrawTable(const GlobalDockPaneRegions &regions, const GlobalDockPaneMetrics &metrics,
-                                              const EditorGuiContext &context, EditorWorkspaceViewCommandData &command,
-                                              const bool snapshotChanged) {
-        const float scale = std::max(Theme::GetActiveTokens().sizes.uiScale, 0.01F);
-        DrawTableHeader(regions, metrics, context, scale);
-        DrawTableRows(regions, metrics, context, command, snapshotChanged);
-    }
-
     void GlobalDockBuildOutputPane::DrawTableHeader(const GlobalDockPaneRegions &regions, const GlobalDockPaneMetrics &metrics,
                                                     const EditorGuiContext &context, const float scale) const {
         ImDrawList *drawList = ImGui::GetWindowDrawList();
@@ -411,9 +402,10 @@ namespace Horo::Editor {
                               GlobalDockBuildOutputPane::kTextScope.Text(context.localization, keys[index]).c_str());
     }
 
-    void GlobalDockBuildOutputPane::DrawTableRows(const GlobalDockPaneRegions &regions, const GlobalDockPaneMetrics &metrics,
-                                                  const EditorGuiContext &context, EditorWorkspaceViewCommandData &command,
-                                                  const bool snapshotChanged) {
+    BuildOutputNavigation GlobalDockBuildOutputPane::DrawTableRows(const GlobalDockPaneRegions &regions,
+                                                                   const GlobalDockPaneMetrics &metrics,
+                                                                   const EditorGuiContext &context, const bool snapshotChanged) {
+        BuildOutputNavigation navigation;
         const float rowsHeight = std::max(1.0F, regions.contentHeight - metrics.tableHeaderHeight);
         const ImVec2 rowsOrigin{regions.contentOrigin.x, regions.contentOrigin.y + metrics.tableHeaderHeight};
         ImGui::SetCursorScreenPos(rowsOrigin);
@@ -424,18 +416,20 @@ namespace Horo::Editor {
         ImDrawList *drawList = ImGui::GetWindowDrawList();
         const bool wasAtBottom = ImGui::GetScrollY() >= std::max(0.0F, ImGui::GetScrollMaxY() - 2.0F);
         for (std::size_t visibleIndex = 0; visibleIndex < m_filteredIndices.size(); ++visibleIndex)
-            DrawTableRow(m_snapshot.records[m_filteredIndices[visibleIndex]], visibleIndex, regions, metrics, context, command, *drawList);
+            DrawTableRow(m_snapshot.records[m_filteredIndices[visibleIndex]], visibleIndex, regions, metrics, context, navigation,
+                         *drawList);
         if (snapshotChanged && (wasAtBottom || m_initialFollowTail))
             ImGui::SetScrollHereY(1.0F);
         m_initialFollowTail = false;
         ImGui::EndChild();
         ImGui::PopStyleColor();
         ImGui::PopStyleVar();
+        return navigation;
     }
 
     void GlobalDockBuildOutputPane::DrawTableRow(const BuildOutputRecord &record, const std::size_t visibleIndex,
                                                  const GlobalDockPaneRegions &regions, const GlobalDockPaneMetrics &metrics,
-                                                 const EditorGuiContext &context, EditorWorkspaceViewCommandData &command,
+                                                 const EditorGuiContext &context, BuildOutputNavigation &navigation,
                                                  ImDrawList &drawList) const {
         const float scale = std::max(Theme::GetActiveTokens().sizes.uiScale, 0.01F);
         const float levelX = regions.contentOrigin.x + metrics.contentPadding;
@@ -465,11 +459,9 @@ namespace Horo::Editor {
                                   {rowMin.x + regions.contentWidth - metrics.contentPadding, rowMin.y + metrics.tableRowHeight},
                                   Theme::Text(), record.message);
         if (activated && decision) {
-            command.command = EditorWorkspaceViewCommand::NavigatePlayDecisionDiagnostic;
-            command.playDecisionDiagnosticSequence = record.sequence;
+            navigation = BuildOutputPlayDecisionLink{record.sequence};
         } else if (activated && record.source.has_value()) {
-            command.command = EditorWorkspaceViewCommand::OpenDiagnosticSource;
-            command.diagnosticSource = DiagnosticSourceRequest{
+            navigation = DiagnosticSourceRequest{
                 .absolutePath = DiagnosticNativePath(record.source->absolutePath),
                 .line = record.source->line,
                 .column = record.source->column,

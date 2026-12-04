@@ -1,0 +1,117 @@
+#include "../../helpers/editor_ui/HeadlessEditorGuiFixture.h"
+#include "editor/xr/EditorXRSimulatorPanelView.h"
+
+#include <catch2/catch_test_macros.hpp>
+#include <filesystem>
+#include <imgui_internal.h>
+#include <memory>
+#include <vector>
+
+namespace {
+    using namespace Horo;
+    using namespace Horo::Editor;
+
+    constexpr GuiLocalizationScope textScope{"workspace.xr_simulator"};
+
+    /** @brief Provides copied simulator state and records fenced control requests. */
+    class RecordingSimulator final : public IXRSimulatorControl {
+    public:
+        XRSimulatorView snapshot;
+        std::vector<XRSimulatorCommand> commands;
+        bool reject{};
+
+        XRSimulatorView QuerySimulator() const noexcept override {
+            return snapshot;
+        }
+
+        Result<void> ApplySimulator(const XRSimulatorCommand &command) override {
+            commands.push_back(command);
+            return reject ? Result<void>::Failure(Rejection()) : Result<void>::Success();
+        }
+
+        Result<void> LoadSimulator(const XR::XRSessionId &, const XR::XRSimulatorScenario &) override {
+            return Result<void>::Failure(Rejection());
+        }
+
+        Result<XR::XRSimulatorScenario> CaptureSimulator(const XR::XRSessionId &) const override {
+            return Result<XR::XRSimulatorScenario>::Failure(Rejection());
+        }
+
+    private:
+        /** @brief Rejects a command with typed evidence and intentionally empty display text. */
+        static Error Rejection() {
+            auto error = MakeError(XR::XRSimulatorErrors::CaptureUnavailable);
+            error.message.clear();
+            return error;
+        }
+    };
+
+    /** @brief Routes a localized control through a real offscreen ImGui frame. */
+    struct SimulatorPanelFixture final {
+        Tests::EditorGuiContextFixture gui{{640, 760}};
+        XRSimulatorPanelView view{textScope};
+
+        SimulatorPanelFixture() {
+            REQUIRE(gui.localization.LoadCatalogFile(std::filesystem::path{HORO_PROJECT_SOURCE_DIR} /
+                                                     "assets/localization/editor/en-US.json"));
+        }
+
+        XRSimulatorPlayAction Draw(const EditorPlayState playState) {
+            gui.imgui.BeginFrame();
+            ImGui::SetNextWindowSize({580, 720});
+            ImGui::Begin("XR Simulator Panel", nullptr, ImGuiWindowFlags_NoSavedSettings);
+            const auto action = view.Draw(playState, gui.context);
+            ImGui::End();
+            gui.imgui.EndFrame();
+            return action;
+        }
+
+        void Activate(const char *key) {
+            auto *window = ImGui::FindWindowByName("XR Simulator Panel");
+            REQUIRE(window);
+            ImGui::FocusWindow(window);
+            ImGui::ActivateItemByID(window->GetID(textScope.Text(gui.localization, key).c_str()));
+        }
+    };
+}  // namespace
+
+TEST_CASE("A mounted XR simulator without a session can request Play", "[editor][xr][simulator][render]") {
+    SimulatorPanelFixture fixture;
+    const auto port = std::make_shared<RecordingSimulator>();
+    XRSimulatorModel model{port};
+    fixture.view.Attach(&model, {});
+    REQUIRE(fixture.Draw(EditorPlayState::Idle) == XRSimulatorPlayAction::None);
+    fixture.Activate("start");
+    CHECK(fixture.Draw(EditorPlayState::Idle) == XRSimulatorPlayAction::Start);
+    CHECK(port->commands.empty());
+    fixture.view.Detach();
+    fixture.Activate("start");
+    CHECK(fixture.Draw(EditorPlayState::Idle) == XRSimulatorPlayAction::None);
+}
+
+TEST_CASE("XR simulator requests a Play step only after the current session accepts it", "[editor][xr][simulator][render]") {
+    SimulatorPanelFixture fixture;
+    const auto runtime = XR::XRRuntimeGeneration::Create(1);
+    REQUIRE(runtime.HasValue());
+    const XR::XRSessionId session{{runtime.Value(), {2, 1}}, {3, 5}};
+    REQUIRE(session.IsValid());
+    const auto port = std::make_shared<RecordingSimulator>();
+    port->snapshot.available = true;
+    port->snapshot.state.session.session = session;
+    XRSimulatorModel model{port};
+    fixture.view.Attach(&model, {});
+
+    REQUIRE(fixture.Draw(EditorPlayState::Paused) == XRSimulatorPlayAction::None);
+    port->reject = true;
+    fixture.Activate("step");
+    CHECK(fixture.Draw(EditorPlayState::Paused) == XRSimulatorPlayAction::None);
+    port->reject = false;
+    fixture.Activate("step");
+    CHECK(fixture.Draw(EditorPlayState::Paused) == XRSimulatorPlayAction::Step);
+
+    REQUIRE(port->commands.size() == 2);
+    for (const auto &command : port->commands) {
+        CHECK(command.kind == XRSimulatorCommandKind::Step);
+        CHECK(command.expectedSession == session);
+    }
+}

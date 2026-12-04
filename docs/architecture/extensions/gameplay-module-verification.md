@@ -6,6 +6,12 @@ This document collects regression and contract coverage required for project-own
 
 ## Module Boundary Tests
 
+Gameplay build publication and the live module host both use
+`HoroGameplayArtifactValidationInternal` for native descriptor and EQS export
+validation. The validation target uses the platform loader, Gameplay API and
+inert EQS metadata. The live host owns activation, service binding and retirement.
+Build-only consumers link `HoroEngine::GameplayBuild`.
+
 Required tests cover:
 
 - SDK-only game module build

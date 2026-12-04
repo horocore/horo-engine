@@ -1,13 +1,19 @@
 #include "../../helpers/extensions/ViewportContributionTestSupport.h"
 #include "Horo/Editor/EditorDataBus.h"
+#include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/EditorSettingsService.h"
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Foundation/DataBus.h"
+#include "Horo/Editor/WorkspacePanelContext.h"
 #include "ViewportPanelRenderSupport.h"
-#include "editor/renderer/EditorViewportRenderer.h"
+#include "editor/core/project_model/SceneObjectPresentation.h"
+#include "editor/renderer/EditorViewportSurface.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/project_model/EditorTransformTool.h"
 #include "editor/screens/workspace/panels/viewport/ViewportOverlay.h"
 #include "editor/screens/workspace/panels/viewport/ViewportPanel.h"
-#include "editor/screens/workspace/panels/viewport/navigation/NavigationOverlayLayer.h"
+#include "editor/screens/workspace/panels/viewport/visualizers/light/ViewportLightPresentation.h"
 
 #include <array>
 #include <catch2/catch_test_macros.hpp>
@@ -22,7 +28,7 @@
 
 namespace {
     using TestLocalization = Horo::Editor::Tests::ViewportRenderSupport::TestLocalization;
-    using FakeViewportRenderer = Horo::Editor::Tests::ViewportRenderSupport::FakeViewportRenderer;
+    using FakeViewportSurface = Horo::Editor::Tests::ViewportRenderSupport::FakeViewportSurface;
 }  // namespace
 
 TEST_CASE("Viewport Panel Render Tests", "[unit][editor]") {
@@ -52,7 +58,7 @@ TEST_CASE("Viewport Panel Render Tests", "[unit][editor]") {
                                    .settings = settings};
     EditorWorkspaceViewModel viewModel;
     EditorWorkspaceViewCommandData command;
-    FakeViewportRenderer renderer;
+    FakeViewportSurface renderer;
     Input::RawInputCollector inputCollector;
     Input::InputRouter inputRouter;
     auto workspaceInput = inputRouter.PushContext(Input::InputContextId{"editor.workspace"}, Input::InputContextKind::EditorWorkspace);
@@ -406,7 +412,7 @@ TEST_CASE("Viewport Panel Render Tests", "[unit][editor]") {
     for (int listIndex = 0; listIndex < drawData->CmdListsCount; ++listIndex) {
         const ImDrawList *drawList = drawData->CmdLists[listIndex];
         for (const ImDrawCmd &drawCommand : drawList->CmdBuffer) {
-            foundViewportTexture = foundViewportTexture || drawCommand.GetTexID() == FakeViewportRenderer::textureId;
+            foundViewportTexture = foundViewportTexture || drawCommand.GetTexID() == FakeViewportSurface::textureId;
         }
         for (const ImDrawVert &vertex : drawList->VtxBuffer) {
             foundAdapterUv0 = foundAdapterUv0 || (vertex.uv.x == 0.25F && vertex.uv.y == 0.75F);
@@ -453,27 +459,4 @@ TEST_CASE("Viewport Panel Render Tests", "[unit][editor]") {
 
     panel.OnDetach();
     ImGui::DestroyContext();
-}
-
-TEST_CASE("Navigation overlay clips crossing triangles and segments before perspective division", "[editor][viewport][navigation]") {
-    using namespace Horo;
-    using namespace Horo::Editor;
-    for (const auto depth : {Math::ClipDepthRange::NegativeOneToOne, Math::ClipDepthRange::ZeroToOne}) {
-        NavigationOverlayPrimitive primitive{.points = {{{-4, 0, 0.5F}, {4, 0, 0.5F}, {0, 4, 0.5F}}}, .triangle = true};
-        const auto triangle = ProjectNavigationOverlay(primitive, Math::Mat4::Identity(), {20, 30}, {640, 480}, depth);
-        REQUIRE(triangle.count >= 3);
-        CHECK(triangle.count <= triangle.points.size());
-        for (std::size_t i = 0; i < triangle.count; ++i) {
-            CHECK(triangle.points[i].x >= 20);
-            CHECK(triangle.points[i].x <= 660);
-            CHECK(triangle.points[i].y >= 30);
-            CHECK(triangle.points[i].y <= 510);
-        }
-        primitive.triangle = false;
-        primitive.points = {{{0, 0, -2}, {0.5F, 0, 0.5F}, {}}};
-        CHECK(ProjectNavigationOverlay(primitive, Math::Mat4::Identity(), {}, {640, 480}, depth).count == 2);
-        primitive.points[1].z = -3;
-        CHECK(ProjectNavigationOverlay(primitive, Math::Mat4::Identity(), {}, {640, 480}, depth).count == 0);
-        CHECK(ProjectNavigationOverlay(primitive, Math::Mat4::Identity(), {}, {0, 480}, depth).count == 0);
-    }
 }

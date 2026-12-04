@@ -1,9 +1,12 @@
 #pragma once
 /** @file TerrainAuthoringCookTestSupport.h @brief Native saved-source cook fixture; no runtime/native-consumer readiness claim. */
+#include "Horo/Editor/ProjectMutation.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Application/ProjectAssetImportCommitter.h"
 #include "Horo/Application/TerrainAuthoringCook.h"
 #include "Horo/Assets/AssetCookOutput.h"
 #include "Horo/Assets/AssetSourcePublication.h"
+#include "Horo/Foundation/JobSystem.h"
 #include "NativeCacheFiles.h"
 #include "OwnedTestDirectory.h"
 

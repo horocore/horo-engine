@@ -3,6 +3,7 @@
 #include "Horo/Editor/EditorSettingsService.h"
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
+#include "Horo/Editor/SourceEditingPlan.h"
 #include "editor/input/EditorInputActions.h"
 
 #include <algorithm>

@@ -1,27 +1,10 @@
 #include "Horo/Runtime/Render/RenderPresentationOutput.h"
 
-#include "Horo/Runtime/Render/RenderBackend.h"
-
 #include <algorithm>
 #include <cmath>
 #include <span>
 
 namespace Horo::Render {
-    /** @copydoc IRenderBackend::PollPresentationAvailability */
-    Result<bool> IRenderBackend::PollPresentationAvailability(FramebufferExtent) {
-        return Result<bool>::Success(true);
-    }
-
-    /** @copydoc IRenderBackend::ConfigurePresentationOutput */
-    Result<RenderPresentationOutput> IRenderBackend::ConfigurePresentationOutput(const RenderPresentationOutputRequest &) {
-        return Result<RenderPresentationOutput>::Failure(MakeError(RenderPresentationErrors::OutputUnsupported));
-    }
-
-    /** @copydoc IRenderBackend::PresentationOutput */
-    Result<RenderPresentationOutput> IRenderBackend::PresentationOutput() const {
-        return Result<RenderPresentationOutput>::Failure(MakeError(RenderPresentationErrors::OutputUnsupported));
-    }
-
     /** @copydoc RenderOutputColor::IsValid */
     bool RenderOutputColor::IsValid() const noexcept {
         using enum RenderTextureFormat;

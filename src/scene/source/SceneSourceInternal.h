@@ -9,10 +9,10 @@
 
 #include "CanonicalJsonWriter.h"
 #include "Horo/Scene/SceneSource.h"
+#include "SceneSourceFiles.h"
 
 #include <cstddef>
 #include <cstdint>
-#include <filesystem>
 #include <initializer_list>
 #include <nlohmann/json.hpp>
 #include <optional>
@@ -33,30 +33,7 @@ namespace Horo::SceneSource::Detail {
     inline constexpr std::uint32_t kUiCanvasSceneSchemaVersion = 5;
     inline constexpr std::uint32_t kChildSceneSchemaVersion = 6;
     inline constexpr std::string_view kActivatedSceneMode = "activated";
-    inline constexpr std::uintmax_t kMaximumProjectMetadataBytes = 64U * 1024U;
-    inline constexpr std::uintmax_t kMaximumSceneBytes = 16U * 1024U * 1024U;
-    inline constexpr std::uintmax_t kMaximumRecoveryBytes = 20U * 1024U * 1024U;
     inline constexpr std::size_t kMaximumSceneObjects = 100'000;
-
-    extern const ErrorCodeDescriptor ScenePathInvalid;
-    extern const ErrorCodeDescriptor SceneReadFailed;
-    extern const ErrorCodeDescriptor SceneInvalid;
-    extern const ErrorCodeDescriptor SceneChildReferencesUnsupported;
-
-    /** @brief Creates a persistence-domain error with operation context. */
-    [[nodiscard]] Error PersistenceError(const ErrorCodeDescriptor &descriptor, std::string message);
-
-    /** @brief Reads a bounded durable file into memory. */
-    [[nodiscard]] Result<std::string> ReadBoundedFile(const std::filesystem::path &absolutePath, std::uintmax_t maximumBytes);
-
-    /** @brief Reports whether a path is safe for project-relative scene metadata. */
-    [[nodiscard]] bool IsSafeProjectRelativePath(const std::filesystem::path &path);
-
-    /** @brief Reports lexical containment of one path beneath another. */
-    [[nodiscard]] bool IsContainedBy(const std::filesystem::path &absoluteRoot, const std::filesystem::path &absoluteCandidate);
-
-    /** @brief Reports filesystem-resolved containment beneath a project root. */
-    [[nodiscard]] bool IsResolvedContainedBy(const std::filesystem::path &absoluteRoot, const std::filesystem::path &absoluteCandidate);
 
     [[nodiscard]] WireJson Vec2Json(Math::Vec2 value);
     [[nodiscard]] WireJson Vec3Json(Math::Vec3 value);

@@ -7,6 +7,7 @@
 
 #include "Horo/Editor/EditorSurfaceIdentity.h"
 #include "Horo/Editor/SourceDocumentService.h"
+#include "Horo/Editor/SourceFileOpenRequest.h"
 #include "Horo/Foundation/Result.h"
 
 #include <cstdint>
@@ -37,19 +38,6 @@ namespace Horo::Editor {
         BlackboardSchema,
         EnvironmentQuery,
         DecisionGraph,
-    };
-
-    /** @brief Caller that requested one source-open operation. */
-    enum class SourceOpenOrigin : std::uint8_t {
-        AssetActivation,
-        DiagnosticNavigation,
-        Command,
-    };
-
-    /** @brief Whether an open request may use the explicit external-editor fallback. */
-    enum class SourceOpenMode : std::uint8_t {
-        EmbeddedOnly,
-        AllowExternalFallback,
     };
 
     /** @brief Presentation route selected after path and policy validation. */
@@ -98,15 +86,6 @@ namespace Horo::Editor {
         }
     };
 
-    /** @brief One typed source-open request shared by asset, diagnostic, and command callers. */
-    struct SourceOpenRequest final {
-        std::filesystem::path path;                                 /**< Absolute or project-relative candidate path. */
-        SourceOpenOrigin origin{SourceOpenOrigin::Command};         /**< Request source for host telemetry/routing. */
-        SourceOpenMode mode{SourceOpenMode::AllowExternalFallback}; /**< Whether fallback may be selected. */
-        std::uint32_t line{};                                       /**< One-based diagnostic line, or zero when not addressed. */
-        std::uint32_t column{};                                     /**< One-based diagnostic column, or zero when not addressed. */
-    };
-
     /** @brief Canonical project location returned for a validated source file. */
     struct SourceOpenLocation final {
         std::filesystem::path absolutePath; /**< Canonical absolute path after symlink resolution. */
@@ -128,13 +107,6 @@ namespace Horo::Editor {
         std::uint32_t line{};                                      /**< Line copied from the request. */
         std::uint32_t column{};                                    /**< Column copied from the request. */
         std::optional<SourceDocumentSnapshot> sourceSnapshot;      /**< Owned text lease for embedded Source routes only. */
-    };
-
-    /** @brief Explicit host decision for a revision-fenced dirty source close. */
-    enum class SourceCloseDecision : std::uint8_t {
-        Cancel,
-        Save,
-        Discard
     };
 
     /** @brief One approved draft, borrowed only during owner-lane application. */

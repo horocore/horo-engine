@@ -2,7 +2,7 @@
 
 /** @file SourceLanguageSession.h @brief Owner-lane session state for revision-fenced language requests. */
 
-#include "Horo/Editor/SourceDocumentService.h"
+#include "Horo/Editor/SourceLanguageRequest.h"
 
 #include <map>
 
@@ -12,24 +12,6 @@ namespace Horo::Editor {
         Disconnected,
         Initializing,
         Ready
-    };
-
-    /** @brief Language work admitted by the workspace, independent of the transport. */
-    enum class SourceLanguageRequestKind : std::uint8_t {
-        Diagnostics,
-        Completion,
-        Hover,
-        Definition,
-        References,
-        Symbols,
-        CodeActions
-    };
-
-    /** @brief The correlation key scoped to one transport incarnation. Neither field is persisted. */
-    struct SourceLanguageRequestId final {
-        std::uint64_t session{};
-        std::uint64_t request{};
-        bool operator==(const SourceLanguageRequestId &) const noexcept = default;
     };
 
     /** @brief Action needed to synchronize a source snapshot with the current adapter. */
@@ -44,12 +26,6 @@ namespace Horo::Editor {
     struct SourceLanguageSync final {
         SourceLanguageSyncKind kind{};
         std::optional<SourceDocumentId> previousPath;
-    };
-
-    /** @brief Current document evidence for a reply that passed correlation and revision checks. */
-    struct SourceLanguageReply final {
-        SourceLanguageRequestKind kind{};
-        SourceDocumentSnapshot source;
     };
 
     /** @brief Owns synchronized documents and finite in-flight work for one workspace language connection.

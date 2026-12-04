@@ -1,6 +1,32 @@
-#include "Horo/Runtime/Input.h"
+#include "Horo/Runtime/InputPresentation.h"
+
+#include <cmath>
+#include <cstddef>
 
 namespace Horo::Input {
+    /** @copydoc BindingAccessibilityPolicy::IsValid */
+    bool BindingAccessibilityPolicy::IsValid() const noexcept {
+        return digital.IsValid();
+    }
+
+    /** @copydoc BindingAccessibilityPolicy::IsEnabled */
+    bool BindingAccessibilityPolicy::IsEnabled() const noexcept {
+        return stickyModifiers || digital.toggle || digital.holdMicroseconds != 0 || digital.repeat;
+    }
+
+    /** @copydoc DigitalAffordancePolicy::IsValid */
+    bool DigitalAffordancePolicy::IsValid() const noexcept {
+        constexpr std::uint64_t maximum = 60000000;
+        return holdMicroseconds <= maximum && repeatDelayMicroseconds <= maximum && repeatIntervalMicroseconds > 0 &&
+               repeatIntervalMicroseconds <= maximum;
+    }
+
+    /** @copydoc GyroscopeBindingPolicy::IsValid */
+    bool GyroscopeBindingPolicy::IsValid() const noexcept {
+        return source < GyroscopeSource::Count && axis < SensorAxis::Count && std::isfinite(radiansPerSecondAtFullScale) &&
+               radiansPerSecondAtFullScale >= 0.001F && radiansPerSecondAtFullScale <= 1000.0F;
+    }
+
     namespace {
         /** @brief Builds static numbered fallback labels for the bounded raw-control domain. */
         constexpr auto RawControlLabels(const std::string_view prefix) {

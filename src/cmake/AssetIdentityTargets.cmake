@@ -1,0 +1,5 @@
+add_library(HoroAssetIdentity STATIC runtime/assets/registry/AssetId.cpp)
+add_library(HoroEngine::AssetIdentity ALIAS HoroAssetIdentity)
+set_target_properties(HoroAssetIdentity PROPERTIES EXPORT_NAME AssetIdentity)
+target_compile_features(HoroAssetIdentity PUBLIC cxx_std_20)
+target_link_libraries(HoroAssetIdentity PUBLIC HoroEngine::FoundationCore)

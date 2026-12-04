@@ -3,11 +3,11 @@
 /** @file PrefabHierarchySources.h
  * @brief Explicit bounded source capture for one workspace prefab projection refresh.
  */
-#include "Horo/Assets/AssetCookInputSnapshot.h"
+#include "Horo/Assets/AssetCookInputCapture.h"
 #include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Prefab/PrefabSourceResolver.h"
 
-#include <functional>
+#include "editor/screens/workspace/prefab/hierarchy/PrefabHierarchySourceCapture.h"
 
 namespace Horo::Editor {
     /** @brief Complete selected source bytes pinned alongside their canonical resolver for explicit freshness checks. */
@@ -21,11 +21,6 @@ namespace Horo::Editor {
         PrefabHierarchySources sources;
         ProjectMutationLease lease;
     };
-
-    /** @brief Explicit host-owned loader; no application discovery or filesystem work is allowed in Draw. */
-    using PrefabHierarchySourceCapture =
-        std::function<Result<PreparedPrefabHierarchySources>(const Assets::AssetRegistrySnapshot &, std::span<const Assets::AssetId>,
-                                                             const Prefab::PrefabLimitProfile &, const CancellationToken &)>;
 
     /**
      * @brief Captures only the requested prefab source closure using the canonical asset pair reader and resolver.

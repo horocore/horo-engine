@@ -77,6 +77,22 @@ python3 scripts/dev.py run editor --live-ui --theme-file assets/themes/editor-de
 Both paths require Debug. Cross-compilation is unsupported. The macOS compiler
 uses the configured host compiler, SDK, architecture, deployment target and
 compile definitions. The theme option is independent and can be omitted.
+Repeated `dev.py run editor` calls reuse a complete Ninja build when its
+configuration matches the requested Editor settings. Ninja still reconfigures
+when CMake inputs change. Switching live UI on or off updates the configuration.
+
+On native Windows/MSVC, a configured Debug build can retain the Editor's
+incremental link database between ordinary C++ edits. Enable it once for the
+development build directory:
+
+```powershell
+cmake -S . -B build/windows-msvc -DHORO_EDITOR_INCREMENTAL_LINK=ON
+```
+
+The option applies to `HoroEditor` and is independent of `--live-ui`.
+The first link creates `HoroEditor.ilk`, which can occupy several gigabytes.
+MSVC may perform a full link after changes to the link inputs or options.
+The option defaults to off and affects only Debug.
 
 The first build fetches RCC++ at pinned revision
 `005c05145d98b87d974c36fc885003ea88bf3932` under its zlib license. There is no
@@ -96,9 +112,12 @@ welcome, project creation/loading, workspace, all built-in panels, dock panes,
 snackbars and modal workflows. Common components (buttons, fields, tabs, popups,
 icons, timeline controls and custom extension controls) and their presentation
 helpers compile into the same replacement module as those entries. Their source
-inventory comes from the owning `HoroGui` target's presentation families, rather
-than requiring a registration in each component file. A component change updates
-all registered drawing entries together; unchanged intermediate objects are reused.
+inventory comes from the CMake targets that own the presentation sources. The
+development compiler receives the union of those targets' include directories,
+including their private header interfaces. The list is local to the replacement
+compiler and leaves the normal target dependencies and visibility intact. A
+component change updates all registered drawing entries together; unchanged
+intermediate objects are reused.
 
 `SUPPORT` can add helpers outside those families. New independently dispatched
 panels/modals still need one entry registration. Screen controllers, theme/font ownership,

@@ -1,6 +1,6 @@
 #include "Horo/Cli/CliDispatcher.h"
 #include "Horo/Cli/CliErrors.h"
-#include "Horo/Platform/ExternalProcess.h"
+#include "Horo/Platform/ExternalProcessContract.h"
 
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>
@@ -448,6 +448,13 @@ namespace Horo::Cli {
         RequireError(timedOut, CliErrors::ExecutionTimedOut);
         CHECK(timedOut.Correlation().operation == CliOperationId{41});
         CHECK(timedOut.Correlation().job == CliJobId{73});
+
+        CliInvocationStopController hostWithoutDeadline{std::chrono::milliseconds::zero()};
+        CliInvocationContext descriptorOnly = Invocation(configuration);
+        descriptorOnly.cancellation = hostWithoutDeadline.Token();
+        descriptorOnly.stopControl = &hostWithoutDeadline;
+        RequireError(dispatcher.Dispatch(Request(), descriptorOnly), CliErrors::ExecutionTimedOut);
+        CHECK(hostWithoutDeadline.Reason() == CliStopReason::None);
 
         state.acknowledgeStop = false;
         const CliTerminalResult completed = dispatcher.Dispatch(Request(), Invocation(configuration));

@@ -4,7 +4,7 @@
 
 Document the actual shared component library at
 `include/Horo/Editor/EditorUiComponents.h` and
-`src/editor/design_system/components/EditorUiComponents.cpp`.
+`src/editor/widgets/controls/EditorUiComponents.cpp`.
 
 This file supplements [ui-design-system.md](./ui-design-system.md) with the
 concrete component API surface that is already implemented.
@@ -81,15 +81,14 @@ include/Horo/Editor/
     EditorUiComponents.h       ← public header (all components)
     EditorTheme.h              ← Theme:: fonts, colors, layout
 
-src/editor/
-    design_system/components/
-        EditorUiComponents.cpp ← implementations
-    app/
-        EditorTheme.cpp        ← theme palette + preset switching
+src/editor/widgets/
+    controls/                 ← shared controls and label layout
+    accessibility/            ← control metadata
+    icons/                     ← shared vector icons
+    theme/                     ← theme palette and preset switching
+    timeline/                  ← sequence timeline widget
+    Targets.cmake              ← shared and standalone target definitions
 ```
-
-The current layout is flat; subdirectories for primitives/layout/composite
-will be introduced when the component count exceeds ~30.
 
 ## Theme File Format (Current)
 

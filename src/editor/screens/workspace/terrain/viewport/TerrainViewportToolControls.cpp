@@ -1,5 +1,5 @@
-#include "Horo/Application/TerrainAuthoringCook.h"
 #include "Horo/Editor/EditorTheme.h"
+#include "Horo/Editor/EditorUiLayout.h"
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "TerrainViewportTool.h"
@@ -215,43 +215,22 @@ namespace Horo::Editor {
             }
     }
 
-    /** @brief Render the retained actual cook receipt even when its source is no longer eligible for adoption. */
-    void TerrainViewportTool::CookStatus(const Frame &frame, const EditorGuiContext &context) const {
-        const char *key = frame.cookRunning   ? "terrain.tools.cooking"
-                          : frame.cookCurrent ? "terrain.tools.cooked"
-                                              : "terrain.tools.cook_hint";
-        Ui::WrappedText(ImGui::GetContentRegionAvail().x, Text(context, key), Theme::Muted(), context.theme.fonts);
-        if (!frame.cookOutcome)
-            return;
-        if (frame.cookOutcome->result.HasError()) {
-            const auto &error = frame.cookOutcome->result.ErrorValue();
-            Ui::ErrorText(error.code.Value().c_str(), context.theme.fonts);
-            Ui::WrappedText(ImGui::GetContentRegionAvail().x, error.message, Theme::Err(), context.theme.fonts);
-        } else if (!frame.cookCurrent) {
-            Ui::WrappedText(ImGui::GetContentRegionAvail().x, Text(context, "terrain.tools.cook_stale"), Theme::Muted(),
-                            context.theme.fonts);
-        }
-    }
-
     /** @copydoc TerrainViewportTool::CookControls */
     void TerrainViewportTool::CookControls(const Frame &frame, std::optional<TerrainToolCommand> &command,
                                            const EditorGuiContext &context) {
         if (const auto view = frame.source.View();
-            Ui::Button({.label = Text(context, "terrain.tools.cook").c_str(),
-                        .variant = Ui::ButtonVariant::Secondary,
-                        .enabled = frame.eligible && frame.cookAvailable && !frame.cookRunning && !view.dirty && view.containerSource})) {
+            DrawTerrainViewportCookButton(frame.eligible && frame.cookAvailable && !frame.cookRunning && !view.dirty && view.containerSource,
+                                          context.localization)) {
             command = Intent(frame, TerrainToolAction::Cook);
             Cancel();
             ImGui::CloseCurrentPopup();
         }
-        if (Ui::Button({.label = Text(context, "terrain.tools.cancel_cook").c_str(),
-                        .variant = Ui::ButtonVariant::Secondary,
-                        .enabled = frame.eligible && frame.cookRunning})) {
+        if (DrawTerrainViewportCancelCookButton(frame.eligible && frame.cookRunning, context.localization)) {
             command = Intent(frame, TerrainToolAction::CancelCook);
             Cancel();
             ImGui::CloseCurrentPopup();
         }
-        CookStatus(frame, context);
+        DrawTerrainViewportCookStatus(frame.cookRunning, frame.cookCurrent, frame.cookOutcome, context.localization, context.theme.fonts);
     }
 
     /** @copydoc TerrainViewportTool::Controls */

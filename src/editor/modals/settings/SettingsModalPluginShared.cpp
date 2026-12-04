@@ -5,7 +5,6 @@
 #include "Horo/Extensions/ExtensionInventory.h"
 #include "Horo/Extensions/ExtensionMarketplace.h"
 #include "Horo/Foundation/Logging/Logger.h"
-#include "Horo/Network/NetworkProjectSettings.h"
 #include "SettingsModalInternal.h"
 
 #include <algorithm>

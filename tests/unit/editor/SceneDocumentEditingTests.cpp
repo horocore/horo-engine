@@ -1,7 +1,29 @@
-#include "SceneDocumentTestSupport.h"
+#include "SceneDocumentCoreTestSupport.h"
 
 namespace {
     using namespace Horo::Editor::SceneDocumentTestSupport;
+
+    TEST_CASE("Scene rejects oversized primitive recipes before committing history", "[unit][editor]") {
+        using namespace Horo::Editor;
+        using namespace Horo::Runtime;
+        SceneDocument document;
+        EditorHistory history;
+        SceneDocumentCommandExecutor commands{document, history};
+        const auto revision = document.Revision();
+
+        auto descriptor = PrimitiveMeshDescriptor::Defaults(PrimitiveMeshType::Sphere);
+        descriptor.parameters = SphereMeshParameters{.slices = 4096, .stacks = 1025};
+        const auto rejected = commands.Execute(CreateSceneObjectCommand{.name = "Sphere", .primitiveMesh = descriptor});
+        REQUIRE(rejected.HasError());
+        CHECK(document.Objects().empty());
+        CHECK(document.Revision() == revision);
+        CHECK_FALSE(history.CanUndo());
+
+        descriptor.parameters = SphereMeshParameters{.slices = 4096, .stacks = 1024};
+        REQUIRE(commands.Execute(CreateSceneObjectCommand{.name = "Sphere", .primitiveMesh = descriptor}).HasValue());
+        REQUIRE(commands.Undo().HasValue());
+        CHECK(document.Objects().empty());
+    }
 
     TEST_CASE("Camera Component Editing Is Validated And Survives History", "[unit][editor]") {
         using namespace Horo;

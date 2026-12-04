@@ -2,6 +2,7 @@
 #include "Horo/AI/AIScenePerceptionSource.h"
 #include "Horo/AI/EnvironmentQueryGenerators.h"
 #include "Horo/AI/EnvironmentQueryPerception.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <memory>

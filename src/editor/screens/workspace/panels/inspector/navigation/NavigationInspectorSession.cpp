@@ -1,6 +1,9 @@
 #include "NavigationInspectorSession.h"
 
 #include "Horo/Scene/PrefabComponentProjection.h"
+#include "Horo/Scene/ScenePrefabProjectionModel.h"
+#include "editor/core/prefab/hierarchy/PrefabHierarchyProjection.h"
+#include "editor/core/project_model/SceneObjectPresentation.h"
 
 #include <algorithm>
 
@@ -8,7 +11,7 @@ namespace Horo::Editor {
     namespace {
         /** @brief Copy only actual typed navigation occurrences, preserving the selected object's unrelated content. */
         template <class Components>
-        void Capture(std::vector<NavigationInspectorDraft> &drafts, SceneObjectId object, const Components &components,
+        void Capture(std::vector<NavigationInspectorDraft> &drafts, SceneSource::SceneObjectId object, const Components &components,
                      const std::string &name) {
             const auto append = [&](const auto &value) {
                 if (value)
@@ -55,33 +58,31 @@ namespace Horo::Editor {
     }  // namespace
 
     /** @copydoc NavigationInspectorSession::Begin */
-    void NavigationInspectorSession::Begin(const EditorWorkspaceViewModel &view) {
-        if (const bool sameDefinitions =
-                definitions_.size() == view.navigationDefinitions.size() && std::ranges::equal(definitions_, view.navigationDefinitions,
-                                                                                               [](const auto &a, const auto &b) {
+    void NavigationInspectorSession::Begin(const NavigationInspectorInput &input) {
+        const bool sameDefinitions = std::ranges::equal(definitions_, input.definitions, [](const auto &a, const auto &b) {
             return a.asset == b.asset && a.session == b.session && a.revision == b.revision && a.definition == b.definition;
         });
-            context_.session == view.physicsContext.session && context_.revision == view.physicsContext.revision &&
-            context_.state == view.physicsContext.state && selection_ == view.selectionRevision && objects_ == view.selectedObjects &&
-            prefab_ == view.prefabSelection && publication_ == view.prefabHierarchy && sameDefinitions)
+        if (context_.session == input.context.session && context_.revision == input.context.revision &&
+            context_.state == input.context.state && selection_ == input.selectionRevision && std::ranges::equal(objects_, input.selection) &&
+            prefab_ == input.prefab && publication_ == input.publication && sameDefinitions)
             return;
         Clear();
-        context_ = view.physicsContext;
-        selection_ = view.selectionRevision;
-        objects_ = view.selectedObjects;
-        prefab_ = view.prefabSelection;
-        publication_ = view.prefabHierarchy;
-        definitions_ = view.navigationDefinitions;
+        context_ = input.context;
+        selection_ = input.selectionRevision;
+        objects_.assign(input.selection.begin(), input.selection.end());
+        prefab_ = input.prefab;
+        publication_ = input.publication;
+        definitions_.assign(input.definitions.begin(), input.definitions.end());
         if (prefab_ && prefab_->member && publication_ && publication_->sources) {
             CapturePrefab(drafts_, surfaces_, *publication_, *prefab_);
             return;
         }
-        for (const auto &object : view.objects)
+        for (const auto &object : input.objects)
             if (object.components.navigationSurface)
                 surfaces_.push_back(*object.components.navigationSurface);
         for (const auto id : objects_) {
-            const auto found = std::ranges::find(view.objects, id, &SceneObject::id);
-            if (found != view.objects.end())
+            const auto found = std::ranges::find(input.objects, id, &SceneObject::id);
+            if (found != input.objects.end())
                 Capture(drafts_, id, found->components, found->name);
         }
     }

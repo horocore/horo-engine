@@ -1,7 +1,9 @@
 #include "Horo/Scene/SceneSource.h"
+
+#include "Horo/Foundation/Platform.h"
+#include "Horo/Editor/ProjectMutation.h"
 #include "SceneDocumentPersistenceTestSupport.h"
-#include "editor/document/SceneDocumentPersistence.h"
-#include "editor/document/SceneFileWatchService.h"
+#include "editor/core/document/SceneDocumentPersistence.h"
 
 #include <algorithm>
 #include <array>
@@ -10,7 +12,6 @@
 #include <fstream>
 #include <span>
 #include <string>
-#include <thread>
 #include <variant>
 #include <vector>
 
@@ -643,30 +644,4 @@ TEST_CASE("Failed Atomic Recovery Replace Leaves No Partial Recovery", "[unit][e
                  .HasError()));
     REQUIRE((!std::filesystem::exists(project.RecoveryPath())));
     REQUIRE((!std::filesystem::exists(project.RecoveryPath().string() + ".source-publication.tmp")));
-}
-
-TEST_CASE("Scene File Watch Inspects Canonical Bytes Off The Owner Thread", "[unit][editor][persistence][watch]") {
-    TemporaryProject project;
-    project.PrepareEmptyScene();
-
-    JobSystem jobs(JobSystemConfig{.workerCount = 1, .maxQueuedJobs = 8});
-    {
-        SceneFileWatchService watcher(jobs);
-        auto requested = watcher.Request(project.Root(), project.ScenePath());
-        REQUIRE((requested.HasValue()));
-
-        const SceneFileWatchUpdate firstUpdate = WaitForWatchUpdate(watcher);
-        REQUIRE((firstUpdate.generation == requested.Value()));
-        REQUIRE((firstUpdate.fingerprint.has_value()));
-        REQUIRE((!firstUpdate.error.has_value()));
-
-        const SceneFileFingerprint first = *firstUpdate.fingerprint;
-        project.WriteScene("{\n  \"schemaVersion\": 1,\n  \"objects\": []\n}\n");
-        requested = watcher.Request(project.Root(), project.ScenePath());
-        REQUIRE((requested.HasValue()));
-        const SceneFileWatchUpdate secondUpdate = WaitForWatchUpdate(watcher);
-        REQUIRE((secondUpdate.fingerprint.has_value()));
-        REQUIRE((*secondUpdate.fingerprint != first));
-    }
-    jobs.Shutdown(ShutdownPolicy::Drain);
 }

@@ -117,6 +117,15 @@ function(horo_add_gameplay_module target)
 
     set(generated "${CMAKE_CURRENT_BINARY_DIR}/${target}_generated_behavior_bundle.cpp")
     set(generated_revision "${CMAKE_CURRENT_BINARY_DIR}/${target}_generated_behavior_bundle.revision")
+    if(COMMAND horo_register_preparable_compile_product)
+        horo_register_preparable_compile_product("${generated}" stable)
+    endif()
+    set(codegen_graph_options)
+    if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.27")
+        # The generator reads its listed sources and inputs. It does not need
+        # the module's linked libraries to produce the descriptor and revision.
+        set(codegen_graph_options DEPENDS_EXPLICIT_ONLY)
+    endif()
     add_custom_command(
         OUTPUT "${generated}" "${generated_revision}"
         COMMAND "${gameplay_python_executable}" "${gameplay_codegen_script}" gameplay
@@ -127,6 +136,7 @@ function(horo_add_gameplay_module target)
                 --fingerprint "${ARG_BUILD_FINGERPRINT}"
                 ${gameplay_sources}
         DEPENDS ${gameplay_sources} ${gameplay_inputs} "${gameplay_codegen_script}"
+        ${codegen_graph_options}
         VERBATIM
         COMMENT "Generating complete gameplay behavior bundle for ${target}"
     )

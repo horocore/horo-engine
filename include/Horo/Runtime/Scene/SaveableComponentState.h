@@ -5,7 +5,7 @@
  * @brief Canonical gameplay component save descriptors, adapters, and validated Scene restore routing.
  */
 
-#include "Horo/Gameplay/ComponentRegistry.h"
+#include "Horo/Gameplay/ComponentTypeId.h"
 #include "Horo/Runtime/Save/SaveCanonicalCodec.h"
 #include "Horo/Runtime/Save/SaveErrors.h"
 #include "Horo/Runtime/Save/SaveRestoreReferenceContext.h"
@@ -17,6 +17,10 @@
 #include <optional>
 #include <span>
 #include <vector>
+
+namespace Horo::Gameplay {
+    class ComponentRegistry;
+}
 
 namespace Horo::Runtime {
     /** @brief Hard composition bound for saveable component adapter entries. */

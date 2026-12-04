@@ -1,10 +1,21 @@
 #pragma once
 /** @file PCGPreviewView.h @brief Bounded point/output overlay rendering for the registered PCG surface. */
-#include "Horo/Editor/EditorTheme.h"
-#include "Horo/Editor/PCGPreviewSession.h"
+
+#include <cstddef>
+#include <cstdint>
+
+namespace Horo::Math {
+    struct Aabb;
+}
+
+namespace Horo::Editor::Theme {
+    struct Fonts;
+}
 
 namespace Horo::Editor {
     class ILocalizationService;
+    struct PCGPreviewSnapshot;
+
     /** @brief Closed presentation intent; neither action changes authored source or Scene. */
     enum class PCGPreviewAction : std::uint8_t {
         None,

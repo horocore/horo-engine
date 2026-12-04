@@ -6,6 +6,14 @@ This document defines the native gameplay module boundary: project-owned C++ mod
 
 ## Project Module
 
+The Editor project registry has its own build target under
+`src/editor/gameplay/`. The registry supplies native and script registrations,
+replication metadata and save bindings. Play owns session execution and save
+manager controls.
+The Play session and save retirement each have a target beside the registry.
+Retirement tests can build with the Play host contract and registry without
+bringing the session controller or the graphical Editor into their build.
+
 ```text
 MyGame/
   source/gameplay/
@@ -30,6 +38,12 @@ generator, module helper, and exact SDK/toolchain metadata. Consumer configure
 rejects a mismatched compiler family/version, target OS/architecture, generator
 platform/toolset, C++ standard, or ABI-affecting runtime contract. Module load
 then validates the exact SDK fingerprint before any project factory executes.
+
+The build input cache and test service read the same fingerprint through
+`HoroEngine::GameplayBuildFingerprint`. This target contains only the identity
+function. Existing SDK callers can still include `GameModule.h` and link
+`HoroEngine::GameplayApi`. Native artifact validation continues to link the
+descriptor and factory contracts.
 
 `INPUTS` is the explicit dependency boundary for project-owned inputs outside
 `source/`, `include/`, and `cmake/`. Every path is canonicalized inside the
@@ -170,6 +184,32 @@ generated behavior, and service registrations during freeze. It does not create
 a parallel component registry. Project modules see only Horo's replication
 descriptor/serializer contracts; transport and backend headers remain outside
 the gameplay SDK boundary.
+
+`HoroGameplayTypeIdentity` owns the stable component and behavior type IDs,
+their namespace validation, and `Horo/Gameplay/BehaviorInstanceId.h` for
+attachment identity. Scene cell schema descriptors need only the type IDs.
+`HoroGameplayAuthoringModel` owns `Horo/Gameplay/SerializedComponent.h`
+for the opaque envelope and bounded payload validation, with the type ID
+available through that include. Scene and Prefab data use the envelope to
+retain authored bytes independently of provider registration.
+`Horo/Gameplay/ComponentInspectionStatus.h`, owned by the authoring target,
+provides the compatibility classification used by editor inspection.
+Code that creates descriptors or registers them includes `Component.h` or
+`ComponentRegistry.h` directly. Both headers continue to expose their existing
+types. Callers that create provider snapshots for Prefab inspection include the
+corresponding Asset or Gameplay registry header directly. The generated Gameplay
+authoring header consumer and Scene source payload compile probe cover the
+boundary. Existing payload formats, validation limits, and inspection results
+are preserved.
+
+Scene and Prefab code includes `Horo/Gameplay/BehaviorComponent.h` for
+persistent attachments. Consumers of field values alone include
+`Horo/Gameplay/BehaviorField.h`, and registration or Inspector code that
+reads a complete schema includes `Horo/Gameplay/BehaviorDescriptor.h`.
+`Horo/Gameplay/BehaviorTypes.h` continues to expose those types together.
+`Horo/Gameplay/GameplayInputAction.h` exposes semantic tick input to hosts.
+`Horo/Gameplay/Behavior.h` still exposes the same input and authoring types to
+existing behavior implementations.
 
 Game-owned IDs use the `game.<project_or_module>.*` namespace. Engine-owned IDs
 use `engine.*`. Duplicate IDs across all loaded engine and game descriptors fail
@@ -543,6 +583,12 @@ Hot-reload preservation is an implementation/session migration and does not
 implicitly register a durable canonical participant, schema or compatibility promise.
 
 ### Host Wrapper Construction And Admission
+
+Hosts that only exchange Gameplay capability bindings, query tests, or
+persistence declarations can link `HoroEngine::GameplaySceneContracts` and
+include `BehaviorRuntimeServiceBindings.h`, `GameplayQueryTests.h`, or
+`GameplayPersistenceDeclaration.h` directly. `BehaviorRuntime.h` and
+`GameModuleHost.h` continue to provide their existing types to callers.
 
 `LoadedGameModule` construction requires a non-aggregate `ConstructionKey` whose
 constructor is private to `GameModuleHost`, together with the host-private

@@ -213,23 +213,6 @@ namespace Horo::Runtime::Ui {
         }
     }  // namespace LayoutInternal
 
-    /** @copydoc UiLogicalTransform::IsValid */
-    bool UiLogicalTransform::IsValid() const noexcept {
-        return std::ranges::all_of(values, [](const float value) {
-            return std::isfinite(value);
-        });
-    }
-
-    /** @copydoc UiLogicalExtent::IsValid */
-    bool UiLogicalExtent::IsValid() const noexcept {
-        return width >= 0 && height >= 0;
-    }
-
-    /** @copydoc UiLogicalRect::IsValid */
-    bool UiLogicalRect::IsValid() const noexcept {
-        return extent.IsValid();
-    }
-
     /** @copydoc UiLayoutSourceRevisions::IsValid */
     bool UiLayoutSourceRevisions::IsValid() const noexcept {
         return document.IsValid() && tree.IsValid() && content.IsValid() && style.IsValid() && intrinsic.IsValid() && canvas.IsValid() &&

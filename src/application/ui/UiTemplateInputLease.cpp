@@ -1,4 +1,6 @@
 #include "Horo/UiTemplates/UiTemplateErrors.h"
+
+#include "Horo/Editor/ProjectMutation.h"
 #include "UiTemplateCaptureControls.h"
 #include "UiTemplateHostState.h"
 

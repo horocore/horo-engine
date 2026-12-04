@@ -1,0 +1,22 @@
+add_executable(HoroEditorViewportSceneTests unit/editor/EditorViewportSceneTests.cpp)
+target_compile_features(HoroEditorViewportSceneTests PRIVATE cxx_std_20)
+target_link_libraries(HoroEditorViewportSceneTests PRIVATE HoroEngine::EditorViewportScene HoroEngine::PrimitiveMesh)
+
+add_executable(HoroEditorViewportPickingCoreTests unit/editor/EditorViewportPickingCoreTests.cpp)
+target_compile_features(HoroEditorViewportPickingCoreTests PRIVATE cxx_std_20)
+target_link_libraries(HoroEditorViewportPickingCoreTests PRIVATE HoroEditorViewportPickingInternal)
+
+add_executable(HoroEditorViewportSnapshotTests unit/editor/EditorViewportSnapshotTests.cpp)
+target_link_libraries(HoroEditorViewportSnapshotTests PRIVATE HoroEditorAssetViewportPlacementInternal)
+add_dependencies(HoroEditorViewportSnapshotTests HoroSceneComponentValuesPublicHeaderConsumer)
+horo_register_catch_test(HoroEditorViewportSnapshotTests LABELS "unit;editor;viewport;headless;native")
+
+add_executable(HoroViewportOverlayTriangleTests unit/editor/ViewportOverlayTriangleTests.cpp)
+target_link_libraries(HoroViewportOverlayTriangleTests PRIVATE HoroEngine::EditorViewportScene)
+horo_register_catch_test(HoroViewportOverlayTriangleTests LABELS "unit;editor;renderer;headless")
+
+if(HORO_EDITOR_VIEWPORT_SCENE_ONLY)
+    foreach(target IN ITEMS HoroEditorViewportSceneTests HoroEditorViewportPickingCoreTests)
+        horo_register_catch_test(${target} LABELS "unit;editor;viewport;headless")
+    endforeach()
+endif()

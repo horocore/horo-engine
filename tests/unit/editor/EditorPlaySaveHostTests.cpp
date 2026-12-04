@@ -4,6 +4,7 @@
 #include "Horo/Platform/SecureRandom.h"
 #include "Horo/Runtime/Save/SaveDiagnostics.h"
 #include "SaveFilesystemTestSupport.h"
+#include "Horo/Foundation/Platform.h"
 
 #include <algorithm>
 #include <atomic>

@@ -1,0 +1,33 @@
+add_executable(HoroTransformGizmoMathTests unit/editor/TransformGizmoMathTests.cpp)
+target_link_libraries(HoroTransformGizmoMathTests PRIVATE HoroEditorTransformGizmoMathInternal)
+horo_register_catch_test(HoroTransformGizmoMathTests
+    LABELS "unit;editor;viewport;gizmo;headless"
+    WINDOWS_FOCUSED_OWNER HoroEditorTransformGizmoMathInternal)
+
+add_executable(HoroEditorViewportCaptureTests unit/editor/ViewportInteractionCaptureTests.cpp)
+target_link_libraries(HoroEditorViewportCaptureTests PRIVATE HoroEditorViewportCaptureInternal)
+horo_register_catch_test(HoroEditorViewportCaptureTests
+    LABELS "unit;editor;viewport;input;headless"
+    WINDOWS_FOCUSED_OWNER HoroEditorViewportCaptureInternal)
+
+add_executable(HoroEditorViewportProjectionTests unit/editor/EditorViewportProjectionTests.cpp)
+target_link_libraries(HoroEditorViewportProjectionTests PRIVATE HoroEditorViewportProjectionInternal)
+add_dependencies(HoroEditorViewportProjectionTests HoroSceneCameraContractPublicHeaderConsumer)
+horo_register_catch_test(HoroEditorViewportProjectionTests LABELS "native;viewport;headless")
+
+add_executable(HoroGameViewportPresentationTests unit/editor/GameViewportPresentationTests.cpp)
+target_link_libraries(HoroGameViewportPresentationTests PRIVATE HoroEditorGameViewportPresentationInternal)
+horo_register_catch_test(HoroGameViewportPresentationTests
+    LABELS "unit;editor;viewport;headless"
+    WINDOWS_FOCUSED_OWNER HoroEditorGameViewportPresentationInternal)
+
+add_executable(HoroEditorViewportNavigationTests unit/editor/ViewportNavigationControllerTests.cpp)
+target_link_libraries(HoroEditorViewportNavigationTests PRIVATE HoroEditorViewportNavigationInternal
+    HoroEditorViewportCameraInternal HoroEditorViewportCaptureInternal)
+horo_register_catch_test(HoroEditorViewportNavigationTests
+    LABELS "unit;editor;viewport;input;headless"
+    WINDOWS_FOCUSED_OWNER HoroEditorViewportNavigationInternal)
+
+if(TARGET HoroEditorViewportLightMarkersInternal)
+    include(cmake/HoroEditorViewportVisualizersTests.cmake)
+endif()

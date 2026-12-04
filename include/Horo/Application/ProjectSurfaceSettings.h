@@ -2,9 +2,11 @@
 /** @file ProjectSurfaceSettings.h
  * @brief Immutable project surface authoring, canonical encoding and exact source capture.
  */
-#include "Horo/Assets/AssetSourcePublication.h"
+#include "Horo/Assets/AssetSourceIdentity.h"
+#include "Horo/Foundation/Result.h"
 #include "Horo/Physics/SurfaceMaterial.h"
 
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <string>

@@ -1,12 +1,26 @@
-#include "Horo/Editor/SourceDocumentService.h"
+#include "Horo/Editor/SourceFileOpenService.h"
+#include "editor/screens/workspace/viewport/EditorWorkspaceViewportPublication.h"
+#include "Horo/Editor/WorkspacePanelHost.h"
+#include "Horo/Editor/DocumentRecoveryService.h"
+#include "Horo/Assets/AssetRegistrySnapshot.h"
+#include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/Prefab/PrefabErrors.h"
+#include "Horo/Foundation/JobSystem.h"
+#include "Horo/Runtime/Scene/RuntimeSceneView.h"
 #include "editor/document/EditorViewportSceneExtractor.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/prefab/workspace/EditorWorkspacePrefabHierarchyState.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/prefab/assets/PrefabApplyTransaction.h"
+#include "PrefabWorkspaceDocumentRequest.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <limits>
+#include <memory>
+#include <utility>
 
 namespace Horo::Editor {
     /** @copydoc EditorWorkspaceController::OpenEmbeddedPrefabSource */
@@ -17,12 +31,12 @@ namespace Horo::Editor {
             return entry->HasPresentation() && entry->Instance() == opened.identity.instance;
         });
             existing != m_prefabDocuments.end()) {
-            static_cast<void>(m_viewModel.workspacePanelHost.FocusDocument(opened.identity.instance));
+            static_cast<void>(m_workspacePanelHost->FocusDocument(opened.identity.instance));
             return;
         }
         const auto fail = [&](const Error &error) {
-            m_viewModel.prefabDocumentError = error;
-            m_viewModel.contentBrowserOperationError = "workspace.source_open.unavailable";
+            m_viewModel->prefabDocumentError = error;
+            m_viewModel->contentBrowserOperationError = "workspace.source_open.unavailable";
             if (opened.disposition == DocumentOpenDisposition::Opened)
                 static_cast<void>(m_documentRegistry.Close(opened.identity.instance));
         };
@@ -46,12 +60,12 @@ namespace Horo::Editor {
             }
             if (!source.Snapshot().externalConflict) {
                 auto identity = opened.identity;
-                if (auto tab = m_viewModel.workspacePanelHost.OpenDocument(opened.identity.key); tab.HasError()) {
+                if (auto tab = m_workspacePanelHost->OpenDocument(opened.identity.key); tab.HasError()) {
                     fail(tab.ErrorValue());
                     return;
                 }
                 source.ResumePresentation(std::move(identity));
-                m_viewModel.prefabDocumentError.reset();
+                m_viewModel->prefabDocumentError.reset();
                 return;
             }
             ReconcilePrefabApplyHistory();
@@ -60,7 +74,7 @@ namespace Horo::Editor {
             fail(MakeError(Prefab::PrefabErrors::DependencyUnavailable));
             return;
         }
-        auto session = PrefabDocumentSession::Open(m_sourceOpenService.ProjectRoot(), result.location.absolutePath, asset->id,
+        auto session = PrefabDocumentSession::Open(ValidatedDocumentProjectRoot(), result.location.absolutePath, asset->id,
                                                    opened.identity, m_workspaceSession, limits.Value());
         if (session.HasError()) {
             fail(session.ErrorValue());
@@ -68,12 +82,12 @@ namespace Horo::Editor {
         }
         // Reserve before publishing the tab so an allocation cannot strand an unowned persistent surface.
         m_prefabDocuments.reserve(m_prefabDocuments.size() + 1);
-        if (auto tab = m_viewModel.workspacePanelHost.OpenDocument(opened.identity.key); tab.HasError()) {
+        if (auto tab = m_workspacePanelHost->OpenDocument(opened.identity.key); tab.HasError()) {
             fail(tab.ErrorValue());
             return;
         }
         m_prefabDocuments.push_back(std::move(session).Value());
-        m_viewModel.prefabDocumentError.reset();
+        m_viewModel->prefabDocumentError.reset();
     }
 
     /** @copydoc EditorWorkspaceController::PreparePrefabStage */
@@ -81,42 +95,42 @@ namespace Horo::Editor {
         const auto snapshot = document.Snapshot();
         m_prefabStageAttemptRevision = snapshot.fence.revision;
         m_prefabStageExtractedRevision = 0;
-        m_prefabViewportScene = {};
+        m_viewportPublication->prefabScene = {};
         AdvanceViewportSceneRevision();
         auto limits = PrefabLimits();
         if (limits.HasError()) {
-            m_viewModel.prefabDocumentError = limits.ErrorValue();
+            m_viewModel->prefabDocumentError = limits.ErrorValue();
             return;
         }
         const std::array roots{snapshot.source->Data().assetId};
-        if (auto captured = m_prefabSourceCapture
-                                ? m_prefabSourceCapture(m_assetRegistry, roots, limits.Value(), m_prefabCancellation.Token())
+        if (auto captured = m_prefabHierarchy->sourceCapture
+                                ? m_prefabHierarchy->sourceCapture(m_assetRegistry, roots, limits.Value(), m_prefabCancellation.Token())
                                 : Result<PreparedPrefabHierarchySources>::Failure(MakeError(Prefab::PrefabErrors::DependencyUnavailable));
             captured.HasError())
-            m_viewModel.prefabDocumentError = captured.ErrorValue();
+            m_viewModel->prefabDocumentError = captured.ErrorValue();
         else if (m_nextPrefabRuntime > EditorLastPrefabStage.value)
-            m_viewModel.prefabDocumentError = MakeError(Prefab::PrefabErrors::WorkBudgetExceeded);
+            m_viewModel->prefabDocumentError = MakeError(Prefab::PrefabErrors::WorkBudgetExceeded);
         else if (auto activated = document.ActivateStage(m_assetRegistry, captured.Value().sources.resolver,
                                                          Runtime::SceneRuntimeId{m_nextPrefabRuntime++}, m_prefabStageFactory);
                  activated.HasError())
-            m_viewModel.prefabDocumentError = activated.ErrorValue();
+            m_viewModel->prefabDocumentError = activated.ErrorValue();
         RefreshPrefabRecovery(snapshot);
     }
 
     /** @copydoc EditorWorkspaceController::RefreshPrefabRecovery */
     void EditorWorkspaceController::RefreshPrefabRecovery(const PrefabDocumentSnapshot &snapshot) {
-        m_viewModel.prefabRecoveryAvailable = false;
-        m_viewModel.prefabRecovery.reset();
+        m_viewModel->prefabRecoveryAvailable = false;
+        m_viewModel->prefabRecovery.reset();
         if (!m_mutations || !m_durableFiles)
             return;
-        DocumentRecoveryService recovery(m_sourceOpenService.ProjectRoot(), *m_mutations, *m_durableFiles);
+        DocumentRecoveryService recovery(ValidatedDocumentProjectRoot(), *m_mutations, *m_durableFiles);
         auto candidate = recovery.Inspect(snapshot.source->Data().assetId, snapshot.identity.key);
         if (candidate.HasError())
-            m_viewModel.prefabDocumentError = candidate.ErrorValue();
+            m_viewModel->prefabDocumentError = candidate.ErrorValue();
         else {
-            m_viewModel.prefabRecoveryAvailable = candidate.Value().has_value();
+            m_viewModel->prefabRecoveryAvailable = candidate.Value().has_value();
             if (candidate.Value())
-                m_viewModel.prefabRecovery = std::make_shared<const DocumentRecoveryRecord>(*candidate.Value());
+                m_viewModel->prefabRecovery = std::make_shared<const DocumentRecoveryRecord>(*candidate.Value());
         }
     }
 
@@ -126,7 +140,7 @@ namespace Horo::Editor {
             return;
         auto advanced = document.AdvanceStage();
         if (advanced.HasError()) {
-            m_viewModel.prefabDocumentError = advanced.ErrorValue();
+            m_viewModel->prefabDocumentError = advanced.ErrorValue();
             return;
         }
         if (!advanced.Value()) {
@@ -136,14 +150,14 @@ namespace Horo::Editor {
         const auto snapshot = document.Snapshot();
         if (m_prefabStageExtractedRevision == snapshot.previewRevision)
             return;
-        auto extracted =
-            ExtractEditorViewportScene(*document.StageView(), {snapshot.fence.revision}, m_viewModel.viewportCamera, m_primitiveMeshCache);
+        auto extracted = ExtractEditorViewportScene(*document.StageView(), {snapshot.fence.revision}, m_viewModel->viewportCamera,
+                                                    m_viewportPublication->primitiveMeshes);
         if (extracted.HasError()) {
             document.ReleaseStage();
-            m_viewModel.prefabDocumentError = extracted.ErrorValue();
+            m_viewModel->prefabDocumentError = extracted.ErrorValue();
             return;
         }
-        m_prefabViewportScene = std::move(extracted).Value();
+        m_viewportPublication->prefabScene = std::move(extracted).Value();
         m_prefabStageExtractedRevision = snapshot.previewRevision;
         AdvanceViewportSceneRevision();
     }
@@ -171,7 +185,7 @@ namespace Horo::Editor {
         RefreshGuard guard(m_prefabRefreshing);
         ReconcilePrefabApplyHistory();
 
-        const auto active = m_viewModel.workspacePanelHost.ActiveDocument();
+        const auto active = m_viewModel->ActiveDocument();
         auto found = std::ranges::find_if(m_prefabDocuments, [active](const auto &entry) {
             return entry->HasPresentation() && entry->Instance() == active;
         });
@@ -180,7 +194,7 @@ namespace Horo::Editor {
             if (entry->Snapshot().identity.instance != next)
                 entry->ReleaseStage();
         if (next != m_activePrefabDocument) {
-            m_prefabViewportScene = {};
+            m_viewportPublication->prefabScene = {};
             m_activePrefabDocument = next;
             m_prefabStageAttemptRevision = 0;
             m_prefabStageExtractedRevision = 0;
@@ -196,13 +210,13 @@ namespace Horo::Editor {
                 ExtractPrefabStage(document);
             }
         }
-        m_viewModel.prefabDocuments.clear();
+        m_viewModel->prefabDocuments.clear();
         for (const auto &entry : m_prefabDocuments) {
             if (!entry->HasPresentation())
                 continue;
             auto snapshot = entry->Snapshot();
-            static_cast<void>(m_viewModel.workspacePanelHost.SetDocumentDirty(snapshot.identity.instance, snapshot.dirty));
-            m_viewModel.prefabDocuments.push_back(std::move(snapshot));
+            static_cast<void>(m_workspacePanelHost->SetDocumentDirty(snapshot.identity.instance, snapshot.dirty));
+            m_viewModel->prefabDocuments.push_back(std::move(snapshot));
         }
     }
 
@@ -223,16 +237,29 @@ namespace Horo::Editor {
                 return discarded;
         }
         if (!discard && (*found)->HasApplyHistory()) {
-            auto closedTab = m_viewModel.workspacePanelHost.CloseDocument(instance);
+            auto closedTab = m_workspacePanelHost->CloseDocument(instance);
             if (closedTab.HasValue())
                 (*found)->SuspendPresentation();
             return closedTab;
         }
         if (auto closed = (*found)->Close(snapshot.fence, discard); closed.HasError())
             return closed;
-        auto closedTab = m_viewModel.workspacePanelHost.CloseDocument(instance, WorkspaceDocumentClosePolicy::DiscardChanges);
+        auto closedTab = m_workspacePanelHost->CloseDocument(instance, WorkspaceDocumentClosePolicy::DiscardChanges);
         m_prefabDocuments.erase(found);
         return closedTab;
+    }
+
+    /** @copydoc StagePrefabDocumentCommand */
+    void StagePrefabDocumentCommand(EditorWorkspaceViewCommandData &command, PrefabWorkspaceDocumentRequest request) {
+        command.prefabDocument = std::make_shared<const PrefabWorkspaceDocumentRequest>(std::move(request));
+        command.command = EditorWorkspaceViewCommand::PrefabDocument;
+    }
+
+    /** @copydoc MakePrefabDocumentCommand */
+    EditorWorkspaceViewCommandData MakePrefabDocumentCommand(PrefabWorkspaceDocumentRequest request) {
+        EditorWorkspaceViewCommandData command;
+        StagePrefabDocumentCommand(command, std::move(request));
+        return command;
     }
 
     /** @copydoc EditorWorkspaceController::ProcessPrefabDocumentCommand */
@@ -242,38 +269,38 @@ namespace Horo::Editor {
             return entry->HasPresentation() && entry->Instance() == *command.documentInstance;
         })) {
             if (const auto result = ClosePrefabDocument(*command.documentInstance, false); result.HasError())
-                m_viewModel.prefabDocumentError = result.ErrorValue();
+                m_viewModel->prefabDocumentError = result.ErrorValue();
             return true;
         }
         if (command.command != EditorWorkspaceViewCommand::PrefabDocument)
             return false;
-        if (!command.prefabFence)
+        if (!command.prefabDocument)
             return true;
+        const auto &request = *command.prefabDocument;
+        const auto &fence = request.fence;
         auto found = std::ranges::find_if(m_prefabDocuments, [&](const auto &entry) {
-            return entry->HasPresentation() && entry->Instance() == command.prefabFence->instance;
+            return entry->HasPresentation() && entry->Instance() == fence.instance;
         });
         if (found == m_prefabDocuments.end())
             return true;
         auto &document = **found;
-        const auto fence = *command.prefabFence;
         if (const auto snapshot = document.Snapshot(); fence.owner != snapshot.fence.owner || fence.revision != snapshot.fence.revision) {
-            m_viewModel.prefabDocumentError = MakeError(SourceDocumentErrors::Stale);
+            m_viewModel->prefabDocumentError = MakeError(SourceDocumentErrors::Stale);
             return true;
         }
-        if (const auto result =
-                command.prefabEdit ? document.Execute(fence, *command.prefabEdit) : ApplyPrefabDocumentAction(document, command);
+        if (const auto result = request.edit ? document.Execute(fence, *request.edit) : ApplyPrefabDocumentAction(document, request);
             result.HasError())
-            m_viewModel.prefabDocumentError = result.ErrorValue();
+            m_viewModel->prefabDocumentError = result.ErrorValue();
         else {
-            m_viewModel.prefabDocumentError.reset();
-            if (!command.prefabEdit &&
-                (command.prefabAction == PrefabDocumentAction::Reload || command.prefabAction == PrefabDocumentAction::DiscardAndReload)) {
+            m_viewModel->prefabDocumentError.reset();
+            if (!request.edit &&
+                (request.action == PrefabDocumentAction::Reload || request.action == PrefabDocumentAction::DiscardAndReload)) {
                 RefreshSceneProjections();
                 ScheduleContentBrowserPreviews();
             }
-            if (command.prefabAction == PrefabDocumentAction::DiscardRecovery) {
-                m_viewModel.prefabRecovery.reset();
-                m_viewModel.prefabRecoveryAvailable = false;
+            if (request.action == PrefabDocumentAction::DiscardRecovery) {
+                m_viewModel->prefabRecovery.reset();
+                m_viewModel->prefabRecoveryAvailable = false;
             }
         }
         return true;
@@ -281,16 +308,16 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::ApplyPrefabDocumentAction */
     Result<void> EditorWorkspaceController::ApplyPrefabDocumentAction(PrefabDocumentSession &document,
-                                                                      const EditorWorkspaceViewCommandData &command) {
-        const auto fence = *command.prefabFence;
-        if (command.prefabAction != PrefabDocumentAction::KeepExternalDraft)
+                                                                      const PrefabWorkspaceDocumentRequest &request) {
+        const auto &fence = request.fence;
+        if (request.action != PrefabDocumentAction::KeepExternalDraft)
             if (auto drained = DrainPrefabRecovery(); drained.HasError())
                 return drained;
-        switch (command.prefabAction) {
+        switch (request.action) {
             using enum PrefabDocumentAction;
             case Undo:
             case Redo: {
-                const bool redo = command.prefabAction == Redo;
+                const bool redo = request.action == Redo;
                 auto paired = ReplayPrefabApply(redo, &document);
                 if (paired.HasError())
                     return Result<void>::Failure(std::move(paired).ErrorValue());
@@ -299,19 +326,19 @@ namespace Horo::Editor {
             case CompareExternal:
                 return Result<void>::Failure(MakeError(SourceDocumentErrors::Invalid));
             case KeepExternalDraft:
-                if (!command.prefabExternalComparison)
+                if (!request.externalComparison)
                     return Result<void>::Failure(MakeError(SourceDocumentErrors::Stale));
-                return document.KeepExternalDraft(fence, *command.prefabExternalComparison);
+                return document.KeepExternalDraft(fence, *request.externalComparison);
             case SaveAs:
-                if (!command.prefabSaveDestination)
+                if (!request.saveDestination)
                     return Result<void>::Failure(MakeError(SourceDocumentErrors::Invalid));
-                return SavePrefabAs(document.Snapshot(), *command.prefabSaveDestination);
+                return SavePrefabAs(document.Snapshot(), *request.saveDestination);
             case Reload:
             case DiscardAndReload: {
                 const auto current = document.Snapshot().externalComparison;
-                if (command.prefabExternalComparison && command.prefabExternalComparison != current)
+                if (request.externalComparison && request.externalComparison != current)
                     return Result<void>::Failure(MakeError(SourceDocumentErrors::Stale));
-                return document.Reload(fence, command.prefabAction == DiscardAndReload,
+                return document.Reload(fence, request.action == DiscardAndReload,
                                        current ? std::optional{current->observed} : std::nullopt);
             }
             case DiscardAndClose:
@@ -331,11 +358,11 @@ namespace Horo::Editor {
             case DiscardRecovery:
                 if (!m_mutations || !m_durableFiles)
                     return Result<void>::Failure(MakeError(Assets::AssetSourceErrors::Authority));
-                if (!command.prefabRecovery)
+                if (!request.recovery)
                     return Result<void>::Failure(MakeError(SourceDocumentErrors::Stale));
-                return command.prefabAction == Recover
-                           ? document.Recover(fence, *command.prefabRecovery, *m_mutations, *m_durableFiles)
-                           : document.DiscardRecoveryCandidate(fence, *command.prefabRecovery, *m_mutations, *m_durableFiles);
+                return request.action == Recover
+                           ? document.Recover(fence, *request.recovery, *m_mutations, *m_durableFiles)
+                           : document.DiscardRecoveryCandidate(fence, *request.recovery, *m_mutations, *m_durableFiles);
         }
         return Result<void>::Failure(MakeError(SourceDocumentErrors::Invalid));
     }
@@ -395,26 +422,26 @@ namespace Horo::Editor {
         if (owner == m_prefabDocuments.end() || !(*owner)->ObserveExternal(*finished.request, *finished.comparison))
             return true;
         const auto snapshot = (*owner)->Snapshot();
-        const auto published = std::ranges::find_if(m_viewModel.prefabDocuments, [instance](const auto &entry) {
+        const auto published = std::ranges::find_if(m_viewModel->prefabDocuments, [instance](const auto &entry) {
             return entry.identity.instance == instance;
         });
-        if (published != m_viewModel.prefabDocuments.end())
+        if (published != m_viewModel->prefabDocuments.end())
             *published = snapshot;
-        if (snapshot.externalConflict && m_prefabSources) {
+        if (snapshot.externalConflict && m_prefabHierarchy->sources) {
             const auto asset = snapshot.source->Data().assetId;
-            const auto sources = m_prefabSources->resolver.Sources();
+            const auto sources = m_prefabHierarchy->sources->resolver.Sources();
             if (std::ranges::any_of(sources, [asset](const auto &entry) {
                 return entry.document.Data().assetId == asset;
             })) {
-                m_prefabSources.reset();
-                m_viewModel.prefabHierarchyUnavailable = true;
-                m_viewModel.prefabHierarchyError = MakeError(Prefab::PrefabErrors::ResolutionStale);
+                m_prefabHierarchy->sources.reset();
+                m_viewModel->prefabHierarchyUnavailable = true;
+                m_viewModel->prefabHierarchyError = MakeError(Prefab::PrefabErrors::ResolutionStale);
             }
         }
         if (m_activePrefabDocument == instance) {
             m_prefabStagePending = !snapshot.externalConflict && (*owner)->HasStage();
             m_prefabStageExtractedRevision = 0;
-            m_prefabViewportScene = {};
+            m_viewportPublication->prefabScene = {};
             AdvanceViewportSceneRevision();
             if (!snapshot.externalConflict)
                 m_prefabStageAttemptRevision = 0;
@@ -484,18 +511,18 @@ namespace Horo::Editor {
                 return entry->HasPresentation() && entry->Instance().Value() == instance;
             });
             if (owner != m_prefabDocuments.end() && (*owner)->AcknowledgeRecovery(*checkpoint)) {
-                const auto entry = std::ranges::find_if(m_viewModel.prefabDocuments, [instance](const auto &item) {
+                const auto entry = std::ranges::find_if(m_viewModel->prefabDocuments, [instance](const auto &item) {
                     return item.identity.instance.Value() == instance;
                 });
-                if (entry != m_viewModel.prefabDocuments.end())
+                if (entry != m_viewModel->prefabDocuments.end())
                     entry->recoveryRevision = (*owner)->Snapshot().recoveryRevision;
                 if (m_activePrefabDocument == (*owner)->Instance()) {
-                    m_viewModel.prefabRecovery = std::move(*finished.persisted);
-                    m_viewModel.prefabRecoveryAvailable = m_viewModel.prefabRecovery != nullptr;
+                    m_viewModel->prefabRecovery = std::move(*finished.persisted);
+                    m_viewModel->prefabRecoveryAvailable = m_viewModel->prefabRecovery != nullptr;
                 }
             }
         } else if (snapshot->state != JobState::Cancelled && snapshot->terminalResult->error) {
-            m_viewModel.prefabDocumentError = snapshot->terminalResult->error;
+            m_viewModel->prefabDocumentError = snapshot->terminalResult->error;
         }
         return true;
     }
@@ -515,7 +542,7 @@ namespace Horo::Editor {
     void EditorWorkspaceController::SchedulePrefabRecovery(PrefabDocumentSession &document) {
         auto captured = document.CaptureRecovery();
         if (captured.HasError()) {
-            m_viewModel.prefabDocumentError = captured.ErrorValue();
+            m_viewModel->prefabDocumentError = captured.ErrorValue();
             return;
         }
         if (!captured.Value())
@@ -534,7 +561,7 @@ namespace Horo::Editor {
             return Result<void>::Success();
         });
         if (submitted.HasError()) {
-            m_viewModel.prefabDocumentError = submitted.ErrorValue();
+            m_viewModel->prefabDocumentError = submitted.ErrorValue();
             return;
         }
         m_prefabRecoveryWork.emplace(PrefabRecoveryWork{std::move(submitted).Value(), std::move(checkpoint), std::move(persisted)});
@@ -566,7 +593,7 @@ namespace Horo::Editor {
     /** @copydoc EditorWorkspaceController::FlushPrefabAutosave */
     void EditorWorkspaceController::FlushPrefabAutosave() {
         if (auto drained = DrainPrefabRecovery(); drained.HasError()) {
-            m_viewModel.prefabDocumentError = drained.ErrorValue();
+            m_viewModel->prefabDocumentError = drained.ErrorValue();
             return;
         }
         m_prefabRecoveryQueue.clear();
@@ -575,9 +602,9 @@ namespace Horo::Editor {
             return;
         for (const auto &entry : m_prefabDocuments) {
             if (auto result = entry->Autosave(*m_mutations, *m_durableFiles); result.HasError())
-                m_viewModel.prefabDocumentError = result.ErrorValue();
+                m_viewModel->prefabDocumentError = result.ErrorValue();
             const auto snapshot = entry->Snapshot();
-            for (auto &published : m_viewModel.prefabDocuments)
+            for (auto &published : m_viewModel->prefabDocuments)
                 if (published.identity.instance == snapshot.identity.instance)
                     published.recoveryRevision = snapshot.recoveryRevision;
             if (snapshot.identity.instance == m_activePrefabDocument)
@@ -627,8 +654,8 @@ namespace Horo::Editor {
         }
         ReconcilePrefabApplyHistory();
         m_activePrefabDocument.reset();
-        m_prefabViewportScene = {};
-        m_viewModel.prefabDocuments.clear();
+        m_viewportPublication->prefabScene = {};
+        m_viewModel->prefabDocuments.clear();
         AdvanceViewportSceneRevision();
         return Result<void>::Success();
     }

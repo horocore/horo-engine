@@ -1,4 +1,6 @@
 #include "Horo/Editor/PCGPreviewSession.h"
+#include "Horo/Editor/PCGPreviewOverlay.h"
+#include "Horo/Foundation/JobSystem.h"
 #include "PCGDocumentTestSupport.h"
 
 #include <atomic>

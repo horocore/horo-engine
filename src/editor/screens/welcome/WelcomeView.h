@@ -2,7 +2,7 @@
 
 #include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/Localization/LocalizedGui.h"
-#include "Horo/Editor/WelcomeController.h"
+#include "Horo/Editor/WelcomeViewModel.h"
 
 #include <array>
 #include <filesystem>

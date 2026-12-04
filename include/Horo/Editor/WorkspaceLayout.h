@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Horo/Editor/EditorSurfaceIdentity.h"
+#include "Horo/Editor/WorkspacePanelId.h"
 
 #include <cstdint>
 #include <memory>
@@ -13,7 +14,6 @@
 
 namespace Horo::Editor {
     using LayoutNodeId = std::string;
-    using PanelId = std::string;
     using TabId = std::string;
 
     enum class WorkspaceSplitAxis : std::uint8_t {

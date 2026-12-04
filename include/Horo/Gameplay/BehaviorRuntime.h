@@ -6,13 +6,21 @@
  */
 
 #include "Horo/Gameplay/BehaviorRegistry.h"
-#include "Horo/Runtime/Scene/RuntimeScene.h"
+#include "Horo/Gameplay/BehaviorRuntimeServiceBindings.h"
+#include "Horo/Math/SceneMath.h"
+#include "Horo/Runtime/Scene/SceneStructuralParticipant.h"
 
 #include <array>
 #include <cstddef>
 #include <memory>
 #include <optional>
 #include <vector>
+
+namespace Horo::Runtime {
+    class RuntimeSceneService;
+    class SceneCommandBuffer;
+    class SceneStructuralReceipt;
+}
 
 namespace Horo::Gameplay {
     /** @brief One transform command accepted from an enabled Gameplay callback. */
@@ -31,12 +39,6 @@ namespace Horo::Gameplay {
         bool truncated{};
     };
     enum class BehaviorRestoreServices : std::uint32_t;
-
-    /** @brief Host-issued animation access for an exact frozen behavior type. */
-    struct BehaviorAnimationGrant final {
-        BehaviorTypeId type;
-        std::shared_ptr<const GameplayAnimationContext> context;
-    };
 
     /** @brief Runtime-only state captured for one stable behavior attachment. */
     struct BehaviorInstanceReloadState {
@@ -57,25 +59,6 @@ namespace Horo::Gameplay {
     struct BehaviorRuntimeLimits {
         std::size_t maximumInstances{16'384};
         std::size_t maximumQueuedEvents{4'096};
-    };
-
-    /**
-     * @brief Inert host-supplied service scopes for one BehaviorRuntime activation.
-     * @details Copying these holders grants no new authority and selects no service/backend.
-     * Create validates their exact Scene bindings and derives independent Character/UI children.
-     * An absent holder preserves the corresponding unavailable context; prefab scope remains
-     * explicit and is accepted only by the RuntimeSceneService factory.
-     */
-    struct BehaviorRuntimeServiceBindings final {
-        std::shared_ptr<const GameplayPhysicsContext> physics;         /**< Explicit module/world Physics admission. */
-        std::shared_ptr<const GameplayNavigationContext> navigation;   /**< Exact module/Scene Navigation scope. */
-        std::shared_ptr<const GameplayCharacterContext> character;     /**< Character scope dependent on the admitted Physics scope. */
-        std::shared_ptr<const Runtime::Ui::RuntimeUiClient> runtimeUi; /**< Exact host UI grant, independently derived by the runner. */
-        std::shared_ptr<const GameplayVfxContext> vfx;                 /**< Explicit module/Scene presentation grant. */
-        std::string vfxModuleId; /**< Trusted composition principal; never inferred from an effect tag or behavior type. */
-        std::shared_ptr<const GameplayAnimationContext> animation; /**< Exact current module and Scene animation grant. */
-        std::vector<BehaviorAnimationGrant> animationBehaviors;    /**< Explicit exact-type Scene grants. */
-        std::optional<CancellationSource> animationLifetime;       /**< Runtime-owned retirement for exact-type grants. */
     };
 
     /** @brief Owns every behavior instance attached to one active runtime scene. */

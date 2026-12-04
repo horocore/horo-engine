@@ -1,7 +1,12 @@
 #include "Horo/Editor/GuiScreen.h"
+#include "Horo/Editor/DocumentRecoveryService.h"
+#include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/Foundation/JobSystem.h"
 #include "PrefabWorkspaceTestSupport.h"
 #include "editor/screens/workspace/EditorWorkspaceView.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/prefab/assets/PrefabCreation.h"
 #include "editor_ui/HeadlessEditorGuiFixture.h"
 
 #include <cstddef>
@@ -66,11 +71,7 @@ namespace Horo::Editor {
             Intent(owner.ViewModel(), owner.ViewModel().prefabHierarchy->entries.front().target, PrefabHierarchyAction::OpenSource));
         REQUIRE(owner.ViewModel().prefabDocuments.size() == 1);
         const auto initial = owner.ViewModel().prefabDocuments.front();
-        EditorWorkspaceViewCommandData edit;
-        edit.command = EditorWorkspaceViewCommand::PrefabDocument;
-        edit.prefabFence = initial.fence;
-        edit.prefabEdit = RenamePrefabObject{{0}, "Source edit"};
-        owner.ProcessCommand(edit);
+        owner.ProcessCommand(MakePrefabDocumentCommand({.fence = initial.fence, .edit = RenamePrefabObject{{0}, "Source edit"}}));
         REQUIRE(owner.ViewModel().prefabDocuments.front().dirty);
         CHECK(owner.ViewModel().prefabDocuments.front().stageActive);
         CHECK(owner.ViewModel().documentRevision == scene);
@@ -141,12 +142,11 @@ namespace Horo::Editor {
         const auto conflict = owner.ViewModel().prefabDocuments.front();
         REQUIRE(conflict.externalConflict);
         REQUIRE(conflict.externalComparison);
-        REQUIRE(conflict.externalComparison->members.size() == 1);
-        CHECK(conflict.externalComparison->members.front().diskName == "Other editor");
-        owner.ProcessCommand({.command = EditorWorkspaceViewCommand::PrefabDocument,
-                              .prefabFence = conflict.fence,
-                              .prefabExternalComparison = conflict.externalComparison,
-                              .prefabAction = PrefabDocumentAction::KeepExternalDraft});
+        REQUIRE(conflict.externalComparison->differences.members.size() == 1);
+        CHECK(conflict.externalComparison->differences.members.front().diskName == "Other editor");
+        owner.ProcessCommand(MakePrefabDocumentCommand({.fence = conflict.fence,
+                                                        .action = PrefabDocumentAction::KeepExternalDraft,
+                                                        .externalComparison = conflict.externalComparison}));
         const auto kept = owner.ViewModel().prefabDocuments.front();
         CHECK(kept.keepExternalDraft);
         CHECK(kept.source == draft.source);
@@ -173,10 +173,8 @@ namespace Horo::Editor {
                                                        Prefab::PrefabHardLimits::SourceDocumentBytes);
         REQUIRE(before.HasValue());
         const auto destination = workspace.project.source.parent_path() / "copy.prefab";
-        owner.ProcessCommand({.command = EditorWorkspaceViewCommand::PrefabDocument,
-                              .prefabFence = conflict.fence,
-                              .prefabSaveDestination = destination,
-                              .prefabAction = PrefabDocumentAction::SaveAs});
+        owner.ProcessCommand(MakePrefabDocumentCommand(
+            {.fence = conflict.fence, .action = PrefabDocumentAction::SaveAs, .saveDestination = destination}));
         REQUIRE(owner.ViewModel().prefabCreationOutcome);
         REQUIRE(owner.ViewModel().prefabCreationOutcome->committed);
         REQUIRE(owner.ViewModel().prefabDocuments.size() == 2);
@@ -190,15 +188,15 @@ namespace Horo::Editor {
         CHECK(original.Value().identity == before.Value().identity);
 
         // The fork owns the active tab. The still-dirty original must continue receiving disk observations.
-        CHECK(owner.ViewModel().workspacePanelHost.ActiveDocument() == owner.ViewModel().prefabDocuments.back().identity.instance);
+        CHECK(owner.ViewModel().ActiveDocument() == owner.ViewModel().prefabDocuments.back().identity.instance);
         workspace.project.WriteSource("A second external revision");
         owner.UpdateExternalSceneWatch(1.0F);
         jobs.Shutdown(ShutdownPolicy::Drain);
         owner.UpdateExternalSceneWatch(0.0F);
         const auto inactive = owner.ViewModel().prefabDocuments.front();
         REQUIRE(inactive.externalComparison);
-        REQUIRE(inactive.externalComparison->members.size() == 1);
-        CHECK(inactive.externalComparison->members.front().diskName == "A second external revision");
+        REQUIRE(inactive.externalComparison->differences.members.size() == 1);
+        CHECK(inactive.externalComparison->differences.members.front().diskName == "A second external revision");
         CHECK(owner.ViewModel().prefabHierarchyUnavailable);
         CHECK_FALSE(owner.ViewModel().prefabDocuments.back().externalConflict);
     }
@@ -218,27 +216,20 @@ namespace Horo::Editor {
         const auto initial = owner.ViewModel().prefabDocuments.front();
         CHECK(initial.identity.key.kind == DocumentKind::Prefab);
         CHECK_FALSE(workspace.navigated.has_value());
-        EditorWorkspaceViewCommandData edit;
-        edit.command = EditorWorkspaceViewCommand::PrefabDocument;
-        edit.prefabFence = initial.fence;
-        edit.prefabEdit = RenamePrefabObject{{0}, "Browser source edit"};
-        owner.ProcessCommand(edit);
+        owner.ProcessCommand(
+            MakePrefabDocumentCommand({.fence = initial.fence, .edit = RenamePrefabObject{{0}, "Browser source edit"}}));
         REQUIRE(owner.ViewModel().prefabDocuments.front().dirty);
         owner.ProcessCommand(open);
         REQUIRE(owner.ViewModel().prefabDocuments.size() == 1);
         CHECK(owner.ViewModel().prefabDocuments.front().identity.instance == initial.identity.instance);
         CHECK(owner.ViewModel().prefabDocuments.front().dirty);
-        EditorWorkspaceViewCommandData save;
-        save.command = EditorWorkspaceViewCommand::PrefabDocument;
-        save.prefabFence = owner.ViewModel().prefabDocuments.front().fence;
-        save.prefabAction = PrefabDocumentAction::Save;
-        owner.ProcessCommand(save);
+        owner.ProcessCommand(MakePrefabDocumentCommand({.fence = owner.ViewModel().prefabDocuments.front().fence}));
         CHECK_FALSE(owner.ViewModel().prefabDocuments.front().dirty);
         CHECK(owner.ViewModel().prefabDocuments.front().source->Data().objects.front().name == "Browser source edit");
         owner.ProcessCommand(
             {.command = EditorWorkspaceViewCommand::CloseWorkspaceDocument, .documentInstance = initial.identity.instance});
         REQUIRE(owner.ViewModel().prefabDocuments.empty());
-        CHECK_FALSE(owner.ViewModel().workspacePanelHost.ActiveDocument().has_value());
+        CHECK_FALSE(owner.ViewModel().ActiveDocument().has_value());
         owner.ProcessCommand(open);
         REQUIRE(owner.ViewModel().prefabDocuments.size() == 1);
         CHECK(owner.ViewModel().prefabDocuments.front().identity.instance != initial.identity.instance);
@@ -257,9 +248,7 @@ namespace Horo::Editor {
             Intent(owner.ViewModel(), owner.ViewModel().prefabHierarchy->entries.front().target, PrefabHierarchyAction::OpenSource));
         REQUIRE(owner.ViewModel().prefabDocuments.size() == 1);
         const auto initial = owner.ViewModel().prefabDocuments.front();
-        owner.ProcessCommand({.command = EditorWorkspaceViewCommand::PrefabDocument,
-                              .prefabFence = initial.fence,
-                              .prefabEdit = RenamePrefabObject{{0}, "Retained source"}});
+        owner.ProcessCommand(MakePrefabDocumentCommand({.fence = initial.fence, .edit = RenamePrefabObject{{0}, "Retained source"}}));
         REQUIRE(owner.ViewModel().prefabDocuments.front().dirty);
         owner.ProcessCommand(
             Intent(owner.ViewModel(), owner.ViewModel().prefabHierarchy->entries.front().target, PrefabHierarchyAction::DeleteInstance));
@@ -358,9 +347,7 @@ namespace Horo::Editor {
         const auto original = model.prefabDocuments.front();
         owner.ProcessCommand({.command = EditorWorkspaceViewCommand::PrefabDocument});
         workspace.Rename("Local source");
-        owner.ProcessCommand({.command = EditorWorkspaceViewCommand::PrefabDocument,
-                              .prefabFence = original.fence,
-                              .prefabAction = PrefabDocumentAction::Undo});
+        owner.ProcessCommand(MakePrefabDocumentCommand({.fence = original.fence, .action = PrefabDocumentAction::Undo}));
         CHECK(model.prefabDocumentError.has_value());
         CHECK(model.prefabDocuments.front().dirty);
         workspace.project.WriteSource("External source");

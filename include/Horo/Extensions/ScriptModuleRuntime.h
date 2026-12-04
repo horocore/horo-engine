@@ -1,10 +1,14 @@
 #pragma once
 /** @file ScriptModuleRuntime.h @brief Two-language module programs over the existing script capability/invocation authorities. */
 #include "Horo/Extensions/ScriptRuntimeBackendBinding.h"
-#include "Horo/Foundation/JobSystem.h"
+#include "Horo/Foundation/CancellationToken.h"
 
 #include <chrono>
 #include <optional>
+
+namespace Horo {
+    class JobSystem;
+}
 
 namespace Horo::Extensions {
     enum class ScriptModuleRuntimeKind : std::uint8_t {

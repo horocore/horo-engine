@@ -1,7 +1,11 @@
 #pragma once
 
-#include "Horo/Application/GameplayBuildService.h"
+#include "Horo/Application/GameplayBuildRequest.h"
 #include "Horo/Packages/GameplaySourceLibrary.h"
+
+namespace Horo {
+    class DurableFileSystem;
+}
 
 namespace Horo::Application::Detail {
     /** @brief Borrows a request's immutable selection owner, or an empty span when imports are omitted. */

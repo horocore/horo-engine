@@ -3,11 +3,12 @@
 /** @file SourceEditorSession.h
  * @brief Explicit owner-session fence for source presentation caches and never-reused view identities.
  */
-#include "Horo/Editor/WorkspacePanelHost.h"
+#include "Horo/Editor/WorkspaceDocumentTab.h"
 #include "SourceEditorTools.h"
 #include "SourceSyntaxCache.h"
 
 #include <map>
+#include <span>
 
 namespace Horo::Editor {
     namespace Language {

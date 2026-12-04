@@ -1,4 +1,5 @@
 #include "Horo/Runtime/Ui/UiErrors.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "UiStyleWorkspaceInternal.h"
 
 #include <algorithm>

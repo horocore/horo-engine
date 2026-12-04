@@ -1,4 +1,5 @@
-#include "terrain/viewport/TerrainViewportPicking.h"
+#include "editor/screens/workspace/terrain/viewport/TerrainViewportPicking.h"
+#include "editor/screens/workspace/terrain/viewport/TerrainViewportProjection.h"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -27,6 +28,10 @@ namespace Horo::Editor {
         CHECK(restore.Value()->heightMeters == Catch::Approx(1));
         CHECK(restore.Value()->distance == Catch::Approx(4));
         CHECK(source.holes == std::vector<std::uint8_t>{0, 0, 0, 1});
+        CHECK_FALSE(SampleTerrainPreview(source, .5, .5));
+        const auto preview = SampleTerrainPreview(source, .5, .5, TerrainSurfacePickMode::UnderlyingHeightfield);
+        REQUIRE(preview);
+        CHECK(preview->y == Catch::Approx(restore.Value()->heightMeters));
     }
 
     TEST_CASE("Underlying heightfield query preserves typed cancellation and malformed-input admission", "[terrain][restoration]") {

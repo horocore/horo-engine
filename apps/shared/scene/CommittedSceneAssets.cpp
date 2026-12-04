@@ -1,5 +1,6 @@
 #include "CommittedSceneAssets.h"
 
+#include "Horo/Assets/AssetRegistrySnapshot.h"
 #include "Horo/Assets/NavMeshAssetType.h"
 
 #include <algorithm>

@@ -1,0 +1,21 @@
+add_library(HoroEditorWorldCompositionPresentationInternal STATIC
+    editor/screens/workspace/panels/world_composition/WorldCompositionView.cpp)
+target_compile_features(HoroEditorWorldCompositionPresentationInternal PUBLIC cxx_std_20)
+target_link_libraries(HoroEditorWorldCompositionPresentationInternal
+    PUBLIC HoroEngine::EditorWorldDocumentTypes HoroEngine::EditorUiTable HoroEngine::EditorLocalization HoroEngine::Foundation
+    PRIVATE HoroEditorGuiContext HoroEditorWorldLayerPresentationInternal HoroEngine::EditorDesignSystem)
+
+set(_horo_world_composition_header editor/screens/workspace/panels/world_composition/WorldCompositionView.h)
+set(_horo_world_composition_headers "${CMAKE_CURRENT_BINARY_DIR}/internal/editor-world-composition")
+horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/${_horo_world_composition_header}"
+    "${_horo_world_composition_headers}/${_horo_world_composition_header}")
+target_include_directories(HoroEditorWorldCompositionPresentationInternal INTERFACE
+    "$<BUILD_INTERFACE:${_horo_world_composition_headers}>")
+
+include(HoroDependencyDirection)
+horo_verify_isolated_links(HoroEditorWorldCompositionPresentationInternal
+    HoroEditorWorldDocumentTypes HoroWorldPartitionModel HoroAssetIdentity HoroEditorWorldLayerPresentationInternal
+    HoroEditorUiTable HoroEditorLocalization HoroFoundation HoroEditorGuiContext HoroEditorModalHost HoroEditorDataBus
+    HoroEditorServiceErrorsInternal HoroInput HoroInputPresentation HoroEditorDesignSystem HoroEditorGuiLiveApi
+    HoroEditorControlMetadataInternal HoroEditorUiLayout HoroEditorTheme HoroEditorIcons HoroUiAccessibilityTypes
+    HoroFoundationJsonInternal HoroThirdPartyImGui nlohmann_json)

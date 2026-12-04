@@ -1,4 +1,5 @@
 #include "Horo/Gameplay/BehaviorRuntime.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>

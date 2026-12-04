@@ -6,6 +6,7 @@
  */
 
 #include "Horo/Audio/AudioDeviceDiscovery.h"
+#include "Horo/Audio/AudioIdentity.h"
 
 #include <cstdint>
 #include <optional>
@@ -27,14 +28,6 @@ namespace Horo::Audio {
     struct AudioTimingFrames final {
         std::uint32_t frames{};
         std::uint32_t sampleRate{};
-    };
-
-    /** @brief Complete ADR-062 callback identity; runtime generation is carried by device.owner. */
-    struct AudioDeviceEpoch final {
-        AudioDeviceId device;
-        std::uint64_t formatRevision{};
-        std::uint64_t callbackEpoch{};
-        bool operator==(const AudioDeviceEpoch &) const noexcept = default;
     };
 
     /** @brief Nanoseconds in one explicitly named monotonic clock domain, never wall time. */

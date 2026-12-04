@@ -1,0 +1,216 @@
+#include "Horo/Editor/EditorDataBus.h"
+#include "Horo/Editor/EditorGuiContext.h"
+#include "Horo/Editor/EditorSettingsService.h"
+#include "Horo/Editor/Localization/ILocalizationService.h"
+#include "Horo/Foundation/DataBus.h"
+#include "Horo/Gameplay/BehaviorDescriptor.h"
+#include "NavigationDefinitionTestSupport.h"
+#include "editor/core/project_model/SceneObjectPresentation.h"
+#include "editor/screens/workspace/panels/inspector/component_fields/InspectorBehaviorCard.h"
+#include "editor/screens/workspace/panels/inspector/component_fields/InspectorComponentWidgets.h"
+#include "editor/screens/workspace/panels/inspector/navigation/NavigationInspectorView.h"
+#include "editor_ui/HeadlessImGuiFixture.h"
+
+#include <array>
+#include <catch2/catch_test_macros.hpp>
+#include <imgui_internal.h>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <unordered_map>
+#include <utility>
+
+namespace {
+    using namespace Horo;
+    using namespace Horo::Editor;
+    namespace Widgets = InspectorComponentWidgets;
+    namespace NavTest = Horo::Tests::NavigationSettingsSupport;
+
+    class Localization final : public ILocalizationService {
+    public:
+        const std::string &Get(std::string_view, std::string_view key) const override {
+            return messages_.try_emplace(std::string(key), key).first->second;
+        }
+
+    private:
+        mutable std::unordered_map<std::string, std::string> messages_;
+    };
+
+    /** @brief Uses the same ImGui actions and fonts as the workspace without constructing a panel or command envelope. */
+    struct Frame {
+        Editor::Tests::HeadlessEditorGuiFixture frame{{640.0F, 2200.0F}};
+        EngineDataBus engine;
+        EditorDataBus events;
+        Localization localization;
+        EditorSettingsSnapshot settings;
+        ThemeContext theme{.fonts = frame.Fonts()};
+        EditorGuiContext context{.engineEvents = engine,
+                                 .editorEvents = events,
+                                 .localization = localization,
+                                 .theme = theme,
+                                 .settings = settings};
+
+        void Draw(const auto &draw) const {
+            frame.BeginFrame();
+            ImGui::SetNextWindowPos({0, 0});
+            ImGui::SetNextWindowSize({240, 2180});
+            ImGui::Begin("InspectorPresentation", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
+            draw(context);
+            ImGui::End();
+            frame.EndFrame();
+            REQUIRE(ImGui::GetDrawData());
+            CHECK(ImGui::GetDrawData()->TotalVtxCount > 0);
+        }
+
+        /** @brief Activates a shared action by its live ID without depending on its geometry. */
+        void Activate(const char *id) const {
+            auto *const window = ImGui::FindWindowByName("InspectorPresentation");
+            REQUIRE(window);
+            ImGui::ActivateItemByID(window->GetID(id));
+        }
+    };
+}  // namespace
+
+TEST_CASE("Built-in Inspector component cards preserve borrowed drafts on passive frames", "[editor][inspector][presentation]") {
+    Frame frame;
+    auto camera = std::optional{Runtime::CameraComponent{.nearPlane = 0.25F, .enabled = false}};
+    auto light = std::optional{Runtime::LightComponent{.kind = Runtime::LightKind::Spot, .intensity = 4.0F}};
+    auto volume = std::optional{Runtime::TriggerVolumeComponent{}};
+    auto source = std::optional{Runtime::AudioSourceComponent{}};
+    auto listener = std::optional{Runtime::AudioListenerComponent{.priority = 7, .enabled = false}};
+    auto character = std::optional{Runtime::CharacterControllerComponent{}};
+    InspectorCharacterBindings bindings;
+    bindings.text.front() = "uncommitted";
+    std::string soundIdentity{"uncommitted"};
+    const auto cameraBefore = camera;
+    const auto lightBefore = light;
+    const auto volumeBefore = volume;
+    const auto sourceBefore = source;
+    const auto listenerBefore = listener;
+    const auto characterBefore = character;
+
+    for (int pass = 0; pass < 2; ++pass) {
+        frame.Draw([&](const EditorGuiContext &context) {
+            CHECK_FALSE(Widgets::DrawCamera(camera, context).committed);
+            CHECK_FALSE(Widgets::DrawLight(light, context).changed);
+            CHECK_FALSE(Widgets::DrawTriggerVolume(volume, context).committed);
+            CHECK_FALSE(Widgets::DrawAudioSource(source, soundIdentity, context).committed);
+            CHECK_FALSE(Widgets::DrawAudioListener(listener, context).committed);
+            CHECK_FALSE(Widgets::DrawCharacter(character, bindings, context).changed);
+        });
+    }
+    CHECK(camera == cameraBefore);
+    CHECK(light == lightBefore);
+    CHECK(volume == volumeBefore);
+    CHECK(source == sourceBefore);
+    CHECK(listener == listenerBefore);
+    CHECK(character == characterBefore);
+    CHECK(soundIdentity == "uncommitted");
+    CHECK(bindings.text.front() == "uncommitted");
+}
+
+TEST_CASE("Detached Audio preview controls emit only admitted Start and Stop gestures", "[editor][audio][inspector][presentation]") {
+    Frame frame;
+    Widgets::AudioPreviewView preview{.canStop = true};
+    auto action = Widgets::AudioPreviewAction::None;
+    const auto draw = [&](const EditorGuiContext &context) {
+        action = Widgets::DrawAudioPreview(preview, context);
+    };
+    frame.Draw(draw);
+    frame.Draw(draw);
+    CHECK(action == Widgets::AudioPreviewAction::None);
+
+    frame.Activate("workspace.inspector.audio.preview");
+    frame.Draw(draw);
+    CHECK(action == Widgets::AudioPreviewAction::None);
+
+    preview.canStart = true;
+    frame.Activate("workspace.inspector.audio.preview");
+    frame.Draw(draw);
+    CHECK(action == Widgets::AudioPreviewAction::Start);
+
+    frame.Activate("workspace.inspector.audio.stop");
+    frame.Draw(draw);
+    CHECK(action == Widgets::AudioPreviewAction::Stop);
+}
+
+TEST_CASE("Detached Behavior card leaves contributed fields to their presenter", "[editor][inspector][behavior][presentation]") {
+    Frame frame;
+    const Gameplay::BehaviorComponent attached{
+        .typeId = Gameplay::BehaviorTypeId::Parse("game.fixture.behavior").Value(),
+        .fields = {{"native_field", std::string{"native value"}}, {"contributed_field", std::string{"contributed value"}}}};
+    const Gameplay::BehaviorDescriptor descriptor{.displayName = "Fixture behavior"};
+    const std::array<const char *, 2> enabledLabels{"Off", "On"};
+    const std::array<std::string, 1> contributedFields{"contributed_field"};
+    const std::array<std::string, 2> allFields{"native_field", "contributed_field"};
+
+    const auto draw = [&](const std::span<const std::string> customFields) {
+        frame.Draw([&](const EditorGuiContext &context) {
+            const auto result = InspectorPanelDetail::DrawBehaviorCard(attached, &descriptor, enabledLabels, context, customFields);
+            CHECK(result.edited == attached);
+            CHECK_FALSE(result.committed);
+            CHECK_FALSE(result.removeRequested);
+        });
+        return ImGui::GetDrawData()->TotalVtxCount;
+    };
+
+    draw({});
+    const int bothRows = draw({});
+    const int nativeRow = draw(contributedFields);
+    const int noRows = draw(allFields);
+    CHECK(bothRows > nativeRow);
+    CHECK(nativeRow > noRows);
+}
+
+TEST_CASE("Detached Navigation Apply returns exact selection and only staged values", "[editor][navigation][inspector][presentation]") {
+    Frame frame;
+    const SceneTransactionContext transaction{{NavTest::Asset(8), 3}, 15, 21, true, {}};
+    const std::array selection{SceneSource::SceneObjectId{7}};
+    const Runtime::NavigationAgentComponent original{.profile = NavTest::Id<Navigation::NavigationAgentProfileId>(1),
+                                                     .filter = NavTest::Id<Navigation::NavigationFilterId>(4),
+                                                     .radiusOverride = 0.5F};
+    const std::array objects{SceneObject{.id = selection.front(), .name = "Navigator", .components = {.navigationAgent = original}}};
+    const std::optional<PrefabHierarchyTarget> prefab;
+    const std::shared_ptr<const PrefabHierarchyProjection> publication;
+    auto definition = Navigation::NavigationDefinition::Create(NavTest::Definition());
+    REQUIRE(definition.HasValue());
+    const std::array definitions{NavigationDefinitionSnapshot{
+        .asset = NavTest::Asset(1),
+        .session = 2,
+        .revision = 4,
+        .definition = std::make_shared<const Navigation::NavigationDefinition>(std::move(definition).Value()),
+    }};
+
+    NavigationInspectorSession session;
+    NavigationInspectorView view{.selection = {transaction, 42, selection, objects, prefab, publication, definitions}, .canEdit = true};
+    std::optional<NavigationInspectorRequest> edit;
+    const auto draw = [&](const EditorGuiContext &context) {
+        edit = DrawNavigationInspectorView(session, view, context);
+    };
+    frame.Draw(draw);
+    REQUIRE(session.Drafts().size() == 1);
+    CHECK_FALSE(edit);
+    std::get<Runtime::NavigationAgentComponent>(session.Drafts().front().edit.value).radiusOverride = 0.75F;
+    frame.Draw(draw);
+
+    frame.Activate("workspace.navigation_inspector.apply");
+    frame.Draw(draw);
+    CHECK_FALSE(edit);
+    REQUIRE(session.Dirty());
+
+    view.canSubmit = true;
+    frame.Activate("workspace.navigation_inspector.apply");
+    frame.Draw(draw);
+    REQUIRE(edit);
+    CHECK(edit->context.session == transaction.session);
+    CHECK(edit->context.revision == transaction.revision);
+    CHECK(edit->context.state == transaction.state);
+    CHECK(edit->selectionRevision == 42);
+    REQUIRE(edit->definitions.size() == 1);
+    CHECK(edit->definitions.front().definition == definitions.front().definition);
+    REQUIRE(edit->edits.size() == 1);
+    CHECK(edit->edits.front().object == selection.front());
+    CHECK(std::get<Runtime::NavigationAgentComponent>(edit->edits.front().value).radiusOverride == 0.75F);
+    CHECK(objects.front().components.navigationAgent == original);
+}

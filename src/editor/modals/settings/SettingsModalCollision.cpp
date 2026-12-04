@@ -1,4 +1,5 @@
 #include "SettingsModalCollisionInternal.h"
+#include "Horo/Editor/EditorUiComponents.h"
 
 #include <imgui.h>
 

@@ -5,6 +5,7 @@
 #include "Horo/Assets/CookCatalog.h"
 #include "Horo/Foundation/CancellationToken.h"
 #include "Horo/Foundation/JobSystem.h"
+#include "Horo/Foundation/OperationStore.h"
 #include "Horo/Foundation/Sha256.h"
 #include "NativeCacheFiles.h"
 #include "NativePublicationFiles.h"

@@ -1,5 +1,5 @@
 #include "Horo/PCG/PCGErrors.h"
-#include "PCGDocumentTestSupport.h"
+#include "PCGDocumentFileTestSupport.h"
 
 #include <limits>
 

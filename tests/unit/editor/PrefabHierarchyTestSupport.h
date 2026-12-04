@@ -1,6 +1,10 @@
 #pragma once
 
-#include "SceneDocumentTestSupport.h"
+#include "Horo/Editor/ProjectMutation.h"
+#include "Horo/Assets/AssetRegistry.h"
+#include "Horo/Foundation/Platform.h"
+#include "Horo/Scene/SceneSource.h"
+#include "SceneDocumentCoreTestSupport.h"
 #include "editor/screens/workspace/prefab/hierarchy/PrefabHierarchySources.h"
 
 #include <chrono>

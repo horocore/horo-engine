@@ -2,14 +2,22 @@
 
 /** @file RecentProjectInspectionService.h @brief Bounded background compatibility projection for recent projects. */
 
-#include "Horo/Editor/ProjectOpenService.h"
 #include "Horo/Editor/RecentProject.h"
+#include "Horo/Foundation/Result.h"
 
+#include <cstdint>
 #include <memory>
 #include <span>
+#include <string>
 #include <vector>
 
+namespace Horo {
+    class JobSystem;
+}
+
 namespace Horo::Editor {
+    class ProjectOpenPreflightService;
+
     /** @brief Generation-safe result for one inspected recent-project root. */
     struct RecentProjectInspectionUpdate {
         std::uint64_t generation{};

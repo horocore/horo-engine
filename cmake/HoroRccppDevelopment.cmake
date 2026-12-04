@@ -9,6 +9,7 @@ endif()
 
 include(FetchContent)
 FetchContent_Declare(horo_rccpp
+    BINARY_DIR "${CMAKE_BINARY_DIR}/_deps/horo_rccpp-build"
     GIT_REPOSITORY https://github.com/RuntimeCompiledCPlusPlus/RuntimeCompiledCPlusPlus.git
     GIT_TAG 005c05145d98b87d974c36fc885003ea88bf3932
     SOURCE_SUBDIR horo_no_upstream_project

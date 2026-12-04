@@ -1,5 +1,8 @@
 #include "TerrainDocumentHost.h"
+#include "Horo/Assets/AssetRegistry.h"
+#include "Horo/Assets/AssetSourcePublication.h"
 
+#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Editor/SourceDocumentService.h"
 #include "TerrainDocumentHostInternal.h"
 

@@ -5,101 +5,24 @@
  * @brief Asynchronous cache-aware native gameplay module build capability.
  */
 
+#include "Horo/Application/GameplayBuildContracts.h"
+#include "Horo/Application/GameplayBuildRequest.h"
 #include "Horo/Foundation/BuildOutputStore.h"
 #include "Horo/Foundation/JobSystem.h"
-#include "Horo/Foundation/OperationStore.h"
+#include "Horo/Foundation/OperationId.h"
 
-#include <chrono>
-#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <memory>
 #include <optional>
-#include <string>
 
 namespace Horo {
     class DurableFileSystem;
     class IExternalProcessRunner;
+    class OperationStore;
 }  // namespace Horo
 
-namespace Horo::Packages {
-    class GameplaySourceLibrarySet;
-}
-
 namespace Horo::Application {
-    using GameplayBuildSessionId = std::uint64_t;
-
-    /** @brief Returns the established project-local gameplay CMake build directory.
-     * @param projectRoot Root of the admitted project.
-     * @return Location shared by gameplay builds and tools that consume their compile metadata.
-     */
-    [[nodiscard]] std::filesystem::path GameplayLocalBuildDirectory(const std::filesystem::path &projectRoot);
-
-    /** @brief Observable lifecycle of one project gameplay build request. */
-    enum class GameplayBuildState : std::uint8_t {
-        Queued,
-        AcquiringLock,
-        WaitingForExternalBuild,
-        Configuring,
-        Building,
-        Validating,
-        Succeeded,
-        Failed,
-        Cancelled,
-        TimedOut,
-    };
-
-    /** @brief Per-phase bounded timeout policy. */
-    struct GameplayBuildTimeoutPolicy {
-        std::chrono::milliseconds configure{std::chrono::minutes{5}};
-        std::chrono::milliseconds build{std::chrono::minutes{15}};
-        std::chrono::milliseconds externalWait{std::chrono::minutes{20}};
-        std::chrono::milliseconds gracefulTermination{std::chrono::seconds{2}};
-    };
-
-    /** @brief Explicit host-selected CMake and SDK environment. */
-    struct GameplayBuildEnvironment {
-        std::filesystem::path gameplaySdkPackage;
-        std::string cmakeExecutable{"cmake"};
-        std::string configuration{"Debug"};
-        std::optional<std::filesystem::path> cxxCompiler;
-        std::optional<std::string> generator;
-        std::optional<std::string> generatorPlatform;
-        std::optional<std::string> generatorToolset;
-        std::optional<std::filesystem::path> toolchainFile;
-    };
-
-    /** @brief Immutable inputs for one build request. */
-    struct GameplayBuildRequest {
-        std::filesystem::path projectRoot;
-        GameplayBuildEnvironment environment;
-        GameplayBuildTimeoutPolicy timeouts;
-        std::shared_ptr<const Packages::GameplaySourceLibrarySet> sourceLibraries; /**< Optional owned immutable source selections. */
-        /** @brief Optional read-only validation for an isolated approved build and its correlated tests.
-         * @details Runs under the build lock on a worker. Capture immutable owned evidence; do not call editor owners from it.
-         */
-        std::function<Result<void>(const CancellationToken &)> validateSources;
-    };
-
-    /** @brief Owned thread-safe projection of one build session. */
-    struct GameplayBuildSnapshot {
-        GameplayBuildSessionId id{};
-        std::chrono::steady_clock::time_point startedAt{};
-        GameplayBuildState state{GameplayBuildState::Queued};
-        std::string phase;
-        std::optional<float> progress;
-        std::string activeInputHash;
-        std::string desiredInputHash;
-        std::optional<std::string> pendingInputHash;
-        std::uint64_t coalescedRequestCount{};
-        bool newerInputsPending{false};
-        bool cancellationRequested{false};
-        std::string externalLockOwner;
-        std::optional<std::chrono::steady_clock::time_point> timeoutDeadline;
-        std::optional<OperationId> operationId;
-        std::optional<Error> error;
-    };
-
     /** @brief Project-scoped asynchronous native gameplay build authority. */
     class GameplayBuildService final {
     public:

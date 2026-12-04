@@ -6,23 +6,6 @@
 #include <algorithm>
 
 namespace Horo::Gameplay {
-    /** @copydoc ComponentTypeId::Parse */
-    Result<ComponentTypeId> ComponentTypeId::Parse(const std::string_view value) {
-        if (!Detail::IsNamespacedGameplayId(value, MaximumComponentTypeIdBytes))
-            return Result<ComponentTypeId>::Failure(MakeError(GameplayErrors::InvalidComponentTypeId));
-        return Result<ComponentTypeId>::Success(ComponentTypeId{std::string{value}});
-    }
-
-    /** @copydoc ComponentTypeId::Value */
-    const std::string &ComponentTypeId::Value() const noexcept {
-        return value_;
-    }
-
-    /** @copydoc ComponentTypeId::IsValid */
-    bool ComponentTypeId::IsValid() const noexcept {
-        return !value_.empty();
-    }
-
     /** @copydoc ComponentPropertyId::Parse */
     Result<ComponentPropertyId> ComponentPropertyId::Parse(const std::string_view value) {
         if (!Detail::IsLowercaseIdentifier(value, MaximumComponentPropertyIdBytes))

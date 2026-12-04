@@ -1,8 +1,10 @@
 #include "editor/screens/workspace/prefab/document/PrefabDocumentSession.h"
+#include "Horo/Assets/AssetSourcePublication.h"
 
 #include "Horo/Editor/SourceDocumentService.h"
-#include "Horo/Editor/WorkspacePanelHost.h"
+#include "Horo/Editor/WorkspaceDocumentErrors.h"
 #include "Horo/Prefab/PrefabErrors.h"
+#include "Horo/Runtime/Scene/RuntimeSceneView.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -404,16 +406,6 @@ namespace Horo::Editor {
         if (expectedDisk && capture.Value().identity != *expectedDisk)
             return Result<void>::Failure(MakeError(Assets::AssetSourceErrors::Conflict));
         return Replace(capture.Value());
-    }
-
-    /** @copydoc PrefabDocumentSession::ReleaseStage */
-    void PrefabDocumentSession::ReleaseStage() noexcept {
-        preview_.cancellation.RequestCancellation();
-        if (preview_.host)
-            preview_.host->Shutdown();
-        preview_.host.reset();
-        preview_.scene.reset();
-        preview_.published = false;
     }
 
     /** @copydoc PrefabDocumentSession::~PrefabDocumentSession */

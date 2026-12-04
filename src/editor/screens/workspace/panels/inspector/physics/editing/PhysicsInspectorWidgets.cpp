@@ -1,4 +1,8 @@
 #include "editor/screens/workspace/panels/inspector/physics/editing/PhysicsInspectorWidgets.h"
+#include "Horo/Editor/EditorUiComponents.h"
+#include "Horo/Editor/EditorUiLayout.h"
+#include "Horo/Editor/Localization/ILocalizationService.h"
+#include "editor/screens/workspace/panels/inspector/component_fields/InspectorAction.h"
 
 #include <algorithm>
 #include <charconv>
@@ -171,15 +175,6 @@ namespace Horo::Editor::PhysicsInspectorWidgets {
 
     /** @copydoc Action */
     bool Action(const EditorGuiContext &context, const char *key, const bool enabled, const bool primary) {
-        const char *label = Label(context, key);
-        const float available = ImGui::GetContentRegionAvail().x;
-        const bool clicked = Ui::Button({.label = label,
-                                         .variant = primary ? Ui::ButtonVariant::Primary : Ui::ButtonVariant::Secondary,
-                                         .enabled = enabled,
-                                         .font = context.theme.fonts.sans,
-                                         .style = {.width = Ui::StyleWidth::FillAvailable}});
-        if (ImGui::CalcTextSize(label).x > available && (ImGui::IsItemHovered() || ImGui::IsItemFocused()))
-            Ui::ShowTooltip(label, &context.theme.fonts);
-        return clicked;
+        return InspectorFields::DrawAction(Label(context, key), context.theme.fonts, enabled, primary);
     }
 }  // namespace Horo::Editor::PhysicsInspectorWidgets

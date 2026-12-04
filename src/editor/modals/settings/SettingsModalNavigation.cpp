@@ -1,4 +1,5 @@
 #include "../extension_pages/EditorPageView.h"
+#include "Horo/Editor/EditorMicrophoneControls.h"
 #include "Horo/Editor/EditorSettingsStore.h"
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Editor/EditorUiComponents.h"
@@ -7,7 +8,7 @@
 #include "Horo/Extensions/ExtensionInventory.h"
 #include "Horo/Extensions/ExtensionMarketplace.h"
 #include "Horo/Foundation/Logging/Logger.h"
-#include "Horo/Network/NetworkProjectSettings.h"
+#include "Horo/Network/NetworkPreviewPreferences.h"
 #include "SettingsModalInternal.h"
 #include "editor/input/EditorInputActions.h"
 

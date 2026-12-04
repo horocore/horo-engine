@@ -6,7 +6,8 @@
  */
 
 #include "Horo/Navigation/NavigationAgentRegistry.h"
-#include "Horo/Runtime/Scene/RuntimeScene.h"
+#include "Horo/Runtime/Scene/SceneActivationParticipant.h"
+#include "Horo/Runtime/Scene/SceneStructuralParticipant.h"
 
 #include <functional>
 #include <memory>

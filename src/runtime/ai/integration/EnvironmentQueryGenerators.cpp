@@ -1,9 +1,10 @@
 #include "Horo/AI/EnvironmentQueryGenerators.h"
 
+#include <BuiltinQuerySourceProperties.h>
+#include "BuiltinQueryDescriptorIds.h"
 #include "Horo/AI/AIErrors.h"
 #include "Horo/AI/EnvironmentQueryExecution.h"
 #include "Horo/AI/EnvironmentQueryGameplay.h"
-#include "Horo/AI/EnvironmentQueryPerception.h"
 
 #include <algorithm>
 #include <array>
@@ -16,41 +17,8 @@
 
 namespace Horo::AI {
     namespace {
+        using namespace Detail::PointQuery;
         using Generation = Result<QueryGenerationResult>;
-
-        // Stable native contribution identities are shared by descriptor capture, initial authoring and dispatch.
-        constexpr std::uint64_t LatticeProvider = 0x484f524f00020000ULL;
-        constexpr std::uint64_t PointItem = LatticeProvider + 1;
-        constexpr std::uint64_t LatticeGenerator = LatticeProvider + 2;
-        constexpr std::uint64_t StepMillimeters = LatticeProvider + 3;
-        constexpr std::uint64_t OuterSteps = LatticeProvider + 4;
-        constexpr std::uint64_t InnerSteps = LatticeProvider + 5;
-        constexpr QueryVersionRange LatticeVersion{1, 1};
-        constexpr std::uint64_t PointDistanceTest = LatticeProvider + 6;
-        constexpr std::uint64_t DistanceRadius = LatticeProvider + 7;
-        constexpr std::uint64_t DistancePreferNearer = LatticeProvider + 8;
-        constexpr std::uint64_t DistanceScoreWeight = LatticeProvider + 9;
-        constexpr std::uint64_t PointCenter = LatticeProvider + 10;
-        constexpr std::uint64_t PointVisibilityTest = LatticeProvider + 11;
-        constexpr std::uint64_t VisibilityChannel = LatticeProvider + 12;
-        constexpr std::uint64_t PointNavigationTest = LatticeProvider + 13;
-        constexpr std::uint64_t NavigationMaximumScoredCost = LatticeProvider + 14;
-        constexpr std::uint64_t NavigationScoreWeight = LatticeProvider + 15;
-        constexpr std::uint64_t AuthoredPointGenerator = LatticeProvider + 16;
-        constexpr std::uint64_t AuthoredPointFirst = LatticeProvider + 17;
-        constexpr std::uint64_t NavigationSurfaceGenerator = AuthoredPointFirst + MaximumBuiltinAuthoredQueryPoints;
-        constexpr std::uint64_t NavigationSurfaceRadius = NavigationSurfaceGenerator + 1;
-        constexpr std::uint64_t NavigationSurfaceMaximum = NavigationSurfaceGenerator + 2;
-        constexpr std::uint64_t DistanceScoreCurve = NavigationSurfaceMaximum + 1;
-        constexpr std::uint64_t DistanceScoreDirection = NavigationSurfaceMaximum + 2;
-        constexpr std::uint64_t DistanceScoreThreshold = NavigationSurfaceMaximum + 3;
-
-        constexpr std::size_t PointAxisBytes = sizeof(std::int64_t);
-        constexpr std::size_t PointBytes = 3 * PointAxisBytes;
-
-        QueryPropertyId AuthoredPointProperty(const std::size_t index) {
-            return QueryPropertyId::Create(AuthoredPointFirst + index).Value();
-        }
 
         /** @brief Uses signed millimeters encoded as three little-endian axes, independent of the host ABI. */
         std::vector<std::byte> EncodeAuthoredPoint(const Math::WorldCoordinate64 point) {
@@ -64,92 +32,17 @@ namespace Horo::AI {
             return bytes;
         }
 
-        Math::WorldCoordinate64 DecodeAuthoredPoint(const std::span<const std::byte> bytes) noexcept {
-            std::array<std::int64_t, 3> axes{};
-            for (std::size_t index = 0; index < axes.size(); ++index) {
-                std::uint64_t bits{};
-                for (std::size_t offset = 0; offset < PointAxisBytes; ++offset)
-                    bits |= std::to_integer<std::uint64_t>(bytes[index * PointAxisBytes + offset]) << (offset * 8);
-                axes[index] = std::bit_cast<std::int64_t>(bits);
-            }
-            return Math::WorldCoordinate64::FromMillimeters(axes[0], axes[1], axes[2]);
-        }
-
         using AuthoredPoints = BuiltinDetachedPointCandidates::Authored;
 
         /** @brief Decodes only a complete dense point sequence before any output can be written. */
         Result<AuthoredPoints> CaptureAuthoredPoints(const QueryPlanStage &stage) {
             using Capture = Result<AuthoredPoints>;
-            if (stage.properties.empty() || stage.properties.size() > MaximumBuiltinAuthoredQueryPoints)
-                return Capture::Failure(MakeError(AIErrors::EnvironmentQuerySchemaInvalid));
-            AuthoredPoints points{.count = stage.properties.size()};
-            for (const auto &property : stage.properties) {
-                const auto *bytes = std::get_if<std::vector<std::byte>>(&property.value);
-                const auto index = property.id.Value() - AuthoredPointFirst;
-                if (index >= points.count || !bytes || bytes->size() != PointBytes)
-                    return Capture::Failure(MakeError(AIErrors::EnvironmentQuerySchemaInvalid));
-                points.values[index] = DecodeAuthoredPoint(*bytes);
-            }
+            AuthoredPoints points{};
+            const auto count = ReadAuthoredPoints(stage, points.values);
+            if (count.HasError())
+                return Capture::Failure(count.ErrorValue());
+            points.count = count.Value();
             return Capture::Success(std::move(points));
-        }
-
-        QueryGeneratorDescriptor DescribeAuthoredPointGenerator(const QueryDescriptorOrigin origin, const QueryItemTypeId item) {
-            QueryGeneratorDescriptor descriptor{.id = QueryGeneratorId::Create(AuthoredPointGenerator).Value(),
-                                                .origin = origin,
-                                                .outputItemType = item,
-                                                .outputItemVersion = LatticeVersion};
-            descriptor.properties.reserve(MaximumBuiltinAuthoredQueryPoints);
-            for (std::size_t index = 0; index < MaximumBuiltinAuthoredQueryPoints; ++index)
-                descriptor.properties.emplace_back(AuthoredPointProperty(index), QueryPropertyKind::CanonicalBytes, index == 0, PointBytes);
-            return descriptor;
-        }
-
-        Result<EnvironmentQueryAsset> CapturePointQueryAsset(QueryId query, QueryResultSchemaId result, std::string displayName,
-                                                             QueryAssetStage generator, const std::uint32_t maximumResults) {
-            const QueryResultSchema results{.id = result,
-                                            .version = LatticeVersion.minimum,
-                                            .itemType = QueryItemTypeId::Create(PointItem).Value(),
-                                            .itemVersion = LatticeVersion,
-                                            .maximumResults = maximumResults};
-            return EnvironmentQueryAsset::Capture(
-                {.id = query, .displayName = std::move(displayName), .result = results, .stages = {std::move(generator)}});
-        }
-
-        constexpr std::array NativePointCenters{BuiltinQueryContext::QuerierLocation, BuiltinQueryContext::WorldOrigin,
-                                                BuiltinQueryContext::TargetLocation};
-
-        /** @brief Supplies the capturable native location alternatives for a point stage. */
-        QueryContextChoice PointCenterChoice(std::span<const QueryContextDescriptor> additional) {
-            QueryContextChoice choice{.property = QueryPropertyId::Create(PointCenter).Value()};
-            choice.options.reserve(NativePointCenters.size() + additional.size());
-            for (const auto kind : NativePointCenters)
-                choice.options.emplace_back(BuiltinQueryContextId(kind), LatticeVersion);
-            for (const auto &descriptor : additional)
-                choice.options.emplace_back(descriptor.id, QueryVersionRange{descriptor.origin.version, descriptor.origin.version});
-            return choice;
-        }
-
-        /** @brief Retains the original serialized shape for the default native location. */
-        void EncodePointCenter(std::vector<QueryPropertyValue> &properties, QueryContextId center) {
-            if (center.IsValid() && center != BuiltinQueryContextId(NativePointCenters.front()))
-                properties.emplace_back(QueryPropertyId::Create(PointCenter).Value(), center.Value());
-        }
-
-        /** @brief Projects the installed choice list into editor-owned settings. */
-        std::vector<QueryPointContextOption> PointCenterOptions(const std::optional<QueryContextChoice> &choice,
-                                                                const QuerySchemaRegistry &registry) {
-            std::vector<QueryPointContextOption> options;
-            if (choice.has_value()) {
-                options.reserve(choice->options.size());
-                for (const auto &option : choice->options)
-                    options.emplace_back(option.id, registry.Find(option.id)->displayName);
-            }
-            return options;
-        }
-
-        bool ValidDistanceSettings(const QueryPointDistanceTest &settings) noexcept {
-            return settings.radiusMillimeters > 0 && settings.scoreWeight > 0 && settings.response.IsValid() &&
-                   (settings.preferNearer || settings.response == QueryDistanceScoreResponse{});
         }
 
         /** @brief Encodes only the native editable controls for one distance stage. */
@@ -217,38 +110,9 @@ namespace Horo::AI {
             return &*std::ranges::find(stages, id, &QueryPlanStage::test);
         }
 
-        using VisibilityChannelId = std::array<std::uint8_t, 16>;
-
-        std::optional<VisibilityChannelId> ReadVisibilityChannel(const QueryPlanStage &stage) {
-            const auto property =
-                std::ranges::find(stage.properties, QueryPropertyId::Create(VisibilityChannel).Value(), &QueryPropertyValue::id);
-            const auto *bytes = property == stage.properties.end() ? nullptr : std::get_if<std::vector<std::byte>>(&property->value);
-            VisibilityChannelId channel{};
-            if (!bytes || bytes->size() != channel.size() || std::ranges::all_of(*bytes, [](auto value) {
-                return value == std::byte{};
-            }))
-                return std::nullopt;
-            std::ranges::transform(*bytes, channel.begin(), [](auto value) {
-                return std::to_integer<std::uint8_t>(value);
-            });
-            return channel;
-        }
-
         std::vector<QueryPropertyValue> VisibilityProperties(const VisibilityChannelId &channel) {
             const auto bytes = std::as_bytes(std::span{channel});
             return {{QueryPropertyId::Create(VisibilityChannel).Value(), std::vector<std::byte>{bytes.begin(), bytes.end()}}};
-        }
-
-        Result<std::optional<double>> ReadNavigationCost(const QueryPlanStage &stage) {
-            const auto property =
-                std::ranges::find(stage.properties, QueryPropertyId::Create(NavigationMaximumScoredCost).Value(), &QueryPropertyValue::id);
-            using Cost = Result<std::optional<double>>;
-            if (property == stage.properties.end())
-                return Cost::Success(std::nullopt);
-            const auto *cost = std::get_if<double>(&property->value);
-            if (!cost || !std::isfinite(*cost) || *cost <= 0)
-                return Cost::Failure(MakeError(AIErrors::EnvironmentQuerySchemaInvalid));
-            return Cost::Success(*cost);
         }
 
         std::vector<QueryPropertyValue> NavigationProperties(std::optional<double> cost, std::uint32_t weight) {
@@ -258,75 +122,6 @@ namespace Horo::AI {
             if (weight != 1)
                 values.emplace_back(QueryPropertyId::Create(NavigationScoreWeight).Value(), std::uint64_t{weight});
             return values;
-        }
-
-        /** @brief Native origin shared by the inert registration and its exact kernels. */
-        QueryDescriptorOrigin BuiltinOrigin() {
-            return {.provider = QueryProviderId::Create(LatticeProvider).Value(), .version = LatticeVersion.minimum};
-        }
-
-        /** @brief Uses the same numeric admission for authored settings and actual candidate generation. */
-        bool ValidLattice(const QueryPointLattice &settings) {
-            return settings.stepMillimeters > 0 && settings.outerSteps <= MaximumQueryLatticeOuterSteps &&
-                   settings.innerSteps.value_or(0) <= settings.outerSteps;
-        }
-
-        /** @brief Projects an admitted unsigned source property without narrowing unchecked values. */
-        std::optional<std::uint32_t> UnsignedProperty(const QueryPlanStage &stage, const QueryPropertyId id,
-                                                      const std::optional<std::uint32_t> whenAbsent = {}) {
-            const auto entry = std::ranges::find(stage.properties, id, &QueryPropertyValue::id);
-            if (entry == stage.properties.end())
-                return whenAbsent;
-            const auto *value = std::get_if<std::uint64_t>(&entry->value);
-            if (!value || *value > std::numeric_limits<std::uint32_t>::max())
-                return {};
-            return static_cast<std::uint32_t>(*value);
-        }
-
-        std::optional<QueryDistanceScoreResponse> ReadDistanceResponse(const QueryPlanStage &stage) {
-            QueryDistanceScoreResponse response;
-            const auto curve =
-                UnsignedProperty(stage, QueryPropertyId::Create(DistanceScoreCurve).Value(), static_cast<std::uint32_t>(response.curve));
-            const auto direction = UnsignedProperty(stage, QueryPropertyId::Create(DistanceScoreDirection).Value(),
-                                                    static_cast<std::uint32_t>(response.direction));
-            if (!curve || *curve >= static_cast<std::uint32_t>(QueryScoreCurve::Count) || !direction ||
-                *direction >= static_cast<std::uint32_t>(QueryScoreDirection::Count))
-                return std::nullopt;
-            response.curve = static_cast<QueryScoreCurve>(*curve);
-            response.direction = static_cast<QueryScoreDirection>(*direction);
-            const auto threshold =
-                std::ranges::find(stage.properties, QueryPropertyId::Create(DistanceScoreThreshold).Value(), &QueryPropertyValue::id);
-            if (threshold != stage.properties.end()) {
-                const auto *value = std::get_if<double>(&threshold->value);
-                if (!value)
-                    return std::nullopt;
-                response.threshold = *value;
-            }
-            return response;
-        }
-
-        Result<QueryPointNavigationStageSettings> ReadNavigationSettings(const QueryPlanStage &stage) {
-            using Settings = Result<QueryPointNavigationStageSettings>;
-            const auto cost = ReadNavigationCost(stage);
-            const auto weight = UnsignedProperty(stage, QueryPropertyId::Create(NavigationScoreWeight).Value(), 1);
-            if (cost.HasError() || weight.value_or(0) == 0 || (!cost.Value() && *weight != 1))
-                return Settings::Failure(MakeError(AIErrors::EnvironmentQuerySchemaInvalid));
-            return Settings::Success({stage.id, cost.Value(), *weight});
-        }
-
-        /** @brief Reads the exact authored property identities retained in the compiled plan. */
-        std::optional<QueryPointLattice> PlanLattice(const QueryPlanStage &stage) {
-            const auto step = UnsignedProperty(stage, QueryPropertyId::Create(StepMillimeters).Value());
-            const auto outer = UnsignedProperty(stage, QueryPropertyId::Create(OuterSteps).Value());
-            if (!step || !outer)
-                return {};
-            const auto inner = QueryPropertyId::Create(InnerSteps).Value();
-            if (std::ranges::find(stage.properties, inner, &QueryPropertyValue::id) == stage.properties.end())
-                return QueryPointLattice{*step, *outer, {}, stage.selectedContext};
-            const auto innerValue = UnsignedProperty(stage, inner);
-            if (!innerValue)
-                return {};
-            return QueryPointLattice{*step, *outer, *innerValue, stage.selectedContext};
         }
 
         /** @brief Adds a bounded lattice offset while preserving the full global millimeter range. */
@@ -619,112 +414,9 @@ namespace Horo::AI {
         return Generation::Success({.provenance = output.provenance, .itemCount = points.size()});
     }
 
-    /** @copydoc CaptureBuiltinQuerySchema */
-    Result<QuerySchemaRegistry> CaptureBuiltinQuerySchema() {
-        return CaptureBuiltinQuerySchema({});
-    }
-
-    /** @copydoc CaptureBuiltinQuerySchema(std::span<const QueryContextDescriptor>) */
-    Result<QuerySchemaRegistry> CaptureBuiltinQuerySchema(std::span<const QueryContextDescriptor> locationContexts) {
-        return CaptureBuiltinQuerySchema(locationContexts, {});
-    }
-
-    Result<QuerySchemaRegistry> CaptureBuiltinQuerySchema(std::span<const QueryContextDescriptor> locationContexts,
-                                                          std::span<const QueryTestDescriptor> gameplayTests) {
-        using enum QueryPropertyKind;
-        if (gameplayTests.size() > EnvironmentQuerySchemaLimits::Tests)
-            return Result<QuerySchemaRegistry>::Failure(MakeError(AIErrors::EnvironmentQueryLimitExceeded));
-        if (locationContexts.size() > EnvironmentQuerySchemaLimits::DescriptorContexts - NativePointCenters.size())
-            return Result<QuerySchemaRegistry>::Failure(MakeError(AIErrors::EnvironmentQueryLimitExceeded));
-        const auto origin = BuiltinOrigin();
-        const auto item = QueryItemTypeId::Create(PointItem).Value();
-        auto perception = DescribeBuiltinPerceptionQuery();
-        const std::array items{QueryItemTypeDescriptor{.id = item, .origin = origin, .kind = QueryItemKind::Point}, perception.item};
-        const auto builtin = BuiltinQueryContextDescriptors();
-        std::vector<QueryContextDescriptor> contexts(builtin.begin(), builtin.end());
-        contexts.insert(contexts.end(), locationContexts.begin(), locationContexts.end());
-        const auto centers = PointCenterChoice(locationContexts);
-        const std::array generators{QueryGeneratorDescriptor{.id = QueryGeneratorId::Create(LatticeGenerator).Value(),
-                                                             .origin = origin,
-                                                             .outputItemType = item,
-                                                             .outputItemVersion = LatticeVersion,
-                                                             .properties =
-                                                                 {{QueryPropertyId::Create(StepMillimeters).Value(), Unsigned64, true},
-                                                                  {QueryPropertyId::Create(OuterSteps).Value(), Unsigned64, true},
-                                                                  {QueryPropertyId::Create(InnerSteps).Value(), Unsigned64, false},
-                                                                  {QueryPropertyId::Create(PointCenter).Value(), Unsigned64, false}},
-                                                             .contextChoice = centers},
-                                    DescribeAuthoredPointGenerator(origin, item),
-                                    QueryGeneratorDescriptor{
-                                        .id = QueryGeneratorId::Create(NavigationSurfaceGenerator).Value(),
-                                        .origin = origin,
-                                        .outputItemType = item,
-                                        .outputItemVersion = LatticeVersion,
-                                        .contexts = {{BuiltinQueryContextId(NativePointCenters.front()), LatticeVersion}},
-                                        .properties = {{QueryPropertyId::Create(NavigationSurfaceRadius).Value(), Unsigned64, true},
-                                                       {QueryPropertyId::Create(NavigationSurfaceMaximum).Value(), Unsigned64, true}},
-                                    },
-                                    std::move(perception.generator)};
-        const std::array tests{QueryTestDescriptor{
-                                   .id = QueryTestId::Create(PointDistanceTest).Value(),
-                                   .origin = origin,
-                                   .inputItemType = item,
-                                   .inputItemVersion = LatticeVersion,
-                                   .properties = {{QueryPropertyId::Create(DistanceRadius).Value(), Unsigned64, true},
-                                                  {QueryPropertyId::Create(DistancePreferNearer).Value(), Boolean, true},
-                                                  {QueryPropertyId::Create(DistanceScoreWeight).Value(), Unsigned64, false},
-                                                  {QueryPropertyId::Create(PointCenter).Value(), Unsigned64, false},
-                                                  {QueryPropertyId::Create(DistanceScoreCurve).Value(), Unsigned64, false},
-                                                  {QueryPropertyId::Create(DistanceScoreDirection).Value(), Unsigned64, false},
-                                                  {QueryPropertyId::Create(DistanceScoreThreshold).Value(), Float64, false}},
-                                   .contextChoice = centers,
-                               },
-                               QueryTestDescriptor{
-                                   .id = QueryTestId::Create(PointVisibilityTest).Value(),
-                                   .origin = origin,
-                                   .inputItemType = item,
-                                   .inputItemVersion = LatticeVersion,
-                                   .contexts = {{BuiltinQueryContextId(BuiltinQueryContext::QuerierLocation), LatticeVersion}},
-                                   .properties = {{QueryPropertyId::Create(VisibilityChannel).Value(), CanonicalBytes, true, 16}},
-                               },
-                               QueryTestDescriptor{
-                                   .id = QueryTestId::Create(PointNavigationTest).Value(),
-                                   .origin = origin,
-                                   .inputItemType = item,
-                                   .inputItemVersion = LatticeVersion,
-                                   .contexts = {{BuiltinQueryContextId(BuiltinQueryContext::QuerierLocation), LatticeVersion}},
-                                   .properties = {{QueryPropertyId::Create(NavigationMaximumScoredCost).Value(), Float64, false},
-                                                  {QueryPropertyId::Create(NavigationScoreWeight).Value(), Unsigned64, false}},
-                               },
-                               std::move(perception.test)};
-        if (gameplayTests.empty())
-            return QuerySchemaRegistry::Capture({items, contexts, generators, tests});
-        std::vector<QueryTestDescriptor> allTests(tests.begin(), tests.end());
-        allTests.insert(allTests.end(), gameplayTests.begin(), gameplayTests.end());
-        return QuerySchemaRegistry::Capture({items, contexts, generators, allTests});
-    }
-
-    /** @copydoc CreateBuiltinLatticeQuery */
-    Result<EnvironmentQueryAsset> CreateBuiltinLatticeQuery(QueryId query, QueryStageId stage, QueryResultSchemaId result,
-                                                            std::string displayName, const QueryPointLattice &lattice,
-                                                            std::uint32_t maximumResults) {
-        if (!ValidLattice(lattice))
-            return Result<EnvironmentQueryAsset>::Failure(MakeError(AIErrors::EnvironmentQuerySchemaInvalid));
-        QueryAssetStage generator{.id = stage,
-                                  .kind = QueryStageKind::Generator,
-                                  .generator = QueryGeneratorId::Create(LatticeGenerator).Value(),
-                                  .descriptorVersion = LatticeVersion,
-                                  .properties = {{QueryPropertyId::Create(StepMillimeters).Value(), std::uint64_t{lattice.stepMillimeters}},
-                                                 {QueryPropertyId::Create(OuterSteps).Value(), std::uint64_t{lattice.outerSteps}}}};
-        if (lattice.innerSteps)
-            generator.properties.push_back({QueryPropertyId::Create(InnerSteps).Value(), std::uint64_t{*lattice.innerSteps}});
-        EncodePointCenter(generator.properties, lattice.center);
-        return CapturePointQueryAsset(query, result, std::move(displayName), std::move(generator), maximumResults);
-    }
-
+    /** @copydoc UsesBuiltinNavigationSurface */
     bool UsesBuiltinNavigationSurface(const EnvironmentQueryPlan &plan) noexcept {
-        const auto stages = plan.Stages();
-        return !stages.empty() && stages.front().generator.Value() == NavigationSurfaceGenerator;
+        return Detail::PointQuery::UsesNavigationSurface(plan);
     }
 
     Result<EnvironmentQueryAsset> CreateBuiltinNavigationSurfaceQuery(QueryId query, QueryStageId stage, QueryResultSchemaId result,
@@ -955,61 +647,6 @@ namespace Horo::AI {
     }
 
     namespace {
-        Result<bool> ReadPointProviderSettings(const QueryPlanStage &stage, const QuerySchemaRegistry &registry,
-                                               BuiltinPointQuerySettings &settings) {
-            using Read = Result<bool>;
-            const auto provider = stage.test.Value();
-            if (provider != PointVisibilityTest && provider != PointNavigationTest)
-                return Read::Success(false);
-            const auto *descriptor = registry.Find(stage.test);
-            if (!descriptor || descriptor->origin != BuiltinOrigin())
-                return Read::Failure(MakeError(AIErrors::EnvironmentQueryDescriptorUnavailable));
-            if (provider == PointVisibilityTest) {
-                const auto channel = ReadVisibilityChannel(stage);
-                if (!channel || settings.visibility)
-                    return Read::Failure(MakeError(AIErrors::EnvironmentQuerySchemaInvalid));
-                settings.visibility.emplace(stage.id, *channel);
-                return Read::Success(true);
-            }
-            const auto navigation = ReadNavigationSettings(stage);
-            if (navigation.HasError() || settings.navigation)
-                return Read::Failure(MakeError(AIErrors::EnvironmentQuerySchemaInvalid));
-            settings.navigation = navigation.Value();
-            return Read::Success(true);
-        }
-
-        Result<void> ReadPointGeneratorSettings(const EnvironmentQueryPlan &plan, const QuerySchemaRegistry &registry,
-                                                BuiltinPointQuerySettings &settings) {
-            using Read = Result<void>;
-            const auto &stage = plan.Stages().front();
-            const auto *descriptor = registry.Find(stage.generator);
-            if (!descriptor || descriptor->origin != BuiltinOrigin() || descriptor->outputItemType.Value() != PointItem)
-                return Read::Failure(MakeError(AIErrors::EnvironmentQueryDescriptorUnavailable));
-            if (UsesBuiltinNavigationSurface(plan)) {
-                const auto surface = ReadBuiltinNavigationSurface(plan, registry);
-                if (surface.HasError())
-                    return Read::Failure(surface.ErrorValue());
-                settings.alternateGenerator = surface.Value();
-                return Read::Success();
-            }
-            if (stage.generator.Value() == AuthoredPointGenerator) {
-                const auto points = CaptureAuthoredPoints(stage);
-                if (points.HasError())
-                    return Read::Failure(points.ErrorValue());
-                const auto first = points.Value().values.begin();
-                settings.alternateGenerator = std::vector<Math::WorldCoordinate64>(first, first + points.Value().count);
-                return Read::Success();
-            }
-            if (stage.generator.Value() != LatticeGenerator)
-                return Read::Failure(MakeError(AIErrors::EnvironmentQueryDescriptorUnavailable));
-            const auto lattice = PlanLattice(stage);
-            if (!lattice || !ValidLattice(*lattice))
-                return Read::Failure(MakeError(AIErrors::EnvironmentQuerySchemaInvalid));
-            settings.lattice = *lattice;
-            settings.latticeCenters = PointCenterOptions(descriptor->contextChoice, registry);
-            return Read::Success();
-        }
-
         Result<EnvironmentQueryAsset> CreateEditedPointGenerator(const EnvironmentQueryAsset &asset, const QueryStageId stage,
                                                                  const BuiltinPointQuerySettings &settings) {
             const auto id = asset.ResultSchema().id;
@@ -1035,35 +672,6 @@ namespace Horo::AI {
             }
         }
     }  // namespace
-
-    /** @copydoc ReadBuiltinPointQuerySettings */
-    Result<BuiltinPointQuerySettings> ReadBuiltinPointQuerySettings(const EnvironmentQueryAsset &asset,
-                                                                    const QuerySchemaRegistry &registry) {
-        using Settings = Result<BuiltinPointQuerySettings>;
-        const auto plan = EnvironmentQueryPlan::Compile(asset, registry);
-        if (plan.HasError())
-            return Settings::Failure(plan.ErrorValue());
-        const auto stages = plan.Value().Stages();
-        BuiltinPointQuerySettings settings{.maximumResults = asset.ResultSchema().maximumResults};
-        const auto generator = ReadPointGeneratorSettings(plan.Value(), registry, settings);
-        if (generator.HasError())
-            return Settings::Failure(generator.ErrorValue());
-        settings.distanceTests.reserve(stages.size() - 1);
-        for (const auto &stage : stages.subspan(1)) {
-            const auto provider = ReadPointProviderSettings(stage, registry, settings);
-            if (provider.HasError())
-                return Settings::Failure(provider.ErrorValue());
-            const auto *descriptor = registry.Find(stage.test);
-            if (provider.Value() || (descriptor && IsGameplayPointTest(*descriptor)))
-                continue;
-            const auto distance = BuiltinPointDistanceQuery::Capture(stage, registry);
-            if (distance.HasError())
-                return Settings::Failure(distance.ErrorValue());
-            settings.distanceTests.emplace_back(stage.id, distance.Value().Settings(),
-                                                PointCenterOptions(registry.Find(stage.test)->contextChoice, registry));
-        }
-        return Settings::Success(std::move(settings));
-    }
 
     /** @copydoc EditBuiltinPointQuerySettings */
     Result<EnvironmentQueryAsset> EditBuiltinPointQuerySettings(const EnvironmentQueryAsset &asset, const QuerySchemaRegistry &registry,
@@ -1107,31 +715,13 @@ namespace Horo::AI {
         return verified.HasError() ? Edited::Failure(verified.ErrorValue()) : std::move(captured);
     }
 
-    bool QueryDistanceScoreResponse::IsValid() const noexcept {
-        return curve < QueryScoreCurve::Count && direction < QueryScoreDirection::Count && std::isfinite(threshold) && threshold >= 0 &&
-               threshold <= 1 && (curve == QueryScoreCurve::Threshold || threshold == QueryDistanceScoreResponse{}.threshold);
-    }
-
     /** @copydoc BuiltinPointDistanceQuery::Capture */
     Result<BuiltinPointDistanceQuery> BuiltinPointDistanceQuery::Capture(const QueryPlanStage &stage, const QuerySchemaRegistry &registry) {
         using Captured = Result<BuiltinPointDistanceQuery>;
-        const auto *descriptor = registry.Find(stage.test);
-        if (!stage.id.IsValid() || stage.kind != QueryStageKind::Test || stage.test != QueryTestId::Create(PointDistanceTest).Value() ||
-            !descriptor || descriptor->origin != BuiltinOrigin())
-            return Captured::Failure(MakeError(AIErrors::EnvironmentQueryDescriptorUnavailable));
-        const auto radius = UnsignedProperty(stage, QueryPropertyId::Create(DistanceRadius).Value());
-        const auto weight =
-            UnsignedProperty(stage, QueryPropertyId::Create(DistanceScoreWeight).Value(), QueryPointDistanceTest{}.scoreWeight);
-        const auto scoringProperty =
-            std::ranges::find(stage.properties, QueryPropertyId::Create(DistancePreferNearer).Value(), &QueryPropertyValue::id);
-        const auto *scoring = scoringProperty == stage.properties.end() ? nullptr : std::get_if<bool>(&scoringProperty->value);
-        const auto response = ReadDistanceResponse(stage);
-        if (!radius || !weight || !scoring || !response)
-            return Captured::Failure(MakeError(AIErrors::EnvironmentQuerySchemaInvalid));
-        const QueryPointDistanceTest settings{*radius, *scoring, *weight, stage.selectedContext, *response};
-        if (!ValidDistanceSettings(settings))
-            return Captured::Failure(MakeError(AIErrors::EnvironmentQuerySchemaInvalid));
-        return Captured::Success(BuiltinPointDistanceQuery{stage.id, settings});
+        const auto settings = Detail::PointQuery::ReadDistanceSettings(stage, registry);
+        if (settings.HasError())
+            return Captured::Failure(settings.ErrorValue());
+        return Captured::Success(BuiltinPointDistanceQuery{stage.id, settings.Value()});
     }
 
     /** @copydoc BuiltinPointDistanceQuery::Rule */
@@ -1180,15 +770,6 @@ namespace Horo::AI {
         if (!lattice)
             return Generation::Failure(MakeError(AIErrors::EnvironmentQuerySchemaInvalid));
         return GenerateQueryLattice(contexts, lattice->center, *lattice, output);
-    }
-
-    QueryItemTypeId BuiltinQueryPointItemType() noexcept {
-        return QueryItemTypeId::Create(PointItem).Value();
-    }
-
-    bool IsGameplayPointTest(const QueryTestDescriptor &descriptor) noexcept {
-        return descriptor.inputItemType.Value() == PointItem && descriptor.origin.kind == QueryDescriptorSourceKind::Native &&
-               descriptor.origin != BuiltinOrigin();
     }
 
     namespace {
@@ -1241,76 +822,6 @@ namespace Horo::AI {
             return captured;
         const auto validated = EnvironmentQueryPlan::Compile(captured.Value(), registry);
         return validated.HasError() ? Edited::Failure(validated.ErrorValue()) : std::move(captured);
-    }
-
-    Result<GameplayQueryTestRegistry> GameplayQueryTestRegistry::Capture(const QuerySchemaRegistry &schema,
-                                                                         const std::span<const GameplayQueryPointBinding> bindings,
-                                                                         std::shared_ptr<const void> generation,
-                                                                         CancellationToken retirement, NativeGameplayQueryAdmission native,
-                                                                         const std::span<const QueryTestId> deterministic) {
-        using Registry = Result<GameplayQueryTestRegistry>;
-        if (bindings.size() > EnvironmentQuerySchemaLimits::Tests || deterministic.size() > bindings.size())
-            return Registry::Failure(MakeError(AIErrors::EnvironmentQueryLimitExceeded));
-        if (!generation || retirement.IsCancellationRequested())
-            return Registry::Failure(MakeError(AIErrors::EnvironmentQueryContextStale));
-        GameplayQueryTestRegistry captured;
-        captured.generation_ = std::move(generation);
-        captured.retirement_ = std::move(retirement);
-        captured.native_ = std::move(native);
-        captured.bindings_.reserve(bindings.size());
-        for (const auto &binding : bindings) {
-            const auto *descriptor = schema.Find(binding.test);
-            if (!descriptor || descriptor->origin == BuiltinOrigin() || descriptor->origin != binding.origin ||
-                descriptor->inputItemType.Value() != PointItem || !binding.evaluate)
-                return Registry::Failure(MakeError(AIErrors::EnvironmentQueryDescriptorUnavailable));
-            if ((!binding.requiredFilter && !binding.score) || binding.workUnits == 0 ||
-                binding.workUnits > EnvironmentQuerySchemaLimits::MaximumResults * 16U)
-                return Registry::Failure(MakeError(AIErrors::EnvironmentQuerySchemaInvalid));
-            captured.bindings_.push_back(binding);
-        }
-        std::ranges::sort(captured.bindings_, {}, &GameplayQueryPointBinding::test);
-        if (std::ranges::adjacent_find(captured.bindings_, {}, &GameplayQueryPointBinding::test) != captured.bindings_.end())
-            return Registry::Failure(MakeError(AIErrors::EnvironmentQueryIdentityConflict));
-        captured.deterministic_.assign(deterministic.begin(), deterministic.end());
-        std::ranges::sort(captured.deterministic_);
-        if (std::ranges::adjacent_find(captured.deterministic_) != captured.deterministic_.end())
-            return Registry::Failure(MakeError(AIErrors::EnvironmentQueryIdentityConflict));
-        for (const auto test : captured.deterministic_) {
-            const auto *binding = captured.Find(test);
-            if (!binding || binding->state)
-                return Registry::Failure(MakeError(AIErrors::EnvironmentQueryStageUnsupported));
-        }
-        return Registry::Success(std::move(captured));
-    }
-
-    bool GameplayQueryTestRegistry::IsCurrent() const noexcept {
-        return generation_ && !retirement_.IsCancellationRequested() &&
-               (!native_.current || native_.current->load(std::memory_order_acquire));
-    }
-
-    bool GameplayQueryTestRegistry::CanEvaluate() const noexcept {
-        return IsCurrent() && (!native_.active || native_.active->load(std::memory_order_acquire));
-    }
-
-    const GameplayQueryPointBinding *GameplayQueryTestRegistry::Find(const QueryTestId test) const noexcept {
-        const auto found = std::ranges::lower_bound(bindings_, test, {}, &GameplayQueryPointBinding::test);
-        return found != bindings_.end() && found->test == test ? &*found : nullptr;
-    }
-
-    bool GameplayQueryTestRegistry::Contains(const QueryTestId test) const noexcept {
-        return Find(test) != nullptr;
-    }
-
-    bool GameplayQueryTestRegistry::UsesTests(const EnvironmentQueryPlan &plan) const noexcept {
-        return std::ranges::any_of(plan.Stages(), [this](const auto &stage) {
-            return Find(stage.test) != nullptr;
-        });
-    }
-
-    bool GameplayQueryTestRegistry::SupportsDeterministic(const EnvironmentQueryPlan &plan) const noexcept {
-        return std::ranges::all_of(plan.Stages(), [this](const auto &stage) {
-            return !Contains(stage.test) || std::ranges::binary_search(deterministic_, stage.test);
-        });
     }
 
     Result<PreparedPointQueryTest> PrepareGameplayPointTest(const EnvironmentQueryPlan &plan, const QueryStageId stageId,
@@ -1379,20 +890,10 @@ namespace Horo::AI {
         return AdmitPreparedPointQuery(plan, registry, std::move(inputs), settings, tests, mode);
     }
 
+    /** @copydoc ReadBuiltinNavigationSurface */
     Result<QueryNavigationSurfaceSettings> ReadBuiltinNavigationSurface(const EnvironmentQueryPlan &plan,
-                                                                        const QuerySchemaRegistry &registry) {
-        using Settings = Result<QueryNavigationSurfaceSettings>;
-        if (!UsesBuiltinNavigationSurface(plan) || plan.ResultSchema().itemType.Value() != PointItem)
-            return Settings::Failure(MakeError(AIErrors::EnvironmentQueryDescriptorUnavailable));
-        const auto &stage = plan.Stages().front();
-        const auto *descriptor = registry.Find(stage.generator);
-        if (!descriptor || descriptor->origin != BuiltinOrigin() || descriptor->outputItemType.Value() != PointItem)
-            return Settings::Failure(MakeError(AIErrors::EnvironmentQueryDescriptorUnavailable));
-        const auto radius = UnsignedProperty(stage, QueryPropertyId::Create(NavigationSurfaceRadius).Value());
-        const auto maximum = UnsignedProperty(stage, QueryPropertyId::Create(NavigationSurfaceMaximum).Value());
-        if (radius.value_or(0) == 0 || maximum.value_or(0) == 0 || *maximum > EnvironmentQuerySchemaLimits::MaximumResults)
-            return Settings::Failure(MakeError(AIErrors::EnvironmentQuerySchemaInvalid));
-        return Settings::Success({*radius, *maximum});
+                                                                         const QuerySchemaRegistry &registry) {
+        return Detail::PointQuery::ReadNavigationSurface(plan, registry);
     }
 
     Result<std::unique_ptr<QueryExecution>> AdmitBoundBuiltinPointQuery(const EnvironmentQueryPlan &plan,

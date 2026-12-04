@@ -3,7 +3,8 @@
  */
 #pragma once
 
-#include "Horo/Editor/SourceEditingCommands.h"
+#include "Horo/Editor/SourceEditingCommand.h"
+#include "Horo/Foundation/Result.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -11,6 +12,8 @@
 #include <vector>
 
 namespace Horo::Editor {
+    class SourceDocumentSnapshot;
+
     /** @brief Lexical families admitted by the initial embedded source editor. */
     enum class SourceLanguage : std::uint8_t {
         PlainText,

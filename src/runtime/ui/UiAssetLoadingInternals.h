@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Horo/Assets/AssetRegistrySnapshot.h"
 #include "Horo/Runtime/Ui/UiAssetLoading.h"
 
 #include <atomic>

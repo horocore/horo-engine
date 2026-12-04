@@ -1,5 +1,6 @@
 #pragma once
 #include "Horo/Prefab/PrefabMetrics.h"
+#include "Horo/Assets/AssetRegistry.h"
 
 /** @file HeadlessProjectScene.h
  * @brief Application-owned project Scene inputs and immutable load resources for one explicit mode host.

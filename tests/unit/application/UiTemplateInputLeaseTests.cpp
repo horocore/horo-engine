@@ -1,5 +1,7 @@
 #include "../../support/NativePublicationFiles.h"
 #include "../packages/PackageArchiveTestSupport.h"
+#include "Horo/Foundation/Platform.h"
+#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Application/UiTemplateHost.h"
 #include "Horo/Packages/PackageRequest.h"
 #include "Horo/Runtime/Ui/UiErrors.h"

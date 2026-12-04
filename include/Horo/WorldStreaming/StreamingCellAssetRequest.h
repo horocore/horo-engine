@@ -5,7 +5,7 @@
  * @brief Bounded asynchronous cell-asset requests with structured cancellation.
  */
 
-#include "Horo/Assets/AssetRegistry.h"
+#include "Horo/Assets/AssetRegistryRevision.h"
 #include "Horo/WorldStreaming/StreamingCellCandidate.h"
 #include "Horo/WorldStreaming/WorldPackageChunkAssignment.h"
 
@@ -16,6 +16,7 @@
 
 namespace Horo::Assets {
     class AssetLoadService;
+    class AssetRegistrySnapshot;
 }
 
 namespace Horo::WorldStreaming {

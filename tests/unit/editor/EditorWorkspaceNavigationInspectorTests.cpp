@@ -1,7 +1,21 @@
 #include "Horo/Scene/PrefabComponentProjection.h"
+#include "Horo/Scene/ScenePrefabProjectionModel.h"
+
+#include "Horo/Editor/NavigationDefinitionDocument.h"
+#include "Horo/Editor/ProjectMutation.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "NavigationSettingsProjectTestSupport.h"
 #include "SceneDocumentTestSupport.h"
+#include "editor/core/prefab/hierarchy/PrefabHierarchyProjection.h"
+#include "editor/core/project_model/SceneObjectPresentation.h"
+#include "editor/core/workspace/NavigationInspectorRequest.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "Horo/Editor/SceneTransactionContext.h"
+#include "editor/core/prefab/hierarchy/PrefabHierarchyTarget.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/prefab/hierarchy/PrefabHierarchySources.h"
 
 #include <algorithm>
 #include <fstream>
@@ -93,14 +107,15 @@ namespace {
         }
 
         /** @brief Capture a gesture with actual owner, selection, source and descriptor publications. */
-        EditorWorkspaceViewCommandData Request(std::vector<NavigationInspectorEdit> edits) const {
+        NavigationInspectorRequest Request(std::vector<NavigationInspectorEdit> edits) const {
             const auto &view = controller->ViewModel();
-            EditorWorkspaceViewCommandData command;
-            command.command = EditorWorkspaceViewCommand::UpdateNavigationComponents;
-            command.navigationPayload =
-                NavigationInspectorRequest{view.physicsContext,  view.selectionRevision,     view.selectedObjects, view.prefabSelection,
-                                           view.prefabHierarchy, view.navigationDefinitions, std::move(edits)};
-            return command;
+            return {view.PhysicsContext(), view.selectionRevision, view.selectedObjects, view.PrefabSelection(),
+                    view.prefabHierarchy, view.navigationDefinitions, std::move(edits)};
+        }
+
+        /** @brief Uses the same synchronous borrow as the workspace screen. */
+        void Apply(const NavigationInspectorRequest &request) const {
+            controller->ProcessCommand({.command = EditorWorkspaceViewCommand::UpdateNavigationComponents}, nullptr, &request);
         }
 
         /** @brief Select the exact expanded root member without mutating source or ordinary object selection. */
@@ -128,13 +143,17 @@ TEST_CASE("Navigation workspace dispatch publishes one multi-selection history g
     agent.radiusOverride = 0.8F;
     auto modifier = *owner.ViewModel().objects[2].components.navigationModifier;
     modifier.area = Id<Navigation::NavigationAreaId>(5);
-    auto command = workspace.Request({{{2}, agent}, {{3}, modifier}});
+    const auto request = workspace.Request({{{2}, agent}, {{3}, modifier}});
     const auto before = owner.ViewModel().documentRevision;
     std::size_t events{};
     auto subscription = owner.DataBus().Subscribe<SceneDocumentChangedEvent>([&](const auto &) {
         ++events;
     });
-    owner.ProcessCommand(command);
+    owner.ProcessCommand({.command = EditorWorkspaceViewCommand::UpdateNavigationComponents});
+    owner.ProcessCommand({}, nullptr, &request);
+    CHECK(owner.ViewModel().documentRevision == before);
+    CHECK(events == 0);
+    workspace.Apply(request);
     CHECK(owner.ViewModel().navigationEditError.empty());
     CHECK(events == 1);
     CHECK(owner.ViewModel().documentRevision.value == before.value + 1);
@@ -143,7 +162,7 @@ TEST_CASE("Navigation workspace dispatch publishes one multi-selection history g
     CHECK_FALSE(owner.ViewModel().objects[1].components.navigationAgent->radiusOverride);
     owner.ProcessCommand({.command = EditorWorkspaceViewCommand::RedoScene});
     CHECK(owner.ViewModel().objects[1].components.navigationAgent->radiusOverride == 0.8F);
-    owner.ProcessCommand(command);
+    workspace.Apply(request);
     CHECK_FALSE(owner.ViewModel().navigationEditError.empty());
     CHECK(events == 3);
 }
@@ -154,32 +173,32 @@ TEST_CASE("Navigation workspace rejects unauthorized stale and invalid gestures"
     workspace.Select({{2}});
     auto agent = *owner.ViewModel().objects[1].components.navigationAgent;
     agent.radiusOverride = 0.8F;
-    auto command = workspace.Request({{{2}, agent}});
+    auto request = workspace.Request({{{2}, agent}});
     const auto before = owner.ViewModel().documentRevision;
     SECTION("selection expired") {
         workspace.Select({{3}});
     }
     SECTION("wrong owner") {
-        ++command.navigationPayload->context.session.generation;
+        ++request.context.session.generation;
     }
     SECTION("permission denied") {
-        command.navigationPayload->context.canEdit = false;
+        request.context.canEdit = false;
     }
     SECTION("cancelled") {
         CancellationSource stop;
         stop.RequestCancellation();
-        command.navigationPayload->context.cancellation = stop.Token();
+        request.context.cancellation = stop.Token();
     }
     SECTION("descriptor publication") {
-        command.navigationPayload->definitions.clear();
+        request.definitions.clear();
     }
     SECTION("invalid draft") {
-        std::get<Runtime::NavigationAgentComponent>(command.navigationPayload->edits[0].value).radiusOverride = -1;
+        std::get<Runtime::NavigationAgentComponent>(request.edits[0].value).radiusOverride = -1;
     }
     SECTION("foreign selected target") {
-        command.navigationPayload->edits[0].object = {3};
+        request.edits[0].object = {3};
     }
-    owner.ProcessCommand(command);
+    workspace.Apply(request);
     CHECK_FALSE(owner.ViewModel().navigationEditError.empty());
     CHECK(owner.ViewModel().documentRevision == before);
     CHECK_FALSE(owner.ViewModel().objects[1].components.navigationAgent->radiusOverride);
@@ -195,8 +214,8 @@ TEST_CASE("Navigation Prefab Inspector routes actual member edits through fresh 
                                             .radiusOverride = 0.8F};
     const auto before = owner.ViewModel().documentRevision;
     const auto captures = workspace.captures;
-    auto command = workspace.Request({{{}, agent}});
-    owner.ProcessCommand(command);
+    const auto request = workspace.Request({{{}, agent}});
+    workspace.Apply(request);
     INFO(owner.ViewModel().navigationEditError);
     CHECK(owner.ViewModel().navigationEditError.empty());
     CHECK(owner.ViewModel().documentRevision.value == before.value + 1);
@@ -208,7 +227,7 @@ TEST_CASE("Navigation Prefab Inspector routes actual member edits through fresh 
     CHECK_FALSE(owner.ViewModel().prefabHierarchy->sources->instances[0].authored.valueOverrides);
     owner.ProcessCommand({.command = EditorWorkspaceViewCommand::RedoScene});
     CHECK(owner.ViewModel().prefabHierarchy->sources->instances[0].authored.valueOverrides.has_value());
-    owner.ProcessCommand(command);
+    workspace.Apply(request);
     CHECK_FALSE(owner.ViewModel().navigationEditError.empty());
 }
 
@@ -219,7 +238,7 @@ TEST_CASE("Navigation Prefab Inspector rejects source changes and forged compone
     Runtime::NavigationAgentComponent agent{.profile = Id<Navigation::NavigationAgentProfileId>(1),
                                             .filter = Id<Navigation::NavigationFilterId>(4),
                                             .radiusOverride = 0.8F};
-    auto command = workspace.Request({{{}, agent}});
+    auto request = workspace.Request({{{}, agent}});
     const auto before = owner.ViewModel().documentRevision;
     SECTION("source bytes changed") {
         workspace.ChangeSource();
@@ -228,15 +247,15 @@ TEST_CASE("Navigation Prefab Inspector rejects source changes and forged compone
         workspace.changeAfterCapture = true;
     }
     SECTION("foreign component schema") {
-        std::get<Runtime::NavigationAgentComponent>(command.navigationPayload->edits[0].value).schemaVersion = 99;
+        std::get<Runtime::NavigationAgentComponent>(request.edits[0].value).schemaVersion = 99;
     }
     SECTION("forged object") {
-        command.navigationPayload->edits[0].object = {2};
+        request.edits[0].object = {2};
     }
     SECTION("duplicate component target") {
-        command.navigationPayload->edits.push_back(command.navigationPayload->edits.front());
+        request.edits.push_back(request.edits.front());
     }
-    owner.ProcessCommand(command);
+    workspace.Apply(request);
     CHECK_FALSE(owner.ViewModel().navigationEditError.empty());
     CHECK(owner.ViewModel().documentRevision == before);
     CHECK_FALSE(owner.ViewModel().prefabHierarchy->sources->instances[0].authored.valueOverrides);

@@ -1,11 +1,15 @@
 #include "../../support/AllocationProbe.h"
 #include "../../support/SourceDocumentTestProject.h"
+#include "Horo/Editor/SourceDocumentPublicationFence.h"
 #include "Horo/Editor/SourceEditingCommands.h"
+#include "Horo/Editor/SourceEditingPlan.h"
 #include "Horo/Editor/SourceFileOpenService.h"
 
 #include <array>
 #include <atomic>
 #include <catch2/catch_test_macros.hpp>
+#include <memory>
+#include <string>
 #include <thread>
 
 namespace {
@@ -119,6 +123,43 @@ TEST_CASE("Source snapshots expose a revocable current witness without granting 
     CHECK(onWorker(reopened.Value()));
     owner = SourceDocumentService{project.directory};
     CHECK_FALSE(onWorker(reopened.Value()));
+}
+
+TEST_CASE("Source publication fences match exact roots without retaining text", "[unit][editor][source][document]") {
+    SourceProject project;
+    project.Put("original\n");
+    const auto identity = project.Identity();
+    const auto path = project.directory / "code.cpp";
+    const SourceDocumentSnapshot inert;
+    CHECK_FALSE(inert.MatchesPublicationFence(inert.PublicationFence()));
+
+    SourceDocumentPublicationFence observed;
+    std::weak_ptr<const std::string> observedText;
+    {
+        SourceDocumentService owner{project.directory};
+        const auto opened = owner.Open(identity, path);
+        REQUIRE(opened.HasValue());
+        CHECK_FALSE(opened.Value().MatchesPublicationFence(observed));
+        observed = opened.Value().PublicationFence();
+        observedText = opened.Value().TextLease();
+        CHECK(opened.Value().MatchesPublicationFence(observed));
+        CHECK_FALSE(inert.MatchesPublicationFence(observed));
+        REQUIRE_FALSE(observedText.expired());
+
+        SourceDocumentService otherOwner{project.directory};
+        const auto other = otherOwner.Open(identity, path);
+        REQUIRE(other.HasValue());
+        CHECK(other.Value().Identity() == opened.Value().Identity());
+        CHECK(other.Value().Revision() == opened.Value().Revision());
+        CHECK_FALSE(other.Value().MatchesPublicationFence(observed));
+
+        const auto edited = owner.Edit(identity.instance, {opened.Value().Revision(), 0, 8, "edited"});
+        REQUIRE(edited.HasValue());
+        CHECK_FALSE(opened.Value().IsCurrent());
+        CHECK(opened.Value().MatchesPublicationFence(observed));
+        CHECK_FALSE(edited.Value().MatchesPublicationFence(observed));
+    }
+    CHECK(observedText.expired());
 }
 
 TEST_CASE("Source external inspection never silently reloads a dirty buffer", "[unit][editor][source][document]") {

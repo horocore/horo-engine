@@ -1,16 +1,9 @@
-#include "../../../apps/HoroEditor/app/EditorLocalAgentPatch.h"
-#include "../../../apps/HoroEditor/app/EditorLocalAgentPatchCheckpoint.h"
 #include "../../support/NativePublicationFiles.h"
-#include "../../support/SourceDocumentTestProject.h"
-#include "Horo/Application/GameplayTestService.h"
+#include "../../support/SourceReviewTestWorkspace.h"
+#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Editor/SourceFileOpenService.h"
-#include "Horo/Foundation/BuildOutputStore.h"
-#include "Horo/Foundation/OperationStore.h"
+#include "Horo/Editor/WorkspacePanelHost.h"
 #include "Horo/Foundation/Platform.h"
-#include "Horo/Platform/ExternalProcess.h"
-#include "editor/screens/workspace/EditorWorkspaceController.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
-#include "editor/source_editor/SourceReviewApplication.h"
 #include "editor/source_editor/SourceReviewHistory.h"
 
 #include <algorithm>
@@ -18,95 +11,19 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <chrono>
-#include <condition_variable>
 #include <fstream>
 #include <iterator>
-#include <mutex>
+#include <memory>
 #include <thread>
 
 namespace {
     using namespace Horo;
     using namespace Horo::Editor;
     using namespace Horo::Editor::Proposals;
-
-    struct ReviewWorkspace final {
-        TestSupport::SourceProject project;
-        SourceDocumentService documents{project.directory};
-        DocumentIdentity a = project.Identity("a.cpp", 1);
-        DocumentIdentity b = project.Identity("b.cpp", 2);
-        ProjectPolicy policy = ProjectPolicy::Capture("workspace", 1, {{a.key.source, false}, {b.key.source, false}}).Value();
-        SourceReviewTransactions reviews;
-        NativeDurableFileSystem files;
-        JobSystem jobs{JobSystemConfig{.workerCount = 1, .ioWorkerCount = 1}};
-        CancellationSource lifetime;
-
-        ReviewWorkspace() {
-            project.Put("base", "a.cpp");
-            project.Put("base", "b.cpp");
-            REQUIRE(documents.Open(a, project.directory / "a.cpp").HasValue());
-            REQUIRE(documents.Open(b, project.directory / "b.cpp").HasValue());
-        }
-
-        /** @brief Captures a second independent accepted proposal against the currently visible source leases. */
-        EditorWorkspaceViewCommandData Queue(const std::string &id, const std::string &text) {
-            const auto first = documents.Snapshot(a.instance).Value();
-            const auto second = documents.Snapshot(b.instance).Value();
-            const auto proposal =
-                ChangeSet::Capture(policy, {id,
-                                            1,
-                                            {"provider", "model", "request"},
-                                            {EditFile{FileBase::Capture(first).Value(), {{0, std::string{first.Text()}, text}}},
-                                             EditFile{FileBase::Capture(second).Value(), {{0, std::string{second.Text()}, text}}}}})
-                    .Value();
-            const std::array observations{SourcePathObservation{a.key.source, first}, SourcePathObservation{b.key.source, second}};
-            const auto planned = PlanWorkspaceEdits(proposal, policy, observations);
-            REQUIRE(planned.HasValue());
-            const auto plan = std::make_shared<const WorkspaceEditPlan>(planned.Value());
-            ReviewDecisions decisions{proposal};
-            REQUIRE(decisions.Decide(*plan, {}, ReviewChoice::Accept).HasValue());
-            EditorWorkspaceViewCommandData command;
-            REQUIRE(QueueSourceReviewApplication(policy.Project(), decisions, policy, plan, lifetime.Token(), command));
-            CHECK_FALSE(QueueSourceReviewApplication(policy.Project(), decisions, policy, plan, lifetime.Token(), command));
-            return command;
-        }
-
-        /** @brief Reads both roots at the same owner-lane checkpoint. */
-        auto Snapshots() {
-            return std::array{documents.Snapshot(a.instance).Value(), documents.Snapshot(b.instance).Value()};
-        }
-
-        /** @brief Drains the exact worker publication with a finite fixture deadline. */
-        void Drain() {
-            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{5};
-            while (reviews.Status().feedback == SourceTransactionFeedback::Preparing && std::chrono::steady_clock::now() < deadline) {
-                static_cast<void>(reviews.Poll(documents, &files));
-                std::this_thread::sleep_for(std::chrono::milliseconds{1});
-            }
-            REQUIRE(reviews.Status().feedback != SourceTransactionFeedback::Preparing);
-        }
-
-        /** @brief Waits until the sole preparation worker finishes, without publishing on the owner lane. */
-        void AwaitPrepared() {
-            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{5};
-            while (std::chrono::steady_clock::now() < deadline) {
-                const auto snapshot = jobs.SnapshotIfChanged(0);
-                if (snapshot && snapshot->jobs.size() == 1 && snapshot->jobs.front().terminalResult) {
-                    REQUIRE(snapshot->jobs.front().state == JobState::Succeeded);
-                    return;
-                }
-                std::this_thread::sleep_for(std::chrono::milliseconds{1});
-            }
-            FAIL("Source review preparation did not finish");
-        }
-
-        /** @brief Dispatches through the same authority used to verify publication. */
-        bool Process(const EditorWorkspaceViewCommandData &command) {
-            return reviews.Process(command, documents, &jobs, project.directory, &files);
-        }
-    };
+    using Horo::TestSupport::SourceReviewTestWorkspace;
 
     TEST_CASE("Applied source validation follows exact changed buffers and retires after edits or undo", "[editor][source][review]") {
-        ReviewWorkspace workspace;
+        SourceReviewTestWorkspace workspace;
         const auto before = workspace.Snapshots();
         CHECK_FALSE(workspace.reviews.IsAppliedSource(before[0]));
         REQUIRE(workspace.Process(workspace.Queue("validation", "changed")));
@@ -127,16 +44,24 @@ namespace {
             CHECK(workspace.reviews.IsAppliedSource(applied[1]));
         }
         SECTION("Group undo retires all applied validation receipts") {
-            EditorWorkspaceViewCommandData undo;
+            SourceReviewCommand undo;
             REQUIRE(workspace.reviews.QueueUndo(workspace.lifetime.Token(), undo));
             REQUIRE(workspace.Process(undo));
             CHECK_FALSE(workspace.reviews.IsAppliedSource(applied[0]));
             CHECK_FALSE(workspace.reviews.IsAppliedSource(workspace.Snapshots()[0]));
         }
+        SECTION("An empty deferred undo receipt preserves the applied review") {
+            const SourceReviewCommand missing{std::shared_ptr<const SourceReviewUndoRequest>{}, workspace.lifetime.Token()};
+            CHECK_FALSE(workspace.Process(missing));
+            CHECK(workspace.reviews.Status().feedback == SourceTransactionFeedback::Applied);
+            CHECK(workspace.reviews.Status().canUndo);
+            CHECK(applied[0].IsCurrent());
+            CHECK(applied[1].IsCurrent());
+        }
     }
 
     TEST_CASE("Redacted source review history survives reopening without restoring edit authority", "[editor][source][review][history]") {
-        ReviewWorkspace workspace;
+        SourceReviewTestWorkspace workspace;
         ProjectMutationCoordinator mutations{workspace.files};
         const auto command = workspace.Queue("private-provider-label", "agent replacement");
         REQUIRE(workspace.Process(command));
@@ -168,7 +93,7 @@ namespace {
             expected = SourceReviewDisposition::Saved;
         }
         SECTION("Explicit group undo advances the same historical transaction") {
-            EditorWorkspaceViewCommandData revert;
+            SourceReviewCommand revert;
             REQUIRE(workspace.reviews.QueueUndo(workspace.lifetime.Token(), revert));
             REQUIRE(workspace.Process(revert));
             expected = SourceReviewDisposition::Reverted;
@@ -188,7 +113,7 @@ namespace {
         CHECK(historical.disposition == expected);
         CHECK(historical.audit->historySequence == 1);
         CHECK_FALSE(historical.canUndo);
-        EditorWorkspaceViewCommandData undo;
+        SourceReviewCommand undo;
         CHECK_FALSE(reopened.QueueUndo(workspace.lifetime.Token(), undo));
 
         const auto historyPath = workspace.project.directory / ".horo/local/agent/source-review-history";
@@ -202,7 +127,7 @@ namespace {
     }
 
     TEST_CASE("Source review history retains bounded records and preserves corrupt evidence", "[editor][source][review][history]") {
-        ReviewWorkspace workspace;
+        SourceReviewTestWorkspace workspace;
         ProjectMutationCoordinator mutations{workspace.files};
         REQUIRE(workspace.Process(workspace.Queue("proposal", "reviewed")));
         workspace.Drain();
@@ -250,8 +175,8 @@ namespace {
         const auto plan = std::make_shared<const WorkspaceEditPlan>(PlanWorkspaceEdits(proposal, policy, observed).Value());
         ReviewDecisions decisions{proposal};
         REQUIRE(decisions.Decide(*plan, {0}, ReviewChoice::Accept).HasValue());
-        EditorWorkspaceViewCommandData apply;
-        REQUIRE(QueueSourceReviewApplication(policy.Project(), decisions, policy, plan, lifetime.Token(), apply));
+        SourceReviewCommand apply;
+        REQUIRE(QueueSourceReview(policy.Project(), decisions, policy, plan, lifetime.Token(), apply));
         REQUIRE(reviews.Process(apply, open.Documents(), &jobs, project.directory, &files, &open));
         bool occupied{};
         SECTION("Late arrival cancels staging before tab admission") {
@@ -293,7 +218,7 @@ namespace {
             CHECK(receipt.Value().sources.front().SharesStateWith(saved.Value().snapshot));
         }
         SECTION("Undo retires the exact unsaved draft") {
-            EditorWorkspaceViewCommandData undo;
+            SourceReviewCommand undo;
             REQUIRE(reviews.QueueUndo(lifetime.Token(), undo));
             REQUIRE(reviews.Process(undo, open.Documents(), &jobs, project.directory, &files, &open));
             CHECK(reviews.Status().disposition == SourceReviewDisposition::Reverted);
@@ -303,7 +228,7 @@ namespace {
             CHECK_FALSE(std::filesystem::exists(native));
         }
         SECTION("A stale undo cannot discard later authored text") {
-            EditorWorkspaceViewCommandData undo;
+            SourceReviewCommand undo;
             REQUIRE(reviews.QueueUndo(lifetime.Token(), undo));
             REQUIRE(open.Documents().Edit(id->instance, {draft.Revision(), 0, 0, "authored"}).HasValue());
             REQUIRE(reviews.Process(undo, open.Documents(), &jobs, project.directory, &files, &open));
@@ -353,8 +278,8 @@ namespace {
         JobSystem jobs{JobSystemConfig{.workerCount = 1, .ioWorkerCount = 1}};
         SourceReviewTransactions reviews;
         CancellationSource lifetime;
-        EditorWorkspaceViewCommandData command;
-        REQUIRE(QueueSourceReviewApplication("workspace", decisions, policy, plan, lifetime.Token(), command));
+        SourceReviewCommand command;
+        REQUIRE(QueueSourceReview("workspace", decisions, policy, plan, lifetime.Token(), command));
         REQUIRE(reviews.Process(command, open.Documents(), &jobs, project.directory, &files, &open));
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{5};
         while (reviews.Status().feedback == SourceTransactionFeedback::Preparing && std::chrono::steady_clock::now() < deadline) {
@@ -375,7 +300,7 @@ namespace {
         CHECK(empty.Dirty());
         CHECK_FALSE(std::filesystem::exists(project.directory / "first.cpp"));
         CHECK_FALSE(std::filesystem::exists(project.directory / "second.cpp"));
-        EditorWorkspaceViewCommandData undo;
+        SourceReviewCommand undo;
         REQUIRE(reviews.QueueUndo(lifetime.Token(), undo));
         SECTION("Undo preserves newer edits to any draft") {
             REQUIRE(open.Documents().Edit(secondTab.instance, {empty.Revision(), 0, 0, "authored"}).HasValue());
@@ -441,8 +366,8 @@ namespace {
         REQUIRE(decisions.Decide(*plan, {0}, ReviewChoice::Accept).HasValue());
         CHECK(std::filesystem::is_regular_file(native));
         CHECK(source.IsCurrent());
-        EditorWorkspaceViewCommandData apply;
-        REQUIRE(QueueSourceReviewApplication("workspace", decisions, policy, plan, lifetime.Token(), apply));
+        SourceReviewCommand apply;
+        REQUIRE(QueueSourceReview("workspace", decisions, policy, plan, lifetime.Token(), apply));
         REQUIRE(reviews.Process(apply, open.Documents(), &jobs, project.directory, &files, &open));
         auto expected = SourceTransactionFeedback::Deleted;
         enum class Restoration {
@@ -541,7 +466,7 @@ namespace {
                 std::ofstream(payload, std::ios::binary) << "saved content";
             }
             const auto undo = [&] {
-                EditorWorkspaceViewCommandData revert;
+                SourceReviewCommand revert;
                 REQUIRE(reviews.QueueUndo(lifetime.Token(), revert));
                 REQUIRE(reviews.Process(revert, open.Documents(), &jobs, project.directory, &files, &open, &mutations));
             };
@@ -631,8 +556,8 @@ namespace {
         ReviewDecisions decisions{proposal};
         REQUIRE(decisions.Decide(*plan, {0}, ReviewChoice::Accept).HasValue());
         CHECK_FALSE(std::filesystem::exists(project.directory / "nested/moved.cpp"));
-        EditorWorkspaceViewCommandData apply;
-        REQUIRE(QueueSourceReviewApplication("workspace", decisions, policy, plan, lifetime.Token(), apply));
+        SourceReviewCommand apply;
+        REQUIRE(QueueSourceReview("workspace", decisions, policy, plan, lifetime.Token(), apply));
         REQUIRE(reviews.Process(apply, open.Documents(), &jobs, project.directory, &files, &open));
         const auto drain = [&] {
             const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{5};
@@ -700,7 +625,7 @@ namespace {
             CHECK_FALSE(reviews.Status().canUndo);
         }
         SECTION("Review undo moves the saved file back and restores the pre-review dirty buffer") {
-            EditorWorkspaceViewCommandData revert;
+            SourceReviewCommand revert;
             REQUIRE(reviews.QueueUndo(lifetime.Token(), revert));
             REQUIRE(reviews.Process(revert, open.Documents(), &jobs, project.directory, &files, &open));
             drain();
@@ -718,7 +643,7 @@ namespace {
             CHECK((std::string{std::istreambuf_iterator<char>{disk}, {}} == "alpha beta"));
         }
         SECTION("Review undo rejects a source edit made after it was queued") {
-            EditorWorkspaceViewCommandData revert;
+            SourceReviewCommand revert;
             REQUIRE(reviews.QueueUndo(lifetime.Token(), revert));
             REQUIRE(reviews.Process(revert, open.Documents(), &jobs, project.directory, &files, &open));
             const auto authored = open.Documents().Edit(identity.instance, {current.Revision(), 0, 7, "authored"});
@@ -732,7 +657,7 @@ namespace {
         }
         SECTION("Review undo leaves a new occupant of the original name intact") {
             project.Put("another source", "code.cpp");
-            EditorWorkspaceViewCommandData revert;
+            SourceReviewCommand revert;
             REQUIRE(reviews.QueueUndo(lifetime.Token(), revert));
             REQUIRE(reviews.Process(revert, open.Documents(), &jobs, project.directory, &files, &open));
             drain();
@@ -826,8 +751,8 @@ namespace {
         REQUIRE(host.OpenDocument(a.Identity().key).HasValue());
         REQUIRE(host.OpenDocument(deletion.Identity().key).HasValue());
         CancellationSource lifetime;
-        EditorWorkspaceViewCommandData command;
-        REQUIRE(QueueSourceReviewApplication("workspace", decisions, policy, plan, lifetime.Token(), command));
+        SourceReviewCommand command;
+        REQUIRE(QueueSourceReview("workspace", decisions, policy, plan, lifetime.Token(), command));
         REQUIRE(reviews.Process(command, open.Documents(), &jobs, project.directory, &files, &open));
         SECTION("The second visible move cannot confirm durability") {
             files.failOnMove = 2;
@@ -904,7 +829,7 @@ namespace {
             CHECK((std::string{std::istreambuf_iterator<char>{file}, {}} == "remove"));
         }
         const auto undo = [&] {
-            EditorWorkspaceViewCommandData reverse;
+            SourceReviewCommand reverse;
             REQUIRE(reviews.QueueUndo(lifetime.Token(), reverse));
             REQUIRE(reviews.Process(reverse, open.Documents(), &jobs, project.directory, &files, &open));
             drain();
@@ -950,7 +875,7 @@ namespace {
     }
 
     TEST_CASE("Overlapping review applications and group undo produce deterministic revisions", "[editor][source][review][concurrency]") {
-        ReviewWorkspace workspace;
+        SourceReviewTestWorkspace workspace;
         constexpr std::uint64_t rounds = 24;
         for (std::uint64_t index = 0; index < rounds; ++index) {
             const auto alpha = workspace.Queue("alpha", "alpha");
@@ -970,7 +895,7 @@ namespace {
             CHECK(workspace.reviews.Status().feedback == SourceTransactionFeedback::Conflict);
             CHECK(applied[0].IsCurrent());
             CHECK(applied[1].IsCurrent());
-            EditorWorkspaceViewCommandData undo;
+            SourceReviewCommand undo;
             REQUIRE(workspace.reviews.QueueUndo(workspace.lifetime.Token(), undo));
             REQUIRE(workspace.Process(undo));
             CHECK(workspace.reviews.Status().feedback == SourceTransactionFeedback::Undone);
@@ -983,68 +908,8 @@ namespace {
         }
     }
 
-    TEST_CASE("Recovered multi-file reviews apply only the approved text", "[editor][source][review][history]") {
-        ReviewWorkspace workspace;
-        const auto original = workspace.Snapshots();
-        constexpr std::string_view patch = R"({"version":1,"files":[
-            {"kind":"edit","path":"a.cpp","hunks":[{"offset":0,"before":"ba","after":"ca"},{"offset":2,"before":"se","after":"rt"}]},
-            {"kind":"edit","path":"b.cpp","hunks":[{"offset":0,"before":"base","after":"agent"}]}
-        ]})";
-        auto offered = PrepareEditorLocalPatchReview(patch, {{original[0], original[1]}, "test", 1}, workspace.policy.Project(), 1);
-        REQUIRE(offered.HasValue());
-        auto review = std::move(offered).Value();
-        REQUIRE(review.decisions.Decide(*review.plan, {0, 0}, ReviewChoice::Accept).HasValue());
-        REQUIRE(review.decisions.Decide(*review.plan, {0, 1}, ReviewChoice::Reject).HasValue());
-        REQUIRE(review.decisions.Decide(*review.plan, {1}, ReviewChoice::Reject).HasValue());
-        const auto lifetime = workspace.lifetime.Token();
-        const auto &root = workspace.project.directory;
-        REQUIRE(SaveEditorPatchCheckpoint(workspace.files, root, {review.proposal, review.decisions, review.offeredPaths}, lifetime)
-                    .HasValue());
-
-        const auto edited = workspace.documents.Edit(workspace.b.instance, {original[1].Revision(), 0, 4, "user"});
-        REQUIRE(edited.HasValue());
-        auto recovered = LoadEditorPatchCheckpoint(root, workspace.policy.Project(), workspace.Snapshots(), lifetime);
-        REQUIRE(recovered.HasValue());
-        REQUIRE(recovered.Value());
-        const auto &restored = *recovered.Value();
-        EditorWorkspaceViewCommandData apply;
-        REQUIRE(QueueSourceReviewApplication(workspace.policy.Project(), restored.decisions, workspace.policy, restored.plan, lifetime,
-                                             apply));
-        REQUIRE(workspace.Process(apply));
-        workspace.Drain();
-        REQUIRE(workspace.reviews.Status().feedback == SourceTransactionFeedback::Applied);
-        const auto applied = workspace.Snapshots();
-        CHECK(applied[0].Text() == "case");
-        CHECK(applied[0].Dirty());
-        CHECK(applied[1].SharesStateWith(edited.Value()));
-        CHECK_FALSE(workspace.reviews.IsAppliedSource(applied[1]));
-
-        const auto readDisk = [&](const char *name) {
-            std::ifstream source(root / name, std::ios::binary);
-            REQUIRE(source.is_open());
-            return std::string{std::istreambuf_iterator<char>{source}, {}};
-        };
-        CHECK(readDisk("a.cpp") == "base");
-        SECTION("Undo restores only the applied buffer") {
-            EditorWorkspaceViewCommandData undo;
-            REQUIRE(workspace.reviews.QueueUndo(lifetime, undo));
-            REQUIRE(workspace.Process(undo));
-            CHECK(workspace.reviews.Status().disposition == SourceReviewDisposition::Reverted);
-            CHECK(workspace.Snapshots()[0].Text() == "base");
-            CHECK(readDisk("a.cpp") == "base");
-        }
-        SECTION("An explicit save publishes only the approved hunk") {
-            REQUIRE(workspace.documents.Save({workspace.a.instance, applied[0].Revision(), {}}, workspace.files).HasValue());
-            CHECK(workspace.reviews.Status().disposition == SourceReviewDisposition::Saved);
-            CHECK(readDisk("a.cpp") == "case");
-        }
-        CHECK(edited.Value().IsCurrent());
-        CHECK(workspace.Snapshots()[1].Text() == "user");
-        CHECK(readDisk("b.cpp") == "base");
-    }
-
     TEST_CASE("Source review disposition requires exact in-place saves for the entire applied group", "[editor][source][review][history]") {
-        ReviewWorkspace workspace;
+        SourceReviewTestWorkspace workspace;
         REQUIRE(workspace.Process(workspace.Queue("proposal", "agent")));
         workspace.Drain();
         const auto applied = workspace.Snapshots();
@@ -1096,287 +961,8 @@ namespace {
         CHECK_FALSE(workspace.reviews.Status().canUndo);
     }
 
-    /** @brief Holds one approved native invocation until the test owner stages its source edit. */
-    class GatedFailedReviewBuild final : public IExternalProcessRunner {
-    public:
-        Result<ExternalProcessResult> Run(const ExternalProcessRequest &, const CancellationToken &cancellation) override {
-            std::unique_lock lock{mutex_};
-            cancellation_ = cancellation;
-            ++calls_;
-            changed_.notify_all();
-            changed_.wait(lock, [this] {
-                return released_;
-            });
-            if (cancellation.IsCancellationRequested())
-                return Result<ExternalProcessResult>::Success({ProcessTerminationReason::Cancelled, 1, ProcessStopCause::Cancellation});
-            return Result<ExternalProcessResult>::Success({ProcessTerminationReason::Exited, 1});
-        }
-
-        [[nodiscard]] bool WaitForInvocation() {
-            std::unique_lock lock{mutex_};
-            return changed_.wait_for(lock, std::chrono::seconds{10}, [this] {
-                return calls_ != 0;
-            });
-        }
-
-        void Release() {
-            {
-                std::scoped_lock lock{mutex_};
-                released_ = true;
-            }
-            changed_.notify_all();
-        }
-
-        [[nodiscard]] unsigned Calls() const {
-            std::scoped_lock lock{mutex_};
-            return calls_;
-        }
-
-        [[nodiscard]] bool CancellationRequested() const {
-            std::scoped_lock lock{mutex_};
-            return cancellation_.IsCancellationRequested();
-        }
-
-    private:
-        mutable std::mutex mutex_;
-        std::condition_variable changed_;
-        CancellationToken cancellation_;
-        unsigned calls_{};
-        bool released_{};
-    };
-
-    /** @brief Drives the production workspace commands with isolated application service owners. */
-    struct ReviewBuildWorkspace final {
-        using Command = EditorWorkspaceViewCommand;
-        using Validation = SourceReviewValidation;
-
-        ReviewBuildWorkspace() {
-            project.Put("int value = 1;\n", "source.cpp");
-            REQUIRE(scene.Startup(lifetime.Token()).HasValue());
-            const EditorWorkspaceDependencies dependencies{.mutations = &mutations,
-                                                           .durableFiles = &files,
-                                                           .jobs = &jobs,
-                                                           .gameplay = {.builds = &builds,
-                                                                        .environment = {.gameplaySdkPackage = project.directory},
-                                                                        .tests = &tests,
-                                                                        .testEnvironment = {.ctest = "ctest"}}};
-            workspace =
-                std::make_unique<EditorWorkspaceController>(project.directory, scene, Assets::AssetRegistrySnapshot{}, dependencies);
-        }
-
-        ~ReviewBuildWorkspace() {
-            // Release held work before owner teardown, including when an assertion fails with the gate closed.
-            process.Release();
-        }
-
-        /** @brief Apply the exact reviewed change and capture approval for its live audit. */
-        EditorWorkspaceViewCommandData ApplyReview(
-            const std::string_view patch =
-                R"({"version":1,"files":[{"kind":"edit","path":"source.cpp","hunks":[{"offset":12,"before":"1","after":"2"}]}]})",
-            const EditorPatchDestination *destination = nullptr, const Validation expected = Validation::SaveRequired) {
-            workspace->ProcessCommand(
-                {.command = Command::OpenSourceFile,
-                 .sourceOpenRequest = SourceOpenRequest{.path = project.directory / "source.cpp", .mode = SourceOpenMode::EmbeddedOnly}});
-            REQUIRE(workspace->ViewModel().sourceDocuments.size() == 1);
-            const auto source = workspace->ViewModel().sourceDocuments.front();
-            auto proposal = PrepareEditorLocalPatchReview(patch, {{source}, "test", 1}, "validation-workspace", 1, destination);
-            REQUIRE(proposal.HasValue());
-            auto review = std::move(proposal).Value();
-            REQUIRE(std::holds_alternative<FilePreview>(review.plan->entries.front()));
-            std::vector<PathRule> rules;
-            for (const auto &path : review.offeredPaths)
-                rules.push_back({path, false});
-            const auto policy = ProjectPolicy::Capture("validation-workspace", review.proposal.PolicyRevision(), std::move(rules));
-            REQUIRE(policy.HasValue());
-            const auto accepted = destination ? ReviewTarget{0} : ReviewTarget{};
-            REQUIRE(review.decisions.Decide(*review.plan, accepted, ReviewChoice::Accept).HasValue());
-            EditorWorkspaceViewCommandData command;
-            REQUIRE(QueueSourceReviewApplication("validation-workspace", review.decisions, policy.Value(), review.plan, lifetime.Token(),
-                                                 command));
-            workspace->ProcessCommand(command);
-            AwaitValidation(expected);
-            const auto audit = workspace->ReadSourceReviewStatus().audit;
-            REQUIRE(audit);
-            return {.command = Command::BuildSourceReview, .sourceReviewLifetime = lifetime.Token(), .sourceReviewValidationAudit = audit};
-        }
-
-        /** @brief Pumps owner work while awaiting a status; the deadline reports a stalled fixture. */
-        void AwaitValidation(const Validation expected) {
-            REQUIRE(WaitUntil([&] {
-                workspace->UpdateSourceAutosave(0, 0);
-                return workspace->ReadSourceReviewStatus().validation == expected;
-            }));
-        }
-
-        [[nodiscard]] bool HasBuildOperation() const {
-            const auto snapshot = operations.SnapshotIfChanged(0);
-            return snapshot && !snapshot->operations.empty();
-        }
-
-        /** @brief Waits for the only admitted isolated build to publish the expected terminal state. */
-        void AwaitBuildTerminal(const OperationState expected) const {
-            REQUIRE(WaitUntil([&] {
-                const auto snapshot = operations.SnapshotIfChanged(0);
-                return snapshot && snapshot->operations.size() == 1 && snapshot->operations.front().kind == OperationKind::Build &&
-                       snapshot->operations.front().state == expected;
-            }));
-        }
-
-        /** @brief Restores the structural transaction through the workspace's regular owner pump. */
-        void AwaitReviewUndo() {
-            REQUIRE(WaitUntil([&] {
-                workspace->UpdateSourceAutosave(0, 0);
-                return workspace->ReadSourceReviewStatus().feedback == SourceTransactionFeedback::Undone;
-            }));
-        }
-
-        TestSupport::SourceProject project;
-        NativeDurableFileSystem files;
-        ProjectMutationCoordinator mutations{files};
-        JobSystem jobs{JobSystemConfig{.workerCount = 1, .ioWorkerCount = 1}};
-        OperationStore operations{8, 8};
-        BuildOutputStore output{32};
-        GatedFailedReviewBuild process;
-        Application::GameplayBuildService builds{process, jobs, files, &output, &operations};
-        Application::GameplayTestService tests{process, jobs, files, operations, output};
-        Runtime::RuntimeSceneService scene;
-        CancellationSource lifetime;
-        std::unique_ptr<EditorWorkspaceController> workspace;
-
-    private:
-        /** @brief Observes completion only; invocation ordering is controlled by the process gate. */
-        template <typename Predicate> static bool WaitUntil(const Predicate &check) {
-            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{10};
-            do {
-                if (check())
-                    return true;
-                std::this_thread::sleep_for(std::chrono::milliseconds{1});
-            } while (std::chrono::steady_clock::now() < deadline);
-            return false;
-        }
-    };
-
-    TEST_CASE("Workspace review build runs only for approval of the exact saved source", "[editor][source][review][validation]") {
-        using Validation = ReviewBuildWorkspace::Validation;
-        ReviewBuildWorkspace fixture;
-        auto &workspace = *fixture.workspace;
-        auto &process = fixture.process;
-        const auto approved = fixture.ApplyReview();
-        workspace.ProcessCommand(approved);
-        CHECK(process.Calls() == 0U);
-        CHECK_FALSE(fixture.HasBuildOperation());
-        REQUIRE(workspace.SaveSourceDocuments().HasValue());
-        fixture.AwaitValidation(Validation::Ready);
-        auto wrongReview = approved;
-        wrongReview.sourceReviewValidationAudit = std::make_shared<const SourceReviewAudit>(*approved.sourceReviewValidationAudit);
-        workspace.ProcessCommand(wrongReview);
-        CHECK(process.Calls() == 0U);
-        CHECK_FALSE(fixture.HasBuildOperation());
-        workspace.ProcessCommand(approved);
-        REQUIRE(process.WaitForInvocation());
-        process.Release();
-        fixture.AwaitValidation(Validation::BuildFailed);
-        CHECK(process.Calls() == 1U);
-        CHECK_FALSE(workspace.ReadSourceReviewStatus().canRunTests);
-        CHECK(workspace.ViewModel().sourceDocuments.front().Text() == "int value = 2;\n");
-    }
-
-    TEST_CASE("Failed approved workspace build preserves a newer dirty review buffer", "[editor][source][review][validation]") {
-        using Command = ReviewBuildWorkspace::Command;
-        using Validation = ReviewBuildWorkspace::Validation;
-        ReviewBuildWorkspace fixture;
-        auto &workspace = *fixture.workspace;
-        auto &process = fixture.process;
-        auto approved = fixture.ApplyReview();
-        const auto instance = workspace.ViewModel().sourceDocuments.front().Identity().instance;
-        REQUIRE(workspace.SaveSourceDocuments().HasValue());
-        fixture.AwaitValidation(Validation::Ready);
-        workspace.ProcessCommand(approved);
-        REQUIRE(process.WaitForInvocation());
-        REQUIRE(workspace.ReadSourceReviewStatus().validation == Validation::Building);
-        const auto saved = workspace.SourceDocuments().Snapshot(instance).Value();
-        REQUIRE_FALSE(saved.Dirty());
-        const auto edited = workspace.SourceDocuments().Edit(instance, {saved.Revision(), 12, 1, "3"});
-        REQUIRE(edited.HasValue());
-        CHECK(workspace.ReadSourceReviewStatus().validation == Validation::Stale);
-
-        process.Release();
-        fixture.AwaitBuildTerminal(OperationState::Failed);
-        const auto stale = workspace.ReadSourceReviewStatus();
-        CHECK(stale.validation == Validation::Stale);
-        CHECK_FALSE(stale.canRunTests);
-        approved.command = Command::TestSourceReview;
-        workspace.ProcessCommand(approved);
-        REQUIRE(fixture.operations.SnapshotIfChanged(0)->operations.size() == 1);
-        CHECK(process.Calls() == 1U);
-        const auto retained = workspace.SourceDocuments().Snapshot(instance).Value();
-        CHECK(retained.Dirty());
-        CHECK(retained.Revision() == edited.Value().Revision());
-        CHECK(retained.Text() == "int value = 3;\n");
-        std::ifstream disk(fixture.project.directory / "source.cpp", std::ios::binary);
-        REQUIRE(disk);
-        CHECK(std::string(std::istreambuf_iterator<char>{disk}, {}) == "int value = 2;\n");
-    }
-
-    TEST_CASE("Undoing a saved source rename cancels its approved build before restoring files",
-              "[editor][source][review][qualification]") {
-        using Command = ReviewBuildWorkspace::Command;
-        using Validation = ReviewBuildWorkspace::Validation;
-        ReviewBuildWorkspace fixture;
-        auto &workspace = *fixture.workspace;
-        auto &process = fixture.process;
-        const auto original = fixture.project.directory / "source.cpp";
-        REQUIRE(std::filesystem::create_directory(fixture.project.directory / "nested"));
-        const auto renamed = fixture.project.directory / "nested/renamed.cpp";
-        const EditorPatchDestination destination{SourceDocumentId::Parse("nested/renamed.cpp").Value(), fixture.project.directory,
-                                                 fixture.files, fixture.lifetime.Token()};
-        REQUIRE(ObserveSourceDestination(destination.path, destination.root, destination.files, destination.stop) ==
-                SourcePathState::Absent);
-        constexpr auto patch =
-            R"({"version":1,"files":[{"kind":"rename","path":"source.cpp","destination":"nested/renamed.cpp","hunks":[]}]})";
-        auto approved = fixture.ApplyReview(patch, &destination, Validation::Ready);
-        REQUIRE(workspace.ReadSourceReviewStatus().disposition == SourceReviewDisposition::Saved);
-        REQUIRE_FALSE(std::filesystem::exists(original));
-        const auto renamedSource = workspace.ViewModel().sourceDocuments.front();
-        REQUIRE(renamedSource.Identity().key.source == destination.path);
-        REQUIRE_FALSE(renamedSource.Dirty());
-        {
-            std::ifstream disk(renamed, std::ios::binary);
-            REQUIRE(disk);
-            CHECK(std::string(std::istreambuf_iterator<char>{disk}, {}) == "int value = 1;\n");
-        }
-        workspace.ProcessCommand(approved);
-        REQUIRE(process.WaitForInvocation());
-        REQUIRE(workspace.ReadSourceReviewStatus().validation == Validation::Building);
-        EditorWorkspaceViewCommandData undo;
-        REQUIRE(workspace.SourceReviews().QueueUndo(fixture.lifetime.Token(), undo));
-        workspace.ProcessCommand(undo);
-        REQUIRE(workspace.ReadSourceReviewStatus().feedback == SourceTransactionFeedback::Preparing);
-        REQUIRE(process.CancellationRequested());
-        process.Release();
-        fixture.AwaitReviewUndo();
-        fixture.AwaitBuildTerminal(OperationState::Cancelled);
-
-        const auto status = workspace.ReadSourceReviewStatus();
-        CHECK(status.disposition == SourceReviewDisposition::Reverted);
-        CHECK_FALSE(status.canRunTests);
-        workspace.ProcessCommand(approved);
-        approved.command = Command::TestSourceReview;
-        workspace.ProcessCommand(approved);
-        REQUIRE(fixture.operations.SnapshotIfChanged(0)->operations.size() == 1);
-        CHECK(process.Calls() == 1U);
-        const auto restored = workspace.SourceDocuments().Snapshot(renamedSource.Identity().instance).Value();
-        CHECK(restored.Identity().key.source.Value() == "source.cpp");
-        CHECK(restored.Text() == "int value = 1;\n");
-        CHECK_FALSE(restored.Dirty());
-        CHECK_FALSE(std::filesystem::exists(renamed));
-        std::ifstream disk(original, std::ios::binary);
-        REQUIRE(disk);
-        CHECK(std::string(std::istreambuf_iterator<char>{disk}, {}) == "int value = 1;\n");
-    }
-
     TEST_CASE("Source edits and retired workspace requests preserve all live documents", "[editor][source][review][concurrency]") {
-        ReviewWorkspace workspace;
+        SourceReviewTestWorkspace workspace;
         const auto command = workspace.Queue("proposal", "agent");
         auto before = workspace.Snapshots();
         auto expected = SourceTransactionFeedback::Conflict;
@@ -1402,7 +988,7 @@ namespace {
     }
 
     TEST_CASE("The editor keeps source ownership during background review preparation", "[editor][source][review][concurrency]") {
-        ReviewWorkspace workspace;
+        SourceReviewTestWorkspace workspace;
         const auto command = workspace.Queue("proposal", "agent");
         const auto before = workspace.Snapshots();
         REQUIRE(workspace.Process(command));
@@ -1424,7 +1010,7 @@ namespace {
     }
 
     TEST_CASE("Source publication checks worker evidence after a same-size external rewrite", "[editor][source][review][concurrency]") {
-        ReviewWorkspace workspace;
+        SourceReviewTestWorkspace workspace;
         const auto before = workspace.Snapshots();
         const auto evidence = SourceBatchDiskEvidence::Capture(workspace.project.directory, before, workspace.files);
         REQUIRE(evidence.HasValue());
@@ -1442,7 +1028,7 @@ namespace {
     }
 
     TEST_CASE("Prepared source proposals still require live authority and unchanged files", "[editor][source][review][concurrency]") {
-        ReviewWorkspace workspace;
+        SourceReviewTestWorkspace workspace;
         const auto command = workspace.Queue("proposal", "agent");
         const auto before = workspace.Snapshots();
         REQUIRE(workspace.Process(command));

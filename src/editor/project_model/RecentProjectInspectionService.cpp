@@ -1,5 +1,7 @@
 #include "Horo/Editor/RecentProjectInspectionService.h"
 
+#include "Horo/Editor/ProjectOpenPreflight.h"
+#include "Horo/Foundation/JobSystem.h"
 #include "editor/EditorServiceErrors.h"
 
 #include <algorithm>

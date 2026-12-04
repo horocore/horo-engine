@@ -13,8 +13,11 @@
 #include "Horo/AI/EnvironmentQueryGenerators.h"
 #include "Horo/Accessibility/VisualAccessibility.h"
 #include "Horo/Accessibility/VisualSafety.h"
+#include "Horo/Editor/NavigationViewportAccess.h"
+#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Editor/XRSimulatorModel.h"
 #include "Horo/Platform/NativeProjectIoOwners.h"
+#include "ProductSourceRevision.h"
 #include "SimulatorPlayHost.h"
 #include "SimulatorProjectArtifacts.h"
 #if defined(HORO_HAS_RENDER_METAL) || defined(HORO_HAS_RENDER_VULKAN)
@@ -37,7 +40,7 @@
 #include "OpenXRPlayHost.h"
 #endif
 
-#include "EditorAudioPreviewHost.h"
+#include "EditorSdl3AudioPreviewOutput.h"
 #if defined(HORO_EDITOR_MAC_MICROPHONE_PERMISSION)
 #include "EditorMicrophonePermission.h"
 #if defined(HORO_HAS_OPENXR_VULKAN_HOST)
@@ -75,7 +78,7 @@
 #include "Horo/Application/ProjectCollisionSettings.h"
 #include "Horo/Application/ProjectCompatibility.h"
 #include "Horo/Application/ShaderBuildService.h"
-#include "Horo/Application/WorldBakeApplication.h"
+#include "Horo/Application/WorldBakeProjectCapture.h"
 #include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Debug/ConsoleConfiguration.h"
 #include "Horo/Editor/CollisionProjectSettingsSession.h"
@@ -93,6 +96,8 @@
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/GuiRoute.h"
 #include "Horo/Editor/GuiScreenHost.h"
+#include "editor/screens/GuiScreenHostGameplayRetirement.h"
+#include "editor/screens/GuiScreenHostXrSetup.h"
 #include "Horo/Editor/Localization/LocalizationService.h"
 #include "Horo/Editor/NativeAssetRegistrySource.h"
 #include "Horo/Editor/ProjectCreationService.h"
@@ -136,7 +141,7 @@
 #include "RuntimeUiPaintProjectSources.h"
 #include "ShaderHotReloadHost.h"
 #include "editor/EditorServiceErrors.h"
-#include "editor/document/EditorViewportSceneExtractor.h"
+#include "editor/document/EditorViewportSceneSnapshot.h"
 #include "editor/input/EditorInputActions.h"
 #include "editor/screens/workspace/panels/viewport/ViewportPlayCaptions.h"
 #include "editor/project_model/RendererAvailability.h"
@@ -659,6 +664,7 @@ namespace Horo::Editor {
 
         /** @brief Composes the editor's single local logging, metrics and profiler runtime. */
         [[nodiscard]] std::unique_ptr<Application::HostObservabilitySession> InitializeEditorObservability() {
+            const char *sourceRevision = Application::Internal::ProductSourceRevision();
             Application::HostObservabilityConfiguration hostConfiguration{.logging = {.logDirectory = "~/.horo/logs",
                                                                                       .baseName = "horo-editor",
                                                                                       .hostName = "HoroEditor",
@@ -667,7 +673,7 @@ namespace Horo::Editor {
                                                                           .identity = {.processRole = "editor",
                                                                                        .engineVersion = HORO_ENGINE_VERSION_STRING,
                                                                                        .buildConfiguration = HORO_BUILD_CONFIGURATION,
-                                                                                       .sourceRevision = HORO_SOURCE_REVISION}};
+                                                                                       .sourceRevision = sourceRevision}};
             hostConfiguration.summaries.push_back(&Runtime::SummarizeSaveTelemetry);
             hostConfiguration.summaryOnlyNamespaces.emplace_back(Runtime::SaveTelemetryDiagnosticNamespace);
             hostConfiguration.summaryOnlyNamespaces.emplace_back(Runtime::SaveDiagnosticErrorDomain);
@@ -2096,7 +2102,7 @@ namespace Horo::Editor {
             Runtime::RuntimeSceneService *scene;
             std::shared_ptr<const Application::INetworkDebuggerQuery> network;
             std::shared_ptr<Application::Internal::EditorMountedWorldViewport> mountedViewport;
-            const std::function<void()> &pollLocalAgent;
+            const std::function<void()> &pollWorkspaceClients;
         };
 
 #if defined(HORO_HAS_OPENXR_VULKAN_HOST)
@@ -3044,8 +3050,7 @@ namespace Horo::Editor {
                     return console;
                 p_->modalHost.OnUpdate(deltaSeconds);
                 screenHost_->OnUpdate(deltaSeconds);
-                if (authorities_.pollLocalAgent)
-                    authorities_.pollLocalAgent();
+                authorities_.pollWorkspaceClients();
                 // Independent owner pumping continues after modal closure or project route departure.
                 static_cast<void>(authorities_.packages->Pump(Packages::PackageActivationBoundary::Running));
                 authorities_.navigation->Pump();
@@ -3899,7 +3904,7 @@ namespace Horo::Editor {
             Application::Internal::EditorProjectScenePolicy scenePolicy{.physicsMode = options.physicsMode.value(),
                                                                         .prefabGranted = options.prefabGranted.value()};
             if (!options.cookedRoot.empty()) {
-                auto target = Assets::AssetCookTargetId::Parse(options.cookTarget);
+                auto target = Horo::AssetCookTargetId::Parse(options.cookTarget);
                 if (target.HasError()) {
                     LOG_ERROR("editor.runtime", "Invalid explicit cook target: %s", target.ErrorValue().message.c_str());
                     return Result<Application::Internal::EditorProjectScenePolicy>::Failure(target.ErrorValue());
@@ -4385,7 +4390,7 @@ namespace Horo::Editor {
             std::optional<UpdateExperienceSession> &updateSession;
             std::shared_ptr<const Application::INetworkDebuggerQuery> network;
             std::shared_ptr<Application::Internal::EditorMountedWorldViewport> mountedViewport;
-            const std::function<void()> &pollLocalAgent;
+            const std::function<void()> &pollWorkspaceClients;
 
             /** @brief Transfers the sole Scene/UI participants into the RuntimeHost and retains every borrowed authority through shutdown.
              */
@@ -4414,7 +4419,7 @@ namespace Horo::Editor {
                                                                rendererRestart, clock,
                                                                EditorRuntimeAuthorities{nullptr, packages, &navigationBakes,
                                                                                         runtimeSources.Value(), sceneInspection, network,
-                                                                                        mountedViewport, pollLocalAgent});
+                                                                                        mountedViewport, pollWorkspaceClients});
                 participant->BindHost(*runtime);
                 EditorRuntimeParticipant *pacingParticipant = participant.get();
                 Result<void> startup = runtime->AddParticipant(std::move(participant));
@@ -4653,7 +4658,11 @@ namespace Horo::Editor {
             RegisterProjectCreationScreen(screenRegistry);
             RegisterProjectLoadingScreen(screenRegistry);
             const PackageWorkspaceAccess packageWorkspace{.acquire = [&packages](const std::filesystem::path &root) {
-                return packages->Acquire(root);
+                using Access = Result<std::shared_ptr<Application::IPackageOperationAccess>>;
+                auto service = packages->Acquire(root);
+                if (service.HasError())
+                    return Access::Failure(std::move(service).ErrorValue());
+                return Access::Success(std::move(service).Value());
             }, .pump = [&packages](const std::filesystem::path &root, Packages::PackageActivationBoundary boundary) {
                 return packages->PumpProject(root, boundary);
             }, .retire = [&packages](const std::filesystem::path &root) {
@@ -4666,11 +4675,11 @@ namespace Horo::Editor {
                 return std::nullopt;
             }, .acquireDecisionNodes = [&packages](const std::filesystem::path &root, const PackageWorkspaceDecisionCatalog &stamp) {
                 return packages->AcquireDecisionNodes(root, {stamp.project, stamp.activation});
-            }, .gameplayModuleOwner = packages->HasGameplayModuleOwner(), .importerModuleOwner = packages->HasImporterModuleOwner(),
-               .composeImporters = [&packages](const std::filesystem::path &root,
-                                              std::shared_ptr<const Assets::AssetImporterCatalogSnapshot> host) {
-                   return packages->ComposeImporters(root, std::move(host));
-               }};
+            }, .gameplayModuleOwner = packages->HasGameplayModuleOwner(), .importerModuleOwner = packages->HasImporterModuleOwner()};
+            const GuiScreenHostImporterComposer composeImporters = [&packages](
+                const std::filesystem::path &root, std::shared_ptr<const Assets::AssetImporterCatalogSnapshot> host) {
+                return packages->ComposeImporters(root, std::move(host));
+            };
             RegisterEditorWorkspaceScreen(screenRegistry, packageWorkspace);
             EditorNavigationBakeHost navigationBakes{p.operationServices.operationStore};
             const auto navigationBakeAccess = navigationBakes.Access();
@@ -4678,7 +4687,8 @@ namespace Horo::Editor {
                                                                    .query = navigationBakeAccess.overlays};
             EditorMcpWorkspaceHost workspaceCommands{Platform::CreateNativeSecureRandomSource()};
             WorkspacePanelRegistry workspacePanelRegistry;
-            workspacePanelRegistry.RegisterPanel(MakeEditorMcpCommandPanel(workspaceCommands));
+            const auto commandPanel = MakeEditorMcpCommandPanel(workspaceCommands);
+            workspacePanelRegistry.RegisterPanel(commandPanel);
             RegisterInspectionWorkspacePanels(workspacePanelRegistry, p.presentation.renderFrontend, workspaceCommands);
             RegisterNavigationWorkspacePanel(workspacePanelRegistry, navigationBakeAccess, p.modalHost);
             auto localAgent = EditorLocalAgentPanelHost{};
@@ -4708,6 +4718,7 @@ namespace Horo::Editor {
             const EditorWorkerShutdown constructionRollback{p.background.jobs, p.operationServices.shaderBuild,  nullptr,
                                                             packages,          p.operationServices.shaderReload, playSaveRetirement};
             auto gameplayRetirements = std::make_shared<Gameplay::GameModuleRetirementQueue>();
+            GuiScreenHostGameplayRetirement screenRetirement{gameplayRetirements, playSaveRetirement.get()};
             auto uiInspectorResourcesFactory =
                 MakeEditorUiInspectorResourcesFactory(p.background.jobs, assetRegistry, mutationCoordinator, durableFiles);
             auto terrainCookFactory =
@@ -4777,14 +4788,18 @@ namespace Horo::Editor {
                                                                                                         {"editor.gizmo"}},
                                                                                 .availableCapabilities = {{"horo.editor.viewport-overlay"},
                                                                                                           {"horo.editor.gizmo"}}},
-                                                    .gameplayRetirements = gameplayRetirements,
-                                                    .terrainCook = terrainCookFactory,
-                                                    .terrainAssets = terrainAssetsFactory}};
+                                                    .retirement = &screenRetirement,
+                                                    .createXrSetupModal = CreateGuiScreenHostXrSetupModal,
+                                                    .composeImporters = &composeImporters}};
             // Closes route/extension scopes and joins before destroying the successfully constructed screen host.
             const EditorWorkerShutdown jobShutdown{p.background.jobs, p.operationServices.shaderBuild,  &screenHost,
                                                    packages,          p.operationServices.shaderReload, playSaveRetirement};
             screenHost.Services().Register<EditorPlaySaveRetirement>(*playSaveRetirement);
             screenHost.Services().RegisterConst<PackageWorkspaceAccess>(packageWorkspace);
+            if (terrainCookFactory)
+                screenHost.Services().RegisterConst(*terrainCookFactory);
+            if (terrainAssetsFactory)
+                screenHost.Services().RegisterConst(*terrainAssetsFactory);
             screenHost.Services().RegisterConst<ConfigurationService>(p.configuration);
             if (querySchema.HasValue()) {
                 screenHost.Services().RegisterConst(querySchema.Value());
@@ -4844,8 +4859,14 @@ namespace Horo::Editor {
             screenHost.Services().Register<Application::NetworkDebuggerService>(*networkDebugger);
             screenHost.Services().RegisterConst<Application::INetworkDebuggerQuery>(*networkDebugger);
             screenHost.Services().Register<Application::INetworkDebuggerControl>(*networkDebugger);
-            EditorRuntimeSession session{p,        screenHost,      viewportSceneState, settingsSnapshot, liveGui,         clock,
-                                         packages, navigationBakes, updateSession,      networkDebugger,  mountedViewport, localAgent.poll};
+            const std::function<void()> pollWorkspaceClients = [&] {
+                commandPanel->Pump();
+                if (localAgent.poll)
+                    localAgent.poll();
+            };
+            EditorRuntimeSession
+                session{p,        screenHost,      viewportSceneState, settingsSnapshot, liveGui,         clock,
+                        packages, navigationBakes, updateSession,      networkDebugger,  mountedViewport, pollWorkspaceClients};
             return session.Run(std::move(createdRuntime).Value(), std::move(runtimeScene), std::move(preparedUi->paint));
         }
     }  // namespace

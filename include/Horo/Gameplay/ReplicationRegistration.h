@@ -23,6 +23,8 @@ namespace Horo::Gameplay::Detail {
 }
 
 namespace Horo::Gameplay {
+    struct ComponentDescriptor;
+
     inline constexpr std::size_t MaximumGameplayReplicationRegistrations = 512;
 
     /** @brief Inert host-owned complete authored inventory checked before runtime activation. */

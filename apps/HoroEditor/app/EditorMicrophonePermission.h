@@ -2,7 +2,7 @@
 
 /** @file EditorMicrophonePermission.h @brief Main-thread macOS microphone permission composition for Editor Settings. */
 #include "Horo/Audio/Internal/AudioCaptureBuffer.h"
-#include "Horo/Editor/EditorGuiContext.h"
+#include "Horo/Editor/EditorMicrophoneControls.h"
 
 #include <chrono>
 #include <memory>

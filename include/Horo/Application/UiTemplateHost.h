@@ -4,12 +4,17 @@
  * @brief Explicit application composition of verified Assets/Packages leases and paired template/runtime publication.
  */
 #include "Horo/Assets/AssetCookInputSnapshot.h"
-#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Packages/PackageRestore.h"
 #include "Horo/Runtime/Ui/UiAccessibility.h"
 #include "Horo/Runtime/Ui/UiHotReload.h"
 #include "Horo/Runtime/Ui/UiTextUnicode.h"
 #include "Horo/UiTemplates/UiTemplateArtifact.h"
+
+#include <memory>
+
+namespace Horo::Editor {
+    class ProjectMutationCoordinator;
+}
 
 namespace Horo::Application {
     /** @brief Closed semantic emphasis in resolved Unicode; no executable link or command target. */

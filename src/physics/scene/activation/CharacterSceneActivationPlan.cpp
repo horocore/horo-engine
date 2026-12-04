@@ -3,6 +3,7 @@
 #include "Horo/Physics/PhysicsCollisionSchema.h"
 #include "Horo/Physics/PhysicsErrors.h"
 #include "Horo/Physics/PhysicsMaterialAsset.h"
+#include "Horo/Runtime/Scene/RuntimeSceneDefinition.h"
 
 #include <algorithm>
 #include <array>

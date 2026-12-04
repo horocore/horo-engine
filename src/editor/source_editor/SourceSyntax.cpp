@@ -1,5 +1,7 @@
 #include "editor/source_editor/SourceSyntax.h"
 
+#include "Horo/Editor/SourceEditingPlan.h"
+
 #include <algorithm>
 #include <array>
 #include <iterator>

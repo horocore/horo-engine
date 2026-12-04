@@ -2,6 +2,7 @@
 #include "HeadlessReplayArtifact.h"
 #include "NetworkProductLaunch.h"
 #include "OpenXRPackageProbe.h"
+#include "ProductSourceRevision.h"
 #include "cli_host/CliHost.h"
 
 #include <iostream>
@@ -21,6 +22,8 @@
 #endif
 
 namespace {
+    using Horo::Application::Internal::ProductSourceRevision;
+
     /** @brief Borrows invocation storage only for the synchronous CLI or existing network host call. */
     int RunProcess(const std::span<char *> argv, std::optional<Horo::Error> admissionFailure = {}) {
         if (!admissionFailure && argv.size() >= 2 && std::string_view{argv[1]} == "--compare-ai-replay")
@@ -41,7 +44,7 @@ namespace {
                                                                         .identity = {.processRole = "network-product",
                                                                                      .engineVersion = HORO_ENGINE_VERSION_STRING,
                                                                                      .buildConfiguration = HORO_BUILD_CONFIGURATION,
-                                                                                     .sourceRevision = HORO_SOURCE_REVISION}});
+                                                                                     .sourceRevision = ProductSourceRevision()}});
             } catch (...) { /* Observation startup is best-effort; product authority is unchanged. */
             }
             const auto metrics = Horo::Prefab::RegisterPrefabMetricHandles(Horo::Telemetry::MetricCollectionLevel::Detailed, true);
@@ -62,7 +65,7 @@ namespace {
                                                    {.processRole = "cli",
                                                     .engineVersion = HORO_ENGINE_VERSION_STRING,
                                                     .buildConfiguration = HORO_BUILD_CONFIGURATION,
-                                                    .sourceRevision = HORO_SOURCE_REVISION},
+                                                    .sourceRevision = ProductSourceRevision()},
                                                    std::cout, std::cerr, terminal, std::move(admissionFailure));
     }
 }  // namespace

@@ -4,6 +4,7 @@
  * @brief Scene-owned immutable flattened cell baseline and fenced RuntimeScene admission.
  */
 #include "Horo/Runtime/Scene/SceneInstances.h"
+#include "Horo/Runtime/Scene/SceneCellSchemas.h"
 #include "Horo/WorldStreaming/WorldPartitionDescriptor.h"
 
 #include <array>
@@ -36,18 +37,6 @@ namespace Horo::Runtime {
         std::size_t maximumEntities{};      /**< Positive maximum entity count; an empty cell remains valid. */
         std::size_t maximumDependencies{};  /**< Positive maximum complete asset dependency count. */
         std::size_t maximumRetainedBytes{}; /**< Positive logical owned bytes, including nested vector/string contents. */
-    };
-
-    /** @brief Exact supported gameplay component schema from the captured project cook configuration. */
-    struct SceneCellComponentSchema final {
-        Gameplay::ComponentTypeId type;
-        std::uint32_t version{};
-    };
-
-    /** @brief Exact supported behavior schema; cook never discovers or loads implementations. */
-    struct SceneCellBehaviorSchema final {
-        Gameplay::BehaviorTypeId type;
-        std::uint32_t version{};
     };
 
     /** @brief Immutable global position authority tied to one exact object in the same cooked baseline. */

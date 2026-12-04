@@ -5,7 +5,7 @@
  */
 
 #include "Horo/AI/EnvironmentQueryScoring.h"
-#include "Horo/Runtime/Scene/RuntimeScene.h"
+#include "Horo/Runtime/Scene/RuntimeSceneView.h"
 
 #include <array>
 #include <cstddef>

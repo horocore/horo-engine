@@ -1,0 +1,4 @@
+add_library(HoroPackageActivationTypes STATIC "${CMAKE_CURRENT_LIST_DIR}/PackageLifecycleErrors.cpp")
+add_library(HoroEngine::PackageActivationTypes ALIAS HoroPackageActivationTypes)
+target_compile_features(HoroPackageActivationTypes PUBLIC cxx_std_20)
+target_link_libraries(HoroPackageActivationTypes PUBLIC HoroEngine::ExtensionSchema HoroEngine::FoundationCore HoroEngine::Packages)

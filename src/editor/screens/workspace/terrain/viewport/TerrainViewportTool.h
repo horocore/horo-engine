@@ -1,17 +1,15 @@
 #pragma once
 /** @file TerrainViewportTool.h @brief Private transient terrain brush overlay; all mutation is typed workspace intent. */
 #include "Horo/Editor/EditorGuiContext.h"
-#include "../document/TerrainDocumentHost.h"
-#include "../TerrainToolSelection.h"
-#include "TerrainViewportPicking.h"
-#include "editor/project_model/EditorViewportCamera.h"
+#include "editor/core/project_model/EditorViewportCamera.h"
+#include "editor/screens/workspace/terrain/TerrainToolSelection.h"
+#include "editor/screens/workspace/terrain/document/TerrainDocumentHost.h"
+#include "editor/screens/workspace/terrain/viewport/TerrainViewportCookControls.h"
+#include "editor/screens/workspace/terrain/viewport/TerrainViewportPicking.h"
 
 #include <array>
 #include <imgui.h>
-
-namespace Horo::Application {
-    struct TerrainAuthoringCookCompletion;
-}
+#include <optional>
 
 namespace Horo::Editor {
     /** @brief Per-viewport transient brush/gesture state. Replacement, camera changes and focus loss discard its stroke. */
@@ -32,7 +30,7 @@ namespace Horo::Editor {
             bool cookCurrent{};
             bool assetCreationAvailable{};
             std::uint64_t cookEpoch{};
-            const Application::TerrainAuthoringCookCompletion *cookOutcome{};
+            std::optional<TerrainViewportCookOutcome> cookOutcome;
         };
 
         /** @brief Draw bounded canonical surface/brush feedback and emit at most one detached typed intent.
@@ -53,7 +51,6 @@ namespace Horo::Editor {
         void LayerControls(const Terrain::TerrainAuthoringLayerBinding &binding, std::size_t count, const EditorGuiContext &context);
         void LayerRow(Terrain::TerrainLayerId layer, std::size_t index, const EditorGuiContext &context);
         void ActionControls(const Frame &frame, std::optional<TerrainToolCommand> &command, const EditorGuiContext &context);
-        void CookStatus(const Frame &frame, const EditorGuiContext &context) const;
         void CookControls(const Frame &frame, std::optional<TerrainToolCommand> &command, const EditorGuiContext &context);
         void Surface(const Frame &frame, const Terrain::TerrainCanonicalSource &source) const;
         void Weights(const Frame &frame, const Terrain::TerrainCanonicalSource &source) const;

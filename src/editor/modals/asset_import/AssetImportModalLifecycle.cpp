@@ -10,6 +10,7 @@
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "Horo/Foundation/ErrorCode.h"
 #include "Horo/Foundation/Logging/Logger.h"
+#include "Horo/Foundation/OperationStore.h"
 #include "Horo/Foundation/Paths.h"
 #include "Horo/Foundation/Sha256.h"
 
@@ -180,11 +181,11 @@ namespace Horo::Editor {
     /** @copydoc AssetImportModal::~AssetImportModal */
     AssetImportModal::~AssetImportModal() = default;
 
-    /** @copydoc AssetImportModal::SetPreviewRenderer */
-    void AssetImportModal::SetPreviewRenderer(IEditorGuiRenderer *renderer) {
+    /** @copydoc AssetImportModal::SetPreviewTextures */
+    void AssetImportModal::SetPreviewTextures(IEditorUiTextures *textures) {
         m_sourcePreview.reset();
-        if (renderer != nullptr)
-            m_sourcePreview = std::make_unique<AssetImportSourcePreview>(m_jobs, *renderer);
+        if (textures != nullptr)
+            m_sourcePreview = std::make_unique<AssetImportSourcePreview>(m_jobs, *textures);
     }
 
     /** @copydoc AssetImportModal::SelectedPreviewTexture */

@@ -1,8 +1,10 @@
 #pragma once
 #include "Horo/Application/NavigationProjectSettings.h"
-#include "NavigationSettingsTestSupport.h"
+#include "NavigationTestIdentities.h"
 
 namespace Horo::Tests::NavigationSettingsSupport {
+    namespace N = Navigation;
+
     inline Application::NavigationProjectSettingsInput Policy() {
         return {1,
                 Asset(1),

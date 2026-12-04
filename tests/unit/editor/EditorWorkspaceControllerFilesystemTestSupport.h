@@ -1,7 +1,8 @@
 #pragma once
 
 #include "EditorWorkspaceControllerPolicyTestSupport.h"
-#include "editor/document/SceneDocumentPersistence.h"
+#include "editor/core/document/SceneDocumentPersistence.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 
 #include <fstream>

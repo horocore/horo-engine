@@ -14,7 +14,11 @@ def test_destruction_save_and_replication_consumers_have_build_and_execution_clo
         assert not cmake_conditions_at(source, source.index(f"add_executable({target}"))
     assert 'horo_register_catch_test(HoroDestructionSaveTests LABELS "unit;destruction;save;headless;ci-windows;sonar-coverage")' in source
     assert 'add_test(NAME HoroDestructionSavePublicConsumer COMMAND HoroDestructionSavePublicConsumer)' in source
-    assert 'horo_register_catch_test(HoroDestructionReplicationTests LABELS "unit;destruction;network;headless;ci-windows")' in source
+    replication = source.split("horo_register_catch_test(HoroDestructionReplicationTests", 1)[1].split(")", 1)[0]
+    assert replication.split() == [
+        "LABELS", '"unit;destruction;network;headless;ci-windows"',
+        "WINDOWS_FOCUSED_OWNER", "HoroDestructionReplication",
+    ]
     ownership = (ROOT / "cmake/HoroPublicHeaderOwnership.cmake").read_text(encoding="utf-8")
     assert "Horo/Destruction/DestructionCanonicalState.h" in ownership
     assert "Horo/Destruction/DestructionSaveCapture.h" in ownership

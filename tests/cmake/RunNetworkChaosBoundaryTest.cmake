@@ -1,4 +1,4 @@
-foreach(case IN ITEMS horo-engine HoroEditor profile inventory headers)
+foreach(case IN ITEMS horo-engine HoroEditor profile inventory headers wrapped-chaos transitive-transport)
     execute_process(COMMAND "${CMAKE_COMMAND}"
         -S "${HORO_ENGINE_SOURCE_DIR}/tests/cmake/network_chaos_boundary"
         -B "${HORO_TEST_BINARY_DIR}/${case}"
@@ -13,6 +13,8 @@ foreach(case IN ITEMS horo-engine HoroEditor profile inventory headers)
         set(expected "Non-testing network header surface publishes fault injection")
     elseif(case STREQUAL "profile")
         set(expected "HEADLESS_NULL fault injection requires BUILD_TESTING")
+    elseif(case STREQUAL "transitive-transport")
+        set(expected "consumer transitively links production transport")
     else()
         set(expected "Network chaos product boundary: ${case}")
     endif()

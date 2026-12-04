@@ -2,9 +2,11 @@
 /** @file PrefabCreationModal.h @brief Transient filename/validation presentation for one captured subtree transaction. */
 #include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/EditorModalHost.h"
-#include "editor/screens/workspace/prefab/assets/PrefabCreation.h"
+#include "editor/screens/workspace/prefab/assets/PrefabCreationIntent.h"
 
 #include <functional>
+#include <optional>
+#include <string>
 
 namespace Horo::Editor {
     /** @brief Shared-control presentation; durable mutations remain in the workspace transaction owner. */

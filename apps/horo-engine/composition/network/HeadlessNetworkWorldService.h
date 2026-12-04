@@ -7,6 +7,7 @@
 #include "HeadlessNetworkWorldOwners.h"
 #include "Horo/AI/AIErrors.h"
 #include "Horo/AI/AINavigationIntentDispatch.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/WorldStreaming/WorldArtifactErrors.h"
 #include "ProjectScenePerception.h"
 #include "SceneDecisionQueries.h"

@@ -1,0 +1,7 @@
+add_executable(HoroTerrainPresentationTests unit/editor/TerrainPresentationTests.cpp)
+target_compile_definitions(HoroTerrainPresentationTests PRIVATE
+    HORO_TEST_LOCALIZATION_DIR="${PROJECT_SOURCE_DIR}/assets/localization/editor")
+target_link_libraries(HoroTerrainPresentationTests PRIVATE HoroEditorFoliagePalettePresentationInternal
+    HoroEditorTerrainAssetCreationModalInternal HoroEditorTerrainBrushesInternal HoroEditorGuiContext
+    HoroEngine::EditorSettings HoroEngine::EditorTheme)
+horo_register_catch_test(HoroTerrainPresentationTests LABELS "native;headless;editor;terrain")

@@ -1,5 +1,6 @@
 #include "editor/screens/workspace/prefab/hierarchy/PrefabHierarchySources.h"
 
+#include "Horo/Assets/AssetCookInputSnapshot.h"
 #include "Horo/Prefab/PrefabErrors.h"
 
 #include <algorithm>

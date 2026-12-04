@@ -1,57 +1,16 @@
 #include "Horo/Editor/PartitionedWorldWorkspace.h"
 
 #include "Horo/Foundation/Utf8.h"
+#include "WorldCompositionBrowser.h"
 #include "WorldSourceValidation.h"
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
 #include <set>
+#include <utility>
 
 namespace Horo::Editor {
-    namespace WorldDocumentErrors {
-        const ErrorCodeDescriptor Invalid{.domain = ErrorDomainId{"horo.editor.world_document"},
-                                          .code = ErrorCode{"world_document.invalid"},
-                                          .defaultSeverity = ErrorSeverity::Error,
-                                          .summary = "World document input is invalid."};
-        const ErrorCodeDescriptor Unsupported{.domain = ErrorDomainId{"horo.editor.world_document"},
-                                              .code = ErrorCode{"world_document.unsupported"},
-                                              .defaultSeverity = ErrorSeverity::Error,
-                                              .summary = "World document operation is unsupported."};
-        const ErrorCodeDescriptor Conflict{.domain = ErrorDomainId{"horo.editor.world_document"},
-                                           .code = ErrorCode{"world_document.conflict"},
-                                           .defaultSeverity = ErrorSeverity::Error,
-                                           .summary = "World document identities or memberships conflict."};
-        const ErrorCodeDescriptor Capacity{.domain = ErrorDomainId{"horo.editor.world_document"},
-                                           .code = ErrorCode{"world_document.capacity"},
-                                           .defaultSeverity = ErrorSeverity::Error,
-                                           .summary = "World document metadata exceeds its bounded capacity."};
-        const ErrorCodeDescriptor Lifecycle{.domain = ErrorDomainId{"horo.editor.world_document"},
-                                            .code = ErrorCode{"world_document.lifecycle"},
-                                            .defaultSeverity = ErrorSeverity::Error,
-                                            .summary = "World document owner is unavailable."};
-        const ErrorCodeDescriptor Stale{.domain = ErrorDomainId{"horo.editor.world_document"},
-                                        .code = ErrorCode{"world_document.stale"},
-                                        .defaultSeverity = ErrorSeverity::Error,
-                                        .summary = "World document fence no longer names the current publication."};
-        const ErrorCodeDescriptor Cancelled{.domain = ErrorDomainId{"horo.editor.world_document"},
-                                            .code = ErrorCode{"world_document.cancelled"},
-                                            .defaultSeverity = ErrorSeverity::Error,
-                                            .summary = "World document operation was cancelled before publication."};
-        const ErrorCodeDescriptor WrongThread{.domain = ErrorDomainId{"horo.editor.world_document"},
-                                              .code = ErrorCode{"world_document.wrong_thread"},
-                                              .defaultSeverity = ErrorSeverity::Error,
-                                              .summary = "World document operations require their owner thread."};
-        const ErrorCodeDescriptor Exhausted{.domain = ErrorDomainId{"horo.editor.world_document"},
-                                            .code = ErrorCode{"world_document.exhausted"},
-                                            .defaultSeverity = ErrorSeverity::Error,
-                                            .summary = "World document generation or revision is exhausted."};
-        const ErrorCodeDescriptor Dirty{.domain = ErrorDomainId{"horo.editor.world_document"},
-                                        .code = ErrorCode{"world_document.dirty"},
-                                        .defaultSeverity = ErrorSeverity::Error,
-                                        .summary = "Dirty world metadata requires an explicit discard decision."};
-    }  // namespace WorldDocumentErrors
-
     namespace {
         namespace WS = WorldStreaming;
         constexpr auto KnownLayerFlags = static_cast<std::uint32_t>(WS::WorldLayerFlags::Persistent | WS::WorldLayerFlags::Optional |
@@ -540,5 +499,22 @@ namespace Horo::Editor {
         if (!snapshot_)
             return Failure<PartitionedWorldSnapshotLease>(WorldDocumentErrors::Lifecycle);
         return Result<PartitionedWorldSnapshotLease>::Success(snapshot_);
+    }
+
+    /** @copydoc PartitionedWorldWorkspace::Browse */
+    Result<WorldBrowserSnapshot> PartitionedWorldWorkspace::Browse(const WorldBrowserQuery &query, const WorldDocumentFence expected,
+                                                                   const std::stop_token cancellation) const {
+        const auto captured = Snapshot();
+        if (captured.HasError())
+            return Result<WorldBrowserSnapshot>::Failure(captured.ErrorValue());
+        const auto &source = *captured.Value();
+        if (source.fence != expected)
+            return Failure<WorldBrowserSnapshot>(WorldDocumentErrors::Stale);
+        auto rows = BuildWorldBrowserRows(source.document, source.openPages, query, cancellation);
+        if (rows.HasError())
+            return Result<WorldBrowserSnapshot>::Failure(rows.ErrorValue());
+        return Result<WorldBrowserSnapshot>::Success({.source = captured.Value(),
+                                                       .layers = std::move(rows.Value().layers),
+                                                       .cells = std::move(rows.Value().cells)});
     }
 }  // namespace Horo::Editor

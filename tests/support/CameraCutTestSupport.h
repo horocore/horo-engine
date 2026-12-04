@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Horo/Cinematic/CameraCutRuntime.h"
+#include "Horo/Runtime/Scene/RuntimeSceneDefinition.h"
 
 #include <catch2/catch_test_macros.hpp>
 

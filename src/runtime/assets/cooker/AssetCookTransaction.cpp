@@ -1,6 +1,6 @@
 #include "Horo/Assets/AssetCookTransaction.h"
 
-#include "../AssetErrors.h"
+#include <AssetErrors.h>
 #include "AssetCookStorageInternal.h"
 #include "Horo/Foundation/ImmutableFileStorage.h"
 

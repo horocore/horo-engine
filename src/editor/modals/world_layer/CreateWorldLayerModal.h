@@ -6,7 +6,7 @@
 
 #include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/EditorModalHost.h"
-#include "Horo/Editor/PartitionedWorldWorkspace.h"
+#include "Horo/Editor/WorldDocumentTypes.h"
 
 #include <functional>
 

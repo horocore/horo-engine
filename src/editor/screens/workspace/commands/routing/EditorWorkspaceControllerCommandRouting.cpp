@@ -1,13 +1,24 @@
 #include "../../docking/WorkspacePathText.h"
+#include "Horo/Editor/ColliderEditTypes.h"
 #include "Horo/Editor/EditorWorkspaceEvents.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/project_model/EditorViewportModel.h"
+#include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/core/prefab/hierarchy/PrefabHierarchyTarget.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/commands/WorkspaceAiAuthoringRequests.h"
+#include "editor/screens/workspace/prefab/document/PrefabDocumentSession.h"
+#include "editor/screens/workspace/prefab/workspace/PrefabWorkspaceDocumentRequest.h"
 
 #include <algorithm>
 #include <filesystem>
 
 namespace Horo::Editor {
-    void EditorWorkspaceController::ProcessCommand(const EditorWorkspaceViewCommandData &cmd) {
+    /** @copydoc EditorWorkspaceController::ProcessCommand */
+    void EditorWorkspaceController::ProcessCommand(const EditorWorkspaceViewCommandData &cmd, const UiCanvasWorkspaceAction *canvasAction,
+                                                    const NavigationInspectorRequest *navigationRequest) {
         if (m_prefabRefreshing)
             return;
         // A transient overlay must not survive the interaction or workspace action that owns it.
@@ -16,7 +27,7 @@ namespace Horo::Editor {
             cmd.command != EditorWorkspaceViewCommand::CommitObjectTransform &&
             cmd.command != EditorWorkspaceViewCommand::ResolveAgentSceneReview &&
             cmd.command != EditorWorkspaceViewCommand::CancelObjectTransformPreview) {
-            const bool hadReview = m_agentSceneReview.has_value();
+            const bool hadReview = SceneState().agentReview.has_value();
             CancelObjectTransformPreview();
             if (hadReview)
                 NotifyAgentSceneReviewWithdrawn();
@@ -27,16 +38,15 @@ namespace Horo::Editor {
             cmd.command != EditorWorkspaceViewCommand::CancelLightComponentPreview) {
             CancelLightComponentPreview();
         }
-        if ((m_assetPlacementPreviewActive || m_prefabDrop) && cmd.command != EditorWorkspaceViewCommand::None &&
+        if ((m_assetPlacementPreviewActive || HasPrefabDrop()) && cmd.command != EditorWorkspaceViewCommand::None &&
             cmd.command != EditorWorkspaceViewCommand::PreviewAssetPlacement &&
             cmd.command != EditorWorkspaceViewCommand::InstantiateAsset &&
             cmd.command != EditorWorkspaceViewCommand::CancelAssetPlacementPreview) {
             CancelAssetPlacementPreview();
         }
         if (cmd.command != EditorWorkspaceViewCommand::None && cmd.command != EditorWorkspaceViewCommand::EditPCGGraph)
-            for (auto &document : m_viewModel.pcgDocuments)
-                CancelPCGCanvasGesture(document.canvas);
-        if (!m_viewModel.selectedColliders.empty() && cmd.command != EditorWorkspaceViewCommand::None &&
+            CancelPCGCanvasGestures();
+        if (!m_viewModel->selectedColliders.empty() && cmd.command != EditorWorkspaceViewCommand::None &&
             cmd.command != EditorWorkspaceViewCommand::SelectPhysicsColliders &&
             cmd.command != EditorWorkspaceViewCommand::CommitPhysicsColliders &&
             cmd.command != EditorWorkspaceViewCommand::NavigateViewport && cmd.command != EditorWorkspaceViewCommand::AlignViewportToAxis &&
@@ -44,10 +54,10 @@ namespace Horo::Editor {
             cmd.command != EditorWorkspaceViewCommand::FocusViewportSelection &&
             cmd.command != EditorWorkspaceViewCommand::ChangeTransformTool &&
             cmd.command != EditorWorkspaceViewCommand::ChangeTransformSpace) {
-            m_viewModel.selectedColliders.clear();
-            ++m_viewModel.colliderSelectionRevision;
+            m_viewModel->selectedColliders.clear();
+            ++m_viewModel->colliderSelectionRevision;
         }
-        DispatchWorkspaceCommand(cmd);
+        DispatchWorkspaceCommand(cmd, canvasAction, navigationRequest);
         RefreshWorldDocumentProjection();
         UpdateWorldBake();
         RefreshSourceDocumentProjection();
@@ -56,43 +66,23 @@ namespace Horo::Editor {
     }
 
     /** @copydoc EditorWorkspaceController::DispatchWorkspaceCommand */
-    void EditorWorkspaceController::DispatchWorkspaceCommand(const EditorWorkspaceViewCommandData &cmd) {
-        if (cmd.command == EditorWorkspaceViewCommand::ControlPlayDecision) {
-            if (cmd.playDecisionDebugCommand && m_playSession.ApplyDecisionDebugCommand(*cmd.playDecisionDebugCommand))
-                m_viewModel.playDecisionDebug = m_playSession.ReadDecisionDebugState();
+    void EditorWorkspaceController::DispatchWorkspaceCommand(const EditorWorkspaceViewCommandData &cmd,
+                                                               const UiCanvasWorkspaceAction *canvasAction,
+                                                               const NavigationInspectorRequest *navigationRequest) {
+        if (ProcessPlayInspectionCommand(cmd))
             return;
-        }
-        if (cmd.command == EditorWorkspaceViewCommand::NavigatePlayDecisionProblem) {
-            if (cmd.playDecisionNavigation)
-                NavigatePlayDecisionProblem(*cmd.playDecisionNavigation);
-            return;
-        }
-        if (cmd.command == EditorWorkspaceViewCommand::NavigatePlayDecisionDiagnostic) {
-            NavigatePlayDecisionDiagnostic(cmd.playDecisionDiagnosticSequence);
-            return;
-        }
-        if (cmd.command == EditorWorkspaceViewCommand::NavigatePlayDecisionGraphProblem) {
-            if (cmd.playDecisionGraphNavigation)
-                NavigatePlayDecisionGraphProblem(*cmd.playDecisionGraphNavigation);
-            return;
-        }
         if (cmd.command == EditorWorkspaceViewCommand::RestorePrefabApplyRecovery) {
             RestorePrefabApplyRecovery(cmd.prefabApplyRecovery);
             return;
         }
         if (cmd.command == EditorWorkspaceViewCommand::WorldLayerAuthoring) {
-            const auto result = cmd.worldLayerIntent
-                                    ? ApplyWorldLayerIntent(*cmd.worldLayerIntent)
-                                    : Result<PartitionedWorldSnapshotLease>::Failure(MakeError(WorldDocumentErrors::Invalid));
-            m_viewModel.worldLayerFailure = result.HasError() ? std::optional{result.ErrorValue()} : std::nullopt;
-            RefreshWorldDocumentProjection();
+            ProcessWorldLayerRequest(cmd.worldLayerIntent.get());
             return;
         }
         if (ProcessTerrainDocumentCommand(cmd))
             return;
         if (ProcessWorldStreamingPreviewCommand(cmd) || ProcessWorldBakeCommand(cmd) || ProcessWorldCompositionCommand(cmd) ||
-            ProcessWorldSourceCommand(cmd) || ProcessUiCanvasCommand(cmd) || ProcessBlackboardDocumentCommand(cmd) ||
-            ProcessEnvironmentQueryPreview(cmd) || ProcessEnvironmentQueryEdit(cmd) || ProcessDecisionGraphEdit(cmd) ||
+            ProcessWorldSourceCommand(cmd) || ProcessUiCanvasCommand(cmd, canvasAction) || ProcessAiDocumentCommand(cmd) ||
             ProcessPrefabDocumentCommand(cmd) || ProcessWorkspaceDocumentCommand(cmd) || ProcessSequenceDocumentCommand(cmd) ||
             ProcessSourceDocumentCommand(cmd) || ProcessPCGDocumentCommand(cmd) || ProcessContentBrowserCommand(cmd) ||
             ProcessActivePanelCommand(cmd) || ProcessLayoutCommand(cmd))
@@ -107,21 +97,70 @@ namespace Horo::Editor {
         }
         static_cast<void>(ProcessDocumentCommand(cmd) || ProcessPlayCommand(cmd) || ProcessCreatePrefabCommand(cmd) ||
                           ProcessPrefabHierarchyCommand(cmd) || ProcessSceneObjectCommand(cmd) || ProcessViewportPickCommand(cmd) ||
-                          ProcessViewportCommand(cmd) || ProcessComponentCommand(cmd));
+                          ProcessViewportCommand(cmd) || ProcessComponentCommand(cmd, navigationRequest));
     }
 
-    /** @copydoc EditorWorkspaceController::ApplyWorldLayerIntent */
-    Result<PartitionedWorldSnapshotLease> EditorWorkspaceController::ApplyWorldLayerIntent(const WorldLayerOutlinerIntent &intent) {
-        using enum WorldLayerOutlinerAction;
-        switch (intent.action) {
-            case Execute:
-                return intent.command ? m_worldDocuments.ExecuteLayerCommand(*intent.command, intent.expected)
-                                      : Result<PartitionedWorldSnapshotLease>::Failure(MakeError(WorldDocumentErrors::Invalid));
-            case Undo:
-            case Redo:
-                return m_worldDocuments.ReplayLayerCommand(intent.action == Redo, intent.expected);
+    /** @copydoc EditorWorkspaceController::ProcessAiDocumentCommand */
+    bool EditorWorkspaceController::ProcessAiDocumentCommand(const EditorWorkspaceViewCommandData &cmd) {
+        using Command = EditorWorkspaceViewCommand;
+        const auto *requests = cmd.ai.Values();
+        switch (cmd.command) {
+            case Command::BlackboardDocument:
+                if (requests && requests->blackboard)
+                    ProcessBlackboardDocumentCommand(*requests->blackboard);
+                return true;
+            case Command::PreviewEnvironmentQuery:
+                return ProcessEnvironmentQueryPreview(cmd);
+            case Command::EditEnvironmentQuery:
+                if (requests && requests->environmentQueryEdit)
+                    ProcessEnvironmentQueryEdit(*requests->environmentQueryEdit);
+                return true;
+            case Command::ReloadExternalDecisionGraph:
+                if (cmd.decisionGraphFence)
+                    ReloadExternalDecisionGraph(*cmd.decisionGraphFence);
+                return true;
+            case Command::MergeExternalDecisionGraph:
+            case Command::KeepLocalDecisionGraph:
+                if (cmd.decisionGraphFence) {
+                    const auto action = cmd.command == Command::KeepLocalDecisionGraph ? DecisionExternalAction::KeepDraft
+                                                                                       : DecisionExternalAction::Merge;
+                    ResolveExternalDecisionGraph(*cmd.decisionGraphFence, action);
+                }
+                return true;
+            case Command::RestoreDecisionGraphRecovery:
+            case Command::DiscardDecisionGraphRecovery:
+                if (cmd.decisionGraphFence && cmd.decisionGraphRecovery) {
+                    const auto action = cmd.command == Command::DiscardDecisionGraphRecovery ? DecisionRecoveryAction::Discard
+                                                                                                : DecisionRecoveryAction::Restore;
+                    ProcessDecisionRecovery(*cmd.decisionGraphFence, cmd.decisionGraphRecovery, action);
+                }
+                return true;
+            case Command::ResolveDecisionExternalChange:
+                if (requests && requests->decisionExternal)
+                    ProcessDecisionExternalChange(*requests->decisionExternal);
+                return true;
+            case Command::OpenDecisionDiagnosticKey:
+                if (cmd.decisionDiagnosticKey)
+                    OpenDecisionDiagnosticKey(*cmd.decisionDiagnosticKey);
+                return true;
+            case Command::EditDecisionStateMachine:
+                if (requests && requests->stateMachineEdit)
+                    ProcessDecisionGraphEdit(*requests->stateMachineEdit);
+                return true;
+            case Command::EditDecisionBehaviorTree:
+                if (requests && requests->behaviorTreeEdit)
+                    ProcessDecisionGraphEdit(*requests->behaviorTreeEdit);
+                return true;
+            case Command::EditDecisionUtilityGraph:
+                if (requests && requests->utilityGraphEdit)
+                    ProcessDecisionGraphEdit(*requests->utilityGraphEdit);
+                return true;
+            case Command::EditDecisionLayout:
+                if (requests && requests->decisionLayoutEdit)
+                    ProcessDecisionGraphEdit(*requests->decisionLayoutEdit);
+                return true;
             default:
-                return Result<PartitionedWorldSnapshotLease>::Failure(MakeError(WorldDocumentErrors::Unsupported));
+                return false;
         }
     }
 
@@ -156,11 +195,7 @@ namespace Horo::Editor {
         });
         if (entry == m_prefabDocuments.end())
             return;
-        EditorWorkspaceViewCommandData request;
-        request.command = PrefabDocument;
-        request.prefabFence = (*entry)->Snapshot().fence;
-        request.prefabAction = action;
-        static_cast<void>(ProcessPrefabDocumentCommand(request));
+        static_cast<void>(ProcessPrefabDocumentCommand(MakePrefabDocumentCommand({.fence = (*entry)->Snapshot().fence, .action = action})));
     }
 
     bool EditorWorkspaceController::ProcessDocumentCommand(const EditorWorkspaceViewCommandData &cmd) {
@@ -197,45 +232,13 @@ namespace Horo::Editor {
                 const bool redo = cmd.command == EditorWorkspaceViewCommand::RedoScene;
                 auto paired = ReplayPrefabApply(redo);
                 if (paired.HasError()) {
-                    m_viewModel.prefabOverrideError = std::move(paired).ErrorValue();
-                    HandleDocumentCommandResult(Result<SceneCommandResult>::Failure(*m_viewModel.prefabOverrideError),
+                    m_viewModel->prefabOverrideError = std::move(paired).ErrorValue();
+                    HandleDocumentCommandResult(Result<SceneCommandResult>::Failure(*m_viewModel->prefabOverrideError),
                                                 redo ? "Redo prefab overrides" : "Undo prefab overrides");
                 } else if (!paired.Value())
-                    HandleDocumentCommandResult(redo ? m_documentCommands.Redo() : m_documentCommands.Undo(), redo ? "Redo" : "Undo");
+                    HandleDocumentCommandResult(redo ? SceneState().commands.Redo() : SceneState().commands.Undo(), redo ? "Redo" : "Undo");
                 break;
             }
-            default:
-                return false;
-        }
-        return true;
-    }
-
-    bool EditorWorkspaceController::ProcessPlayCommand(const EditorWorkspaceViewCommandData &cmd) {
-        switch (cmd.command) {
-            case EditorWorkspaceViewCommand::StartPlay:
-                StartPlaySession();
-                break;
-            case EditorWorkspaceViewCommand::PausePlay: {
-                if (const Result<void> paused = m_playSession.Pause(); paused.HasError())
-                    LOG_WARN("editor.play_mode", "%s", paused.ErrorValue().message.c_str());
-                RefreshPlayStateProjection();
-                break;
-            }
-            case EditorWorkspaceViewCommand::ResumePlay: {
-                if (const Result<void> resumed = m_playSession.Resume(); resumed.HasError())
-                    LOG_WARN("editor.play_mode", "%s", resumed.ErrorValue().message.c_str());
-                RefreshPlayStateProjection();
-                break;
-            }
-            case EditorWorkspaceViewCommand::StepPlay: {
-                if (const Result<void> stepped = m_playSession.Step(); stepped.HasError())
-                    LOG_WARN("editor.play_mode", "%s", stepped.ErrorValue().message.c_str());
-                RefreshPlayStateProjection();
-                break;
-            }
-            case EditorWorkspaceViewCommand::StopPlay:
-                StopPlaySession();
-                break;
             default:
                 return false;
         }
@@ -272,7 +275,7 @@ namespace Horo::Editor {
                     HandleDeleteSelectedObjects(cmd.objectSelection->objects);
                 break;
             case EditorWorkspaceViewCommand::SelectObject:
-                m_viewModel.prefabSelection.reset();
+                m_viewModel->PrefabSelection().reset();
                 if (cmd.objectSelection.has_value() || cmd.objectPayload.has_value()) {
                     ObjectSelectionRequest request;
                     if (cmd.objectSelection.has_value()) {

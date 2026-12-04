@@ -4,6 +4,10 @@
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Editor/Localization/LocalizationService.h"
 #include "Horo/Foundation/DataBus.h"
+#include "Horo/Runtime/Scene/CharacterSceneComponents.h"
+#include "editor/core/project_model/SceneObjectPresentation.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/panels/inspector/InspectorPanel.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -100,8 +104,10 @@ namespace {
         REQUIRE(fixture.command.has_value());
         CHECK(fixture.command->command == EditorWorkspaceViewCommand::UpdateCharacterComponent);
         CHECK(fixture.command->objectPayload == SceneObjectId{17});
-        REQUIRE(fixture.command->characterPayload.has_value());
-        const auto &reset = *fixture.command->characterPayload;
+        const auto command = *fixture.command;
+        fixture.command.reset();
+        REQUIRE(command.characterPayload);
+        const auto &reset = *command.characterPayload;
         CHECK(reset.id == original->id);
         CHECK_FALSE(reset.enabled);
         CHECK(reset.geometry == Runtime::CharacterSceneGeometry{});

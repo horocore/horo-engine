@@ -1,5 +1,6 @@
 #include "Horo/Editor/PrefabProjectSettingsSession.h"
 
+#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Prefab/PrefabErrors.h"
 
 #include <algorithm>

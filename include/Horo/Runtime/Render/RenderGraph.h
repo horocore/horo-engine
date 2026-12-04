@@ -6,7 +6,6 @@
  */
 
 #include "Horo/Foundation/Result.h"
-#include "Horo/Runtime/Render/RenderBackend.h"
 #include "Horo/Runtime/Render/RenderResource.h"
 #include "Horo/Runtime/Render/RenderSubmission.h"
 

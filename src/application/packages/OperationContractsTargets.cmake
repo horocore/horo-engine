@@ -1,0 +1,5 @@
+add_library(HoroPackageOperationContracts INTERFACE)
+add_library(HoroEngine::PackageOperationContracts ALIAS HoroPackageOperationContracts)
+target_compile_features(HoroPackageOperationContracts INTERFACE cxx_std_20)
+target_link_libraries(HoroPackageOperationContracts INTERFACE
+    HoroEngine::FoundationCore HoroEngine::PackageActivationTypes HoroEngine::PackagePublisherEvidence HoroEngine::Packages)

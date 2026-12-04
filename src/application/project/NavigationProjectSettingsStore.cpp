@@ -1,4 +1,5 @@
 #include "Horo/Application/NavigationProjectSettingsStore.h"
+#include "Horo/Assets/AssetSourcePublication.h"
 
 #include <bit>
 #include <limits>

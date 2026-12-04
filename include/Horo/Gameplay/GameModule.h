@@ -9,6 +9,7 @@
 #include "Horo/AI/PerceptionSenseProvider.h"
 #include "Horo/Gameplay/Behavior.h"
 #include "Horo/Gameplay/GameAsset.h"
+#include "Horo/Gameplay/GameplayBuildFingerprint.h"
 #include "Horo/Gameplay/GameplayRegistration.h"
 
 #include <cstddef>
@@ -56,9 +57,6 @@ namespace Horo::Gameplay {
     inline constexpr std::string_view GetGameplayDescriptorBundleSymbol = "GetGameplayDescriptorBundle";
     inline constexpr std::string_view CreateGameModuleSymbol = "CreateGameModule";
     inline constexpr std::string_view DestroyGameModuleSymbol = "DestroyGameModule";
-
-    /** @brief Returns the exact compiler, platform, configuration, and SDK fingerprint required by this host. */
-    [[nodiscard]] std::string_view CurrentGameplayBuildFingerprint() noexcept;
 
     /** @brief Static compatibility metadata read before any project gameplay object is created. */
     struct GameModuleDescriptor {

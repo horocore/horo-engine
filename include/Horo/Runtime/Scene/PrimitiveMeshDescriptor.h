@@ -5,9 +5,11 @@
  * @brief Backend-neutral authored descriptors for procedural primitive meshes.
  */
 
-#include "Horo/Math/SceneMath.h"
-#include "Horo/Runtime/Scene/PrimitiveCatalog.h"
+#include "Horo/Foundation/Result.h"
+#include "Horo/Math/SceneVector.h"
+#include "Horo/Runtime/Scene/PrimitiveMeshType.h"
 
+#include <compare>
 #include <cstdint>
 #include <variant>
 
@@ -88,4 +90,11 @@ namespace Horo::Runtime {
         [[nodiscard]] static PrimitiveMeshDescriptor Defaults(PrimitiveMeshType type) noexcept;
         [[nodiscard]] constexpr bool operator==(const PrimitiveMeshDescriptor &) const noexcept = default;
     };
+
+    /**
+     * @brief Validates the authored recipe and its tessellation budget without building geometry.
+     * @param descriptor Versioned recipe with the parameters for its primitive type.
+     * @return Success or a typed primitive validation error.
+     */
+    [[nodiscard]] Result<void> ValidatePrimitiveMeshDescriptor(const PrimitiveMeshDescriptor &descriptor);
 }  // namespace Horo::Runtime

@@ -1,10 +1,8 @@
 #pragma once
 
-#include "Horo/Foundation/ErrorCode.h"
+#include "AssetIdentityErrors.h"
 
 namespace Horo::Assets::AssetErrors {
-    extern const ErrorCodeDescriptor IdentityInvalid;
-    extern const ErrorCodeDescriptor TypeInvalid;
     extern const ErrorCodeDescriptor SidecarMissing;
     extern const ErrorCodeDescriptor IdentityMissing;
     extern const ErrorCodeDescriptor RegistryIdentityInvalid;

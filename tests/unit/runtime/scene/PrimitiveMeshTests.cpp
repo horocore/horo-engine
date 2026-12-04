@@ -2,6 +2,7 @@
 
 #include <array>
 #include <catch2/catch_test_macros.hpp>
+#include <limits>
 #include <optional>
 #include <thread>
 
@@ -34,6 +35,7 @@ namespace {
                                    PrimitiveMeshType::Quad};
         for (const PrimitiveMeshType type : types) {
             const PrimitiveMeshDescriptor descriptor = PrimitiveMeshDescriptor::Defaults(type);
+            REQUIRE(ValidatePrimitiveMeshDescriptor(descriptor).HasValue());
             const Result<MeshData> first = PrimitiveMeshGenerator::Generate(descriptor);
             const Result<MeshData> second = PrimitiveMeshGenerator::Generate(descriptor);
             REQUIRE((first.HasValue() && second.HasValue()));
@@ -78,6 +80,40 @@ namespace {
         invalid.version.value = 2;
         result = PrimitiveMeshGenerator::Generate(invalid);
         REQUIRE((result.HasError() && result.ErrorValue().code.Value() == "primitive.unsupported_version"));
+    }
+
+    TEST_CASE("Primitive recipe admission uses the combined tessellation budget", "[unit][runtime][scene]") {
+        auto sphere = PrimitiveMeshDescriptor::Defaults(PrimitiveMeshType::Sphere);
+        sphere.parameters = SphereMeshParameters{.slices = 4096, .stacks = 1024};
+        REQUIRE(ValidatePrimitiveMeshDescriptor(sphere).HasValue());
+        sphere.parameters = SphereMeshParameters{.slices = 4096, .stacks = 1025};
+
+        auto capsule = PrimitiveMeshDescriptor::Defaults(PrimitiveMeshType::Capsule);
+        capsule.parameters = CapsuleMeshParameters{.radialSegments = 4096, .hemisphereRings = 511};
+        REQUIRE(ValidatePrimitiveMeshDescriptor(capsule).HasValue());
+        capsule.parameters = CapsuleMeshParameters{.radialSegments = 4096, .hemisphereRings = 512};
+
+        for (const auto &descriptor : {sphere, capsule}) {
+            const auto validation = ValidatePrimitiveMeshDescriptor(descriptor);
+            const auto generation = PrimitiveMeshGenerator::Generate(descriptor);
+            REQUIRE(validation.HasError());
+            REQUIRE(generation.HasError());
+            CHECK(validation.ErrorValue().code.Value() == "primitive.capacity_exceeded");
+            CHECK(generation.ErrorValue().code.Value() == validation.ErrorValue().code.Value());
+        }
+    }
+
+    TEST_CASE("Accepted extreme cone dimensions produce finite unit normals", "[unit][runtime][scene]") {
+        auto descriptor = PrimitiveMeshDescriptor::Defaults(PrimitiveMeshType::Cone);
+        for (const float dimension : {std::numeric_limits<float>::min(), std::numeric_limits<float>::max()}) {
+            descriptor.parameters = ConeMeshParameters{.radius = dimension, .height = dimension};
+            REQUIRE(ValidatePrimitiveMeshDescriptor(descriptor).HasValue());
+            const auto generated = PrimitiveMeshGenerator::Generate(descriptor);
+            REQUIRE(generated.HasValue());
+            CHECK(generated.Value().IsValid());
+            for (const MeshVertex &vertex : generated.Value().vertices)
+                CHECK(Math::NearlyEqual(Math::Length(vertex.normal), 1.0F, 0.0002F));
+        }
     }
 
     TEST_CASE("Cache Deduplicates And Protects Active Leases", "[unit][runtime][scene]") {

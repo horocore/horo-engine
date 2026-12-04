@@ -1,0 +1,227 @@
+#include "editor/core/document/SceneDocument.h"
+
+#include "Horo/Navigation/NavigationErrors.h"
+#include "Horo/Physics/PhysicsErrors.h"
+#include "Horo/Scene/SceneSource.h"
+#include "editor/core/document/SceneDocumentInternal.h"
+#include "editor/core/project_model/EditorModelErrors.h"
+
+#include <algorithm>
+#include <deque>
+#include <format>
+#include <limits>
+#include <memory>
+#include <string_view>
+#include <tuple>
+#include <type_traits>
+#include <unordered_set>
+#include <utility>
+#include <variant>
+
+namespace Horo::Editor {
+    using namespace SceneDocumentDetail;
+
+    namespace {
+        struct LoadedSceneMetadata final {
+            std::unordered_set<std::uint64_t> objectIds;
+            std::uint64_t maximumObjectId{};
+            std::uint64_t maximumBehaviorId{};
+            std::uint64_t nextNavigationSurfaceId{1};
+            std::uint64_t nextNavigationRegionId{1};
+            std::uint64_t nextNavigationModifierId{1};
+            std::uint64_t nextNavigationLinkId{1};
+            std::uint64_t maximumAiAgentId{};
+        };
+
+        /** @brief Validates loaded object identities and observes all monotonic component allocators. */
+        [[nodiscard]] Result<LoadedSceneMetadata> CollectLoadedSceneMetadata(const std::vector<SceneObjectSnapshot> &objects) {
+            LoadedSceneMetadata metadata;
+            std::unordered_set<std::uint64_t> behaviorIds;
+            metadata.objectIds.reserve(objects.size());
+            for (const SceneObjectSnapshot &object : objects) {
+                if (Result<void> valid =
+                        ValidateLoadedObject(object, metadata.objectIds, behaviorIds, metadata.maximumObjectId, metadata.maximumBehaviorId);
+                    valid.HasError())
+                    return Result<LoadedSceneMetadata>::Failure(valid.ErrorValue());
+                ObserveNavigationComponentIds(object.components, metadata.nextNavigationSurfaceId, metadata.nextNavigationRegionId,
+                                              metadata.nextNavigationModifierId, metadata.nextNavigationLinkId);
+                if (object.components.aiAgent)
+                    metadata.maximumAiAgentId = std::max(metadata.maximumAiAgentId, object.components.aiAgent->agent.Value());
+            }
+            if (metadata.maximumObjectId == std::numeric_limits<std::uint64_t>::max() ||
+                metadata.maximumBehaviorId == std::numeric_limits<std::uint64_t>::max() ||
+                metadata.maximumAiAgentId == std::numeric_limits<std::uint64_t>::max())
+                return Result<LoadedSceneMetadata>::Failure(
+                    MakeDocumentError(SceneDocumentErrors::ObjectNotFound,
+                                      "Loaded scene object IDs must leave space for future authored objects."));
+            return Result<LoadedSceneMetadata>::Success(std::move(metadata));
+        }
+    }  // namespace
+
+    /** @copydoc EditorHistory::EditorHistory */
+    EditorHistory::EditorHistory() : m_impl(std::make_unique<Impl>()) {}
+
+    /** @copydoc EditorHistory::~EditorHistory */
+    EditorHistory::~EditorHistory() = default;
+
+    /** @copydoc EditorHistory::CanUndo */
+    bool EditorHistory::CanUndo() const noexcept {
+        return !m_impl->undo.empty();
+    }
+
+    /** @copydoc EditorHistory::CanRedo */
+    bool EditorHistory::CanRedo() const noexcept {
+        return !m_impl->redo.empty();
+    }
+
+    /** @copydoc EditorHistory::Clear */
+    void EditorHistory::Clear() noexcept {
+        m_impl->undo.clear();
+        m_impl->redo.clear();
+        m_impl->memoryBytes = 0;
+    }
+
+    /** @copydoc SceneDocument::Revision */
+    DocumentRevision SceneDocument::Revision() const noexcept {
+        return m_revision;
+    }
+
+    /** @copydoc SceneDocument::State */
+    DocumentStateId SceneDocument::State() const noexcept {
+        return m_state;
+    }
+
+    /** @copydoc SceneDocument::SavedRevision */
+    DocumentRevision SceneDocument::SavedRevision() const noexcept {
+        return m_savedRevision;
+    }
+
+    /** @copydoc SceneDocument::SavedState */
+    DocumentStateId SceneDocument::SavedState() const noexcept {
+        return m_savedState;
+    }
+
+    /** @copydoc SceneDocument::IsDirty */
+    bool SceneDocument::IsDirty() const noexcept {
+        return m_state != m_savedState;
+    }
+
+    /** @copydoc SceneDocument::ReplacementEpoch */
+    std::uint64_t SceneDocument::ReplacementEpoch() const noexcept {
+        return m_replacementEpoch;
+    }
+
+    /** @copydoc SceneDocument::Snapshot */
+    SceneDocumentSnapshot SceneDocument::Snapshot() const {
+        return SceneDocumentSnapshot{m_revision, m_state, m_objects, m_prefabInstances, m_childScenes};
+    }
+
+    /** @copydoc SceneDocument::Objects */
+    std::span<const SceneObjectSnapshot> SceneDocument::Objects() const noexcept {
+        return m_objects;
+    }
+
+    /** @copydoc SceneDocument::NextObjectId */
+    SceneObjectId SceneDocument::NextObjectId() const noexcept {
+        return SceneObjectId{m_nextObjectId};
+    }
+
+    /** @copydoc SceneDocument::PrefabInstances */
+    std::span<const ScenePrefabInstance> SceneDocument::PrefabInstances() const noexcept {
+        return m_prefabInstances;
+    }
+
+    /** @copydoc SceneDocument::Contains */
+    bool SceneDocument::Contains(const SceneObjectId object) const noexcept {
+        return FindObject(m_objects, object) != m_objects.end();
+    }
+
+    /** @copydoc SceneDocument::MarkSaved */
+    Result<void> SceneDocument::MarkSaved(const DocumentRevision revision, const DocumentStateId state) {
+        if (revision > m_revision || !state.IsValid() || state.value >= m_nextStateId) {
+            return Result<void>::Failure(MakeDocumentError(SceneDocumentErrors::InvalidSavedState,
+                                                           "Saved revision and state must belong to this document session."));
+        }
+        m_savedRevision = revision;
+        m_savedState = state;
+        return Result<void>::Success();
+    }
+
+    namespace {
+        /** @brief Require one authored object per exact owner/scope/lineage/set/logical identity. */
+        Result<void> ValidateGeneratedOwners(const std::span<const SceneObjectSnapshot> objects) {
+            std::vector<std::tuple<std::uint64_t, std::uint64_t, std::uint64_t, std::uint64_t, std::uint64_t>> keys;
+            for (const auto &object : objects) {
+                if (!object.generated)
+                    continue;
+                const auto &v = *object.generated;
+                if (!SceneSource::IsValidSceneGeneratedOwnership(v))
+                    return Result<void>::Failure(
+                        MakeDocumentError(SceneDocumentErrors::InvalidSavedState, "Generated ownership evidence is malformed."));
+                keys.emplace_back(v.owner, v.scope, v.lineage, v.set, v.output);
+            }
+            std::ranges::sort(keys);
+            if (std::ranges::adjacent_find(keys) != keys.end())
+                return Result<void>::Failure(
+                    MakeDocumentError(SceneDocumentErrors::InvalidSavedState, "Generated logical output ownership is duplicated."));
+            return Result<void>::Success();
+        }
+    }  // namespace
+
+    /** @copydoc SceneDocument::LoadSaved */
+    Result<void> SceneDocument::LoadSaved(std::vector<SceneObjectSnapshot> objects, std::vector<ScenePrefabInstance> prefabInstances,
+                                          std::vector<SceneChildReference> childScenes) {
+        if (const auto children = SceneSource::ValidateSceneChildReferences(childScenes); children.HasError())
+            return children;
+        if (auto generated = ValidateGeneratedOwners(objects); generated.HasError())
+            return generated;
+        auto metadata = CollectLoadedSceneMetadata(objects);
+        if (metadata.HasError())
+            return Result<void>::Failure(metadata.ErrorValue());
+        LoadedSceneMetadata loaded = std::move(metadata).Value();
+
+        if (Result<void> validHierarchy = ValidateLoadedHierarchy(objects, loaded.objectIds); validHierarchy.HasError())
+            return validHierarchy;
+        if (Result<void> navigation = ValidateSceneNavigationComponents(objects); navigation.HasError())
+            return navigation;
+        if (Result<void> ai = ValidateSceneAiComponents(objects); ai.HasError())
+            return ai;
+        auto maximumPrefabInstanceId = ValidateLoadedPrefabInstances(prefabInstances, loaded.objectIds);
+        if (maximumPrefabInstanceId.HasError())
+            return Result<void>::Failure(maximumPrefabInstanceId.ErrorValue());
+
+        if (m_replacementEpoch == std::numeric_limits<std::uint64_t>::max())
+            return Result<void>::Failure(
+                MakeDocumentError(SceneDocumentErrors::HistoryEntryTooLarge, "Scene opening generations exhausted."));
+        ++m_replacementEpoch;
+        m_objects = std::move(objects);
+        m_prefabInstances = std::move(prefabInstances);
+        m_childScenes = std::move(childScenes);
+        m_revision = {};
+        m_savedRevision = {};
+        m_state = DocumentStateId{1};
+        m_savedState = m_state;
+        m_nextStateId = 2;
+        m_nextNavigationSurfaceId = loaded.nextNavigationSurfaceId;
+        m_nextNavigationRegionId = loaded.nextNavigationRegionId;
+        m_nextNavigationModifierId = loaded.nextNavigationModifierId;
+        m_nextNavigationLinkId = loaded.nextNavigationLinkId;
+        m_nextAiAgentId = loaded.maximumAiAgentId + 1;
+        m_nextObjectId = loaded.maximumObjectId + 1;
+        m_nextBehaviorInstanceId = loaded.maximumBehaviorId + 1;
+        m_nextPrefabInstanceId = maximumPrefabInstanceId.Value() + 1;
+        return Result<void>::Success();
+    }
+
+    /** @copydoc SceneDocument::LoadRecovered */
+    Result<void> SceneDocument::LoadRecovered(std::vector<SceneObjectSnapshot> objects, std::vector<ScenePrefabInstance> prefabInstances,
+                                              std::vector<SceneChildReference> childScenes) {
+        if (Result<void> loaded = LoadSaved(std::move(objects), std::move(prefabInstances), std::move(childScenes)); loaded.HasError())
+            return loaded;
+        m_revision = DocumentRevision{1};
+        m_state = DocumentStateId{2};
+        m_nextStateId = 3;
+        return Result<void>::Success();
+    }
+
+}  // namespace Horo::Editor

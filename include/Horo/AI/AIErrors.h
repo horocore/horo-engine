@@ -6,6 +6,7 @@
  */
 
 #include "Horo/Foundation/ErrorCode.h"
+#include "Horo/Foundation/ProcessDataImport.h"
 
 namespace Horo::AI::AIErrors {
     /** @brief A custom sense factory or evaluation failed or returned invalid bounded output. */
@@ -23,7 +24,7 @@ namespace Horo::AI::AIErrors {
     /** @brief Deterministic admission requires owner evaluation instead of timing-dependent worker jobs. */
     extern const ErrorCodeDescriptor SchedulerWorkerUnsupported;
     /** @brief A persistent AI identity uses its reserved zero representation. */
-    extern const ErrorCodeDescriptor IdentityInvalid;
+    extern HORO_ERROR_DESCRIPTOR_IMPORT const ErrorCodeDescriptor IdentityInvalid;
     /** @brief Two descriptors collide within one persistent identity domain. */
     extern const ErrorCodeDescriptor DescriptorConflict;
     /** @brief A descriptor set exceeds its bounded validation capacity. */
@@ -167,13 +168,13 @@ namespace Horo::AI::AIErrors {
     /** @brief A node requires a blackboard default that the selected schema does not provide. */
     extern const ErrorCodeDescriptor DecisionAssetBindingDefaultMissing;
     /** @brief A required subtree or subplan asset is not registered. */
-    extern const ErrorCodeDescriptor DecisionAssetSubtreeMissing;
+    extern HORO_ERROR_DESCRIPTOR_IMPORT const ErrorCodeDescriptor DecisionAssetSubtreeMissing;
     /** @brief More than one subtree candidate claims one stable asset identity. */
     extern const ErrorCodeDescriptor DecisionAssetSubtreeAmbiguous;
     /** @brief A subtree candidate has the wrong plan kind or incompatible asset schema version. */
     extern const ErrorCodeDescriptor DecisionAssetSubtreeIncompatible;
     /** @brief The decision-asset dependency graph contains a bounded-cycle violation. */
-    extern const ErrorCodeDescriptor DecisionAssetDependencyCycle;
+    extern HORO_ERROR_DESCRIPTOR_IMPORT const ErrorCodeDescriptor DecisionAssetDependencyCycle;
     /** @brief A compiled decision plan or validation report could not allocate bounded storage. */
     extern const ErrorCodeDescriptor DecisionAssetStorageUnavailable;
     /** @brief An activation slot was offered a compilation without a clean immutable plan. */

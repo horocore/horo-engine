@@ -1,6 +1,7 @@
 #include "Horo/AI/AITaskScheduler.h"
 
 #include "Horo/AI/DecisionGraphCompiler.h"
+#include "Horo/Foundation/JobHandle.h"
 
 #include <algorithm>
 #include <limits>

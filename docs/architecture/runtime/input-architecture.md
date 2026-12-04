@@ -22,6 +22,17 @@ rebinding, and deterministic simulation consumption.
   advanced device features, but common controllers must work without installing
   an external package.
 
+`HoroEngine::InputPresentation` owns portable binding values, their value
+validation, and canonical control labels under
+`Horo/Runtime/InputPresentation.h`. Widgets link this target for shortcut
+labels. Existing consumers of `Horo/Runtime/Input.h` continue to receive the
+same declarations and symbols through `HoroEngine::Input`, which owns
+collection, routing and profile storage.
+
+The editor shortcut policy builds with the standalone `input` profile. The
+workspace supplies focus and capture state. Save has priority, while text or
+popup capture leaves Undo, Redo and scene shortcuts unconsumed.
+
 ## Layer Model
 
 ```text

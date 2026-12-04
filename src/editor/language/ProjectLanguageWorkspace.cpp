@@ -1,5 +1,6 @@
 #include "ProjectLanguageWorkspace.h"
 
+#include "Horo/Editor/SourceDocumentLimits.h"
 #include "Horo/Editor/SourceFileOpenService.h"
 #include "LspDocumentSync.h"
 #include "LspProcess.h"

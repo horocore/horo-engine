@@ -2,10 +2,14 @@
 /** @file EditorUiCustomResources.h @brief Private host adapters for semantic custom composition resources and scalar gestures. */
 #include "Horo/Editor/EditorIcons.h"
 #include "Horo/Editor/EditorTheme.h"
-#include "Horo/Extensions/EditorSurfaceContext.h"
 #include "Horo/Extensions/EditorUiForm.h"
 
+#include <cstdint>
 #include <string_view>
+
+namespace Horo::Extensions {
+    struct EditorSurfaceProviderIdentity;
+}
 
 namespace Horo::Editor::Ui {
     /** @brief Scopes native control identity to the exact provider activation, surface and owner epoch. */

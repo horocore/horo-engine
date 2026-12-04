@@ -5,7 +5,6 @@
  * @brief Project-scoped discovery and ownership of editor-visible gameplay behaviors.
  */
 
-#include "EditorPlaySaveSession.h"
 #include "Horo/Gameplay/BehaviorRegistry.h"
 #include "Horo/Gameplay/ComponentRegistry.h"
 #include "Horo/Gameplay/GameAssetTypeRegistry.h"
@@ -13,6 +12,8 @@
 #include "Horo/Gameplay/GameModuleRetirement.h"
 #include "Horo/Gameplay/LuaBehavior.h"
 #include "Horo/Network/ReplicationMetadataCapture.h"
+#include "PlaySaveGameplayBinding.h"
+#include "ProjectPackageDecisionNodeSource.h"
 
 #include <cstdint>
 #include <filesystem>
@@ -97,11 +98,6 @@ namespace Horo::Editor {
         std::vector<ProjectLuaProgramSnapshot> programs;
         std::vector<ProjectLuaDecisionProgramSnapshot> decisions;
     };
-
-    /** @brief Reacquires only the published package role's exact revocable Decision leaves on the Project owner lane.
-     * The composition callback borrows the package owner. It must not retain any executable generation between reads.
-     */
-    using ProjectPackageDecisionNodeSource = std::function<Result<std::vector<std::shared_ptr<const AI::DecisionNodeGeneration>>>()>;
 
     /** @brief Owns discovered project behavior programs and their frozen registry snapshot. */
     class ProjectGameplayRegistry final {

@@ -1,5 +1,5 @@
 #include "NavigationSettingsTestSupport.h"
-#include "editor/document/SceneDocument.h"
+#include "editor/core/document/SceneDocument.h"
 
 using namespace Horo;
 using namespace Horo::Tests::NavigationSettingsSupport;

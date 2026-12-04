@@ -3,6 +3,7 @@
 /** @file RuntimeSceneCommandApplier.h @brief Target-private structural command application against detached Scene storage. */
 #include "Horo/Runtime/Scene/BuiltinSceneComponents.h"
 #include "Horo/Runtime/Scene/RuntimeScene.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "RuntimeSceneErrors.h"
 
 #include <algorithm>

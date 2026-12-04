@@ -1,8 +1,10 @@
 #pragma once
 
 #include "NativeCacheFiles.h"
+#include "Horo/Assets/AssetRegistry.h"
 
 /** @file PrefabSceneCookHostFixture.h @brief Target-private project and publication fixture shared by static and runtime host tests. */
+#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Application/PrefabSceneCookHost.h"
 #include "Horo/Prefab/PrefabDocument.h"
 #include "Horo/Scene/SceneSource.h"

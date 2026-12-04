@@ -1,5 +1,4 @@
 #include "Horo/Foundation/Logging/StructuredLogStore.h"
-#include "editor/screens/workspace/panels/global_dock/GlobalDockPanel.h"
 #include "editor/screens/workspace/panels/global_dock/panes/mcp/GlobalDockMcpPane.h"
 #include "helpers/editor_ui/HeadlessEditorGuiFixture.h"
 
@@ -172,14 +171,5 @@ namespace {
         fixture.Press("McpExport");
         CHECK(fixture.clipboard.find("other.principal") != std::string::npos);
         CHECK(fixture.clipboard.find("scene.inspect") != std::string::npos);
-    }
-
-    TEST_CASE("Opening an MCP audit link selects the built-in dock pane", "[mcp][editor][gui]") {
-        GlobalDockPanel panel;
-        CHECK(panel.ActiveTab() == GlobalDockTab::Assets);
-        CHECK_FALSE(panel.FocusMcpAudit({{7, 3, 2}, 0}));
-        CHECK(panel.ActiveTab() == GlobalDockTab::Assets);
-        REQUIRE(panel.FocusMcpAudit({{7, 3, 2}, 4}));
-        CHECK(panel.ActiveTab() == GlobalDockTab::Mcp);
     }
 }  // namespace

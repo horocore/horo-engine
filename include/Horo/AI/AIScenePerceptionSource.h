@@ -9,7 +9,7 @@
 #include "Horo/AI/BlackboardInstance.h"
 #include "Horo/AI/PerceptionMemory.h"
 #include "Horo/AI/PerceptionSpatialBroadphase.h"
-#include "Horo/Runtime/Scene/RuntimeScene.h"
+#include "Horo/Runtime/Scene/RuntimeSceneView.h"
 
 namespace Horo::AI {
     /**

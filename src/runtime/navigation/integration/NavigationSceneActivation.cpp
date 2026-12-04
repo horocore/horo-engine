@@ -1,6 +1,7 @@
 #include "Horo/Navigation/NavigationSceneActivation.h"
 
 #include "Horo/Navigation/NavigationCoordinator.h"
+#include "Horo/Runtime/Scene/RuntimeSceneDefinition.h"
 
 #include <new>
 #include <utility>

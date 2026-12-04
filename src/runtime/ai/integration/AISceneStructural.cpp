@@ -2,6 +2,7 @@
 #include "Horo/AI/AIErrors.h"
 #include "Horo/AI/AIScenePerceptionSource.h"
 #include "Horo/AI/AiReducedPopulation.h"
+#include "Horo/Runtime/Scene/RuntimeSceneDefinition.h"
 
 #include <algorithm>
 #include <limits>

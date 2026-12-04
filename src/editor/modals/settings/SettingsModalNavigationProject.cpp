@@ -1,4 +1,7 @@
+#include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/GuiLiveReload.h"
+#include "Horo/Editor/EditorUiComponents.h"
+#include "Horo/Editor/Localization/ILocalizationService.h"
 #include "NavigationSettingsDraft.h"
 
 #include <algorithm>

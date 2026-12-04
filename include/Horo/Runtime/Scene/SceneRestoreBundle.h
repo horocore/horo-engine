@@ -7,6 +7,7 @@
 
 #include "Horo/Runtime/Save/SaveRestoreTransaction.h"
 #include "Horo/Runtime/Scene/RestoreReferenceGraph.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 
 namespace Horo::Runtime {
     /** @brief Validates complete exact world/occurrence/member coverage against the Scene owner's sole admitted records.

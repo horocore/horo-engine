@@ -1,0 +1,5 @@
+horo_add_isolated_sources(cmake/RenderGraphTargets.cmake)
+set(graph_dependencies HoroRenderGraphData HoroRenderSurface HoroRenderResourceIdentity HoroFoundation)
+horo_verify_isolated_links(HoroRenderGraphInspection ${graph_dependencies})
+add_custom_target(HoroRenderGraphCore DEPENDS HoroRenderGraphInspection ${graph_dependencies})
+horo_add_isolated_tests(cmake/HoroRenderGraphTests.cmake)

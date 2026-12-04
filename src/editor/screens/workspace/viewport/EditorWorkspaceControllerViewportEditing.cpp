@@ -1,9 +1,21 @@
 #include "../commands/EditorInspectionCommandEndpoint.h"
+#include "editor/screens/workspace/viewport/EditorWorkspaceViewportPublication.h"
 #include "Horo/Foundation/Logging/Logger.h"
+#include "Horo/Runtime/Scene/LightComponent.h"
+#include "Horo/Runtime/Scene/RuntimeSceneView.h"
 #include "Horo/Foundation/Utf8.h"
 #include "Horo/Runtime/Scene/PrimitiveCatalog.h"
-#include "editor/project_model/EditorModelErrors.h"
+#include "editor/core/document/SceneDocumentValidation.h"
+#include "editor/core/document/ScenePersistenceValues.h"
+#include "editor/core/project_model/EditorModelErrors.h"
+#include "editor/core/project_model/SceneObjectPresentation.h"
+#include "editor/document/EditorViewportSceneExtractor.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/project_model/EditorViewportModel.h"
+#include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
+#include "editor/gameplay/EditorPlaySessionController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/panels/viewport/ViewportSceneReview.h"
 
 #include <algorithm>
 #include <array>
@@ -132,19 +144,19 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::CanReviewAgentSceneEdits */
     bool EditorWorkspaceController::CanReviewAgentSceneEdits() const {
-        const auto active = m_runtimeScene.ActiveScene();
+        const auto active = ReadAuthoredRuntimeScene();
         return InspectSceneRevision().HasValue() && active && HasCurrentInspectionGeometry(*active) && !m_cameraPreview &&
-               !m_activeTerrainDocument && !m_viewModel.recoveryAvailable && !m_playSession.IsActive() && !m_assetPlacementPreviewActive &&
-               !m_prefabDrop;
+               !m_activeTerrainDocument && !m_viewModel->recoveryAvailable && !m_playSession->IsActive() && !m_assetPlacementPreviewActive &&
+               !HasPrefabDrop();
     }
 
     /** @copydoc EditorWorkspaceController::FindAgentSceneEditTarget */
     Result<const SceneObjectSnapshot *> EditorWorkspaceController::FindAgentSceneEditTarget(const SceneObjectId id) const {
         using Output = Result<const SceneObjectSnapshot *>;
-        const auto &objects = m_document.Objects();
+        const auto &objects = SceneState().document.Objects();
         const auto object = std::ranges::find(objects, id, &SceneObjectSnapshot::id);
-        const auto visible = std::ranges::find(m_viewModel.objects, id, &SceneObject::id);
-        if (object == objects.end() || object->generated || visible == m_viewModel.objects.end() || !visible->effectivelyVisible)
+        const auto visible = std::ranges::find(m_viewModel->objects, id, &SceneObject::id);
+        if (object == objects.end() || object->generated || visible == m_viewModel->objects.end() || !visible->effectivelyVisible)
             return Output::Failure(RejectReview(SceneTransactionFailure::Invalid));
         if (visible->effectivelyLocked)
             return Output::Failure(MakeError(SceneDocumentErrors::ObjectLocked));
@@ -230,7 +242,7 @@ namespace Horo::Editor {
     /** @copydoc EditorWorkspaceController::StageAgentSceneCreations */
     Result<void> EditorWorkspaceController::StageAgentSceneCreations(const std::span<const AgentSceneObjectCreation> creations,
                                                                      std::vector<SceneObjectReplacement> &changes) const {
-        auto id = m_document.NextObjectId();
+        auto id = SceneState().document.NextObjectId();
         if (creations.size() > std::numeric_limits<std::uint64_t>::max() - id.value)
             return Result<void>::Failure(RejectReview(SceneTransactionFailure::Capacity));
         for (const auto &creation : creations) {
@@ -307,17 +319,17 @@ namespace Horo::Editor {
         if (m_agentSceneReviewSerial != initialReviewSerial || current.HasError() || current.Value() != revision || !CanReviewAgentSceneEdits())
             return Output::Failure(RejectReview(SceneTransactionFailure::Stale));
         // Reserve the last value for revoking the last admitted review.
-        if (m_agentSceneReview || HasManualScenePreview(m_viewport.Current()) ||
+        if (SceneState().agentReview || HasManualScenePreview(m_viewport.Current()) ||
             m_agentSceneReviewSerial >= std::numeric_limits<std::uint64_t>::max() - 1 ||
             revision.epoch == std::numeric_limits<std::uint64_t>::max())
             return Output::Failure(RejectReview(SceneTransactionFailure::Unauthorized));
         CancellationSource lifetime{cancellation};
         const SceneTransactionContext context{{m_workspaceSession, revision.epoch + 1},
                                               revision.revision,
-                                              m_document.State().value,
+                                              SceneState().document.State().value,
                                               true,
                                               lifetime.Token()};
-        auto owner = SceneDocumentTransactions::Bind(m_document, m_history, context.session);
+        auto owner = SceneDocumentTransactions::Bind(SceneState().document, SceneState().history, context.session);
         if (owner.HasError())
             return Output::Failure(owner.ErrorValue());
         std::vector<SceneObjectReplacement> changes;
@@ -333,13 +345,14 @@ namespace Horo::Editor {
             return Output::Failure(preview.ErrorValue());
         if (preview.Value().Changes().empty())
             return Output::Failure(RejectReview(SceneTransactionFailure::Invalid));
-        auto projection = ProjectAgentSceneReview(preview.Value(), m_document.Objects());
+        auto projection = ProjectAgentSceneReview(preview.Value(), SceneState().document.Objects());
         auto &view = projection.view;
         if (!projection.transforms.empty() || !projection.creations.empty()) {
-            const auto scene = m_runtimeScene.ActiveScene();
+            const auto scene = ReadAuthoredRuntimeScene();
             if (!scene)
                 return Output::Failure(RejectReview(SceneTransactionFailure::Stale));
-            const auto ghosts = StageAgentSceneGhosts(projection, *scene, m_primitiveMeshCache, m_viewportScene);
+            const auto ghosts =
+                StageAgentSceneGhosts(projection, *scene, m_viewportPublication->primitiveMeshes, m_viewportPublication->scene);
             if (ghosts.HasError())
                 return Output::Failure(ghosts.ErrorValue());
             view.hasSpatialPreview = ghosts.Value();
@@ -353,10 +366,11 @@ namespace Horo::Editor {
             kind = DocumentChangeKind::Deleted;
         const auto review = ++m_agentSceneReviewSerial;
         view.id = review;
-        m_agentSceneReview.emplace(review, std::move(lifetime), context, std::move(owner).Value(), std::move(preview).Value(),
+        SceneState().agentReview.emplace(review, std::move(lifetime), context, std::move(owner).Value(), std::move(preview).Value(),
                                    std::move(authorized), kind);
-        m_viewModel.agentSceneReview = std::move(view);
-        if (m_viewModel.agentSceneReview->hasSpatialPreview)
+        auto &published = m_viewModel->EditSceneReview();
+        published = std::move(view);
+        if (published->hasSpatialPreview)
             AdvanceViewportSceneRevision();
         if (!IsAgentSceneReviewCurrent(review)) {
             const auto failure = context.cancellation.IsCancellationRequested() ? SceneTransactionFailure::Cancelled
@@ -369,15 +383,15 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::ApproveAgentSceneReview */
     Result<void> EditorWorkspaceController::ApproveAgentSceneReview(const std::uint64_t review) {
-        if (!m_agentSceneReview || m_agentSceneReview->id != review)
+        if (!SceneState().agentReview || SceneState().agentReview->id != review)
             return Result<void>::Failure(RejectReview(SceneTransactionFailure::Stale));
         if (!IsAgentSceneReviewCurrent(review)) {
             static_cast<void>(CancelAgentSceneReview(review));
             return Result<void>::Failure(RejectReview(SceneTransactionFailure::Stale));
         }
-        if (RequiresImpactConfirmation(m_agentSceneReview->preview.Impact()) && !m_agentSceneReview->impactConfirmed)
+        if (RequiresImpactConfirmation(SceneState().agentReview->preview.Impact()) && !SceneState().agentReview->impactConfirmed)
             return Result<void>::Failure(RejectReview(SceneTransactionFailure::Unauthorized));
-        auto proposal = std::move(*m_agentSceneReview);
+        auto proposal = std::move(*SceneState().agentReview);
         CancelObjectTransformPreview();
         if (proposal.context.cancellation.IsCancellationRequested())
             return Result<void>::Failure(RejectReview(SceneTransactionFailure::Cancelled));
@@ -390,8 +404,8 @@ namespace Horo::Editor {
             affected.push_back(change.object);
         const bool spatialImpactConfirmed = proposal.impactConfirmed && RequiresSpatialConfirmation(proposal.preview.Impact());
         const SceneTransactionContext approval{proposal.context.session,
-                                               m_document.Revision().value,
-                                               m_document.State().value,
+                                               SceneState().document.Revision().value,
+                                               SceneState().document.State().value,
                                                CanReviewAgentSceneEdits(),
                                                {}};
         const auto result = proposal.owner.ApplyReviewedReplacements(approval, std::move(proposal.preview));
@@ -416,16 +430,16 @@ namespace Horo::Editor {
             static_cast<void>(CancelAgentSceneReview(review));
             return Result<void>::Failure(RejectReview(SceneTransactionFailure::Stale));
         }
-        if (!RequiresImpactConfirmation(m_agentSceneReview->preview.Impact()))
+        if (!RequiresImpactConfirmation(SceneState().agentReview->preview.Impact()))
             return Result<void>::Failure(RejectReview(SceneTransactionFailure::Invalid));
-        m_agentSceneReview->impactConfirmed = true;
-        m_viewModel.agentSceneReview->impactConfirmed = true;
+        SceneState().agentReview->impactConfirmed = true;
+        m_viewModel->EditSceneReview()->impactConfirmed = true;
         return Result<void>::Success();
     }
 
     /** @copydoc EditorWorkspaceController::CancelAgentSceneReview */
     bool EditorWorkspaceController::CancelAgentSceneReview(const std::uint64_t review) {
-        if (!m_agentSceneReview || m_agentSceneReview->id != review)
+        if (!SceneState().agentReview || SceneState().agentReview->id != review)
             return false;
         CancelObjectTransformPreview();
         return true;
@@ -433,23 +447,24 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::ReconcileAgentSceneReview */
     void EditorWorkspaceController::ReconcileAgentSceneReview() {
-        if (!m_agentSceneReview)
+        if (!SceneState().agentReview)
             return;
-        const auto review = m_agentSceneReview->id;
+        const auto review = SceneState().agentReview->id;
         if (!IsAgentSceneReviewCurrent(review) && CancelAgentSceneReview(review))
             NotifyAgentSceneReviewWithdrawn();
     }
 
     /** @copydoc EditorWorkspaceController::IsAgentSceneReviewCurrent */
     bool EditorWorkspaceController::IsAgentSceneReviewCurrent(const std::uint64_t review) const {
-        if (!m_agentSceneReview || m_agentSceneReview->id != review || m_agentSceneReview->context.cancellation.IsCancellationRequested())
+        if (!SceneState().agentReview || SceneState().agentReview->id != review ||
+            SceneState().agentReview->context.cancellation.IsCancellationRequested())
             return false;
-        const auto authorized = m_agentSceneReview->authorized;
-        if ((authorized && !authorized()) || !m_agentSceneReview || m_agentSceneReview->id != review)
+        const auto authorized = SceneState().agentReview->authorized;
+        if ((authorized && !authorized()) || !SceneState().agentReview || SceneState().agentReview->id != review)
             return false;
-        const auto &current = *m_agentSceneReview;
+        const auto &current = *SceneState().agentReview;
         return !current.context.cancellation.IsCancellationRequested() && current.owner.CheckCurrent().HasValue() &&
-               current.context.revision == m_document.Revision().value &&
+               current.context.revision == SceneState().document.Revision().value &&
                CanReviewAgentSceneEdits();
     }
 
@@ -480,11 +495,11 @@ namespace Horo::Editor {
             CancelLightComponentPreview();
             return;
         }
-        if (m_agentSceneReview)
+        if (SceneState().agentReview)
             CancelObjectTransformPreview();
         m_viewport.ClearTransformPreview();
         m_viewport.ClearLightPreview();
-        m_dataBus.Publish(SceneDocumentChangedEvent{committed.revision, committed.state, committed.kind, m_document.IsDirty(),
+        m_dataBus.Publish(SceneDocumentChangedEvent{committed.revision, committed.state, committed.kind, SceneState().document.IsDirty(),
                                                     committed.affectedObjects});
         m_selection.Reconcile();
         RefreshSceneProjections();
@@ -496,13 +511,15 @@ namespace Horo::Editor {
     }
 
     void EditorWorkspaceController::PreviewObjectTransforms(const std::span<const SceneObjectTransformUpdate> updates) {
-        if (m_agentSceneReview)
+        if (SceneState().agentReview)
             CancelObjectTransformPreview();
-        const std::optional<Runtime::RuntimeSceneView> active = m_runtimeScene.ActiveScene();
-        if (!active || m_viewportScene.runtimeSceneId != active->RuntimeId() || updates.empty())
+        auto &viewportScene = m_viewportPublication->scene;
+        const std::optional<Runtime::RuntimeSceneView> active = ReadAuthoredRuntimeScene();
+        if (!active || viewportScene.runtimeSceneId != active->RuntimeId() || updates.empty())
             return;
         if (std::ranges::any_of(updates, [&](const SceneObjectTransformUpdate &update) {
-            const std::optional<ResolvedSceneObjectEditorState> state = ResolveSceneObjectEditorState(m_document.Objects(), update.object);
+            const std::optional<ResolvedSceneObjectEditorState> state =
+                ResolveSceneObjectEditorState(SceneState().document.Objects(), update.object);
             return !state.has_value() || state->effectivelyLocked;
         }))
             return;
@@ -513,41 +530,42 @@ namespace Horo::Editor {
             previews.emplace_back(update.object, update.localTransform);
 
         const std::vector<SceneObjectTransformPreview> previousPreviews = m_viewport.Current().transformPreviews;
-        if (Result<void> applied = ApplyEditorViewportTransformPreview(*active, previews, m_viewportScene); applied.HasError()) {
+        if (Result<void> applied = ApplyEditorViewportTransformPreview(*active, previews, viewportScene); applied.HasError()) {
             LOG_ERROR("editor.viewport", "Transform preview failed: %s", applied.ErrorValue().message.c_str());
             return;
         }
         if (Result<void> committed = m_viewport.SetTransformPreviews(previews); committed.HasError()) {
-            if (const Result<void> restored = ApplyEditorViewportTransformPreview(*active, previousPreviews, m_viewportScene);
+            if (const Result<void> restored = ApplyEditorViewportTransformPreview(*active, previousPreviews, viewportScene);
                 restored.HasError()) {
                 LOG_ERROR("editor.viewport", "Transform preview rollback failed: %s", restored.ErrorValue().message.c_str());
             }
             LOG_ERROR("editor.viewport", "Transform preview state failed: %s", committed.ErrorValue().message.c_str());
             return;
         }
-        m_viewModel.primarySelectionPreviewWorldTransform.reset();
-        if (m_viewModel.primarySelection.has_value()) {
-            const auto instance = std::ranges::find(m_viewportScene.instanceObjects, *m_viewModel.primarySelection);
-            if (instance != m_viewportScene.instanceObjects.end()) {
-                const auto index = static_cast<std::size_t>(std::distance(m_viewportScene.instanceObjects.begin(), instance));
-                m_viewModel.primarySelectionPreviewWorldTransform = m_viewportScene.instances[index].localToWorld;
+        m_viewModel->primarySelectionPreviewWorldTransform.reset();
+        if (m_viewModel->primarySelection.has_value()) {
+            const auto instance = std::ranges::find(viewportScene.instanceObjects, *m_viewModel->primarySelection);
+            if (instance != viewportScene.instanceObjects.end()) {
+                const auto index = static_cast<std::size_t>(std::distance(viewportScene.instanceObjects.begin(), instance));
+                m_viewModel->primarySelectionPreviewWorldTransform = viewportScene.instances[index].localToWorld;
             }
         }
         RefreshViewportLightProjection();
     }
 
     void EditorWorkspaceController::CancelObjectTransformPreview() {
-        const bool retiringReview = m_agentSceneReview.has_value();
-        m_agentSceneReview.reset();
-        m_viewModel.agentSceneReview.reset();
-        const bool removedGhosts = retiringReview && ClearEditorViewportSceneReviewGhosts(m_viewportScene);
+        auto &viewportScene = m_viewportPublication->scene;
+        const bool retiringReview = SceneState().agentReview.has_value();
+        SceneState().agentReview.reset();
+        m_viewModel->EditSceneReview().reset();
+        const bool removedGhosts = retiringReview && ClearEditorViewportSceneReviewGhosts(viewportScene);
         const bool hasTransformPreview = !m_viewport.Current().transformPreviews.empty();
         if (!hasTransformPreview && !retiringReview)
             return;
-        const std::optional<Runtime::RuntimeSceneView> active = m_runtimeScene.ActiveScene();
-        bool restored = active && m_viewportScene.runtimeSceneId == active->RuntimeId();
+        const std::optional<Runtime::RuntimeSceneView> active = ReadAuthoredRuntimeScene();
+        bool restored = active && viewportScene.runtimeSceneId == active->RuntimeId();
         if (restored && hasTransformPreview) {
-            const auto result = ApplyEditorViewportTransformPreview(*active, {}, m_viewportScene);
+            const auto result = ApplyEditorViewportTransformPreview(*active, {}, viewportScene);
             restored = result.HasValue();
             if (!restored)
                 LOG_ERROR("editor.viewport", "Transform preview cancellation failed: %s", result.ErrorValue().message.c_str());
@@ -556,36 +574,38 @@ namespace Horo::Editor {
             return;
         if (!restored) {
             // A retired proposal may never be reapplied to the replacement viewport.
-            m_viewportScene = {};
-            m_viewportScene.camera = m_viewport.Current().camera;
+            viewportScene = {};
+            viewportScene.camera = m_viewport.Current().camera;
             m_activeRuntimeRevision = {};
         }
         if (removedGhosts || !restored)
             AdvanceViewportSceneRevision();
         m_viewport.ClearTransformPreview();
-        m_viewModel.primarySelectionPreviewWorldTransform.reset();
+        m_viewModel->primarySelectionPreviewWorldTransform.reset();
         RefreshViewportLightProjection();
     }
 
     void EditorWorkspaceController::PreviewLightComponent(const SceneObjectId object, const Runtime::LightComponent &light) {
-        if (const std::optional<ResolvedSceneObjectEditorState> editorState = ResolveSceneObjectEditorState(m_document.Objects(), object);
+        if (const std::optional<ResolvedSceneObjectEditorState> editorState =
+                ResolveSceneObjectEditorState(SceneState().document.Objects(), object);
             !editorState.has_value() || editorState->effectivelyLocked)
             return;
-        if (m_agentSceneReview)
+        if (SceneState().agentReview)
             CancelObjectTransformPreview();
-        const std::optional<Runtime::RuntimeSceneView> active = m_runtimeScene.ActiveScene();
-        if (!active || m_viewportScene.runtimeSceneId != active->RuntimeId())
+        auto &viewportScene = m_viewportPublication->scene;
+        const std::optional<Runtime::RuntimeSceneView> active = ReadAuthoredRuntimeScene();
+        if (!active || viewportScene.runtimeSceneId != active->RuntimeId())
             return;
 
         const SceneObjectLightPreview preview{object, light};
         const std::optional<SceneObjectLightPreview> previousPreview = m_viewport.Current().lightPreview;
-        if (Result<void> applied = ApplyEditorViewportLightPreview(*active, &preview, m_viewportScene); applied.HasError()) {
+        if (Result<void> applied = ApplyEditorViewportLightPreview(*active, &preview, viewportScene); applied.HasError()) {
             LOG_ERROR("editor.viewport", "Light preview failed: %s", applied.ErrorValue().message.c_str());
             return;
         }
         if (Result<void> committed = m_viewport.SetLightPreview(preview); committed.HasError()) {
             const SceneObjectLightPreview *previous = previousPreview.has_value() ? &*previousPreview : nullptr;
-            if (const Result<void> restored = ApplyEditorViewportLightPreview(*active, previous, m_viewportScene); restored.HasError())
+            if (const Result<void> restored = ApplyEditorViewportLightPreview(*active, previous, viewportScene); restored.HasError())
                 LOG_ERROR("editor.viewport", "Light preview rollback failed: %s", restored.ErrorValue().message.c_str());
             LOG_ERROR("editor.viewport", "Light preview state failed: %s", committed.ErrorValue().message.c_str());
         }
@@ -595,10 +615,11 @@ namespace Horo::Editor {
     void EditorWorkspaceController::CancelLightComponentPreview() {
         if (!m_viewport.Current().lightPreview.has_value())
             return;
-        const std::optional<Runtime::RuntimeSceneView> active = m_runtimeScene.ActiveScene();
-        if (!active || m_viewportScene.runtimeSceneId != active->RuntimeId())
+        auto &viewportScene = m_viewportPublication->scene;
+        const std::optional<Runtime::RuntimeSceneView> active = ReadAuthoredRuntimeScene();
+        if (!active || viewportScene.runtimeSceneId != active->RuntimeId())
             return;
-        if (const Result<void> restored = ApplyEditorViewportLightPreview(*active, nullptr, m_viewportScene); restored.HasError()) {
+        if (const Result<void> restored = ApplyEditorViewportLightPreview(*active, nullptr, viewportScene); restored.HasError()) {
             LOG_ERROR("editor.viewport", "Light preview cancellation failed: %s", restored.ErrorValue().message.c_str());
             return;
         }

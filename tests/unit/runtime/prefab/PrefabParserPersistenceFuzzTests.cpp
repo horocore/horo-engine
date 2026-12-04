@@ -1,4 +1,6 @@
 #include "../../editor/PrefabDocumentSessionTestSupport.h"
+#include "Horo/Editor/DocumentRecoveryService.h"
+#include "Horo/Assets/AssetSourcePublication.h"
 #include "PrefabFuzzCorpus.h"
 
 #include <fstream>

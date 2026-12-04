@@ -2,11 +2,23 @@
 /** @file NavigationBakeWorkspace.h
  * @brief Explicit project bake capabilities; surfaces never own workers or publication.
  */
-#include "Horo/Application/NavigationBakeApplication.h"
-#include "Horo/Editor/NavigationViewportSnapshot.h"
+#include "Horo/Application/NavigationBakeCommandTypes.h"
+#include "Horo/Assets/AssetId.h"
 #include "Horo/Navigation/NavigationAgentProfiles.h"
+#include "Horo/Navigation/NavigationProjectProfiles.h"
+
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <utility>
+#include <vector>
 
 namespace Horo::Editor {
+    class NavigationViewportSnapshot;
+
     /** @brief Immutable authored choices from the host's background project capture. */
     struct NavigationBakeCatalog final {
         Assets::AssetId definition;

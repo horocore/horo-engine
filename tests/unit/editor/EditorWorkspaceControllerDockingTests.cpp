@@ -1,8 +1,12 @@
 #include "EditorWorkspaceControllerFilesystemTestSupport.h"
+#include "editor/core/workspace/WorkspaceDockLayoutState.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "Horo/Editor/WorkspaceLayout.h"
 #include "EditorWorkspaceControllerPolicyTestSupport.h"
 #include "Horo/Assets/MeshEditorPayload.h"
-#include "editor/document/SceneDocumentPersistence.h"
+#include "editor/core/document/SceneDocumentPersistence.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/gameplay/GameplayBehaviorRequestValidation.h"
 
 #include <algorithm>
@@ -38,28 +42,28 @@ namespace {
         controller.ProcessCommand(open);
 
         const auto &model = controller.ViewModel();
-        const TabStackNode *document = model.workspacePanelHost.Layout().FindTabStack("workspace.document");
+        const TabStackNode *document = model.Layout().FindTabStack("workspace.document");
         REQUIRE(document != nullptr);
         REQUIRE(document->tabs.size() == 2);
-        REQUIRE(model.activeDocumentPanelId == "horo.game");
+        REQUIRE(model.DockLayout().activeDocumentPanelId == "horo.game");
 
         EditorWorkspaceViewCommandData close;
         close.command = EditorWorkspaceViewCommand::CloseWorkspacePanel;
         close.stringPayload = "horo.game";
         controller.ProcessCommand(close);
         REQUIRE(document->tabs.size() == 1);
-        REQUIRE(model.activeDocumentPanelId == "horo.viewport");
+        REQUIRE(model.DockLayout().activeDocumentPanelId == "horo.viewport");
 
         close.stringPayload = "horo.viewport";
         controller.ProcessCommand(close);
         REQUIRE(document->tabs.size() == 1);
         REQUIRE(document->tabs.front() == "horo.viewport");
-        REQUIRE(model.activeDocumentPanelId == "horo.viewport");
+        REQUIRE(model.DockLayout().activeDocumentPanelId == "horo.viewport");
 
         open.stringPayload = "horo.viewport";
         controller.ProcessCommand(open);
         REQUIRE(document->tabs.size() == 1);
-        REQUIRE(model.activeDocumentPanelId == "horo.viewport");
+        REQUIRE(model.DockLayout().activeDocumentPanelId == "horo.viewport");
     }
 
     TEST_CASE("Docking a side panel into the center updates visible tabs", "[unit][editor]") {
@@ -67,35 +71,36 @@ namespace {
         EditorWorkspaceViewCommandData drop;
         drop.command = EditorWorkspaceViewCommand::DockWorkspacePanel;
         drop.stringPayload = "horo.hierarchy";
-        drop.workspaceDropTarget = WorkspacePanelDropTarget{"workspace.document", WorkspacePanelHost::DropKind::TabCenter};
+        drop.workspaceDropTarget = WorkspacePanelDropTarget{"workspace.document", WorkspacePanelDropKind::TabCenter};
         controller.ProcessCommand(drop);
 
         const auto &model = controller.ViewModel();
-        const TabStackNode *document = model.workspacePanelHost.Layout().FindTabStack("workspace.document");
+        const TabStackNode *document = model.Layout().FindTabStack("workspace.document");
         REQUIRE(document != nullptr);
         REQUIRE(document->tabs.size() == 2);
-        REQUIRE(model.activeDocumentPanelId == "horo.hierarchy");
-        REQUIRE(model.activeLeftPanelId.empty());
+        REQUIRE(model.DockLayout().activeDocumentPanelId == "horo.hierarchy");
+        REQUIRE(model.DockLayout().left.full.empty());
 
-        drop.workspaceDropTarget->kind = WorkspacePanelHost::DropKind::SplitRight;
+        drop.workspaceDropTarget->kind = WorkspacePanelDropKind::SplitRight;
         controller.ProcessCommand(drop);
         REQUIRE(document->tabs.size() == 2);
-        REQUIRE(model.workspacePanelHost.Layout().FindNode("workspace.document.split.horo.hierarchy") == nullptr);
+        REQUIRE(model.Layout().FindNode("workspace.document.split.horo.hierarchy") == nullptr);
 
-        drop.workspaceDropTarget = WorkspacePanelDropTarget{"workspace.left", WorkspacePanelHost::DropKind::TabCenter};
+        drop.workspaceDropTarget = WorkspacePanelDropTarget{"workspace.left", WorkspacePanelDropKind::TabCenter};
         controller.ProcessCommand(drop);
         REQUIRE(document->tabs.size() == 1);
-        REQUIRE(model.activeDocumentPanelId == "horo.viewport");
-        REQUIRE(model.activeLeftPanelId == "horo.hierarchy");
+        REQUIRE(model.DockLayout().activeDocumentPanelId == "horo.viewport");
+        REQUIRE(model.DockLayout().left.full == "horo.hierarchy");
 
-        drop.workspaceDropTarget = WorkspacePanelDropTarget{"workspace.bottom", WorkspacePanelHost::DropKind::SplitRight};
+        drop.workspaceDropTarget = WorkspacePanelDropTarget{"workspace.bottom", WorkspacePanelDropKind::SplitRight};
         controller.ProcessCommand(drop);
-        REQUIRE(model.activeBottomRightPanelId == "horo.hierarchy");
-        REQUIRE(model.activeLeftPanelId.empty());
+        REQUIRE(model.DockLayout().bottom.second == "horo.hierarchy");
+        REQUIRE(model.DockLayout().left.full.empty());
     }
 
     TEST_CASE("Moving An Active Panel Across Areas Updates Its Runtime Placement", "[unit][editor]") {
         TestWorkspaceController controller;
+        const auto retained = controller.ViewModel();
 
         EditorWorkspaceViewCommandData command;
         command.command = EditorWorkspaceViewCommand::ChangeActivePanel;
@@ -105,13 +110,15 @@ namespace {
         controller.ProcessCommand(command);
 
         const auto &viewModel = controller.ViewModel();
-        REQUIRE((viewModel.activeLeftPanelId.empty()));
-        REQUIRE((viewModel.activeBottomPanelId == "horo.hierarchy"));
-        REQUIRE((viewModel.panelDockAreas.at("horo.hierarchy") == WorkspaceDockArea::Bottom));
-        const auto slot = viewModel.activityBarLayout.FindSlot("horo.hierarchy");
+        REQUIRE((viewModel.DockLayout().left.full.empty()));
+        REQUIRE((viewModel.DockLayout().bottom.full == "horo.hierarchy"));
+        REQUIRE((viewModel.DockLayout().panelDockAreas.at("horo.hierarchy") == WorkspaceDockArea::Bottom));
+        const auto slot = viewModel.DockLayout().activityBarLayout.FindSlot("horo.hierarchy");
         REQUIRE((slot.has_value()));
         REQUIRE((*slot == ActivityBarSlot{ActivityBarRail::Left, 2, 1}));
-        REQUIRE((viewModel.activityBarLayout.ItemAt(ActivityBarRail::Left, 2, 0) == "horo.global_dock"));
+        REQUIRE((viewModel.DockLayout().activityBarLayout.ItemAt(ActivityBarRail::Left, 2, 0) == "horo.global_dock"));
+        CHECK(retained.DockLayout().left.full == "horo.hierarchy");
+        CHECK((retained.DockLayout().activityBarLayout.FindSlot("horo.hierarchy") == ActivityBarSlot{ActivityBarRail::Left, 0, 0}));
     }
 
     TEST_CASE("Replacing A Target Area Preserves The Displaced Panels Placement", "[unit][editor]") {
@@ -124,8 +131,8 @@ namespace {
         controller.ProcessCommand(command);
 
         const auto &viewModel = controller.ViewModel();
-        REQUIRE((viewModel.activeBottomPanelId == "horo.hierarchy"));
-        REQUIRE((viewModel.panelDockAreas.at("horo.global_dock") == WorkspaceDockArea::Bottom));
+        REQUIRE((viewModel.DockLayout().bottom.full == "horo.hierarchy"));
+        REQUIRE((viewModel.DockLayout().panelDockAreas.at("horo.global_dock") == WorkspaceDockArea::Bottom));
     }
 
     TEST_CASE("Dropping Into Bottom Right Splits The Full Bottom Dock", "[unit][editor]") {
@@ -140,11 +147,11 @@ namespace {
         controller.ProcessCommand(command);
 
         const auto &viewModel = controller.ViewModel();
-        REQUIRE((viewModel.bottomDockMode == BottomDockMode::Split));
-        REQUIRE((viewModel.activeBottomPanelId.empty()));
-        REQUIRE((viewModel.activeBottomLeftPanelId == "horo.global_dock"));
-        REQUIRE((viewModel.activeBottomRightPanelId == "horo.inspector"));
-        REQUIRE((viewModel.activityBarLayout.FindSlot("horo.inspector") == ActivityBarSlot{ActivityBarRail::Right, 2, 0}));
+        REQUIRE((viewModel.DockLayout().bottom.mode == WorkspaceDockMode::Split));
+        REQUIRE((viewModel.DockLayout().bottom.full.empty()));
+        REQUIRE((viewModel.DockLayout().bottom.first == "horo.global_dock"));
+        REQUIRE((viewModel.DockLayout().bottom.second == "horo.inspector"));
+        REQUIRE((viewModel.DockLayout().activityBarLayout.FindSlot("horo.inspector") == ActivityBarSlot{ActivityBarRail::Right, 2, 0}));
     }
 
     TEST_CASE("Clicking A Split Panel Expands It To The Full Bottom Dock", "[unit][editor]") {
@@ -165,10 +172,10 @@ namespace {
         controller.ProcessCommand(clickCommand);
 
         const auto &viewModel = controller.ViewModel();
-        REQUIRE((viewModel.bottomDockMode == BottomDockMode::Full));
-        REQUIRE((viewModel.activeBottomPanelId == "horo.inspector"));
-        REQUIRE((viewModel.activeBottomLeftPanelId.empty()));
-        REQUIRE((viewModel.activeBottomRightPanelId.empty()));
+        REQUIRE((viewModel.DockLayout().bottom.mode == WorkspaceDockMode::Full));
+        REQUIRE((viewModel.DockLayout().bottom.full == "horo.inspector"));
+        REQUIRE((viewModel.DockLayout().bottom.first.empty()));
+        REQUIRE((viewModel.DockLayout().bottom.second.empty()));
     }
 
     TEST_CASE("Dropping A Left Rail Icon Into Bottom Right Moves It To The Right Rail", "[unit][editor]") {
@@ -189,18 +196,18 @@ namespace {
         controller.ProcessCommand(splitCommand);
 
         const auto &viewModel = controller.ViewModel();
-        REQUIRE((viewModel.bottomDockMode == BottomDockMode::Split));
-        REQUIRE((viewModel.activeBottomLeftPanelId == "horo.inspector"));
-        REQUIRE((viewModel.activeBottomRightPanelId == "horo.hierarchy"));
-        REQUIRE((viewModel.activityBarLayout.FindSlot("horo.hierarchy") == ActivityBarSlot{ActivityBarRail::Right, 2, 0}));
+        REQUIRE((viewModel.DockLayout().bottom.mode == WorkspaceDockMode::Split));
+        REQUIRE((viewModel.DockLayout().bottom.first == "horo.inspector"));
+        REQUIRE((viewModel.DockLayout().bottom.second == "horo.hierarchy"));
+        REQUIRE((viewModel.DockLayout().activityBarLayout.FindSlot("horo.hierarchy") == ActivityBarSlot{ActivityBarRail::Right, 2, 0}));
     }
 
     TEST_CASE("Places The Viewport In The Document Top Rail By Default", "[unit][editor]") {
         TestWorkspaceController controller;
 
         REQUIRE(
-            (controller.ViewModel().activityBarLayout.FindSlot("horo.viewport") == ActivityBarSlot{ActivityBarRail::DocumentTop, 0, 0}));
-        REQUIRE((controller.ViewModel().activityBarLayout.FindSlot("horo.input_mapping") == ActivityBarSlot{ActivityBarRail::Right, 2, 0}));
+            (controller.ViewModel().DockLayout().activityBarLayout.FindSlot("horo.viewport") == ActivityBarSlot{ActivityBarRail::DocumentTop, 0, 0}));
+        REQUIRE((controller.ViewModel().DockLayout().activityBarLayout.FindSlot("horo.input_mapping") == ActivityBarSlot{ActivityBarRail::Right, 2, 0}));
     }
 
     TEST_CASE("Dropping Into The Lower Half Splits The Left Dock", "[unit][editor]") {
@@ -215,12 +222,12 @@ namespace {
         controller.ProcessCommand(command);
 
         const auto &viewModel = controller.ViewModel();
-        REQUIRE((viewModel.leftDockMode == SideDockMode::Split));
-        REQUIRE((viewModel.activeLeftPanelId.empty()));
-        REQUIRE((viewModel.activeLeftTopPanelId == "horo.hierarchy"));
-        REQUIRE((viewModel.activeLeftBottomPanelId == "horo.inspector"));
-        REQUIRE((viewModel.activeRightPanelId.empty()));
-        REQUIRE((viewModel.activityBarLayout.FindSlot("horo.inspector") == ActivityBarSlot{ActivityBarRail::Left, 1, 0}));
+        REQUIRE((viewModel.DockLayout().left.mode == WorkspaceDockMode::Split));
+        REQUIRE((viewModel.DockLayout().left.full.empty()));
+        REQUIRE((viewModel.DockLayout().left.first == "horo.hierarchy"));
+        REQUIRE((viewModel.DockLayout().left.second == "horo.inspector"));
+        REQUIRE((viewModel.DockLayout().right.full.empty()));
+        REQUIRE((viewModel.DockLayout().activityBarLayout.FindSlot("horo.inspector") == ActivityBarSlot{ActivityBarRail::Left, 1, 0}));
     }
 
     TEST_CASE("Dropping Into The Lower Half Splits The Right Dock", "[unit][editor]") {
@@ -235,12 +242,12 @@ namespace {
         controller.ProcessCommand(command);
 
         const auto &viewModel = controller.ViewModel();
-        REQUIRE((viewModel.rightDockMode == SideDockMode::Split));
-        REQUIRE((viewModel.activeRightPanelId.empty()));
-        REQUIRE((viewModel.activeRightTopPanelId == "horo.inspector"));
-        REQUIRE((viewModel.activeRightBottomPanelId == "horo.hierarchy"));
-        REQUIRE((viewModel.activeLeftPanelId.empty()));
-        REQUIRE((viewModel.activityBarLayout.FindSlot("horo.hierarchy") == ActivityBarSlot{ActivityBarRail::Right, 1, 0}));
+        REQUIRE((viewModel.DockLayout().right.mode == WorkspaceDockMode::Split));
+        REQUIRE((viewModel.DockLayout().right.full.empty()));
+        REQUIRE((viewModel.DockLayout().right.first == "horo.inspector"));
+        REQUIRE((viewModel.DockLayout().right.second == "horo.hierarchy"));
+        REQUIRE((viewModel.DockLayout().left.full.empty()));
+        REQUIRE((viewModel.DockLayout().activityBarLayout.FindSlot("horo.hierarchy") == ActivityBarSlot{ActivityBarRail::Right, 1, 0}));
     }
 
     TEST_CASE("Clicking A Split Side Panel Expands It To The Full Dock", "[unit][editor]") {
@@ -261,10 +268,10 @@ namespace {
         controller.ProcessCommand(clickCommand);
 
         const auto &viewModel = controller.ViewModel();
-        REQUIRE((viewModel.leftDockMode == SideDockMode::Full));
-        REQUIRE((viewModel.activeLeftPanelId == "horo.hierarchy"));
-        REQUIRE((viewModel.activeLeftTopPanelId.empty()));
-        REQUIRE((viewModel.activeLeftBottomPanelId.empty()));
+        REQUIRE((viewModel.DockLayout().left.mode == WorkspaceDockMode::Full));
+        REQUIRE((viewModel.DockLayout().left.full == "horo.hierarchy"));
+        REQUIRE((viewModel.DockLayout().left.first.empty()));
+        REQUIRE((viewModel.DockLayout().left.second.empty()));
     }
 
     TEST_CASE("Moving One Half Away Expands The Remaining Side Panel", "[unit][editor]") {
@@ -286,10 +293,10 @@ namespace {
         controller.ProcessCommand(moveCommand);
 
         const auto &viewModel = controller.ViewModel();
-        REQUIRE((viewModel.leftDockMode == SideDockMode::Full));
-        REQUIRE((viewModel.activeLeftPanelId == "horo.hierarchy"));
-        REQUIRE((viewModel.activeLeftTopPanelId.empty()));
-        REQUIRE((viewModel.activeLeftBottomPanelId.empty()));
+        REQUIRE((viewModel.DockLayout().left.mode == WorkspaceDockMode::Full));
+        REQUIRE((viewModel.DockLayout().left.full == "horo.hierarchy"));
+        REQUIRE((viewModel.DockLayout().left.first.empty()));
+        REQUIRE((viewModel.DockLayout().left.second.empty()));
     }
 
     TEST_CASE("Reordering An Active Icon Moves Its Panel And Activates A Source Fallback", "[unit][editor]") {
@@ -322,13 +329,13 @@ namespace {
         controller.ProcessCommand(moveActiveIcon);
 
         const auto &viewModel = controller.ViewModel();
-        REQUIRE((viewModel.leftDockMode == SideDockMode::Split));
-        REQUIRE((viewModel.activeLeftTopPanelId == "horo.global_dock"));
-        REQUIRE((viewModel.activeLeftBottomPanelId == "horo.hierarchy"));
-        REQUIRE((viewModel.activeLeftBottomPanelId != "horo.inspector"));
-        REQUIRE((viewModel.panelDockAreas.at("horo.hierarchy") == WorkspaceDockArea::Left));
-        REQUIRE((viewModel.panelDockAreas.at("horo.global_dock") == WorkspaceDockArea::Left));
-        REQUIRE((viewModel.activityBarLayout.FindSlot("horo.hierarchy") == ActivityBarSlot{ActivityBarRail::Left, 1, 1}));
+        REQUIRE((viewModel.DockLayout().left.mode == WorkspaceDockMode::Split));
+        REQUIRE((viewModel.DockLayout().left.first == "horo.global_dock"));
+        REQUIRE((viewModel.DockLayout().left.second == "horo.hierarchy"));
+        REQUIRE((viewModel.DockLayout().left.second != "horo.inspector"));
+        REQUIRE((viewModel.DockLayout().panelDockAreas.at("horo.hierarchy") == WorkspaceDockArea::Left));
+        REQUIRE((viewModel.DockLayout().panelDockAreas.at("horo.global_dock") == WorkspaceDockArea::Left));
+        REQUIRE((viewModel.DockLayout().activityBarLayout.FindSlot("horo.hierarchy") == ActivityBarSlot{ActivityBarRail::Left, 1, 1}));
     }
 
     TEST_CASE("Reordering The Only Bottom Icon Does Not Leave A Half Empty Split", "[unit][editor]") {
@@ -341,10 +348,10 @@ namespace {
         controller.ProcessCommand(command);
 
         const auto &viewModel = controller.ViewModel();
-        REQUIRE((viewModel.bottomDockMode == BottomDockMode::Full));
-        REQUIRE((viewModel.activeBottomPanelId == "horo.global_dock"));
-        REQUIRE((viewModel.activeBottomLeftPanelId.empty()));
-        REQUIRE((viewModel.activeBottomRightPanelId.empty()));
+        REQUIRE((viewModel.DockLayout().bottom.mode == WorkspaceDockMode::Full));
+        REQUIRE((viewModel.DockLayout().bottom.full == "horo.global_dock"));
+        REQUIRE((viewModel.DockLayout().bottom.first.empty()));
+        REQUIRE((viewModel.DockLayout().bottom.second.empty()));
     }
 
     TEST_CASE("Dropping On A Side Merge Target Expands The Panel Without Moving Its Icon", "[unit][editor]") {
@@ -365,12 +372,12 @@ namespace {
         controller.ProcessCommand(mergeCommand);
 
         const auto &viewModel = controller.ViewModel();
-        REQUIRE((viewModel.leftDockMode == SideDockMode::Full));
-        REQUIRE((viewModel.activeLeftPanelId == "horo.hierarchy"));
-        REQUIRE((viewModel.activeLeftTopPanelId.empty()));
-        REQUIRE((viewModel.activeLeftBottomPanelId.empty()));
-        REQUIRE((viewModel.activityBarLayout.FindSlot("horo.hierarchy") == ActivityBarSlot{ActivityBarRail::Left, 0, 0}));
-        REQUIRE((viewModel.activityBarLayout.FindSlot("horo.inspector") == ActivityBarSlot{ActivityBarRail::Left, 1, 0}));
+        REQUIRE((viewModel.DockLayout().left.mode == WorkspaceDockMode::Full));
+        REQUIRE((viewModel.DockLayout().left.full == "horo.hierarchy"));
+        REQUIRE((viewModel.DockLayout().left.first.empty()));
+        REQUIRE((viewModel.DockLayout().left.second.empty()));
+        REQUIRE((viewModel.DockLayout().activityBarLayout.FindSlot("horo.hierarchy") == ActivityBarSlot{ActivityBarRail::Left, 0, 0}));
+        REQUIRE((viewModel.DockLayout().activityBarLayout.FindSlot("horo.inspector") == ActivityBarSlot{ActivityBarRail::Left, 1, 0}));
 
         EditorWorkspaceViewCommandData replaceFullCommand;
         replaceFullCommand.command = EditorWorkspaceViewCommand::ChangeActivePanel;
@@ -378,9 +385,9 @@ namespace {
         replaceFullCommand.stringPayload = "horo.inspector";
         controller.ProcessCommand(replaceFullCommand);
 
-        REQUIRE((viewModel.leftDockMode == SideDockMode::Full));
-        REQUIRE((viewModel.activeLeftPanelId == "horo.inspector"));
-        REQUIRE((viewModel.activityBarLayout.FindSlot("horo.inspector") == ActivityBarSlot{ActivityBarRail::Left, 1, 0}));
+        REQUIRE((viewModel.DockLayout().left.mode == WorkspaceDockMode::Full));
+        REQUIRE((viewModel.DockLayout().left.full == "horo.inspector"));
+        REQUIRE((viewModel.DockLayout().activityBarLayout.FindSlot("horo.inspector") == ActivityBarSlot{ActivityBarRail::Left, 1, 0}));
     }
 
     TEST_CASE("Dropping On The Bottom Merge Target Preserves Its Activity Group", "[unit][editor]") {
@@ -401,12 +408,12 @@ namespace {
         controller.ProcessCommand(mergeCommand);
 
         const auto &viewModel = controller.ViewModel();
-        REQUIRE((viewModel.bottomDockMode == BottomDockMode::Full));
-        REQUIRE((viewModel.activeBottomPanelId == "horo.global_dock"));
-        REQUIRE((viewModel.activeBottomLeftPanelId.empty()));
-        REQUIRE((viewModel.activeBottomRightPanelId.empty()));
-        REQUIRE((viewModel.activityBarLayout.FindSlot("horo.global_dock") == ActivityBarSlot{ActivityBarRail::Left, 2, 0}));
-        REQUIRE((viewModel.activityBarLayout.FindSlot("horo.inspector") == ActivityBarSlot{ActivityBarRail::Right, 2, 0}));
+        REQUIRE((viewModel.DockLayout().bottom.mode == WorkspaceDockMode::Full));
+        REQUIRE((viewModel.DockLayout().bottom.full == "horo.global_dock"));
+        REQUIRE((viewModel.DockLayout().bottom.first.empty()));
+        REQUIRE((viewModel.DockLayout().bottom.second.empty()));
+        REQUIRE((viewModel.DockLayout().activityBarLayout.FindSlot("horo.global_dock") == ActivityBarSlot{ActivityBarRail::Left, 2, 0}));
+        REQUIRE((viewModel.DockLayout().activityBarLayout.FindSlot("horo.inspector") == ActivityBarSlot{ActivityBarRail::Right, 2, 0}));
     }
 
     TEST_CASE("Reordering An Active Bottom Panel To The Left Does Not Render It Twice", "[unit][editor]") {
@@ -419,12 +426,12 @@ namespace {
         controller.ProcessCommand(command);
 
         const auto &viewModel = controller.ViewModel();
-        REQUIRE((viewModel.leftDockMode == SideDockMode::Split));
-        REQUIRE((viewModel.activeLeftTopPanelId == "horo.hierarchy"));
-        REQUIRE((viewModel.activeLeftBottomPanelId == "horo.global_dock"));
-        REQUIRE((viewModel.activeBottomPanelId.empty()));
-        REQUIRE((viewModel.activeBottomLeftPanelId.empty()));
-        REQUIRE((viewModel.activeBottomRightPanelId.empty()));
+        REQUIRE((viewModel.DockLayout().left.mode == WorkspaceDockMode::Split));
+        REQUIRE((viewModel.DockLayout().left.first == "horo.hierarchy"));
+        REQUIRE((viewModel.DockLayout().left.second == "horo.global_dock"));
+        REQUIRE((viewModel.DockLayout().bottom.full.empty()));
+        REQUIRE((viewModel.DockLayout().bottom.first.empty()));
+        REQUIRE((viewModel.DockLayout().bottom.second.empty()));
     }
 
 }  // namespace

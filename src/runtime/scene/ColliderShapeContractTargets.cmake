@@ -1,0 +1,4 @@
+add_library(HoroSceneColliderShapeContract INTERFACE)
+add_library(HoroEngine::SceneColliderShapeContract ALIAS HoroSceneColliderShapeContract)
+set_target_properties(HoroSceneColliderShapeContract PROPERTIES EXPORT_NAME SceneColliderShapeContract)
+target_compile_features(HoroSceneColliderShapeContract INTERFACE cxx_std_20)

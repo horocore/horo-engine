@@ -1,9 +1,18 @@
 #include "editor/screens/workspace/panels/inspector/InspectorPanel.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "Horo/Editor/SceneTransactionContext.h"
+#include "Horo/Editor/EditorUiComponents.h"
+#include "editor/core/document/SceneDocumentValidation.h"
+#include "editor/core/project_model/SceneObjectPresentation.h"
+#include "editor/core/workspace/ColliderViewportRequest.h"
+#include "editor/screens/workspace/panels/inspector/physics/editing/PhysicsInspectorFrame.h"
 #include "editor/screens/workspace/panels/inspector/physics/editing/PhysicsInspectorWidgets.h"
 
 #include <algorithm>
 #include <array>
 #include <format>
+#include <memory>
 #include <string_view>
 
 namespace Horo::Editor {
@@ -26,15 +35,15 @@ namespace Horo::Editor {
                 std::format_to_n(identity.data(), identity.size() - 1, "{}:{}", child.target.object.value, child.target.component.value));
             ImGui::PushID(identity.data());
             if (Action(context, "workspace.physics.edit_child", child.editable && child.visible)) {
-                command.command = EditorWorkspaceViewCommand::SelectPhysicsColliders;
                 auto selection =
                     ImGui::GetIO().KeyCtrl || ImGui::GetIO().KeySuper ? view.selectedColliders : std::vector<ColliderEditTarget>{};
                 if (const auto selected = std::ranges::find(selection, child.target); selected == selection.end())
                     selection.push_back(child.target);
                 else
                     selection.erase(selected);
-                command.colliderPayload =
-                    ColliderViewportRequest{view.physicsContext, view.colliderSelectionRevision, std::move(selection), {}};
+                command.colliderPayload = std::make_shared<const ColliderViewportRequest>(
+                    ColliderViewportRequest{view.PhysicsContext(), view.colliderSelectionRevision, std::move(selection), {}});
+                command.command = EditorWorkspaceViewCommand::SelectPhysicsColliders;
             }
             ImGui::PopID();
         }
@@ -47,8 +56,9 @@ namespace Horo::Editor {
             for (const auto &child : view.viewportColliders)
                 if (child.body == body && child.editable && child.visible)
                     children.push_back(child.target);
+            command.colliderPayload = std::make_shared<const ColliderViewportRequest>(
+                ColliderViewportRequest{view.PhysicsContext(), view.colliderSelectionRevision, std::move(children), {}});
             command.command = EditorWorkspaceViewCommand::SelectPhysicsColliders;
-            command.colliderPayload = ColliderViewportRequest{view.physicsContext, view.colliderSelectionRevision, std::move(children), {}};
         }
 
         /** @brief Select an explicit body's real contributors; allocate a selection batch only for an actual action. */
@@ -76,118 +86,38 @@ namespace Horo::Editor {
             card.Finish();
         }
 
-        /** @brief Draw a staged body's portable fields; removal remains part of the same uncommitted gesture. */
-        void DrawBody(PhysicsInspectorSession &session, const EditorGuiContext &context) {
-            if (!session.Draft().body)
-                return;
-            Ui::Card card({.id = "physics_body"});
-            card.DrawTitleBar({.id = "title", .title = Label(context, "workspace.physics.body"), .fonts = context.theme.fonts});
-            if (card.BeginBody() && BeginFields()) {
-                session.Draft().dirty = Body(context, *session.Draft().body) || session.Draft().dirty;
-                if (Action(context, "workspace.physics.remove_body")) {
-                    session.Draft().body.reset();
-                    session.Draft().dirty = true;
-                }
-                EndFields();
-            }
-            card.Finish();
-        }
-
-        /** @brief Draw each collider in bounded authored order using stable index-local control scopes. */
-        void DrawColliders(PhysicsInspectorSession &session, const EditorGuiContext &context, const EditorWorkspaceViewModel &view) {
-            for (std::size_t index = 0; index < session.Draft().colliders.size(); ++index) {
-                ImGui::PushID(static_cast<int>(index));
-                Ui::Card card({.id = "physics_collider"});
-                card.DrawTitleBar({.id = "title",
-                                   .title = Label(context, session.Draft().colliders[index].value.sensor ? "workspace.physics.add_trigger"
-                                                                                                         : "workspace.physics.collider"),
-                                   .fonts = context.theme.fonts});
-                bool remove = false;
-                if (card.BeginBody() && BeginFields()) {
-                    session.Draft().dirty = Collider(context, session.Draft().colliders[index], view) || session.Draft().dirty;
-                    remove = Action(context, "workspace.physics.remove_collider");
-                    EndFields();
-                }
-                card.Finish();
-                ImGui::PopID();
-                if (remove) {
-                    session.Draft().colliders.erase(session.Draft().colliders.begin() + static_cast<std::ptrdiff_t>(index));
-                    session.Draft().dirty = true;
-                    break;
-                }
-            }
-        }
-
-        /** @brief Keep each constraint's two frames and parameters together in one shared card. */
-        void DrawConstraints(PhysicsInspectorSession &session, const EditorGuiContext &context) {
-            for (std::size_t index = 0; index < session.Draft().constraints.size(); ++index) {
-                ImGui::PushID(static_cast<int>(index));
-                Ui::Card card({.id = "physics_constraint"});
-                card.DrawTitleBar({.id = "title", .title = Label(context, "workspace.physics.constraint"), .fonts = context.theme.fonts});
-                bool remove = false;
-                if (card.BeginBody() && BeginFields()) {
-                    session.Draft().dirty = Constraint(context, session.Draft().constraints[index]) || session.Draft().dirty;
-                    remove = Action(context, "workspace.physics.remove_constraint");
-                    EndFields();
-                }
-                card.Finish();
-                ImGui::PopID();
-                if (remove) {
-                    session.Draft().constraints.erase(session.Draft().constraints.begin() + static_cast<std::ptrdiff_t>(index));
-                    session.Draft().dirty = true;
-                    break;
-                }
-            }
-        }
-
-        /** @brief Cancellation wins over Apply in the same frame; requests remain detached until host admission. */
-        void DrawActions(PhysicsInspectorSession &session, bool &inputError, const SceneObjectId object,
-                         EditorWorkspaceViewCommandData &command, const EditorGuiContext &context) {
-            const bool apply = Action(context, "workspace.physics.apply",
-                                      session.Draft().dirty && command.command == EditorWorkspaceViewCommand::None, true);
-            if (const bool cancel =
-                    Action(context, "workspace.physics.cancel", session.Draft().dirty) ||
-                    (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && ImGui::IsKeyPressed(ImGuiKey_Escape, false));
-                cancel) {
-                session.Cancel();
-                inputError = false;
-                return;
-            }
-            if (!apply)
-                return;
-            auto request = session.Request();
-            inputError = request.HasError();
-            if (request.HasValue()) {
-                command.command = EditorWorkspaceViewCommand::UpdatePhysicsComponents;
-                command.objectPayload = object;
-                command.physicsPayload.emplace(std::move(request).Value());
-            }
-        }
     }  // namespace
 
     /** @copydoc InspectorPanel::DrawPhysicsInspector */
     void InspectorPanel::DrawPhysicsInspector(const SceneObject &object, const EditorWorkspaceViewModel &viewModel,
                                               EditorWorkspaceViewCommandData &command, const EditorGuiContext &context) {
         using namespace PhysicsInspectorWidgets;
-        if (m_physicsSession.Begin(object, viewModel.physicsContext, viewModel.physicsSelectionRevision))
+        if (m_physicsSession.Begin(object, viewModel.PhysicsContext(), viewModel.physicsSelectionRevision))
             m_physicsInputError = false;
+        auto &draft = m_physicsSession.Draft();
         // Absent components use the normal add-component route. A dirty empty draft still needs Apply/Cancel for removal.
-        if (!m_physicsSession.Draft().body && m_physicsSession.Draft().colliders.empty() && m_physicsSession.Draft().constraints.empty() &&
-            !m_physicsSession.Draft().dirty)
+        if (!draft.body && draft.colliders.empty() && draft.constraints.empty() && !draft.dirty)
             return;
         Ui::FieldLabel(Label(context, "workspace.physics.title"), context.theme.fonts);
 
-        const bool canEdit = viewModel.physicsContext.canEdit && !object.effectivelyLocked;
+        const bool canEdit = viewModel.PhysicsContext().canEdit && !object.effectivelyLocked;
         if (!canEdit)
             Ui::Hint(Label(context, "workspace.physics.unavailable"), context.theme.fonts);
         ImGui::BeginDisabled(!canEdit);
         DrawColliderHierarchy(object, viewModel, command, context);
-        DrawBody(m_physicsSession, context);
-        DrawColliders(m_physicsSession, context, viewModel);
-        DrawConstraints(m_physicsSession, context);
-        if (m_physicsSession.Draft().dirty && BeginFields("physics_actions")) {
-            DrawActions(m_physicsSession, m_physicsInputError, object.id, command, context);
-            EndFields();
+        const auto action = DrawPhysicsInspectorFrame(draft, {viewModel.physicsProfiles, viewModel.physicsMaterials},
+                                                      command.command == EditorWorkspaceViewCommand::None, context);
+        if (action == PhysicsInspectorFrameAction::Cancel) {
+            m_physicsSession.Cancel();
+            m_physicsInputError = false;
+        } else if (action == PhysicsInspectorFrameAction::Apply) {
+            auto request = m_physicsSession.Request();
+            m_physicsInputError = request.HasError();
+            if (request.HasValue()) {
+                command.command = EditorWorkspaceViewCommand::UpdatePhysicsComponents;
+                command.objectPayload = object.id;
+                command.physicsPayload = std::move(request).Value();
+            }
         }
         ImGui::EndDisabled();
         if (m_physicsInputError)

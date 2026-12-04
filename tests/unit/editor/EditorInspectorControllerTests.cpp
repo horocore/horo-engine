@@ -1,8 +1,14 @@
 #include "EditorInspectorControllerSupport.h"
+#include "editor/core/document/SceneDocument.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/extensions/InspectorProviderApproval.h"
 
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <memory>
+#include <utility>
 
 namespace Horo::Editor::Tests {
     using InspectorControllerSupport::Fixture;
@@ -34,7 +40,7 @@ namespace Horo::Editor::Tests {
         });
         EditorWorkspaceViewCommandData command;
         command.command = EditorWorkspaceViewCommand::UpdateInspectorBehaviorField;
-        command.inspectorEdit = fixture.Request();
+        command.inspectorEdit = std::make_shared<const InspectorExtensionEdit>(fixture.Request());
         fixture.Process(command);
         CHECK(fixture.Value() == 9007199254740993LL);
         CHECK(fixture.controller->ViewModel().documentRevision == before);
@@ -43,7 +49,7 @@ namespace Horo::Editor::Tests {
         fixture.Approve();
         REQUIRE(fixture.controller->ViewModel().inspectorApprovals.size() == 1);
         CHECK(fixture.controller->ViewModel().documentRevision == before);
-        command.inspectorEdit = fixture.Request();
+        command.inspectorEdit = std::make_shared<const InspectorExtensionEdit>(fixture.Request());
         fixture.Process(command);
         CHECK(fixture.Value() == INT64_MIN);
         CHECK(fixture.controller->ViewModel().documentRevision.value == before.value + 1);
@@ -71,21 +77,22 @@ namespace Horo::Editor::Tests {
         EditorWorkspaceViewCommandData command;
         command.command = EditorWorkspaceViewCommand::UpdateInspectorBehaviorField;
         for (unsigned variant = 0; variant < 4; ++variant) {
-            command.inspectorEdit = original;
+            auto request = original;
             if (variant == 0)
-                ++command.inspectorEdit->selectionRevision;
+                ++request.selectionRevision;
             if (variant == 1)
-                ++command.inspectorEdit->behaviorRegistryRevision;
+                ++request.behaviorRegistryRevision;
             if (variant == 2)
-                command.inspectorEdit->field = "future";
+                request.field = "future";
             if (variant == 3)
-                ++command.inspectorEdit->provider.activationGeneration;
+                ++request.provider.activationGeneration;
+            command.inspectorEdit = std::make_shared<const InspectorExtensionEdit>(std::move(request));
             fixture.Process(command);
             CHECK(fixture.controller->ViewModel().documentRevision == before);
             CHECK(fixture.Value() == 9007199254740993LL);
         }
         fixture.provider.registration->Reset();
-        command.inspectorEdit = original;
+        command.inspectorEdit = std::make_shared<const InspectorExtensionEdit>(original);
         fixture.Process(command);
         CHECK(fixture.Value() == 9007199254740993LL);
         CHECK(fixture.controller->ViewModel().documentRevision == before);
@@ -103,14 +110,12 @@ namespace Horo::Editor::Tests {
         const auto before = fixture.controller->ViewModel().documentRevision;
         EditorWorkspaceViewCommandData command;
         command.command = EditorWorkspaceViewCommand::UpdateInspectorBehaviorField;
-        command.inspectorEdit = fixture.Request();
-        command.inspectorEdit->value = profile.replacement;
+        command.inspectorEdit = std::make_shared<const InspectorExtensionEdit>(fixture.Request(profile.replacement));
         fixture.Process(command);
         CHECK(FieldValue(fixture, "count") == profile.initial);
         CHECK(fixture.controller->ViewModel().documentRevision == before);
         fixture.Approve();
-        command.inspectorEdit = fixture.Request();
-        command.inspectorEdit->value = profile.replacement;
+        command.inspectorEdit = std::make_shared<const InspectorExtensionEdit>(fixture.Request(profile.replacement));
         fixture.Process(command);
         CHECK(FieldValue(fixture, "count") == profile.replacement);
         CHECK(fixture.controller->ViewModel().documentRevision.value == before.value + 1);

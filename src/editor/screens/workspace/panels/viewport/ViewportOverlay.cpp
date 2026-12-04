@@ -3,6 +3,7 @@
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
+#include "editor/core/project_model/EditorViewportAxisView.h"
 
 #include <algorithm>
 #include <array>
@@ -349,5 +350,47 @@ namespace Horo::Editor {
         }
         ImGui::PopID();
         return action;
+    }
+
+    /** @copydoc DrawViewportPlaceholder */
+    void DrawViewportPlaceholder(ImDrawList &drawList, const ImVec2 origin, const ImVec2 size) {
+        const float width = size.x;
+        const float height = size.y;
+        const float centerX = origin.x + width * 0.5F;
+        const float horizon = origin.y + height * 0.38F;
+        const float ground = origin.y + height;
+
+        drawList.AddRectFilledMultiColor(origin, ImVec2(origin.x + width, origin.y + height),
+                                         ImGui::GetColorU32(ImVec4(0.05F, 0.06F, 0.09F, 1.0F)),
+                                         ImGui::GetColorU32(ImVec4(0.05F, 0.06F, 0.09F, 1.0F)),
+                                         ImGui::GetColorU32(ImVec4(0.09F, 0.11F, 0.15F, 1.0F)),
+                                         ImGui::GetColorU32(ImVec4(0.09F, 0.11F, 0.15F, 1.0F)));
+
+        const ImU32 gridColor = ImGui::GetColorU32(ImVec4(0.16F, 0.20F, 0.27F, 1.0F));
+        constexpr int lineCount = 14;
+        for (int line = 0; line <= lineCount; ++line) {
+            const float ratio = static_cast<float>(line) / lineCount;
+            const float xOffset = (ratio - 0.5F) * width;
+            drawList.AddLine(ImVec2(centerX + xOffset, ground), ImVec2(centerX, horizon), gridColor, 0.7F);
+
+            const float yPosition = ground - ratio * (ground - horizon);
+            const float halfWidth = width * (1.0F - ratio * 0.90F) * 0.5F;
+            drawList.AddLine(ImVec2(centerX - halfWidth, yPosition), ImVec2(centerX + halfWidth, yPosition), gridColor, 0.7F);
+        }
+        drawList.AddRectFilledMultiColor(ImVec2(origin.x, horizon - 12.0F), ImVec2(origin.x + width, horizon + 22.0F),
+                                         ImGui::GetColorU32(ImVec4(0.01F, 0.22F, 0.44F, 0.0F)),
+                                         ImGui::GetColorU32(ImVec4(0.01F, 0.22F, 0.44F, 0.0F)),
+                                         ImGui::GetColorU32(ImVec4(0.03F, 0.38F, 0.60F, 0.35F)),
+                                         ImGui::GetColorU32(ImVec4(0.03F, 0.38F, 0.60F, 0.35F)));
+    }
+
+    /** @copydoc DrawViewportMissingRendererMessage */
+    void DrawViewportMissingRendererMessage(const ImVec2 origin, const ImVec2 size, const ILocalizationService &localization) {
+        const std::string &message = localization.GetScoped("editor", "workspace.viewport", "renderer_missing");
+        const float messageWidth = ImGui::CalcTextSize(message.c_str()).x;
+        ImGui::SetCursorScreenPos(ImVec2(origin.x + size.x * 0.5F - messageWidth * 0.5F, origin.y + size.y * 0.52F));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.28F, 0.32F, 0.40F, 1.0F));
+        ImGui::TextUnformatted(message.c_str());
+        ImGui::PopStyleColor();
     }
 }  // namespace Horo::Editor

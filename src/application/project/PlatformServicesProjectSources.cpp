@@ -1,4 +1,5 @@
 #include "Horo/Application/PlatformServicesProjectSources.h"
+#include "Horo/Assets/AssetSourcePublication.h"
 
 #include "PlatformServicesPublicationFiles.h"
 

@@ -1,5 +1,6 @@
 #include "EditorPlaySaveRetirement.h"
 #include "EditorPlaySceneHost.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 
 #include <catch2/catch_test_macros.hpp>
 

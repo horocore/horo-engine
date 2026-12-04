@@ -1,6 +1,7 @@
 /** @file RuntimeConsoleArtifact.cpp @brief Linked profile-catalog fixture with real core execution; not a packaged graphical host. */
 #include "Horo/Debug/ConsoleProduct.h"
 #include "Horo/Debug/ConsoleVariableSet.h"
+#include "Horo/Foundation/OperationStore.h"
 
 #include <array>
 #include <cstdio>

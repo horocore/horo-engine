@@ -1,14 +1,22 @@
 #include "EditorUiTestHarness.h"
+#include "GlobalDockTabTestSupport.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "Horo/Assets/AssetRegistrySnapshot.h"
 #include "Horo/Editor/EditorDataBus.h"
 #include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/EditorSettingsService.h"
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Editor/Localization/LocalizationService.h"
+#include "Horo/Editor/SourceEditingCommands.h"
 #include "Horo/Editor/SourceFileOpenService.h"
 #include "Horo/Foundation/DataBus.h"
+#include "Horo/Foundation/OperationStore.h"
 #include "OwnedTestDirectory.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
-#include "editor/screens/workspace/panels/global_dock/GlobalDockPanel.h"
+#include "editor/screens/workspace/assets/browser/ContentBrowserModel.h"
+#include "editor/screens/workspace/assets/browser/ContentBrowserWorkspacePresentation.h"
+#include "editor/screens/workspace/panels/global_dock/GlobalDockBuiltInPanes.h"
+#include "editor/screens/workspace/panels/global_dock/GlobalDockPaneLayout.h"
 #include "editor/screens/workspace/panels/global_dock/panes/network/GlobalDockNetworkPane.h"
 #include "editor/screens/workspace/panels/global_dock/panes/operations/GlobalDockOperationsPane.h"
 #include "editor/source_editor/SourceEditorTools.h"
@@ -156,7 +164,7 @@ TEST_CASE("Visible source tools edit search history and navigate through the can
 
 TEST_CASE("Focused source editing hands primary clicks to global dock tabs", "[ui][imgui][editor][source][focus]") {
     SourceToolsUi fixture;
-    Horo::Editor::GlobalDockPanel dock;
+    auto dock = Horo::Editor::MakeDefaultGlobalDockPanel();
     Horo::Editor::EditorWorkspaceViewModel model;
     const auto result = fixture.harness.Run("horo_source", "dock_pointer_handoff", [&](ImGuiTestContext *) {
         fixture.Frame();
@@ -172,13 +180,13 @@ TEST_CASE("Focused source editing hands primary clicks to global dock tabs", "[u
         ui->MouseClick();
         ui->Yield(2);
         IM_CHECK(fixture.widget.OwnsInput());
-        ui->ItemClick("//SourceDockHandoff/Console");
+        ui->ItemClick(Horo::Tests::GlobalDockTabItemPath(Horo::Editor::GlobalDockTab::Console, "//SourceDockHandoff").c_str());
         ui->Yield(2);
-        IM_CHECK(dock.ActiveTab() == Horo::Editor::GlobalDockTab::Console);
+        IM_CHECK(dock.ActivePaneId() == Horo::Editor::BuiltInGlobalDockPaneId(Horo::Editor::GlobalDockTab::Console));
         IM_CHECK(!fixture.widget.OwnsInput());
-        ui->ItemClick("//SourceDockHandoff/Assets");
+        ui->ItemClick(Horo::Tests::GlobalDockTabItemPath(Horo::Editor::GlobalDockTab::Assets, "//SourceDockHandoff").c_str());
         ui->Yield(2);
-        IM_CHECK(dock.ActiveTab() == Horo::Editor::GlobalDockTab::Assets);
+        IM_CHECK(dock.ActivePaneId() == Horo::Editor::BuiltInGlobalDockPaneId(Horo::Editor::GlobalDockTab::Assets));
     });
     INFO(result.testEngineLog);
     REQUIRE(result.Succeeded());
@@ -201,8 +209,9 @@ TEST_CASE("Project browser reaches native gameplay files through the Sources roo
     const float browserWidth = GENERATE(1100.0F, 420.0F);
     Horo::Editor::EditorWorkspaceViewModel model;
     model.projectRoot = fixture.directory.Path().string();
-    model.contentBrowser = Horo::Editor::BuildContentBrowserDirectory(fixture.directory.Path(), {}, {});
-    Horo::Editor::GlobalDockPanel dock;
+    auto &browser = model.ContentBrowser();
+    browser.directory = Horo::Editor::BuildContentBrowserDirectory(fixture.directory.Path(), {}, {});
+    auto dock = Horo::Editor::MakeDefaultGlobalDockPanel();
     const auto result = fixture.harness.Run("horo_source", "native_source_browser", [&](ImGuiTestContext *) {
         fixture.Frame();
         ImGui::SetNextWindowPos({0, 625});
@@ -212,7 +221,7 @@ TEST_CASE("Project browser reaches native gameplay files through the Sources roo
         dock.DrawPanel(ImGui::GetCursorScreenPos(), ImGui::GetContentRegionAvail(), model, command, fixture.context);
         ImGui::End();
         if (command.command == Horo::Editor::EditorWorkspaceViewCommand::NavigateContentBrowser && command.stringPayload)
-            model.contentBrowser = Horo::Editor::BuildContentBrowserDirectory(fixture.directory.Path(), *command.stringPayload, {});
+            browser.directory = Horo::Editor::BuildContentBrowserDirectory(fixture.directory.Path(), *command.stringPayload, {});
         if (command.sourceOpenRequest) {
             const auto opened = fixture.documents.Open(*command.sourceOpenRequest);
             REQUIRE(opened.HasValue());
@@ -228,10 +237,10 @@ TEST_CASE("Project browser reaches native gameplay files through the Sources roo
             ui->ItemClick("//**/$$1/##location");
         }
         ui->Yield(2);
-        IM_CHECK(model.contentBrowser.rootKind == Horo::Editor::ContentBrowserRootKind::NativeSources);
+        IM_CHECK(browser.directory.rootKind == Horo::Editor::ContentBrowserRootKind::NativeSources);
         ui->ItemDoubleClick("//**/##AssetCard");
         ui->Yield(2);
-        IM_CHECK(model.contentBrowser.entries.size() == 2);
+        IM_CHECK(browser.directory.entries.size() == 2);
         ui->ItemDoubleClick("//**/$$1/##AssetCard");
         ui->Yield(2);
         IM_CHECK(fixture.source.Text() == "void slide() {}\n");

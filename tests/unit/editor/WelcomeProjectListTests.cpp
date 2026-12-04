@@ -1,4 +1,4 @@
-#include "Horo/Editor/GuiScreenHost.h"
+#include "Horo/Editor/GuiContentRegion.h"
 #include "editor/screens/welcome/WelcomeView.h"
 #include "helpers/editor_ui/HeadlessEditorGuiFixture.h"
 

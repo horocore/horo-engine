@@ -1,6 +1,11 @@
 #include "Horo/Foundation/Logging/Logger.h"
+#include "Horo/Runtime/Scene/RuntimeSceneView.h"
 #include "Horo/Runtime/Camera/CameraErrors.h"
+#include "EditorWorkspaceCameraPreviewState.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/project_model/EditorViewportModel.h"
+#include "editor/gameplay/EditorPlaySessionController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 
 #include <limits>
 #include <utility>
@@ -50,49 +55,11 @@ namespace Horo::Editor {
         }
     }  // namespace
 
+    /** @copydoc EditorWorkspaceController::CameraPreviewState::CameraPreviewState */
     EditorWorkspaceController::CameraPreviewState::CameraPreviewState(Cinematic::CinematicRuntimeService &&runtimeValue,
                                                                       Runtime::CameraService &&cameraValue)
         : runtime(std::move(runtimeValue)), camera(std::move(cameraValue)),
           crossings(runtime.ServiceSnapshot().budget.maximumBoundaryOccurrences) {}
-
-    EditorWorkspaceController::~EditorWorkspaceController() {
-        RevokeWorkspaceCommands();
-        InvalidateAgentSceneSelection();
-        StopBlackboardUsageReview();
-        StopEnvironmentQueryPreview();
-        static_cast<void>(DrainUiCanvasRecovery());
-        JoinAiDocumentRecovery();
-        static_cast<void>(DrainPrefabRecovery());
-        if (!m_sourceReviews.DrainAuditHistory(m_sourceRecoveryJobs, ProjectRoot(), m_mutations, m_durableFiles))
-            LOG_ERROR("editor.source.review", "%s", "Source review history did not finish writing.");
-        StopPrefabExternalWatch();
-        static_cast<void>(ShutdownTerrainDocuments(true));
-        ShutdownTerrainCook();
-        static_cast<void>(ShutdownPrefabSettings(true));
-        DetachWorldSourceOwner();
-        if (m_worldBake)
-            m_worldBake->Close();
-        // Preview providers may borrow host project authority. Join them before any document/service retirement.
-        if (m_assetPreviews)
-            m_assetPreviews->Shutdown();
-        m_pendingContentBrowserPreviews.clear();
-        StopAudioPreview();
-        m_prefabCancellation.RequestCancellation();
-        RetirePrefabHierarchy();
-        static_cast<void>(ShutdownCollisionSettings(true));
-        (void)ShutdownGameplayModules();
-    }
-
-    /** @copydoc EditorWorkspaceController::ShutdownGameplayModules */
-    Result<void> EditorWorkspaceController::ShutdownGameplayModules() {
-        m_playSceneReplacement.reset();
-        m_playSession.RetireOnLeave(m_gameplayRegistry);
-        m_pendingGameplayRegistry.reset();
-        m_gameplayRegistry.reset();
-        if (m_playSaveRetirement && m_playSaveRetirement->HasPending())
-            return Result<void>::Success();  // Application holds the actual module owners until its post-join drain.
-        return m_gameplayRetirements->Close();
-    }
 
     /** @copydoc EditorWorkspaceController::StartCameraCutPreview */
     Result<void> EditorWorkspaceController::StartCameraCutPreview(Cinematic::SequencePlaybackActivation activation,
@@ -100,8 +67,8 @@ namespace Horo::Editor {
                                                                   const Runtime::CameraViewContextId view,
                                                                   const Runtime::CameraTransitionSupport transitions,
                                                                   const std::optional<Runtime::CameraCrossFadeAdmission> crossFade) {
-        const auto scene = m_runtimeScene.ActiveScene();
-        if (!scene || !EligiblePreview(activation, m_playSession.IsActive()))
+        const auto scene = ReadAuthoredRuntimeScene();
+        if (!scene || !EligiblePreview(activation, m_playSession->IsActive()))
             return Result<void>::Failure(MakeError(Runtime::CameraErrors::InvalidContext));
         auto camera =
             Runtime::CameraService::Create({view, scene->RuntimeId(), Runtime::CameraViewDomain::EditorPreview}, transitions, crossFade);
@@ -129,7 +96,7 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::AdvanceCameraCutPreview */
     Result<void> EditorWorkspaceController::AdvanceCameraCutPreview(const Cinematic::SequenceTime delta) {
-        const auto scene = m_runtimeScene.ActiveScene();
+        const auto scene = ReadAuthoredRuntimeScene();
         if (!m_cameraPreview || !scene)
             return Result<void>::Failure(MakeError(Runtime::CameraErrors::Closed));
         const Cinematic::SequenceFrameScratch scratch{{},
@@ -151,7 +118,7 @@ namespace Horo::Editor {
             return Result<void>::Failure(MakeError(Runtime::CameraErrors::Closed));
         if (const auto seeked = m_cameraPreview->runtime.Seek(m_cameraPreview->playback->Player(), position); seeked.HasError())
             return Result<void>::Failure(seeked.ErrorValue());
-        const auto scene = m_runtimeScene.ActiveScene();
+        const auto scene = ReadAuthoredRuntimeScene();
         if (!scene) {
             StopCameraCutPreview();
             return Result<void>::Failure(MakeError(Runtime::CameraErrors::InvalidContext));

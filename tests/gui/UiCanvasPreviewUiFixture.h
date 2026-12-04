@@ -1,14 +1,22 @@
 #pragma once
 
 #include "EditorUiTestHarness.h"
+#include "editor/screens/workspace/ui_canvas/UiCanvasWorkspaceAction.h"
+#include "editor/screens/workspace/ui_canvas/UiCanvasWorkspaceDocument.h"
 #include "Horo/Editor/DefaultWorkspacePanels.h"
 #include "Horo/Editor/EditorSettingsService.h"
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Editor/GuiScreen.h"
 #include "Horo/Editor/Localization/LocalizationService.h"
+#include "Horo/Runtime/FrameScheduler.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "UiStyleWorkspaceFixture.h"
 #include "editor/input/EditorInputActions.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
+#include "editor/core/workspace/WorkspaceDockLayoutState.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceView.h"
 
 #include <algorithm>
@@ -150,11 +158,11 @@ namespace Horo::Tests::CanvasUi {
                        harness.Surface().RendererName().data(), io.DisplaySize.x, io.DisplaySize.y, viewport->Size.x, viewport->Size.y,
                        viewport->WorkSize.x, viewport->WorkSize.y, extent.x, extent.y,
                        static_cast<unsigned long long>(
-                           model.workspacePanelHost.ActiveDocument() ? model.workspacePanelHost.ActiveDocument()->Value() : 0),
+                           model.ActiveDocument() ? model.ActiveDocument()->Value() : 0),
                        static_cast<unsigned long long>(Source().identity.instance.Value()));
-            ui.LogInfo("Dock left=%s right=%s bottom=%s widths=%.1f,%.1f bottomHeight=%.1f", model.activeLeftPanelId.c_str(),
-                       model.activeRightPanelId.c_str(), model.activeBottomPanelId.c_str(), model.leftPanelWidth, model.rightPanelWidth,
-                       model.bottomPanelHeight);
+            ui.LogInfo("Dock left=%s right=%s bottom=%s widths=%.1f,%.1f bottomHeight=%.1f", model.DockLayout().left.full.c_str(),
+                       model.DockLayout().right.full.c_str(), model.DockLayout().bottom.full.c_str(), model.DockLayout().leftPanelWidth, model.DockLayout().rightPanelWidth,
+                       model.DockLayout().bottomPanelHeight);
             for (const auto *window : ImGui::GetCurrentContext()->Windows)
                 if (window->WasActive)
                     ui.LogInfo("Window %s size=%.1f,%.1f content=%.1f,%.1f work=(%.1f,%.1f)-(%.1f,%.1f)", window->Name, window->Size.x,
@@ -166,10 +174,12 @@ namespace Horo::Tests::CanvasUi {
             controller->UpdateUiCanvasResources();
             EditorWorkspaceViewCommandData command;
             view->Draw(controller->ViewModel(), command, {.width = extent.x, .height = extent.y});
-            if (command.command == EditorWorkspaceViewCommand::UiCanvasCommitLayout)
+            const auto canvasAction = view->TakeUiCanvasWorkspaceAction();
+            const bool canvasWon = command.command == EditorWorkspaceViewCommand::UiCanvas;
+            if (canvasWon && canvasAction.kind == UiCanvasActionKind::CommitLayout)
                 ++authoredCommands;
             if (command.command != EditorWorkspaceViewCommand::None)
-                controller->ProcessCommand(command);
+                controller->ProcessCommand(command, canvasWon ? &canvasAction : nullptr);
         }
 
         const UiCanvasWorkspaceDocument &Source() const {

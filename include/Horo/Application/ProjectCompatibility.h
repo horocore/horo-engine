@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Horo/Application/ProjectCompatibilityStatus.h"
 #include "Horo/Application/ProjectVersion.h"
 #include "Horo/Foundation/Sha256.h"
 
@@ -94,19 +95,6 @@ namespace Horo::Application {
         std::string createdAt;
         std::string renderBackend;
         std::optional<MigrationHistoryHead> migrationHistoryHead;
-    };
-
-    /** @brief Compatibility classification produced before a writable project session exists. */
-    enum class ProjectCompatibilityStatus : std::uint8_t {
-        Current,
-        CompatibleReleaseLine,
-        AutomaticMigrationRequired,
-        RecoveryRequired,
-        FutureVersion,
-        MigrationPathMissing,
-        RequiredProviderUnavailable,
-        Corrupt,
-        Inaccessible,
     };
 
     /** @brief Immutable read-only project compatibility result. */

@@ -1,0 +1,4 @@
+add_library(HoroEditorWorldSourceGeometry STATIC editor/document/WorldSourceGizmo.cpp)
+add_library(HoroEngine::EditorWorldSourceGeometry ALIAS HoroEditorWorldSourceGeometry)
+target_compile_features(HoroEditorWorldSourceGeometry PUBLIC cxx_std_20)
+target_link_libraries(HoroEditorWorldSourceGeometry PUBLIC HoroEngine::EditorWorldDocumentTypes HoroEngine::WorldPartitionModel)

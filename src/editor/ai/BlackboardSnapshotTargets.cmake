@@ -1,0 +1,6 @@
+include_guard(DIRECTORY)
+
+add_library(HoroEditorBlackboardSnapshotTypes INTERFACE)
+target_compile_features(HoroEditorBlackboardSnapshotTypes INTERFACE cxx_std_20)
+target_link_libraries(HoroEditorBlackboardSnapshotTypes INTERFACE
+    HoroEngine::AI HoroEngine::AssetIdentity HoroEngine::WorkspaceCommandContracts)

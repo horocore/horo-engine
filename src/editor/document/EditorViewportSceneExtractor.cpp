@@ -2,6 +2,11 @@
 
 #include "EditorRenderExtractionErrors.h"
 #include "Horo/Runtime/Render/LightSceneExtraction.h"
+#include "Horo/Runtime/Scene/RuntimeSceneDefinition.h"
+#include "Horo/Runtime/Scene/RuntimeSceneView.h"
+#include "editor/core/document/SceneDocumentSnapshot.h"
+#include "editor/core/document/SceneObjectEditorState.h"
+#include "editor/document/EditorAssetMeshCache.h"
 #include "editor/renderer/xr/EditorXrTrackingRoot.h"
 
 #include <algorithm>
@@ -269,42 +274,6 @@ namespace Horo::Editor {
             }
         }
     }  // namespace
-
-    /** @copydoc EditorViewportSceneSnapshot::View */
-    EditorViewportSceneView EditorViewportSceneSnapshot::View() const noexcept {
-        return EditorViewportSceneView{camera,
-                                       meshResources,
-                                       instances,
-                                       lights,
-                                       runtimeSceneId.value,
-                                       ComputeEditorViewportLightRevision(lights),
-                                       cameraCrossFade,
-                                       {runtimeSceneId.value, instanceMotionObjects}};
-    }
-
-    /** @copydoc EditorViewportSceneState::Replace */
-    void EditorViewportSceneState::Replace(EditorViewportSceneSnapshot snapshot) {
-        const bool meshResourcesChanged =
-            !std::ranges::equal(m_snapshot.meshResources, snapshot.meshResources, std::ranges::equal_to{},
-                                &EditorViewportMeshResourceView::handle, &EditorViewportMeshResourceView::handle);
-        m_snapshot = std::move(snapshot);
-        if (meshResourcesChanged)
-            ++m_meshResourceGeneration;
-    }
-
-    /** @copydoc EditorViewportSceneState::Clear */
-    void EditorViewportSceneState::Clear() noexcept {
-        const bool hadMeshResources = !m_snapshot.meshResources.empty();
-        m_snapshot = {};
-        m_cameraPreviewError.reset();
-        if (hadMeshResources)
-            ++m_meshResourceGeneration;
-    }
-
-    /** @copydoc EditorViewportSceneState::View */
-    EditorViewportSceneView EditorViewportSceneState::View() const noexcept {
-        return m_snapshot.View();
-    }
 
     /** @copydoc ResolveSceneObjectWorldTransforms */
     Result<SceneObjectWorldTransforms> ResolveSceneObjectWorldTransforms(const Runtime::RuntimeSceneView &scene,

@@ -1,6 +1,7 @@
 #include "Horo/Editor/WorkspacePanelRegistry.h"
 
 #include <algorithm>
+#include <utility>
 
 namespace Horo::Editor {
     namespace {
@@ -42,11 +43,10 @@ namespace Horo::Editor {
         });
             it != m_panels.end()) {
             *it = std::move(panel);
-            RebuildAreaIndex();
         } else {
             m_panels.push_back(std::move(panel));
-            RebuildAreaIndex();
         }
+        RebuildAreaIndex();
     }
 
     const std::vector<std::shared_ptr<IWorkspacePanel>> &WorkspacePanelRegistry::GetPanelsForArea(const WorkspaceDockArea area) const {

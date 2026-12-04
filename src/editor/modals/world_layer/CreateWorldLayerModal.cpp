@@ -1,6 +1,7 @@
 #include "editor/modals/world_layer/CreateWorldLayerModal.h"
 
 #include "Horo/Editor/EditorUiComponents.h"
+#include "Horo/Editor/EditorUiModalStack.h"
 #include "Horo/Editor/GuiLiveReload.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "Horo/Foundation/Utf8.h"
@@ -65,9 +66,12 @@ namespace Horo::Editor {
                                     .minimumHeight = 240.0F,
                                     .footerHeight = footerHeight},
                                    fonts);
-        ImGui::BeginChild("##WorldLayerDraft", {0.0F, shell.BodyHeight()});
-        const bool valid = DrawName();
-        ImGui::EndChild();
+        if (!shell.IsOpen())
+            return ModalFrameResult::None();
+
+        bool valid = false;
+        Ui::ModalBodyStack(shell, {.id = "##WorldLayerDraft", .padding = {Theme::Layout::CardPad, Theme::Layout::CardPad}},
+                           [&] { valid = DrawName(); });
         shell.BeginFooter({Theme::Layout::CardPad, Theme::Layout::CardPad});
         if (const auto &cancel = CreateWorldLayerModal::kTextScope.Text(context_.localization, "cancel");
             Ui::Button({.label = cancel.c_str(), .variant = Ui::ButtonVariant::Secondary, .font = fonts.sans})) {

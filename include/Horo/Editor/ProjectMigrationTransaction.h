@@ -4,7 +4,6 @@
 
 #include "Horo/Application/ProjectCompatibility.h"
 #include "Horo/Application/ProjectMigration.h"
-#include "Horo/Editor/ProjectMutation.h"
 
 #include <array>
 #include <filesystem>
@@ -13,7 +12,15 @@
 #include <string_view>
 #include <vector>
 
+namespace Horo {
+    class DurableFileSystem;
+    class JobSystem;
+    class WallClock;
+}
+
 namespace Horo::Editor {
+    class ProjectMutationCoordinator;
+
     /** @brief Content-addressed identity of one frozen migration-journal reader contract. */
     struct MigrationRecoveryContractId {
         std::array<std::uint8_t, 32> bytes{};

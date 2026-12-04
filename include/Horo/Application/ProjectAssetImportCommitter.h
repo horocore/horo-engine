@@ -1,10 +1,20 @@
 #pragma once
 /** @file ProjectAssetImportCommitter.h @brief Host-composed durable initial asset import publication. */
 #include "Horo/Assets/AssetImportOperation.h"
-#include "Horo/Assets/AssetRegistry.h"
-#include "Horo/Editor/ProjectMutation.h"
 
 #include <functional>
+
+namespace Horo {
+    class DurableFileSystem;
+}
+
+namespace Horo::Assets {
+    class AssetRegistry;
+}
+
+namespace Horo::Editor {
+    class ProjectMutationCoordinator;
+}
 
 namespace Horo::Application {
     /** @brief Observable outcome independent from a typed operation failure. */

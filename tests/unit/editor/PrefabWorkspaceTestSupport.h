@@ -1,7 +1,16 @@
 #pragma once
 
 #include "PrefabHierarchyTestSupport.h"
+#include "Horo/Editor/SourceFileOpenService.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
+#include "Horo/Scene/ScenePrefabProjectionModel.h"
+#include "editor/core/prefab/hierarchy/PrefabHierarchyProjection.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/prefab/document/PrefabDocumentPresentation.h"
+#include "editor/screens/workspace/prefab/workspace/PrefabWorkspaceDocumentRequest.h"
 
 #include <cstddef>
 #include <filesystem>
@@ -53,16 +62,12 @@ namespace Horo::Editor::PrefabWorkspaceTestSupport {
 
         void Rename(const std::string &name) {
             const auto fence = controller->ViewModel().prefabDocuments.front().fence;
-            controller->ProcessCommand(
-                {.command = EditorWorkspaceViewCommand::PrefabDocument, .prefabFence = fence, .prefabEdit = RenamePrefabObject{{0}, name}});
+            controller->ProcessCommand(MakePrefabDocumentCommand({.fence = fence, .edit = RenamePrefabObject{{0}, name}}));
         }
 
         void Action(const PrefabDocumentAction action, std::shared_ptr<const DocumentRecoveryRecord> recovery = {}) {
             const auto fence = controller->ViewModel().prefabDocuments.front().fence;
-            controller->ProcessCommand({.command = EditorWorkspaceViewCommand::PrefabDocument,
-                                        .prefabFence = fence,
-                                        .prefabRecovery = std::move(recovery),
-                                        .prefabAction = action});
+            controller->ProcessCommand(MakePrefabDocumentCommand({.fence = fence, .action = action, .recovery = std::move(recovery)}));
         }
 
         void Open(const Assets::AssetId session, ProjectMutationCoordinator *mutations = nullptr, DurableFileSystem *files = nullptr) {

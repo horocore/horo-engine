@@ -1,8 +1,10 @@
 #pragma once
 
 #include "Horo/Assets/AssetProvider.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Navigation/NavigationSceneActivation.h"
 #include "Horo/Navigation/NavigationSceneAgentLifecycle.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "navigation/NavigationGroundedProviderFixture.h"
 
 #include <atomic>

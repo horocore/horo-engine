@@ -1,4 +1,5 @@
 #include "HeadlessMeshCooker.h"
+#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Application/ProjectAssetImportCommitter.h"
 #include "Horo/Assets/AssetCook.h"
 #include "Horo/Assets/AssetCookCache.h"
@@ -10,6 +11,7 @@
 #include "Horo/Assets/AssetProvider.h"
 #include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Assets/CookCatalog.h"
+#include "Horo/Foundation/Platform.h"
 #include "Horo/Foundation/CancellationToken.h"
 #include "Horo/Foundation/JobSystem.h"
 #include "NativeCacheFiles.h"

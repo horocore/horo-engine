@@ -1,4 +1,13 @@
 #include "EditorWorkspaceControllerPolicyTestSupport.h"
+#include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
+#include "Horo/Assets/AssetRegistry.h"
+#include "editor/core/workspace/WorkspaceDockLayoutState.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "Horo/Foundation/Platform.h"
+#include "Horo/Editor/ProjectMutation.h"
+#include "Horo/Editor/SourceFileOpenService.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
@@ -432,7 +441,7 @@ namespace {
         controller.ProcessCommand(dock);
         dock.stringPayload = "horo.inspector";
         controller.ProcessCommand(dock);
-        dock.workspaceDropTarget = WorkspacePanelDropTarget{"workspace.document", WorkspacePanelHost::DropKind::TabCenter};
+        dock.workspaceDropTarget = WorkspacePanelDropTarget{"workspace.document", WorkspacePanelDropKind::TabCenter};
         controller.ProcessCommand(dock);
     }
 
@@ -447,14 +456,14 @@ namespace {
         resize.targetIndex = 0;
         resize.layoutPayload = WorkspaceLayoutSize{};
         controller.ProcessCommand(resize);
-        REQUIRE((controller.ViewModel().leftPanelWidth == 222.0F));
+        REQUIRE((controller.ViewModel().DockLayout().leftPanelWidth == 222.0F));
         resize.targetIndex = 1;
         resize.floatPayload = 333.0F;
         controller.ProcessCommand(resize);
-        REQUIRE((controller.ViewModel().rightPanelWidth == 333.0F));
+        REQUIRE((controller.ViewModel().DockLayout().rightPanelWidth == 333.0F));
         resize.targetIndex = 2;
         resize.floatPayload = 444.0F;
         controller.ProcessCommand(resize);
-        REQUIRE((controller.ViewModel().bottomPanelHeight == 444.0F));
+        REQUIRE((controller.ViewModel().DockLayout().bottomPanelHeight == 444.0F));
     }
 }  // namespace

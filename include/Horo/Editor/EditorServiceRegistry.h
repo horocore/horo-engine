@@ -2,6 +2,7 @@
 
 #include <cassert>
 #include <typeindex>
+#include <typeinfo>
 #include <unordered_map>
 
 namespace Horo::Editor {

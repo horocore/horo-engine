@@ -1,4 +1,11 @@
 #include "PrefabWorkspaceTestSupport.h"
+#include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
+#include "editor/document/EditorViewportSceneSnapshot.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/core/prefab/hierarchy/PrefabHierarchyTarget.h"
+#include "editor/screens/workspace/assets/AssetSceneDropFence.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 
 #include <chrono>
 #include <filesystem>
@@ -25,7 +32,7 @@ namespace Horo::Editor {
                                                            .absoluteAssetPath = std::string{native.begin(), native.end()},
                                                            .target = target,
                                                            .documentRevision = model.documentRevision,
-                                                           .fence = model.assetDropFence};
+                                                           .fence = model.AssetDropFence()};
             return command;
         }
     }  // namespace
@@ -49,7 +56,7 @@ namespace Horo::Editor {
         CHECK(model.documentRevision.value == before.value + 1);
         CHECK(model.isDirty);
         CHECK(model.prefabDocuments.empty());
-        REQUIRE(model.prefabSelection.has_value());
+        REQUIRE(model.PrefabSelection().has_value());
         REQUIRE(model.prefabHierarchy->sources->instances.size() == 2);
         const auto placed = model.prefabHierarchy->sources->instances.back().authored;
         CHECK(placed.sourcePrefab.Asset() == workspace.project.asset);
@@ -76,7 +83,7 @@ namespace Horo::Editor {
         auto &owner = *workspace.controller;
         owner.ProcessCommand(Intent(owner.ViewModel(), {workspace.project.instance, std::nullopt}, PrefabHierarchyAction::Select));
         auto drop = Drop(workspace, AssetSceneDropTarget::HierarchyRoot);
-        const auto selection = owner.ViewModel().prefabSelection;
+        const auto selection = owner.ViewModel().PrefabSelection();
         const auto publication = owner.ViewModel().prefabHierarchy;
         const auto revision = owner.ViewModel().documentRevision;
         SECTION("missing source") {
@@ -112,7 +119,7 @@ namespace Horo::Editor {
         owner.ProcessCommand(drop);
         CHECK(owner.ViewModel().documentRevision == revision);
         CHECK(owner.ViewModel().prefabHierarchy == publication);
-        CHECK(owner.ViewModel().prefabSelection == selection);
+        CHECK(owner.ViewModel().PrefabSelection() == selection);
         CHECK_FALSE(owner.ViewModel().isDirty);
         CHECK_FALSE(owner.ViewModel().canUndo);
     }
@@ -188,7 +195,7 @@ namespace Horo::Editor {
                                                                       .absoluteAssetPath = std::string{source.begin(), source.end()},
                                                                       .target = AssetSceneDropTarget::HierarchyRoot,
                                                                       .documentRevision = owner.ViewModel().documentRevision,
-                                                                      .fence = owner.ViewModel().assetDropFence}});
+                                                                      .fence = owner.ViewModel().AssetDropFence()}});
         REQUIRE(owner.ViewModel().isDirty);
         for (int frame = 0; frame < 2000; ++frame) {
             REQUIRE(runtime

@@ -2,6 +2,14 @@
 
 ## Project-open ownership
 
+The Welcome and Project Loading renderers link the startup view target with
+`GuiContentRegion.h` for their bounds and `WelcomeViewModel.h` for the
+display projection. `RecentProjectTypes.h` carries recent-project values and
+the compatibility classification from `ProjectCompatibilityStatus.h`.
+Existing host and controller headers continue to expose the corresponding
+types. Route lifecycle and writable project operations are composed by the
+screen host.
+
 `ProjectLoading` is a presentation route over the host-owned, GUI-neutral
 `ProjectOpenService`; it does not simulate progress or mutate project metadata.
 The service runs cleanup/recovery before compatibility inspection, resolves an
@@ -39,6 +47,11 @@ exists solely for first paint; it cannot disable a card, publish metadata, or
 authorize migration. Clicking any card creates a `ProjectLoading` request, where
 fresh preflight is repeated before mutation authority can be acquired.
 
+The Welcome controller, recent project model and typed route contracts have
+separate targets under `src/editor/project_model/`. The route header requires
+only a project session identity. Session reservation and activation stay with
+project opening, while the ImGui project list stays with the Welcome screen.
+
 ## Purpose
 
 This document defines the durable project and workspace model for Horo Engine.
@@ -46,7 +59,17 @@ It covers the on-disk project structure, editor workspace persistence, project
 settings, and the data model shared by project-browser screens, the editor, CLI,
 and MCP.
 
+Navigation and Prefab project settings sessions live under
+`src/editor/settings/`. Each session has its own build target and uses the
+typed project settings contract for its domain. Editor Services composes these
+targets for the graphical host.
+
 ## Project creation destination
+
+The draft controller and durable creation service live together under
+`src/editor/project_model/` and are built by `HoroEditorProjectCreation`.
+The wizard screen consumes this target through the Editor Services composition.
+Creation and publication tests link the project creation target directly.
 
 The creation wizard exposes the final root in one editable Project Folder field.
 The folder picker selects a parent and resolves `parent / name` through
@@ -153,7 +176,7 @@ into `.horo/packages.json`; it is not a second package request authority.
 `persistentContract` binds that exact release to the durable project descriptor.
 `projectVersion` remains the independent game/product version and never selects
 engine migrations. MIG-001A performs bounded, read-only classification through
-`HoroEngine::Application`; unknown future releases are fail-closed unless an
+`HoroEngine::ProjectCompatibility`; unknown future releases are fail-closed unless an
 injected verifier validates an exact compatibility proof.
 
 `projectId` is generated once at project creation and never changes. It is used
@@ -173,6 +196,13 @@ User activity such as `lastOpenedAt` does not belong in portable
 `project.json`; it is stored in the user-level recent-projects model.
 
 ## Project Settings
+
+The project source document is the persistence authority for AI and network
+policy. CMake consumers use `HoroEngine::ProjectAiSettings` or
+`HoroEngine::ProjectNetworkSettings` for the policy they read. Existing header
+paths and the `HoroEngine::ProjectSettings` aggregate remain available.
+Project opening and migration depend on network and navigation settings
+without loading the AI policy implementation.
 
 Settings are typed and validated. They include:
 
@@ -229,6 +259,14 @@ editor retains actual registry completeness and explicit runtime ownership
 receipts; neither is inferred from the existence of a service. Active world
 replacement requires the owning host's Stop/restart boundary.
 
+The review and save lifecycle builds in `HoroEngine::EditorCollisionSettings`.
+It reads captured trigger evidence from `HoroEngine::SceneTriggerBinding`.
+The runtime definition and conversion headers continue to expose these types
+for existing consumers.
+The Editor host can supply the root-bound native inventory through
+`HoroEngine::EditorNativeAssetRegistrySource`. Tools can build either target
+directly using the same project contracts.
+
 ## Toolchain Profiles
 
 Portable project settings describe build intent and minimum toolchain
@@ -282,6 +320,10 @@ Editor workspace state is stored in `.horo/editor_workspace.json`. It includes:
 - per-tab persisted UI state
 
 ### Content Browser projection
+
+The directory model and Prefab preview provider have their own build targets.
+The headless Prefab preview tests combine those targets to exercise typed
+registry lookup, directory filtering and source freshness.
 
 The Content Browser consumes an immutable, current-directory projection built
 from the absolute project asset root and the authoritative Asset Registry

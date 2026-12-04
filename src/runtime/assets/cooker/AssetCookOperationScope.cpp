@@ -5,9 +5,10 @@
 
 #include "AssetCookOperationScope.h"
 
-#include "../AssetErrors.h"
+#include <AssetErrors.h>
 #include "Horo/Foundation/ImmutableFileStorage.h"
 #include "Horo/Foundation/JobSystem.h"
+#include "Horo/Foundation/OperationStore.h"
 
 #include <algorithm>
 #include <chrono>

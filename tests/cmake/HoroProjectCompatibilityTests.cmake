@@ -1,0 +1,10 @@
+set(_horo_project_compatibility_tests
+    unit/application/ProjectCompatibilityTests.cpp
+    unit/application/ProjectNetworkSourceDocumentTests.cpp)
+add_executable(HoroProjectCompatibilityTests ${_horo_project_compatibility_tests})
+target_link_libraries(HoroProjectCompatibilityTests PRIVATE HoroEngine::ProjectNetworkSettings nlohmann_json::nlohmann_json)
+add_dependencies(HoroProjectCompatibilityTests HoroProjectCompatibilityPublicHeaderConsumer
+    HoroProjectNetworkSettingsPublicHeaderConsumer HoroNetworkProjectPolicyPublicHeaderConsumer)
+horo_register_catch_test(HoroProjectCompatibilityTests
+    LINUX_ISOLATED_PROFILE project-network-settings LINUX_FOCUSED_SOURCES ${_horo_project_compatibility_tests}
+    LABELS "native;unit;headless")

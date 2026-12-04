@@ -1,10 +1,13 @@
 #pragma once
 /** @file PCGAuthoringInspector.h @brief Transient shared-control inspector presentation. */
 #include "Horo/Editor/EditorTheme.h"
-#include "Horo/Editor/PCGGraphDocument.h"
+#include "Horo/Editor/PCGDocumentTypes.h"
 
 #include <map>
+#include <optional>
 #include <set>
+#include <span>
+#include <string>
 
 namespace Horo::Editor {
     class ILocalizationService;

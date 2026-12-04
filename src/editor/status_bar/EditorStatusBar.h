@@ -7,14 +7,18 @@
 #include <vector>
 
 namespace Horo::Editor {
-    struct EditorGuiContext;
+    class ILocalizationService;
+    namespace Theme {
+        struct Fonts;
+    }
 
     /** @brief Host-owned ImGui renderer for bounded editor status contributions. */
     class EditorStatusBar {
     public:
         static constexpr float Height = 38.0F;
 
-        EditorStatusBar(const EditorGuiContext &context, EditorStatusItemRegistry &registry);
+        /** @brief Binds the status renderer to the host's shared font, localization and item owners. */
+        EditorStatusBar(const Theme::Fonts &fonts, const ILocalizationService &localization, EditorStatusItemRegistry &registry);
 
         /**
          * @brief Draws the persistent status bar and returns an optional typed invocation.
@@ -32,7 +36,8 @@ namespace Horo::Editor {
         [[nodiscard]] float PlannedWidth(const EditorStatusItem &item) const;
         [[nodiscard]] bool DrawItem(const EditorStatusItem &item, const ImVec2 &position, float width, bool interactionEnabled) const;
 
-        const EditorGuiContext &context_;
+        const Theme::Fonts &fonts_;
+        const ILocalizationService &localization_;
         EditorStatusItemRegistry &registry_;
         std::vector<const EditorStatusItem *> visibleItems_;
         std::vector<EditorStatusMeasuredItem> measuredItems_;

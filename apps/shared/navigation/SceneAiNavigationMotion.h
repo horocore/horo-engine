@@ -6,6 +6,7 @@
 
 #include "Horo/AI/AINavigationMovementTask.h"
 #include "Horo/Navigation/NavigationCharacterAdapter.h"
+#include "Horo/Runtime/Scene/RuntimeSceneView.h"
 
 namespace Horo::Application::Internal {
     class ScenePhysicsHost;

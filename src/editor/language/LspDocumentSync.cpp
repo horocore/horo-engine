@@ -1,5 +1,7 @@
 #include "LspDocumentSync.h"
 
+#include "Horo/Editor/SourceDocumentErrors.h"
+
 #include <new>
 
 namespace Horo::Editor::Language {

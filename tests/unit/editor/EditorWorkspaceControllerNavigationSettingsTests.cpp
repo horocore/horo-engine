@@ -1,4 +1,9 @@
 #include "EditorWorkspaceControllerFilesystemTestSupport.h"
+#include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "Horo/Foundation/Platform.h"
+#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Editor/NavigationProjectSettingsSession.h"
 #include "support/OwnedTestDirectory.h"
 

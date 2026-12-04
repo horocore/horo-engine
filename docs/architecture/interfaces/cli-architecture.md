@@ -30,6 +30,49 @@ Normative decision: [ADR-019: CLI Host, Command Ownership, Adapter Equivalence a
 
 ## Executable Composition and Responsibilities
 
+### Live Editor authoring
+
+On Windows, the MCP Commands panel can enable a local terminal session
+for the current project. Copy its session ID and pass it explicitly to
+`horo-engine workspace scene --session <id> --output json`. The result contains
+the current unsaved revision, dirty state and a bounded page of authored
+transforms. Continue with the returned revision and `nextOffset` in
+`--arguments`. A stale scene or a closed session fails without opening the
+project on disk. Reads continue while the panel is hidden. Return to the panel
+to view and decide a pending proposal.
+
+`horo-engine workspace propose --session <id> --arguments <json>` accepts
+the existing `scene.propose_edits` arguments, including the exact revision
+returned by the read. The MCP Commands panel approves the request on
+the Editor lane. The resulting viewport review still requires the operator's
+Apply action and uses the normal Scene undo transaction. An operation result
+is the staged review ID. The JSON CLI envelope carries the bounded Editor
+response as a JSON string in `result.result`.
+
+The transport is a local message pipe restricted to the Editor's Windows user.
+It is published only while the operator-enabled MCP Commands session is
+active. The terminal cannot approve a request or save the document through
+this route.
+
+`HoroWorkspaceLiveCliInternal` admits the workspace family with its own two-command
+registry and workspace transport error mappings. The native entry routes this
+family before preparing the product command catalog. Product help still lists
+both workspace descriptors. The selected adapter sends one request to the
+live Editor, which retains project ownership.
+`HoroNativeCliInvocationInternal` supplies shared argument and output admission,
+standard terminal error mappings, deadlines and native interruption.
+The adapter sends and receives serialized packets through
+`WorkspaceLiveClientProtocol.h`. The codec and the Editor-side protocol retain
+the typed JSON model. The `host-protocols` build profile compiles the same adapter,
+codec, native invocation and pipe used by both products.
+`HoroWorkspaceLiveCliTests` exercises the production workspace entry in that
+profile, including terminal error envelopes and a Windows pipe round trip.
+
+`HoroCliCommandRegistryTests` compiles the same dispatcher cases in the full
+product and the `host-protocols` profile. The cases inject a process runner
+through `HoroEngine::PlatformProcessContract`. The test executable links the
+contract and the CLI library, with a configure-time check of its link closure.
+
 Horo Engine partitions command-line and automation tasks across three dedicated
 composition roots:
 

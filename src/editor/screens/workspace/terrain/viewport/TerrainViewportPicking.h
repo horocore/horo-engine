@@ -1,7 +1,7 @@
 #pragma once
 /** @file TerrainViewportPicking.h @brief Private bounded ray/heightfield picking shared by real workspace tools. */
 #include "Horo/Math/SceneMath.h"
-#include "../brushes/TerrainSculptProducer.h"
+#include "editor/screens/workspace/terrain/brushes/TerrainSculptProducer.h"
 
 namespace Horo::Editor {
     /** @brief Restoration explicitly targets the retained heightfield beneath authored holes. */

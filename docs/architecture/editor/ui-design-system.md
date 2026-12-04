@@ -81,6 +81,129 @@ src/editor/
   testing/
 ```
 
+The snackbar overlay is owned by `HoroEditorSnackbar` and consumes notification
+events from the editor data bus. Queue and public header tests run in the
+`editor-widgets` profile. The workspace composes the overlay and keeps action
+routing. Code that only needs the overlay can link `HoroEngine::EditorSnackbar`;
+`HoroEngine::Gui` continues to provide the existing snackbar header.
+The status bar renderer also builds in `editor-widgets`. The shell provides
+fonts, localization and the status item registry. Native ImGui tests cover
+the renderer's input gate independently of the workspace shell.
+
+## Modal And Dock Feature Template
+
+| Surface | Host contract | Feature target | Working example |
+|---|---|---|---|
+| Modal | `EditorModal` with `Ui::ScopedModalShell` | Owns presentation state and emits a typed intent to its caller | [Prefab review](../../../src/editor/modals/prefab_review/PrefabReviewModals.cpp) |
+| Modal form | `Ui::ModalBodyStack` inside the shared shell | Declares fields, their spacing and their action bindings | [Gameplay behavior creation](../../../src/editor/modals/gameplay_behavior/GameplayBehaviorFilenameModal.cpp) |
+| Dock tab | `IGlobalDockPane` registered by the workspace host | Owns the pane and projects owner data into rows and controls | [Console](../../../src/editor/screens/workspace/panels/global_dock/panes/console/GlobalDockConsolePane.cpp) |
+
+Keep each surface in its owning feature target. Link the feature to the Editor
+Design System and the narrow host contract. Keep project services, commands and
+document mutations in their existing owners. The shared UI implementation lives
+under `src/editor/widgets/`. Graphical features depend on it. The headless
+Editor Core keeps document authoring and undo history independent of widgets,
+modal and dock presentation, and ImGui. CMake checks transitive dependencies in
+both the full application and isolated builds. Exercise view behavior in the
+isolated `editor-modals` or `editor-dock` profile and reusable widget behavior in
+`editor-widgets`.
+
+Include `Horo/Editor/EditorUiModal.h` for the modal shell.
+Include `Horo/Editor/EditorUiModalSplitPane.h` for the sidebar and content
+layout. Use `Ui::ModalBodySplitPane` with the active modal shell and ordered
+navigation and content callbacks. The shell supplies the height and the content
+pane fills the width remaining beside the navigation.
+Include `Horo/Editor/EditorUiLayout.h` for layout regions and UI scale.
+Include `Horo/Editor/EditorUiStack.h` for responsive vertical stacks. Existing
+callers of `Ui::VerticalStack` must add that include.
+These headers belong to `HoroEngine::EditorUiLayout`. Link that target directly
+for layout and modal shell work. The existing
+`HoroEngine::EditorDesignSystem` link still exposes the layout target.
+Its `EditorUiComponents.h` header declares controls and composites. It omits
+layout and modal shell includes so their changes rebuild only the views that
+use those contracts. Existing callers that obtained layout or modal types
+through `EditorUiComponents.h` must include the corresponding header directly.
+Table consumers include `Horo/Editor/EditorUiTable.h` and link
+`HoroEngine::EditorUiTable`. This replaces the table API formerly declared
+in `EditorUiComponents.h`. The table target depends on the theme and keeps
+changes to row and column contracts scoped to table consumers. Table-only
+callers use `DesignSystem::ComponentSize` for the density preset.
+`HoroEngine::EditorTheme` owns the theme and token headers.
+`HoroEngine::EditorIcons` owns `Horo/Editor/EditorIcons.h` and the icon
+registry and drawing routines. The viewport light markers link the icon and
+theme targets directly.
+Feature targets that use `EditorGuiContext` can link `HoroEditorGuiContext`
+directly. The broader workspace presentation target also provides it for
+consumers that use panel attachment, events, or workspace commands.
+The GUI context borrows microphone permission, recording and monitoring controls.
+Features that call those controls link `HoroEditorMicrophoneControls` and
+include `Horo/Editor/EditorMicrophoneControls.h` for permission and recording
+or `Horo/Editor/EditorMicrophoneMonitorSettings.h` for local listening.
+
+Use the shared content region when a body needs scrolling, background, or
+padding. It opens one child region and restores the current window and style
+when the scope exits. Resolve spacing from the current theme and pass it in
+resolved UI units.
+
+```cpp
+const Ui::ScopedContentRegion body({
+    .id = "##Body",
+    .size = {width, height},
+    .padding = {horizontalPadding, verticalPadding},
+});
+if (body.IsVisible())
+    DrawBody();
+```
+
+Use a vertical stack to lay out form sections. It uses available width, sizes
+to its contents, and applies the same padding and gap to that arrangement.
+An optional maximum width and center alignment keep fields readable on wide
+surfaces. Available width still limits the stack in a narrow pane. The stack
+scales padding, gap and maximum width using the active UI scale.
+Inputs and selectors use the remaining content width by default. A control
+with its own sizing policy can override that width within its item.
+
+Modal bodies, workspace tabs and dock panels can compose the same stack. Keep
+the fields and their action bindings in the feature. Set insets, gaps and
+alignment on the stack so the design system derives the layout from the space
+its host provides. Use an explicit content region for sections that need their
+own scrolling or background.
+
+Stack height follows the content by default. Set `fillHeight` on a stack that
+owns the remainder of a tab, dock pane, or modal body. The stack takes the
+height left after earlier controls and scrolls inside that space when needed.
+
+```cpp
+Ui::VerticalStack({.id = "##Fields",
+                   .padding = {formInset, formInset},
+                   .spacing = fieldGap,
+                   .alignment = Ui::StackAlignment::Center,
+                   .maxWidth = preferredFormWidth},
+                  [&] { DrawNameField(); },
+                  [&] { DrawDescriptionField(); });
+```
+
+Include `Horo/Editor/EditorUiModalStack.h` and use `Ui::ModalBodyStack` for
+forms inside a modal. Pass the shell followed by the same stack properties and
+ordered fields. The shell reserves space for its measured title and footer, and
+the stack scrolls within the remaining height when the fields overflow.
+
+Include `Horo/Editor/EditorUiDockLayout.h` and link
+`HoroEngine::EditorUiDockLayout` for dock tab strips and the bottom dock region.
+The bottom dock host supplies ordered pane labels, the active index, and its
+available size to `ScopedGlobalDockRegion`. The layout owns the strip geometry
+and remaining body bounds. The host resolves the resulting tab index to its
+registered pane and draws that pane in the body.
+
+In-tree Editor features can link `HoroEditorFormRowsInternal` and include
+`editor/widgets/controls/EditorUiFormRows.h` for responsive compound form controls.
+`InputTextWithSuffix` accepts the suffix and its logical padding, expands the
+input to the available width, and wraps the suffix below it when space is limited.
+`ReadOnlyTextWithAction` uses the same layout for read-only values and a button
+whose width comes from its localized label.
+Use `EndAlignedButton` for a single right-aligned footer action. Its width
+follows the shared button presets and available space.
+
 ## ImGui Usage Boundary
 
 Feature code does not call raw Dear ImGui widgets directly except inside
@@ -721,9 +844,9 @@ The optional native Windows/MSVC and macOS/AppleClang Debug RCC++ integration re
 built-in GUI drawing through `GuiLive::IRegistry`, borrowed from `ThemeContext`.
 Its typed dispatch preserves reference arguments and value/void results, rejects
 signature mismatches, and publishes completed modules only before a frame. There
-is no per-screen virtual interface. `HoroGui` owns the registered sources and
-generated adapters; a dedicated non-installed internal target carries compiler
-metadata to application composition. `HoroEditorGuiLiveReloadHost` owns the shared
+is no per-screen virtual interface. Feature targets own the registered sources.
+`HoroGuiLiveAdaptersInternal` compiles the generated adapters and application
+composition receives compiler metadata through its live host. `HoroEditorGuiLiveReloadHost` owns the shared
 Windows/macOS runtime lifecycle; executable composition passes typed generated
 build inputs, and native compiler/watcher selection stays in the private RCC++
 backend. This is engine-development built-in GUI iteration only; project/game
@@ -739,12 +862,20 @@ borrowed only for synchronous drawing. Member adapters bypass original virtual
 tables explicitly. Common screen, workspace, dock and modal call sites own
 dispatch; GUI drawing bodies contain no live-reload guards. Generated registrations
 derive entry/signature identities and map polymorphic draws by their concrete
-host type. `GuiLiveReload.h` is owned by `EditorServices`, allowing its modal host
+host type. `HoroEditorGuiLiveApi` owns `GuiLiveReload.h`, allowing the modal host
 to dispatch through this backend-neutral contract without a dependency on
 `HoroGui`. Modals never store the registry; headless hosts default to none.
 Shared component and presentation-helper sources are compiled with registered
 entries into one replacement module. Their inventory derives from the owning
-`HoroGui` target; component implementations need no per-file dispatch guard.
+`HoroGui`, `HoroEditorDesignSystem` and `HoroEditorSequenceTimeline` targets. Component implementations need
+no per-file dispatch guard. Standalone widget consumers link
+`HoroEngine::EditorDesignSystem`. Sequence timeline callers include
+`Horo/Editor/SequenceTimelineControl.h` and link `HoroEngine::EditorSequenceTimeline`.
+Its transient state is available separately through `HoroEngine::EditorSequenceTimelineModel`.
+The existing GUI and document targets publish their respective sequence contracts to callers.
+Standalone widgets and headless UI automation link ImGui core. Interactive
+hosts that forward SDL window events to ImGui also link
+`HoroThirdParty::ImGuiSdl3`.
 The shell, status bar and snackbar use the same dispatch contract. Theme/font
 authority and native source-widget/platform backends remain in the host.
 Mutable state stays in original owners, rather

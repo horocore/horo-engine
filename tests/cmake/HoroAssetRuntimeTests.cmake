@@ -1,0 +1,28 @@
+target_sources(HoroAssetCookInputsPublicHeaderConsumer PRIVATE support/AssetSelectedCapturePublicContract.cpp)
+
+add_executable(HoroAssetIdentityTests unit/runtime/assets/AssetIdentityTests.cpp)
+target_link_libraries(HoroAssetIdentityTests PRIVATE HoroEngine::AssetIdentity)
+add_dependencies(HoroAssetIdentityTests HoroAssetIdentityPublicHeaderConsumer)
+horo_register_catch_test(HoroAssetIdentityTests LABELS "unit;assets;headless;ci-windows")
+
+add_executable(HoroAssetIdAllocationTests unit/runtime/assets/AssetIdAllocationTests.cpp support/AllocationProbe.cpp)
+target_include_directories(HoroAssetIdAllocationTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
+target_link_libraries(HoroAssetIdAllocationTests PRIVATE HoroEngine::AssetIdentity)
+horo_register_catch_test(HoroAssetIdAllocationTests LABELS "unit;assets;headless;allocation")
+
+add_executable(HoroAssetRegistryTests unit/runtime/assets/AssetRegistryTests.cpp)
+target_link_libraries(HoroAssetRegistryTests PRIVATE HoroEngine::AssetCatalog)
+add_dependencies(HoroAssetRegistryTests HoroAssetCatalogPublicHeaderConsumer HoroAssetRegistrySnapshotPublicHeaderConsumer)
+horo_register_catch_test(HoroAssetRegistryTests LABELS "native")
+
+add_executable(HoroCookCatalogTests unit/runtime/assets/CookCatalogTests.cpp)
+target_link_libraries(HoroCookCatalogTests PRIVATE HoroEngine::AssetCatalog)
+horo_register_catch_test(HoroCookCatalogTests LABELS "native")
+
+add_executable(HoroAssetChunkPlanTests unit/runtime/assets/AssetChunkPlanTests.cpp)
+target_link_libraries(HoroAssetChunkPlanTests PRIVATE HoroEngine::AssetRuntime)
+horo_register_catch_test(HoroAssetChunkPlanTests LABELS "assets;release;headless")
+
+add_executable(HoroAssetPayloadCacheTests unit/runtime/assets/AssetPayloadCacheTests.cpp)
+target_link_libraries(HoroAssetPayloadCacheTests PRIVATE HoroEngine::AssetRuntime)
+horo_register_catch_test(HoroAssetPayloadCacheTests LABELS "native;assets;headless")

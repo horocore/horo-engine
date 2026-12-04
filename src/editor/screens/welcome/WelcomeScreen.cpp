@@ -1,4 +1,5 @@
-#include "Horo/Editor/DefaultScreenFactories.h"
+#include "Horo/Editor/StartupScreenFactories.h"
+#include "Horo/Editor/GuiLiveReload.h"
 #include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/EditorMenuModel.h"
 #include "Horo/Editor/EditorModalHost.h"
@@ -237,6 +238,7 @@ namespace Horo::Editor {
         };
     }  // namespace
 
+    /** @copydoc RegisterWelcomeScreen */
     void RegisterWelcomeScreen(ScreenRegistry &registry) {
         registry.Register(GuiRouteKind::Welcome, [](const EditorServiceRegistry &services, const GuiRoute &) {
             return std::make_unique<WelcomeScreen>(services);

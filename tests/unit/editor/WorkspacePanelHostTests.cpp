@@ -35,6 +35,34 @@ namespace {
         REQUIRE((host.Layout().FindTabStack("workspace.left")->tabs.size() == 1));
     }
 
+    TEST_CASE("Workspace panel presentation copies layout and tabs without borrowing the live host", "[unit][editor][documents]") {
+        WorkspacePanelPresentation presentation;
+        DocumentIdentityRegistry registry;
+        WorkspacePanelHost host{presentation, registry};
+        const auto source = SourceDocumentId::Parse("scene.horo_script").Value();
+        const auto opened = host.OpenDocument({DocumentKind::Source, source});
+        REQUIRE(opened.HasValue());
+        const auto instance = opened.Value().identity.instance;
+        REQUIRE(registry.IsCurrent(opened.Value().identity));
+        REQUIRE(host.SetDocumentDirty(instance, true).HasValue());
+
+        const WorkspacePanelPresentation snapshot = presentation;
+        REQUIRE(host.OpenPanel("horo.global_dock", "workspace.document").Succeeded());
+        REQUIRE(host.CloseDocument(instance, WorkspaceDocumentClosePolicy::DiscardChanges).HasValue());
+
+        CHECK(presentation.DocumentTabs().empty());
+        CHECK_FALSE(presentation.ActiveDocument());
+        CHECK(presentation.Layout().openDocuments.empty());
+        REQUIRE(snapshot.DocumentTabs().size() == 1);
+        CHECK(snapshot.DocumentTabs().front().identity.instance == instance);
+        CHECK(snapshot.DocumentTabs().front().dirty);
+        CHECK(snapshot.ActiveDocument() == instance);
+        CHECK(snapshot.Layout().openDocuments.size() == 1);
+        const auto *document = snapshot.Layout().FindTabStack("workspace.document");
+        REQUIRE(document);
+        CHECK(document->activeTab == "horo.viewport");
+    }
+
     TEST_CASE("Closes Panel And Keeps Active Tab Valid", "[unit][editor]") {
         WorkspacePanelHost host;
         REQUIRE((host.OpenPanel("horo.global_dock", "workspace.document").Succeeded()));

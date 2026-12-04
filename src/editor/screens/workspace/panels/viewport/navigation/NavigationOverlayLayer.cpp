@@ -4,7 +4,13 @@
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/GuiLiveReload.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
-#include "editor/renderer/EditorViewportScene.h"
+#include "Horo/Editor/NavigationViewportAccess.h"
+#include "Horo/Editor/NavigationViewportGeometry.h"
+#include "Horo/Navigation/NavigationAgentProfiles.h"
+#include "Horo/Navigation/NavigationAreas.h"
+#include "Horo/Navigation/NavigationIdentity.h"
+#include "editor/core/project_model/EditorViewportCamera.h"
+#include "editor/renderer/EditorViewportProjection.h"
 #include "editor/screens/workspace/panels/viewport/ViewportOverlay.h"
 
 #include <algorithm>
@@ -15,13 +21,13 @@ namespace Horo::Editor {
         constexpr char OptionsPopup[] = "##NavigationOverlayOptions";
 
         /** @brief Resolves all copy through the editor localization authority. */
-        const std::string &Text(const EditorGuiContext &context, const char *key) {
+        const std::string &Text(const ILocalizationService &localization, const char *key) {
             constexpr std::string_view prefix{"workspace.navigation_overlay."};
             std::array<char, 128> fullKey{};
             const std::string_view suffix{key};
             std::ranges::copy(prefix, fullKey.begin());
             std::ranges::copy(suffix, fullKey.begin() + prefix.size());
-            return context.localization.Get("editor", std::string_view{fullKey.data(), prefix.size() + suffix.size()});
+            return localization.Get("editor", std::string_view{fullKey.data(), prefix.size() + suffix.size()});
         }
 
         /** @brief A fixed polygon scratch covers a triangle clipped to all six homogeneous planes. */
@@ -236,32 +242,34 @@ namespace Horo::Editor {
     }
 
     /** @copydoc NavigationOverlayLayer::IdentityControl */
-    void NavigationOverlayLayer::IdentityControl(const EditorGuiContext &context, const std::size_t field, const char *key) {
-        Ui::Hint(Text(context, key).c_str(), context.theme.fonts);
+    void NavigationOverlayLayer::IdentityControl(const Theme::Fonts &fonts, const ILocalizationService &localization,
+                                                 const std::size_t field, const char *key) {
+        Ui::Hint(Text(localization, key).c_str(), fonts);
         ImGui::PushID(static_cast<int>(field));
         if (const Ui::ComboItemSource source{.label =
-                                                 [this, &context, field](const int row) {
-            return row == 0 ? Text(context, "all").c_str() : choices_[field][row - 1].label.c_str();
+                                                 [this, &localization, field](const int row) {
+            return row == 0 ? Text(localization, "all").c_str() : choices_[field][row - 1].label.c_str();
         }};
-            Ui::ComboControl("##Filter", &selected_[field], static_cast<int>(choices_[field].size() + 1), source, context.theme.fonts))
+            Ui::ComboControl("##Filter", &selected_[field], static_cast<int>(choices_[field].size() + 1), source, fonts))
             ApplyIdentityFilter(field);
         ImGui::PopID();
     }
 
     /** @copydoc NavigationOverlayLayer::Controls */
-    void NavigationOverlayLayer::Controls(const EditorGuiContext &context) {
+    void NavigationOverlayLayer::Controls(const Theme::Fonts &fonts, const ILocalizationService &localization) {
         constexpr std::array keys{"profile", "area", "surface"};
         for (std::size_t i = 0; i < keys.size(); ++i)
-            IdentityControl(context, i, keys[i]);
-        const std::array validity{Text(context, "all").c_str(), Text(context, "authored").c_str(), Text(context, "cooked").c_str(),
-                                  Text(context, "disabled").c_str(), Text(context, "unvalidated").c_str()};
+            IdentityControl(fonts, localization, i, keys[i]);
+        const std::array validity{Text(localization, "all").c_str(), Text(localization, "authored").c_str(),
+                                  Text(localization, "cooked").c_str(), Text(localization, "disabled").c_str(),
+                                  Text(localization, "unvalidated").c_str()};
         int selected = filter_.validity ? static_cast<int>(*filter_.validity) + 1 : 0;
-        Ui::Hint(Text(context, "validity").c_str(), context.theme.fonts);
-        if (Ui::ComboControl("##Validity", &selected, validity.data(), static_cast<int>(validity.size()), context.theme.fonts))
+        Ui::Hint(Text(localization, "validity").c_str(), fonts);
+        if (Ui::ComboControl("##Validity", &selected, validity.data(), static_cast<int>(validity.size()), fonts))
             filter_.validity = selected ? std::optional{static_cast<NavigationOverlayValidity>(selected - 1)} : std::nullopt;
         constexpr std::array kinds{"bounds", "walkable", "tiles", "modifiers", "links"};
         for (std::size_t i = 0; i < kinds.size(); ++i)
-            static_cast<void>(Ui::CheckboxControl(Text(context, kinds[i]).c_str(), &filter_.kinds[i], context.theme.fonts));
+            static_cast<void>(Ui::CheckboxControl(Text(localization, kinds[i]).c_str(), &filter_.kinds[i], fonts));
     }
 
     /** @copydoc NavigationOverlayLayer::Draw */
@@ -294,14 +302,14 @@ namespace Horo::Editor {
                                              const std::shared_ptr<const NavigationViewportSnapshot> &snapshot,
                                              const NavigationOverlayScene *scene, const NavigationOverlayFrame &frame,
                                              const bool frameLimited) {
-        const auto &context = frame.gui;
+        const auto &localization = frame.localization;
         const auto origin = frame.origin;
         const auto size = frame.size;
         const auto &tokens = Theme::GetActiveTokens();
         const float scale = tokens.sizes.uiScale;
         ImGui::SetCursorScreenPos(ResolveViewportToolbar(origin, size).optionsPosition);
         if (Ui::Button(
-                {.label = Text(context, "title").c_str(), .size = {std::min(220.0F, size.x - 32), 0}, .font = context.theme.fonts.sans}))
+                {.label = Text(localization, "title").c_str(), .size = {std::min(220.0F, size.x - 32), 0}, .font = frame.fonts.sans}))
             ImGui::OpenPopup(OptionsPopup);
         capturesPointer_ = ImGui::IsItemHovered() || ImGui::IsPopupOpen(OptionsPopup);
         const float availableWidth = std::max(1.0F, size.x - 32.0F);
@@ -315,19 +323,19 @@ namespace Horo::Editor {
         ImGui::PushStyleColor(ImGuiCol_PopupBg, Theme::MenuSurface());
         ImGui::PushStyleColor(ImGuiCol_Border, Theme::MenuBorder());
         if (ImGui::BeginPopup(OptionsPopup)) {
-            static_cast<void>(Ui::CheckboxControl(Text(context, "show").c_str(), &visible_, context.theme.fonts));
+            static_cast<void>(Ui::CheckboxControl(Text(localization, "show").c_str(), &visible_, frame.fonts));
             Ui::ContextMenuSeparator();
             if (visible_ && !prepared_ && access.prepare) {
                 auto prepared = access.prepare(frame.projectRoot);
                 prepared_ = prepared.HasValue();
             }
             if (scene)
-                Controls(context);
+                Controls(frame.fonts, localization);
             else
-                Ui::Hint(Text(context, "unavailable").c_str(), context.theme.fonts);
-            Ui::Hint(Text(context, frame.dirty ? "dirty" : "saved").c_str(), context.theme.fonts);
+                Ui::Hint(Text(localization, "unavailable").c_str(), frame.fonts);
+            Ui::Hint(Text(localization, frame.dirty ? "dirty" : "saved").c_str(), frame.fonts);
             if (frameLimited || (snapshot && snapshot->Truncated()))
-                Ui::Hint(Text(context, "limited").c_str(), context.theme.fonts);
+                Ui::Hint(Text(localization, "limited").c_str(), frame.fonts);
             ImGui::EndPopup();
         }
         ImGui::PopStyleColor(2);

@@ -6,9 +6,14 @@
 
 #include "Horo/Application/ProjectCollisionSettings.h"
 #include "Horo/Assets/AssetRegistry.h"
-#include "Horo/Editor/ProjectMutation.h"
+
+namespace Horo {
+    class DurableFileSystem;
+}
 
 namespace Horo::Editor {
+    class ProjectMutationCoordinator;
+
     /** @brief Exact project-contained reference source captured by the explicit impact reviewer. */
     struct CollisionSourceFence final {
         std::filesystem::path path;

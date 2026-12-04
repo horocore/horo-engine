@@ -1,0 +1,7 @@
+add_executable(HoroEditorPackageModalTests unit/editor/PackageModalRenderTests.cpp)
+target_link_libraries(HoroEditorPackageModalTests PRIVATE HoroEditorPackageModalInternal
+    HoroEngine::EditorSettings HoroEngine::EditorTheme HoroEngine::EditorLocalization)
+add_dependencies(HoroEditorPackageModalTests HoroPackageOperationContractsPublicHeaderConsumer
+    HoroPackageActivationTypesPublicHeaderConsumer HoroPackagePublisherEvidencePublicHeaderConsumer)
+horo_register_catch_test(HoroEditorPackageModalTests LINUX_FOCUSED LINUX_ISOLATED_PROFILE editor-packages
+    LABELS "native;headless;editor;packages")

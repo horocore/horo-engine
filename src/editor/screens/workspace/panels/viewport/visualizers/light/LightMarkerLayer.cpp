@@ -2,13 +2,14 @@
 
 #include "Horo/Editor/EditorIcons.h"
 #include "Horo/Editor/EditorTheme.h"
-#include "Horo/Editor/EditorUiComponents.h"
+#include "editor/core/project_model/EditorViewportCamera.h"
 #include "editor/renderer/EditorRendererErrors.h"
-#include "editor/renderer/EditorViewportScene.h"
+#include "editor/renderer/EditorViewportProjection.h"
 
 #include <cmath>
 
 namespace Horo::Editor {
+    using SceneSource::SceneObjectId;
     namespace {
         [[nodiscard]] Ui::UiIcon IconFor(const Render::RenderLightKind kind) noexcept {
             using enum Render::RenderLightKind;

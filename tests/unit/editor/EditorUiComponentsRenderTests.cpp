@@ -1,209 +1,40 @@
 #include "EditorControlMetadata.h"
-#include "Horo/Application/NetworkDebugger.h"
-#include "Horo/Debug/ConsoleBuiltins.h"
-#include "Horo/Debug/ConsoleConfiguration.h"
-#include "Horo/Debug/ConsoleVariableSet.h"
 #include "Horo/Editor/EditorIcons.h"
-#include "Horo/Editor/EditorSnackbarHost.h"
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Editor/EditorUiComponents.h"
-#include "Horo/Editor/Localization/LocalizationService.h"
-#include "Horo/Runtime/Scene/RuntimeScene.h"
-#include "RuntimeConsoleRecordList.h"
-#include "RuntimeConsoleView.h"
+#include "Horo/Editor/EditorUiLayout.h"
+#include "Horo/Editor/EditorUiModal.h"
+#include "Horo/Editor/EditorUiModalSplitPane.h"
+#include "Horo/Editor/EditorUiStack.h"
+#include "helpers/editor_ui/ComponentImGuiFixture.h"
 #include "support/AllocationProbe.h"
 
 #include <algorithm>
 #include <array>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <imgui.h>
 #include <imgui_internal.h>
-#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
-#include <thread>
 #include <utility>
 #include <vector>
 
 namespace Metadata = Horo::Editor::Detail;
 
 namespace {
-    /** @brief Composes the same canonical console schema as the actual Editor root. */
-    Horo::ConfigurationSchema ConsoleViewSchema() {
-        auto descriptors = Horo::Debug::ConsoleConfigurationDescriptors(Horo::Debug::ProductProfile::Editor);
-        REQUIRE(descriptors.HasValue());
-        Horo::ConfigurationSchema schema;
-        for (const auto &descriptor : descriptors.Value())
-            REQUIRE(schema.Register(descriptor).HasValue());
-        REQUIRE(schema.Seal().HasValue());
-        return schema;
-    }
-
-    /** @brief Counts queries over the real bounded log authority. */
-    struct ConsoleObservedLogs final : Horo::Log::IStructuredLogQuery {
-        Horo::Log::StructuredLogStore store{512};
-        mutable std::size_t queries{};
-
-        std::optional<Horo::Log::StructuredLogSnapshot> SnapshotIfChanged(std::uint64_t revision) const override {
-            ++queries;
-            return store.SnapshotIfChanged(revision);
-        }
-    };
-
-    /** @brief Counts reads of the actual immutable application network query, without an alternate producer/store. */
-    struct ConsoleObservedNetwork final : Horo::Application::INetworkDebuggerQuery {
-        std::shared_ptr<Horo::Application::NetworkDebuggerService> service{
-            std::make_shared<Horo::Application::NetworkDebuggerService>(std::chrono::hours{1})};
-        mutable std::size_t queries{};
-
-        Horo::Application::NetworkDebuggerProjection Query() const override {
-            ++queries;
-            return service->Query();
-        }
-    };
-
-    /** @brief Counts reads of the same operation authority used by the executor. */
-    struct ConsoleObservedOperations final : Horo::IOperationQuery {
-        const Horo::OperationStore &store;
-        mutable std::size_t queries{};
-
-        explicit ConsoleObservedOperations(const Horo::OperationStore &value) : store(value) {}
-
-        std::optional<Horo::OperationStoreSnapshot> SnapshotIfChanged(std::uint64_t revision) const override {
-            ++queries;
-            return store.SnapshotIfChanged(revision);
-        }
-    };
-
-    /** @brief Real core/configuration/input/operation authorities; only native window/font realization is omitted. */
-    struct ConsoleViewFixture final {
-        Horo::JobSystem jobs{Horo::JobSystemConfig{.workerCount = 0}};
-        std::shared_ptr<Horo::Debug::ConsoleHistory> history{std::make_shared<Horo::Debug::ConsoleHistory>()};
-        std::shared_ptr<Horo::OperationStore> operations{std::make_shared<Horo::OperationStore>(8, 8)};
-        ConsoleObservedOperations operationQuery{*operations};
-        ConsoleObservedLogs logs;
-        Horo::Input::InputService input;
-        std::shared_ptr<Horo::ConfigurationService> configurationOwner{std::make_shared<Horo::ConfigurationService>(ConsoleViewSchema())};
-        Horo::ConfigurationService &configuration{*configurationOwner};
-        std::shared_ptr<Horo::Debug::CommandRegistry> registry;
-        std::shared_ptr<Horo::Debug::ConsoleVariableSet> variables;
-        std::unique_ptr<Horo::Debug::CommandExecutor> executor;
-        std::unique_ptr<Horo::Editor::RuntimeConsoleView> view;
-
-        explicit ConsoleViewFixture(const bool terminal = true, const bool overlays = false,
-                                    std::span<const Horo::Debug::OverlaySource> panels = {},
-                                    Horo::Debug::DebugCommandContext principal = {3, false, false}, const bool sceneInspection = false,
-                                    std::shared_ptr<const Horo::Application::INetworkDebuggerQuery> network = {}) {
-            Horo::Debug::RegistryPolicy policy;
-            policy.profile = Horo::Debug::ProductProfile::Editor;
-            auto created = Horo::Debug::CommandRegistry::Create(Horo::Debug::CoreConsoleDescriptors(), policy);
-            REQUIRE(created.HasValue());
-            registry = std::make_shared<Horo::Debug::CommandRegistry>(std::move(created).Value());
-            std::vector descriptors{Horo::Debug::ConsoleHistoryVariableDescriptor(), Horo::Debug::ConsoleVisibilityVariableDescriptor(),
-                                    Horo::Debug::ConsoleLogOverlayVariableDescriptor(),
-                                    Horo::Debug::ConsoleJobsOverlayVariableDescriptor()};
-            if (sceneInspection)
-                descriptors.push_back(Horo::Debug::ConsoleSceneOverlayVariableDescriptor());
-            if (network)
-                descriptors.push_back(Horo::Debug::ConsoleNetworkOverlayVariableDescriptor());
-            auto inventory =
-                Horo::Debug::ConsoleVariableSet::Create(descriptors, Horo::Debug::CoreConsoleDescriptors(), policy, configurationOwner);
-            REQUIRE(inventory.HasValue());
-            variables = std::make_shared<Horo::Debug::ConsoleVariableSet>(std::move(inventory).Value());
-            REQUIRE(variables->Set(Horo::Debug::ConsoleVisibleVariableName, terminal, {}).HasValue());
-            for (const auto source : {Horo::Debug::OverlaySource::Logs, Horo::Debug::OverlaySource::Jobs}) {
-                const auto name = source == Horo::Debug::OverlaySource::Logs ? Horo::Debug::ConsoleLogOverlayVariableName
-                                                                             : Horo::Debug::ConsoleJobsOverlayVariableName;
-                REQUIRE(variables->Set(name, std::ranges::find(panels, source) != panels.end(), {3, false, false}).HasValue());
-            }
-            if (network)
-                REQUIRE(variables
-                            ->Set(Horo::Debug::ConsoleNetworkOverlayVariableName,
-                                  std::ranges::find(panels, Horo::Debug::OverlaySource::Network) != panels.end(), {3, false, false})
-                            .HasValue());
-            auto bound = Horo::Debug::BindCoreConsoleCommands(registry, history, "Product Editor", variables);
-            if (sceneInspection) {
-                REQUIRE(variables
-                            ->Set(Horo::Debug::ConsoleSceneOverlayVariableName,
-                                  std::ranges::find(panels, Horo::Debug::OverlaySource::Scene) != panels.end(), {3, false, false})
-                            .HasValue());
-                REQUIRE(variables->Apply(Horo::Debug::ConsoleVariableApplyPolicy::NextFrame).HasValue());
-            }
-            REQUIRE(bound.HasValue());
-            auto dispatched = Horo::Debug::CommandExecutor::Create(registry, bound.Value(), jobs, operations, std::this_thread::get_id(),
-                                                                   std::this_thread::get_id(), 128, nullptr, variables);
-            REQUIRE(dispatched.HasValue());
-            executor = std::move(dispatched).Value();
-            AdvanceInputFrame();
-            view =
-                std::make_unique<Horo::Editor::RuntimeConsoleView>(Horo::Editor::RuntimeConsoleViewPorts{input.Router(), *executor,
-                                                                                                         *history, *registry,
-                                                                                                         operationQuery, configuration,
-                                                                                                         logs, principal, variables.get(),
-                                                                                                         sceneInspection, network},
-                                                                   Horo::Editor::RuntimeConsoleViewPresentation{terminal, overlays,
-                                                                                                                panels});
-        }
-
-        /** @brief Advances the real router across a presentation-frame input barrier. */
-        void AdvanceInputFrame() {
-            input.BeginFrame(nextFrame++);
-            static_cast<void>(input.CommitFrame());
-        }
-
-    private:
-        Horo::Input::FrameNumber nextFrame{1};
-    };
+    using Horo::Editor::Tests::ImGuiTestContext;
+    using Horo::Editor::Tests::RenderImGuiFrame;
 
     std::string gClipboardText;
 
     void CaptureClipboardText(ImGuiContext *, const char *text) {
         gClipboardText = text;
-    }
-
-    /** @brief Owns a minimal Dear ImGui context and its shared test font roles. */
-    struct ImGuiTestContext {
-        explicit ImGuiTestContext(const ImVec2 displaySize) {
-            IMGUI_CHECKVERSION();
-            previous = ImGui::GetCurrentContext();
-            context = ImGui::CreateContext();
-            ImGui::SetCurrentContext(context);
-            io = &ImGui::GetIO();
-            io->DisplaySize = displaySize;
-            io->DeltaTime = 1.0F / 60.0F;
-            io->Fonts->AddFontDefault();
-            static_cast<void>(io->Fonts->Build());
-            ImFont *defaultFont = io->Fonts->Fonts.front();
-            fonts = {.sans = defaultFont, .sansCompact = defaultFont, .sansEmphasis = defaultFont, .icon = defaultFont};
-        }
-
-        ~ImGuiTestContext() {
-            ImGui::DestroyContext(context);
-            ImGui::SetCurrentContext(previous);
-        }
-
-        ImGuiTestContext(const ImGuiTestContext &) = delete;
-        ImGuiTestContext &operator=(const ImGuiTestContext &) = delete;
-
-        ImGuiContext *context{}, *previous{};
-        ImGuiIO *io{nullptr};
-        Horo::Editor::Theme::Fonts fonts;
-    };
-
-    /** @brief Verifies that moving a modal leaves no stale content extents in its root or child windows. */
-    void CheckModalScrollBounds(const std::string_view prefix) {
-        for (const auto *window : ImGui::GetCurrentContext()->Windows) {
-            if (!window->Active || !std::string_view{window->Name}.starts_with(prefix))
-                continue;
-            INFO(window->Name);
-            CHECK(window->ScrollMax.x == 0.0F);
-            CHECK(window->ScrollMax.y == 0.0F);
-        }
     }
 
     struct SiblingSubmenuHoverState {
@@ -245,13 +76,6 @@ namespace {
             EndMenuPopup();
         }
         ImGui::End();
-    }
-
-    /** @brief Renders one complete Dear ImGui test frame. */
-    template <typename DrawFrame> void RenderImGuiFrame(DrawFrame &&drawFrame) {
-        ImGui::NewFrame();
-        drawFrame();
-        ImGui::Render();
     }
 
     /** @brief Runs actual shared controls inside one fixed test window and the framework's normal frame lifecycle. */
@@ -357,34 +181,43 @@ namespace {
     }
 }  // namespace
 
-namespace Horo::Editor {
-    struct EditorSnackbarHostTestAccess {
-        [[nodiscard]] static const std::deque<ActiveSnackbar> &Queued(const EditorSnackbarHost &host) {
-            return host.activeSnackbars_;
-        }
-    };
-}  // namespace Horo::Editor
-
-TEST_CASE("Snackbar host bounds queued notifications while retaining the newest entry", "[unit][editor][gui][design-system]") {
-    using namespace Horo::Editor;
-
-    EditorDataBus events;
-    EditorSnackbarHost host{events};
-    for (std::uint64_t id = 1; id <= 64; ++id) {
-        events.Publish(NotificationEvent{.id = id, .message = std::to_string(id), .durationSeconds = 0.0f});
+TEST_CASE("Vertical stack centers and fits its fields with automatic padding and spacing", "[unit][editor][gui][design-system]") {
+    using namespace Horo::Editor::Ui;
+    ImGuiTestContext imgui{{640.0F, 480.0F}};
+    char first[16]{};
+    char second[16]{};
+    const bool narrow = GENERATE(false, true);
+    for (int frame = 0; frame < 2; ++frame) {
+        RenderImGuiFrame([&] {
+            ImGui::SetNextWindowPos({0, 0}, ImGuiCond_Always);
+            ImGui::SetNextWindowSize({narrow ? 180.0F : 600.0F, 450.0F}, ImGuiCond_Always);
+            ImGui::Begin("Stack");
+            const auto start = ImGui::GetCursorScreenPos();
+            const float availableWidth = ImGui::GetContentRegionAvail().x;
+            ImRect firstField{}, secondField{};
+            VerticalStack({.id = "form", .padding = {12.0F, 8.0F}, .spacing = 17.0F,
+                           .alignment = StackAlignment::Center, .maxWidth = 240.0F},
+                          [&] {
+                              static_cast<void>(InputTextControl("##first", first, sizeof(first), imgui.fonts));
+                              firstField = {ImGui::GetItemRectMin(), ImGui::GetItemRectMax()};
+                          },
+                          [&] {
+                              static_cast<void>(InputTextControl("##second", second, sizeof(second), imgui.fonts));
+                              secondField = {ImGui::GetItemRectMin(), ImGui::GetItemRectMax()};
+                          });
+            if (frame == 1) {
+                const float stackWidth = std::min(availableWidth, 240.0F);
+                const float inset = (availableWidth - stackWidth) * 0.5F;
+                CHECK(firstField.Min.x == Catch::Approx(start.x + inset + 12.0F).margin(1.0F));
+                CHECK(firstField.Min.y == Catch::Approx(start.y + 8.0F));
+                CHECK(secondField.Min.x == firstField.Min.x);
+                CHECK(secondField.Min.y - firstField.Max.y == Catch::Approx(17.0F));
+                CHECK(secondField.GetWidth() == Catch::Approx(stackWidth - 24.0F).margin(1.0F));
+                CHECK(ImGui::GetItemRectMax().y - secondField.Max.y == Catch::Approx(8.0F).margin(1.0F));
+            }
+            ImGui::End();
+        });
     }
-
-    events.Publish(NotificationEvent{.id = 65, .message = "transient", .durationSeconds = 5.0f});
-    const auto &afterTransient = EditorSnackbarHostTestAccess::Queued(host);
-    REQUIRE(afterTransient.size() == 64);
-    REQUIRE(afterTransient.front().event.id == 2);
-    REQUIRE(afterTransient.back().event.id == 65);
-
-    events.Publish(NotificationEvent{.id = 66, .message = "persistent", .durationSeconds = 0.0f});
-    const auto &afterPersistent = EditorSnackbarHostTestAccess::Queued(host);
-    REQUIRE(afterPersistent.size() == 64);
-    REQUIRE(afterPersistent.front().event.id == 2);
-    REQUIRE(afterPersistent.back().event.id == 66);
 }
 
 TEST_CASE("Editor icon registry resolves canonical and catalog tokens", "[unit][editor][gui][design-system]") {
@@ -769,6 +602,8 @@ TEST_CASE("Shared modal shell composes badge split panes and fixed footer", "[un
     bool drewLeading = false;
     bool drewContent = false;
     bool preservedContentSpacing = false;
+    float leadingHeight = 0.0F;
+    float contentHeight = 0.0F;
     ImGui::GetStyle().ItemSpacing = {13.0F, 9.0F};
     {
         ScopedModalShell modal(
@@ -796,21 +631,26 @@ TEST_CASE("Shared modal shell composes badge split panes and fixed footer", "[un
         };
         REQUIRE((BadgeWidth(statusPill, imgui.fonts) > BadgeWidth(smallBadge, imgui.fonts)));
 
-        ModalSplitPane(
+        ModalBodySplitPane(
+            modal,
             {
                 .id = "ComponentModalSplitTest",
-                .size = {0.0F, modal.BodyHeight()},
                 .leadingWidth = 280.0F,
             },
-            [&]() {
-            drewLeading = true;
-            Badge(smallBadge, imgui.fonts);
-        }, [&]() {
-            drewContent = true;
-            const ImVec2 spacing = ImGui::GetStyle().ItemSpacing;
-            preservedContentSpacing = spacing.x == 13.0F && spacing.y == 9.0F;
-            Badge(statusPill, imgui.fonts);
-        });
+            [&] {
+                drewLeading = true;
+                leadingHeight = ImGui::GetWindowHeight();
+                Badge(smallBadge, imgui.fonts);
+            },
+            [&] {
+                drewContent = true;
+                contentHeight = ImGui::GetWindowHeight();
+                const ImVec2 spacing = ImGui::GetStyle().ItemSpacing;
+                preservedContentSpacing = spacing.x == 13.0F && spacing.y == 9.0F;
+                Badge(statusPill, imgui.fonts);
+            });
+        CHECK(leadingHeight == Catch::Approx(modal.BodyHeight()).margin(1.0F));
+        CHECK(contentHeight == Catch::Approx(modal.BodyHeight()).margin(1.0F));
         modal.BeginFooter({20.0F, 12.0F});
         ImGui::TextUnformatted("Footer");
         modal.EndFooter();
@@ -904,92 +744,6 @@ TEST_CASE("Shared text controls keep long opaque and localized text inside narro
             CHECK(window->ScrollMax.x == 0.0F);
         }
     }
-}
-
-TEST_CASE("Shared modal shell close icon requests dismissal", "[unit][editor][gui][design-system]") {
-    using namespace Horo::Editor;
-    using namespace Horo::Editor::Ui;
-
-    ImGuiTestContext imgui{{1280.0F, 720.0F}};
-    const auto draw = [&] {
-        ImGui::NewFrame();
-        bool closeRequested = false;
-        {
-            ScopedModalShell modal({.id = "ModalCloseTest",
-                                    .title = "Import Assets",
-                                    .requestedSize = {1000.0F, 690.0F},
-                                    .headerHeight = 38.0F,
-                                    .footerHeight = 68.0F},
-                                   imgui.fonts);
-            closeRequested = modal.CloseRequested();
-        }
-        ImGui::Render();
-        return closeRequested;
-    };
-
-    REQUIRE_FALSE(draw());
-    const ImGuiWindow *window = ImGui::FindWindowByName("ModalCloseTest");
-    REQUIRE(window != nullptr);
-    imgui.io->AddMousePosEvent(window->Pos.x + window->Size.x - 36.0F, window->Pos.y + 19.0F);
-    imgui.io->AddMouseButtonEvent(ImGuiMouseButton_Left, true);
-    REQUIRE_FALSE(draw());
-    imgui.io->AddMouseButtonEvent(ImGuiMouseButton_Left, false);
-    REQUIRE(draw());
-}
-
-TEST_CASE("Shared modal shell supports full-header dragging and remains inside the work area", "[unit][editor][gui][design-system]") {
-    using namespace Horo::Editor;
-    using namespace Horo::Editor::Ui;
-
-    ImGuiTestContext imgui{{1280.0F, 720.0F}};
-    const auto drawModal = [&] {
-        ScopedModalShell modal(
-            {
-                .id = "MovableModalShellTest",
-                .title = "Movable Modal",
-                .requestedSize = {640.0F, 480.0F},
-                .headerHeight = 48.0F,
-            },
-            imgui.fonts);
-    };
-
-    RenderImGuiFrame(drawModal);
-    const ImGuiWindow *window = ImGui::FindWindowByName("MovableModalShellTest");
-    REQUIRE(window != nullptr);
-    const ImVec2 initialPosition = window->Pos;
-
-    ImGuiIO &io = *imgui.io;
-    // Begin over the visible title text rather than the empty middle of the header.
-    io.AddMousePosEvent(initialPosition.x + 28.0F, initialPosition.y + 24.0F);
-    io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
-    RenderImGuiFrame(drawModal);
-    io.AddMousePosEvent(-400.0F, -300.0F);
-    RenderImGuiFrame(drawModal);
-    io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
-    RenderImGuiFrame(drawModal);
-
-    window = ImGui::FindWindowByName("MovableModalShellTest");
-    REQUIRE(window != nullptr);
-    REQUIRE(window->Pos.x == Catch::Approx(ImGui::GetMainViewport()->WorkPos.x));
-    REQUIRE(window->Pos.y == Catch::Approx(ImGui::GetMainViewport()->WorkPos.y));
-    CheckModalScrollBounds("MovableModalShellTest");
-
-    // The right side of the header remains draggable outside the close action.
-    io.AddMousePosEvent(window->Pos.x + window->Size.x - 80.0F, window->Pos.y + 24.0F);
-    io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
-    RenderImGuiFrame(drawModal);
-    io.AddMousePosEvent(2000.0F, 1400.0F);
-    RenderImGuiFrame(drawModal);
-    io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
-    RenderImGuiFrame(drawModal);
-
-    window = ImGui::FindWindowByName("MovableModalShellTest");
-    REQUIRE(window != nullptr);
-    const ImVec2 workMaximum{ImGui::GetMainViewport()->WorkPos.x + ImGui::GetMainViewport()->WorkSize.x - window->Size.x,
-                             ImGui::GetMainViewport()->WorkPos.y + ImGui::GetMainViewport()->WorkSize.y - window->Size.y};
-    REQUIRE(window->Pos.x == Catch::Approx(workMaximum.x));
-    REQUIRE(window->Pos.y == Catch::Approx(workMaximum.y));
-    CheckModalScrollBounds("MovableModalShellTest");
 }
 
 TEST_CASE("Selectable text block copies a selection spanning multiple lines", "[unit][editor][gui][design-system]") {
@@ -1554,443 +1308,6 @@ TEST_CASE("Shared command input retains native completion and Enter submission s
     imgui.io->AddKeyEvent(ImGuiKey_Enter, false);
     RenderImGuiFrame(draw);
     CHECK_FALSE(submitted);
-}
-
-TEST_CASE("Runtime console record gallery clips long Unicode rows and bounds painting across a full history",
-          "[editor][gui][console][design-system]") {
-    using namespace Horo::Editor;
-    Horo::Debug::ConsoleLimits limits;
-    limits.historyEntries = 10000;
-    Horo::Debug::ConsoleHistory history(limits);
-    const std::string command = "find \"" + std::string(128, 'x') + "\xc3\xb6\"";
-    for (std::size_t index = 0; index < 10000; ++index)
-        history.Append({Horo::Debug::FindCommandId, {}, command}, "Tamamlandi\nAyrintili sonuc");
-    REQUIRE(history.Entries().size() == 10000);
-    auto revision = history.Revision();
-    ImGuiTestContext imgui{{640, 400}};
-    for (const bool enabled : {true, false}) {
-        Ui::RuntimeConsoleRecordListResult painted;
-        const auto draw = [&] {
-            ImGui::SetNextWindowPos({20, 20});
-            ImGui::SetNextWindowSize({260, 300});
-            ImGui::Begin("RuntimeConsoleRecordGallery");
-            painted = Ui::RuntimeConsoleRecordList({.rows = history.Entries(),
-                                                    .revision = history.Revision(),
-                                                    .empty = "Bos",
-                                                    .pending = "Bekleniyor",
-                                                    .unavailable = "Artik saklanmiyor",
-                                                    .selected = history.Entries().size() - 1,
-                                                    .height = 170,
-                                                    .enabled = enabled},
-                                                   imgui.fonts);
-            ImGui::End();
-        };
-        RenderImGuiFrame(draw);
-        RenderImGuiFrame(draw);
-        CHECK(painted.painted > 0);
-        CHECK(painted.painted <= 128);
-        CHECK(painted.painted < history.Entries().size());
-        CHECK(history.Revision() == revision);
-        CHECK_FALSE(painted.activated);
-        bool checkedChild{};
-        ImVec2 rowTarget{};
-        for (const auto *window : ImGui::GetCurrentContext()->Windows) {
-            if (window->Active && std::string_view(window->Name).find("##RuntimeConsoleRecords") != std::string_view::npos) {
-                CHECK(window->ScrollMax.x == 0);
-                CHECK(window->ScrollMax.y > 0);
-                CHECK(window->Scroll.y == Catch::Approx(window->ScrollMax.y).margin(1));
-                rowTarget = window->InnerRect.GetCenter();
-                checkedChild = true;
-            }
-        }
-        CHECK(checkedChild);
-        if (enabled && checkedChild) {
-            imgui.io->AddMousePosEvent(rowTarget.x, rowTarget.y);
-            RenderImGuiFrame(draw);
-            imgui.io->AddMouseButtonEvent(0, true);
-            RenderImGuiFrame(draw);
-            history.Append({Horo::Debug::FindCommandId, {}, "find changed"}, "changed");
-            revision = history.Revision();
-            imgui.io->AddMouseButtonEvent(0, false);
-            RenderImGuiFrame(draw);
-            CHECK_FALSE(painted.activated);
-        }
-    }
-}
-
-TEST_CASE("Runtime console view does not steal existing or newer modal leases and releases input on host barriers",
-          "[editor][console][input]") {
-    ConsoleViewFixture console;
-    auto gameplay = console.input.Router().PushContext(Horo::Input::InputContextId("gameplay"), Horo::Input::InputContextKind::Gameplay);
-    auto modal =
-        console.input.Router().PushContext(Horo::Input::InputContextId("existing.modal"), Horo::Input::InputContextKind::ModalRoot);
-    console.view->SynchronizeFocus(false);
-    CHECK_FALSE(console.view->Interactive());
-    CHECK(console.input.Router().IsContextActive(modal));
-    modal.Reset();
-    console.view->SynchronizeFocus(false);
-    CHECK_FALSE(console.view->Interactive());
-    console.AdvanceInputFrame();
-    console.view->SynchronizeFocus(false);
-    CHECK(console.view->Interactive());
-    CHECK_FALSE(console.input.Router().IsContextActive(gameplay));
-    auto child = console.input.Router().PushContext(Horo::Input::InputContextId("later.modal"), Horo::Input::InputContextKind::ModalRoot);
-    console.view->SynchronizeFocus(false);
-    CHECK_FALSE(console.view->Interactive());
-    CHECK(console.input.Router().IsContextActive(child));
-    child.Reset();
-    console.AdvanceInputFrame();
-    console.view->SynchronizeFocus(false);
-    CHECK(console.view->Interactive());
-    console.view->SynchronizeFocus(true);
-    CHECK_FALSE(console.view->Interactive());
-    console.AdvanceInputFrame();
-    CHECK(console.input.Router().IsContextActive(gameplay));
-    CHECK(console.view->Visible());
-    console.view->SetVisible(false);
-    CHECK_FALSE(console.view->Visible());
-    CHECK(console.history->Entries().empty());
-}
-
-TEST_CASE("Runtime log and operation panels use real visible sources and explicit host refresh time", "[editor][gui][console][overlays]") {
-    using namespace Horo::Editor;
-    ImGuiTestContext imgui{{1400, 900}};
-    const std::array requested{Horo::Debug::OverlaySource::Logs, Horo::Debug::OverlaySource::Jobs, Horo::Debug::OverlaySource::Frame};
-    ConsoleViewFixture console(false, true, requested);
-    console.logs.store.Append({0, {}, Horo::Log::Level::Warn, "game.scene", "visible source", {}});
-    REQUIRE(console.operations->Begin({.title = "real operation", .progress = 0.5F}));
-    LocalizationService localization{{"tr-TR"}};
-    REQUIRE(localization.LoadCatalogFile(std::filesystem::path(HORO_PROJECT_SOURCE_DIR) / "assets/localization/editor/tr-TR.json"));
-    REQUIRE(localization.Prepare({"tr-TR"}));
-    REQUIRE(localization.ActivatePrepared());
-    auto now = std::chrono::steady_clock::time_point{};
-    bool blocked = true;
-    const auto draw = [&] {
-        console.view->Draw(localization, imgui.fonts, blocked, now);
-    };
-    RenderImGuiFrame(draw);
-    CHECK(console.logs.queries == 0);
-    CHECK(console.operationQuery.queries == 0);
-    blocked = false;
-    RenderImGuiFrame(draw);
-    RenderImGuiFrame(draw);
-    CHECK(console.view->Interactive());
-    CHECK_FALSE(console.view->Visible());
-    CHECK(console.view->OverlaysVisible());
-    CHECK(console.logs.queries == 1);
-    CHECK(console.operationQuery.queries == 1);
-    bool logWindow{}, operationWindow{};
-    for (const auto *window : ImGui::GetCurrentContext()->Windows) {
-        if (!window->Active)
-            continue;
-        logWindow |= std::string_view(window->Name) == "##RuntimeLogsOverlay";
-        operationWindow |= std::string_view(window->Name) == "##RuntimeJobsOverlay";
-    }
-    CHECK(logWindow);
-    CHECK(operationWindow);
-    now += std::chrono::milliseconds{249};
-    RenderImGuiFrame(draw);
-    CHECK(console.logs.queries == 1);
-    CHECK(console.operationQuery.queries == 1);
-    blocked = true;
-    now += std::chrono::seconds{1};
-    RenderImGuiFrame(draw);
-    CHECK_FALSE(console.view->Interactive());
-    CHECK(console.logs.queries == 1);
-    CHECK(console.operationQuery.queries == 1);
-    blocked = false;
-    console.AdvanceInputFrame();
-    RenderImGuiFrame(draw);
-    CHECK(console.logs.queries == 2);
-    CHECK(console.operationQuery.queries == 2);
-    console.view->SetOverlaysVisible(false);
-    now += std::chrono::seconds{10};
-    RenderImGuiFrame(draw);
-    CHECK_FALSE(console.view->AnyVisible());
-    CHECK(console.logs.queries == 2);
-    CHECK(console.operationQuery.queries == 2);
-}
-
-TEST_CASE("Accepted panel variables project to real source queries under the independent overlay feature gate",
-          "[editor][gui][console][overlays]") {
-    using namespace Horo;
-    using namespace Horo::Editor;
-    using namespace Horo::Debug;
-    ImGuiTestContext imgui{{1400, 900}};
-    const std::array requested{OverlaySource::Logs, OverlaySource::Jobs};
-    ConsoleViewFixture console(false, true, requested);
-    console.logs.store.Append({0, {}, Log::Level::Info, "game", "real log", {}});
-    REQUIRE(console.operations->Begin({.title = "real operation"}));
-    LocalizationService localization{LocaleTag{"en-US"}};
-    REQUIRE(localization.LoadCatalogFile(std::filesystem::path(HORO_PROJECT_SOURCE_DIR) / "assets/localization/editor/en-US.json"));
-    REQUIRE(localization.Prepare({"en-US"}));
-    REQUIRE(localization.ActivatePrepared());
-    auto now = std::chrono::steady_clock::time_point{};
-    const auto draw = [&] {
-        console.view->Draw(localization, imgui.fonts, false, now);
-    };
-    const auto project = [&] {
-        for (const auto source : {OverlaySource::Logs, OverlaySource::Jobs}) {
-            const auto name = source == OverlaySource::Logs ? ConsoleLogOverlayVariableName : ConsoleJobsOverlayVariableName;
-            const auto value = console.variables->Read(name, {3, false, false});
-            REQUIRE(value.HasValue());
-            REQUIRE(console.view->SetPanelVisibility(source, std::get<bool>(value.Value().active)).HasValue());
-        }
-        CHECK_FALSE(console.view->TakePanelVisibilityRequest());
-    };
-    RenderImGuiFrame(draw);
-    RenderImGuiFrame(draw);
-    CHECK(console.logs.queries == 1);
-    CHECK(console.operationQuery.queries == 1);
-    const auto revision = console.configuration.Snapshot().Revision();
-    REQUIRE(console.executor->Submit("overlay.logs.visible false", {3, false, false}).HasValue());
-    REQUIRE(console.executor->DrainOwner(1).HasValue());
-    project();
-    now += std::chrono::seconds{1};
-    RenderImGuiFrame(draw);
-    CHECK(console.logs.queries == 1);
-    CHECK(console.operationQuery.queries == 2);
-    console.view->SetOverlaysVisible(false);
-    REQUIRE(console.executor->Submit("overlay.logs.visible true", {3, false, false}).HasValue());
-    REQUIRE(console.executor->DrainOwner(1).HasValue());
-    project();
-    now += std::chrono::seconds{1};
-    RenderImGuiFrame(draw);
-    CHECK(console.logs.queries == 1);
-    CHECK(console.operationQuery.queries == 2);
-    console.view->SetOverlaysVisible(true);
-    console.AdvanceInputFrame();
-    RenderImGuiFrame(draw);
-    CHECK(console.logs.queries == 2);
-    CHECK(console.operationQuery.queries == 3);
-    CHECK(console.configuration.Snapshot().Revision() == revision);
-    CHECK(console.view->SetPanelVisibility(OverlaySource::Frame, true).HasError());
-}
-
-TEST_CASE("Public terminal presentation cannot enable developer store panels", "[editor][console][overlays]") {
-    const std::array requested{Horo::Debug::OverlaySource::Logs, Horo::Debug::OverlaySource::Jobs};
-    ConsoleViewFixture console(false, true, requested, {1, false, false});
-    console.view->SynchronizeFocus(false);
-    CHECK_FALSE(console.view->AnyVisible());
-    CHECK_FALSE(console.view->Interactive());
-    CHECK(console.logs.queries == 0);
-    CHECK(console.operationQuery.queries == 0);
-    CHECK(console.view->SetPanelVisibility(Horo::Debug::OverlaySource::Logs, false).HasError());
-}
-
-TEST_CASE("Graphical variable completion uses the same dispatcher inventory and host permissions", "[editor][gui][console]") {
-    using namespace Horo::Editor;
-    for (const bool developer : {false, true}) {
-        ImGuiTestContext imgui{{1000, 700}};
-        ConsoleViewFixture console(true, false, {}, {developer ? 3U : 1U, false, false});
-        LocalizationService localization{LocaleTag{"en-US"}};
-        REQUIRE(localization.LoadCatalogFile(std::filesystem::path(HORO_PROJECT_SOURCE_DIR) / "assets/localization/editor/en-US.json"));
-        REQUIRE(localization.Prepare({"en-US"}));
-        REQUIRE(localization.ActivatePrepared());
-        const auto draw = [&] {
-            console.view->Draw(localization, imgui.fonts, false, std::chrono::steady_clock::time_point{});
-        };
-        RenderImGuiFrame(draw);
-        RenderImGuiFrame(draw);
-        imgui.io->AddInputCharactersUTF8("console.h");
-        RenderImGuiFrame(draw);
-        imgui.io->AddKeyEvent(ImGuiKey_Tab, true);
-        RenderImGuiFrame(draw);
-        imgui.io->AddKeyEvent(ImGuiKey_Tab, false);
-        RenderImGuiFrame(draw);
-        imgui.io->AddKeyEvent(ImGuiKey_Enter, true);
-        RenderImGuiFrame(draw);
-        imgui.io->AddKeyEvent(ImGuiKey_Enter, false);
-        RenderImGuiFrame(draw);
-        const auto operations = console.operations->SnapshotIfChanged(0);
-        if (developer) {
-            REQUIRE(console.history->Entries().size() == 1);
-            CHECK(console.history->Entries()[0].command == "console.history.limit");
-            REQUIRE(operations);
-            REQUIRE(operations->operations.size() == 1);
-            CHECK(console.history->Entries()[0].operation == operations->operations[0].id);
-            REQUIRE(console.executor->DrainOwner(1).HasValue());
-        } else {
-            CHECK(console.history->Entries().empty());
-            CHECK_FALSE(operations);
-        }
-    }
-}
-
-TEST_CASE("Scene development panel requires an explicit owner capability and follows accepted visibility",
-          "[editor][gui][console][scene]") {
-    using namespace Horo::Editor;
-    ImGuiTestContext imgui{{1200, 800}};
-    const std::array requested{Horo::Debug::OverlaySource::Scene};
-    ConsoleViewFixture console(false, true, requested, {3, false, false}, true);
-    Horo::Runtime::RuntimeSceneService scene(Horo::Runtime::SceneRuntimeId{101});
-    REQUIRE(scene.Startup({}).HasValue());
-    Horo::Runtime::SceneDefinitionBuilder builder({1}, {1});
-    builder.Add(Horo::Runtime::RuntimeEntityDefinition{.object = {1}});
-    auto definition = std::move(builder).Build();
-    REQUIRE(definition.HasValue());
-    REQUIRE(scene.QueuePreparation(std::move(definition).Value()).HasValue());
-    const Horo::Runtime::FrameContext frame{1, {}, 0.0, 0, {}, false, {}};
-    REQUIRE(scene.OnPhase(Horo::Runtime::RuntimePhase::CommitDeferredLifecycleChanges, frame).HasValue());
-    const auto sceneView = scene.ActiveScene();
-    REQUIRE(sceneView);
-    REQUIRE(console.view->PublishScene(&*sceneView).HasValue());
-    LocalizationService localization{{"en-US"}};
-    REQUIRE(localization.LoadCatalogFile(std::filesystem::path(HORO_PROJECT_SOURCE_DIR) / "assets/localization/editor/en-US.json"));
-    REQUIRE(localization.Prepare({"en-US"}));
-    REQUIRE(localization.ActivatePrepared());
-    auto now = std::chrono::steady_clock::time_point{};
-    const auto draw = [&] {
-        console.view->Draw(localization, imgui.fonts, false, now);
-    };
-    RenderImGuiFrame(draw);
-    RenderImGuiFrame(draw);
-    const auto *window = ImGui::FindWindowByName("##RuntimeSceneOverlay");
-    REQUIRE(window);
-    CHECK(window->Active);
-    CHECK(console.logs.queries == 0);
-    CHECK(console.operationQuery.queries == 0);
-    REQUIRE(console.view->SetPanelVisibility(Horo::Debug::OverlaySource::Scene, false).HasValue());
-    RenderImGuiFrame(draw);
-    CHECK_FALSE(window->Active);
-    scene.Shutdown();
-    REQUIRE(console.view->PublishScene(&*sceneView).HasValue());
-    REQUIRE(console.view->SetPanelVisibility(Horo::Debug::OverlaySource::Scene, true).HasValue());
-    now += std::chrono::seconds{1};
-    console.AdvanceInputFrame();
-    RenderImGuiFrame(draw);
-    CHECK(window->Active);
-    REQUIRE(console.view->PublishScene(nullptr).HasValue());
-    RenderImGuiFrame(draw);
-    CHECK(console.logs.queries == 0);
-    CHECK(console.operationQuery.queries == 0);
-    ConsoleViewFixture unbound(false, true, requested);
-    CHECK(unbound.view->PublishScene(&*sceneView).HasError());
-    CHECK(unbound.view->SetPanelVisibility(Horo::Debug::OverlaySource::Scene, true).HasError());
-}
-
-TEST_CASE("Network panel uses the actual query only while visible and keeps unrelated sources idle", "[editor][gui][console][network]") {
-    using namespace Horo::Editor;
-    for (const auto locale : {"en-US", "tr-TR"}) {
-        ImGuiTestContext imgui{{800, 700}};
-        auto network = std::make_shared<ConsoleObservedNetwork>();
-        const std::array requested{Horo::Debug::OverlaySource::Network};
-        ConsoleViewFixture console(false, true, requested, {3, false, false}, false, network);
-        CHECK(network->queries == 0);
-        CHECK_FALSE(network->service->Query().snapshot.attached);
-        LocalizationService localization{LocaleTag{locale}};
-        REQUIRE(localization.LoadCatalogFile(std::filesystem::path(HORO_PROJECT_SOURCE_DIR) / "assets/localization/editor" /
-                                             (std::string(locale) + ".json")));
-        REQUIRE(localization.Prepare(LocaleTag{locale}));
-        REQUIRE(localization.ActivatePrepared());
-        auto now = std::chrono::steady_clock::time_point{};
-        bool blocked = true;
-        const auto draw = [&] {
-            console.view->Draw(localization, imgui.fonts, blocked, now);
-        };
-        RenderImGuiFrame(draw);
-        CHECK(network->queries == 0);
-        blocked = false;
-        RenderImGuiFrame(draw);
-        RenderImGuiFrame(draw);
-        const auto *window = ImGui::FindWindowByName("##RuntimeNetworkOverlay");
-        REQUIRE(window);
-        CHECK(window->Active);
-        CHECK(network->queries == 1);
-        CHECK(console.logs.queries == 0);
-        CHECK(console.operationQuery.queries == 0);
-        now += std::chrono::milliseconds{249};
-        RenderImGuiFrame(draw);
-        CHECK(network->queries == 1);
-        now += std::chrono::milliseconds{1};
-        RenderImGuiFrame(draw);
-        CHECK(network->queries == 2);
-        REQUIRE(console.view->SetPanelVisibility(Horo::Debug::OverlaySource::Network, false).HasValue());
-        now += std::chrono::seconds{1};
-        RenderImGuiFrame(draw);
-        CHECK_FALSE(window->Active);
-        CHECK(network->queries == 2);
-        console.view->SetOverlaysVisible(false);
-        REQUIRE(console.view->SetPanelVisibility(Horo::Debug::OverlaySource::Network, true).HasValue());
-        RenderImGuiFrame(draw);
-        CHECK(network->queries == 2);
-        console.view->SetOverlaysVisible(true);
-        console.AdvanceInputFrame();
-        RenderImGuiFrame(draw);
-        CHECK(window->Active);
-        CHECK(network->queries == 3);
-        CHECK(console.logs.queries == 0);
-        CHECK(console.operationQuery.queries == 0);
-        ConsoleViewFixture unbound(false, true, requested);
-        CHECK(unbound.view->SetPanelVisibility(Horo::Debug::OverlaySource::Network, true).HasError());
-    }
-}
-
-TEST_CASE("Inspection identity rows use bounded shared virtual painting", "[editor][gui][console][scene]") {
-    using namespace Horo::Editor;
-    ImGuiTestContext imgui{{1000, 700}};
-    std::array<Ui::RuntimeInspectionRecordRow, 256> rows;
-    for (auto &row : rows) {
-        const std::string_view reference{"101:0:1"};
-        std::copy(reference.begin(), reference.end(), row.title.begin());
-        row.titleBytes = static_cast<std::uint8_t>(reference.size());
-    }
-    Ui::RuntimeConsoleRecordListResult painted;
-    const auto draw = [&] {
-        ImGui::SetNextWindowSize({600, 500}, ImGuiCond_Always);
-        ImGui::Begin("SceneInspectionGallery");
-        painted = Ui::RuntimeInspectionRecordList({rows, 1, "empty", "Parent", {}, 400}, imgui.fonts);
-        ImGui::End();
-    };
-    RenderImGuiFrame(draw);
-    RenderImGuiFrame(draw);
-    CHECK(painted.painted > 0);
-    CHECK(painted.painted <= 128);
-}
-
-TEST_CASE("Graphical runtime console Tab and Enter use the same core dispatcher and redacted history", "[editor][gui][console]") {
-    using namespace Horo::Editor;
-    ImGuiTestContext imgui{{1000, 700}};
-    ConsoleViewFixture console;
-    LocalizationService localization{LocaleTag{"en-US"}};
-    REQUIRE(localization.LoadCatalogFile(std::filesystem::path(HORO_PROJECT_SOURCE_DIR) / "assets/localization/editor/en-US.json"));
-    REQUIRE(localization.Prepare({"en-US"}));
-    REQUIRE(localization.ActivatePrepared());
-    const auto draw = [&] {
-        console.view->Draw(localization, imgui.fonts, false, std::chrono::steady_clock::time_point{});
-    };
-    RenderImGuiFrame(draw);
-    RenderImGuiFrame(draw);
-    REQUIRE(console.view->Interactive());
-    imgui.io->AddInputCharactersUTF8("ver");
-    RenderImGuiFrame(draw);
-    imgui.io->AddKeyEvent(ImGuiKey_Tab, true);
-    RenderImGuiFrame(draw);
-    imgui.io->AddKeyEvent(ImGuiKey_Tab, false);
-    RenderImGuiFrame(draw);
-    imgui.io->AddKeyEvent(ImGuiKey_Enter, true);
-    RenderImGuiFrame(draw);
-    imgui.io->AddKeyEvent(ImGuiKey_Enter, false);
-    RenderImGuiFrame(draw);
-    REQUIRE(console.history->Entries().size() == 1);
-    CHECK(console.history->Entries()[0].command == "version");
-    CHECK(console.history->Entries()[0].output == "Product Editor");
-    CHECK_FALSE(console.operations->SnapshotIfChanged(0));
-    imgui.io->AddKeyEvent(ImGuiKey_Escape, true);
-    RenderImGuiFrame(draw);
-    const auto close = console.view->TakeVisibilityRequest();
-    REQUIRE(close);
-    CHECK_FALSE(*close);
-    CHECK_FALSE(console.view->TakeVisibilityRequest());
-    CHECK(console.view->Visible());
-    CHECK(console.view->Interactive());
-    REQUIRE(console.executor->Submit("console.visible false", {}).HasValue());
-    REQUIRE(console.executor->DrainOwner(1).HasValue());
-    const auto visible = console.variables->Read(Horo::Debug::ConsoleVisibleVariableName, {});
-    REQUIRE(visible.HasValue());
-    console.view->SetVisible(std::get<bool>(visible.Value().active));
-    CHECK_FALSE(console.view->Visible());
-    CHECK_FALSE(console.view->Interactive());
 }
 
 TEST_CASE("Shared combo selected text stays inside the label area for long localized values", "[unit][editor][gui][input][accessibility]") {

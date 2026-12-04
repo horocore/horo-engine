@@ -1,5 +1,6 @@
 #include "EditorPlaySavePrefabServices.h"
 
+#include "Horo/Gameplay/ComponentRegistry.h"
 #include "Horo/Prefab/PrefabErrors.h"
 
 namespace Horo::Application::Internal {

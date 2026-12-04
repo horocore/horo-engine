@@ -1,4 +1,6 @@
-#include "editor/screens/workspace/panels/input_mapping/InputMappingPanel.h"
+#include "editor/screens/workspace/panels/input_mapping/InputMappingAccessibility.h"
+#include "editor/screens/workspace/panels/input_mapping/InputMappingIdentity.h"
+#include "editor/screens/workspace/panels/input_mapping/InputMappingView.h"
 #include "helpers/editor_ui/HeadlessEditorGuiFixture.h"
 
 #include <algorithm>
@@ -34,7 +36,7 @@ namespace Horo::Editor {
                 ImGui::SetNextWindowSize({width, 680}, ImGuiCond_Always);
                 ImGui::Begin("Input device observation");
                 ImGui::LogToBuffer();
-                DrawInputDeviceCard(device, fixture.input, fixture.context);
+                CHECK_FALSE(DrawInputDeviceCard(device, fixture.input.PlayerForGamepad(device.id), fixture.context));
                 result.id = ImGui::GetItemID();
                 result.size = ImGui::GetItemRectSize();
                 result.text = GImGui->LogBuffer.c_str();
@@ -77,7 +79,7 @@ namespace Horo::Editor {
                     fixture.input.BeginFrame(collector.Commit());
                     const auto revision = fixture.input.RoutingState({}).assignmentRevision;
                     const auto observed = ObserveDeviceCard(*fixture.input.Snapshot().FindGamepad(device), fixture, width);
-                    CHECK(observed.text.find(InputMappingPanel::kTextScope.Text(fixture.localization, key)) != std::string::npos);
+                    CHECK(observed.text.find(kInputMappingTextScope.Text(fixture.localization, key)) != std::string::npos);
                     CHECK(observed.size.y > 78.0F);
                     CHECK(observed.size.x <= width);
                     CHECK(fixture.input.PlayerForGamepad(device) == Input::PlayerId{255});

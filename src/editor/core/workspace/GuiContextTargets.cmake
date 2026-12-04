@@ -1,0 +1,6 @@
+add_library(HoroEditorGuiContext INTERFACE)
+target_compile_features(HoroEditorGuiContext INTERFACE cxx_std_20)
+
+add_library(HoroEditorMicrophoneControls INTERFACE)
+target_compile_features(HoroEditorMicrophoneControls INTERFACE cxx_std_20)
+target_link_libraries(HoroEditorMicrophoneControls INTERFACE HoroEngine::AssetIdentity)

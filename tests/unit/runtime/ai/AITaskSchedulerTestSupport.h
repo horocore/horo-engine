@@ -2,6 +2,7 @@
 
 #include "AiSceneTestSupport.h"
 #include "Horo/AI/AITaskScheduler.h"
+#include "Horo/Foundation/JobSystem.h"
 
 #include <thread>
 

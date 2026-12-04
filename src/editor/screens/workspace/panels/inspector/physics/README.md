@@ -1,6 +1,6 @@
 # Physics inspector
 
-[InspectorPanelPhysics.cpp](InspectorPanelPhysics.cpp) coordinates inspector rendering for
-physics components. Separate implementations render body, collider, constraint, and character controls.
-The [editing helpers](editing/README.md) hold drafts and shared widgets before the inspector submits
-a complete gesture to the host.
+[InspectorPanelPhysics.cpp](InspectorPanelPhysics.cpp) binds the current selection
+and document fence, draws collider contributor selection, and routes requests
+through the panel's Physics session. The [editing helpers](editing/README.md)
+draw the panel-owned draft and emit Apply or Cancel after contributor selection.

@@ -1,0 +1,4 @@
+add_library(HoroSceneIdentity INTERFACE)
+add_library(HoroEngine::SceneIdentity ALIAS HoroSceneIdentity)
+set_target_properties(HoroSceneIdentity PROPERTIES EXPORT_NAME SceneIdentity)
+target_compile_features(HoroSceneIdentity INTERFACE cxx_std_20)

@@ -168,6 +168,6 @@ foreach(_horo_state_header IN ITEMS
         message(FATAL_ERROR "Missing private Physics state header: ${_horo_state_header_source}")
     endif()
     get_filename_component(_horo_state_header_name "${_horo_state_header}" NAME)
-    file(GENERATE OUTPUT "${_horo_physics_scene_host_headers}/${_horo_state_header_name}"
-        CONTENT "#pragma once\n#include \"${_horo_state_header_source}\"\n")
+    horo_forward_build_header("${_horo_state_header_source}"
+        "${_horo_physics_scene_host_headers}/${_horo_state_header_name}")
 endforeach()

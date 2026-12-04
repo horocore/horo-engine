@@ -1,5 +1,6 @@
 #include "LspProcess.h"
 
+#include "Horo/Editor/SourceDocumentErrors.h"
 #include "Horo/Platform/PlatformErrors.h"
 
 #include <algorithm>

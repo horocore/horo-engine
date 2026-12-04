@@ -1,4 +1,5 @@
 #include "Horo/Editor/EditorDataBus.h"
+#include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/EditorSettingsService.h"
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Editor/Localization/LocalizationService.h"
@@ -6,10 +7,11 @@
 #include "editor/modals/world_layer/CreateWorldLayerModal.h"
 #include "editor/screens/workspace/world/WorldLayerOutliner.h"
 
-#include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <filesystem>
 #include <imgui_internal.h>
+#include <memory>
+#include <vector>
 
 namespace {
     using namespace Horo;
@@ -56,33 +58,29 @@ namespace {
         Input::InputRouter input;
         EditorModalHost modals;
     };
-
-    PartitionedWorldSnapshot Source() {
-        const auto grid = WS::WorldCellQuantizationPolicy::Create({}, 1000, {-1, 1, -1, 1, -1, 1}, 1).Value();
-        PartitionedWorldSnapshot snapshot{.document = {.settings = {.grid = grid}}};
-        snapshot.document.layers.push_back({.id = WS::StreamingLayerId::Create(0).Value(), .name = std::string(128, 'L')});
-        snapshot.document.layers.push_back({.id = WS::StreamingLayerId::Create(17).Value(), .name = "Gameplay"});
-        snapshot.currentLayer = snapshot.document.layers.front().id;
-        return snapshot;
-    }
 }  // namespace
 
 TEST_CASE("World layer outliner renders narrow localized long names without mutating its publication", "[editor][gui][layers]") {
     LayerGuiHarness harness;
-    auto source = Source();
+    const auto layers = std::make_shared<const std::vector<WS::WorldLayerDescriptor>>(std::vector<WS::WorldLayerDescriptor>{
+        {.id = WS::StreamingLayerId::Create(0).Value(), .name = std::string(128, 'L')},
+        {.id = WS::StreamingLayerId::Create(17).Value(), .name = "Gameplay"},
+    });
+    WorldLayerOutlinerFilter filter;
+    const WorldLayerOutlinerFrame source{.layers = layers, .layerFilter = filter, .currentLayer = layers->front().id};
     for (const auto *locale : {"en-US", "tr-TR"}) {
         harness.Activate(locale);
         for (const auto preset : {Theme::Preset::HoroDark, Theme::Preset::Light}) {
             Theme::SetThemePreset(preset);
             for (const bool empty : {false, true}) {
-                source.layerFilter.name = empty ? "unmatched" : "";
+                filter.name = empty ? "unmatched" : "";
                 for (int frame = 0; frame < 2; ++frame) {
                     ImGui::NewFrame();
                     ImGui::SetNextWindowPos({0, 0});
                     ImGui::SetNextWindowSize({300, 880});
                     ImGui::Begin("WorldLayerOutlinerTest", nullptr, ImGuiWindowFlags_NoResize);
                     const auto intent = DrawWorldLayerOutliner(source, harness.context);
-                    CHECK(intent.action == WorldLayerOutlinerAction::None);
+                    CHECK(intent.action == WorldLayerAction::None);
                     CHECK(intent.expected == source.fence);
                     CHECK_FALSE(intent.command.has_value());
                     const auto *window = ImGui::GetCurrentWindow();
@@ -96,9 +94,8 @@ TEST_CASE("World layer outliner renders narrow localized long names without muta
         }
     }
     CHECK(source.currentLayer == WS::StreamingLayerId::Create(0).Value());
-    CHECK(source.document.layers.size() == 2);
+    CHECK(source.layers->size() == 2);
     CHECK(source.layerUndoCount == 0);
-    CHECK_FALSE(source.dirty);
 }
 
 TEST_CASE("World layer creation modal cancellation replacement and shutdown never submit a draft", "[editor][gui][layers]") {

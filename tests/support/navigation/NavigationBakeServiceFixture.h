@@ -8,6 +8,7 @@
 
 #include "Horo/Application/NavigationBakeService.h"
 #include "Horo/Assets/AssetCookTransaction.h"
+#include "Horo/Foundation/OperationStore.h"
 #include "Horo/Navigation/Backends/RecastDetourProvider.h"
 #include "NativePublicationFiles.h"
 #include "navigation/IncrementalBakeFixture.h"

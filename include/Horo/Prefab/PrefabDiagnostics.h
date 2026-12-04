@@ -8,7 +8,7 @@
 #include "Horo/Foundation/BuildOutputStore.h"
 #include "Horo/Foundation/Diagnostics.h"
 #include "Horo/Foundation/ErrorCode.h"
-#include "Horo/Foundation/OperationStore.h"
+#include "Horo/Foundation/OperationId.h"
 #include "Horo/Foundation/Result.h"
 #include "Horo/Prefab/PrefabDependencyGraph.h"
 

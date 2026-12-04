@@ -1,6 +1,11 @@
 #include "Horo/Editor/SourceDocumentService.h"
-#include "Horo/Editor/WorkspacePanelHost.h"
+#include "Horo/Editor/DocumentRecoveryService.h"
+#include "Horo/Assets/AssetSourcePublication.h"
+
+#include "Horo/Editor/ProjectMutation.h"
+#include "Horo/Editor/WorkspaceDocumentErrors.h"
 #include "Horo/Foundation/JobSystem.h"
+#include "Horo/Foundation/Platform.h"
 #include "Horo/Prefab/PrefabErrors.h"
 #include "editor/screens/workspace/prefab/document/PrefabDocumentSession.h"
 
@@ -34,11 +39,11 @@ namespace Horo::Editor {
             return Return::Failure(JobCancelled().ErrorValue());
         const auto captured = Assets::CaptureAssetSource(request.root, request.path, Prefab::PrefabHardLimits::SourceDocumentBytes);
         if (captured.HasError()) {
-            if (request.previous && request.previous->diskError &&
-                request.previous->diskError->code.Value() == captured.ErrorValue().code.Value())
+            if (request.previous && request.previous->differences.diskError &&
+                request.previous->differences.diskError->code.Value() == captured.ErrorValue().code.Value())
                 return Return::Success(request.previous);
             return Return::Success(
-                std::make_shared<const PrefabExternalComparison>(PrefabExternalComparison{.diskError = captured.ErrorValue()}));
+                std::make_shared<const PrefabExternalComparison>(PrefabExternalComparison{.differences = {.diskError = captured.ErrorValue()}}));
         }
         if (captured.Value().identity == request.accepted)
             return Return::Success({});
@@ -46,7 +51,7 @@ namespace Horo::Editor {
             return Return::Success(request.previous);
         PrefabExternalComparison result{.observed = captured.Value().identity};
         if (!result.observed.exists) {
-            result.diskError = MakeError(Assets::AssetSourceErrors::ReadFailed);
+            result.differences.diskError = MakeError(Assets::AssetSourceErrors::ReadFailed);
             return Return::Success(std::make_shared<const PrefabExternalComparison>(std::move(result)));
         }
         const auto &draft = request.draft->Data();
@@ -54,13 +59,13 @@ namespace Horo::Editor {
         const auto disk = Prefab::PrefabDocument::Parse({reinterpret_cast<const char *>(bytes.data()), bytes.size()}, request.limits,
                                                         {.expectedProjectVersion = draft.projectVersion});
         if (disk.HasError())
-            result.diskError = disk.ErrorValue();
+            result.differences.diskError = disk.ErrorValue();
         else if (disk.Value().Data().assetId != draft.assetId)
-            result.diskError = MakeError(Prefab::PrefabErrors::IdentityInvalid);
-        if (result.diskError)
+            result.differences.diskError = MakeError(Prefab::PrefabErrors::IdentityInvalid);
+        if (result.differences.diskError)
             return Return::Success(std::make_shared<const PrefabExternalComparison>(std::move(result)));
         const auto &external = disk.Value().Data();
-        result.compositionChanged = draft.composition != external.composition || draft.referencedAssets != external.referencedAssets;
+        result.differences.compositionChanged = draft.composition != external.composition || draft.referencedAssets != external.referencedAssets;
         std::map<Prefab::LocalObjectId, std::pair<const Prefab::PrefabObjectNode *, const Prefab::PrefabObjectNode *>> objects;
         for (const auto &object : draft.objects)
             objects[object.localId].first = &object;
@@ -74,14 +79,14 @@ namespace Horo::Editor {
                 continue;
             const auto change =
                 local ? (stored ? PrefabExternalChange::Modified : PrefabExternalChange::DraftOnly) : PrefabExternalChange::DiskOnly;
-            PrefabExternalMemberDifference difference{id, change, local ? local->name : std::string{},
+            PrefabExternalMemberDifference difference{id.value, change, local ? local->name : std::string{},
                                                       stored ? stored->name : std::string{}};
             if (local && stored) {
                 difference.parentChanged = local->parentLocalId != stored->parentLocalId;
                 difference.transformChanged = local->localTransform != stored->localTransform;
                 difference.payloadChanged = local->components != stored->components || local->behaviors != stored->behaviors;
             }
-            result.members.push_back(std::move(difference));
+            result.differences.members.push_back(std::move(difference));
         }
         return Return::Success(std::make_shared<const PrefabExternalComparison>(std::move(result)));
     }

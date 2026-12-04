@@ -1,6 +1,7 @@
 #include "Horo/Assets/AssetCook.h"
 #include "Horo/Foundation/JobSystem.h"
 #include "Horo/Runtime/Scene/RuntimeScene.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "RuntimeSceneErrors.h"
 
 #include <algorithm>

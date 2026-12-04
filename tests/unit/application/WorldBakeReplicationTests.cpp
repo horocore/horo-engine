@@ -1,5 +1,6 @@
 #include "../runtime/networking/ReplicationDescriptorTestSupport.h"
 #include "WorldBakeApplicationTestSupport.h"
+#include "Horo/Foundation/OperationStore.h"
 
 #include <array>
 

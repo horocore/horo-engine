@@ -8,6 +8,10 @@
 
 #include <thread>
 
+namespace Horo {
+    class OperationStore;
+}
+
 namespace Horo::Debug {
     class ConsoleVariableSet;
 

@@ -2,7 +2,7 @@
 /** @file PackageModalSession.h
  * @brief Headless-capable package modal projection over the shared application authority.
  */
-#include "Horo/Application/PackageApplication.h"
+#include "Horo/Application/PackageOperationAccess.h"
 
 namespace Horo::Editor {
     /** @brief One modal opening; stale controls cannot address a later opening. */
@@ -16,7 +16,7 @@ namespace Horo::Editor {
     public:
         /** @brief Retains the injected project capability without selecting policy or discovering services.
          * @param application Exact host-composed project service, already bound to its project generation. */
-        explicit PackageModalSession(std::shared_ptr<Application::PackageApplication> application);
+        explicit PackageModalSession(std::shared_ptr<Application::IPackageOperationAccess> application);
         /** @brief Opens an inert view and reconnects to any retained operation.
          * @return New view generation or typed unavailable/exhausted failure. */
         [[nodiscard]] Result<PackageModalGeneration> Open();
@@ -64,7 +64,7 @@ namespace Horo::Editor {
     private:
         /** @brief Rejects controls from a closed or replaced modal opening before application access. */
         [[nodiscard]] Result<void> Validate(PackageModalGeneration generation) const;
-        std::shared_ptr<Application::PackageApplication> application_;
+        std::shared_ptr<Application::IPackageOperationAccess> application_;
         PackageModalGeneration generation_;
         bool open_{};
         std::optional<Application::PackageOperationSnapshot> operation_;

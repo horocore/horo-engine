@@ -1,4 +1,5 @@
 #include "GameplayModuleTestSupport.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "GameplayWorldComposition.h"
 #include "Horo/Assets/AssetCook.h"
 #include "Horo/Platform/DynamicLibrary.h"

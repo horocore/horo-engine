@@ -1,4 +1,5 @@
 #include "SceneDocumentHierarchyFixture.h"
+#include "editor/document/EditorAssetMeshCache.h"
 #include "editor/renderer/xr/EditorXrSceneGeometry.h"
 
 #include <thread>

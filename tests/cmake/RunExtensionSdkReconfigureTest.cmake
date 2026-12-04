@@ -59,12 +59,31 @@ if(NOT first_configure_result EQUAL 0)
     message(FATAL_ERROR "Initial extension SDK configure failed")
 endif()
 
+set(header_provenance "${test_build_dir}/target-includes/header-provenance.tsv")
+file(READ "${header_provenance}" provenance)
+if(NOT provenance STREQUAL "")
+    message(FATAL_ERROR "The source export unexpectedly provided tracked header provenance")
+endif()
+find_program(extension_test_git NAMES git)
+if(extension_test_git)
+    execute_process(COMMAND "${extension_test_git}" init -q
+        WORKING_DIRECTORY "${test_source_dir}" COMMAND_ERROR_IS_FATAL ANY)
+    execute_process(COMMAND "${extension_test_git}" -c core.autocrlf=false add -- include
+        WORKING_DIRECTORY "${test_source_dir}" COMMAND_ERROR_IS_FATAL ANY)
+endif()
+
 set(package_root "${test_build_dir}/sdk/extensions/0.1.0")
 file(MAKE_DIRECTORY
     "${package_root}/obsolete"
     "${package_root}/include/Horo/Extensions")
 file(WRITE "${package_root}/obsolete/removed.txt" "obsolete")
 file(WRITE "${package_root}/include/Horo/Extensions/Removed.h" "obsolete")
+file(WRITE "${package_root}/bin/staged-tool.fixture" "current tool output")
+file(WRITE "${package_root}/bin/old-tool.fixture" "obsolete")
+file(TIMESTAMP "${package_root}/bin/staged-tool.fixture" tool_before "%s")
+file(TIMESTAMP "${package_root}/include/Horo/Extensions/ExtensionAbi.h" header_before "%s")
+execute_process(COMMAND "${CMAKE_COMMAND}" -E sleep 1.1 COMMAND_ERROR_IS_FATAL ANY)
+file(APPEND "${test_source_dir}/LICENSE" "\nUpdated SDK license fixture\n")
 
 execute_process(COMMAND ${configure_command} RESULT_VARIABLE second_configure_result)
 if(NOT second_configure_result EQUAL 0)
@@ -80,6 +99,7 @@ set(expected_files
     LICENSE
     README.md
     bin/project.py
+    bin/staged-tool.fixture
     include/Horo/Extensions/ExtensionAbi.h
     include/Horo/Extensions/EditorActivityAbi.h
     include/Horo/Extensions/EditorPageAbi.h
@@ -101,4 +121,33 @@ if(NOT staged_files STREQUAL expected_files)
     message(FATAL_ERROR
         "Reused-build SDK artifact set differs from the expected set. "
         "Expected: ${expected_files}; actual: ${staged_files}")
+endif()
+
+if(extension_test_git)
+    set(expected_provenance "")
+    foreach(path IN LISTS expected_files)
+        if(path MATCHES "^include/")
+            string(APPEND expected_provenance "sdk/extensions/0.1.0/${path}\t${path}\tcopy\n")
+        endif()
+    endforeach()
+    file(READ "${header_provenance}" provenance)
+    if(NOT provenance STREQUAL expected_provenance)
+        message(FATAL_ERROR "Extension SDK header provenance differs from the exact copied headers: ${provenance}")
+    endif()
+    file(READ "${header_provenance}" provenance_bytes HEX)
+    if(provenance_bytes MATCHES "0d0a")
+        message(FATAL_ERROR "Extension SDK header provenance must use LF line endings")
+    endif()
+endif()
+
+file(TIMESTAMP "${package_root}/bin/staged-tool.fixture" tool_after "%s")
+file(TIMESTAMP "${package_root}/include/Horo/Extensions/ExtensionAbi.h" header_after "%s")
+file(READ "${package_root}/bin/staged-tool.fixture" tool_contents)
+file(READ "${package_root}/LICENSE" updated_license)
+if(NOT tool_before STREQUAL tool_after OR NOT header_before STREQUAL header_after
+        OR NOT tool_contents STREQUAL "current tool output")
+    message(FATAL_ERROR "Reconfigure rewrote an unchanged SDK artifact")
+endif()
+if(NOT updated_license MATCHES "Updated SDK license fixture")
+    message(FATAL_ERROR "Reconfigure did not refresh changed SDK content")
 endif()

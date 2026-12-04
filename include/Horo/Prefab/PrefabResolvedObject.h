@@ -3,7 +3,7 @@
  * @brief Owned stable-address prefab values shared by canonical delta
  * preparation and source/cooked adapters.
  */
-#include "Horo/Gameplay/BehaviorTypes.h"
+#include "Horo/Gameplay/BehaviorComponent.h"
 #include "Horo/Math/SceneMath.h"
 #include "Horo/Prefab/PrefabCompositionOrigin.h"
 #include "Horo/Prefab/PrefabIdentity.h"

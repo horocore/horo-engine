@@ -4,6 +4,10 @@
 
 #include "Horo/Assets/CookCatalog.h"
 
+namespace Horo::Assets {
+    class AssetRegistrySnapshot;
+}
+
 namespace Horo::Application::PrefabCookDetail {
     /**
      * @brief Creates the UI document resource contribution for one exact project inventory and target.

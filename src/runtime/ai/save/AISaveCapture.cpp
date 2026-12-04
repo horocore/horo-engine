@@ -2,6 +2,7 @@
 
 #include "Horo/AI/AIErrors.h"
 #include "Horo/Runtime/Save/SaveErrors.h"
+#include "Horo/Runtime/Scene/RuntimeSceneDefinition.h"
 
 #include <algorithm>
 #include <new>

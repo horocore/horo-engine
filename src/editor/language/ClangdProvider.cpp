@@ -1,6 +1,6 @@
 #include "ClangdProvider.h"
 
-#include "Horo/Application/GameplayBuildService.h"
+#include "Horo/Application/GameplayBuildRequest.h"
 #include "Horo/Editor/SourceFileOpenService.h"
 #include "Horo/Foundation/PathUtils.h"
 

@@ -1,5 +1,8 @@
 #include "AddComponentRegistry.h"
 
+#include "Horo/Gameplay/BehaviorComponent.h"
+#include "Horo/Gameplay/BehaviorDescriptor.h"
+
 #include <algorithm>
 #include <unordered_set>
 
@@ -121,10 +124,10 @@ namespace Horo::Editor {
             return false;
         if (std::holds_alternative<AddComponentWorkflow>(entry.action))
             return context.hasProject && entry.available && entry.available(context);
-        if (context.object.effectivelyLocked)
+        if (context.objectLocked)
             return false;
         if (const auto *behavior = std::get_if<Gameplay::BehaviorTypeId>(&entry.action))
-            return entry.allowMultiple || std::ranges::none_of(context.object.components.behaviors, [&](const auto &component) {
+            return entry.allowMultiple || std::ranges::none_of(context.behaviors, [&](const auto &component) {
                 return component.typeId == *behavior;
             });
         return entry.available && entry.available(context);

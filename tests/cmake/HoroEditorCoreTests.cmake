@@ -1,0 +1,16 @@
+add_executable(HoroNavigationSettingsWorkflowTests
+    unit/editor/NavigationSettingsWorkflowTests.cpp
+    support/AllocationProbe.cpp)
+target_include_directories(HoroNavigationSettingsWorkflowTests PRIVATE support)
+target_link_libraries(HoroNavigationSettingsWorkflowTests PRIVATE
+    HoroEngine::EditorNavigationSettingsWorkflow HoroEngine::SceneSource)
+add_dependencies(HoroNavigationSettingsWorkflowTests
+    HoroAssetCatalogPublicHeaderConsumer HoroEditorNavigationSettingsWorkflowPublicHeaderConsumer)
+horo_register_catch_test(HoroNavigationSettingsWorkflowTests LABELS "editor;navigation;headless")
+
+include(cmake/HoroEditorPrefabHierarchyTests.cmake)
+include(cmake/HoroEditorAnimationDocumentTests.cmake)
+include(cmake/HoroPCGSceneBakeTests.cmake)
+include(cmake/HoroEditorMixerDocumentTests.cmake)
+include(cmake/HoroEditorSceneDocumentTests.cmake)
+include(cmake/HoroEditorSceneFileWatchTests.cmake)

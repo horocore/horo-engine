@@ -1,5 +1,6 @@
 #include "../runtime/prefab/PrefabValueOverrideTestSupport.h"
 #include "AllocationProbe.h"
+#include "Horo/Prefab/PrefabValueSnapshot.h"
 #include "ScenePrefabExpansionTestSupport.h"
 
 #include <cstdio>

@@ -12,10 +12,23 @@
 #include <compare>
 #include <cstdint>
 #include <limits>
+#include <string>
+#include <string_view>
 
 namespace Horo::Runtime::Ui {
     /** @brief Persistent 128-bit representation shared by stable Runtime UI identities. */
     using SerializedUiId = std::array<std::uint8_t, 16>;
+
+    /** @brief Formats permanent identity bytes in the exact Runtime UI source representation.
+     * @param identity Durable identity. @return 32 lowercase hexadecimal characters.
+     */
+    [[nodiscard]] std::string FormatUiStableId(const SerializedUiId &identity);
+
+    /** @brief Parses the exact Runtime UI source representation into durable identity bytes.
+     * @param text Identity text. @return Parsed bytes or a typed malformed-source failure.
+     * @details The receiving typed identifier separately validates whether zero is allowed.
+     */
+    [[nodiscard]] Result<SerializedUiId> ParseUiStableId(std::string_view text);
 
     /** @brief Strong stable identity whose tag prevents cross-domain substitution. */
     template <typename Tag> class UiStableId final {

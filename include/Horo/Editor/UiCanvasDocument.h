@@ -5,9 +5,11 @@
  * @brief Persistent editor-owned UI Canvas document and workspace lifecycle contracts.
  */
 
-#include "Horo/Editor/DocumentRecoveryService.h"
+#include "Horo/Editor/DocumentRecoveryRecord.h"
 #include "Horo/Editor/EditorSurfaceIdentity.h"
-#include "Horo/Editor/ProjectMutation.h"
+#include "Horo/Editor/UiCanvasEditTypes.h"
+#include "Horo/Editor/UiCanvasSource.h"
+#include "Horo/Foundation/CancellationToken.h"
 #include "Horo/Foundation/Sha256.h"
 #include "Horo/Runtime/Ui/UiDocument.h"
 #include "Horo/Runtime/Ui/UiElementCatalog.h"
@@ -23,24 +25,13 @@
 #include <variant>
 #include <vector>
 
-namespace Horo::Editor {
-    inline constexpr std::string_view UiCanvasDocumentExtension = ".uicanvas";
-    inline constexpr std::uint32_t UiCanvasDocumentFormatVersion = 2;
-    inline constexpr std::size_t MaximumUiCanvasDocumentBytes = 64ULL * 1024ULL * 1024ULL;
+namespace Horo {
+    class DurableFileSystem;
+}
 
-    namespace UiCanvasDocumentErrors {
-        extern const ErrorCodeDescriptor InvalidPath;
-        extern const ErrorCodeDescriptor Missing;
-        extern const ErrorCodeDescriptor ReadFailed;
-        extern const ErrorCodeDescriptor Malformed;
-        extern const ErrorCodeDescriptor UnsupportedVersion;
-        extern const ErrorCodeDescriptor InvalidDocument;
-        extern const ErrorCodeDescriptor WriteFailed;
-        extern const ErrorCodeDescriptor Conflict;
-        extern const ErrorCodeDescriptor DirtyDocument;
-        extern const ErrorCodeDescriptor Closed;
-        extern const ErrorCodeDescriptor StateExhausted;
-    }  // namespace UiCanvasDocumentErrors
+namespace Horo::Editor {
+    class DocumentRecoveryService;
+    class ProjectMutationCoordinator;
 
     /** @brief Canonical byte identity of one `.uicanvas` source file. */
     struct UiCanvasFileFingerprint final {
@@ -49,18 +40,6 @@ namespace Horo::Editor {
         std::string checksum;
 
         [[nodiscard]] bool operator==(const UiCanvasFileFingerprint &) const noexcept = default;
-    };
-
-    /** @brief Editor-owned identity of one committed in-memory UI Canvas state. */
-    struct UiCanvasDocumentStateId final {
-        std::uint64_t value{};       /**< Monotonic publication fence; undo/redo never restore this value. */
-        DocumentInstanceId instance; /**< Exact workspace incarnation; detached persistence snapshots may omit it. */
-
-        [[nodiscard]] constexpr bool IsValid() const noexcept {
-            return value != 0;
-        }
-
-        [[nodiscard]] constexpr auto operator<=>(const UiCanvasDocumentStateId &) const noexcept = default;
     };
 
     /** @brief Detached recovery input that can be durably written on the I/O lane. */
@@ -84,38 +63,6 @@ namespace Horo::Editor {
         Runtime::Ui::UiDocument document;
         UiCanvasDocumentStateId state;
         UiCanvasFileFingerprint fingerprint; /**< Canonical fingerprint of the bytes used to load the document. */
-    };
-
-    /** @brief Creates one descriptor-backed primitive at a stable sibling position. */
-    struct UiCanvasCreateElement final {
-        Runtime::Ui::UiElementId id;
-        Runtime::Ui::UiElementId parent;
-        Runtime::Ui::UiElementId before; /**< Invalid appends after existing children. */
-        Runtime::Ui::UiElementKind kind{Runtime::Ui::UiElementKind::Panel};
-    };
-
-    /** @brief Moves one subtree; invalid before appends, and canvas roots cannot move. */
-    struct UiCanvasMoveElement final {
-        Runtime::Ui::UiElementId element;
-        Runtime::Ui::UiElementId parent;
-        Runtime::Ui::UiElementId before;
-    };
-
-    /** @brief Replaces the canonical typed presentation record; absence explicitly restores legacy defaults. */
-    struct UiCanvasSetPresentation final {
-        Runtime::Ui::UiElementId element;
-        std::optional<Runtime::Ui::UiElementPresentation> presentation;
-    };
-
-    /** @brief Revision-checked semantic hierarchy or presentation operation. */
-    using UiCanvasElementCommand = std::variant<UiCanvasCreateElement, UiCanvasMoveElement, UiCanvasSetPresentation>;
-
-    /** @brief One cached hierarchy row; semantic order comes exclusively from the document. */
-    struct UiCanvasHierarchyRow final {
-        Runtime::Ui::UiElementId element;
-        Runtime::Ui::UiElementId parent;
-        std::size_t depth{};
-        std::string label;
     };
 
     /** @brief Result category of a conflict-aware UI Canvas save attempt. */

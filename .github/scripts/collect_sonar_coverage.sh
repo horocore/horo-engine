@@ -28,16 +28,8 @@ includes=(
     "$workspace/apps/HoroEditor/tools/shader_cook/"
     "$workspace/apps/horo-engine/"
     "$workspace/apps/horo-package/"
-    "$workspace/apps/HoroEditor/app/ConfiguredEditorUpdateManifestSource.cpp"
-    "$workspace/apps/HoroEditor/app/EditorUserStateMigration.cpp"
     "$workspace/apps/HoroEditor/app/EditorOpenXRBootstrap.cpp"
-    "$workspace/apps/HoroEditor/app/ConfiguredEditorUpdateBackend.cpp"
-    "$workspace/apps/HoroEditor/app/RenderGraphInspectionPane.cpp"
     "$workspace/apps/HoroEditor/app/EditorSurfaceLifecycleQualification.cpp"
-    "$workspace/apps/HoroEditor/app/EditorNavigationBakeHost.cpp"
-    "$workspace/apps/HoroEditor/app/EditorAudioPreviewHost.cpp"
-    "$workspace/apps/HoroEditor/app/EditorAudioPreviewDecode.cpp"
-    "$workspace/apps/HoroEditor/app/EditorAudioPreviewPreparation.cpp"
 )
 reports=()
 for manifest in "${manifests[@]}"; do

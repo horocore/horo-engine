@@ -1,5 +1,6 @@
 #include "Horo/Runtime/Scene/CharacterSceneComponents.h"
 
+#include "Horo/Math/SceneMath.h"
 #include "Horo/Physics/PhysicsErrors.h"
 
 #include <cmath>

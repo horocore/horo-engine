@@ -1,4 +1,5 @@
 #include "../../support/renderer/RenderBackendDrainTestSupport.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "../runtime/renderer/RenderFrontendTestSupport.h"
 #include "EditorViewportMeshReadiness.h"
 #include "Horo/Runtime/Render/NullBackendModule.h"
@@ -20,6 +21,7 @@
 #include "EditorCommandMcpSession.h"
 #include "Horo/Mcp/McpInProcessAdapter.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #endif
 
 namespace {

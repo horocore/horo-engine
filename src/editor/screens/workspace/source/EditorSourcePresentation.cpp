@@ -1,5 +1,9 @@
 #include "EditorSourcePresentation.h"
 
+#include "Horo/Editor/SourceFileOpenService.h"
+#include "Horo/Editor/WorkspacePanelHost.h"
+#include "editor/language/LspResultProjection.h"
+
 namespace Horo::Editor {
     namespace {
         using Presentation = Result<std::shared_ptr<const Language::LanguageSourceFocus>>;

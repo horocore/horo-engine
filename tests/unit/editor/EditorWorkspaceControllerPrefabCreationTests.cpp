@@ -1,7 +1,19 @@
 #include "AllocationProbe.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
+#include "Horo/Foundation/Platform.h"
+#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Application/ProjectCompatibility.h"
+#include "Horo/Scene/ScenePrefabProjectionModel.h"
 #include "PrefabHierarchyTestSupport.h"
+#include "editor/core/prefab/hierarchy/PrefabHierarchyProjection.h"
+#include "editor/core/project_model/SceneObjectPresentation.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/core/prefab/hierarchy/PrefabHierarchyTarget.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/prefab/assets/PrefabCreation.h"
+#include "editor/screens/workspace/prefab/document/PrefabDocumentPresentation.h"
 
 #include <catch2/generators/catch_generators.hpp>
 #include <nlohmann/json.hpp>
@@ -129,8 +141,8 @@ namespace Horo::Editor {
             observation.pair = std::filesystem::exists(fixture.root / "assets/Created.prefab") &&
                                std::filesystem::exists(fixture.root / "assets/Created.prefab.horo");
             observation.selection = event.kind == SelectionChangeKind::Cleared && event.revision == owner.CurrentSelectionRevision() &&
-                                    event.revision > selectionBefore && owner.ViewModel().prefabSelection && outcome &&
-                                    owner.ViewModel().prefabSelection->instance == outcome->instance;
+                                    event.revision > selectionBefore && owner.ViewModel().PrefabSelection() && outcome &&
+                                    owner.ViewModel().PrefabSelection()->instance == outcome->instance;
             observation.replacement = owner.CapturePrefabCreationIntent(fixture.selected).HasError();
             observation.Check();
             return observation;
@@ -150,17 +162,17 @@ namespace Horo::Editor {
             owner.ProcessCommand(rename);
             REQUIRE(owner.ViewModel().isDirty);
         }
-        const auto sceneFocus = owner.ViewModel().workspacePanelHost.ActiveDocument();
+        const auto sceneFocus = owner.ViewModel().ActiveDocument();
         fixture.Create();
         const auto &view = owner.ViewModel();
-        CHECK(view.workspacePanelHost.ActiveDocument() == sceneFocus);
+        CHECK(view.ActiveDocument() == sceneFocus);
         CHECK(view.prefabDocuments.empty());
         REQUIRE(view.prefabCreationOutcome);
         INFO((view.prefabCreationOutcome->error ? view.prefabCreationOutcome->error->message : "committed"));
         REQUIRE(view.prefabCreationOutcome->committed);
         CHECK(view.selectedObjects.empty());
         CHECK_FALSE(view.primarySelection);
-        REQUIRE(view.prefabSelection);
+        REQUIRE(view.PrefabSelection());
         REQUIRE(view.prefabHierarchy);
         REQUIRE(view.prefabHierarchy->sources);
         REQUIRE(view.prefabHierarchy->sources->instances.size() == 1);
@@ -196,7 +208,7 @@ namespace Horo::Editor {
              .sourceOpenRequest = SourceOpenRequest{.path = fixture.root / "assets/Created.prefab", .origin = SourceOpenOrigin::Command}});
         REQUIRE(owner.ViewModel().prefabDocuments.size() == 1);
         const auto &prefab = owner.ViewModel().prefabDocuments.front();
-        REQUIRE(owner.ViewModel().workspacePanelHost.ActiveDocument() == prefab.identity.instance);
+        REQUIRE(owner.ViewModel().ActiveDocument() == prefab.identity.instance);
         CHECK(owner.CapturePrefabCreationIntent(fixture.selected).HasError());
         const auto sceneRevision = owner.ViewModel().documentRevision;
         const auto prefabRevision = prefab.fence.revision;
@@ -246,7 +258,7 @@ namespace Horo::Editor {
         CHECK(view.objects.size() == 1);
         CHECK(view.isDirty == dirty);
         CHECK(view.canUndo == undo);
-        CHECK_FALSE(view.prefabSelection);
+        CHECK_FALSE(view.PrefabSelection());
         CHECK_FALSE(std::filesystem::exists(fixture.root / "assets/Rejected.prefab"));
         CHECK_FALSE(std::filesystem::exists(fixture.root / "assets/Rejected.prefab.horo"));
     }
@@ -277,7 +289,7 @@ namespace Horo::Editor {
         REQUIRE(owner.ViewModel().prefabCreationOutcome);
         CHECK(owner.ViewModel().prefabCreationOutcome->committed);
         CHECK_FALSE(owner.ViewModel().prefabCreationOutcome->error);
-        CHECK(owner.ViewModel().prefabSelection.has_value());
+        CHECK(owner.ViewModel().PrefabSelection().has_value());
         CHECK(std::filesystem::exists(fixture.root / "assets/Created.prefab"));
         CHECK(std::filesystem::exists(fixture.root / "assets/Created.prefab.horo"));
         if (exception != ObserverException::Standard)

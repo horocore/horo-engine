@@ -1,11 +1,22 @@
 #include "EditorWorkspaceView.h"
 
-#include "Horo/Editor/EditorIcons.h"
+#include "EditorWorkspaceActiveDocument.h"
+#include "EditorWorkspaceViewCommandData.h"
+#include "editor/core/workspace/WorkspaceDockLayoutState.h"
+#include "EditorWorkspaceViewModel.h"
+#include "toolbar/WorkspaceToolbar.h"
+#include "editor/screens/workspace/prefab/PrefabApplyRecoveryState.h"
+#include "Horo/Editor/WorkspaceDocumentTab.h"
+#include "Horo/Editor/WorkspaceLayout.h"
 #include "Horo/Editor/EditorTheme.h"
+#include "Horo/Editor/EditorUiLayout.h"
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/GuiScreenHost.h"
+#include "Horo/Editor/GuiLiveReload.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "editor/menu/EditorMenuPlatform.h"
+#include "editor/source_editor/SourceEditorSession.h"
+#include "prefab/workspace/PrefabNameDrafts.h"
 
 #include <algorithm>
 #include <array>
@@ -15,7 +26,6 @@
 
 namespace Horo::Editor {
     constexpr float kMenuBarH = 36.0F;
-    constexpr float kWorkspaceToolbarH = 36.0F;
     constexpr float kRecoveryBarH = 40.0F;
     constexpr float kActivityBarW = 42.0F;
     constexpr float kMinimumDocumentW = 120.0F;
@@ -51,23 +61,25 @@ namespace Horo::Editor {
         }
 
         [[nodiscard]] bool IsActivityItemActive(const std::string_view panelId, const EditorWorkspaceViewModel &viewModel) {
-            return panelId == viewModel.activeLeftPanelId || panelId == viewModel.activeRightPanelId ||
-                   panelId == viewModel.activeLeftTopPanelId || panelId == viewModel.activeLeftBottomPanelId ||
-                   panelId == viewModel.activeRightTopPanelId || panelId == viewModel.activeRightBottomPanelId ||
-                   panelId == viewModel.activeBottomLeftPanelId || panelId == viewModel.activeBottomRightPanelId ||
-                   panelId == viewModel.activeBottomPanelId || panelId == viewModel.activeDocumentPanelId;
+            const auto &dock = viewModel.DockLayout();
+            const auto contains = [panelId](const WorkspaceSplitDock &area) {
+                return panelId == area.full || panelId == area.first || panelId == area.second;
+            };
+            return contains(dock.left) || contains(dock.right) || contains(dock.bottom) || panelId == dock.activeDocumentPanelId;
+        }
+
+        /** @brief Checks whether the panel is shown in either slot of a split area. */
+        [[nodiscard]] bool IsActiveInSplit(const std::string_view panelId, const WorkspaceSplitDock &area) {
+            return area.mode == WorkspaceDockMode::Split && (panelId == area.first || panelId == area.second);
         }
 
         [[nodiscard]] bool IsActiveInBottomSplit(const std::string_view panelId, const EditorWorkspaceViewModel &viewModel) {
-            return viewModel.bottomDockMode == BottomDockMode::Split &&
-                   (panelId == viewModel.activeBottomLeftPanelId || panelId == viewModel.activeBottomRightPanelId);
+            return IsActiveInSplit(panelId, viewModel.DockLayout().bottom);
         }
 
         [[nodiscard]] bool IsActiveInSideSplit(const std::string_view panelId, const EditorWorkspaceViewModel &viewModel) {
-            return (viewModel.leftDockMode == SideDockMode::Split &&
-                    (panelId == viewModel.activeLeftTopPanelId || panelId == viewModel.activeLeftBottomPanelId)) ||
-                   (viewModel.rightDockMode == SideDockMode::Split &&
-                    (panelId == viewModel.activeRightTopPanelId || panelId == viewModel.activeRightBottomPanelId));
+            const auto &dock = viewModel.DockLayout();
+            return IsActiveInSplit(panelId, dock.left) || IsActiveInSplit(panelId, dock.right);
         }
 
         [[nodiscard]] int ActivityBarAreaIndex(const WorkspaceDockArea area) {
@@ -134,7 +146,7 @@ namespace Horo::Editor {
                     outCommand.command = EditorWorkspaceViewCommand::ChangeActivePanel;
                     outCommand.targetIndex = static_cast<int>(target.area);
                     outCommand.stringPayload = panelId;
-                    if (const std::optional<ActivityBarSlot> currentSlot = viewModel.activityBarLayout.FindSlot(panelId);
+                    if (const std::optional<ActivityBarSlot> currentSlot = viewModel.DockLayout().activityBarLayout.FindSlot(panelId);
                         !target.preserveActivitySlotWithinArea || !currentSlot.has_value() ||
                         !SlotBelongsToArea(*currentSlot, target.area)) {
                         outCommand.activityBarSlot = target.appendSlot;
@@ -218,17 +230,18 @@ namespace Horo::Editor {
                 return;
             }
 
+            const auto &dock = viewModel.DockLayout();
             const float retainedBottomH =
-                (std::min)((std::max)(0.0F, viewModel.bottomPanelHeight), (std::max)(0.0F, geo.activityBarH - kMinimumMainH));
+                (std::min)((std::max)(0.0F, dock.bottomPanelHeight), (std::max)(0.0F, geo.activityBarH - kMinimumMainH));
             const float retainedMainH = (std::max)(0.0F, geo.activityBarH - retainedBottomH);
             const float retainedLeftW =
-                (std::min)((std::max)(0.0F, viewModel.leftPanelWidth), (std::max)(0.0F, geo.availableDockW - kMinimumDocumentW));
-            const float retainedRightW = (std::min)((std::max)(0.0F, viewModel.rightPanelWidth),
+                (std::min)((std::max)(0.0F, dock.leftPanelWidth), (std::max)(0.0F, geo.availableDockW - kMinimumDocumentW));
+            const float retainedRightW = (std::min)((std::max)(0.0F, dock.rightPanelWidth),
                                                     (std::max)(0.0F, geo.availableDockW - retainedLeftW - kMinimumDocumentW));
             const float retainedDocumentW = (std::max)(0.0F, geo.availableDockW - retainedLeftW - retainedRightW);
 
-            const auto appendIndex = [&viewModel](const ActivityBarRail rail, const std::size_t groupIndex) {
-                return viewModel.activityBarLayout.Groups(rail)[groupIndex].items.size();
+            const auto appendIndex = [&dock](const ActivityBarRail rail, const std::size_t groupIndex) {
+                return dock.activityBarLayout.Groups(rail)[groupIndex].items.size();
             };
             const float retainedBottomHalfW = geo.availableDockW * 0.5F;
             const float retainedMainHalfH = retainedMainH * 0.5F;
@@ -305,7 +318,7 @@ namespace Horo::Editor {
                 outCommand.targetIndex = 0;
                 outCommand.floatPayload =
                     std::max(100.0f, std::min(geo.display.x - geo.leftActivityW - geo.rightActivityW - geo.inspectorW - 100.0f,
-                                              viewModel.leftPanelWidth + splitter.delta));
+                                              viewModel.DockLayout().leftPanelWidth + splitter.delta));
                 outCommand.layoutPayload =
                     WorkspaceLayoutSize{.leftWidth = *outCommand.floatPayload,
                                         .leftHeight = geo.mainH,
@@ -321,7 +334,7 @@ namespace Horo::Editor {
                 outCommand.targetIndex = 1;
                 outCommand.floatPayload =
                     std::max(100.0f, std::min(geo.display.x - geo.leftActivityW - geo.rightActivityW - geo.hierarchyW - 100.0f,
-                                              viewModel.rightPanelWidth - splitter.delta));
+                                              viewModel.DockLayout().rightPanelWidth - splitter.delta));
                 outCommand.layoutPayload = WorkspaceLayoutSize{.leftWidth = geo.hierarchyW,
                                                                .leftHeight = geo.mainH,
                                                                .rightWidth = *outCommand.floatPayload,
@@ -335,7 +348,7 @@ namespace Horo::Editor {
                 outCommand.command = EditorWorkspaceViewCommand::ResizePanel;
                 outCommand.targetIndex = 2;
                 outCommand.floatPayload =
-                    std::max(100.0f, std::min(geo.activityBarH - 100.0f, viewModel.bottomPanelHeight - splitter.delta));
+                    std::max(100.0f, std::min(geo.activityBarH - 100.0f, viewModel.DockLayout().bottomPanelHeight - splitter.delta));
                 const float newMainH = geo.activityBarH - *outCommand.floatPayload;
                 outCommand.layoutPayload = WorkspaceLayoutSize{.leftWidth = geo.hierarchyW,
                                                                .leftHeight = newMainH,
@@ -358,7 +371,8 @@ namespace Horo::Editor {
                                              IEditorGuiRenderer *renderer)
         : m_extensions(context, activityHost, renderer), m_extensionRecovery(context, activityHost ? &activityHost->Registry() : nullptr),
           m_context(context), m_uiCanvasView(context), m_panelRegistry(panelRegistry), m_logoTexture(logoTexture),
-          m_inputRouter(inputRouter), m_workspaceInputContext(workspaceInputContext) {}
+          m_inputRouter(inputRouter), m_workspaceInputContext(workspaceInputContext),
+          m_sourceSession(std::make_unique<SourceEditorSession>()) {}
 
     bool EditorWorkspaceView::EnsurePanelDragCapture() {
         if (m_panelDragCapture.IsActive()) {
@@ -406,13 +420,14 @@ namespace Horo::Editor {
                                                                                                  const ImVec2 &display,
                                                                                                  const float activityBarH,
                                                                                                  const float curY) const {
-        const bool bottomDockActive = m_extensions.HasDrawer(Extensions::EditorActivitySide::Bottom) ||
-                                      (viewModel.bottomDockMode == BottomDockMode::Full
-                                           ? !viewModel.activeBottomPanelId.empty()
-                                           : !viewModel.activeBottomLeftPanelId.empty() || !viewModel.activeBottomRightPanelId.empty());
+        const auto &dock = viewModel.DockLayout();
+        const auto hasPanel = [](const WorkspaceSplitDock &area) {
+            return area.mode == WorkspaceDockMode::Full ? !area.full.empty() : !area.first.empty() || !area.second.empty();
+        };
+        const bool bottomDockActive = m_extensions.HasDrawer(Extensions::EditorActivitySide::Bottom) || hasPanel(dock.bottom);
         const float contentH =
             !bottomDockActive ? 0.0F
-                              : (std::max)(0.0F, (std::min)(viewModel.bottomPanelHeight, (std::max)(0.0F, activityBarH - kMinimumMainH)));
+                              : (std::max)(0.0F, (std::min)(dock.bottomPanelHeight, (std::max)(0.0F, activityBarH - kMinimumMainH)));
 
         // Main row height (Hierarchy, Viewport, Inspector)
         const float mainH = (std::max)(0.0F, activityBarH - contentH);
@@ -420,17 +435,13 @@ namespace Horo::Editor {
         constexpr float leftActivityW = kActivityBarW;
         constexpr float rightActivityW = kActivityBarW;
         const float availableDockW = (std::max)(0.0F, display.x - leftActivityW - rightActivityW);
-        const bool leftDockActive = viewModel.leftDockMode == SideDockMode::Full
-                                        ? !viewModel.activeLeftPanelId.empty()
-                                        : !viewModel.activeLeftTopPanelId.empty() || !viewModel.activeLeftBottomPanelId.empty();
-        const bool rightDockActive = viewModel.rightDockMode == SideDockMode::Full
-                                         ? !viewModel.activeRightPanelId.empty()
-                                         : !viewModel.activeRightTopPanelId.empty() || !viewModel.activeRightBottomPanelId.empty();
+        const bool leftDockActive = hasPanel(dock.left);
+        const bool rightDockActive = hasPanel(dock.right);
         float hierarchyW = (leftDockActive || m_extensions.HasDrawer(Extensions::EditorActivitySide::Left))
-                               ? (std::max)(0.0F, viewModel.leftPanelWidth)
+                               ? (std::max)(0.0F, dock.leftPanelWidth)
                                : 0.0F;
         float inspectorW = (rightDockActive || m_extensions.HasDrawer(Extensions::EditorActivitySide::Right))
-                               ? (std::max)(0.0F, viewModel.rightPanelWidth)
+                               ? (std::max)(0.0F, dock.rightPanelWidth)
                                : 0.0F;
 
         hierarchyW = (std::min)(hierarchyW, (std::max)(0.0F, availableDockW - kMinimumDocumentW));
@@ -468,7 +479,7 @@ namespace Horo::Editor {
         const ImVec2 display{contentRegion.width, contentRegion.height};
 
         const float menuH = UsesNativeEditorMenuBar() ? 0.0F : Ui::ScaledLayoutValue(kMenuBarH);
-        const float toolbarH = Ui::ScaledLayoutValue(kWorkspaceToolbarH);
+        const float toolbarH = Ui::ScaledLayoutValue(kWorkspaceToolbarHeight);
         const float recoveryH = viewModel.recoveryAvailable ? kRecoveryBarH : 0.0F;
         const bool pairedRecovery = viewModel.prefabApplyRecovery || viewModel.prefabApplyRecoveryNotice != PrefabApplyRecoveryNotice::None;
         const float pairedRecoveryH = pairedRecovery ? kRecoveryBarH : 0.0F;
@@ -568,93 +579,6 @@ namespace Horo::Editor {
             }
         }
 
-        /** @brief Presents cached project identity without overlapping the transport controls. */
-        void DrawProjectIdentity(const EditorWorkspaceViewModel &viewModel, const EditorGuiContext &context) {
-            if (viewModel.projectName.empty())
-                return;
-            const float gap = Ui::ScaledLayoutValue(8);
-            const float iconSize = Ui::ScaledLayoutValue(20);
-            const float available = ImGui::GetWindowWidth() - ImGui::GetCursorPosX() - Ui::ScaledLayoutValue(140);
-            const float width = std::min(ImGui::GetWindowWidth() * 0.25F, available);
-            if (width < iconSize + gap)
-                return;
-            ImGui::SetCursorPosY(0);
-            const ImVec2 start = ImGui::GetCursorScreenPos();
-            const float height = ImGui::GetWindowHeight();
-            ImGui::Dummy({width, height});
-            auto *drawList = ImGui::GetWindowDrawList();
-            Ui::DrawEditorIcon(drawList, Ui::UiIcon::Folder, {start.x, start.y + (height - iconSize) * 0.5F}, {iconSize, iconSize},
-                               Theme::U32(Theme::Accent()));
-            const float y = start.y + (height - ImGui::GetTextLineHeight()) * 0.5F;
-            ImGui::RenderTextEllipsis(drawList, {start.x + iconSize + gap, y}, {start.x + width, y + ImGui::GetTextLineHeight()},
-                                      start.x + width, start.x + width, viewModel.projectName.c_str(), nullptr, nullptr);
-            if (ImGui::IsItemHovered())
-                Ui::ShowTooltip(viewModel.projectName.c_str(), &context.theme.fonts);
-            ImGui::SameLine(0, gap);
-        }
-
-        /** @brief Draws stable transport slots from the canonical play lifecycle without selecting a runtime backend. */
-        void DrawPlayControls(const float availableRight, const EditorWorkspaceViewModel &viewModel,
-                              EditorWorkspaceViewCommandData &outCommand, const EditorGuiContext &context) {
-            const bool idle = viewModel.playState == EditorPlayState::Idle || viewModel.playState == EditorPlayState::Failed;
-            const bool paused = viewModel.playState == EditorPlayState::Paused;
-            const bool playing = viewModel.playState == EditorPlayState::Playing;
-            const bool interactive = !viewModel.projectRoot.empty() && (idle || paused || playing);
-            const float gap = Ui::ScaledLayoutValue(4);
-            const float controlSize = Ui::ScaledLayoutValue(32);
-            const float transportWidth = controlSize * 3 + gap * 2;
-            const auto label = context.localization.Get("editor", "workspace.play_topology.button");
-            const auto metrics = DesignSystem::MetricsFor(Theme::GetActiveTokens(), Ui::ComponentSize::Small);
-            float profileWidth{};
-            {
-                Theme::ScopedTextStyle text(context.theme.fonts.sans, metrics.fontSize, Theme::FontPx::Sans);
-                profileWidth = ImGui::CalcTextSize(label.c_str()).x + metrics.paddingX * 2;
-            }
-            const float firstAvailable = ImGui::GetCursorPosX() + gap;
-            const float centeredX = (ImGui::GetWindowWidth() - transportWidth) * 0.5F;
-            if (availableRight - firstAvailable < transportWidth)
-                return;
-            const float x = std::clamp(centeredX, firstAvailable, availableRight - transportWidth);
-            const float profileX = availableRight - profileWidth;
-            const float controlY = (ImGui::GetWindowHeight() - controlSize) * 0.5F;
-            ImGui::SetCursorPos({x, controlY});
-            const auto action = [&](const char *id, const Ui::IconButtonGlyph icon, const char *tooltipKey, const bool enabled,
-                                    const bool selected, const EditorWorkspaceViewCommand command) {
-                ImGui::SetCursorPosY(controlY);
-                const auto &tooltip = context.localization.Get("editor", tooltipKey);
-                if (Ui::IconButton({.id = id,
-                                    .glyph = icon,
-                                    .size = {32, 32},
-                                    .tooltip = tooltip.c_str(),
-                                    .enabled = enabled,
-                                    .componentSize = Ui::ComponentSize::Small,
-                                    .borderless = true,
-                                    .selected = selected}))
-                    outCommand.command = command;
-            };
-            action("workspace_play_toggle", idle ? Ui::IconButtonGlyph::Play : Ui::IconButtonGlyph::Stop,
-                   idle ? "web_workspace.toolbar.play" : "workspace.play.stop", interactive, !idle,
-                   idle ? EditorWorkspaceViewCommand::StartPlay : EditorWorkspaceViewCommand::StopPlay);
-            ImGui::SameLine(0, gap);
-            action("workspace_play_pause", paused ? Ui::IconButtonGlyph::Play : Ui::IconButtonGlyph::Pause,
-                   paused ? "workspace.play.resume" : "workspace.play.pause", interactive && (playing || paused), paused,
-                   paused ? EditorWorkspaceViewCommand::ResumePlay : EditorWorkspaceViewCommand::PausePlay);
-            ImGui::SameLine(0, gap);
-            action("workspace_play_step", Ui::IconButtonGlyph::Step, "workspace.play.step", interactive && paused, false,
-                   EditorWorkspaceViewCommand::StepPlay);
-            if (profileX >= x + transportWidth + gap * 3) {
-                ImGui::SetCursorPos({profileX, (ImGui::GetWindowHeight() - Ui::ScaledLayoutValue(28)) * 0.5F});
-                const auto stableLabel = label + "###workspace_play_profiles";
-                if (Ui::Button({.label = stableLabel.c_str(),
-                                .size = {0, 28},
-                                .variant = Ui::ButtonVariant::Secondary,
-                                .enabled = idle,
-                                .font = context.theme.fonts.sans,
-                                .componentSize = Ui::ComponentSize::Small}))
-                    outCommand.command = EditorWorkspaceViewCommand::OpenPlayTopologyProfiles;
-            }
-        }
-
         /** @brief Draws the fallback menu model while preserving each dropdown's balanced begin/end lifetime. */
         void DrawFallbackMenus(const EditorWorkspaceViewModel &viewModel, EditorWorkspaceViewCommandData &outCommand,
                                const EditorGuiContext &context) {
@@ -720,27 +644,29 @@ namespace Horo::Editor {
     /** @copydoc EditorWorkspaceView::DrawWorkspaceToolbar */
     void EditorWorkspaceView::DrawWorkspaceToolbar(const ImVec2 &position, const ImVec2 &size, const EditorWorkspaceViewModel &viewModel,
                                                    EditorWorkspaceViewCommandData &outCommand) const {
-        const float padding = Ui::ScaledLayoutValue(12);
-        ImGui::SetNextWindowPos(position);
-        ImGui::SetNextWindowSize(size);
-        ImGui::SetNextWindowContentSize({std::max(0.0F, size.x - padding * 2.0F), size.y});
-        ImGui::PushStyleColor(ImGuiCol_WindowBg, Theme::Bg0());
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0F);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0F);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {padding, 0.0F});
-        ImGui::Begin("##WorkspaceToolbar", nullptr,
-                     ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar |
-                         ImGuiWindowFlags_NoSavedSettings);
-        {
-            const Theme::ScopedTextStyle text(m_context.theme.fonts.sans, Theme::TextPx::Label(), Theme::FontPx::Sans);
-            DrawProjectIdentity(viewModel, m_context);
-            DrawPlayControls(size.x - padding, viewModel, outCommand, m_context);
+        const WorkspaceToolbarFrame frame{viewModel.projectName, viewModel.playState, !viewModel.projectRoot.empty()};
+        switch (DrawWorkspaceProjectToolbar(position, size, frame, m_context.localization, m_context.theme.fonts)) {
+            case WorkspaceToolbarAction::None:
+                break;
+            case WorkspaceToolbarAction::Start:
+                outCommand.command = EditorWorkspaceViewCommand::StartPlay;
+                break;
+            case WorkspaceToolbarAction::Stop:
+                outCommand.command = EditorWorkspaceViewCommand::StopPlay;
+                break;
+            case WorkspaceToolbarAction::Pause:
+                outCommand.command = EditorWorkspaceViewCommand::PausePlay;
+                break;
+            case WorkspaceToolbarAction::Resume:
+                outCommand.command = EditorWorkspaceViewCommand::ResumePlay;
+                break;
+            case WorkspaceToolbarAction::Step:
+                outCommand.command = EditorWorkspaceViewCommand::StepPlay;
+                break;
+            case WorkspaceToolbarAction::OpenProfiles:
+                outCommand.command = EditorWorkspaceViewCommand::OpenPlayTopologyProfiles;
+                break;
         }
-        ImGui::GetWindowDrawList()->AddLine({position.x, position.y + size.y - 1.0F}, {position.x + size.x, position.y + size.y - 1.0F},
-                                            Theme::U32(Theme::Border()));
-        ImGui::End();
-        ImGui::PopStyleVar(3);
-        ImGui::PopStyleColor();
     }
 
     /** @copydoc EditorWorkspaceView::DrawRecoveryBar */
@@ -921,7 +847,7 @@ namespace Horo::Editor {
             constexpr float edgeFraction = 0.22F;
             const float edgeW = size.x * edgeFraction;
             const float edgeH = size.y * edgeFraction;
-            using enum WorkspacePanelHost::DropKind;
+            using enum WorkspacePanelDropKind;
             if (area != WorkspaceDockArea::Document) {
                 DrawWorkspaceDropTarget(targetNodeId, "##DropLeft", pos, ImVec2(edgeW, size.y), SplitLeft, outCommand);
                 DrawWorkspaceDropTarget(targetNodeId, "##DropRight", ImVec2(pos.x + size.x - edgeW, pos.y), ImVec2(edgeW, size.y),
@@ -995,7 +921,7 @@ namespace Horo::Editor {
     }
 
     void EditorWorkspaceView::DrawDocumentTabs(const EditorWorkspaceViewModel &viewModel, EditorWorkspaceViewCommandData &outCommand) {
-        const TabStackNode *stack = viewModel.workspacePanelHost.Layout().FindTabStack("workspace.document");
+        const TabStackNode *stack = viewModel.Layout().FindTabStack("workspace.document");
         if (stack == nullptr)
             return;
 
@@ -1007,12 +933,71 @@ namespace Horo::Editor {
         ImGui::SetCursorPos({tokens.spacing.sidebarPaddingX, 0.0F});
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0F, 0.0F));
         for (const std::string &panelId : stack->tabs)
-            DrawDocumentTab(panelId, outCommand, !viewModel.workspacePanelHost.ActiveDocument().has_value() && stack->activeTab == panelId);
+            DrawDocumentTab(panelId, outCommand, !viewModel.ActiveDocument().has_value() && stack->activeTab == panelId);
         DrawWorkspaceDocumentTabs(viewModel, outCommand);
         ImGui::PopStyleVar();
         ImGui::EndChild();
         ImGui::PopStyleColor();
         ImGui::PopStyleVar();
+    }
+
+    /** @copydoc EditorWorkspaceView::DrawWorkspaceDocumentTabs */
+    void EditorWorkspaceView::DrawWorkspaceDocumentTabs(const EditorWorkspaceViewModel &viewModel,
+                                                        EditorWorkspaceViewCommandData &outCommand) {
+        const auto tabs = viewModel.DocumentTabs();
+        const auto active = viewModel.ActiveDocument();
+        for (std::size_t index = 0; index < tabs.size(); ++index) {
+            const auto &tab = tabs[index];
+            const auto instance = tab.identity.instance;
+            const std::string id = std::to_string(instance.Value());
+            ImGui::PushID(id.c_str());
+            const std::string &path = tab.identity.key.source.Value();
+            const auto separator = path.rfind('/');
+            const std::string title = path.substr(separator == std::string::npos ? 0 : separator + 1) + (tab.dirty ? " *" : "");
+            if (const auto action = Ui::DocumentTabButton("document", title.c_str(),
+                                                          m_context.localization.Get("editor", "workspace.documents.close").c_str(),
+                                                          active == instance, m_context.theme.fonts);
+                action != Ui::DocumentTabAction::None) {
+                outCommand.command = action == Ui::DocumentTabAction::Close ? EditorWorkspaceViewCommand::CloseWorkspaceDocument
+                                                                            : EditorWorkspaceViewCommand::FocusWorkspaceDocument;
+                outCommand.documentInstance = instance;
+            }
+            if (ImGui::IsItemHovered())
+                Ui::ShowTooltip(path.c_str(), &m_context.theme.fonts);
+            if (active == instance && active != m_lastPresentedDocument)
+                ImGui::SetScrollHereX(0.5F);
+            ImGui::SameLine();
+            ImGui::PopID();
+        }
+        m_lastPresentedDocument = active;
+    }
+
+    /** @copydoc EditorWorkspaceView::DrawDockContent */
+    void EditorWorkspaceView::DrawDockContent(const WorkspaceDockArea area, const std::shared_ptr<IWorkspacePanel> &panel,
+                                              const EditorWorkspaceViewModel &viewModel, EditorWorkspaceViewCommandData &outCommand) const {
+        const auto prefab = FindActivePrefabDocument(viewModel);
+        if (area != WorkspaceDockArea::Document && prefab.document && panel &&
+            (panel->GetId() == "horo.hierarchy" || panel->GetId() == "horo.inspector")) {
+            Ui::WrappedText(ImGui::GetContentRegionAvail().x,
+                            m_context.localization.Get("editor", "workspace.prefab_document.source_controls"), Theme::Muted(),
+                            m_context.theme.fonts);
+            return;
+        }
+        if (area == WorkspaceDockArea::Document && DrawTerrainDocument(viewModel, outCommand))
+            return;
+        if (area == WorkspaceDockArea::Document &&
+            (DrawUiCanvasDocument(FindActiveUiCanvasDocument(viewModel), outCommand) || DrawPrefabDocument(prefab, viewModel, outCommand) ||
+             DrawFocusedSourceDocument(viewModel, outCommand) || DrawNavigationDocument(FindActiveNavigationDocument(viewModel)) ||
+             DrawPCGDocument(viewModel, outCommand) || DrawSequenceDocument(FindActiveSequenceDocument(viewModel), outCommand) ||
+             DrawBlackboardDocument(FindActiveBlackboardDocument(viewModel), viewModel.assetRegistryRevision, outCommand) ||
+             DrawEnvironmentQueryDocument(viewModel, outCommand) || DrawDecisionGraphDocument(viewModel, outCommand))) {
+            if (panel)
+                panel->OnPresentationHidden(outCommand);
+            return;
+        }
+        if (panel)
+            GuiLive::InvokeVirtual<&IWorkspacePanel::DrawPanel>(m_context.theme.liveReload, *panel, ImGui::GetWindowPos(),
+                                                                ImGui::GetWindowSize(), viewModel, outCommand, m_context);
     }
 
     void EditorWorkspaceView::DrawMiddleAndBottomDocks(const WorkspaceLayoutGeometry &geo, const EditorWorkspaceViewModel &viewModel,
@@ -1024,37 +1009,37 @@ namespace Horo::Editor {
         if (geo.hierarchyW > 0.0F) {
             if (m_extensions.HasDrawer(Extensions::EditorActivitySide::Left)) {
                 m_extensions.DrawDrawer(Extensions::EditorActivitySide::Left, {curX, geo.curY}, {geo.hierarchyW, geo.mainH});
-            } else if (viewModel.leftDockMode == SideDockMode::Full) {
+            } else if (viewModel.DockLayout().left.mode == WorkspaceDockMode::Full) {
                 DrawDockArea(WorkspaceDockArea::Left, "##DockLeft", ImVec2(curX, geo.curY), ImVec2(geo.hierarchyW, geo.mainH),
-                             viewModel.activeLeftPanelId, viewModel, outCommand);
+                             viewModel.DockLayout().left.full, viewModel, outCommand);
             } else {
                 const float halfHeight = geo.mainH * 0.5F;
                 DrawDockArea(WorkspaceDockArea::Left, "##DockLeftTop", ImVec2(curX, geo.curY), ImVec2(geo.hierarchyW, halfHeight),
-                             viewModel.activeLeftTopPanelId, viewModel, outCommand);
+                             viewModel.DockLayout().left.first, viewModel, outCommand);
                 DrawDockArea(WorkspaceDockArea::Left, "##DockLeftBottom", ImVec2(curX, geo.curY + halfHeight),
-                             ImVec2(geo.hierarchyW, geo.mainH - halfHeight), viewModel.activeLeftBottomPanelId, viewModel, outCommand);
+                             ImVec2(geo.hierarchyW, geo.mainH - halfHeight), viewModel.DockLayout().left.second, viewModel, outCommand);
             }
             curX += geo.hierarchyW;
         }
 
         // Document Dock
         DrawDockArea(WorkspaceDockArea::Document, "##DockDocument", ImVec2(curX, geo.curY), ImVec2(geo.centerW, geo.mainH),
-                     viewModel.activeDocumentPanelId, viewModel, outCommand);
+                     viewModel.DockLayout().activeDocumentPanelId, viewModel, outCommand);
         curX += geo.centerW;
 
         // Right Dock
         if (geo.inspectorW > 0.0F) {
             if (m_extensions.HasDrawer(Extensions::EditorActivitySide::Right)) {
                 m_extensions.DrawDrawer(Extensions::EditorActivitySide::Right, {curX, geo.curY}, {geo.inspectorW, geo.mainH});
-            } else if (viewModel.rightDockMode == SideDockMode::Full) {
+            } else if (viewModel.DockLayout().right.mode == WorkspaceDockMode::Full) {
                 DrawDockArea(WorkspaceDockArea::Right, "##DockRight", ImVec2(curX, geo.curY), ImVec2(geo.inspectorW, geo.mainH),
-                             viewModel.activeRightPanelId, viewModel, outCommand);
+                             viewModel.DockLayout().right.full, viewModel, outCommand);
             } else {
                 const float halfHeight = geo.mainH * 0.5F;
                 DrawDockArea(WorkspaceDockArea::Right, "##DockRightTop", ImVec2(curX, geo.curY), ImVec2(geo.inspectorW, halfHeight),
-                             viewModel.activeRightTopPanelId, viewModel, outCommand);
+                             viewModel.DockLayout().right.first, viewModel, outCommand);
                 DrawDockArea(WorkspaceDockArea::Right, "##DockRightBottom", ImVec2(curX, geo.curY + halfHeight),
-                             ImVec2(geo.inspectorW, geo.mainH - halfHeight), viewModel.activeRightBottomPanelId, viewModel, outCommand);
+                             ImVec2(geo.inspectorW, geo.mainH - halfHeight), viewModel.DockLayout().right.second, viewModel, outCommand);
             }
         }
 
@@ -1069,18 +1054,18 @@ namespace Horo::Editor {
             const ImVec2 bottomPos(geo.leftActivityW, geo.curY + geo.mainH);
             if (m_extensions.HasDrawer(Extensions::EditorActivitySide::Bottom)) {
                 m_extensions.DrawDrawer(Extensions::EditorActivitySide::Bottom, bottomPos, {geo.bottomDockW, geo.contentH});
-            } else if (viewModel.bottomDockMode == BottomDockMode::Full) {
+            } else if (viewModel.DockLayout().bottom.mode == WorkspaceDockMode::Full) {
                 DrawDockArea(WorkspaceDockArea::Bottom, "##DockBottom", bottomPos, ImVec2(geo.bottomDockW, geo.contentH),
-                             viewModel.activeBottomPanelId, viewModel, outCommand);
+                             viewModel.DockLayout().bottom.full, viewModel, outCommand);
             } else {
                 const float halfWidth = geo.bottomDockW * 0.5F;
-                if (!viewModel.activeBottomLeftPanelId.empty()) {
+                if (!viewModel.DockLayout().bottom.first.empty()) {
                     DrawDockArea(WorkspaceDockArea::Bottom, "##DockBottomLeft", bottomPos, ImVec2(halfWidth, geo.contentH),
-                                 viewModel.activeBottomLeftPanelId, viewModel, outCommand);
+                                 viewModel.DockLayout().bottom.first, viewModel, outCommand);
                 }
-                if (!viewModel.activeBottomRightPanelId.empty()) {
+                if (!viewModel.DockLayout().bottom.second.empty()) {
                     DrawDockArea(WorkspaceDockArea::Bottom, "##DockBottomRight", ImVec2(bottomPos.x + halfWidth, bottomPos.y),
-                                 ImVec2(geo.bottomDockW - halfWidth, geo.contentH), viewModel.activeBottomRightPanelId, viewModel,
+                                 ImVec2(geo.bottomDockW - halfWidth, geo.contentH), viewModel.DockLayout().bottom.second, viewModel,
                                  outCommand);
                 }
             }
@@ -1088,7 +1073,7 @@ namespace Horo::Editor {
     }
 
     void EditorWorkspaceView::DrawWorkspaceDropTarget(const char *targetNodeId, const char *id, const ImVec2 &position, const ImVec2 &size,
-                                                      const WorkspacePanelHost::DropKind kind,
+                                                      const WorkspacePanelDropKind kind,
                                                       EditorWorkspaceViewCommandData &outCommand) const {
         ImGui::SetCursorScreenPos(position);
         ImGui::PushID(id);
@@ -1199,7 +1184,7 @@ namespace Horo::Editor {
         const auto geometry = MakeActivityBarGeometry(pos, size);
         const ImVec2 contentMin = ImGui::GetWindowContentRegionMin();
         const auto &groups =
-            viewModel.activityBarLayout.Groups(options.area == WorkspaceDockArea::Right ? ActivityBarRail::Right : ActivityBarRail::Left);
+            viewModel.DockLayout().activityBarLayout.Groups(options.area == WorkspaceDockArea::Right ? ActivityBarRail::Right : ActivityBarRail::Left);
         const auto *dragPayload = ImGui::GetDragDropPayload();
         const bool draggingActivityItem = dragPayload && dragPayload->IsDataType("HORO_ACTIVITY_BAR_PANEL");
         const bool draggingExtensionItem = dragPayload && dragPayload->IsDataType("HORO_EXTENSION_ACTIVITY");
@@ -1276,7 +1261,7 @@ namespace Horo::Editor {
                                                 const EditorWorkspaceViewModel &viewModel, EditorWorkspaceViewCommandData &outCommand,
                                                 const ActivityBarOptions options, const std::shared_ptr<IWorkspacePanel> &panel) {
         WorkspaceDockArea panelArea = panel->GetDefaultDockArea();
-        if (const auto placement = viewModel.panelDockAreas.find(panelId); placement != viewModel.panelDockAreas.end()) {
+        if (const auto placement = viewModel.DockLayout().panelDockAreas.find(panelId); placement != viewModel.DockLayout().panelDockAreas.end()) {
             panelArea = placement->second;
         }
 

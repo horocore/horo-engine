@@ -2,49 +2,14 @@
 from __future__ import annotations
 
 from pathlib import Path
-import json
-import os
 import re
-import stat
 import struct
-import urllib.error
-import urllib.parse
-import urllib.request
-import zipfile
 
+from actions_artifact import DIGEST, REPOSITORY, api_document, extract_single_payload
 import dependency_package as package
 
-REPOSITORY = "horocore/horo-engine"
 PAYLOAD = "metal-tests.tar.gz"
 MAX_ARCHIVE_BYTES = 1024 ** 3
-MAX_METADATA_BYTES = 8 * 1024 ** 2
-DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
-
-
-class NoRedirect(urllib.request.HTTPRedirectHandler):
-    """Keep the GitHub bearer token on the GitHub API origin only."""
-
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
-
-
-def api_request(path: str):
-    if not path.startswith(f"repos/{REPOSITORY}/actions/"):
-        raise ValueError("Unexpected Actions API path")
-    token = os.environ["GITHUB_TOKEN"]
-    request = urllib.request.Request("https://api.github.com/" + path,
-                                     headers={"Authorization": "Bearer " + token,
-                                              "Accept": "application/vnd.github+json",
-                                              "X-GitHub-Api-Version": "2022-11-28"})
-    return urllib.request.build_opener(NoRedirect()).open(request, timeout=30)
-
-
-def api_document(path: str) -> dict:
-    with api_request(path) as response:
-        data = response.read(MAX_METADATA_BYTES + 1)
-    if len(data) > MAX_METADATA_BYTES:
-        raise ValueError("Actions metadata exceeds its bound")
-    return json.loads(data, object_pairs_hook=package.unique_object)
 
 
 def producer_identity(consumer: dict, attempt: str) -> dict:
@@ -99,57 +64,13 @@ def validate_producer_record(producer: dict, identity: dict, created_at: str) ->
         raise ValueError("The artifact is outside the admitted producer execution")
 
 
-def signed_storage_response(location: str):
-    """Open only an admitted HTTPS storage origin without API authorization."""
-    parsed = urllib.parse.urlsplit(location)
-    hostname = parsed.hostname or ""
-    if (parsed.scheme != "https" or parsed.username or parsed.password
-            or not hostname.endswith((".blob.core.windows.net", ".actions.githubusercontent.com"))):
-        raise ValueError("Unexpected artifact storage origin")
-    return urllib.request.build_opener(NoRedirect()).open(location, timeout=120)
-
-
-def download_artifact(artifact_id: str, destination: Path, expected_size: int, expected_digest: str) -> None:
-    """Follow one signed storage redirect without forwarding API credentials."""
-    try:
-        response = api_request(f"repos/{REPOSITORY}/actions/artifacts/{artifact_id}/zip")
-    except urllib.error.HTTPError as error:
-        if error.code != 302:
-            raise
-        response = signed_storage_response(error.headers["Location"])
-    with response, destination.open("xb") as output:
-        total = 0
-        while chunk := response.read(1024 * 1024):
-            total += len(chunk)
-            if total > expected_size or total > MAX_ARCHIVE_BYTES:
-                raise ValueError("The downloaded artifact exceeds its server size")
-            output.write(chunk)
-    if total != expected_size or package.digest_file(destination) != expected_digest.removeprefix("sha256:"):
-        raise ValueError("The artifact digest differs from GitHub's immutable record")
-
-
 def unwrap_artifact(archive: Path, output: Path, payload_digest: str) -> None:
     """Admit the single expected payload from the upload action's ZIP envelope."""
     if not re.fullmatch(r"[0-9a-f]{64}", payload_digest):
         raise ValueError("Missing producer payload digest")
-    with zipfile.ZipFile(archive) as zipped:
-        members = zipped.infolist()
-        if len(members) != 1 or members[0].filename != PAYLOAD:
-            raise ValueError("The artifact must contain exactly one declared test bundle")
-        member = members[0]
-        mode = member.external_attr >> 16
-        if stat.S_ISLNK(mode) or not 0 < member.file_size <= MAX_ARCHIVE_BYTES:
-            raise ValueError("The artifact payload is a link or oversized")
-        with zipped.open(member) as source, output.open("xb") as destination:
-            remaining = member.file_size
-            while remaining:
-                chunk = source.read(min(remaining, 1024 * 1024))
-                if not chunk:
-                    raise ValueError("Truncated artifact payload")
-                destination.write(chunk)
-                remaining -= len(chunk)
-            if source.read(1):
-                raise ValueError("The artifact payload exceeds its declared size")
+    if output.name != PAYLOAD:
+        raise ValueError("Unexpected test bundle destination")
+    extract_single_payload(archive, output, max_bytes=MAX_ARCHIVE_BYTES)
     if package.digest_file(output) != payload_digest:
         raise ValueError("The test bundle differs from the producer output")
 

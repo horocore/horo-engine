@@ -5,7 +5,7 @@
 
 #include "FbxMeshImporter.h"
 
-#include "../../../AssetErrors.h"
+#include <AssetErrors.h>
 #include "../obj_mesh/ObjMeshPreviewProvider.h"
 #include "FbxMeshParser.h"
 #include "Horo/Assets/AssetRegistry.h"

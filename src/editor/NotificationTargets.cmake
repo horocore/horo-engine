@@ -1,0 +1,4 @@
+add_library(HoroEditorNotifications STATIC editor/NotificationService.cpp)
+add_library(HoroEngine::EditorNotifications ALIAS HoroEditorNotifications)
+target_compile_features(HoroEditorNotifications PUBLIC cxx_std_20)
+target_link_libraries(HoroEditorNotifications PUBLIC HoroEngine::EditorDataBus HoroEngine::HostErrors)

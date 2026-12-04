@@ -1,0 +1,2 @@
+Horo/Assets/AssetRegistryReadSnapshot.h
+Horo/Assets/AssetRegistrySnapshot.h

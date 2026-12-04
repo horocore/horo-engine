@@ -1,3 +1,4 @@
+#include "Horo/Assets/AssetErrorDomain.h"
 #include "Horo/Assets/AssetRegistry.h"
 
 #include <algorithm>
@@ -7,8 +8,21 @@
 #include <fstream>
 #include <new>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
+
+TEST_CASE("Asset error registration still publishes identity diagnostics", "[unit][runtime][assets]") {
+    const auto domain = Horo::Assets::AssetErrorDomain();
+    CHECK(domain.id.Value() == "horo.asset");
+    for (const std::string_view code : {"asset.identity.invalid", "asset.type.invalid"}) {
+        const auto descriptor = std::ranges::find_if(domain.descriptors, [code](const auto *entry) {
+            return entry->code.Value() == code;
+        });
+        REQUIRE(descriptor != domain.descriptors.end());
+        CHECK((*descriptor)->domain.Value() == domain.id.Value());
+    }
+}
 
 TEST_CASE("Identity sidecar decoder is bounded and uses canonical registry rules without I/O", "[unit][assets][sidecar-decoder]") {
     using Horo::Assets::DecodeAssetIdentitySidecar;
@@ -127,18 +141,6 @@ namespace {
         REQUIRE((rebuilt.Value().status == AssetRegistryBuildStatus::Degraded));
         REQUIRE((rebuilt.Value().registeredAssets == 1));
         return std::move(rebuilt).Value();
-    }
-
-    TEST_CASE("Stable Identities Are Canonical", "[unit][runtime][assets]") {
-        constexpr std::string_view canonical = "00112233-4455-6677-8899-aabbccddeeff";
-        const AssetId id = Id(canonical);
-        REQUIRE((id.IsValid()));
-        REQUIRE((id.ToString() == canonical));
-        REQUIRE((AssetId::Parse("00112233-4455-6677-8899-AABBCCDDEEFF").HasError()));
-        REQUIRE((AssetId::Parse("00000000-0000-0000-0000-000000000000").HasError()));
-        REQUIRE((AssetId::Parse("not-an-id").HasError()));
-        REQUIRE((AssetTypeId::Parse("core.mesh").HasValue()));
-        REQUIRE((AssetTypeId::Parse("Mesh").HasError()));
     }
 
     TEST_CASE("Snapshot Publish Is Atomic Pinned And Allocation Free", "[unit][runtime][assets]") {

@@ -1,0 +1,5 @@
+add_library(HoroNavigationBakeContracts INTERFACE)
+add_library(HoroEngine::NavigationBakeContracts ALIAS HoroNavigationBakeContracts)
+target_compile_features(HoroNavigationBakeContracts INTERFACE cxx_std_20)
+target_link_libraries(HoroNavigationBakeContracts INTERFACE
+    HoroEngine::AssetCookResultTypes HoroEngine::FoundationCore HoroEngine::NavigationApi)

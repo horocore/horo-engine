@@ -19,6 +19,7 @@
 #include "Horo/Physics/PhysicsStateSnapshot.h"
 #include "Horo/Physics/PhysicsTickPipeline.h"
 #include "Horo/Physics/PhysicsWorldSettings.h"
+#include "Horo/Physics/PhysicsWorldSimulationBinding.h"
 #include "Horo/Physics/SurfaceMaterial.h"
 
 #include <cstdint>
@@ -39,20 +40,6 @@ namespace Horo::Character::Detail {
 
 namespace Horo::Physics {
     class PhysicsSceneActivationParticipant;
-    class NormalizedCollisionSchema;
-
-    /** @brief Captured immutable project simulation authority retained for the
-     * complete world lifetime.
-     * @details A null schema with generation zero deliberately keeps simulation
-     * filters closed. A supplied schema requires a nonzero authoritative
-     * generation. Replacement creates a new detached world; neither the project
-     * document nor the installed tables are mutated in place.
-     */
-    struct PhysicsWorldSimulationBinding final {
-        std::shared_ptr<const NormalizedCollisionSchema> schema;
-        std::uint64_t generation{};
-        PhysicsSurfaceWorldBinding surfaces;
-    };
 
     /** @brief Owned authored collider projection; native compound path ordinals are
      * never authored identity. */

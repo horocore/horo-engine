@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Horo/AI/DecisionIdentity.h"
+#include "Horo/AI/DecisionIdentityValues.h"
 
 #include <span>
 

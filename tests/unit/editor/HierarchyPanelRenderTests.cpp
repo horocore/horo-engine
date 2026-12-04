@@ -1,11 +1,15 @@
 #include "Horo/Editor/EditorDataBus.h"
+#include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/EditorSettingsService.h"
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "Horo/Foundation/DataBus.h"
-#include "editor/screens/workspace/panels/hierarchy/HierarchyPanel.h"
+#include "editor/core/project_model/SceneObjectPresentation.h"
+#include "editor/screens/workspace/panels/hierarchy/HierarchyPanelView.h"
 
+#include <array>
 #include <catch2/catch_test_macros.hpp>
+#include <functional>
 #include <imgui.h>
 #include <string>
 #include <string_view>
@@ -28,6 +32,7 @@ namespace {
 TEST_CASE("Hierarchy Panel Render Tests", "[unit][editor]") {
     using namespace Horo;
     using namespace Horo::Editor;
+    using SceneSource::SceneObjectId;
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
@@ -49,8 +54,6 @@ TEST_CASE("Hierarchy Panel Render Tests", "[unit][editor]") {
                                    .localization = localization,
                                    .theme = theme,
                                    .settings = settings};
-    EditorWorkspaceViewModel viewModel;
-    viewModel.documentRevision = DocumentRevision{1};
     SceneObject root{.id = SceneObjectId{1}, .name = "Root"};
     root.editorState.locked = true;
     root.effectivelyLocked = true;
@@ -72,20 +75,31 @@ TEST_CASE("Hierarchy Panel Render Tests", "[unit][editor]") {
     spot.components.light = Runtime::LightComponent{.kind = Runtime::LightKind::Spot};
     SceneObject duplicateName{.id = SceneObjectId{8}, .parent = SceneObjectId{6}, .name = "Light"};
     duplicateName.components.light = Runtime::LightComponent{.kind = Runtime::LightKind::Point};
-    viewModel.objects = {root, mesh, directional, camera, audio, longChild, spot, duplicateName};
-    viewModel.primarySelection = SceneObjectId{3};
-    viewModel.selectedObjects = {SceneObjectId{2}, SceneObjectId{3}};
-    EditorWorkspaceViewCommandData command;
-    HierarchyPanel panel;
+    const std::array objects{root, mesh, directional, camera, audio, longChild, spot, duplicateName};
+    const std::array selection{SceneObjectId{2}, SceneObjectId{3}};
+    const std::shared_ptr<const PrefabHierarchyProjection> prefab;
+    const std::optional<PrefabHierarchyTarget> prefabSelection;
+    const HierarchyPanelFrame frame{.session = {.objects = objects,
+                                                .documentRevision = {1},
+                                                .primarySelection = selection[1],
+                                                .selectedObjects = selection,
+                                                .prefabHierarchy = prefab,
+                                                .prefabSelection = prefabSelection}};
+    HierarchyPanelView panel;
+    bool emitted = false;
+    const auto onIntent = [&emitted](HierarchyPanelIntent) {
+        emitted = true;
+    };
 
     ImGui::NewFrame();
     ImGui::SetNextWindowPos(ImVec2(0.0F, 0.0F));
     ImGui::SetNextWindowSize(ImVec2(280.0F, 420.0F));
     ImGui::Begin("HierarchyRenderTest", nullptr,
                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove);
-    panel.DrawPanel(ImGui::GetCursorScreenPos(), ImVec2(260.0F, 380.0F), viewModel, command, context);
+    panel.Draw(ImVec2(260.0F, 380.0F), frame, std::cref(onIntent), context);
     ImGui::End();
     ImGui::Render();
 
     ImGui::DestroyContext();
+    CHECK_FALSE(emitted);
 }

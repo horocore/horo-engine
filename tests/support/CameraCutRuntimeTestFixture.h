@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CameraCutTestSupport.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 
 #include <array>
 #include <memory>

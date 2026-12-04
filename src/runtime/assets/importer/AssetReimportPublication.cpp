@@ -1,6 +1,7 @@
 #include "AssetReimportPublication.h"
+#include "Horo/Assets/AssetRegistry.h"
 
-#include "../AssetErrors.h"
+#include <AssetErrors.h>
 
 #include <algorithm>
 #include <new>

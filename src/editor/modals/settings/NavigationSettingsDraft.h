@@ -1,8 +1,17 @@
 #pragma once
 #include "Horo/Editor/NavigationProjectSettingsSession.h"
-#include "SettingsModalInternal.h"
+
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
 
 namespace Horo::Editor {
+    struct EditorGuiContext;
+    struct SettingsState;
+
     /** @brief Transient controls; all committed authoring remains in the project session. */
     struct NavigationSettingsDraft final {
         int selectedDefinition{};

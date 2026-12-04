@@ -2,23 +2,25 @@
 /** @file PrefabCreation.h
  * @brief Bounded create-from-selection application transaction over canonical Scene and source owners.
  */
-#include "Horo/Assets/AssetSourcePublication.h"
+#include "Horo/Assets/AssetSourceIdentity.h"
+#include "Horo/Assets/AssetRegistrySnapshot.h"
 #include "Horo/Editor/SceneDocumentTransaction.h"
-#include "Horo/Gameplay/BehaviorRegistry.h"
+#include "Horo/Foundation/Platform.h"
 #include "Horo/Prefab/PrefabDocument.h"
+#include "editor/screens/workspace/prefab/assets/PrefabCreationIntent.h"
 
 #include <array>
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace Horo::Gameplay {
+    class BehaviorRegistry;
+}
 
 namespace Horo::Editor {
     class ProjectMutationCoordinator;
-
-    /** @brief Immutable gesture captured before opening the transient filename workflow. */
-    struct PrefabCreationIntent final {
-        SceneSource::SceneObjectId root;
-        std::uint64_t documentRevision{};
-        std::uint64_t replacementEpoch{};
-        std::filesystem::path destination;
-    };
 
     /** @brief One unsupported/crossing authored site; no opaque bytes are interpreted. */
     struct PrefabCreationBoundary final {

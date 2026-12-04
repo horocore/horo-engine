@@ -1,7 +1,8 @@
 #pragma once
 
-#include "editor/project_model/EditorViewportCamera.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "Horo/Foundation/Result.h"
+#include "editor/core/project_model/EditorViewportCamera.h"
+#include "editor/project_model/EditorTransformTool.h"
 
 #include <array>
 #include <cstdint>

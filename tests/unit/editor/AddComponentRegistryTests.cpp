@@ -1,4 +1,6 @@
-#include "editor/screens/workspace/panels/inspector/add_component/AddComponentMenu.h"
+#include "Horo/Gameplay/BehaviorComponent.h"
+#include "Horo/Gameplay/BehaviorDescriptor.h"
+#include "editor/screens/workspace/panels/inspector/add_component/AddComponentRegistry.h"
 
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>
@@ -50,9 +52,7 @@ TEST_CASE("Add Component definitions are inert unique metadata and validate expl
     invalid.category = AddComponentCategory::Count;
     CHECK(registry.RegisterStatic(invalid).HasError());
     CHECK(availabilityCalls == 0);
-    SceneObject object{.id = {1}, .name = "Object"};
-    PhysicsInspectorDraft physics;
-    const AddComponentContext context{object, physics, true, true};
+    const AddComponentContext context{};
     CHECK(registry.IsAvailable(*registry.Find(custom.id), context));
     CHECK(availabilityCalls == 1);
 }
@@ -90,29 +90,35 @@ TEST_CASE("Registry availability follows current components locks multiplicity a
     AddComponentRegistry registry;
     const std::array scripts{Behavior("game.tests.single", "Single"), Behavior("game.tests.multi", "Multi", true)};
     REQUIRE(registry.SynchronizeBehaviors("project", 1, scripts).HasValue());
-    SceneObject object{.id = {7}, .name = "Box"};
-    PhysicsInspectorDraft physics;
-    AddComponentContext context{object, physics, true, true};
+    const std::array behaviors{Gameplay::BehaviorComponent{{1}, scripts[0].typeId},
+                               Gameplay::BehaviorComponent{{2}, scripts[1].typeId}};
+    AddComponentContext context{.physicsEditable = true, .hasColliderCapacity = true,
+                                .hasConstraintCapacity = true, .hasProject = true};
     const auto available = [&](const char *id) {
         const auto *entry = registry.Find(id);
         REQUIRE(entry);
         return registry.IsAvailable(*entry, context);
     };
     CHECK(available("component.camera"));
-    object.components.camera.emplace();
+    context.hasCamera = true;
     CHECK_FALSE(available("component.camera"));
     CHECK_FALSE(available("physics.joint"));
     CHECK(available("physics.body"));
-    physics.body.emplace();
+    context.hasPhysicsBody = true;
     CHECK_FALSE(available("physics.body"));
     CHECK(available("physics.joint"));
-    object.components.behaviors.push_back({{1}, scripts[0].typeId});
-    object.components.behaviors.push_back({{2}, scripts[1].typeId});
+    context.hasConstraintCapacity = false;
+    CHECK_FALSE(available("physics.joint"));
+    context.hasColliderCapacity = false;
+    CHECK_FALSE(available("physics.box_collider"));
+    CHECK_FALSE(available("physics.trigger_collider"));
+    context.hasColliderCapacity = true;
+    context.behaviors = behaviors;
     CHECK_FALSE(available("behavior.game.tests.single"));
     CHECK(available("behavior.game.tests.multi"));
     context.physicsEditable = false;
     CHECK_FALSE(available("physics.box_collider"));
-    object.effectivelyLocked = true;
+    context.objectLocked = true;
     CHECK_FALSE(available("component.light"));
     CHECK_FALSE(available("behavior.game.tests.multi"));
     CHECK(available("workflow.create_script"));
@@ -120,29 +126,4 @@ TEST_CASE("Registry availability follows current components locks multiplicity a
     CHECK_FALSE(available("workflow.create_script"));
     context.canIssueCommand = false;
     CHECK_FALSE(available("component.audio_source"));
-}
-
-TEST_CASE("Registry actions retain canonical commands and detached Physics ownership", "[editor][component-registry]") {
-    SceneObject object{.id = {7}, .name = "Box"};
-    PhysicsInspectorSession physics;
-    physics.Begin(object, {}, 1);
-    EditorWorkspaceViewCommandData command;
-    ApplyAddComponentAction(ComponentType::Camera, object, "/project", physics, command);
-    CHECK(command.command == EditorWorkspaceViewCommand::AddComponentToObject);
-    CHECK(command.objectPayload == object.id);
-    CHECK(command.componentTypePayload == ComponentType::Camera);
-    CHECK_FALSE(object.components.camera.has_value());
-    command = {};
-    ApplyAddComponentAction(AddPhysicsComponent::TriggerCollider, object, "/project", physics, command);
-    CHECK(command.command == EditorWorkspaceViewCommand::None);
-    REQUIRE(physics.Draft().body.has_value());
-    REQUIRE(physics.Draft().colliders.size() == 1);
-    CHECK(physics.Draft().colliders.front().value.sensor);
-    CHECK(object.components.colliders.empty());
-    CHECK_FALSE(object.components.rigidBody.has_value());
-    CHECK(physics.Request().HasError());
-    ApplyAddComponentAction(AddComponentWorkflow::CreateScript, object, "/projects/My Game", physics, command);
-    CHECK(command.command == EditorWorkspaceViewCommand::CreateLuaBehavior);
-    REQUIRE(command.stringPayload);
-    CHECK(std::filesystem::path{*command.stringPayload} == std::filesystem::path{"/projects/My Game/Assets/Scripts"});
 }

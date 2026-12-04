@@ -1,0 +1,46 @@
+include(HoroImGuiDependency)
+include(HoroEditorModalBoundary)
+
+set(_horo_modal_test_sources)
+if(BUILD_TESTING)
+    list(APPEND _horo_modal_test_sources
+        cmake/PlatformFileApiPathTarget.cmake
+        platform/code_query/Targets.cmake
+        platform/file_storage/Targets.cmake
+        runtime/networking/PreviewPreferenceTargets.cmake
+        editor/input/Targets.cmake
+        editor/settings/Targets.cmake)
+endif()
+
+horo_add_isolated_sources(
+    cmake/FoundationJsonTargets.cmake
+    cmake/AssetIdentityTargets.cmake
+    cmake/SceneIdentityTargets.cmake
+    cmake/InputPresentationTargets.cmake
+    cmake/InputTargets.cmake
+    cmake/EditorWidgetContracts.cmake
+    runtime/save/ApiTargets.cmake
+    runtime/save/ProjectionTargets.cmake
+    application/project/VersionTargets.cmake
+    application/release/VerificationTargets.cmake
+    editor/core/workspace/CommandContractTargets.cmake
+    editor/core/workspace/DataBusTargets.cmake
+    editor/core/workspace/PresentationTargets.cmake
+    editor/core/source_document/SnapshotTargets.cmake
+    editor/localization/Targets.cmake
+    editor/widgets/DesignSystemTargets.cmake
+    editor/ServiceErrorsTargets.cmake
+    editor/gameplay/SaveBindingTargets.cmake
+    editor/core/document/ComparisonValueTargets.cmake
+    editor/modals/Targets.cmake
+    editor/modals/gameplay_behavior/PresentationTargets.cmake
+    editor/modals/source_document/PresentationTargets.cmake
+    editor/modals/save_load/PresentationTargets.cmake
+    editor/modals/scene_compare/PresentationTargets.cmake
+    editor/screens/workspace/prefab/CreationIntentTargets.cmake
+    editor/modals/prefab_creation/Targets.cmake
+    editor/screens/workspace/prefab/ReviewContractTargets.cmake
+    editor/modals/prefab_review/Targets.cmake
+    ${_horo_modal_test_sources})
+horo_configure_editor_modals_build()
+horo_add_isolated_tests(cmake/HoroEditorModalTests.cmake)

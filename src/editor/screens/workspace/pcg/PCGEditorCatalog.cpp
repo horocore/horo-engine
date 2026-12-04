@@ -1,7 +1,9 @@
 #include "Horo/PCG/PCGPointFiltering.h"
 #include "Horo/PCG/PCGPointGeneration.h"
 #include "Horo/PCG/PCGPointTransformation.h"
-#include "editor/screens/workspace/pcg/PCGWorkspace.h"
+#include "PCGWorkspace.h"
+
+#include <array>
 
 namespace Horo::Editor {
     namespace {
@@ -49,6 +51,12 @@ namespace Horo::Editor {
             return Result<std::vector<std::uint8_t>>::Failure(MakeError(PCGDocumentError(PCGDocumentCommandFailureReason::Invalid)));
         }
     }  // namespace
+
+    /** @copydoc PCGWorkspaceCatalog */
+    const PCGEditorCatalog &PCGWorkspaceCatalog(const PCGEditorCatalog *catalog) noexcept {
+        static const PCGEditorCatalog empty{.document = {.revision = 1}};
+        return catalog ? *catalog : empty;
+    }
 
     /** @copydoc CreatePCGEditorCatalog() */
     Result<PCGEditorCatalog> CreatePCGEditorCatalog() {

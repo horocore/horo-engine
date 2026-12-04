@@ -1,0 +1,36 @@
+#pragma once
+
+/** @file DecisionWorkspaceNavigation.h @brief Fenced navigation requests for authored and live Decision diagnostics. */
+
+#include "DecisionGraphDocumentFence.h"
+#include "Horo/AI/AIIdentity.h"
+#include "Horo/AI/DecisionIdentityValues.h"
+#include "Horo/Runtime/Scene/EntityIdentity.h"
+#include "Horo/Runtime/Scene/SceneIdentity.h"
+
+#include <cstdint>
+
+namespace Horo::Editor {
+    /** @brief Exact reviewed finding and Blackboard key selected for a Decision document. */
+    struct DecisionDiagnosticKeyRequest final {
+        DecisionGraphDocumentFence fence;
+        AI::BlackboardSchemaId schema;
+        AI::BlackboardKeyId key;
+    };
+
+    /** @brief Exact typed entity navigation issued for the on-screen Decision problem. */
+    struct PlayDecisionNavigationRequest final {
+        std::uint64_t tick{};
+        AI::AgentId agent;
+        Runtime::EntityRef entity;
+    };
+
+    /** @brief Exact runtime report and semantic source target selected from the Game panel. */
+    struct PlayDecisionGraphNavigationRequest final {
+        Runtime::SceneRuntimeId scene;
+        std::uint64_t tick{};
+        AI::AgentId agent;
+        AI::DecisionGraphAssetId graph;
+        AI::DecisionNodeId node;
+    };
+}  // namespace Horo::Editor

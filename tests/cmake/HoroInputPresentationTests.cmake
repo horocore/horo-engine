@@ -1,0 +1,5 @@
+add_executable(HoroInputPresentationTests unit/runtime/input/InputPresentationTests.cpp support/AllocationProbe.cpp)
+target_include_directories(HoroInputPresentationTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(HoroInputPresentationTests PRIVATE HoroEngine::InputPresentation)
+add_dependencies(HoroInputPresentationTests HoroInputPresentationPublicHeaderConsumer)
+horo_register_catch_test(HoroInputPresentationTests LABELS "unit;input;headless")

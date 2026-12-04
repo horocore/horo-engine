@@ -7,7 +7,9 @@
 #include "Horo/Physics/CharacterControllerContracts.h"
 #include "Horo/Physics/CharacterWorldSettings.h"
 #include "Horo/Physics/PhysicsWorld.h"
-#include "Horo/Runtime/Scene/RuntimeScene.h"
+#include "Horo/Runtime/RuntimeDispatchEvidence.h"
+#include "Horo/Runtime/Scene/SceneActivationParticipant.h"
+#include "Horo/Runtime/Scene/SceneStructuralParticipant.h"
 
 #include <compare>
 #include <cstdint>

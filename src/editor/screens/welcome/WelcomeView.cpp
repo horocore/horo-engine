@@ -1,8 +1,8 @@
 #include "WelcomeView.h"
 
 #include "Horo/Editor/EditorUiComponents.h"
-#include "Horo/Editor/GuiScreenHost.h"
-#include "editor/screens/welcome/WelcomeView.h"
+#include "Horo/Editor/EditorUiLayout.h"
+#include "Horo/Editor/GuiContentRegion.h"
 
 #include <Horo/Editor/Localization/ILocalizationService.h>
 #include <algorithm>

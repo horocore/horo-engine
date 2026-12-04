@@ -7,8 +7,8 @@ target_link_libraries(HoroEditorUiPaintShaderCook PRIVATE HoroEditorShaderCookHo
 # Only the offline host consumes the compiler and pre-sign stage publisher.
 set(HORO_EDITOR_RECONSTRUCTION_RELEASE_COOK_HEADERS "${CMAKE_CURRENT_BINARY_DIR}/editor_reconstruction_release_cook_headers")
 file(MAKE_DIRECTORY "${HORO_EDITOR_RECONSTRUCTION_RELEASE_COOK_HEADERS}")
-configure_file("HoroEditor/tools/VulkanReconstructionReleaseCook.h"
-    "${HORO_EDITOR_RECONSTRUCTION_RELEASE_COOK_HEADERS}/VulkanReconstructionReleaseCook.h" COPYONLY)
+horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/HoroEditor/tools/VulkanReconstructionReleaseCook.h"
+    "${HORO_EDITOR_RECONSTRUCTION_RELEASE_COOK_HEADERS}/VulkanReconstructionReleaseCook.h")
 add_library(HoroEditorNativeReconstructionReleaseCookInternal STATIC
     HoroEditor/tools/VulkanReconstructionReleaseCook.cpp)
 target_compile_features(HoroEditorNativeReconstructionReleaseCookInternal PUBLIC cxx_std_20)
@@ -49,8 +49,8 @@ endif()
 # Explicit offline preparation; never linked into the running editor or runtime.
 set(HORO_CLUSTERED_COOK_HEADERS "${CMAKE_CURRENT_BINARY_DIR}/clustered_cook_headers")
 file(MAKE_DIRECTORY "${HORO_CLUSTERED_COOK_HEADERS}")
-configure_file(HoroEditor/tools/ClusteredLightingCook.h
-    "${HORO_CLUSTERED_COOK_HEADERS}/ClusteredLightingCook.h" COPYONLY)
+horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/HoroEditor/tools/ClusteredLightingCook.h"
+    "${HORO_CLUSTERED_COOK_HEADERS}/ClusteredLightingCook.h")
 add_library(HoroEditorClusteredLightingCookInternal STATIC
     HoroEditor/tools/ClusteredLightingCook.cpp
     HoroEditor/tools/ClusteredLightingCookPackage.cpp)
@@ -66,8 +66,8 @@ target_link_libraries(HoroEditorClusteredLightingShaderCook PRIVATE HoroEditorCl
 # Forward rendering consumes its own complete generic raster family, with no compute artifact.
 set(HORO_BASELINE_COOK_HEADERS "${CMAKE_CURRENT_BINARY_DIR}/baseline_cook_headers")
 file(MAKE_DIRECTORY "${HORO_BASELINE_COOK_HEADERS}")
-configure_file(HoroEditor/tools/BaselineLightingCook.h
-    "${HORO_BASELINE_COOK_HEADERS}/BaselineLightingCook.h" COPYONLY)
+horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/HoroEditor/tools/BaselineLightingCook.h"
+    "${HORO_BASELINE_COOK_HEADERS}/BaselineLightingCook.h")
 add_library(HoroEditorBaselineLightingCookInternal STATIC
     HoroEditor/tools/BaselineLightingCook.cpp
     HoroEditor/tools/BaselineLightingCookPackage.cpp)
@@ -82,7 +82,7 @@ target_link_libraries(HoroEditorBaselineLightingShaderCook PRIVATE HoroEditorBas
 
 set(HORO_VFX_GPU_COOK_HEADERS "${CMAKE_CURRENT_BINARY_DIR}/vfx_gpu_cook_headers")
 file(MAKE_DIRECTORY "${HORO_VFX_GPU_COOK_HEADERS}")
-configure_file(HoroEditor/tools/VfxGpuCook.h "${HORO_VFX_GPU_COOK_HEADERS}/VfxGpuCook.h" COPYONLY)
+horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/HoroEditor/tools/VfxGpuCook.h" "${HORO_VFX_GPU_COOK_HEADERS}/VfxGpuCook.h")
 add_library(HoroVfxGpuCookInternal STATIC HoroEditor/tools/VfxGpuCook.cpp)
 target_compile_features(HoroVfxGpuCookInternal PUBLIC cxx_std_20)
 target_include_directories(HoroVfxGpuCookInternal PUBLIC "${HORO_VFX_GPU_COOK_HEADERS}")
@@ -95,7 +95,7 @@ target_link_libraries(HoroVfxGpuShaderCook PRIVATE HoroVfxGpuCookInternal)
 # Offline exposure production reuses authenticated tools and atomic publication.
 set(HORO_EXPOSURE_GPU_COOK_HEADERS "${CMAKE_CURRENT_BINARY_DIR}/exposure_gpu_cook_headers")
 file(MAKE_DIRECTORY "${HORO_EXPOSURE_GPU_COOK_HEADERS}")
-configure_file(HoroEditor/tools/ExposureGpuCook.h "${HORO_EXPOSURE_GPU_COOK_HEADERS}/ExposureGpuCook.h" COPYONLY)
+horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/HoroEditor/tools/ExposureGpuCook.h" "${HORO_EXPOSURE_GPU_COOK_HEADERS}/ExposureGpuCook.h")
 add_library(HoroExposureGpuCookInternal STATIC HoroEditor/tools/ExposureGpuCook.cpp)
 target_compile_features(HoroExposureGpuCookInternal PUBLIC cxx_std_20)
 target_include_directories(HoroExposureGpuCookInternal PUBLIC "${HORO_EXPOSURE_GPU_COOK_HEADERS}")
@@ -108,7 +108,7 @@ target_link_libraries(HoroExposureGpuShaderCook PRIVATE HoroExposureGpuCookInter
 # Product color cook keeps analytic source/tables and real reflected native artifacts in one generation.
 set(HORO_COLOR_OUTPUT_COOK_HEADERS "${CMAKE_CURRENT_BINARY_DIR}/color_output_cook_headers")
 file(MAKE_DIRECTORY "${HORO_COLOR_OUTPUT_COOK_HEADERS}")
-configure_file(HoroEditor/tools/ColorOutputCook.h "${HORO_COLOR_OUTPUT_COOK_HEADERS}/ColorOutputCook.h" COPYONLY)
+horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/HoroEditor/tools/ColorOutputCook.h" "${HORO_COLOR_OUTPUT_COOK_HEADERS}/ColorOutputCook.h")
 add_library(HoroColorOutputCookInternal STATIC
     HoroEditor/tools/ColorOutputCook.cpp
     HoroEditor/tools/ColorOutputCookBundle.cpp
@@ -124,8 +124,8 @@ target_link_libraries(HoroColorOutputShaderCook PRIVATE HoroColorOutputCookInter
 
 set(HORO_VFX_GPU_VULKAN_COOK_HEADERS "${CMAKE_CURRENT_BINARY_DIR}/vfx_gpu_vulkan_cook_headers")
 file(MAKE_DIRECTORY "${HORO_VFX_GPU_VULKAN_COOK_HEADERS}")
-configure_file(HoroEditor/tools/VfxGpuVulkanCook.h
-    "${HORO_VFX_GPU_VULKAN_COOK_HEADERS}/VfxGpuVulkanCook.h" COPYONLY)
+horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/HoroEditor/tools/VfxGpuVulkanCook.h"
+    "${HORO_VFX_GPU_VULKAN_COOK_HEADERS}/VfxGpuVulkanCook.h")
 add_library(HoroVfxGpuVulkanCookInternal STATIC HoroEditor/tools/VfxGpuVulkanCook.cpp)
 target_compile_features(HoroVfxGpuVulkanCookInternal PUBLIC cxx_std_20)
 target_include_directories(HoroVfxGpuVulkanCookInternal PUBLIC "${HORO_VFX_GPU_VULKAN_COOK_HEADERS}")
@@ -138,8 +138,8 @@ target_link_libraries(HoroVfxGpuVulkanShaderCook PRIVATE HoroVfxGpuVulkanCookInt
 # Ordinary and masked indexed-particle shaders share one authenticated offline producer.
 set(HORO_VFX_INSTANCED_COOK_HEADERS "${CMAKE_CURRENT_BINARY_DIR}/vfx_instanced_cook_headers")
 file(MAKE_DIRECTORY "${HORO_VFX_INSTANCED_COOK_HEADERS}")
-configure_file(HoroEditor/tools/VfxInstancedCook.h
-    "${HORO_VFX_INSTANCED_COOK_HEADERS}/VfxInstancedCook.h" COPYONLY)
+horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/HoroEditor/tools/VfxInstancedCook.h"
+    "${HORO_VFX_INSTANCED_COOK_HEADERS}/VfxInstancedCook.h")
 add_library(HoroVfxInstancedCookInternal STATIC HoroEditor/tools/VfxInstancedCook.cpp)
 target_compile_features(HoroVfxInstancedCookInternal PUBLIC cxx_std_20)
 target_include_directories(HoroVfxInstancedCookInternal PUBLIC "${HORO_VFX_INSTANCED_COOK_HEADERS}")

@@ -1,4 +1,5 @@
 #include "Horo/Debug/CommandExecutor.h"
+#include "Horo/Foundation/OperationStore.h"
 
 #include <array>
 #include <atomic>

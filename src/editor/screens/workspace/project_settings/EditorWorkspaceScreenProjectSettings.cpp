@@ -1,4 +1,8 @@
 #include "../EditorWorkspaceScreen.h"
+#include "Horo/Assets/AssetSourcePublication.h"
+#include "Horo/Editor/EditorConfiguration.h"
+#include "Horo/Editor/EditorSettingsService.h"
+#include "Horo/Editor/ProjectOpenService.h"
 #include "PlatformProjectSettingsOwner.h"
 
 namespace Horo::Editor::WorkspaceScreenDetail {

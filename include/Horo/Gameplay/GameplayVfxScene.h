@@ -5,7 +5,13 @@
  */
 
 #include "Horo/Gameplay/GameplayVfxContext.h"
-#include "Horo/Runtime/Scene/RuntimeScene.h"
+#include "Horo/Assets/AssetRegistrySnapshot.h"
+#include "Horo/Runtime/Scene/SceneActivationParticipant.h"
+#include "Horo/Vfx/VfxSpawnPreparation.h"
+
+namespace Horo::Runtime {
+    class SceneStructuralReceipt;
+}
 
 namespace Horo::Gameplay {
     /** @brief Explicit application composition; Create copies all borrowed kernel spans before returning.

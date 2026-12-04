@@ -1,20 +1,24 @@
 #pragma once
 
-#include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/IWorkspacePanel.h"
 #include "Horo/Extensions/EditorViewportHost.h"
-#include "sources/WorldSourceViewportTool.h"
-#include "editor/renderer/EditorViewportRenderer.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "ViewportAssetDropInteraction.h"
 #include "editor/screens/workspace/panels/viewport/interaction/ViewportInteractionController.h"
-#include "navigation/NavigationOverlayLayer.h"
+#include "sources/WorldSourceViewportTool.h"
 
+#include <filesystem>
+#include <functional>
 #include <imgui.h>
+#include <memory>
 #include <optional>
 
 namespace Horo::Editor {
-    class TerrainViewportTool;
+    class IEditorViewportSurface;
+    class NavigationOverlayLayer;
+    struct NavigationViewportAccess;
     class TerrainDocumentHost;
+    class TerrainViewportTool;
+    struct TerrainWorkspaceProjection;
 
     class ViewportPanel final : public IWorkspacePanel {
     public:
@@ -41,70 +45,47 @@ namespace Horo::Editor {
                        const EditorGuiContext &ctx) override;
 
     private:
-        struct ViewportSurfaceLayout {
-            ImVec2 origin{};
-            float width{0.0F};
-            float height{0.0F};
-            float centerX{0.0F};
-            float horizon{0.0F};
-            float ground{0.0F};
-        };
-
         /** @brief Withdraws an unavailable provider transaction through normal preview rollback. */
         [[nodiscard]] bool CancelUnavailableContribution(Extensions::EditorViewportTool tool, bool eligible,
                                                          EditorWorkspaceViewCommandData &command);
+        /** @brief Drains the current capture cancellation and routes any required document rollback. */
+        void ConsumePendingInteractionCancellation(EditorWorkspaceViewCommandData &command);
         /** @brief Prepares copied geometry and picks only when the host grants idle viewport input. */
         [[nodiscard]] Extensions::EditorViewportPick PrepareContributions(const ViewportSurfaceLayout &layout,
                                                                           Extensions::EditorViewportTool tool, bool editable, bool canPick);
         /** @brief Draws the prepared provider layer after scene affordances and below toolbar controls. */
         void RenderContributions(ImDrawList &drawList, const ViewportSurfaceLayout &layout) const;
 
-        /** @brief Defines the viewport pointer surface only outside toolbar controls or during owned capture. */
-        [[nodiscard]] static bool PrepareViewportInput(const ViewportSurfaceLayout &layout, bool inputEligible, bool surfaceInteractive);
         /** @brief Resolves routed workspace eligibility without overriding a higher-priority input context. */
         [[nodiscard]] bool ViewportInputEligible() const noexcept;
+        /** @brief Publishes the desired framebuffer extent to the bound viewport renderer. */
         void RequestViewportExtent(float width, float height) const noexcept;
-        void ConfigureRenderer(const EditorWorkspaceViewModel &viewModel, const EditorGuiContext &context) const;
         /** @brief Present an explicitly selected asset-local terrain source without Scene interaction or runtime fallback. */
         bool DrawTerrainSource(ImDrawList &draw, const ViewportSurfaceLayout &layout, const EditorWorkspaceViewModel &model,
                                EditorWorkspaceViewCommandData &command, const EditorGuiContext &context);
-        void DrawTerrainTool(ImDrawList &draw, const ViewportSurfaceLayout &layout, const EditorWorkspaceViewModel &model,
+        void DrawTerrainTool(ImDrawList &draw, const ViewportSurfaceLayout &layout, const TerrainWorkspaceProjection &view,
                              EditorWorkspaceViewCommandData &command, const EditorGuiContext &context, const TerrainDocumentHost &document);
-        void DrawTerrainDocumentError(const ViewportSurfaceLayout &layout, const EditorWorkspaceViewModel &model,
+        void DrawTerrainDocumentError(const ViewportSurfaceLayout &layout, const Error &error,
                                       const EditorGuiContext &context) const;
         void DrawInteractiveViewport(ImDrawList &drawList, const ViewportSurfaceLayout &layout, const EditorWorkspaceViewModel &viewModel,
                                      EditorWorkspaceViewCommandData &command, const EditorGuiContext &context,
                                      Math::ClipDepthRange depthRange);
-        bool AcceptViewportAssetDrop(ImDrawList &drawList, const ViewportSurfaceLayout &layout, const EditorWorkspaceViewModel &viewModel,
-                                     EditorWorkspaceViewCommandData &command, const EditorGuiContext &context,
-                                     Math::ClipDepthRange depthRange);
-        bool HandleAcceptedAssetDrop(const ImGuiPayload *accepted, ImDrawList &drawList, const ViewportSurfaceLayout &layout,
-                                     const EditorWorkspaceViewModel &viewModel, EditorWorkspaceViewCommandData &command,
-                                     const EditorGuiContext &context, Math::ClipDepthRange depthRange);
-        void CancelAssetPlacementPreview(EditorWorkspaceViewCommandData &command);
-        static void DrawAssetPlacementHint(ImDrawList &drawList, const ViewportSurfaceLayout &layout, ImVec2 pointer,
-                                           const EditorGuiContext &context);
-        static void DrawViewportSurface(ImDrawList &drawList, const ViewportSurfaceLayout &layout,
-                                        const EditorViewportTextureView &textureView, bool hasRenderedViewport);
 
-        static void DrawMissingRendererMessage(float centerX, float originY, float height, const EditorGuiContext &context);
-
-        IEditorViewportRenderer *viewportRenderer_{nullptr};
+        IEditorViewportSurface *viewportSurface_{nullptr};
         Input::InputRouter *inputRouter_{nullptr};
         Input::InputContextToken *workspaceInputContext_{nullptr};
         ViewportInteractionController interaction_;
         WorldSourceViewportTool worldSourceTool_;
         std::unique_ptr<TerrainViewportTool> terrainTool_;
         const NavigationViewportAccess *navigationOverlays_{};
-        NavigationOverlayLayer navigationLayer_;
+        std::unique_ptr<NavigationOverlayLayer> navigationLayer_;
         std::filesystem::path navigationProjectRoot_;
         Extensions::EditorViewportHost *contributions_{};
         Extensions::EditorViewportFrame contributionFrame_;
         Extensions::EditorViewportPick activeContribution_;
         bool lightMarkerFailureReported_{false};
-        bool assetPlacementPreviewActive_{false};
-        bool assetPlacementCancelled_{false};
+        ViewportAssetDropInteraction assetDrop_;
         std::optional<bool> gridOverride_;
-        decltype(PanelContext::offerAgentViewportReview) offerAgentViewportReview_;
+        std::function<void(EditorWorkspaceViewCommandData &)> offerAgentViewportReview_;
     };
 }  // namespace Horo::Editor

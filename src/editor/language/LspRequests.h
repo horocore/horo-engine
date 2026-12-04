@@ -2,7 +2,7 @@
 
 /** @file LspRequests.h @brief Document request and cancellation encoding for the supported LSP features. */
 
-#include "Horo/Editor/SourceLanguageSession.h"
+#include "Horo/Editor/SourceLanguageRequest.h"
 #include "LspProtocol.h"
 #include "LspSourceQuery.h"
 

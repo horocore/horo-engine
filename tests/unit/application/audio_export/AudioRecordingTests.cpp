@@ -1,4 +1,6 @@
 #include "../../../../apps/HoroEditor/app/EditorMicrophoneRecording.h"
+#include "Horo/Assets/AssetRegistry.h"
+#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Application/Internal/AudioRecording.h"
 #include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/Audio/AudioErrors.h"

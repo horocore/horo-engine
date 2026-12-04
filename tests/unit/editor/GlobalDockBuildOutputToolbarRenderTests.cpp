@@ -1,18 +1,23 @@
 #include "Horo/Editor/EditorDataBus.h"
+#include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/EditorSettingsService.h"
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "Horo/Foundation/BuildOutputStore.h"
 #include "Horo/Foundation/DataBus.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/panels/global_dock/GlobalDockPaneLayout.h"
 #include "editor/screens/workspace/panels/global_dock/panes/build_output/GlobalDockBuildOutputPane.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
+#include <filesystem>
 #include <imgui.h>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
+#include <variant>
 
 namespace {
     /** @brief Supplies short representative labels so the wide toolbar fits in its dock. */
@@ -28,23 +33,25 @@ namespace {
         mutable std::unordered_map<std::string, std::string> labels_;
     };
 
-    /** @brief Draws one frame of the pane inside a real ImGui window. */
-    void DrawToolbarFrame(Horo::Editor::GlobalDockBuildOutputPane &pane, const Horo::Editor::EditorGuiContext &context, const float width,
-                          const bool openFilters) {
+    /** @brief Draws one frame of the pane inside a real ImGui window and returns its navigation. */
+    Horo::Editor::BuildOutputNavigation DrawToolbarFrame(Horo::Editor::GlobalDockBuildOutputPane &pane,
+                                                         const Horo::Editor::EditorGuiContext &context, const float width,
+                                                         const bool openFilters = false) {
         ImGui::SetNextWindowPos({0.0F, 0.0F});
         ImGui::SetNextWindowSize({width + 24.0F, 360.0F});
         ImGui::Begin("Build output toolbar", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
         if (openFilters)
             ImGui::OpenPopup("##BuildFiltersPopup");
-        Horo::Editor::EditorWorkspaceViewCommandData command;
-        pane.Draw(ImGui::GetCursorScreenPos(), width, command, context);
+        auto interaction = pane.Draw(ImGui::GetCursorScreenPos(), width, context, std::nullopt);
         if (openFilters)
             REQUIRE(ImGui::IsPopupOpen("##BuildFiltersPopup"));
         ImGui::End();
+        CHECK_FALSE(interaction.cancelBuild);
+        return std::move(interaction.navigation);
     }
 }  // namespace
 
-TEST_CASE("Build output toolbar renders extended, compact, and open-filter layouts", "[unit][editor][gui]") {
+TEST_CASE("Build Output renders toolbar layouts and routes selected diagnostics", "[unit][editor][gui]") {
     using namespace Horo;
     using namespace Horo::Editor;
 
@@ -70,11 +77,14 @@ TEST_CASE("Build output toolbar renders extended, compact, and open-filter layou
     BuildOutputStore output{8};
     const auto session = output.BeginSession();
     REQUIRE(session.has_value());
+    const auto sourcePath = std::filesystem::temp_directory_path() / "kaynak.cpp";
+    const auto sourceUtf8 = sourcePath.u8string();
     output.Append(BuildOutputRecord{.timestampUtc = std::chrono::system_clock::now(),
                                     .sessionId = session,
                                     .severity = DiagnosticSeverity::Warning,
                                     .stage = "compile",
-                                    .message = "Compiler warning"});
+                                    .message = "Compiler warning",
+                                    .source = DiagnosticSourceLocation{{sourceUtf8.begin(), sourceUtf8.end()}, 7, 3}});
     output.Append(BuildOutputRecord{.timestampUtc = std::chrono::system_clock::now(),
                                     .sessionId = session,
                                     .severity = DiagnosticSeverity::Error,
@@ -83,16 +93,54 @@ TEST_CASE("Build output toolbar renders extended, compact, and open-filter layou
                                     .message = "Link error"});
 
     GlobalDockBuildOutputPane pane;
-    pane.Attach(&output, nullptr, {});
-    ImGui::NewFrame();
-    DrawToolbarFrame(pane, context, 1800.0F, true);
-    ImGui::Render();
-    REQUIRE(ImGui::GetDrawData()->CmdListsCount > 0);
+    pane.Attach(&output);
 
-    ImGui::NewFrame();
-    DrawToolbarFrame(pane, context, 260.0F, false);
-    ImGui::Render();
-    REQUIRE(ImGui::GetDrawData()->CmdListsCount > 0);
+    const auto frame = [&](const float width, const bool filters = false) {
+        ImGui::NewFrame();
+        auto navigation = DrawToolbarFrame(pane, context, width, filters);
+        ImGui::Render();
+        return navigation;
+    };
+    SECTION("The wide toolbar and compact toolbar render without requesting navigation") {
+        CHECK(std::holds_alternative<std::monostate>(frame(1800.0F, true)));
+        REQUIRE(ImGui::GetDrawData()->CmdListsCount > 0);
+
+        CHECK(std::holds_alternative<std::monostate>(frame(260.0F)));
+        REQUIRE(ImGui::GetDrawData()->CmdListsCount > 0);
+    }
+    SECTION("Source rows and Play Decision rows return the precise destination") {
+        const auto sequence = output.AppendWithSequence(BuildOutputRecord{.timestampUtc = std::chrono::system_clock::now(),
+                                                                          .sessionId = session,
+                                                                          .severity = DiagnosticSeverity::Error,
+                                                                          .stage = std::string{PlayDecisionDiagnosticStage},
+                                                                          .message = "Play Decision problem"});
+        REQUIRE(sequence != 0);
+        CHECK(std::holds_alternative<std::monostate>(frame(900.0F)));
+
+        const auto metrics = ResolveGlobalDockPaneMetrics();
+        const auto padding = ImGui::GetStyle().WindowPadding;
+        const auto clickRow = [&](const float row) {
+            io.AddMousePosEvent(padding.x + 10.0F,
+                                padding.y + metrics.toolbarHeight + metrics.tableHeaderHeight + metrics.tableRowHeight * (row + 0.5F));
+            CHECK(std::holds_alternative<std::monostate>(frame(900.0F)));
+            io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+            CHECK(std::holds_alternative<std::monostate>(frame(900.0F)));
+            io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+            return frame(900.0F);
+        };
+
+        const auto sourceNavigation = clickRow(0.0F);
+        const auto *source = std::get_if<DiagnosticSourceRequest>(&sourceNavigation);
+        REQUIRE(source != nullptr);
+        CHECK(source->absolutePath == sourcePath);
+        CHECK(source->line == 7);
+        CHECK(source->column == 3);
+
+        const auto decisionNavigation = clickRow(2.0F);
+        const auto *decision = std::get_if<BuildOutputPlayDecisionLink>(&decisionNavigation);
+        REQUIRE(decision != nullptr);
+        CHECK(decision->sequence == sequence);
+    }
     pane.Detach();
     ImGui::DestroyContext();
 }

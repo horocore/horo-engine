@@ -1,3 +1,4 @@
+#include "Horo/Gameplay/BehaviorComponent.h"
 #include "SceneCellContentHasher.h"
 #include "SceneCellPayloadReader.h"
 #include "SceneCellPayloadWriter.h"

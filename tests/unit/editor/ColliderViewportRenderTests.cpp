@@ -1,8 +1,18 @@
 #include "Horo/Editor/EditorDataBus.h"
+#include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/EditorSettingsService.h"
 #include "Horo/Editor/EditorTheme.h"
+#include "Horo/Editor/PhysicsInspector.h"
+#include "Horo/Editor/SceneDocumentTransaction.h"
 #include "Horo/Foundation/DataBus.h"
+#include "Horo/Editor/WorkspacePanelContext.h"
+#include "Horo/Scene/SceneSourceModel.h"
 #include "ViewportPanelRenderSupport.h"
+#include "editor/core/workspace/ColliderViewportRequest.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "Horo/Editor/SceneTransactionContext.h"
+#include "editor/project_model/EditorTransformTool.h"
 #include "editor/screens/workspace/panels/viewport/ViewportPanel.h"
 
 #include <array>
@@ -12,7 +22,7 @@
 
 namespace {
     using TestLocalization = Horo::Editor::Tests::ViewportRenderSupport::TestLocalization;
-    using FakeViewportRenderer = Horo::Editor::Tests::ViewportRenderSupport::FakeViewportRenderer;
+    using FakeViewportSurface = Horo::Editor::Tests::ViewportRenderSupport::FakeViewportSurface;
 }  // namespace
 
 namespace {
@@ -54,7 +64,7 @@ namespace {
         Input::RawInputCollector collector;
         Input::InputContextToken workspace;
         std::optional<Input::InputContextToken> modal;
-        FakeViewportRenderer renderer;
+        FakeViewportSurface renderer;
         ViewportPanel panel;
         Input::FrameNumber frame{1};
         EditorWorkspaceViewCommandData command;
@@ -89,7 +99,7 @@ namespace {
             std::array<std::uint8_t, 16> bytes{};
             bytes.back() = 1;
             const auto asset = Assets::AssetId::FromBytes(bytes);
-            SceneObjectSnapshot object{.id = {1}, .name = "Compound"};
+            SceneSource::SceneObjectSnapshot object{.id = {1}, .name = "Compound"};
             object.components.rigidBody = Runtime::RigidBodyComponent{.id = {1}, .body = {10}};
             object.components.colliders.push_back({.id = {2},
                                                    .collider = {20},
@@ -100,7 +110,7 @@ namespace {
             REQUIRE(created.HasValue());
             port.emplace(std::move(created).Value());
             source = port->Snapshot().Value();
-            view.physicsContext = {source.session, source.revision, source.state, true, {}};
+            view.PhysicsContext() = {source.session, source.revision, source.state, true, {}};
             view.viewportColliders = ProjectPhysicsColliders(source.objects).Value();
             view.selectedColliders = {view.viewportColliders.front().target};
             view.activeTransformTool = EditorTransformTool::Move;
@@ -141,11 +151,14 @@ namespace {
             io.AddMousePosEvent(230, 148);
             io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
             Draw();
+            CHECK_FALSE(command.colliderPayload);
             io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
             Draw();
+            CHECK_FALSE(command.colliderPayload);
             io.AddMousePosEvent(250, 148);
             Draw();
             CHECK(command.command == EditorWorkspaceViewCommand::None);
+            CHECK_FALSE(command.colliderPayload);
             CHECK(port->Snapshot().Value().revision == source.revision);
         }
 
@@ -193,7 +206,7 @@ TEST_CASE("Collider gestures pass through the real viewport in logical pixels an
             fixture.Draw();
             break;
         case ColliderViewportScenario::Reload:
-            ++fixture.view.physicsContext.session.generation;
+            ++fixture.view.PhysicsContext().session.generation;
             fixture.Draw();
             break;
         case ColliderViewportScenario::Escape:
@@ -213,8 +226,10 @@ TEST_CASE("Collider gestures pass through the real viewport in logical pixels an
     fixture.Draw();
     if (scenario == ColliderViewportScenario::Normal || scenario == ColliderViewportScenario::HighDpi)
         fixture.CheckCommit();
-    else
+    else {
         CHECK(fixture.command.command == EditorWorkspaceViewCommand::None);
+        CHECK_FALSE(fixture.command.colliderPayload);
+    }
     if (scenario == ColliderViewportScenario::Unavailable)
         CHECK(fixture.router.IsContextActive(fixture.workspace));
     CHECK(fixture.renderer.requestedExtent.width == static_cast<std::uint32_t>(400 * dpi));

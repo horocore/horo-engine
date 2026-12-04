@@ -1,18 +1,15 @@
 #pragma once
 /** @file InspectorBehaviorBinding.h @brief Host-owned typed behavior drafts prepared for the canonical Scene transaction owner. */
-#include "Horo/Editor/SceneDocumentTransaction.h"
-#include "Horo/Gameplay/BehaviorTypes.h"
+#include "Horo/Editor/InspectorBehaviorTarget.h"
+#include "Horo/Editor/SceneTransactionTypes.h"
+#include "Horo/Gameplay/BehaviorField.h"
+#include "Horo/Gameplay/BehaviorTypeId.h"
+
+namespace Horo::Gameplay {
+    struct BehaviorDescriptor;
+}
 
 namespace Horo::Editor {
-    inline constexpr std::size_t MaximumInspectorBehaviorSelection = 256;
-
-    /** @brief Exact attachment chosen by the editor's selection owner, never by an extension callback. */
-    struct InspectorBehaviorTarget final {
-        SceneSource::SceneObjectId object;
-        Gameplay::BehaviorInstanceId attachment;
-        bool operator==(const InspectorBehaviorTarget &) const = default;
-    };
-
     /** @brief One copied declared value; mixed is presentation evidence, never a value to serialize. */
     struct InspectorBehaviorValue final {
         std::string field;

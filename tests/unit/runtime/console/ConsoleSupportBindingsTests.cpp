@@ -1,5 +1,6 @@
 #include "Horo/Debug/ConsoleProduct.h"
 #include "Horo/Debug/ConsoleSupportBindings.h"
+#include "Horo/Foundation/OperationStore.h"
 
 #include <algorithm>
 #include <atomic>

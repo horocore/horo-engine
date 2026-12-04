@@ -2,7 +2,7 @@
 
 #include "Horo/Editor/EditorTheme.h"
 #include "TransformGizmoMath.h"
-#include "editor/renderer/EditorViewportScene.h"
+#include "editor/renderer/EditorViewportProjection.h"
 
 #include <algorithm>
 #include <cmath>

@@ -1,5 +1,6 @@
 #include "Horo/Debug/ConsoleBuiltins.h"
 #include "Horo/Debug/ConsolePresentation.h"
+#include "Horo/Foundation/OperationStore.h"
 
 #include <array>
 #include <atomic>

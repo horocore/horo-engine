@@ -1,4 +1,5 @@
 #include "HeadlessNetworkServices.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Assets/AssetProvider.h"
 #include "Horo/Prefab/PrefabErrors.h"
 

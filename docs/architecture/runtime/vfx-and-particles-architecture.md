@@ -66,6 +66,23 @@ encodes a command buffer, writes mapped GPU memory or submits Render Graph passe
 Host composition selects capabilities/adapters explicitly; inert descriptors do not
 register services or discover a backend. No immediate-mode drawing is permitted.
 
+`HoroEngine::VfxSceneContracts` owns the VFX identities, error descriptors and
+`ISceneVfxWorld` interface used by Scene Core. A prepared `VfxWorld` from
+`HoroEngine::VfxApi` transfers to the Scene through `RuntimeScene::AttachVfxWorld`.
+The interface supports identity validation and one owner-lane extraction call
+per frame. Scene retirement destroys the attached world after revoking Scene
+views. Immutable snapshots retain their existing lifetimes.
+`HoroEngine::VfxFrameContracts` exposes the snapshot and the retained GPU
+metadata. VFX simulation and renderer composition link `HoroEngine::VfxRenderData`
+for GPU admission, shader preparation and submission acknowledgement.
+
+Gameplay composition takes its typed borrow from the prepared world before
+transferring ownership and uses it only after attachment succeeds. Existing
+attachments passing `std::unique_ptr<VfxWorld>` convert to the contract.
+Integrations that used `RuntimeScene::VfxWorld()` now retain their own
+Scene-scoped borrow during preparation. Native C++ consumers using the
+`VfxWorld` layout or linking `RuntimeScene::AttachVfxWorld` must rebuild.
+
 | Component | Owner | Responsibility |
 |---|---|---|
 | VfxWorld | SceneRuntime | Coordinates effect state and admitted work for this scene incarnation |
@@ -1270,6 +1287,10 @@ one aggregate extraction reservation before attaching the world to its exact
 `RuntimeScene` incarnation. The existing CPU simulator/spawn pipeline operates on
 that world's owner-thread buffers. `RuntimeSceneService` captures the world during
 `RenderExtraction` and exposes the current `VfxFrame` with typed overload evidence.
+`HoroEngine::VfxFrameContracts` owns `Horo/Vfx/VfxFrame.h` for immutable output
+and flash policy. RuntimeScene links the simulator privately. Consumers that
+prepare or mutate the VFX world link `HoroEngine::VfxApi` and include
+`Horo/Vfx/VfxWorld.h` directly. The Gameplay VFX SDK exports both targets.
 Scene replacement destroys simulation storage; retained frames contain copied values
 and remain independent of the old scene.
 

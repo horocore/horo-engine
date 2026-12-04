@@ -1,6 +1,7 @@
 #include "AITaskSchedulerTestSupport.h"
 #include "AiSceneTestSupport.h"
 #include "Horo/AI/PerceptionSpatialBroadphase.h"
+#include "Horo/Foundation/JobSystem.h"
 
 namespace Horo::AI {
     namespace {

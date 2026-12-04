@@ -215,6 +215,43 @@ namespace Horo::Application::Internal {
         using EditorProjectSceneDetail::InvalidProjectScene;
         using EditorProjectSceneDetail::ProjectPlaySceneHost;
 
+        /** @brief Keeps project-native preparation and retirement behind the authoring-stage capability. */
+        class ProjectPrefabStage final : public Editor::EditorPrefabStage {
+        public:
+            explicit ProjectPrefabStage(std::unique_ptr<Editor::EditorPlaySceneHost> host) : host_(std::move(host)) {}
+
+            ~ProjectPrefabStage() override {
+                cancellation_.RequestCancellation();
+                host_->Shutdown();
+            }
+
+            /** @brief Starts the scene owner and queues the exact prepared definition. */
+            Result<void> Start(const Runtime::RuntimeSceneDefinition &definition) {
+                auto &scenes = host_->Scenes();
+                if (auto started = scenes.Startup(cancellation_.Token()); started.HasError())
+                    return started;
+                return scenes.QueuePreparation(definition);
+            }
+
+            Result<void> Advance() override {
+                const Runtime::FrameContext frame{.frameNumber = frame_++, .cancellation = cancellation_.Token()};
+                if (auto advanced = host_->CommitSceneChanges(frame); advanced.HasError())
+                    return advanced;
+                if (auto failure = host_->Scenes().TakeOperationError())
+                    return Result<void>::Failure(*failure);
+                return Result<void>::Success();
+            }
+
+            std::optional<Runtime::RuntimeSceneView> View() const noexcept override {
+                return host_->Scenes().ActiveScene();
+            }
+
+        private:
+            std::unique_ptr<Editor::EditorPlaySceneHost> host_;
+            CancellationSource cancellation_;
+            std::uint64_t frame_{1};
+        };
+
         /** @brief Composes identical project resources under an explicitly disjoint host identity grant. */
         Editor::EditorProjectPlaySceneFactory ProjectFactory(JobSystem &jobs, EditorProjectScenePolicy policy,
                                                              const ScenePhysicsIdentityRange range) {
@@ -407,7 +444,17 @@ namespace Horo::Application::Internal {
         policy.decisions.reset();
         policy.npcDialogue.reset();
         policy.authoredNpcDialogue.reset();
-        return {ProjectFactory(jobs, std::move(policy), {Editor::EditorFirstPrefabStage, Editor::EditorLastPrefabStage})};
+        return {[create = ProjectFactory(jobs, std::move(policy), {Editor::EditorFirstPrefabStage, Editor::EditorLastPrefabStage})](
+                    const std::filesystem::path &root, Runtime::SceneRuntimeId identity, const Runtime::RuntimeSceneDefinition &definition) {
+            using Prepared = Result<std::unique_ptr<Editor::EditorPrefabStage>>;
+            auto host = create(root, identity, definition);
+            if (host.HasError())
+                return Prepared::Failure(host.ErrorValue());
+            auto stage = std::make_unique<ProjectPrefabStage>(std::move(host).Value());
+            if (auto started = stage->Start(definition); started.HasError())
+                return Prepared::Failure(started.ErrorValue());
+            return Prepared::Success(std::move(stage));
+        }};
     }
 
     /** @copydoc ConfigureEditorPlaySavePolicy */

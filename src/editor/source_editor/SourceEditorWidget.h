@@ -3,12 +3,13 @@
 /** @file SourceEditorWidget.h
  * @brief GUI-private, replaceable source interaction boundary. All offsets are exact document UTF-8 bytes.
  */
-#include "Horo/Editor/SourceEditingCommands.h"
+#include "Horo/Editor/SourceEditingCommand.h"
 
 #include <memory>
 #include <optional>
 #include <span>
-#include <variant>
+#include <string>
+#include <string_view>
 
 namespace Horo::Input {
     struct InputBindingProfile;
@@ -19,9 +20,11 @@ namespace Horo::Editor::Theme {
 }
 
 namespace Horo::Editor {
-    struct SourceSyntax;
     struct CodeEditorSettings;
+    class SourceDocumentSnapshot;
+    struct SourceEditingPublication;
     class SourceReviewOverlay;
+    struct SourceSyntax;
 
     /** @brief Display status of the selected revision-bound source review. */
     enum class SourceReviewStatus : std::uint8_t {

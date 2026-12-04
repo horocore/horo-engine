@@ -3,9 +3,9 @@
 /** @file UiInspectorDraft.h
  * @brief Detached Runtime UI layout/style drafts; document and history remain host-owned.
  */
-#include "EditorNumberParsing.h"
-#include "Horo/Editor/UiCanvasDocument.h"
-#include "Horo/Editor/UiInspectorResources.h"
+#include "editor/ui/EditorNumberParsing.h"
+#include "Horo/Assets/AssetRegistry.h"
+#include "Horo/Editor/UiCanvasEditTypes.h"
 #include "Horo/Runtime/Ui/UiLayout.h"
 #include "Horo/Runtime/Ui/UiStyle.h"
 
@@ -14,6 +14,7 @@
 #include <charconv>
 #include <cmath>
 #include <concepts>
+#include <cstdint>
 #include <iterator>
 #include <limits>
 #include <optional>
@@ -145,14 +146,4 @@ namespace Horo::Editor {
         UiInspectorValues baseline_;
         UiInspectorValues values_;
     };
-
-    /** @brief Checks current selection and exact publication fences before canonical command execution.
-     * @param owner Current document owner. @param expected View-captured fences.
-     * @param selectionRevision Current host selection revision. @param command Prepared canonical presentation edit.
-     * @param resources Current pinned host capability; required when changing resource references or their selected visual state.
-     * @return Canonical execution outcome; stale, closed or mismatched selection publishes nothing.
-     */
-    [[nodiscard]] Result<void> ExecuteUiInspectorPresentation(UiCanvasDocument &owner, const UiInspectorContext &expected,
-                                                              std::uint64_t selectionRevision, const UiCanvasSetPresentation &command,
-                                                              const UiInspectorResourceSnapshot *resources = nullptr);
 }  // namespace Horo::Editor

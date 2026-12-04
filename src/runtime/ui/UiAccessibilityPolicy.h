@@ -7,7 +7,6 @@ namespace Horo::Runtime::Ui::AccessibilityInternal {
     [[nodiscard]] bool IsKnownSource(UiAccessibilityControlSource source) noexcept;
     [[nodiscard]] bool IsKnownTextSource(UiAccessibilityTextSource source) noexcept;
     [[nodiscard]] bool IsKnownExposure(UiAccessibilityExposure exposure) noexcept;
-    [[nodiscard]] bool IsKnownValueKind(UiAccessibilityValueKind kind) noexcept;
     [[nodiscard]] bool IsKnownSelectionMode(UiAccessibilitySelectionMode mode) noexcept;
     [[nodiscard]] bool IsKnownErrorKind(UiAccessibilityErrorKind kind) noexcept;
     [[nodiscard]] bool IsKnownRelationKind(UiAccessibilityRelationKind kind) noexcept;

@@ -1,4 +1,5 @@
-#include "Horo/Editor/DefaultScreenFactories.h"
+#include "Horo/Editor/StartupScreenFactories.h"
+#include "Horo/Editor/GuiLiveReload.h"
 #include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/GuiScreenHost.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
@@ -304,6 +305,7 @@ namespace Horo::Editor {
         };
     }  // namespace
 
+    /** @copydoc RegisterProjectLoadingScreen */
     void RegisterProjectLoadingScreen(ScreenRegistry &registry) {
         registry.Register(GuiRouteKind::ProjectLoading, [](const EditorServiceRegistry &services, const GuiRoute &) {
             return std::make_unique<ProjectLoadingScreen>(services);

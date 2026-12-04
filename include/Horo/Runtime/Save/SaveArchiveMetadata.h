@@ -6,8 +6,7 @@
  */
 
 #include "Horo/Foundation/Result.h"
-#include "Horo/Foundation/Sha256.h"
-#include "Horo/Runtime/Save/SaveIdentity.h"
+#include "Horo/Runtime/Save/SavePublicationIdentity.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -17,26 +16,6 @@
 #include <vector>
 
 namespace Horo::Runtime {
-    struct SaveProjectIdentityTag;
-    struct SaveBaseSceneIdentityTag;
-
-    /** @brief Stable project identity recorded by save metadata. */
-    using SaveProjectId = PersistentSaveIdentity<SaveProjectIdentityTag>;
-    /** @brief Stable base-scene asset identity recorded by save metadata. */
-    using SaveBaseSceneId = PersistentSaveIdentity<SaveBaseSceneIdentityTag>;
-
-    /** @brief Typed logical-state digest, distinct from archive byte integrity. */
-    struct CanonicalStateHash final {
-        Sha256Digest value; /**< Domain-separated digest of canonical logical state. */
-        [[nodiscard]] constexpr auto operator<=>(const CanonicalStateHash &) const noexcept = default;
-    };
-
-    /** @brief Typed immutable archive-content digest carried by the integrity trailer. */
-    struct ArchiveContentHash final {
-        Sha256Digest value; /**< Domain-separated digest of the finalized preamble and payload. */
-        [[nodiscard]] constexpr auto operator<=>(const ArchiveContentHash &) const noexcept = default;
-    };
-
     /** @brief Explicit bounds applied before or while decoding save metadata. */
     struct SaveArchiveMetadataLimits final {
         std::size_t maximumHeaderBytes{64U * 1024U};    /**< Maximum encoded header bytes. */

@@ -1,5 +1,6 @@
 #include "../../PhysicsSceneActivationInternal.h"
 #include "Horo/Physics/PhysicsErrors.h"
+#include "Horo/Runtime/Scene/RuntimeSceneDefinition.h"
 
 #include <algorithm>
 

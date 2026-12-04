@@ -39,6 +39,11 @@ namespace Horo::Editor {
         void DrawPanel(const ImVec2 &position, const ImVec2 &size, const EditorWorkspaceViewModel &model,
                        EditorWorkspaceViewCommandData &command, const EditorGuiContext &context) override;
 
+        /** @brief Renders the bake surface from its attached project capabilities.
+         * @param size Available panel size. @param context Borrowed GUI services for this frame.
+         */
+        void Draw(const ImVec2 &size, const EditorGuiContext &context);
+
     private:
         void DrawChoices(const NavigationBakeCatalog &catalog, const EditorGuiContext &context);
         /** @brief Renders exact authored surface selection without submitting an application command. */

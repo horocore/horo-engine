@@ -1,14 +1,22 @@
 #pragma once
 
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "InspectorEditAction.h"
+#include "Horo/Runtime/Scene/CharacterSceneComponents.h"
+#include "Horo/Runtime/Scene/SceneComponents.h"
+#include "Horo/Scene/SceneObjectId.h"
+#include "editor/core/document/EditorDocumentRevision.h"
+#include "editor/screens/workspace/panels/inspector/edits/InspectorComponentEdit.h"
 
 #include <array>
+#include <cstddef>
 #include <optional>
 #include <span>
 #include <string>
 #include <vector>
 
 namespace Horo::Editor {
+    struct SceneObject;
+
     /** @brief Per-axis mixed-value state projected from the selected object set. */
     struct InspectorTransformMixedValues {
         std::array<bool, 3> position{};
@@ -26,24 +34,9 @@ namespace Horo::Editor {
         [[nodiscard]] bool Any() const noexcept;
     };
 
-    /** @brief Persistent editing text for stable Character bindings; invalid text never enters the document. */
-    struct InspectorCharacterBindings final {
-        std::array<std::string, 9> text;
-        bool valid{true};
-        bool componentValid{};
-    };
-
-    /** @brief Semantic Character-widget interactions, separate from typed authored values. */
-    struct InspectorCharacterEdit final {
-        bool changed{};
-        bool committed{};
-        bool cancelRequested{};
-        bool removeRequested{};
-    };
-
     /** @brief UI-independent draft values owned by one Inspector edit session. */
     struct InspectorObjectDraft {
-        std::optional<SceneObjectId> object;
+        std::optional<SceneSource::SceneObjectId> object;
         std::size_t selectedObjectCount{0};
         DocumentRevision revision;
         std::string name;
@@ -76,43 +69,11 @@ namespace Horo::Editor {
         InspectorTransformAxisMask changedAxes;
     };
 
-    /** @brief Semantic Camera-widget events consumed without an ImGui dependency. */
-    struct InspectorCameraEdit {
-        bool cancelRequested{false};
-        bool committed{false};
-        bool removeRequested{false};
-    };
-
-    /** @brief Semantic Light-widget events consumed without an ImGui dependency. */
-    struct InspectorLightEdit {
-        bool changed{false};
-        bool committed{false};
-        bool cancelRequested{false};
-        bool removeRequested{false};
-    };
-
-    /** @brief Semantic TriggerVolume-widget events consumed without an ImGui dependency. */
-    struct InspectorTriggerVolumeEdit {
-        bool cancelRequested{false};
-        bool committed{false};
-        bool removeRequested{false};
-    };
-
-    /** @brief Semantic AudioSource-widget events consumed without an ImGui dependency. */
-    struct InspectorAudioSourceEdit {
-        bool cancelRequested{false};
-        bool committed{false};
-        bool removeRequested{false};
-    };
-
-    /** @brief Semantic listener edit, translated to a typed component command. */
-    using InspectorAudioListenerEdit = InspectorAudioSourceEdit;
-
     /**
      * @brief Owns Inspector draft and preview lifecycle independently from rendering.
      *
      * Widget code may update the exposed draft values. Reducer methods translate
-     * semantic widget events into at most one typed workspace command.
+     * semantic widget events into at most one detached edit action.
      */
     class InspectorEditSession {
     public:
@@ -124,9 +85,11 @@ namespace Horo::Editor {
 
         /**
          * @brief Reconciles selection/revision changes and refreshes the draft.
-         * @return A preview-cancellation command when the previous edit session owned one.
+         * @param object Current projection of the single selected object.
+         * @param revision Current document revision.
+         * @return A preview-cancellation action when the previous edit session owned one.
          */
-        [[nodiscard]] EditorWorkspaceViewCommandData BeginObject(const SceneObject &object, DocumentRevision revision);
+        [[nodiscard]] InspectorEditAction BeginObject(const SceneObject &object, DocumentRevision revision);
 
         /**
          * @brief Reconciles a complete ordered selection projection.
@@ -134,47 +97,44 @@ namespace Horo::Editor {
          * @param selectedObjects Ordered selected object identities.
          * @param primary Primary selected identity, when one exists.
          * @param revision Current document revision.
-         * @return A preview-cancellation command when the previous edit session owned one.
+         * @return A preview-cancellation action when the previous edit session owned one.
          */
-        [[nodiscard]] EditorWorkspaceViewCommandData BeginSelection(std::span<const SceneObject> objects,
-                                                                    std::span<const SceneObjectId> selectedObjects,
-                                                                    std::optional<SceneObjectId> primary, DocumentRevision revision);
+        [[nodiscard]] InspectorEditAction BeginSelection(std::span<const SceneObject> objects,
+                                                         std::span<const SceneSource::SceneObjectId> selectedObjects,
+                                                         std::optional<SceneSource::SceneObjectId> primary, DocumentRevision revision);
 
         /**
          * @brief Clears the current edit session.
-         * @return A preview-cancellation command when a transient preview was active.
+         * @return A preview-cancellation action when a transient preview was active.
          */
-        [[nodiscard]] EditorWorkspaceViewCommandData Clear();
+        [[nodiscard]] InspectorEditAction Clear();
 
-        /** @brief Reduces one name edit into a typed workspace command. */
-        [[nodiscard]] EditorWorkspaceViewCommandData ApplyNameEdit(const InspectorNameEdit &edit, const SceneObject &object,
-                                                                   bool allowCommands);
+        /** @brief Reduces one name edit into a typed rename action. */
+        [[nodiscard]] InspectorEditAction ApplyNameEdit(const InspectorNameEdit &edit, const SceneObject &object, bool allowCommands);
 
         /** @brief Reduces one transform edit into preview, commit, or cancel. */
-        [[nodiscard]] EditorWorkspaceViewCommandData ApplyTransformEdit(const InspectorTransformEdit &edit, bool allowCommands);
+        [[nodiscard]] InspectorEditAction ApplyTransformEdit(const InspectorTransformEdit &edit, bool allowCommands);
 
-        /** @brief Reduces one Camera edit into a typed component command. */
-        [[nodiscard]] EditorWorkspaceViewCommandData ApplyCameraEdit(const InspectorCameraEdit &edit, const SceneObject &object,
-                                                                     bool allowCommands);
+        /** @brief Reduces one Camera edit into a typed component action. */
+        [[nodiscard]] InspectorEditAction ApplyCameraEdit(const InspectorCameraEdit &edit, const SceneObject &object, bool allowCommands);
 
-        /** @brief Reduces one Light edit into a typed component command. */
-        [[nodiscard]] EditorWorkspaceViewCommandData ApplyLightEdit(const InspectorLightEdit &edit, const SceneObject &object,
-                                                                    bool allowCommands);
+        /** @brief Reduces one Light edit into preview, commit, or cancel. */
+        [[nodiscard]] InspectorEditAction ApplyLightEdit(const InspectorLightEdit &edit, const SceneObject &object, bool allowCommands);
 
-        /** @brief Reduces one TriggerVolume edit into a typed component command. */
-        [[nodiscard]] EditorWorkspaceViewCommandData ApplyTriggerVolumeEdit(const InspectorTriggerVolumeEdit &edit,
-                                                                            const SceneObject &object, bool allowCommands);
+        /** @brief Reduces one TriggerVolume edit into a typed component action. */
+        [[nodiscard]] InspectorEditAction ApplyTriggerVolumeEdit(const InspectorTriggerVolumeEdit &edit, const SceneObject &object,
+                                                                 bool allowCommands);
 
-        /** @brief Reduces one AudioSource edit into a typed component command. */
-        [[nodiscard]] EditorWorkspaceViewCommandData ApplyAudioSourceEdit(const InspectorAudioSourceEdit &edit, const SceneObject &object,
-                                                                          bool allowCommands);
-        /** @brief Reduces one listener edit into a typed component command. */
-        [[nodiscard]] EditorWorkspaceViewCommandData ApplyAudioListenerEdit(const InspectorAudioListenerEdit &edit,
-                                                                            const SceneObject &object, bool allowCommands);
+        /** @brief Reduces one AudioSource edit into a typed component action. */
+        [[nodiscard]] InspectorEditAction ApplyAudioSourceEdit(const InspectorAudioSourceEdit &edit, const SceneObject &object,
+                                                               bool allowCommands);
+        /** @brief Reduces one listener edit into a typed component action. */
+        [[nodiscard]] InspectorEditAction ApplyAudioListenerEdit(const InspectorAudioListenerEdit &edit, const SceneObject &object,
+                                                                 bool allowCommands);
 
-        /** @brief Reduces a Character edit into one validated typed document command; invalid text remains draft-only. */
-        [[nodiscard]] EditorWorkspaceViewCommandData ApplyCharacterEdit(const InspectorCharacterEdit &edit, const SceneObject &object,
-                                                                        bool allowCommands);
+        /** @brief Reduces a Character edit into a validated typed action; invalid text remains draft-only. */
+        [[nodiscard]] InspectorEditAction ApplyCharacterEdit(const InspectorCharacterEdit &edit, const SceneObject &object,
+                                                             bool allowCommands);
         /** @brief Reports finite geometry/policy, binding-text validity and enabled completeness. */
         [[nodiscard]] bool IsCharacterValid() const;
 
@@ -203,26 +163,26 @@ namespace Horo::Editor {
 
     private:
         struct ObjectTransformBaseline {
-            SceneObjectId object;
+            SceneSource::SceneObjectId object;
             Math::Transform localTransform;
             std::array<float, 3> rotationDegrees{};
         };
 
-        [[nodiscard]] static SceneObjectId ResolvePrimaryId(std::span<const ObjectTransformBaseline> baselines,
-                                                            std::optional<SceneObjectId> primary) noexcept;
+        [[nodiscard]] static SceneSource::SceneObjectId ResolvePrimaryId(std::span<const ObjectTransformBaseline> baselines,
+                                                                         std::optional<SceneSource::SceneObjectId> primary) noexcept;
 
-        void SynchronizeDraft(std::span<const SceneObject> objects, std::span<const SceneObjectId> selectedObjects,
-                              std::optional<SceneObjectId> primary, DocumentRevision revision);
+        void SynchronizeDraft(std::span<const SceneObject> objects, std::span<const SceneSource::SceneObjectId> selectedObjects,
+                              std::optional<SceneSource::SceneObjectId> primary, DocumentRevision revision);
         void ResetTransformDraft();
         void ResetLightDraft(const SceneObject &object);
         void ResetAudioSourceDraft(const SceneObject &object);
         void ResetCharacterDraft(const SceneObject &object);
         void ResetAudioListenerDraft(const SceneObject &object);
         void ClearTransformInteraction() noexcept;
-        [[nodiscard]] EditorWorkspaceViewCommandData RejectInvalidTransform(bool committed);
-        [[nodiscard]] EditorWorkspaceViewCommandData ResetTransformToIdentity();
-        [[nodiscard]] EditorWorkspaceViewCommandData CommitTransformDraft();
-        [[nodiscard]] EditorWorkspaceViewCommandData PreviewTransformDraft();
+        [[nodiscard]] InspectorEditAction RejectInvalidTransform(bool committed);
+        [[nodiscard]] InspectorEditAction ResetTransformToIdentity();
+        [[nodiscard]] InspectorEditAction CommitTransformDraft();
+        [[nodiscard]] InspectorEditAction PreviewTransformDraft();
         [[nodiscard]] std::optional<std::vector<SceneObjectTransformUpdate>> BuildTransformUpdates() const;
 
         InspectorObjectDraft m_draft;

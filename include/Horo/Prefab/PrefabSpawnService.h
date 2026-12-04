@@ -5,18 +5,24 @@
  * capability.
  */
 
-#include "Horo/Gameplay/ComponentRegistry.h"
-#include "Horo/Prefab/PrefabOverrideOperations.h"
+#include "Horo/Foundation/CancellationToken.h"
 #include "Horo/Prefab/PrefabPersistenceOwner.h"
 #include "Horo/Prefab/PrefabTemplateProvider.h"
+#include "Horo/Prefab/PrefabValueOverrideTypes.h"
 
 #include <algorithm>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
 
+namespace Horo::Gameplay {
+    class ComponentRegistry;
+}
+
 namespace Horo::Prefab {
     class PrefabSpawnService;
+    class PrefabValueSchemaSnapshot;
 
     /** @brief Host owner of optional state published with an exact cooked Prefab occurrence. */
     class IPrefabGroupPublicationOwner {

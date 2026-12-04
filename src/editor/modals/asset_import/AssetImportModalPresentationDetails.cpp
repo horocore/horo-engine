@@ -1,4 +1,5 @@
 #include "AssetImportModalPresentationDetails.h"
+#include "Horo/Editor/EditorUiModal.h"
 
 #include "AssetImportModalPresentationCommon.h"
 

@@ -1,8 +1,9 @@
 #include "Horo/Editor/EditorTheme.h"
+#include "Horo/Editor/ProposedChangeSet.h"
 #include "SourceEditorSession.h"
 #include "SourceEditorTools.h"
 #include "SourceReviewOverlay.h"
-#include "editor/language/LspResultProjection.h"
+#include "editor/language/LanguageResult.h"
 #include "helpers/editor_ui/SourceEditorWidgetFixture.h"
 
 #include <array>

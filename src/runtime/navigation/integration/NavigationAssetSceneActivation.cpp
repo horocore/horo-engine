@@ -1,5 +1,7 @@
 #include "Horo/Navigation/NavigationAssetSceneActivation.h"
 
+#include "Horo/Runtime/Scene/RuntimeSceneDefinition.h"
+
 #include <algorithm>
 #include <atomic>
 #include <new>

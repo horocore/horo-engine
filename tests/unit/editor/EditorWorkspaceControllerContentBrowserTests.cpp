@@ -1,10 +1,21 @@
 #include "EditorWorkspaceControllerFilesystemTestSupport.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
+#include "Horo/Assets/AssetRegistry.h"
+#include "editor/core/project_model/SceneObjectPresentation.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/assets/browser/ContentBrowserWorkspacePresentation.h"
 #include "EditorWorkspaceControllerPolicyTestSupport.h"
+#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Assets/MeshEditorPayload.h"
+#include "Horo/Foundation/JobSystem.h"
+#include "Horo/Foundation/Platform.h"
 #include "Horo/Foundation/Paths.h"
 #include "OwnedTestDirectory.h"
-#include "editor/document/SceneDocumentPersistence.h"
+#include "editor/core/document/SceneDocumentPersistence.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/assets/browser/ContentBrowserModel.h"
 #include "editor/screens/workspace/gameplay/GameplayBehaviorRequestValidation.h"
 
 #include <algorithm>
@@ -84,9 +95,8 @@ namespace {
     }
 
     void WaitForPreview(EditorWorkspaceController &controller) {
-        for (std::size_t attempt = 0; attempt < 100'000 && (controller.ViewModel().contentBrowser.entries.empty() ||
-                                                            !controller.ViewModel().contentBrowser.entries.front().previewImage.IsValid());
-             ++attempt) {
+        const auto &entries = controller.ViewModel().ContentBrowser().directory.entries;
+        for (std::size_t attempt = 0; attempt < 100'000 && (entries.empty() || !entries.front().previewImage.IsValid()); ++attempt) {
             controller.UpdateContentBrowser();
             std::this_thread::yield();
         }
@@ -170,6 +180,29 @@ namespace {
         CHECK(controller.ViewModel().objects.back().name == "chair");
     }
 
+    TEST_CASE("Workspace model copies own independent Content Browser values", "[unit][editor][assets][content-browser]") {
+        EditorWorkspaceViewModel original;
+        auto &browser = original.ContentBrowser();
+        browser.directory.absoluteCurrentPath = "Assets/Original";
+        browser.recentAiAssets.push_back({.path = "Assets/Original/Query"});
+        browser.clipboard = {ContentBrowserClipboardMode::Copy, "Assets/Original/Query"};
+        browser.canNavigateBack = true;
+
+        const EditorWorkspaceViewModel copy{original};
+        browser.directory.absoluteCurrentPath = "Assets/Changed";
+        browser.recentAiAssets.clear();
+        browser.clipboard = {};
+        browser.canNavigateBack = false;
+
+        const auto &saved = copy.ContentBrowser();
+        CHECK(saved.directory.absoluteCurrentPath == "Assets/Original");
+        REQUIRE(saved.recentAiAssets.size() == 1);
+        CHECK(saved.recentAiAssets.front().path == "Assets/Original/Query");
+        CHECK(saved.clipboard.mode == ContentBrowserClipboardMode::Copy);
+        CHECK(saved.clipboard.absoluteSourcePath == "Assets/Original/Query");
+        CHECK(saved.canNavigateBack);
+    }
+
     TEST_CASE("Content browser projects Unicode native paths as round-trippable UTF-8", "[unit][editor][assets]") {
         Tests::OwnedTestDirectory fixture{"content-browser-utf8"};
         const auto root = fixture.Path() / u8"工程";
@@ -216,15 +249,15 @@ namespace {
     TEST_CASE("Content browser schedules preview providers and reuses cached images", "[unit][editor][assets][preview]") {
         PreviewWorkspaceFixture fixture;
         WaitForPreview(*fixture.controller);
-        REQUIRE(fixture.controller->ViewModel().contentBrowser.entries.size() == 1);
-        REQUIRE(fixture.controller->ViewModel().contentBrowser.entries.front().previewImage.IsValid());
+        REQUIRE(fixture.controller->ViewModel().ContentBrowser().directory.entries.size() == 1);
+        REQUIRE(fixture.controller->ViewModel().ContentBrowser().directory.entries.front().previewImage.IsValid());
         REQUIRE(fixture.previewProvider->calls.load() == 1);
 
         fixture.controller->ProcessCommand({.command = EditorWorkspaceViewCommand::RefreshContentBrowser});
         fixture.controller->UpdateContentBrowser();
         fixture.controller->UpdateContentBrowser();
         WaitForPreview(*fixture.controller);
-        REQUIRE(fixture.controller->ViewModel().contentBrowser.entries.front().previewImage.IsValid());
+        REQUIRE(fixture.controller->ViewModel().ContentBrowser().directory.entries.front().previewImage.IsValid());
         REQUIRE(fixture.previewProvider->calls.load() == 1);
     }
 
@@ -282,19 +315,20 @@ namespace {
         };
         controller.ProcessCommand(command);
         REQUIRE((controller.ViewModel().contentBrowserOperationError.empty()));
-        REQUIRE((controller.ViewModel().contentBrowser.loadState == ContentBrowserLoadState::Loading ||
-                 controller.ViewModel().contentBrowser.loadState == ContentBrowserLoadState::Ready));
+        REQUIRE((controller.ViewModel().ContentBrowser().directory.loadState == ContentBrowserLoadState::Loading ||
+                 controller.ViewModel().ContentBrowser().directory.loadState == ContentBrowserLoadState::Ready));
         REQUIRE((std::filesystem::is_regular_file(scriptsDirectory / "PlayerBehavior.horo_script")));
         REQUIRE((std::filesystem::is_regular_file(scriptsDirectory / "PlayerBehavior.horo_script.meta")));
 
         controller.UpdateContentBrowser();
         controller.UpdateContentBrowser();
 
-        REQUIRE((controller.ViewModel().contentBrowser.loadState == ContentBrowserLoadState::Ready));
-        const auto created = std::ranges::find_if(controller.ViewModel().contentBrowser.entries, [](const ContentBrowserEntry &entry) {
+        const auto &directory = controller.ViewModel().ContentBrowser().directory;
+        REQUIRE((directory.loadState == ContentBrowserLoadState::Ready));
+        const auto created = std::ranges::find_if(directory.entries, [](const ContentBrowserEntry &entry) {
             return entry.displayName == "PlayerBehavior" && entry.kind == ContentBrowserEntryKind::Asset;
         });
-        REQUIRE((created != controller.ViewModel().contentBrowser.entries.end()));
+        REQUIRE((created != directory.entries.end()));
         REQUIRE((created->absolutePath == std::filesystem::weakly_canonical(scriptsDirectory / "PlayerBehavior.horo_script").string()));
 
         std::error_code cleanupError;
@@ -326,14 +360,16 @@ namespace {
         REQUIRE(std::filesystem::is_regular_file(nativeDirectory / "GameModule.cpp"));
         CHECK_FALSE(std::filesystem::exists(scripts / "PlayerBehavior.cpp"));
         CHECK_FALSE(std::filesystem::exists(nativeDirectory / "PlayerBehavior.cpp.meta"));
-        REQUIRE(controller.ViewModel().contentBrowser.absoluteCurrentPath == std::filesystem::weakly_canonical(nativeDirectory).string());
-        REQUIRE(std::ranges::any_of(controller.ViewModel().contentBrowser.entries, [&](const auto &entry) {
+        REQUIRE(controller.ViewModel().ContentBrowser().directory.absoluteCurrentPath ==
+                std::filesystem::weakly_canonical(nativeDirectory).string());
+        REQUIRE(std::ranges::any_of(controller.ViewModel().ContentBrowser().directory.entries, [&](const auto &entry) {
             return entry.absolutePath == std::filesystem::weakly_canonical(nativeDirectory / "PlayerBehavior.cpp").string();
         }));
         controller.ProcessCommand({.command = EditorWorkspaceViewCommand::NavigateContentBrowserBack});
-        CHECK(controller.ViewModel().contentBrowser.absoluteCurrentPath == std::filesystem::weakly_canonical(scripts).string());
+        CHECK(controller.ViewModel().ContentBrowser().directory.absoluteCurrentPath == std::filesystem::weakly_canonical(scripts).string());
         controller.ProcessCommand({.command = EditorWorkspaceViewCommand::NavigateContentBrowserForward});
-        CHECK(controller.ViewModel().contentBrowser.absoluteCurrentPath == std::filesystem::weakly_canonical(nativeDirectory).string());
+        CHECK(controller.ViewModel().ContentBrowser().directory.absoluteCurrentPath ==
+              std::filesystem::weakly_canonical(nativeDirectory).string());
         controller.ProcessCommand(command);
         CHECK(controller.ViewModel().contentBrowserOperationError == "workspace.content_browser.operation.name_exists");
         controller.ProcessCommand({.command = EditorWorkspaceViewCommand::NavigateContentBrowser, .stringPayload = projectRoot.string()});
@@ -396,7 +432,7 @@ namespace {
         const auto revealed = workspace.Controller().RevealRecordedAsset(id);
         REQUIRE(revealed.has_value());
         CHECK(std::filesystem::path{*revealed} == file);
-        CHECK(std::filesystem::path{workspace.ViewModel().contentBrowser.absoluteCurrentPath} == file.parent_path());
+        CHECK(std::filesystem::path{workspace.ViewModel().ContentBrowser().directory.absoluteCurrentPath} == file.parent_path());
 
         record.id = Assets::AssetId::FromBytes({0x52});
         REQUIRE(registry.Publish({record}).status == Assets::AssetRegistryBuildStatus::Complete);
@@ -436,19 +472,20 @@ namespace {
         controller.RefreshAssets(registry.Snapshot());
 
         REQUIRE((controller.ViewModel().assetRegistryRevision == published.publishedRevision));
-        REQUIRE((controller.ViewModel().contentBrowser.entries.size() == 1));
-        REQUIRE((controller.ViewModel().contentBrowser.entries[0].kind == ContentBrowserEntryKind::Directory));
-        REQUIRE((controller.ViewModel().contentBrowser.entries[0].displayName == "Meshes"));
-        REQUIRE((std::filesystem::path{controller.ViewModel().contentBrowser.entries[0].absolutePath}.is_absolute()));
+        REQUIRE((controller.ViewModel().ContentBrowser().directory.entries.size() == 1));
+        REQUIRE((controller.ViewModel().ContentBrowser().directory.entries[0].kind == ContentBrowserEntryKind::Directory));
+        REQUIRE((controller.ViewModel().ContentBrowser().directory.entries[0].displayName == "Meshes"));
+        REQUIRE((std::filesystem::path{controller.ViewModel().ContentBrowser().directory.entries[0].absolutePath}.is_absolute()));
 
         EditorWorkspaceViewCommandData navigate;
         navigate.command = EditorWorkspaceViewCommand::NavigateContentBrowser;
         navigate.stringPayload = meshesDirectory.string();
         controller.ProcessCommand(navigate);
-        REQUIRE((controller.ViewModel().contentBrowser.absoluteCurrentPath == std::filesystem::weakly_canonical(meshesDirectory).string()));
-        REQUIRE((controller.ViewModel().contentBrowser.entries.size() == 1));
-        REQUIRE((controller.ViewModel().contentBrowser.entries[0].displayName == "arrow_bow3"));
-        REQUIRE((std::filesystem::path{controller.ViewModel().contentBrowser.entries[0].absolutePath}.is_absolute()));
+        REQUIRE((controller.ViewModel().ContentBrowser().directory.absoluteCurrentPath ==
+                 std::filesystem::weakly_canonical(meshesDirectory).string()));
+        REQUIRE((controller.ViewModel().ContentBrowser().directory.entries.size() == 1));
+        REQUIRE((controller.ViewModel().ContentBrowser().directory.entries[0].displayName == "arrow_bow3"));
+        REQUIRE((std::filesystem::path{controller.ViewModel().ContentBrowser().directory.entries[0].absolutePath}.is_absolute()));
 
         std::error_code cleanupError;
         std::filesystem::remove_all(projectRoot, cleanupError);
@@ -511,7 +548,7 @@ namespace {
         navigate.command = EditorWorkspaceViewCommand::NavigateContentBrowser;
         navigate.stringPayload = deletedDirectory.string();
         controller.ProcessCommand(navigate);
-        REQUIRE((controller.ViewModel().contentBrowserCanNavigateBack));
+        REQUIRE((controller.ViewModel().ContentBrowser().canNavigateBack));
 
         std::error_code removeError;
         std::filesystem::remove_all(deletedDirectory, removeError);
@@ -520,16 +557,16 @@ namespace {
         EditorWorkspaceViewCommandData refresh;
         refresh.command = EditorWorkspaceViewCommand::RefreshContentBrowser;
         controller.ProcessCommand(refresh);
-        REQUIRE((controller.ViewModel().contentBrowser.loadState == ContentBrowserLoadState::Loading));
+        REQUIRE((controller.ViewModel().ContentBrowser().directory.loadState == ContentBrowserLoadState::Loading));
 
         controller.UpdateContentBrowser();
-        REQUIRE((controller.ViewModel().contentBrowser.loadState == ContentBrowserLoadState::Loading));
+        REQUIRE((controller.ViewModel().ContentBrowser().directory.loadState == ContentBrowserLoadState::Loading));
         controller.UpdateContentBrowser();
-        REQUIRE((controller.ViewModel().contentBrowser.loadState == ContentBrowserLoadState::Ready));
-        REQUIRE((controller.ViewModel().contentBrowser.absoluteCurrentPath ==
+        REQUIRE((controller.ViewModel().ContentBrowser().directory.loadState == ContentBrowserLoadState::Ready));
+        REQUIRE((controller.ViewModel().ContentBrowser().directory.absoluteCurrentPath ==
                  std::filesystem::weakly_canonical(projectRoot / "assets").string()));
-        REQUIRE_FALSE(controller.ViewModel().contentBrowserCanNavigateBack);
-        REQUIRE_FALSE(controller.ViewModel().contentBrowserCanNavigateForward);
+        REQUIRE_FALSE(controller.ViewModel().ContentBrowser().canNavigateBack);
+        REQUIRE_FALSE(controller.ViewModel().ContentBrowser().canNavigateForward);
 
         std::filesystem::remove_all(projectRoot, removeError);
     }

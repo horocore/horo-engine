@@ -1,16 +1,32 @@
 #pragma once
 /** @file TerrainDocumentHost.h @brief Private workspace-owned asset-rooted terrain authoring and source publication. */
-#include "../foliage/FoliagePaletteModel.h"
-#include "Horo/Assets/AssetSourcePublication.h"
+#include "Horo/Assets/AssetSourceTypes.h"
+#include "Horo/Assets/AssetRegistrySnapshot.h"
 #include "Horo/Editor/EditorSurfaceIdentity.h"
-#include "Horo/Editor/ProjectMutation.h"
-#include "../assets/TerrainAssetFormat.h"
-#include "../brushes/TerrainPaintProducer.h"
+#include "Horo/Foundation/CancellationToken.h"
+#include "Horo/Foundation/Result.h"
 #include "../TerrainWorkspaceTypes.h"
+#include "editor/screens/workspace/terrain/assets/TerrainAssetFormat.h"
+#include "editor/screens/workspace/terrain/brushes/TerrainPaintProducer.h"
+#include "editor/screens/workspace/terrain/foliage/FoliagePaletteModel.h"
 
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
 #include <thread>
+#include <vector>
+
+namespace Horo {
+    class DurableFileSystem;
+}
 
 namespace Horo::Editor {
+    class ProjectMutationCoordinator;
+
     /** @brief Captured complete source-layer binding from an actual tracked layer-set asset. */
     struct TerrainLayerSetChoice final {
         Terrain::TerrainAuthoringLayerBinding binding;

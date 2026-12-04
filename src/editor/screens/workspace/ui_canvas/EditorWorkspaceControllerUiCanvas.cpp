@@ -1,6 +1,17 @@
+#include "Horo/Foundation/JobSystem.h"
+#include "Horo/Editor/WorkspacePanelHost.h"
 #include "Horo/Foundation/Platform.h"
+#include "editor/screens/workspace/ui_canvas/UiCanvasWorkspaceDocument.h"
+#include "UiCanvasWorkspaceAction.h"
+#include "Horo/Editor/UiCanvasDocument.h"
+#include "Horo/Editor/UiInspectorResources.h"
+#include "Horo/Editor/DocumentRecoveryService.h"
+#include "UiCanvasPreview.h"
+#include "UiInspectorCommand.h"
 #include "UiInspectorDraft.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 
 #include <algorithm>
 #include <array>
@@ -36,33 +47,33 @@ namespace Horo::Editor {
 
         /** @brief Routes detached hierarchy/search gestures to the canonical owner after its session fence is checked. */
         Result<void> ApplyHierarchy(UiCanvasDocument &owner, UiCanvasWorkspaceDocument &projection,
-                                    const EditorWorkspaceViewCommandData &command) {
-            using enum EditorWorkspaceViewCommand;
-            switch (command.command) {
-                case UiCanvasSelect:
-                    return owner.Select(command.uiCanvasState, command.uiCanvasElement);
-                case UiCanvasCreate: {
+                                    const UiCanvasWorkspaceAction &action) {
+            using enum UiCanvasActionKind;
+            switch (action.kind) {
+                case Select:
+                    return owner.Select(action.state, action.element);
+                case Create: {
                     auto id = NewElementId(owner);
                     if (id.HasError())
                         return Result<void>::Failure(id.ErrorValue());
-                    return owner.Execute(command.uiCanvasState,
-                                         UiCanvasCreateElement{id.Value(), command.uiCanvasElement, {}, command.uiCanvasKind});
+                    return owner.Execute(action.state,
+                                         UiCanvasCreateElement{id.Value(), action.element, {}, action.elementKind});
                 }
-                case UiCanvasMove:
-                    return command.uiCanvasMove ? owner.Execute(command.uiCanvasState, *command.uiCanvasMove)
+                case Move:
+                    return action.move ? owner.Execute(action.state, *action.move)
                                                 : Result<void>::Failure(MakeError(UiCanvasDocumentErrors::InvalidDocument));
-                case UiCanvasSearch: {
-                    auto rows = owner.Hierarchy(command.stringPayload.value_or(""));
+                case Search: {
+                    auto rows = owner.Hierarchy(action.search.value_or(""));
                     if (rows.HasError())
                         return Result<void>::Failure(rows.ErrorValue());
-                    projection.search = command.stringPayload.value_or("");
+                    projection.search = action.search.value_or("");
                     projection.rows = std::move(rows).Value();
                     return Result<void>::Success();
                 }
-                case UiCanvasUndo:
-                    return owner.Undo(command.uiCanvasState);
-                case UiCanvasRedo:
-                    return owner.Redo(command.uiCanvasState);
+                case Undo:
+                    return owner.Undo(action.state);
+                case Redo:
+                    return owner.Redo(action.state);
                 default:
                     return Result<void>::Failure(MakeError(UiCanvasDocumentErrors::InvalidDocument));
             }
@@ -120,12 +131,12 @@ namespace Horo::Editor {
 
         /** @brief Change only session device state, resolving actual source inputs when geometry changes. */
         Result<void> UpdateCanvasPreview(const UiCanvasDocument &owner, UiCanvasWorkspaceDocument &projection,
-                                         const EditorWorkspaceViewCommandData &command, const UiInspectorResourceSnapshot &resources) {
-            if (!command.uiCanvasPreviewState || !command.uiCanvasPreviewState->IsValid())
+                                         const UiCanvasWorkspaceAction &action, const UiInspectorResourceSnapshot &resources) {
+            if (!action.preview || !action.preview->IsValid())
                 return Result<void>::Failure(MakeError(UiCanvasDocumentErrors::InvalidDocument));
-            const bool resolve = projection.preview.state.device != command.uiCanvasPreviewState->device ||
-                                 projection.preview.state.rotated != command.uiCanvasPreviewState->rotated;
-            projection.preview.state = *command.uiCanvasPreviewState;
+            const bool resolve = projection.preview.state.device != action.preview->device ||
+                                 projection.preview.state.rotated != action.preview->rotated;
+            projection.preview.state = *action.preview;
             if (resolve)
                 RefreshCanvasPreview(owner, projection.preview, resources);
             return Result<void>::Success();
@@ -133,19 +144,19 @@ namespace Horo::Editor {
 
         /** @brief Resolve the actual selected layout and submit one fenced canonical transaction. */
         Result<void> CommitCanvasLayout(UiCanvasDocument &owner, const UiCanvasWorkspaceDocument &projection,
-                                        const EditorWorkspaceViewCommandData &command) {
-            if (!projection.preview.layout || !projection.selectedElement || command.uiCanvasElement != owner.Selection())
+                                        const UiCanvasWorkspaceAction &action) {
+            if (!projection.preview.layout || !projection.selectedElement || action.element != owner.Selection())
                 return Result<void>::Failure(MakeError(UiCanvasDocumentErrors::Conflict));
             const auto &boxes = projection.preview.layout->boxes;
             const auto box = std::ranges::find(boxes, owner.Selection(), &UiCanvasPreviewBox::element);
             if (box == boxes.end())
                 return Result<void>::Failure(MakeError(UiCanvasDocumentErrors::Conflict));
             const auto parent = std::ranges::find(boxes, projection.selectedElement->parent, &UiCanvasPreviewBox::element);
-            const auto edit = PrepareUiCanvasLayoutGesture(*projection.selectedElement, box->bounds, command.uiCanvasLayoutDelta,
+            const auto edit = PrepareUiCanvasLayoutGesture(*projection.selectedElement, box->bounds, action.layoutDelta,
                                                            parent == boxes.end() ? Runtime::Ui::UiLogicalExtent{} : parent->bounds.extent,
                                                            projection.preview.state);
             return edit.HasError() ? Result<void>::Failure(edit.ErrorValue())
-                                   : ExecuteUiCanvasLayoutGesture(owner, command.uiCanvasState, command.uiCanvasSelectionRevision,
+                                   : ExecuteUiCanvasLayoutGesture(owner, action.state, action.selectionRevision,
                                                                   projection.selectionRevision, edit.Value());
         }
 
@@ -158,7 +169,7 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::RefreshUiCanvasProjection */
     void EditorWorkspaceController::RefreshUiCanvasProjection() {
-        auto &projections = m_viewModel.uiCanvasDocuments;
+        auto &projections = m_viewModel->uiCanvasDocuments;
         const auto refreshed = m_uiInspectorResources ? m_uiInspectorResources->Refresh() : Result<void>::Success();
         const auto resources = m_uiInspectorResources ? m_uiInspectorResources->Capture() : UiInspectorResourceSnapshot{};
         std::erase_if(projections, [this](const auto &projection) {
@@ -190,7 +201,7 @@ namespace Horo::Editor {
             projection->canUndo = owner.CanUndo();
             projection->canRedo = owner.CanRedo();
             projection->dirty = owner.IsDirty();
-            static_cast<void>(m_viewModel.workspacePanelHost.SetDocumentDirty(owner.Identity().instance, owner.IsDirty()));
+            static_cast<void>(m_workspacePanelHost->SetDocumentDirty(owner.Identity().instance, owner.IsDirty()));
         }
     }
 
@@ -227,10 +238,10 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::ReportUiCanvasRecoveryError */
     void EditorWorkspaceController::ReportUiCanvasRecoveryError(const DocumentInstanceId instance, const Error &error) {
-        const auto projection = std::ranges::find_if(m_viewModel.uiCanvasDocuments, [instance](const auto &entry) {
+        const auto projection = std::ranges::find_if(m_viewModel->uiCanvasDocuments, [instance](const auto &entry) {
             return entry.identity.instance == instance;
         });
-        if (projection != m_viewModel.uiCanvasDocuments.end())
+        if (projection != m_viewModel->uiCanvasDocuments.end())
             projection->diagnostic = error;
     }
 
@@ -314,77 +325,77 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::ExecuteUiCanvasCommand */
     Result<void> EditorWorkspaceController::ExecuteUiCanvasCommand(UiCanvasDocument &owner, UiCanvasWorkspaceDocument &projection,
-                                                                   const EditorWorkspaceViewCommandData &command,
+                                                                   const UiCanvasWorkspaceAction &action,
                                                                    const UiInspectorResourceSnapshot &resources) {
-        using enum EditorWorkspaceViewCommand;
-        Result<void> result = Result<void>::Success();
-        if (command.uiCanvasState != owner.CurrentState()) {
-            result = Result<void>::Failure(MakeError(UiCanvasDocumentErrors::Conflict));
-        } else if (command.command == UiCanvasSelectTheme) {
-            if (!m_uiInspectorResources || command.uiCanvasInspectorAssets != resources.assets.Revision() ||
-                command.uiCanvasInspectorResourcePublication != resources.publication)
-                result = Result<void>::Failure(MakeError(Runtime::Ui::UiErrors::AssetRegistryStale));
-            else
-                result = m_uiInspectorResources->SelectTheme(command.uiCanvasTheme);
-        } else if (command.command == UiCanvasUpdatePreview) {
-            result = UpdateCanvasPreview(owner, projection, command, resources);
-        } else if (command.command == UiCanvasCommitLayout) {
-            result = CommitCanvasLayout(owner, projection, command);
-        } else if (command.command == UiCanvasApplyPresentation) {
-            if (!command.uiCanvasPresentation || projection.selectionRevision == std::numeric_limits<std::uint64_t>::max())
-                result = Result<void>::Failure(MakeError(UiCanvasDocumentErrors::InvalidDocument));
-            else
-                result = ExecuteUiInspectorPresentation(owner,
-                                                        {.document = *command.documentInstance,
-                                                         .state = command.uiCanvasState,
-                                                         .revision = command.uiCanvasDocumentRevision,
-                                                         .element = command.uiCanvasElement,
-                                                         .selectionRevision = command.uiCanvasSelectionRevision,
-                                                         .styles = command.uiCanvasInspectorStyles,
-                                                         .assets = command.uiCanvasInspectorAssets,
-                                                         .resourcePublication = command.uiCanvasInspectorResourcePublication},
-                                                        projection.selectionRevision, *command.uiCanvasPresentation, &resources);
-        } else if (command.command == UiCanvasSave) {
-            result = SaveUiCanvasSource(owner);
-        } else if (command.command == UiCanvasReload) {
-            if (auto drained = DrainUiCanvasRecovery(owner.Identity().instance); drained.HasError())
-                return drained;
-            result = owner.Reload();
-        } else if (command.command == UiCanvasRecover || command.command == UiCanvasDiscardRecovery) {
-            if (!m_mutations || !m_durableFiles || !command.uiCanvasRecovery)
-                return Result<void>::Failure(MakeError(UiCanvasDocumentErrors::Conflict));
-            if (auto drained = DrainUiCanvasRecovery(owner.Identity().instance); drained.HasError())
-                return drained;
-            DocumentRecoveryService recovery(ProjectRoot(), *m_mutations, *m_durableFiles);
-            result = command.command == UiCanvasRecover
-                         ? owner.Recover(command.uiCanvasState, *command.uiCanvasRecovery, recovery)
-                         : owner.DiscardRecovery(m_workspaceSession, recovery, command.uiCanvasRecovery.get());
-            if (result.HasValue())
-                projection.recovery.reset();
-        } else {
-            result = ApplyHierarchy(owner, projection, command);
+        using enum UiCanvasActionKind;
+        if (action.state != owner.CurrentState())
+            return Result<void>::Failure(MakeError(UiCanvasDocumentErrors::Conflict));
+
+        switch (action.kind) {
+            case SelectTheme:
+                if (!m_uiInspectorResources || action.assets != resources.assets.Revision() ||
+                    action.resourcePublication != resources.publication)
+                    return Result<void>::Failure(MakeError(Runtime::Ui::UiErrors::AssetRegistryStale));
+                return m_uiInspectorResources->SelectTheme(action.theme);
+            case UpdatePreview:
+                return UpdateCanvasPreview(owner, projection, action, resources);
+            case CommitLayout:
+                return CommitCanvasLayout(owner, projection, action);
+            case ApplyPresentation:
+                if (!action.presentation || projection.selectionRevision == std::numeric_limits<std::uint64_t>::max())
+                    return Result<void>::Failure(MakeError(UiCanvasDocumentErrors::InvalidDocument));
+                return ExecuteUiInspectorPresentation(owner,
+                                                      {.document = action.document,
+                                                       .state = action.state,
+                                                       .revision = action.documentRevision,
+                                                       .element = action.element,
+                                                       .selectionRevision = action.selectionRevision,
+                                                       .styles = action.styles,
+                                                       .assets = action.assets,
+                                                       .resourcePublication = action.resourcePublication},
+                                                      projection.selectionRevision, *action.presentation, &resources);
+            case Save:
+                return SaveUiCanvasSource(owner);
+            case Reload:
+                if (auto drained = DrainUiCanvasRecovery(owner.Identity().instance); drained.HasError())
+                    return drained;
+                return owner.Reload();
+            case Recover:
+            case DiscardRecovery: {
+                if (!m_mutations || !m_durableFiles || !action.recovery)
+                    return Result<void>::Failure(MakeError(UiCanvasDocumentErrors::Conflict));
+                if (auto drained = DrainUiCanvasRecovery(owner.Identity().instance); drained.HasError())
+                    return drained;
+                DocumentRecoveryService recovery(ProjectRoot(), *m_mutations, *m_durableFiles);
+                auto result = action.kind == Recover ? owner.Recover(action.state, *action.recovery, recovery)
+                                                     : owner.DiscardRecovery(m_workspaceSession, recovery, action.recovery.get());
+                if (result.HasValue())
+                    projection.recovery.reset();
+                return result;
+            }
+            default:
+                return ApplyHierarchy(owner, projection, action);
         }
-        return result;
     }
 
     /** @copydoc EditorWorkspaceController::ProcessUiCanvasCommand */
-    bool EditorWorkspaceController::ProcessUiCanvasCommand(const EditorWorkspaceViewCommandData &command) {
-        using enum EditorWorkspaceViewCommand;
-        if (command.command < UiCanvasSelect || command.command > UiCanvasDiscardRecovery)
+    bool EditorWorkspaceController::ProcessUiCanvasCommand(const EditorWorkspaceViewCommandData &command,
+                                                           const UiCanvasWorkspaceAction *action) {
+        if (command.command != EditorWorkspaceViewCommand::UiCanvas)
             return false;
-        if (!command.documentInstance)
+        if (!action || action->kind == UiCanvasActionKind::None || action->kind >= UiCanvasActionKind::Count)
             return true;
         const auto owner = std::ranges::find_if(m_uiCanvasDocuments, [&](const auto &entry) {
-            return entry.Identity().instance == *command.documentInstance;
+            return entry.Identity().instance == action->document;
         });
-        if (owner == m_uiCanvasDocuments.end())
+        if (owner == m_uiCanvasDocuments.end() || owner->IsClosed())
             return true;
         RefreshUiCanvasProjection();
-        const auto projection = std::ranges::find_if(m_viewModel.uiCanvasDocuments, [&](const auto &entry) {
-            return entry.identity.instance == *command.documentInstance;
+        const auto projection = std::ranges::find_if(m_viewModel->uiCanvasDocuments, [&](const auto &entry) {
+            return entry.identity.instance == action->document;
         });
         const auto resources = m_uiInspectorResources ? m_uiInspectorResources->Capture() : UiInspectorResourceSnapshot{};
-        const auto result = ExecuteUiCanvasCommand(*owner, *projection, command, resources);
+        const auto result = ExecuteUiCanvasCommand(*owner, *projection, *action, resources);
         projection->diagnostic = result.HasError() ? std::optional{result.ErrorValue()} : std::nullopt;
         RefreshUiCanvasProjection();
         return true;

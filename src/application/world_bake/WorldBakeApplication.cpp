@@ -1,4 +1,5 @@
 #include "WorldBakeInternal.h"
+#include "Horo/Foundation/OperationStore.h"
 
 #include <mutex>
 

@@ -49,7 +49,7 @@ already captured `GameplayInputFrame`; no new raw-device access was introduced.
 | Runtime pause/editor capture, focus/modal/device cancellation and allocation-free normal polling | `HoroInputTests`, including `InputRebindingTests.cpp` |
 | Unicode/space paths, project identity containment and escaping directory symlinks | `HoroInputTests`; symlink creation capability is reported by the host |
 | Canonical and raw virtual devices, player assignment, hot-plug generations, focus loss and trigger normalization | `HoroInputTests`, `HoroInputSdlTests` |
-| Unknown-controller Runtime UI navigation, numbered fallback glyphs and optional package presentation | `HoroInputTests` for vocabulary/provider contracts; `HoroRuntimeUiInputTests` for adapter routing |
+| Unknown-controller Runtime UI navigation, numbered fallback glyphs and optional package presentation | `HoroInputPresentationTests` for vocabulary/provider contracts; `HoroRuntimeUiInputTests` for adapter routing |
 | Optional SDL mapping upgrade, finite rumble requests, unsupported/stale devices and focus cancellation | `HoroInputSdlTests` using SDL virtual-device callbacks |
 | Embedded Settings migration and canonical user-profile corruption | `HoroEditorSettingsStoreTests` |
 | Reachable Input Mapping, hidden capture/text-focus withdrawal, narrow/localized/dark/light/disabled presentation | `HoroGlobalDockPanelRenderTests` including `FocusedPanelLifecycleTests.cpp`; `HoroEditorWorkspaceControllerTests` |
@@ -157,8 +157,8 @@ execute its affected consumers:
 
 ```sh
 cmake -S . -B build/skeleton -DBUILD_TESTING=ON -DHORO_BUILD_EDITOR_GUI=OFF -DHORO_BUILD_INPUT_SDL3=ON -DHORO_BUILD_RENDER_OPENGL=OFF
-cmake --build build/skeleton --parallel 1 --target HoroInputTests HoroAndroidInputTests HoroInputSdlTests HoroRuntimeUiInputTests HoroEditorSettingsStoreTests HoroInputPublicHeaderConsumer HoroRuntimeUiNavigationPublicHeaderConsumer
-ctest --test-dir build/skeleton --parallel 1 --no-tests=error --output-on-failure -R '^(HoroInputTests|HoroAndroidInputTests|HoroInputSdlTests|HoroRuntimeUiInputTests|HoroEditorSettingsStoreTests|HoroInputPublicHeaderConsumer|HoroRuntimeUiNavigationPublicHeaderConsumer)(::|$)'
+cmake --build build/skeleton --parallel 1 --target HoroInputTests HoroInputPresentationTests HoroAndroidInputTests HoroInputSdlTests HoroRuntimeUiInputTests HoroEditorSettingsStoreTests HoroInputPublicHeaderConsumer HoroRuntimeUiNavigationPublicHeaderConsumer
+ctest --test-dir build/skeleton --parallel 1 --no-tests=error --output-on-failure -R '^(HoroInputTests|HoroInputPresentationTests|HoroAndroidInputTests|HoroInputSdlTests|HoroRuntimeUiInputTests|HoroEditorSettingsStoreTests|HoroInputPublicHeaderConsumer|HoroRuntimeUiNavigationPublicHeaderConsumer)(::|$)'
 ```
 
 Reconfigure for the editor composition before its integration pass:

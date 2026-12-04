@@ -38,6 +38,7 @@ function(horo_add_harfbuzz_dependency)
     endif()
 
     FetchContent_Declare(harfbuzz
+        BINARY_DIR "${CMAKE_BINARY_DIR}/_deps/harfbuzz-build"
         URL https://codeload.github.com/harfbuzz/harfbuzz/tar.gz/${HORO_HARFBUZZ_REVISION}
         URL_HASH SHA256=6af13e0f154d52a60328a278de00cab26277a616958173a129d91d8f2e8e0284)
     FetchContent_MakeAvailable(harfbuzz)

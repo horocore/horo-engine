@@ -1,29 +1,16 @@
 #pragma once
 
-#include "Horo/Editor/WorkspaceLayout.h"
+#include "Horo/Editor/ActivityBarSlot.h"
+#include "Horo/Editor/WorkspacePanelId.h"
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string_view>
 #include <vector>
 
 namespace Horo::Editor {
-    enum class ActivityBarRail : std::uint8_t {
-        Left,
-        Right,
-        Bottom,
-        DocumentTop,
-    };
-
-    struct ActivityBarSlot {
-        ActivityBarRail rail = ActivityBarRail::Left;
-        std::size_t groupIndex = 0;
-        std::size_t itemIndex = 0;
-
-        friend bool operator==(const ActivityBarSlot &, const ActivityBarSlot &) = default;
-    };
-
     struct ActivityBarGroup {
         std::vector<PanelId> items;
     };

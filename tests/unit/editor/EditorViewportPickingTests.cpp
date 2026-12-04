@@ -1,4 +1,7 @@
+#include "Horo/Runtime/Scene/RuntimeScene.h"
+#include "editor/core/document/SceneDocument.h"
 #include "editor/document/EditorViewportPicking.h"
+#include "editor/document/EditorViewportSceneExtractor.h"
 #include "editor/document/RuntimeSceneConversion.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -35,13 +38,13 @@ namespace {
         const auto scene = ExtractEditorViewportScene(runtimeScene->View(), document.Revision(), {}, meshCache);
         REQUIRE((scene.HasValue()));
 
-        const auto openGlPick = PickEditorViewportScene(scene.Value(), EditorViewportPickQuery{
+        const auto openGlPick = PickEditorViewportScene(scene.Value().PickingView(), EditorViewportPickQuery{
                                                                            .normalizedX = 0.5F,
                                                                            .normalizedY = 0.5F,
                                                                            .aspect = 1.0F,
                                                                            .depthRange = Math::ClipDepthRange::NegativeOneToOne,
                                                                        });
-        const auto zeroToOnePick = PickEditorViewportScene(scene.Value(), EditorViewportPickQuery{
+        const auto zeroToOnePick = PickEditorViewportScene(scene.Value().PickingView(), EditorViewportPickQuery{
                                                                               .normalizedX = 0.5F,
                                                                               .normalizedY = 0.5F,
                                                                               .aspect = 1.0F,
@@ -69,12 +72,12 @@ namespace {
         REQUIRE((scene.HasValue()));
 
         const auto missed =
-            PickEditorViewportScene(scene.Value(), EditorViewportPickQuery{.normalizedX = 0.0F, .normalizedY = 0.0F, .aspect = 1.0F});
+            PickEditorViewportScene(scene.Value().PickingView(), EditorViewportPickQuery{.normalizedX = 0.0F, .normalizedY = 0.0F, .aspect = 1.0F});
         REQUIRE((missed.HasValue()));
         REQUIRE((!missed.Value().object.has_value()));
 
         const auto invalid =
-            PickEditorViewportScene(scene.Value(), EditorViewportPickQuery{.normalizedX = -0.1F, .normalizedY = 0.5F, .aspect = 1.0F});
+            PickEditorViewportScene(scene.Value().PickingView(), EditorViewportPickQuery{.normalizedX = -0.1F, .normalizedY = 0.5F, .aspect = 1.0F});
         REQUIRE((invalid.HasError()));
         REQUIRE((invalid.ErrorValue().code.Value() == "viewport_picking.invalid_query"));
     }
@@ -116,43 +119,13 @@ namespace {
         REQUIRE((extracted.Value().instances.size() == 2));
         REQUIRE((extracted.Value().instancePickable == std::vector<std::uint8_t>{1U, 0U}));
 
-        const auto picked = PickEditorViewportScene(extracted.Value(), EditorViewportPickQuery{
+        const auto picked = PickEditorViewportScene(extracted.Value().PickingView(), EditorViewportPickQuery{
                                                                            .normalizedX = 0.5F,
                                                                            .normalizedY = 0.5F,
                                                                            .aspect = 1.0F,
                                                                        });
         REQUIRE((picked.HasValue()));
         REQUIRE((picked.Value().object == farObject.Value().object));
-    }
-
-    TEST_CASE("Identity Mapping Mismatch Is Rejected", "[unit][editor]") {
-        Runtime::PrimitiveMeshCache meshCache;
-        auto acquired = meshCache.Acquire(Runtime::PrimitiveMeshDescriptor::Defaults(Runtime::PrimitiveMeshType::Box));
-        REQUIRE((acquired.HasValue()));
-        Runtime::PrimitiveMeshLease lease = std::move(acquired).Value();
-        const Render::MeshData &mesh = lease.Data();
-        EditorViewportSceneSnapshot scene{
-            .documentRevision = {},
-            .runtimeSceneId = Runtime::SceneRuntimeId{8},
-            .camera = {},
-            .meshLeases = {lease},
-            .meshResources = {{Render::RenderMeshSourceHandle{lease.Id(), 1}, mesh.vertices, mesh.indices, mesh.localBounds}},
-            .instances = {EditorViewportInstance{Render::RenderMeshSourceHandle{lease.Id(), 1},
-                                                 Math::Mat4::Identity(),
-                                                 mesh.localBounds,
-                                                 Render::CoreDefaultMaterial,
-                                                 {}}},
-        };
-        const auto picked =
-            PickEditorViewportScene(scene, EditorViewportPickQuery{.normalizedX = 0.5F, .normalizedY = 0.5F, .aspect = 1.0F});
-        REQUIRE((picked.HasError()));
-        REQUIRE((picked.ErrorValue().code.Value() == "viewport_picking.invalid_scene"));
-
-        scene.instanceObjects = {SceneObjectId{}};
-        const auto invalidIdentity =
-            PickEditorViewportScene(scene, EditorViewportPickQuery{.normalizedX = 0.5F, .normalizedY = 0.5F, .aspect = 1.0F});
-        REQUIRE((invalidIdentity.HasError()));
-        REQUIRE((invalidIdentity.ErrorValue().code.Value() == "viewport_picking.invalid_identity"));
     }
 
     TEST_CASE("Orthographic Ray Picks Transformed Bounds", "[unit][editor]") {
@@ -178,7 +151,7 @@ namespace {
         const auto scene = ExtractEditorViewportScene(runtimeScene->View(), document.Revision(), camera, meshCache);
         REQUIRE((scene.HasValue()));
         const auto picked =
-            PickEditorViewportScene(scene.Value(), EditorViewportPickQuery{.normalizedX = 0.75F, .normalizedY = 0.5F, .aspect = 1.0F});
+            PickEditorViewportScene(scene.Value().PickingView(), EditorViewportPickQuery{.normalizedX = 0.75F, .normalizedY = 0.5F, .aspect = 1.0F});
         REQUIRE((picked.HasValue() && picked.Value().object == object.Value().object));
     }
 }  // namespace

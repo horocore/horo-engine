@@ -1,5 +1,6 @@
 #include "NativeNavigationBakeComposition.h"
 
+#include "GeneratedNavigationBakeIdentity.h"
 #include "Horo/Assets/NavMeshAssetType.h"
 #include "Horo/Navigation/Backends/RecastDetourProvider.h"
 #include "Horo/Platform/NativeProjectIoOwners.h"

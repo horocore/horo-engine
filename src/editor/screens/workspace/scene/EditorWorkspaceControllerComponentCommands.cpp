@@ -1,15 +1,25 @@
 #include "Horo/Foundation/Logging/Logger.h"
+#include "Horo/Gameplay/BehaviorComponent.h"
+#include "Horo/Runtime/Scene/CameraComponent.h"
+#include "Horo/Runtime/Scene/CharacterSceneComponents.h"
+#include "Horo/Runtime/Scene/TriggerVolumeComponent.h"
+#include "editor/gameplay/ProjectGameplayRegistry.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 
 #include <utility>
 #include <vector>
 
 namespace Horo::Editor {
 
-    bool EditorWorkspaceController::ProcessObjectPropertyCommand(const EditorWorkspaceViewCommandData &cmd) {
+    bool EditorWorkspaceController::ProcessObjectPropertyCommand(const EditorWorkspaceViewCommandData &cmd,
+                                                                   const NavigationInspectorRequest *navigationRequest) {
         switch (cmd.command) {
             case EditorWorkspaceViewCommand::UpdateNavigationComponents:
-                ApplyNavigationInspectorCommand(cmd);
+                if (navigationRequest)
+                    ApplyNavigationInspectorCommand(*navigationRequest);
+                break;
             case EditorWorkspaceViewCommand::SelectPhysicsColliders:
             case EditorWorkspaceViewCommand::CommitPhysicsColliders:
                 ApplyColliderViewportCommand(cmd);
@@ -19,21 +29,21 @@ namespace Horo::Editor {
                 break;
             case EditorWorkspaceViewCommand::UpdateObjectName:
                 if (cmd.objectPayload.has_value() && cmd.stringPayload.has_value()) {
-                    HandleDocumentCommandResult(m_documentCommands.Execute(
+                    HandleDocumentCommandResult(SceneState().commands.Execute(
                                                     RenameSceneObjectCommand{*cmd.objectPayload, *cmd.stringPayload}),
                                                 "Rename object");
                 }
                 break;
             case EditorWorkspaceViewCommand::AddComponentToObject:
                 if (cmd.objectPayload.has_value() && cmd.componentTypePayload.has_value()) {
-                    HandleDocumentCommandResult(m_documentCommands.Execute(
+                    HandleDocumentCommandResult(SceneState().commands.Execute(
                                                     AddSceneObjectComponentCommand{*cmd.objectPayload, *cmd.componentTypePayload}),
                                                 "Add component");
                 }
                 break;
             case EditorWorkspaceViewCommand::RemoveComponentFromObject:
                 if (cmd.objectPayload.has_value() && cmd.componentTypePayload.has_value()) {
-                    HandleDocumentCommandResult(m_documentCommands.Execute(
+                    HandleDocumentCommandResult(SceneState().commands.Execute(
                                                     RemoveSceneObjectComponentCommand{*cmd.objectPayload, *cmd.componentTypePayload}),
                                                 "Remove component");
                 }
@@ -47,35 +57,35 @@ namespace Horo::Editor {
     bool EditorWorkspaceController::ProcessObjectComponentValueCommand(const EditorWorkspaceViewCommandData &cmd) {
         switch (cmd.command) {
             case EditorWorkspaceViewCommand::UpdateCameraComponent:
-                if (cmd.objectPayload.has_value() && cmd.cameraPayload.has_value()) {
-                    HandleDocumentCommandResult(m_documentCommands.Execute(
+                if (cmd.objectPayload && cmd.cameraPayload) {
+                    HandleDocumentCommandResult(SceneState().commands.Execute(
                                                     SetSceneObjectCameraCommand{*cmd.objectPayload, *cmd.cameraPayload}),
                                                 "Update camera");
                 }
                 break;
             case EditorWorkspaceViewCommand::UpdateLightComponent:
                 if (cmd.objectPayload.has_value() && cmd.lightPayload.has_value()) {
-                    HandleDocumentCommandResult(m_documentCommands.Execute(
+                    HandleDocumentCommandResult(SceneState().commands.Execute(
                                                     SetSceneObjectLightCommand{*cmd.objectPayload, *cmd.lightPayload}),
                                                 "Update light");
                 }
                 break;
             case EditorWorkspaceViewCommand::UpdateTriggerVolumeComponent:
-                if (cmd.objectPayload.has_value() && cmd.triggerVolumePayload.has_value()) {
-                    HandleDocumentCommandResult(m_documentCommands.Execute(
+                if (cmd.objectPayload && cmd.triggerVolumePayload) {
+                    HandleDocumentCommandResult(SceneState().commands.Execute(
                                                     SetSceneObjectTriggerVolumeCommand{*cmd.objectPayload, *cmd.triggerVolumePayload}),
                                                 "Update trigger volume");
                 }
                 break;
             case EditorWorkspaceViewCommand::UpdateCharacterComponent:
                 if (cmd.objectPayload && cmd.characterPayload)
-                    HandleDocumentCommandResult(m_documentCommands.Execute(
+                    HandleDocumentCommandResult(SceneState().commands.Execute(
                                                     SetSceneObjectCharacterCommand{*cmd.objectPayload, *cmd.characterPayload}),
                                                 "Update Character");
                 break;
             case EditorWorkspaceViewCommand::UpdateObjectEditorState:
                 if (cmd.objectPayload.has_value() && cmd.editorStatePayload.has_value()) {
-                    HandleDocumentCommandResult(m_documentCommands.Execute(
+                    HandleDocumentCommandResult(SceneState().commands.Execute(
                                                     SetSceneObjectEditorStateCommand{*cmd.objectPayload, *cmd.editorStatePayload}),
                                                 "Update object editor state");
                 }
@@ -102,7 +112,7 @@ namespace Horo::Editor {
                     fields.reserve(registration->descriptor.fields.size());
                     for (const Gameplay::BehaviorFieldDescriptor &field : registration->descriptor.fields)
                         fields.emplace_back(field.name, field.defaultValue);
-                    HandleDocumentCommandResult(m_documentCommands.Execute(
+                    HandleDocumentCommandResult(SceneState().commands.Execute(
                                                     AttachSceneObjectBehaviorCommand{*cmd.objectPayload, registration->descriptor.typeId,
                                                                                      registration->descriptor.schemaVersion, true,
                                                                                      registration->descriptor.allowMultiple,
@@ -111,14 +121,14 @@ namespace Horo::Editor {
                 }
                 break;
             case EditorWorkspaceViewCommand::UpdateBehaviorOnObject:
-                if (cmd.objectPayload.has_value() && cmd.behaviorPayload.has_value())
-                    HandleDocumentCommandResult(m_documentCommands.Execute(
+                if (cmd.objectPayload && cmd.behaviorPayload)
+                    HandleDocumentCommandResult(SceneState().commands.Execute(
                                                     SetSceneObjectBehaviorCommand{*cmd.objectPayload, *cmd.behaviorPayload}),
                                                 "Update behavior");
                 break;
             case EditorWorkspaceViewCommand::RemoveBehaviorFromObject:
                 if (cmd.objectPayload.has_value() && cmd.behaviorInstancePayload.has_value())
-                    HandleDocumentCommandResult(m_documentCommands.Execute(
+                    HandleDocumentCommandResult(SceneState().commands.Execute(
                                                     RemoveSceneObjectBehaviorCommand{*cmd.objectPayload, *cmd.behaviorInstancePayload}),
                                                 "Remove behavior");
                 break;

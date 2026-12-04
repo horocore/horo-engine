@@ -1,4 +1,7 @@
 #include "SettingsModalInternal.h"
+#include "Horo/Editor/EditorMicrophoneControls.h"
+#include "Horo/Editor/EditorMicrophoneMonitorSettings.h"
+#include "Horo/Editor/EditorUiComponents.h"
 
 namespace Horo::Editor::SettingsModalInternal {
     namespace {

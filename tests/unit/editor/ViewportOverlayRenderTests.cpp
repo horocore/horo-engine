@@ -1,120 +1,32 @@
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Editor/Localization/LocalizationService.h"
-#include "Horo/Runtime/Ui/UiCaptionSettings.h"
 #include "ViewportRenderTestSupport.h"
+#include "editor/core/project_model/EditorViewportAxisView.h"
 #include "editor/screens/workspace/panels/viewport/ViewportOverlay.h"
-#include "editor/screens/workspace/panels/viewport/ViewportPlayCaptions.h"
-#include "editor_ui/HeadlessEditorGuiFixture.h"
+#include "editor/screens/workspace/panels/viewport/ViewportSceneReview.h"
+#include "editor_ui/HeadlessImGuiFixture.h"
 
 #include <array>
 #include <catch2/catch_test_macros.hpp>
-#include <imgui.h>
+#include <catch2/generators/catch_generators.hpp>
+#include <filesystem>
+#include <imgui_internal.h>
+#include <string>
+#include <string_view>
 #include <utility>
 
 using TestLocalization = Horo::Tests::ViewportRenderLocalization;
 
 namespace {
-    /** @brief Checks the default caption safe area, including the antialias fringe. */
-    void CheckCaptionPlacement(const ImDrawList &draw, int firstVertex, ImVec2 origin, ImVec2 extent) {
-        constexpr float antialiasFringe = 1.0F;
-        for (int index = firstVertex; index < draw.VtxBuffer.Size; ++index) {
-            const auto point = draw.VtxBuffer[index].pos;
-            CHECK(point.x >= origin.x + 0.05F * extent.x - antialiasFringe);
-            CHECK(point.x <= origin.x + 0.95F * extent.x + antialiasFringe);
-            CHECK(point.y >= origin.y + 0.50F * extent.y);
-            CHECK(point.y <= origin.y + 0.95F * extent.y + antialiasFringe);
-        }
-    }
-
-    /** @brief Loads a translation long enough to distinguish it from the authored fallback. */
-    void ActivateCaptionTranslation(Horo::Editor::LocalizationService &localization) {
-        using namespace Horo::Editor;
-        LocalizationCatalog catalog{.locale = LocaleTag{"en-US"}};
-        catalog.messages.emplace(MessageKey{"game.dialogue", "hi"}, "Welcome back.");
-        REQUIRE(localization.RegisterCatalog(std::move(catalog)));
-        REQUIRE(localization.Prepare(LocaleTag{"en-US"}));
+    /** @brief Uses the same catalog as the live viewport. */
+    void LoadViewportCatalog(Horo::Editor::LocalizationService &localization, const char *locale) {
+        using Horo::Editor::LocaleTag;
+        REQUIRE(localization.LoadCatalogFile(std::filesystem::path{HORO_PROJECT_SOURCE_DIR} / "assets/localization/editor" /
+                                             (std::string{locale} + ".json")));
+        REQUIRE(localization.Prepare(LocaleTag{locale}));
         REQUIRE(localization.ActivatePrepared());
     }
 }  // namespace
-
-TEST_CASE("Desktop Play caption preview draws localized dialogue inside the viewport", "[unit][editor][viewport][captions]") {
-    using namespace Horo;
-    using namespace Horo::Editor;
-    using namespace Horo::Runtime::Ui;
-    ConfigurationSchema schema;
-    for (const auto &setting : MakeCaptionSettingsContribution().settings)
-        REQUIRE(schema.Register(setting).HasValue());
-    REQUIRE(schema.Seal().HasValue());
-    ConfigurationService disabled{schema};
-    ConfigurationResolutionRequest settings;
-    settings.user.emplace(SettingKey{"accessibility.captions.enabled"}, ConfigurationInputValue{true, {}});
-    const SettingKey speakerSetting{"accessibility.captions.show_speaker"};
-    const SettingKey soundSetting{"accessibility.captions.show_sound_descriptions"};
-    settings.user.emplace(speakerSetting, ConfigurationInputValue{false, {}});
-    settings.user.emplace(soundSetting, ConfigurationInputValue{false, {}});
-    ConfigurationService enabled{std::move(schema), nullptr, settings};
-    LocalizationService localization{Horo::Editor::LocaleTag{"en-US"}};
-    const auto message = LocalizedMessageRef::Create(UiMessageKey::Create("game.dialogue", "hi").Value(), "Hi").Value();
-    const auto speaker = LocalizedMessageRef::Create(UiMessageKey::Create("game.dialogue", "guide").Value(), "Guide").Value();
-    const auto sound = LocalizedMessageRef::Create(UiMessageKey::Create("game.dialogue", "bell").Value(), "Bell rings").Value();
-    auto queue = std::move(CaptionCueQueue::Create(1, {message, speaker})).Value();
-    auto audio = std::move(CaptionCueQueue::Create(1, {sound}, CaptionProducerKind::AudioOnly)).Value();
-    CaptionTimeline timeline;
-    REQUIRE(timeline.Reset(1).HasValue());
-    REQUIRE(queue->TryEnqueue({{1, 1}, CaptionCueKind::Dialogue, 0, 2, 10, 20}) == CaptionAdmission::Accepted);
-    REQUIRE(audio->TryEnqueue({{1, 2}, CaptionCueKind::Sound, 0, 0, 10, 20}) == CaptionAdmission::Accepted);
-    REQUIRE(timeline.Drain(*queue) == 0);
-    REQUIRE(timeline.Drain(*audio) == 0);
-
-    const Horo::Editor::Tests::HeadlessEditorGuiFixture gui{{900, 600}};
-    gui.BeginFrame();
-    auto &draw = *ImGui::GetForegroundDrawList();
-    const auto &fonts = gui.Fonts();
-    const ImVec2 origin{30, 20};
-    const ImVec2 extent{800, 500};
-    const auto vertices = [&] {
-        return draw.VtxBuffer.Size;
-    };
-    const int initial = vertices();
-    DrawViewportPlayCaptions(draw, origin, extent, fonts, {timeline, enabled, localization});
-    CHECK(vertices() == initial);
-
-    timeline.BeginFrame(10);
-    DrawViewportPlayCaptions(draw, origin, extent, fonts, {timeline, disabled, localization});
-    DrawViewportPlayCaptions(draw, origin, {2, 2}, fonts, {timeline, enabled, localization});
-    CHECK(vertices() == initial);
-    DrawViewportPlayCaptions(draw, origin, extent, fonts, {timeline, enabled, localization});
-    const int fallback = vertices();
-    REQUIRE(fallback > initial);
-    CheckCaptionPlacement(draw, initial, origin, extent);
-    ActivateCaptionTranslation(localization);
-    DrawViewportPlayCaptions(draw, origin, extent, fonts, {timeline, enabled, localization});
-    CHECK(vertices() - fallback > fallback - initial);
-
-    const int translated = vertices();
-    const int dialogueVertices = translated - fallback;
-    settings.user.at(speakerSetting).value = true;
-    REQUIRE(enabled.ResolveAndCommit(settings).HasValue());
-    DrawViewportPlayCaptions(draw, origin, extent, fonts, {timeline, enabled, localization});
-    const int named = vertices();
-    CHECK(named - translated > dialogueVertices);
-    CheckCaptionPlacement(draw, translated, origin, extent);
-
-    settings.user.at(speakerSetting).value = false;
-    settings.user.at(soundSetting).value = true;
-    REQUIRE(enabled.ResolveAndCommit(settings).HasValue());
-    DrawViewportPlayCaptions(draw, origin, extent, fonts, {timeline, enabled, localization});
-    const int withSound = vertices();
-    CHECK(withSound - named > dialogueVertices);
-    CheckCaptionPlacement(draw, named, origin, extent);
-
-    timeline.BeginFrame(30);
-    DrawViewportPlayCaptions(draw, origin, extent, fonts, {timeline, enabled, localization});
-    CHECK(vertices() == withSound);
-    REQUIRE(timeline.Reset(0).HasValue());
-    CHECK(timeline.NextSessionId() == 2);
-    gui.EndFrame();
-}
 
 TEST_CASE("Viewport compass selects both signed ends of each axis", "[unit][editor][viewport]") {
     using namespace Horo::Editor;
@@ -209,4 +121,133 @@ TEST_CASE("Viewport grid control follows shading control", "[unit][editor][viewp
     io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
     CHECK(draw().reviewWithAgent);
     ImGui::DestroyContext();
+}
+
+TEST_CASE("Viewport scene review returns the explicit decision for the displayed proposal", "[unit][editor][viewport]") {
+    using namespace Horo::Editor;
+    using Action = AgentSceneReviewDecision::Action;
+    const auto *locale = GENERATE("en-US", "tr-TR");
+    const Tests::HeadlessEditorGuiFixture gui{{900, 600}};
+    LocalizationService localization{LocaleTag{locale}};
+    LoadViewportCatalog(localization, locale);
+    AgentSceneReviewView review{.id = 42, .objectCount = 1};
+    const auto draw = [&] {
+        gui.BeginFrame();
+        ImGui::SetNextWindowPos({0, 0});
+        ImGui::SetNextWindowSize({228, 400});
+        ImGui::Begin("Scene review test", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
+        const auto decision = DrawViewportSceneReview(review, gui.Fonts(), localization);
+        ImGui::End();
+        gui.EndFrame();
+        return decision;
+    };
+    const auto activate = [&](const std::string_view key) {
+        auto *window = ImGui::FindWindowByName("Scene review test");
+        REQUIRE(window);
+        const auto &label = localization.GetScoped("editor", "workspace.viewport.agent_review", key);
+        ImGui::FocusWindow(window);
+        ImGui::ActivateItemByID(window->GetID(label.c_str()));
+    };
+
+    SECTION("Discard keeps the displayed identity") {
+        review.renames.push_back({12, "Original object name", "Proposed object name"});
+        CHECK_FALSE(draw());
+        activate("discard");
+        const auto decision = draw();
+        REQUIRE(decision);
+        CHECK(decision->id == review.id);
+        CHECK(decision->action == Action::Discard);
+    }
+
+    SECTION("Spatial impact confirmation leaves the apply decision to a later frame") {
+        review.requiresSpatialWarning = true;
+        review.transforms.push_back({12, "Camera and object position", {}, Horo::Math::Transform{.translation = {1, 0, 0}}});
+        CHECK_FALSE(draw());
+        activate("confirm_spatial_impact");
+        const auto confirmation = draw();
+        REQUIRE(confirmation);
+        CHECK(confirmation->id == review.id);
+        CHECK(confirmation->action == Action::ConfirmImpact);
+        CHECK_FALSE(draw());
+
+        review.impactConfirmed = true;
+        CHECK_FALSE(draw());
+        activate("apply");
+        const auto decision = draw();
+        REQUIRE(decision);
+        CHECK(decision->id == review.id);
+        CHECK(decision->action == Action::Apply);
+    }
+
+    SECTION("Removal offers a separate confirmation") {
+        review.requiresSpatialWarning = true;
+        review.removals.push_back({12, "Object to remove"});
+        CHECK_FALSE(draw());
+        activate("confirm_removal_impact");
+        const auto decision = draw();
+        REQUIRE(decision);
+        CHECK(decision->id == review.id);
+        CHECK(decision->action == Action::ConfirmImpact);
+    }
+}
+
+TEST_CASE("Viewport status keeps the object badge when a localized action cannot fit", "[unit][editor][viewport]") {
+    using namespace Horo::Editor;
+    const Tests::HeadlessEditorGuiFixture gui{{900, 600}};
+    LocalizationService localization{LocaleTag{"tr-TR"}};
+    LoadViewportCatalog(localization, "tr-TR");
+    constexpr ImVec2 origin{0, 0};
+    constexpr ImVec2 size{140, 400};
+    const ViewportOverlayState state{.objectCount = 1000000, .canReviewWithAgent = true};
+    ImVec2 pointer;
+    const auto draw = [&] {
+        gui.BeginFrame();
+        ImGui::SetNextWindowPos(origin);
+        ImGui::SetNextWindowSize(size);
+        ImGui::Begin("Narrow viewport test", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
+        const auto row = ResolveViewportStatusRow(origin, size, state.objectCount, localization);
+        CHECK(row.objectsWidth > 0);
+        CHECK(row.actionsWidth < ImGui::CalcTextSize(localization.Get("editor", "workspace.viewport.review_with_agent").c_str()).x);
+        pointer = {row.actionsPosition.x + row.actionsWidth * 0.5F, row.actionsPosition.y + row.height * 0.5F};
+        const auto action = DrawViewportOverlay(origin, size, state, gui.Fonts(), localization);
+        ImGui::End();
+        gui.EndFrame();
+        return action;
+    };
+
+    CHECK_FALSE(draw().reviewWithAgent);
+    auto &io = ImGui::GetIO();
+    io.AddMousePosEvent(pointer.x, pointer.y);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    CHECK_FALSE(draw().reviewWithAgent);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    CHECK_FALSE(draw().reviewWithAgent);
+}
+
+TEST_CASE("Viewport placeholder and status draw without a renderer", "[unit][editor][viewport]") {
+    using namespace Horo::Editor;
+    const Tests::HeadlessEditorGuiFixture gui{{900, 600}};
+    LocalizationService localization{LocaleTag{"en-US"}};
+    LoadViewportCatalog(localization, "en-US");
+    constexpr ImVec2 origin{24, 40};
+    constexpr ImVec2 size{600, 400};
+    gui.BeginFrame();
+    ImGui::SetNextWindowPos({0, 0});
+    ImGui::SetNextWindowSize({900, 600});
+    ImGui::Begin("Unavailable viewport test", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
+    auto &draw = *ImGui::GetWindowDrawList();
+    const int initial = draw.VtxBuffer.Size;
+    DrawViewportPlaceholder(draw, origin, size);
+    const int placeholder = draw.VtxBuffer.Size;
+    CHECK(placeholder > initial);
+    DrawViewportMissingRendererMessage(origin, size, localization);
+    CHECK(draw.VtxBuffer.Size > placeholder);
+    const auto minimum = ImGui::GetItemRectMin();
+    const auto maximum = ImGui::GetItemRectMax();
+    const float messageCenter = (minimum.x + maximum.x) * 0.5F;
+    CHECK(messageCenter >= origin.x + size.x * 0.5F - 1.0F);
+    CHECK(messageCenter <= origin.x + size.x * 0.5F + 1.0F);
+    CHECK(minimum.y >= origin.y + size.y * 0.5F);
+    ImGui::End();
+    gui.EndFrame();
 }

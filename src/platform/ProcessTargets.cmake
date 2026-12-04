@@ -1,0 +1,11 @@
+add_library(HoroPlatformProcess STATIC)
+add_library(HoroEngine::PlatformProcess ALIAS HoroPlatformProcess)
+target_compile_features(HoroPlatformProcess PUBLIC cxx_std_20)
+target_link_libraries(HoroPlatformProcess PUBLIC HoroEngine::PlatformProcessContract HoroEngine::PlatformErrors
+        PRIVATE HoroEngine::PlatformFileStorage)
+if(WIN32)
+    target_sources(HoroPlatformProcess PRIVATE platform/windows/ExternalProcess_Windows.cpp)
+    target_compile_definitions(HoroPlatformProcess PRIVATE _WIN32_WINNT=0x0A00 WINVER=0x0A00)
+else()
+    target_sources(HoroPlatformProcess PRIVATE platform/posix/ExternalProcess_Posix.cpp)
+endif()

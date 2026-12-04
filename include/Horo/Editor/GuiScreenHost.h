@@ -1,8 +1,5 @@
 #pragma once
 
-#include "Horo/Application/TerrainAuthoringAssets.h"
-#include "Horo/Application/TerrainAuthoringCook.h"
-#include "Horo/Assets/AssetImporter.h"
 #include "Horo/Editor/EditorMenuModel.h"
 #include "Horo/Editor/EditorServiceRegistry.h"
 #include "Horo/Editor/EditorStatusBarModel.h"
@@ -11,18 +8,24 @@
 #include "Horo/Editor/ScreenRegistry.h"
 #include "Horo/Editor/WorkspacePanelRegistry.h"
 #include "Horo/Extensions/ExtensionCapabilityAdmission.h"
-#include "Horo/Foundation/Diagnostics.h"
 #include "Horo/Foundation/JobSystem.h"
 #include "Horo/Foundation/Result.h"
 #include "Horo/Runtime/RuntimeDispatchEvidence.h"
 
 #include <cstdint>
+#include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <variant>
 #include <vector>
+
+namespace Horo::Assets {
+    class AssetImporterCatalog;
+    class AssetImporterCatalogSnapshot;
+}  // namespace Horo::Assets
 
 namespace Horo::Gameplay {
     class GameModuleRetirementQueue;
@@ -64,6 +67,7 @@ namespace Horo::Editor {
     }
 
     struct EditorGuiContext;
+    class EditorModal;
     class EditorModalHost;
     class EditorSettingsService;
     class LocalizationService;
@@ -85,6 +89,31 @@ namespace Horo::Editor {
         std::string projectRoot;
         std::string projectName;
     };
+
+    /** @brief Application-owned retirement at the screen host's owner-thread boundaries. */
+    class IGuiScreenHostRetirement {
+    public:
+        virtual ~IGuiScreenHostRetirement() = default;
+
+        /** @brief Shares the application's native gameplay retirement owner with workspace composition. */
+        [[nodiscard]] virtual std::shared_ptr<Gameplay::GameModuleRetirementQueue> GameplayModules() const noexcept = 0;
+        /** @brief Retries native retirement before ordinary updates and legacy fixed updates. */
+        virtual void DrainModules() = 0;
+        /** @brief Advances deferred work once per ordinary update without waiting for workers. */
+        virtual void PollDeferred() = 0;
+        /** @brief Checks whether application close may be committed. @return Original failure while work retains native ownership. */
+        [[nodiscard]] virtual Result<void> CloseModules() = 0;
+        /** @brief Runs the pre-join shutdown boundary after screens and extensions have left. */
+        virtual void Shutdown() noexcept = 0;
+    };
+
+    /** @brief Creates the product's XR Setup modal using the application's existing service borrows. */
+    using GuiScreenHostXrSetupFactory = std::unique_ptr<EditorModal> (*)(const EditorGuiContext &, const EditorServiceRegistry &);
+
+    /** @brief Composes project-scoped importers over the published shell importer catalog. */
+    using GuiScreenHostImporterComposer = std::function<
+        Result<std::shared_ptr<const Assets::AssetImporterCatalogSnapshot>>(const std::filesystem::path &,
+                                                                            std::shared_ptr<const Assets::AssetImporterCatalogSnapshot>)>;
 
     /**
      * @brief Application composition for the screen host, with explicit borrowed services and transferred values.
@@ -117,9 +146,9 @@ namespace Horo::Editor {
             extensionInspectorPolicy;                                /**< Explicit inspector/drawer grants; no configuration write grant. */
         Extensions::ExtensionAdmissionPolicy extensionServicePolicy; /**< Explicit native scalar-service permission approval. */
         Extensions::ExtensionAdmissionPolicy extensionViewportPolicy; /**< Explicit viewport and transform grants. */
-        std::shared_ptr<Gameplay::GameModuleRetirementQueue> gameplayRetirements;
-        std::shared_ptr<const Application::TerrainAuthoringCookFactory> terrainCook;
-        std::shared_ptr<const Application::TerrainAuthoringAssetFactory> terrainAssets;
+        IGuiScreenHostRetirement *retirement{};                       /**< Optional owner-thread application retirement authority. */
+        GuiScreenHostXrSetupFactory createXrSetupModal{};             /**< Optional product-provided XR Setup presentation. */
+        const GuiScreenHostImporterComposer *composeImporters{};      /**< Optional borrowed project importer composition. */
         Runtime::RuntimeDispatchSource dispatchSource; /**< Actual application scheduler issuer; no numeric reconstruction. */
     };
 
@@ -168,7 +197,7 @@ namespace Horo::Editor {
          */
         Result<void> RequestCloseApplication();
 
-        /** @brief Returns the explicit application retirement owner injected into workspace module composition. */
+        /** @brief Returns the application retirement owner for workspace modules, or null when no owner is composed. */
         [[nodiscard]] std::shared_ptr<Gameplay::GameModuleRetirementQueue> GameplayRetirements() const noexcept;
 
         /** @brief Returns the currently active route. */
@@ -344,9 +373,9 @@ namespace Horo::Editor {
         GuiRoute activeRoute_{GuiRouteKind::Welcome, WelcomeRouteParameters{}};
         GuiRouteRevision activeRevision_{0};
 
-        std::shared_ptr<Gameplay::GameModuleRetirementQueue> gameplayRetirements_;
-        std::shared_ptr<const Application::TerrainAuthoringCookFactory> terrainCookFactory_;
-        std::shared_ptr<const Application::TerrainAuthoringAssetFactory> terrainAssetFactory_;
+        IGuiScreenHostRetirement *retirement_;
+        GuiScreenHostXrSetupFactory createXrSetupModal_;
+        const GuiScreenHostImporterComposer *composeImporters_;
         std::unique_ptr<GuiScreen> activeScreen_;
         Runtime::RuntimeDispatchSource dispatchSource_;
         Runtime::RuntimeDispatchEvidence fixedEvidence_;

@@ -1,7 +1,10 @@
 #include "editor/screens/workspace/panels/global_dock/panes/console/GlobalDockConsolePane.h"
 
+#include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/EditorIcons.h"
 #include "Horo/Editor/EditorTheme.h"
+#include "Horo/Editor/EditorUiComponents.h"
+#include "Horo/Editor/EditorUiLayout.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "editor/screens/workspace/panels/global_dock/GlobalDockPaneChrome.h"
 #include "editor/screens/workspace/panels/global_dock/GlobalDockPaneLayout.h"
@@ -261,18 +264,15 @@ namespace Horo::Editor {
         const float rowsY = origin.y + l.toolbar + l.header;
         const float rowsHeight = std::max(1.0F, bottom - rowsY);
         ImGui::SetCursorScreenPos({origin.x, rowsY});
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0.0F, 0.0F});
-        ImGui::PushStyleColor(ImGuiCol_ChildBg, Theme::BottomDockContentSurface());
-        ImGui::BeginChild("##ConsoleRows", {width, rowsHeight}, false,
-                          ImGuiWindowFlags_AlwaysVerticalScrollbar | ImGuiWindowFlags_NoSavedSettings);
+        const Ui::ScopedContentRegion rows({.id = "##ConsoleRows",
+                                           .size = {width, rowsHeight},
+                                           .background = Theme::BottomDockContentSurface(),
+                                           .scroll = Ui::ContentRegionScroll::AlwaysVertical});
         const bool wasAtBottom = ImGui::GetScrollY() >= std::max(0.0F, ImGui::GetScrollMaxY() - 2.0F);
         DrawLogRows(width, rowsHeight, context);
         if (m_autoScroll && changed && m_hasDrawnRows && wasAtBottom)
             ImGui::SetScrollHereY(1.0F);
         m_hasDrawnRows = true;
-        ImGui::EndChild();
-        ImGui::PopStyleColor();
-        ImGui::PopStyleVar();
     }
 
     void GlobalDockConsolePane::DrawToolbar(const ImVec2 &minimum, const float width, const EditorGuiContext &context) {

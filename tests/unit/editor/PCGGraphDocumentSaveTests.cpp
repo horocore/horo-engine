@@ -1,4 +1,5 @@
-#include "PCGDocumentTestSupport.h"
+#include "PCGDocumentFileTestSupport.h"
+#include "Horo/Assets/AssetSourcePublication.h"
 
 namespace Horo::Editor {
     using namespace PCGDocumentTestSupport;

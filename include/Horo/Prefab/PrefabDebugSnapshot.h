@@ -3,13 +3,18 @@
 /** @file PrefabDebugSnapshot.h
  * @brief Bounded immutable inspection of canonical prefab graph, expansion and override evidence.
  */
-#include "Horo/Prefab/PrefabValueOverrides.h"
+#include "Horo/Assets/AssetRegistryRevision.h"
+#include "Horo/Foundation/CancellationToken.h"
+#include "Horo/Prefab/PrefabDependencyGraph.h"
+#include "Horo/Prefab/PrefabValueOverrideTypes.h"
 
 #include <optional>
 #include <span>
 #include <vector>
 
 namespace Horo::Prefab {
+    class EffectivePrefabCandidate;
+
     /** @brief Tooling-only capture ceilings, independent of project content admission policy. */
     struct PrefabDebugCaptureLimits final {
         static constexpr std::size_t MaximumEntries = 4096;

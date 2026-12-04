@@ -1,9 +1,22 @@
 #include "EditorWorkspaceControllerPolicyTestSupport.h"
 #include "Horo/Editor/GuiScreen.h"
+#include "Horo/Editor/ProposedChangeSet.h"
+#include "Horo/Editor/SourceEditingPlan.h"
+#include "Horo/Editor/SourceSaveResult.h"
+#include "Horo/Editor/WorkspacePanelHost.h"
 #include "editor/input/EditorInputActions.h"
 #include "editor/screens/workspace/EditorWorkspaceScreen.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/ai/WorkspaceAiPresentation.h"
 #include "editor/screens/workspace/EditorWorkspaceView.h"
+#include "editor/screens/workspace/ai/queries/EnvironmentQueryWorkspaceDocument.h"
+#include "editor/screens/workspace/commands/WorkspaceAiAuthoringRequests.h"
+#include "editor/screens/workspace/commands/WorkspaceAiHistoryTarget.h"
 #include "editor/screens/workspace/screen/EditorWorkspaceInputRouting.h"
+#include "editor/screens/workspace/source/SourceLanguageAction.h"
+#include "editor/screens/workspace/source/SourceLanguageStatus.h"
+#include "editor/screens/workspace/source/SourceWorkspacePresentation.h"
 #include "editor/source_editor/SourceReviewOverlay.h"
 #include "helpers/editor_ui/HeadlessEditorGuiFixture.h"
 #include "support/OwnedTestDirectory.h"
@@ -45,6 +58,47 @@ TEST_CASE("Editor Play projects a rebindable interaction as one gameplay press",
     CHECK(catchup.front().x == 1.0F);
 }
 
+TEST_CASE("Workspace language requests require the focused source publication", "[editor][source][language]") {
+    using namespace Horo::Editor;
+    Horo::Tests::OwnedTestDirectory directory{"source-language-focus"};
+    const auto &root = directory.Path();
+    REQUIRE(std::filesystem::create_directory(root / ".horo"));
+    std::ofstream(root / ".horo/script-language.json") << R"({"schemaVersion":1,"bindings":[
+        {"source":"one.horo_script","package":"sample.pack","module":"sample.pack.runner"},
+        {"source":"two.horo_script","package":"sample.pack","module":"sample.pack.runner"}
+    ]})";
+    HoroEditorWorkspaceControllerPolicyTests::FocusedWorkspaceController controller{root, {}, [](const SourceOpenResult &) {
+        return true;
+    }};
+    const auto open = [&](const char *name) {
+        std::ofstream(root / name) << '\n';
+        EditorWorkspaceViewCommandData command{.command = EditorWorkspaceViewCommand::OpenSourceFile};
+        command.sourceOpenRequest = SourceOpenRequest{.path = name, .mode = SourceOpenMode::EmbeddedOnly};
+        controller.ProcessCommand(command);
+    };
+    open("one.horo_script");
+    open("two.horo_script");
+    const auto &source = controller.ViewModel().Source();
+    REQUIRE(source.documents.size() == 2);
+    const auto focused = controller.ViewModel().ActiveDocument();
+    REQUIRE(focused == source.documents.back().Identity().instance);
+    const auto request = [&](const SourceDocumentSnapshot &publication) {
+        const auto action = SourceLanguageAction{
+            SourceLanguageIntent{publication.PublicationFence(), SourceLanguageRequestKind::Completion, {}}};
+        const EditorWorkspaceViewCommandData command{.command = EditorWorkspaceViewCommand::SourceLanguage,
+                                                    .sourceLanguage = std::make_shared<const SourceLanguageAction>(action)};
+        controller.ProcessCommand(command);
+    };
+    controller.ProcessCommand({.command = EditorWorkspaceViewCommand::SourceLanguage});
+    CHECK_FALSE(source.status.has_value());
+    request(source.documents.front());
+    CHECK_FALSE(source.status.has_value());
+    request(source.documents.back());
+    REQUIRE(source.status.has_value());
+    CHECK(source.status->kind == SourceLanguageStatusKind::ScriptModuleUnavailable);
+    CHECK(source.status->source.SharesStateWith(source.documents.back()));
+}
+
 TEST_CASE("Workspace review controls follow the selected source tab at high DPI", "[editor][source][review]") {
     using namespace Horo;
     using namespace Horo::Editor;
@@ -68,11 +122,11 @@ TEST_CASE("Workspace review controls follow the selected source tab at high DPI"
         controller.ProcessCommand(command);
     };
     open("one.cpp");
-    REQUIRE(controller.ViewModel().sourceDocuments.size() == 1);
-    const auto one = controller.ViewModel().sourceDocuments.front();
+    REQUIRE(controller.ViewModel().Source().documents.size() == 1);
+    const auto one = controller.ViewModel().Source().documents.front();
     open("two.cpp");
-    REQUIRE(controller.ViewModel().sourceDocuments.size() == 2);
-    const auto two = *controller.ViewModel().workspacePanelHost.ActiveDocument();
+    REQUIRE(controller.ViewModel().Source().documents.size() == 2);
+    const auto two = *controller.ViewModel().ActiveDocument();
     const auto path = one.Identity().key.source;
     const auto policy = ProjectPolicy::Capture("workspace", 1, {{path, false}}).Value();
     const auto proposal = ChangeSet::Capture(policy, {"review",
@@ -126,7 +180,7 @@ TEST_CASE("Actual workspace carries first-frame source ownership when Delete and
     open.command = EditorWorkspaceViewCommand::OpenSourceFile;
     open.sourceOpenRequest = SourceOpenRequest{.path = "empty.cpp", .mode = SourceOpenMode::EmbeddedOnly};
     controller.ProcessCommand(open);
-    REQUIRE(controller.ViewModel().sourceDocuments.size() == 1);
+    REQUIRE(controller.ViewModel().Source().documents.size() == 1);
     WorkspacePanelRegistry panels;
     REQUIRE(gui.input.SetActionMap(BuildEditorInputActions()).HasValue());
     auto inputContext =
@@ -207,7 +261,7 @@ TEST_CASE("Application Save remains source-document scoped while first-frame sou
     open.command = EditorWorkspaceViewCommand::OpenSourceFile;
     open.sourceOpenRequest = SourceOpenRequest{.path = "code.cpp", .mode = SourceOpenMode::EmbeddedOnly};
     controller.ProcessCommand(open);
-    REQUIRE(controller.ViewModel().sourceDocuments.size() == 1);
+    REQUIRE(controller.ViewModel().Source().documents.size() == 1);
     Input::InputRouter input;
     REQUIRE(input.SetActionMap(BuildEditorInputActions()).HasValue());
     auto context = input.PushContext(Input::InputContextId{kEditorWorkspaceInputContext}, Input::InputContextKind::EditorWorkspace);
@@ -221,10 +275,57 @@ TEST_CASE("Application Save remains source-document scoped while first-frame sou
     RouteWorkspaceInputAction(input, context, controller.ViewModel(), command, false, {.textInputRequested = true});
     CHECK(command.command == EditorWorkspaceViewCommand::SaveSourceDocument);
     REQUIRE(command.sourceSave);
-    CHECK(command.sourceSave->instance == controller.ViewModel().sourceDocuments.front().Identity().instance);
+    CHECK(command.sourceSave->instance == controller.ViewModel().Source().documents.front().Identity().instance);
     controller.ProcessCommand(command);
     REQUIRE(controller.SourceSaveOutcome());
     CHECK(controller.SourceSaveOutcome()->HasValue());
+}
+
+TEST_CASE("Focused query history shares one revision fence and blocks scene fallback while read-only", "[editor][source][input][eqs]") {
+    using namespace Horo;
+    using namespace Horo::Editor;
+    EditorWorkspaceViewModel model;
+    DocumentIdentityRegistry identities;
+    WorkspacePanelHost host{model.PanelPresentation(), identities};
+    const auto source = SourceDocumentId::Parse("assets/line_of_sight.horo_eqs");
+    REQUIRE(source.HasValue());
+    const auto opened = host.OpenDocument({DocumentKind::EnvironmentQuery, source.Value()});
+    REQUIRE(opened.HasValue());
+    const auto &identity = opened.Value().identity;
+    model.Ai().environmentQueryDocuments.push_back({.identity = identity, .revision = 7});
+
+    Input::InputRouter input;
+    REQUIRE(input.SetActionMap(BuildEditorInputActions()).HasValue());
+    auto context = input.PushContext(Input::InputContextId{kEditorWorkspaceInputContext}, Input::InputContextKind::EditorWorkspace);
+    Input::RawInputCollector collector;
+    collector.BeginFrame(1);
+    collector.SetModifiers({.control = true});
+    collector.SetKey(Input::Key::S, true);
+    input.BeginFrame(collector.Commit());
+
+    const WorkspaceAiHistoryTarget readOnly{model};
+    REQUIRE(readOnly.OwnsHistory());
+    CHECK_FALSE(readOnly.CanRequestHistory());
+    CHECK(readOnly.MakeCommand(WorkspaceHistoryShortcut::Save).command == EditorWorkspaceViewCommand::None);
+    EditorWorkspaceViewCommandData command;
+    RouteWorkspaceInputAction(input, context, model, command, false, {});
+    CHECK(command.command == EditorWorkspaceViewCommand::None);
+
+    model.Ai().environmentQueryDocuments.front().settings.emplace();
+    command.sourceTextInputOwned = true;
+    RouteWorkspaceInputAction(input, context, model, command, false, {.popupOpen = true});
+    const WorkspaceAiHistoryTarget editable{model};
+    const auto menu = editable.MakeCommand(WorkspaceHistoryShortcut::Save);
+    REQUIRE(command.command == EditorWorkspaceViewCommand::EditEnvironmentQuery);
+    REQUIRE(menu.command == command.command);
+    REQUIRE(command.ai.Values());
+    REQUIRE(command.ai.Values()->environmentQueryEdit);
+    REQUIRE(menu.ai.Values());
+    REQUIRE(menu.ai.Values()->environmentQueryEdit);
+    CHECK(command.ai.Values()->environmentQueryEdit->fence == EnvironmentQueryDocumentFence{identity.instance, 7});
+    CHECK(command.ai.Values()->environmentQueryEdit->action == EnvironmentQueryEditAction::Save);
+    CHECK(menu.ai.Values()->environmentQueryEdit->fence == command.ai.Values()->environmentQueryEdit->fence);
+    CHECK(command.sourceTextInputOwned);
 }
 
 TEST_CASE("Graph shortcuts retain source capture and route through the graph-owning controller", "[editor][source][widget][input][pcg]") {
@@ -269,15 +370,15 @@ TEST_CASE("Source history shortcuts preserve ownership when the widget pauses ke
     open.command = EditorWorkspaceViewCommand::OpenSourceFile;
     open.sourceOpenRequest = SourceOpenRequest{.path = "code.cpp", .mode = SourceOpenMode::EmbeddedOnly};
     controller.ProcessCommand(open);
-    REQUIRE(controller.ViewModel().sourceDocuments.size() == 1);
-    const auto original = controller.ViewModel().sourceDocuments.front();
+    REQUIRE(controller.ViewModel().Source().documents.size() == 1);
+    const auto original = controller.ViewModel().Source().documents.front();
     auto plan = PlanSourceReplacement(original, {0, 0, 0, {1}}, "changed");
     REQUIRE(plan.HasValue());
     EditorWorkspaceViewCommandData edit;
     edit.command = EditorWorkspaceViewCommand::SourceDocumentInteraction;
     edit.sourceInteraction = SourceEditSubmission{original.Identity().instance, std::move(plan).Value()};
     controller.ProcessCommand(edit);
-    REQUIRE(controller.ViewModel().sourceHistory.front().undoEntries == 1);
+    REQUIRE(controller.ViewModel().Source().history.front().undoEntries == 1);
     WorkspacePanelRegistry panels;
     REQUIRE(gui.input.SetActionMap(BuildEditorInputActions()).HasValue());
     auto context = gui.input.PushContext(Input::InputContextId{kEditorWorkspaceInputContext}, Input::InputContextKind::EditorWorkspace);
@@ -304,5 +405,5 @@ TEST_CASE("Source history shortcuts preserve ownership when the widget pauses ke
     RouteWorkspaceInputAction(gui.input, context, controller.ViewModel(), command, false, {});
     REQUIRE(command.command == EditorWorkspaceViewCommand::SourceDocumentInteraction);
     controller.ProcessCommand(command);
-    REQUIRE(controller.ViewModel().sourceDocuments.front().Text() == original.Text());
+    REQUIRE(controller.ViewModel().Source().documents.front().Text() == original.Text());
 }

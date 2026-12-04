@@ -1,6 +1,7 @@
 #include "Horo/Editor/EditorSettingsStore.h"
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/SourceFileOpenService.h"
+#include "Horo/Editor/WorkspaceDocumentTab.h"
 #include "Horo/Foundation/Platform.h"
 #include "SourceEditorSession.h"
 #include "SourceEditorTools.h"
@@ -377,6 +378,36 @@ TEST_CASE("Source presentation owner fences reused document IDs while retaining 
     CHECK(fresh->widget.Identity().value > oldViewId.value);
     CHECK(fresh->widget.Selection() == SourceWidgetSelection{0, 0});
     CHECK(session.NeedsFocus(next.Identity().instance));
+}
+
+TEST_CASE("Source session retires a presentation removed from the tab inventory", "[editor][source][widget][session]") {
+    WidgetFixture fixture;
+    const auto kept = fixture.Open("kept.cpp", "kept");
+    const auto retired = fixture.Open("retired.cpp", "retired");
+    const auto keptInstance = kept.Identity().instance;
+    const auto retiredInstance = retired.Identity().instance;
+    SourceEditorSession session;
+    const auto *keptView = session.Acquire(keptInstance);
+    const auto *retiredView = session.Acquire(retiredInstance);
+    REQUIRE(keptView);
+    REQUIRE(retiredView);
+    const auto keptViewId = keptView->widget.Identity();
+    const auto retiredViewId = retiredView->widget.Identity();
+    session.Presented(retiredInstance);
+
+    const std::array tabs{WorkspaceDocumentTab{kept.Identity(), kept.Dirty()}};
+    session.Retain(tabs);
+
+    CHECK(session.NeedsFocus(retiredInstance));
+    const auto *retained = session.Acquire(keptInstance);
+    const auto *replacement = session.Acquire(retiredInstance);
+    REQUIRE(retained);
+    REQUIRE(replacement);
+    CHECK(retained->widget.Identity() == keptViewId);
+    CHECK(replacement->widget.Identity().value > retiredViewId.value);
+    const auto stillOpen = fixture.documents.Documents().Snapshot(retiredInstance);
+    REQUIRE(stillOpen.HasValue());
+    CHECK(stillOpen.Value().Revision() == retired.Revision());
 }
 
 TEST_CASE("Native Backspace and Delete emit scalar aligned document edits", "[editor][source][widget]") {

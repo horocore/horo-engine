@@ -1,0 +1,3 @@
+add_library(HoroEditorStatusBarModel STATIC editor/status_bar/EditorStatusBarModel.cpp)
+add_library(HoroEngine::EditorStatusBarModel ALIAS HoroEditorStatusBarModel)
+target_compile_features(HoroEditorStatusBarModel PUBLIC cxx_std_20)

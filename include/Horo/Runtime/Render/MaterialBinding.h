@@ -6,7 +6,8 @@
 
 #include "Horo/Runtime/Render/MaterialBindingBackend.h"
 #include "Horo/Runtime/Render/MaterialBindingIdentity.h"
-#include "Horo/Runtime/Render/RenderGraphWorkload.h"
+#include "Horo/Runtime/Render/RenderBackend.h"
+#include "Horo/Runtime/Render/RenderMaterialRasterTypes.h"
 #include "Horo/Runtime/Render/StandardPbrMaterial.h"
 
 #include <array>
@@ -183,7 +184,7 @@ namespace Horo::Render {
 
     /** @brief Bounded explicit native material consumer; no compilation, resource creation or variant selection occurs in-frame. */
     struct RenderMaterialPass {
-        static constexpr std::size_t MaximumDraws = RenderGraphMaterialRaster::MaximumDraws;
+        static constexpr std::size_t MaximumDraws = MaximumMaterialRasterDraws;
         static constexpr std::size_t MaximumPasses = 5;
         static constexpr std::size_t MaximumBatchDraws = MaximumDraws * MaximumPasses;
         RenderTargetHandle target;

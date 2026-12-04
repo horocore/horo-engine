@@ -1,0 +1,4 @@
+add_library(HoroSceneCameraContract INTERFACE)
+add_library(HoroEngine::SceneCameraContract ALIAS HoroSceneCameraContract)
+set_target_properties(HoroSceneCameraContract PROPERTIES EXPORT_NAME SceneCameraContract)
+target_compile_features(HoroSceneCameraContract INTERFACE cxx_std_20)

@@ -20,6 +20,7 @@
 #include "Horo/Scene/SceneRuntimeConversion.h"
 #include "PrefabSceneCookHostFixture.h"
 #include "assets/AssetCookOutputFixture.h"
+#include "editor/core/document/SceneDocument.h"
 #include "editor/document/EditorAssetMeshCache.h"
 #include "editor/gameplay/EditorPlaySessionController.h"
 #include "editor/renderer/xr/EditorXrSceneGeometry.h"

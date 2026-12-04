@@ -1,8 +1,9 @@
-#include "Horo/Editor/PartitionedWorldWorkspace.h"
+#include "Horo/Editor/WorldSourceGeometry.h"
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <utility>
 
 namespace Horo::Editor {
     namespace {

@@ -1,15 +1,17 @@
-#include "../../../apps/HoroEditor/app/RenderGraphInspectionPane.h"
+#include "RenderGraphInspectionPane.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "../runtime/renderer/RenderGraphInspectionTestSupport.h"
 #include "Horo/Editor/EditorDataBus.h"
 #include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/EditorSettingsService.h"
 #include "Horo/Editor/EditorTheme.h"
+#include "Horo/Editor/EditorUiLayout.h"
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/Localization/LocalizationService.h"
 #include "Horo/Foundation/DataBus.h"
 #include "Horo/Runtime/Render/RenderGraphInspectionErrors.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
-#include "editor/screens/workspace/panels/global_dock/GlobalDockPanel.h"
+#include "editor/screens/workspace/panels/global_dock/GlobalDockBuiltInPanes.h"
 
 #include <array>
 #include <catch2/catch_test_macros.hpp>
@@ -226,7 +228,7 @@ TEST_CASE("Render graph pane is inert while hidden and renders localized narrow 
     auto pane = MakeProbePane(probe);
     probe->RequireQueries(0);
     IGlobalDockPane *inspectionPane = pane.get();
-    GlobalDockPanel panel;
+    auto panel = MakeDefaultGlobalDockPanel();
     REQUIRE(panel.RegisterPane(std::move(pane)));
     DrawPane(panel, context, 700);
     probe->RequireQueries(0);

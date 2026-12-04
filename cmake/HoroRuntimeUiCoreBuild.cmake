@@ -1,0 +1,4 @@
+include(HoroRuntimeUiCoreProfile)
+horo_add_isolated_sources(${horo_runtime_ui_core_fragments})
+horo_verify_isolated_links(HoroRuntimeUiCore ${horo_runtime_ui_core_dependencies})
+horo_add_isolated_tests(cmake/HoroRuntimeUiCoreTests.cmake)

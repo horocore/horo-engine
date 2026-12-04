@@ -2,7 +2,13 @@
 /** @file EditorXrTrackingRoot.h
  * @brief Non-installed exact authored tracking-root extraction over canonical Scene world transforms.
  */
-#include "Horo/Runtime/Scene/RuntimeScene.h"
+#include "Horo/Foundation/Result.h"
+#include "Horo/Math/SceneMath.h"
+#include "Horo/Runtime/Scene/SceneIdentity.h"
+
+namespace Horo::Runtime {
+    class RuntimeSceneView;
+}
 
 namespace Horo::Editor {
     /** @brief Resolves one explicitly selected authored object's native-base-to-World rigid placement.

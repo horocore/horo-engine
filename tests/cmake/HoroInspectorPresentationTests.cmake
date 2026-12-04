@@ -1,0 +1,12 @@
+add_executable(HoroInspectorPresentationTests unit/editor/InspectorPresentationTests.cpp)
+target_include_directories(HoroInspectorPresentationTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/helpers" "${CMAKE_CURRENT_SOURCE_DIR}/support")
+target_link_libraries(HoroInspectorPresentationTests PRIVATE HoroEditorInspectorComponentViewInternal
+    HoroEditorNavigationInspectorPresentationInternal HoroEditorGuiContext HoroEngine::EditorDataBus
+    HoroEngine::EditorLocalization HoroEngine::EditorSettings HoroEngine::EditorTheme)
+horo_register_catch_test(HoroInspectorPresentationTests LABELS "native;headless;editor;inspector")
+
+add_executable(HoroInspectorContributionPresentationTests unit/editor/InspectorContributionPresentationTests.cpp)
+target_include_directories(HoroInspectorContributionPresentationTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/helpers")
+target_link_libraries(HoroInspectorContributionPresentationTests PRIVATE HoroEditorInspectorContributionViewInternal
+    HoroEngine::EditorLocalization HoroEngine::EditorTheme)
+horo_register_catch_test(HoroInspectorContributionPresentationTests LABELS "native;headless;editor;inspector")

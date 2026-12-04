@@ -1,5 +1,6 @@
 #include "SourceReviewOverlay.h"
 
+#include "Horo/Editor/ProposedChangeSet.h"
 #include "SourceWidgetText.h"
 
 #include <algorithm>

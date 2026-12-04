@@ -1,6 +1,7 @@
 #include "Horo/Gameplay/TacticalCover.h"
 
 #include "Horo/AI/AIErrors.h"
+#include "Horo/Math/SceneMath.h"
 
 #include <algorithm>
 #include <atomic>

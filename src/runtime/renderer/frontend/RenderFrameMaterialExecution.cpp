@@ -8,6 +8,7 @@
 
 #include <array>
 #include <memory>
+#include <string>
 #include <type_traits>
 #include <variant>
 
@@ -177,7 +178,8 @@ namespace Horo::Render {
         auto outcome = ExecuteMaterialPassBoundary(pass);
         if (auto *original = std::get_if<Result<void>>(&outcome.value))
             return std::move(*original);
-        // Cleanup and lease disposition are complete before this fallible human-facing error construction.
-        return Result<void>::Failure(MakeError(FrontendErrors::FrameException));
+        // Cleanup is complete. Construct from the summary to avoid MSVC's allocating noexcept empty-string constructor.
+        const auto &descriptor = FrontendErrors::FrameException;
+        return Result<void>::Failure(MakeError(descriptor, std::string{descriptor.summary}));
     }
 }  // namespace Horo::Render

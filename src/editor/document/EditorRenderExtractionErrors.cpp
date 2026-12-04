@@ -3,7 +3,6 @@
 namespace Horo::Editor {
     namespace {
         const ErrorDomainId ViewportSceneDomain{"horo.editor.viewport_scene_extractor"};
-        const ErrorDomainId ViewportPickingDomain{"horo.editor.viewport_picking"};
     }  // namespace
 
     namespace ViewportSceneErrors {
@@ -64,30 +63,4 @@ namespace Horo::Editor {
                                                  .retryable = false,
                                                  .userActionable = true};
     }  // namespace ViewportSceneErrors
-
-    namespace ViewportPickingErrors {
-        const ErrorCodeDescriptor InvalidIdentity{.domain = ViewportPickingDomain,
-                                                  .code = ErrorCode{"viewport_picking.invalid_identity"},
-                                                  .defaultSeverity = ErrorSeverity::Error,
-                                                  .summary = "Viewport picking identity data is invalid.",
-                                                  .remediationHint = "Rebuild the picking snapshot from valid scene identities.",
-                                                  .retryable = false,
-                                                  .userActionable = false};
-
-        const ErrorCodeDescriptor InvalidQuery{.domain = ViewportPickingDomain,
-                                               .code = ErrorCode{"viewport_picking.invalid_query"},
-                                               .defaultSeverity = ErrorSeverity::Error,
-                                               .summary = "Viewport picking query is invalid.",
-                                               .remediationHint = "Use normalized coordinates and a positive finite aspect ratio.",
-                                               .retryable = false,
-                                               .userActionable = true};
-
-        const ErrorCodeDescriptor InvalidScene{.domain = ViewportPickingDomain,
-                                               .code = ErrorCode{"viewport_picking.invalid_scene"},
-                                               .defaultSeverity = ErrorSeverity::Error,
-                                               .summary = "Viewport picking scene is invalid.",
-                                               .remediationHint = "Rebuild the viewport scene snapshot before picking.",
-                                               .retryable = false,
-                                               .userActionable = false};
-    }  // namespace ViewportPickingErrors
 }  // namespace Horo::Editor

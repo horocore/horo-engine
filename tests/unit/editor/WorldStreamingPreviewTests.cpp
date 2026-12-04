@@ -1,4 +1,5 @@
 #include "Horo/Editor/WorldStreamingPreview.h"
+#include "Horo/Editor/PartitionedWorldWorkspace.h"
 #include "StreamingPlannerFixture.h"
 
 #include <array>

@@ -1,6 +1,7 @@
 #pragma once
 #include "EditorPlaySaveHost.h"
 #include "EditorPlaySavePhysicsServices.h"
+#include "Horo/Gameplay/ComponentRegistry.h"
 #include "Horo/Platform/SecureRandom.h"
 #include "PhysicsSceneSavePrefabSupport.h"
 #include "PhysicsSceneStateTestSupport.h"

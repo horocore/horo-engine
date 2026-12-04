@@ -1,0 +1,10 @@
+add_executable(HoroEditorThemeLiveReloadTests unit/editor/EditorThemeBehaviorTests.cpp)
+target_compile_features(HoroEditorThemeLiveReloadTests PRIVATE cxx_std_20)
+target_include_directories(HoroEditorThemeLiveReloadTests PRIVATE "${PROJECT_SOURCE_DIR}/tests")
+target_link_libraries(HoroEditorThemeLiveReloadTests
+    PRIVATE HoroEditorThemeLiveReloadInternal HoroEngine::EditorDataBus HoroEngine::Foundation Catch2::Catch2WithMain)
+horo_verify_isolated_links(HoroEditorThemeLiveReloadTests
+    HoroEditorThemeLiveReloadInternal HoroEditorTheme HoroEditorDataBus HoroFoundation
+    HoroFoundationJsonInternal HoroThirdPartyImGui nlohmann_json Catch2WithMain Catch2 Threads::Threads)
+add_test(NAME HoroEditorThemeLiveReloadTests COMMAND HoroEditorThemeLiveReloadTests)
+set_tests_properties(HoroEditorThemeLiveReloadTests PROPERTIES LABELS "unit;editor;headless;theme")

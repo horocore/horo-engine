@@ -6,7 +6,7 @@
  */
 
 #include "Horo/Foundation/Result.h"
-#include "Horo/Runtime/Render/Mesh.h"
+#include "Horo/Runtime/Render/MeshData.h"
 #include "Horo/Runtime/Scene/PrimitiveMeshDescriptor.h"
 
 #include <cassert>

@@ -1,0 +1,486 @@
+[
+  {
+    "name": "android-package-qualification",
+    "flag": "HORO_ANDROID_PACKAGE_QUALIFICATION",
+    "configure": "HoroAndroidPackageQualification.cmake",
+    "description": "Build the explicit Android package qualification host only"
+  },
+  {
+    "name": "editor-core",
+    "flag": "HORO_EDITOR_CORE_ONLY",
+    "configure": "HoroEditorCoreBuild.cmake",
+    "target": "HoroEditorCore",
+    "description": "Configure only the Editor Core source libraries"
+  },
+  {
+    "name": "editor-workspace",
+    "flag": "HORO_EDITOR_WORKSPACE_ONLY",
+    "configure": "HoroEditorWorkspaceBuild.cmake",
+    "target": "HoroEditorWorkspace",
+    "impact_owners": ["HoroEditorWorkspaceLayoutModel", "HoroEditorWorkspaceDockRoutingInternal"],
+    "description": "Configure the editor workspace models and headless tests"
+  },
+  {
+    "name": "editor-viewport",
+    "flag": "HORO_EDITOR_VIEWPORT_ONLY",
+    "configure": "HoroEditorViewportBuild.cmake",
+    "target": "HoroEditorViewportCore",
+    "impact_owners": ["HoroEditorGameViewportPresentationInternal"],
+    "description": "Configure viewport transform mathematics, projection, capture, and navigation without the GUI"
+  },
+  {
+    "name": "editor-viewport-scene",
+    "flag": "HORO_EDITOR_VIEWPORT_SCENE_ONLY",
+    "configure": "HoroEditorViewportSceneBuild.cmake",
+    "target": "HoroEditorViewportSceneChecks",
+    "impact_owners": ["HoroEditorViewportScene", "HoroEditorViewportSnapshotInternal", "HoroEditorViewportPickingInternal", "HoroEditorAssetViewportPlacementInternal"],
+    "description": "Configure the viewport scene, picking and placement without the Editor or a render backend"
+  },
+  {
+    "name": "editor-viewport-presentation",
+    "flag": "HORO_EDITOR_VIEWPORT_PRESENTATION_ONLY",
+    "configure": "HoroEditorViewportPresentationBuild.cmake",
+    "target": "HoroEditorViewportPresentationInternal",
+    "impact_owners": ["HoroEditorViewportPresentationInternal", "HoroEditorViewportSurfaceInternal", "HoroEditorTerrainViewportCookControlsInternal"],
+    "description": "Configure viewport tools and scene review presentation with offscreen tests"
+  },
+  {
+    "name": "editor-viewport-interaction",
+    "flag": "HORO_EDITOR_VIEWPORT_INTERACTION_ONLY",
+    "configure": "HoroEditorViewportInteractionBuild.cmake",
+    "target": "HoroEditorViewportInteractionInternal",
+    "impact_owners": ["HoroEditorColliderPresentation", "HoroEditorViewportInteractionInternal", "HoroEditorTransformGizmoControllerInternal"],
+    "description": "Configure viewport input and collider gestures without the Editor workspace, Scene document or renderer"
+  },
+  {
+    "name": "editor-viewport-markers",
+    "flag": "HORO_EDITOR_VIEWPORT_MARKERS_ONLY",
+    "configure": "HoroEditorViewportMarkersBuild.cmake",
+    "target": "HoroEditorViewportLightMarkersInternal",
+    "description": "Configure the viewport light markers and gizmo geometry with offscreen tests"
+  },
+  {
+    "name": "editor-game-inspection",
+    "flag": "HORO_EDITOR_GAME_INSPECTION_ONLY",
+    "configure": "HoroEditorGameInspectionBuild.cmake",
+    "target": "HoroEditorGamePanelPresentationInternal",
+    "description": "Configure the Game viewport, Play diagnostics, and agent inspection with offscreen tests"
+  },
+  {
+    "name": "editor-inspector",
+    "flag": "HORO_EDITOR_INSPECTOR_ONLY",
+    "configure": "HoroEditorInspectorBuild.cmake",
+    "target": "HoroEditorInspectorRegistryInternal",
+    "impact_owners": ["HoroEditorInspectorContributionViewInternal", "HoroEditorExtensionFormResourcesInternal"],
+    "description": "Configure Inspector registration, edit sessions, and offscreen field and contribution tests"
+  },
+  {
+    "name": "editor-hierarchy",
+    "flag": "HORO_EDITOR_HIERARCHY_ONLY",
+    "configure": "HoroEditorHierarchyBuild.cmake",
+    "target": "HoroEditorHierarchyProjectionInternal",
+    "description": "Configure headless workspace hierarchy projection and its tests"
+  },
+  {
+    "name": "editor-physics-inspector",
+    "flag": "HORO_EDITOR_PHYSICS_INSPECTOR_ONLY",
+    "configure": "HoroEditorPhysicsInspectorBuild.cmake",
+    "target": "HoroEditorPhysicsInspectorPresentationInternal",
+    "description": "Configure the Physics Inspector fields and offscreen tests"
+  },
+  {
+    "name": "editor-prefab-hierarchy",
+    "flag": "HORO_EDITOR_PREFAB_HIERARCHY_ONLY",
+    "configure": "HoroEditorPrefabHierarchyBuild.cmake",
+    "target": "HoroEditorPrefabHierarchy",
+    "description": "Configure the prefab hierarchy projection and its scene document tests"
+  },
+  {
+    "name": "editor-pcg",
+    "flag": "HORO_EDITOR_PCG_ONLY",
+    "configure": "HoroEditorPCGBuild.cmake",
+    "target": "HoroEditorPCG",
+    "impact_owners": ["HoroEditorPCGPreviewSandboxInternal", "HoroEditorPCGPreviewPresentationInternal"],
+    "description": "Configure PCG evaluation, editor documents, preview sessions and offscreen preview tests"
+  },
+  {
+    "name": "editor-decision",
+    "flag": "HORO_EDITOR_DECISION_ONLY",
+    "configure": "HoroEditorDecisionBuild.cmake",
+    "target": "HoroEditorDecision",
+    "impact_owners": ["HoroEditorBlackboardUsageReviewInternal"],
+    "description": "Configure Decision and Blackboard authoring, review jobs, graph projection, sidecar storage and save recovery"
+  },
+  {
+    "name": "editor-environment-query",
+    "flag": "HORO_EDITOR_ENVIRONMENT_QUERY_ONLY",
+    "configure": "HoroEditorEnvironmentQueryBuild.cmake",
+    "target": "HoroEditorEnvironmentQueryAuthoringInternal",
+    "impact_owners": ["HoroEditorEnvironmentQuerySourceInternal"],
+    "description": "Configure Environment Query authoring, saved source admission, and focused tests"
+  },
+  {
+    "name": "editor-packages",
+    "flag": "HORO_EDITOR_PACKAGES_ONLY",
+    "configure": "HoroEditorPackagesBuild.cmake",
+    "target": "HoroEditorPackageModalInternal",
+    "impact_owners": ["HoroEditorPackageAdapters"],
+    "description": "Configure the package modal and its offscreen tests without project loading, native activation or publisher verification"
+  },
+  {
+    "name": "editor-navigation-bake",
+    "flag": "HORO_EDITOR_NAVIGATION_BAKE_ONLY",
+    "configure": "HoroEditorNavigationBakeBuild.cmake",
+    "target": "HoroEditorNavigationBakePresentationInternal",
+    "impact_owners": ["HoroEditorNavigationBakeWorkspace"],
+    "description": "Configure Navigation Bake presentation and offscreen tests without the bake service or providers"
+  },
+  {
+    "name": "editor-input-mapping",
+    "flag": "HORO_EDITOR_INPUT_MAPPING_ONLY",
+    "configure": "HoroEditorInputMappingBuild.cmake",
+    "target": "HoroEditorInputMappingPresentationInternal",
+    "description": "Configure Input Mapping pages and binding workflows with offscreen tests"
+  },
+  {
+    "name": "editor-source-interaction",
+    "flag": "HORO_EDITOR_SOURCE_INTERACTION_ONLY",
+    "configure": "HoroEditorSourceInteractionBuild.cmake",
+    "target": "HoroEditorSourceInteractionTools",
+    "description": "Configure headless source edit planning, syntax, language results and review transactions"
+  },
+  {
+    "name": "editor-dock",
+    "flag": "HORO_EDITOR_DOCK_ONLY",
+    "configure": "HoroEditorDockBuild.cmake",
+    "target": "HoroEditorDock",
+    "impact_owners": ["HoroEditorAssetDropPolicyInternal"],
+    "description": "Configure the Editor Dock panes and their offscreen tests"
+  },
+  {
+    "name": "editor-widgets",
+    "flag": "HORO_EDITOR_WIDGETS_ONLY",
+    "configure": "HoroEditorWidgetsBuild.cmake",
+    "target": "HoroEditorWidgets",
+    "impact_owners": ["HoroEditorSequenceDocumentViewInternal", "HoroEditorThemeLiveReloadInternal", "HoroEditorAccessibilityContrastViewInternal", "HoroEditorWorkspaceToolbarInternal"],
+    "description": "Configure only the editor widgets and their headless tests"
+  },
+  {
+    "name": "editor-ui-layout",
+    "flag": "HORO_EDITOR_UI_LAYOUT_ONLY",
+    "configure": "HoroEditorUiLayoutBuild.cmake",
+    "target": "HoroEditorUiLayout",
+    "description": "Configure the common Editor layout and modal shell with offscreen tests"
+  },
+  {
+    "name": "extension-editor-forms",
+    "flag": "HORO_EXTENSION_EDITOR_FORMS_ONLY",
+    "configure": "HoroExtensionEditorFormsBuild.cmake",
+    "target": "HoroExtensionEditorForms",
+    "description": "Configure declarative editor forms and theme token tests without the extension host"
+  },
+  {
+    "name": "extension-editor-icons",
+    "flag": "HORO_EXTENSION_EDITOR_ICONS_ONLY",
+    "configure": "HoroExtensionEditorIconsBuild.cmake",
+    "target": "HoroExtensionEditorIcons",
+    "description": "Configure only extension SVG icon rasterization and its headless tests"
+  },
+  {
+    "name": "extension-host",
+    "flag": "HORO_EXTENSION_HOST_ONLY",
+    "configure": "HoroExtensionHostBuild.cmake",
+    "target": "HoroExtensions",
+    "description": "Configure the native extension host and its service lifecycle tests"
+  },
+  {
+    "name": "editor-modals",
+    "flag": "HORO_EDITOR_MODALS_ONLY",
+    "configure": "HoroEditorModalsBuild.cmake",
+    "target": "HoroEditorModals",
+    "impact_owners": ["HoroEditorSaveLoadManagerModalInternal", "HoroEditorSceneConflictCompareModalInternal"],
+    "description": "Configure only the editor modal stack and headless workflow tests"
+  },
+  {
+    "name": "editor-settings",
+    "flag": "HORO_EDITOR_SETTINGS_ONLY",
+    "configure": "HoroEditorSettingsBuild.cmake",
+    "target": "HoroEditorSettings",
+    "description": "Configure the Editor settings authority and persistence tests without a GUI or runtime console"
+  },
+  {
+    "name": "editor-world-composition",
+    "flag": "HORO_EDITOR_WORLD_COMPOSITION_ONLY",
+    "configure": "HoroEditorWorldCompositionBuild.cmake",
+    "target": "HoroEditorWorldCompositionPresentationInternal",
+    "impact_owners": ["HoroEditorWorldBrowserInternal", "HoroEditorWorldLayerPresentationInternal", "HoroEditorWorldSourceGeometry", "HoroEditorWorldSourceViewportInternal"],
+    "description": "Configure World Composition, World Layers, and standalone streaming source geometry and viewport tools"
+  },
+  {
+    "name": "editor-terrain-presentation",
+    "flag": "HORO_EDITOR_TERRAIN_PRESENTATION_ONLY",
+    "configure": "HoroEditorTerrainPresentationBuild.cmake",
+    "target": "HoroEditorTerrainPresentation",
+    "impact_owners": ["HoroEditorFoliagePalettePresentationInternal", "HoroEditorTerrainAssetCreationModalInternal"],
+    "description": "Configure the foliage palette and terrain asset creation surfaces with offscreen tests"
+  },
+  {
+    "name": "editor-ui-canvas",
+    "flag": "HORO_EDITOR_UI_CANVAS_ONLY",
+    "configure": "HoroEditorUiCanvasBuild.cmake",
+    "target": "HoroEditorUiCanvasPresentationInternal",
+    "impact_owners": ["HoroEditorViewportPlayCaptionsInternal"],
+    "description": "Configure UI Canvas rendering and detached Inspector controls with offscreen tests"
+  },
+  {
+    "name": "editor-source-widget",
+    "flag": "HORO_EDITOR_SOURCE_WIDGET_ONLY",
+    "configure": "HoroEditorSourceWidgetBuild.cmake",
+    "target": "HoroEditorSourceDocumentViewInternal",
+    "description": "Configure the Editor source document view, text widget and offscreen interaction tests"
+  },
+  {
+    "name": "editor-startup-views",
+    "flag": "HORO_EDITOR_STARTUP_VIEWS_ONLY",
+    "configure": "HoroEditorStartupViewsBuild.cmake",
+    "target": "HoroEditorStartupViews",
+    "description": "Configure the Welcome, Project Loading and Project Creation screens with offscreen tests"
+  },
+  {
+    "name": "runtime-ui-core",
+    "flag": "HORO_RUNTIME_UI_CORE_ONLY",
+    "configure": "HoroRuntimeUiCoreBuild.cmake",
+    "target": "HoroRuntimeUiCore",
+    "description": "Configure only the portable Runtime UI core and headless tests"
+  },
+  {
+    "name": "ui-glyph-resources",
+    "flag": "HORO_UI_GLYPH_RESOURCES_ONLY",
+    "configure": "HoroUiGlyphResourcesBuild.cmake",
+    "target": "HoroUiGlyphResources",
+    "description": "Build immutable font resources and glyph atlas without Unicode analysis"
+  },
+  {
+    "name": "ui-paint-resources",
+    "flag": "HORO_UI_PAINT_RESOURCES_ONLY",
+    "configure": "HoroUiPaintResourcesBuild.cmake",
+    "target": "HoroUiPaintResources",
+    "description": "Build portable canvas, paint snapshots, image resources, and render geometry without UI authoring"
+  },
+  {
+    "name": "ui-templates",
+    "flag": "HORO_UI_TEMPLATES_ONLY",
+    "configure": "HoroUiTemplatesBuild.cmake",
+    "target": "HoroUiTemplateInstances",
+    "impact_owners": ["HoroUiTemplateGraph", "HoroPackageResolution"],
+    "description": "Build template graphs, documents, and their headless tests"
+  },
+  {
+    "name": "host-protocols",
+    "flag": "HORO_HOST_PROTOCOLS_ONLY",
+    "configure": "HoroHostProtocolBuild.cmake",
+    "target": "HoroHostProtocols",
+    "impact_owners": ["HoroNativeCliInvocationInternal", "HoroWorkspaceLiveCliInternal"],
+    "description": "Configure the CLI and MCP protocol libraries, native invocation, and live Workspace terminal adapter"
+  },
+  {
+    "name": "render-frontend",
+    "flag": "HORO_RENDER_FRONTEND_ONLY",
+    "configure": "HoroRenderFrontendBuild.cmake",
+    "target": "HoroRenderFrontend",
+    "impact_owners": ["HoroRenderApi", "HoroRenderBackendRegistry", "HoroRenderNull", "HoroShaderContracts", "HoroRenderSceneData", "HoroRenderMaterialData", "HoroVfxRenderData", "HoroRenderFrontendTestSupport", "HoroRenderFrontendTests", "HoroRenderMemoryBudgetTests", "HoroRenderBackendRegistryTests"],
+    "description": "Build the portable renderer frontend and host-independent renderer unit tests"
+  },
+  {
+    "name": "render-opengl",
+    "flag": "HORO_RENDER_OPENGL_ONLY",
+    "configure": "HoroRenderOpenGLBuild.cmake",
+    "target": "HoroRenderOpenGL",
+    "impact_owners": ["HoroRenderOpenGLTests", "HoroOpenGLHostAdmissionInternalConsumer"],
+    "description": "Build the desktop OpenGL backend and its injected dispatch tests"
+  },
+  {
+    "name": "render-vulkan",
+    "flag": "HORO_RENDER_VULKAN_ONLY",
+    "configure": "HoroRenderVulkanBuild.cmake",
+    "target": "HoroRenderVulkan",
+    "impact_owners": ["HoroRenderVulkanTests"],
+    "description": "Build the desktop Vulkan backend and its injected dispatch tests"
+  },
+  {
+    "name": "render-d3d12",
+    "flag": "HORO_RENDER_D3D12_ONLY",
+    "configure": "HoroRenderD3D12Build.cmake",
+    "target": "HoroRenderD3D12",
+    "impact_owners": ["HoroD3D12InitializationTests", "HoroD3D12ResourceTests", "HoroD3D12CommandTests"],
+    "description": "Build the D3D12 backend and its initialization, resource and command tests"
+  },
+  {
+    "name": "render-metal",
+    "flag": "HORO_RENDER_METAL_ONLY",
+    "configure": "HoroRenderMetalBuild.cmake",
+    "target": "HoroRenderMetal",
+    "impact_owners": ["HoroRenderMetalTests"],
+    "description": "Build the Metal backend and its unit tests for an Apple target"
+  },
+  {
+    "name": "render-graph",
+    "flag": "HORO_RENDER_GRAPH_ONLY",
+    "configure": "HoroRenderGraphBuild.cmake",
+    "target": "HoroRenderGraphCore",
+    "impact_owners": ["HoroRenderGraphData", "HoroRenderGraphInspection"],
+    "description": "Configure only the backend-neutral render graph libraries and tests"
+  },
+  {
+    "name": "vfx-frame",
+    "flag": "HORO_VFX_FRAME_ONLY",
+    "configure": "HoroVfxFrameBuild.cmake",
+    "target": "HoroVfxFrameContracts",
+    "impact_owners": ["HoroGpuParticleLayoutTests"],
+    "description": "Build portable VFX frame values and particle layout without renderer execution"
+  },
+  {
+    "name": "input",
+    "flag": "HORO_INPUT_ONLY",
+    "configure": "HoroInputBuild.cmake",
+    "target": "HoroInput",
+    "impact_owners": ["HoroEditorInputActionsInternal"],
+    "description": "Configure only the platform-neutral Input libraries and tests"
+  },
+  {
+    "name": "asset-runtime",
+    "flag": "HORO_ASSET_RUNTIME_ONLY",
+    "configure": "HoroAssetRuntimeBuild.cmake",
+    "target": "HoroAssetRuntime",
+    "impact_owners": ["HoroAssetIdentity", "HoroAssetRegistrySnapshot", "HoroAssetCatalog", "HoroAssetCookInputs"],
+    "description": "Configure only the portable asset runtime libraries and tests"
+  },
+  {
+    "name": "asset-source-tooling",
+    "flag": "HORO_ASSET_SOURCE_TOOLING_ONLY",
+    "configure": "HoroAssetSourceToolingBuild.cmake",
+    "target": "HoroAssetSourceTooling",
+    "impact_owners": ["HoroAssetImportMetadata", "HoroAssetImportOperations", "HoroAssetPreviewService"],
+    "description": "Build import, reimport, and preview services with focused preview tests"
+  },
+  {
+    "name": "xr-runtime",
+    "flag": "HORO_XR_RUNTIME_ONLY",
+    "configure": "HoroXRRuntimeBuild.cmake",
+    "target": "HoroXRRuntime",
+    "description": "Configure only the backend-neutral XR runtime and tests"
+  },
+  {
+    "name": "editor-xr-simulator",
+    "flag": "HORO_EDITOR_XR_SIMULATOR_ONLY",
+    "configure": "HoroEditorXRSimulatorBuild.cmake",
+    "target": "HoroEditorXRSimulatorPanelViewInternal",
+    "impact_owners": ["HoroXRSimulator", "HoroEditorXRSimulatorModel", "HoroEditorXRSimulatorControlsViewInternal"],
+    "description": "Configure the headset-free XR simulator with offscreen panel and Play-routing tests"
+  },
+  {
+    "name": "ai-core",
+    "flag": "HORO_AI_CORE_ONLY",
+    "configure": "HoroAICoreBuild.cmake",
+    "target": "HoroAI",
+    "description": "Configure only the portable gameplay AI libraries and tests"
+  },
+  {
+    "name": "navigation-scene-model",
+    "flag": "HORO_NAVIGATION_SCENE_MODEL_ONLY",
+    "configure": "HoroNavigationSceneModelBuild.cmake",
+    "target": "HoroNavigationSceneModel",
+    "impact_owners": ["HoroNavigationSceneModelTests"],
+    "description": "Build portable Navigation scene values and validation independently of record codecs and runtime"
+  },
+  {
+    "name": "navigation-runtime",
+    "flag": "HORO_NAVIGATION_RUNTIME_ONLY",
+    "configure": "HoroNavigationRuntimeBuild.cmake",
+    "target": "HoroNavigationRuntime",
+    "description": "Configure only the provider-neutral navigation runtime and tests"
+  },
+  {
+    "name": "physics-collision",
+    "flag": "HORO_PHYSICS_COLLISION_ONLY",
+    "configure": "HoroPhysicsCollisionBuild.cmake",
+    "target": "HoroPhysicsCollision",
+    "description": "Configure only portable Physics collision cooking and its tests"
+  },
+  {
+    "name": "project-physics-capture",
+    "flag": "HORO_PROJECT_PHYSICS_CAPTURE_ONLY",
+    "configure": "HoroProjectPhysicsCaptureBuild.cmake",
+    "target": "HoroProjectPhysicsCapture",
+    "description": "Build portable Project Physics trigger evidence and its consumer test"
+  },
+  {
+    "name": "audio-core",
+    "flag": "HORO_AUDIO_CORE_ONLY",
+    "configure": "HoroAudioCoreBuild.cmake",
+    "target": "HoroAudioCore",
+    "description": "Configure only portable audio processing, commands, and tests"
+  },
+  {
+    "name": "editor-audio-preview",
+    "flag": "HORO_EDITOR_AUDIO_PREVIEW_ONLY",
+    "configure": "HoroEditorAudioPreviewBuild.cmake",
+    "target": "HoroEditorAudioPreview",
+    "description": "Build portable editor audio preview and test its frontend against Null audio"
+  },
+  {
+    "name": "network-core",
+    "flag": "HORO_NETWORK_CORE_ONLY",
+    "configure": "HoroNetworkCoreBuild.cmake",
+    "target": "HoroNetworkTransportPolicy",
+    "description": "Configure only portable network contracts, transport policy, and tests"
+  },
+  {
+    "name": "project-network-settings",
+    "flag": "HORO_PROJECT_NETWORK_SETTINGS_ONLY",
+    "configure": "HoroProjectNetworkSettingsBuild.cmake",
+    "target": "HoroProjectNetworkSettings",
+    "impact_owners": ["HoroProjectCompatibility", "HoroNetworkProjectPolicy"],
+    "description": "Configure project compatibility and network settings without product hosts"
+  },
+  {
+    "name": "animation-core",
+    "flag": "HORO_ANIMATION_CORE_ONLY",
+    "configure": "HoroAnimationCoreBuild.cmake",
+    "target": "HoroAnimationCore",
+    "description": "Configure only portable animation runtime, codecs, and tests"
+  },
+  {
+    "name": "terrain-authoring",
+    "flag": "HORO_TERRAIN_AUTHORING_ONLY",
+    "configure": "HoroTerrainAuthoringBuild.cmake",
+    "target": "HoroTerrainAuthoring",
+    "description": "Configure only portable terrain authoring, import, and source codecs"
+  },
+  {
+    "name": "terrain-cook",
+    "flag": "HORO_TERRAIN_COOK_ONLY",
+    "configure": "HoroTerrainCookBuild.cmake",
+    "target": "HoroTerrainCook",
+    "description": "Configure only portable terrain tile, manifest, and foliage cooking"
+  },
+  {
+    "name": "save-manager-projection",
+    "flag": "HORO_SAVE_MANAGER_PROJECTION_ONLY",
+    "configure": "HoroSaveManagerProjectionBuild.cmake",
+    "target": "HoroSaveManagerProjection",
+    "impact_owners": ["HoroSaveCatalog"],
+    "description": "Configure detached save manager projections and catalog validation"
+  },
+  {
+    "name": "scene-source",
+    "flag": "HORO_SCENE_SOURCE_ONLY",
+    "configure": "HoroSceneSourceBuild.cmake",
+    "target": "HoroSceneSource",
+    "impact_owners": [
+      "HoroSceneRuntimeConversion", "HoroSceneCook", "HoroSceneSourceFilesInternal",
+      "HoroPrefabSceneExpansion", "HoroPrefabComponentProjection", "HoroGameplayTypeIdentity"
+    ],
+    "description": "Configure Scene and Prefab source authoring, detached definition conversion, and cooking"
+  }
+]

@@ -639,14 +639,6 @@ namespace Horo::Runtime::Ui {
         return payload_;
     }
 
-    /** @copydoc ValidateUiCanvasAssetReference */
-    Result<void> ValidateUiCanvasAssetReference(const UiCanvasAssetReference &reference) {
-        if (!reference.asset.IsValid() || !reference.document.IsValid() || !reference.canvas.IsValid() ||
-            !reference.minimumRevision.IsValid())
-            return Failure(UiErrors::CanvasReferenceInvalid);
-        return Result<void>::Success();
-    }
-
     /** @copydoc UiRuntimeInstance::InstanceId */
     RuntimeUiInstanceId UiRuntimeInstance::InstanceId() const noexcept {
         return instance_;

@@ -64,7 +64,7 @@ compensation and grading parameters only. It does not publish exposure, cook or
 execute ACES transforms, choose a tone curve/HDR target, or implement individual
 GPU effects. Accessibility composition remains owned after display/UI composition.
 
-Regression coverage lives in `HoroRenderGraphTests` and the isolated
+Regression coverage lives in `HoroRenderGraphWorkloadTests` and the isolated
 `HoroRenderApiPublicHeaderConsumer`. It validates volume bounds/overrides/ownership,
 graph dependencies, unsupported/missing/stale inputs, explicit preferences,
 budget rejection and retention of prior immutable generations. Native visual

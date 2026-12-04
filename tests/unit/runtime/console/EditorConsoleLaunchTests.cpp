@@ -1,6 +1,7 @@
 #include "EditorConsoleExecution.h"
 #include "EditorConsoleLaunch.h"
 #include "Horo/Application/NetworkDebugger.h"
+#include "Horo/Foundation/OperationStore.h"
 #include "Horo/Foundation/Telemetry/Telemetry.h"
 #include "Horo/Runtime/Scene/RuntimeScene.h"
 

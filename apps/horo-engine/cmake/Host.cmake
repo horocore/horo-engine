@@ -26,6 +26,7 @@ target_compile_features(HoroNetworkProductHost PUBLIC cxx_std_20)
 target_link_libraries(HoroNetworkProductHost PRIVATE HoroNetworkModeHostInternal nlohmann_json::nlohmann_json)
 target_link_libraries(HoroNetworkProductHost PRIVATE HoroEngine::GameplayVfxSceneIntegration)
 target_link_libraries(HoroNetworkProductHost PRIVATE HoroEngine::GameplayAnimationScene)
+target_link_libraries(HoroNetworkProductHost PRIVATE HoroEngine::RuntimeUiCore)
 target_link_libraries(HoroNetworkProductHost PRIVATE HoroEngine::Platform HoroEngine::PlatformProjectIo)
 target_link_libraries(HoroNetworkProductHost PRIVATE HoroEngine::PrefabProjectSettings HoroEngine::ProjectSurfaceSettings HoroEngine::ProjectSettings)
 target_link_libraries(HoroNetworkProductHost PRIVATE HoroAnimationCookedAssets)
@@ -48,8 +49,8 @@ endif()
 # Explicit headset-free sample composition; normal terminal launches do not link it.
 set(HORO_XR_SIMULATOR_WORKFLOW_HEADERS "${CMAKE_CURRENT_BINARY_DIR}/xr_simulator_workflow_headers")
 file(MAKE_DIRECTORY "${HORO_XR_SIMULATOR_WORKFLOW_HEADERS}")
-configure_file(horo-engine/composition/xr/SimulatorProjectWorkflow.h
-    "${HORO_XR_SIMULATOR_WORKFLOW_HEADERS}/SimulatorProjectWorkflow.h" COPYONLY)
+horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/horo-engine/composition/xr/SimulatorProjectWorkflow.h"
+    "${HORO_XR_SIMULATOR_WORKFLOW_HEADERS}/SimulatorProjectWorkflow.h")
 add_library(HoroXRSimulatorProjectWorkflow STATIC horo-engine/composition/xr/SimulatorProjectWorkflow.cpp)
 target_compile_features(HoroXRSimulatorProjectWorkflow PUBLIC cxx_std_20)
 target_include_directories(HoroXRSimulatorProjectWorkflow PUBLIC "${HORO_XR_SIMULATOR_WORKFLOW_HEADERS}")
@@ -64,18 +65,20 @@ target_link_libraries(HoroXRSimulatorSample PRIVATE HoroXRSimulatorProjectWorkfl
 add_library(HoroNativePrefabCookHost STATIC shared/prefab/NativePrefabCookComposition.cpp)
 target_include_directories(HoroNativePrefabCookHost PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/shared/prefab")
 target_compile_features(HoroNativePrefabCookHost PUBLIC cxx_std_20)
-target_link_libraries(HoroNativePrefabCookHost PUBLIC HoroEngine::Assets
+target_link_libraries(HoroNativePrefabCookHost PUBLIC HoroEngine::AssetCore
     PRIVATE HoroEngine::PrefabCookHost HoroEngine::ProjectAssetRegistrySource HoroEngine::PlatformProjectIo
-        HoroEngine::ProjectMutationGuard HoroBuiltinAssetCookerHostInternal HoroEngine::DecisionCookHost HoroEngine::ProjectSettings)
+        HoroEngine::Platform HoroEngine::ProjectMutationGuard HoroBuiltinAssetCookerHostInternal HoroEngine::DecisionCookHost
+        HoroEngine::ProjectAiSettings)
+
+include("${CMAKE_CURRENT_LIST_DIR}/../cli_host/NativeCliInvocationTargets.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/../cli_host/WorkspaceLiveTargets.cmake")
 
 # The terminal/headless composition remains available without GUI or GPU targets.
 add_executable(horo-engine
     horo-engine/main.cpp
     horo-engine/OpenXRPackageProbe.cpp
     horo-engine/cli_host/CliHost.cpp
-    horo-engine/cli_host/CliHostProgressPump.cpp
     horo-engine/cli_host/CliHostErrorTranslation.cpp
-    horo-engine/cli_host/CliHostInterrupts.cpp
     horo-engine/cli_host/PackageCliHost.cpp
     horo-engine/cli_host/NavigationCliHost.cpp
     horo-engine/cli_host/PlatformServicesCliHost.cpp
@@ -93,6 +96,8 @@ target_sources(horo-engine PRIVATE
     horo-engine/cli_host/ExtensionScriptCliHost.cpp
     horo-engine/cli_host/ExtensionScriptCliCommand.cpp)
 target_link_libraries(horo-engine PRIVATE HoroEngine::ExtensionLuaBindings HoroHostSignatureDocuments)
+target_link_libraries(horo-engine PRIVATE HoroWorkspaceLiveCliInternal nlohmann_json::nlohmann_json)
+target_link_libraries(horo-engine PRIVATE HoroNativeCliInvocationInternal)
 target_link_libraries(horo-engine PRIVATE HoroEngine::AnimationCookedAssets)
 target_sources(horo-engine PRIVATE horo-engine/cli_host/ModuleScriptCliExecution.cpp)
 target_link_libraries(horo-engine PRIVATE HoroScriptModuleHostInternal HoroModuleScriptPackageInternal)
@@ -112,10 +117,7 @@ set_property(TARGET horo-engine PROPERTY HORO_NETWORK_PRODUCT_PACKAGED ${_horo_n
 set_property(SOURCE horo-engine/NetworkProductLaunch.cpp APPEND PROPERTY COMPILE_DEFINITIONS
     "HORO_NETWORK_PRODUCT_PACKAGED=${_horo_network_product_packaged}")
 
-# Only identity consumers depend on the changing Git revision. Keep unrelated
-# application units reusable by compiler and analysis caches across commits.
-set_property(SOURCE horo-engine/main.cpp horo-engine/NetworkProductLaunch.cpp
-    APPEND PROPERTY COMPILE_DEFINITIONS HORO_SOURCE_REVISION="${HORO_SOURCE_REVISION}")
+target_link_libraries(horo-engine PRIVATE HoroProductSourceRevisionInternal)
 
 target_link_libraries(horo-engine PRIVATE HoroNativeNavigationBakeHost HoroNativePrefabCookHost HoroEngine::PrefabCookHost)
 target_link_libraries(horo-engine PRIVATE HoroEngine::PlatformServicesAuthoring)
@@ -128,7 +130,6 @@ target_compile_definitions(horo-engine PRIVATE
     HORO_ENGINE_VERSION_STRING="${PROJECT_VERSION}"
     HORO_BUILD_CONFIGURATION="$<CONFIG>"
     HORO_PRODUCT_HAS_GNS=$<BOOL:${HORO_BUILD_NETWORK_GNS}>
-    HORO_NAVIGATION_BUILD_FINGERPRINT="${HORO_NAVIGATION_BUILD_FINGERPRINT}-$<CONFIG>"
 )
 target_link_libraries(horo-engine PRIVATE HoroEngine::PlatformProjectIo HoroEngine::ProjectCollisionSettings HoroEngine::PlatformProjectReadFiles HoroEngine::PlatformImmutableFileStorage
     HoroEngine::Application HoroEngine::Extensions HoroHostModuleComposition
@@ -152,10 +153,11 @@ function(horo_verify_terminal_link_boundary root)
             continue()
         endif()
         list(APPEND visited "${current}")
-        if(current MATCHES "(HoroNetworkTransportNull|HoroNetworkChaosHarness|HoroGui|ImGui|HoroEditorViewport|HoroRender(OpenGL|Metal|Vulkan|D3D12)|HoroInputSdl|SDL)")
+        if(current MATCHES "(HoroNetworkTransportNull|HoroNetworkChaosHarness|HoroGui|ImGui|HoroEditorViewport|HoroRender(OpenGL|Metal|Vulkan|D3D12)|HoroInputSdl|SDL|^HoroEditorServices$)")
             # The simulator extracts a CPU preview from the real Scene. Concrete
             # viewport/render backends and GUI peers remain forbidden for it too.
-            if(NOT (current STREQUAL "HoroEditorViewportScene" AND "${ARGV1}" STREQUAL "ALLOW_CPU_SCENE_PREVIEW"))
+            if(NOT (current MATCHES "^HoroEditorViewport(Scene|CameraInternal|SnapshotInternal)$"
+                    AND "${ARGV1}" STREQUAL "ALLOW_CPU_SCENE_PREVIEW"))
                 message(FATAL_ERROR "${root} headless link boundary reaches ${current}")
             endif()
         endif()

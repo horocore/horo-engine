@@ -1,4 +1,5 @@
 #include "../component_fields/definitions/physics/DistanceJointFields.h"
+#include "Horo/Editor/EditorUiComponents.h"
 #include "editor/screens/workspace/panels/inspector/physics/editing/PhysicsInspectorWidgets.h"
 
 namespace Horo::Editor::PhysicsInspectorWidgets {
@@ -19,8 +20,8 @@ namespace Horo::Editor::PhysicsInspectorWidgets {
             if (changed) {
                 if (mode == 1) {
                     draft.value.second = Runtime::PhysicsConstraintBodyEndpoint{};
-                    draft.secondObject = PhysicsInspectorSession::Decimal(0);
-                    draft.secondBody = PhysicsInspectorSession::Decimal(0);
+                    draft.secondObject = PhysicsInspectorText::Decimal(0);
+                    draft.secondBody = PhysicsInspectorText::Decimal(0);
                 } else {
                     draft.value.second = Runtime::PhysicsConstraintWorldEndpoint{};
                 }

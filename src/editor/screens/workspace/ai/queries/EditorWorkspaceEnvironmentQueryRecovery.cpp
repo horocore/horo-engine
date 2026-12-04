@@ -1,9 +1,19 @@
 #include "EnvironmentQueryWorkspaceSource.h"
+#include "EnvironmentQueryWorkspaceState.h"
+#include "Horo/Assets/AssetCookInputSnapshot.h"
+#include "Horo/Assets/AssetRegistry.h"
+
+#include "editor/screens/workspace/ai/queries/EnvironmentQueryWorkspaceDocument.h"
+#include "EnvironmentQueryWorkspaceIntents.h"
+#include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/AI/EnvironmentQueryGenerators.h"
 #include "Horo/AI/EnvironmentQuerySourceCodec.h"
 #include "Horo/Editor/DocumentRecoveryService.h"
+#include "Horo/Foundation/JobSystem.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/ai/WorkspaceAiPresentation.h"
 
 #include <algorithm>
 #include <chrono>
@@ -196,16 +206,17 @@ namespace Horo::Editor {
         return Result<void>::Success();
     }
 
-    /** @copydoc EditorWorkspaceController::StartQueuedEnvironmentQueryRecovery */
-    void EditorWorkspaceController::StartQueuedEnvironmentQueryRecovery(const DocumentInstanceId instance) {
-        const auto &documents = m_viewModel.environmentQueryDocuments;
+    /** @copydoc EditorWorkspaceController::TryStartEnvironmentQueryRecovery */
+    bool EditorWorkspaceController::TryStartEnvironmentQueryRecovery(const DocumentInstanceId instance) {
+        const auto draft = m_environmentQuery->drafts.find(instance);
+        if (draft == m_environmentQuery->drafts.end())
+            return false;
+        const auto &documents = m_viewModel->Ai().environmentQueryDocuments;
         const auto document = std::ranges::find_if(documents, [instance](const auto &entry) {
             return entry.identity.instance == instance;
         });
-        const auto draft = m_environmentQueryDrafts.find(instance);
-        if (document == documents.end() || draft == m_environmentQueryDrafts.end() || !document->dirty || document->recovery ||
-            draft->second.recoveryRevision >= document->revision)
-            return;
+        if (document == documents.end() || !document->dirty || document->recovery || draft->second.recoveryRevision >= document->revision)
+            return true;
         const auto capture = CaptureQueryRecovery(*document, m_workspaceSession, draft->second.acceptedBytes, draft->second.sidecar,
                                                   draft->second.acceptedRecovery);
         auto submitted = m_sourceRecoveryJobs->SubmitResult({.priority = JobPriority::Background, .resource = JobResource::Io},
@@ -216,19 +227,46 @@ namespace Horo::Editor {
         });
         if (submitted.HasError()) {
             LOG_ERROR("editor.ai_recovery", "Query recovery scheduling failed: %s", submitted.ErrorValue().message.c_str());
-            return;
+            return true;
         }
         draft->second.recoveryAttempted = true;
         m_aiDocumentRecovery.emplace(
             AiDocumentRecoveryWork{instance, capture.revision, std::move(submitted).Value(), capture.acceptedRecovery});
+        return true;
+    }
+
+    /** @copydoc EditorWorkspaceController::AcknowledgeEnvironmentQueryRecovery */
+    bool EditorWorkspaceController::AcknowledgeEnvironmentQueryRecovery(
+        const DocumentInstanceId instance, const std::uint64_t revision,
+        const std::shared_ptr<const DocumentRecoveryRecord> &acceptedCheckpoint) {
+        const auto found = m_environmentQuery->drafts.find(instance);
+        if (found == m_environmentQuery->drafts.end())
+            return false;
+        auto &draft = found->second;
+        draft.recoveryRevision = std::max(draft.recoveryRevision, revision);
+        if (draft.acceptedRecovery == acceptedCheckpoint)
+            draft.acceptedRecovery.reset();
+        return true;
+    }
+
+    /** @copydoc EditorWorkspaceController::DiscardEnvironmentQueryAutosaves */
+    Result<void> EditorWorkspaceController::DiscardEnvironmentQueryAutosaves() {
+        for (const auto &document : m_viewModel->Ai().environmentQueryDocuments) {
+            const auto draft = m_environmentQuery->drafts.find(document.identity.instance);
+            if (draft != m_environmentQuery->drafts.end()) {
+                if (auto cleared = ClearEnvironmentQueryRecovery(document, draft->second); cleared.HasError())
+                    return cleared;
+            }
+        }
+        return Result<void>::Success();
     }
 
     /** @copydoc EditorWorkspaceController::FlushEnvironmentQueryRecovery */
     void EditorWorkspaceController::FlushEnvironmentQueryRecovery() {
         DocumentRecoveryService recovery(ProjectRoot(), *m_mutations, *m_durableFiles);
-        for (const auto &document : m_viewModel.environmentQueryDocuments) {
-            const auto found = m_environmentQueryDrafts.find(document.identity.instance);
-            if (found == m_environmentQueryDrafts.end() || document.recovery)
+        for (const auto &document : m_viewModel->Ai().environmentQueryDocuments) {
+            const auto found = m_environmentQuery->drafts.find(document.identity.instance);
+            if (found == m_environmentQuery->drafts.end() || document.recovery)
                 continue;
             auto &draft = found->second;
             if (!document.dirty) {

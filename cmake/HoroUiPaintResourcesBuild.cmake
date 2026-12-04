@@ -1,0 +1,4 @@
+horo_add_isolated_sources(cmake/AssetIdentityTargets.cmake runtime/ui/SceneContractTargets.cmake
+    runtime/ui/paint/Targets.cmake)
+horo_verify_isolated_links(HoroUiPaintResources HoroUiSceneContracts HoroFoundationCore HoroAssetIdentity)
+horo_add_isolated_tests(cmake/HoroUiPaintResourcesTests.cmake)

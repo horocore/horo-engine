@@ -2,22 +2,14 @@
 
 /** @file PrefabApplyTransaction.h @brief Paired Prefab and Scene owner publication. */
 #include "Horo/Editor/SceneDocumentTransaction.h"
-#include "editor/document/PrefabApplyPreparation.h"
+#include "editor/core/document/PrefabApplyPreparation.h"
+#include "editor/screens/workspace/prefab/assets/PrefabApplyRecovery.h"
 #include "editor/screens/workspace/prefab/document/PrefabDocumentSession.h"
 #include "editor/screens/workspace/prefab/hierarchy/PrefabHierarchySources.h"
 
 #include <array>
 
 namespace Horo::Editor {
-    /** @brief Remaining compensation evidence when the exact installed bytes could not be restored. */
-    struct PrefabApplyRecovery final {
-        std::filesystem::path path;
-        Assets::AssetSourceCapture original;
-        Assets::AssetSourceIdentity installed;
-        std::optional<Assets::AssetSourceIdentity> restoredUnconfirmed;
-        Error failure;
-    };
-
     /** @brief Application outcome preserving the original failure and each unconfirmed compensation separately. */
     struct PrefabApplyOutcome final {
         std::optional<SceneTransactionResult> committed;
@@ -28,32 +20,6 @@ namespace Horo::Editor {
         std::array<std::optional<PrefabApplyRecovery>, 2> recovery;
         std::optional<Error> recoveryPersistenceError;
         bool pendingRecovery{};
-    };
-
-    /** @brief The explicit resolution allowed by the reviewed durable boundary. */
-    enum class PrefabApplyRecoveryAction : std::uint8_t {
-        RestoreOriginals,
-        KeepPublished,
-    };
-
-    /** @brief The exact planned, original, and last reviewed byte identities of one destination. */
-    struct PrefabApplyRecoveryFile final {
-        std::filesystem::path path;
-        Assets::AssetSourceIdentity original;
-        Assets::AssetSourceIdentity planned;
-        Assets::AssetSourceIdentity observed;
-
-        bool operator==(const PrefabApplyRecoveryFile &) const = default;
-    };
-
-    /** @brief Immutable recovery evidence for a review of the two guarded canonical files. */
-    struct PrefabApplyRecoveryCandidate final {
-        Assets::AssetSourceIdentity capsule;
-        PrefabApplyRecoveryFile prefab;
-        PrefabApplyRecoveryFile scene;
-        PrefabApplyRecoveryAction action;
-
-        bool operator==(const PrefabApplyRecoveryCandidate &) const = default;
     };
 
     /** @brief Exact matching owner and disk evidence for one paired undo or redo. */

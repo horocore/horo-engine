@@ -4,7 +4,7 @@
 
 #include "HeadlessMeshCooker.h"
 
-#include "../../AssetErrors.h"
+#include <AssetErrors.h>
 #include "Horo/Assets/AssetCook.h"
 #include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Foundation/Result.h"

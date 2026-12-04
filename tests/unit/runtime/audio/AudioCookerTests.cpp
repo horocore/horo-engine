@@ -1,4 +1,5 @@
 #include "Horo/Assets/AssetArchive.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Assets/AssetCookService.h"
 #include "Horo/Audio/AudioCooker.h"
 #include "Horo/Audio/AudioErrors.h"

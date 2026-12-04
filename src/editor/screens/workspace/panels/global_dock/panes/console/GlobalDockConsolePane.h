@@ -1,7 +1,5 @@
 #pragma once
 
-#include "Horo/Editor/EditorGuiContext.h"
-#include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/Localization/LocalizedGui.h"
 #include "Horo/Foundation/Logging/StructuredLogStore.h"
 
@@ -13,6 +11,8 @@
 #include <vector>
 
 namespace Horo::Editor {
+    struct EditorGuiContext;
+
     /** @brief Stateful Console tab view hosted by the global bottom dock. */
     class GlobalDockConsolePane : public LocalizedGui {
     public:

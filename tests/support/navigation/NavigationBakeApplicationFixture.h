@@ -4,6 +4,7 @@
  * @brief Real retained-project and native service owners shared by application and adapter regressions.
  */
 #include "Horo/Application/NavigationBakeApplication.h"
+#include "Horo/Foundation/OperationStore.h"
 #include "navigation/NavigationProjectBakeNativeFixture.h"
 
 #include <chrono>

@@ -1,4 +1,4 @@
-#include "Horo/Editor/EditorUiComponents.h"
+#include "Horo/Editor/SequenceTimelineControl.h"
 #include "SequenceDocumentTestSupport.h"
 
 #include <catch2/catch_test_macros.hpp>

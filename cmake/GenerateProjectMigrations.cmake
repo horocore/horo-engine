@@ -1,3 +1,5 @@
+include("${CMAKE_CURRENT_LIST_DIR}/HoroHeaderPreparation.cmake")
+
 set(_HORO_PROJECT_MIGRATIONS_ROOT "${PROJECT_SOURCE_DIR}/src/application/project_migrations")
 set(_HORO_PROJECT_MIGRATIONS_SCRIPT "${PROJECT_SOURCE_DIR}/scripts/project.py")
 set(HORO_PROJECT_MIGRATION_CATALOG_CPP "${HORO_GENERATED_DIR}/GeneratedProjectMigrationCatalog.cpp")
@@ -57,3 +59,4 @@ add_custom_target(HoroProjectMigrationCatalog ALL
             "${_HORO_PROJECT_MIGRATION_SOURCE_MANIFEST}"
             "${HORO_PROJECT_MIGRATION_SET_HASH_FILE}"
             "${HORO_PROJECT_MIGRATION_CATALOG_JSON}")
+horo_register_preparable_compile_product("${HORO_PROJECT_MIGRATION_CATALOG_CPP}" stable)

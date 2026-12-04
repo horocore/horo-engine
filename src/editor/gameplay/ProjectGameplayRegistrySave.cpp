@@ -1,5 +1,8 @@
 #include "ProjectGameplayRegistry.h"
 
+#include "Horo/Runtime/Save/SaveErrors.h"
+#include "Horo/Runtime/Save/SaveParticipantRegistry.h"
+
 #include <new>
 
 namespace Horo::Editor {

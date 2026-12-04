@@ -1,4 +1,9 @@
 #include "../../helpers/editor_ui/HeadlessEditorGuiFixture.h"
+#include "Horo/Scene/ScenePrefabProjectionModel.h"
+#include "editor/core/prefab/hierarchy/PrefabHierarchyProjection.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/core/prefab/hierarchy/PrefabHierarchyTarget.h"
 #include "editor/screens/workspace/panels/hierarchy/HierarchyPanel.h"
 #include "editor/screens/workspace/panels/inspector/InspectorPanel.h"
 
@@ -28,7 +33,7 @@ namespace Horo::Editor {
             EditorWorkspaceViewModel model;
             model.documentRevision = {1};
             model.prefabHierarchy = std::move(projection);
-            model.prefabSelection = member;
+            model.PrefabSelection() = member;
             return model;
         }
 
@@ -67,7 +72,7 @@ namespace Horo::Editor {
         for (const float width : {180.0F, 320.0F})
             DrawPanels(fixture, hierarchy, inspector, model, width);
         model.prefabHierarchy.reset();
-        model.prefabSelection.reset();
+        model.PrefabSelection().reset();
         hierarchy.OnDetach();
         inspector.OnDetach();
         CHECK(weak.expired());

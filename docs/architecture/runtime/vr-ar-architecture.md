@@ -17,7 +17,7 @@ below describe the target architecture. A runtime, headset, or platform is not
 supported merely because it appears in a design example or because an OpenXR
 loader can discover it. Support requires reproducible qualification evidence.
 
-The backend-neutral `HoroEngine::XRApi` contract is implemented. It owns the
+The backend-neutral `HoroEngine::XRCoreApi` contract owns the
 Horo XR contract version, generation-safe system/session/space/view/action/device
 identities, immutable fixed-size system capability snapshots, finite hard limits,
 pre-dispatch admission, coordinate and time-domain pose evidence, and immutable
@@ -37,7 +37,13 @@ candidate stages in reverse order and leaves an existing generation published.
 Native events alone advance Running/Visible/Focused/Stopping/Lost, and loss or
 replacement fences retained session identities before downstream admission.
 Activation/replacement/shutdown are host lifecycle operations, not frame work.
-Headless compositions continue to omit both XRRuntime and XROpenXR.
+The isolated `xr-runtime` developer profile builds the backend-neutral
+contracts and fake-runtime tests without a native loader. The view plan is
+owned by `HoroEngine::XRViewPlan` and uses the portable render-surface types.
+`HoroEngine::XRRuntime` consumes that plan for frame lifecycle and
+reprojection. `HoroEngine::XRApi` still exports the view plan for existing
+consumers and owns the render-side light and multiview projections.
+Consumers of those projections link `HoroEngine::XRApi` explicitly.
 
 `XRFeatureNegotiation.h` resolves the two version-one requirement sets against
 one immutable system capability publication before the canonical lifecycle resource
@@ -162,9 +168,11 @@ Required boundaries:
 - Editor panels are query and command clients. They do not own the active XR
   session or directly call native runtime APIs.
 
-The logical target split is `HoroEngine::XRApi`, `HoroEngine::XRRuntime` and
-`HoroEngine::XROpenXR`. `XRApi` contains only backend-neutral public values and narrow
-interfaces. `XRRuntime` owns Horo-visible runtime/session/frame/space/view/capability
+The logical target split is `HoroEngine::XRCoreApi`, `HoroEngine::XRApi`,
+`HoroEngine::XRRuntime` and `HoroEngine::XROpenXR`. `XRCoreApi` provides backend-neutral
+identity, interaction and tracking contracts to consumers such as immersive authoring.
+`XRApi` adds backend-neutral render plans, multiview extraction and light projection.
+`XRRuntime` owns Horo-visible runtime/session/frame/space/view/capability
 generations and immutable snapshots. `XROpenXR` privately owns native loader, instance,
 system, session, action, space, swapchain, layer and extension state. The application
 host selects and connects the exact XR, Platform, Renderer and Input tuple before

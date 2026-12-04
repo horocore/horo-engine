@@ -1,4 +1,5 @@
 #include "Horo/Application/ProjectSurfaceSettings.h"
+#include "Horo/Assets/AssetSourcePublication.h"
 
 #include <new>
 

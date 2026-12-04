@@ -1,5 +1,7 @@
 #include "ScenePrefabProjectionContext.h"
 
+#include "Horo/Prefab/PrefabValueSnapshot.h"
+
 #include <algorithm>
 
 namespace Horo::SceneSource::Detail {

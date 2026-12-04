@@ -2,6 +2,7 @@
 
 /** @file EditorMicrophoneRecording.h @brief One detached editor recording and its asynchronous project publication. */
 #include "Horo/Application/Internal/AudioRecording.h"
+#include "Horo/Assets/AssetRegistrySnapshot.h"
 
 #include <future>
 #include <thread>

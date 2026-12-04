@@ -4,7 +4,6 @@
  * resolution.
  */
 #include "Horo/Foundation/CancellationToken.h"
-#include "Horo/Gameplay/BehaviorTypes.h"
 #include "Horo/Prefab/PrefabOverrideOperations.h"
 #include "Horo/Prefab/PrefabSourceResolver.h"
 

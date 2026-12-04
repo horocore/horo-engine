@@ -1,10 +1,20 @@
 #include "../../../docking/WorkspacePathText.h"
+#include "Horo/Assets/AssetRegistry.h"
+#include "../ContentBrowserModel.h"
+#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/AI/DecisionPlanCodec.h"
 #include "Horo/AI/EnvironmentQuerySourceCodec.h"
 #include "Horo/Application/ProjectAssetImportCommitter.h"
+#include "Horo/Editor/BlackboardSchemaDocument.h"
+#include "Horo/Editor/CollisionProjectSettingsSession.h"
 #include "Horo/Foundation/Paths.h"
 #include "editor/menu/EditorMenuPlatform.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/ai/WorkspaceAiPresentation.h"
+#include "editor/screens/workspace/assets/browser/ContentBrowserWorkspacePresentation.h"
+#include "editor/screens/workspace/ai/AiAssetCreationRequests.h"
+#include "editor/screens/workspace/ai/queries/EnvironmentQueryCreationRequest.h"
 #include "editor/screens/workspace/assets/browser/EditorWorkspaceControllerContentBrowserInternal.h"
 
 namespace Horo::Editor {
@@ -17,7 +27,7 @@ namespace Horo::Editor {
         const Assets::AssetRecord *record = m_assetRegistry.FindByPath(projectPath);
         const auto validatedCompanions = ValidatedAssetCompanions(source, true);
         if (record == nullptr || !validatedCompanions.has_value()) {
-            m_viewModel.contentBrowserOperationError = record == nullptr ? "workspace.content_browser.operation.asset_required"
+            m_viewModel->contentBrowserOperationError = record == nullptr ? "workspace.content_browser.operation.asset_required"
                                                                          : "workspace.content_browser.operation.companion_invalid";
             return false;
         }
@@ -29,21 +39,21 @@ namespace Horo::Editor {
     std::optional<EditorWorkspaceController::ContentBrowserAssetTransferPlan> EditorWorkspaceController::PrepareContentBrowserAssetTransfer(
         const std::filesystem::path &absoluteSource, const std::filesystem::path &absoluteDestinationDirectory, const bool moving) {
         if (m_mutations == nullptr || m_durableFiles == nullptr || m_mutableAssetRegistry == nullptr) {
-            m_viewModel.contentBrowserOperationError = "workspace.content_browser.operation.unavailable";
+            m_viewModel->contentBrowserOperationError = "workspace.content_browser.operation.unavailable";
             return std::nullopt;
         }
-        const std::filesystem::path root = NormalizeAbsolute(WorkspaceNativePath(m_viewModel.contentBrowser.absoluteRootPath));
+        const std::filesystem::path root = NormalizeAbsolute(WorkspaceNativePath(m_viewModel->ContentBrowser().directory.absoluteRootPath));
         const std::filesystem::path source = NormalizeAbsolute(absoluteSource);
         const std::filesystem::path destinationDirectory = NormalizeAbsolute(absoluteDestinationDirectory);
         std::error_code error;
         if (const auto sourceStatus = std::filesystem::symlink_status(source, error);
             error || std::filesystem::is_symlink(sourceStatus) || !std::filesystem::is_regular_file(sourceStatus) ||
             !HasPathPrefix(root, source) || !IsContentBrowserDirectoryTargetAllowed(root, destinationDirectory)) {
-            m_viewModel.contentBrowserOperationError = "workspace.content_browser.operation.invalid_target";
+            m_viewModel->contentBrowserOperationError = "workspace.content_browser.operation.invalid_target";
             return std::nullopt;
         }
         if (moving && source.parent_path() == destinationDirectory) {
-            m_viewModel.contentBrowserOperationError = "workspace.content_browser.operation.same_folder";
+            m_viewModel->contentBrowserOperationError = "workspace.content_browser.operation.same_folder";
             return std::nullopt;
         }
 
@@ -57,13 +67,13 @@ namespace Horo::Editor {
         if ((!moving && (destinationDirectory == source.parent_path() || !AssetDestinationAvailable(source, destination, companions))) ||
             (moving && !AssetDestinationAvailable(source, destination, companions))) {
             if (moving) {
-                m_viewModel.contentBrowserOperationError = "workspace.content_browser.operation.name_exists";
+                m_viewModel->contentBrowserOperationError = "workspace.content_browser.operation.name_exists";
                 return std::nullopt;
             }
             destination = ResolveDuplicateDestination(source, destinationDirectory, companions);
         }
         if (destination.empty()) {
-            m_viewModel.contentBrowserOperationError = "workspace.content_browser.operation.name_exists";
+            m_viewModel->contentBrowserOperationError = "workspace.content_browser.operation.name_exists";
             return std::nullopt;
         }
         std::filesystem::path sourceSidecar = source;
@@ -86,12 +96,12 @@ namespace Horo::Editor {
         const auto directory = NormalizeAbsolute(WorkspaceNativePath(directoryPath));
         const auto root = ProjectLayout::AssetRoot(ProjectRoot());
         if (name.size() > maximumNameBytes || !IsPortableEntryName(name) || !IsContentBrowserDirectoryTargetAllowed(root, directory)) {
-            m_viewModel.contentBrowserOperationError = "workspace.content_browser.operation.invalid_name";
+            m_viewModel->contentBrowserOperationError = "workspace.content_browser.operation.invalid_name";
             return {};
         }
         const auto filename = std::string{name} + std::string{extension};
         if (DirectoryContainsPortableName(directory, filename) || DirectoryContainsPortableName(directory, filename + ".horo")) {
-            m_viewModel.contentBrowserOperationError = "workspace.content_browser.operation.name_exists";
+            m_viewModel->contentBrowserOperationError = "workspace.content_browser.operation.name_exists";
             return {};
         }
         return directory / WorkspaceNativePath(filename);
@@ -99,9 +109,9 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::CreateContentBrowserEnvironmentQuery */
     void EditorWorkspaceController::CreateContentBrowserEnvironmentQuery(const EnvironmentQueryCreationRequest &request) {
-        auto &error = m_viewModel.contentBrowserOperationError;
+        auto &error = m_viewModel->contentBrowserOperationError;
         error.clear();
-        if (!m_viewModel.environmentQueryCreationAvailable) {
+        if (!m_viewModel->Ai().environmentQueryCreationAvailable) {
             error = "workspace.environment_query.descriptors_unavailable";
             return;
         }
@@ -113,9 +123,9 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::CreateContentBrowserBlackboard */
     void EditorWorkspaceController::CreateContentBrowserBlackboard(const BlackboardCreationRequest &request) {
-        auto &error = m_viewModel.contentBrowserOperationError;
+        auto &error = m_viewModel->contentBrowserOperationError;
         error.clear();
-        if (!m_viewModel.blackboardCreationAvailable) {
+        if (!m_viewModel->Ai().blackboardCreationAvailable) {
             error = "workspace.content_browser.operation.unavailable";
             return;
         }
@@ -127,9 +137,9 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::CreateContentBrowserStateMachine */
     void EditorWorkspaceController::CreateContentBrowserStateMachine(const StateMachineCreationRequest &request) {
-        auto &error = m_viewModel.contentBrowserOperationError;
+        auto &error = m_viewModel->contentBrowserOperationError;
         error.clear();
-        if (!m_viewModel.blackboardCreationAvailable) {
+        if (!m_viewModel->Ai().blackboardCreationAvailable) {
             error = "workspace.content_browser.operation.unavailable";
             return;
         }
@@ -141,9 +151,9 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::CreateContentBrowserTaskDecision */
     void EditorWorkspaceController::CreateContentBrowserTaskDecision(const TaskDecisionCreationRequest &request) {
-        auto &error = m_viewModel.contentBrowserOperationError;
+        auto &error = m_viewModel->contentBrowserOperationError;
         error.clear();
-        if (!m_viewModel.blackboardCreationAvailable) {
+        if (!m_viewModel->Ai().blackboardCreationAvailable) {
             error = "workspace.content_browser.operation.unavailable";
             return;
         }
@@ -164,16 +174,17 @@ namespace Horo::Editor {
                                                                 const Result<void> &outcome, std::string_view failureKey) {
         if (receipt.registryPublished) {
             m_assetRegistry = m_mutableAssetRegistry->Snapshot();
-            m_viewModel.assetRegistryRevision = m_assetRegistry.Revision();
+            m_viewModel->assetRegistryRevision = m_assetRegistry.Revision();
             if (m_collisionInventory)
                 *m_collisionInventory = {};
             if (m_collisionSettings)
                 static_cast<void>(m_collisionSettings->ObserveInventory({}));
-            RebuildContentBrowserProjection(ProjectRoot(), WorkspaceNativePath(m_viewModel.contentBrowser.absoluteCurrentPath));
+            const auto directory = WorkspaceNativePath(m_viewModel->ContentBrowser().directory.absoluteCurrentPath);
+            RebuildContentBrowserProjection(ProjectRoot(), directory);
         }
         if (outcome.HasValue())
             return true;
-        m_viewModel.contentBrowserOperationError = receipt.status == Application::ProjectAssetImportStatus::ReconciliationRequired
+        m_viewModel->contentBrowserOperationError = receipt.status == Application::ProjectAssetImportStatus::ReconciliationRequired
                                                        ? "workspace.content_browser.operation.rollback_failed"
                                                        : failureKey;
         return false;
@@ -191,7 +202,7 @@ namespace Horo::Editor {
             return CopyEnvironmentQuerySource(*plan, newId);
         auto sidecar = ReadSidecarJson(plan->sourceSidecar);
         if (!sidecar.has_value() || !newId.IsValid()) {
-            m_viewModel.contentBrowserOperationError = "workspace.content_browser.operation.copy_failed";
+            m_viewModel->contentBrowserOperationError = "workspace.content_browser.operation.copy_failed";
             return false;
         }
         (*sidecar)["assetId"] = newId.ToString();
@@ -202,7 +213,7 @@ namespace Horo::Editor {
                 .operationId = "content-browser-copy",
             });
             lease.HasError()) {
-            m_viewModel.contentBrowserOperationError = "workspace.content_browser.operation.busy";
+            m_viewModel->contentBrowserOperationError = "workspace.content_browser.operation.busy";
             return false;
         } else {
             const std::vector<std::byte> sidecarBytes = JsonBytes(*sidecar);
@@ -260,8 +271,8 @@ namespace Horo::Editor {
             return rollback("workspace.content_browser.operation.registry_failed");
         }
         m_assetRegistry = rebuiltSnapshot;
-        m_viewModel.assetRegistryRevision = m_assetRegistry.Revision();
-        RebuildContentBrowserProjection(projectRoot, WorkspaceNativePath(m_viewModel.contentBrowser.absoluteCurrentPath));
+        m_viewModel->assetRegistryRevision = m_assetRegistry.Revision();
+        RebuildContentBrowserProjection(projectRoot, WorkspaceNativePath(m_viewModel->ContentBrowser().directory.absoluteCurrentPath));
         return true;
     }
 
@@ -284,7 +295,7 @@ namespace Horo::Editor {
                 .operationId = "content-browser-move",
             });
             lease.HasError()) {
-            m_viewModel.contentBrowserOperationError = "workspace.content_browser.operation.busy";
+            m_viewModel->contentBrowserOperationError = "workspace.content_browser.operation.busy";
             return false;
         } else {
             const std::optional<ContentBrowserPathMoves> moved =
@@ -344,29 +355,29 @@ namespace Horo::Editor {
             return rollback("workspace.content_browser.operation.registry_failed");
         }
         m_assetRegistry = rebuiltSnapshot;
-        m_viewModel.assetRegistryRevision = m_assetRegistry.Revision();
-        RebuildContentBrowserProjection(projectRoot, WorkspaceNativePath(m_viewModel.contentBrowser.absoluteCurrentPath));
+        m_viewModel->assetRegistryRevision = m_assetRegistry.Revision();
+        RebuildContentBrowserProjection(projectRoot, WorkspaceNativePath(m_viewModel->ContentBrowser().directory.absoluteCurrentPath));
         return true;
     }
 
     void EditorWorkspaceController::ClearContentBrowserClipboard() noexcept {
-        m_viewModel.contentBrowserClipboard = {};
+        m_viewModel->ContentBrowser().clipboard = {};
     }
 
     void EditorWorkspaceController::SetContentBrowserRollbackError(const bool rollbackComplete, const std::string_view failureKey) {
-        m_viewModel.contentBrowserOperationError = rollbackComplete ? failureKey : "workspace.content_browser.operation.rollback_failed";
+        m_viewModel->contentBrowserOperationError = rollbackComplete ? failureKey : "workspace.content_browser.operation.rollback_failed";
     }
 
     void EditorWorkspaceController::ReimportContentBrowserAsset(const std::filesystem::path &absolutePath) {
-        m_viewModel.contentBrowserOperationError.clear();
+        m_viewModel->contentBrowserOperationError.clear();
         const auto importers = CaptureProjectImporters();
         if (m_mutations == nullptr || m_durableFiles == nullptr || m_mutableAssetRegistry == nullptr || !importers) {
-            m_viewModel.contentBrowserOperationError = "workspace.content_browser.operation.unavailable";
+            m_viewModel->contentBrowserOperationError = "workspace.content_browser.operation.unavailable";
             return;
         }
         const std::filesystem::path target = NormalizeAbsolute(absolutePath);
-        if (!IsDirectContentBrowserEntry(m_viewModel.contentBrowser, target)) {
-            m_viewModel.contentBrowserOperationError = "workspace.content_browser.operation.invalid_target";
+        if (!IsDirectContentBrowserEntry(m_viewModel->ContentBrowser().directory, target)) {
+            m_viewModel->contentBrowserOperationError = "workspace.content_browser.operation.invalid_target";
             return;
         }
 
@@ -376,7 +387,7 @@ namespace Horo::Editor {
                 .operationId = "content-browser-reimport",
             });
             lease.HasError()) {
-            m_viewModel.contentBrowserOperationError = "workspace.content_browser.operation.busy";
+            m_viewModel->contentBrowserOperationError = "workspace.content_browser.operation.busy";
             return;
         } else {
             if (auto reimported = Assets::ReimportProjectAsset(
@@ -392,32 +403,33 @@ namespace Horo::Editor {
                 LOG_ERROR("editor.content_browser", "Reimport failed for %s: %s", WorkspacePathText(target).c_str(),
                           reimported.ErrorValue().message.c_str());
                 if (reimported.ErrorValue().code.Value() == "asset.import.no_importer")
-                    m_viewModel.contentBrowserOperationError = "workspace.content_browser.operation.reimport_importer_missing";
+                    m_viewModel->contentBrowserOperationError = "workspace.content_browser.operation.reimport_importer_missing";
                 else if (reimported.ErrorValue().code.Value() == "asset.registry.source_missing")
-                    m_viewModel.contentBrowserOperationError = "workspace.content_browser.operation.reimport_unavailable";
+                    m_viewModel->contentBrowserOperationError = "workspace.content_browser.operation.reimport_unavailable";
                 else
-                    m_viewModel.contentBrowserOperationError = "workspace.content_browser.operation.reimport_failed";
+                    m_viewModel->contentBrowserOperationError = "workspace.content_browser.operation.reimport_failed";
                 return;
             }
             m_assetRegistry = m_mutableAssetRegistry->Snapshot();
-            m_viewModel.assetRegistryRevision = m_assetRegistry.Revision();
-            RebuildContentBrowserProjection(ProjectRoot(), WorkspaceNativePath(m_viewModel.contentBrowser.absoluteCurrentPath));
+            m_viewModel->assetRegistryRevision = m_assetRegistry.Revision();
+            const auto directory = WorkspaceNativePath(m_viewModel->ContentBrowser().directory.absoluteCurrentPath);
+            RebuildContentBrowserProjection(ProjectRoot(), directory);
         }
     }
 
     void EditorWorkspaceController::RevealContentBrowserEntry(const std::filesystem::path &absolutePath) {
-        m_viewModel.contentBrowserOperationError.clear();
+        m_viewModel->contentBrowserOperationError.clear();
         const std::filesystem::path target = NormalizeAbsolute(absolutePath);
-        const std::filesystem::path root = NormalizeAbsolute(WorkspaceNativePath(m_viewModel.contentBrowser.absoluteRootPath));
+        const std::filesystem::path root = NormalizeAbsolute(WorkspaceNativePath(m_viewModel->ContentBrowser().directory.absoluteRootPath));
         std::error_code error;
         if (const auto status = std::filesystem::symlink_status(target, error);
             error || std::filesystem::is_symlink(status) ||
             (!std::filesystem::is_regular_file(status) && !std::filesystem::is_directory(status)) || !HasPathPrefix(root, target)) {
-            m_viewModel.contentBrowserOperationError = "workspace.content_browser.operation.invalid_target";
+            m_viewModel->contentBrowserOperationError = "workspace.content_browser.operation.invalid_target";
             return;
         }
         if (!RevealInNativeFileManager(target)) {
-            m_viewModel.contentBrowserOperationError = "workspace.content_browser.operation.reveal_unavailable";
+            m_viewModel->contentBrowserOperationError = "workspace.content_browser.operation.reveal_unavailable";
         }
     }
 

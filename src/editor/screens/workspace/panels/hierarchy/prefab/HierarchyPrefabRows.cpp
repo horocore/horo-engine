@@ -1,5 +1,9 @@
 #include "editor/screens/workspace/panels/hierarchy/HierarchyEditSession.h"
 
+#include "Horo/Scene/ScenePrefabProjectionModel.h"
+#include "editor/core/prefab/hierarchy/PrefabHierarchyProjection.h"
+#include "editor/core/project_model/SceneObjectPresentation.h"
+
 #include <algorithm>
 #include <limits>
 #include <unordered_set>
@@ -33,20 +37,8 @@ namespace Horo::Editor {
         return found == m_prefabEntryByNode.end() ? nullptr : found->second;
     }
 
-    /** @copydoc HierarchyEditSession::PrefabCommand */
-    EditorWorkspaceViewCommandData HierarchyEditSession::PrefabCommand(const HierarchyNodeId id, const PrefabHierarchyAction action) const {
-        const auto *target = PrefabTarget(id);
-        if (target == nullptr || !m_prefabProjection)
-            return {};
-        EditorWorkspaceViewCommandData result;
-        result.command = EditorWorkspaceViewCommand::PrefabHierarchy;
-        result.prefabHierarchy = PrefabHierarchyCommand{m_prefabProjection->documentSession, m_prefabProjection->publication,
-                                                        m_prefabProjection->documentRevision, *target, action};
-        return result;
-    }
-
     /** @copydoc HierarchyEditSession::SynchronizePrefabSelection */
-    void HierarchyEditSession::SynchronizePrefabSelection(const EditorWorkspaceViewModel &viewModel) {
+    void HierarchyEditSession::SynchronizePrefabSelection(const HierarchySessionView &viewModel) {
         if (!viewModel.prefabSelection)
             return;
         const auto row = m_prefabNodeByTarget.find(*viewModel.prefabSelection);
@@ -61,7 +53,7 @@ namespace Horo::Editor {
     }
 
     /** @copydoc HierarchyEditSession::PreparePrefabAliases */
-    void HierarchyEditSession::PreparePrefabAliases(const EditorWorkspaceViewModel &viewModel) {
+    void HierarchyEditSession::PreparePrefabAliases(const HierarchySessionView &viewModel) {
         auto prior = std::move(m_prefabNodeByTarget);
         m_prefabEntryByNode.clear();
         m_prefabNodeByTarget.clear();
@@ -93,7 +85,7 @@ namespace Horo::Editor {
     }
 
     /** @copydoc HierarchyEditSession::AppendPrefabRows */
-    void HierarchyEditSession::AppendPrefabRows(const EditorWorkspaceViewModel &viewModel) {
+    void HierarchyEditSession::AppendPrefabRows(const HierarchySessionView &viewModel) {
         PreparePrefabAliases(viewModel);
         if (!m_prefabProjection)
             return;

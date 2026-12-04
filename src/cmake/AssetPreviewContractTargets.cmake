@@ -1,0 +1,4 @@
+add_library(HoroAssetPreviewContract INTERFACE)
+add_library(HoroEngine::AssetPreviewContract ALIAS HoroAssetPreviewContract)
+set_target_properties(HoroAssetPreviewContract PROPERTIES EXPORT_NAME AssetPreviewContract)
+target_link_libraries(HoroAssetPreviewContract INTERFACE HoroEngine::AssetIdentity HoroEngine::Foundation)

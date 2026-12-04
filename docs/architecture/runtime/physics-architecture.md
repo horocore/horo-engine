@@ -83,8 +83,22 @@ authority.
 
 ## Ownership
 
+`HoroEngine::PhysicsDiagnostics` owns the shared error codes used by both the
+Scene component model and the simulation-facing Physics descriptors.
+`HoroEngine::PhysicsAuthoring` re-exports these diagnostics and owns portable pose validation, analytic shape
+resolution, material encoding and decoding, and Physics errors. It links
+Foundation and Assets. The Physics model and simulation targets expose the
+same headers to existing consumers through their public dependencies. Native
+Navigation baking links the authoring target directly. Native Physics state
+compatibility and Navigation bake cache identity cover the extracted code, so
+the migration can invalidate artifacts produced by older builds.
+
 The always-built `HoroEngine::PhysicsModel` target owns the portable authored Scene
-schema. A rigid body has one stable body slot and explicit motion/mass policy;
+schema, normalized collision policy and immutable world simulation binding.
+Project collision settings use this model for codec validation and explicit policy
+capture. Existing Physics users retain access through the model's public link
+and `PhysicsWorld.h` continues to include the binding declaration.
+A rigid body has one stable body slot and explicit motion/mass policy;
 colliders contribute stable slots, exact analytic or asset shape sources, local pose,
 scale, collision profile and material mappings to an explicit body reference;
 constraints name two exact body/world endpoints and a typed fixed or distance policy.
@@ -125,6 +139,13 @@ Runtime/filter activation generations stay in the operation capture and never
 enter cooked content. Workers reject changed captures even under unchanged source
 revisions. Cook/cache/cell reconstruction preserves proof in canonical object order
 and rejects duplicates or conflicting semantic authorities before publication.
+
+`HoroEngine::ProjectPhysicsCapture` validates that proof through the portable
+Physics model and Scene trigger binding contracts. Its public header exposes
+the simulation binding value and trigger evidence. The offline trigger cook
+host uses that capture alongside the Prefab cook service. Run
+`python scripts/dev.py test --module project-physics-capture --suite HoroProjectPhysicsCaptureBoundaryConsumer`
+to verify the capture independently of the solver, Scene conversion and Save.
 
 The Physics scene participant verifies this evidence against the installed Project
 schema and resolved immutable material payload before native world allocation.
@@ -367,6 +388,13 @@ separates typed authored collider descriptors, Physics-normalized cook input,
 target-keyed Horo cook artifacts and immutable runtime shape leases. Scene and
 gameplay data retain stable Horo asset/material/subshape IDs; source paths, native
 Jolt types, pointers and serialized solver state do not cross the boundary.
+
+`HoroEngine::PhysicsCollision` owns portable collision cooking, cooked
+artifact validation and the shape cache. It links the Physics model and asset
+catalog. The native world and the Destruction collision artifact pipeline
+consume this target. Existing `HoroEngine::Physics` consumers inherit the
+collision headers and symbols through its public link. The Gameplay Physics
+SDK exports that same dependency.
 
 Boxes, spheres, capsules and static planes use analytic descriptors. Convex hulls,
 triangle meshes, height fields and compounds use bounded canonical geometry and
@@ -1067,6 +1095,25 @@ and a qualified platform class. Tier 3 uses separate member fingerprints plus on
 explicit pairwise-evidenced compatibility group; enabling Jolt's cross-platform
 define locally creates no claim.
 
+The configured build fingerprint includes public headers visible to the native
+Physics, authoring, model and collision compiler recipes. It tracks the
+original source headers behind their staged include roots. All headers in those
+roots participate, regardless of which preprocessor branches the compiler used.
+The inventory also includes the Physics runtime, model, collision and state
+target definitions. The generated compiler recipes record changes in how the
+rest of the build configures those targets.
+The build selects candidate Physics and Jolt recipes before decoding compiler
+arguments. That selection keeps its timestamp when its contents match, so
+unrelated changes to the complete compilation database do not rerun
+fingerprint generation when the database records target outputs.
+Each staged include root publishes a content-stable list of its owned headers.
+The fingerprint step tracks the lists it can see through its compiler recipes,
+so adding or removing unrelated Editor headers leaves it current. A build
+with a direct repository include root tracks repository-wide membership.
+The inventory change replaces existing build fingerprints once. Exact-build
+artifacts and qualification evidence from the prior inventory must be generated
+again before use with the new fingerprint.
+
 Initial state and every mutation use stable Horo identity/order/seed and tick-indexed
 command frames. Included checkpoints, body/constraint state, events, writeback,
 origin and command results compare exact canonical encodings. Raw callback, native
@@ -1161,6 +1208,10 @@ must select an available solver, create a separate play-scene aggregate with thi
 Physics lifecycle, route fixed ticks and runtime transform publication, and stop
 the aggregate before returning to edit mode. This Physics-owned contract alone
 does not make editor Play simulate rigid bodies.
+
+The Inspector's Physics presentation target draws detached authored drafts.
+It borrows the project collision profile and material choices for the frame.
+The workspace publishes those choices and owns validation and commit.
 
 ## Floating Origin Rebasing
 
@@ -1453,6 +1504,15 @@ and Jolt addresses and retained image provenance before creating resources under
 construction tracking. An unknown/different profile, dynamic ModuleLease, malformed or
 out-of-budget input rejects before live mutation. This is not ADR-088 determinism or
 cross-build migration clearance.
+
+The build regenerates Physics compatibility facts when the configured compiler
+recipes, source contents, or source inventory change, and when a generated fact
+is missing. It records source membership as a build input so adding an older
+file or removing one invalidates the result. An unchanged digest leaves the
+generated header untouched.
+In single-configuration Ninja builds, the two Physics source files and the
+world-test helper that include this header carry its generation dependency.
+The generator runs when those objects need the header.
 
 Capture uses cold-prepared finite snapshot slots and caller/owner-admitted scratch.
 Opaque immutable leases retain actual content, code, native record and resource owners;

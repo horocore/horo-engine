@@ -3,6 +3,7 @@
 #include "Horo/Audio/AudioErrors.h"
 #include "Horo/Audio/AudioSourceImporter.h"
 #include "Horo/Foundation/ImmutableFileStorage.h"
+#include "Horo/Foundation/Platform.h"
 #include "Horo/Security/SecureMemory.h"
 #include "WaveEncoding.h"
 

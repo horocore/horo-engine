@@ -2,12 +2,19 @@
 /** @file PrefabProjectSettings.h
  * @brief Typed project prefab configuration projected through the canonical Foundation resolver.
  */
-#include "Horo/Assets/AssetSourcePublication.h"
+#include "Horo/Assets/AssetSourceIdentity.h"
 #include "Horo/Foundation/Configuration.h"
 #include "Horo/Prefab/PrefabLimits.h"
 
 #include <array>
+#include <filesystem>
 #include <memory>
+#include <optional>
+#include <span>
+
+namespace Horo {
+    class DurableFileSystem;
+}
 
 namespace Horo::Application {
     /** @brief Closed editable project-policy fields; derived work and parser safety are deliberately excluded. */

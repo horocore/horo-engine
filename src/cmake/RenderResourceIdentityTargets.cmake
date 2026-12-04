@@ -1,0 +1,6 @@
+include_guard(DIRECTORY)
+
+add_library(HoroRenderResourceIdentity INTERFACE)
+add_library(HoroEngine::RenderResourceIdentity ALIAS HoroRenderResourceIdentity)
+set_target_properties(HoroRenderResourceIdentity PROPERTIES EXPORT_NAME RenderResourceIdentity)
+target_compile_features(HoroRenderResourceIdentity INTERFACE cxx_std_20)

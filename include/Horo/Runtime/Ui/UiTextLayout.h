@@ -5,7 +5,9 @@
  * @brief Bounded Runtime UI text measurement, line layout, and overflow contracts.
  */
 
+#include "Horo/Runtime/Ui/UiFontFace.h"
 #include "Horo/Runtime/Ui/UiLayout.h"
+#include "Horo/Runtime/Ui/UiTextScale.h"
 
 #include <compare>
 #include <cstddef>
@@ -25,15 +27,10 @@ namespace Horo::Runtime::Ui {
     inline constexpr std::uint32_t MaximumUiTextLayoutLines = 4'096;
     inline constexpr std::uint32_t MaximumUiTextLayoutRuns = 4'096;
     inline constexpr std::uint32_t MaximumUiTextLayoutResultsInFlight = 8;
-    inline constexpr std::uint32_t MaximumUiTextLayoutScale = 16U * 1024U;
-    inline constexpr std::uint32_t UiTextLayoutScaleUnit = 1024U;
     inline constexpr std::uint32_t NoUiTextLayoutCluster = 0xFFFF'FFFFU;
 
-    struct UiTextLayoutFaceIdentityTag;
     struct UiTextLayoutRevisionTag;
 
-    /** @brief Stable face identity carried from the shaping/font domain to text layout. */
-    using UiTextFaceId = UiStableId<UiTextLayoutFaceIdentityTag>;
     /** @brief Monotonic immutable publication revision of one text layout result. */
     using UiTextLayoutRevision = UiRevision<UiTextLayoutRevisionTag>;
 
@@ -83,25 +80,6 @@ namespace Horo::Runtime::Ui {
         Optional,
         Mandatory,
         Count,
-    };
-
-    /**
-     * @brief Positive fixed-point text scale in 1/1024 units.
-     * @details Scaling is applied with checked ties-to-even rounding in the logical 1/64-DIP domain. A renderer or device DPI
-     *          value is never queried by this type.
-     */
-    struct UiTextScale final {
-        std::uint32_t value{UiTextLayoutScaleUnit}; /**< Positive scale in 1/1024 units. */
-
-        /**
-         * @brief Creates a bounded positive scale.
-         * @param value Scale in 1/1024 units.
-         * @return Valid scale or UiErrors::TextLayoutInputInvalid.
-         */
-        [[nodiscard]] static Result<UiTextScale> Create(std::uint32_t value);
-        /** @brief Checks positivity and the hard scale bound. @return Whether the scale is representable. */
-        [[nodiscard]] bool IsValid() const noexcept;
-        [[nodiscard]] auto operator<=>(const UiTextScale &) const noexcept = default;
     };
 
     /** @brief Options shared by intrinsic measurement, wrapping, arranging, and render extraction. */

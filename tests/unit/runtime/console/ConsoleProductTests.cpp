@@ -1,6 +1,7 @@
 #include "Horo/Debug/ConsoleConfiguration.h"
 #include "Horo/Debug/ConsoleProduct.h"
 #include "Horo/Debug/ConsoleVariableSet.h"
+#include "Horo/Foundation/OperationStore.h"
 
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>

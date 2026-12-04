@@ -1,4 +1,5 @@
 #include "Horo/Navigation/NavigationSceneAgentLifecycle.h"
+#include "Horo/Runtime/Scene/RuntimeSceneDefinition.h"
 
 #include <new>
 #include <utility>

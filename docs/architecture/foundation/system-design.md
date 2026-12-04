@@ -56,8 +56,8 @@ coordinates the scene document, selection, viewport state, undo/redo commands,
 workspace persistence, and editor-local notifications. GUI panels and tabs do
 not become application-layer state authorities.
 
-`HoroGui` depends directly on Runtime for the graphical host's typed fixed-dispatch
-boundary. The application binds its actual scheduler issuer; `GuiScreenHost`
+`HoroEngine::GuiScreenHost` uses `HoroEngine::RuntimeFrame` for the graphical host's typed
+fixed-dispatch boundary. The application binds its actual scheduler issuer; `GuiScreenHost`
 forwards that same callback through its active screen and holds screen lifetime
 until fixed preparation and commit/abort finish. Navigation and shutdown are
 deferred to ordinary host update, outside no-fail fixed publication. GUI code
@@ -96,7 +96,7 @@ Executable-specific adapters and composition live with their host:
   World mounting. The non-installed `HoroMountedWorldHostInternal` adapter uses
   `HoroWorldStreaming` for partition and origin authority,
   `HoroSceneCellPayload` for exact cooked cell admission through the Scene
-  service, and `HoroSceneRenderExtraction` for optional CPU geometry capture.
+  service, and `HoroWorldRenderOrigin` for optional CPU geometry capture.
   The selected OpenXR application host consumes the renderer's origin-relative
   view through the Editor Play composition port.
   The standalone and Editor hosts choose their own startup scope and own
@@ -400,11 +400,12 @@ HoroEngine::ExtensionApi
 HoroEngine::ExtensionHost
 ```
 
-`HoroEngine::Application` owns project version/compatibility plus the
-backend-neutral migration registry, planner, typed pipeline, deterministic
-inventory and verified dry-run executor. `HoroEngine::ProjectMigrations` depends
-on Application and owns only build-generated core definition composition;
-Application never depends back on that concrete catalog target. The PRJ-001A
+`HoroEngine::ProjectCompatibility` owns compatibility decisions and project
+source documents using the canonical `HoroEngine::ProjectVersion` model.
+`HoroEngine::ProjectMigrationCore` builds on those contracts with the
+backend-neutral registry, planner, typed pipeline and verified dry-run executor.
+`HoroEngine::ProjectMigrations` composes the build-generated product catalog
+and project transaction on top of that core. The PRJ-001A
 platform baseline owns native durability and lock handles; EditorServices owns
 the shared project-mutation coordinator and MIG-001C journaled transaction
 service. EditorServices also owns the GUI-neutral MIG-001D `ProjectOpenService`;
@@ -649,6 +650,12 @@ apps ---------------------------------------------------> runtime + adapters + p
 Required rules:
 
 - Foundation does not depend on platform, scene, terrain, renderer, editor, MCP, or UI.
+- `HoroEngine::FoundationCore` provides results, assertions, scene math, event
+  dispatch, UTF-8 validation, SHA-256, logging, and telemetry. Portable clients
+  such as Input and MCP Session link this target. `HoroEngine::Foundation`
+  owns job, module, file, and configuration implementations and re-exports the
+  core for clients that use both layers. Hosts that also use those services
+  link `HoroEngine::Foundation` directly. Header paths remain the same.
 - SecurityEnvelope owns only detached signature data and depends only on Foundation.
   Packages may consume that data target for untrusted persisted evidence; it must
   not depend on the full Security verifier/provider target, PackageSecurity or apps.
@@ -932,8 +939,9 @@ or repository-wide source roots through this edge. Runtime UI retains ownership
 of the authored document schema and its canonical source/cooked codecs.
 
 Runtime UI style asset preparation uses the named `HoroUiStyleWorkspaceApplication`
-bridge. It may depend on `HoroRuntimeUi` and generic `HoroAssets`; it does not add
-Runtime dependencies to generic `HoroApplication`. The bridge has no Editor, GUI,
+bridge. It uses `HoroRuntimeUiCore` for the style contract, `HoroAssetCore` for
+generic cook and load operations, and `HoroAssetCatalog` privately for source
+capture. The bridge has no Editor, GUI,
 ImGui, native renderer or backend-selection authority. Runtime UI owns the style
 source/cooked schema, core property provider, semantic validation and resource
 fingerprint. Assets owns source/sidecar capture, strategy catalogs, cache keys,

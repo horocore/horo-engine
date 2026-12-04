@@ -19,6 +19,11 @@ long-term extension C ABI.
 - Registration is declarative and complete before a runtime scene becomes active.
 - Gameplay state lives in runtime scenes or game-owned services, not process globals.
 - Native code hot reload is optional development behavior and never a shipping requirement.
+- Authored behavior values, component schemas, and game asset types are
+  available through `HoroEngine::GameplayAuthoringModel`. Scene and prefab
+  tools can use their validators independently of gameplay module registration,
+  replication, and runtime services. `HoroEngine::GameplayApi` also exposes the
+  same headers and symbols to existing SDK consumers.
 - A project may publish one primary native gameplay module. The
   [Gameplay Module Composition Policy](./gameplay-module-composition-policy.md)
   defines how reusable libraries, packaged capabilities, and scripts fit around it.

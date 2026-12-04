@@ -8,6 +8,7 @@
 #include "Horo/AI/EnvironmentQueryExecution.h"
 #include "Horo/AI/EnvironmentQueryGenerators.h"
 #include "Horo/AI/EnvironmentQuerySourceCodec.h"
+#include "Horo/Foundation/JobSystem.h"
 
 #include <array>
 #include <catch2/catch_test_macros.hpp>

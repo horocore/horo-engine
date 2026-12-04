@@ -1,10 +1,14 @@
 #include "editor/gameplay/EditorPlaySessionController.h"
 
+#include "EditorPlayModulePrograms.h"
+#include "EditorPlaySaveSession.h"
 #include "EditorPlayXrHost.h"
 #include "Horo/Gameplay/GameplayAccessibility.h"
 #include "Horo/Gameplay/GameplayErrors.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "Horo/Scene/SceneSource.h"
 #include "ProjectGameplayRegistry.h"
+#include "editor/core/document/SceneGameplayInspection.h"
 
 #include <algorithm>
 #include <format>
@@ -152,21 +156,16 @@ namespace Horo::Editor {
         }
     }  // namespace
 
+    /** @copydoc EditorPlaySessionController::EditorPlaySessionController */
+    EditorPlaySessionController::EditorPlaySessionController(Application::NetworkDebuggerService *debugger,
+                                                           const ConfigurationService *assistConfiguration) noexcept
+        : debugger_(debugger), assistConfiguration_(assistConfiguration) {}
+
     /** @brief Requires the containing workspace to transfer genuine pending ownership before destroying borrowed registry state. */
     EditorPlaySessionController::~EditorPlaySessionController() {
         Stop();
         if (sceneHost_)
             std::terminate();
-    }
-
-    /** @copydoc EditorPlaySceneHost::QueueInitialScene */
-    Result<void> EditorPlaySceneHost::QueueInitialScene(const Runtime::RuntimeSceneDefinition &definition,
-                                                        const EditorPlayChildSceneSource *source, const CancellationToken &cancellation) {
-        if (source)
-            return Result<void>::Failure(InvalidTransition("Play requires an installed child Scene readiness owner for this document."));
-        if (cancellation.IsCancellationRequested())
-            return Result<void>::Failure(InvalidTransition("Play Scene preparation was cancelled."));
-        return Scenes().QueuePreparation(definition);
     }
 
     /** @copydoc EditorPlaySessionController::Start */

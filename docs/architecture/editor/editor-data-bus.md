@@ -212,6 +212,11 @@ Each authority mutates its state first and then publishes one notification. A
 notification tells subscribers what category changed and identifies the
 authority to query; it is not a full state snapshot.
 
+The selection state model borrows a read-only membership query from the
+active scene document. The page-aware world adapter calls the world document
+directly and publishes its own event after a changed commit. This keeps local
+scene selection tests independent of world streaming.
+
 ```cpp
 struct SelectionChangedEvent {
     SelectionRevision revision;

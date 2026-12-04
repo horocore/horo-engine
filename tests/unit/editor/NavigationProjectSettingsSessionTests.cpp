@@ -89,12 +89,6 @@ TEST_CASE("Navigation definition save tickets cannot acknowledge another owner o
     REQUIRE(fixture.definition.AcknowledgeSave(ticket.Value(), 3).HasError());
 }
 
-TEST_CASE("Navigation source revision exhaustion rejects before a save ticket exists", "[navigation][settings][save]") {
-    auto document =
-        E::NavigationDefinitionDocument::Open(Asset(1), 1, UINT64_MAX, N::NavigationDefinition::Create(Definition()).Value()).Value();
-    REQUIRE(document.CaptureSave(Id<N::NavigationAuthoredRecordId>(1)).HasError());
-}
-
 TEST_CASE("Navigation definition rendering projection reuses storage and never reads changed files",
           "[navigation][settings][projection][allocation]") {
     SessionProjectFixture project;

@@ -43,7 +43,9 @@ notes from `CHANGELOG.md` after candidate creation.
 
 CMake generates `build/generated/ReleaseNotesSnapshot.json` and
 `GeneratedBuildInfo.h` together from one source selection for the configured
-`HORO_ENGINE_VERSION`. Welcome cards are a two-item projection of the
+`HORO_ENGINE_VERSION`. The build depends on `scripts/release_notes.py` and the
+changelog. The `dev.py release-notes` command uses the same generator.
+Welcome cards are a two-item projection of the
 snapshot; HoroEditor reads only compiled literals at runtime. Distribution
 packages carry the same snapshot as `release-notes.json`, which update and
 installation surfaces may read from the installed artifact, not from the

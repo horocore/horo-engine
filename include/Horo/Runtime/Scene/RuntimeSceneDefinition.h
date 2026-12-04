@@ -5,13 +5,13 @@
  * @brief Immutable validated handoff from authoring data to runtime scene construction.
  */
 
-#include "Horo/AI/AISceneComponents.h"
+#include "Horo/AI/AISceneModel.h"
 #include "Horo/Animation/AnimationComponents.h"
 #include "Horo/Assets/AssetDependency.h"
 #include "Horo/Foundation/Result.h"
 #include "Horo/Foundation/Sha256.h"
-#include "Horo/Gameplay/BehaviorTypes.h"
-#include "Horo/Gameplay/Component.h"
+#include "Horo/Gameplay/BehaviorComponent.h"
+#include "Horo/Gameplay/SerializedComponent.h"
 #include "Horo/Math/SceneMath.h"
 #include "Horo/Runtime/Scene/CharacterSceneComponents.h"
 #include "Horo/Runtime/Scene/NavigationSceneComponents.h"
@@ -19,6 +19,7 @@
 #include "Horo/Runtime/Scene/PrimitiveMeshDescriptor.h"
 #include "Horo/Runtime/Scene/SceneComponents.h"
 #include "Horo/Runtime/Scene/SceneIdentity.h"
+#include "Horo/Scene/TriggerVolumeBinding.h"
 
 #include <cstdint>
 #include <memory>
@@ -68,19 +69,6 @@ namespace Horo::Runtime {
 
     /** @brief Shared typed asset requirement accepted by runtime-scene definitions. */
     using SceneAssetDependency = Assets::AssetDependency;
-
-    /** @brief Portable project authority for converting legacy trigger authoring values.
-     * @details These are validation constraints, never replacement collider behavior. Runtime world/filter
-     * generations and leases are deliberately absent; the installed schema must have identical semantics.
-     */
-    struct TriggerVolumeProjectBinding final {
-        std::uint64_t collisionSchemaFingerprint{}; /**< Semantic identity of the validated project collision schema. */
-        Physics::CollisionProfileId profile;        /**< Exact selected sensor profile; no default substitution. */
-        SceneAssetDependency material;              /**< Real project-owned cooked material requirement. */
-        std::uint64_t materialSourceRevision{};     /**< Portable authored revision, never a runtime lease epoch. */
-        Sha256Digest materialPayloadDigest;         /**< Digest of immutable cooked payload bytes, excluding the artifact envelope. */
-        [[nodiscard]] bool operator==(const TriggerVolumeProjectBinding &) const noexcept = default;
-    };
 
     /** @brief Binds portable migration proof to one canonical producer pair; component values remain authoritative. */
     struct TriggerVolumeMigrationEvidence final {

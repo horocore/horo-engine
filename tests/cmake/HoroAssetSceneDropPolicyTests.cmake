@@ -1,0 +1,4 @@
+add_executable(HoroAssetSceneDropPolicyTests unit/editor/AssetSceneDropPolicyTests.cpp)
+target_compile_features(HoroAssetSceneDropPolicyTests PRIVATE cxx_std_20)
+target_link_libraries(HoroAssetSceneDropPolicyTests PRIVATE HoroEditorAssetDropPolicyInternal)
+horo_register_catch_test(HoroAssetSceneDropPolicyTests LABELS "unit;editor;assets;headless")

@@ -1,6 +1,8 @@
 #include "editor/screens/workspace/prefab/assets/PrefabAssetPreview.h"
 
+#include "Horo/Assets/AssetCookInputSnapshot.h"
 #include "Horo/Prefab/PrefabErrors.h"
+#include "Horo/Prefab/PrefabValueSnapshot.h"
 #include "Horo/Runtime/Scene/PrimitiveMesh.h"
 #include "Horo/Scene/PrefabComponentProjection.h"
 
@@ -188,7 +190,7 @@ namespace Horo::Editor {
                 auto context = std::move(captured).Value();
                 if (context.values.delta) {
                     auto resolved = Prefab::ResolvePrefabValueOverrides(context.candidate, *context.values.delta,
-                                                                        context.values.schemas ? &*context.values.schemas : nullptr,
+                                                                        context.values.schemas.get(),
                                                                         limits_, cancellation);
                     if (resolved.HasError())
                         return PreviewResult::Failure(resolved.ErrorValue());
@@ -237,7 +239,7 @@ namespace Horo::Editor {
                     return Result<Captured>::Failure(candidate.ErrorValue());
                 auto revision =
                     Prefab::CapturePrefabValueSnapshotRevision(candidate.Value(), values.Value().delta,
-                                                               values.Value().schemas ? &*values.Value().schemas : nullptr, limits_);
+                                                               values.Value().schemas.get(), limits_);
                 if (revision.HasError())
                     return Result<Captured>::Failure(revision.ErrorValue());
                 std::array<std::byte, 104> bytes{};

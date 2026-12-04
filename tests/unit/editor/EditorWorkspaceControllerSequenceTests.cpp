@@ -1,5 +1,10 @@
 #include "EditorWorkspaceControllerPolicyTestSupport.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "Horo/Editor/WorkspaceDocumentTab.h"
+#include "Horo/Editor/SequenceDocument.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "SequenceDocumentTestSupport.h"
+#include "editor/screens/workspace/sequence/SequenceWorkspaceDocument.h"
 
 #include <chrono>
 #include <filesystem>
@@ -43,14 +48,14 @@ namespace {
         native.targetIndex = 3;
         native.stringPayload = "horo.viewport";
         controller.ProcessCommand(native);
-        CHECK_FALSE(controller.ViewModel().workspacePanelHost.ActiveDocument());
+        CHECK_FALSE(controller.ViewModel().ActiveDocument());
         controller.ProcessCommand(scrub);
         CHECK(controller.ViewModel().sequenceDocuments.front().timeline.playhead == 100);
         EditorWorkspaceViewCommandData focus;
         focus.command = EditorWorkspaceViewCommand::FocusWorkspaceDocument;
         focus.documentInstance = instance;
         controller.ProcessCommand(focus);
-        CHECK(controller.ViewModel().workspacePanelHost.ActiveDocument() == instance);
+        CHECK(controller.ViewModel().ActiveDocument() == instance);
     }
 }  // namespace
 
@@ -65,14 +70,14 @@ TEST_CASE("Sequence asset activation opens focuses and closes actual document ta
     });
     controller.ProcessCommand(Open("intro.hsequence"));
     REQUIRE(controller.ViewModel().sequenceDocuments.size() == 1);
-    REQUIRE(controller.ViewModel().workspacePanelHost.DocumentTabs().size() == 1);
+    REQUIRE(controller.ViewModel().DocumentTabs().size() == 1);
     const auto instance = controller.ViewModel().sequenceDocuments.front().source->identity.instance;
-    CHECK(controller.ViewModel().workspacePanelHost.ActiveDocument() == instance);
+    CHECK(controller.ViewModel().ActiveDocument() == instance);
     CHECK_FALSE(external);
     CHECK_FALSE(controller.ViewModel().isDirty);
     controller.ProcessCommand(Open("alias.hsequence"));
     REQUIRE(controller.ViewModel().sequenceDocuments.size() == 1);
-    CHECK(controller.ViewModel().workspacePanelHost.ActiveDocument() == instance);
+    CHECK(controller.ViewModel().ActiveDocument() == instance);
 
     EditorWorkspaceViewCommandData scrub;
     scrub.command = EditorWorkspaceViewCommand::UpdateSequenceTimeline;
@@ -94,8 +99,8 @@ TEST_CASE("Sequence asset activation opens focuses and closes actual document ta
     close.documentInstance = instance;
     controller.ProcessCommand(close);
     CHECK(controller.ViewModel().sequenceDocuments.empty());
-    CHECK(controller.ViewModel().workspacePanelHost.DocumentTabs().empty());
-    CHECK_FALSE(controller.ViewModel().workspacePanelHost.ActiveDocument());
+    CHECK(controller.ViewModel().DocumentTabs().empty());
+    CHECK_FALSE(controller.ViewModel().ActiveDocument());
     controller.ProcessCommand(Open("intro.hsequence"));
     REQUIRE(controller.ViewModel().sequenceDocuments.size() == 1);
     CHECK(controller.ViewModel().sequenceDocuments.front().source->identity.instance != instance);
@@ -109,7 +114,7 @@ TEST_CASE("Malformed sequence activation rolls back its identity and leaves othe
     HoroEditorWorkspaceControllerPolicyTests::FocusedWorkspaceController controller(project.root);
     controller.ProcessCommand(Open("bad.hsequence"));
     CHECK(controller.ViewModel().sequenceDocuments.empty());
-    CHECK(controller.ViewModel().workspacePanelHost.DocumentTabs().empty());
+    CHECK(controller.ViewModel().DocumentTabs().empty());
     CHECK(controller.ViewModel().contentBrowserOperationError == "workspace.sequence.invalid");
     project.Write("bad.hsequence", SequenceDocumentTests::Source());
     controller.ProcessCommand(Open("bad.hsequence"));

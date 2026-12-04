@@ -145,6 +145,16 @@ owner-bound integrations must use the bounded contract.
 the handle does not implicitly cancel a job unless the descriptor explicitly
 uses scoped cancellation.
 
+Include `Horo/Foundation/JobHandle.h` to retain or observe a job, request
+cancellation, or join it. The handle header carries snapshot and join values.
+Include `Horo/Foundation/JobSystem.h` in code that constructs the scheduler,
+submits jobs, or manages task groups. This existing include continues to expose
+the handle contract. `HoroEngine::Foundation` supplies both headers and the job
+implementation, and stages `ConfigurationRevision.h` for detached revision
+values. `HoroEngine::FoundationCore` stages `OperationId.h` for operation
+identity. The configuration and operation store headers still expose their
+respective identity types.
+
 `WorkerCount()` exposes the immutable configured capacity for admission checks;
 it is not a load metric. An operation job that synchronously joins nested
 `TaskGroup` work must require at least one additional worker or fail admission
@@ -323,6 +333,15 @@ task, lock, and timing detail.
 
 `OperationStore` owns user-facing operation snapshots. `JobStore` owns
 low-level job records.
+
+Include `Horo/Foundation/OperationId.h` for correlation alone and
+`Horo/Foundation/OperationTypes.h` for state and category values, including the
+state carried by revision events. Presentation clients include `Horo/Foundation/OperationSnapshot.h`
+for owned records and the existing query and cancellation capabilities.
+Composition roots and operation writers include `Horo/Foundation/OperationStore.h`
+when they need the concrete authority. `HoroEngine::FoundationCore` supplies all
+four headers. The store header continues to expose the operation types and
+capabilities for its consumers.
 
 `JobSystem` is the execution layer. It owns job scheduling, lifetime, and the
 `JobStore`. It does not aggregate user-facing operation state. An

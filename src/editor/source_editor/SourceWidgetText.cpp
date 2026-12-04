@@ -1,5 +1,6 @@
 #include "SourceWidgetText.h"
 
+#include "Horo/Editor/SourceDocumentLimits.h"
 #include "Horo/Foundation/Utf8.h"
 
 #include <algorithm>

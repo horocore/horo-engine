@@ -2,6 +2,7 @@
 
 GAMEPLAY_CHARACTER_TARGETS = frozenset({
     "HoroPhysicsTests",
+    "HoroPhysicsCollisionTests",
     "HoroPhysicsPublicHeaderConsumer",
     "HoroGameplayPhysicsTests",
     "HoroGameplayRuntimeTests",

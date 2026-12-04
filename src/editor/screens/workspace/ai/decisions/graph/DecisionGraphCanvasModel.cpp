@@ -118,6 +118,14 @@ namespace Horo::Editor {
         }
     }  // namespace
 
+    /** @copydoc CanEditStateMachineTopology */
+    bool CanEditStateMachineTopology(const AI::StateMachineAssetDescriptor &machine) {
+        return std::ranges::none_of(machine.states, [](const auto &state) {
+            return state.call || state.entry || state.update || state.exit || state.entryProvider || state.updateProvider ||
+                   state.exitProvider;
+        });
+    }
+
     /** @copydoc ProjectDecisionCanvas */
     GraphViewSnapshot ProjectDecisionCanvas(const AI::DecisionGraphSource &graph, DecisionGraphDocumentFence fence, bool editable) {
         GraphViewSnapshot projection{.instance = fence.instance, .revision = fence.revision, .editable = editable};

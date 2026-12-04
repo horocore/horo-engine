@@ -33,6 +33,7 @@ namespace Horo::AI {
     struct PerceptionListenerTypeIdentityTag;
     struct PerceptionProviderIdentityTag;
     struct QueryIdentityTag;
+    struct QueryStageIdentityTag;
     struct QueryItemTypeIdentityTag;
     struct QueryResultSchemaIdentityTag;
 
@@ -56,6 +57,8 @@ namespace Horo::AI {
     using PerceptionProviderId = AiStableIdentity<PerceptionProviderIdentityTag>;
     /** @brief Stable authored EQS asset identity; AssetRegistry binds it to an AssetId outside HoroAI. */
     using QueryId = AiStableIdentity<QueryIdentityTag>;
+    /** @brief Stable authored stage identity, independent of label or array position. */
+    using QueryStageId = AiStableIdentity<QueryStageIdentityTag>;
     /** @brief Stable item payload type identity. */
     using QueryItemTypeId = AiStableIdentity<QueryItemTypeIdentityTag>;
     /** @brief Stable identity of an authored query result schema. */

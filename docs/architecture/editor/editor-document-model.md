@@ -24,10 +24,119 @@ changes, and conversion to runtime scenes.
 
 ## Ownership
 
+Read-only source consumers can link `HoroEngine::EditorSourceSnapshots`
+or the installed `HoroEditorCore::SourceSnapshots` target. Use
+`SourceDocumentSnapshot.h` for immutable text and revision evidence,
+`SourceEditingTypes.h` for positions, edit values and history state,
+`SourceEditBatch.h` for atomic edit and review receipts,
+`SourceSaveRequest.h` for exact revision and overwrite consent,
+`SourceSaveResult.h` for durability and per-document outcomes, and
+`SourceDocumentLimits.h` for the owner limits. `SourceDocumentErrors.h`
+provides error descriptors. `SourceDocumentTypes.h` still exposes these
+headers to existing callers. Use
+`SourceFileOpenRequest.h` for open and close intents, and
+`SourceLanguageRequest.h` for language correlation values. Sources that
+construct a document service or file-open service include its owner header
+directly. The existing `SourceDocuments` target exposes `SourceSnapshots`
+to its consumers, including callers that read save receipts through the
+existing `SourceDocumentService.h` include.
+
+Lexical and language-result consumers link the owner-independent
+`HoroEngine::EditorSourceInteraction` target and include `SourceEditingPlan.h`.
+Command producers use `SourceEditingCommand.h` for the edit or replay value.
+Projection consumers use `SourceEditingPublication.h` for the result.
+The installed SDK exposes the same target as `HoroEditorCore::SourceInteraction`.
+Callers that apply plans still use `SourceEditingCommands.h` with
+`SourceDocuments`. Submission retains the document service as the sole
+owner of editing and history publication.
+
+`HoroEditorSourceWorkspaceProjectionInternal` maintains the source tab order,
+snapshot leases and history values used by the Editor. Its focused tests build
+with the `editor-source-interaction` profile. The workspace controller composes
+the projection with the applied review and holds save results, review validation
+and pending language requests in its private Source state.
+
+The Source presentation has its own value inside the workspace model. A copied
+model keeps its own tab order, history and language results and shares immutable
+source leases. The focused presenter uses the current tab order, active identity
+and Source value in the `editor-source-widget` profile.
+Language actions carry a `SourceDocumentPublicationFence` for the exact
+publication shown to the user. The controller resolves the current active source
+and validates the fence before it updates the language results or submits work.
+Only the admitted request retains a source lease for its reply.
+
+`HoroEditorAnimationDocument` owns animation graph editing and its bounded
+history. `HoroEditorBlackboardDocument` owns Blackboard schema editing and
+source publication. They use the shared `HoroEditorSemanticHistory` header.
+Existing Editor Services consumers receive these libraries through its public
+link interface, and headless consumers can link the individual documents.
+Consumers that carry only the Blackboard document fence or a validated reference
+edit preview can include `BlackboardReferenceEdit.h` from the existing snapshot
+types target. `BlackboardSchemaSnapshot.h` continues to provide both types.
+
+`HoroEditorSceneDocument` owns authored scene edits, transactions, and undo
+history. Its captured values travel through `SceneDocumentSnapshot.h`.
+`HoroEditorSceneRuntimeConversion` consumes snapshots in the headless
+`scene-source` build and derives the runtime definition revision from the
+captured content state ID. World Streaming preview remains downstream of the
+document. The document uses the procedural mesh validator directly for admission.
+
+`HoroEditorRenderExtraction` reads detached snapshots and shares inherited
+visibility rules with document edits through `HoroEditorSceneObjectEditorStateInternal`.
+The live document borrow for XR geometry belongs to `HoroEditorXrSceneInternal`.
+Play checks authored gameplay components through `HoroEditorSceneGameplayInspectionInternal`
+using the frozen project registry and the captured object values.
+The internal Play host header declares Scene service and definition borrows.
+The host implementation owns Scene preparation and publication calls and
+links the Scene service privately. EQS Navigation preview carries the supplied
+definition and read view by reference and exposes the scored path results.
+The host consumes Gameplay capability bindings, query tests and persistence
+metadata through `HoroGameplaySceneContracts`. The Play session owns Behavior
+execution and links `HoroGameplayRuntime`. The project gameplay registry owns
+native module loading.
+
+Hierarchy and prefab document intents carry stable placement identities from
+`Horo/Prefab/PrefabObjectIdentity.h`. `HoroSceneAuthoring` stages the visibility
+and lock values in `Horo/Scene/SceneObjectEditorState.h`. Existing
+`HoroSceneSourceModel` consumers receive the header through SceneAuthoring.
+`HoroEditorSceneObjectPresentationInternal` stages the detached workspace object
+projection with the component values used by panels. For other authored
+components, the projection captures only presence or counts at the same document
+revision for inspection. Prefab row consumers borrow the pinned hierarchy
+projection, and readers of the expanded placements include the complete prefab
+source projection separately. `SceneSourceModel.h` remains the Scene authoring
+contract for codecs, documents and runtime conversion.
+
+The workspace command and view consume `PrefabDocumentCommands.h` for the
+exact document fence and detached source edits. The document session publishes
+`PrefabDocumentPresentation.h` for readers that need source or disk evidence.
+The common model completes those snapshots in its implementation, keeping
+its existing value-copy semantics and immutable source leases.
+`PrefabApplyRecoveryState.h` supplies the recovery action and notice enums.
+Only review and session code that reads comparison details includes
+`PrefabReviewState.h`.
+
+Behavior edit preparation takes detached authored values and produces detached
+replacement candidates through `HoroEditorSceneEditPreparation`. The same
+target owns transaction value types, typed rejection descriptors and canonical
+content fingerprints. Only `SceneDocumentTransactions` admits and publishes
+replacements into the active document and its history.
+
+`HoroEditorPhysicsEditPreparation` prepares authored physics edits and projects
+analytic colliders from detached scene values. It shares ancestor visibility
+and lock resolution with the document through `HoroEditorSceneEditPreparation`.
+The document transaction retains authority over publication and undo.
+
+`HoroEditorNavigationEditPreparation` builds detached inspector replacements
+and validates references across the authored navigation graph. Scene document
+commands use the same validation when admitting a replacement or a new object.
+
 ```text
 EditorWorkspaceController
-  +-- SceneDocument
-  +-- EditorHistory
+  +-- Scene document state
+  |     +-- SceneDocument
+  |     +-- EditorHistory
+  |     +-- Scene command executor and edit use cases
   +-- EditorSelectionModel
   +-- EditorViewportModel
   +-- EditorDataBus
@@ -35,8 +144,10 @@ EditorWorkspaceController
   +-- DocumentRecoveryService
 ```
 
-The workspace controller owns the active document session. Tabs and panels
-receive command, query, and subscription capabilities through their context.
+The workspace controller owns the active document session. The Scene document
+and its command collaborators share one private owner, keeping their addresses
+stable for selection and XR borrowers. Tabs and panels receive command, query,
+and subscription capabilities through their context.
 
 One document session has a stable `DocumentSessionId`, a monotonic
 `DocumentRevision`, and an immutable `DocumentStateId` for each committed
@@ -75,7 +186,7 @@ play-session, or panel lifetime; those remain in the workspace/application host.
 
 ### Partitioned world metadata workspace (WST-009.2)
 
-`PartitionedWorldWorkspace`, owned by `HoroEditorModel`, is the headless Editor
+`PartitionedWorldWorkspace`, owned by `HoroEditorWorldWorkspace`, is the headless Editor
 authority for a partitioned world's authored settings, stable layers, immutable
 source-page/object metadata and separate transient open-page working set. It does
 not replace `SceneDocument` or equate authoring pages with cooked cells. Typed
@@ -83,11 +194,43 @@ owner/generation/publication fences guard complete atomic metadata transactions;
 changed pages additionally require their exact immutable revision successor.
 Working-set changes never delete source metadata or mark it saved. Dirty-preserving
 close/replacement/shutdown, cancellation and immutable reader lifetimes are explicit.
+The workspace controller owns its partitioned world session behind a forward
+declaration. Common screens use the fence and immutable lease from
+`WorldDocumentTypes.h`. Metadata readers include `PartitionedWorldDocument.h`.
+Readers that inspect a published working set add `PartitionedWorldSnapshot.h`.
+Page readers include `SceneSourceModel.h` where they consume an object or prefab
+span. World authoring, selection publication and persistence implementations
+include `PartitionedWorldWorkspace.h` where they call the document owner.
+World Bake borrows its optional host inputs during workspace construction.
+Its private workspace state copies those inputs and owns the bake facade and
+the current source reservation. The Prefab hierarchy likewise retains its
+source captures and drop preview in private workspace state. Host composition
+can include the capture callback contract separately from the captured payload.
+Viewport projection and detached source geometry live in
+`HoroEngine::EditorWorldSourceGeometry`. Geometry-only consumers include
+`Horo/Editor/WorldSourceGeometry.h` and link that target. The workspace target
+still exposes the existing geometry API to document consumers.
+The viewport keeps drag previews in local tool state. Create and Edit
+capture an immutable draft on submission. Remove, Undo and Redo carry the
+document fence and source identity as needed. The world owner still applies
+every authored edit and advances its history.
+The `HoroEditorWorldSourceViewportInternal` target owns pointer gestures and
+shape controls. The viewport panel passes the document fence, a source span
+borrowed for the current draw, and the space reserved for the toolbar action.
+The tool accepts these values and emits the same deferred command in the
+product and in offscreen tests. The panel retains the world snapshot lease
+for the duration of the draw.
 The additive public contract, dependency direction, limits, integration obligations
 and excluded UI/payload/persistence work are recorded in the
 [partitioned-world document migration guide](../../guides/partitioned-world-document-migration.md).
 
 ### Editable Source Ownership (EDT-003.4)
+
+Source document admission, editing, save and language session state build in
+`HoroEngine::EditorSourceDocuments`. Proposal validation, review and application
+planning build in `HoroEngine::EditorChangeProposals`, which consumes the source
+document contract. The Editor host composes these capabilities through
+`EditorServices`. Headless consumers can link them directly.
 
 `SourceFileOpenService` owns `SourceDocumentService` in the workspace controller,
 independently from the navigator, tab, or text widget. Embedded `DocumentKind::Source`
@@ -99,6 +242,15 @@ sessions. A failed initial presentation closes its newly admitted clean source s
 failure to focus an existing session preserves it. Presentation detachment alone does
 not close or discard authored state. An explicit source close joins document and routing
 ownership and requires explicit permission to discard dirty text.
+
+The workspace controller stores the opening service behind a forward declaration.
+Its construction, destruction and source routes own the classifier and document
+service headers. Other workspace features that share the document root read the
+source owner's validated path. A rejected root retains the empty value from that owner.
+
+The workspace controller keeps the active review transaction, audit history and
+Build/Test validation together in its private Source Review session. The panel
+reads typed status and submits an exact undo through the workspace command lane.
 
 The owner exposes revision-fenced `SourceTextEdit` byte patches. It never lends mutable
 buffers to widgets. Offsets cannot split a UTF-8 scalar or leading BOM; a complete
@@ -245,6 +397,17 @@ uses a new transport incarnation and an explicit host request. Executable paths
 and arguments enter only through the host's configuration.
 
 ### C++ Language Adapter (EDT-003.10)
+
+Clangd discovery and LSP sessions build in `HoroEditorLanguageToolsInternal`.
+Their native process runner comes from `HoroEngine::PlatformProcess`.
+The shared `HoroEngine::GameplayBuildRequest` target supplies the default
+compilation database location used by Clangd and the gameplay build services.
+Lua syntax and script API authoring build in `HoroEditorScriptAuthoringInternal`.
+Its parser reads source bytes and immutable import schemas. The host obtains
+admitted schemas from the live extension registry before submitting authoring work.
+Lua and Clangd share result values and edit planning through
+`HoroEditorLanguageResultInternal`. LSP projection owns the wire format and
+adapts it to those values.
 
 Clangd resolves an explicit host-installed executable or searches absolute
 host-provided executable directories in order, excluding the project tree
@@ -563,6 +726,12 @@ Intermediate transaction state is not observable by tabs or panels until the
 transaction commits, unless the transaction is explicitly marked as a preview
 transaction.
 
+Prefab creation reads behavior registrations through the metadata registry and
+uses the built-in prefab component codec with the authored Scene transaction
+port. Thumbnail generation uses the same component codec with the asset
+preview contract and CPU primitive geometry. Neither feature requires a live
+Scene, gameplay execution or a renderer backend.
+
 ## Prefab Document Sessions And Stages
 
 `PrefabDocumentSession` owns the sole editable `PrefabDocument` for one shared
@@ -602,9 +771,12 @@ is focused; navigation, document switching and workspace layout remain available
 Failed required component or
 asset preparation produces an explicit unavailable preview, preserving source and
 recovery rather than publishing a partial hierarchy. The application explicitly
-injects the same project/native/committed-asset composition used by Scene into a
-separate authoring-stage capability and identity range. Bounded owner-lane ticks
-advance pending asset preparation; preview revision advances only after complete
+injects the same project/native/committed-asset composition used by Scene through
+`EditorProjectPrefabStageFactory`. The workspace binds it to the authorized project
+and supplies an `EditorPrefabStageFactory` to the document. The document owns only
+the stage's preparation and read-only view contract. The product adapter owns
+Scene startup, cancellation and shutdown. Bounded owner-lane ticks advance pending
+asset preparation; preview revision advances only after complete
 Scene activation. Cancellation and host shutdown retire prepared and resident
 resources. No behavior runtime or fixed update is started. Unknown portable project
 components remain typed opaque runtime payloads. An omitted factory admits only
@@ -616,11 +788,25 @@ cannot target it. `DocumentKind::Prefab` appends the stable `prefab` wire spelli
 existing kind values and open keys retain their meanings. The shared source public
 consumer and document-identity round-trip coverage protect this additive change.
 The session header is a non-installed exact-header internal contract, staged by
-`HoroPrefabDocumentSessionInternal`; the pure hierarchy/model target does not
-inherit the stage host capability. No public ownership or repository-wide include
-root is added.
+`HoroPrefabDocumentSessionInternal`. Workspace presentation includes
+`PrefabDocumentPresentation.h` for detached snapshots and edit intents.
+The Prefab stage implementation owns the concrete Play scene host dependency.
+Workspace controller code shares the detached `PrefabApplyRecovery.h` evidence.
+Code that opens or edits a Prefab includes the session or transaction contract
+at the point of use.
+The pure hierarchy/model target stays independent of the stage host.
+The workspace publishes one immutable Prefab schema snapshot for navigation,
+content previews and paired source changes. Worker requests retain that
+snapshot until they settle. The revision fence controls whether a completed
+preview can publish after a schema refresh.
+
 
 ## UI Canvas Persistence
+
+Canvas authoring targets are grouped under `src/editor/ui/`. The document
+target owns commands and persistence, while inspector resources, drafts and
+preview build independently. Canvas and PCG documents share
+`HoroEditorDocumentRecovery` with scene documents.
 
 The UI Canvas document owner keeps its typed Runtime UI snapshot and history.
 Canonical save holds the project writer and source publication lease, uses the
@@ -639,6 +825,23 @@ shutdown checkpoints dirty canvases before retiring their owners. Recovery
 storage limits and source conflicts leave the canonical document untouched.
 
 ## Preview Edits
+
+The build-only `HoroEditorViewportStateInternal` target owns live viewport
+state and its event publication. It shares camera, transform preview and light
+preview values with the document. The viewport and document apply the same
+authored light validation.
+
+Viewport navigation and picking surface inputs use the value headers staged by
+`HoroEditorViewportCameraInternal`. The workspace command uses those inputs
+directly. The owning draw snapshot carries only the light preview value, and
+the extraction interface also consumes transform overrides.
+
+The workspace binds its live Scene document and canonical mesh caches to
+`HoroEditorWorkspaceViewportPublicationInternal` for the workspace lifetime.
+That owner also retains the Scene and isolated Prefab draw snapshots. XR
+composition borrows the weak `EditorXrSceneSourcePort`; the fence closes before
+the underlying cache or document owners retire. The workspace controller still
+selects the active draw publication and advances viewport interaction revisions.
 
 Continuous tools may maintain preview state during an interaction. Preview state
 is either:
@@ -777,6 +980,17 @@ document state or the user has explicitly discarded the recovered changes.
 
 ## Recovery
 
+Scene saving, comparison, and recovery are compiled in
+`HoroEngine::EditorScenePersistence`. Headless consumers can link this target
+directly. `HoroEngine::EditorServices` exposes it to existing Editor consumers.
+
+The private `HoroEditorSceneFileWatchInternal` target owns background file
+inspection and exact-byte fingerprints. It uses the same bounded reads and path
+checks as the Scene codec through `HoroSceneSourceFilesInternal`. The workspace
+keeps the accepted fingerprint and approval receipt in the passive
+`ScenePersistenceValues.h` contract. The files that coordinate saving, recovery,
+or external changes include the respective service headers.
+
 Recovery records contain:
 
 - engine and document format version
@@ -856,6 +1070,18 @@ disk identities and never writes the registered source or layout. A
 successful save or an explicit discard removes only the workspace's own
 matching checkpoint.
 
+Decision canvas commands use the placement and revision types independently
+of sidecar storage. `HoroEditorDecisionGraphModelInternal` projects the
+canvas and validates in-memory placement changes. The separate
+`HoroEditorDecisionLayoutStorageInternal` reads, encodes and merges sidecar
+data for the Decision document and save journal.
+
+The workspace command owns detached Blackboard, Decision and Environment Query
+authoring requests through its AI field. The request owner allocates when a
+producer emits an explicit authoring action and copies the request values when
+the containing command is copied. Ordinary frames and preview or Play
+navigation commands use the inline fields and leave the authoring owner empty.
+
 Reopening a registered Decision graph offers to restore or discard its
 checkpoint. Restore validates the current graph and layout identities and
 loads a dirty draft only when they match the accepted base. A newer disk
@@ -876,6 +1102,15 @@ Starting a navigation bake is an application use case, not a document command.
 ADR-106 publication neither advances history nor clears dirty state, and undo does
 not delete cooked artifacts. A deliberate cross-document edit requires a staged
 multi-document transaction; UI surfaces cannot write either document directly.
+
+The Editor's native bake adapter lives in
+`apps/HoroEditor/composition/navigation/`. The Editor and headless bake tests
+link its shared target. The adapter composes the native bake service and
+project I/O behind the workspace access contract.
+The workspace and viewport targets live under `src/editor/navigation/`.
+The viewport reads the authored Scene evidence in
+`Horo/Application/NavigationSceneBakeSource.h` and neutral cooked tiles. It
+builds independently of native bake composition and GUI rendering.
 
 The project settings binding and staged catalog/reference implementation are
 specified in [Navigation project settings](../../guides/navigation-project-settings.md).
@@ -1176,6 +1411,36 @@ receipt records the exact graph revision. Graph saved/dirty and bake current/sta
 independent state dimensions, and provenance-aware bake undo cannot remove hand-authored
 or adopted content.
 
+`HoroEditorPCGWorkspaceModelInternal` builds canvas validation, edit
+preparation and palette composition with the PCG source document target.
+Shared command routing uses `PCGEditorRequest.h` for the canvas intent and its
+document fence. An explicit property apply carries an immutable draft. The
+workspace view retains detached graph projections and an immutable catalog
+shared with the preview adapter. PCG presenters include `PCGWorkspaceTypes.h`
+for the complete projections. Canvas edit and catalog call sites include
+`PCGWorkspace.h`. Workspace leave consent captures each graph's session, source
+revision and catalog revision.
+Use `Horo/Editor/PCGDocumentTypes.h` for detached snapshots, drafts and
+commands. Document owners include `Horo/Editor/PCGGraphDocument.h` for the
+source lifecycle and durable save operations.
+The session service and the scene bake contract can declare their API without
+including the document owner. Callers that construct or access that owner
+include `Horo/Editor/PCGGraphDocument.h` directly. Preview clients include
+`Horo/Editor/PCGPreviewOverlay.h` to inspect results and
+`Horo/Foundation/JobSystem.h` when composing a scheduler.
+The model carries `PCGPreviewSnapshot` as presentation data. The workspace host
+configures `PCGCpuEvaluationLimits` before starting a preview. PCG workspace
+state holds the document service, recovery schedule, preview inputs and preview
+sessions. The preview adapter owns session creation, cancellation and
+retirement. Overlay rendering reads `PCGPreviewOverlay` and its source fence
+through a separate header.
+`HoroPCGWorkspaceModelTests` checks the model without the Editor GUI.
+
+Views that display recovery candidates use `Horo/Editor/DocumentRecoveryRecord.h`.
+`HoroEngine::EditorDocumentRecoveryRecord` provides the detached envelope
+without the disk writer. Code that inspects or publishes recovery storage uses
+`Horo/Editor/DocumentRecoveryService.h` and `HoroEngine::EditorDocumentRecovery`.
+
 ## Runtime Conversion
 
 The document converts to `RuntimeSceneDefinition` through an editor service.
@@ -1340,8 +1605,10 @@ controller's canonical `PartitionedWorldWorkspace`, never another source or
 selection authority. Project-relative `.horoworld` source admission is an explicit
 bounded command-phase operation through the Platform read capability and the
 existing Open/Replace dirty/revision guards. `Browse` derives bounded cell coverage
-through the ordinary authoring spatial-assignment kernel and publishes complete
-immutable source-fenced cell/layer results. Search/status/layer filters change
+through `HoroEditorWorldBrowserInternal` using the ordinary spatial-assignment
+kernel in `HoroWorldPartitionModel`. The pure query returns complete cell and
+layer rows from metadata and the working set. The workspace checks the requested
+fence and attaches the exact retained source lease. Search/status/layer filters change
 presentation only. Authoring working-set, loaded payload, cooked availability and
 runtime residency remain independent. See the partitioned-world document migration
 guide for schema, ownership, rejection and lifecycle details.
@@ -1359,6 +1626,11 @@ cancellation, publication and migration contract is in the
 [world bake workflow guide](../../guides/world-bake-workflow.md).
 
 ### Workspace source authority composition
+
+Workspace source capture and the open-document code-query adapter have separate
+targets under `src/editor/document/`. Capture uses the project read and registry
+contracts. The code-query adapter layers open-document snapshots on the
+application query contract.
 
 The executable host supplies `WorkspaceReadSourceFactory` for project opening.
 Its capture returns one fresh workspace identity and retained registry/world

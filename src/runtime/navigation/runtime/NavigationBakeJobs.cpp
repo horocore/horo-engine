@@ -1,5 +1,6 @@
 #include "Horo/Navigation/NavigationBakeJobs.h"
 
+#include "Horo/Foundation/OperationStore.h"
 #include "Horo/Navigation/NavigationErrors.h"
 
 #include <algorithm>

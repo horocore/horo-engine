@@ -1,4 +1,5 @@
 #include "Horo/Application/PrefabProjectSettings.h"
+#include "Horo/Assets/AssetSourcePublication.h"
 
 #include "Horo/Prefab/PrefabErrors.h"
 

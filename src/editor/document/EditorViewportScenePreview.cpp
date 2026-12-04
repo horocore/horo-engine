@@ -1,6 +1,9 @@
 #include "EditorRenderExtractionErrors.h"
 #include "Horo/Runtime/Render/LightSceneExtraction.h"
-#include "Horo/Runtime/Render/RenderGraphWorkload.h"
+#include "Horo/Runtime/Render/RenderMaterialRasterTypes.h"
+#include "Horo/Runtime/Scene/RuntimeSceneDefinition.h"
+#include "Horo/Runtime/Scene/RuntimeSceneView.h"
+#include "editor/core/project_model/SceneLightValidation.h"
 #include "editor/document/EditorViewportSceneExtractor.h"
 
 #include <algorithm>
@@ -252,7 +255,7 @@ namespace Horo::Editor {
         if (const auto staged = StageTransforms(scene, previews, snapshot); staged.HasError())
             return Output::Failure(staged.ErrorValue());
 
-        constexpr auto MaximumDraws = Render::RenderGraphMaterialRaster::MaximumDraws;
+        constexpr auto MaximumDraws = Render::MaximumMaterialRasterDraws;
         std::array<std::size_t, MaximumDraws> affected{};
         std::size_t size{};
         const auto committedCount = snapshot.instances.size();
@@ -293,7 +296,7 @@ namespace Horo::Editor {
         using Output = Result<bool>;
         if (ghosts.empty())
             return Output::Success(false);
-        constexpr auto MaximumDraws = Render::RenderGraphMaterialRaster::MaximumDraws;
+        constexpr auto MaximumDraws = Render::MaximumMaterialRasterDraws;
         const auto existing = snapshot.instances.size();
         if (!ValidDrawColumns(snapshot) || existing > MaximumDraws || ghosts.size() > MaximumDraws - existing)
             return Output::Failure(MakeError(ViewportSceneErrors::InvalidResult));

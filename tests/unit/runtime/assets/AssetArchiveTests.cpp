@@ -1,5 +1,7 @@
 #include "Horo/Assets/AssetArchive.h"
 #include "Horo/Assets/AssetCook.h"
+#include "Horo/Assets/AssetCookOutput.h"
+#include "Horo/Foundation/Platform.h"
 
 #include <array>
 #include <catch2/catch_test_macros.hpp>

@@ -1,0 +1,6 @@
+add_executable(HoroGameplayTypeIdentityTests unit/gameplay/GameplayTypeIdentityTests.cpp)
+target_link_libraries(HoroGameplayTypeIdentityTests PRIVATE HoroEngine::SceneCellSchemas)
+add_dependencies(HoroGameplayTypeIdentityTests HoroGameplayTypeIdentityPublicHeaderConsumer HoroSceneCellSchemasPublicHeaderConsumer)
+horo_register_catch_test(HoroGameplayTypeIdentityTests
+    LABELS "unit;gameplay;scene;headless;sonar-coverage"
+    WINDOWS_FOCUSED_OWNER HoroGameplayTypeIdentity)

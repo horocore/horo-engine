@@ -1,5 +1,6 @@
 #include "Horo/WorldStreaming/WorldSpatialAssignment.h"
 
+#include "Horo/WorldStreaming/WorldPartitionDescriptor.h"
 #include "Horo/WorldStreaming/WorldStreamingErrors.h"
 
 #include <algorithm>

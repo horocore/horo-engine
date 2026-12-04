@@ -1,4 +1,5 @@
 #include "Horo/Foundation/Sha256.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Runtime/Ui/UiAssetLoading.h"
 #include "Horo/Runtime/Ui/UiDocumentSerialization.h"
 

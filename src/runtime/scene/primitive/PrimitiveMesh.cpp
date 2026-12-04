@@ -14,16 +14,8 @@ namespace Horo::Runtime {
     using namespace Horo::Render;
 
     namespace {
-        constexpr std::uint32_t kMaximumSegments = 4096;
-        constexpr std::size_t kMaximumVertices = 4U * 1024U * 1024U;
-        constexpr std::size_t kMaximumIndices = 24U * 1024U * 1024U;
-
         [[nodiscard]] Error MakePrimitiveError(const ErrorCodeDescriptor &descriptor, std::string message) {
             return MakeError(descriptor, std::move(message));
-        }
-
-        [[nodiscard]] bool PositiveFinite(const float value) noexcept {
-            return std::isfinite(value) && value > 0.0F;
         }
 
         [[nodiscard]] Math::Aabb ComputeBounds(const std::vector<MeshVertex> &vertices) noexcept {
@@ -49,7 +41,7 @@ namespace Horo::Runtime {
             mesh.indices.insert(mesh.indices.end(), {base, base + 1, base + 2, base, base + 2, base + 3});
         }
 
-        [[nodiscard]] MeshData GenerateBox(const BoxMeshParameters &parameters) {
+        [[nodiscard]] MeshData BuildGeometry(const BoxMeshParameters &parameters) {
             MeshData mesh;
             mesh.vertices.reserve(24);
             mesh.indices.reserve(36);
@@ -76,7 +68,7 @@ namespace Horo::Runtime {
             return mesh;
         }
 
-        [[nodiscard]] MeshData GenerateSphere(const SphereMeshParameters &parameters) {
+        [[nodiscard]] MeshData BuildGeometry(const SphereMeshParameters &parameters) {
             MeshData mesh;
             const std::uint32_t ringCount = parameters.stacks - 1;
             mesh.vertices.reserve(2 + static_cast<std::size_t>(ringCount) * (parameters.slices + 1));
@@ -131,7 +123,7 @@ namespace Horo::Runtime {
             }
         }
 
-        [[nodiscard]] MeshData GenerateCylinder(const CylinderMeshParameters &parameters) {
+        [[nodiscard]] MeshData BuildGeometry(const CylinderMeshParameters &parameters) {
             MeshData mesh;
             const float half = parameters.height * 0.5F;
             for (std::uint32_t slice = 0; slice <= parameters.radialSegments; ++slice) {
@@ -151,14 +143,27 @@ namespace Horo::Runtime {
             return mesh;
         }
 
-        [[nodiscard]] MeshData GenerateCone(const ConeMeshParameters &parameters) {
+        /** @brief Scales extreme cone dimensions before normalizing the slope. */
+        [[nodiscard]] Math::Vec3 ConeNormal(const ConeMeshParameters &parameters, const float cosPhi, const float sinPhi) {
+            const Math::Vec3 slope{parameters.height * cosPhi, parameters.radius, parameters.height * sinPhi};
+            const float lengthSquared = Math::LengthSquared(slope);
+            if (std::isfinite(lengthSquared) && lengthSquared > Math::DefaultEpsilon * Math::DefaultEpsilon)
+                return Math::Normalize(slope);
+
+            const float scale = std::max(parameters.height, parameters.radius);
+            const float axial = parameters.height / scale;
+            return Math::Normalize(Math::Vec3{axial * cosPhi, parameters.radius / scale, axial * sinPhi});
+        }
+
+        [[nodiscard]] MeshData BuildGeometry(const ConeMeshParameters &parameters) {
             MeshData mesh;
             for (std::uint32_t slice = 0; slice <= parameters.radialSegments; ++slice) {
                 const float u = static_cast<float>(slice) / static_cast<float>(parameters.radialSegments);
                 const float phi = 2.0F * Math::Pi * u;
-                const Math::Vec3 normal =
-                    Math::Normalize(Math::Vec3{parameters.height * std::cos(phi), parameters.radius, parameters.height * std::sin(phi)});
-                mesh.vertices.push_back({{parameters.radius * std::cos(phi), 0, parameters.radius * std::sin(phi)}, normal, {u, 0}});
+                const float cosPhi = std::cos(phi);
+                const float sinPhi = std::sin(phi);
+                const Math::Vec3 normal = ConeNormal(parameters, cosPhi, sinPhi);
+                mesh.vertices.push_back({{parameters.radius * cosPhi, 0, parameters.radius * sinPhi}, normal, {u, 0}});
                 mesh.vertices.push_back({{0, parameters.height, 0}, normal, {u, 1}});
             }
             for (std::uint32_t slice = 0; slice < parameters.radialSegments; ++slice) {
@@ -170,7 +175,7 @@ namespace Horo::Runtime {
             return mesh;
         }
 
-        [[nodiscard]] MeshData GenerateCapsule(const CapsuleMeshParameters &parameters) {
+        [[nodiscard]] MeshData BuildGeometry(const CapsuleMeshParameters &parameters) {
             MeshData mesh;
             const float bodyHalf = (parameters.totalHeight - 2.0F * parameters.radius) * 0.5F;
 
@@ -229,6 +234,14 @@ namespace Horo::Runtime {
             return mesh;
         }
 
+        [[nodiscard]] MeshData BuildGeometry(const PlaneMeshParameters &parameters) {
+            return GeneratePlanar(parameters.size, false);
+        }
+
+        [[nodiscard]] MeshData BuildGeometry(const QuadMeshParameters &parameters) {
+            return GeneratePlanar(parameters.size, true);
+        }
+
         [[nodiscard]] std::size_t HashFloat(const float value) noexcept {
             return std::hash<std::uint32_t>{}(std::bit_cast<std::uint32_t>(value == 0.0F ? 0.0F : value));
         }
@@ -275,173 +288,13 @@ namespace Horo::Runtime {
             }
         };
 
-        [[nodiscard]] Result<MeshData> GenerateBoxMesh(const PrimitiveMeshDescriptor &descriptor) {
-            const auto p = std::get_if<BoxMeshParameters>(&descriptor.parameters);
-            if (!p)
-                return Result<MeshData>::Failure(
-                    MakePrimitiveError(PrimitiveErrors::ParameterMismatch, "Primitive type and parameter payload do not match."));
-            if (!PositiveFinite(p->size.x) || !PositiveFinite(p->size.y) || !PositiveFinite(p->size.z))
-                return Result<MeshData>::Failure(MakePrimitiveError(PrimitiveErrors::InvalidSize, "Box size must be finite and positive."));
-            return Result<MeshData>::Success(GenerateBox(*p));
-        }
-
-        [[nodiscard]] Result<MeshData> GenerateSphereMesh(const PrimitiveMeshDescriptor &descriptor) {
-            const auto p = std::get_if<SphereMeshParameters>(&descriptor.parameters);
-            if (!p)
-                return Result<MeshData>::Failure(
-                    MakePrimitiveError(PrimitiveErrors::ParameterMismatch, "Primitive type and parameter payload do not match."));
-            if (!PositiveFinite(p->radius))
-                return Result<MeshData>::Failure(
-                    MakePrimitiveError(PrimitiveErrors::InvalidRadius, "Sphere radius must be finite and positive."));
-            if (p->slices < 3 || p->stacks < 2)
-                return Result<MeshData>::Failure(
-                    MakePrimitiveError(PrimitiveErrors::InvalidTessellation, "Sphere tessellation is below the supported minimum."));
-            if (p->slices > kMaximumSegments || p->stacks > kMaximumSegments)
-                return Result<MeshData>::Failure(
-                    MakePrimitiveError(PrimitiveErrors::CapacityExceeded, "Sphere tessellation exceeds the generation capacity."));
-            return Result<MeshData>::Success(GenerateSphere(*p));
-        }
-
-        [[nodiscard]] Result<MeshData> GenerateCapsuleMesh(const PrimitiveMeshDescriptor &descriptor) {
-            const auto p = std::get_if<CapsuleMeshParameters>(&descriptor.parameters);
-            if (!p)
-                return Result<MeshData>::Failure(
-                    MakePrimitiveError(PrimitiveErrors::ParameterMismatch, "Primitive type and parameter payload do not match."));
-            if (!PositiveFinite(p->radius) || !PositiveFinite(p->totalHeight))
-                return Result<MeshData>::Failure(
-                    MakePrimitiveError(PrimitiveErrors::InvalidDimensions, "Capsule dimensions must be finite and positive."));
-            if (p->totalHeight < 2.0F * p->radius)
-                return Result<MeshData>::Failure(
-                    MakePrimitiveError(PrimitiveErrors::InvalidCapsuleHeight, "Capsule total height cannot be smaller than its diameter."));
-            if (p->radialSegments < 3 || p->hemisphereRings < 1)
-                return Result<MeshData>::Failure(
-                    MakePrimitiveError(PrimitiveErrors::InvalidTessellation, "Capsule tessellation is below the supported minimum."));
-            if (p->radialSegments > kMaximumSegments || p->hemisphereRings > kMaximumSegments)
-                return Result<MeshData>::Failure(
-                    MakePrimitiveError(PrimitiveErrors::CapacityExceeded, "Capsule tessellation exceeds the generation capacity."));
-            return Result<MeshData>::Success(GenerateCapsule(*p));
-        }
-
-        [[nodiscard]] Result<MeshData> GenerateCylinderMesh(const PrimitiveMeshDescriptor &descriptor) {
-            const auto p = std::get_if<CylinderMeshParameters>(&descriptor.parameters);
-            if (!p)
-                return Result<MeshData>::Failure(
-                    MakePrimitiveError(PrimitiveErrors::ParameterMismatch, "Primitive type and parameter payload do not match."));
-            if (!PositiveFinite(p->radius) || !PositiveFinite(p->height))
-                return Result<MeshData>::Failure(
-                    MakePrimitiveError(PrimitiveErrors::InvalidDimensions, "Cylinder dimensions must be finite and positive."));
-            if (p->radialSegments < 3)
-                return Result<MeshData>::Failure(
-                    MakePrimitiveError(PrimitiveErrors::InvalidTessellation, "Cylinder tessellation is below the supported minimum."));
-            if (p->radialSegments > kMaximumSegments)
-                return Result<MeshData>::Failure(
-                    MakePrimitiveError(PrimitiveErrors::CapacityExceeded, "Cylinder tessellation exceeds the generation capacity."));
-            return Result<MeshData>::Success(GenerateCylinder(*p));
-        }
-
-        [[nodiscard]] Result<MeshData> GenerateConeMesh(const PrimitiveMeshDescriptor &descriptor) {
-            const auto p = std::get_if<ConeMeshParameters>(&descriptor.parameters);
-            if (!p)
-                return Result<MeshData>::Failure(
-                    MakePrimitiveError(PrimitiveErrors::ParameterMismatch, "Primitive type and parameter payload do not match."));
-            if (!PositiveFinite(p->radius) || !PositiveFinite(p->height))
-                return Result<MeshData>::Failure(
-                    MakePrimitiveError(PrimitiveErrors::InvalidDimensions, "Cone dimensions must be finite and positive."));
-            if (p->radialSegments < 3)
-                return Result<MeshData>::Failure(
-                    MakePrimitiveError(PrimitiveErrors::InvalidTessellation, "Cone tessellation is below the supported minimum."));
-            if (p->radialSegments > kMaximumSegments)
-                return Result<MeshData>::Failure(
-                    MakePrimitiveError(PrimitiveErrors::CapacityExceeded, "Cone tessellation exceeds the generation capacity."));
-            return Result<MeshData>::Success(GenerateCone(*p));
-        }
-
-        [[nodiscard]] Result<MeshData> GeneratePlaneMesh(const PrimitiveMeshDescriptor &descriptor) {
-            const auto p = std::get_if<PlaneMeshParameters>(&descriptor.parameters);
-            if (!p)
-                return Result<MeshData>::Failure(
-                    MakePrimitiveError(PrimitiveErrors::ParameterMismatch, "Primitive type and parameter payload do not match."));
-            if (!PositiveFinite(p->size.x) || !PositiveFinite(p->size.y))
-                return Result<MeshData>::Failure(
-                    MakePrimitiveError(PrimitiveErrors::InvalidSize, "Plane size must be finite and positive."));
-            return Result<MeshData>::Success(GeneratePlanar(p->size, false));
-        }
-
-        [[nodiscard]] Result<MeshData> GenerateQuadMesh(const PrimitiveMeshDescriptor &descriptor) {
-            const auto p = std::get_if<QuadMeshParameters>(&descriptor.parameters);
-            if (!p)
-                return Result<MeshData>::Failure(
-                    MakePrimitiveError(PrimitiveErrors::ParameterMismatch, "Primitive type and parameter payload do not match."));
-            if (!PositiveFinite(p->size.x) || !PositiveFinite(p->size.y))
-                return Result<MeshData>::Failure(
-                    MakePrimitiveError(PrimitiveErrors::InvalidSize, "Quad size must be finite and positive."));
-            return Result<MeshData>::Success(GeneratePlanar(p->size, true));
-        }
-
-        [[nodiscard]] Result<MeshData> GenerateMeshTypeChecked(const PrimitiveMeshDescriptor &descriptor) {
-            using enum PrimitiveMeshType;
-            switch (descriptor.type) {
-                case Box:
-                    return GenerateBoxMesh(descriptor);
-                case Sphere:
-                    return GenerateSphereMesh(descriptor);
-                case Capsule:
-                    return GenerateCapsuleMesh(descriptor);
-                case Cylinder:
-                    return GenerateCylinderMesh(descriptor);
-                case Cone:
-                    return GenerateConeMesh(descriptor);
-                case Plane:
-                    return GeneratePlaneMesh(descriptor);
-                case Quad:
-                    return GenerateQuadMesh(descriptor);
-            }
-            return Result<MeshData>::Failure(MakePrimitiveError(PrimitiveErrors::ParameterMismatch, "Unknown primitive mesh type."));
-        }
     }  // namespace
-
-    /** @copydoc PrimitiveMeshDescriptor::Defaults */
-    PrimitiveMeshDescriptor PrimitiveMeshDescriptor::Defaults(const PrimitiveMeshType type) noexcept {
-        using enum PrimitiveMeshType;
-        PrimitiveMeshDescriptor descriptor{.type = type};
-        switch (type) {
-            case Box:
-                descriptor.parameters = BoxMeshParameters{};
-                break;
-            case Sphere:
-                descriptor.parameters = SphereMeshParameters{};
-                break;
-            case Capsule:
-                descriptor.parameters = CapsuleMeshParameters{};
-                break;
-            case Cylinder:
-                descriptor.parameters = CylinderMeshParameters{};
-                break;
-            case Cone:
-                descriptor.parameters = ConeMeshParameters{};
-                break;
-            case Plane:
-                descriptor.parameters = PlaneMeshParameters{};
-                break;
-            case Quad:
-                descriptor.parameters = QuadMeshParameters{};
-                break;
-        }
-        return descriptor;
-    }
 
     /** @copydoc PrimitiveMeshGenerator::Generate */
     Result<MeshData> PrimitiveMeshGenerator::Generate(const PrimitiveMeshDescriptor &descriptor) {
-        if (descriptor.version.value != 1)
-            return Result<MeshData>::Failure(
-                MakePrimitiveError(PrimitiveErrors::UnsupportedVersion, "Primitive mesh version is unsupported."));
-        Result<MeshData> generated = GenerateMeshTypeChecked(descriptor);
-        if (generated.HasError())
-            return generated;
-        MeshData mesh = std::move(generated).Value();
-        if (mesh.vertices.size() > kMaximumVertices || mesh.indices.size() > kMaximumIndices)
-            return Result<MeshData>::Failure(
-                MakePrimitiveError(PrimitiveErrors::CapacityExceeded, "Generated mesh exceeds the supported capacity."));
+        if (const auto validated = ValidatePrimitiveMeshDescriptor(descriptor); validated.HasError())
+            return Result<MeshData>::Failure(validated.ErrorValue());
+        MeshData mesh = std::visit([](const auto &parameters) { return BuildGeometry(parameters); }, descriptor.parameters);
         if (!mesh.IsValid())
             return Result<MeshData>::Failure(
                 MakePrimitiveError(PrimitiveErrors::InvalidGeneratedMesh, "Primitive generation produced invalid mesh data."));

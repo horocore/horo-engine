@@ -1,5 +1,6 @@
 #include "Horo/Extensions/ExtensionErrors.h"
 #include "LuaModuleInternal.h"
+#include "ScriptModuleBindingIdentity.h"
 
 #include <cassert>
 #include <stdexcept>

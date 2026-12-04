@@ -44,7 +44,6 @@ namespace Horo::Runtime::Ui {
         using AccessibilityInternal::IsKnownSelectionMode;
         using AccessibilityInternal::IsKnownSource;
         using AccessibilityInternal::IsKnownTextSource;
-        using AccessibilityInternal::IsKnownValueKind;
         using AccessibilityInternal::IsValueCompatible;
         using AccessibilityInternal::ProjectionLookup;
         using AccessibilityInternal::ProjectionLookupEntry;
@@ -77,7 +76,7 @@ namespace Horo::Runtime::Ui {
         }
 
         [[nodiscard]] Result<void> ValidateValue(const UiAccessibilityValueInput &value) {
-            if (!IsKnownValueKind(value.kind))
+            if (!IsKnownUiAccessibilityValueKind(value.kind))
                 return Failure<void>(UiErrors::AccessibilityValueInvalid);
             switch (value.kind) {
                 case UiAccessibilityValueKind::None:
@@ -374,17 +373,6 @@ namespace Horo::Runtime::Ui {
     Result<UiAccessibilityContributorId> UiAccessibilityContributorId::Create(const std::uint64_t value) {
         return value == 0 ? Failure<UiAccessibilityContributorId>(UiErrors::AccessibilityContributorInvalid)
                           : Result<UiAccessibilityContributorId>::Success(UiAccessibilityContributorId{value});
-    }
-
-    /** @copydoc UiAccessibilityValue::IsValid */
-    bool UiAccessibilityValue::IsValid() const noexcept {
-        if (!IsKnownValueKind(kind))
-            return false;
-        if (kind == UiAccessibilityValueKind::Number)
-            return std::isfinite(number);
-        if (kind == UiAccessibilityValueKind::Text)
-            return text.IsPresent();
-        return true;
     }
 
     /** @copydoc UiAccessibilityRange::IsValid */

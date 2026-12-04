@@ -5,6 +5,7 @@
  * @brief Deterministic staged restore preparation, rollback, and aggregate activation.
  */
 
+#include "Horo/Runtime/Save/RestoreAggregatePublication.h"
 #include "Horo/Runtime/Save/SaveErrors.h"
 #include "Horo/Runtime/Save/SaveOperation.h"
 #include "Horo/Runtime/Save/SaveParticipantRegistry.h"
@@ -184,40 +185,6 @@ namespace Horo::Runtime {
     public:
         virtual ~IStagedRestoreTransientRetirement() = default;
         [[nodiscard]] virtual Result<bool> RetirePublishedTransient() = 0;
-    };
-
-    /**
-     * @brief Host-owned transfer of the remaining aggregate roots at the restore commit gate.
-     * @details The owner validates and reserves every root before calling Activate. Publication must
-     *          only transfer prepared ownership, without allocation, observers, provider work or failure.
-     *          The object and every borrowed authority must outlive the synchronous Activate call.
-     */
-    /** @brief Last owner-local fallible check, immediately before the existing commit gate.
-     * @details Runs after all preparation/provider validation. Implementations validate every
-     * fallible prerequisite before arming their private owners, invoke no callbacks after arm,
-     * and retain those exact owners through publication or rollback. This is not a commit gate.
-     */
-    class IStagedRestoreFinalPublicationCheck {
-    public:
-        virtual ~IStagedRestoreFinalPublicationCheck() = default;
-        /** @brief Validates and arms exact private owners; failure leaves live roots unchanged. */
-        [[nodiscard]] virtual Result<void> ValidateAndArm() = 0;
-    };
-
-    class IStagedRestoreAggregatePublication : public IStagedRestoreFinalPublicationCheck {
-    public:
-        virtual ~IStagedRestoreAggregatePublication() = default;
-
-        /** @brief Legacy aggregates have no separate final owner claim. */
-        [[nodiscard]] Result<void> ValidateAndArm() override {
-            return Result<void>::Success();
-        }
-
-        /** @brief Transfers the prepared aggregate roots before operation completion becomes observable. */
-        virtual void PublishPrepared() noexcept = 0;
-
-    protected:
-        IStagedRestoreAggregatePublication() = default;
     };
 
     /** @brief Immutable prepared owner evidence available only after every state-application phase succeeds. */

@@ -8,6 +8,7 @@
 #include "Horo/Gameplay/BehaviorTypes.h"
 #include "Horo/Gameplay/GameplayAssistPreferences.h"
 #include "Horo/Gameplay/GameplayErrors.h"
+#include "Horo/Gameplay/GameplayInputAction.h"
 
 #include <cstddef>
 #include <memory>
@@ -44,37 +45,6 @@ namespace Horo::Gameplay {
         }
 
         [[nodiscard]] constexpr auto operator<=>(const GameplayEntityRef &) const noexcept = default;
-    };
-
-    /** @brief Stable semantic gameplay action identity. */
-    class GameplayActionId final {
-    public:
-        GameplayActionId() = default;
-
-        explicit GameplayActionId(std::string value) : value_(std::move(value)) {}
-
-        [[nodiscard]] bool IsValid() const noexcept {
-            return !value_.empty();
-        }
-
-        [[nodiscard]] const std::string &Value() const noexcept {
-            return value_;
-        }
-
-        [[nodiscard]] auto operator<=>(const GameplayActionId &) const noexcept = default;
-
-    private:
-        std::string value_;
-    };
-
-    /** @brief Immutable tick-assigned semantic input value. */
-    struct GameplayInputAction {
-        GameplayActionId action;
-        float x{};
-        float y{};
-        bool down{};
-        bool pressed{};
-        bool released{};
     };
 
     /** @brief Stable type identity for one schema-versioned custom gameplay event. */

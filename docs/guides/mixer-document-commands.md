@@ -1,9 +1,13 @@
 # Mixer asset document commands
 
-`HoroEngine::EditorServices` owns `Horo/Editor/MixerAssetDocument.h`. The header
-adds one explicit public dependency on `HoroEngine::AudioApi`; Audio never depends
-on Editor. Consumers link EditorServices and use staged target headers. Existing
-source schema and runtime compiler callers do not change.
+`HoroEngine::EditorMixerDocument` owns `Horo/Editor/MixerAssetDocument.h`.
+Consumers can link this target or `HoroEditorCore::MixerDocument` from the SDK.
+The document shares `HoroEngine::AudioAuthoringModel` for the mixer schema and
+channel format, and uses the editor's semantic history.
+Editor Services links the document for existing in-tree consumers.
+
+Run `python scripts/dev.py test --module editor-core --suite HoroMixerDocumentTests`
+to build and test the mixer document in isolation.
 
 The workspace/application host issues an `Asset` `DocumentIdentity` and opens a
 document from detached `MixerAssetSchema` data. It owns source I/O, atomic durable

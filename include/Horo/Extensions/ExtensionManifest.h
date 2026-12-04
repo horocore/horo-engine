@@ -5,6 +5,7 @@
  * @brief Bounded extension manifest parsing and validated package metadata.
  */
 
+#include "Horo/Extensions/ExtensionModuleRole.h"
 #include "Horo/Foundation/Result.h"
 
 #include <cstddef>
@@ -26,15 +27,6 @@ namespace Horo::Extensions {
         std::size_t maximumModules{64};                /**< Maximum modules declared by one package. */
         std::size_t maximumContributions{256};         /**< Maximum contributions declared by one package. */
         std::size_t maximumPlatforms{32};              /**< Maximum compatibility platforms. */
-    };
-
-    /** @brief Explicit authority granted to one extension module. */
-    enum class ExtensionModuleRole : std::uint8_t {
-        BackendCapability,
-        EditorPresentation,
-        HeadlessTooling,
-        ScriptProvider,
-        RuntimeParticipant,
     };
 
     /** @brief Host operating systems addressable by a native extension entry. */
