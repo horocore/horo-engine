@@ -3,6 +3,7 @@
 #include "EditorProviderOperationBudget.h"
 #include "Horo/Editor/AgentSceneSelectionSnapshot.h"
 #include "Horo/Editor/IWorkspacePanel.h"
+#include "Horo/XR/XRIdentity.h"
 
 #include <functional>
 #include <memory>
@@ -15,6 +16,7 @@ namespace Horo {
 
 namespace Horo::Editor {
     class EditorCloudModelProfileStore;
+    class EditorCommandMcpSession;
     class EditorImmersiveListening;
     class WorkspacePanelRegistry;
 
@@ -71,6 +73,22 @@ namespace Horo::Editor {
         std::function<void(std::uint64_t)> cancel;
     };
 
+    /** @brief Exact active native XR Edit publication. A retired source cancels its lifetime. */
+    struct EditorImmersiveEditSource final {
+        XR::XRSessionId session;
+        XR::XRSpaceId world;
+        XR::XRCapabilityRevision capabilities;
+        CancellationToken lifetime;
+
+        bool operator==(const EditorImmersiveEditSource &) const noexcept = default;
+    };
+
+    /** @brief Editor owner borrows used only while capturing or checking a local Edit plan. */
+    struct EditorImmersiveEditPlanningPort final {
+        std::function<std::optional<EditorImmersiveEditSource>()> readSource;
+        std::function<const EditorCommandMcpSession *()> planningSession;
+    };
+
     /** @brief Editor ownership of model work and panel publication, including while the dock is hidden. */
     struct EditorLocalAgentPanelHost final {
         std::shared_ptr<EditorLocalAgentPanel> panel;
@@ -95,11 +113,13 @@ namespace Horo::Editor {
      * @param listening Optional host-owned immersive listening composition.
      * @param options Provider eligibility and optional model and speech operation ceilings for this editor session.
      * @param pointing Optional Scene-routed XR input port. Its owner outlives the panel.
+     * @param editPlanning Optional live native Edit and authenticated command authorities, borrowed on the editor lane.
      * @return Workspace panel and runtime pump that must remain on the editor lane. */
     [[nodiscard]] EditorLocalAgentPanelHost MakeEditorLocalAgentPanel(const JobSystem &jobs, DurableFileSystem &files,
                                                                       std::shared_ptr<EditorCloudModelProfileStore> cloudProfiles = {},
                                                                       IExternalProcessRunner *processes = nullptr,
                                                                       EditorImmersiveListening *listening = nullptr,
                                                                       EditorModelProviderOptions options = {},
-                                                                      EditorLocalAgentXrPointingPort pointing = {});
+                                                                      EditorLocalAgentXrPointingPort pointing = {},
+                                                                      EditorImmersiveEditPlanningPort editPlanning = {});
 }  // namespace Horo::Editor

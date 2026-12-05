@@ -276,6 +276,16 @@ namespace {
             "workspace.local_agent.xr_play_pointing_waiting",
             "workspace.local_agent.xr_play_pointing_empty",
             "workspace.local_agent.xr_play_pointing_unavailable",
+            "workspace.local_agent.xr_edit_plan_offer",
+            "workspace.local_agent.xr_edit_plan_session_required",
+            "workspace.local_agent.xr_edit_plan_consent",
+            "workspace.local_agent.xr_edit_plan_send",
+            "workspace.local_agent.xr_edit_plan_dismiss",
+            "workspace.local_agent.xr_edit_plan_pending",
+            "workspace.local_agent.xr_edit_plan_impact",
+            "workspace.local_agent.xr_edit_plan_stage",
+            "workspace.local_agent.xr_edit_plan_staged",
+            "workspace.local_agent.xr_edit_plan_unavailable",
         };
         RequireCatalogKeys(service, keys);
     }

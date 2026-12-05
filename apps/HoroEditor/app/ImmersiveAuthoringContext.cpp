@@ -160,6 +160,19 @@ namespace Horo::Editor {
         return context_.IsCurrent() && authority_ && authority_();
     }
 
+    /** @copydoc ImmersivePlanReview::ReadSceneProposal */
+    const Agent::AgentTurnPlan *ImmersivePlanReview::ReadSceneProposal(const ImmersivePlanningContext &current) const & noexcept {
+        if (current.Identity().mode != ImmersiveAuthoringMode::Edit || !HasSceneProposal(plan_))
+            return nullptr;
+        const auto scene = scene_.lock();
+        if (!scene || scene->owner != std::this_thread::get_id() || !scene->inspectEditTargets || previewStaged_ || staging_)
+            return nullptr;
+        const auto *plan = Read(current, [&scene](const Agent::AgentPlanObjectScope &scope) {
+            return InspectEditScope(*scene, scope);
+        });
+        return previewStaged_ || staging_ ? nullptr : plan;
+    }
+
     /** @copydoc ImmersivePlanReview::StageScenePreview */
     Result<std::uint64_t> ImmersivePlanReview::StageScenePreview(const ImmersivePlanningContext &current) const {
         using Output = Result<std::uint64_t>;

@@ -3820,6 +3820,7 @@ if (HORO_BUILD_EDITOR_GUI)
         HoroEditorSourceReviewInternal HoroEditorSourceWidgetInternal
         HoroEditorLanguageToolsInternal HoroEditorScriptAuthoringInternal
         HoroMcpEditorAgentToolsInternal HoroMcpEditorLocalSceneTurnInternal
+        HoroMcpEditorImmersiveInternal HoroMcpEditorCommandsInternal
         HoroMcpEditorContextReviewInternal HoroEditorLocalAgentHistoryViewInternal
         HoroEngine::ModelProviderAdapters HoroEngine::AssetSourcePublication
         HoroEngine::GameplayBuild HoroEngine::ProjectCodeQuery)

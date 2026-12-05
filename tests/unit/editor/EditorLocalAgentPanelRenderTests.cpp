@@ -1,4 +1,7 @@
 #include "../../../apps/HoroEditor/app/EditorCloudModelProfile.h"
+#include "../mcp/McpAuthorizationTestSupport.h"
+#include "EditorCommandMcpSession.h"
+#include "EditorInspectionMcpTools.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "EditorLocalAgentContext.h"
 #include "EditorLocalAgentHistory.h"
@@ -65,9 +68,10 @@ namespace {
 
         explicit LocalAgentFixture(const std::string locale, const std::function<void(PanelContext &)> &configure = {},
                                    std::shared_ptr<EditorCloudModelProfileStore> profiles = {}, EditorModelProviderOptions options = {},
-                                   const bool enabled = true, EditorLocalAgentXrPointingPort pointing = {})
+                                   const bool enabled = true, EditorLocalAgentXrPointingPort pointing = {},
+                                   EditorImmersiveEditPlanningPort editPlanning = {})
             : agent(enabled ? MakeEditorLocalAgentPanel(jobs.Get(), files, std::move(profiles), nullptr, nullptr, options,
-                                                        std::move(pointing))
+                                                        std::move(pointing), std::move(editPlanning))
                             : EditorLocalAgentPanelHost{}) {
             ImGui::GetIO().IniFilename = nullptr;
             ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
@@ -868,6 +872,91 @@ namespace {
         CHECK(fixture.DrawnText().find("Stop") == std::string::npos);
         fixture.Activate("###scene_query_review");
         CHECK(fixture.DrawnText().find("Current scene objects " + std::to_string(scene.count)) != std::string::npos);
+    }
+
+    TEST_CASE("XR Edit planning requires separate local inference and viewport decisions", "[.][chat-http]") {
+        const auto *modelEndpoint = std::getenv("HORO_MODEL_TEST_ENDPOINT");
+        REQUIRE(modelEndpoint);
+        CancellationSource xrLifetime, documentLifetime, endpointLifetime;
+        const XR::XRSessionId xrSession{{XR::XRRuntimeGeneration::Create(1).Value(), {0, 1}}, {0, 1}};
+        const EditorImmersiveEditSource xr{xrSession, {xrSession, {0, 1}}, XR::XRCapabilityRevision::Create(1).Value(),
+                                          xrLifetime.Token()};
+        bool nativeEditAvailable{};
+        std::size_t stages{};
+        std::function<bool()> canApply;
+        const auto endpoint = std::make_shared<const EditorInspectionCommandEndpoint>(EditorInspectionCommandEndpoint{
+            .project = "layout-test",
+            .authorizationRevision = 1,
+            .owner = std::this_thread::get_id(),
+            .proposeEdits = [&](const InspectionSceneRevision scene, auto, std::span<const AgentSceneObjectRename> renames,
+                                 auto, auto, auto, std::function<bool()> authorized) {
+                CHECK((scene == InspectionSceneRevision{5, 0}));
+                REQUIRE(renames.size() == 1);
+                CHECK(renames.front().object == 42);
+                CHECK(renames.front().name == "Reviewed");
+                CHECK(authorized());
+                canApply = std::move(authorized);
+                ++stages;
+                return Result<std::uint64_t>::Success(55);
+            },
+            .inspectEditTargets = [](const InspectionSceneRevision scene, const std::span<const std::uint64_t> objects) {
+                CHECK((scene == InspectionSceneRevision{5, 0}));
+                REQUIRE(objects.size() == 1);
+                CHECK(objects.front() == 42);
+                return Result<void>::Success();
+            },
+            .lifetime = endpointLifetime.Token()});
+        auto policy = std::make_shared<Mcp::McpAuthorization>(std::make_shared<Mcp::Test::Entropy>());
+        REQUIRE(policy->SetTrust("layout-test", 1, true).HasValue());
+        auto session = EditorCommandMcpSession::Create({.inspection = endpoint},
+            {"editor-command-panel", "layout-test", 1, {std::string{EditorSceneProposalGrant}}}, policy);
+        REQUIRE(session.HasValue());
+        LocalAgentFixture fixture{"en-US", [&](PanelContext &context) {
+            context.captureSceneSelection = [&](const AgentSceneSelectionPurpose purpose) {
+                CHECK(purpose == AgentSceneSelectionPurpose::ImmersiveEdit);
+                return std::optional{AgentSceneSelectionSnapshot{.documentEpoch = 5, .objects = {42}, .objectCount = 1,
+                                                                 .lifetime = documentLifetime.Token()}};
+            };
+        }, {}, {.policy = EditorModelProviderPolicy::LocalOnly}, true, {},
+            {.readSource = [&] { return nativeEditAvailable ? std::optional{xr} : std::nullopt; },
+             .planningSession = [&] { return session.Value().get(); }}};
+        fixture.Draw(420);
+        fixture.Enter("##Endpoint", modelEndpoint);
+        fixture.Enter("##Model", "editor-xr-edit-plan");
+        fixture.Enter("##Prompt", "Rename the selected object for review");
+        CHECK(fixture.DrawnText().find("Review XR Edit plan request") == std::string::npos);
+        nativeEditAvailable = true;
+        fixture.Draw(420);
+        fixture.Activate("###xr_edit_plan_offer");
+        const auto consent = fixture.DrawnText();
+        CHECK(consent.find("scene.propose_edits") != std::string::npos);
+        CHECK(consent.find(R"({"epoch":5,"revision":0})") != std::string::npos);
+        CHECK(consent.find("Selected object ID 42") != std::string::npos);
+        CHECK(consent.find("Rename the selected object for review") != std::string::npos);
+        CHECK(consent.find("Planning the Scene proposal") == std::string::npos);
+        CHECK(stages == 0);
+
+        fixture.Activate("###xr_edit_plan_send");
+        const auto ready = Await([&] { return fixture.DrawnText().find("Open viewport review") != std::string::npos; });
+        INFO(fixture.DrawnText());
+        REQUIRE(ready);
+        CHECK(fixture.DrawnText().find("Rename the object in a Scene preview.") != std::string::npos);
+        CHECK(stages == 0);
+
+        SECTION("staging the exact draft retains approval only while its source is current") {
+            fixture.Activate("###xr_edit_plan_stage");
+            REQUIRE(stages == 1);
+            REQUIRE(canApply);
+            CHECK(canApply());
+            CHECK(fixture.DrawnText().find("Open viewport review") == std::string::npos);
+            xrLifetime.RequestCancellation();
+            CHECK_FALSE(canApply());
+        }
+        SECTION("closing the MCP session withdraws the plan before any staging") {
+            REQUIRE(session.Value()->Close().HasValue());
+            CHECK(fixture.DrawnText().find("Open viewport review") == std::string::npos);
+            CHECK(stages == 0);
+        }
     }
 
     TEST_CASE("An explicitly allowed scene query runs once against the disclosed count", "[.][chat-http]") {

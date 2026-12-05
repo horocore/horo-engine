@@ -6,6 +6,7 @@
 namespace Horo::Editor {
     inline constexpr std::string_view EditorSceneInspectionGrant = "editor.scene.inspect";
     inline constexpr std::string_view EditorSceneProposalGrant = "editor.scene.propose";
+    inline constexpr std::string_view EditorSceneEditsTool = "scene.propose_edits";
 
     /** @brief Registers owner-bound inspection and, when supplied, the separate preview-only proposal tool. */
     [[nodiscard]] Result<std::vector<Mcp::McpToolRegistration>> MakeEditorInspectionMcpTools(

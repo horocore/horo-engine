@@ -14,7 +14,6 @@ namespace Horo::Editor {
         using JsonResult = Result<Json>;
         constexpr auto MaximumObjects = ObjectInspectionRequest::MaximumObjects;
         constexpr auto SmallestPositiveNumber = std::numeric_limits<double>::denorm_min();
-        constexpr std::string_view SceneEditsTool = "scene.propose_edits";
         constexpr std::string_view SceneTransformsTool = "scene.propose_transforms";
         enum class SceneProposalKind {
             Transforms,
@@ -773,7 +772,7 @@ namespace Horo::Editor {
                                                       const SceneProposalKind kind) {
             const bool broader = kind == SceneProposalKind::Edits;
             return {.descriptor =
-                        {.id = {std::string{broader ? SceneEditsTool : SceneTransformsTool}},
+                        {.id = {std::string{broader ? EditorSceneEditsTool : SceneTransformsTool}},
                          .description = broader
                                             ? "Preview authored object creation, removal, names, local transforms, and light enablement for local review."
                                             : "Preview authored local transforms in the viewport for local operator review.",
@@ -826,7 +825,7 @@ namespace Horo::Editor {
         using Output = Result<std::uint64_t>;
         if (endpoint.owner != std::this_thread::get_id() || !endpoint.proposeEdits)
             return Output::Failure(MakeError(Mcp::McpErrors::OwnerUnavailable));
-        if (tool != SceneEditsTool && tool != SceneTransformsTool)
+        if (tool != EditorSceneEditsTool && tool != SceneTransformsTool)
             return Output::Failure(MakeError(Mcp::McpErrors::AuthorizationDenied));
         return StageSceneProposal(endpoint, arguments, std::move(authorized));
     }

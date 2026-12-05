@@ -176,6 +176,13 @@ namespace Horo::Editor {
         [[nodiscard]] const Agent::AgentTurnPlan *Read(const ImmersivePlanningContext &current,
                                                        const TargetValidator &inspectTargets = {}) const && = delete;
 
+        /** @brief Reads one displayable Scene proposal after fresh validation by its workspace owner.
+         * @param current Exact Edit-mode context.
+         * @return Borrowed inert draft, or null if stale, unscoped, unavailable or already staged.
+         */
+        [[nodiscard]] const Agent::AgentTurnPlan *ReadSceneProposal(const ImmersivePlanningContext &current) const & noexcept;
+        [[nodiscard]] const Agent::AgentTurnPlan *ReadSceneProposal(const ImmersivePlanningContext &current) const && = delete;
+
         /** @brief Opens the existing viewport review for an explicitly selected, single batched Scene proposal.
          * @param current Current Edit generation. Targets are revalidated by the captured workspace owner.
          * @return One preview ID or rejection. Successful staging consumes the review's staging authority.
