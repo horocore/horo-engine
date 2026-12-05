@@ -2005,6 +2005,7 @@ namespace Horo::Editor {
             Runtime::Ui::UiVisualPresentationPolicy ui;
             float cameraShakeScale;
             float accessibilityScale;
+            int editorScalePercent;
         };
 
         /** @brief Resolves the UI and effect preferences from one configuration revision. */
@@ -2020,15 +2021,16 @@ namespace Horo::Editor {
                 {{config.Revision(), visual.Value().HighContrast(), safety.Value().ReduceMotion(), visual.Value().ScaleFactor(),
                   Runtime::Ui::DefaultUiAccessibleTargetDips, safety.Value().SuppressFlash()},
                  safety.Value().Scale(Accessibility::VisualEffectIntent::CameraShake),
-                 visual.Value().UiScale()});
+                 visual.Value().UiScale(), ResolveEditorUiScalePercent(config)});
         }
 
         /** @brief Projects one committed revision into each attached presentation owner. */
         Result<void> RefreshRuntimeVisualAccessibility(const ConfigurationSnapshot &config,
                                                        const Application::Internal::RuntimeUiPaintPort &port,
-                                                       ConfigurationRevision &applied, Runtime::RuntimeSceneService *scene = nullptr,
+                                                       std::optional<EditorVisualPreferences> &applied,
+                                                       Runtime::RuntimeSceneService *scene = nullptr,
                                                        EditorViewportSceneState *viewport = nullptr) {
-            if (config.Revision() == applied)
+            if (applied && config.Revision() == applied->ui.revision)
                 return Result<void>::Success();
             const auto visual = CaptureEditorVisualSettings(config);
             if (visual.HasError())
@@ -2039,16 +2041,9 @@ namespace Horo::Editor {
                 scene->StageVfxFlashPolicy(visual.Value().ui.suppressFlash ? Vfx::VfxFlashPolicy::Suppress : Vfx::VfxFlashPolicy::Present);
             if (viewport)
                 viewport->SetCameraShakeScale(visual.Value().cameraShakeScale);
-            applied = config.Revision();
+            applied = visual.Value();
             return Result<void>::Success();
         }
-
-        struct EditorThemeAccessibilityState final {
-            ConfigurationRevision revision{};
-            int scalePercent{100};
-            float displayToWindowScale{1.0F};
-            float accessibilityScale{1.0F};
-        };
 
         /** @brief Retains the last admitted content scale if the window system has no current report. */
         float RefreshDisplayToWindowScale(SDL_Window &window, const float previous) noexcept {
@@ -2060,23 +2055,12 @@ namespace Horo::Editor {
             return std::isfinite(logical) && logical > 0.0F ? logical : previous;
         }
 
-        /** @brief Updates the logical GUI size independently of the renderer's framebuffer projection. */
-        Result<void> RefreshEditorThemeAccessibility(const ConfigurationService &configuration, SDL_Window &window,
-                                                     EditorThemeAccessibilityState &applied) {
-            const auto config = configuration.Snapshot();
-            if (config.Revision() != applied.revision) {
-                const auto visual = CaptureEditorVisualSettings(config);
-                if (visual.HasError())
-                    return Result<void>::Failure(visual.ErrorValue());
-                const auto &preferences = visual.Value().ui;
-                applied.scalePercent = ResolveEditorUiScalePercent(config);
-                applied.accessibilityScale = visual.Value().accessibilityScale;
-                Theme::ApplyVisualPreferences({preferences.highContrast, preferences.reduceMotion, preferences.suppressFlash});
-                applied.revision = config.Revision();
-            }
-            applied.displayToWindowScale = RefreshDisplayToWindowScale(window, applied.displayToWindowScale);
-            Theme::ApplyUiScale(applied.scalePercent, applied.displayToWindowScale, applied.accessibilityScale);
-            return Result<void>::Success();
+        /** @brief Applies the admitted frame revision with the latest logical display density. */
+        void ApplyEditorThemeAccessibility(const EditorVisualPreferences &visual, SDL_Window &window, float &displayToWindowScale) {
+            const auto &ui = visual.ui;
+            Theme::ApplyVisualPreferences({ui.highContrast, ui.reduceMotion, ui.suppressFlash});
+            displayToWindowScale = RefreshDisplayToWindowScale(window, displayToWindowScale);
+            Theme::ApplyUiScale(visual.editorScalePercent, displayToWindowScale, visual.accessibilityScale);
         }
 
         /** @brief Owner-thread pacing state bound to the current editor host and its selected backend. */
@@ -2520,7 +2504,7 @@ namespace Horo::Editor {
             /** @brief Samples committed configuration on the frame owner before dispatching queued notification hints. */
             Result<void> RefreshAccessibility() {
                 const auto snapshot = p_->configuration.Snapshot();
-                if (auto updated = RefreshRuntimeVisualAccessibility(snapshot, authorities_.ui, uiAccessibilityRevision_,
+                if (auto updated = RefreshRuntimeVisualAccessibility(snapshot, authorities_.ui, visualAccessibility_,
                                                                      authorities_.scene, viewportSceneState_);
                     updated.HasError())
                     return updated;
@@ -2999,9 +2983,8 @@ namespace Horo::Editor {
             }
 
             Result<void> UpdatePresentation(const Runtime::FrameContext &context) {
-                if (auto refreshed = RefreshEditorThemeAccessibility(p_->configuration, *p_->presentation.window, themeAccessibility_);
-                    refreshed.HasError())
-                    return refreshed;
+                if (visualAccessibility_)
+                    ApplyEditorThemeAccessibility(*visualAccessibility_, *p_->presentation.window, displayToWindowScale_);
                 const auto surface = Theme::Bg0();
                 const auto text = Theme::Text();
                 windowChrome_.Update(*p_->presentation.window, {{surface.x, surface.y, surface.z}, {text.x, text.y, text.z}});
@@ -3766,8 +3749,8 @@ namespace Horo::Editor {
             EditorRuntimeAuthorities authorities_;
             EditorPacingState pacing_;
             Gameplay::GameplayAssistSettingsAdapter gameplayAssistHints_;
-            ConfigurationRevision uiAccessibilityRevision_{};
-            EditorThemeAccessibilityState themeAccessibility_;
+            std::optional<EditorVisualPreferences> visualAccessibility_;
+            float displayToWindowScale_{1.0F};
             std::unique_ptr<Application::Internal::EditorConsoleExecution> console_;
             std::unique_ptr<RuntimeConsoleView> consoleView_;
             std::string consoleActivationErrorCode_;
@@ -4281,7 +4264,7 @@ namespace Horo::Editor {
                                                                     .maximumPreparedTransitions = 2});
             if (uiComposition.HasError())
                 return std::nullopt;
-            ConfigurationRevision initialAccessibility{};
+            std::optional<EditorVisualPreferences> initialAccessibility;
             if (auto updated =
                     RefreshRuntimeVisualAccessibility(p.configuration.Snapshot(), uiComposition.Value().port, initialAccessibility);
                 updated.HasError())
