@@ -886,6 +886,23 @@ def test_physical_observation_cannot_reuse_other_tuple_product_or_diagnostic_byt
     assert f"Tethered (xr-platform): {reason}" in result.stderr
 
 
+@pytest.mark.parametrize("source", ["summary", "setup", "displayEnumeration", "renderTiming"])
+@pytest.mark.parametrize("identity_field", ["buildSha256", "packageReceiptSha256"])
+def test_physical_receipts_cannot_double_as_another_tuples_product(release, source, identity_field):
+    matrix, evidence = release
+    desktop = matrix["tuples"][1]
+    record = json.loads((evidence / desktop["recordSha256"]).read_bytes())
+    digest = desktop["recordSha256"] if source == "summary" else record["checks"][source]["evidenceSha256"]
+    planning = make_planning_row(evidence)
+    planning["declaration"]["tuple"][identity_field] = digest
+    matrix["tuples"].append(planning)
+
+    result = run_matrix(release)
+    assert result.returncode == 1
+    assert "Tethered (xr-platform): Physical observation refers to a product build or package receipt" in result.stderr
+    assert "Standalone (xr-platform): Passed" in result.stdout
+
+
 @pytest.mark.parametrize("source_claimed", [True, False])
 @pytest.mark.parametrize("source", ["apkSha256", "receiptSha256"])
 @pytest.mark.parametrize("target", ["buildSha256", "packageReceiptSha256"])

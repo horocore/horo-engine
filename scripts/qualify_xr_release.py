@@ -215,11 +215,16 @@ def verify_claim(row: dict, evidence: Evidence, revision: str, *, product_artifa
         observations.add(record["checks"]["optionalMR"]["evidenceSha256"])
     receipts, physical_observations = physical_check_evidence(evidence.root, record, optional)
     check_digests = {check["evidenceSha256"] for check in record["checks"].values()} - observations - receipts - {None}
+    physical_artifacts = observations | receipts | physical_observations | {row["recordSha256"]}
+    require(physical_artifacts.isdisjoint(product_artifacts),
+            "Physical observation refers to a product build or package receipt")
+    require(physical_artifacts.isdisjoint(preflight_artifacts),
+            "Physical observation refers to an XR preflight artifact")
     verify_physical_observations(evidence.root, record, physical_observations, preflight_artifacts=preflight_artifacts,
                                  other_products=product_artifacts)
     for digest in sorted(check_digests - physical_observations):
         evidence.verify(digest)
-    return VerifiedClaim(record["status"], observations | receipts | physical_observations, android_host_artifacts)
+    return VerifiedClaim(record["status"], physical_artifacts, android_host_artifacts)
 
 
 def assess(value: object, evidence: Evidence) -> tuple[list[str], list[str]]:

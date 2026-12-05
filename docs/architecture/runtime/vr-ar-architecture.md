@@ -1509,6 +1509,9 @@ Every result is `Passed`, `PassedWithLimitations`, `Failed`, `Blocked`, or
 `NotRun`, with evidence provenance and known issues. Simulator and replay results
 are never reported as physical-device qualification. Refresh rates and render
 extents are recorded from runtime enumeration, not a static headset table.
+Smoke summaries, check receipts, and specialized captures keep dedicated
+evidence identities. A digest assigned to a product build, package receipt,
+or preflight in any matrix row cannot serve as physical smoke evidence.
 The OpenXR editor host enables the optional display refresh rate extension
 when the runtime exposes it. The prepared session records its bounded,
 ascending list in integer millihertz. Unsupported or invalid enumeration
