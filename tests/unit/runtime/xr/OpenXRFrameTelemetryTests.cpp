@@ -70,6 +70,51 @@ namespace Horo::Tests::OpenXR {
         CHECK(periodObserved == !waitFailed);
     }
 
+    TEST_CASE("Native XR wait and begin only publish their documented outcomes", "[xr][native][telemetry][lifecycle]") {
+        using enum NativeFrameMetricOutcome;
+        FrameMetricRecorder metrics;
+        metrics.Start();
+        bool badWait{};
+        bool discarded{};
+        SECTION("wait cannot admit a discarded result") { badWait = true; }
+        SECTION("begin cannot admit a timeout result") {}
+        SECTION("begin can report a discarded prior frame") { discarded = true; }
+        {
+            CompositorFixture fixture;
+            REQUIRE(fixture.compositor.Bind({&FrameScript::GetProc}, {}, NativeCompositorColorSpace::RuntimeDefault, metrics.handles)
+                        .HasValue());
+            if (badWait) {
+                fixture.script.waitResult = XR_FRAME_DISCARDED;
+                CHECK(fixture.compositor.Wait().HasError());
+                CHECK(fixture.frames.Snapshot().phase == XRFramePhase::WaitReserved);
+                CHECK(fixture.script.begins == 0);
+            } else {
+                const auto waited = fixture.compositor.Wait();
+                REQUIRE(waited.HasValue());
+                fixture.script.beginResult = discarded ? XR_FRAME_DISCARDED : XR_TIMEOUT_EXPIRED;
+                CHECK(fixture.compositor.Begin(waited.Value().frame).HasValue() == discarded);
+                if (discarded)
+                    fixture.Empty(waited.Value().frame);
+                else
+                    CHECK(fixture.frames.Snapshot().phase == XRFramePhase::Waited);
+            }
+            if (!discarded) {
+                CHECK(fixture.compositor.RetainedFault());
+                CHECK(fixture.compositor.Wait().HasError());
+                CHECK(fixture.script.waits == 1);
+                CHECK(fixture.script.ends == 0);
+                fixture.Recover();
+            }
+        }
+        metrics.Finish();
+        CHECK(metrics.sink->Total(WaitFailed) == (badWait ? 1 : 0));
+        CHECK(metrics.sink->Total(WaitCompleted) == (badWait ? 0 : 1));
+        CHECK(metrics.sink->Total(BeginFailed) == (!badWait && !discarded ? 1 : 0));
+        CHECK(metrics.sink->Total(BeginCompleted) == 0);
+        CHECK(metrics.sink->Total(BeginDiscarded) == (discarded ? 1 : 0));
+        CHECK(metrics.sink->Total(EmptyAccepted) == (discarded ? 1 : 0));
+    }
+
     TEST_CASE("Native XR session loss never publishes frame acceptance", "[xr][native][telemetry][lifecycle]") {
         using enum NativeFrameMetricOutcome;
         FrameMetricRecorder metrics;

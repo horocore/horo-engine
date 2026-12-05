@@ -166,11 +166,18 @@ namespace Horo::XR::OpenXRInternal {
         XrFrameState state{XR_TYPE_FRAME_STATE};
         const XrFrameWaitInfo info{XR_TYPE_FRAME_WAIT_INFO};
         const XrResult result = wait_(native.Value().session, &info, &state);
-        if (XR_FAILED(result)) {
+        if (result != XR_SUCCESS && result != XR_SESSION_LOSS_PENDING) {
             RecordOutcome(NativeFrameMetricOutcome::WaitFailed);
             RecordProjectionInterval(false);
-            static_cast<void>(frames_->CancelWait());
-            return Outcome::Failure(NativeError("wait frame", result));
+            if (XR_FAILED(result)) {
+                static_cast<void>(frames_->CancelWait());
+                return Outcome::Failure(NativeError("wait frame", result));
+            }
+            // An undocumented non-error result leaves native ownership unknown until quiescence.
+            nativeFrame_ = reservation.frame;
+            metrics_.frameDepth.Observe(1);
+            fault_ = NativeError("wait frame", result);
+            return Outcome::Failure(*fault_);
         }
         nativeFrame_ = reservation.frame;
         metrics_.frameDepth.Observe(1);
@@ -219,7 +226,7 @@ namespace Horo::XR::OpenXRInternal {
         }
         if (result != XR_SUCCESS)
             RecordProjectionInterval(false);
-        if (XR_FAILED(result)) {
+        if (result != XR_SUCCESS && result != XR_FRAME_DISCARDED) {
             RecordOutcome(NativeFrameMetricOutcome::BeginFailed);
             fault_ = NativeError("begin frame", result);
             return Result<void>::Failure(*fault_);
