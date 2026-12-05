@@ -718,6 +718,7 @@ namespace Horo::AI {
             sensing->projectionDrops = candidate.drops;
             sensing->projectedTick = tick;
             sensing->projectedSpatialRevision = filtering->Revision();
+            sensing->projectedAuthorization = filtering->ReadAuthorization();
         }
         return Result<void>::Success();
     }

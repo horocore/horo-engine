@@ -753,6 +753,10 @@ namespace Horo::AI {
             return std::this_thread::get_id() == owner_;
         }
 
+        /** @brief Captures one base agent while omitting its exact admitted transient projection. */
+        [[nodiscard]] static Result<AiAgentCanonicalState> CaptureCanonicalAgent(const Detail::AgentRuntimeState &slot,
+                                                                                 Runtime::RuntimeSceneView scene);
+
         /** @brief Stages one exact Scene-owned execution and exclusive task interval without publishing the cursor. */
         [[nodiscard]] Result<AiScheduledDecisionRegistration> PrepareCookedDecisionRegistration(
             const std::shared_ptr<Detail::AiSceneRuntimeState> &state, const Detail::AgentRuntimeState &agent,

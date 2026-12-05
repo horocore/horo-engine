@@ -1738,19 +1738,19 @@ worker checks use an atomic acquire read paired with owner release revocation.
 The atomic protects permission only, never value mutation. Reads linearize at the
 permission check; hosts still close/join old sensing windows at the safe point.
 
-Read-authorized derived values are deliberately not canonical/save input.
-`CaptureCanonical` fails before producing any raw value collection while any key
-has a process-local authorization. This prevents serializing an allowed value and
-restoring it later without its policy lease. Derived perception keys are recomputed
-from authorized memory after restore. Before saving this blackboard, the host stages
-lease-free writes of schema defaults for only the derived projection keys in one
-BlackboardSync transaction. This preserves unrelated durable values; the whole-board
-Reset operation is not selective save preparation. Canonical capture rejects remaining
-authorized keys with a typed error explaining this recovery, propagated unchanged by
-the Scene aggregate capture boundary. Schema replacement carries matching
-key leases so it cannot remove a revoked permission; reset clears derived values
-and their leases together. Ordinary unleased blackboards preserve existing save
-semantics.
+Read-authorized derived values never enter canonical data. Scene capture copies schema
+defaults for both declared Perception projection keys when they carry the exact lease
+installed by the Scene's last successful projection commit. This applies to revoked
+leases while they remain on the Blackboard. Save and replay use the same detached
+canonical model. Capture preserves other durable values and leaves the live values,
+leases, Blackboard revision, and observers untouched. A restored Scene recomputes
+the projection from newly admitted sensing facts.
+
+Standalone `CaptureCanonical` and the Scene aggregate both reject any read-authorized
+key outside this exact projection. A host that needs to capture other derived data
+must first stage lease-free default writes for those keys in `BlackboardSync`. Schema
+replacement carries matching leases, and reset clears derived values and their leases
+together. Ordinary unleased blackboards retain their existing canonical layout.
 
 Migration: Gameplay event hosts pass their Scene's filter owner to Capture and
 project all declared event listeners, subjects and provenance senders with enabled
