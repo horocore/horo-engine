@@ -2069,6 +2069,12 @@ snapshot and implement its own pathfinder, step physics or mutate sensory memory
 | Perception domain | Agent-specific sensed state and memory | Immutable authorized snapshot/query; not equivalent to geometric line of sight |
 | Behavior trees / decision graphs | Tactical intent consumption | Generation-checked query handles and immutable results; never blocking waits |
 
+Gameplay's `TacticalCoverRegistry` binds to the exact Scene owner on its first
+successful publication. It accepts fresh views from that owner after structural
+changes and checks live anchors and occupants on each query or reservation. A
+replacement Scene needs a new registry even when it reuses runtime and entity IDs.
+Native consumers should rebuild with the updated registry layout.
+
 ### EQS Asset, Context And Extension Contracts
 
 `Horo/AI/EnvironmentQuerySchema.h` implements the Foundation-only authoring schema
