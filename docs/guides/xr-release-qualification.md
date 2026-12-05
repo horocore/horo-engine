@@ -166,6 +166,9 @@ build or package receipt of any claimed tuple in the matrix.
 A Desktop preflight receipt likewise cannot identify a build or a standalone
 package. A PCVR row may use its own verified Desktop preflight as its package
 receipt when the two roles share the same file.
+An installed Desktop component digest identifies that component only. It cannot
+identify a product build, package receipt or preflight receipt. Subsystem reviewers
+store their own report and may reference these artifacts from it.
 Display, render-timing, and reported mixed-reality captures also belong to the
 original run and cannot be referenced as another tuple's physical observation.
 Adding metadata to these captures preserves their specialized evidence role.

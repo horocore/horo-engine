@@ -430,6 +430,14 @@ def test_desktop_preflight_cli_can_verify_a_separate_receipt(tmp_path, smoke, de
         assert error in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("field", ["buildSha256", "packageReceiptSha256"])
+def test_desktop_preflight_component_cannot_replace_a_product_artifact(desktop_identity, field):
+    component = desktop_identity[field]
+    data = desktop_preflight_receipt(desktop_identity).replace(f"sha256:{'2' * 64}".encode(), f"sha256:{component}".encode(), 1)
+    with pytest.raises(ValueError, match="Desktop component identity cannot identify a product artifact"):
+        xr.check_desktop_preflight(data, desktop_identity, hashlib.sha256(data).hexdigest(), component)
+
+
 @pytest.mark.parametrize(("field", "different", "message"), [
     ("buildSha256", "a" * 64, "different executable"),
     ("runtime", "Other Runtime", "different runtime or system"),

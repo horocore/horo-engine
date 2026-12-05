@@ -125,13 +125,16 @@ def validate_row(value: object) -> dict:
     return row
 
 
-def verify_review(value: object, evidence: Evidence, revision: str) -> None:
+def verify_review(value: object, evidence: Evidence, revision: str, reserved_artifacts: frozenset[str]) -> None:
     review = fields(value, {"owner", "status", "sourceRevision", "evidenceLevel", "artifactSha256"}, "subsystem review")
     require(is_token(review["owner"]), "Subsystem review needs an owner")
     require(in_set(review["status"], STATUSES), "Invalid subsystem review status")
     require(review["status"] == "Passed", f"Subsystem review {review['status']}")
     require(review["sourceRevision"] == revision, "Subsystem review is from another source revision")
     require(in_set(review["evidenceLevel"], LEVELS), "Invalid subsystem evidence level")
+    require(is_digest(review["artifactSha256"]), "Invalid subsystem review artifact digest")
+    require(review["artifactSha256"] not in reserved_artifacts,
+            "Subsystem review cannot use a product artifact or XR preflight evidence as its report")
     evidence.verify(review["artifactSha256"])
 
 
@@ -167,11 +170,12 @@ def desktop_preflight_receipt(row: dict) -> str | None:
     return None
 
 
-def check_product_artifact_roles(row: dict, android: frozenset[str], desktop: frozenset[str]) -> None:
+def check_product_artifact_roles(row: dict, android: frozenset[str], desktop: frozenset[str], components: frozenset[str]) -> None:
     """Keep setup evidence separate from product identity, including across matrix rows."""
     identity = row["declaration"]["tuple"]
     build, package = identity["buildSha256"], identity["packageReceiptSha256"]
     require(android.isdisjoint((build, package)), "Android preflight artifacts cannot identify the qualified product")
+    require(components.isdisjoint((build, package)), "Desktop component identity cannot identify the qualified product")
     legacy_pcvr_receipt = identity["connectionMode"] != "Standalone" and desktop_preflight_receipt(row) == package
     require(build not in desktop and (package not in desktop or legacy_pcvr_receipt),
             "Desktop preflight receipt cannot identify the qualified product")
@@ -250,9 +254,12 @@ def assess(value: object, evidence: Evidence) -> tuple[list[str], list[str]]:
     preflight_artifacts = frozenset(artifact for row in rows for artifact in declared_preflight_artifacts(row))
     android_diagnostics = frozenset(artifact for row in rows for artifact in declared_android_preflight_artifacts(row))
     desktop_receipts = frozenset(filter(None, map(desktop_preflight_receipt, rows)))
+    desktop_components = frozenset(filter(None, (row.get("desktopComponentSha256") for row in rows)))
     android_host_receipts = frozenset(row["androidHostQualificationSha256"] for row in rows
                                       if row.get("androidHostQualificationSha256") is not None)
     require(product_artifacts.isdisjoint(android_host_receipts), "Android host qualification cannot identify a qualified product")
+    require(desktop_components.isdisjoint(desktop_receipts | android_diagnostics | android_host_receipts),
+            "Desktop component identity cannot identify an XR setup artifact")
     messages: dict[str, str] = {}
     failures = []
     reference_modes = {row["declaration"]["tuple"]["connectionMode"] for row in claims if row["category"] == "Reference"}
@@ -260,9 +267,10 @@ def assess(value: object, evidence: Evidence) -> tuple[list[str], list[str]]:
         failures.append("Missing declared standalone reference tuple")
     if not reference_modes.intersection({"Tethered", "WirelessStreaming"}):
         failures.append("Missing declared PCVR reference tuple")
+    reserved_review_artifacts = product_artifacts | preflight_artifacts | desktop_receipts
     for name, review in sorted(reviews.items()):
         try:
-            verify_review(review, evidence, revision)
+            verify_review(review, evidence, revision, reserved_review_artifacts)
         except (OSError, ValueError) as error:
             owner = review.get("owner") if isinstance(review, dict) else None
             label = f"{name} ({owner})" if is_token(owner) else name
@@ -275,7 +283,7 @@ def assess(value: object, evidence: Evidence) -> tuple[list[str], list[str]]:
             messages[label] = f"{label}: {row['category']} planning"
             continue
         try:
-            check_product_artifact_roles(row, android_diagnostics, desktop_receipts)
+            check_product_artifact_roles(row, android_diagnostics, desktop_receipts, desktop_components)
             claim = verify_claim(row, evidence, revision, product_artifacts=product_artifacts,
                                  preflight_artifacts=preflight_artifacts)
             require(claimed_observations.isdisjoint(claim.observations), "Physical observation artifact was reused across smoke runs")

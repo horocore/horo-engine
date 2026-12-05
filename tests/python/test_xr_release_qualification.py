@@ -1625,6 +1625,44 @@ def test_desktop_preflight_cannot_identify_a_standalone_product(release, field, 
     assert "Standalone (xr-platform): Desktop preflight receipt cannot identify the qualified product" in result.stderr
 
 
+@pytest.mark.parametrize("field", ["buildSha256", "packageReceiptSha256"])
+@pytest.mark.parametrize("planning", [False, True])
+def test_desktop_component_cannot_identify_a_product_across_rows(release, field, planning):
+    matrix, evidence = release
+    standalone, desktop = matrix["tuples"]
+    if planning:
+        desktop = make_claim(evidence, "WirelessStreaming", category="Future")
+        desktop.update(releaseClaim=False, recordSha256=None)
+        matrix["tuples"].append(desktop)
+    component = standalone["declaration"]["tuple"][field]
+    desktop["desktopComponentSha256"] = component
+    receipt = desktop_receipt(desktop).replace(f"sha256:{COMPONENT}".encode(), f"sha256:{component}".encode(), 1)
+    desktop["desktopPreflightSha256"] = store(evidence, receipt)
+    result = run_matrix(release)
+    assert result.returncode == 1
+    assert "Standalone (xr-platform): Desktop component identity cannot identify the qualified product" in result.stderr
+
+
+def test_desktop_component_cannot_identify_another_setup_artifact(release):
+    matrix, _ = release
+    _, desktop = matrix["tuples"]
+    desktop["desktopComponentSha256"] = desktop["desktopPreflightSha256"]
+    result = run_matrix(release)
+    assert result.returncode == 1
+    assert "Desktop component identity cannot identify an XR setup artifact" in result.stderr
+
+
+@pytest.mark.parametrize("role", ["buildSha256", "desktopPreflightSha256"])
+def test_subsystem_review_requires_its_own_report(release, role):
+    matrix, _ = release
+    _, desktop = matrix["tuples"]
+    artifact = desktop["declaration"]["tuple"][role] if role == "buildSha256" else desktop[role]
+    matrix["reviews"]["backend"]["artifactSha256"] = artifact
+    result = run_matrix(release)
+    assert result.returncode == 1
+    assert "backend (xr-backend): Subsystem review cannot use a product artifact or XR preflight evidence" in result.stderr
+
+
 @pytest.mark.parametrize(("component", "reason"), [
     (None, "Separate Desktop preflight requires the package component digest"),
     ("2" * 64, "Desktop preflight uses a different installed component"),

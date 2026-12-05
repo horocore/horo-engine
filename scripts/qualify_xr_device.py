@@ -596,6 +596,10 @@ def check_desktop_display_field(field: str) -> int:
 def check_desktop_preflight(data: bytes, identity: dict, receipt_digest: str,
                             component_digest: str | None = None) -> int | None:
     """Match a retired package probe to its tuple and return the view count when measured."""
+    require(receipt_digest != identity["buildSha256"], "Desktop preflight receipt cannot identify the qualified executable")
+    require(component_digest is None or component_digest not in {
+        identity["buildSha256"], identity["packageReceiptSha256"], receipt_digest,
+    }, "Desktop component identity cannot identify a product artifact or preflight receipt")
     require(0 < len(data) <= MAX_DESKTOP_PREFLIGHT_BYTES, "Desktop preflight exceeds the size limit")
     require(hashlib.sha256(data).hexdigest() == receipt_digest,
             "Desktop preflight does not match the declared receipt digest")
