@@ -4,6 +4,7 @@
 #include "EditorCommandMcpSession.h"
 #include "EditorInspectionMcpTools.h"
 #include "Horo/Mcp/McpErrors.h"
+#include "ImmersiveCommandEnvelope.h"
 
 #include <algorithm>
 #include <atomic>
@@ -137,7 +138,7 @@ namespace Horo::Editor {
 
     /** @copydoc ImmersiveAgentRequest::IsCurrent */
     bool ImmersiveAgentRequest::IsCurrent() const noexcept {
-        return context_.IsCurrent() && (!catalog_ || catalog_->IsCurrent());
+        return (!catalog_ || catalog_->IsCurrent()) && context_.IsCurrent() && evidence_.IsCurrent();
     }
 
     /** @copydoc ImmersiveAgentRequest::Run */
@@ -259,8 +260,9 @@ namespace Horo::Editor {
         };
         const auto projectLifetime = approvedContext ? approvedContext->project.cancellation : CancellationToken{};
         const auto projectDeadline = approvedContext ? approvedContext->project.deadline : std::chrono::steady_clock::time_point::max();
-        auto projectAuthority = [catalog = catalog_, projectLifetime, trust = *trustLifetime]() noexcept {
-            return !projectLifetime.IsCancellationRequested() && !trust.IsCancellationRequested() && (!catalog || catalog->IsCurrent());
+        auto projectAuthority = [catalog = catalog_, projectLifetime, trust = *trustLifetime, evidence = evidence_]() noexcept {
+            return (!catalog || catalog->IsCurrent()) && !projectLifetime.IsCancellationRequested() && !trust.IsCancellationRequested() &&
+                   evidence.IsCurrent();
         };
         const Agent::AgentTurnFreshness providerAuthority = [context = context_, projectAuthority]() noexcept {
             return context.IsCurrent() && projectAuthority();
@@ -443,6 +445,24 @@ namespace Horo::Editor {
             captured->scene_ = catalog.scene_;
         }
         return captured;
+    }
+
+    /** @copydoc ImmersiveAuthoringContext::CaptureMcpPlan */
+    std::optional<ImmersiveAgentRequest> ImmersiveAuthoringContext::CaptureMcpPlan(const ImmersivePlanningContext &context,
+                                                                                   Agent::ModelRequest request,
+                                                                                   const ImmersiveMcpCatalog &catalog,
+                                                                                   const ImmersiveCommandEnvelope &evidence,
+                                                                                   const XR::XRInteractionCutoff &cutoff) const {
+        const auto &speech = evidence.Speech();
+        const auto spatial = evidence.SpatialLifetime();
+        if (!context.SharesGeneration(speech.Context()) || !evidence.IsCurrent(cutoff) ||
+            (!evidence.Spatial().empty() && spatial == CancellationToken{}))
+            return std::nullopt;
+        auto captured = CaptureMcpPlan(context, std::move(request), catalog);
+        if (!captured)
+            return std::nullopt;
+        captured->evidence_ = {.release = speech.release_, .stop = speech.stop_, .spatial = spatial};
+        return captured->IsCurrent() ? std::move(captured) : std::nullopt;
     }
 
     /** @copydoc ImmersiveAuthoringContext::StageSceneCandidate */

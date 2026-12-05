@@ -25,8 +25,13 @@ namespace Horo::Mcp {
     class McpToolRegistry;
 }
 
+namespace Horo::XR {
+    struct XRInteractionCutoff;
+}
+
 namespace Horo::Editor {
     class EditorCommandMcpSession;
+    class ImmersiveCommandEnvelope;
     struct EditorInspectionCommandEndpoint;
 
     enum class ImmersiveAuthoringMode : std::uint8_t {
@@ -230,12 +235,24 @@ namespace Horo::Editor {
         ImmersiveAgentRequest(ImmersivePlanningContext context, Agent::ModelRequest request, bool reviewOnly = false,
                               std::string projectIdentity = {});
 
+        /** @brief Detached evidence revocation, independent of an authorized handoff to a new editor mode. */
+        struct EvidenceLifetime final {
+            std::stop_token release;
+            std::stop_token stop;
+            CancellationToken spatial;
+
+            [[nodiscard]] bool IsCurrent() const noexcept {
+                return !release.stop_requested() && !stop.stop_requested() && !spatial.IsCancellationRequested();
+            }
+        };
+
         ImmersivePlanningContext context_;
         Agent::ModelRequest request_;
         bool reviewOnly_{};
         std::string projectIdentity_;
         std::shared_ptr<const Agent::McpPlanCatalog> catalog_;
         std::weak_ptr<const EditorInspectionCommandEndpoint> scene_;
+        EvidenceLifetime evidence_;
     };
 
     /** @brief Cold owner-lane publication and admission for one Editor opening. */
@@ -318,6 +335,20 @@ namespace Horo::Editor {
         [[nodiscard]] std::optional<ImmersiveAgentRequest> CaptureMcpPlan(const ImmersivePlanningContext &context,
                                                                           Agent::ModelRequest request, const ImmersiveMcpCatalog &catalog,
                                                                           std::string_view projectIdentity = {}) const;
+
+        /** @brief Binds a host-authored MCP plan request to the exact final evidence from which it was composed.
+         * @param context Current authoring scope.
+         * @param request Host-composed payload subject to the usual model and project consent checks.
+         * @param catalog Exact approved MCP catalog.
+         * @param evidence Live final speech and optional revocable spatial observations from this scope.
+         * @param cutoff Current XR publication for the evidence.
+         * @return An inert planner invalidated by evidence withdrawal, or empty for stale or unowned evidence.
+         * @details Retains cancellation tokens only. Does not insert transcript or spatial data into the request.
+         */
+        [[nodiscard]] std::optional<ImmersiveAgentRequest> CaptureMcpPlan(const ImmersivePlanningContext &context,
+                                                                          Agent::ModelRequest request, const ImmersiveMcpCatalog &catalog,
+                                                                          const ImmersiveCommandEnvelope &evidence,
+                                                                          const XR::XRInteractionCutoff &cutoff) const;
 
         /** @brief Stages one retained Simulate candidate on the first matching Edit generation.
          * A successful stage consumes the handoff while the preview retains its own approval scope.

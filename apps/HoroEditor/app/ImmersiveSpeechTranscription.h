@@ -126,6 +126,7 @@ namespace Horo::Editor {
         [[nodiscard]] std::optional<std::chrono::nanoseconds> AdmittedAudioDuration() const noexcept;
 
     private:
+        friend class ImmersiveAuthoringContext;
         friend class ImmersiveSpeechTranscription;
         friend class ImmersiveSpeechWorker;
         static constexpr std::size_t MaximumLocaleBytes = 35;

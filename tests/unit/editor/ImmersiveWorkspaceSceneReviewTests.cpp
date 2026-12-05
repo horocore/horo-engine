@@ -18,6 +18,7 @@
 #include "editor/screens/workspace/panels/viewport/ViewportSceneReview.h"
 #include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
 
+#include <catch2/generators/catch_generators.hpp>
 #include <filesystem>
 #include <fstream>
 #include <optional>
@@ -27,6 +28,14 @@ namespace Horo::Editor {
         using namespace Tests::ImmersiveSpeech;
 
         TEST_CASE("Immersive replay stages and approves exactly one real Scene change", "[agent][immersive][replay][scene-review]") {
+            enum class TrackingLoss {
+                None,
+                BeforePlanning,
+                DuringPlanning,
+                BeforeStaging
+            };
+            const auto trackingLoss =
+                GENERATE(TrackingLoss::None, TrackingLoss::BeforePlanning, TrackingLoss::DuringPlanning, TrackingLoss::BeforeStaging);
             constexpr std::string_view Project = "project-one";
             Horo::Tests::OwnedTestDirectory directory{"immersive-replay-scene"};
             const auto root = std::filesystem::canonical(directory.Path());
@@ -79,8 +88,12 @@ namespace Horo::Editor {
                                                  .structuralRevision = 1,
                                                  .hits = {{{original.id, 2, {0, 0, -2}}}},
                                                  .count = 1};
-            const auto aligned = ImmersiveCommandEnvelope::Assemble(
-                source, speech, ImmersiveSpatialHistoryView{source, ray.cutoff, std::span{&ray, 1}});
+            ImmersiveSpatialCapture spatial;
+            spatial.Begin(source);
+            REQUIRE(spatial.RecordPointing(ray) == ImmersiveSpatialCaptureStatus::Recorded);
+            spatial.Seal();
+            const auto aligned = spatial.Assemble(speech, ray.cutoff);
+            REQUIRE(aligned.status == ImmersiveCommandStatus::Aligned);
             REQUIRE(aligned.envelope);
             const auto hits = CollectImmersivePointingHits(aligned.envelope->Spatial(), identity.worldGeneration,
                                                            ImmersivePointingReviewKind::Objects);
@@ -94,7 +107,14 @@ namespace Horo::Editor {
             REQUIRE(catalog);
             Agent::ModelRequest prompt{.model = "replay", .messages = {{.role = Agent::ModelRole::User,
                 .text = std::string{speech.PreviewText(Kind::Final)}}}};
-            auto request = fixture.owner.CaptureMcpPlan(source, std::move(prompt), *catalog);
+            auto cutoff = ray.cutoff;
+            cutoff.origin = XR::XRWorldOriginRevision::Create(2).Value();
+            CHECK_FALSE(fixture.owner.CaptureMcpPlan(source, prompt, *catalog, *aligned.envelope, cutoff));
+            const auto unowned =
+                ImmersiveCommandEnvelope::Assemble(source, speech, ImmersiveSpatialHistoryView{source, ray.cutoff, std::span{&ray, 1}});
+            REQUIRE(unowned.envelope);
+            CHECK_FALSE(fixture.owner.CaptureMcpPlan(source, prompt, *catalog, *unowned.envelope, ray.cutoff));
+            auto request = fixture.owner.CaptureMcpPlan(source, std::move(prompt), *catalog, *aligned.envelope, ray.cutoff);
             REQUIRE(request);
             Platform::ProjectReadContext project{std::string{Project}, identity.projectOpening, {},
                                                   std::chrono::steady_clock::now() + std::chrono::seconds{10}, {}};
@@ -123,7 +143,29 @@ namespace Horo::Editor {
                                             {"renames", {{{"object", object}, {"name", "Replayed name"}}}}};
             ReplayModel model;
             model.intent = {"replay-rename", tools.front(), arguments.dump()};
+            if (trackingLoss == TrackingLoss::BeforePlanning) {
+                spatial.RetirePointingSource();
+                CHECK_FALSE(request->IsCurrent());
+                CHECK(request->Plan(model, 1, {}, {}, {}, &approved).Status() == Agent::AgentTurnStatus::ContextDenied);
+                CHECK(model.calls == 0);
+                CHECK_FALSE(workspace.ViewModel().SceneReview());
+                CHECK_FALSE(workspace.ViewModel().isDirty);
+                return;
+            }
+            if (trackingLoss == TrackingLoss::DuringPlanning)
+                model.beforeEvents = [&] {
+                    spatial.RetirePointingSource();
+                };
             const auto review = request->Plan(model, 1, {}, {}, {}, &approved);
+            if (trackingLoss == TrackingLoss::DuringPlanning) {
+                CHECK(model.calls == 1);
+                CHECK_FALSE(request->IsCurrent());
+                CHECK(review.Status() != Agent::AgentTurnStatus::Completed);
+                CHECK_FALSE(review.RetainSceneCandidate(source));
+                CHECK_FALSE(workspace.ViewModel().SceneReview());
+                CHECK_FALSE(workspace.ViewModel().isDirty);
+                return;
+            }
             REQUIRE(review.Status() == Agent::AgentTurnStatus::Completed);
             const auto candidate = review.RetainSceneCandidate(source);
             REQUIRE(candidate);
@@ -136,6 +178,14 @@ namespace Horo::Editor {
             CancellationSource editPermission;
             const auto editCatalog = fixture.owner.CaptureMcpCatalog(*edit, session, Project, tools, editPermission.Token());
             REQUIRE(editCatalog);
+            if (trackingLoss == TrackingLoss::BeforeStaging) {
+                spatial.RetirePointingSource();
+                CHECK(edit->IsCurrent());
+                CHECK(fixture.owner.StageSceneCandidate(*edit, *editCatalog, *candidate).HasError());
+                CHECK_FALSE(workspace.ViewModel().SceneReview());
+                CHECK_FALSE(workspace.ViewModel().isDirty);
+                return;
+            }
             const auto staged = fixture.owner.StageSceneCandidate(*edit, *editCatalog, *candidate);
             REQUIRE(staged.HasValue());
             REQUIRE(workspace.ViewModel().SceneReview());
@@ -273,6 +323,21 @@ namespace Horo::Editor {
                 CHECK(workspace.ApproveAgentSceneReview(staged.Value()).HasError());
                 CHECK_FALSE(workspace.ViewModel().SceneReview());
                 CHECK(workspace.ViewModel().objects.front().name == original.name);
+                CHECK_FALSE(workspace.ViewModel().canUndo);
+            }
+            SECTION("withdrawal of the captured phrase or tracking revokes the pending approval") {
+                REQUIRE(workspace.ConfirmAgentSceneReviewImpact(staged.Value()).HasValue());
+                SECTION("the pointer source retires") {
+                    spatial.RetirePointingSource();
+                }
+                SECTION("the speech owner cancels the final transcript") {
+                    fixture.stream->Cancel();
+                }
+                CHECK(edit->IsCurrent());
+                CHECK(workspace.ApproveAgentSceneReview(staged.Value()).HasError());
+                CHECK_FALSE(workspace.ViewModel().SceneReview());
+                CHECK(workspace.ViewModel().objects.front().name == original.name);
+                CHECK_FALSE(workspace.ViewModel().isDirty);
                 CHECK_FALSE(workspace.ViewModel().canUndo);
             }
             SECTION("another authored change supersedes the pending approval") {

@@ -192,6 +192,7 @@ namespace Horo::Editor::Tests::ImmersiveSpeech {
         Agent::ModelToolIntent intent;
         std::size_t calls{};
         bool unavailable{};
+        std::function<void()> beforeEvents;
 
         Agent::ProviderDiscovery Discover(std::stop_token) override {
             return {};
@@ -199,6 +200,8 @@ namespace Horo::Editor::Tests::ImmersiveSpeech {
 
         Agent::ModelOutcome Stream(const Agent::ModelRequest &, const Agent::ModelEventSink &sink, std::stop_token) override {
             ++calls;
+            if (beforeEvents)
+                beforeEvents();
             if (unavailable)
                 return {Agent::ModelError{Agent::ModelErrorCode::Unavailable, "Replay provider unavailable", std::nullopt}};
             if (!sink({.kind = Agent::ModelEventKind::ToolIntent, .tool = intent}) ||

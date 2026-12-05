@@ -410,6 +410,10 @@ Ownership rules:
   An explicit Simulate-to-Edit handoff preserves the original upstream
   workspace lifetime. Revoking it prevents staging and invalidates an existing
   preview's approval even while the Edit generation and tool grants stay live.
+  MCP plans composed from a final command envelope retain the speech and
+  spatial cancellation tokens. A withdrawn transcript or retired pointer
+  invalidates the draft and any preview staged from it. The plan binding
+  retains no transcript or spatial observations.
   Approval rechecks the retained authority after removing the viewport preview,
   before handing the edit to the document transaction. A replacement review
   supersedes the previous approval.
