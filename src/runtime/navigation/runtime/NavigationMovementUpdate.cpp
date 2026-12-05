@@ -60,24 +60,27 @@ namespace Horo::Navigation {
     }  // namespace
 
     /** @copydoc NavigationMovementController::CheckAuthority */
-    bool NavigationMovementController::CheckAuthority(const NavigationMovementObservation &current) {
+    Result<bool> NavigationMovementController::CheckAuthority(const NavigationMovementObservation &current) {
         using enum NavigationMovementState;
         if (const auto binding = registry_.ActiveBinding(); binding.HasError() || binding.Value() != binding_ ||
                                                             current.binding != binding_ ||
                                                             current.path.provenance.world != binding_.world) {
             Finish(WorldLost);
-            return false;
+            return Result<bool>::Success(false);
         }
         if (const auto record = registry_.Find(agent_.handle); record.HasError() || record.Value() != agent_) {
             Finish(AgentLost);
-            return false;
+            return Result<bool>::Success(false);
         }
-        if (const auto lease = world_.Acquire(binding_.world); lease.HasError() || lease.Value().Descriptor().scene != binding_.scene ||
-                                                               lease.Value().Descriptor().sceneGeneration != binding_.sceneGeneration) {
+        const auto lease = world_.Acquire(binding_.world);
+        if (lease.HasError() || lease.Value().Descriptor().scene != binding_.scene ||
+            lease.Value().Descriptor().sceneGeneration != binding_.sceneGeneration) {
             Finish(WorldLost);
-            return false;
+            return Result<bool>::Success(false);
         }
-        return true;
+        if (lease.Value().Descriptor().topology != current.path.provenance.topology)
+            return Result<bool>::Failure(MakeError(NavigationErrors::StaleSnapshot));
+        return Result<bool>::Success(true);
     }
 
     /** @copydoc NavigationMovementController::ObserveTarget */
@@ -335,21 +338,25 @@ namespace Horo::Navigation {
         DrainRetired();
         if (!ValidObservation(current) || (lastUpdate_.has_value() && current.path.tick <= *lastUpdate_))
             return Return::Failure(MakeError(NavigationErrors::OutcomeDescriptorInvalid));
-        lastUpdate_ = current.path.tick;
         if (request_.cancellation.IsCancellationRequested() && status_.state < NavigationMovementState::Arrived)
             Finish(NavigationMovementState::Cancelled);
 
         const auto stopped = [&] {
+            lastUpdate_ = current.path.tick;
             return Return::Success({status_.id, {}, current.path.tick, {}, status_.state});
         };
         if (status_.state < Querying || status_.state >= Arrived)
             return stopped();
-        if (!CheckAuthority(current))
+        auto authority = CheckAuthority(current);
+        if (authority.HasValue() && !authority.Value())
             return stopped();
         if (current.path.tick >= deadline_) {
             Finish(TimedOut);
             return stopped();
         }
+        if (authority.HasError())
+            return Return::Failure(std::move(authority).ErrorValue());
+        lastUpdate_ = current.path.tick;
         if (!ObserveTarget(current))
             return stopped();
         auto path = current.path;
@@ -394,7 +401,10 @@ namespace Horo::Navigation {
         using enum NavigationMovementState;
         if (shutdown_ || !ValidObservation(current) || current.feedback || current.binding != binding_)
             return Result<void>::Failure(MakeError(NavigationErrors::OutcomeDescriptorInvalid));
-        if (!CheckAuthority(current))
+        auto authority = CheckAuthority(current);
+        if (authority.HasError())
+            return Result<void>::Failure(std::move(authority).ErrorValue());
+        if (!authority.Value())
             return Result<void>::Failure(MakeError(NavigationErrors::AgentRegistryStale));
         auto path = current.path;
         path.goalRevision = goalRevision_;
@@ -436,12 +446,15 @@ namespace Horo::Navigation {
                                                                          const NavigationMovementObservation &current) {
         if (current.feedback || !ValidObservation(current) || current.path.tick != intent.tick || !IsCurrentIntent(intent))
             return Result<void>::Failure(MakeError(NavigationErrors::StaleSnapshot));
-        if (!CheckAuthority(current))
+        auto authority = CheckAuthority(current);
+        if (authority.HasValue() && !authority.Value())
             return Result<void>::Failure(MakeError(NavigationErrors::AgentRegistryStale));
         if (request_.cancellation.IsCancellationRequested() && status_.state < NavigationMovementState::Arrived) {
             Finish(NavigationMovementState::Cancelled);
             return Result<void>::Failure(MakeError(NavigationErrors::QueryCancelled));
         }
+        if (authority.HasError())
+            return Result<void>::Failure(std::move(authority).ErrorValue());
         auto path = current.path;
         path.goalRevision = goalRevision_;
         if (const auto observed = policy_.Observe(path); observed.HasError())
