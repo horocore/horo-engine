@@ -1398,6 +1398,7 @@ def deploy_verified_install(device: AdmittedAdbDevice, application: str, user: s
 STATE_FIELDS = ("lifecycleRevision", "activity", "state", "process", "window", "presentation", "factsRevision")
 STATE_FLAGS = ("nativeAvailable", "ready", "hasWindow", "hasPresentation")
 FRAME_FIELDS = ("attempts", "presentAccepted", "beginPending", "executePending", "presentPending")
+FRAME_PRESENTATION_FIELDS = ("presentation", "presentationAccepted")
 STATE_LINE = re.compile(
     r"host-state " + " ".join(fr"{name}=(?P<{name}>[0-9]{{1,20}})" for name in STATE_FIELDS)
     + r" extent=(?P<width>[0-9]{1,8})x(?P<height>[0-9]{1,8}) "
@@ -1405,7 +1406,8 @@ STATE_LINE = re.compile(
     + r" attempts=(?P<attempts>[0-9]{1,20}) presentAccepted=(?P<presentAccepted>[0-9]{1,20})")
 FRAME_LINE = re.compile(
     r"host-frame stage=(?P<stage>begin|execute|present) outcome=(?P<outcome>accepted|backpressure|failed) "
-    + " ".join(fr"{name}=(?P<{name}>[0-9]{{1,20}})" for name in FRAME_FIELDS) + r" completion=unobserved")
+    + " ".join(fr"{name}=(?P<{name}>[0-9]{{1,20}})" for name in FRAME_FIELDS) + r" completion=unobserved"
+    + "(?: " + " ".join(fr"{name}=(?P<{name}>[0-9]{{1,20}})" for name in FRAME_PRESENTATION_FIELDS) + ")?")
 PLATFORM_STATE_LINES = {
     "thermal": re.compile(
         r"host-thermal revision=(?P<revision>[1-9][0-9]{0,18}) "
@@ -1630,7 +1632,7 @@ def record_render_evidence(evidence: dict, latest: dict, message: str, logged: i
     for category, pattern in (("lifecycle", STATE_LINE), ("renderer", FRAME_LINE)):
         if category not in categories or (match := pattern.fullmatch(message)) is None:
             continue
-        fields = {name: (int(value) if value.isdecimal() else value) for name, value in match.groupdict().items()}
+        fields = {name: (int(value) if value.isdecimal() else value) for name, value in match.groupdict().items() if value is not None}
         if any(isinstance(value, int) and value >= 2**64 for value in fields.values()):
             return
         if timeline is not None and category == "lifecycle":
@@ -1736,6 +1738,19 @@ def deploy_diagnostics(device: AdmittedAdbDevice, application: str, process: Dep
     return facts
 
 
+def accepted_android_presentation(lifecycle: dict, renderer: dict) -> bool:
+    """Keep legacy totals readable, and bind new evidence to the live presentation generation."""
+    total = renderer["presentAccepted"]
+    if not 0 < total <= renderer["attempts"]:
+        return False
+    fields = renderer.keys() & set(FRAME_PRESENTATION_FIELDS)
+    if not fields:
+        return True
+    return (len(fields) == len(FRAME_PRESENTATION_FIELDS) and lifecycle["hasPresentation"] == lifecycle["ready"] == 1
+            and renderer["presentation"] == lifecycle["presentation"] != 0
+            and 0 < renderer["presentationAccepted"] <= total)
+
+
 def await_deploy_diagnostics(device: AdmittedAdbDevice, application: str, process: DeployedProcess,
                              window: AndroidDiagnosticWindow, profile: dict, observe_seconds: int = 0) -> tuple[dict, bool]:
     """Wait for actual evidence from the selected profile on the verified ADB transport and process."""
@@ -1759,8 +1774,7 @@ def await_deploy_diagnostics(device: AdmittedAdbDevice, application: str, proces
         facts.update(observed)
         applicable = all(key in facts for key in required)
         if applicable and profile["renderer"] == "vulkan-android":
-            renderer = facts["renderer"]
-            applicable = 0 < renderer["presentAccepted"] <= renderer["attempts"]
+            applicable = accepted_android_presentation(facts["lifecycle"], facts["renderer"])
         ready = applicable if timeline is None else time.monotonic() >= end
         if facts["crashObserved"] or ready:
             break

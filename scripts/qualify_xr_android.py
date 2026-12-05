@@ -12,8 +12,9 @@ import zlib
 
 from project import (
     DEPLOY_OBSERVATION_MAX_SECONDS, DEPLOY_REPORT_BYTES, DEPLOY_TRANSITION_BYTES, DEPLOY_TRANSITION_LIMIT,
-    FRAME_FIELDS, OPENXR_DEVELOPMENT_PROFILES, OPENXR_LOADER_NAME, PLATFORM_STATE_LINES, PROVENANCE_ASSET,
-    STATE_FIELDS, STATE_FLAGS, android_profile, archive_limits, canonical_json, platform_state,
+    FRAME_FIELDS, FRAME_PRESENTATION_FIELDS, OPENXR_DEVELOPMENT_PROFILES, OPENXR_LOADER_NAME, PLATFORM_STATE_LINES,
+    PROVENANCE_ASSET, STATE_FIELDS, STATE_FLAGS, accepted_android_presentation, android_profile, archive_limits, canonical_json,
+    platform_state,
 )
 from qualify_xr_device import (
     ANDROID_DEPLOYMENT_FIELDS, ANDROID_RECEIPT_FIELDS, MAX_ARTIFACT_BYTES, MAX_RECORD_BYTES, decode_record, fields, in_set, is_digest,
@@ -163,13 +164,15 @@ def check_host_deployment_observations(value: object) -> None:
     require(all(lifecycle[name] == 1 for name in STATE_FLAGS)
             and all(lifecycle[name] > 0 for name in ("activity", "process", "window", "presentation", "width", "height")),
             "Android host deployment did not observe active native presentation")
-    renderer = fields(observed["renderer"], {*FRAME_FIELDS, "stage", "outcome"}, "Android host deployment renderer")
-    require(all(is_uint64(renderer[name]) for name in FRAME_FIELDS)
+    renderer = receipt_fields(observed["renderer"], {*FRAME_FIELDS, "stage", "outcome"}, set(FRAME_PRESENTATION_FIELDS),
+                              "Android host deployment renderer")
+    numeric = renderer.keys() - {"stage", "outcome"}
+    require(all(is_uint64(renderer[name]) for name in numeric)
             and in_set(renderer["stage"], {"begin", "execute", "present"})
             and in_set(renderer["outcome"], {"accepted", "backpressure", "failed"}),
             "Invalid Android host deployment frame observation")
-    require(observed["crashObserved"] is False and 0 < renderer["presentAccepted"] <= renderer["attempts"],
-            "Android host deployment requires a crash-free accepted frame")
+    require(observed["crashObserved"] is False and accepted_android_presentation(lifecycle, renderer),
+            "Android host deployment requires a crash-free accepted frame for the live presentation")
     for category in PLATFORM_STATE_LINES:
         if category in observed:
             check_host_platform_observation(category, observed[category])

@@ -273,6 +273,10 @@ diagnostic bundle. The release checker requires the same build, ABI, API level
 and source revision, a matching physical ADB connection, and an active native
 presentation with at least one accepted frame and no crash. Pin both the APK
 and Android build digests when collecting this report.
+Current Vulkan diagnostics identify the presentation generation and its own
+accepted-frame count. After a surface replacement, the deployment and release
+checks require an accepted frame from the replacement generation. Older
+receipts with only cumulative counts remain readable.
 Optional pressure readings and observation windows must retain the deployer's
 typed fields and transition order. The release checker rejects incomplete
 windows, duplicate transition identities, and unrecognized fields.

@@ -233,6 +233,19 @@ class AndroidDeployTests(unittest.TestCase):
         self.assertEqual((status, report["status"], commands.count(LOGCAT)), (0, "complete", 3))
         self.assertEqual(report["observed"]["renderer"]["presentAccepted"], 1)
 
+    def test_vulkan_waits_for_a_present_on_the_replacement_surface(self):
+        replacement = LIFECYCLE.replace("window=5 presentation=8", "window=6 presentation=9")
+        previous_frame = FRAME + " presentation=8 presentationAccepted=1"
+        pending = FRAME.replace("outcome=accepted", "outcome=backpressure") + " presentation=9 presentationAccepted=0"
+        accepted = FRAME.replace("attempts=2 presentAccepted=1", "attempts=3 presentAccepted=2")
+        accepted += " presentation=9 presentationAccepted=1"
+        status, report, commands = self.execute(
+            {LOGCAT: [log_line(replacement) + log_line(previous_frame), log_line(pending), log_line(accepted)]},
+            profile_name=VULKAN_PROFILE)
+        self.assertEqual((status, report["status"], commands.count(LOGCAT)), (0, "complete", 4))
+        self.assertEqual(report["observed"]["renderer"]["presentation"], 9)
+        self.assertEqual(report["observed"]["renderer"]["presentationAccepted"], 1)
+
     def test_vulkan_without_an_accepted_frame_reports_partial_and_retires(self):
         for attempts, accepted in ((2, 0), (1, 2)):
             with self.subTest(attempts=attempts, accepted=accepted):

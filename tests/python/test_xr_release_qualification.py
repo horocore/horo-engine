@@ -1100,6 +1100,7 @@ def test_standalone_android_host_requires_a_deployment_receipt(release):
     (("observed", "lifecycle", "hasPresentation"), 0, "did not observe active native presentation"),
     (("observed", "lifecycle", "presentAccepted"), 3, "Invalid Android host deployment lifecycle observation"),
     (("observed", "renderer", "presentAccepted"), 0, "requires a crash-free accepted frame"),
+    (("observed", "renderer", "presentation"), 8, "requires a crash-free accepted frame for the live presentation"),
     (("observed", "crashObserved"), True, "requires a crash-free accepted frame"),
     (("observed", "observationWindow"), {"durationSeconds": 2, "complete": True, "truncated": True, "transitions": []},
      "deployment observation is incomplete"),
@@ -1160,6 +1161,21 @@ def test_android_host_scenario_requires_a_separate_observation(release, role):
     result = run_matrix(release)
     assert result.returncode == 1
     assert "Android host scenario observations cannot reuse the host receipt, deployment or diagnostic package" in result.stderr
+
+
+@pytest.mark.parametrize(("generation", "accepted", "passes"), [(8, 1, True), (7, 1, False), (8, 0, False), (8, 2, False)])
+def test_standalone_android_requires_accepted_frame_on_current_presentation(release, generation, accepted, passes):
+    matrix, evidence = release
+    row = matrix["tuples"][0]
+    host = json.loads((evidence / row["androidHostQualificationSha256"]).read_bytes())
+    report = json.loads((evidence / host["deploymentSha256"]).read_bytes())
+    report["observed"]["renderer"].update(presentation=generation, presentationAccepted=accepted)
+    host["deploymentSha256"] = store(evidence, json.dumps(report).encode())
+    row["androidHostQualificationSha256"] = store(evidence, json.dumps(host).encode())
+    result = run_matrix(release)
+    assert result.returncode == (0 if passes else 1), result.stderr
+    if not passes:
+        assert "requires a crash-free accepted frame for the live presentation" in result.stderr
 
 
 def test_standalone_android_host_deployment_requires_exact_receipt_bytes(release):
