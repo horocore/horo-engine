@@ -386,13 +386,8 @@ namespace Horo::Editor {
         auto source = session.CapturePlanningSource();
         if (!source || source->project != project)
             return std::nullopt;
-        const std::weak_ptr<const EditorInspectionCommandEndpoint> emptyScene;
-        const bool hasSceneOwner = source->scene.owner_before(emptyScene) || emptyScene.owner_before(source->scene);
-        auto isCurrent = [sessionCurrent = std::move(source->isCurrent), scene = source->scene, hasSceneOwner] {
-            return sessionCurrent() && (!hasSceneOwner || !scene.expired());
-        };
         auto catalog = Agent::McpPlanCatalog::CaptureSession(std::move(source->tools), source->grants, approvedTools, approvalLifetime,
-                                                             std::move(isCurrent));
+                                                             std::move(source->isCurrent));
         if (!catalog || !context.IsCurrent())
             return std::nullopt;
         return ImmersiveMcpCatalog{context, std::move(catalog), std::move(source->project), std::move(source->scene)};

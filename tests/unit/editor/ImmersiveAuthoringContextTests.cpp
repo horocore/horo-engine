@@ -480,8 +480,13 @@ namespace Horo::Editor {
             };
             auto transfer = Transfer::None;
             bool retireSceneOwner{};
+            bool retainEndpoint{};
             SECTION("retiring the workspace scene endpoint withdraws plans before the session closes") {
                 retireSceneOwner = true;
+            }
+            SECTION("revoking the workspace scene binding withdraws plans while an endpoint borrow survives") {
+                retireSceneOwner = true;
+                retainEndpoint = true;
             }
             SECTION("a retained Simulate proposal needs a new Edit admission") {
                 transfer = Transfer::Explicit;
@@ -508,6 +513,7 @@ namespace Horo::Editor {
             std::function<bool()> viewportAuthority;
             bool targetsAvailable = true;
             std::optional<ImmersiveContextIdentity> publishDuringInspection;
+            CancellationSource bindingLifetime;
             auto endpoint = std::make_shared<const EditorInspectionCommandEndpoint>(
                 EditorInspectionCommandEndpoint{.project = std::string{projectIdentity},
                                                 .authorizationRevision = 3,
@@ -539,7 +545,9 @@ namespace Horo::Editor {
                 if (publishDuringInspection)
                     CHECK(owner.Publish(*publishDuringInspection, {}));
                 return targetsAvailable ? Result<void>::Success() : Result<void>::Failure(MakeError(Mcp::McpErrors::OwnerUnavailable));
-            }});
+            },
+                                                .retire = [&] { bindingLifetime.RequestCancellation(); },
+                                                .lifetime = bindingLifetime.Token()});
             auto opened = EditorCommandMcpSession::Create({.inspection = endpoint},
                                                           {"immersive-fixture",
                                                            std::string{projectIdentity},
@@ -750,7 +758,10 @@ namespace Horo::Editor {
             if (retireSceneOwner) {
                 auto queued = owner.CaptureMcpPlan(*context, Prompt(), *catalog);
                 REQUIRE(queued);
-                endpoint.reset();
+                if (retainEndpoint)
+                    endpoint->retire();
+                else
+                    endpoint.reset();
                 CHECK(context->IsCurrent());
                 CHECK(session.SessionKey() == identity.commandSession);
                 CHECK_FALSE(queued->IsCurrent());

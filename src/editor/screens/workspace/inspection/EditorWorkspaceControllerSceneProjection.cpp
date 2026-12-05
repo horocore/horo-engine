@@ -975,6 +975,7 @@ namespace Horo::Editor {
                 [source]() noexcept {
             source.RequestCancellation();
         },
+            .lifetime = lifetime,
         });
         RetireSceneInspectionBinding();
         m_inspectionCommandEndpoint = std::move(endpoint);
