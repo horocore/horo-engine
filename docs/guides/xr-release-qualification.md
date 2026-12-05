@@ -244,8 +244,10 @@ It uses the deployer's Android package profile to check the observed ABI and
 any API level reported by the receipt. The package's application, renderer and
 ABI inventory also have to match that profile when reported.
 The checker compares the receipt's provenance, diagnostic host and OpenXR
-loader digests with the corresponding entries in the pinned APK. The deployer
-verifies the APK signature before installation.
+loader digests with the corresponding entries in the pinned APK. The embedded
+provenance must also declare the same source revision, package profile, ABI
+inventory and selected ABI image digests. The deployer verifies the APK
+signature before installation.
 When deployment uses `--expect-runtime-version`, the checker verifies both the
 selected version and the observed version against the physical run's tuple.
 When the cold OpenXR instance can enumerate the primary stereo recommendations,
@@ -287,6 +289,22 @@ The command reports missing, stale and failed reviews and tuple results with
 their owners. Passing the command verifies the matrix and referenced bytes.
 The release qualification owner reviews the captured observations, grants
 approval, and records known limitations before publishing a support claim.
+
+## Meta Quest 3 reference route
+
+For [XRA-007.11](https://github.com/horocore/horo-engine/issues/2270), plan a
+Reference standalone row with the exact Quest 3 Android build, ABI, renderer,
+and OpenXR runtime. Qualify that Android host configuration before the
+physical XR run. Use the Quest diagnostic package for the cold-discovery
+receipt, then run the shared smoke checks on the separate product package.
+Record the active Touch Plus profile and controller behavior, session timing,
+refresh and view extents. Check hand tracking and passthrough when the runtime
+advertises them and the product grants access. [Meta device comparison](https://developers.meta.com/vr/essentials/compare-devices/)
+
+Keep any cable Link and Air Link qualification in separate Tethered and
+WirelessStreaming rows. USB or TCP/IP in the ADB receipt identifies the
+diagnostic transport for the standalone run. The standalone and PCVR rows
+remain `NotRun` until their own packages and physical observations qualify.
 
 ## SteamVR PCVR qualification routes
 

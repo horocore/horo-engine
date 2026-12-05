@@ -755,24 +755,36 @@ def test_display_capture_cannot_be_reused_for_a_different_connection(release):
     assert "Standalone (xr-platform): Display capture is from a different product tuple" in result.stderr
 
 
-def android_receipt(row, evidence, *, profile="qualification-openxr-quest-development", abi="arm64-v8a"):
+def android_receipt(row, evidence, *, profile="qualification-openxr-quest-development", abi="arm64-v8a",
+                    edit_provenance=None):
+    _, package_profile = qualify_xr_android.android_profile(profile)
+    host_name = f"lib{package_profile['nativeLibrary']}.so"
+    host = b"synthetic diagnostic host"
+    loader = b"synthetic loader"
+    host_digest = hashlib.sha256(host).hexdigest()
+    loader_digest = hashlib.sha256(loader).hexdigest()
+    provenance = {"schema": 1, "sourceRevision": REVISION, "profile": package_profile,
+                  "abis": {abi: [{"name": host_name, "sha256": host_digest},
+                                 {"name": "libopenxr_loader.so", "sha256": loader_digest}]}}
+    if edit_provenance is not None:
+        edit_provenance(provenance)
+    provenance_bytes = json.dumps(provenance).encode()
     package = io.BytesIO()
     with zipfile.ZipFile(package, "w") as archive:
-        archive.writestr("assets/horo-package-provenance.json", b"synthetic provenance")
-        archive.writestr(f"lib/{abi}/libhoro-package-qualification.so", b"synthetic diagnostic host")
-        archive.writestr(f"lib/{abi}/libopenxr_loader.so", b"synthetic loader")
+        archive.writestr("assets/horo-package-provenance.json", provenance_bytes)
+        archive.writestr(f"lib/{abi}/{host_name}", host)
+        archive.writestr(f"lib/{abi}/libopenxr_loader.so", loader)
     expected = {"apkSha256": store(evidence, package.getvalue()),
                 "deviceBuildSha256": ANDROID_BUILD, "profile": profile, "adbConnection": "usb"}
     row["androidPreflight"] = expected
     return {
         "schema": 1, "status": "diagnostic_complete", "stage": "diagnostics",
         "artifact": {"apkSha256": expected["apkSha256"], "sourceRevision": REVISION, "profile": profile,
-                     "applicationId": qualify_xr_android.android_profile(profile)[1]["applicationId"],
+                     "applicationId": package_profile["applicationId"],
                      "declaredRenderer": "none", "abis": [abi],
-                     "provenanceSha256": hashlib.sha256(b"synthetic provenance").hexdigest(),
+                     "provenanceSha256": hashlib.sha256(provenance_bytes).hexdigest(),
                      "openxr": {"schema": 1, "runtime": "openxr", "loaderSource": "bundled", "activityRoute": "cold-discovery"},
-                     "openxrImages": {"abi": abi, "diagnosticHostSha256": hashlib.sha256(b"synthetic diagnostic host").hexdigest(),
-                                      "loaderSha256": hashlib.sha256(b"synthetic loader").hexdigest()}},
+                     "openxrImages": {"abi": abi, "diagnosticHostSha256": host_digest, "loaderSha256": loader_digest}},
         "qualification": {"host": {"requested": "linux-x64", "observed": "linux-x64"},
                           "connection": {"requested": "usb", "observed": "usb"}, "profile": profile,
                           "runtime": {"requested": "openxr", "selection": "system-default", "status": "cold_system_discovered"},
@@ -1087,6 +1099,30 @@ def test_android_apk_is_rechecked_after_member_inspection(release, monkeypatch):
     monkeypatch.setattr(qualify_xr_android, "check_android_apk_members", inspect_then_append)
     with pytest.raises(ValueError, match="Android diagnostic APK changed during verification"):
         qualify_xr_android.check_android_preflight(raw, expected, REVISION, "1.2.3", apk=apk)
+
+
+@pytest.mark.parametrize(("field", "error"), [
+    ("sourceRevision", "different source revision"),
+    ("profile", "different diagnostic profile"),
+    ("abis", "different packaged ABI inventory"),
+    ("loader", "different loader digest"),
+])
+def test_android_apk_provenance_must_match_the_receipt(release, field, error):
+    matrix, evidence = release
+    row = matrix["tuples"][0]
+    capture_android_smoke(row, evidence)
+
+    def edit(provenance):
+        if field == "loader":
+            provenance["abis"]["arm64-v8a"][1]["sha256"] = "9" * 64
+        else:
+            provenance[field] = {"sourceRevision": "9" * 40, "profile": {}, "abis": {}}[field]
+
+    receipt = android_receipt(row, evidence, edit_provenance=edit)
+    row["androidPreflight"]["receiptSha256"] = store(evidence, json.dumps(receipt).encode())
+    result = run_matrix(release)
+    assert result.returncode == 1
+    assert f"Android APK provenance uses a {error}" in result.stderr
 
 
 def test_android_discovery_is_checked_against_the_runtime_version_in_the_smoke_tuple(release):

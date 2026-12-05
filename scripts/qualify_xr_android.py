@@ -12,7 +12,8 @@ import zlib
 
 from project import OPENXR_DEVELOPMENT_PROFILES, OPENXR_LOADER_NAME, PROVENANCE_ASSET, android_profile, archive_limits
 from qualify_xr_device import (
-    ANDROID_RECEIPT_FIELDS, MAX_ARTIFACT_BYTES, decode_record, fields, in_set, is_digest, is_standalone_android, require,
+    ANDROID_RECEIPT_FIELDS, MAX_ARTIFACT_BYTES, MAX_RECORD_BYTES, decode_record, fields, in_set, is_digest,
+    is_standalone_android, require,
 )
 
 
@@ -131,21 +132,51 @@ def check_recommended_stereo_extents(value: object) -> None:
                 "Invalid Android stereo view extent")
 
 
+def check_android_apk_provenance(data: bytes, profile: dict, artifact: dict, abi: str) -> None:
+    """Bind the embedded package declaration to the deployment receipt and its verified native images."""
+    require(hashlib.sha256(data).hexdigest() == artifact["provenanceSha256"],
+            "Android preflight provenance digest does not match the APK")
+    try:
+        provenance = decode_record(data)
+    except (ValueError, RecursionError):
+        raise ValueError("Invalid Android APK provenance") from None
+    require(isinstance(provenance, dict) and is_json_integer(provenance.get("schema")) and provenance["schema"] == 1,
+            "Invalid Android APK provenance schema")
+    require(provenance.get("sourceRevision") == artifact["sourceRevision"],
+            "Android APK provenance uses a different source revision")
+    require(provenance.get("profile") == profile, "Android APK provenance uses a different diagnostic profile")
+    abis = provenance.get("abis")
+    require(isinstance(abis, dict) and abis.keys() == set(artifact["abis"]),
+            "Android APK provenance uses a different packaged ABI inventory")
+    libraries = abis[abi]
+    require(isinstance(libraries, list) and 1 <= len(libraries) <= 256, "Invalid Android APK native library inventory")
+    images = artifact["openxrImages"]
+    for label, name, digest in diagnostic_members(profile, images):
+        matches = [record for record in libraries if isinstance(record, dict) and record.get("name") == name]
+        require(len(matches) == 1 and matches[0].get("sha256") == digest,
+                f"Android APK provenance uses a different {label} digest")
+
+
+def diagnostic_members(profile: dict, images: dict) -> tuple[tuple[str, str, str], ...]:
+    """Return the local ABI member names and digests measured by the deployer."""
+    return (("diagnostic host", f"lib{profile['nativeLibrary']}.so", images["diagnosticHostSha256"]),
+            ("loader", OPENXR_LOADER_NAME, images["loaderSha256"]))
+
+
 def check_android_apk_members(apk: BinaryIO, profile: dict, artifact: dict, abi: str) -> None:
     """Match receipt digests to the named members of the already opened APK."""
     images = artifact["openxrImages"]
-    members = (
-        ("provenance", PROVENANCE_ASSET, artifact["provenanceSha256"]),
-        ("diagnostic host", f"lib/{abi}/lib{profile['nativeLibrary']}.so", images["diagnosticHostSha256"]),
-        ("loader", f"lib/{abi}/{OPENXR_LOADER_NAME}", images["loaderSha256"]),
-    )
     try:
         with zipfile.ZipFile(apk) as archive:
             archive_limits(archive)
-            for label, name, digest in members:
-                with archive.open(name) as member:
+            with archive.open(PROVENANCE_ASSET) as member:
+                data = member.read(MAX_RECORD_BYTES + 1)
+            require(len(data) <= MAX_RECORD_BYTES, "Android APK provenance exceeds the size limit")
+            for label, name, digest in diagnostic_members(profile, images):
+                with archive.open(f"lib/{abi}/{name}") as member:
                     actual = hashlib.file_digest(member, "sha256").hexdigest()
                 require(actual == digest, f"Android preflight {label} digest does not match the APK")
+            check_android_apk_provenance(data, profile, artifact, abi)
     except (EOFError, KeyError, RuntimeError, zipfile.BadZipFile, zlib.error):
         raise ValueError("Android diagnostic APK members could not be read") from None
 
