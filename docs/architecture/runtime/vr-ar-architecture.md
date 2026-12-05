@@ -1371,6 +1371,10 @@ recovery and produces no completed wait or begin observation.
 Only `XR_SUCCESS` from `xrEndFrame` records frame acceptance. An unexpected
 result keeps the native completion obligation for quiescent recovery and
 produces no accepted projection, coverage or cadence observation.
+Swapchain acquire, wait, and release accept only their documented outcomes.
+An undocumented non-error result closes image admission. The owner retires
+renderer references before destroying the swapchain, without issuing a release
+receipt or retrying an uncertain native image operation.
 
 The editor's XR Setup command reads the selected application's discovery and graphics
 evidence through the same typed port available to non-graphical consumers. A session
