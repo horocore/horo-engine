@@ -403,6 +403,7 @@ namespace Horo::Editor {
             std::optional<EditorXrInputPlayerSelection> xrInputPlayer;
             bool xrInputPlayerValid{true};
             bool xrSimulator{};
+            bool xrEdit{};
             bool localAgent{};
             EditorModelProviderOptions aiProviders;
             bool aiOperationLimitsValid{true};
@@ -871,6 +872,8 @@ namespace Horo::Editor {
             pending = FrameRateLimit;
         else if (argument == "--exit-after-frames")
             pending = ExitAfterFrames;
+        else if (argument == "--xr-edit")
+            opts.xrEdit = true;
         else if (argument == "--xr-tracking-root")
             pending = XrTrackingRoot;
         else if (argument.starts_with("--xr-tracking-root=")) {
@@ -1180,6 +1183,10 @@ namespace Horo::Editor {
 
         [[nodiscard]] int RelaunchEditorForProject(const char *executable, const EditorRendererRestartRequest &request,
                                                    const EditorGuiOptions &options) {
+            if (options.xrEdit) {
+                std::fprintf(stderr, "Restart with the explicitly authorized native XR host and --xr-edit to preserve XR Edit.\n");
+                return 1;
+            }
             if (options.playWorld) {
                 const auto error = MakeError(WorldStreaming::WorldArtifactErrors::Unsupported,
                                              "Restart with the same explicitly authorized project and committed World selection to "
@@ -4827,12 +4834,24 @@ namespace Horo::Editor {
                                                                        std::move(credentials));
                 }
                 EditorLocalAgentXrPointingPort pointing;
+                EditorImmersiveEditPlanningPort editPlanning;
 #if defined(HORO_HAS_OPENXR_VULKAN_HOST)
                 if (agentPointing)
                     pointing = agentPointing->Access();
+                if (p.options.xrEdit && xrComposition.xrPlay) {
+                    editPlanning.readSource = [xr = xrComposition.xrPlay.get()]() -> std::optional<EditorImmersiveEditSource> {
+                        const auto source = xr->ReadEditorPreview();
+                        if (!source)
+                            return std::nullopt;
+                        return EditorImmersiveEditSource{source->session, source->world.id, source->capabilities, source->cancellation};
+                    };
+                    editPlanning.planningSession = [&workspaceCommands] {
+                        return workspaceCommands.ActivePlanningSession();
+                    };
+                }
 #endif
                 localAgent = MakeEditorLocalAgentPanel(p.background.jobs, durableFiles, std::move(profiles), &externalProcesses, listening,
-                                                       p.options.aiProviders, std::move(pointing));
+                                                       p.options.aiProviders, std::move(pointing), std::move(editPlanning));
             }
             localAgent.RegisterWith(workspacePanelRegistry);
             EditorExtensionSources extensionSources{p.background.jobs};
@@ -4862,6 +4881,7 @@ namespace Horo::Editor {
                           streamingPolicy.ErrorValue().message.c_str());
                 return std::nullopt;
             }
+            const EditorXrPreviewSelected xrPreviewSelected;
             GuiScreenHost
                 screenHost{guiContext,
                            GuiScreenHostComposition{.modalHost = p.modalHost,
@@ -4939,6 +4959,8 @@ namespace Horo::Editor {
 #endif
 #endif
             RegisterEditorSimulator(screenHost, p.presentation.composition);
+            if (p.options.xrEdit)
+                screenHost.Services().RegisterConst(xrPreviewSelected);
             screenHost.Services().Register<IEditorViewportRenderer>(p.presentation.viewportRenderer);
             screenHost.Services().Register<IEditorGuiRenderer>(p.presentation.guiRenderer);
             screenHost.Services().Register<EditorViewportSceneState>(viewportSceneState);
@@ -5334,6 +5356,15 @@ namespace Horo::Editor {
         }
         if (options.xrSimulator && nativeSelected) {
             LOG_CRITICAL("editor.xr", "Select Simulator without native XR host services or --xr-host-* arguments.");
+            return false;
+        }
+#if defined(HORO_HAS_OPENXR_VULKAN_HOST)
+        const bool supportsXrEdit = nativeSelected;
+#else
+        constexpr bool supportsXrEdit = false;
+#endif
+        if (options.xrEdit && !supportsXrEdit) {
+            LOG_CRITICAL("editor.xr", "XR Edit requires an explicitly selected native OpenXR Vulkan host.");
             return false;
         }
         return true;

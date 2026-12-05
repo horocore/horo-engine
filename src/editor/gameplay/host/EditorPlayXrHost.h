@@ -408,6 +408,9 @@ namespace Horo::Editor {
         float farPlane{1000.0F};
     };
 
+    /** @brief Explicit launch selection for native XR presentation of the authored preview. */
+    struct EditorXrPreviewSelected final {};
+
     /** @brief Borrowed selected host; it cannot create contexts/actions/players or commit Input.
      * @details All calls are serialized on the workspace/router owner lane. The application keeps this
      * adapter and its verified native parents alive until after screen destruction and native drain.
@@ -443,6 +446,21 @@ namespace Horo::Editor {
          * @return Original source/mapping/transform failure; no camera, native call or Input publication occurs.
          */
         [[nodiscard]] virtual Result<void> UpdateScene(const Runtime::RuntimeSceneView &scene) = 0;
+
+        /** @brief Reconciles the exact committed authoring preview, or withdraws it when the Scene is absent.
+         * @param scene Borrowed current authored occurrence, or null to withdraw it.
+         * @return Preparation outcome. Implementations without a native preview leave the host idle.
+         */
+        [[nodiscard]] virtual Result<void> ReconcileEditorPreview(const Runtime::RuntimeSceneView *) {
+            return Result<void>::Success();
+        }
+
+        /** @brief Withdraws authoring presentation before the workspace can start Play.
+         * @return True when the preview holds no native or renderer debt, false while retirement progresses.
+         */
+        [[nodiscard]] virtual Result<bool> RetireEditorPreview() {
+            return Result<bool>::Success(true);
+        }
         /** @brief Observes the actual existing Play state without inventing another Play lifecycle.
          * @param state Exact canonical controller projection, including Paused/Stopping/Failed.
          * @return Original native/admission outcome; failure closes this adapter's Input producer before returning.

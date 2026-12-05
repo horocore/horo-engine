@@ -38,6 +38,9 @@
 #include "editor/screens/workspace/commands/EditorInspectionCommandEndpoint.h"
 #include "editor/screens/workspace/gameplay/GameplayBehaviorRequestValidation.h"
 
+#include "EditorPlayXrHost.h"
+#include "Horo/Runtime/Scene/SceneActivationParticipant.h"
+
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -1365,6 +1368,110 @@ namespace {
         CHECK_FALSE(viewport.current());
         CHECK(endpoint->startImage(*source, region, allowed).HasError());
         CHECK(viewport.requests == 1);
+    }
+
+    TEST_CASE("Workspace defers Play until the authored XR preview retires", "[unit][editor][play][xr]") {
+        class XrPreviewHost final : public IEditorPlayXrHost {
+        public:
+            Result<void> AttachInput(const Input::InputActionCollection &, const EditorXrSceneSourcePort &) override {
+                return Result<void>::Success();
+            }
+
+            Result<void> UpdateScene(const Runtime::RuntimeSceneView &) override {
+                return Result<void>::Success();
+            }
+
+            Result<void> ReconcileEditorPreview(const Runtime::RuntimeSceneView *scene) override {
+                preview = scene ? scene->RuntimeId() : Runtime::SceneRuntimeId{};
+                return Result<void>::Success();
+            }
+
+            Result<bool> RetireEditorPreview() override {
+                ++retirementCalls;
+                preview = {};
+                return Result<bool>::Success(retirementComplete);
+            }
+
+            Result<void> SetPlayState(EditorPlayState) override {
+                return Result<void>::Success();
+            }
+
+            Result<void> DetachInput() override {
+                return Result<void>::Success();
+            }
+
+            std::unique_ptr<Runtime::SceneActivationParticipant> MakeSceneParticipant(EditorMountedXrGeometryCapture) override {
+                return {};
+            }
+
+            void RevokeInput() noexcept override {}
+
+            Runtime::SceneRuntimeId preview;
+            std::uint32_t retirementCalls{};
+            bool retirementComplete{};
+        } xr;
+
+        Tests::OwnedTestDirectory project{"workspace-xr-preview-retirement"};
+        PrepareEmptyDefaultScene(project.Path(), project.Path() / "assets/scenes/main.horo");
+        Tests::WriteReplicationProject(project.Path());
+        const auto metadataPath = project.Path() / ".horo/project.json";
+        {
+            std::ifstream input{metadataPath, std::ios::binary};
+            auto metadata = nlohmann::json::parse(input);
+            input.close();
+            metadata.at("settings")["defaultScene"] = "assets/scenes/main.horo";
+            std::ofstream output{metadataPath, std::ios::binary | std::ios::trunc};
+            output << metadata.dump();
+            REQUIRE(output.good());
+        }
+        Runtime::RuntimeSceneService scenes;
+        CancellationSource process;
+        REQUIRE(scenes.Startup(process.Token()).HasValue());
+        std::uint32_t factoryCalls{};
+        EditorWorkspaceDependencies dependencies;
+        dependencies.gameplay.sceneFactory = [&](Runtime::SceneRuntimeId, const Runtime::RuntimeSceneDefinition &) {
+            ++factoryCalls;
+            return Result<std::unique_ptr<EditorPlaySceneHost>>::Failure(
+                MakeError(Gameplay::GameplayErrors::GameplayReloadRestartRequired));
+        };
+        EditorWorkspaceController workspace{project.Path(), scenes, {}, dependencies};
+        const Runtime::FrameContext frame{1, {}, 0.0, 0, {}, false, process.Token()};
+        REQUIRE(scenes.OnPhase(Runtime::RuntimePhase::CommitDeferredLifecycleChanges, frame).HasValue());
+        workspace.SynchronizeRuntimeScenePreview();
+        workspace.SelectXrPlayHost(&xr);
+        workspace.ReconcileEditorXrPreview();
+        REQUIRE(xr.preview.IsValid());
+        const auto initial = workspace.CaptureAgentSceneSelection(AgentSceneSelectionPurpose::ImmersiveEdit);
+        REQUIRE(initial);
+
+        workspace.ProcessCommand(SceneCommand(EditorWorkspaceViewCommand::StartPlay));
+        CHECK(xr.retirementCalls == 1);
+        CHECK_FALSE(xr.preview.IsValid());
+        CHECK(initial->lifetime.IsCancellationRequested());
+        CHECK(workspace.ViewModel().playState == EditorPlayState::Starting);
+        CHECK_FALSE(workspace.CaptureAgentSceneSelection(AgentSceneSelectionPurpose::ImmersiveEdit));
+        workspace.ReconcileEditorXrPreview();
+        CHECK_FALSE(xr.preview.IsValid());
+        workspace.UpdatePlayPresentation(0.0F);
+        CHECK(xr.retirementCalls == 2);
+        CHECK(factoryCalls == 0);
+
+        SECTION("Play opens after retirement settles") {
+            xr.retirementComplete = true;
+            workspace.UpdatePlayPresentation(0.0F);
+            INFO(workspace.ViewModel().playError);
+            CHECK(xr.retirementCalls == 3);
+            CHECK(factoryCalls == 1);
+            CHECK(workspace.ViewModel().playState == EditorPlayState::Failed);
+        }
+        SECTION("Stop cancels the queued Play request") {
+            workspace.ProcessCommand(SceneCommand(EditorWorkspaceViewCommand::StopPlay));
+            xr.retirementComplete = true;
+            workspace.UpdatePlayPresentation(0.0F);
+            CHECK(xr.retirementCalls == 2);
+            CHECK(factoryCalls == 0);
+            CHECK(workspace.ViewModel().playState == EditorPlayState::Idle);
+        }
     }
 
     TEST_CASE("An attempted Play transition requires fresh viewport image approval", "[unit][editor][debug-capture]") {

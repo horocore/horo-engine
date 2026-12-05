@@ -818,6 +818,8 @@ namespace Horo::Editor {
         [[nodiscard]] Result<void> SynchronizeRuntimeScenePreview(std::optional<EditorViewportCrossFadeCapacity> capacity);
         /** @brief Advances gameplay presentation callbacks without changing authoring state. */
         void UpdatePlayPresentation(float elapsedSeconds);
+        /** @brief Reconciles the selected XR owner with the exact presented authored Scene. */
+        void ReconcileEditorXrPreview();
 
         /** @brief Forwards the active Play session's authenticated structural cutoff. */
         void UpdatePlaySceneCutoff(const Runtime::FrameContext &context);
@@ -1216,6 +1218,8 @@ namespace Horo::Editor {
         const std::unique_ptr<EditorWorkspaceViewportPublication> m_viewportPublication;
         EditorViewportModel &m_viewport; /**< Borrowed from m_viewportPublication for this workspace. */
         IEditorPlayXrHost *m_selectedXrPlayHost{};
+        bool m_waitingForXrPreviewRetirement{};
+        std::optional<Error> m_xrPreviewHandoffError;
         bool m_mountedWorldPlaySelected{};
 
         struct CameraPreviewState;
@@ -1608,6 +1612,8 @@ namespace Horo::Editor {
         [[nodiscard]] Result<Runtime::RuntimeSceneDefinition> BuildRuntimeSceneProjection(const SceneDocumentSnapshot &snapshot);
         void StartPlaySession();
         void BeginPlaySession();
+        /** @brief Withdraws immersive Edit and reports when Play may take exclusive ownership. */
+        [[nodiscard]] bool WaitForXrPreviewRetirement();
         /** @brief Captures the complete current native save inventory cold; errors disable save without silently dropping owners. */
         void BindPlaySaveSources();
         void StartGameplayBuild(bool playWhenReady);

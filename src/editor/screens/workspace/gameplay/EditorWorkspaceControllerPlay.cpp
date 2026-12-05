@@ -58,6 +58,10 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::SelectXrPlayHost */
     void EditorWorkspaceController::SelectXrPlayHost(IEditorPlayXrHost *host) noexcept {
+        if (m_selectedXrPlayHost != host) {
+            m_waitingForXrPreviewRetirement = false;
+            m_xrPreviewHandoffError.reset();
+        }
         m_selectedXrPlayHost = host;
         m_viewModel->playViewSource = host ? EditorPlayViewSource::SelectedXr : EditorPlayViewSource::AuthoredCamera;
     }
@@ -174,6 +178,9 @@ namespace Horo::Editor {
     }
 
     void EditorWorkspaceController::StartPlaySession() {
+        if (m_waitingForXrPreviewRetirement)
+            return;
+        m_xrPreviewHandoffError.reset();
         InvalidateAgentSceneSelection();
         LOG_INFO("editor.play_session", "StartPlaySession initiated for project '%s'.", m_viewModel->projectRoot.c_str());
         if (m_nativeGameplayReloadQuarantined) {
@@ -191,7 +198,27 @@ namespace Horo::Editor {
         BeginPlaySession();
     }
 
+    /** @copydoc EditorWorkspaceController::WaitForXrPreviewRetirement */
+    bool EditorWorkspaceController::WaitForXrPreviewRetirement() {
+        if (!m_selectedXrPlayHost)
+            return true;
+        auto retired = m_selectedXrPlayHost->RetireEditorPreview();
+        if (retired.HasValue() && retired.Value()) {
+            m_waitingForXrPreviewRetirement = false;
+            return true;
+        }
+        m_waitingForXrPreviewRetirement = retired.HasValue();
+        if (retired.HasError()) {
+            m_xrPreviewHandoffError = std::move(retired).ErrorValue();
+            LOG_ERROR("editor.xr", "XR Edit retirement failed: %s", m_xrPreviewHandoffError->message.c_str());
+        }
+        RefreshPlayStateProjection();
+        return false;
+    }
+
     void EditorWorkspaceController::BeginPlaySession() {
+        if (!WaitForXrPreviewRetirement())
+            return;
         InvalidateAgentSceneSelection();
         StopCameraCutPreview();
         LOG_INFO("editor.play_session", "Beginning play session for '%s'...", m_viewModel->projectRoot.c_str());
@@ -246,6 +273,12 @@ namespace Horo::Editor {
     }
 
     void EditorWorkspaceController::StopPlaySession() {
+        m_xrPreviewHandoffError.reset();
+        if (m_waitingForXrPreviewRetirement) {
+            m_waitingForXrPreviewRetirement = false;
+            RefreshPlayStateProjection();
+            return;
+        }
         m_debugCapture.RetireScene();
         m_debugCaptureEntity.reset();
         m_playSession->Stop();
@@ -301,11 +334,19 @@ namespace Horo::Editor {
                 m_viewModel->playState = EditorPlayState::Failed;
                 break;
         }
+        if (m_waitingForXrPreviewRetirement)
+            m_viewModel->playState = EditorPlayState::Starting;
+        else if (m_xrPreviewHandoffError)
+            m_viewModel->playState = EditorPlayState::Failed;
         if (leftPlaying)
             InvalidateAgentSceneSelection();
         else if (m_viewModel->playState != EditorPlayState::Idle)
             InvalidateAgentViewport();
-        m_viewModel->playError = m_playSession->LastError().has_value() ? m_playSession->LastError()->message : std::string{};
+        m_viewModel->playError.clear();
+        if (m_xrPreviewHandoffError)
+            m_viewModel->playError = m_xrPreviewHandoffError->message;
+        else if (const auto &error = m_playSession->LastError())
+            m_viewModel->playError = error->message;
         RefreshPlayDecisionProblem();
         const auto scene = m_playSession->SceneView();
         const auto selected = m_selection.Current().primary;
@@ -477,6 +518,8 @@ namespace Horo::Editor {
         RefreshWorldSourceProjection();
         if (!std::isfinite(elapsedSeconds) || elapsedSeconds < 0.0F)
             return;
+        if (m_waitingForXrPreviewRetirement)
+            BeginPlaySession();
         m_playSession->PresentationUpdate(Gameplay::FrameDeltaTime{static_cast<double>(elapsedSeconds)});
         UpdateDebugCapture();
         FinishStoppedGameplayRegistry();
@@ -484,6 +527,20 @@ namespace Horo::Editor {
         RefreshPlayStateProjection();
         ReconcileAgentSceneReview();
         ExtractPlayViewportScene();
+    }
+
+    /** @copydoc EditorWorkspaceController::ReconcileEditorXrPreview */
+    void EditorWorkspaceController::ReconcileEditorXrPreview() {
+        if (!m_selectedXrPlayHost)
+            return;
+        auto scene = ReadAuthoredRuntimeScene();
+        if (m_viewModel->playState != EditorPlayState::Idle || m_playSession->State() != EditorPlaySessionState::Idle ||
+            m_gameplayTooling->playAfterBuild || m_viewModel->HasWorldDocument() || !scene || !scene->IsCurrent() ||
+            scene->DefinitionRevision() != m_activeRuntimeRevision ||
+            scene->DefinitionRevision().value != SceneState().document.State().value)
+            scene.reset();
+        if (const auto status = m_selectedXrPlayHost->ReconcileEditorPreview(scene ? &*scene : nullptr); status.HasError())
+            LOG_WARN("editor.xr", "XR Edit preview unavailable: %s", status.ErrorValue().message.c_str());
     }
 
     /** @copydoc EditorWorkspaceController::UpdatePlaySceneCutoff */

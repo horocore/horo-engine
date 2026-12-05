@@ -134,6 +134,11 @@ namespace Horo::Application::Internal {
             return Result<void>::Failure(MakeError(XRErrors::OperationInvalid));
         }
         input_.play = state;
+        if (OwnsEditorPreview()) {
+            if (state != Idle)
+                scene_->Retire(*this);
+            return Result<void>::Success();
+        }
         if (state == Paused) {
             tracking_.Revoke();
             input_.neutralPending = true;
@@ -149,6 +154,7 @@ namespace Horo::Application::Internal {
     void OpenXRPlayHost::RevokeSource() noexcept {
         HORO_INVARIANT_MSG(std::this_thread::get_id() == lane_, "XR Play revocation requires its owner lane");
         input_.admitted = false;
+        WithdrawEditorPreviewEvidence();
         CancelAuthoredLocomotion();
         tracking_.Revoke();
         RevokeSensitiveObservations();
@@ -176,7 +182,11 @@ namespace Horo::Application::Internal {
 
     /** @copydoc OpenXRPlayHost::RevokeInput */
     void OpenXRPlayHost::RevokeInput() noexcept {
-        RevokeSource();
+        if (OwnsEditorPreview())
+            scene_->Retire(*this);
+        else
+            RevokeSource();
+        failedEditorPreview_.reset();
         if (busy_) {
             pendingDetach_ = true;
             return;
@@ -207,10 +217,11 @@ namespace Horo::Application::Internal {
             return Result<void>::Success();
         }
         if (eventsBound_) {
-            const bool wantsPlay =
-                input_.admitted && (input_.play == Editor::EditorPlayState::Starting || input_.play == Editor::EditorPlayState::Playing ||
-                                    input_.play == Editor::EditorPlayState::Paused);
-            const auto observed = events_->Poll(wantsPlay);
+            using enum Editor::EditorPlayState;
+            const bool wantsSession =
+                input_.admitted &&
+                (OwnsEditorPreview() ? input_.play == Idle : input_.play == Starting || input_.play == Playing || input_.play == Paused);
+            const auto observed = events_->Poll(wantsSession);
             if (observed.HasError()) {
                 RevokeEventAdmission();
                 return Result<void>::Failure(observed.ErrorValue());
@@ -247,6 +258,7 @@ namespace Horo::Application::Internal {
         if (inputSuspended) {
             tracking_.Revoke();
             input_.neutralPending = true;
+            WithdrawEditorPreviewEvidence();
         }
         if (observed.actionsInterrupted)
             RevokeSensitiveObservations();
@@ -259,7 +271,7 @@ namespace Horo::Application::Internal {
                 return Result<bool>::Failure(stopped.ErrorValue());
             }
         }
-        if (observed.bindingsChanged) {
+        if (observed.bindingsChanged && !OwnsEditorPreview()) {
             tracking_.Revoke();
             if (const auto refreshed = composition_.session.RefreshInputProfiles(state.session); refreshed.HasError()) {
                 if (RetireIfInputProfileChanged(refreshed.ErrorValue()))
@@ -281,6 +293,7 @@ namespace Horo::Application::Internal {
             if (!scene_->retiring)
                 scene_->Retire(*this);
         }
+        RefreshEditorPreviewEvidence();
         return Result<bool>::Success(!observed.morePending);
     }
 
@@ -329,7 +342,7 @@ namespace Horo::Application::Internal {
         const auto state = sessions_->Snapshot();
         if (auto valid = ValidateXRSession(session, state.session); valid.HasError())
             return Outcome::Failure(valid.ErrorValue());
-        if (state.state == XRSessionState::Lost || !scene_ || !scene_->published || scene_->retiring)
+        if (state.state == XRSessionState::Lost || !scene_ || OwnsEditorPreview() || !scene_->published || scene_->retiring)
             return Outcome::Failure(MakeError(XRErrors::IdentityStale));
         if (eventsPending_)
             return Outcome::Failure(MakeError(XRErrors::OperationUnavailable));
@@ -978,8 +991,8 @@ namespace Horo::Application::Internal {
                 return Result<void>::Success();
             }
         }
-        if (neutral || !input_.port || !input_.admitted || eventsPending_ || input_.play != Editor::EditorPlayState::Playing ||
-            !composition_.session.HasInputProjection()) {
+        if (neutral || !input_.port || !input_.admitted || OwnsEditorPreview() || eventsPending_ ||
+            input_.play != Editor::EditorPlayState::Playing || !composition_.session.HasInputProjection()) {
             tracking_.Revoke();
             input_.router->BeginFrame(raw);
             return Result<void>::Success();
