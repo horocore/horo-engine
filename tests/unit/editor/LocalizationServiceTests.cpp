@@ -1270,6 +1270,7 @@ TEST_CASE("Local model panel copy resolves in both shipped locales", "[unit][edi
                                "history_reference_build",
                                "history_reference_revision",
                                "history_recovery_keep_incomplete",
+                               "history_recovery_retry_settlement",
                                "history_incomplete",
                                "history_streaming",
                                "context_offer",

@@ -1550,6 +1550,10 @@ so far. Later deltas never change that preview. A successful reply requires its
 own review before the panel completes the same checkpoint. A restart after an
 interruption shows the saved prompt, any approved draft, and an incomplete-response
 marker.
+If the history queue is full when a turn settles, the panel retains the exact
+response identity and terminal status for one delayed write attempt. A failed
+write remains available for manual retry in that project. Neither attempt
+retains the unapproved answer or starts another inference.
 
 Saved conversation management uses the same project worker and is bound to the
 selected conversation. The panel supports rename, archive, restore, and deletion

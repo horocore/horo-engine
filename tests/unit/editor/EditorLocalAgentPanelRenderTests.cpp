@@ -1,6 +1,7 @@
 #include "../../../apps/HoroEditor/app/EditorCloudModelProfile.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "EditorLocalAgentContext.h"
+#include "EditorLocalAgentHistory.h"
 #include "../../../apps/HoroEditor/app/EditorLocalAgentPanel.h"
 #include "../../../apps/HoroEditor/app/EditorLocalAgentPatch.h"
 #include "../../../apps/HoroEditor/app/EditorLocalAgentPatchCheckpoint.h"
@@ -29,12 +30,14 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <chrono>
 #include <cstdlib>
 #include <fstream>
 #include <functional>
+#include <future>
 #include <imgui_internal.h>
 #include <span>
 #include <stdexcept>
@@ -166,6 +169,93 @@ namespace {
             std::this_thread::sleep_for(std::chrono::milliseconds{5});
         } while (std::chrono::steady_clock::now() < deadline);
         return false;
+    }
+
+    TEST_CASE("Agent history settles the original response after write queue pressure", "[editor][agent][gui][history]") {
+        using Agent::AgentHistoryMessageState;
+        const bool manualRetry = GENERATE(false, true);
+        Horo::Tests::OwnedTestDirectory directory{"agent-history-settlement"};
+        const auto root = std::filesystem::canonical(directory.Path());
+        NativeDurableFileSystem files;
+        JobSystem jobs{{.workerCount = 1, .maxQueuedJobs = 1, .ioWorkerCount = 1}};
+        Editor::Tests::EditorGuiContextFixture gui;
+        const auto catalog = std::filesystem::path{HORO_PROJECT_SOURCE_DIR} / "assets/localization/editor/en-US.json";
+        REQUIRE(gui.localization.LoadCatalogFile(catalog));
+        REQUIRE(gui.localization.Prepare(LocaleTag{"en-US"}));
+        REQUIRE(gui.localization.ActivatePrepared());
+        ImGui::GetIO().IniFilename = nullptr;
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+        {
+            EditorLocalAgentHistory history{jobs, files};
+            history.Attach({root, "history-pressure"});
+            REQUIRE(Await([&] {
+                static_cast<void>(history.Poll());
+                return history.CanReviewRecovery();
+            }));
+            REQUIRE(history.ReviewRecoveryPrompt("A recoverable prompt"));
+            const auto draw = [&](const char *action = nullptr) {
+                constexpr auto windowName = "History settlement fixture";
+                if (action) {
+                    auto *window = ImGui::FindWindowByName(windowName);
+                    REQUIRE(window);
+                    ImGui::FocusWindow(window);
+                    ImGui::ActivateItemByID(window->GetID(action));
+                }
+                gui.imgui.BeginFrame();
+                ImGui::SetNextWindowPos({0, 0});
+                ImGui::SetNextWindowSize({460, 500});
+                ImGui::Begin(windowName);
+                ImGui::LogToBuffer();
+                static_cast<void>(history.Draw(gui.context));
+                const std::string text{ImGui::GetCurrentContext()->LogBuffer.c_str()};
+                ImGui::LogFinish();
+                ImGui::End();
+                gui.imgui.EndFrame();
+                return text;
+            };
+            static_cast<void>(draw());
+            static_cast<void>(draw("Save and send request##history_recovery_start"));
+            REQUIRE(Await([&] { return history.Poll(); }));
+
+            const auto release = std::make_shared<std::atomic_bool>();
+            const auto started = std::make_shared<std::promise<void>>();
+            auto running = started->get_future();
+            auto blocker = jobs.Submit({.resource = JobResource::Io}, [release, started](const CancellationToken &stop) {
+                started->set_value();
+                while (!stop.IsCancellationRequested() && !release->load())
+                    std::this_thread::sleep_for(std::chrono::milliseconds{1});
+            });
+            REQUIRE(blocker.HasValue());
+            REQUIRE(running.wait_for(std::chrono::seconds{5}) == std::future_status::ready);
+            auto queued = jobs.Submit({.resource = JobResource::Io}, [](const CancellationToken &) {});
+            REQUIRE(queued.HasValue());
+
+            history.FinishRecovery(AgentHistoryMessageState::Cancelled);
+            CHECK(history.HasRecovery());
+            if (manualRetry) {
+                REQUIRE(Await([&] {
+                    static_cast<void>(history.Poll());
+                    return draw().find("Retry saving turn status") != std::string::npos;
+                }));
+            }
+            release->store(true);
+            REQUIRE(queued.Value().Wait().HasValue());
+            if (manualRetry)
+                static_cast<void>(draw("Retry saving turn status##history_recovery_retry_settlement"));
+            REQUIRE(Await([&] {
+                static_cast<void>(history.Poll());
+                return !history.HasRecovery();
+            }));
+        }
+
+        const auto reopened = Agent::AgentConversationStore::Open(files, root, "history-pressure", Agent::RedactHistoryDisplayText);
+        const auto conversations = reopened.Conversations();
+        REQUIRE(conversations.size() == 1);
+        const auto &messages = conversations.front().messages;
+        REQUIRE(messages.size() == 2);
+        CHECK(messages.front().text == "A recoverable prompt");
+        CHECK(messages.back().state == AgentHistoryMessageState::Cancelled);
+        CHECK(messages.back().text.empty());
     }
 
     TEST_CASE("Cloud chat asks before looking up credentials for either approved operation", "[editor][agent][gui][cloud]") {

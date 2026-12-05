@@ -318,6 +318,7 @@
     "workspace.local_agent.history_draft_saved": {"text": "Draft saved to this conversation."},
     "workspace.local_agent.history_draft_unavailable": {"text": "No complete response lines are available for review yet."},
     "workspace.local_agent.history_recovery_keep_incomplete": {"text": "Keep incomplete"},
+    "workspace.local_agent.history_recovery_retry_settlement": {"text": "Retry saving turn status"},
     "workspace.local_agent.history_incomplete": {"text": "Incomplete response"},
     "workspace.local_agent.history_streaming": {"text": "Response pending"},
     "workspace.local_agent.context_offer": {"text": "Review active source"},

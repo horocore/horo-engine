@@ -2560,6 +2560,7 @@ namespace Horo::Editor {
             void Adopt(AgentTurnResult &result) {
                 if (result.status == AgentTurnStatus::ContextDenied) {
                     status_ = result.contextError == Security::AgentPolicyReason::StaleAuthority ? "context_stale" : "context_unavailable";
+                    history_.FinishRecovery(AgentHistoryMessageState::Incomplete);
                     return;
                 }
                 if (result.status == AgentTurnStatus::Completed && !result.messages.empty()) {

@@ -2,6 +2,7 @@
 
 #include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/EditorUiComponents.h"
+#include "Horo/Foundation/JobAdmission.h"
 
 #include <algorithm>
 #include <chrono>
@@ -101,6 +102,8 @@ namespace Horo::Editor {
             attached_.reset();
         }
         history_.Poll();
+        if (recovery_ && !pending_ && recovery_->settlementRetryAt && std::chrono::steady_clock::now() >= *recovery_->settlementRetryAt)
+            SubmitRecoverySettlement(false);
         auto completed = history_.TakeMutation();
         if (!completed || !pending_ || completed->operation != pending_->id || completed->project != Project())
             return false;
@@ -113,8 +116,6 @@ namespace Horo::Editor {
         }
         if (completed->error) {
             status_ = "history_write_error";
-            if (action == Action::FinishRecovery && recovery_ && !recovery_->answer)
-                recovery_.reset();
             return false;
         }
         if (action == Action::StartRecovery) {
@@ -153,8 +154,8 @@ namespace Horo::Editor {
             return;
         if (saved)
             recovery_->checkpointTime = checkpointTime;
-        if (const auto settlement = std::exchange(recovery_->pendingSettlement, std::nullopt))
-            FinishRecovery(*settlement);
+        if (recovery_->pendingSettlement)
+            SubmitRecoverySettlement(true);
     }
 
     /** @copydoc EditorLocalAgentHistory::Project */
@@ -215,7 +216,7 @@ namespace Horo::Editor {
 
     /** @copydoc EditorLocalAgentHistory::ReviewLiveDraft */
     void EditorLocalAgentHistory::ReviewLiveDraft(const AgentHistoryLiveDraft &draft) {
-        if (!recovery_ || pending_ || recovery_->answer)
+        if (!recovery_ || pending_ || recovery_->answer || recovery_->pendingSettlement)
             return;
         auto preview = draft.Review(recovery_->binding);
         if (preview.HasValue()) {
@@ -228,7 +229,7 @@ namespace Horo::Editor {
 
     /** @copydoc EditorLocalAgentHistory::ReviewRecoveryAnswer */
     void EditorLocalAgentHistory::ReviewRecoveryAnswer(std::string_view answer, const AgentHistoryUsage usage) {
-        if (!recovery_)
+        if (!recovery_ || recovery_->pendingSettlement)
             return;
         recovery_->draft.reset();
         auto prepared = AgentHistoryAnswerReview::Prepare(recovery_->binding, answer, usage);
@@ -241,23 +242,25 @@ namespace Horo::Editor {
 
     /** @copydoc EditorLocalAgentHistory::FinishRecovery */
     void EditorLocalAgentHistory::FinishRecovery(const AgentHistoryMessageState state) {
-        if (!recovery_)
+        if (!recovery_ || recovery_->pendingSettlement || (pending_ && pending_->action != Action::SaveDraft))
             return;
         recovery_->draft.reset();
-        if (pending_) {
-            if (pending_->action == Action::SaveDraft)
-                recovery_->pendingSettlement = state;
-            return;
-        }
+        recovery_->answer.reset();
+        recovery_->pendingSettlement = state;
+        if (!pending_)
+            SubmitRecoverySettlement(true);
+    }
+
+    /** @copydoc EditorLocalAgentHistory::SubmitRecoverySettlement */
+    void EditorLocalAgentHistory::SubmitRecoverySettlement(const bool allowDelayedRetry) {
+        recovery_->settlementRetryAt.reset();
         const auto &binding = recovery_->binding;
         const auto submitted = history_.Checkpoint(binding.project, {.conversation = binding.turn.conversation,
                                                                      .response = binding.turn.response,
-                                                                     .state = state,
+                                                                     .state = *recovery_->pendingSettlement,
                                                                      .now = std::max(recovery_->checkpointTime, WallSeconds())});
-        if (Queue(submitted, Action::FinishRecovery))
-            recovery_->answer.reset();
-        else if (!recovery_->answer)
-            recovery_.reset();
+        if (!Queue(submitted, Action::FinishRecovery) && allowDelayedRetry && IsJobAdmissionPressure(submitted.ErrorValue()))
+            recovery_->settlementRetryAt = std::chrono::steady_clock::now() + std::chrono::milliseconds{250};
     }
 
     bool EditorLocalAgentHistory::Button(const ILocalizationService &locale, const char *key, bool enabled) {
@@ -294,6 +297,11 @@ namespace Horo::Editor {
         }
         if (!recovery_)
             return;
+        if (recovery_->pendingSettlement) {
+            if (!pending_ && !recovery_->settlementRetryAt && Button(locale, "history_recovery_retry_settlement", enabled))
+                SubmitRecoverySettlement(true);
+            return;
+        }
         DrawDraft(locale, enabled);
         if (!recovery_->answer)
             return;
