@@ -372,18 +372,17 @@ def validate_record(value: object) -> dict:
 
 
 def validate_declaration(value: object, optional: set[str]) -> dict:
-    """Validate an exact tuple and the scope of any optional MR claim."""
-    claims_mr = "optionalMR" in optional
+    """Validate an exact tuple and the declared scope of mixed-reality evidence."""
     keys = {"tuple", "testPlan"}
-    if claims_mr:
+    if "optionalMR" in optional or (isinstance(value, dict) and "mixedRealityCapabilities" in value):
         keys.add("mixedRealityCapabilities")
     expected = fields(value, keys, "release declaration")
     require(is_token(expected["testPlan"]), "Missing required test-plan revision")
     validate_identity(expected["tuple"], complete=True)
-    if claims_mr:
+    if "mixedRealityCapabilities" in expected:
         capabilities = expected["mixedRealityCapabilities"]
         require(isinstance(capabilities, list) and 0 < len(capabilities) <= len(MR_CAPABILITIES),
-                "An optionalMR claim requires declared MR capabilities")
+                "Mixed reality requires declared MR capabilities")
         require(all(isinstance(name, str) and name in MR_CAPABILITIES for name in capabilities),
                 "Invalid declared MR capability")
         require(len(set(capabilities)) == len(capabilities), "Duplicate declared MR capability")
@@ -392,6 +391,11 @@ def validate_declaration(value: object, optional: set[str]) -> dict:
             missing = MR_CAPABILITIES[capability].extensions - admitted
             require(not missing, f"Declared {capability} capability is missing admitted OpenXR extensions {', '.join(sorted(missing))}")
     return expected
+
+
+def reported_mixed_reality(record: dict) -> bool:
+    """A positive MR result requires a typed observation even outside a release claim."""
+    return record["checks"]["optionalMR"]["status"] in {"Passed", "PassedWithLimitations"}
 
 
 def check_mixed_reality_capture(data: bytes, record: dict, capabilities: list[str]) -> None:
@@ -422,9 +426,12 @@ def check_physical_gate(record: dict, declaration: object, optional: set[str], *
     require(record["status"] in {"Passed", "PassedWithLimitations"}, "Physical smoke record did not pass")
     for name in sorted(CORE_CHECKS | optional):
         require(record["checks"][name]["status"] == "Passed", f"Required physical check {name} did not pass")
-    if "optionalMR" in optional:
-        require(mr_capture is not None, "Required mixed reality capture was not provided")
+    if reported_mixed_reality(record):
+        require("mixedRealityCapabilities" in expected, "Reported mixed reality requires declared capabilities")
+        require(mr_capture is not None, "Reported mixed reality capture was not provided")
         check_mixed_reality_capture(mr_capture, record, expected["mixedRealityCapabilities"])
+    else:
+        require(mr_capture is None, "Mixed reality capture requires a reported result")
 
 
 def physical_check_capture(path: Path, record: dict, check: str) -> str:
@@ -629,7 +636,7 @@ def parse_options(parser: argparse.ArgumentParser) -> argparse.Namespace:
     parser.add_argument("--android-preflight-declaration", type=Path, help="Independent Android preflight declaration")
     parser.add_argument("--android-apk", type=Path, help="Exact diagnostic APK identified by the Android preflight declaration")
     parser.add_argument("--require", choices=sorted(OPTIONAL_CHECKS), action="append", default=[])
-    parser.add_argument("--mr-capture", type=Path, help="Redacted physical MR capability evidence for --require optionalMR")
+    parser.add_argument("--mr-capture", type=Path, help="Redacted physical capability evidence for a reported MR result")
     options = parser.parse_args()
     if options.require and options.expect is None:
         parser.error("--require needs --expect")
@@ -640,8 +647,10 @@ def parse_options(parser: argparse.ArgumentParser) -> argparse.Namespace:
     timing = (options.render_timing_capture, options.render_timing_limits)
     if any(timing) and (not all(timing) or options.display_capture is None):
         parser.error("Render timing requires --render-timing-capture, --render-timing-limits and --display-capture")
-    if (options.mr_capture is not None) != ("optionalMR" in options.require):
-        parser.error("--mr-capture and --require optionalMR must be used together")
+    if "optionalMR" in options.require and options.mr_capture is None:
+        parser.error("--require optionalMR needs --mr-capture")
+    if options.mr_capture is not None and options.expect is None:
+        parser.error("--mr-capture needs --expect")
     if options.desktop_preflight is not None and options.expect is None:
         parser.error("--desktop-preflight needs --expect")
     if options.desktop_preflight is None and (options.desktop_preflight_sha256 is not None or options.desktop_component_sha256 is not None):

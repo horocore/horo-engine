@@ -80,13 +80,14 @@ def make_claim(root, mode, category="Reference"):
     plan = "xr-smoke-v1"
     record = {
         "schemaVersion": 1, "category": category, "evidenceLevel": "PhysicalDeviceQualification",
-        "status": "Passed", "tuple": identity,
+        "status": "PassedWithLimitations", "tuple": identity,
         "provenance": {"testPlan": plan, "runId": mode, "sourceRevision": REVISION},
         "checks": {name: {"status": "Passed", "evidenceSha256": observation, "issue": None}
                    for name in ALL_CHECKS},
         "display": {"evidenceSha256": observation, "refreshMilliHertz": [90000],
                     "viewExtents": [{"width": 1024, "height": 800}, {"width": 1032, "height": 808}]},
     }
+    record["checks"]["optionalMR"].update(status="NotRun", evidenceSha256=None, issue="outside-test-plan")
     store_display_capture(root, record)
     store_timing_capture(root, record)
     store_physical_check_captures(root, record)
@@ -445,7 +446,7 @@ def test_a_failed_unclaimed_capability_cannot_be_reported_as_limited(release):
     row = matrix["tuples"][0]
     record = json.loads((evidence / row["recordSha256"]).read_bytes())
     record["status"] = "PassedWithLimitations"
-    record["checks"]["optionalMR"].update(status="Failed", issue="XR-123")
+    record["checks"]["optionalMR"].update(status="Failed", evidenceSha256=store(evidence, b"MR failure"), issue="XR-123")
     row["recordSha256"] = store(evidence, json.dumps(record).encode())
     result = run_matrix(release)
     assert result.returncode == 1
@@ -457,6 +458,8 @@ def mr_claim(release):
     matrix, evidence = release
     row = matrix["tuples"][0]
     record = json.loads((evidence / row["recordSha256"]).read_bytes())
+    record["status"] = "Passed"
+    record["checks"]["optionalMR"].update(status="Passed", evidenceSha256=store(evidence, b"Legacy MR note"), issue=None)
     row["requiredOptionalChecks"].append("optionalMR")
     row["declaration"]["mixedRealityCapabilities"] = ["passthrough", "spatialAnchorPersistence"]
     extensions = ["XR_FB_passthrough", "XR_MSFT_spatial_anchor", "XR_MSFT_spatial_anchor_persistence"]
@@ -552,6 +555,44 @@ def test_unrun_mixed_reality_blocks_an_explicit_claim(release, mr_claim):
     result = run_matrix(release)
     assert result.returncode == 1
     assert "Standalone (xr-platform): Required physical check optionalMR did not pass" in result.stderr
+
+
+@pytest.mark.parametrize(("variation", "error"), [
+    ("passed", None),
+    ("limited", None),
+    ("undeclared", "Reported mixed reality requires declared capabilities"),
+    ("different-run", "Mixed reality capture is from a different smoke run"),
+    ("bare", "Invalid mixed reality capture JSON"),
+    ("private", "Unexpected fields in passthrough evidence"),
+])
+def test_reported_mixed_reality_requires_typed_evidence_even_outside_the_release_claim(release, mr_claim, variation, error):
+    _, evidence = release
+    row, record, capture = mr_claim
+    row["requiredOptionalChecks"].remove("optionalMR")
+    if variation == "limited":
+        record["status"] = "PassedWithLimitations"
+        record["checks"]["optionalMR"].update(status="PassedWithLimitations", issue="passthrough-quality")
+    elif variation == "undeclared":
+        del row["declaration"]["mixedRealityCapabilities"]
+    elif variation == "different-run":
+        capture["provenance"]["runId"] = "unrelated-run"
+    elif variation == "private":
+        capture["capabilities"]["passthrough"]["cameraPayload"] = "private-camera-payload"
+    content = b"Unclassified result" if variation == "bare" else json.dumps(capture).encode()
+    digest = store(evidence, content)
+    record["checks"]["optionalMR"]["evidenceSha256"] = digest
+    row["recordSha256"] = store(evidence, json.dumps(record).encode())
+    declaration = evidence / store(evidence, json.dumps(row["declaration"]).encode())
+    device = subprocess.run(
+        [sys.executable, str(SCRIPTS / "qualify_xr_device.py"), str(evidence / row["recordSha256"]),
+         "--expect", str(declaration), "--mr-capture", str(evidence / digest)],
+        capture_output=True, text=True, check=False,
+    )
+    for result in (device, run_matrix(release)):
+        assert result.returncode == int(error is not None), result.stderr
+        if error is not None:
+            assert error in result.stderr
+            assert "private-camera-payload" not in result.stderr
 
 
 def test_a_nonreference_pcvr_claim_cannot_fill_the_reference_requirement(release):

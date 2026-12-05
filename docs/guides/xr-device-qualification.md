@@ -205,9 +205,11 @@ python scripts/qualify_xr_device.py smoke.json --expect release-tuple.json \
   --render-timing-limits timing-limits.json
 ```
 
-Add `--require haptics` when the release claims haptics. For MR, add
-`mixedRealityCapabilities` to the declaration and pass `--require optionalMR`
-with `--mr-capture <capture.json>`. The
+Add `--require haptics` when the release claims haptics. For `optionalMR`
+reported as `Passed` or `PassedWithLimitations`, add
+`mixedRealityCapabilities` to the declaration and pass
+`--mr-capture <capture.json>`. Add `--require optionalMR` when the release
+claims those capabilities. The
 [XR release qualification guide](xr-release-qualification.md) defines the exact
 redacted record. Keep any limited optional results visible in the matrix.
 Pass `--physical-check-evidence-dir <directory>` with `--expect` to verify the

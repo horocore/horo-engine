@@ -81,7 +81,7 @@ Prepare a version 1 JSON matrix with these fields.
 
 Each claimed row has a complete smoke `declaration` with `tuple` and
 `testPlan`. Use `requiredOptionalChecks` to require `haptics` and
-`optionalMR` when the product claims them. When requiring `optionalMR`,
+`optionalMR` when the product claims them. When reporting a positive `optionalMR` result,
 add the exact `mixedRealityCapabilities` list to the declaration.
 Each claimed capability must have its OpenXR route in the tuple's admitted
 extensions. Passthrough requires `XR_FB_passthrough`. Native anchors require
@@ -163,13 +163,13 @@ A build, package receipt or diagnostic artifact from another tuple cannot fill
 a physical check.
 An Android diagnostic APK or preflight receipt also cannot identify the product
 build or package receipt of any claimed tuple in the matrix.
-Display, render-timing, and required mixed-reality captures also belong to the
+Display, render-timing, and reported mixed-reality captures also belong to the
 original run and cannot be referenced as another tuple's physical observation.
 Adding metadata to these captures preserves their specialized evidence role.
 For older smoke records, create receipts from the original
 observations if their test run is known. Otherwise repeat the affected checks.
 
-When a release requires `optionalMR`, store a redacted physical-device result
+For `optionalMR` marked `Passed` or `PassedWithLimitations`, store a redacted physical-device result
 as JSON with `schemaVersion: 1`, `evidenceLevel: "PhysicalDeviceQualification"`,
 and the smoke record's exact `tuple` and `provenance`. Add a `capabilities`
 object keyed by the names in the declaration. Allowed names are
@@ -179,6 +179,10 @@ object keyed by the names in the declaration. Allowed names are
 results. Live anchors also require `relocalization`. Persistent anchors
 also require `restore` and `staleLocalization`. Record the passing results
 as `true` and reference the JSON digest in `checks.optionalMR.evidenceSha256`.
+Use `requiredOptionalChecks` to make a passing result a release condition.
+An unclaimed result may remain `NotRun`. For older positive results, recover
+the capability list and typed capture from the original smoke run or repeat
+the MR checks.
 Record failed or unavailable device work in the smoke check status. Keep raw
 images, geometry, gaze, anchor tokens, and diagnostic payloads out of this record.
 The release owner verifies the underlying observations before approving a claim.

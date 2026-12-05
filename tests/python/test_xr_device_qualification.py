@@ -36,12 +36,13 @@ def smoke():
     identity = dict.fromkeys(xr.IDENTITY_FIELDS, "synthetic")
     identity.update(buildSha256=DIGEST, packageReceiptSha256=DIGEST,
                     connectionMode="Tethered", admittedExtensions=["XR_EXT_fixture"])
+    checks = {name: {"status": "Passed", "evidenceSha256": DIGEST, "issue": None} for name in xr.ALL_CHECKS}
+    checks["optionalMR"].update(status="NotRun", evidenceSha256=None, issue="outside-test-plan")
     return {
         "schemaVersion": 1, "category": "Reference", "evidenceLevel": "PhysicalDeviceQualification",
-        "status": "Passed", "tuple": identity,
+        "status": "PassedWithLimitations", "tuple": identity,
         "provenance": {"testPlan": "xr-smoke-v1", "runId": "synthetic-fixture"},
-        "checks": {name: {"status": "Passed", "evidenceSha256": DIGEST, "issue": None}
-                   for name in xr.ALL_CHECKS},
+        "checks": checks,
         "display": {"evidenceSha256": DIGEST, "refreshMilliHertz": [72000, 90000],
                     "viewExtents": [{"width": 1024, "height": 800}, {"width": 1032, "height": 808}]},
     }
@@ -298,7 +299,8 @@ def test_device_cli_requires_the_declared_mixed_reality_capture(tmp_path, smoke)
                }}}
     data = json.dumps(capture).encode()
     capture_path.write_bytes(data)
-    smoke["checks"]["optionalMR"]["evidenceSha256"] = hashlib.sha256(data).hexdigest()
+    smoke["status"] = "Passed"
+    smoke["checks"]["optionalMR"].update(status="Passed", evidenceSha256=hashlib.sha256(data).hexdigest(), issue=None)
     record_path.write_text(json.dumps(smoke), encoding="utf-8")
     declaration = dict(declared(smoke), mixedRealityCapabilities=["lightEstimation"])
     declaration_path.write_text(json.dumps(declaration), encoding="utf-8")
@@ -306,7 +308,7 @@ def test_device_cli_requires_the_declared_mixed_reality_capture(tmp_path, smoke)
 
     missing = subprocess.run(command, capture_output=True, text=True, check=False)
     assert missing.returncode != 0
-    assert "must be used together" in missing.stderr
+    assert "--require optionalMR needs --mr-capture" in missing.stderr
     valid = subprocess.run([*command, "--mr-capture", str(capture_path)], capture_output=True, text=True, check=False)
     assert valid.returncode == 0, valid.stderr
 

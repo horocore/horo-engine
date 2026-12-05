@@ -10,7 +10,8 @@ from qualify_xr_android import check_android_preflight_file, validate_android_pr
 from qualify_xr_device import (
     CATEGORIES, DESKTOP_HOSTS, DESKTOP_RENDERER, LEVELS, MAX_DESKTOP_PREFLIGHT_BYTES, MAX_RECORD_BYTES, OPTIONAL_CHECKS, STATUSES,
     artifact_path, check_desktop_preflight, check_display_capture, check_physical_gate, check_render_timing_file, decode_record,
-    desktop_receipt_digest, fields, in_set, is_digest, is_source_revision, is_token, load_record, physical_check_evidence, require,
+    desktop_receipt_digest, fields, in_set, is_digest, is_source_revision, is_token, load_record, physical_check_evidence,
+    reported_mixed_reality, require,
     validate_declaration, validate_record,
     validate_timing_limits, verify_artifact, verify_physical_observations,
 )
@@ -141,8 +142,7 @@ def verify_claim(row: dict, evidence: Evidence, revision: str, *, product_artifa
     record = evidence.smoke_record(row["recordSha256"])
     require(record["category"] == row["category"], "Evidence category does not match the matrix row")
     optional = set(row["requiredOptionalChecks"])
-    claimed_mr_passed = "optionalMR" in optional and record["checks"]["optionalMR"]["status"] == "Passed"
-    mr_capture = evidence.mixed_reality_capture(record) if claimed_mr_passed else None
+    mr_capture = evidence.mixed_reality_capture(record) if reported_mixed_reality(record) else None
     check_physical_gate(record, row["declaration"], optional, mr_capture=mr_capture)
     require(len(record["display"]["viewExtents"]) == PRIMARY_STEREO_VIEW_COUNT, "XR 1.0 requires a primary stereo display capture")
     observed_revision = record["provenance"].get("sourceRevision")
