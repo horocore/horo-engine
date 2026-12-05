@@ -78,7 +78,8 @@ namespace Horo::Navigation {
             Finish(WorldLost);
             return Result<bool>::Success(false);
         }
-        if (lease.Value().Descriptor().topology != current.path.provenance.topology)
+        if (lease.Value().Descriptor().topology != current.path.provenance.topology &&
+            ValidateNavigationOutcomeProvenance(current.path.provenance))
             return Result<bool>::Failure(MakeError(NavigationErrors::StaleSnapshot));
         return Result<bool>::Success(true);
     }

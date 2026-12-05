@@ -647,6 +647,31 @@ namespace Horo::Navigation {
         }
     }
 
+    TEST_CASE("Movement keeps malformed topology observations distinct from stale ones", "[unit][navigation][movement]") {
+        Fixture fixture;
+        const auto operation = fixture.Start(fixture.Move(), fixture.Now());
+        fixture.Update(fixture.Now());
+        const auto held = fixture.Publish();
+        REQUIRE(held.state == NavigationMovementState::Following);
+
+        auto invalid = fixture.Now(1);
+        invalid.path.provenance.topology = {};
+        SECTION("safe-point validation and reset reject the malformed descriptor") {
+            TestSupport::RequireError(fixture.movement->ValidateIntentAtSafePoint(held, invalid),
+                                      NavigationErrors::OutcomeDescriptorInvalid);
+            TestSupport::RequireError(fixture.movement->ResetMotionAtSafePoint(invalid), NavigationErrors::OutcomeDescriptorInvalid);
+        }
+        SECTION("a malformed update terminates the owning operation") {
+            invalid.path.tick = 2;
+            const auto stopped = fixture.Update(invalid);
+            CHECK(stopped.operation == operation);
+            CHECK(stopped.state == NavigationMovementState::Failed);
+            CHECK(stopped.desiredVelocity == Math::Vec3{});
+            REQUIRE(fixture.movement->Status().error);
+            CHECK(fixture.movement->Status().error->code.Value() == NavigationErrors::OutcomeDescriptorInvalid.code.Value());
+        }
+    }
+
     TEST_CASE("Changed world revisions stop held corridors and finite query budgets end retries", "[unit][navigation][movement]") {
         Fixture fixture;
         auto request = fixture.Move();
