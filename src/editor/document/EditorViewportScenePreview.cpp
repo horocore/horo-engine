@@ -220,6 +220,9 @@ namespace Horo::Editor {
             return snapshot.instances.size() == snapshot.instanceObjects.size() &&
                    snapshot.instances.size() == snapshot.instancePickable.size();
         }
+
+        /** @brief Distinguishes an empty projection from a full draw budget. */
+        enum class ReviewGhosts { Empty, Published, CapacityExceeded };
     }  // namespace
 
     Result<void> ApplyEditorViewportTransformPreview(const Runtime::RuntimeSceneView &scene,
@@ -245,13 +248,13 @@ namespace Horo::Editor {
         return Result<void>::Success();
     }
 
-    /** @copydoc AppendEditorViewportSceneReviewGhosts */
-    Result<bool> AppendEditorViewportSceneReviewGhosts(const Runtime::RuntimeSceneView &scene,
-                                                       const std::span<const SceneObjectTransformPreview> previews,
-                                                       EditorViewportSceneSnapshot &snapshot) {
-        using Output = Result<bool>;
-        if (!ValidSnapshot(scene, snapshot) || !ValidDrawColumns(snapshot))
-            return Output::Failure(MakeError(ViewportSceneErrors::InvalidResult));
+    /** @brief Appends the complete transform ghost set within the budget reserved for it. */
+    static Result<ReviewGhosts> AppendTransformGhosts(const Runtime::RuntimeSceneView &scene,
+                                                     const std::span<const SceneObjectTransformPreview> previews,
+                                                     const std::size_t capacity, EditorViewportSceneSnapshot &snapshot) {
+        using Output = Result<ReviewGhosts>;
+        if (previews.empty())
+            return Output::Success(ReviewGhosts::Empty);
         if (const auto staged = StageTransforms(scene, previews, snapshot); staged.HasError())
             return Output::Failure(staged.ErrorValue());
 
@@ -268,13 +271,13 @@ namespace Horo::Editor {
                 continue;
             if (!Math::IsFinite(world))
                 return Output::Failure(MakeError(ViewportSceneErrors::InvalidResult));
-            if (committedCount + size >= MaximumDraws)
-                return Output::Success(false);
+            if (size == capacity)
+                return Output::Success(ReviewGhosts::CapacityExceeded);
             snapshot.stagedInstanceWorlds[index] = world;
             affected[size++] = index;
         }
         if (size == 0)
-            return Output::Success(false);
+            return Output::Success(ReviewGhosts::Empty);
 
         snapshot.instances.reserve(committedCount + size);
         snapshot.instanceObjects.reserve(committedCount + size);
@@ -287,19 +290,16 @@ namespace Horo::Editor {
             snapshot.instanceObjects.emplace_back();
             snapshot.instancePickable.push_back(0);
         }
-        return Output::Success(true);
+        return Output::Success(ReviewGhosts::Published);
     }
 
-    /** @copydoc AppendEditorViewportCreationGhosts */
-    Result<bool> AppendEditorViewportCreationGhosts(const std::span<const SceneReviewPrimitiveGhost> ghosts,
-                                                   Runtime::PrimitiveMeshCache &meshCache, EditorViewportSceneSnapshot &snapshot) {
+    /** @brief Appends creation ghosts after the combined review's draw budget has been checked. */
+    static Result<bool> AppendCreationGhosts(const std::span<const SceneReviewPrimitiveGhost> ghosts,
+                                             Runtime::PrimitiveMeshCache &meshCache, EditorViewportSceneSnapshot &snapshot) {
         using Output = Result<bool>;
         if (ghosts.empty())
             return Output::Success(false);
-        constexpr auto MaximumDraws = Render::MaximumMaterialRasterDraws;
         const auto existing = snapshot.instances.size();
-        if (!ValidDrawColumns(snapshot) || existing > MaximumDraws || ghosts.size() > MaximumDraws - existing)
-            return Output::Failure(MakeError(ViewportSceneErrors::InvalidResult));
 
         std::vector<Runtime::PrimitiveMeshLease> leases;
         std::vector<EditorViewportInstance> draws;
@@ -336,6 +336,33 @@ namespace Horo::Editor {
         snapshot.instanceObjects.resize(existing + count);
         snapshot.instancePickable.resize(existing + count, 0);
         return Output::Success(true);
+    }
+
+    /** @copydoc StageEditorViewportSceneReviewGhosts */
+    Result<bool> StageEditorViewportSceneReviewGhosts(const Runtime::RuntimeSceneView &scene,
+                                                      const std::span<const SceneObjectTransformPreview> transforms,
+                                                      const std::span<const SceneReviewPrimitiveGhost> creations,
+                                                      Runtime::PrimitiveMeshCache &meshCache,
+                                                      EditorViewportSceneSnapshot &snapshot) {
+        using Output = Result<bool>;
+        constexpr auto MaximumDraws = Render::MaximumMaterialRasterDraws;
+        const auto existing = snapshot.instances.size();
+        if (!ValidSnapshot(scene, snapshot) || !ValidDrawColumns(snapshot) || existing > MaximumDraws)
+            return Output::Failure(MakeError(ViewportSceneErrors::InvalidResult));
+        const auto available = MaximumDraws - existing;
+        if (creations.size() > available)
+            return Output::Success(false);
+        const auto transformed = AppendTransformGhosts(scene, transforms, available - creations.size(), snapshot);
+        if (transformed.HasError())
+            return Output::Failure(transformed.ErrorValue());
+        if (transformed.Value() == ReviewGhosts::CapacityExceeded)
+            return Output::Success(false);
+        const auto created = AppendCreationGhosts(creations, meshCache, snapshot);
+        if (created.HasError()) {
+            ClearEditorViewportSceneReviewGhosts(snapshot);
+            return created;
+        }
+        return Output::Success(created.Value() || transformed.Value() == ReviewGhosts::Published);
     }
 
     /** @copydoc ClearEditorViewportSceneReviewGhosts */

@@ -119,22 +119,6 @@ namespace Horo::Editor {
             return result;
         }
 
-        /** @brief Renders a review together, rolling back staged draws when adding a new mesh fails. */
-        Result<bool> StageAgentSceneGhosts(const AgentSceneReviewProjection &projection, const Runtime::RuntimeSceneView &scene,
-                                          Runtime::PrimitiveMeshCache &cache, EditorViewportSceneSnapshot &snapshot) {
-            const auto transforms = projection.transforms.empty()
-                                        ? Result<bool>::Success(false)
-                                        : AppendEditorViewportSceneReviewGhosts(scene, projection.transforms, snapshot);
-            if (transforms.HasError())
-                return transforms;
-            const auto creations = AppendEditorViewportCreationGhosts(projection.creations, cache, snapshot);
-            if (creations.HasError()) {
-                ClearEditorViewportSceneReviewGhosts(snapshot);
-                return creations;
-            }
-            return Result<bool>::Success(transforms.Value() || creations.Value());
-        }
-
         /** @brief Applies the same name rules to construction and rename proposals. */
         bool ValidAgentObjectName(const std::string_view name) {
             return IsValidSceneObjectName(name) && IsValidUtf8ScalarSequence(name) &&
@@ -352,8 +336,9 @@ namespace Horo::Editor {
             const auto scene = ReadAuthoredRuntimeScene();
             if (!scene)
                 return Output::Failure(RejectReview(SceneTransactionFailure::Stale));
-            const auto ghosts =
-                StageAgentSceneGhosts(projection, *scene, m_viewportPublication->primitiveMeshes, m_viewportPublication->scene);
+            const auto ghosts = StageEditorViewportSceneReviewGhosts(*scene, projection.transforms, projection.creations,
+                                                                     m_viewportPublication->primitiveMeshes,
+                                                                     m_viewportPublication->scene);
             if (ghosts.HasError())
                 return Output::Failure(ghosts.ErrorValue());
             view.hasSpatialPreview = ghosts.Value();

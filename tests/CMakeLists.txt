@@ -4468,7 +4468,7 @@ add_dependencies(HoroSceneDocumentTests HoroSceneDocumentCoreTests)
 target_compile_features(HoroSceneDocumentTests PRIVATE cxx_std_20)
 target_link_libraries(HoroSceneDocumentTests PRIVATE
     HoroEngine::EditorRenderExtraction HoroEngine::EditorSceneRuntimeConversion HoroEngine::EditorScenePersistence
-    HoroEditorSceneGameplayInspectionInternal HoroEditorXrSceneInternal
+    HoroEditorSceneGameplayInspectionInternal HoroEditorXrSceneInternal HoroRenderMaterialData
     HoroEngine::EditorNavigationSettingsWorkflow HoroEngine::SceneCook
     HoroEngine::SceneSource HoroEngine::ScenePrimitiveCatalog HoroEngine::ProjectMutationGuard HoroEngine::Platform
     HoroPrefabDocumentSessionInternal HoroPrefabHierarchyInternal)

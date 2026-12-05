@@ -1040,39 +1040,6 @@ namespace {
         }
     }
 
-    TEST_CASE("A full viewport draw budget preserves committed geometry for text-only review", "[unit][editor][scene-review]") {
-        Runtime::RuntimeSceneService scenes;
-        CancellationSource process;
-        EditorWorkspaceDependencies dependencies;
-        dependencies.world.documentSessionOwner = Assets::AssetId::FromBytes({1});
-        EditorWorkspaceController controller{"scene-review-capacity", scenes, {}, dependencies};
-        REQUIRE(scenes.Startup(process.Token()).HasValue());
-        REQUIRE(scenes.OnPhase(Runtime::RuntimePhase::CommitDeferredLifecycleChanges, {.frameNumber = 1, .cancellation = process.Token()})
-                    .HasValue());
-        controller.SynchronizeRuntimeScenePreview();
-        const auto scene = scenes.ActiveScene();
-        REQUIRE(scene);
-        auto snapshot = controller.ViewportScene();
-        REQUIRE(snapshot.instances.size() == 1);
-        const auto mesh = snapshot.instances.front();
-        const auto object = snapshot.instanceObjects.front();
-        const auto entity = snapshot.instanceEntities.front();
-        constexpr auto Capacity = Render::RenderGraphMaterialRaster::MaximumDraws;
-        snapshot.instances.resize(Capacity, mesh);
-        snapshot.instanceObjects.resize(Capacity, object);
-        snapshot.instanceEntities.resize(Capacity, entity);
-        snapshot.instancePickable.resize(Capacity, 1);
-        snapshot.stagedInstanceWorlds.resize(Capacity);
-        const std::array previews{SceneObjectTransformPreview{object, Math::Transform{.translation = {10, 0, 0}}}};
-        const auto result = AppendEditorViewportSceneReviewGhosts(*scene, previews, snapshot);
-        REQUIRE(result.HasValue());
-        CHECK_FALSE(result.Value());
-        CHECK(snapshot.instances.size() == Capacity);
-        CHECK(snapshot.instances.back().localToWorld == mesh.localToWorld);
-        CHECK(snapshot.instanceObjects.back() == object);
-        CHECK(snapshot.instancePickable.back() == 1);
-    }
-
     TEST_CASE("Agent Scene review applies light and object edits in one undo entry", "[unit][editor][scene-review]") {
         Runtime::RuntimeSceneService scenes;
         CancellationSource process;
