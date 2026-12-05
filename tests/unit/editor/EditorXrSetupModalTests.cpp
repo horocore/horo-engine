@@ -198,6 +198,22 @@ namespace {
             guidance = "stale";
             fixture.setup.rejection = &XR::XRErrors::CapabilityStale;
         }
+        SECTION("preflight evidence is stale") {
+            guidance = "stale";
+            fixture.setup.rejection = &XR::XRErrors::LoaderPreflightStale;
+        }
+        SECTION("the runtime refuses permission") {
+            guidance = "permission_denied";
+            fixture.setup.rejection = &XR::XRErrors::PermissionDenied;
+        }
+        SECTION("the runtime cannot support the selected profile") {
+            guidance = "unsupported";
+            fixture.setup.rejection = &XR::XRErrors::SystemUnsupported;
+        }
+        SECTION("the project configuration is invalid") {
+            guidance = "invalid";
+            fixture.setup.rejection = &XR::XRErrors::OperationInvalid;
+        }
         fixture.PressSessionTest();
         const auto rejected = fixture.Draw();
         CHECK(rejected.find(fixture.Label(guidance)) != std::string::npos);
@@ -209,6 +225,54 @@ namespace {
         const auto queued = fixture.Draw();
         CHECK(queued.find(fixture.Label("test_queued")) != std::string::npos);
         CHECK(queued.find(fixture.Label(guidance)) == std::string::npos);
+    }
+
+    TEST_CASE("XR Setup displays only complete runtime display observations", "[editor][xr][setup]") {
+        SetupFixture fixture;
+        fixture.setup.report.test = EditorXrSetupTestState::Passed;
+        fixture.setup.report.display = EditorXrDisplayObservation{.refreshRateState = XR::XRCapabilityState::Available,
+                                                                  .refreshMilliHertz = {72'000, 90'000},
+                                                                  .refreshRateCount = 2,
+                                                                  .viewExtents = {{{1024, 768}, {1100, 800}}},
+                                                                  .viewCount = 2};
+        const auto valid = fixture.Draw();
+        CHECK(valid.find("72.000 90.000") != std::string::npos);
+        const auto firstView = valid.find("1024×768");
+        const auto secondView = valid.find("1100×800");
+        REQUIRE(firstView != std::string::npos);
+        REQUIRE(secondView != std::string::npos);
+        CHECK(firstView < secondView);
+
+        auto &display = *fixture.setup.report.display;
+        bool refreshInvalid = true;
+        SECTION("an oversized refresh inventory is not cropped") {
+            display.refreshRateCount = static_cast<std::uint32_t>(display.refreshMilliHertz.size() + 1);
+        }
+        SECTION("a runtime without refresh admission cannot display retained values") {
+            display.refreshRateState = XR::XRCapabilityState::Unsupported;
+        }
+        SECTION("unordered refresh data is not presented as measured") {
+            std::swap(display.refreshMilliHertz[0], display.refreshMilliHertz[1]);
+        }
+        SECTION("duplicate refresh rates are incomplete evidence") {
+            display.refreshMilliHertz[1] = display.refreshMilliHertz[0];
+        }
+        SECTION("a refresh rate outside the runtime evidence range is not shown") {
+            display.refreshMilliHertz[1] = 1'000'001;
+        }
+        SECTION("a view inventory exceeding its capacity is rejected as a whole") {
+            refreshInvalid = false;
+            display.viewCount = static_cast<std::uint32_t>(display.viewExtents.size() + 1);
+        }
+        SECTION("an invalid extent withdraws every view in its observation") {
+            refreshInvalid = false;
+            display.viewExtents[1].height = 0;
+        }
+        const auto invalid = fixture.Draw();
+        CHECK((invalid.find(fixture.Label("display_refresh_unavailable")) != std::string::npos) == refreshInvalid);
+        CHECK((invalid.find(fixture.Label("display_views_unavailable")) != std::string::npos) == !refreshInvalid);
+        CHECK((invalid.find("72.000") == std::string::npos) == refreshInvalid);
+        CHECK((invalid.find("1024×768") != std::string::npos) == refreshInvalid);
     }
 
     TEST_CASE("XR Setup shows both the completed failure and the next request rejection", "[editor][xr][setup]") {

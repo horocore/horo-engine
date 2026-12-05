@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <array>
 #include <format>
+#include <functional>
 #include <iterator>
 #include <utility>
 
@@ -70,10 +71,17 @@ namespace Horo::Editor {
             const auto hasError = [&error](const ErrorCodeDescriptor &descriptor) {
                 return ErrorChainContains(error, descriptor.domain, descriptor.code);
             };
-            if (hasError(XR::XRErrors::CapabilityStale))
+            if (hasError(XR::XRErrors::CapabilityStale) || hasError(XR::XRErrors::IdentityStale) ||
+                hasError(XR::XRErrors::LoaderPreflightStale))
                 return Stale;
             if (hasError(XR::XRErrors::CapacityExceeded))
                 return Capacity;
+            if (hasError(XR::XRErrors::PermissionDenied))
+                return Permission;
+            if (hasError(XR::XRErrors::OperationUnsupported) || hasError(XR::XRErrors::SystemUnsupported))
+                return Unsupported;
+            if (hasError(XR::XRErrors::OperationInvalid))
+                return Invalid;
             return Unavailable;
         }
 
@@ -170,6 +178,29 @@ namespace Horo::Editor {
             const bool hasSample = report.tracking && report.trackingRevision != 0 && report.originRevision != 0 &&
                                    report.sampleNanoseconds > 0;
             return hasSample ? Current : WaitingForSample;
+        }
+
+        /** @brief Borrows the complete ordered refresh inventory or rejects malformed and unavailable observations. */
+        std::span<const std::uint32_t> DisplayRates(const EditorXrDisplayObservation &display) noexcept {
+            if (display.refreshRateState != XR::XRCapabilityState::Available || display.refreshRateCount > display.refreshMilliHertz.size())
+                return {};
+            const auto rates = std::span{display.refreshMilliHertz}.first(display.refreshRateCount);
+            if (rates.empty() || rates.front() == 0 || rates.back() > 1'000'000 ||
+                std::ranges::adjacent_find(rates, std::greater_equal{}) != rates.end())
+                return {};
+            return rates;
+        }
+
+        /** @brief Preserves runtime view order and rejects an incomplete or invalid set as a whole. */
+        std::span<const EditorXrDisplayObservation::ViewExtent> DisplayViews(const EditorXrDisplayObservation &display) noexcept {
+            if (display.viewCount == 0 || display.viewCount > display.viewExtents.size())
+                return {};
+            const auto views = std::span{display.viewExtents}.first(display.viewCount);
+            if (std::ranges::any_of(views, [](const auto &extent) {
+                return extent.width == 0 || extent.height == 0;
+            }))
+                return {};
+            return views;
         }
 
         /** @brief Wraps both columns and formats only bounded numbers into stack storage. */
@@ -500,21 +531,23 @@ namespace Horo::Editor {
     /** @copydoc XrSetupModal::DrawDisplayObservation */
     void XrSetupModal::DrawDisplayObservation(const EditorXrDisplayObservation &display, const float width) const {
         const auto &fonts = context_.theme.fonts;
-        const auto refreshCount = std::min<std::size_t>(display.refreshRateCount, display.refreshMilliHertz.size());
-        if (refreshCount != 0) {
-            std::string rates = Text("display_refresh_rates");
-            for (const auto rate : std::span{display.refreshMilliHertz}.first(refreshCount))
-                std::format_to(std::back_inserter(rates), " {:.3f}", static_cast<double>(rate) / 1000.0);
-            Ui::WrappedText(width, rates, Theme::Text(), fonts);
+        if (const auto rates = DisplayRates(display); !rates.empty()) {
+            std::string text = Text("display_refresh_rates");
+            for (const auto rate : rates)
+                std::format_to(std::back_inserter(text), " {:.3f}", static_cast<double>(rate) / 1000.0);
+            Ui::WrappedText(width, text, Theme::Text(), fonts);
         } else {
             Ui::WrappedText(width, Text("display_refresh_unavailable"), Theme::Muted(), fonts);
         }
 
-        std::string views = Text("display_view_extents");
-        const auto viewCount = std::min<std::size_t>(display.viewCount, display.viewExtents.size());
-        for (const auto &extent : std::span{display.viewExtents}.first(viewCount))
-            std::format_to(std::back_inserter(views), " {}×{}", extent.width, extent.height);
-        Ui::WrappedText(width, views, Theme::Text(), fonts);
+        if (const auto views = DisplayViews(display); !views.empty()) {
+            std::string text = Text("display_view_extents");
+            for (const auto &extent : views)
+                std::format_to(std::back_inserter(text), " {}×{}", extent.width, extent.height);
+            Ui::WrappedText(width, text, Theme::Text(), fonts);
+        } else {
+            Ui::WrappedText(width, Text("display_views_unavailable"), Theme::Muted(), fonts);
+        }
     }
 
     ModalFrameResult XrSetupModal::Draw() {

@@ -230,6 +230,9 @@ for setup evidence because they carry no view measurements. The single-device
 checker can also validate four-view measurements for post-1.0 work.
 Each release claim requires the remaining physical checks for its declared
 connection mode.
+The editor Setup view reports unavailable refresh rates or view sizes when the
+corresponding inventory is incomplete. A rejected request shows its own guidance
+alongside the previous test result and its retained observations.
 
 The XR 1.0 standalone release route requires Android with Vulkan and a
 matching physical Android host qualification. Other standalone platforms and
