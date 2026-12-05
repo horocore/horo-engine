@@ -1295,7 +1295,9 @@ save receipt.
 Post-apply validation captures a live saved review from the source owner.
 Later edits, closed buffers, and history restored on reopen cannot supply that
 receipt. The disk check compares the saved bytes and verifies that deleted or
-renamed source paths are still absent. It runs on an I/O worker and may reject
+renamed source paths are still absent. It rechecks file identities after reading
+the batch, so an earlier file replaced during the scan invalidates the evidence.
+It runs on an I/O worker and may reject
 changes that the workspace has not observed yet.
 Undo or a newer application withdraws the earlier validation receipt. A deleted
 path becoming absent again cannot restore validation of a reverted review.

@@ -1171,6 +1171,45 @@ namespace {
         CHECK_FALSE(workspace.reviews.Status().canUndo);
     }
 
+    TEST_CASE("Saved multi-file validation rejects an earlier file changed during the scan", "[editor][source][review][validation]") {
+        struct Files final : TestSupport::NativePublicationFiles {
+            std::filesystem::path first;
+            mutable bool changed{};
+
+            Result<std::optional<FileEntryInfo>> InspectEntry(const std::filesystem::path &path) const override {
+                if (!changed && path.filename() == "b.cpp") {
+                    std::ofstream stream{first, std::ios::binary | std::ios::trunc};
+                    stream << "external change";
+                    changed = static_cast<bool>(stream);
+                }
+                return native.InspectEntry(path);
+            }
+        };
+
+        SourceReviewTestWorkspace workspace;
+        REQUIRE(workspace.Process(workspace.Queue("proposal", "agent")));
+        workspace.Drain();
+        const auto applied = workspace.Snapshots();
+        REQUIRE(workspace.documents.Save({workspace.a.instance, applied[0].Revision(), {}}, workspace.files).HasValue());
+        REQUIRE(workspace.documents.Save({workspace.b.instance, applied[1].Revision(), {}}, workspace.files).HasValue());
+        const auto receipt = workspace.reviews.CaptureSavedReview(workspace.documents);
+        REQUIRE(receipt.HasValue());
+        REQUIRE(receipt.Value().sources.size() == 2);
+        REQUIRE(receipt.Value().sources.front().Identity().key.source == workspace.a.key.source);
+
+        Files files;
+        files.first = workspace.project.directory / "a.cpp";
+        const auto verified = receipt.Value().VerifyDisk(workspace.project.directory, files, workspace.lifetime.Token());
+        REQUIRE(files.changed);
+        REQUIRE(verified.HasError());
+        CHECK(verified.ErrorValue().code.Value() == SourceDocumentErrors::SaveConflict.code.Value());
+        CHECK(workspace.Snapshots()[0].Text() == "agent");
+        CHECK(workspace.Snapshots()[1].Text() == "agent");
+        std::ifstream external{files.first, std::ios::binary};
+        const std::string disk{std::istreambuf_iterator<char>{external}, {}};
+        CHECK(disk == "external change");
+    }
+
     TEST_CASE("Source edits and retired workspace requests preserve all live documents", "[editor][source][review][concurrency]") {
         SourceReviewTestWorkspace workspace;
         const auto command = workspace.Queue("proposal", "agent");

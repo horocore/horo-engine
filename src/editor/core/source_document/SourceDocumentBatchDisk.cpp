@@ -1,6 +1,7 @@
 #include "Horo/Foundation/Platform.h"
 #include "SourceDocumentInternal.h"
 
+#include <algorithm>
 #include <new>
 
 namespace Horo::Editor {
@@ -35,6 +36,16 @@ namespace Horo::Editor {
         /** @brief Compares captured identity, content metadata and link count. */
         bool SameBatchEntry(const FileEntryInfo &first, const FileEntryInfo &second) noexcept {
             return first.identity == second.identity && first.sizeBytes == second.sizeBytes && first.hardLinks == second.hardLinks;
+        }
+
+        /** @brief Rechecks a captured native entry without reading its contents again. */
+        Result<void> RecheckBatchEntry(const DurableFileSystem &files, const std::filesystem::path &path, const FileEntryInfo &expected) {
+            const auto current = ObserveBatchEntry(files, path);
+            if (current.HasError())
+                return Result<void>::Failure(current.ErrorValue());
+            if (!SameBatchEntry(expected, current.Value()))
+                return Failure<void>(SourceDocumentErrors::SaveConflict);
+            return Result<void>::Success();
         }
 
         /** @brief Captures exact saved bytes between two observations of the same native entry. */
@@ -87,6 +98,16 @@ namespace Horo::Editor {
                     return Output::Failure(entry.ErrorValue());
                 data->items.push_back({source, path.Value(), entry.Value()});
             }
+            for (const auto &item : data->items) {
+                if (cancellation.IsCancellationRequested())
+                    return Failure<SourceBatchDiskEvidence>(SourceDocumentErrors::Cancelled);
+                if (const auto checked = RecheckBatchEntry(files, item.path, item.entry); checked.HasError())
+                    return Output::Failure(checked.ErrorValue());
+            }
+            if (cancellation.IsCancellationRequested())
+                return Failure<SourceBatchDiskEvidence>(SourceDocumentErrors::Cancelled);
+            if (!std::ranges::all_of(sources, &SourceDocumentSnapshot::IsCurrent))
+                return Failure<SourceBatchDiskEvidence>(SourceDocumentErrors::Stale);
             SourceBatchDiskEvidence evidence;
             evidence.data_ = std::move(data);
             return Output::Success(std::move(evidence));
@@ -113,11 +134,8 @@ namespace Horo::Editor {
         const auto path = Detail::SourcePath(root, source.Identity(), item.path);
         if (path.HasError() || path.Value() != item.path)
             return Failure<std::filesystem::path>(SourceDocumentErrors::SaveConflict);
-        const auto current = ObserveBatchEntry(files, item.path);
-        if (current.HasError())
-            return Output::Failure(current.ErrorValue());
-        if (!SameBatchEntry(item.entry, current.Value()))
-            return Failure<std::filesystem::path>(SourceDocumentErrors::SaveConflict);
+        if (const auto checked = RecheckBatchEntry(files, item.path, item.entry); checked.HasError())
+            return Output::Failure(checked.ErrorValue());
         return path;
     }
 
@@ -139,11 +157,8 @@ namespace Horo::Editor {
             const auto path = Detail::SourcePath(projectRoot, record.root->identity, record.path);
             if (path.HasError() || path.Value() != expected.path)
                 return Failure<void>(SourceDocumentErrors::SaveConflict);
-            const auto current = ObserveBatchEntry(files, expected.path);
-            if (current.HasError())
-                return Result<void>::Failure(current.ErrorValue());
-            if (!SameBatchEntry(expected.entry, current.Value()))
-                return Failure<void>(SourceDocumentErrors::SaveConflict);
+            if (const auto checked = RecheckBatchEntry(files, expected.path, expected.entry); checked.HasError())
+                return checked;
         }
         return Result<void>::Success();
     }

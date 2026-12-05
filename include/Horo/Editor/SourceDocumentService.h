@@ -39,7 +39,7 @@ namespace Horo::Editor {
     /** @brief Immutable worker observation of exact saved bytes and their native mutation witnesses. */
     class SourceBatchDiskEvidence final {
     public:
-        /** @brief Reads and checks the saved bytes of every supplied source without accessing the editor owner.
+        /** @brief Reads the saved bytes of every supplied source and rechecks native identities after the scan.
          * @param root Existing authorized project root. @param sources Exact immutable source leases in batch order.
          * @param files Host filesystem metadata authority. @param cancellation Cooperative observer.
          * @return Detached disk evidence or a typed refusal.
