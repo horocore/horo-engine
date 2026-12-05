@@ -1480,8 +1480,11 @@ unavailable view.
 The original images remain available for recovery. Committed streaming
 responses reopen as incomplete. The history owner requires its own host text
 filter and keeps only admitted display text, numeric usage, and opaque typed
-attachment and tool references. Provider request envelopes and tool payloads
-remain ephemeral.
+attachment and tool references. Opening an image applies the current display
+policy before any text can reach the panel or export. Redaction changes and
+interrupted responses are published together as one recovered image. A policy
+rejection leaves the original image available for recovery and the editor
+history view empty. Provider request envelopes and tool payloads remain ephemeral.
 Version 1 images remain readable. The next durable write publishes the current
 version, which adds a build output reference kind.
 
