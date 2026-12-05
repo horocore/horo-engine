@@ -101,8 +101,15 @@ namespace Horo::Editor {
                                                     : "workspace.viewport.agent_review.confirm_spatial_impact";
         const auto apply = localization.Get("editor", confirmImpact ? confirmationKey : "workspace.viewport.agent_review.apply");
         const auto discard = localization.Get("editor", "workspace.viewport.agent_review.discard");
+        // Pending navigation input belongs to the review and workspace that presented the button.
+        ImGui::PushID(review.workspaceIdentity.c_str());
+        ImGui::PushID(static_cast<int>(review.id >> 32U));
+        ImGui::PushID(static_cast<int>(review.id & 0xffffffffU));
         const bool approved = Ui::Button({.label = apply.c_str(), .style = {.width = Ui::StyleWidth::FillAvailable}});
         const bool rejected = Ui::Button({.label = discard.c_str(), .style = {.width = Ui::StyleWidth::FillAvailable}});
+        ImGui::PopID();
+        ImGui::PopID();
+        ImGui::PopID();
         if (!approved && !rejected)
             return std::nullopt;
         using enum AgentSceneReviewDecision::Action;

@@ -347,6 +347,7 @@ namespace Horo::Editor {
             return Output::Failure(RejectReview(SceneTransactionFailure::Invalid));
         auto projection = ProjectAgentSceneReview(preview.Value(), SceneState().document.Objects());
         auto &view = projection.view;
+        view.workspaceIdentity = m_workspaceSession.ToString();
         if (!projection.transforms.empty() || !projection.creations.empty()) {
             const auto scene = ReadAuthoredRuntimeScene();
             if (!scene)

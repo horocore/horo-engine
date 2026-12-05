@@ -433,6 +433,8 @@ Voice, gaze, a pointing gesture, contact, or a physical throw cannot transition
 `ReadyForReview` to `Applying`. Approval uses an explicit admitted controller,
 keyboard, or accessible UI action bound to the exact proposal and document
 revision. Camera and world-transform changes receive heightened impact warning.
+Viewport review buttons bind pending navigation input to the workspace instance
+and full review serial so that replacing the proposal requires a fresh action.
 
 Authoring mode is part of admission, not presentation state:
 

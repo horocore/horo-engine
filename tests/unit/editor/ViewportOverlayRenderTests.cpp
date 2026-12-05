@@ -130,7 +130,7 @@ TEST_CASE("Viewport scene review returns the explicit decision for the displayed
     const Tests::HeadlessEditorGuiFixture gui{{900, 600}};
     LocalizationService localization{LocaleTag{locale}};
     LoadViewportCatalog(localization, locale);
-    AgentSceneReviewView review{.id = 42, .objectCount = 1};
+    AgentSceneReviewView review{.id = 42, .objectCount = 1, .workspaceIdentity = "workspace-one"};
     const auto draw = [&] {
         gui.BeginFrame();
         ImGui::SetNextWindowPos({0, 0});
@@ -145,8 +145,13 @@ TEST_CASE("Viewport scene review returns the explicit decision for the displayed
         auto *window = ImGui::FindWindowByName("Scene review test");
         REQUIRE(window);
         const auto &label = localization.GetScoped("editor", "workspace.viewport.agent_review", key);
+        const auto workspaceId = window->GetID(review.workspaceIdentity.c_str());
+        const int high = static_cast<int>(review.id >> 32U);
+        const int low = static_cast<int>(review.id & 0xffffffffU);
+        const auto highId = ImHashData(&high, sizeof high, workspaceId);
+        const auto reviewId = ImHashData(&low, sizeof low, highId);
         ImGui::FocusWindow(window);
-        ImGui::ActivateItemByID(window->GetID(label.c_str()));
+        ImGui::ActivateItemByID(ImHashStr(label.c_str(), 0, reviewId));
     };
 
     SECTION("Discard keeps the displayed identity") {
@@ -188,6 +193,23 @@ TEST_CASE("Viewport scene review returns the explicit decision for the displayed
         REQUIRE(decision);
         CHECK(decision->id == review.id);
         CHECK(decision->action == Action::ConfirmImpact);
+    }
+
+    SECTION("A queued keyboard activation cannot apply a replacement proposal") {
+        CHECK_FALSE(draw());
+        activate("apply");
+        SECTION("A different proposal shares the low 32 bits of the serial") {
+            review.id += std::uint64_t{1} << 32U;
+        }
+        SECTION("A different workspace uses the same review serial") {
+            review.workspaceIdentity = "workspace-two";
+        }
+        CHECK_FALSE(draw());
+        activate("apply");
+        const auto fresh = draw();
+        REQUIRE(fresh);
+        CHECK(fresh->id == review.id);
+        CHECK(fresh->action == Action::Apply);
     }
 }
 

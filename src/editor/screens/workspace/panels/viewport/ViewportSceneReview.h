@@ -66,6 +66,7 @@ namespace Horo::Editor {
         bool requiresSpatialWarning{};
         bool impactConfirmed{};
         bool hasSpatialPreview{};
+        std::string workspaceIdentity; /**< Identity of the workspace instance that issued this review. */
     };
 
     /** @brief Draws review evidence and offers a local decision in the current viewport window.
