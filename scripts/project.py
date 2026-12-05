@@ -1758,6 +1758,9 @@ def await_deploy_diagnostics(device: AdmittedAdbDevice, application: str, proces
                 observed.pop(category)
         facts.update(observed)
         applicable = all(key in facts for key in required)
+        if applicable and profile["renderer"] == "vulkan-android":
+            renderer = facts["renderer"]
+            applicable = 0 < renderer["presentAccepted"] <= renderer["attempts"]
         ready = applicable if timeline is None else time.monotonic() >= end
         if facts["crashObserved"] or ready:
             break

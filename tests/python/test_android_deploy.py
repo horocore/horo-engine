@@ -226,6 +226,22 @@ class AndroidDeployTests(unittest.TestCase):
                 self.assertEqual(set(report["observed"]), {"crashObserved"} | expected)
                 self.assertFalse(any("force-stop" in cmd for cmd in commands))
 
+    def test_vulkan_waits_until_a_frame_was_accepted(self):
+        first_frame = FRAME.replace("outcome=accepted", "outcome=backpressure").replace("presentAccepted=1", "presentAccepted=0")
+        status, report, commands = self.execute(
+            {LOGCAT: [log_line(LIFECYCLE) + log_line(first_frame), log_line(FRAME)]}, profile_name=VULKAN_PROFILE)
+        self.assertEqual((status, report["status"], commands.count(LOGCAT)), (0, "complete", 3))
+        self.assertEqual(report["observed"]["renderer"]["presentAccepted"], 1)
+
+    def test_vulkan_without_an_accepted_frame_reports_partial_and_retires(self):
+        for attempts, accepted in ((2, 0), (1, 2)):
+            with self.subTest(attempts=attempts, accepted=accepted):
+                frame = FRAME.replace("attempts=2 presentAccepted=1", f"attempts={attempts} presentAccepted={accepted}")
+                status, report, _ = self.execute(
+                    {LOGCAT: log_line(LIFECYCLE) + log_line(frame)}, profile_name=VULKAN_PROFILE)
+                self.assertEqual((status, report["status"], report["error"]), (1, "partial", "application_evidence_unavailable"))
+                self.assertEqual(report["cleanup"], {"status": "stopped"})
+
     def test_vulkan_lifecycle_without_renderer_remains_partial_at_the_deadline(self):
         status, report, commands = self.execute({LOGCAT: log_line(LIFECYCLE)}, profile_name=VULKAN_PROFILE)
         self.assertEqual((status, report["status"], report["error"]), (1, "partial", "application_evidence_unavailable"))
