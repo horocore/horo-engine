@@ -430,6 +430,20 @@ namespace Horo::Editor {
             auto foreign = cutoff;
             ++foreign.session.slot.generation;
             CHECK_FALSE(speechOnly.envelope->IsCurrent(foreign));
+            auto missingOrigin = cutoff;
+            missingOrigin.origin = {};
+            auto missingTracking = cutoff;
+            missingTracking.tracking = {};
+            auto missingTimestamp = cutoff;
+            missingTimestamp.sampledAt = {};
+            ImmersiveSpatialCapture emptyCapture;
+            emptyCapture.Begin(context);
+            emptyCapture.Seal();
+            for (const auto invalid : {missingOrigin, missingTracking, missingTimestamp}) {
+                CHECK_FALSE(speechOnly.envelope->IsCurrent(invalid));
+                CHECK_FALSE(emptyCapture.AssemblePreview(speech, invalid).envelope);
+                CHECK_FALSE(ImmersiveCommandEnvelope::Assemble(context, speech, ImmersiveSpatialHistoryView{context, invalid, {}}).envelope);
+            }
             fixture.stop.request_stop();
             CHECK_FALSE(assembled.envelope->IsCurrent(cutoff));
             CHECK(assembled.envelope->Spatial().empty());

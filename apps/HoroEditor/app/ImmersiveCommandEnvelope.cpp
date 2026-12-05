@@ -30,6 +30,11 @@ namespace Horo::Editor {
     namespace {
         using enum ImmersiveCommandStatus;
 
+        /** @brief Requires a committed tracking publication even for a speech-only XR command. */
+        bool ValidCutoff(const XR::XRInteractionCutoff &cutoff, const XR::XRSessionId session) noexcept {
+            return cutoff.session == session && cutoff.origin.IsValid() && cutoff.tracking.IsValid() && cutoff.sampledAt.IsValid();
+        }
+
         /** @brief Rejects observations across XR session, origin, binding or publication boundaries. */
         bool BelongsToHistory(const XR::XRInteractionCutoff &sample, const XR::XRInteractionCutoff &current) noexcept {
             return current.origin.IsValid() && sample.session == current.session && sample.origin == current.origin &&
@@ -372,7 +377,7 @@ namespace Horo::Editor {
 
     /** @copydoc ImmersiveCommandEnvelope::IsCurrent */
     bool ImmersiveCommandEnvelope::IsCurrent(const XR::XRInteractionCutoff &cutoff) const noexcept {
-        return speech_.IsCurrent() && cutoff.session == speech_.Context().Identity().xrSession &&
+        return speech_.IsCurrent() && ValidCutoff(cutoff, speech_.Context().Identity().xrSession) &&
                (count_ == 0 || (!spatialLifetime_.IsCancellationRequested() && BelongsToHistory(cutoff_, cutoff)));
     }
 
@@ -413,7 +418,7 @@ namespace Horo::Editor {
             return CapacityExceeded;
         if (history.lifetime.IsCancellationRequested())
             return InvalidSpatialEvidence;
-        if (!speech_.Context().SharesGeneration(history.context) || history.cutoff.session != history.context.Identity().xrSession)
+        if (!speech_.Context().SharesGeneration(history.context) || !ValidCutoff(history.cutoff, history.context.Identity().xrSession))
             return StaleEvidence;
         const ImmersiveSpatialObservation *previous = nullptr;
         for (std::size_t index = 0; index < history.observations.size(); ++index) {
@@ -573,7 +578,7 @@ namespace Horo::Editor {
     /** @copydoc ImmersiveSpatialCapture::AssemblePreview */
     ImmersiveCommandAssembly ImmersiveSpatialCapture::AssemblePreview(const ImmersiveSpeechEvidence &speech,
                                                                       const XR::XRInteractionCutoff &cutoff) const noexcept {
-        if (!context_ || context_->Identity().xrSession != cutoff.session)
+        if (!context_ || !ValidCutoff(cutoff, context_->Identity().xrSession))
             return {StaleEvidence, {}};
         auto preview = Assemble(speech, cutoff);
         switch (preview.status) {
