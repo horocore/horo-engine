@@ -464,10 +464,11 @@ namespace Horo::Editor {
             ImmersiveSpatialObservation first{.controllerPress = ImmersiveControllerPress{},
                                               .pointing =
                                                   ImmersivePointingHits{.worldGeneration = World, .structuralRevision = 1, .count = 1}};
-            first.candidate.shape = Math::Ray{};
+            first.candidate.shape = Math::Ray{{1, 2, 1}, {0, 0, 1}, 0, 5};
             first.pointing->hits[0] = {{17}, 2, {1, 2, 3}};
             auto second = first;
             second.pointing->hits[0].worldPosition = {1, 2, 4};
+            second.pointing->hits[0].distanceMeters = 3;
             std::array observations{first, second, first};
 
             using enum ImmersivePointingReviewKind;
@@ -504,7 +505,7 @@ namespace Horo::Editor {
                                                                                .structuralRevision = 1,
                                                                                .hits = {Hit{{17}, 2, {1, 2, 3}}},
                                                                                .count = 1}};
-            press.candidate.shape = Math::Ray{};
+            press.candidate.shape = Math::Ray{{1, 2, 1}, {0, 0, 1}, 0, 5};
             auto miss = press;
             miss.pointing->count = 0;
             ImmersiveSpatialObservation poseOnly;
@@ -541,15 +542,20 @@ namespace Horo::Editor {
                                                                                .structuralRevision = 1,
                                                                                .hits = {Hit{{17}, 2, {1, 2, 3}}},
                                                                                .count = 1}};
-            valid.candidate.shape = Math::Ray{};
+            valid.candidate.shape = Math::Ray{{1, 2, 1}, {0, 0, 1}, 0, 5};
             auto observations = std::array{valid, valid};
             const auto review = [&] { return CollectImmersivePointingHits(observations, World, ImmersivePointingReviewKind::Objects); };
             REQUIRE(review());
             for (const auto &hit : {Hit{{}, 2, {1, 2, 3}}, Hit{{17}, -1, {1, 2, 3}}, Hit{{17}, Invalid, {1, 2, 3}},
-                                    Hit{{17}, 2, {1, Invalid, 3}}}) {
+                                    Hit{{17}, 2, {1, Invalid, 3}}, Hit{{17}, 2, {2, 2, 3}},
+                                    Hit{{17}, 2, {1, 2, 4}}, Hit{{17}, 6, {1, 2, 7}}}) {
                 observations[1].pointing->hits[0] = hit;
                 CHECK_FALSE(review());
             }
+            observations[1] = valid;
+            observations[1].pointing->count = 0;
+            std::get<Math::Ray>(observations[1].candidate.shape).maximumDistance = 0;
+            CHECK_FALSE(review());
         }
 
         TEST_CASE("Physical surface review requires its original grant and current geometric support", "[agent][immersive][speech]") {

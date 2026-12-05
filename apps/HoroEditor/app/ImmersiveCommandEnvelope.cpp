@@ -98,7 +98,7 @@ namespace Horo::Editor {
         /** @brief Matches copied Scene hits to the world-space segment used by the geometry query. */
         bool MatchesPointingRay(const ImmersivePointingHits &hits, const Math::Ray &ray) noexcept {
             const auto segment = Math::TryMakeRay(ray.origin, ray.direction, ray.minimumDistance, ray.maximumDistance);
-            if (segment.HasError() || hits.count > hits.hits.size())
+            if (segment.HasError() || ray.minimumDistance >= ray.maximumDistance || hits.count > hits.hits.size())
                 return false;
             const auto &measured = segment.Value();
             return std::ranges::all_of(std::span{hits.hits}.first(hits.count), [&measured](const auto &hit) {
@@ -230,14 +230,10 @@ namespace Horo::Editor {
             return Aligned;
         }
 
-        /** @brief Adds a complete support set without picking a preferred hit. */
+        /** @brief Adds verified hits without picking a preferred hit. */
         bool AppendPointingHits(ImmersivePointingHits &output, const ImmersivePointingHits &source,
                                 const ImmersivePointingReviewKind kind) noexcept {
-            if (source.count > source.hits.size())
-                return false;
             for (const auto &hit : std::span{source.hits}.first(source.count)) {
-                if (!ValidPointingHit(hit))
-                    return false;
                 const auto previous = std::span{output.hits}.first(output.count);
                 const auto sameHit = [&](const ImmersivePointingHits::Hit &prior) {
                     return prior.object == hit.object &&
@@ -339,7 +335,8 @@ namespace Horo::Editor {
                 continue;
             }
             const auto &hits = observation.pointing;
-            if (!hits || !MatchesPointingScope(result, *hits))
+            if (!hits || !MatchesPointingScope(result, *hits) ||
+                !MatchesPointingRay(*hits, std::get<Math::Ray>(observation.candidate.shape)))
                 return std::nullopt;
             if (!AppendPointingHits(result, *hits, kind))
                 return std::nullopt;

@@ -80,6 +80,10 @@ namespace Horo::Editor {
             std::optional<float> nearest;
             for (std::size_t index = 0; index < mesh.indices.size(); index += 3) {
                 const auto triangle = mesh.indices.subspan(index, 3);
+                if (!std::ranges::all_of(triangle, [&mesh](std::uint32_t vertex) {
+                        return vertex < mesh.vertices.size() && Math::IsFinite(mesh.vertices[vertex].position);
+                    }))
+                    return Distance::Failure(GeometryError("XR pointing triangle has an invalid vertex."));
                 const auto hit = IntersectTriangle(segment, mesh.vertices[triangle[0]].position, mesh.vertices[triangle[1]].position,
                                                    mesh.vertices[triangle[2]].position);
                 if (hit) {
@@ -106,6 +110,8 @@ namespace Horo::Editor {
             const auto mesh = std::ranges::find(meshes, instance.mesh, &Render::RenderMeshResourceView::handle);
             if (mesh == meshes.end())
                 return Distance::Failure(GeometryError("XR pointing draw no longer has a mesh."));
+            if (mesh->indices.empty() || mesh->indices.size() % 3 != 0)
+                return Distance::Failure(GeometryError("XR pointing mesh has an incomplete triangle list."));
             const auto triangles = mesh->indices.size() / 3;
             if (triangles > triangleBudget)
                 return Distance::Failure(GeometryError("XR pointing exceeded its triangle budget."));
@@ -242,7 +248,8 @@ namespace Horo::Editor {
                                                           const std::span<EditorXrGeometryHit> output) {
         using Hits = Result<std::size_t>;
         constexpr auto MaximumInstances = PreparedEditorXrGeometry::MaximumInstances;
-        if (instances.size() > MaximumInstances || instances.size() != objects.size())
+        if (instances.size() > MaximumInstances || instances.size() != objects.size() ||
+            !std::ranges::all_of(objects, &Render::RenderMotionObjectId::IsValid))
             return Hits::Failure(GeometryError("XR pointing draw identities are incomplete."));
         const auto segment = Math::TryMakeRay(ray.origin, ray.direction, ray.minimumDistance, ray.maximumDistance);
         if (segment.HasError())

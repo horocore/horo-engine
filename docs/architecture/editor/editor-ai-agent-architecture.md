@@ -294,7 +294,9 @@ Ownership rules:
   triangle hit per intersected draw. The query borrows the latest committed
   authored geometry on the owner lane and applies a fixed triangle and hit budget.
   The Agent panel can review the same-world hits aligned to the speech interval.
-  Incomplete or malformed hit evidence produces an unavailable result.
+  A malformed intersected draw aborts the full query. Review checks each hit's
+  reported distance and position against the admitted press ray. Incomplete or
+  malformed hit evidence produces an unavailable result.
   If some presses hit and others miss, the mesh and physical surface reviews
   keep the candidates visible and ask the user to point again. An utterance
   with only verified misses has an empty result.
