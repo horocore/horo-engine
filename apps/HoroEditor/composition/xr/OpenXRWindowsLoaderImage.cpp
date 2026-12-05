@@ -16,6 +16,8 @@ namespace Horo::Application::Internal {
         constexpr std::size_t DirectoryBase = 112;
         constexpr std::size_t DirectoryBytes = 8;
         constexpr std::size_t SectionBytes = 40;
+        constexpr std::size_t ExportDirectoryBytes = 40;
+        constexpr std::size_t MaximumExportEntries = 8192;
         constexpr std::size_t ImportBytes = 20;
         constexpr std::size_t ImportThunkBytes = 8;
         constexpr std::size_t MaximumDllNameBytes = 128;
@@ -86,13 +88,19 @@ namespace Horo::Application::Internal {
         /** @brief Extracts fixed virtual and file ranges from an admitted section header. */
         struct Section final {
             std::size_t address, virtualBytes, rawStart, rawBytes;
+            std::uint32_t characteristics;
 
             explicit Section(Bytes record) noexcept
                 : address(LittleEndian(record, 12)), virtualBytes(LittleEndian(record, 8)), rawStart(LittleEndian(record, 20)),
-                  rawBytes(LittleEndian(record, 16)) {}
+                  rawBytes(LittleEndian(record, 16)), characteristics(LittleEndian(record, 36)) {}
 
             [[nodiscard]] std::size_t ImageBytes() const noexcept {
                 return std::max(virtualBytes, rawBytes);
+            }
+
+            [[nodiscard]] bool Executable() const noexcept {
+                constexpr std::uint32_t memoryExecute = 0x20000000U;
+                return (characteristics & memoryExecute) != 0;
             }
         };
 
@@ -122,27 +130,78 @@ namespace Horo::Application::Internal {
         }
 
         /** @brief Resolves an RVA only to the initialized file-backed range of a previously validated section. */
-        Bytes SectionFromRva(const ImportImage &source, std::uint32_t rva) noexcept {
+        Bytes SectionFromRva(const ImportImage &source, std::uint32_t rva, bool requireExecutable = false) noexcept {
             for (std::size_t offset = 0; offset < source.sections.size(); offset += SectionBytes) {
                 const Section section{source.sections.subspan(offset, SectionBytes)};
                 if (rva < section.address)
                     continue;
                 const auto displacement = rva - section.address;
                 const auto mapped = std::min(section.virtualBytes, section.rawBytes);
-                if (displacement < mapped)
+                if (displacement < mapped && (!requireExecutable || section.Executable()))
                     return source.image.subspan(section.rawStart + displacement, mapped - displacement);
             }
             return {};
         }
 
-        /** @brief Reads the bounded NUL-terminated module basename from the approved initialized section. */
-        std::string_view ImportName(const ImportImage &source, std::uint32_t rva) noexcept {
-            const auto bytes = SectionFromRva(source, rva);
-            const auto name = bytes.first(std::min(bytes.size(), MaximumDllNameBytes + 1));
+        /** @brief Reads a bounded NUL-terminated printable ASCII name from initialized bytes. */
+        std::string_view ReadName(Bytes bytes, std::size_t maximum) noexcept {
+            const auto name = bytes.first(std::min(bytes.size(), maximum + 1));
             const auto end = std::ranges::find(name, std::byte{});
-            if (name.empty() || end == name.end())
+            const auto printable = [](std::byte value) {
+                return value >= std::byte{0x21} && value <= std::byte{0x7e};
+            };
+            if (end == name.begin() || end == name.end() || !std::all_of(name.begin(), end, printable))
                 return {};
             return {std::bit_cast<const char *>(name.data()), static_cast<std::size_t>(end - name.begin())};
+        }
+
+        /** @brief Holds the three file-backed PE export tables and the RVA interval reserved for forwarders. */
+        struct ExportTable final {
+            Bytes addresses;
+            Bytes names;
+            Bytes ordinals;
+            std::uint32_t directoryRva;
+            std::uint32_t directorySize;
+        };
+
+        /** @brief Bounds the export directory and its parallel name and ordinal tables. */
+        std::optional<ExportTable> ReadExports(const ImportImage &source) noexcept {
+            const auto rva = LittleEndian(source.directories, 0);
+            const auto extent = LittleEndian(source.directories, 4);
+            const auto directory = SectionFromRva(source, rva);
+            if (extent < ExportDirectoryBytes || extent > directory.size() || LittleEndian(directory, 0) != 0)
+                return std::nullopt;
+            const auto addresses = LittleEndian(directory, 20);
+            const auto names = LittleEndian(directory, 24);
+            if (addresses == 0 || addresses > MaximumExportEntries || names == 0 || names > MaximumExportEntries)
+                return std::nullopt;
+            const auto addressTable = SectionFromRva(source, LittleEndian(directory, 28));
+            const auto nameTable = SectionFromRva(source, LittleEndian(directory, 32));
+            const auto ordinalTable = SectionFromRva(source, LittleEndian(directory, 36));
+            if (addressTable.size() < addresses * 4U || nameTable.size() < names * 4U || ordinalTable.size() < names * 2U)
+                return std::nullopt;
+            return ExportTable{addressTable.first(addresses * 4U), nameTable.first(names * 4U), ordinalTable.first(names * 2U), rva,
+                               extent};
+        }
+
+        /** @brief Requires the OpenXR loader entry to resolve to initialized executable bytes in the admitted image. */
+        bool HasDirectLoaderEntry(const ImportImage &source) noexcept {
+            const auto exports = ReadExports(source);
+            if (!exports)
+                return false;
+            std::string_view previous;
+            std::uint32_t entryRva{};
+            for (std::size_t index = 0; index < exports->ordinals.size() / 2; ++index) {
+                const auto name = ReadName(SectionFromRva(source, LittleEndian(exports->names, index * 4)), MaximumSymbolNameBytes);
+                const auto ordinal = LittleEndian(exports->ordinals, index * 2, 2);
+                if (name.empty() || name <= previous || ordinal >= exports->addresses.size() / 4)
+                    return false;
+                if (name == "xrGetInstanceProcAddr")
+                    entryRva = LittleEndian(exports->addresses, ordinal * 4);
+                previous = name;
+            }
+            const bool forwarded = entryRva >= exports->directoryRva && entryRva - exports->directoryRva < exports->directorySize;
+            return entryRva != 0 && !forwarded && !SectionFromRva(source, entryRva, true).empty();
         }
 
         /** @brief Checks an unbound PE32+ ordinal or a complete file-backed Hint/Name record. */
@@ -158,11 +217,7 @@ namespace Horo::Application::Internal {
             constexpr std::size_t hintBytes = 2;
             if (record.size() <= hintBytes)
                 return false;
-            const auto name = record.subspan(hintBytes, std::min(record.size() - hintBytes, MaximumSymbolNameBytes + 1));
-            const auto end = std::ranges::find(name, std::byte{});
-            return end != name.begin() && end != name.end() && std::all_of(name.begin(), end, [](std::byte value) {
-                return value >= std::byte{0x21} && value <= std::byte{0x7e};
-            });
+            return !ReadName(record.subspan(hintBytes), MaximumSymbolNameBytes).empty();
         }
 
         /** @brief Requires a matching initialized lookup/address table before the OS resolves the import. */
@@ -217,7 +272,7 @@ namespace Horo::Application::Internal {
                 const auto descriptor = descriptors.subspan(ordinal * ImportBytes, ImportBytes);
                 if (LittleEndian(descriptor, 4) != 0 || !ValidImportThunks(source, descriptor))
                     return false;
-                const auto name = ImportName(source, LittleEndian(descriptor, 12));
+                const auto name = ReadName(SectionFromRva(source, LittleEndian(descriptor, 12)), MaximumDllNameBytes);
                 if (!IsWindowsOpenXRAbiDll(name))
                     return false;
                 const auto found = std::ranges::find_if(expected, [name](const auto &expectedName) {
@@ -259,6 +314,9 @@ namespace Horo::Application::Internal {
         if (signedImports.empty() || signedImports.size() > MaximumOpenXRAbiDependencies || !MatchesImports(*image, signedImports))
             return Result<void>::Failure(
                 MakeError(XR::XRErrors::RuntimeRejected, "Windows loader imports differ from the signed OS ABI inventory."));
+        if (!HasDirectLoaderEntry(*image))
+            return Result<void>::Failure(
+                MakeError(XR::XRErrors::LoaderIncompatible, "Windows loader requires a direct executable xrGetInstanceProcAddr export."));
         return Result<void>::Success();
     }
 }  // namespace Horo::Application::Internal

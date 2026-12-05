@@ -41,6 +41,8 @@ and excludes delay imports, bound imports, managed images and alternate machine
 types. Each direct import must have bounded, initialized symbol data and
 matching unbound lookup and address tables. Named entries require a complete
 ASCII hint/name record. Ordinal entries must clear their reserved bits.
+The loader's `xrGetInstanceProcAddr` export must resolve directly to initialized
+executable bytes in the signed image.
 This admission stage operates before materialization.
 
 Windows native activation also requires an OS ABI policy that controls actual

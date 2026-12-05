@@ -25,6 +25,12 @@ namespace Horo::Application::Internal {
             static constexpr std::size_t NamedAddress = 0x100;
             static constexpr std::size_t OrdinalAddress = 0x120;
             static constexpr std::size_t HintName = 0x160;
+            static constexpr std::size_t Exports = 0x180;
+            static constexpr std::size_t ExportAddress = 0x1b0;
+            static constexpr std::size_t ExportNamePointer = 0x1b4;
+            static constexpr std::size_t ExportNameOrdinal = 0x1b8;
+            static constexpr std::size_t ExportName = 0x1c0;
+            static constexpr std::size_t Entry = 0x1e8;
             std::array<std::byte, Raw + SectionSize> bytes{};
             std::array<std::string, 2> signedImports{"kernel32.dll", "SHLWAPI.DLL"};
 
@@ -46,6 +52,7 @@ namespace Horo::Application::Internal {
                 Word(Sections + 12, Address);
                 Word(Sections + 16, SectionSize);
                 Word(Sections + 20, Raw);
+                Word(Sections + 36, 0x20000000U);
                 Import(Raw, 0x60, NamedAddress, "KERNEL32.dll");
                 Import(Raw + 20, 0x80, OrdinalAddress, "shlwapi.dll");
                 Word(Raw, Address + Lookup);
@@ -54,6 +61,17 @@ namespace Horo::Application::Internal {
                 Word(Raw + OrdinalAddress, 7);
                 Word(Raw + OrdinalAddress + 4, 0x80000000U);
                 Text(Raw + HintName + 2, "GetModuleHandleW");
+                Word(Directories, Address + Exports);
+                Word(Directories + 4, 0x60);
+                Word(Raw + Exports + 16, 1);
+                Word(Raw + Exports + 20, 1);
+                Word(Raw + Exports + 24, 1);
+                Word(Raw + Exports + 28, Address + ExportAddress);
+                Word(Raw + Exports + 32, Address + ExportNamePointer);
+                Word(Raw + Exports + 36, Address + ExportNameOrdinal);
+                Word(Raw + ExportAddress, Address + Entry);
+                Word(Raw + ExportNamePointer, Address + ExportName);
+                Text(Raw + ExportName, "xrGetInstanceProcAddr");
             }
 
             void Word(std::size_t offset, std::uint32_t value, std::size_t count = 4) {
@@ -146,6 +164,33 @@ namespace Horo::Application::Internal {
         const auto rejected = fixture.Verify();
         REQUIRE(rejected.HasError());
         CHECK(rejected.ErrorValue().code.Value() == XR::XRErrors::RuntimeRejected.code.Value());
+    }
+
+    TEST_CASE("Windows OpenXR preflight requires a direct executable loader export", "[xr][windows-loader][pe]") {
+        using Fixture = PeImportFixture;
+        Fixture fixture;
+        REQUIRE(fixture.Verify().HasValue());
+        SECTION("A forwarded entry adds an unresolved dependency") {
+            fixture.Word(Fixture::Raw + Fixture::ExportAddress, Fixture::Address + Fixture::ExportName);
+        }
+        SECTION("An entry in an unmapped section cannot be called") {
+            fixture.Word(Fixture::Raw + Fixture::ExportAddress, Fixture::Address + Fixture::SectionSize);
+        }
+        SECTION("An entry in a non-executable section cannot be called") {
+            fixture.Word(Fixture::Sections + 36, 0);
+        }
+        SECTION("The name ordinal must identify an admitted address entry") {
+            fixture.Word(Fixture::Raw + Fixture::ExportNameOrdinal, 1, 2);
+        }
+        SECTION("The declared name table must fit in the image") {
+            fixture.Word(Fixture::Raw + Fixture::Exports + 24, 8192);
+        }
+        SECTION("Export lookup uses the exact OpenXR name and case") {
+            fixture.Text(Fixture::Raw + Fixture::ExportName, "XRGetInstanceProcAddr");
+        }
+        const auto rejected = fixture.Verify();
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == XR::XRErrors::LoaderIncompatible.code.Value());
     }
 
     TEST_CASE("Windows OpenXR preflight rejects unsupported import mechanisms and ABI shapes", "[xr][windows-loader][pe]") {
