@@ -1281,7 +1281,9 @@ renamed source paths are still absent. It runs on an I/O worker and may reject
 changes that the workspace has not observed yet.
 Undo or a newer application withdraws the earlier validation receipt. A deleted
 path becoming absent again cannot restore validation of a reverted review.
-The source review panel offers separate build and test approvals. Build
+The source review panel offers separate build and test approvals. Pending
+keyboard input is scoped to the currently presented receipt and validation
+stage. A new receipt or stage requires a fresh approval. Build
 approval captures the saved application on the workspace command lane and
 starts an isolated native build. Test approval is available after that
 specific build succeeds. The result belongs to the live audit and its source
