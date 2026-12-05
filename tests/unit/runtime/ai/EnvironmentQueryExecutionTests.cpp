@@ -714,6 +714,31 @@ namespace Horo::AI {
                 CHECK(std::get<Math::WorldCoordinate64>(std::get<BlackboardScalarValue>(*value.Value())) ==
                       Math::WorldCoordinate64::FromMillimeters(200, 0, 0));
             }
+            SECTION("a different Scene owner with the same runtime ID cannot write output") {
+                const auto foreign = MakeScene(view.RuntimeId().value);
+                const auto destination = foreign->View();
+                REQUIRE(destination.IsCurrent());
+                REQUIRE(destination.RuntimeId() == view.RuntimeId());
+                REQUIRE(destination.StructuralRevision() == view.StructuralRevision());
+                REQUIRE_FALSE(destination.SameIncarnation(view));
+                std::optional<DecisionQueryPublication> published;
+                for (std::uint64_t tick = 5; tick < 34; ++tick) {
+                    fixture.executor->SyncQuery(tick, &published);
+                    REQUIRE(fixture.Evaluate(*tree, tick) == AiTaskState::Running);
+                    if (published)
+                        break;
+                    AiWorkBudget budget{128};
+                    fixture.executor->AdvanceQuery(tick, {budget, budget, budget});
+                }
+                REQUIRE(published);
+                REQUIRE(published->status == QueryExecutionStatus::Completed);
+                REQUIRE(published->winner);
+                const auto outputTick = published->publicationTick + 1;
+                ExpectError(fixture.executor->CommitOutput(outputTick, destination, *fixture.blackboard),
+                            AIErrors::EnvironmentQueryContextStale);
+                CHECK_FALSE(fixture.executor->CommitOutput(outputTick, view, *fixture.blackboard).Value());
+                CHECK_FALSE(fixture.blackboard->Snapshot().Value().Read(fixture.output).Value());
+            }
         }
 
         TEST_CASE("Behavior tree EQS revalidates the exact winning actor at BlackboardSync", "[unit][ai][eqs][task]") {
