@@ -65,8 +65,9 @@ namespace {
 
         explicit LocalAgentFixture(const std::string locale, const std::function<void(PanelContext &)> &configure = {},
                                    std::shared_ptr<EditorCloudModelProfileStore> profiles = {}, EditorModelProviderOptions options = {},
-                                   const bool enabled = true)
-            : agent(enabled ? MakeEditorLocalAgentPanel(jobs.Get(), files, std::move(profiles), nullptr, nullptr, options)
+                                   const bool enabled = true, EditorLocalAgentXrPointingPort pointing = {})
+            : agent(enabled ? MakeEditorLocalAgentPanel(jobs.Get(), files, std::move(profiles), nullptr, nullptr, options,
+                                                        std::move(pointing))
                             : EditorLocalAgentPanelHost{}) {
             ImGui::GetIO().IniFilename = nullptr;
             ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
@@ -607,6 +608,84 @@ namespace {
         playing = true;
         CHECK(fixture.DrawnText().find(candidate) == std::string::npos);
         CHECK(reads == 1);
+    }
+
+    TEST_CASE("Play pointing review waits for a current non-voice controller capture", "[editor][agent][gui][play]") {
+        CancellationSource selectionLifetime;
+        using Pointing = EditorLocalAgentXrPointingPort;
+        bool available{};
+        bool sourceCurrent{true};
+        std::size_t starts{}, reviews{}, cancellations{};
+        Pointing::Capture capture;
+        const Pointing pointing{
+            [&] { return available; },
+            [&](const CancellationToken lifetime) {
+                CHECK_FALSE(lifetime.IsCancellationRequested());
+                ++starts;
+                return std::optional<std::uint64_t>{8};
+            },
+            [&](const std::uint64_t id) -> std::optional<Pointing::Capture> {
+                CHECK(id == 8);
+                return sourceCurrent ? std::optional{capture} : std::nullopt;
+            },
+            [&](const std::uint64_t id) {
+                CHECK(id == 8);
+                ++cancellations;
+            }};
+        LocalAgentFixture fixture{"en-US", [&](PanelContext &context) {
+            context.captureSceneSelection = [&](const AgentSceneSelectionPurpose purpose) {
+                CHECK(purpose == AgentSceneSelectionPurpose::ImmersivePlay);
+                return std::optional{AgentSceneSelectionSnapshot{.documentEpoch = 5, .documentRevision = 9,
+                                                                 .lifetime = selectionLifetime.Token()}};
+            };
+            context.reviewAgentSceneReferences = [&](const AgentSceneReferenceRequest &request) {
+                ++reviews;
+                CHECK(request.documentEpoch == 5);
+                CHECK(request.documentRevision == 9);
+                CHECK(request.worldGeneration == 12);
+                CHECK(request.structuralRevision == 7);
+                CHECK(request.source == AgentSceneReferenceSource::Pointing);
+                REQUIRE(request.objects.size() == 2);
+                CHECK(request.objects[0] == 42);
+                CHECK(request.objects[1] == 91);
+                AgentSceneReferenceReview review{.documentRevision = request.documentRevision};
+                review.candidates[0] = {request.objects[0], AgentSceneReferenceState::Available};
+                review.candidates[1] = {request.objects[1], AgentSceneReferenceState::Locked};
+                review.count = 2;
+                return std::optional{review};
+            };
+            context.agentSceneReferencesCurrent = [](const auto &) { return true; };
+        }, {}, {.policy = EditorModelProviderPolicy::LocalOnly}, true, pointing};
+
+        constexpr std::string_view button = "Inspect XR pointing";
+        CHECK(fixture.DrawnText().find(button) == std::string::npos);
+        available = true;
+        CHECK(fixture.DrawnText().find(button) != std::string::npos);
+        CHECK(starts == 0);
+        fixture.Activate("###xr_play_pointing_review");
+        CHECK(fixture.DrawnText().find("press the controller's select control") != std::string::npos);
+        CHECK(starts == 1);
+        CHECK(reviews == 0);
+
+        capture.evidence =
+            EditorLocalAgentXrPointingEvidence{.worldGeneration = 12, .structuralRevision = 7, .objects = {42, 91}, .count = 2};
+        const auto reviewed = fixture.DrawnText();
+        CHECK(reviewed.find("Available #42") != std::string::npos);
+        CHECK(reviewed.find("Locked #91") != std::string::npos);
+        CHECK(fixture.DrawnText().find("Available #42") != std::string::npos);
+        CHECK(reviews == 1);
+
+        SECTION("source retirement withdraws the result") {
+            sourceCurrent = false;
+        }
+        SECTION("workspace retirement withdraws the result") {
+            selectionLifetime.RequestCancellation();
+        }
+        CHECK(fixture.DrawnText().find("Available #42") == std::string::npos);
+        fixture.agent.panel->OnPresentationHidden(fixture.command);
+        CHECK(cancellations == 1);
+        CHECK(fixture.DrawnText().find("Dismiss pointing review") == std::string::npos);
+        CHECK(reviews == 1);
     }
 
     TEST_CASE("Cloud provider selection leaves local Play diagnostics available", "[editor][agent][gui][play]") {

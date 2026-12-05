@@ -532,6 +532,11 @@ When the pointing source retires, the capture revokes derived reference
 reviews and the panel discards its copied spatial observations. An otherwise
 valid local transcript can continue without those references.
 
+In XR Play, the Agent panel can also arm a local pointing review without a
+microphone or model request. The next fresh controller Select press routed to
+the Scene supplies a bounded set of authored identities for workspace review.
+The panel withdraws results when the XR source or workspace evidence retires.
+
 ## Numeric-First Agent Perception
 
 The agent must stay as close to engine-authoritative data as possible. Visual

@@ -2078,6 +2078,8 @@ namespace Horo::Editor {
             Render::FramebufferExtent committedOutputExtent{};
         };
 
+        class EditorXrAgentPointing;
+
         /** @brief Borrowed lifecycle authorities; all remain bound until participant shutdown completes. */
         struct EditorRuntimeAuthorities final {
             Runtime::RuntimeHost *runtime;
@@ -2088,9 +2090,121 @@ namespace Horo::Editor {
             std::shared_ptr<const Application::INetworkDebuggerQuery> network;
             std::shared_ptr<Application::Internal::EditorMountedWorldViewport> mountedViewport;
             const std::function<void()> &pollWorkspaceClients;
+            EditorXrAgentPointing *agentPointing{};
         };
 
 #if defined(HORO_HAS_OPENXR_VULKAN_HOST)
+        /** @brief Resolves one explicitly requested controller press without Audio or model authority. */
+        class EditorXrAgentPointing final {
+            using Frame = Application::Internal::OpenXRWorldUiPointerFrame;
+            using Port = EditorLocalAgentXrPointingPort;
+            using Route = ImmersivePointingPressEdge::Route;
+
+        public:
+            EditorXrAgentPointing(const Application::Internal::OpenXRPlayHost &xr, const Input::PlayerId player)
+                : xr_(xr), player_(player) {}
+
+            /** @brief Exposes only a bounded local capture whose lifetime is scoped to the Agent panel. */
+            Port Access() {
+                return {
+                    [this] { return xr_.ReadWorldUiPointer(player_).has_value(); },
+                    [this](const CancellationToken lifetime) { return Start(lifetime); },
+                    [this](const std::uint64_t id) { return Read(id); },
+                    [this](const std::uint64_t id) {
+                        if (capture_ && capture_->id == id)
+                            Reset();
+                    }};
+            }
+
+            /** @brief Uses the same current routing and tracking cutoff as World UI and immersive speech. */
+            void Observe(const std::optional<Frame> &frame, const Route route) {
+                if (!capture_)
+                    return;
+                if (!Matches(frame)) {
+                    Reset();
+                    return;
+                }
+                if (capture_->preview.evidence)
+                    return;
+                using enum ImmersivePointingPressEdge::Outcome;
+                const auto edge = press_.Observe(capture_->id, frame->sample.selectDown, route);
+                if (edge == Ignored)
+                    return;
+                if (edge == Unresolved) {
+                    Reset();
+                    return;
+                }
+                ResolveScenePress(*frame);
+            }
+
+            /** @brief Withdraws all evidence before publishing a replacement/input failure or shutting down. */
+            void Reset() noexcept {
+                capture_.reset();
+                press_.Reset();
+            }
+
+        private:
+            /** @brief Owns the exact controller and scene lineage admitted when requesting review. */
+            struct Active final {
+                std::uint64_t id{};
+                Application::Internal::OpenXRWorldUiPointerSource source;
+                XR::XRSessionId session;
+                CancellationToken lifetime;
+                Port::Capture preview;
+            };
+
+            /** @brief Admits one request and uses the committed button state to seed the next edge. */
+            std::optional<std::uint64_t> Start(const CancellationToken lifetime) {
+                Reset();
+                const auto frame = xr_.ReadWorldUiPointer(player_);
+                if (!frame || lifetime.IsCancellationRequested() || lastId_ == (std::numeric_limits<std::uint64_t>::max)())
+                    return std::nullopt;
+                capture_.emplace(++lastId_, frame->source, frame->cutoff.session, lifetime, Port::Capture{});
+                static_cast<void>(press_.Observe(lastId_, frame->sample.selectDown, Route::Unresolved));
+                return lastId_;
+            }
+
+            /** @brief Requires the original XR session, assignment, origin, binding and controller. */
+            bool Matches(const std::optional<Frame> &frame) const noexcept {
+                return frame && !capture_->lifetime.IsCancellationRequested() && capture_->source == frame->source &&
+                       capture_->session == frame->cutoff.session;
+            }
+
+            /** @brief Verifies the source again before returning any retained evidence to the workspace. */
+            std::optional<Port::Capture> Read(const std::uint64_t id) {
+                if (!capture_ || capture_->id != id)
+                    return std::nullopt;
+                if (!Matches(xr_.ReadWorldUiPointer(player_))) {
+                    Reset();
+                    return std::nullopt;
+                }
+                return capture_->preview;
+            }
+
+            /** @brief Copies only complete authored identities from the exact pressed native sample. */
+            void ResolveScenePress(const Frame &frame) {
+                EditorLocalAgentXrPointingEvidence evidence{.worldGeneration = frame.source.scene.value};
+                std::array<EditorXrGeometryHit, AgentSceneSelectionSnapshot::MaximumObjects> hits;
+                const auto query = xr_.QueryPlayPointing(frame, hits);
+                if (query.HasError() || query.Value().count > hits.size()) {
+                    Reset();
+                    return;
+                }
+                evidence.structuralRevision = query.Value().structuralRevision;
+                evidence.mounted = query.Value().mounted;
+                evidence.count = query.Value().count;
+                for (std::size_t index = 0; index < evidence.count; ++index)
+                    evidence.objects[index] = hits[index].object.value;
+                capture_->preview.evidence = evidence;
+            }
+
+            const Application::Internal::OpenXRPlayHost &xr_;
+            Input::PlayerId player_;
+            std::uint64_t lastId_{};
+            std::optional<Active> capture_;
+            ImmersivePointingPressEdge press_;
+        };
+
 #if defined(HORO_EDITOR_MAC_MICROPHONE_PERMISSION)
         /** @brief Retains a pointer pose only on a new press during the same listening and XR source. */
         class EditorXrSpeechPointing final {
@@ -2617,6 +2731,8 @@ namespace Horo::Editor {
                     if (canceled.HasError())
                         LOG_ERROR("editor.xr", "XR shutdown retains retirement debt: %s", canceled.ErrorValue().message.c_str());
 #if defined(HORO_HAS_OPENXR_VULKAN_HOST)
+                    if (authorities_.agentPointing)
+                        authorities_.agentPointing->Reset();
                     if (const auto pointer = xrWorldUiPointer_.Cancel(authorities_.ui); pointer.HasError())
                         LOG_ERROR("editor.xr", "XR World UI pointer shutdown: %s", pointer.ErrorValue().message.c_str());
 #endif
@@ -2794,6 +2910,8 @@ namespace Horo::Editor {
 #if defined(HORO_HAS_OPENXR_VULKAN_HOST)
                 else if (composition.xrPlay) {
                     if (auto built = composition.xrPlay->BuildInputSnapshot(context, raw); built.HasError()) {
+                        if (authorities_.agentPointing)
+                            authorities_.agentPointing->Reset();
 #if defined(HORO_EDITOR_MAC_MICROPHONE_PERMISSION)
                         if (auto *speech = screenHost_->Services().TryGet<EditorMicrophoneSpeechSession>())
                             speech->RetirePointingSource();
@@ -2824,10 +2942,12 @@ namespace Horo::Editor {
                         static_cast<std::uint64_t>(context.presentationAdmittedDuration.ToNanoseconds() / nanosecondsPerMillisecond);
                     const auto pointer = composition.xrPlay->ReadWorldUiPointer(p_->options.xrInputPlayer->player);
                     const auto routed = xrWorldUiPointer_.Update(pointer, authorities_.ui, milliseconds);
+                    const auto route = routed.HasError() ? ImmersivePointingPressEdge::Route::Unresolved : routed.Value();
+                    if (authorities_.agentPointing)
+                        authorities_.agentPointing->Observe(pointer, route);
 #if defined(HORO_EDITOR_MAC_MICROPHONE_PERMISSION)
                     if (auto *speech = screenHost_->Services().TryGet<EditorMicrophoneSpeechSession>())
-                        xrSpeechPointing_.Update(*speech, *composition.xrPlay, pointer,
-                                                 routed.HasError() ? ImmersivePointingPressEdge::Route::Unresolved : routed.Value());
+                        xrSpeechPointing_.Update(*speech, *composition.xrPlay, pointer, route);
 #endif
                     if (routed.HasError())
                         return Result<void>::Failure(routed.ErrorValue());
@@ -4385,6 +4505,7 @@ namespace Horo::Editor {
             std::shared_ptr<const Application::INetworkDebuggerQuery> network;
             std::shared_ptr<Application::Internal::EditorMountedWorldViewport> mountedViewport;
             const std::function<void()> &pollWorkspaceClients;
+            EditorXrAgentPointing *agentPointing{};
 
             /** @brief Transfers the sole Scene/UI participants into the RuntimeHost and retains every borrowed authority through shutdown.
              */
@@ -4413,7 +4534,8 @@ namespace Horo::Editor {
                                                                rendererRestart, clock,
                                                                EditorRuntimeAuthorities{nullptr, packages, &navigationBakes,
                                                                                         runtimeSources.Value(), sceneInspection, network,
-                                                                                        mountedViewport, pollWorkspaceClients});
+                                                                                        mountedViewport, pollWorkspaceClients,
+                                                                                        agentPointing});
                 participant->BindHost(*runtime);
                 EditorRuntimeParticipant *pacingParticipant = participant.get();
                 Result<void> startup = runtime->AddParticipant(std::move(participant));
@@ -4680,6 +4802,12 @@ namespace Horo::Editor {
             const NavigationViewportAccess navigationOverlayAccess{.prepare = navigationBakeAccess.prepare,
                                                                    .query = navigationBakeAccess.overlays};
             EditorMcpWorkspaceHost workspaceCommands{Platform::CreateNativeSecureRandomSource()};
+            EditorXrAgentPointing *agentPointing{};
+#if defined(HORO_HAS_OPENXR_VULKAN_HOST)
+            std::optional<EditorXrAgentPointing> localPointing;
+            if (p.options.localAgent && xrComposition.xrPlay && p.options.xrInputPlayer)
+                agentPointing = &localPointing.emplace(*xrComposition.xrPlay, p.options.xrInputPlayer->player);
+#endif
             WorkspacePanelRegistry workspacePanelRegistry;
             const auto commandPanel = MakeEditorMcpCommandPanel(workspaceCommands);
             workspacePanelRegistry.RegisterPanel(commandPanel);
@@ -4698,8 +4826,13 @@ namespace Horo::Editor {
                         std::make_shared<EditorCloudModelProfileStore>(ResolveEditorSettingsPath().parent_path() / "cloud_model.profile",
                                                                        std::move(credentials));
                 }
+                EditorLocalAgentXrPointingPort pointing;
+#if defined(HORO_HAS_OPENXR_VULKAN_HOST)
+                if (agentPointing)
+                    pointing = agentPointing->Access();
+#endif
                 localAgent = MakeEditorLocalAgentPanel(p.background.jobs, durableFiles, std::move(profiles), &externalProcesses, listening,
-                                                       p.options.aiProviders);
+                                                       p.options.aiProviders, std::move(pointing));
             }
             localAgent.RegisterWith(workspacePanelRegistry);
             EditorExtensionSources extensionSources{p.background.jobs};
@@ -4858,7 +4991,8 @@ namespace Horo::Editor {
             };
             EditorRuntimeSession
                 session{p,        screenHost,      viewportSceneState, settingsSnapshot, liveGui,         clock,
-                        packages, navigationBakes, updateSession,      networkDebugger,  mountedViewport, pollWorkspaceClients};
+                        packages, navigationBakes, updateSession,      networkDebugger,  mountedViewport, pollWorkspaceClients,
+                        agentPointing};
             return session.Run(std::move(createdRuntime).Value(), std::move(runtimeScene), std::move(preparedUi->paint));
         }
     }  // namespace

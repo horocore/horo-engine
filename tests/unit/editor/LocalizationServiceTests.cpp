@@ -271,6 +271,11 @@ namespace {
             "workspace.local_agent.xr_reference_deleted",    "workspace.local_agent.xr_reference_out_of_scope",
             "workspace.local_agent.xr_play_selection_review",
             "workspace.local_agent.xr_play_selection_empty",
+            "workspace.local_agent.xr_play_pointing_review",
+            "workspace.local_agent.xr_play_pointing_cancel",
+            "workspace.local_agent.xr_play_pointing_waiting",
+            "workspace.local_agent.xr_play_pointing_empty",
+            "workspace.local_agent.xr_play_pointing_unavailable",
         };
         RequireCatalogKeys(service, keys);
     }

@@ -290,11 +290,12 @@ namespace Horo::Editor {
         public:
             LocalAgentPanel(const JobSystem &jobs, DurableFileSystem &files, std::shared_ptr<BackgroundTurn> background,
                             std::shared_ptr<EditorCloudModelProfileStore> cloudProfiles, IExternalProcessRunner *processes,
-                            [[maybe_unused]] EditorImmersiveListening *listening, const EditorModelProviderOptions options)
+                            [[maybe_unused]] EditorImmersiveListening *listening, const EditorModelProviderOptions options,
+                            EditorLocalAgentXrPointingPort pointing)
                 : EditorLocalAgentPanel("workspace.local_agent"),
                   cloudProfiles_(options.policy == EditorModelProviderPolicy::AllowCloud ? std::move(cloudProfiles) : nullptr),
                   background_(std::move(background)), providerPolicy_(options.policy), providerBudget_(options.limits),
-                  history_(jobs, files), files_(files), processes_(processes) {
+                  history_(jobs, files), files_(files), processes_(processes), pointing_(std::move(pointing)) {
 #if defined(HORO_EDITOR_MAC_MICROPHONE_PERMISSION) && defined(HORO_HAS_OPENXR_VULKAN_HOST)
                 listening_ = listening;
 #endif
@@ -340,9 +341,7 @@ namespace Horo::Editor {
                 readSelectedPlayReferences_ = context.readSelectedPlayReferences;
                 canReviewSelectedPlayReferences_ = context.canReviewSelectedPlayReferences;
                 agentSceneReferencesCurrent_ = context.agentSceneReferencesCurrent;
-#if defined(HORO_EDITOR_MAC_MICROPHONE_PERMISSION) && defined(HORO_HAS_OPENXR_VULKAN_HOST)
                 reviewAgentSceneReferences_ = context.reviewAgentSceneReferences;
-#endif
                 readAgentSceneContacts_ = context.readAgentSceneContacts;
                 agentSceneContactsCurrent_ = context.agentSceneContactsCurrent;
                 canReviewAgentSceneContacts_ = context.canReviewAgentSceneContacts;
@@ -384,6 +383,7 @@ namespace Horo::Editor {
                 CancelListening();
                 ResetContactReview();
                 ResetPlaySelectionReview();
+                ResetPointingReview();
                 textInput_.Reset();
                 sceneQueryReview_.reset();
                 cloudReview_.reset();
@@ -430,6 +430,7 @@ namespace Horo::Editor {
                     DrawOptionalListening(context);
                 }
                 DrawSelectedPlayReferences(context);
+                DrawPlayPointingReview(context);
                 DrawPlayContacts(context);
                 if (cloudMode_) {
                     DrawCloud(locale, fonts);
@@ -784,7 +785,6 @@ namespace Horo::Editor {
             int listeningInput_{-1};
             std::optional<Audio::AudioCaptureDeviceId> listeningDevice_;
             const char *listeningBudgetFailure_{};
-            std::function<std::optional<AgentSceneReferenceReview>(const AgentSceneReferenceRequest &)> reviewAgentSceneReferences_;
             std::optional<EditorImmersiveListening::ReferenceReview> listeningReferences_;
             std::optional<AgentSceneReferenceSource> requestedListeningReferences_;
             bool reviewingSurfaces_{};
@@ -876,6 +876,89 @@ namespace Horo::Editor {
             std::function<bool(const AgentSceneReferenceReview &)> agentSceneReferencesCurrent_;
             std::optional<AgentSceneReferenceReview> playSelectionReview_;
             bool playSelectionRequested_{};
+
+            /** @brief Cancels the exact local pointing request before the workspace or presentation is released. */
+            void ResetPointingReview() noexcept {
+                if (const auto capture = std::exchange(pointingCapture_, std::nullopt); capture && pointing_.cancel)
+                    pointing_.cancel(*capture);
+                pointingSelection_.reset();
+                pointingReview_.reset();
+                pointingRequested_ = false;
+                pointingReviewRead_ = false;
+            }
+
+            /** @brief Captures owner-issued workspace authority at the explicit non-voice request. */
+            void StartPointingReview() {
+                ResetPointingReview();
+                pointingRequested_ = true;
+                pointingSelection_ = captureSceneSelection_(AgentSceneSelectionPurpose::ImmersivePlay);
+                if (pointingSelection_ && !pointingSelection_->lifetime.IsCancellationRequested())
+                    pointingCapture_ = pointing_.start(pointingSelection_->lifetime);
+            }
+
+            /** @brief Projects one complete controller press through the existing read-only Scene review. */
+            void PreparePointingReview(const std::uint64_t capture, const EditorLocalAgentXrPointingEvidence &evidence) {
+                pointingReviewRead_ = true;
+                if (!pointingSelection_ || evidence.count > evidence.objects.size())
+                    return;
+                const auto selection = *pointingSelection_;
+                auto result = reviewAgentSceneReferences_({
+                    .documentEpoch = selection.documentEpoch,
+                    .documentRevision = selection.documentRevision,
+                    .worldGeneration = evidence.worldGeneration,
+                    .objects = std::span{evidence.objects}.first(evidence.count),
+                    .source = AgentSceneReferenceSource::Pointing,
+                    .structuralRevision = evidence.structuralRevision,
+                    .mounted = evidence.mounted,
+                    .lifetime = selection.lifetime});
+                if (pointingCapture_ == capture && pointing_.read(capture))
+                    pointingReview_ = std::move(result);
+            }
+
+            /** @brief Presents bounded pointing diagnostics independently of speech or model availability. */
+            void DrawPlayPointingReview(const EditorGuiContext &context) {
+                if (!pointing_.available || !pointing_.start || !pointing_.read || !pointing_.cancel || !captureSceneSelection_ ||
+                    !reviewAgentSceneReferences_ || !agentSceneReferencesCurrent_)
+                    return;
+                const auto &locale = context.localization;
+                if (pointing_.available() && Button(locale, "xr_play_pointing_review", true))
+                    StartPointingReview();
+                if (!pointingRequested_)
+                    return;
+                if (Button(locale, "xr_play_pointing_cancel", true)) {
+                    ResetPointingReview();
+                    return;
+                }
+                const auto capture = pointingCapture_;
+                const auto sample = capture && pointingSelection_ && !pointingSelection_->lifetime.IsCancellationRequested()
+                                        ? pointing_.read(*capture)
+                                        : std::nullopt;
+                const auto width = ImGui::GetContentRegionAvail().x;
+                const auto &fonts = context.theme.fonts;
+                if (sample) {
+                    if (!sample->evidence) {
+                        Ui::WrappedText(width, LocalizedText(locale, "xr_play_pointing_waiting"), Theme::Text(), fonts);
+                        return;
+                    }
+                    if (!pointingReviewRead_)
+                        PreparePointingReview(*capture, *sample->evidence);
+                    const auto review = pointingReview_;
+                    if (review && review->count <= review->candidates.size() && agentSceneReferencesCurrent_(*review) &&
+                        pointingCapture_ == capture) {
+                        DrawReferenceCandidates(context, *review, "xr_play_pointing_empty");
+                        return;
+                    }
+                }
+                pointingReview_.reset();
+                Ui::WrappedText(width, LocalizedText(locale, "xr_play_pointing_unavailable"), Theme::Muted(), fonts);
+            }
+
+            std::function<std::optional<AgentSceneReferenceReview>(const AgentSceneReferenceRequest &)> reviewAgentSceneReferences_;
+            std::optional<std::uint64_t> pointingCapture_;
+            std::optional<AgentSceneSelectionSnapshot> pointingSelection_;
+            std::optional<AgentSceneReferenceReview> pointingReview_;
+            bool pointingRequested_{};
+            bool pointingReviewRead_{};
 
             /** @brief Clears the explicitly requested Physics snapshot. */
             void ResetContactReview() noexcept {
@@ -1000,13 +1083,12 @@ namespace Horo::Editor {
                 patchDestination_.clear();
                 patchCheckpoint_.Abandon();
                 captureSceneSelection_ = {};
-#if defined(HORO_EDITOR_MAC_MICROPHONE_PERMISSION) && defined(HORO_HAS_OPENXR_VULKAN_HOST)
                 reviewAgentSceneReferences_ = {};
-#endif
                 readSelectedPlayReferences_ = {};
                 canReviewSelectedPlayReferences_ = {};
                 agentSceneReferencesCurrent_ = {};
                 ResetPlaySelectionReview();
+                ResetPointingReview();
                 readAgentSceneContacts_ = {};
                 agentSceneContactsCurrent_ = {};
                 canReviewAgentSceneContacts_ = {};
@@ -2689,6 +2771,7 @@ namespace Horo::Editor {
             std::vector<SourceDocumentSnapshot> selectedOpenFiles_;
             DurableFileSystem &files_;
             IExternalProcessRunner *processes_{};
+            EditorLocalAgentXrPointingPort pointing_;
             PatchWorker patchCheckpoint_; /**< Joins before panel teardown while the host's file service is alive. */
         };
     }  // namespace
@@ -2703,9 +2786,11 @@ namespace Horo::Editor {
     EditorLocalAgentPanelHost MakeEditorLocalAgentPanel(const JobSystem &jobs, DurableFileSystem &files,
                                                         std::shared_ptr<EditorCloudModelProfileStore> cloudProfiles,
                                                         IExternalProcessRunner *processes, EditorImmersiveListening *listening,
-                                                        const EditorModelProviderOptions options) {
+                                                       const EditorModelProviderOptions options, EditorLocalAgentXrPointingPort pointing) {
         auto background = std::make_shared<BackgroundTurn>();
-        auto panel = std::make_shared<LocalAgentPanel>(jobs, files, background, std::move(cloudProfiles), processes, listening, options);
+        auto panel =
+            std::make_shared<LocalAgentPanel>(jobs, files, background, std::move(cloudProfiles), processes, listening, options,
+                                              std::move(pointing));
         return {panel, [background = std::move(background), owner = std::weak_ptr{panel}] {
             if (const auto current = owner.lock()) {
                 current->Poll();

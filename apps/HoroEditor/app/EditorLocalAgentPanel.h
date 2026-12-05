@@ -1,6 +1,7 @@
 #pragma once
 
 #include "EditorProviderOperationBudget.h"
+#include "Horo/Editor/AgentSceneSelectionSnapshot.h"
 #include "Horo/Editor/IWorkspacePanel.h"
 
 #include <functional>
@@ -48,6 +49,28 @@ namespace Horo::Editor {
         EditorModelProviderPolicy policy{EditorModelProviderPolicy::AllowCloud};
     };
 
+    /** @brief Bounded read-only evidence issued by the current Scene-routed XR pointing source. */
+    struct EditorLocalAgentXrPointingEvidence final {
+        std::uint64_t worldGeneration{};
+        std::uint64_t structuralRevision{};
+        std::array<std::uint64_t, AgentSceneSelectionSnapshot::MaximumObjects> objects{};
+        std::size_t count{};
+        bool mounted{};
+    };
+
+    /** @brief Owner-lane access to a complete pointing query and its revocable source generation. */
+    struct EditorLocalAgentXrPointingPort final {
+        /** @brief A current capture is waiting for its first Scene press or has bounded evidence. */
+        struct Capture final {
+            std::optional<EditorLocalAgentXrPointingEvidence> evidence;
+        };
+
+        std::function<bool()> available;
+        std::function<std::optional<std::uint64_t>(CancellationToken)> start;
+        std::function<std::optional<Capture>(std::uint64_t)> read;
+        std::function<void(std::uint64_t)> cancel;
+    };
+
     /** @brief Editor ownership of model work and panel publication, including while the dock is hidden. */
     struct EditorLocalAgentPanelHost final {
         std::shared_ptr<EditorLocalAgentPanel> panel;
@@ -71,10 +94,12 @@ namespace Horo::Editor {
      * @param processes Optional host process authority for an isolated C++ diagnostic preview. Outlives the panel.
      * @param listening Optional host-owned immersive listening composition.
      * @param options Provider eligibility and optional model and speech operation ceilings for this editor session.
+     * @param pointing Optional Scene-routed XR input port. Its owner outlives the panel.
      * @return Workspace panel and runtime pump that must remain on the editor lane. */
     [[nodiscard]] EditorLocalAgentPanelHost MakeEditorLocalAgentPanel(const JobSystem &jobs, DurableFileSystem &files,
                                                                       std::shared_ptr<EditorCloudModelProfileStore> cloudProfiles = {},
                                                                       IExternalProcessRunner *processes = nullptr,
                                                                       EditorImmersiveListening *listening = nullptr,
-                                                                      EditorModelProviderOptions options = {});
+                                                                      EditorModelProviderOptions options = {},
+                                                                      EditorLocalAgentXrPointingPort pointing = {});
 }  // namespace Horo::Editor
