@@ -276,6 +276,9 @@ The host result must also reference the successful Vulkan Android deployment
 through `deploymentSha256`. The checker verifies the report bytes and requires
 the same source revision, build, ABI and API, a confirmed physical ADB connection,
 a pinned APK and a crash-free native presentation with an accepted frame.
+The host receipt, deployment report, diagnostic APK and provenance digests,
+and host scenario artifacts cannot identify a product or satisfy a physical
+XR smoke check anywhere in the release matrix.
 When cold discovery is attached, it must agree with the same build, ABI and API.
 The standalone device checker can still read legacy records. The release gate
 requires the matched host qualification before any standalone Android claim passes.

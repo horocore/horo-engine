@@ -1089,6 +1089,56 @@ def test_standalone_android_host_deployment_requires_exact_receipt_bytes(release
     assert "Android host deployment digest does not match" in result.stderr
 
 
+@pytest.mark.parametrize("artifact", ["deployment", "scenario", "apk", "provenance"])
+@pytest.mark.parametrize("other_tuple", [False, True])
+def test_android_host_artifacts_cannot_identify_the_xr_product(release, artifact, other_tuple):
+    matrix, evidence = release
+    row = matrix["tuples"][0]
+    capture_android_smoke(row, evidence)
+    host = json.loads((evidence / row["androidHostQualificationSha256"]).read_bytes())
+    if artifact == "deployment":
+        digest = host["deploymentSha256"]
+    elif artifact == "scenario":
+        digest = host["checks"]["pressureRecovery"]
+    else:
+        report = json.loads((evidence / host["deploymentSha256"]).read_bytes())
+        digest = store(evidence, f"synthetic host {artifact}".encode())
+        if artifact == "apk":
+            report["artifact"].update(apkSha256=digest, expectedApkSha256=digest)
+        else:
+            report["artifact"]["provenanceSha256"] = digest
+        host["deploymentSha256"] = store(evidence, json.dumps(report).encode())
+        row["androidHostQualificationSha256"] = store(evidence, json.dumps(host).encode())
+    product = matrix["tuples"][1] if other_tuple else row
+    update_claim_identity(product, evidence, packageReceiptSha256=digest)
+    result = run_matrix(release)
+    assert result.returncode == 1
+    assert "Android host qualification artifacts cannot identify the qualified product" in result.stderr
+
+
+@pytest.mark.parametrize(("artifact", "reason"), [
+    ("deployment", "Physical observation refers to an XR preflight artifact"),
+    ("scenario", "Physical observation refers to Android host qualification evidence"),
+])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_android_host_evidence_cannot_supply_another_tuples_smoke_check(release, artifact, reason, reverse):
+    matrix, evidence = release
+    android, pcvr = matrix["tuples"]
+    capture_android_smoke(android, evidence)
+    host = json.loads((evidence / android["androidHostQualificationSha256"]).read_bytes())
+    digest = host["deploymentSha256"] if artifact == "deployment" else host["checks"]["pressureRecovery"]
+    record = json.loads((evidence / pcvr["recordSha256"]).read_bytes())
+    receipt = json.loads((evidence / record["checks"]["input"]["evidenceSha256"]).read_bytes())
+    receipt["artifactSha256"] = digest
+    record["checks"]["input"]["evidenceSha256"] = store(evidence, json.dumps(receipt).encode())
+    pcvr["recordSha256"] = store(evidence, json.dumps(record).encode())
+    if reverse:
+        matrix["tuples"].reverse()
+    result = run_matrix(release)
+    assert result.returncode == 1
+    assert reason in result.stderr
+
+
 def test_android_host_qualification_cannot_be_used_as_the_product_receipt(release):
     matrix, evidence = release
     row = matrix["tuples"][0]

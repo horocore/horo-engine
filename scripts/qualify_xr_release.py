@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 from pathlib import Path
+from typing import NamedTuple
 
 from qualify_xr_android import (
     DEPLOY_REPORT_BYTES, check_android_host_deployment, check_android_host_qualification, check_android_preflight_file,
@@ -23,6 +24,12 @@ from qualify_xr_device import (
 REVIEWS = {"foundation", "backend", "input", "renderer", "interaction"}
 MAX_TUPLES = 64
 PRIMARY_STEREO_VIEW_COUNT = 2
+
+
+class VerifiedClaim(NamedTuple):
+    status: str
+    observations: set[str]
+    android_host_artifacts: set[str]
 
 
 class Evidence:
@@ -51,13 +58,16 @@ class Evidence:
     def android_preflight(self, expected: dict, record: dict) -> None:
         check_android_preflight_file(self.path(expected["receiptSha256"]), self.path(expected["apkSha256"]), expected, record)
 
-    def android_host_qualification(self, digest: str, record: dict) -> None:
+    def android_host_qualification(self, digest: str, record: dict) -> set[str]:
         with self.path(digest).open("rb") as source:
             receipt = check_android_host_qualification(source.read(MAX_RECORD_BYTES + 1), digest, record)
-        with self.path(receipt["deploymentSha256"]).open("rb") as source:
-            check_android_host_deployment(source.read(DEPLOY_REPORT_BYTES + 1), receipt)
-        for observation in sorted(set(receipt["checks"].values())):
+        deployment = receipt["deploymentSha256"]
+        with self.path(deployment).open("rb") as source:
+            package = check_android_host_deployment(source.read(DEPLOY_REPORT_BYTES + 1), receipt)
+        observations = set(receipt["checks"].values())
+        for observation in sorted(observations):
             self.verify(observation)
+        return {digest, deployment} | package | observations
 
     def smoke_record(self, digest: str) -> dict:
         with self.path(digest).open("rb") as source:
@@ -173,7 +183,7 @@ def declared_preflight_artifacts(row: dict) -> set[str]:
 
 
 def verify_claim(row: dict, evidence: Evidence, revision: str, *, product_artifacts: frozenset[str],
-                 preflight_artifacts: frozenset[str]) -> tuple[str, set[str]]:
+                 preflight_artifacts: frozenset[str]) -> VerifiedClaim:
     record = evidence.smoke_record(row["recordSha256"])
     require(record["category"] == row["category"], "Evidence category does not match the matrix row")
     optional = set(row["requiredOptionalChecks"])
@@ -190,9 +200,12 @@ def verify_claim(row: dict, evidence: Evidence, revision: str, *, product_artifa
     if "androidPreflight" in row:
         evidence.android_preflight(row["androidPreflight"], record)
     host = row.get("androidHostQualificationSha256")
+    android_host_artifacts: set[str] = set()
     if is_standalone_android(identity):
         require(host is not None, "Missing Android host qualification for standalone claim")
-        evidence.android_host_qualification(host, record)
+        android_host_artifacts = evidence.android_host_qualification(host, record)
+        require(android_host_artifacts.isdisjoint(product_artifacts),
+                "Android host qualification artifacts cannot identify the qualified product")
     else:
         require(host is None, "Android host qualification requires a standalone Android tuple")
     evidence.display_capture(record)
@@ -206,7 +219,7 @@ def verify_claim(row: dict, evidence: Evidence, revision: str, *, product_artifa
                                  other_products=product_artifacts)
     for digest in sorted(check_digests - physical_observations):
         evidence.verify(digest)
-    return record["status"], observations | receipts | physical_observations
+    return VerifiedClaim(record["status"], observations | receipts | physical_observations, android_host_artifacts)
 
 
 def assess(value: object, evidence: Evidence) -> tuple[list[str], list[str]]:
@@ -233,7 +246,7 @@ def assess(value: object, evidence: Evidence) -> tuple[list[str], list[str]]:
     android_host_receipts = frozenset(row["androidHostQualificationSha256"] for row in rows
                                       if row.get("androidHostQualificationSha256") is not None)
     require(product_artifacts.isdisjoint(android_host_receipts), "Android host qualification cannot identify a qualified product")
-    messages = []
+    messages: dict[str, str] = {}
     failures = []
     reference_modes = {row["declaration"]["tuple"]["connectionMode"] for row in claims if row["category"] == "Reference"}
     if "Standalone" not in reference_modes:
@@ -248,21 +261,28 @@ def assess(value: object, evidence: Evidence) -> tuple[list[str], list[str]]:
             label = f"{name} ({owner})" if is_token(owner) else name
             failures.append(f"{label}: {error}")
     claimed_observations: set[str] = set()
+    verified_claims: dict[str, VerifiedClaim] = {}
     for row in rows:
         label = f"{row['id']} ({row['owner']})"
         if not row["releaseClaim"]:
-            messages.append(f"{label}: {row['category']} planning")
+            messages[label] = f"{label}: {row['category']} planning"
             continue
         try:
             check_product_artifact_roles(row, android_diagnostics, desktop_receipts)
-            status, observations = verify_claim(row, evidence, revision, product_artifacts=product_artifacts,
-                                                preflight_artifacts=preflight_artifacts)
-            require(claimed_observations.isdisjoint(observations), "Physical observation artifact was reused across smoke runs")
-            claimed_observations.update(observations)
-            messages.append(f"{label}: {status}")
+            claim = verify_claim(row, evidence, revision, product_artifacts=product_artifacts,
+                                 preflight_artifacts=preflight_artifacts)
+            require(claimed_observations.isdisjoint(claim.observations), "Physical observation artifact was reused across smoke runs")
+            claimed_observations.update(claim.observations)
+            verified_claims[label] = claim
+            messages[label] = f"{label}: {claim.status}"
         except (OSError, ValueError, RecursionError) as error:
             failures.append(f"{label}: {error}")
-    return messages, failures
+    host_artifacts = {artifact for claim in verified_claims.values() for artifact in claim.android_host_artifacts}
+    for label, claim in verified_claims.items():
+        if not host_artifacts.isdisjoint(claim.observations):
+            failures.append(f"{label}: Physical observation refers to Android host qualification evidence")
+            del messages[label]
+    return list(messages.values()), failures
 
 
 def main() -> int:

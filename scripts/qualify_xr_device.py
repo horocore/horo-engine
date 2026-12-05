@@ -35,7 +35,8 @@ OBSERVATION_PREFIX_BYTES = max(map(len, DESKTOP_PREFLIGHT_MARKERS)) + 1
 DESKTOP_PREFLIGHT_TOKEN = re.compile(
     rb"(?<=\s)(?:" + b"|".join(map(re.escape, sorted(DESKTOP_PREFLIGHT_MARKERS))) + rb")(?=\s)"
 )
-ANDROID_RECEIPT_FIELDS = {"schema", "status", "stage", "artifact", "qualification", "device", "observed", "cleanup"}
+ANDROID_DEPLOYMENT_FIELDS = {"schema", "status", "stage", "artifact", "qualification", "device", "observed"}
+ANDROID_RECEIPT_FIELDS = ANDROID_DEPLOYMENT_FIELDS | {"cleanup"}
 DESKTOP_CONNECTIONS = {"Tethered": "tethered", "WirelessStreaming": "wireless-streaming"}
 DESKTOP_PREFLIGHT_MAXIMA = (65535, 65535, 4294967295, 4294967295, 4294967295, 4294967295, 16, 128, 15)
 DESKTOP_REQUIRED_ROUTES = 0b0011
@@ -515,7 +516,7 @@ def private_xr_observation_key(key: str) -> bool:
 def verify_observation_record(capture: dict, record: dict) -> None:
     """Check redaction and any embedded qualification claim in the observation."""
     require(not any(map(private_xr_observation_key, capture)), "Physical observation contains a private XR field")
-    require(not ANDROID_RECEIPT_FIELDS <= capture.keys(), "Physical observation refers to an XR preflight receipt")
+    require(not ANDROID_DEPLOYMENT_FIELDS <= capture.keys(), "Physical observation refers to an XR preflight artifact")
     if {"tuple", "provenance", "evidenceLevel"}.isdisjoint(capture):
         return
     require(not PHYSICAL_CHECK_RECEIPT_FIELDS <= capture.keys(), "Physical observation refers to a physical check receipt")

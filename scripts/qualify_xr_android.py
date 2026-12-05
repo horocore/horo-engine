@@ -15,7 +15,7 @@ from project import (
     PROVENANCE_ASSET, STATE_FIELDS, STATE_FLAGS, android_profile, archive_limits,
 )
 from qualify_xr_device import (
-    ANDROID_RECEIPT_FIELDS, MAX_ARTIFACT_BYTES, MAX_RECORD_BYTES, decode_record, fields, in_set, is_digest,
+    ANDROID_DEPLOYMENT_FIELDS, ANDROID_RECEIPT_FIELDS, MAX_ARTIFACT_BYTES, MAX_RECORD_BYTES, decode_record, fields, in_set, is_digest,
     is_standalone_android, require,
 )
 
@@ -111,18 +111,18 @@ def check_host_deployment_observations(value: object) -> None:
         require(window["complete"] is True and window["truncated"] is False, "Android host deployment observation is incomplete")
 
 
-def check_android_host_deployment(data: bytes, receipt: dict) -> None:
-    """Verify the exact successful Vulkan deployment referenced by the reviewed host receipt."""
+def check_android_host_deployment(data: bytes, receipt: dict) -> set[str]:
+    """Verify the successful Vulkan deployment and return its diagnostic package identities."""
     require(len(data) <= DEPLOY_REPORT_BYTES, "Android host deployment exceeds the size limit")
     require(hashlib.sha256(data).hexdigest() == receipt["deploymentSha256"], "Android host deployment digest does not match")
-    report = fields(decode_record(data), {"schema", "status", "stage", "qualification", "artifact", "device", "observed"},
-                    "Android host deployment")
+    report = fields(decode_record(data), ANDROID_DEPLOYMENT_FIELDS, "Android host deployment")
     require(is_json_integer(report["schema"]) and report["schema"] == 1
             and (report["status"], report["stage"]) == ("complete", "diagnostics"),
             "Expected a completed Android host deployment")
     check_host_deployment_target(report, receipt)
     check_host_deployment_artifact(report["artifact"], receipt)
     check_host_deployment_observations(report["observed"])
+    return {report["artifact"]["apkSha256"], report["artifact"]["provenanceSha256"]}
 
 
 def receipt_fields(value: object, required: set[str], optional: set[str], name: str) -> dict:
