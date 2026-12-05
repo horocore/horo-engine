@@ -174,7 +174,7 @@ namespace Horo::Editor {
     }
 
     void EditorWorkspaceController::StartPlaySession() {
-        InvalidateAgentViewport();
+        InvalidateAgentSceneSelection();
         LOG_INFO("editor.play_session", "StartPlaySession initiated for project '%s'.", m_viewModel->projectRoot.c_str());
         if (m_nativeGameplayReloadQuarantined) {
             m_viewModel->playState = EditorPlayState::Failed;
@@ -192,6 +192,7 @@ namespace Horo::Editor {
     }
 
     void EditorWorkspaceController::BeginPlaySession() {
+        InvalidateAgentSceneSelection();
         StopCameraCutPreview();
         LOG_INFO("editor.play_session", "Beginning play session for '%s'...", m_viewModel->projectRoot.c_str());
         if (m_gameplayRegistry == nullptr)

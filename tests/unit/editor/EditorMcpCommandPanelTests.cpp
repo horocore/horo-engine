@@ -1,4 +1,5 @@
 #include "EditorMcpCommandPanelTestSupport.h"
+#include "EditorInspectionMcpTools.h"
 #include "EditorSourceCommandEndpoint.h"
 
 #include <thread>
@@ -35,6 +36,7 @@ namespace {
         CHECK_FALSE(fixture.host.ActiveSession());
         fixture.Activate("###open_source");
         REQUIRE(fixture.host.ActiveSession());
+        CHECK_FALSE(fixture.host.ActivePlanningSession());
         fixture.Activate("editor.source.open");
         fixture.Activate("##CommandArguments", true);
         ImGui::GetIO().AddInputCharactersUTF8(R"({"path":"gameplay/main.cpp"})");
@@ -66,5 +68,45 @@ namespace {
         auto &fixture = sourcePanel.fixture;
         CHECK(fixture.Draw(true).find("CTest komutlarını etkinleştir") != std::string::npos);
         CHECK_FALSE(fixture.host.ActiveSession());
+    }
+
+    TEST_CASE("Only the explicitly enabled local Scene panel session admits immersive planning", "[editor][mcp][gui]") {
+        CancellationSource endpointLifetime;
+        std::shared_ptr<const EditorInspectionCommandEndpoint> inspection;
+        CommandPanelFixture fixture{"en-US", {.projectIdentity = std::string{CommandPanelFixture::Project}, .bind = [&](std::uint64_t revision) {
+            inspection = std::make_shared<const EditorInspectionCommandEndpoint>(
+                EditorInspectionCommandEndpoint{.project = std::string{CommandPanelFixture::Project},
+                                                .authorizationRevision = revision,
+                                                .owner = std::this_thread::get_id(),
+                                                .readScene = [](const ObjectInspectionRequest &) {
+                FAIL("Capturing plan schemas must not execute a Scene query");
+                return Result<SceneSnapshotPage>::Success({});
+            },
+                                                .proposeEdits = [](auto &&...) {
+                FAIL("Capturing plan schemas must not execute a Scene tool");
+                return Result<std::uint64_t>::Success(1);
+            }, .lifetime = endpointLifetime.Token()});
+            return EditorWorkspaceCommandEndpoints{.inspection = inspection};
+        }, .revoke = [&] {
+            inspection.reset();
+        }}};
+        REQUIRE(fixture.host.Open("workspace-cli", {std::string{EditorSceneProposalGrant}}).HasValue());
+        CHECK_FALSE(fixture.host.ActivePlanningSession());
+        REQUIRE(fixture.host.CloseSession().HasValue());
+
+        fixture.Draw();
+        fixture.Activate("###open_scene_proposals");
+        const auto *session = fixture.host.ActivePlanningSession();
+        REQUIRE(session);
+        const auto source = session->CapturePlanningSource();
+        REQUIRE(source);
+        CHECK(source->isCurrent());
+        const auto effect = session->ToolEffect("scene.propose_edits");
+        REQUIRE(effect.HasValue());
+        CHECK(effect.Value() == Mcp::McpToolEffect::PresentationSideEffect);
+
+        fixture.Activate("###close");
+        CHECK_FALSE(fixture.host.ActivePlanningSession());
+        CHECK_FALSE(source->isCurrent());
     }
 }  // namespace

@@ -507,6 +507,11 @@ An unchanged registry and tool grant cannot carry that catalog into a new
 project, document revision or mode. An authenticated Editor workflow also binds
 the context to the exact MCP principal, session and generation. A second session
 for the same project must publish its own context and obtain its own approval.
+The embedded MCP command panel's Enable Scene proposals action admits its local
+session for planning. Edit consent includes the exact authored Scene epoch and
+revision even if no object is selected. Entering Play or opening a World
+withdraws that scope.
+An accepted staging action can install one viewport review for the draft.
 
 The `[immersive][replay]` case in `HoroEditorAgentTurnTests` runs the Simulate
 path from synthetic speech and a measured controller press through the

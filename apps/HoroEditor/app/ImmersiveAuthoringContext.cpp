@@ -17,7 +17,7 @@ namespace Horo::Editor {
     };
 
     namespace {
-        /** @brief Keeps one Edit handoff in progress while workspace callbacks can reenter. */
+        /** @brief Keeps one Edit staging attempt in progress while workspace callbacks can reenter. */
         struct EditStagingScope final {
             explicit EditStagingScope(std::optional<CancellationSource> &active) : active_(active) {
                 active_.emplace();
@@ -168,17 +168,26 @@ namespace Horo::Editor {
         const auto scene = scene_.lock();
         if (!scene || scene->owner != std::this_thread::get_id() || !scene->inspectEditTargets)
             return Output::Failure(MakeError(Mcp::McpErrors::OwnerUnavailable));
+        if (previewStaged_ || staging_)
+            return Output::Failure(MakeError(Mcp::McpErrors::OperationUnavailable));
+        EditStagingScope staging{staging_};
         const auto *plan = Read(current, [&scene](const Agent::AgentPlanObjectScope &scope) {
             return InspectEditScope(*scene, scope);
         });
         if (!plan || !HasSceneProposal(*plan))
             return Output::Failure(MakeError(Mcp::McpErrors::ToolUnavailable));
         const auto &intent = plan->draft->toolIntents.front();
-        auto authorized = [context = context_, authority = authority_, stop = stop_] {
-            return !stop.stop_requested() && context.IsCurrent() && authority();
+        const auto lease = staging.Token();
+        auto authorized = [context = context_, authority = authority_, stop = stop_, lease] {
+            return !lease.IsCancellationRequested() && !stop.stop_requested() && context.IsCurrent() && authority();
         };
-        return StageEditorScenePlan(*scene, intent.name, nlohmann::json::parse(intent.argumentsJson, nullptr, false),
-                                    std::move(authorized));
+        auto preview = StageEditorScenePlan(*scene, intent.name, nlohmann::json::parse(intent.argumentsJson, nullptr, false),
+                                            std::move(authorized));
+        if (preview.HasError())
+            return preview;
+        previewStaged_ = true;
+        staging.Commit();
+        return preview;
     }
 
     ImmersiveSceneCandidate::ImmersiveSceneCandidate(ImmersivePlanningContext source, Agent::ModelToolIntent intent,

@@ -146,6 +146,11 @@ namespace Horo::Editor {
     public:
         using TargetValidator = std::function<bool(const Agent::AgentPlanObjectScope &)>;
 
+        ImmersivePlanReview(ImmersivePlanReview &&) noexcept = default;
+        ImmersivePlanReview &operator=(ImmersivePlanReview &&) noexcept = default;
+        ImmersivePlanReview(const ImmersivePlanReview &) = delete;
+        ImmersivePlanReview &operator=(const ImmersivePlanReview &) = delete;
+
         /** @brief Redacted failure metadata available for a manual retry. */
         struct ProviderFailureInfo final {
             Agent::ModelErrorCode code;
@@ -173,7 +178,8 @@ namespace Horo::Editor {
 
         /** @brief Opens the existing viewport review for an explicitly selected, single batched Scene proposal.
          * @param current Current Edit generation. Targets are revalidated by the captured workspace owner.
-         * @return Preview ID or rejection. The viewport owner requires separate approval before changing the document.
+         * @return One preview ID or rejection. Successful staging consumes the review's staging authority.
+         * The viewport owner requires separate approval before changing the document.
          */
         [[nodiscard]] Result<std::uint64_t> StageScenePreview(const ImmersivePlanningContext &current) const;
 
@@ -196,6 +202,8 @@ namespace Horo::Editor {
         std::stop_token stop_;
         Agent::AgentTurnFreshness authority_;
         std::weak_ptr<const EditorInspectionCommandEndpoint> scene_;
+        mutable std::optional<CancellationSource> staging_;
+        mutable bool previewStaged_{};
     };
 
     /** @brief An owner-admitted inference request that can move to a worker without borrowing editor state. */

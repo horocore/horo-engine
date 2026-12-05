@@ -1,8 +1,10 @@
 #include "EditorMcpWorkspaceHost.h"
 
+#include "EditorInspectionMcpTools.h"
 #include "Horo/Mcp/McpAuthorization.h"
 #include "Horo/Mcp/McpErrors.h"
 
+#include <algorithm>
 #include <limits>
 
 namespace Horo::Editor {
@@ -40,12 +42,16 @@ namespace Horo::Editor {
 
     /** @copydoc EditorMcpWorkspaceHost::Open */
     Result<std::shared_ptr<const Mcp::McpInProcessAdapter>> EditorMcpWorkspaceHost::Open(std::string client,
-                                                                                         std::vector<std::string> grants) {
+                                                                                         std::vector<std::string> grants,
+                                                                                         const EditorMcpWorkspaceSessionUse use) {
         using Outcome = Result<std::shared_ptr<const Mcp::McpInProcessAdapter>>;
         if (!random_ || workspace_.projectIdentity.empty())
             return Outcome::Failure(MakeError(Mcp::McpErrors::OwnerUnavailable));
         if (session_ || trustRevision_ == std::numeric_limits<std::uint64_t>::max())
             return Outcome::Failure(MakeError(Mcp::McpErrors::SessionCapacityExceeded));
+        if (use == EditorMcpWorkspaceSessionUse::LocalScenePlanning &&
+            std::ranges::find(grants, EditorSceneProposalGrant) == grants.end())
+            return Outcome::Failure(MakeError(Mcp::McpErrors::AuthorizationDenied));
         const auto revision = ++trustRevision_;
         auto policy = std::make_shared<Mcp::McpAuthorization>(random_);
         if (const auto trusted = policy->SetTrust(workspace_.projectIdentity, revision, true); trusted.HasError())
@@ -58,11 +64,19 @@ namespace Horo::Editor {
             return Outcome::Failure(opened.ErrorValue());
         }
         session_ = std::move(opened).Value();
+        use_ = use;
         return Outcome::Success(session_->Client());
     }
 
     /** @copydoc EditorMcpWorkspaceHost::ActiveSession */
     EditorCommandMcpSession *EditorMcpWorkspaceHost::ActiveSession() const noexcept {
+        return session_.get();
+    }
+
+    /** @copydoc EditorMcpWorkspaceHost::ActivePlanningSession */
+    const EditorCommandMcpSession *EditorMcpWorkspaceHost::ActivePlanningSession() const noexcept {
+        if (use_ != EditorMcpWorkspaceSessionUse::LocalScenePlanning || !session_ || !session_->SessionKey().principal)
+            return nullptr;
         return session_.get();
     }
 
@@ -96,6 +110,7 @@ namespace Horo::Editor {
         auto closed = session_->Close();
         workspace_.revoke();
         session_.reset();
+        use_ = EditorMcpWorkspaceSessionUse::Commands;
         return closed;
     }
 }  // namespace Horo::Editor

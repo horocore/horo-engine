@@ -125,6 +125,23 @@ namespace Horo::Editor::WorldCompositionTests {
         CHECK(controller.ViewModel().World().viewport.viewRevision != 0);
     }
 
+    TEST_CASE("Opening a World withdraws the authored Scene planning scope", "[editor][world_browser][controller][agent]") {
+        WorldProject project;
+        auto &controller = *project.controller;
+        const auto purpose = AgentSceneSelectionPurpose::ImmersiveEdit;
+        CHECK_FALSE(controller.CaptureAgentSceneSelection(purpose));
+        const auto openWorld = controller.WorldDocuments().Snapshot().Value();
+        controller.ProcessCommand({.command = EditorWorkspaceViewCommand::CloseWorldComposition,
+                                   .worldDocumentFence = openWorld->fence});
+        REQUIRE_FALSE(controller.ViewModel().World().document);
+        const auto edit = controller.CaptureAgentSceneSelection(purpose);
+        REQUIRE(edit);
+        CHECK_FALSE(edit->lifetime.IsCancellationRequested());
+        REQUIRE(controller.OpenWorldCompositionSource("world ü space.horoworld").HasValue());
+        CHECK(edit->lifetime.IsCancellationRequested());
+        CHECK_FALSE(controller.CaptureAgentSceneSelection(purpose));
+    }
+
     TEST_CASE("World source open command routes payload and preserves publication on missing input",
               "[editor][world_browser][controller]") {
         WorldProject project;

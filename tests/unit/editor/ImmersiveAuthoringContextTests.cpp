@@ -823,6 +823,19 @@ namespace Horo::Editor {
                 CHECK(session.SessionKey() == identity.commandSession);
                 return;
             }
+            SECTION("the same reviewed plan cannot stage reentrantly or create another approval") {
+                afterStaging = [&] {
+                    CHECK(review.StageScenePreview(*context).HasError());
+                };
+                const auto preview = review.StageScenePreview(*context);
+                REQUIRE(preview.HasValue());
+                CHECK(staged == 1);
+                REQUIRE(viewportAuthority);
+                CHECK(viewportAuthority());
+                CHECK(review.StageScenePreview(*context).HasError());
+                CHECK(staged == 1);
+                return;
+            }
             const auto stagedReview = review.StageScenePreview(*context);
             REQUIRE(stagedReview.HasValue());
             CHECK(stagedReview.Value() == 1);

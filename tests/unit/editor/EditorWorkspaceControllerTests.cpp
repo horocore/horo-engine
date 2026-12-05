@@ -1830,7 +1830,14 @@ namespace {
             return *workspace.ViewModel().PlayInspection().decisionProblem;
         };
         CHECK_FALSE(workspace.CaptureAgentSceneSelection(AgentSceneSelectionPurpose::ImmersivePlay));
+        const auto editScope = workspace.CaptureAgentSceneSelection(AgentSceneSelectionPurpose::ImmersiveEdit);
+        REQUIRE(editScope);
+        CHECK(editScope->objectCount == 0);
+        CHECK(editScope->documentEpoch == workspace.ViewModel().AssetDropFence().replacementEpoch);
+        CHECK_FALSE(editScope->lifetime.IsCancellationRequested());
         const auto first = play();
+        CHECK(editScope->lifetime.IsCancellationRequested());
+        CHECK_FALSE(workspace.CaptureAgentSceneSelection(AgentSceneSelectionPurpose::ImmersiveEdit));
         REQUIRE(first.entity);
         VerifyUnselectedPlayCapture(workspace, first.scene);
         workspace.UpdatePlayPresentation(0.0F);
@@ -1891,6 +1898,10 @@ namespace {
         CHECK_FALSE(workspace.AgentSceneReferencesCurrent(*selectionReview));
         CHECK_FALSE(workspace.ReadSelectedPlayReferences());
         CHECK_FALSE(workspace.ViewModel().PlayInspection().decisionProblem);
+        const auto resumedEdit = workspace.CaptureAgentSceneSelection(AgentSceneSelectionPurpose::ImmersiveEdit);
+        REQUIRE(resumedEdit);
+        CHECK_FALSE(resumedEdit->lifetime.IsCancellationRequested());
+        CHECK(resumedEdit->lifetime != editScope->lifetime);
         const auto second = play();
         CHECK(second.scene != first.scene);
         workspace.ProcessCommand(outputNavigation);
