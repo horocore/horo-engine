@@ -79,6 +79,12 @@ def digest(path: Path) -> str:
     return hashlib.sha256(bounded_bytes(path)).hexdigest()
 
 
+def java_dependency_lock_digest(path: Path) -> str:
+    """Hash the Gradle dependency lock with the same line endings on every host."""
+    data = bounded_bytes(path).replace(b"\r\n", b"\n")
+    return hashlib.sha256(data).hexdigest()
+
+
 def relative_name(value: str) -> str:
     """Admit only portable archive names, including Unicode, without native path normalization."""
     if not isinstance(value, str) or not value or len(value) > 4096:
@@ -796,7 +802,7 @@ def provenance(tools: dict, profile: dict, abis: dict, assets: list[dict]) -> di
     revision = version_output(["git", "-C", str(ROOT), "rev-parse", "HEAD"]).strip()
     return {"schema": 1, "sourceRevision": revision, "toolchain": tools, "profile": profile,
             "abis": abis, "assets": assets, "sourceDateEpoch": 315532800,
-            "javaDependencyLockSha256": digest(ROOT / "android/gradle/gradle.lockfile")}
+            "javaDependencyLockSha256": java_dependency_lock_digest(ROOT / "android/gradle/gradle.lockfile")}
 
 
 def archive_limits(archive: zipfile.ZipFile) -> None:
@@ -1177,7 +1183,7 @@ def deploy_artifact(artifact: Path, stage: Path, sdk: Path, profile_name: str,
     revision = declared.get("sourceRevision")
     if not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{40}", revision):
         raise AndroidDeployError("artifact_source_revision_unavailable")
-    if declared.get("javaDependencyLockSha256") != digest(ROOT / "android/gradle/gradle.lockfile"):
+    if declared.get("javaDependencyLockSha256") != java_dependency_lock_digest(ROOT / "android/gradle/gradle.lockfile"):
         raise AndroidDeployError("artifact_dependency_lock_stale")
     package = stage / "signed.apk"
     package.write_bytes(bounded_bytes(input_path(artifact, "signed.apk")))
@@ -1193,6 +1199,7 @@ def deploy_artifact(artifact: Path, stage: Path, sdk: Path, profile_name: str,
     status, badging = deploy_process([deploy_tool(build_tools, "aapt2"), "dump", "badging", str(package)], deadline)
     if status:
         raise AndroidDeployError("artifact_manifest_unavailable")
+    badging = badging.replace("\r\n", "\n")
     verify_manifest(badging, profile)
     activity = profile["applicationId"] + "." + PACKAGE_ACTIVITY
     if re.findall(r"^launchable-activity: name='([^']+)'", badging, re.MULTILINE) != [activity]:
@@ -1210,6 +1217,7 @@ class AdmittedAdbDevice:
     transport: int
     deadline: float
     connection: str
+    windows_usb_verified: bool = False
 
     def run(self, *arguments: str, missing_process: bool = False) -> str:
         status, output = deploy_process([self.executable, "-t", str(self.transport), *arguments], self.deadline)
@@ -1229,6 +1237,8 @@ class AdmittedAdbDevice:
     def require_identity(self) -> None:
         """Confirm that the admitted transport still names the selected device."""
         if self.run("get-serialno") != self.serial:
+            raise AndroidDeployError("device_transport_changed")
+        if self.windows_usb_verified and not windows_has_usb_serial(self.serial):
             raise AndroidDeployError("device_transport_changed")
 
     def process_id(self, application: str) -> int | None:
@@ -1255,6 +1265,38 @@ def adb_connection_mode(serial: str, details: list[str]) -> str:
     return modes[0] if len(modes) == 1 else "unknown"
 
 
+def windows_usb_serial_matches(serial: str, devices: list[str]) -> bool:
+    """Match one exact USB parent device instance without exposing its identity."""
+    expected = serial.casefold()
+    matches = 0
+    for instance in devices:
+        parent = re.fullmatch(r"USB\\VID_[0-9A-F]{4}&PID_[0-9A-F]{4}\\([A-Z0-9_-]+)", instance, re.IGNORECASE)
+        if parent and parent[1].casefold() == expected:
+            matches += 1
+    return matches == 1
+
+
+def windows_has_usb_serial(serial: str) -> bool:
+    """Read a bounded list of currently present USB devices from Windows PnP."""
+    if sys.platform != "win32" or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", serial):
+        return False
+    import ctypes
+
+    config = ctypes.WinDLL("CfgMgr32.dll", winmode=0x800)  # LOAD_LIBRARY_SEARCH_SYSTEM32
+    get_size = config.CM_Get_Device_ID_List_SizeW
+    get_size.argtypes = [ctypes.POINTER(ctypes.c_ulong), ctypes.c_wchar_p, ctypes.c_ulong]
+    get_list = config.CM_Get_Device_ID_ListW
+    get_list.argtypes = [ctypes.c_wchar_p, ctypes.POINTER(ctypes.c_wchar), ctypes.c_ulong, ctypes.c_ulong]
+    flags = 0x101  # CM_GETIDLIST_FILTER_ENUMERATOR | CM_GETIDLIST_FILTER_PRESENT
+    size = ctypes.c_ulong()
+    if get_size(ctypes.byref(size), "USB", flags) != 0 or not 1 <= size.value <= 256 * 1024:
+        return False
+    buffer = ctypes.create_unicode_buffer(size.value)
+    if get_list("USB", buffer, size.value, flags) != 0:
+        return False
+    return windows_usb_serial_matches(serial, buffer[:].rstrip("\0").split("\0"))
+
+
 def admit_adb_device(executable: str, serial: str, deadline: float) -> AdmittedAdbDevice:
     """Resolve a serial to one current ADB transport. Reconnects require a new operation."""
     status, output = deploy_process([executable, "devices", "-l"], deadline, retain_adb_server=True)
@@ -1273,7 +1315,11 @@ def admit_adb_device(executable: str, serial: str, deadline: float) -> AdmittedA
     transport = deploy_number(identities[0], 2**63 - 1, "device_transport_unavailable")
     if transport == 0:
         raise AndroidDeployError("device_transport_unavailable")
-    device = AdmittedAdbDevice(executable, serial, transport, deadline, adb_connection_mode(serial, matches[0][2:]))
+    details = matches[0][2:]
+    mode = adb_connection_mode(serial, details)
+    windows_usb = (mode == "unknown" and not any(field.startswith("usb:") for field in details)
+                   and not serial.startswith("emulator-") and windows_has_usb_serial(serial))
+    device = AdmittedAdbDevice(executable, serial, transport, deadline, "usb" if windows_usb else mode, windows_usb)
     device.require_identity()
     return device
 
@@ -1905,7 +1951,8 @@ class AndroidPackageLaunch:
         if self.process is None and self.recovery is None:
             return {"status": "unconfirmed", "reason": "launch_process_unattributed"}
         device = AdmittedAdbDevice(self.device.executable, self.device.serial, self.device.transport,
-                                   time.monotonic() + DEPLOY_CLEANUP_SECONDS, self.device.connection)
+                                   time.monotonic() + DEPLOY_CLEANUP_SECONDS, self.device.connection,
+                                   self.device.windows_usb_verified)
         try:
             self.require_rollback_target(device)
             if self.retired_crash:

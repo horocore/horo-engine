@@ -323,6 +323,26 @@ class AndroidDeployTests(unittest.TestCase):
             with self.subTest(serial=serial, details=details):
                 self.assertEqual(project.adb_connection_mode(serial, details), expected)
 
+    def test_windows_usb_matches_one_exact_present_parent(self):
+        parent = r"USB\VID_2833&PID_0186\AB123"
+        interface = r"USB\VID_2833&PID_0186&MI_01\AB123"
+        bluetooth = r"BTHENUM\DEV_012345\AB123"
+        self.assertTrue(project.windows_usb_serial_matches("ab123", [parent, interface, bluetooth]))
+        self.assertFalse(project.windows_usb_serial_matches("AB12", [parent]))
+        self.assertFalse(project.windows_usb_serial_matches("AB123", [interface, bluetooth]))
+        self.assertFalse(project.windows_usb_serial_matches("AB123", [parent, r"USB\VID_1234&PID_5678\AB123"]))
+
+    def test_windows_usb_proof_is_rechecked_for_adb_transports_without_usb_column(self):
+        serial = "AB123"
+        inventory = f"{serial} device product:headset transport_id:{TRANSPORT}"
+        with patch.object(project, "deploy_process", side_effect=[(0, inventory), (0, serial), (0, serial)]), \
+                patch.object(project, "windows_has_usb_serial", side_effect=[True, True, False]) as observed:
+            device = project.admit_adb_device("adb.exe", serial, time.monotonic() + 10)
+            self.assertEqual(device.connection, "usb")
+            with self.assertRaisesRegex(project.AndroidDeployError, "device_transport_changed"):
+                device.require_identity()
+            self.assertEqual(observed.call_count, 3)
+
     def test_openxr_discovery_launch_is_attributed_redacted_and_stopped(self):
         name = project.OPENXR_DEVELOPMENT_PROFILE
         _, profile = project.load_contract(name, ["arm64-v8a"])
@@ -1342,7 +1362,7 @@ class AndroidDeployTests(unittest.TestCase):
             declared = {
                 "schema": 1, "profile": profile, "toolchain": tools,
                 "sourceRevision": SOURCE_REVISION,
-                "javaDependencyLockSha256": project.digest(project.ROOT / "android/gradle/gradle.lockfile"),
+                "javaDependencyLockSha256": project.java_dependency_lock_digest(project.ROOT / "android/gradle/gradle.lockfile"),
                 "abis": {"arm64-v8a": [{"name": name, "sha256": digest} for name in profile["nativeLibraries"]]},
                 "assets": [{"name": name, "sha256": digest} for name in profile["assets"]]
                           + [{"name": project.JAVA_DEPENDENCIES_ASSET, "sha256": hashlib.sha256(dependencies).hexdigest()}],
@@ -1360,7 +1380,7 @@ class AndroidDeployTests(unittest.TestCase):
             (artifact / "provenance.json").write_bytes(project.canonical_json(declared))
             inspection = project.inspect_package(package, declared) | {"signed": True}
             (artifact / "inspection.json").write_bytes(project.canonical_json(inspection))
-            badging = "\n".join([
+            badging = "\r\n".join([
                 f"package: name='{APPLICATION}' versionCode='1' versionName='0.2.0'",
                 "sdkVersion:'29'", "targetSdkVersion:'36'",
                 f"launchable-activity: name='{APPLICATION}.PackageActivity'",

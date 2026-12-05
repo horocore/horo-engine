@@ -333,6 +333,11 @@ WirelessStreaming rows. USB or TCP/IP in the ADB receipt identifies the
 diagnostic transport for the standalone run. The standalone and PCVR rows
 remain `NotRun` until their own packages and physical observations qualify.
 
+Use the `android-qualification-openxr-quest-development` workflow artifact
+for the ARM64 Quest-specific cold-discovery profile. On Windows, when ADB omits
+the USB marker, the deployer requires an exact match to one present USB device
+in Windows PnP before recording the connection as USB.
+
 ## SteamVR PCVR qualification routes
 
 Use a separate planning row for each headset, host and connection route. The
