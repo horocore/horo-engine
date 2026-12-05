@@ -297,6 +297,30 @@ namespace Horo::Editor {
             CHECK(stoppedAtClose);
         }
 
+        TEST_CASE("A final transcript retires the provider without revoking the transcript", "[agent][immersive][speech]") {
+            bool stoppedAtClose{};
+            SpeechFixture fixture;
+            fixture.StartWithAudio();
+            fixture.provider.onClose = [&](std::stop_token stop) {
+                stoppedAtClose = stop.stop_requested();
+            };
+            REQUIRE(fixture.stream->FinishInput() == Status::Accepted);
+            fixture.provider.next = Transcript(Kind::Final);
+
+            const auto final = fixture.stream->Poll();
+            REQUIRE(final.status == Status::Finished);
+            REQUIRE(final.evidence);
+            CHECK(fixture.provider.cancelled == 1);
+            CHECK(fixture.provider.stopRequestedAtCancel);
+            CHECK(stoppedAtClose);
+            CHECK_FALSE(fixture.stop.stop_requested());
+            CHECK(final.evidence->IsCurrent());
+            fixture.stream.reset();
+            CHECK(final.evidence->IsCurrent());
+            fixture.stop.request_stop();
+            CHECK_FALSE(final.evidence->IsCurrent());
+        }
+
         TEST_CASE("Speech usage counts admitted PCM frames and revokes with the transcript", "[agent][immersive][speech]") {
             SpeechFixture fixture;
             const auto transcript = FinalEvidence(fixture);

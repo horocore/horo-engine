@@ -226,6 +226,8 @@ namespace Horo::Editor {
         [[nodiscard]] std::chrono::nanoseconds AudioDuration() const noexcept;
         [[nodiscard]] SpeechTranscriptionStatus CheckLive() noexcept;
         [[nodiscard]] SpeechTranscriptionStatus CheckProvider(bool accepted) noexcept;
+        /** @brief Stops provider work before releasing its stream without changing evidence authority. */
+        void RetireProvider() noexcept;
         SpeechTranscriptionStatus CloseWith(SpeechTranscriptionStatus status) noexcept;
         [[nodiscard]] SpeechTranscriptionUpdate Admit(const SpeechHypothesisView &hypothesis);
         [[nodiscard]] bool MatchesSource(const Audio::Backend::AudioCaptureBufferDescriptor &source) const noexcept;

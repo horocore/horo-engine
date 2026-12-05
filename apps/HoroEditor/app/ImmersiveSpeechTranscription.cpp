@@ -266,8 +266,8 @@ namespace Horo::Editor {
         return accepted ? Accepted : CloseWith(ProviderUnavailable);
     }
 
-    SpeechTranscriptionStatus ImmersiveSpeechTranscription::CloseWith(const SpeechTranscriptionStatus status) noexcept {
-        release_.request_stop();
+    /** @copydoc ImmersiveSpeechTranscription::RetireProvider */
+    void ImmersiveSpeechTranscription::RetireProvider() noexcept {
         if (providerWindow_)
             providerWindow_->providerStop.request_stop();
         if (stream_) {
@@ -275,6 +275,11 @@ namespace Horo::Editor {
             stream_.reset();
         }
         providerWindow_.reset();
+    }
+
+    SpeechTranscriptionStatus ImmersiveSpeechTranscription::CloseWith(const SpeechTranscriptionStatus status) noexcept {
+        release_.request_stop();
+        RetireProvider();
         status_ = status;
         return status_;
     }
@@ -305,8 +310,7 @@ namespace Horo::Editor {
         owned.textSize_ = hypothesis.text.size();
         std::ranges::copy(hypothesis.text, owned.text_.begin());
         if (isFinal) {
-            stream_.reset();
-            providerWindow_.reset();
+            RetireProvider();
             if (const auto live = CheckLive(); live != Accepted)
                 return {live, {}};
             status_ = Finished;
