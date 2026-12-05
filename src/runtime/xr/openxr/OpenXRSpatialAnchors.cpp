@@ -74,13 +74,23 @@ namespace Horo::XR::OpenXRInternal {
             }
         }
 
+        constexpr auto ValidLocation = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
+        constexpr auto TrackedLocation = XR_SPACE_LOCATION_POSITION_TRACKED_BIT | XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT;
+
+        /** @brief Rejects a malformed result header and contradictory position or orientation evidence. */
+        bool ValidLocationEvidence(const XrSpaceLocation &location) noexcept {
+            const auto flags = location.locationFlags;
+            return location.type == XR_TYPE_SPACE_LOCATION && location.next == nullptr &&
+                   (flags & ~(ValidLocation | TrackedLocation)) == 0 &&
+                   (!(flags & XR_SPACE_LOCATION_POSITION_TRACKED_BIT) || (flags & XR_SPACE_LOCATION_POSITION_VALID_BIT)) &&
+                   (!(flags & XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT) || (flags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT));
+        }
+
         XRAnchorObservation Observation(const XrSpaceLocation &located, XRRuntimeTime now) {
             using enum XRAnchorLocalization;
-            constexpr auto valid = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
-            constexpr auto tracked = XR_SPACE_LOCATION_POSITION_TRACKED_BIT | XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT;
-            if ((located.locationFlags & valid) != valid)
+            if ((located.locationFlags & ValidLocation) != ValidLocation)
                 return {now, Lost, {}};
-            if ((located.locationFlags & tracked) != tracked)
+            if ((located.locationFlags & TrackedLocation) != TrackedLocation)
                 return {now, Limited, {}};
             const auto &pose = located.pose;
             return {now, Localized,
@@ -111,7 +121,6 @@ namespace Horo::XR::OpenXRInternal {
     }
 
     Result<void> OpenXRNativeSession::SpatialAnchors::Release(Slot &slot) {
-        slot.id = {};
         if (slot.space != XR_NULL_HANDLE) {
             const auto status = destroySpace(slot.space);
             if (XR_FAILED(status))
@@ -265,7 +274,7 @@ namespace Horo::XR::OpenXRInternal {
             }
             return Result<void>::Failure(AnchorFailure("xrLocateSpace(anchor)", status));
         }
-        const bool wellFormed = located.type == XR_TYPE_SPACE_LOCATION && located.next == nullptr;
+        const bool wellFormed = ValidLocationEvidence(located);
         const auto observation = wellFormed ? Observation(located, now) : XRAnchorObservation{now, XRAnchorLocalization::Lost, {}};
         const bool validPose = !observation.pose || ValidPose(*observation.pose);
         const auto safe = validPose ? observation : XRAnchorObservation{now, XRAnchorLocalization::Lost, {}};
@@ -289,9 +298,12 @@ namespace Horo::XR::OpenXRInternal {
         const auto slot = std::ranges::find(anchors_.slots, id, &SpatialAnchors::Slot::id);
         if (slot == anchors_.slots.end())
             return Result<void>::Failure(MakeError(XRErrors::IdentityStale));
-        const auto retired = publication.Value()->Retire(scope, id);
-        if (retired.HasError())
-            return retired;
+        if (!slot->retiring) {
+            const auto retired = publication.Value()->Retire(scope, id);
+            if (retired.HasError())
+                return retired;
+            slot->retiring = true;
+        }
         return anchors_.Release(*slot);
     }
 

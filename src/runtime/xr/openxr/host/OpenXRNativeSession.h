@@ -426,7 +426,9 @@ namespace Horo::XR::OpenXRInternal {
         /** @brief Locates at most one anchor in the original World and publishes its bounded observation. */
         [[nodiscard]] Result<void> SampleSpatialAnchor(const XRAnchorScope &scope, XrSpace world, const XRSpatialAnchorId &id,
                                                        XRRuntimeTime now);
-        /** @brief Invalidates one portable ID before releasing its native children. */
+        /** @brief Invalidates one portable ID before releasing its native children.
+         * @details Retry failed cleanup with the same scope, World space and ID.
+         */
         [[nodiscard]] Result<void> RetireSpatialAnchor(const XRAnchorScope &scope, XrSpace world, const XRSpatialAnchorId &id);
         /** @brief Revokes portable access and destroys native children, retaining cleanup debt on failure. */
         [[nodiscard]] Result<void> StopSpatialAnchors(const XRAnchorScope &scope, XRAnchorWithdrawal reason);
@@ -720,6 +722,7 @@ namespace Horo::XR::OpenXRInternal {
                 XrSpatialAnchorMSFT anchor{XR_NULL_HANDLE};
                 XrSpace space{XR_NULL_HANDLE};
                 XRRuntimeTime lastSample;
+                bool retiring{}; /**< The ID is retained only for retrying native cleanup. */
             };
 
             std::weak_ptr<XRSpatialAnchors> publication;

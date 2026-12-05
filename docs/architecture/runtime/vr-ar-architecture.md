@@ -1157,7 +1157,9 @@ extension admission. The native session owns the anchor and child space for
 each portable ID. It locates one anchor per explicit sample call in the
 original World space. Permission loss withdraws the portable publication
 before native retirement. Anchor spaces and handles retire before the session,
-with failed cleanup retained for retry. The application must supply a current
+with failed cleanup retained for retry. Retiring one anchor invalidates its
+portable observation immediately and retains the original ID for cleanup retries.
+The application must supply a current
 focused grant and retire the grant before replacing its World space.
 Editor Play offers a one-session anchor preview with `xr.preview.spatial_anchors`
 or the signed-host invocation flag `--xr-enable-spatial-anchors`. An explicit
