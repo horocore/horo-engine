@@ -29,7 +29,8 @@ namespace Horo::AI::Detail {
         std::size_t projectionDrops{};
         std::uint64_t projectedTick{};
         std::uint64_t projectedSpatialRevision{};
-        std::weak_ptr<const BlackboardValueAuthorization> projectedAuthorization; /**< Exact committed lease, observed for canonical capture. */
+        std::weak_ptr<const BlackboardValueAuthorization>
+            projectedAuthorization; /**< Exact committed lease, observed for canonical capture. */
         std::size_t nextSense{};
         std::size_t eventDrops{};
     };

@@ -228,7 +228,12 @@ namespace Horo::AI {
 
     TEST_CASE("Cooked decisions stage navigation during evaluation and admit it within intent dispatch", "[ai][navigation][scheduler]") {
         namespace Cook = DecisionGraphTestSupport;
-        enum class Admission { Accept, Reject, Throw, CancelThenThrow };
+        enum class Admission {
+            Accept,
+            Reject,
+            Throw,
+            CancelThenThrow
+        };
         const auto outcome = GENERATE(Admission::Accept, Admission::Reject, Admission::Throw, Admission::CancelThenThrow);
         const bool defer = GENERATE(false, true);
         const bool throws = outcome == Admission::Throw || outcome == Admission::CancelThenThrow;

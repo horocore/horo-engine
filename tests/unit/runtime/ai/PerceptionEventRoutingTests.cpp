@@ -460,18 +460,24 @@ namespace Horo::AI {
         }
 
         /** @brief Uses the installed Save participant and decodes its sealed canonical AI record. */
-        Result<AiCanonicalState> CaptureThroughSave(const std::shared_ptr<AiSceneRuntime> &runtime, const Runtime::RuntimeSceneView &scene) {
+        Result<AiCanonicalState> CaptureThroughSave(const std::shared_ptr<AiSceneRuntime> &runtime,
+                                                    const Runtime::RuntimeSceneView &scene) {
             using namespace Runtime;
             constexpr std::size_t maximumBytes = 32 * 1024;
             const auto binding = BindAiSaveCapture(SaveParticipantId::Parse("horo.ai.scene").Value(), SaveRecordId::FromBytes({1}).Value(),
-                                                   maximumBytes, runtime, [scene] { return scene; });
+                                                   maximumBytes, runtime, [scene] {
+                return scene;
+            });
             REQUIRE(binding.HasValue());
             CanonicalStateParticipantRegistry registry;
             REQUIRE(registry.Register(binding.Value().descriptor, binding.Value().adapter).HasValue());
             const auto participants = registry.Snapshot();
             REQUIRE(participants.HasValue());
-            const RuntimeSaveCaptureProvenance provenance{CapturedStateId::FromBytes({2}).Value(), {1}, scene.RuntimeId().value,
-                                                          scene.StructuralRevision(), participants.Value().Generation()};
+            const RuntimeSaveCaptureProvenance provenance{CapturedStateId::FromBytes({2}).Value(),
+                                                          {1},
+                                                          scene.RuntimeId().value,
+                                                          scene.StructuralRevision(),
+                                                          participants.Value().Generation()};
             auto prepared = RuntimeSaveCaptureBuilder::Create(provenance, participants.Value());
             REQUIRE(prepared.HasValue());
             auto builder = std::move(prepared).Value();

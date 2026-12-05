@@ -1438,9 +1438,9 @@ namespace Horo::AI {
                 DuringProviderCheckWithOwnerCancellation,
                 DuringProviderCheckWithExplicitCancellation
             };
-            const auto timing = GENERATE(Invalidation::BeforeSync, Invalidation::DuringProviderCheck,
-                                         Invalidation::DuringProviderCheckWithOwnerCancellation,
-                                         Invalidation::DuringProviderCheckWithExplicitCancellation);
+            const auto timing =
+                GENERATE(Invalidation::BeforeSync, Invalidation::DuringProviderCheck,
+                         Invalidation::DuringProviderCheckWithOwnerCancellation, Invalidation::DuringProviderCheckWithExplicitCancellation);
             auto scene = MakeScene();
             ExecutionProbe probe{.ready = false};
             CancellationSource owner;
