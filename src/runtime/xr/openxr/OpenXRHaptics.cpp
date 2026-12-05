@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <utility>
 
 namespace Horo::XR::OpenXRInternal {
     namespace {
@@ -258,22 +259,26 @@ namespace Horo::XR::OpenXRInternal {
         const auto current = Current(session);
         if (current.HasError())
             return Result<void>::Failure(current.ErrorValue());
+        std::optional<Error> failure;
         for (std::size_t hand = 0; hand < haptics_.size(); ++hand) {
             if (!haptics_[hand].stopRequested)
                 continue;
-            if (auto stopped = StopNativeHaptic(hand); stopped.HasError())
-                return Result<void>::Failure(stopped.ErrorValue());
+            if (auto stopped = StopNativeHaptic(hand); stopped.HasError() && !failure)
+                failure = std::move(stopped).ErrorValue();
             if (auto stillCurrent = ValidateOwner(); stillCurrent.HasError())
                 return stillCurrent;
         }
-        return Result<void>::Success();
+        return failure ? Result<void>::Failure(std::move(*failure)) : Result<void>::Success();
     }
 
     /** @copydoc OpenXRActionBindings::CloseHaptics */
     Result<void> OpenXRActionBindings::CloseHaptics() {
+        std::optional<Error> failure;
         for (std::size_t hand = 0; hand < haptics_.size(); ++hand)
-            if (auto stopped = StopNativeHaptic(hand); stopped.HasError())
-                return Result<void>::Failure(stopped.ErrorValue());
+            if (auto stopped = StopNativeHaptic(hand); stopped.HasError() && !failure)
+                failure = std::move(stopped).ErrorValue();
+        if (failure)
+            return Result<void>::Failure(std::move(*failure));
         for (auto &action : haptics_) {
             if (action.native == XR_NULL_HANDLE)
                 continue;

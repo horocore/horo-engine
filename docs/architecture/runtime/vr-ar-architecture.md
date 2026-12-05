@@ -920,7 +920,9 @@ Vibration admission requires the active registered profile and exactly one
 bound source on its dedicated hand action. The source query uses the count and
 leaves OpenXR's opaque paths untouched. Native session or instance loss closes
 vibration admission before the event pump catches up and preserves cancellation
-of any output that may have been submitted.
+of any output that may have been submitted. Cancellation and shutdown attempt
+both hand outputs when their native owner is available. A failed stop retains
+its pending route for retry while a successful stop retires independently.
 
 The OpenXR editor requests native hand tracking only when the project enables
 `xr.features.hand_tracking`. Its Input cutoff can admit two anatomical hands
