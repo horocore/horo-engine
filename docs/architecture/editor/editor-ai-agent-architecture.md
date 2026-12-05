@@ -497,7 +497,9 @@ than color/audio alone for critical states.
 
 The Play listening preview keeps speech and pointing data on the device.
 Its local timings distinguish admitted audio, finishing audio input, waiting
-for the final transcript, and preparing the local reference review. Completed
+for the final transcript, closing the recognition stream, and preparing the
+local reference review. While speech is finishing, the panel names the latest
+active speech phase and keeps cancellation available. Completed
 recognition stages freeze at their actual worker boundaries rather than at
 the next editor poll. Timing is visible only for the current listening scope.
 When the pointing source retires, the capture revokes derived reference

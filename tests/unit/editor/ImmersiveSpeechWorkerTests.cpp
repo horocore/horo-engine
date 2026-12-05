@@ -235,6 +235,7 @@ namespace Horo::Editor {
                 live = fixture.worker.ReadProgress();
             }
             REQUIRE(live);
+            CHECK(live->CurrentPhase() == ImmersiveSpeechProgress::Phase::Listening);
             CHECK(live->admittedAudio == std::chrono::nanoseconds{20'833});
             CHECK_FALSE(live->closingInput);
             CHECK_FALSE(live->finalRecognition);
@@ -326,22 +327,44 @@ namespace Horo::Editor {
             const std::array<Audio::AudioSample, 1> second{0.5F};
             REQUIRE(tail.TryWrite({5, 1'000'000}, 0, 1, first) == Capture::AudioCaptureWrite::Accepted);
             REQUIRE(tail.TryWrite({5, 1'020'833}, 1, 1, second) == Capture::AudioCaptureWrite::Accepted);
+            Capture::AudioCapturedBlock live{};
+            std::array<Audio::AudioSample, 1> samples{};
+            REQUIRE(tail.TryRead(live, samples) == Capture::AudioCaptureRead::Copied);
+            REQUIRE(fixture.worker.Submit(live, samples) == Accepted);
+            const auto draft = WaitForUpdate(fixture.worker);
+            REQUIRE(draft.evidence);
+            CHECK(draft.evidence->PreviewText(SpeechHypothesisKind::Partial) == "First block");
             REQUIRE(fixture.worker.Seal(std::move(tail)) == Accepted);
             REQUIRE(gate.entered.try_acquire_for(std::chrono::seconds{2}));
             const auto before = fixture.worker.ReadProgress();
             REQUIRE(before);
             REQUIRE(before->finalRecognition);
             REQUIRE(before->closingProvider);
+            CHECK(before->CurrentPhase() == ImmersiveSpeechProgress::Phase::ClosingProvider);
+            CheckRevokedDraft(draft);
             CHECK_FALSE(fixture.worker.Poll().evidence);
             std::this_thread::sleep_for(std::chrono::milliseconds{4});
             const auto during = fixture.worker.ReadProgress();
-            gate.release.release();
             REQUIRE(during);
             CHECK(during->finalRecognition == before->finalRecognition);
             REQUIRE(during->closingProvider);
             CHECK(*during->closingProvider >= *before->closingProvider + std::chrono::milliseconds{3});
+            auto expected = Finished;
+            SECTION("the current capture remains authorized") {}
+            SECTION("capture consent is withdrawn before the provider closes") {
+                expected = Cancelled;
+                fixture.capture.request_stop();
+                CHECK_FALSE(fixture.worker.ReadProgress());
+                CHECK_FALSE(fixture.worker.Poll().evidence);
+            }
+            gate.release.release();
             const auto result = WaitForUpdate(fixture.worker);
-            REQUIRE(result.status == Finished);
+            REQUIRE(result.status == expected);
+            if (expected == Cancelled) {
+                CHECK_FALSE(result.evidence);
+                CHECK_FALSE(fixture.worker.ReadProgress());
+                return;
+            }
             REQUIRE(result.evidence);
             CHECK(result.evidence->PreviewText(SpeechHypothesisKind::Final) == "Both blocks");
             const auto ready = fixture.worker.ReadProgress();
@@ -349,6 +372,18 @@ namespace Horo::Editor {
             CHECK(ready->finalRecognition == before->finalRecognition);
             REQUIRE(ready->closingProvider);
             CHECK(ready->closingProvider >= during->closingProvider);
+        }
+
+        TEST_CASE("Speech feedback distinguishes input sealing from final recognition", "[agent][immersive][speech]") {
+            using enum ImmersiveSpeechProgress::Phase;
+            ImmersiveSpeechProgress progress{};
+            CHECK(progress.CurrentPhase() == Listening);
+            progress.closingInput = std::chrono::milliseconds::zero();
+            CHECK(progress.CurrentPhase() == SealingInput);
+            progress.finalRecognition = std::chrono::milliseconds::zero();
+            CHECK(progress.CurrentPhase() == Recognizing);
+            progress.closingProvider = std::chrono::milliseconds::zero();
+            CHECK(progress.CurrentPhase() == ClosingProvider);
         }
 
         TEST_CASE("Retired authoring context refuses live PCM and the detached tail", "[agent][immersive][speech]") {

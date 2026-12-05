@@ -516,7 +516,8 @@ namespace Horo::Editor {
             }
 
             /** @brief Maps the local capture state to one localized status. */
-            static const char *ListeningStatusKey(const EditorImmersiveListening &listening) noexcept {
+            static const char *ListeningStatusKey(const EditorImmersiveListening &listening,
+                                                  const std::optional<EditorImmersiveListening::Progress> &progress) noexcept {
                 using enum EditorImmersiveListening::State;
                 switch (listening.Status()) {
                     case Idle:
@@ -524,6 +525,14 @@ namespace Horo::Editor {
                     case Listening:
                         return "xr_listening_active";
                     case Finishing:
+                        if (progress) {
+                            using enum ImmersiveSpeechProgress::Phase;
+                            const auto phase = progress->speech.CurrentPhase();
+                            if (phase == SealingInput)
+                                return "xr_listening_sealing_input";
+                            if (phase == ClosingProvider)
+                                return "xr_listening_closing_provider";
+                        }
                         return "xr_listening_finishing";
                     case SpeechOnly:
                         return "xr_listening_speech_only";
@@ -637,8 +646,9 @@ namespace Horo::Editor {
                 const auto &locale = context.localization;
                 const auto &fonts = context.theme.fonts;
                 const auto width = ImGui::GetContentRegionAvail().x;
-                Ui::WrappedText(width, LocalizedText(locale, ListeningStatusKey(*listening_)), Theme::Text(), fonts);
-                DrawListeningUsage(locale);
+                const auto progress = listening_->ReadProgress();
+                Ui::WrappedText(width, LocalizedText(locale, ListeningStatusKey(*listening_, progress)), Theme::Text(), fonts);
+                DrawListeningUsage(locale, progress);
                 if (state == Idle || state == Interrupted) {
                     listeningReferences_.reset();
                     requestedListeningReferences_.reset();
@@ -671,10 +681,10 @@ namespace Horo::Editor {
             }
 
             /** @brief Shows the capture cap and the timings for the current local listening workflow. */
-            void DrawListeningUsage(const ILocalizationService &locale) const {
+            void DrawListeningUsage(const ILocalizationService &locale,
+                                    const std::optional<EditorImmersiveListening::Progress> &progress) const {
                 ImGui::TextWrapped("%s %lld", LocalizedText(locale, "xr_listening_max_audio_seconds").c_str(),
                                    static_cast<long long>(ImmersiveSpeechTranscription::MaximumInputDuration.count()));
-                const auto progress = listening_->ReadProgress();
                 if (!progress)
                     return;
                 DrawListeningDuration(locale, "xr_listening_admitted_audio_ms",
