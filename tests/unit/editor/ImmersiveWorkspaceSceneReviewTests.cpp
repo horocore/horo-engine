@@ -20,6 +20,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <optional>
 
 namespace Horo::Editor {
     namespace {
@@ -46,7 +47,8 @@ namespace Horo::Editor {
             dependencies.world.documentSessionOwner = Assets::AssetId::FromBytes({1});
             dependencies.mutations = &mutations;
             dependencies.durableFiles = &files;
-            EditorWorkspaceController workspace{root, scenes, {}, dependencies};
+            std::optional<EditorWorkspaceController> workspaceOwner;
+            auto &workspace = workspaceOwner.emplace(root, scenes, Assets::AssetRegistrySnapshot{}, dependencies);
             REQUIRE(scenes.Startup(process.Token()).HasValue());
             const Runtime::FrameContext frame{.frameNumber = 1, .cancellation = process.Token()};
             REQUIRE(scenes.OnPhase(Runtime::RuntimePhase::CommitDeferredLifecycleChanges, frame).HasValue());
@@ -142,11 +144,18 @@ namespace Horo::Editor {
             CHECK(workspace.ViewModel().objects.front().localTransform == original.localTransform);
             CHECK_FALSE(workspace.ViewModel().canUndo);
 
-            SECTION("local approval commits and undo restores the original object") {
+            SECTION("local approval commits a recoverable Scene change") {
+                using Action = AgentSceneReviewDecision::Action;
+                const auto workspaceIdentity = workspace.ViewModel().SceneReview()->workspaceIdentity;
+                EditorWorkspaceViewCommandData decision{.command = EditorWorkspaceViewCommand::ResolveAgentSceneReview};
+                decision.agentSceneReviewDecision = {staged.Value(), Action::ConfirmImpact, workspaceIdentity};
                 CHECK(workspace.ApproveAgentSceneReview(staged.Value()).HasError());
                 CHECK_FALSE(workspace.ViewModel().canUndo);
-                REQUIRE(workspace.ConfirmAgentSceneReviewImpact(staged.Value()).HasValue());
-                REQUIRE(workspace.ApproveAgentSceneReview(staged.Value()).HasValue());
+                workspace.ProcessCommand(decision);
+                REQUIRE(workspace.ViewModel().SceneReview());
+                REQUIRE(workspace.ViewModel().SceneReview()->impactConfirmed);
+                decision.agentSceneReviewDecision->action = Action::Apply;
+                workspace.ProcessCommand(decision);
                 CHECK(workspace.ViewModel().objects.front().name == "Replayed name");
                 CHECK(workspace.ViewModel().objects.front().localTransform == desired);
                 CHECK(workspace.ViewModel().isDirty);
@@ -164,20 +173,84 @@ namespace Horo::Editor {
                 CHECK(recovered.Value()->objects.front().name == "Replayed name");
                 CHECK(recovered.Value()->objects.front().localTransform == desired);
 
-                EditorWorkspaceViewCommandData undo;
-                undo.command = EditorWorkspaceViewCommand::UndoScene;
-                workspace.ProcessCommand(undo);
-                CHECK(workspace.ViewModel().objects.front().name == original.name);
-                CHECK(workspace.ViewModel().objects.front().localTransform == original.localTransform);
-                CHECK_FALSE(workspace.ViewModel().canUndo);
-                workspace.FlushAutosave();
-                const auto retired = InspectProjectSceneRecovery(root, scenePath);
-                REQUIRE(retired.HasValue());
-                CHECK_FALSE(retired.Value());
                 const auto canonical = LoadProjectScene(root, scenePath);
                 REQUIRE(canonical.HasValue());
                 REQUIRE(canonical.Value().objects.size() == 1);
                 CHECK(canonical.Value().objects.front().name == original.name);
+                CHECK(canonical.Value().objects.front().localTransform == original.localTransform);
+
+                SECTION("undo restores the original object and retires the checkpoint") {
+                    workspace.ProcessCommand({.command = EditorWorkspaceViewCommand::UndoScene});
+                    CHECK(workspace.ViewModel().objects.front().name == original.name);
+                    CHECK(workspace.ViewModel().objects.front().localTransform == original.localTransform);
+                    CHECK_FALSE(workspace.ViewModel().canUndo);
+                    workspace.FlushAutosave();
+                    const auto retired = InspectProjectSceneRecovery(root, scenePath);
+                    REQUIRE(retired.HasValue());
+                    CHECK_FALSE(retired.Value());
+                }
+
+                SECTION("a new workspace restores only Scene data after an explicit recovery request") {
+                    REQUIRE(session.Close().HasValue());
+                    workspaceOwner.reset();
+                    NativeDurableFileSystem reopenedFiles;
+                    ProjectMutationCoordinator reopenedMutations(reopenedFiles);
+                    Runtime::RuntimeSceneService reopenedScenes;
+                    REQUIRE(reopenedScenes.Startup(process.Token()).HasValue());
+                    auto reopenedDependencies = dependencies;
+                    reopenedDependencies.world.documentSessionOwner = Assets::AssetId::FromBytes({2});
+                    reopenedDependencies.mutations = &reopenedMutations;
+                    reopenedDependencies.durableFiles = &reopenedFiles;
+                    EditorWorkspaceController reopened{root, reopenedScenes, {}, reopenedDependencies};
+                    REQUIRE(reopened.ViewModel().recoveryAvailable);
+                    REQUIRE(reopened.ViewModel().objects.size() == 1);
+                    CHECK(reopened.ViewModel().objects.front().name == original.name);
+                    CHECK_FALSE(reopened.ViewModel().isDirty);
+                    CHECK(reopened.ApproveAgentSceneReview(staged.Value()).HasError());
+
+                    reopened.ProcessCommand({.command = EditorWorkspaceViewCommand::RestoreSceneRecovery});
+                    REQUIRE(reopened.ViewModel().objects.size() == 1);
+                    const auto &restored = reopened.ViewModel().objects.front();
+                    CHECK(restored.id == original.id);
+                    CHECK(restored.name == "Replayed name");
+                    CHECK(restored.localTransform == desired);
+                    CHECK(reopened.ViewModel().isDirty);
+                    CHECK_FALSE(reopened.ViewModel().recoveryAvailable);
+                    CHECK_FALSE(reopened.ViewModel().SceneReview());
+                    CHECK_FALSE(reopened.ViewModel().canUndo);
+                    CHECK(reopened.ApproveAgentSceneReview(staged.Value()).HasError());
+
+                    reopened.ProcessCommand({.command = EditorWorkspaceViewCommand::SaveScene});
+                    CHECK_FALSE(reopened.ViewModel().isDirty);
+                    const auto saved = LoadProjectScene(root, scenePath);
+                    REQUIRE(saved.HasValue());
+                    REQUIRE(saved.Value().objects.size() == 1);
+                    CHECK(saved.Value().objects.front().name == "Replayed name");
+                    CHECK(saved.Value().objects.front().localTransform == desired);
+                    const auto retired = InspectProjectSceneRecovery(root, scenePath);
+                    REQUIRE(retired.HasValue());
+                    CHECK_FALSE(retired.Value());
+                }
+            }
+            SECTION("a decision from a different workspace cannot affect the current review") {
+                using Action = AgentSceneReviewDecision::Action;
+                const auto foreignWorkspace = Assets::AssetId::FromBytes({2}).ToString();
+                EditorWorkspaceViewCommandData decision{.command = EditorWorkspaceViewCommand::ResolveAgentSceneReview};
+                decision.agentSceneReviewDecision = {staged.Value(), Action::ConfirmImpact, foreignWorkspace};
+                workspace.ProcessCommand(decision);
+                REQUIRE(workspace.ViewModel().SceneReview());
+                CHECK_FALSE(workspace.ViewModel().SceneReview()->impactConfirmed);
+
+                REQUIRE(workspace.ConfirmAgentSceneReviewImpact(staged.Value()).HasValue());
+                decision.agentSceneReviewDecision->action = Action::Apply;
+                workspace.ProcessCommand(decision);
+                decision.agentSceneReviewDecision->action = Action::Discard;
+                workspace.ProcessCommand(decision);
+                REQUIRE(workspace.ViewModel().SceneReview());
+                CHECK(workspace.ViewModel().SceneReview()->impactConfirmed);
+                CHECK(workspace.ViewModel().objects.front().name == original.name);
+                CHECK_FALSE(workspace.ViewModel().isDirty);
+                CHECK_FALSE(workspace.ViewModel().canUndo);
             }
             SECTION("revoked source consent withdraws the preview without a history entry") {
                 permission.RequestCancellation();

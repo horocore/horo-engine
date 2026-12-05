@@ -156,7 +156,8 @@ namespace {
 
             EditorWorkspaceViewCommandData apply;
             apply.command = EditorWorkspaceViewCommand::ResolveAgentSceneReview;
-            apply.agentSceneReviewDecision = {review, EditorWorkspaceViewCommandData::AgentSceneReviewDecision::Action::Apply};
+            apply.agentSceneReviewDecision = {review, EditorWorkspaceViewCommandData::AgentSceneReviewDecision::Action::Apply,
+                                              workspace.ViewModel().SceneReview()->workspaceIdentity};
             workspace.ProcessCommand(apply);
             CHECK(workspace.ViewModel().objects.front().name == "CLI review");
             workspace.ProcessCommand({.command = EditorWorkspaceViewCommand::UndoScene});

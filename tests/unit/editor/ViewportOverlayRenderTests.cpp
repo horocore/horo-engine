@@ -161,6 +161,7 @@ TEST_CASE("Viewport scene review returns the explicit decision for the displayed
         const auto decision = draw();
         REQUIRE(decision);
         CHECK(decision->id == review.id);
+        CHECK(decision->workspaceIdentity == review.workspaceIdentity);
         CHECK(decision->action == Action::Discard);
     }
 
@@ -172,6 +173,7 @@ TEST_CASE("Viewport scene review returns the explicit decision for the displayed
         const auto confirmation = draw();
         REQUIRE(confirmation);
         CHECK(confirmation->id == review.id);
+        CHECK(confirmation->workspaceIdentity == review.workspaceIdentity);
         CHECK(confirmation->action == Action::ConfirmImpact);
         CHECK_FALSE(draw());
 
@@ -181,6 +183,7 @@ TEST_CASE("Viewport scene review returns the explicit decision for the displayed
         const auto decision = draw();
         REQUIRE(decision);
         CHECK(decision->id == review.id);
+        CHECK(decision->workspaceIdentity == review.workspaceIdentity);
         CHECK(decision->action == Action::Apply);
     }
 

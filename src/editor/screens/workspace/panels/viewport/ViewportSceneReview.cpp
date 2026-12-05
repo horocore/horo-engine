@@ -114,6 +114,6 @@ namespace Horo::Editor {
             return std::nullopt;
         using enum AgentSceneReviewDecision::Action;
         const auto action = confirmImpact ? ConfirmImpact : Apply;
-        return AgentSceneReviewDecision{review.id, rejected ? Discard : action};
+        return AgentSceneReviewDecision{review.id, rejected ? Discard : action, review.workspaceIdentity};
     }
 }  // namespace Horo::Editor

@@ -728,14 +728,15 @@ namespace {
             CHECK(controller.ConfirmAgentSceneReviewImpact(preview.Value() + 1).HasError());
             EditorWorkspaceViewCommandData approval;
             approval.command = EditorWorkspaceViewCommand::ResolveAgentSceneReview;
-            approval.agentSceneReviewDecision = {preview.Value(), Action::ConfirmImpact};
+            const auto workspaceIdentity = controller.ViewModel().SceneReview()->workspaceIdentity;
+            approval.agentSceneReviewDecision = {preview.Value(), Action::ConfirmImpact, workspaceIdentity};
             controller.ProcessCommand(approval);
             REQUIRE(controller.ViewModel().SceneReview());
             CHECK(controller.ViewModel().SceneReview()->impactConfirmed);
             CHECK(events.empty());
             CHECK_FALSE(controller.ViewModel().isDirty);
             CHECK_FALSE(controller.ViewModel().canUndo);
-            approval.agentSceneReviewDecision = {preview.Value(), Action::Apply};
+            approval.agentSceneReviewDecision->action = Action::Apply;
             controller.ProcessCommand(approval);
             CHECK(controller.ViewModel().objects.front().localTransform == desired);
             CHECK(controller.ViewModel().objects.front().name == renames.front().name);
@@ -919,11 +920,12 @@ namespace {
         }
         SECTION("approval of a cancelled proposal reports withdrawal once") {
             REQUIRE(controller.ConfirmAgentSceneReviewImpact(preview.Value()).HasValue());
-            proposal.RequestCancellation();
-            const auto previousChecks = authorizationChecks;
             EditorWorkspaceViewCommandData approval;
             approval.command = EditorWorkspaceViewCommand::ResolveAgentSceneReview;
-            approval.agentSceneReviewDecision = {preview.Value(), EditorWorkspaceViewCommandData::AgentSceneReviewDecision::Action::Apply};
+            approval.agentSceneReviewDecision = {preview.Value(), EditorWorkspaceViewCommandData::AgentSceneReviewDecision::Action::Apply,
+                                                 controller.ViewModel().SceneReview()->workspaceIdentity};
+            proposal.RequestCancellation();
+            const auto previousChecks = authorizationChecks;
             controller.ProcessCommand(approval);
             CHECK(origin() == baseline);
             CHECK(withdrawn == 1);

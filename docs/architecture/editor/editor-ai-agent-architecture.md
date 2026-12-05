@@ -970,9 +970,10 @@ visible authored objects on the exact Scene revision returned by inspection.
 state changes on existing authored lights in the same review and undo entry.
 The viewport displays the name and light changes alongside the visual transform
 preview. Light state takes effect only when the operator applies the review.
-The MCP proposal grant admits the preview. Apply and discard are local viewport
-controls. The preview is retired when the originating authority expires or the
-authored Scene is replaced. Rebinding or closing the workspace inspection
+The MCP proposal grant admits the preview. Impact confirmation, apply, and
+discard are local viewport decisions bound to the workspace incarnation and
+review ID. The preview is retired when the originating authority expires or
+the authored Scene is replaced. Rebinding or closing the workspace inspection
 port cancels the originating scope for its callbacks and pending previews.
 
 ### Communication Flow
