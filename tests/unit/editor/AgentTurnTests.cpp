@@ -545,6 +545,83 @@ namespace Horo::Agent {
         }
     }
 
+    TEST_CASE("Editor Agent reserves conversation space before executing a tool round", "[agent][turn]") {
+        Model model;
+        model.action = [](std::size_t round, const ModelEventSink &sink, std::stop_token) {
+            if (round == 1)
+                return Emit(sink, {Intent("first"), {.kind = ModelEventKind::Usage, .usage = {1, 1}}, {.kind = ModelEventKind::Completed}});
+            return Emit(sink, {{.kind = ModelEventKind::TextDelta, .text = "Done"}, {.kind = ModelEventKind::Completed}});
+        };
+        DispatchProbe bridge;
+        auto request = Request(true);
+        AgentTurnRuntime runtime;
+        SECTION("one slot remains for the result message at the exact boundary") {
+            request.messages.resize(ModelRequest::MaximumMessages - 3, request.messages.front());
+            const auto result = runtime.Run(model, &bridge, 58, std::move(request), {});
+            CHECK(result.status == AgentTurnStatus::Completed);
+            CHECK(result.messages.size() == ModelRequest::MaximumMessages);
+            CHECK(bridge.calls == 1);
+            CHECK(model.requests.size() == 2);
+        }
+        SECTION("the tool round would fill the next request and leave no room for the final answer") {
+            request.messages.resize(ModelRequest::MaximumMessages - 2, request.messages.front());
+            const auto result = runtime.Run(model, &bridge, 58, std::move(request), {});
+            CHECK(result.status == AgentTurnStatus::BudgetExceeded);
+            CHECK(result.messages.empty());
+            CHECK(bridge.calls == 0);
+            CHECK(model.requests.size() == 1);
+        }
+        SECTION("the assistant cannot append a text-only answer to a full conversation") {
+            request = Request();
+            request.messages.resize(ModelRequest::MaximumMessages, request.messages.front());
+            model.action = [](std::size_t, const ModelEventSink &sink, std::stop_token) {
+                return Emit(sink, {{.kind = ModelEventKind::TextDelta, .text = "Done"}, {.kind = ModelEventKind::Completed}});
+            };
+            const auto result = runtime.Run(model, nullptr, 58, std::move(request), {});
+            CHECK(result.status == AgentTurnStatus::BudgetExceeded);
+            CHECK(result.messages.empty());
+            CHECK(model.requests.empty());
+        }
+    }
+
+    TEST_CASE("Editor Agent withdraws completed tool evidence when the context expires during dispatch", "[agent][turn]") {
+        struct Bridge final : IAgentTurnTools {
+            bool &current;
+            mutable unsigned calls{};
+
+            explicit Bridge(bool &authority) : current(authority) {}
+
+            bool ValidArguments(std::string_view) const override {
+                return true;
+            }
+
+            AgentTurnStatus Run(std::uint64_t, std::size_t, const ModelToolIntent &, std::chrono::steady_clock::time_point,
+                                std::stop_token, std::string &result) const override {
+                ++calls;
+                result = "{}";
+                current = false;
+                return AgentTurnStatus::Completed;
+            }
+        };
+        bool current = true;
+        Bridge bridge{current};
+        Model model;
+        model.action = [](std::size_t, const ModelEventSink &sink, std::stop_token) {
+            return Emit(sink, {Intent("first"), Intent("second"), {.kind = ModelEventKind::Completed}});
+        };
+        AgentTurnRuntime runtime{[&] { return current; }};
+        std::vector<AgentToolActivity> events;
+        const auto result = runtime.Run(model, &bridge, 59, Request(true), {}, {}, nullptr, {}, [&](AgentToolActivity activity) {
+            events.push_back(activity);
+        });
+        CHECK(result.status == AgentTurnStatus::ContextDenied);
+        CHECK(result.messages.empty());
+        CHECK(bridge.calls == 1);
+        REQUIRE(events.size() == 2);
+        CHECK_FALSE(events.front().outcome);
+        CHECK(events.back().outcome == AgentTurnStatus::ContextDenied);
+    }
+
     TEST_CASE("Editor Agent deadline cancels the exact still queued authoring tool", "[agent][turn]") {
         Tools tools;
         Model model;

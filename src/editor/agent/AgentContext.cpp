@@ -332,8 +332,8 @@ namespace Horo::Agent {
             messages.reserve(candidates.size());
             for (const auto &candidate : candidates)
                 messages.push_back({.role = ModelRole::User, .text = candidate.text});
-            constexpr std::size_t MaximumModelMessages = 128;
-            if (request.messages.size() > MaximumModelMessages - messages.size())
+            if (messages.size() > ModelRequest::MaximumMessages ||
+                request.messages.size() > ModelRequest::MaximumMessages - messages.size())
                 return {ContextLimitExceeded, trustRevision_};
             request.messages.reserve(request.messages.size() + messages.size());
             auto [envelope, built] = policy.BuildContext(provider_, requestId_, candidates, trustRevision_);

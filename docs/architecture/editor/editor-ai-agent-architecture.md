@@ -855,7 +855,9 @@ admits one inference or tool operation at a time, bounds its history, rounds,
 stream events, tool calls, output-token allowance and deadline, and returns one
 terminal outcome. One editor runtime admits one active turn and rejects
 concurrent or reentrant work. Malformed or repeated tool intents are rejected before their
-round submits any tool. Tool execution keeps the controller's approval check,
+round submits any tool. Each round reserves space for every tool result and the
+final assistant reply before submitting its first call. A result is withheld
+when its turn context expires during dispatch. Tool execution keeps the controller's approval check,
 and termination of the turn cancels a still-pending exact operation. The
 runtime does not retry provider requests or publish partial conversation history.
 

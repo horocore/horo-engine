@@ -305,7 +305,8 @@ namespace Horo::Agent {
             } catch (...) {
                 // Report the same terminal failure as ordinary tool settlement.
             }
-            state = progress.stop.Status().value_or(state);
+            if (const auto admission = CheckTurnAdmission(progress.stop, progress.context); admission != Completed)
+                state = admission;
             ReportToolActivity(progress.observeTool, {ordinal, state});
             return state;
         }
@@ -344,6 +345,13 @@ namespace Horo::Agent {
             } catch (...) {
                 return progress.stop.Status().value_or(ToolFailed);
             }
+        }
+
+        /** @brief Reserves the next provider request and eventual retained assistant reply before running any siblings. */
+        bool FitsToolRound(const ModelRequest &request, const ModelMessage &message, const std::size_t ephemeralContextCount) noexcept {
+            const auto nextRequest = request.messages.size() + 1 + message.toolIntents.size();
+            return nextRequest <= ModelRequest::MaximumMessages &&
+                   nextRequest - ephemeralContextCount < ModelRequest::MaximumMessages;
         }
 
     }  // namespace
@@ -423,6 +431,8 @@ namespace Horo::Agent {
             const auto turnDeadline = std::min(projectDeadline, Clock::now() + limits.timeout);
             if (Clock::now() >= turnDeadline)
                 return {TimedOut, {}};
+            if (request.messages.size() >= ModelRequest::MaximumMessages)
+                return {BudgetExceeded, {}};
             TurnContextGate contextGate{context, isCurrent_};
             const auto contextOffset = request.messages.size() - 1;
             const auto contextCount = context ? context->preview.Items().size() : 0;
@@ -496,7 +506,7 @@ namespace Horo::Agent {
                 }
                 if (!tools)
                     return {ToolDenied, {}};
-                if (round + 1 == limits.maximumRounds || tokens == 0)
+                if (round + 1 == limits.maximumRounds || tokens == 0 || !FitsToolRound(request, message, contextCount))
                     return {BudgetExceeded, {}};
                 if (const auto status = AppendToolRound(*tools, request, std::move(message), progress); status != Completed)
                     return FailedRound(status);
