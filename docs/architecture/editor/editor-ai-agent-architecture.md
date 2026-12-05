@@ -518,8 +518,11 @@ An accepted staging action can install one viewport review for the draft.
 With native Edit XR evidence, the Agent panel's Review XR Edit plan request
 action discloses the configured local model route, prompt, authored Scene
 evidence and Scene proposal tool. Approving this request runs the bounded
-planner. Open viewport review stages the current result using the same project
-and session authority. The viewport review owns Apply and undo.
+planner. The panel lists the typed proposed operations, warns about spatial
+impact, and distinguishes direct camera changes confirmed by the workspace on
+the same revision. The impact summary is withdrawn with the proposal's scope.
+Open viewport review stages the current result using the same project and
+session authority. The viewport review owns effective impact, Apply and undo.
 
 The `[immersive][replay]` case in `HoroEditorAgentTurnTests` runs the Simulate
 path from synthetic speech and a measured controller press through the

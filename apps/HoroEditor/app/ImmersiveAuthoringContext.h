@@ -33,6 +33,7 @@ namespace Horo::Editor {
     class EditorCommandMcpSession;
     class ImmersiveCommandEnvelope;
     struct EditorInspectionCommandEndpoint;
+    struct EditorScenePlanImpact;
 
     enum class ImmersiveAuthoringMode : std::uint8_t {
         Edit,
@@ -182,6 +183,12 @@ namespace Horo::Editor {
          */
         [[nodiscard]] const Agent::AgentTurnPlan *ReadSceneProposal(const ImmersivePlanningContext &current) const & noexcept;
         [[nodiscard]] const Agent::AgentTurnPlan *ReadSceneProposal(const ImmersivePlanningContext &current) const && = delete;
+
+        /** @brief Captures typed Scene operations for presentation while the exact Edit review is current.
+         * @param current Exact Edit-mode context. @param impact Output updated only after successful capture.
+         * @return True when the current workspace has admitted the proposed operations for display.
+         */
+        [[nodiscard]] bool ReadSceneImpact(const ImmersivePlanningContext &current, EditorScenePlanImpact &impact) const noexcept;
 
         /** @brief Opens the existing viewport review for an explicitly selected, single batched Scene proposal.
          * @param current Current Edit generation. Targets are revalidated by the captured workspace owner.

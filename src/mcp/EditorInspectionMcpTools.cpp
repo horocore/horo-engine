@@ -719,6 +719,50 @@ namespace Horo::Editor {
             return Result<Mcp::McpToolDraftScope>::Success(std::move(scope));
         }
 
+        /** @brief Confirms direct camera impact from a complete, exact-revision authored component query. */
+        bool ChangesAuthoredCamera(const EditorInspectionCommandEndpoint &endpoint, const DecodedSceneProposal &edits) {
+            if (!endpoint.readComponents || (edits.transforms.empty() && edits.removals.empty()))
+                return false;
+            ObjectInspectionRequest request{.expected = edits.revision};
+            request.objects.reserve(edits.transforms.size() + edits.removals.size());
+            for (const auto &row : edits.transforms)
+                request.objects.push_back(row.object);
+            for (const auto &row : edits.removals)
+                request.objects.push_back(row.object);
+            const auto response = endpoint.readComponents(request);
+            if (response.HasError())
+                return false;
+            const auto &page = response.Value();
+            if (page.scene != edits.revision || page.nextOffset ||
+                !std::ranges::equal(page.records, request.objects, {}, &InspectedComponents::object))
+                return false;
+            constexpr std::size_t CameraComponent = 0;
+            static_assert(InspectedComponents::Names[CameraComponent] == "camera");
+            return std::ranges::any_of(page.records, [](const auto &row) {
+                return row.counts[CameraComponent] != 0;
+            });
+        }
+
+        /** @brief Copies only operations and identities present in the shared typed staging payload. */
+        EditorScenePlanImpact ProjectSceneImpact(const DecodedSceneProposal &edits) {
+            using enum EditorScenePlanImpact::Kind;
+            EditorScenePlanImpact impact;
+            impact.entries.reserve(edits.transforms.size() + edits.renames.size() + edits.lights.size() + edits.removals.size() +
+                                   edits.creations.size());
+            impact.changesPlacementOrRemovesObjects = !edits.transforms.empty() || !edits.removals.empty() || !edits.creations.empty();
+            for (const auto &row : edits.transforms)
+                impact.entries.push_back({Transform, row.object});
+            for (const auto &row : edits.renames)
+                impact.entries.push_back({Rename, row.object, row.name});
+            for (const auto &row : edits.lights)
+                impact.entries.push_back({row.enabled ? EnableLight : DisableLight, row.object});
+            for (const auto &row : edits.removals)
+                impact.entries.push_back({Remove, row.object});
+            for (const auto &row : edits.creations)
+                impact.entries.push_back({.kind = Create, .name = row.name});
+            return impact;
+        }
+
         /** @brief Sends the shared validated Scene payload to the existing preview owner. */
         Result<std::uint64_t> StageSceneProposal(const EditorInspectionCommandEndpoint &endpoint, const Json &arguments,
                                                  std::function<bool()> authorized) {
@@ -818,6 +862,24 @@ namespace Horo::Editor {
                 tools.push_back(Registration<Read>(endpoint, std::move(id), std::move(description), input(), schema()));
         }
     }  // namespace
+
+    /** @copydoc InspectEditorScenePlanImpact */
+    Result<EditorScenePlanImpact> InspectEditorScenePlanImpact(const EditorInspectionCommandEndpoint &endpoint, const std::string_view tool,
+                                                               const nlohmann::json &arguments) {
+        using Output = Result<EditorScenePlanImpact>;
+        if (endpoint.owner != std::this_thread::get_id() || endpoint.lifetime.IsCancellationRequested())
+            return Output::Failure(MakeError(Mcp::McpErrors::OwnerUnavailable));
+        if (tool != EditorSceneEditsTool && tool != SceneTransformsTool)
+            return Output::Failure(MakeError(Mcp::McpErrors::AuthorizationDenied));
+        const auto edits = ReadSceneProposal(arguments);
+        if (edits.HasError())
+            return Output::Failure(edits.ErrorValue());
+        auto impact = ProjectSceneImpact(edits.Value());
+        impact.changesCamera = ChangesAuthoredCamera(endpoint, edits.Value());
+        if (endpoint.lifetime.IsCancellationRequested())
+            return Output::Failure(MakeError(Mcp::McpErrors::OwnerUnavailable));
+        return Output::Success(std::move(impact));
+    }
 
     /** @copydoc StageEditorScenePlan */
     Result<std::uint64_t> StageEditorScenePlan(const EditorInspectionCommandEndpoint &endpoint, const std::string_view tool,

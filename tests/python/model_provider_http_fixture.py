@@ -245,7 +245,13 @@ class Handler(BaseHTTPRequestHandler):
             return
         plan = {"function": {"name": "scene.propose_edits",
                              "arguments": {"scene": {"epoch": 5, "revision": 0},
-                                           "renames": [{"object": 42, "name": "Reviewed"}]}}}
+                                           "transforms": [{"object": 42, "translation": [1, 0, 0],
+                                                           "rotationXYZW": [0, 0, 0, 1], "scale": [1, 1, 1]}],
+                                           "renames": [{"object": 42, "name": "Reviewed"}],
+                                           "lights": [{"object": 44, "enabled": False}],
+                                           "removals": [43],
+                                           "creations": [{"name": "Marker", "translation": [0, 0, 0],
+                                                          "rotationXYZW": [0, 0, 0, 1], "scale": [1, 1, 1]}]}}}
         frames = [{"message": {"content": "Rename the object in a Scene preview.", "tool_calls": [plan]}},
                   {"done": True, "eval_count": 24}]
         self.send_records([json.dumps(frame) + "\n" for frame in frames])

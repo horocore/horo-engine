@@ -101,6 +101,7 @@ namespace Horo::Editor {
             CancellationSource approval;
             std::shared_ptr<EditorLocalAgentContext> consent; /**< Retains exact project policy until viewport approval retires. */
             std::optional<ImmersivePlanReview> review;
+            std::optional<EditorScenePlanImpact> impact;
             bool staged{};
         };
 
@@ -1552,7 +1553,7 @@ namespace Horo::Editor {
                 auto context = editPlanContext_->Publish(identity, std::span{selected}.first(offer.scene.objectCount), lifetime);
                 if (!context)
                     return std::nullopt;
-                editPlan_.emplace(serial, offer.xr, std::move(*context), CancellationSource{}, nullptr, std::nullopt, false);
+                editPlan_.emplace(serial, offer.xr, std::move(*context));
                 const std::array tools{std::string{EditorSceneEditsTool}};
                 const auto catalog = editPlanContext_->CaptureMcpCatalog(editPlan_->context, *session, contextProject_, tools,
                                                                           editPlan_->approval.Token());
@@ -1576,21 +1577,47 @@ namespace Horo::Editor {
                     SendEditPlan();
             }
 
-            /** @brief Presents only owner-validated impact, with a separate action to open the existing viewport review. */
+            /** @brief Localizes one typed operation with the proposed name or exact existing object ID. */
+            std::string EditPlanImpactRow(const ILocalizationService &locale, const EditorScenePlanImpact::Entry &entry) {
+                using enum EditorScenePlanImpact::Kind;
+                switch (entry.kind) {
+                    case Transform:
+                        return std::vformat(LocalizedText(locale, "xr_edit_plan_transform"), std::make_format_args(entry.object));
+                    case Rename:
+                        return std::vformat(LocalizedText(locale, "xr_edit_plan_rename"), std::make_format_args(entry.object, entry.name));
+                    case EnableLight:
+                        return std::vformat(LocalizedText(locale, "xr_edit_plan_enable_light"), std::make_format_args(entry.object));
+                    case DisableLight:
+                        return std::vformat(LocalizedText(locale, "xr_edit_plan_disable_light"), std::make_format_args(entry.object));
+                    case Remove:
+                        return std::vformat(LocalizedText(locale, "xr_edit_plan_remove"), std::make_format_args(entry.object));
+                    case Create:
+                        return std::vformat(LocalizedText(locale, "xr_edit_plan_create"), std::make_format_args(entry.name));
+                }
+                return {};
+            }
+
+            /** @brief Presents only current typed impact before the separate viewport review. */
             void DrawEditPlanResult(const ILocalizationService &locale, const Theme::Fonts &fonts) {
                 auto &state = *editPlan_;
                 const auto width = ImGui::GetContentRegionAvail().x;
                 const auto *draft = state.review ? state.review->ReadSceneProposal(state.context) : nullptr;
-                if (!draft) {
+                if (!draft || !state.impact) {
                     const char *status = state.staged ? "xr_edit_plan_staged" : Busy() ? "xr_edit_plan_pending" : "xr_edit_plan_unavailable";
                     Ui::WrappedText(width, LocalizedText(locale, status), Theme::Text(), fonts);
                     return;
                 }
                 Ui::WrappedText(width, LocalizedText(locale, "xr_edit_plan_impact"), Theme::Text(), fonts);
-                if (!draft->draft->text.empty())
+                if (state.impact->changesPlacementOrRemovesObjects)
+                    Ui::WrappedText(width, LocalizedText(locale, "xr_edit_plan_spatial_warning"), Theme::ConsoleWarning(), fonts);
+                if (state.impact->changesCamera)
+                    Ui::WrappedText(width, LocalizedText(locale, "xr_edit_plan_camera_warning"), Theme::ConsoleWarning(), fonts);
+                for (const auto &entry : state.impact->entries)
+                    Ui::WrappedText(width, EditPlanImpactRow(locale, entry), Theme::Text(), fonts);
+                if (!draft->draft->text.empty()) {
+                    Ui::WrappedText(width, LocalizedText(locale, "xr_edit_plan_model_summary"), Theme::Muted(), fonts);
                     Ui::WrappedText(width, draft->draft->text, Theme::Text(), fonts);
-                for (const auto object : draft->tools.front().scope->objects)
-                    Ui::WrappedText(width, "#" + std::to_string(object), Theme::Text(), fonts);
+                }
                 if (Button(locale, "xr_edit_plan_stage", true)) {
                     const auto turn = state.turn;
                     const auto context = state.context;
@@ -2900,6 +2927,13 @@ namespace Horo::Editor {
                     RememberModelRetry(failure->retryAfter);
                     status_ = FailureKey(failure->code, false);
                 }
+                const auto context = editPlan_->context;
+                EditorScenePlanImpact impact;
+                const bool ready = result.review.ReadSceneImpact(context, impact);
+                if (!editPlan_ || editPlan_->turn != result.turn)
+                    return;
+                if (ready)
+                    editPlan_->impact.emplace(std::move(impact));
                 editPlan_->review.emplace(std::move(result.review));
             }
 

@@ -173,6 +173,24 @@ namespace Horo::Editor {
         return previewStaged_ || staging_ ? nullptr : plan;
     }
 
+    /** @copydoc ImmersivePlanReview::ReadSceneImpact */
+    bool ImmersivePlanReview::ReadSceneImpact(const ImmersivePlanningContext &current, EditorScenePlanImpact &impact) const noexcept {
+        const auto scene = scene_.lock();
+        const auto *plan = ReadSceneProposal(current);
+        if (!scene || !plan)
+            return false;
+        try {
+            const auto &intent = plan->draft->toolIntents.front();
+            auto result = InspectEditorScenePlanImpact(*scene, intent.name, nlohmann::json::parse(intent.argumentsJson, nullptr, false));
+            if (result.HasError() || !ReadSceneProposal(current))
+                return false;
+            impact = std::move(result).Value();
+            return true;
+        } catch (...) {
+            return false;
+        }
+    }
+
     /** @copydoc ImmersivePlanReview::StageScenePreview */
     Result<std::uint64_t> ImmersivePlanReview::StageScenePreview(const ImmersivePlanningContext &current) const {
         using Output = Result<std::uint64_t>;

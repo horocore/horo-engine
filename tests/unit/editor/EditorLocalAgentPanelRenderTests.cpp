@@ -22,6 +22,7 @@
 #include "Horo/Foundation/Logging/Logger.h"
 #include "Horo/Foundation/Logging/StructuredLogStore.h"
 #include "Horo/Foundation/Platform.h"
+#include "Horo/Mcp/McpErrors.h"
 #include "Horo/Platform/SecureRandom.h"
 #include "Horo/Security/CredentialStore.h"
 #include "Horo/Editor/WorkspacePanelContext.h"
@@ -877,39 +878,65 @@ namespace {
     TEST_CASE("XR Edit planning requires separate local inference and viewport decisions", "[.][chat-http]") {
         const auto *modelEndpoint = std::getenv("HORO_MODEL_TEST_ENDPOINT");
         REQUIRE(modelEndpoint);
+        const bool currentCameraEvidence = GENERATE(true, false);
         CancellationSource xrLifetime, documentLifetime, endpointLifetime;
         const XR::XRSessionId xrSession{{XR::XRRuntimeGeneration::Create(1).Value(), {0, 1}}, {0, 1}};
         const EditorImmersiveEditSource xr{xrSession, {xrSession, {0, 1}}, XR::XRCapabilityRevision::Create(1).Value(),
                                           xrLifetime.Token()};
         bool nativeEditAvailable{};
+        bool targetRevisionCurrent = true;
         std::size_t stages{};
+        std::size_t componentReads{};
         std::function<bool()> canApply;
-        const auto endpoint = std::make_shared<const EditorInspectionCommandEndpoint>(EditorInspectionCommandEndpoint{
-            .project = "layout-test",
-            .authorizationRevision = 1,
-            .owner = std::this_thread::get_id(),
-            .proposeEdits = [&](const InspectionSceneRevision scene, auto, std::span<const AgentSceneObjectRename> renames,
-                                 auto, auto, auto, std::function<bool()> authorized) {
-                CHECK((scene == InspectionSceneRevision{5, 0}));
-                REQUIRE(renames.size() == 1);
-                CHECK(renames.front().object == 42);
-                CHECK(renames.front().name == "Reviewed");
-                CHECK(authorized());
-                canApply = std::move(authorized);
-                ++stages;
-                return Result<std::uint64_t>::Success(55);
-            },
-            .inspectEditTargets = [](const InspectionSceneRevision scene, const std::span<const std::uint64_t> objects) {
-                CHECK((scene == InspectionSceneRevision{5, 0}));
-                REQUIRE(objects.size() == 1);
-                CHECK(objects.front() == 42);
-                return Result<void>::Success();
-            },
-            .lifetime = endpointLifetime.Token()});
+        const auto readComponents = [&](const ObjectInspectionRequest &request) {
+            ++componentReads;
+            CHECK((request.expected == InspectionSceneRevision{5, 0}));
+            CHECK((request.objects == std::vector<std::uint64_t>{42, 43}));
+            return Result<ComponentInspectionPage>::Success(
+                {.scene = {5, currentCameraEvidence ? 0U : 1U}, .records = {{42, {1}}, {43, {}}}});
+        };
+        const auto proposeEdits = [&](const InspectionSceneRevision scene, const std::span<const AgentViewportTransform> transforms,
+                                      const std::span<const AgentSceneObjectRename> renames,
+                                      const std::span<const AgentSceneLightUpdate> lights,
+                                      const std::span<const AgentSceneObjectRemoval> removals,
+                                      const std::span<const AgentSceneObjectCreation> creations, std::function<bool()> authorized) {
+            CHECK((scene == InspectionSceneRevision{5, 0}));
+            REQUIRE(transforms.size() == 1);
+            CHECK(transforms.front().object == 42);
+            CHECK((transforms.front().translation == std::array{1.0F, 0.0F, 0.0F}));
+            REQUIRE(renames.size() == 1);
+            CHECK(renames.front().object == 42);
+            CHECK(renames.front().name == "Reviewed");
+            REQUIRE(lights.size() == 1);
+            CHECK(lights.front().object == 44);
+            CHECK_FALSE(lights.front().enabled);
+            REQUIRE(removals.size() == 1);
+            CHECK(removals.front().object == 43);
+            REQUIRE(creations.size() == 1);
+            CHECK(creations.front().name == "Marker");
+            CHECK(authorized());
+            canApply = std::move(authorized);
+            ++stages;
+            return Result<std::uint64_t>::Success(55);
+        };
+        const auto inspectTargets = [&](const InspectionSceneRevision scene, const std::span<const std::uint64_t> objects) {
+            CHECK((scene == InspectionSceneRevision{5, 0}));
+            CHECK(std::ranges::equal(objects, std::array<std::uint64_t, 3>{42, 44, 43}));
+            return targetRevisionCurrent ? Result<void>::Success() : Result<void>::Failure(MakeError(Mcp::McpErrors::OperationUnavailable));
+        };
+        const auto endpoint =
+            std::make_shared<const EditorInspectionCommandEndpoint>(EditorInspectionCommandEndpoint{.project = "layout-test",
+                                                                                                    .authorizationRevision = 1,
+                                                                                                    .owner = std::this_thread::get_id(),
+                                                                                                    .readComponents = readComponents,
+                                                                                                    .proposeEdits = proposeEdits,
+                                                                                                    .inspectEditTargets = inspectTargets,
+                                                                                                    .lifetime = endpointLifetime.Token()});
         auto policy = std::make_shared<Mcp::McpAuthorization>(std::make_shared<Mcp::Test::Entropy>());
         REQUIRE(policy->SetTrust("layout-test", 1, true).HasValue());
-        auto session = EditorCommandMcpSession::Create({.inspection = endpoint},
-            {"editor-command-panel", "layout-test", 1, {std::string{EditorSceneProposalGrant}}}, policy);
+        auto session =
+            EditorCommandMcpSession::Create({.inspection = endpoint},
+                                            {"editor-command-panel", "layout-test", 1, {std::string{EditorSceneProposalGrant}}}, policy);
         REQUIRE(session.HasValue());
         LocalAgentFixture fixture{"en-US", [&](PanelContext &context) {
             context.captureSceneSelection = [&](const AgentSceneSelectionPurpose purpose) {
@@ -940,7 +967,17 @@ namespace {
         const auto ready = Await([&] { return fixture.DrawnText().find("Open viewport review") != std::string::npos; });
         INFO(fixture.DrawnText());
         REQUIRE(ready);
-        CHECK(fixture.DrawnText().find("Rename the object in a Scene preview.") != std::string::npos);
+        const auto impact = fixture.DrawnText();
+        CHECK(impact.find("Change transform of object #42") != std::string::npos);
+        CHECK(impact.find("Rename object #42 to Reviewed") != std::string::npos);
+        CHECK(impact.find("Disable light on object #44") != std::string::npos);
+        CHECK(impact.find("Remove object #43") != std::string::npos);
+        CHECK(impact.find("Create object Marker") != std::string::npos);
+        CHECK(impact.find("can change world-space placement") != std::string::npos);
+        CHECK((impact.find("changes the transform of a Scene camera") != std::string::npos) == currentCameraEvidence);
+        CHECK(impact.find("Model summary") != std::string::npos);
+        CHECK(impact.find("Rename the object in a Scene preview.") != std::string::npos);
+        CHECK(componentReads == 1);
         CHECK(stages == 0);
 
         SECTION("staging the exact draft retains approval only while its source is current") {
@@ -955,6 +992,14 @@ namespace {
         SECTION("closing the MCP session withdraws the plan before any staging") {
             REQUIRE(session.Value()->Close().HasValue());
             CHECK(fixture.DrawnText().find("Open viewport review") == std::string::npos);
+            CHECK(stages == 0);
+        }
+        SECTION("losing the target revision withdraws the cached impact and staging action") {
+            targetRevisionCurrent = false;
+            const auto withdrawn = fixture.DrawnText();
+            CHECK(withdrawn.find("Open viewport review") == std::string::npos);
+            CHECK(withdrawn.find("Remove object #43") == std::string::npos);
+            CHECK(withdrawn.find("changes the transform of a Scene camera") == std::string::npos);
             CHECK(stages == 0);
         }
     }
