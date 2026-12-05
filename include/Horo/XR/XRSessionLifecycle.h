@@ -164,6 +164,7 @@ namespace Horo::XR {
 
     private:
         friend class XRFrameLifecycle;
+        friend class XRFakeRuntime;
         friend class XRSpatialAnchors;
         friend class RuntimeInternal::XRSessionHostControl;
         friend class RuntimeInternal::XRTrackingPublication;

@@ -1,5 +1,6 @@
 #include "Horo/XR/XRFakeRuntime.h"
 
+#include "Horo/XR/XRSessionErrors.h"
 #include "host/XRFakeRuntimeHostComposition.h"
 
 #include <algorithm>
@@ -55,12 +56,16 @@ namespace Horo::XR {
     /** @copydoc XRFakeRuntime::Activate */
     Result<XRSessionId> XRFakeRuntime::Activate(const XRCapabilitySnapshot &capabilities, const XRFeaturePlan &plan,
                                                 const XRFrameLimits limits, const std::optional<XRSessionPreparation> failStage) {
+        if (!sessions_.IsOwnerThread())
+            return Result<XRSessionId>::Failure(MakeError(XRSessionErrors::WrongThread));
         if (shutdown_)
             return Result<XRSessionId>::Failure(MakeError(XRErrors::OperationUnavailable));
         if (failStage && *failStage >= XRSessionPreparation::Count)
             return Result<XRSessionId>::Failure(MakeError(XRErrors::OperationInvalid));
         if (!ValidActivationLimits(capabilities, plan, limits))
             return Result<XRSessionId>::Failure(MakeError(XRErrors::CapacityExceeded));
+        if (plan.Profile() == XRFeatureProfile::FoveatedInsetProjection && limits.maximumViews != plan.Limits().maximumViews)
+            return Result<XRSessionId>::Failure(MakeError(XRErrors::OperationInvalid));
         resources_.failStage = failStage;
 
         struct ResetStage final {
@@ -123,6 +128,9 @@ namespace Horo::XR {
 
     /** @copydoc XRFakeRuntime::ValidateViews */
     XRFrameStatus XRFakeRuntime::ValidateViews(const XRFakeStep &step, const XRSessionId &session) const noexcept {
+        if (step.executeFrame && step.shouldRender && plan_->Profile() == XRFeatureProfile::FoveatedInsetProjection &&
+            step.viewCount != limits_.maximumViews)
+            return XRFrameStatus::InvalidInput;
         for (std::size_t i = 0; i < step.views.size(); ++i) {
             if (i >= step.viewCount) {
                 if (step.views[i])
@@ -181,6 +189,8 @@ namespace Horo::XR {
 
     /** @copydoc XRFakeRuntime::LoadScript */
     XRFrameStatus XRFakeRuntime::LoadScript(const XRSessionId &session, const std::span<const XRFakeStep> steps) {
+        if (!sessions_.IsOwnerThread())
+            return XRFrameStatus::WrongThread;
         if (shutdown_)
             return XRFrameStatus::Shutdown;
         if (!session.IsValid())
@@ -281,6 +291,10 @@ namespace Horo::XR {
 
     XRFakeOutcome XRFakeRuntime::BeginStep(const XRSessionId &session) const {
         XRFakeOutcome outcome;
+        if (!sessions_.IsOwnerThread()) {
+            outcome.status = XRFrameStatus::WrongThread;
+            return outcome;
+        }
         outcome.nextStep = cursor_;
         outcome.session = sessions_.Snapshot();
         if (shutdown_)
@@ -362,7 +376,7 @@ namespace Horo::XR {
 
     /** @copydoc XRFakeRuntime::Shutdown */
     void XRFakeRuntime::Shutdown() noexcept {
-        if (shutdown_)
+        if (!sessions_.IsOwnerThread() || shutdown_)
             return;
         frames_.Shutdown();
         sessions_.Shutdown();

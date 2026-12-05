@@ -82,8 +82,8 @@ namespace Horo::XR {
     /**
      * @brief Single-control-thread fake runtime and headless session host with explicit owned lifetime.
      *
-     * Owns the resource port, production session gate, production frame gate and copied script. Methods cannot race
-     * or re-enter. Activation and script replacement are tooling/lifecycle work; Step uses bounded fixed storage,
+     * Owns the resource port, production session gate, production frame gate and copied script. Work requires the
+     * control thread and cannot re-enter. Activation and script replacement are tooling/lifecycle work; Step uses bounded fixed storage,
      * performs no allocation on success, I/O, native access, waits, or GPU synchronization. Simulated cleanup is
      * immediate because this owner has no external leases. Evidence never qualifies a physical runtime/backend.
      */
@@ -109,7 +109,7 @@ namespace Horo::XR {
          * @brief Atomically copy a bounded exact-owner script and reset its cursor.
          * @param session Current owner; scripts cannot be reused across replacement.
          * @param steps Finite time, view, action, event and failure evidence; no span is retained.
-         * @return Typed invalid, stale, unsupported, capacity or shutdown status without mutation on rejection.
+         * @return Typed wrong-thread, invalid, stale, unsupported, capacity or shutdown status without mutation on rejection.
          * Allocation failure while copying returns CapacityExceeded and preserves the previous script and cursor.
          */
         [[nodiscard]] XRFrameStatus LoadScript(const XRSessionId &session, std::span<const XRFakeStep> steps);
@@ -130,7 +130,7 @@ namespace Horo::XR {
         [[nodiscard]] XRFakeOutcome Step(const XRSessionId &session, const XRFakeStep &step);
         /** @brief Read current session state. @return Exact generation-fenced production publication. */
         [[nodiscard]] XRSessionSnapshot Snapshot() const noexcept;
-        /** @brief Permanently shut down frame and session gates and discard scripts; idempotent. */
+        /** @brief Permanently shuts down frame and session gates and discards scripts on the control thread. */
         void Shutdown() noexcept;
 
     private:
