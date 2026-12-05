@@ -1,4 +1,5 @@
 #include "../../helpers/editor_ui/HeadlessEditorGuiFixture.h"
+#include "Horo/XR/XRErrors.h"
 #include "Horo/XR/XRFeatureNegotiation.h"
 #include "Horo/XR/XRSessionLifecycle.h"
 #include "Horo/XR/XRTrackingSnapshot.h"
@@ -21,6 +22,7 @@ namespace {
         EditorXrSetupReport report;
         EditorXrInspectionSnapshot inspection;
         EditorXrSetupTestId cancelled;
+        const ErrorCodeDescriptor *rejection{};
         unsigned refreshes{};
         unsigned requests{};
 
@@ -34,6 +36,8 @@ namespace {
 
         Result<EditorXrSetupTestId> RequestSetupTest() override {
             ++requests;
+            if (rejection)
+                return Result<EditorXrSetupTestId>::Failure(MakeError(*rejection, "private XR provider detail"));
             report.mayRequestTest = false;
             report.test = EditorXrSetupTestState::Queued;
             return Result<EditorXrSetupTestId>::Success({requests});
@@ -162,5 +166,40 @@ namespace {
             inspection.focused = false;
             CHECK(fixture.Draw().find(fixture.Label("inspect_devices")) == std::string::npos);
         }
+        SECTION("a retired session cannot expose retained negotiation or tracking facts") {
+            for (const auto state : {XR::XRSessionState::Stopping, XR::XRSessionState::Lost, XR::XRSessionState::Destroyed}) {
+                inspection.session = state;
+                const auto text = fixture.Draw();
+                CHECK(text.find(fixture.Label("inspect_stale")) != std::string::npos);
+                CHECK(text.find(fixture.Label("inspect_capability_revision")) == std::string::npos);
+                CHECK(text.find(fixture.Label("inspect_devices")) == std::string::npos);
+            }
+        }
+    }
+
+    TEST_CASE("XR Setup reports a redacted request rejection without replacing retained qualification", "[editor][xr][setup]") {
+        SetupFixture fixture;
+        fixture.setup.report.mayRequestTest = true;
+        fixture.setup.report.test = EditorXrSetupTestState::Passed;
+        fixture.setup.report.issue = EditorXrSetupIssue::None;
+        static_cast<void>(fixture.Draw());
+        const char *guidance = "request_capacity";
+        fixture.setup.rejection = &XR::XRErrors::CapacityExceeded;
+        SECTION("request serial capacity is exhausted") {}
+        SECTION("a runtime capability becomes stale before queuing") {
+            guidance = "stale";
+            fixture.setup.rejection = &XR::XRErrors::CapabilityStale;
+        }
+        fixture.PressSessionTest();
+        const auto rejected = fixture.Draw();
+        CHECK(rejected.find(fixture.Label(guidance)) != std::string::npos);
+        CHECK(rejected.find(fixture.Label("test_passed")) != std::string::npos);
+        CHECK(rejected.find("private XR provider detail") == std::string::npos);
+
+        fixture.setup.rejection = nullptr;
+        fixture.PressSessionTest();
+        const auto queued = fixture.Draw();
+        CHECK(queued.find(fixture.Label("test_queued")) != std::string::npos);
+        CHECK(queued.find(fixture.Label(guidance)) == std::string::npos);
     }
 }  // namespace

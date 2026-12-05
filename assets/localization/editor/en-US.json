@@ -4292,6 +4292,7 @@
     "workspace.xr_setup.permission_denied": {"text": "The XR runtime or system denied access. Review its permissions and retry the test."},
     "workspace.xr_setup.stale": {"text": "The project policy or installation changed. Reopen the project before testing."},
     "workspace.xr_setup.capacity": {"text": "The selected system cannot meet the XR limits. Review the project profile and test again."},
+    "workspace.xr_setup.request_capacity": {"text": "The session test request limit was reached. Reopen the project before testing again."},
     "workspace.xr_setup.invalid": {"text": "Check the XR project settings before retrying."},
     "workspace.xr_setup.cleanup": {"text": "XR still owns the test session. Retry retirement before starting Play."},
     "workspace.xr_setup.run_test": {"text": "Run Session Test"},

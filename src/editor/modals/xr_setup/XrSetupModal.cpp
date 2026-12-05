@@ -2,6 +2,7 @@
 
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/EditorUiModal.h"
+#include "Horo/XR/XRErrors.h"
 #include "Horo/XR/XRFeatureNegotiation.h"
 #include "Horo/XR/XRInteraction.h"
 #include "Horo/XR/XRSessionLifecycle.h"
@@ -61,6 +62,19 @@ namespace Horo::Editor {
                     return "cleanup";
             }
             return "unavailable";
+        }
+
+        /** @brief Preserves actionable admission errors without displaying provider diagnostics. */
+        EditorXrSetupIssue TestRequestIssue(const Error &error) noexcept {
+            using enum EditorXrSetupIssue;
+            const auto hasError = [&error](const ErrorCodeDescriptor &descriptor) {
+                return ErrorChainContains(error, descriptor.domain, descriptor.code);
+            };
+            if (hasError(XR::XRErrors::CapabilityStale))
+                return Stale;
+            if (hasError(XR::XRErrors::CapacityExceeded))
+                return Capacity;
+            return Unavailable;
         }
 
         /** @brief Displays requested project policy without inferring effective capability admission. */
@@ -137,8 +151,11 @@ namespace Horo::Editor {
 
         /** @brief Requires a live session identity before displaying negotiated capability facts. */
         bool HasInspectionPlan(const EditorXrInspectionSnapshot &report) noexcept {
-            return report.status != EditorXrInspectionStatus::Stale && report.runtimeGeneration != 0 && report.systemGeneration != 0 &&
-                   report.sessionGeneration != 0 && report.capabilityRevision != 0;
+            using enum XR::XRSessionState;
+            const auto state = report.session.value_or(Inactive);
+            return state >= Ready && state <= Focused && report.status != EditorXrInspectionStatus::Stale &&
+                   report.runtimeGeneration != 0 && report.systemGeneration != 0 && report.sessionGeneration != 0 &&
+                   report.capabilityRevision != 0;
         }
 
         /** @brief Fences retained tracking facts to a focused session and an admitted cutoff. */
@@ -198,7 +215,7 @@ namespace Horo::Editor {
     Result<void> XrSetupModal::OnOpen(EditorModalContext &) {
         gazeRejected_ = false;
         passthroughRejected_ = false;
-        rejected_ = false;
+        testRequestIssue_ = EditorXrSetupIssue::None;
         if (setup_)
             setup_->RequestSetupRefresh();
         return Result<void>::Success();
@@ -226,7 +243,9 @@ namespace Horo::Editor {
         const auto &fonts = context_.theme.fonts;
         const float width = ImGui::GetContentRegionAvail().x;
         Ui::WrappedText(width, Text("inspect_title"), Theme::Text(), fonts);
-        Ui::WrappedText(width, Text(InspectionKey(report.status, StatusKeys)), Theme::Muted(), fonts);
+        const bool hasPlan = HasInspectionPlan(report);
+        const auto status = report.status == Current && !hasPlan ? Stale : report.status;
+        Ui::WrappedText(width, Text(InspectionKey(status, StatusKeys)), Theme::Muted(), fonts);
         if (report.privacy == EditorXrInspectionPrivacy::Redacted)
             Ui::WrappedText(width, Text("inspect_redacted"), Theme::Muted(), fonts);
         if (!report.session || report.status == Unavailable || report.status == Idle ||
@@ -235,7 +254,6 @@ namespace Horo::Editor {
             return;
         const InspectionRows rows{context_};
         rows.Text(Text("inspect_session"), Text(InspectionKey(*report.session, SessionKeys)));
-        const bool hasPlan = HasInspectionPlan(report);
         if (hasPlan) {
             rows.Begin(Text("inspect_generations"));
             rows.Numbers("{} / {} / {}", report.runtimeGeneration, report.systemGeneration, report.sessionGeneration);
@@ -517,8 +535,9 @@ namespace Horo::Editor {
         Ui::WrappedText(width, Text(TestKey(report.test)), Theme::Text(), fonts);
         if (report.display)
             DrawDisplayObservation(*report.display, width);
-        const auto issue = rejected_ && report.issue == EditorXrSetupIssue::None ? EditorXrSetupIssue::Unavailable : report.issue;
-        Ui::WrappedText(width, Text(IssueKey(issue)), Theme::Muted(), fonts);
+        const auto issue = report.issue == EditorXrSetupIssue::None ? testRequestIssue_ : report.issue;
+        const bool queueCapacity = report.issue == EditorXrSetupIssue::None && issue == EditorXrSetupIssue::Capacity;
+        Ui::WrappedText(width, Text(queueCapacity ? "request_capacity" : IssueKey(issue)), Theme::Muted(), fonts);
         DrawInspection(setup_ ? setup_->ReadInspection() : EditorXrInspectionSnapshot{});
         if (auto *preview = setup_ ? setup_->HapticPreview() : nullptr)
             DrawHapticPreview(*preview);
@@ -541,9 +560,12 @@ namespace Horo::Editor {
                         .font = fonts.sans,
                         .style = {.width = Ui::StyleWidth::FillAvailable}})) {
             const auto queued = setup_->RequestSetupTest();
-            rejected_ = queued.HasError();
-            if (queued.HasValue())
+            if (queued.HasValue()) {
                 request_ = queued.Value();
+                testRequestIssue_ = EditorXrSetupIssue::None;
+            } else {
+                testRequestIssue_ = TestRequestIssue(queued.ErrorValue());
+            }
         }
         const bool close = Ui::Button({.label = Text("close").c_str(),
                                        .variant = Ui::ButtonVariant::Secondary,

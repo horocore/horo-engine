@@ -4292,6 +4292,7 @@
     "workspace.xr_setup.permission_denied": {"text": "XR çalışma zamanı veya sistem erişimi reddetti. İzinlerini kontrol edip testi yeniden çalıştırın."},
     "workspace.xr_setup.stale": {"text": "Proje ilkesi veya kurulum değişti. Testten önce projeyi yeniden açın."},
     "workspace.xr_setup.capacity": {"text": "Seçilen sistem XR sınırlarını karşılayamıyor. Proje profilini kontrol edip testi yeniden çalıştırın."},
+    "workspace.xr_setup.request_capacity": {"text": "Oturum testi istek sınırına ulaşıldı. Yeniden test etmeden önce projeyi tekrar açın."},
     "workspace.xr_setup.invalid": {"text": "Yeniden denemeden önce projenin XR ayarlarını kontrol edin."},
     "workspace.xr_setup.cleanup": {"text": "XR test oturumu henüz kapanmadı. Oynatmayı başlatmadan önce kapatmayı yeniden deneyin."},
     "workspace.xr_setup.run_test": {"text": "Oturum Testini Çalıştır"},
