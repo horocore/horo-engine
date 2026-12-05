@@ -141,13 +141,13 @@ namespace Horo::XR::OpenXRInternal {
         using Outcome = Result<RuntimeFormats>;
         RuntimeFormats formats{};
         auto result = dispatch_.formats(session, 0, &formats.count, nullptr);
-        if (XR_FAILED(result))
+        if (result != XR_SUCCESS)
             return Outcome::Failure(NativeFailure("enumerate swapchain formats", result));
         if (formats.count == 0 || formats.count > formats.entries.size())
             return Outcome::Failure(MakeError(XRErrors::CapacityExceeded));
         const std::uint32_t capacity = formats.count;
         result = dispatch_.formats(session, capacity, &formats.count, formats.entries.data());
-        if (XR_FAILED(result))
+        if (result != XR_SUCCESS)
             return Outcome::Failure(NativeFailure("enumerate swapchain formats", result));
         if (formats.count == 0 || formats.count > capacity)
             return Outcome::Failure(MakeError(XRErrors::CapacityExceeded));
@@ -183,13 +183,17 @@ namespace Horo::XR::OpenXRInternal {
                                          1,
                                          texture.layerCount,
                                          texture.mipCount};
-        auto result = dispatch_.create(session, &info, &native_);
-        if (XR_FAILED(result))
+        XrSwapchain created{XR_NULL_HANDLE};
+        auto result = dispatch_.create(session, &info, &created);
+        // A loss-pending creation can still return a swapchain that must be destroyed.
+        if (XR_SUCCEEDED(result))
+            native_ = created;
+        if (result != XR_SUCCESS)
             return Result<void>::Failure(NativeFailure("create swapchain", result));
         if (native_ == XR_NULL_HANDLE)
             return Result<void>::Failure(MakeError(XRErrors::OperationInvalid));
         result = dispatch_.enumerate(native_, 0, &count_, nullptr);
-        if (XR_FAILED(result))
+        if (result != XR_SUCCESS)
             return Result<void>::Failure(NativeFailure("enumerate swapchain images", result));
         if (count_ == 0 || count_ > MaximumImages)
             return Result<void>::Failure(MakeError(XRErrors::CapacityExceeded));

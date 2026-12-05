@@ -344,7 +344,7 @@ namespace Horo::XR::OpenXRInternal {
             image.type = XR_TYPE_SWAPCHAIN_IMAGE_VULKAN_KHR;
         std::uint32_t written{};
         const XrResult result = enumeration.Enumerate(count, &written, std::bit_cast<XrSwapchainImageBaseHeader *>(images.data()));
-        if (XR_FAILED(result))
+        if (result != XR_SUCCESS)
             return Result<void>::Failure(
                 MakeError(XRErrors::OperationUnavailable,
                           std::format("OpenXR Vulkan image enumeration failed; native result={}", static_cast<std::int32_t>(result))));

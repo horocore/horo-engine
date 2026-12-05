@@ -393,6 +393,22 @@ namespace Horo::Tests::OpenXR {
         CHECK(fixture.script.creates == 0);
     }
 
+    TEST_CASE("OpenXR swapchain preparation aborts on loss-pending results before admitting images", "[unit][xr][native][swapchain]") {
+        SwapchainFixture fixture;
+        const auto stage = GENERATE("formats", "read-formats", "create", "enumerate");
+        fixture.script.fail = stage;
+        fixture.script.failure = XR_SESSION_LOSS_PENDING;
+        const auto created = fixture.owner.Create(fixture.request, &SwapchainScript::GetProc);
+        REQUIRE(created.HasError());
+        CHECK(fixture.owner.Phase() == NativeSwapchainPhase::Empty);
+        CHECK(fixture.owner.Acquire().HasError());
+        const auto &calls = fixture.script.calls;
+        const bool reachedAllocation = fixture.script.fail == "create" || fixture.script.fail == "enumerate";
+        CHECK(fixture.script.creates == (reachedAllocation ? 1 : 0));
+        CHECK(fixture.script.destroys == fixture.script.creates);
+        CHECK(std::ranges::count(calls, "enumerate") == (fixture.script.fail == "enumerate" ? 1 : 0));
+    }
+
     TEST_CASE("OpenXR import failure and invalid native index keep release obligations", "[unit][xr][native][swapchain]") {
         SwapchainFixture fixture;
         fixture.Create();

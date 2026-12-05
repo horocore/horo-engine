@@ -335,7 +335,7 @@ namespace {
         CHECK(fixture.swapchain.Create(fixture.request, XRTest::SwapchainScript::GetProc).HasError());
         CHECK(fixture.xr.creates == 0);
         CHECK(fixture.xr.destroys == 0);
-        CHECK(fixture.xr.calls == std::vector<std::string_view>{"formats", "formats"});
+        CHECK(fixture.xr.calls == std::vector<std::string_view>{"formats", "read-formats"});
     }
 
     TEST_CASE("OpenXR cold auxiliary allocation is adopted once by the exact promoted session without recreating images",
@@ -391,6 +391,19 @@ namespace {
                                                   const VkAllocationCallbacks *callbacks, VkImageView *view) {
         coldViewRequests.push_back(*info);
         return FakeCreateImageView(device, info, callbacks, view);
+    }
+
+    TEST_CASE("OpenXR Vulkan discards enumerated images when the session is retiring", "[unit][xr][vulkan][external][integration]") {
+        coldViewRequests.clear();
+        XRBridgeFixture fixture{false, {&RecordColdView, &FakeDestroyImageView}};
+        fixture.xr.fail = "read-images";
+        fixture.xr.failure = XR_SESSION_LOSS_PENDING;
+        const auto created = fixture.swapchain.Create(fixture.request, XRTest::SwapchainScript::GetProc);
+        REQUIRE(created.HasError());
+        CHECK(coldViewRequests.empty());
+        CHECK(fixture.swapchain.Phase() == NativeXR::NativeSwapchainPhase::Empty);
+        CHECK(fixture.xr.creates == 1);
+        CHECK(fixture.xr.destroys == 1);
     }
 
     TEST_CASE("OpenXR stereo layer views are prepared before acquisition while only the sampled first eye admits GUI mirroring",
