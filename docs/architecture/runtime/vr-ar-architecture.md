@@ -250,7 +250,9 @@ snapshot revision, sequence, runtime sample time, world-origin revision, focus,
 visibility, aggregate tracking state, and admitted device/pose bounds. Devices and
 poses are generation-safe and canonically ordered. Pose validity and confidence come
 from `XRPoseSample`; tracking loss removes pose evidence instead of preserving a
-last-known value. `QueryXRTrackedPose` performs bounded binary lookup without
+last-known value. Joints for one hand share one device generation, reference
+space and complete simulation time evidence before the snapshot is published.
+`QueryXRTrackedPose` performs bounded binary lookup without
 allocation and distinguishes unsupported pose purposes, temporary unavailability,
 device replacement, snapshot replacement, shutdown, and origin replacement.
 The tracking owner keeps the last accepted runtime sample time for the bound
