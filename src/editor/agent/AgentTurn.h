@@ -33,6 +33,13 @@ namespace Horo::Agent {
         ContextDenied
     };
 
+    /** @brief Projects an optional provider retry hint into the editor's manual retry policy.
+     * @param code Terminal provider failure class. @param delay Untrusted provider hint.
+     * @return A positive throttle delay capped at five minutes, or no hint.
+     */
+    [[nodiscard]] std::optional<std::chrono::seconds> BoundedModelRetryAfter(ModelErrorCode code,
+                                                                             std::optional<std::chrono::seconds> delay) noexcept;
+
     /** @brief Complete response history on success and no partial conversational publication on failure. */
     struct AgentTurnResult final {
         AgentTurnStatus status{AgentTurnStatus::InvalidRequest};

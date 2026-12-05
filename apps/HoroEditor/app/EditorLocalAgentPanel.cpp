@@ -2544,7 +2544,7 @@ namespace Horo::Editor {
             void Adopt(ProviderDiscovery &discovery) {
                 if (!discovery.outcome.Succeeded()) {
                     models_.clear();
-                    RememberModelRetry(discovery.outcome.error->retryAfter);
+                    RememberModelRetry(BoundedModelRetryAfter(discovery.outcome.error->code, discovery.outcome.error->retryAfter));
                     status_ = FailureKey(discovery.outcome.error->code, cloudMode_);
                     return;
                 }

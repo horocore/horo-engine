@@ -1440,9 +1440,9 @@ Rate limiting, quota exhaustion, offline state, credential loss, and provider
 failure are normal lifecycle results. They may offer an admitted local provider,
 queue a user-visible retry, or stop the request. They never trigger unbounded
 background retries, silently switch data residency, or mutate scene state.
-HTTP model adapters expose a positive `Retry-After` on a throttled response as
-an optional duration, capped at five minutes so a remote hint cannot suspend an
-editor route indefinitely. The panel uses a monotonic deadline for the configured
+Model operations expose a positive retry hint only for a throttled response.
+The common editor policy caps it at five minutes before using it as a deadline.
+The panel uses a monotonic deadline for the configured
 provider and endpoint. A throttled capability probe for an approved scene tool
 updates that backoff deadline and stops before opening the tool session.
 Within an admitted scene turn, the capability probe, tool session setup and
@@ -1454,6 +1454,9 @@ own admission paths. An absent hint leaves existing manual retry behavior intact
 An immersive plan review exposes the failure class and throttle hint only to
 the current authoring context. Cancellation or scope retirement withdraws that
 metadata before presentation.
+Model admission checks provider authority before consuming preview consent and
+while revalidating its context sources. The history byte budget includes the
+exact redacted context and rejects an oversized request before consuming consent.
 Cancellation and shutdown revoke retries and release provider work. The capture
 cancellation token immediately invalidates transcript evidence. While a recognition
 operation is active, the speech deadline watchdog checks cancellation and authoring

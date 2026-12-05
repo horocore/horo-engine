@@ -5,6 +5,7 @@
 #include "Horo/Mcp/McpErrors.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <condition_variable>
 #include <future>
 #include <mutex>
@@ -371,6 +372,14 @@ namespace Horo::Editor {
             SECTION("a route can omit its retry hint") {
                 model.retryAfter.reset();
                 expectedRetry.reset();
+            }
+            SECTION("a nonpositive retry hint does not create a deadline") {
+                model.retryAfter = GENERATE(std::chrono::seconds::zero(), -std::chrono::seconds{1});
+                expectedRetry.reset();
+            }
+            SECTION("an excessive retry hint cannot suspend the route indefinitely") {
+                model.retryAfter = std::chrono::seconds::max();
+                expectedRetry = std::chrono::minutes{5};
             }
             SECTION("a non-throttling error has no retry hint") {
                 model.failure = Agent::ModelErrorCode::Unavailable;

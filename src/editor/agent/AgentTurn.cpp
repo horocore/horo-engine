@@ -159,7 +159,9 @@ namespace Horo::Agent {
             if (status == ContextDenied)
                 return StaleContextResult();
             if (status == ProviderFailed && providerError)
-                return {.status = status, .providerError = providerError->code, .retryAfter = providerError->retryAfter};
+                return {.status = status,
+                        .providerError = providerError->code,
+                        .retryAfter = BoundedModelRetryAfter(providerError->code, providerError->retryAfter)};
             return {status, {}};
         }
 
@@ -356,6 +358,15 @@ namespace Horo::Agent {
 
     }  // namespace
 
+    /** @copydoc BoundedModelRetryAfter */
+    std::optional<std::chrono::seconds> BoundedModelRetryAfter(const ModelErrorCode code,
+                                                               const std::optional<std::chrono::seconds> delay) noexcept {
+        if (code != ModelErrorCode::RateLimited || !delay || *delay <= std::chrono::seconds::zero())
+            return std::nullopt;
+        constexpr std::chrono::seconds maximumDelay = std::chrono::minutes{5};
+        return std::min(*delay, maximumDelay);
+    }
+
     /** @copydoc AgentTurnRuntime::AgentTurnRuntime(AgentTurnFreshness) */
     AgentTurnRuntime::AgentTurnRuntime(AgentTurnFreshness isCurrent) : isCurrent_(std::move(isCurrent)) {}
 
@@ -433,17 +444,32 @@ namespace Horo::Agent {
                 return {TimedOut, {}};
             if (request.messages.size() >= ModelRequest::MaximumMessages)
                 return {BudgetExceeded, {}};
+            auto remaining = Detail::TurnStreamBudget{limits.maximumEvents, limits.maximumHistoryBytes, limits.maximumToolCalls};
+            if (!ChargeRequest(remaining.bytes, request))
+                return {BudgetExceeded, {}};
             TurnContextGate contextGate{context, isCurrent_};
+            const auto providerCurrent = [&] {
+                return !providerAuthority || HasProviderAuthority(*providerAuthority);
+            };
             const auto contextOffset = request.messages.size() - 1;
             const auto contextCount = context ? context->preview.Items().size() : 0;
             if (context) {
-                if (!contextGate.CheckFreshness())
+                const bool current = contextGate.CheckFreshness() && providerCurrent();
+                if (cancellation.stop_requested())
+                    return {Cancelled, {}};
+                if (Clock::now() >= turnDeadline)
+                    return {TimedOut, {}};
+                if (!current)
                     return StaleContextResult();
+                if (!std::ranges::all_of(context->preview.Items(), [&](const AgentContextPreviewItem &item) {
+                    return Charge(remaining.bytes, item.candidate.text);
+                }))
+                    return {BudgetExceeded, {}};
                 const auto withinBudget = [&] {
                     return !cancellation.stop_requested() && Clock::now() < turnDeadline;
                 };
                 const auto currentWithinBudget = [&](const AgentContextProvenance &provenance) {
-                    return withinBudget() && context->isCurrent && context->isCurrent(provenance) && withinBudget();
+                    return withinBudget() && context->isCurrent && context->isCurrent(provenance) && providerCurrent() && withinBudget();
                 };
                 const auto allowed = context->preview.InsertBeforeDispatch(context->policy, context->project, currentWithinBudget,
                                                                            context->provider, turnId, request);
@@ -454,11 +480,7 @@ namespace Horo::Agent {
                 if (!allowed.Allowed())
                     return {.status = ContextDenied, .contextError = allowed.reason};
             }
-            auto remaining = Detail::TurnStreamBudget{limits.maximumEvents, limits.maximumHistoryBytes, limits.maximumToolCalls};
-            if (!ChargeRequest(remaining.bytes, request))
-                return {BudgetExceeded, {}};
-
-            if (providerAuthority && !HasProviderAuthority(*providerAuthority))
+            if (!providerCurrent())
                 return StaleContextResult();
             TurnStop stop{turnDeadline, cancellation, providerAuthority};
             std::uint32_t tokens = limits.maximumOutputTokens;

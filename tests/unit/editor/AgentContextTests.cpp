@@ -6,6 +6,7 @@
 #include "McpAuthorizationTestSupport.h"
 
 #include <array>
+#include <atomic>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <condition_variable>
@@ -422,6 +423,84 @@ namespace Horo::Agent {
         CHECK(result.status == AgentTurnStatus::ContextDenied);
         CHECK(result.messages.empty());
         CHECK(presented == 0);
+    }
+
+    TEST_CASE("Context byte budgeting rejects oversized turns before consuming consent", "[agent][context][plan]") {
+        const auto project = Project();
+        const auto readers = Readers();
+        constexpr std::string_view prompt = "Review this build";
+        constexpr std::string_view attachment = "selected build log";
+        const std::array<AgentContextSelection, 1> selection{
+            AgentContextAttachment{AgentContextAttachmentKind::BuildOutput, "compiler", "r3", std::string{attachment}}};
+        const auto preview = AgentContextPreview::Capture(selection, readers, project, AgentProviderResidence::Local, 25, 4);
+        REQUIRE(preview.HasValue());
+        const auto items = preview.Value().Items();
+        REQUIRE(items.size() == 1);
+        const auto &approvedText = items.front().candidate.text;
+        const auto requestBytes = prompt.size() + approvedText.size();
+        AgentPolicy policy;
+        REQUIRE(policy.SetProjectTrust(true, 4));
+        REQUIRE(preview.Value().Grant(policy).Allowed());
+        const AgentTurnContext approved{preview.Value(), policy, project, readers.isCurrent, AgentProviderResidence::Local};
+        const ModelRequest request{.model = "fake", .messages = {{.role = ModelRole::User, .text = std::string{prompt}}}};
+        AgentTurnRuntime runtime;
+        RecordingModel model;
+        const auto rejected = runtime.Run(model, nullptr, 25, request, {.maximumHistoryBytes = requestBytes - 1}, {}, &approved);
+        CHECK(rejected.status == AgentTurnStatus::BudgetExceeded);
+        CHECK(model.sent.empty());
+
+        constexpr std::string_view response = "Result";
+        const auto accepted =
+            runtime.Run(model, nullptr, 25, request, {.maximumHistoryBytes = requestBytes + response.size()}, {}, &approved);
+        CHECK(accepted.status == AgentTurnStatus::Completed);
+        REQUIRE(model.sent.size() == 2);
+        CHECK(model.sent.front().text == approvedText);
+        REQUIRE(accepted.messages.size() == 2);
+        CHECK(accepted.messages.back().text == response);
+    }
+
+    TEST_CASE("Withdrawn provider authority cannot consume context before inference", "[agent][context][plan]") {
+        const auto project = Project();
+        auto readers = Readers();
+        const std::array<AgentContextSelection, 1> selection{
+            AgentContextAttachment{AgentContextAttachmentKind::BuildOutput, "compiler", "r3", "selected build log"}};
+        const auto preview = AgentContextPreview::Capture(selection, readers, project, AgentProviderResidence::Local, 25, 4);
+        REQUIRE(preview.HasValue());
+        AgentPolicy policy;
+        REQUIRE(policy.SetProjectTrust(true, 4));
+        REQUIRE(preview.Value().Grant(policy).Allowed());
+
+        const bool withdrawDuringInspection = GENERATE(false, true);
+        std::atomic_bool current{withdrawDuringInspection};
+        unsigned inspections{};
+        readers.isCurrent = [&](const auto &) {
+            ++inspections;
+            if (withdrawDuringInspection)
+                current.store(false);
+            return true;
+        };
+        const AgentTurnContext context{preview.Value(), policy, project, readers.isCurrent, AgentProviderResidence::Local};
+        const ModelRequest request{.model = "fake", .messages = {{.role = ModelRole::User, .text = "Review this build"}}};
+        const auto inspect = [](const ModelToolIntent &) {
+            return AgentPlanToolInspection{AgentTurnStatus::ToolDenied};
+        };
+        const AgentTurnFreshness authority = [&] {
+            return current.load();
+        };
+        AgentTurnRuntime runtime;
+        RecordingModel model;
+        const auto denied = runtime.Plan(model, 25, request, {}, inspect, {}, &context, authority);
+        CHECK(denied.status == AgentTurnStatus::ContextDenied);
+        CHECK(inspections == (withdrawDuringInspection ? 1U : 0U));
+        CHECK(model.sent.empty());
+
+        if (!withdrawDuringInspection) {
+            current.store(true);
+            const auto admitted = runtime.Plan(model, 25, request, {}, inspect, {}, &context, authority);
+            CHECK(admitted.status == AgentTurnStatus::Completed);
+            REQUIRE(model.sent.size() == 2);
+            CHECK(model.sent.front().text == preview.Value().Items().front().candidate.text);
+        }
     }
 
     TEST_CASE("Immersive planning dispatches only project-matched consented context", "[agent][context][plan]") {
