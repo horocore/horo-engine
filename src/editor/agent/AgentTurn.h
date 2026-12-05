@@ -193,8 +193,8 @@ namespace Horo::Agent {
          * @param request Conversation and host-approved tool definitions.
          * @param limits Budget covering the entire draft. @param validateTool Independent, side-effect-free admission.
          * @param cancellation Host cancellation. @param context Optional exact user-approved context on this lane.
-         * @param providerAuthority Optional passive check used on the deadline thread to stop quiet providers. It must be
-         * thread-safe, bounded, and must only read immutable or synchronized lifetime state.
+         * @param providerAuthority Optional passive check used at the turn boundaries and on the deadline thread. It must
+         * be thread-safe, bounded, and must only read immutable or synchronized lifetime state.
          * @return A complete review draft or a typed failure with no draft.
          */
         [[nodiscard]] AgentTurnPlan Plan(IModelProvider &provider, std::uint64_t turnId, ModelRequest request,

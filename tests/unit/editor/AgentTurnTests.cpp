@@ -317,6 +317,53 @@ namespace Horo::Agent {
         }
     }
 
+    TEST_CASE("Editor Agent synchronously fences provider settlement from withdrawn authority", "[agent][turn][plan]") {
+        using enum AgentTurnStatus;
+        const auto owner = std::this_thread::get_id();
+        bool current{true};
+        // Keep the timer's observation stale to exercise the owner-lane boundary independently of its polling interval.
+        const AgentTurnFreshness authority = [&] { return std::this_thread::get_id() != owner || current; };
+        AgentTurnRuntime runtime;
+        Model model;
+        unsigned inspections{};
+        const AgentPlanToolValidator inspect = [&](const ModelToolIntent &) {
+            ++inspections;
+            current = false;
+            return AgentPlanToolInspection{Completed, AgentPlannedTool{AgentPlannedEffect::Read}};
+        };
+        SECTION("a withdrawn provider cannot publish a throttle hint") {
+            model.action = [&](std::size_t, const ModelEventSink &, std::stop_token) {
+                current = false;
+                return ModelOutcome{ModelError{ModelErrorCode::RateLimited, "Try again later", {}, 1s}};
+            };
+            const auto result = runtime.Plan(model, 1, Request(), {}, inspect, {}, nullptr, authority);
+            CHECK(result.status == ContextDenied);
+            CHECK_FALSE(result.providerError);
+            CHECK_FALSE(result.retryAfter);
+            CHECK(inspections == 0);
+        }
+        SECTION("the first stream event after withdrawal is declined") {
+            model.action = [&](std::size_t, const ModelEventSink &sink, std::stop_token) {
+                current = false;
+                CHECK_FALSE(sink({.kind = ModelEventKind::TextDelta, .text = "Retired response"}));
+                return ModelOutcome{};
+            };
+            const auto result = runtime.RunScopedText(model, 1, Request(), {}, {}, authority);
+            CHECK(result.status == ContextDenied);
+            CHECK(result.messages.empty());
+        }
+        SECTION("withdrawal during inspection stops the next sibling and withholds the draft") {
+            model.action = [](std::size_t, const ModelEventSink &sink, std::stop_token) {
+                return Emit(sink, {Intent("first"), Intent("second"), {.kind = ModelEventKind::Completed}});
+            };
+            const auto result = runtime.Plan(model, 1, Request(true), {}, inspect, {}, nullptr, authority);
+            CHECK(result.status == ContextDenied);
+            CHECK_FALSE(result.draft);
+            CHECK(result.tools.empty());
+            CHECK(inspections == 1);
+        }
+    }
+
     TEST_CASE("Editor Agent discards malformed sibling intents before making any tool visible", "[agent][turn]") {
         Tools tools;
         Model model;

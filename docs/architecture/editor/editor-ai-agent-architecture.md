@@ -358,6 +358,9 @@ Ownership rules:
   new inference and withdraws any draft from the old catalog. During planning,
   a deadline thread observes the captured document, context and catalog lifetime
   so authority withdrawal stops a cooperative model even before its next event.
+  The turn also checks that authority before accepting provider events, reporting
+  provider failures or inspecting proposed tools. Once either lane sees withdrawal,
+  the turn cannot publish a draft or a provider retry hint.
   Plans with consented context also observe the exact project trust revision
   that admitted it. Replacing trust or retiring the policy stops inference and
   withdraws the draft even when the project remains open.

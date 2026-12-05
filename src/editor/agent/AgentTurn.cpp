@@ -40,18 +40,21 @@ namespace Horo::Agent {
         class TurnStop final {
         public:
             TurnStop(const Clock::time_point deadline, const std::stop_token parent, const AgentTurnFreshness *const providerAuthority)
-                : deadline_(deadline), parent_(parent), cancel_(parent,
+                : deadline_(deadline), parent_(parent), providerAuthority_(providerAuthority), cancel_(parent,
                                                                 [this] {
                                                                     stop_.request_stop();
                                                                 }),
-                  timer_([this, providerAuthority](const std::stop_token shutdown) {
-                      Observe(shutdown, providerAuthority);
+                  timer_([this](const std::stop_token shutdown) {
+                      Observe(shutdown);
                   }) {}
 
             [[nodiscard]] std::optional<AgentTurnStatus> Status() const noexcept {
                 if (parent_.stop_requested())
                     return Cancelled;
-                if (authorityRevoked_.load(std::memory_order_acquire))
+                const bool authorized = AuthorityCurrent();
+                if (parent_.stop_requested())
+                    return Cancelled;
+                if (!authorized)
                     return ContextDenied;
                 return Clock::now() >= deadline_ ? std::optional{TimedOut} : std::nullopt;
             }
@@ -65,17 +68,26 @@ namespace Horo::Agent {
             }
 
         private:
+            /** @brief Keeps withdrawal sticky across the owner lane and the deadline thread. */
+            [[nodiscard]] bool AuthorityCurrent() const noexcept {
+                if (!providerAuthority_)
+                    return true;
+                if (authorityRevoked_.load(std::memory_order_acquire))
+                    return false;
+                if (!HasProviderAuthority(*providerAuthority_))
+                    authorityRevoked_.store(true, std::memory_order_release);
+                return !authorityRevoked_.load(std::memory_order_acquire);
+            }
+
             /** @brief Converts passive authority withdrawal into the provider's cooperative stop signal. */
-            void Observe(const std::stop_token shutdown, const AgentTurnFreshness *const providerAuthority) {
+            void Observe(const std::stop_token shutdown) {
                 constexpr auto AuthorityCheckInterval = 10ms;
                 std::unique_lock lock{mutex_};
                 auto now = Clock::now();
                 while (!shutdown.stop_requested() && now < deadline_) {
-                    if (providerAuthority && !HasProviderAuthority(*providerAuthority)) {
-                        authorityRevoked_.store(true, std::memory_order_release);
+                    if (!AuthorityCurrent())
                         break;
-                    }
-                    const auto next = providerAuthority ? std::min(deadline_, now + AuthorityCheckInterval) : deadline_;
+                    const auto next = providerAuthority_ ? std::min(deadline_, now + AuthorityCheckInterval) : deadline_;
                     wake_.wait_until(lock, shutdown, next, [] { return false; });
                     now = Clock::now();
                 }
@@ -86,10 +98,11 @@ namespace Horo::Agent {
 
             Clock::time_point deadline_;
             std::stop_token parent_;
+            const AgentTurnFreshness *providerAuthority_;
             std::stop_source stop_;
             std::mutex mutex_;
             std::condition_variable_any wake_;
-            std::atomic_bool authorityRevoked_{}; /**< Written by the joined deadline thread and observed by the worker. */
+            mutable std::atomic_bool authorityRevoked_{}; /**< Either lane can withdraw authority for the remainder of the turn. */
             std::stop_callback<std::function<void()>> cancel_;
             std::jthread timer_;
         };
@@ -225,7 +238,7 @@ namespace Horo::Agent {
                                     Detail::AgentTurnStream &stream, const AgentTurnTextObserver &observeText, TurnContextGate &context) {
             try {
                 return provider.Stream(request, [&](const ModelEvent &event) {
-                    if (stop.Token().stop_requested() || !context.CheckFreshness() || !stream.Accept(event))
+                    if (stop.Status() || !context.CheckFreshness() || !stream.Accept(event))
                         return false;
                     if (observeText && event.kind == ModelEventKind::TextDelta) {
                         if (CheckTurnAdmission(stop, context) != Completed)
@@ -473,7 +486,7 @@ namespace Horo::Agent {
                 }
                 if (plan || message.toolIntents.empty()) {
                     if (const auto stopped = stop.Status())
-                        return {*stopped, {}};
+                        return FailedRound(*stopped);
                     if (context) {
                         const auto firstContext = request.messages.begin() + contextOffset;
                         request.messages.erase(firstContext, firstContext + contextCount);
