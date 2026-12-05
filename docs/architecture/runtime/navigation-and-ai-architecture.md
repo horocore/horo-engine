@@ -4106,6 +4106,10 @@ differing boundary and its publication revisions. Exit code `0` indicates equali
 within the declared coverage, `1` indicates divergence, and `2` indicates invalid
 or incompatible evidence. Reports written before comparison metadata was added
 must be regenerated for this command.
+Portable Decision compatibility includes the original plan digest, root graph,
+and authored Blackboard schema identity and version. Comparison and divergence
+location both use the declared v4 trace fields. Additional JSON metadata has no
+effect on Decision equality or the selected divergent record.
 
 Use `horo-engine --ai-replay-timeline <evidence.json> [max-events]` for a
 privacy-filtered JSON projection. It orders events by fixed tick, then boundary

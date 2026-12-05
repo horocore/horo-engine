@@ -282,8 +282,11 @@ namespace Horo::Application::Internal {
         const auto left = RecordsFor(recorded, boundary);
         const auto right = RecordsFor(replayed, boundary);
         const auto common = std::min(left.Size(), right.Size());
+        const auto sameRecord = [boundary](const Json &a, const Json &b) {
+            return boundary == Decision ? ReadHeadlessReplayDecisionRecord(a) == ReadHeadlessReplayDecisionRecord(b) : a == b;
+        };
         std::size_t ordinal{};
-        while (ordinal < common && left.values->at(ordinal) == right.values->at(ordinal))
+        while (ordinal < common && sameRecord(left.values->at(ordinal), right.values->at(ordinal)))
             ++ordinal;
         const bool operationChanged = ordinal < std::max(left.Size(), right.Size());
         const auto tickText = std::to_string(tick);
