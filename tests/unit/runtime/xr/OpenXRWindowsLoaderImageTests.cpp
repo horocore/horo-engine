@@ -21,6 +21,10 @@ namespace Horo::Application::Internal {
             static constexpr std::size_t Raw = 0x200;
             static constexpr std::uint32_t Address = 0x1000;
             static constexpr std::uint32_t SectionSize = 0x200;
+            static constexpr std::size_t Lookup = 0x140;
+            static constexpr std::size_t NamedAddress = 0x100;
+            static constexpr std::size_t OrdinalAddress = 0x120;
+            static constexpr std::size_t HintName = 0x160;
             std::array<std::byte, Raw + SectionSize> bytes{};
             std::array<std::string, 2> signedImports{"kernel32.dll", "SHLWAPI.DLL"};
 
@@ -42,8 +46,14 @@ namespace Horo::Application::Internal {
                 Word(Sections + 12, Address);
                 Word(Sections + 16, SectionSize);
                 Word(Sections + 20, Raw);
-                Import(Raw, 0x60, 0x100, "KERNEL32.dll");
-                Import(Raw + 20, 0x80, 0x120, "shlwapi.dll");
+                Import(Raw, 0x60, NamedAddress, "KERNEL32.dll");
+                Import(Raw + 20, 0x80, OrdinalAddress, "shlwapi.dll");
+                Word(Raw, Address + Lookup);
+                Word(Raw + Lookup, Address + HintName);
+                Word(Raw + NamedAddress, Address + HintName);
+                Word(Raw + OrdinalAddress, 7);
+                Word(Raw + OrdinalAddress + 4, 0x80000000U);
+                Text(Raw + HintName + 2, "GetModuleHandleW");
             }
 
             void Word(std::size_t offset, std::uint32_t value, std::size_t count = 4) {
@@ -54,9 +64,13 @@ namespace Horo::Application::Internal {
             void Import(std::size_t entry, std::size_t name, std::size_t iat, std::string_view value) {
                 Word(entry + 12, Address + static_cast<std::uint32_t>(name));
                 Word(entry + 16, Address + static_cast<std::uint32_t>(iat));
+                Text(Raw + name, value);
+            }
+
+            void Text(std::size_t offset, std::string_view value) {
                 for (std::size_t i = 0; i < value.size(); ++i)
-                    bytes[Raw + name + i] = std::byte(static_cast<unsigned char>(value[i]));
-                bytes[Raw + name + value.size()] = std::byte{};
+                    bytes[offset + i] = std::byte(static_cast<unsigned char>(value[i]));
+                bytes[offset + value.size()] = std::byte{};
             }
 
             Result<void> Verify() const {
@@ -97,6 +111,37 @@ namespace Horo::Application::Internal {
         }
         SECTION("The table cannot conceal additional live bytes in its terminator") {
             fixture.Word(PeImportFixture::Raw + 40 + 16, PeImportFixture::Address + 0x140);
+        }
+        const auto rejected = fixture.Verify();
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == XR::XRErrors::RuntimeRejected.code.Value());
+    }
+
+    TEST_CASE("Windows OpenXR preflight verifies cold unbound symbol records", "[xr][windows-loader][pe]") {
+        using Fixture = PeImportFixture;
+        Fixture fixture;
+        REQUIRE(fixture.Verify().HasValue());
+        SECTION("A bound address cannot disagree with the original lookup entry") {
+            fixture.Word(Fixture::Raw + Fixture::NamedAddress + 4, 0x7fffU);
+        }
+        SECTION("The descriptor must name an initialized lookup table") {
+            fixture.Word(Fixture::Raw, Fixture::Address + Fixture::SectionSize);
+        }
+        SECTION("An ordinal cannot set reserved bits") {
+            fixture.Word(Fixture::Raw + Fixture::OrdinalAddress, 0x10007U);
+        }
+        SECTION("An import name must finish in the initialized section") {
+            constexpr auto truncated = Fixture::Address + Fixture::SectionSize - 3;
+            fixture.Word(Fixture::Raw + Fixture::Lookup, truncated);
+            fixture.Word(Fixture::Raw + Fixture::NamedAddress, truncated);
+            fixture.bytes.back() = std::byte{0x41};
+        }
+        SECTION("Both tables need a matching terminator") {
+            fixture.Word(Fixture::Raw + Fixture::NamedAddress + 8, Fixture::Address + Fixture::HintName);
+        }
+        SECTION("An import table cannot be empty") {
+            fixture.Word(Fixture::Raw + Fixture::OrdinalAddress, 0);
+            fixture.Word(Fixture::Raw + Fixture::OrdinalAddress + 4, 0);
         }
         const auto rejected = fixture.Verify();
         REQUIRE(rejected.HasError());

@@ -38,7 +38,10 @@ The Windows x64 deployment verifier retains the signed DLL basenames and checks
 them against the normal direct imports of the same digest-verified PE32+ loader
 from the authenticated component archive. The comparison is case-insensitive
 and excludes delay imports, bound imports, managed images and alternate machine
-types. This admission stage operates before materialization.
+types. Each direct import must have bounded, initialized symbol data and
+matching unbound lookup and address tables. Named entries require a complete
+ASCII hint/name record. Ordinal entries must clear their reserved bits.
+This admission stage operates before materialization.
 
 Windows native activation also requires an OS ABI policy that controls actual
 dependency resolution and the loaded-module lifetime. Until that policy is

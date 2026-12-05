@@ -21,8 +21,9 @@ namespace Horo::Application::Internal {
      * @param architecture Exact selected Windows tuple architecture. The implemented image profile is x64 PE32+.
      * @param signedImports Exact immutable signed OS ABI dependency basenames.
      * @return Success or typed invalid image, unsupported ABI, or signed dependency mismatch.
-     * @details The bounded inspection never maps or executes code. Delay imports, bound imports and managed images are
-     * outside this profile. Success describes the direct import table only; native loader/OS ABI authority is separate.
+     * @details The bounded inspection never maps or executes code. It verifies ordinary unbound symbol lookup and
+     * address tables. Delay imports, bound imports and managed images are outside this profile. Success describes the
+     * direct imports only; native loader/OS ABI authority is separate.
      */
     [[nodiscard]] Result<void> VerifyWindowsOpenXRLoaderImage(std::span<const std::byte> image, std::string_view architecture,
                                                               std::span<const std::string> signedImports);

@@ -17,7 +17,10 @@ namespace Horo::Application::Internal {
         constexpr std::size_t DirectoryBytes = 8;
         constexpr std::size_t SectionBytes = 40;
         constexpr std::size_t ImportBytes = 20;
+        constexpr std::size_t ImportThunkBytes = 8;
         constexpr std::size_t MaximumDllNameBytes = 128;
+        constexpr std::size_t MaximumSymbolNameBytes = 512;
+        constexpr std::size_t MaximumSymbolsPerImport = 4096;
         constexpr std::size_t MaximumSections = 96;
 
         /** @brief Reads an unaligned little-endian scalar from a previously admitted fixed record. */
@@ -142,6 +145,46 @@ namespace Horo::Application::Internal {
             return {std::bit_cast<const char *>(name.data()), static_cast<std::size_t>(end - name.begin())};
         }
 
+        /** @brief Checks an unbound PE32+ ordinal or a complete file-backed Hint/Name record. */
+        bool ValidImportSymbol(const ImportImage &source, Bytes thunk) noexcept {
+            const auto low = LittleEndian(thunk, 0);
+            const auto high = LittleEndian(thunk, 4);
+            constexpr std::uint32_t ordinalFlag = 0x80000000U;
+            if (high == ordinalFlag)
+                return low > 0 && low <= 0xffffU;
+            if (high != 0 || low >= ordinalFlag)
+                return false;
+            const auto record = SectionFromRva(source, low);
+            constexpr std::size_t hintBytes = 2;
+            if (record.size() <= hintBytes)
+                return false;
+            const auto name = record.subspan(hintBytes, std::min(record.size() - hintBytes, MaximumSymbolNameBytes + 1));
+            const auto end = std::ranges::find(name, std::byte{});
+            return end != name.begin() && end != name.end() && std::all_of(name.begin(), end, [](std::byte value) {
+                return value >= std::byte{0x21} && value <= std::byte{0x7e};
+            });
+        }
+
+        /** @brief Requires a matching initialized lookup/address table before the OS resolves the import. */
+        bool ValidImportThunks(const ImportImage &source, Bytes descriptor) noexcept {
+            const auto address = SectionFromRva(source, LittleEndian(descriptor, 16));
+            const auto lookupRva = LittleEndian(descriptor, 0);
+            const auto lookup = lookupRva ? SectionFromRva(source, lookupRva) : address;
+            const auto available = std::min(lookup.size(), address.size()) / ImportThunkBytes;
+            const auto count = std::min(available, MaximumSymbolsPerImport + 1);
+            for (std::size_t index = 0; index < count; ++index) {
+                const auto offset = index * ImportThunkBytes;
+                const auto entry = lookup.subspan(offset, ImportThunkBytes);
+                if (!std::ranges::equal(entry, address.subspan(offset, ImportThunkBytes)))
+                    return false;
+                if (LittleEndian(entry, 0) == 0 && LittleEndian(entry, 4) == 0)
+                    return index != 0;
+                if (index == MaximumSymbolsPerImport || !ValidImportSymbol(source, entry))
+                    return false;
+            }
+            return false;
+        }
+
         /** @brief Derives only the offered reviewed normal-import directory for this closed deployment profile. */
         Bytes ImportDirectory(const ImportImage &source) noexcept {
             constexpr auto importIndex = 1;
@@ -172,7 +215,7 @@ namespace Horo::Application::Internal {
             std::array<bool, MaximumOpenXRAbiDependencies> seen{};
             for (std::size_t ordinal = 0; ordinal < expected.size(); ++ordinal) {
                 const auto descriptor = descriptors.subspan(ordinal * ImportBytes, ImportBytes);
-                if (LittleEndian(descriptor, 4) != 0 || SectionFromRva(source, LittleEndian(descriptor, 16)).size() < 8)
+                if (LittleEndian(descriptor, 4) != 0 || !ValidImportThunks(source, descriptor))
                     return false;
                 const auto name = ImportName(source, LittleEndian(descriptor, 12));
                 if (!IsWindowsOpenXRAbiDll(name))
