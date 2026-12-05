@@ -285,7 +285,6 @@ namespace {
             fixture.script.currentProfiles[0] = native.suggestedProfile;
             expected(fixture.owner.ApplyHaptic(session, route.role, Pulse), XRErrors::OperationUnsupported);
             native.boundCount = 2;
-            native.boundResult = XR_ERROR_SIZE_INSUFFICIENT;
             expected(fixture.owner.ApplyHaptic(session, route.role, Pulse), XRErrors::CapacityExceeded);
         }
         SECTION("a malformed profile observation cannot authorize native output") {
@@ -360,6 +359,42 @@ namespace {
         REQUIRE(fixture.owner.ApplyHaptic(session, LeftVibration.role, Pulse).HasValue());
         REQUIRE(fixture.owner.Close().HasValue());
         CHECK(native.stops == 3);
+    }
+
+    TEST_CASE("OpenXR haptic session loss fences output before the lifecycle event arrives", "[xr][openxr][haptics]") {
+        ActionFixture fixture;
+        const std::array catalog{LeftVibration};
+        REQUIRE(fixture.Create(catalog).HasValue());
+        auto &native = fixture.script.haptic;
+        fixture.script.currentProfiles[0] = native.suggestedProfile;
+        native.boundCount = 1;
+        const auto session = fixture.session.Request().candidate;
+        unsigned expectedApplies{};
+        SECTION("bound source discovery reports session loss") {
+            native.boundResult = XR_SESSION_LOSS_PENDING;
+            CHECK(fixture.owner.ApplyHaptic(session, LeftVibration.role, Pulse).HasError());
+            native.boundResult = XR_SUCCESS;
+        }
+        SECTION("an uncertain submission may need a native stop") {
+            native.applyResult = XR_SESSION_LOSS_PENDING;
+            CHECK(fixture.owner.ApplyHaptic(session, LeftVibration.role, Pulse).HasError());
+            native.applyResult = XR_SUCCESS;
+            expectedApplies = 1;
+            REQUIRE(fixture.owner.ProgressHapticCancellation(session).HasValue());
+            CHECK(native.stops == 1);
+        }
+        SECTION("a lost session cannot resume after a retried stop") {
+            REQUIRE(fixture.owner.ApplyHaptic(session, LeftVibration.role, Pulse).HasValue());
+            expectedApplies = 1;
+            native.stopResult = XR_ERROR_SESSION_LOST;
+            CHECK(fixture.owner.StopHaptic(session, LeftVibration.role).HasError());
+            native.stopResult = XR_SUCCESS;
+            REQUIRE(fixture.owner.ProgressHapticCancellation(session).HasValue());
+            CHECK(native.stops == 2);
+        }
+        CHECK(fixture.owner.ApplyHaptic(session, LeftVibration.role, Pulse).HasError());
+        CHECK(native.applies == expectedApplies);
+        REQUIRE(fixture.owner.Close().HasValue());
     }
 
     TEST_CASE("OpenXR revocation inside native output cannot acknowledge an expired owner", "[xr][openxr][haptics]") {

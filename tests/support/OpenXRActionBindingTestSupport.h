@@ -231,10 +231,9 @@ namespace Horo::Tests::OpenXRAction {
                                                            uint32_t *count, XrPath *sources) {
             REQUIRE(info->type == XR_TYPE_BOUND_SOURCES_FOR_ACTION_ENUMERATE_INFO);
             REQUIRE(info->action == active->haptic.action);
-            REQUIRE(capacity == 1);
+            REQUIRE(capacity == 0);
+            REQUIRE(sources == nullptr);
             *count = active->haptic.boundCount;
-            if (*count == 1)
-                sources[0] = active->haptic.source;
             return active->haptic.boundResult;
         }
 
