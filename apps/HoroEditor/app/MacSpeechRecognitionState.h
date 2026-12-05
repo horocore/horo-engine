@@ -21,18 +21,16 @@ namespace Horo::Editor {
             return true;
         }
 
-        /** @brief Classifies one callback under the same lock as the input seal. */
+        /** @brief Classifies one callback under the input seal lock. A native error invalidates any result in that callback. */
         [[nodiscard]] Callback Publish(const bool final, const bool error) noexcept {
             if (!AcceptsAudio() && phase_ != Phase::Sealed)
                 return Callback::Ignore;
-            if (final && phase_ == Phase::Sealed) {
-                phase_ = Phase::Final;
-                return Callback::Keep;
-            }
-            if (final || error) {
+            if (error || (final && phase_ == Phase::Receiving)) {
                 phase_ = Phase::Failed;
                 return Callback::Clear;
             }
+            if (final)
+                phase_ = Phase::Final;
             return Callback::Keep;
         }
 

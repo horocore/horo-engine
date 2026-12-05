@@ -37,6 +37,10 @@ namespace Horo::Editor {
             CHECK(state.Publish(false, true) == Clear);
             CHECK(state.Failed());
         }
+        SECTION("native failure accompanied by a final result") {
+            CHECK(state.Publish(true, true) == Clear);
+            CHECK(state.Failed());
+        }
         SECTION("worker retirement") {
             state.Close();
             CHECK_FALSE(state.Failed());
