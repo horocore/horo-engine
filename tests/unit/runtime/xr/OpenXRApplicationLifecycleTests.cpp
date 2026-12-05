@@ -1436,7 +1436,9 @@ namespace Horo::Tests::OpenXRApplication {
             auto participant = fixture.play->MakeSceneParticipant();
             REQUIRE(participant->Prepare(fixture.definition, source).HasError());
             REQUIRE(fixture.play->ReconcileEditorPreview(&source).HasValue());
-            CHECK(fixture.play->ReadEditorPreview()->session == preview->session);
+            const auto reconciled = fixture.play->ReadEditorPreview();
+            REQUIRE(reconciled);
+            CHECK(reconciled->session == preview->session);
             CHECK_FALSE(RequireValue(fixture.play->RetireEditorPreview()));
             CHECK_FALSE(fixture.play->ReadEditorPreview());
             CHECK(preview->cancellation.IsCancellationRequested());
@@ -1459,7 +1461,9 @@ namespace Horo::Tests::OpenXRApplication {
             play->Shutdown();
         }
         SECTION("an authored edit withdraws evidence before the next reconciliation") {
-            REQUIRE(fixture.document.Execute(Editor::RenameSceneObjectCommand{fixture.objects.parent, "Renamed tracking root"}).HasValue());
+            Editor::EditorHistory history;
+            Editor::SceneDocumentCommandExecutor commands{fixture.document, history};
+            REQUIRE(commands.Execute(Editor::RenameSceneObjectCommand{fixture.objects.parent, "Renamed tracking root"}).HasValue());
             CHECK_FALSE(fixture.play->ReadEditorPreview());
             CHECK(preview->cancellation.IsCancellationRequested());
             REQUIRE(fixture.play->ReconcileEditorPreview(&source).HasValue());

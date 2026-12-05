@@ -6462,7 +6462,7 @@ if (HORO_BUILD_RENDER_VULKAN)
             HoroEngine::EditorSceneRuntimeConversion HoroEngine::PrimitiveMesh HoroEngine::RuntimeUiCore HoroEngine::XRAnchorSaveIntegration
             HoroEngine::RenderNull HoroEngine::WorldRenderOrigin
             HoroHostSignatureDocuments HoroEditorVulkanShaderInternal HoroUiPaintShaderPackage nlohmann_json::nlohmann_json MbedTLS::mbedcrypto miniz)
-        target_link_libraries(HoroRenderVulkanTests PRIVATE HoroThirdParty::ImGuiVulkan ${HORO_SDL3_TARGET})
+        target_link_libraries(HoroRenderVulkanTests PRIVATE HoroSdlVulkanPresentationInternal HoroThirdParty::ImGuiVulkan ${HORO_SDL3_TARGET})
         target_compile_definitions(HoroRenderVulkanTests PRIVATE HORO_TEST_OPENXR_LOADER="$<TARGET_FILE:HoroScriptedOpenXRLoader>")
         set_target_properties(HoroRenderVulkanTests PROPERTIES ENABLE_EXPORTS ON)
         add_dependencies(HoroRenderVulkanTests HoroScriptedOpenXRLoader)
