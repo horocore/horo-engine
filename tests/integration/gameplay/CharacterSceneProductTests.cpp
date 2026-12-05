@@ -1260,6 +1260,7 @@ namespace Horo::Application::CharacterSceneProductTest {
             MoveTo,
             Follow,
             FollowProviderFailure,
+            LateFollowProviderFailure,
             MissingAnimation,
             Animated,
             Dedicated,
@@ -1269,10 +1270,12 @@ namespace Horo::Application::CharacterSceneProductTest {
             RelevanceCadence
         };
         const auto scenario =
-            GENERATE(Scenario::MoveTo, Scenario::Follow, Scenario::FollowProviderFailure, Scenario::MissingAnimation, Scenario::Animated,
-                     Scenario::Dedicated, Scenario::MissedWorker, Scenario::SaturatedWorker, Scenario::QualifiedCrowd, Scenario::RelevanceCadence);
+            GENERATE(Scenario::MoveTo, Scenario::Follow, Scenario::FollowProviderFailure, Scenario::LateFollowProviderFailure,
+                     Scenario::MissingAnimation, Scenario::Animated, Scenario::Dedicated, Scenario::MissedWorker, Scenario::SaturatedWorker,
+                     Scenario::QualifiedCrowd, Scenario::RelevanceCadence);
         const bool failingFollow = scenario == Scenario::FollowProviderFailure;
-        const bool follows = scenario == Scenario::Follow || failingFollow;
+        const bool lateFollowFailure = scenario == Scenario::LateFollowProviderFailure;
+        const bool follows = scenario == Scenario::Follow || failingFollow || lateFollowFailure;
         const bool dedicated = scenario == Scenario::Dedicated;
         const bool workerPressure = scenario == Scenario::SaturatedWorker;
         const bool animated = scenario == Scenario::Animated || dedicated || workerPressure;
@@ -1304,6 +1307,7 @@ namespace Horo::Application::CharacterSceneProductTest {
         Math::Vec3 goal{3, 0, 2};
         std::optional<NavigationAgentOwner> target;
         bool targetVisible = true;
+        bool throwFollowFailure = failingFollow;
         bool staged{};
         std::size_t followFailures{};
         auto dynamic = NavigationDynamicRegistry::Create().Value();
@@ -1368,7 +1372,7 @@ namespace Horo::Application::CharacterSceneProductTest {
         };
         policy->follow = [&](const Runtime::RuntimeSceneView &scene, const NavigationAgentOwner owner, const std::uint64_t) {
             using Target = Result<std::optional<NavigationMovementTarget>>;
-            if (failingFollow) {
+            if (throwFollowFailure) {
                 ++followFailures;
                 throw std::runtime_error("Follow target provider failed");
             }
@@ -1573,13 +1577,23 @@ namespace Horo::Application::CharacterSceneProductTest {
             REQUIRE(decision.probe.cleanups == 0);
             product.RunFrame();
             CHECK(decision.probe.cleanups == 0);
-            targetVisible = false;
+            targetVisible = lateFollowFailure;
+            throwFollowFailure = lateFollowFailure;
+            const auto lastHealthyTick = product.tick;
             product.RunFrame();
             product.RunFrame();
             REQUIRE(decision.probe.cleanups == 1);
             CHECK(decision.probe.lastTerminal == AI::AiTaskState::Failed);
             REQUIRE(decision.probe.lastFailure);
-            CHECK(decision.probe.lastFailure->code.Value() == NavigationErrors::InvalidHandle.code.Value());
+            const auto &expected = lateFollowFailure ? NavigationErrors::ProviderFailed : NavigationErrors::InvalidHandle;
+            CHECK(decision.probe.lastFailure->code.Value() == expected.code.Value());
+            CHECK(followFailures == (lateFollowFailure ? 1 : 0));
+            const auto current = Internal::InspectHeadlessScene(product.SceneService());
+            REQUIRE(current);
+            CHECK(current->SameIncarnation(*scene));
+            CHECK(current->Get(*actor).HasValue());
+            CHECK(current->Find({1}) == scene->Find({1}));
+            CHECK(product.tick == lastHealthyTick + 2);
             return;
         }
         REQUIRE(decision.probe.cleanups == 1);
