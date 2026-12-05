@@ -531,6 +531,7 @@ namespace Horo::AI {
             return Result<std::unique_ptr<AiSceneActivationCandidate>>::Failure(state.ErrorValue());
         std::unique_ptr<Detail::AiSceneRuntimeState> ownedState = std::move(state).Value();
         if (restore) {
+            ownedState->sceneOwner = restore->scene;
             if (const auto restored = Detail::RestoreDetachedScene(*ownedState, *restore, settings_); restored.HasError())
                 return Result<std::unique_ptr<AiSceneActivationCandidate>>::Failure(restored.ErrorValue());
             if (const auto plans = BindRestoredCookedPlans(ownedState->agents, descriptors); plans.HasError())
@@ -784,6 +785,8 @@ namespace Horo::AI {
                                          : PrepareAuthoredScene(definition, scene);
         if (candidate.HasError())
             return Result<std::unique_ptr<Runtime::SceneActivationCandidate>>::Failure(candidate.ErrorValue());
+        if (!selection.state)
+            candidate.Value()->state_->sceneOwner = scene;
         if (perception_) {
             if (auto staged = candidate.Value()->PreparePerception(scene, *perception_); staged.HasError())
                 return Result<std::unique_ptr<Runtime::SceneActivationCandidate>>::Failure(staged.ErrorValue());

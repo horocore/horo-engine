@@ -173,6 +173,43 @@ namespace Horo::AI {
             }
         }
 
+        TEST_CASE("The authored AI population only captures and restores through its exact Scene", "[unit][ai][restore][save]") {
+            const auto fixture = MakeFixture(1, 11, 7, 0, 2);
+            Runtime::SceneDefinitionBuilder builder{{7}, {1}};
+            builder.Add({.object = Runtime::SceneObjectId{1},
+                         .components = {.aiAgent = fixture.agent.agent, .aiController = fixture.agent.controller}});
+            const auto definition = std::move(builder).Build();
+            REQUIRE(definition.HasValue());
+            auto original = Runtime::RuntimeScene::Create(definition.Value(), fixture.binding.scene);
+            auto foreign = Runtime::RuntimeScene::Create(definition.Value(), fixture.binding.scene);
+            REQUIRE(original.HasValue());
+            REQUIRE(foreign.HasValue());
+            const auto originalView = original.Value()->View();
+            const auto foreignView = foreign.Value()->View();
+            REQUIRE(originalView.Find({1}) == foreignView.Find({1}));
+            REQUIRE_FALSE(originalView.SameIncarnation(foreignView));
+
+            AiSceneRuntime runtime{std::move(AiSceneRuntime::Create()).Value()};
+            const std::array catalog{fixture.descriptor};
+            AiSceneActivationParticipant participant{runtime, catalog};
+            auto publication = participant.Prepare(definition.Value(), originalView);
+            REQUIRE(publication.HasValue());
+            REQUIRE(publication.Value()->ValidatePublication().HasValue());
+            publication.Value()->Publish();
+            const auto canonical = runtime.CaptureCanonicalState(originalView);
+            REQUIRE(canonical.HasValue());
+            const auto binding = runtime.ActiveBinding();
+            REQUIRE(binding.HasValue());
+
+            ExpectError(runtime.CaptureCanonicalState(foreignView), AIErrors::CanonicalRestoreStale);
+            ExpectError(runtime.PrepareRestoreAtSafePoint(foreignView, binding.Value(), canonical.Value()),
+                        AIErrors::CanonicalRestoreStale);
+            auto staged = runtime.PrepareRestoreAtSafePoint(originalView, binding.Value(), canonical.Value());
+            REQUIRE(staged.HasValue());
+            RequireCommit(runtime, std::move(staged).Value());
+            REQUIRE(runtime.CaptureCanonicalState(originalView).Value() == canonical.Value());
+        }
+
         TEST_CASE("Restored AI stages against the reconstructed Scene and preserves active work until publication", "[unit][ai][restore]") {
             RestoreHarness live;
             live.StartTask();
