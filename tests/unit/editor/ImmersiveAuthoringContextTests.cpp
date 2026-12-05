@@ -477,6 +477,10 @@ namespace Horo::Editor {
                 Implicit
             };
             auto transfer = Transfer::None;
+            bool retireSceneOwner{};
+            SECTION("retiring the workspace scene endpoint withdraws plans before the session closes") {
+                retireSceneOwner = true;
+            }
             SECTION("a retained Simulate proposal needs a new Edit admission") {
                 transfer = Transfer::Explicit;
             }
@@ -495,7 +499,7 @@ namespace Horo::Editor {
             std::size_t staged{};
             std::function<bool()> viewportAuthority;
             bool targetsAvailable = true;
-            const auto endpoint = std::make_shared<const EditorInspectionCommandEndpoint>(
+            auto endpoint = std::make_shared<const EditorInspectionCommandEndpoint>(
                 EditorInspectionCommandEndpoint{.project = std::string{projectIdentity},
                                                 .authorizationRevision = 3,
                                                 .owner = std::this_thread::get_id(),
@@ -709,6 +713,18 @@ namespace Horo::Editor {
             SECTION("withdrawing plan consent retires the draft while the command session stays live") {
                 toolApproval.RequestCancellation();
                 CHECK(session.SessionKey().principal != 0);
+            }
+            if (retireSceneOwner) {
+                auto queued = owner.CaptureMcpPlan(*context, Prompt(), *catalog);
+                REQUIRE(queued);
+                endpoint.reset();
+                CHECK(context->IsCurrent());
+                CHECK(session.SessionKey() == identity.commandSession);
+                CHECK_FALSE(queued->IsCurrent());
+                CHECK_FALSE(owner.CaptureMcpCatalog(*context, session, projectIdentity, tools, toolApproval.Token()));
+                const auto callsBefore = model.calls;
+                CHECK(queued->Plan(model, 2, {}, {}, {}, &approved).Status() == ContextDenied);
+                CHECK(model.calls == callsBefore);
             }
             SECTION("switching to Simulate withdraws the viewport review") {
                 auto simulate = identity;

@@ -377,6 +377,9 @@ Ownership rules:
   revalidates each target first, then uses the same typed decoder as the MCP
   proposal tool. The viewport retains the plan's revocation checks and still
   requires its separate transaction confirmation.
+  When the bound Scene endpoint retires, the immersive catalog stops admitting
+  new plans and withdraws retained previews, even if the command session is
+  still connected.
   An explicit Simulate-to-Edit handoff preserves the original upstream
   workspace lifetime. Revoking it prevents staging and invalidates an existing
   preview's approval even while the Edit generation and tool grants stay live.
