@@ -189,6 +189,56 @@ namespace {
         CHECK(recorded.Value().Steps()[1].actions[0].x == 0.5F);
     }
 
+    TEST_CASE("Simulator replay preserves independent grip and aim loss on the same controller", "[xr][simulator][bindings][loss]") {
+        BoundHost host;
+        auto tracked = host.Controls();
+        tracked.sources[3] = tracked.sources[2];
+        tracked.sources[2] = tracked.sources[1];
+        tracked.sources[2].kind = XRTrackedPoseKind::Aim;
+        ++tracked.sourceCount;
+        auto partial = tracked;
+        const auto lost = GENERATE(XRTrackedPoseKind::Grip, XRTrackedPoseKind::Aim);
+        auto &lostSource = partial.sources[lost == XRTrackedPoseKind::Grip ? 1 : 2];
+        lostSource.state = XRTrackedDeviceState::TrackingLost;
+        lostSource.pose.positionValid = false;
+        lostSource.pose.orientationValid = false;
+        auto contradictory = partial;
+        contradictory.sources[lost == XRTrackedPoseKind::Grip ? 1 : 2].state = XRTrackedDeviceState::Disconnected;
+        const std::array invalidSteps{contradictory};
+        REQUIRE(XRSimulatorScenario::Create({.steps = invalidSteps, .bindings = host.Fingerprint()}).HasError());
+        const std::array steps{tracked, partial, tracked};
+        const auto scenario = XRSimulatorScenario::Create({.steps = steps, .bindings = host.Fingerprint()});
+        REQUIRE(scenario.HasValue());
+        const auto encoded = EncodeXRSimulatorScenario(scenario.Value());
+        REQUIRE(encoded.HasValue());
+        const auto imported = ParseXRSimulatorScenario(encoded.Value());
+        REQUIRE(imported.HasValue());
+        REQUIRE(host.runtime->LoadScenario(imported.Value()).HasValue());
+        REQUIRE(host.runtime->Replay().HasValue());
+
+        XRDeviceId controller;
+        for (std::size_t index = 0; index < steps.size(); ++index) {
+            CAPTURE(index);
+            const auto advanced = host.runtime->Tick(Cutoff(index + 1));
+            REQUIRE(advanced.HasValue());
+            REQUIRE(advanced.Value().consumed);
+            const auto *snapshot = host.runtime->Tracking();
+            REQUIRE(snapshot);
+            REQUIRE(snapshot->Actions().size() == 1);
+            const auto &action = snapshot->Actions().front();
+            CHECK(action.active);
+            CHECK(action.x == 0.5F);
+            if (index == 0)
+                controller = action.device;
+            CHECK(action.device == controller);
+            for (const auto kind : {XRTrackedPoseKind::Grip, XRTrackedPoseKind::Aim}) {
+                const auto pose = QueryXRTrackedPose(*snapshot, controller, kind, snapshot->Session(), snapshot->Revision(),
+                                                      snapshot->WorldOriginRevision());
+                CHECK(pose.HasValue() == (index != 1 || kind != lost));
+            }
+        }
+    }
+
     TEST_CASE("Simulator persisted binding ordinals reject changed semantic schema and accept fresh genuine sessions",
               "[xr][simulator][bindings]") {
         BoundHost first;
