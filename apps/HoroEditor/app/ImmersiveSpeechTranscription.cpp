@@ -223,14 +223,14 @@ namespace Horo::Editor {
     }
 
     /** @copydoc ImmersiveSpeechTranscription::Poll */
-    SpeechTranscriptionUpdate ImmersiveSpeechTranscription::Poll() {
+    SpeechTranscriptionUpdate ImmersiveSpeechTranscription::Poll(const std::function<void()> &onFinalRecognized) {
         if (const auto status = CheckLive(); status != Accepted)
             return {status, {}};
         const auto update = stream_->Poll(providerWindow_->providerStop.get_token());
         if (const auto status = CheckLive(); status != Accepted)
             return {status, {}};
         if (const auto *hypothesis = std::get_if<SpeechHypothesisView>(&update))
-            return Admit(*hypothesis);
+            return Admit(*hypothesis, onFinalRecognized);
         if (std::holds_alternative<SpeechProviderUnavailable>(update))
             return {CloseWith(ProviderUnavailable), {}};
         if (std::holds_alternative<SpeechProviderInvalidTranscript>(update))
@@ -284,7 +284,8 @@ namespace Horo::Editor {
         return status_;
     }
 
-    SpeechTranscriptionUpdate ImmersiveSpeechTranscription::Admit(const SpeechHypothesisView &hypothesis) {
+    SpeechTranscriptionUpdate ImmersiveSpeechTranscription::Admit(const SpeechHypothesisView &hypothesis,
+                                                                  const std::function<void()> &onFinalRecognized) {
         using enum SpeechHypothesisKind;
         const bool isFinal = hypothesis.kind == Final;
         if (++hypotheses_ > MaximumHypotheses)
@@ -310,6 +311,8 @@ namespace Horo::Editor {
         owned.textSize_ = hypothesis.text.size();
         std::ranges::copy(hypothesis.text, owned.text_.begin());
         if (isFinal) {
+            if (onFinalRecognized)
+                onFinalRecognized();
             RetireProvider();
             if (const auto live = CheckLive(); live != Accepted)
                 return {live, {}};

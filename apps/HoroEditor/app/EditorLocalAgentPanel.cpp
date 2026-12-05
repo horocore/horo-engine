@@ -681,6 +681,7 @@ namespace Horo::Editor {
                                       std::chrono::duration_cast<std::chrono::milliseconds>(progress->speech.admittedAudio));
                 DrawListeningDuration(locale, "xr_listening_closing_input_ms", progress->speech.closingInput);
                 DrawListeningDuration(locale, "xr_listening_final_recognition_ms", progress->speech.finalRecognition);
+                DrawListeningDuration(locale, "xr_listening_closing_provider_ms", progress->speech.closingProvider);
                 DrawListeningDuration(locale, "xr_listening_review_preparation_ms", progress->reviewPreparation);
             }
 

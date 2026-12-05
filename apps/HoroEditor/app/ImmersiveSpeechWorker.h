@@ -10,7 +10,8 @@ namespace Horo::Editor {
     struct ImmersiveSpeechProgress final {
         std::chrono::nanoseconds admittedAudio; /**< PCM duration after the provider has accepted the samples. */
         std::optional<std::chrono::milliseconds> closingInput; /**< From microphone detachment through provider input sealing. */
-        std::optional<std::chrono::milliseconds> finalRecognition; /**< From provider input sealing to admission of final text. */
+        std::optional<std::chrono::milliseconds> finalRecognition; /**< From sealing input to validation of the final hypothesis. */
+        std::optional<std::chrono::milliseconds> closingProvider; /**< From validating final text to retiring its recognition stream. */
     };
 
     /** @brief One editor-owned listening operation with fixed PCM and recognition-result storage.

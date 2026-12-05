@@ -220,6 +220,7 @@ namespace {
             "workspace.local_agent.xr_listening_admitted_audio_ms",
             "workspace.local_agent.xr_listening_closing_input_ms",
             "workspace.local_agent.xr_listening_final_recognition_ms",
+            "workspace.local_agent.xr_listening_closing_provider_ms",
             "workspace.local_agent.xr_listening_review_preparation_ms",
             "workspace.local_agent.xr_listening_active",
             "workspace.local_agent.xr_listening_finishing",

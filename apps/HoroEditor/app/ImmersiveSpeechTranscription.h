@@ -7,6 +7,7 @@
 
 #include <array>
 #include <chrono>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -208,8 +209,10 @@ namespace Horo::Editor {
                                                        std::span<const Audio::AudioSample> pcm);
         /** @brief Seals the current admitted utterance before any final hypothesis can be issued. */
         [[nodiscard]] SpeechTranscriptionStatus FinishInput();
-        /** @brief Takes one provider update and rejects malformed, stale, or low-confidence evidence explicitly. */
-        [[nodiscard]] SpeechTranscriptionUpdate Poll();
+        /** @brief Takes one provider update and rejects malformed, stale, or low-confidence evidence explicitly.
+         * @param onFinalRecognized Optional nonthrowing worker callback for timing, invoked before stream teardown.
+         * @return Current partial, terminal result, or a pending or failure status. Final text is released after teardown. */
+        [[nodiscard]] SpeechTranscriptionUpdate Poll(const std::function<void()> &onFinalRecognized = {});
 
         /** @brief Reports whether polling may still produce another update on this worker lane. */
         [[nodiscard]] bool IsActive() const noexcept {
@@ -229,7 +232,8 @@ namespace Horo::Editor {
         /** @brief Stops provider work before releasing its stream without changing evidence authority. */
         void RetireProvider() noexcept;
         SpeechTranscriptionStatus CloseWith(SpeechTranscriptionStatus status) noexcept;
-        [[nodiscard]] SpeechTranscriptionUpdate Admit(const SpeechHypothesisView &hypothesis);
+        [[nodiscard]] SpeechTranscriptionUpdate Admit(const SpeechHypothesisView &hypothesis,
+                                                      const std::function<void()> &onFinalRecognized);
         [[nodiscard]] bool MatchesSource(const Audio::Backend::AudioCaptureBufferDescriptor &source) const noexcept;
         [[nodiscard]] bool ContinuesCapture(const Audio::Backend::AudioCapturedBlock &block) const noexcept;
         /** @brief Requires the exact next sample position, allowing either integral nanosecond rounding of that boundary. */
