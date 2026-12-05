@@ -201,6 +201,7 @@ namespace Horo::Editor {
             SpeechWorkerFixture fixture;
             CHECK_FALSE(fixture.worker.ReadProgress());
             auto expected = Finished;
+            std::string_view finalText = "Both blocks";
             SECTION("accepted final stays revocable") {
                 expected = Finished;
             }
@@ -210,7 +211,11 @@ namespace Horo::Editor {
             SECTION("permission revocation during final polling hides both results") {
                 expected = Cancelled;
             }
-            fixture.Start(expected == LowConfidence ? 0.2F : 0.9F, false, expected == Cancelled, "Both blocks", &retired);
+            SECTION("invalid final formatting retires the latest draft") {
+                expected = InvalidTranscript;
+                finalText = "Both \u202e blocks";
+            }
+            fixture.Start(expected == LowConfidence ? 0.2F : 0.9F, false, expected == Cancelled, finalText, &retired);
             const auto started = fixture.worker.ReadProgress();
             REQUIRE(started);
             CHECK(started->admittedAudio == std::chrono::nanoseconds::zero());

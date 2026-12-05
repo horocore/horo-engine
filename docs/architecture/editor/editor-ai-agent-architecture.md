@@ -176,7 +176,9 @@ Ownership rules:
 - The worker transcription session accepts one admitted Audio capture generation
   and one explicitly selected provider. It bounds input duration and transcript
   updates, rejects gaps and provider timestamps outside the admitted PCM window,
-  and issues final evidence only after input is explicitly sealed. The Editor
+  and issues final evidence only after input is explicitly sealed. The same text is
+  previewed and dispatched. ASCII blank transcripts, ASCII controls other than tab and
+  line feed, and explicit Unicode directional formatting are rejected. The Editor
   rechecks context and cancellation when it adopts evidence. PCM is borrowed
   for one provider call and is never replayed into a replacement provider.
   On completion, interruption, or cancellation, the session signals the

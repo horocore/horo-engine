@@ -4,6 +4,7 @@
 #include "Horo/Security/SecureMemory.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <condition_variable>
 #include <limits>
@@ -65,10 +66,23 @@ namespace Horo::Editor {
             return std::isfinite(confidence) && confidence >= 0.0F && confidence <= 1.0F;
         }
 
-        /** @brief Validates text without copying any provider-owned bytes. */
+        /** @brief Detects explicit directional formatting in the plain-text speech preview. */
+        bool ContainsDirectionalFormatting(const std::string_view text) noexcept {
+            constexpr std::array<std::string_view, 9> controls{"\u202a", "\u202b", "\u202c", "\u202d", "\u202e",
+                                                               "\u2066", "\u2067", "\u2068", "\u2069"};
+            return std::ranges::any_of(controls, [&](const auto control) {
+                return text.find(control) != std::string_view::npos;
+            });
+        }
+
+        /** @brief Admits bounded UTF-8 with visible content for exact preview and dispatch. */
         bool ValidText(const std::string_view text) noexcept {
-            return !text.empty() && text.size() <= ImmersiveSpeechEvidence::MaximumTextBytes && text.find('\0') == std::string_view::npos &&
-                   IsValidUtf8ScalarSequence(text);
+            if (text.size() > ImmersiveSpeechEvidence::MaximumTextBytes || text.find_first_not_of(" \t\n") == std::string_view::npos ||
+                !IsValidUtf8ScalarSequence(text) || ContainsDirectionalFormatting(text))
+                return false;
+            return std::ranges::none_of(text, [](const unsigned char byte) {
+                return (byte < 0x20 && byte != '\t' && byte != '\n') || byte == 0x7f;
+            });
         }
     }  // namespace
 

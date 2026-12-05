@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -1575,6 +1576,40 @@ namespace Horo::Editor {
                 REQUIRE(current.evidence);
                 CHECK(current.evidence->PreviewText(next.kind) == next.text);
             }
+        }
+
+        TEST_CASE("Speech evidence cannot carry invisible control formatting into review", "[agent][immersive][speech]") {
+            SpeechFixture fixture;
+            fixture.StartWithAudio();
+            auto readable = Transcript();
+            readable.text = "\u0627\u0644\u0646\u0635";
+            fixture.provider.next = readable;
+            const auto draft = fixture.stream->Poll();
+            REQUIRE(draft.evidence);
+            CHECK(draft.evidence->PreviewText(Kind::Partial) == readable.text);
+
+            const auto kind = GENERATE(Kind::Partial, Kind::Final);
+            if (kind == Kind::Final)
+                REQUIRE(fixture.stream->FinishInput() == Status::Accepted);
+            auto unsafe = Transcript(kind);
+            SECTION("blank transcript") {
+                unsafe.text = " \t\n ";
+            }
+            SECTION("ASCII control") {
+                unsafe.text = "preview\x1b hidden";
+            }
+            SECTION("directional override") {
+                unsafe.text = "preview \u202e hidden";
+            }
+            SECTION("directional isolate") {
+                unsafe.text = "preview \u2067 hidden";
+            }
+            fixture.provider.next = unsafe;
+            const auto update = fixture.stream->Poll();
+            CHECK(update.status == Status::InvalidTranscript);
+            CHECK_FALSE(update.evidence);
+            CHECK_FALSE(draft.evidence->IsCurrent());
+            CHECK(draft.evidence->PreviewText(Kind::Partial).empty());
         }
 
         TEST_CASE("Immersive speech distinguishes adapter-reported malformed output from unavailability", "[agent][immersive][speech]") {
