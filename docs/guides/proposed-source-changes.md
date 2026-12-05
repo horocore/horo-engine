@@ -84,7 +84,9 @@ containment, multi-file application or durable publication implementations.
 The Editor opens the review from a complete model reply tied to source snapshots
 that the user explicitly shared. Review cards list admitted operations eight at
 a time and show the visible range. Page changes keep all review decisions and
-group actions tied to the same proposal. The source tab presents the diff for
+group actions tied to the same proposal. If an accepted source changes, the
+review reports the stale proposal and disables Apply even when that file's card
+is on another page. The source tab presents the diff for
 per-file or per-hunk decisions. Apply publishes
 accepted text to source buffers. Save and Save All persist those buffers.
 Delete and rename also require a separate file-operation confirmation.

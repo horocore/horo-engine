@@ -1420,12 +1420,17 @@ namespace {
         REQUIRE(SaveEditorPatchCheckpoint(files, project.directory, {review.proposal, review.decisions, review.offeredPaths}, {}).HasValue());
 
         std::optional<std::size_t> selected;
+        std::size_t applyRequests{};
         LocalAgentFixture fixture{"en-US", [&](PanelContext &panel) {
             panel.projectFileRoot = &project.directory;
             panel.openSourceSnapshots = [&] { return std::span<const SourceDocumentSnapshot>{offered.sources}; };
             panel.requestSourceReview = [&](const auto &, const auto &, const std::size_t index, auto &) {
                 selected = index;
                 return true;
+            };
+            panel.requestSourceReviewApply = [&](const auto &, const auto &, const auto &, const auto &, auto &) {
+                ++applyRequests;
+                return false;
             };
         }};
         fixture.Draw(350);
@@ -1447,6 +1452,18 @@ namespace {
         CHECK(selected == count - 1);
         CHECK(fixture.command.command == EditorWorkspaceViewCommand::None);
         CHECK(offered.sources.back().IsCurrent());
+
+        fixture.Activate("###source_patch_accept_all");
+        const auto &hidden = offered.sources.front();
+        REQUIRE(documents.Edit(hidden.Identity().instance, {hidden.Revision(), 0, hidden.Text().size(), "manual edit"}).HasValue());
+        const auto stale = fixture.DrawnText();
+        CHECK(stale.find(review.files.front().path.Value()) == std::string::npos);
+        CHECK(stale.find("The source changed after this request.") != std::string::npos);
+        fixture.Activate("###source_patch_apply");
+        CHECK(applyRequests == 0);
+        CHECK(fixture.command.command == EditorWorkspaceViewCommand::None);
+        CHECK(offered.sources.back().IsCurrent());
+
         fixture.Activate("###source_patch_previous_file_page");
         CHECK(fixture.DrawnText().find(review.files.back().path.Value()) == std::string::npos);
     }

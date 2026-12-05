@@ -2297,7 +2297,12 @@ namespace Horo::Editor {
                 DrawPatchDecisions(review, locale);
                 const bool writingAudit = sourceReviewTransaction_ && sourceReviewTransaction_().writingAudit;
                 const auto kind = EditorPatchApplyKind(review);
-                const auto *action = PatchApplyLabel(kind.value_or(EditorPatchFileKind::Edit), review.decisions.AcceptedFileCount() > 1);
+                const auto accepted = review.decisions.AcceptedFileCount();
+                if (!kind && accepted > 0) {
+                    Ui::WrappedText(ImGui::GetContentRegionAvail().x, LocalizedText(locale, "source_patch_stale"), Theme::ConsoleWarning(),
+                                    fonts);
+                }
+                const auto *action = PatchApplyLabel(kind.value_or(EditorPatchFileKind::Edit), accepted > 1);
                 if (requestSourceReviewApply_ && Button(locale, action, kind.has_value() && !writingAudit))
                     QueueSourceApply(review, command);
                 if (!buildRoot_.empty() && Button(locale, "source_patch_checkpoint_save", CanCheckpointPatchReview()))
