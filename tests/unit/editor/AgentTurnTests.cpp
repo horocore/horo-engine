@@ -622,6 +622,41 @@ namespace Horo::Agent {
         CHECK(events.back().outcome == AgentTurnStatus::ContextDenied);
     }
 
+    TEST_CASE("Editor MCP operation observation cannot run a queued tool after authority is withdrawn", "[agent][turn]") {
+        Tools tools;
+        std::stop_source stop;
+        unsigned pumps{};
+        std::uint64_t observed{};
+        auto expected = AgentTurnStatus::Cancelled;
+        bool disconnect{};
+        SECTION("the observer cancels the queued request") {}
+        SECTION("the observer retires the MCP session") {
+            disconnect = true;
+            expected = AgentTurnStatus::ToolDenied;
+        }
+        const auto pump = [&] {
+            ++pumps;
+            const auto pumped = tools.owner->Pump(Mcp::McpOwnerContext::Editor);
+            return pumped.HasError() ? Result<void>::Failure(pumped.ErrorValue()) : Result<void>::Success();
+        };
+        const auto observe = [&](const std::uint64_t operation) {
+            observed = operation;
+            if (disconnect)
+                tools.adapter->Disconnect();
+            else
+                stop.request_stop();
+        };
+        const AgentTurnMcp bridge{tools.adapter, {}, pump, observe};
+        std::string result;
+        const ModelToolIntent intent{"inspect", "scene.inspect", "{}"};
+        CHECK(bridge.Run(60, 1, intent, std::chrono::steady_clock::now() + 2s, stop.get_token(), result) == expected);
+        CHECK(observed != 0);
+        CHECK(pumps == 0);
+        CHECK(result.empty());
+        REQUIRE(tools.owner->Pump(Mcp::McpOwnerContext::Editor).HasValue());
+        CHECK(tools.scene->calls == 0);
+    }
+
     TEST_CASE("Editor Agent deadline cancels the exact still queued authoring tool", "[agent][turn]") {
         Tools tools;
         Model model;
