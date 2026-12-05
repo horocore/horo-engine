@@ -539,6 +539,28 @@ TEST_CASE("Proposal recovery is canonical checked versioned and non-authorizing"
     CHECK(DecodeRecovery(std::string(100, '[') + "0" + std::string(100, ']'), fixture.policy).HasError());
 }
 
+TEST_CASE("Proposal recovery bounds parsed structure under the caller's limits", "[editor][proposal]") {
+    Fixture fixture;
+    auto draft = fixture.Values();
+    draft.files = {std::move(draft.files.back())};
+    Limits limits{.maximumFiles = 1, .maximumHunksPerFile = 1};
+    const auto proposal = ChangeSet::Capture(fixture.policy, std::move(draft), limits);
+    REQUIRE(proposal.HasValue());
+    const auto encoded = EncodeRecovery(proposal.Value(), limits);
+    REQUIRE(encoded.HasValue());
+    const auto decoded = DecodeRecovery(encoded.Value(), fixture.policy, limits);
+    REQUIRE(decoded.HasValue());
+    CHECK(decoded.Value().Digest() == proposal.Value().Digest());
+
+    auto oversized = Json::parse(encoded.Value());
+    oversized["payload"]["files"][0]["hunks"] = std::vector(128, 0);
+    // The event limit must stop decoding before commitment validation.
+    const auto rejected = DecodeRecovery(oversized.dump(), fixture.policy, limits);
+    REQUIRE(rejected.HasError());
+    CHECK(rejected.ErrorValue().code.Value() == Errors::Bounds.code.Value());
+    CHECK(fixture.Disk("old.cpp") == "old\n");
+}
+
 TEST_CASE("Review application and durable save receipts remain distinct with redacted audit", "[editor][proposal]") {
     Fixture fixture;
     const auto proposal = fixture.Proposal();
