@@ -16,7 +16,7 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 import project
-from qualify_xr_android import check_android_preflight, validate_android_preflight
+from qualify_xr_android import check_android_host_deployment, check_android_preflight, validate_android_preflight
 
 PROFILE = "qualification-debug"
 VULKAN_PROFILE = "qualification-vulkan-development"
@@ -177,6 +177,18 @@ class AndroidDeployTests(unittest.TestCase):
             status = project.main(["android-deploy", "--artifact", ".", "--profile", profile_name, "--sdk", ".",
                                    "--device", serial, "--timeout", "1", *options])
         return status, json.loads(stdout.getvalue()), commands
+
+    def test_physical_vulkan_report_matches_the_xr_release_host_contract(self):
+        serial = "physical-test-device"
+        inventory = f"List of devices attached\n{serial} device product:probe usb:1-2 transport_id:{TRANSPORT}"
+        options = ("--connection", "usb", "--expect-apk-sha256", DIGEST,
+                   "--expect-device-build-sha256", DEVICE_BUILD_DIGEST)
+        status, report, _ = self.execute({("devices", "-l"): inventory}, options, VULKAN_PROFILE, serial=serial)
+        self.assertEqual(status, 0, report)
+        data = project.canonical_json(report)
+        check_android_host_deployment(data, {"deploymentSha256": hashlib.sha256(data).hexdigest(),
+                                             "sourceRevision": SOURCE_REVISION, "deviceBuildSha256": DEVICE_BUILD_DIGEST,
+                                             "abi": "arm64-v8a", "androidApi": 36})
 
     def test_scopes_install_launch_process_and_reports_only_typed_facts(self):
         status, report, commands = self.execute(profile_name=VULKAN_PROFILE)

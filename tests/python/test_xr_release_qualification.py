@@ -709,6 +709,28 @@ def update_claim_identity(row, evidence, **changes):
     row["recordSha256"] = store(evidence, json.dumps(record).encode())
 
 
+def android_host_deployment(build, abi, api):
+    name = "qualification-vulkan-development"
+    _, profile = qualify_xr_android.android_profile(name)
+    return {
+        "schema": 1, "status": "complete", "stage": "diagnostics",
+        "qualification": {"host": {"requested": None, "observed": "linux-x64"},
+                          "connection": {"requested": "usb", "observed": "usb"},
+                          "runtime": {"requested": "none", "status": "not_requested"},
+                          "physicalXrQualification": "not_run"},
+        "artifact": {"profile": name, "applicationId": profile["applicationId"], "declaredRenderer": "vulkan-android",
+                     "apkSha256": "d" * 64, "expectedApkSha256": "d" * 64, "provenanceSha256": "e" * 64,
+                     "sourceRevision": REVISION, "abis": [abi]},
+        "device": {"buildSha256": build, "expectedBuildSha256": build, "abi": abi, "androidApi": api},
+        "observed": {"crashObserved": False,
+                     "lifecycle": {"lifecycleRevision": 3, "activity": 1, "state": 2, "process": 1, "window": 5,
+                                   "presentation": 8, "factsRevision": 5, "width": 1280, "height": 720, "nativeAvailable": 1,
+                                   "ready": 1, "hasWindow": 1, "hasPresentation": 1, "attempts": 2, "presentAccepted": 1},
+                     "renderer": {"stage": "present", "outcome": "accepted", "presentAccepted": 1, "attempts": 2,
+                                  "beginPending": 0, "executePending": 0, "presentPending": 0}},
+    }
+
+
 def capture_android_smoke(row, evidence, *, runtime_version="1.2.3", build=ANDROID_BUILD, abi="arm64-v8a", api=34):
     update_claim_identity(row, evidence, hostPlatform="Android", runtimeVersion=runtime_version, renderer="Vulkan")
     if build is not None:
@@ -722,6 +744,7 @@ def capture_android_smoke(row, evidence, *, runtime_version="1.2.3", build=ANDRO
         host = {"schemaVersion": 1, "evidenceLevel": "PhysicalDeviceQualification", "status": "Passed",
                 "sourceRevision": REVISION, "deviceBuildSha256": build, "abi": abi, "androidApi": api,
                 "headsetModel": identity["headsetModel"], "hostVersion": identity["hostVersion"], "renderer": identity["renderer"],
+                "deploymentSha256": store(evidence, json.dumps(android_host_deployment(build, abi, api)).encode()),
                 "checks": {check: store(evidence, f"Android host observation {check}".encode())
                            for check in ("lifecyclePresentation", "inputPermissionStorage", "pressureRecovery", "deploymentInterruption")}}
         row["androidHostQualificationSha256"] = store(evidence, json.dumps(host).encode())
@@ -1008,6 +1031,62 @@ def test_standalone_android_host_qualification_requires_observation_bytes(releas
     rejected = run_matrix(release)
     assert rejected.returncode == 1
     assert "Missing regular artifact" in rejected.stderr
+
+
+def test_standalone_android_host_requires_a_deployment_receipt(release):
+    matrix, evidence = release
+    row = matrix["tuples"][0]
+    capture_android_smoke(row, evidence)
+    host = json.loads((evidence / row["androidHostQualificationSha256"]).read_bytes())
+    host.pop("deploymentSha256", None)
+    row["androidHostQualificationSha256"] = store(evidence, json.dumps(host).encode())
+    result = run_matrix(release)
+    assert result.returncode == 1
+    assert "Unexpected fields in Android host qualification" in result.stderr
+
+
+@pytest.mark.parametrize(("path", "value", "reason"), [
+    (("status",), "partial", "Expected a completed Android host deployment"),
+    (("status",), "diagnostic_complete", "Expected a completed Android host deployment"),
+    (("device", "buildSha256"), "f" * 64, "different device build, ABI or API"),
+    (("device", "abi"), "x86_64", "different device build, ABI or API"),
+    (("device", "androidApi"), 35, "different device build, ABI or API"),
+    (("artifact", "expectedApkSha256"), "f" * 64, "requires pinned APK provenance"),
+    (("artifact", "sourceRevision"), "b" * 40, "is from another source revision"),
+    (("qualification", "connection"), {"requested": "emulator", "observed": "emulator"}, "confirmed physical ADB connection"),
+    (("observed", "lifecycle", "hasPresentation"), 0, "did not observe active native presentation"),
+    (("observed", "renderer", "presentAccepted"), 0, "requires a crash-free accepted frame"),
+    (("observed", "crashObserved"), True, "requires a crash-free accepted frame"),
+    (("observed", "observationWindow"), {"durationSeconds": 2, "complete": True, "truncated": True, "transitions": []},
+     "deployment observation is incomplete"),
+])
+def test_standalone_android_host_rejects_invalid_deployment(release, path, value, reason):
+    matrix, evidence = release
+    row = matrix["tuples"][0]
+    capture_android_smoke(row, evidence)
+    host = json.loads((evidence / row["androidHostQualificationSha256"]).read_bytes())
+    report = json.loads((evidence / host["deploymentSha256"]).read_bytes())
+    target = report
+    for name in path[:-1]:
+        target = target[name]
+    target[path[-1]] = value
+    host["deploymentSha256"] = store(evidence, json.dumps(report).encode())
+    row["androidHostQualificationSha256"] = store(evidence, json.dumps(host).encode())
+    result = run_matrix(release)
+    assert result.returncode == 1
+    assert reason in result.stderr
+
+
+def test_standalone_android_host_deployment_requires_exact_receipt_bytes(release):
+    matrix, evidence = release
+    row = matrix["tuples"][0]
+    capture_android_smoke(row, evidence)
+    host = json.loads((evidence / row["androidHostQualificationSha256"]).read_bytes())
+    path = evidence / host["deploymentSha256"]
+    path.write_bytes(path.read_bytes() + b"\n")
+    result = run_matrix(release)
+    assert result.returncode == 1
+    assert "Android host deployment digest does not match" in result.stderr
 
 
 def test_android_host_qualification_cannot_be_used_as_the_product_receipt(release):

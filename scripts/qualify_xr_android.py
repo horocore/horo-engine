@@ -1,4 +1,4 @@
-"""Validate bounded Android cold-discovery receipts referenced by an XR release row."""
+"""Validate bounded Android deployment and cold-discovery receipts for XR releases."""
 
 from __future__ import annotations
 
@@ -10,7 +10,10 @@ from typing import BinaryIO
 import zipfile
 import zlib
 
-from project import OPENXR_DEVELOPMENT_PROFILES, OPENXR_LOADER_NAME, PROVENANCE_ASSET, android_profile, archive_limits
+from project import (
+    DEPLOY_REPORT_BYTES, FRAME_FIELDS, OPENXR_DEVELOPMENT_PROFILES, OPENXR_LOADER_NAME, PLATFORM_STATE_LINES,
+    PROVENANCE_ASSET, STATE_FIELDS, STATE_FLAGS, android_profile, archive_limits,
+)
 from qualify_xr_device import (
     ANDROID_RECEIPT_FIELDS, MAX_ARTIFACT_BYTES, MAX_RECORD_BYTES, decode_record, fields, in_set, is_digest,
     is_standalone_android, require,
@@ -21,13 +24,15 @@ MAX_ANDROID_RECEIPT_BYTES = 16 * 1024
 DEPLOY_HOSTS = {"linux-x64", "macos-arm64", "macos-x64", "windows-x64"}
 ANDROID_PREFLIGHT_FIELDS = {"receiptSha256", "apkSha256", "deviceBuildSha256", "profile", "adbConnection"}
 HOST_CHECKS = {"lifecyclePresentation", "inputPermissionStorage", "pressureRecovery", "deploymentInterruption"}
+HOST_DEPLOYMENT_PROFILE = "qualification-vulkan-development"
 
 
-def check_android_host_qualification(data: bytes, digest: str, record: dict) -> tuple[str, ...]:
+def check_android_host_qualification(data: bytes, digest: str, record: dict) -> dict:
     """Require an approved Android host result for the physical XR run's platform and render path."""
     require(hashlib.sha256(data).hexdigest() == digest, "Android host qualification digest does not match")
     receipt = fields(decode_record(data), {"schemaVersion", "evidenceLevel", "status", "sourceRevision", "headsetModel",
-                     "hostVersion", "renderer", "deviceBuildSha256", "abi", "androidApi", "checks"}, "Android host qualification")
+                     "hostVersion", "renderer", "deviceBuildSha256", "abi", "androidApi", "checks",
+                     "deploymentSha256"}, "Android host qualification")
     require(type(receipt["schemaVersion"]) is int and receipt["schemaVersion"] == 1, "Unsupported Android host qualification schema")
     require(receipt["evidenceLevel"] == "PhysicalDeviceQualification" and receipt["status"] == "Passed",
             "Android host qualification requires a passing physical run")
@@ -43,7 +48,81 @@ def check_android_host_qualification(data: bytes, digest: str, record: dict) -> 
         require(receipt[name] == value, f"Android host qualification uses a different {name}")
     checks = fields(receipt["checks"], HOST_CHECKS, "Android host qualification checks")
     require(all(is_digest(item) for item in checks.values()), "Invalid Android host qualification observation digest")
-    return tuple(sorted(set(checks.values())))
+    require(is_digest(receipt["deploymentSha256"]), "Invalid Android host deployment digest")
+    return receipt
+
+
+def check_host_deployment_target(report: dict, receipt: dict) -> None:
+    """Bind the redacted launch report to the selected physical Android target."""
+    target = fields(report["qualification"], {"host", "connection", "runtime", "physicalXrQualification"},
+                    "Android host deployment target")
+    connection = fields(target["connection"], {"requested", "observed"}, "Android host deployment connection")
+    require(in_set(connection["requested"], {"usb", "tcpip"}) and connection["requested"] == connection["observed"],
+            "Android host deployment requires a confirmed physical ADB connection")
+    host = fields(target["host"], {"requested", "observed"}, "Android host deployment host")
+    require(in_set(host["observed"], DEPLOY_HOSTS) and host["requested"] in (None, host["observed"]),
+            "Android host deployment did not confirm its deployment host")
+    require(target["runtime"] == {"requested": "none", "status": "not_requested"}
+            and target["physicalXrQualification"] == "not_run", "Expected a Vulkan host deployment")
+    build = receipt["deviceBuildSha256"]
+    device = fields(report["device"], {"androidApi", "abi", "buildSha256", "expectedBuildSha256"},
+                    "Android host deployment device")
+    require(is_json_integer(device["androidApi"]) and device == {"androidApi": receipt["androidApi"], "abi": receipt["abi"],
+            "buildSha256": build, "expectedBuildSha256": build}, "Android host deployment uses a different device build, ABI or API")
+
+
+def check_host_deployment_artifact(value: object, receipt: dict) -> None:
+    """Confirm the package provenance and independently pinned APK in the launch report."""
+    artifact = fields(value, {"apkSha256", "expectedApkSha256", "sourceRevision", "profile", "provenanceSha256",
+                             "applicationId", "declaredRenderer", "abis"}, "Android host deployment artifact")
+    _, profile = android_profile(HOST_DEPLOYMENT_PROFILE)
+    require(artifact["profile"] == HOST_DEPLOYMENT_PROFILE and artifact["applicationId"] == profile["applicationId"]
+            and artifact["declaredRenderer"] == profile["renderer"], "Expected the Android Vulkan qualification package")
+    require(is_digest(artifact["apkSha256"]) and artifact["expectedApkSha256"] == artifact["apkSha256"]
+            and is_digest(artifact["provenanceSha256"]), "Android host deployment requires pinned APK provenance")
+    require(artifact["sourceRevision"] == receipt["sourceRevision"], "Android host deployment is from another source revision")
+    abis = artifact["abis"]
+    require(isinstance(abis, list) and all(abi in profile["abis"] for abi in abis)
+            and receipt["abi"] in abis and abis == sorted(set(abis))
+            and receipt["androidApi"] >= profile["minimumApi"], "Invalid Android host deployment ABI or API")
+
+
+def check_host_deployment_observations(value: object) -> None:
+    """Require an active native presentation and an accepted frame from the launch."""
+    observed = receipt_fields(value, {"crashObserved", "lifecycle", "renderer"},
+                              set(PLATFORM_STATE_LINES) | {"observationWindow"}, "Android host deployment observations")
+    lifecycle = fields(observed["lifecycle"], {*STATE_FIELDS, *STATE_FLAGS, "width", "height", "attempts", "presentAccepted"},
+                       "Android host deployment lifecycle")
+    require(all(is_json_integer(item) and 0 <= item < 2**64 for item in lifecycle.values()),
+            "Invalid Android host deployment lifecycle observation")
+    require(all(lifecycle[name] == 1 for name in STATE_FLAGS)
+            and all(lifecycle[name] > 0 for name in ("activity", "process", "window", "presentation", "width", "height")),
+            "Android host deployment did not observe active native presentation")
+    renderer = fields(observed["renderer"], {*FRAME_FIELDS, "stage", "outcome"}, "Android host deployment renderer")
+    require(all(is_json_integer(renderer[name]) and 0 <= renderer[name] < 2**64 for name in FRAME_FIELDS)
+            and in_set(renderer["stage"], {"begin", "execute", "present"})
+            and in_set(renderer["outcome"], {"accepted", "backpressure", "failed"}),
+            "Invalid Android host deployment frame observation")
+    require(observed["crashObserved"] is False and 0 < renderer["presentAccepted"] <= renderer["attempts"],
+            "Android host deployment requires a crash-free accepted frame")
+    if "observationWindow" in observed:
+        window = fields(observed["observationWindow"], {"durationSeconds", "complete", "truncated", "transitions"},
+                        "Android host deployment observation window")
+        require(window["complete"] is True and window["truncated"] is False, "Android host deployment observation is incomplete")
+
+
+def check_android_host_deployment(data: bytes, receipt: dict) -> None:
+    """Verify the exact successful Vulkan deployment referenced by the reviewed host receipt."""
+    require(len(data) <= DEPLOY_REPORT_BYTES, "Android host deployment exceeds the size limit")
+    require(hashlib.sha256(data).hexdigest() == receipt["deploymentSha256"], "Android host deployment digest does not match")
+    report = fields(decode_record(data), {"schema", "status", "stage", "qualification", "artifact", "device", "observed"},
+                    "Android host deployment")
+    require(is_json_integer(report["schema"]) and report["schema"] == 1
+            and (report["status"], report["stage"]) == ("complete", "diagnostics"),
+            "Expected a completed Android host deployment")
+    check_host_deployment_target(report, receipt)
+    check_host_deployment_artifact(report["artifact"], receipt)
+    check_host_deployment_observations(report["observed"])
 
 
 def receipt_fields(value: object, required: set[str], optional: set[str], name: str) -> dict:

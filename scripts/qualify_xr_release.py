@@ -6,7 +6,10 @@ import argparse
 import hashlib
 from pathlib import Path
 
-from qualify_xr_android import check_android_host_qualification, check_android_preflight_file, validate_android_preflight
+from qualify_xr_android import (
+    DEPLOY_REPORT_BYTES, check_android_host_deployment, check_android_host_qualification, check_android_preflight_file,
+    validate_android_preflight,
+)
 from qualify_xr_device import (
     CATEGORIES, DESKTOP_HOSTS, DESKTOP_RENDERER, LEVELS, MAX_DESKTOP_PREFLIGHT_BYTES, MAX_RECORD_BYTES, OPTIONAL_CHECKS, STATUSES,
     artifact_path, check_desktop_preflight, check_display_capture, check_physical_gate, check_render_timing_file, decode_record,
@@ -50,8 +53,10 @@ class Evidence:
 
     def android_host_qualification(self, digest: str, record: dict) -> None:
         with self.path(digest).open("rb") as source:
-            observations = check_android_host_qualification(source.read(MAX_RECORD_BYTES + 1), digest, record)
-        for observation in observations:
+            receipt = check_android_host_qualification(source.read(MAX_RECORD_BYTES + 1), digest, record)
+        with self.path(receipt["deploymentSha256"]).open("rb") as source:
+            check_android_host_deployment(source.read(DEPLOY_REPORT_BYTES + 1), receipt)
+        for observation in sorted(set(receipt["checks"].values())):
             self.verify(observation)
 
     def smoke_record(self, digest: str) -> dict:

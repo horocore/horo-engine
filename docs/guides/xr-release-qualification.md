@@ -272,6 +272,10 @@ The XR smoke record must identify its observed build, ABI and API in
 `provenance.androidApi`. The release checker matches those fields and the
 headset, OS version, renderer and source revision to the host result. The checks
 must reference the redacted host scenario artifacts in the evidence directory.
+The host result must also reference the successful Vulkan Android deployment
+through `deploymentSha256`. The checker verifies the report bytes and requires
+the same source revision, build, ABI and API, a confirmed physical ADB connection,
+a pinned APK and a crash-free native presentation with an accepted frame.
 When cold discovery is attached, it must agree with the same build, ABI and API.
 The standalone device checker can still read legacy records. The release gate
 requires the matched host qualification before any standalone Android claim passes.

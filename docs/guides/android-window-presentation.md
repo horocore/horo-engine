@@ -266,10 +266,19 @@ For an XR release, store the reviewed host result as bounded JSON with
 `status: "Passed"` after all four scenario groups pass. Set `headsetModel`,
 `hostVersion`, `renderer` and `sourceRevision` to the exact values for this run.
 Include `deviceBuildSha256`, `abi` and `androidApi` from the measured Android host.
+Set `deploymentSha256` to the SHA-256 digest of the successful
+`qualification-vulkan-development` deployment report from the command above.
+Retain the original JSON from stdout or `android/deployment.json` in the
+diagnostic bundle. The release checker requires the same build, ABI, API level
+and source revision, a matching physical ADB connection, and an active native
+presentation with at least one accepted frame and no crash. Pin both the APK
+and Android build digests when collecting this report.
 The `checks` object maps `lifecyclePresentation`, `inputPermissionStorage`,
 `pressureRecovery` and `deploymentInterruption` to SHA-256 digests of the
-redacted observations. Store the receipt and its observations by digest in the
-XR evidence directory. The XR matrix links the host result through
+redacted observations. Keep the interruption result separately, including a
+partial report when the scenario interrupts deployment. Store the receipt,
+deployment report and observations by digest in the XR evidence directory.
+The XR matrix links the host result through
 `androidHostQualificationSha256`.
 
 ### Native correction-batch runtime evidence
