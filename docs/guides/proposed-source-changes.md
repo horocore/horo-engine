@@ -96,6 +96,9 @@ An approved validation build rechecks the exact saved review before configure
 and again before compile. If a source changes during configure, validation
 reports stale evidence and skips the compiler. Unsaved edits stay in the
 document buffer until the user saves or undoes them.
+Cancelling an approved test during source verification stops it before CTest
+starts. If the test has already started, a zero exit after cancellation still
+reports the operation as cancelled.
 
 Build the focused targets with `BUILD_TESTING` and `HORO_BUILD_EDITOR_GUI`
 enabled. The chat and loopback tests use an in-memory ImGui context. Substitute
