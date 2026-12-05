@@ -1644,6 +1644,9 @@ runtime-domain time with the simulation cutoff evidence and prepared base-space 
 Unavailable native components are absent, including undefined inactive payloads; an
 identity transform is only the explicit native space offset, never a tracking fallback.
 Presentation prediction cannot replace a committed simulation snapshot.
+The fake runtime also keeps the two streams independent. Loss of a predicted
+view completes the frame without a projection layer. Controller actions remain
+eligible according to the committed device evidence and session focus.
 
 
 ### Same-Instance Session Restart And Private Native Receipts

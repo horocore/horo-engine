@@ -100,24 +100,31 @@ namespace Horo::XR {
             REQUIRE(runtime.Step(session).status == XRFrameStatus::Unavailable);
         }
 
-        TEST_CASE("Fake XR tracking and focus loss neutralize actions and preserve explicit pose validity", "[unit][xr][fake]") {
+        TEST_CASE("Fake XR loses projection without discarding focused controller samples", "[unit][xr][fake]") {
             XRFakeRuntime runtime;
             const auto session = Activate(runtime);
+            auto incompleteProjection = Frame(session, 100, true);
+            incompleteProjection.failure = XRFakeFailure::Acquire;
             const std::array script{Event(XRSessionEvent::Started),       Event(XRSessionEvent::BecameVisible),
-                                    Event(XRSessionEvent::BecameFocused), Frame(session, 100, true),
+                                    Event(XRSessionEvent::BecameFocused), incompleteProjection,
                                     Event(XRSessionEvent::FocusLost),     Frame(session, 200)};
             REQUIRE(runtime.LoadScript(session, script) == XRFrameStatus::Ok);
             for (int i = 0; i < 3; ++i)
                 REQUIRE(runtime.Step(session).status == XRFrameStatus::Ok);
             auto outcome = runtime.Step(session);
             REQUIRE(outcome.status == XRFrameStatus::Ok);
-            REQUIRE_FALSE(outcome.actions[0].active);
-            REQUIRE(outcome.actions[0].value[0] == 0);
+            REQUIRE(outcome.actions[0].active);
+            REQUIRE(outcome.actions[0].value[0] == 1);
             REQUIRE(outcome.views[0]->Components().loss == XRTrackingLossState::FullyLost);
+            CHECK(outcome.frame.shouldRender);
+            CHECK(outcome.frame.acquiredImages == 0);
+            CHECK(outcome.frame.releasedImages == 0);
+            CHECK(outcome.failure == XRFakeFailure::None);
             REQUIRE(runtime.Step(session).status == XRFrameStatus::Ok);
             outcome = runtime.Step(session);
             REQUIRE(outcome.status == XRFrameStatus::Ok);
             REQUIRE_FALSE(outcome.actions[0].active);
+            CHECK(outcome.actions[0].value[0] == 0);
         }
 
         TEST_CASE("Fake XR failure sequences close all frame debt and admit subsequent work", "[unit][xr][fake]") {

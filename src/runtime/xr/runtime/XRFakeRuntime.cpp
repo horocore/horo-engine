@@ -232,7 +232,7 @@ namespace Horo::XR {
             const auto aborted = frames_.Abort(waited.frame);
             HORO_INVARIANT(aborted == XRFrameStatus::Ok);
         }
-        const auto ended = frames_.End(waited.frame, status == XRFrameStatus::Ok && step.shouldRender ? 1U : 0U);
+        const auto ended = frames_.End(waited.frame, status == XRFrameStatus::Ok && outcome.frame.releasedImages != 0 ? 1U : 0U);
         HORO_INVARIANT(ended == XRFrameStatus::Ok);
         return status;
     }
@@ -242,6 +242,17 @@ namespace Horo::XR {
         using enum XRFakeFailure;
         const XRSwapchainImageId image{{frame.session, {.index = 1, .generation = 1}}, {.index = 1, .generation = 1}};
         auto status = step.failure == Locate ? XRFrameStatus::Unavailable : frames_.LocateViews(frame, step.viewCount);
+        const auto incompleteView = [](const auto &view) {
+            return view->Components().loss != XRTrackingLossState::None;
+        };
+        if (status == XRFrameStatus::Ok && std::ranges::any_of(std::span{step.views}.first(step.viewCount), incompleteView)) {
+            outcome.frame = frames_.Snapshot();
+            if (step.failure != End)
+                outcome.failure = None;
+            const auto aborted = frames_.Abort(frame);
+            HORO_INVARIANT(aborted == XRFrameStatus::Ok);
+            return XRFrameStatus::Ok;
+        }
         bool acquired = false;
         bool released = false;
         if (status == XRFrameStatus::Ok) {
@@ -335,12 +346,9 @@ namespace Horo::XR {
         outcome.views = step.views;
         outcome.actionSampleTime = step.actionSampleTime;
         outcome.actionCount = step.actionCount;
-        bool trackingLost = false;
-        for (std::uint32_t i = 0; i < step.viewCount; ++i)
-            trackingLost = trackingLost || step.views[i]->Components().loss != XRTrackingLossState::None;
         for (std::uint32_t i = 0; i < outcome.actionCount; ++i) {
             outcome.actions[i] = step.actions[i];
-            if (!outcome.session.admitsActions || trackingLost) {
+            if (!outcome.session.admitsActions) {
                 outcome.actions[i].active = false;
                 outcome.actions[i].value = {};
             }

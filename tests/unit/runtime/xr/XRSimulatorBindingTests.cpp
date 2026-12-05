@@ -124,13 +124,25 @@ namespace {
         REQUIRE(host.router.ReadAction(host.context, host.action.id).x == 0.5F);
     }
 
-    TEST_CASE("Simulator tracking loss neutralizes controller actions in live and replayed Input", "[xr][simulator][bindings][loss]") {
+    TEST_CASE("Simulator separates controller loss from projection loss in live and replayed Input", "[xr][simulator][bindings][loss]") {
+        enum class Fault {
+            Projection,
+            Tracking,
+            Disconnect
+        };
+        const auto fault = GENERATE(Fault::Projection, Fault::Tracking, Fault::Disconnect);
         BoundHost host;
         const auto tracked = host.Controls();
         auto lost = tracked;
-        lost.sources[1].state = XRTrackedDeviceState::TrackingLost;
-        lost.sources[1].pose.positionValid = false;
-        lost.sources[1].pose.orientationValid = false;
+        if (fault == Fault::Projection)
+            lost.views[0].orientationValid = false;
+        else {
+            lost.sources[1].pose.positionValid = false;
+            lost.sources[1].pose.orientationValid = false;
+            lost.sources[1].state = fault == Fault::Disconnect ? XRTrackedDeviceState::Disconnected : XRTrackedDeviceState::TrackingLost;
+        }
+        if (fault == Fault::Disconnect)
+            lost.actions[0] = {0, XRTrackedDeviceRole::LeftController, XRTrackedActionKind::Vector2, false, 0, 0};
         const std::array steps{tracked, lost, tracked};
         const auto replay = GENERATE(false, true);
         if (replay) {
@@ -160,15 +172,25 @@ namespace {
             const auto advanced = replay ? host.runtime->Tick(cutoff) : host.runtime->Step(cutoff);
             REQUIRE(advanced.HasValue());
             REQUIRE(advanced.Value().consumed);
-            const bool active = index != 1;
+            const bool projectionLost = index == 1 && fault == Fault::Projection;
+            const bool active = index != 1 || projectionLost;
             REQUIRE(advanced.Value().frame.actionCount == 1);
             CHECK(advanced.Value().frame.actions[0].active == active);
+            CHECK(advanced.Value().frame.frame.acquiredImages == (projectionLost ? 0 : 1));
             const auto *snapshot = host.runtime->Tracking();
             REQUIRE(snapshot);
             REQUIRE(snapshot->Actions().size() == 1);
             if (index == 0)
                 controller = snapshot->Actions()[0].device;
-            CHECK(snapshot->Actions()[0].device == controller);
+            const auto currentController = snapshot->Actions()[0].device;
+            if (index == 2 && fault == Fault::Disconnect) {
+                CHECK(currentController.slot.index == controller.slot.index);
+                CHECK(currentController.slot.generation > controller.slot.generation);
+                CHECK(QueryXRTrackedPose(*snapshot, controller, XRTrackedPoseKind::Grip, session, snapshot->Revision(),
+                                         snapshot->WorldOriginRevision())
+                          .HasError());
+            } else
+                CHECK(currentController == controller);
             CHECK(snapshot->Actions()[0].active == active);
 
             host.collector.BeginFrame(index + 1);
@@ -185,8 +207,12 @@ namespace {
         REQUIRE(host.runtime->StopCapture().HasValue());
         const auto recorded = host.runtime->RecordedScenario();
         REQUIRE(recorded.HasValue());
-        CHECK(recorded.Value().Steps()[1].actions[0].active);
-        CHECK(recorded.Value().Steps()[1].actions[0].x == 0.5F);
+        REQUIRE(recorded.Value().Steps().size() == steps.size());
+        const auto &recordedLoss = recorded.Value().Steps()[1];
+        CHECK(recordedLoss.views[0].orientationValid == lost.views[0].orientationValid);
+        CHECK(recordedLoss.sources[1].state == lost.sources[1].state);
+        CHECK(recordedLoss.actions[0].active == lost.actions[0].active);
+        CHECK(recordedLoss.actions[0].x == lost.actions[0].x);
     }
 
     TEST_CASE("Simulator replay preserves independent grip and aim loss on the same controller", "[xr][simulator][bindings][loss]") {
