@@ -417,26 +417,28 @@ namespace Horo::Editor {
             CHECK_FALSE(speechOnly.envelope->IsCurrent());
         }
 
-        TEST_CASE("Only successfully routed scene presses become evidence after neutral input", "[agent][immersive][speech]") {
+        TEST_CASE("Pointing press edges preserve unresolved routing without admitting geometry", "[agent][immersive][speech]") {
+            using enum ImmersivePointingPressEdge::Outcome;
             ImmersivePointingPressEdge edge;
             const auto scene = Result<bool>::Success(false);
-            CHECK_FALSE(edge.Observe(8, false, scene));
+            CHECK(edge.Observe(8, false, scene) == Ignored);
             SECTION("World UI reserves the press") {
-                CHECK_FALSE(edge.Observe(8, true, Result<bool>::Success(true)));
+                CHECK(edge.Observe(8, true, Result<bool>::Success(true)) == Ignored);
             }
             SECTION("World UI cannot resolve the route") {
                 const auto failure = Result<bool>::Failure(MakeError(XR::XRErrors::OperationUnavailable));
-                CHECK_FALSE(edge.Observe(8, true, failure));
+                CHECK(edge.Observe(8, true, failure) == Unresolved);
+                CHECK(edge.Observe(8, true, failure) == Ignored);
             }
-            CHECK_FALSE(edge.Observe(8, true, scene));
-            CHECK_FALSE(edge.Observe(8, false, scene));
-            CHECK(edge.Observe(8, true, scene));
-            CHECK_FALSE(edge.Observe(8, true, scene));
+            CHECK(edge.Observe(8, true, scene) == Ignored);
+            CHECK(edge.Observe(8, false, scene) == Ignored);
+            CHECK(edge.Observe(8, true, scene) == Scene);
+            CHECK(edge.Observe(8, true, scene) == Ignored);
             edge.Reset();
-            CHECK_FALSE(edge.Observe(8, true, scene));
-            CHECK_FALSE(edge.Observe(9, true, scene));
-            CHECK_FALSE(edge.Observe(9, false, scene));
-            CHECK(edge.Observe(9, true, scene));
+            CHECK(edge.Observe(8, true, scene) == Ignored);
+            CHECK(edge.Observe(9, true, scene) == Ignored);
+            CHECK(edge.Observe(9, false, scene) == Ignored);
+            CHECK(edge.Observe(9, true, scene) == Scene);
         }
 
         TEST_CASE("Pointing review preserves distinct locations on the same object", "[agent][immersive][speech]") {

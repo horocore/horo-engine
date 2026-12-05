@@ -15,13 +15,20 @@ namespace Horo::Editor {
     /** @brief Tracks the observed raw button edge while leaving gesture ownership with the routed input owner. */
     class ImmersivePointingPressEdge final {
     public:
-        /** @brief Accepts a new scene-owned press after a release in the same capture generation.
+        /** @brief Distinguishes Scene admission from an edge with unresolved routing. */
+        enum class Outcome : std::uint8_t {
+            Ignored,
+            Scene,
+            Unresolved
+        };
+
+        /** @brief Classifies a new press after a release in the same capture generation.
          * @param captureGeneration Current Audio capture generation.
          * @param down Observed hardware button state, including after a failed UI route.
          * @param route World UI routing outcome. True reserves the gesture, and failure leaves ownership unresolved.
-         * @return True only for a new press that a successful route released to the Scene.
+         * @return The edge's resolved ownership, or an ignored outcome for UI-owned gestures and non-edges.
          */
-        [[nodiscard]] bool Observe(std::uint64_t captureGeneration, bool down, const Result<bool> &route) noexcept;
+        [[nodiscard]] Outcome Observe(std::uint64_t captureGeneration, bool down, const Result<bool> &route) noexcept;
         /** @brief Disarms an outgoing pointer source before its replacement can report a neutral sample. */
         void Reset() noexcept;
 
@@ -36,7 +43,7 @@ namespace Horo::Editor {
         Audio::AudioMonotonicTimestamp latest;
     };
 
-    /** @brief A measured action edge whose cutoff supplied no usable pose timestamp. */
+    /** @brief A measured action edge without admitted Scene geometry. */
     struct ImmersiveUnlocatedPress final {
         XR::XRInteractionCutoff cutoff;
         XR::XRDeviceId device;
@@ -227,7 +234,7 @@ namespace Horo::Editor {
         /** @brief Records one observed press in the bound listening context. An unmeasured press invalidates spatial review. */
         [[nodiscard]] ImmersiveSpatialCaptureStatus RecordPointing(const ImmersiveSpatialObservation &observation) noexcept;
 
-        /** @brief Records only timing for a scene-owned press with no usable pose.
+        /** @brief Records only timing for a press with unresolved routing or no usable pose.
          * @param cutoff Exact controller input cutoff.
          * @param device Exact controller identity for ordering its other presses.
          * @param interval Measured Audio interval, or no value if the press could not be timed.

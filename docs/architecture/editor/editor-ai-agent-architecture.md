@@ -304,8 +304,10 @@ Ownership rules:
   draws, so recycled object identities require a new observation.
   World UI dispatch owns its targeted and reserved gestures. Scene evidence
   observes the raw button edge after every routing attempt, including releases,
-  UI-owned presses and routing failures. A press whose route failed produces
-  no scene evidence. It stays consumed until the controller returns to neutral.
+  UI-owned presses and routing failures. A failed route consumes the press
+  until neutral and prevents geometry queries. Its timing still participates in
+  phrase alignment. If the press could belong to the phrase, the editor
+  withdraws spatial candidates and keeps the eligible transcript available.
   Mounted XR Play resolves hits against the prepared origin-relative cell
   geometry. The review carries the exact Scene structural revision and uses
   runtime membership for read-only cell references. Cell or origin retirement

@@ -2134,12 +2134,14 @@ namespace Horo::Editor {
                 const auto capture = clock->generation;
                 const auto &actions = frame->captureTime.actions;
                 const auto previousAction = std::exchange(actionTime_, MatchesClock(actions, *clock) ? actions : std::nullopt);
-                if (!pressEdge_.Observe(capture, frame->sample.selectDown, route))
+                using enum ImmersivePointingPressEdge::Outcome;
+                const auto edge = pressEdge_.Observe(capture, frame->sample.selectDown, route);
+                if (edge == Ignored)
                     return;
 
                 const auto press = PressTime(previousAction, actionTime_);
                 const auto &poses = frame->captureTime.poses;
-                if (!press || !MatchesClock(poses, *clock)) {
+                if (edge == Unresolved || !press || !MatchesClock(poses, *clock)) {
                     static_cast<void>(speech.RecordUnlocatedPress(frame->cutoff, frame->source.device, press, capture));
                     return;
                 }
