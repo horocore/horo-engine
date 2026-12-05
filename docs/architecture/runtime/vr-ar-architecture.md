@@ -1074,8 +1074,10 @@ failure states.
   Reading geometry or querying hits also checks the current native runtime
   clock, so a stalled Input cutoff cannot extend an observation's lifetime.
   Copied plane observations and hit batches retain the original grant lifetime.
-  An empty observation withdraws all earlier geometry under that grant.
-  Retained copies stay withdrawn when later tracking resumes. Hit queries
+  A complete batch withdraws earlier observations under that grant if it is
+  empty or drops a previously published plane identity. The earlier hits and
+  misses refer to the whole batch, so both are withdrawn. Retained copies stay
+  withdrawn when later tracking resumes. Hit queries
   report withdrawn samples as stale and retired grants as denied. A consumer
   age limit may only narrow the original observation budget. Consumers reacquire
   spans when using a retained batch and revalidate against the live owner before

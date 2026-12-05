@@ -278,7 +278,7 @@ namespace Horo::XR {
             const XRPlaneScope scope{session,
                                      {{session, {2, 1}}, XRSpaceKind::World, MakeGeneration<XRWorldOriginRevision>(1)},
                                      MakeGeneration<XRPlaneGrant>(1)};
-            const XRPlaneLimits limits{1, Duration::FromNanoseconds(10), Duration::FromNanoseconds(30)};
+            const XRPlaneLimits limits{2, Duration::FromNanoseconds(10), Duration::FromNanoseconds(30)};
             const auto sampledAt = XRRuntimeTime::Create(100).Value();
             std::optional<XRPlanePublication> publication{std::in_place};
             REQUIRE(publication->Activate(scope, limits).HasValue());
@@ -319,6 +319,35 @@ namespace Horo::XR {
                 CHECK(publication->Read(scope, recoveredAt).Value().Planes().size() == 1);
                 CHECK(snapshot.Value().Planes().empty());
                 CHECK(hits.Value().Hits().empty());
+            }
+            SECTION("losing one plane withdraws prior complete batches without retiring the grant") {
+                auto other = plane;
+                ++other.id.slot.index;
+                other.centerMeters.x = 10;
+                const auto expandedAt = XRRuntimeTime::Create(110).Value();
+                REQUIRE(publication->Publish(scope, expandedAt, std::array{plane, other}).HasValue());
+                CHECK(snapshot.Value().IsRetained());
+
+                const auto lostAt = XRRuntimeTime::Create(120).Value();
+                request.now = lostAt;
+                SECTION("a different plane remains in the batch") {
+                    REQUIRE(publication->Publish(scope, lostAt, std::span{&other, 1}).HasValue());
+                }
+                SECTION("a new plane reuses the original slot") {
+                    auto replacement = plane;
+                    ++replacement.id.slot.generation;
+                    replacement.centerMeters.x = -10;
+                    REQUIRE(publication->Publish(scope, lostAt, std::array{replacement, other}).HasValue());
+                }
+                CHECK(snapshot.Value().IsAuthorized());
+                CHECK_FALSE(snapshot.Value().IsRetained());
+                CHECK(hits.Value().Hits().empty());
+                RequireFailureIdentity(QueryXRPlaneHits(snapshot.Value(), request), XRErrors::TrackingSnapshotStale);
+                const auto replacement = publication->Read(scope, lostAt);
+                REQUIRE(replacement.HasValue());
+                const auto miss = QueryXRPlaneHits(replacement.Value(), request);
+                REQUIRE(miss.HasValue());
+                CHECK(miss.Value().Hits().empty());
             }
             SECTION("grant revocation and replacement") {
                 publication->Revoke();

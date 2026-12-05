@@ -73,7 +73,7 @@ namespace Horo::XR {
         /** @return True while the publication owner still admits this grant. */
         [[nodiscard]] bool IsAuthorized() const noexcept;
 
-        /** @return Whether this batch still exposes observations after a grant or empty-batch withdrawal. */
+        /** @return Whether this complete batch survives grant or geometry withdrawal. */
         [[nodiscard]] bool IsRetained() const noexcept;
 
         /** @brief Checks an earlier observation from this same plane publication.
@@ -142,7 +142,8 @@ namespace Horo::XR {
         /** @brief Atomically publishes a complete provider result.
          * @param scope The exact active scope captured before provider work.
          * @param sampledAt Runtime-clock time when plane poses were located.
-         * @param planes Complete ordered batch. An empty result withdraws earlier observations, including retained copies.
+         * @param planes Complete ordered batch. An empty result or the loss of a previously published plane identity
+         * withdraws earlier batches, including retained copies.
          * @return Success or typed stale, invalid, rate or capacity failure. Rejection retains the previous batch.
          * @note A valid batch takes bounded work and performs no allocation on success. */
         [[nodiscard]] Result<void> Publish(const XRPlaneScope &scope, XRRuntimeTime sampledAt, std::span<const XRPlaneObservation> planes);

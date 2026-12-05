@@ -641,7 +641,15 @@ namespace Horo::Editor {
             CHECK(freshReview->hits[0].classification == floor.classification);
 
             const auto later = XR::XRRuntimeTime::Create(changedTime).Value();
-            REQUIRE(publication.Publish(scope, later, {}).HasValue());
+            SECTION("all planes are withdrawn") {
+                REQUIRE(publication.Publish(scope, later, {}).HasValue());
+            }
+            SECTION("only the referenced plane is withdrawn") {
+                auto other = wall;
+                ++other.id.slot.index;
+                other.centerMeters.x = 10;
+                REQUIRE(publication.Publish(scope, later, std::span{&other, 1}).HasValue());
+            }
             const auto missing = publication.Read(scope, later);
             REQUIRE(missing.HasValue());
             CHECK_FALSE(CollectImmersiveSurfaceHits(repeated, World, missing.Value()));
