@@ -1033,6 +1033,31 @@ namespace {
             CHECK_FALSE(controller.ViewModel().isDirty);
             CHECK_FALSE(InspectProjectSceneRecovery(root, scenePath).Value());
         }
+        SECTION("undo to the saved Scene retires an already written approval checkpoint") {
+            controller.UpdateAutosave(1.0F, 10);
+            const auto approved = InspectProjectSceneRecovery(root, scenePath);
+            REQUIRE(approved.HasValue());
+            REQUIRE(approved.Value());
+            REQUIRE(approved.Value()->approval);
+            controller.ProcessCommand(SceneCommand(EditorWorkspaceViewCommand::UndoScene));
+            REQUIRE_FALSE(controller.ViewModel().isDirty);
+            SECTION("the next tick retires recovery even with autosave disabled") {
+                controller.UpdateAutosave(1.0F, 0);
+            }
+            SECTION("the shutdown flush retires recovery without another tick") {
+                controller.FlushAutosave();
+            }
+            REQUIRE_FALSE(InspectProjectSceneRecovery(root, scenePath).Value());
+
+            controller.ProcessCommand(SceneCommand(EditorWorkspaceViewCommand::RedoScene));
+            controller.UpdateAutosave(600.0F, 10);
+            const auto recovery = InspectProjectSceneRecovery(root, scenePath);
+            REQUIRE(recovery.HasValue());
+            REQUIRE(recovery.Value());
+            REQUIRE(recovery.Value()->objects.size() == 1);
+            CHECK(recovery.Value()->objects.front().name == rename.front().name);
+            CHECK_FALSE(recovery.Value()->approval);
+        }
         SECTION("disabled autosave leaves the approved edit in memory") {
             controller.UpdateAutosave(1.0F, 0);
             CHECK(controller.ViewModel().isDirty);

@@ -1272,6 +1272,7 @@ namespace Horo::Editor {
         float m_gameplaySourceWatchElapsedSeconds{0.0F};
         bool m_sceneFileWatchErrorPresented{false};
         DocumentStateId m_lastAutosavedState{};
+        std::optional<SceneFileFingerprint> m_sceneAutosaveFingerprint; /**< Checkpoint written by this workspace. */
         std::optional<SceneApprovalRecoveryReceipt> m_requestedSceneRecovery; /**< Exact approval awaiting the next enabled autosave tick. */
         bool m_autosaveSuppressedForDiscard{false};
         DocumentRevision m_queuedRuntimeRevision{};
@@ -1600,6 +1601,9 @@ namespace Horo::Editor {
         void DiscardSceneRecovery();
         /** @brief Attempts one recovery write when the active document has unsaved content. */
         void WriteAutosaveRecovery();
+
+        /** @brief Retires this session's checkpoint after returning to the saved Scene. */
+        void RetireCleanSceneAutosave();
         void QueueRuntimeScene(SceneDocumentSnapshot snapshot);
         [[nodiscard]] Result<Runtime::RuntimeSceneDefinition> BuildRuntimeSceneProjection(const SceneDocumentSnapshot &snapshot);
         void StartPlaySession();

@@ -158,13 +158,13 @@ namespace Horo::Editor {
      * @param snapshot Immutable dirty scene. @param savedRevision Last saved canonical revision.
      * @param savedState Last saved canonical state. @param mutations Shared project mutation coordinator.
      * @param files Durable filesystem authority. @param approval Redacted receipt or no approval evidence.
-     * @return Success once the recovery file is durable, or a typed validation or publication failure.
+     * @return Fingerprint of the durable recovery file, or a typed validation or publication failure.
      */
-    [[nodiscard]] Result<void> WriteProjectSceneRecovery(const std::filesystem::path &absoluteProjectRoot,
-                                                         const std::filesystem::path &absoluteScenePath,
-                                                         const SceneDocumentSnapshot &snapshot, DocumentRevision savedRevision,
-                                                         DocumentStateId savedState, const ProjectMutationCoordinator &mutations,
-                                                         DurableFileSystem &files, const std::optional<SceneApprovalRecoveryReceipt> &approval);
+    [[nodiscard]] Result<SceneFileFingerprint> WriteProjectSceneRecovery(
+        const std::filesystem::path &absoluteProjectRoot, const std::filesystem::path &absoluteScenePath,
+        const SceneDocumentSnapshot &snapshot, DocumentRevision savedRevision, DocumentStateId savedState,
+        const ProjectMutationCoordinator &mutations, DurableFileSystem &files,
+        const std::optional<SceneApprovalRecoveryReceipt> &approval);
 
     /**
      * @brief Inspects and validates a recovery record without restoring or modifying canonical state.
@@ -180,8 +180,10 @@ namespace Horo::Editor {
      * @param absoluteProjectRoot Absolute project root that owns recovery storage.
      * @param mutations Shared project mutation coordinator.
      * @param files Durable filesystem implementation.
-     * @return Success when absent or durably removed.
+     * @param expected When supplied, only remove the exact previously written checkpoint.
+     * @return Success when absent, superseded, or durably removed.
      */
     [[nodiscard]] Result<void> DiscardProjectSceneRecovery(const std::filesystem::path &absoluteProjectRoot,
-                                                           const ProjectMutationCoordinator &mutations, DurableFileSystem &files);
+                                                           const ProjectMutationCoordinator &mutations, DurableFileSystem &files,
+                                                           const SceneFileFingerprint *expected = nullptr);
 }  // namespace Horo::Editor
