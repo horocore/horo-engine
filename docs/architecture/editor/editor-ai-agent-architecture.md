@@ -1258,8 +1258,11 @@ the panel reports a read or publication error.
 Each record has a project-local sequence, assigned under the writer lease.
 The editor advances only the outcome of that exact record. If a previous
 outcome is still being written, the workspace can prepare the next application
-and publishes it only after consuming the prior write result. An application is
-saved when every changed revision has a durable in-place source save receipt.
+and publishes it only after consuming the prior write result. During orderly
+workspace shutdown, the editor can retry a failed outcome write for an
+acknowledged sequence. The retry updates the original record under the same
+publication leases. An application is saved when every changed revision has a
+durable in-place source save receipt.
 Post-apply validation captures a live saved review from the source owner.
 Later edits, closed buffers, and history restored on reopen cannot supply that
 receipt. The disk check compares the saved bytes and verifies that deleted or

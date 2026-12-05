@@ -1021,7 +1021,8 @@ namespace Horo::Editor {
         }
         if (auditWrite_)
             return false;
-        if (auditSequence_ && Disposition() != scheduledDisposition_)
+        // The acknowledged sequence makes an outcome retry safe even if the previous write became visible.
+        if (auditSequence_ && (auditHistoryError_ || Disposition() != scheduledDisposition_))
             RecordAppliedAudit(jobs, root, mutations, files);
         if (auditWrite_) {
             static_cast<void>(auditWrite_->job.Wait(join));

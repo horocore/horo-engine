@@ -180,6 +180,58 @@ namespace {
         CHECK(durableSecond.Value()->disposition == SourceReviewDisposition::Applied);
     }
 
+    TEST_CASE("Orderly source review shutdown retries an unconfirmed outcome under the existing audit sequence",
+              "[editor][source][review][history]") {
+        SourceReviewTestWorkspace workspace;
+        ProjectMutationCoordinator mutations{workspace.files};
+        const auto &root = workspace.project.directory;
+        auto &reviews = workspace.reviews;
+        const auto drain = [&] {
+            return reviews.DrainAuditHistory(&workspace.jobs, root, &mutations, &workspace.files);
+        };
+        REQUIRE(workspace.Process(workspace.Queue("existing-audit", "approved text")));
+        workspace.Drain();
+        REQUIRE(reviews.Status().feedback == SourceTransactionFeedback::Applied);
+        reviews.RecordAppliedAudit(&workspace.jobs, root, &mutations, &workspace.files);
+        REQUIRE(drain());
+        const auto initial = ReadSourceReviewHistory(root);
+        REQUIRE(initial.HasValue());
+        REQUIRE(initial.Value());
+        REQUIRE(initial.Value()->disposition == SourceReviewDisposition::Applied);
+        REQUIRE(workspace.documents.SaveAll(workspace.files).HasValue());
+
+        auto expected = SourceReviewDisposition::Saved;
+        SECTION("persist a durable save that raced with another project writer") {}
+        SECTION("persist a grouped undo that raced with another project writer") {
+            SourceReviewCommand undo;
+            REQUIRE(reviews.QueueUndo(workspace.lifetime.Token(), undo));
+            REQUIRE(workspace.Process(undo));
+            REQUIRE(reviews.Status().feedback == SourceTransactionFeedback::Undone);
+            expected = SourceReviewDisposition::Reverted;
+        }
+        {
+            const auto competingWriter = mutations.TryAcquire({root, ProjectMutationOwner::Asset, "source-review-test"});
+            REQUIRE(competingWriter.HasValue());
+            CHECK_FALSE(drain());
+            CHECK(reviews.Status().auditHistoryError);
+            const auto blocked = ReadSourceReviewHistory(root);
+            REQUIRE(blocked.HasValue());
+            REQUIRE(blocked.Value());
+            CHECK(blocked.Value()->disposition == SourceReviewDisposition::Applied);
+        }
+        REQUIRE(drain());
+        CHECK_FALSE(reviews.Status().auditHistoryError);
+        const auto recovered = ReadSourceReviewHistory(root);
+        REQUIRE(recovered.HasValue());
+        REQUIRE(recovered.Value());
+        CHECK(recovered.Value()->historySequence == initial.Value()->historySequence);
+        CHECK(recovered.Value()->proposal.digest == initial.Value()->proposal.digest);
+        CHECK(recovered.Value()->disposition == expected);
+        std::ifstream source(root / "a.cpp", std::ios::binary);
+        const std::string bytes{std::istreambuf_iterator<char>{source}, {}};
+        CHECK(bytes == "approved text");
+    }
+
     TEST_CASE("Source review history retains bounded records and preserves corrupt evidence", "[editor][source][review][history]") {
         SourceReviewTestWorkspace workspace;
         ProjectMutationCoordinator mutations{workspace.files};
