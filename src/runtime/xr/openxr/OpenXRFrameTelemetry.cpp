@@ -27,11 +27,13 @@ namespace Horo::XR::OpenXRInternal {
 
     /** @copydoc RegisterNativeFrameMetricHandles */
     NativeFrameMetricHandles RegisterNativeFrameMetricHandles() {
-        constexpr std::array names{"wait_completed", "wait_failed",         "begin_completed", "begin_discarded",
-                                   "begin_failed",   "projection_accepted", "empty_accepted",  "end_failed"};
+        constexpr std::array names{"wait_completed",      "wait_failed",        "begin_completed",    "begin_discarded",
+                                   "begin_failed",        "projection_accepted", "empty_accepted",     "end_failed",
+                                   "wait_loss_pending",   "begin_loss_pending", "end_loss_pending"};
         static_assert(names.size() == static_cast<std::size_t>(NativeFrameMetricOutcome::Count));
-        constexpr std::array swapchainNames{"acquire_completed", "acquire_failed",    "wait_ready",    "wait_timeout",
-                                            "wait_failed",       "release_completed", "release_failed"};
+        constexpr std::array swapchainNames{"acquire_completed", "acquire_failed",       "wait_ready",        "wait_timeout",
+                                            "wait_failed",       "release_completed",   "release_failed",   "acquire_loss_pending",
+                                            "wait_loss_pending", "release_loss_pending"};
         static_assert(swapchainNames.size() == static_cast<std::size_t>(NativeSwapchainMetricOutcome::Count));
         constexpr std::array planDecisions{"not_requested", "required", "optional_enabled", "optional_disabled", "baseline_projection"};
         static_assert(planDecisions.size() == static_cast<std::size_t>(XRFeatureDecisionState::BaselineProjection) + 1);

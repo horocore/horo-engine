@@ -40,18 +40,21 @@ namespace Horo::Agent {
         class TurnStop final {
         public:
             TurnStop(const Clock::time_point deadline, const std::stop_token parent, const AgentTurnFreshness *const providerAuthority)
-                : deadline_(deadline), parent_(parent), cancel_(parent,
+                : deadline_(deadline), parent_(parent), providerAuthority_(providerAuthority), cancel_(parent,
                                                                 [this] {
                                                                     stop_.request_stop();
                                                                 }),
-                  timer_([this, providerAuthority](const std::stop_token shutdown) {
-                      Observe(shutdown, providerAuthority);
+                  timer_([this](const std::stop_token shutdown) {
+                      Observe(shutdown);
                   }) {}
 
             [[nodiscard]] std::optional<AgentTurnStatus> Status() const noexcept {
                 if (parent_.stop_requested())
                     return Cancelled;
-                if (authorityRevoked_.load(std::memory_order_acquire))
+                const bool authorized = AuthorityCurrent();
+                if (parent_.stop_requested())
+                    return Cancelled;
+                if (!authorized)
                     return ContextDenied;
                 return Clock::now() >= deadline_ ? std::optional{TimedOut} : std::nullopt;
             }
@@ -65,17 +68,26 @@ namespace Horo::Agent {
             }
 
         private:
+            /** @brief Keeps withdrawal sticky across the owner lane and the deadline thread. */
+            [[nodiscard]] bool AuthorityCurrent() const noexcept {
+                if (!providerAuthority_)
+                    return true;
+                if (authorityRevoked_.load(std::memory_order_acquire))
+                    return false;
+                if (!HasProviderAuthority(*providerAuthority_))
+                    authorityRevoked_.store(true, std::memory_order_release);
+                return !authorityRevoked_.load(std::memory_order_acquire);
+            }
+
             /** @brief Converts passive authority withdrawal into the provider's cooperative stop signal. */
-            void Observe(const std::stop_token shutdown, const AgentTurnFreshness *const providerAuthority) {
+            void Observe(const std::stop_token shutdown) {
                 constexpr auto AuthorityCheckInterval = 10ms;
                 std::unique_lock lock{mutex_};
                 auto now = Clock::now();
                 while (!shutdown.stop_requested() && now < deadline_) {
-                    if (providerAuthority && !HasProviderAuthority(*providerAuthority)) {
-                        authorityRevoked_.store(true, std::memory_order_release);
+                    if (!AuthorityCurrent())
                         break;
-                    }
-                    const auto next = providerAuthority ? std::min(deadline_, now + AuthorityCheckInterval) : deadline_;
+                    const auto next = providerAuthority_ ? std::min(deadline_, now + AuthorityCheckInterval) : deadline_;
                     wake_.wait_until(lock, shutdown, next, [] { return false; });
                     now = Clock::now();
                 }
@@ -86,10 +98,11 @@ namespace Horo::Agent {
 
             Clock::time_point deadline_;
             std::stop_token parent_;
+            const AgentTurnFreshness *providerAuthority_;
             std::stop_source stop_;
             std::mutex mutex_;
             std::condition_variable_any wake_;
-            std::atomic_bool authorityRevoked_{}; /**< Written by the joined deadline thread and observed by the worker. */
+            mutable std::atomic_bool authorityRevoked_{}; /**< Either lane can withdraw authority for the remainder of the turn. */
             std::stop_callback<std::function<void()>> cancel_;
             std::jthread timer_;
         };
@@ -103,11 +116,7 @@ namespace Horo::Agent {
             [[nodiscard]] bool Check() noexcept {
                 if (!CheckFreshness() || !context_)
                     return valid_;
-                try {
-                    valid_ = context_->preview.IsCurrent(context_->policy, context_->project, context_->isCurrent);
-                } catch (...) {
-                    valid_ = false;
-                }
+                valid_ = context_->preview.IsCurrent(context_->policy, context_->project, context_->isCurrent);
                 return CheckFreshness();
             }
 
@@ -128,6 +137,14 @@ namespace Horo::Agent {
             bool valid_{true};
         };
 
+        /** @brief Rechecks stop after the context callback before publishing or dispatching. */
+        AgentTurnStatus CheckTurnAdmission(const TurnStop &stop, TurnContextGate &context) noexcept {
+            if (const auto status = stop.Status())
+                return *status;
+            const bool current = context.Check();
+            return stop.Status().value_or(current ? Completed : ContextDenied);
+        }
+
         /** @brief A stale admitted context carries no response or provider error payload. */
         AgentTurnResult StaleContextResult() {
             return {.status = ContextDenied, .contextError = Security::AgentPolicyReason::StaleAuthority};
@@ -138,7 +155,9 @@ namespace Horo::Agent {
             if (status == ContextDenied)
                 return StaleContextResult();
             if (status == ProviderFailed && providerError)
-                return {.status = status, .providerError = providerError->code, .retryAfter = providerError->retryAfter};
+                return {.status = status,
+                        .providerError = providerError->code,
+                        .retryAfter = BoundedModelRetryAfter(providerError->code, providerError->retryAfter)};
             return {status, {}};
         }
 
@@ -193,12 +212,8 @@ namespace Horo::Agent {
             try {
                 tools.reserve(message.toolIntents.size());
                 const auto status = PrepareTools(request, message, [&](const ModelToolIntent &intent) {
-                    if (const auto stopped = stop.Status())
-                        return *stopped;
-                    if (!context.Check())
-                        return ContextDenied;
-                    if (const auto stopped = stop.Status())
-                        return *stopped;
+                    if (const auto admission = CheckTurnAdmission(stop, context); admission != Completed)
+                        return admission;
                     auto inspected = plan(intent);
                     if (inspected.status != Completed)
                         return inspected.status;
@@ -207,9 +222,8 @@ namespace Horo::Agent {
                     tools.push_back(std::move(*inspected.tool));
                     return Completed;
                 });
-                if (const auto stopped = stop.Status())
-                    return *stopped;
-                return context.Check() ? status : ContextDenied;
+                const auto admission = CheckTurnAdmission(stop, context);
+                return admission == Completed ? status : admission;
             } catch (const std::bad_alloc &) {
                 throw;
             } catch (...) {
@@ -222,10 +236,10 @@ namespace Horo::Agent {
                                     Detail::AgentTurnStream &stream, const AgentTurnTextObserver &observeText, TurnContextGate &context) {
             try {
                 return provider.Stream(request, [&](const ModelEvent &event) {
-                    if (stop.Token().stop_requested() || !context.CheckFreshness() || !stream.Accept(event))
+                    if (stop.Status() || !context.CheckFreshness() || !stream.Accept(event))
                         return false;
                     if (observeText && event.kind == ModelEventKind::TextDelta) {
-                        if (!context.Check() || stop.Status())
+                        if (CheckTurnAdmission(stop, context) != Completed)
                             return false;
                         observeText(event.text);
                     }
@@ -241,10 +255,8 @@ namespace Horo::Agent {
         /** @brief Classifies one exact provider response before charging it to the turn or executing any tools. */
         AgentTurnStatus CompleteModelRound(const ModelOutcome &outcome, const Detail::AgentTurnStream &stream, const TurnStop &stop,
                                            TurnContextGate &context) {
-            if (const auto stopped = stop.Status())
-                return *stopped;
-            if (!context.Check())
-                return ContextDenied;
+            if (const auto admission = CheckTurnAdmission(stop, context); admission != Completed)
+                return admission;
             if (const auto rejected = stream.Rejection())
                 return *rejected == Detail::TurnStreamFailure::Capacity ? BudgetExceeded : InvalidModelResponse;
             if (!outcome.Succeeded())
@@ -278,17 +290,9 @@ namespace Horo::Agent {
                                      std::string &result) {
             const auto ordinal = ++progress.submitted;
             ReportToolActivity(progress.observeTool, {ordinal, {}});
-            if (const auto stopped = progress.stop.Status()) {
-                ReportToolActivity(progress.observeTool, {ordinal, *stopped});
-                return *stopped;
-            }
-            if (!progress.context.Check()) {
-                ReportToolActivity(progress.observeTool, {ordinal, ContextDenied});
-                return ContextDenied;
-            }
-            if (const auto stopped = progress.stop.Status()) {
-                ReportToolActivity(progress.observeTool, {ordinal, *stopped});
-                return *stopped;
+            if (const auto admission = CheckTurnAdmission(progress.stop, progress.context); admission != Completed) {
+                ReportToolActivity(progress.observeTool, {ordinal, admission});
+                return admission;
             }
             AgentTurnStatus state{ToolFailed};
             try {
@@ -299,7 +303,8 @@ namespace Horo::Agent {
             } catch (...) {
                 // Report the same terminal failure as ordinary tool settlement.
             }
-            state = progress.stop.Status().value_or(state);
+            if (const auto admission = CheckTurnAdmission(progress.stop, progress.context); admission != Completed)
+                state = admission;
             ReportToolActivity(progress.observeTool, {ordinal, state});
             return state;
         }
@@ -314,6 +319,11 @@ namespace Horo::Agent {
                     return *stopped;
                 if (admission != Completed)
                     return admission;
+                // Every result message repeats its intent ID. Reserve all of those bytes before running a sibling.
+                if (!std::ranges::all_of(message.toolIntents, [&](const ModelToolIntent &intent) {
+                    return Charge(progress.remaining.bytes, intent.callId);
+                }))
+                    return BudgetExceeded;
                 std::vector<ModelMessage> results;
                 results.reserve(message.toolIntents.size());
                 for (const auto &intent : message.toolIntents) {
@@ -325,7 +335,7 @@ namespace Horo::Agent {
                         return *stopped;
                     if (state != Completed)
                         return state;
-                    if (!Charge(progress.remaining.bytes, intent.callId) || !Charge(progress.remaining.bytes, result))
+                    if (!Charge(progress.remaining.bytes, result))
                         return BudgetExceeded;
                     results.push_back({.role = ModelRole::Tool, .text = std::move(result), .toolCallId = intent.callId});
                 }
@@ -340,7 +350,23 @@ namespace Horo::Agent {
             }
         }
 
+        /** @brief Reserves the next provider request and eventual retained assistant reply before running any siblings. */
+        bool FitsToolRound(const ModelRequest &request, const ModelMessage &message, const std::size_t ephemeralContextCount) noexcept {
+            const auto nextRequest = request.messages.size() + 1 + message.toolIntents.size();
+            return nextRequest <= ModelRequest::MaximumMessages &&
+                   nextRequest - ephemeralContextCount < ModelRequest::MaximumMessages;
+        }
+
     }  // namespace
+
+    /** @copydoc BoundedModelRetryAfter */
+    std::optional<std::chrono::seconds> BoundedModelRetryAfter(const ModelErrorCode code,
+                                                               const std::optional<std::chrono::seconds> delay) noexcept {
+        if (code != ModelErrorCode::RateLimited || !delay || *delay <= std::chrono::seconds::zero())
+            return std::nullopt;
+        constexpr std::chrono::seconds maximumDelay = std::chrono::minutes{5};
+        return std::min(*delay, maximumDelay);
+    }
 
     /** @copydoc AgentTurnRuntime::AgentTurnRuntime(AgentTurnFreshness) */
     AgentTurnRuntime::AgentTurnRuntime(AgentTurnFreshness isCurrent) : isCurrent_(std::move(isCurrent)) {}
@@ -417,17 +443,36 @@ namespace Horo::Agent {
             const auto turnDeadline = std::min(projectDeadline, Clock::now() + limits.timeout);
             if (Clock::now() >= turnDeadline)
                 return {TimedOut, {}};
+            if (request.messages.size() >= ModelRequest::MaximumMessages)
+                return {BudgetExceeded, {}};
+            auto remaining = Detail::TurnStreamBudget{limits.maximumEvents, limits.maximumHistoryBytes, limits.maximumToolCalls};
+            if (!ChargeRequest(remaining.bytes, request))
+                return {BudgetExceeded, {}};
             TurnContextGate contextGate{context, isCurrent_};
+            const auto providerCurrent = [&] {
+                return !providerAuthority || HasProviderAuthority(*providerAuthority);
+            };
             const auto contextOffset = request.messages.size() - 1;
             const auto contextCount = context ? context->preview.Items().size() : 0;
+            if (contextCount > ModelRequest::MaximumMessages - request.messages.size())
+                return {BudgetExceeded, {}};
             if (context) {
-                if (!contextGate.CheckFreshness())
+                const bool current = contextGate.CheckFreshness() && providerCurrent();
+                if (cancellation.stop_requested())
+                    return {Cancelled, {}};
+                if (Clock::now() >= turnDeadline)
+                    return {TimedOut, {}};
+                if (!current)
                     return StaleContextResult();
+                if (!std::ranges::all_of(context->preview.Items(), [&](const AgentContextPreviewItem &item) {
+                    return Charge(remaining.bytes, item.candidate.text);
+                }))
+                    return {BudgetExceeded, {}};
                 const auto withinBudget = [&] {
                     return !cancellation.stop_requested() && Clock::now() < turnDeadline;
                 };
                 const auto currentWithinBudget = [&](const AgentContextProvenance &provenance) {
-                    return withinBudget() && context->isCurrent && context->isCurrent(provenance) && withinBudget();
+                    return withinBudget() && context->isCurrent && context->isCurrent(provenance) && providerCurrent() && withinBudget();
                 };
                 const auto allowed = context->preview.InsertBeforeDispatch(context->policy, context->project, currentWithinBudget,
                                                                            context->provider, turnId, request);
@@ -438,21 +483,15 @@ namespace Horo::Agent {
                 if (!allowed.Allowed())
                     return {.status = ContextDenied, .contextError = allowed.reason};
             }
-            auto remaining = Detail::TurnStreamBudget{limits.maximumEvents, limits.maximumHistoryBytes, limits.maximumToolCalls};
-            if (!ChargeRequest(remaining.bytes, request))
-                return {BudgetExceeded, {}};
-
-            if (providerAuthority && !HasProviderAuthority(*providerAuthority))
+            if (!providerCurrent())
                 return StaleContextResult();
             TurnStop stop{turnDeadline, cancellation, providerAuthority};
             std::uint32_t tokens = limits.maximumOutputTokens;
             const auto outputPerRound = request.maximumOutputTokens;
             TurnProgress progress{remaining, stop, contextGate, turnId, observeTool};
             for (std::size_t round = 0; round < limits.maximumRounds && tokens > 0; ++round) {
-                if (const auto stopped = stop.Status())
-                    return {*stopped, {}};
-                if (!contextGate.Check())
-                    return StaleContextResult();
+                if (const auto admission = CheckTurnAdmission(stop, contextGate); admission != Completed)
+                    return FailedRound(admission);
                 request.maximumOutputTokens = std::min(outputPerRound, tokens);
                 if (!AdmitModelRequest(request, known).Succeeded())
                     return {BudgetExceeded, {}};
@@ -482,7 +521,7 @@ namespace Horo::Agent {
                 }
                 if (plan || message.toolIntents.empty()) {
                     if (const auto stopped = stop.Status())
-                        return {*stopped, {}};
+                        return FailedRound(*stopped);
                     if (context) {
                         const auto firstContext = request.messages.begin() + contextOffset;
                         request.messages.erase(firstContext, firstContext + contextCount);
@@ -492,7 +531,8 @@ namespace Horo::Agent {
                 }
                 if (!tools)
                     return {ToolDenied, {}};
-                if (round + 1 == limits.maximumRounds || tokens == 0)
+                if (round + 1 == limits.maximumRounds || tokens == 0 || progress.remaining.events == 0 ||
+                    !FitsToolRound(request, message, contextCount))
                     return {BudgetExceeded, {}};
                 if (const auto status = AppendToolRound(*tools, request, std::move(message), progress); status != Completed)
                     return FailedRound(status);

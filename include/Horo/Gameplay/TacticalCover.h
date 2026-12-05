@@ -63,7 +63,8 @@ namespace Horo::Gameplay {
 
     /** @brief Owner-lane, generation-fenced provider for one Scene's cover point inventory.
      * @details Operations require the construction thread at Scene/decision safe points. A retained selection or
-     * receipt is an immutable value. The provider does not retain any Scene view or backend object.
+     * receipt is an immutable value. The provider retains the Scene's weak incarnation identity and uses a fresh
+     * view supplied by the caller for entity access.
      */
     class TacticalCoverRegistry final {
     public:
@@ -73,7 +74,7 @@ namespace Horo::Gameplay {
         TacticalCoverRegistry &operator=(const TacticalCoverRegistry &) = delete;
 
         /** @brief Publishes the complete resident inventory in stable ID order.
-         * @param scene Fresh Scene view. @param revision Increasing cover publication revision.
+         * @param scene Fresh view of the first published Scene incarnation. @param revision Increasing cover publication revision.
          * @param points Complete bounded descriptors; all anchors must be live.
          * @return Success or typed failure preserving the prior inventory. Unchanged points retain reservations.
          */
@@ -123,7 +124,7 @@ namespace Horo::Gameplay {
         [[nodiscard]] bool OnOwnerLane() const noexcept;
         const std::thread::id owner_{std::this_thread::get_id()};
         const TacticalCoverProviderGeneration provider_;
-        Runtime::SceneRuntimeId scene_;
+        Runtime::RuntimeSceneView scene_;
         std::uint64_t revision_{};
         std::uint64_t nextReservation_{};
         std::vector<Entry> points_;

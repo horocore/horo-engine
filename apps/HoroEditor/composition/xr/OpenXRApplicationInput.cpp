@@ -327,7 +327,7 @@ namespace Horo::Application::Internal {
                     continue;
                 sources[sourceCount++] = {HandRole(hand), XRTrackedPoseKind::Palm, true, Describe(*palm)};
             }
-        if (auto observed = publication.ObserveSources(std::span{sources}.first(sourceCount)); observed.HasError())
+        if (auto observed = publication.ObserveSources(time, std::span{sources}.first(sourceCount)); observed.HasError())
             return observed;
         bool controllerLost = false;
         for (const auto &device : publication.Devices()) {

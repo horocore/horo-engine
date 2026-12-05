@@ -556,7 +556,9 @@ pixel centers use `((x + 0.5) / width, (y + 0.5) / height)`. Adapters convert to
 provider conventions privately. Reconstruction runs before target output
 transform and display-referred UI. Resolution control is separate product/frontend
 policy and changes extent only through a new frame-boundary plan/history
-generation.
+generation. Suspending a viewport invalidates pending scale changes and
+delayed GPU timings. Resuming at the same output size keeps the committed
+scale and starts a fresh timing generation.
 
 Reconstruction consumes render-extent depth, motion and masks. Baseline frame
 generation consumes target-extent guides. A frontend-owned `GuideResolvePass`
@@ -570,7 +572,10 @@ Temporal histories are scoped to view/provider/mode/extent/input/color/device
 generations and advance only after a successful **real** frame. Camera cuts,
 missing predecessors, incompatible scale/projection/color/exposure/motion/origin
 or device/provider changes reset, rescale or migrate only through a declared
-provider contract. Effect denoisers are the ADR-039/040 `DenoisingProvider`: they own
+provider contract. Native temporal reconstruction admits replacement history
+only when each target-sized color and depth image has the required format and
+usage, and its view names that exact texture generation. A failed replacement
+preserves the previous history. Effect denoisers are the ADR-039/040 `DenoisingProvider`: they own
 effect-specific signal/guide/history schemas and never become global
 reconstruction history.
 

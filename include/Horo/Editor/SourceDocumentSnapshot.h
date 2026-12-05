@@ -70,6 +70,10 @@ namespace Horo::Editor {
          * @details The owner marks the receipt once. Detached snapshots retain it after later edits or close.
          */
         [[nodiscard]] bool WasSavedInPlace() const noexcept;
+        /** @brief Checks whether the immediate durable in-place save of this publication is still current.
+         * @return False for an unsaved publication, a later edit or save, or a retired owner.
+         */
+        [[nodiscard]] bool IsCurrentInPlaceSave() const noexcept;
         /** @brief Returns the monotonic committed observation/edit revision. @return Zero when inert. */
         [[nodiscard]] std::uint64_t Revision() const noexcept;
         /** @brief Returns the revision of the last explicitly loaded or durably saved disk base. @return Zero when inert. */

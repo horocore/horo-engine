@@ -237,7 +237,7 @@ namespace Horo::XR::OpenXRInternal {
         /**
          * @brief Queries both active controller profiles as Horo IDs; unrecognized native paths map to unknown identity.
          * @param session Exact retained session generation.
-         * @return Bounded per-role evidence or typed stale/native failure. Host resolves and neutralizes changes before Sync/sample.
+         * @return Bounded per-role evidence or typed stale, busy or native failure. The host resolves changes before Sync/sample.
          */
         [[nodiscard]] Result<std::array<XRActiveInteractionProfile, 2>> Profiles(const XRSessionId &session) const;
         /** @brief Observes actual profiles on the same unpublished session after its sole action-set attachment.
@@ -574,6 +574,8 @@ namespace Horo::XR::OpenXRInternal {
             XRCoordinateSpace gazeIdentity;
             mutable std::uint64_t gazeSequence{};
             std::uint64_t gazeObservationRevision{};
+            mutable XRRuntimeTime gazeLastSample; /**< Latest accepted sample time for the current gaze grant. */
+            mutable XRRuntimeTime gazeLastLoss; /**< Cutoff after which a fresh gaze sample is required. */
 
             /** @brief Checks the exact current native spaces and origin for a reference calibration. */
             [[nodiscard]] Result<void> ValidateCalibrationBinding(const XRCoordinateSpace &reference,
@@ -659,8 +661,10 @@ namespace Horo::XR::OpenXRInternal {
         [[nodiscard]] Result<void> CreateHapticActions(std::span<const NativeHapticActionPath> paths);
         /** @brief Appends explicitly catalogued outputs to the existing native suggestion call for this profile. */
         [[nodiscard]] Result<std::uint32_t> SuggestHaptics(const Profile &profile, std::span<XrActionSuggestedBinding> output) const;
-        /** @brief Checks that the current registered profile and actual bound output source match the admitted baseline. */
-        [[nodiscard]] Result<void> ValidateHapticSource(std::size_t hand) const;
+        /** @brief Requires the admitted profile and exactly one bound output on the dedicated hand action. */
+        [[nodiscard]] Result<void> ValidateHapticSource(std::size_t hand);
+        /** @brief Withdraws new vibration admission for the session and requests retirement of retained outputs on native loss. */
+        void ObserveHapticSessionLoss(XrResult result) noexcept;
         /** @brief Stops one original action; expected focus/loss results retain native debt for the caller's lifecycle. */
         [[nodiscard]] Result<XrResult> StopNativeHaptic(std::size_t hand);
         /** @brief Stops retained outputs before destroying their native actions. Failed destruction remains retryable. */
@@ -720,5 +724,6 @@ namespace Horo::XR::OpenXRInternal {
         std::optional<Preparation> preparation_; /**< Attempt-only admission; contains no canonical session or frame authority. */
         Tracking tracking_;
         std::array<HapticAction, 2> haptics_;
+        bool hapticSessionLost_{}; /**< Native loss closes output admission until the bound session retires. */
     };
 }  // namespace Horo::XR::OpenXRInternal

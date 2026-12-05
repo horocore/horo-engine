@@ -366,12 +366,14 @@ namespace Horo::AI {
     Result<bool> DecisionQueryTask::PrepareOutput(const std::uint64_t tick, const Runtime::RuntimeSceneView &scene) {
         if (providerCall_ || !ready_ || tick <= resolvedTick_)
             return Result<bool>::Success(false);
-        if (tick != resolvedTick_ + 1 || operation_.IsCancellationRequested() || !InputsCurrent() || !scene.IsCurrent() ||
-            scene.RuntimeId() != query_->Published()->scene) {
-            Discard();
-            return Failure<bool>(AIErrors::EnvironmentQueryContextStale);
+        if (tick == resolvedTick_ + 1 && !operation_.IsCancellationRequested() && InputsCurrent()) {
+            const auto *published = query_ ? query_->Published() : nullptr;
+            const auto sourceContext = published ? published->sourceContext.lock() : nullptr;
+            if (sourceContext && sourceContext->MatchesScene(scene))
+                return Result<bool>::Success(true);
         }
-        return Result<bool>::Success(true);
+        Discard();
+        return Failure<bool>(AIErrors::EnvironmentQueryContextStale);
     }
 
     Result<bool> DecisionQueryTask::CommitPreparedOutput(const Runtime::RuntimeSceneView &scene, BlackboardInstance &blackboard,

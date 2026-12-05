@@ -349,7 +349,7 @@ namespace Horo::AI {
 
     /** @copydoc AiSceneRuntime::DiscardDecisionReplayAtSafePoint */
     void AiSceneRuntime::DiscardDecisionReplayAtSafePoint(const AgentHandle agent, const std::uint64_t tick) const noexcept {
-        if (!active_ || std::this_thread::get_id() != active_->owner || active_->closed)
+        if (IsShutdown() || !active_ || active_->closed)
             return;
         auto &pending = active_->decisionReplay;
         if (pending && pending->agent == agent && pending->tick == tick)

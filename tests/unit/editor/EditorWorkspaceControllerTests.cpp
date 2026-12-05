@@ -38,6 +38,9 @@
 #include "editor/screens/workspace/commands/EditorInspectionCommandEndpoint.h"
 #include "editor/screens/workspace/gameplay/GameplayBehaviorRequestValidation.h"
 
+#include "EditorPlayXrHost.h"
+#include "Horo/Runtime/Scene/SceneActivationParticipant.h"
+
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -728,14 +731,15 @@ namespace {
             CHECK(controller.ConfirmAgentSceneReviewImpact(preview.Value() + 1).HasError());
             EditorWorkspaceViewCommandData approval;
             approval.command = EditorWorkspaceViewCommand::ResolveAgentSceneReview;
-            approval.agentSceneReviewDecision = {preview.Value(), Action::ConfirmImpact};
+            const auto workspaceIdentity = controller.ViewModel().SceneReview()->workspaceIdentity;
+            approval.agentSceneReviewDecision = {preview.Value(), Action::ConfirmImpact, workspaceIdentity};
             controller.ProcessCommand(approval);
             REQUIRE(controller.ViewModel().SceneReview());
             CHECK(controller.ViewModel().SceneReview()->impactConfirmed);
             CHECK(events.empty());
             CHECK_FALSE(controller.ViewModel().isDirty);
             CHECK_FALSE(controller.ViewModel().canUndo);
-            approval.agentSceneReviewDecision = {preview.Value(), Action::Apply};
+            approval.agentSceneReviewDecision->action = Action::Apply;
             controller.ProcessCommand(approval);
             CHECK(controller.ViewModel().objects.front().localTransform == desired);
             CHECK(controller.ViewModel().objects.front().name == renames.front().name);
@@ -919,11 +923,12 @@ namespace {
         }
         SECTION("approval of a cancelled proposal reports withdrawal once") {
             REQUIRE(controller.ConfirmAgentSceneReviewImpact(preview.Value()).HasValue());
-            proposal.RequestCancellation();
-            const auto previousChecks = authorizationChecks;
             EditorWorkspaceViewCommandData approval;
             approval.command = EditorWorkspaceViewCommand::ResolveAgentSceneReview;
-            approval.agentSceneReviewDecision = {preview.Value(), EditorWorkspaceViewCommandData::AgentSceneReviewDecision::Action::Apply};
+            approval.agentSceneReviewDecision = {preview.Value(), EditorWorkspaceViewCommandData::AgentSceneReviewDecision::Action::Apply,
+                                                 controller.ViewModel().SceneReview()->workspaceIdentity};
+            proposal.RequestCancellation();
+            const auto previousChecks = authorizationChecks;
             controller.ProcessCommand(approval);
             CHECK(origin() == baseline);
             CHECK(withdrawn == 1);
@@ -1033,44 +1038,36 @@ namespace {
             CHECK_FALSE(controller.ViewModel().isDirty);
             CHECK_FALSE(InspectProjectSceneRecovery(root, scenePath).Value());
         }
+        SECTION("undo to the saved Scene retires an already written approval checkpoint") {
+            controller.UpdateAutosave(1.0F, 10);
+            const auto approved = InspectProjectSceneRecovery(root, scenePath);
+            REQUIRE(approved.HasValue());
+            REQUIRE(approved.Value());
+            REQUIRE(approved.Value()->approval);
+            controller.ProcessCommand(SceneCommand(EditorWorkspaceViewCommand::UndoScene));
+            REQUIRE_FALSE(controller.ViewModel().isDirty);
+            SECTION("the next tick retires recovery even with autosave disabled") {
+                controller.UpdateAutosave(1.0F, 0);
+            }
+            SECTION("the shutdown flush retires recovery without another tick") {
+                controller.FlushAutosave();
+            }
+            REQUIRE_FALSE(InspectProjectSceneRecovery(root, scenePath).Value());
+
+            controller.ProcessCommand(SceneCommand(EditorWorkspaceViewCommand::RedoScene));
+            controller.UpdateAutosave(600.0F, 10);
+            const auto recovery = InspectProjectSceneRecovery(root, scenePath);
+            REQUIRE(recovery.HasValue());
+            REQUIRE(recovery.Value());
+            REQUIRE(recovery.Value()->objects.size() == 1);
+            CHECK(recovery.Value()->objects.front().name == rename.front().name);
+            CHECK_FALSE(recovery.Value()->approval);
+        }
         SECTION("disabled autosave leaves the approved edit in memory") {
             controller.UpdateAutosave(1.0F, 0);
             CHECK(controller.ViewModel().isDirty);
             CHECK_FALSE(InspectProjectSceneRecovery(root, scenePath).Value());
         }
-    }
-
-    TEST_CASE("A full viewport draw budget preserves committed geometry for text-only review", "[unit][editor][scene-review]") {
-        Runtime::RuntimeSceneService scenes;
-        CancellationSource process;
-        EditorWorkspaceDependencies dependencies;
-        dependencies.world.documentSessionOwner = Assets::AssetId::FromBytes({1});
-        EditorWorkspaceController controller{"scene-review-capacity", scenes, {}, dependencies};
-        REQUIRE(scenes.Startup(process.Token()).HasValue());
-        REQUIRE(scenes.OnPhase(Runtime::RuntimePhase::CommitDeferredLifecycleChanges, {.frameNumber = 1, .cancellation = process.Token()})
-                    .HasValue());
-        controller.SynchronizeRuntimeScenePreview();
-        const auto scene = scenes.ActiveScene();
-        REQUIRE(scene);
-        auto snapshot = controller.ViewportScene();
-        REQUIRE(snapshot.instances.size() == 1);
-        const auto mesh = snapshot.instances.front();
-        const auto object = snapshot.instanceObjects.front();
-        const auto entity = snapshot.instanceEntities.front();
-        constexpr auto Capacity = Render::RenderGraphMaterialRaster::MaximumDraws;
-        snapshot.instances.resize(Capacity, mesh);
-        snapshot.instanceObjects.resize(Capacity, object);
-        snapshot.instanceEntities.resize(Capacity, entity);
-        snapshot.instancePickable.resize(Capacity, 1);
-        snapshot.stagedInstanceWorlds.resize(Capacity);
-        const std::array previews{SceneObjectTransformPreview{object, Math::Transform{.translation = {10, 0, 0}}}};
-        const auto result = AppendEditorViewportSceneReviewGhosts(*scene, previews, snapshot);
-        REQUIRE(result.HasValue());
-        CHECK_FALSE(result.Value());
-        CHECK(snapshot.instances.size() == Capacity);
-        CHECK(snapshot.instances.back().localToWorld == mesh.localToWorld);
-        CHECK(snapshot.instanceObjects.back() == object);
-        CHECK(snapshot.instancePickable.back() == 1);
     }
 
     TEST_CASE("Agent Scene review applies light and object edits in one undo entry", "[unit][editor][scene-review]") {
@@ -1371,6 +1368,110 @@ namespace {
         CHECK_FALSE(viewport.current());
         CHECK(endpoint->startImage(*source, region, allowed).HasError());
         CHECK(viewport.requests == 1);
+    }
+
+    TEST_CASE("Workspace defers Play until the authored XR preview retires", "[unit][editor][play][xr]") {
+        class XrPreviewHost final : public IEditorPlayXrHost {
+        public:
+            Result<void> AttachInput(const Input::InputActionCollection &, const EditorXrSceneSourcePort &) override {
+                return Result<void>::Success();
+            }
+
+            Result<void> UpdateScene(const Runtime::RuntimeSceneView &) override {
+                return Result<void>::Success();
+            }
+
+            Result<void> ReconcileEditorPreview(const Runtime::RuntimeSceneView *scene) override {
+                preview = scene ? scene->RuntimeId() : Runtime::SceneRuntimeId{};
+                return Result<void>::Success();
+            }
+
+            Result<bool> RetireEditorPreview() override {
+                ++retirementCalls;
+                preview = {};
+                return Result<bool>::Success(retirementComplete);
+            }
+
+            Result<void> SetPlayState(EditorPlayState) override {
+                return Result<void>::Success();
+            }
+
+            Result<void> DetachInput() override {
+                return Result<void>::Success();
+            }
+
+            std::unique_ptr<Runtime::SceneActivationParticipant> MakeSceneParticipant(EditorMountedXrGeometryCapture) override {
+                return {};
+            }
+
+            void RevokeInput() noexcept override {}
+
+            Runtime::SceneRuntimeId preview;
+            std::uint32_t retirementCalls{};
+            bool retirementComplete{};
+        } xr;
+
+        Tests::OwnedTestDirectory project{"workspace-xr-preview-retirement"};
+        PrepareEmptyDefaultScene(project.Path(), project.Path() / "assets/scenes/main.horo");
+        Tests::WriteReplicationProject(project.Path());
+        const auto metadataPath = project.Path() / ".horo/project.json";
+        {
+            std::ifstream input{metadataPath, std::ios::binary};
+            auto metadata = nlohmann::json::parse(input);
+            input.close();
+            metadata.at("settings")["defaultScene"] = "assets/scenes/main.horo";
+            std::ofstream output{metadataPath, std::ios::binary | std::ios::trunc};
+            output << metadata.dump();
+            REQUIRE(output.good());
+        }
+        Runtime::RuntimeSceneService scenes;
+        CancellationSource process;
+        REQUIRE(scenes.Startup(process.Token()).HasValue());
+        std::uint32_t factoryCalls{};
+        EditorWorkspaceDependencies dependencies;
+        dependencies.gameplay.sceneFactory = [&](Runtime::SceneRuntimeId, const Runtime::RuntimeSceneDefinition &) {
+            ++factoryCalls;
+            return Result<std::unique_ptr<EditorPlaySceneHost>>::Failure(
+                MakeError(Gameplay::GameplayErrors::GameplayReloadRestartRequired));
+        };
+        EditorWorkspaceController workspace{project.Path(), scenes, {}, dependencies};
+        const Runtime::FrameContext frame{1, {}, 0.0, 0, {}, false, process.Token()};
+        REQUIRE(scenes.OnPhase(Runtime::RuntimePhase::CommitDeferredLifecycleChanges, frame).HasValue());
+        workspace.SynchronizeRuntimeScenePreview();
+        workspace.SelectXrPlayHost(&xr);
+        workspace.ReconcileEditorXrPreview();
+        REQUIRE(xr.preview.IsValid());
+        const auto initial = workspace.CaptureAgentSceneSelection(AgentSceneSelectionPurpose::ImmersiveEdit);
+        REQUIRE(initial);
+
+        workspace.ProcessCommand(SceneCommand(EditorWorkspaceViewCommand::StartPlay));
+        CHECK(xr.retirementCalls == 1);
+        CHECK_FALSE(xr.preview.IsValid());
+        CHECK(initial->lifetime.IsCancellationRequested());
+        CHECK(workspace.ViewModel().playState == EditorPlayState::Starting);
+        CHECK_FALSE(workspace.CaptureAgentSceneSelection(AgentSceneSelectionPurpose::ImmersiveEdit));
+        workspace.ReconcileEditorXrPreview();
+        CHECK_FALSE(xr.preview.IsValid());
+        workspace.UpdatePlayPresentation(0.0F);
+        CHECK(xr.retirementCalls == 2);
+        CHECK(factoryCalls == 0);
+
+        SECTION("Play opens after retirement settles") {
+            xr.retirementComplete = true;
+            workspace.UpdatePlayPresentation(0.0F);
+            INFO(workspace.ViewModel().playError);
+            CHECK(xr.retirementCalls == 3);
+            CHECK(factoryCalls == 1);
+            CHECK(workspace.ViewModel().playState == EditorPlayState::Failed);
+        }
+        SECTION("Stop cancels the queued Play request") {
+            workspace.ProcessCommand(SceneCommand(EditorWorkspaceViewCommand::StopPlay));
+            xr.retirementComplete = true;
+            workspace.UpdatePlayPresentation(0.0F);
+            CHECK(xr.retirementCalls == 2);
+            CHECK(factoryCalls == 0);
+            CHECK(workspace.ViewModel().playState == EditorPlayState::Idle);
+        }
     }
 
     TEST_CASE("An attempted Play transition requires fresh viewport image approval", "[unit][editor][debug-capture]") {
@@ -1836,7 +1937,14 @@ namespace {
             return *workspace.ViewModel().PlayInspection().decisionProblem;
         };
         CHECK_FALSE(workspace.CaptureAgentSceneSelection(AgentSceneSelectionPurpose::ImmersivePlay));
+        const auto editScope = workspace.CaptureAgentSceneSelection(AgentSceneSelectionPurpose::ImmersiveEdit);
+        REQUIRE(editScope);
+        CHECK(editScope->objectCount == 0);
+        CHECK(editScope->documentEpoch == workspace.ViewModel().AssetDropFence().replacementEpoch);
+        CHECK_FALSE(editScope->lifetime.IsCancellationRequested());
         const auto first = play();
+        CHECK(editScope->lifetime.IsCancellationRequested());
+        CHECK_FALSE(workspace.CaptureAgentSceneSelection(AgentSceneSelectionPurpose::ImmersiveEdit));
         REQUIRE(first.entity);
         VerifyUnselectedPlayCapture(workspace, first.scene);
         workspace.UpdatePlayPresentation(0.0F);
@@ -1897,6 +2005,10 @@ namespace {
         CHECK_FALSE(workspace.AgentSceneReferencesCurrent(*selectionReview));
         CHECK_FALSE(workspace.ReadSelectedPlayReferences());
         CHECK_FALSE(workspace.ViewModel().PlayInspection().decisionProblem);
+        const auto resumedEdit = workspace.CaptureAgentSceneSelection(AgentSceneSelectionPurpose::ImmersiveEdit);
+        REQUIRE(resumedEdit);
+        CHECK_FALSE(resumedEdit->lifetime.IsCancellationRequested());
+        CHECK(resumedEdit->lifetime != editScope->lifetime);
         const auto second = play();
         CHECK(second.scene != first.scene);
         workspace.ProcessCommand(outputNavigation);

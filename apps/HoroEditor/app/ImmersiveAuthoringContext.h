@@ -25,9 +25,15 @@ namespace Horo::Mcp {
     class McpToolRegistry;
 }
 
+namespace Horo::XR {
+    struct XRInteractionCutoff;
+}
+
 namespace Horo::Editor {
     class EditorCommandMcpSession;
+    class ImmersiveCommandEnvelope;
     struct EditorInspectionCommandEndpoint;
+    struct EditorScenePlanImpact;
 
     enum class ImmersiveAuthoringMode : std::uint8_t {
         Edit,
@@ -51,7 +57,7 @@ namespace Horo::Editor {
     struct ImmersiveContextIdentity final {
         std::uint64_t projectOpening{};
         std::uint64_t documentOpening{};
-        std::uint64_t documentRevision{};
+        std::uint64_t documentRevision{}; /**< Zero is the saved Scene's first revision within its opening. */
         XR::XRSessionId xrSession;
         XR::XRSpaceId referenceSpace; /**< Exact calibrated World space admitted for spatial evidence. */
         std::uint64_t user{};
@@ -141,6 +147,11 @@ namespace Horo::Editor {
     public:
         using TargetValidator = std::function<bool(const Agent::AgentPlanObjectScope &)>;
 
+        ImmersivePlanReview(ImmersivePlanReview &&) noexcept = default;
+        ImmersivePlanReview &operator=(ImmersivePlanReview &&) noexcept = default;
+        ImmersivePlanReview(const ImmersivePlanReview &) = delete;
+        ImmersivePlanReview &operator=(const ImmersivePlanReview &) = delete;
+
         /** @brief Redacted failure metadata available for a manual retry. */
         struct ProviderFailureInfo final {
             Agent::ModelErrorCode code;
@@ -166,11 +177,30 @@ namespace Horo::Editor {
         [[nodiscard]] const Agent::AgentTurnPlan *Read(const ImmersivePlanningContext &current,
                                                        const TargetValidator &inspectTargets = {}) const && = delete;
 
+        /** @brief Reads one displayable Scene proposal after fresh validation by its workspace owner.
+         * @param current Exact Edit-mode context.
+         * @return Borrowed inert draft, or null if stale, unscoped, unavailable or already staged.
+         */
+        [[nodiscard]] const Agent::AgentTurnPlan *ReadSceneProposal(const ImmersivePlanningContext &current) const & noexcept;
+        [[nodiscard]] const Agent::AgentTurnPlan *ReadSceneProposal(const ImmersivePlanningContext &current) const && = delete;
+
+        /** @brief Captures typed Scene operations for presentation while the exact Edit review is current.
+         * @param current Exact Edit-mode context. @param impact Output updated only after successful capture.
+         * @return True when the current workspace has admitted the proposed operations for display.
+         */
+        [[nodiscard]] bool ReadSceneImpact(const ImmersivePlanningContext &current, EditorScenePlanImpact &impact) const noexcept;
+
         /** @brief Opens the existing viewport review for an explicitly selected, single batched Scene proposal.
          * @param current Current Edit generation. Targets are revalidated by the captured workspace owner.
-         * @return Preview ID or rejection. The viewport owner requires separate approval before changing the document.
+         * @return One preview ID or rejection. Successful staging consumes the review's staging authority.
+         * The viewport owner requires separate approval before changing the document.
          */
         [[nodiscard]] Result<std::uint64_t> StageScenePreview(const ImmersivePlanningContext &current) const;
+
+        /** @brief Observes whether the workspace still holds the exact review installed by this plan.
+         * @return True only for the pending review ID on the original, live workspace owner lane.
+         */
+        [[nodiscard]] bool IsScenePreviewPending() const noexcept;
 
         /** @brief Retains the exact Simulate Scene intent before its planning generation is retired.
          * @param current Current authenticated Simulate context.
@@ -191,6 +221,8 @@ namespace Horo::Editor {
         std::stop_token stop_;
         Agent::AgentTurnFreshness authority_;
         std::weak_ptr<const EditorInspectionCommandEndpoint> scene_;
+        mutable std::optional<CancellationSource> staging_;
+        mutable std::optional<std::uint64_t> stagedPreview_;
     };
 
     /** @brief An owner-admitted inference request that can move to a worker without borrowing editor state. */
@@ -230,12 +262,24 @@ namespace Horo::Editor {
         ImmersiveAgentRequest(ImmersivePlanningContext context, Agent::ModelRequest request, bool reviewOnly = false,
                               std::string projectIdentity = {});
 
+        /** @brief Detached evidence revocation, independent of an authorized handoff to a new editor mode. */
+        struct EvidenceLifetime final {
+            std::stop_token release;
+            std::stop_token stop;
+            CancellationToken spatial;
+
+            [[nodiscard]] bool IsCurrent() const noexcept {
+                return !release.stop_requested() && !stop.stop_requested() && !spatial.IsCancellationRequested();
+            }
+        };
+
         ImmersivePlanningContext context_;
         Agent::ModelRequest request_;
         bool reviewOnly_{};
         std::string projectIdentity_;
         std::shared_ptr<const Agent::McpPlanCatalog> catalog_;
         std::weak_ptr<const EditorInspectionCommandEndpoint> scene_;
+        EvidenceLifetime evidence_;
     };
 
     /** @brief Cold owner-lane publication and admission for one Editor opening. */
@@ -273,7 +317,8 @@ namespace Horo::Editor {
          */
         [[nodiscard]] ImmersiveAdmission Admit(const ImmersivePlanningContext &context, ImmersiveRequestKind kind) const noexcept;
 
-        /** @brief Binds a bounded text-only model request to the current admitted context before queueing.
+        /** @brief Binds a bounded text-only model request to a local context before queueing.
+         * Command-bound contexts use the authenticated catalog path to retain the session lifetime.
          * @param context Snapshot of the owner observation to use.
          * @param kind Explicit planning or diagnostics intent from the host.
          * @param request Provider payload without tools or tool results. Moved only on successful capture.
@@ -318,15 +363,34 @@ namespace Horo::Editor {
                                                                           Agent::ModelRequest request, const ImmersiveMcpCatalog &catalog,
                                                                           std::string_view projectIdentity = {}) const;
 
-        /** @brief Stages a retained Simulate candidate on the first matching Edit generation.
+        /** @brief Binds a host-authored MCP plan request to the exact final evidence from which it was composed.
+         * @param context Current authoring scope.
+         * @param request Host-composed payload subject to the usual model and project consent checks.
+         * @param catalog Exact approved MCP catalog.
+         * @param evidence Live final speech and optional revocable spatial observations from this scope.
+         * @param cutoff Current XR publication for the evidence.
+         * @return An inert planner invalidated by evidence withdrawal, or empty for stale or unowned evidence.
+         * @details Retains cancellation tokens only. Does not insert transcript or spatial data into the request.
+         */
+        [[nodiscard]] std::optional<ImmersiveAgentRequest> CaptureMcpPlan(const ImmersivePlanningContext &context,
+                                                                          Agent::ModelRequest request, const ImmersiveMcpCatalog &catalog,
+                                                                          const ImmersiveCommandEnvelope &evidence,
+                                                                          const XR::XRInteractionCutoff &cutoff) const;
+
+        /** @brief Stages one retained Simulate candidate on the first matching Edit generation.
+         * A successful stage consumes the handoff while the preview retains its own approval scope.
+         * Ordinary Edit publication during staging withdraws the pending preview.
          * @param current Exact Edit scope. @param catalog Fresh tool catalog for that scope.
          * @param candidate Original candidate, still within its project, trust and deadline fences.
          * @return Viewport review ID or rejection. Document mutation requires separate approval.
          */
         [[nodiscard]] Result<std::uint64_t> StageSceneCandidate(const ImmersivePlanningContext &current, const ImmersiveMcpCatalog &catalog,
-                                                                const ImmersiveSceneCandidate &candidate) const;
+                                                                const ImmersiveSceneCandidate &candidate);
 
     private:
+        /** @brief Clears the pending handoff and revokes any preview still being staged. */
+        void RetireEditTransfer() noexcept;
+
         /** @brief Publishes a validated owner observation, retiring any superseded generation. */
         [[nodiscard]] std::optional<ImmersivePlanningContext> PublishValidated(const ImmersiveContextIdentity &identity,
                                                                                std::span<const SceneSource::SceneObjectId> selection,
@@ -338,5 +402,6 @@ namespace Horo::Editor {
         std::optional<ImmersivePlanningContext> current_;
         std::uint64_t editTransferSource_{}; /**< Simulate generation admitted by the current explicit transition. */
         std::uint64_t generation_{};
+        std::optional<CancellationSource> stagingEditTransfer_; /**< Owner-lane staging guard and revocation source. */
     };
 }  // namespace Horo::Editor

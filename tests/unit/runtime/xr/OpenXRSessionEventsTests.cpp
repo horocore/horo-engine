@@ -223,6 +223,14 @@ namespace Horo::Tests::OpenXR {
             REQUIRE(f.script.ends == 0);
             REQUIRE(f.events.Running());
             REQUIRE_FALSE(f.sessions.Snapshot().admitsFrames);
+            SECTION("the runtime sends no additional event") {}
+            SECTION("an out-of-order Ready cannot overwrite pending retirement") {
+                f.script.Push(XR_SESSION_STATE_READY);
+                const auto rejected = f.events.Poll(false);
+                REQUIRE(rejected.HasError());
+                CHECK(f.sessions.Snapshot().state == XRSessionState::Stopping);
+                CHECK(f.script.ends == 0);
+            }
             // This fixture's wait never entered native dispatch: cancellation retires that exact reservation.
             REQUIRE(f.frames.CancelWait() == XRFrameStatus::Ok);
             REQUIRE(f.events.Poll(false).HasValue());

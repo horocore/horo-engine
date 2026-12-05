@@ -478,12 +478,25 @@ namespace Horo::Application::PrefabAtomicTest {
             CHECK(Internal::CompareHeadlessReplayArtifacts(file, candidate).HasError());
             sceneIdentity = originalScene;
 
-            auto &decisions = encoded.at(0).at("decision").at("records");
+            auto &decision = encoded.at(0).at("decision");
+            auto &decisions = decision.at("records");
             REQUIRE_FALSE(decisions.empty());
+            decision["privatePayload"] = "fixture-private-input";
+            decision.at("blackboard")["privatePayload"] = "fixture-private-input";
+            decisions.front()["privatePayload"] = "fixture-private-input";
+            writeCandidate();
+            auto sourcePath = file.u8string();
+            auto candidatePath = candidate.u8string();
+            std::array<char *, 2> comparisonArguments{reinterpret_cast<char *>(sourcePath.data()),
+                                                      reinterpret_cast<char *>(candidatePath.data())};
+            std::ostringstream matchOut, matchErr;
+            CHECK(Internal::RunHeadlessReplayComparison(comparisonArguments, matchOut, matchErr) == 0);
+            CHECK(matchErr.str().empty());
+            CHECK(matchOut.str().find("fixture-private-input") == std::string::npos);
+
             auto &record = decisions.back();
             const auto originalNode = record.at("nodeId");
             record["nodeId"] = "999";
-            record["privatePayload"] = "fixture-private-input";
             writeCandidate();
             ExpectTimelineExport(candidate);
             const auto node = ReadDivergenceLocation(file, candidate);
@@ -494,8 +507,20 @@ namespace Horo::Application::PrefabAtomicTest {
             CHECK(node.at("recorded").at("nodeId") == originalNode);
             CHECK(node.at("replayed").at("nodeId") == "999");
             CHECK_FALSE(node.at("replayed").contains("privatePayload"));
+            record["nodeId"] = "0999";
+            writeCandidate();
+            expectRejected();
             record["nodeId"] = originalNode;
-            record.erase("privatePayload");
+            const auto schemaVersion = decision.at("blackboard").at("schemaVersion");
+            decision.at("blackboard")["schemaVersion"] = schemaVersion.get<std::uint32_t>() + 1U;
+            writeCandidate();
+            const auto incompatibleSchema = Internal::CompareHeadlessReplayArtifacts(file, candidate);
+            REQUIRE(incompatibleSchema.HasError());
+            CHECK(incompatibleSchema.ErrorValue().code.Value() == AI::AIErrors::CanonicalSchemaUnsupported.code.Value());
+            std::ostringstream incompatibleOut, incompatibleErr;
+            CHECK(Internal::RunHeadlessReplayComparison(comparisonArguments, incompatibleOut, incompatibleErr) == 2);
+            CHECK(incompatibleOut.str().empty());
+            decision.at("blackboard")["schemaVersion"] = schemaVersion;
             encoded.at(1).at("canonicalAi").at("digest") = FormatSha256(frames.back().sceneInput);
             writeCandidate();
             const auto different = Internal::CompareHeadlessReplayArtifacts(file, candidate);

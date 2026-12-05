@@ -50,15 +50,21 @@ namespace {
     /** @brief Records only non-secret lookup metadata and simulates a vault rejecting a reference. */
     class UnavailableCredentialProvider final : public Horo::Security::CredentialProvider {
     public:
+        explicit UnavailableCredentialProvider(const Horo::ErrorCodeDescriptor &failure = Horo::SecurityErrors::CredentialRevoked)
+            : failure_(failure) {}
+
         Horo::Result<Horo::Security::SecureBytes> Resolve(const Horo::CredentialReference &reference, std::uint64_t nowMillis) override {
             references.emplace_back(reference.Value());
             times.push_back(nowMillis);
             return Horo::Result<Horo::Security::SecureBytes>::Failure(
-                Horo::MakeError(Horo::SecurityErrors::CredentialRevoked, "private vault detail"));
+                Horo::MakeError(failure_, "private vault detail"));
         }
 
         std::vector<std::string> references;
         std::vector<std::uint64_t> times;
+
+    private:
+        const Horo::ErrorCodeDescriptor &failure_;
     };
 }  // namespace
 
@@ -286,6 +292,16 @@ TEST_CASE("Local tool results require an exact pending assistant intent", "[agen
     REQUIRE(outcome.error.has_value());
     CHECK(outcome.error->code == ModelErrorCode::InvalidRequest);
     CHECK_FALSE(outcome.error->httpStatus.has_value());
+}
+
+TEST_CASE("Local model discovery returns a bounded list of distinct usable names", "[agent][model][http]") {
+    const auto provider = CreateOllamaModelProvider({.endpoint = Endpoint() + "/inventory"});
+    const auto discovery = provider->Discover({});
+    REQUIRE(discovery.outcome.Succeeded());
+    REQUIRE(discovery.models.size() == 64);
+    CHECK(discovery.models.front().id == "normal");
+    for (std::size_t index = 1; index < discovery.models.size(); ++index)
+        CHECK(discovery.models[index].id == "model-" + std::to_string(index - 1));
 }
 
 TEST_CASE("Local inference distinguishes a stopped service and a loading model", "[agent][model][http]") {
@@ -526,6 +542,19 @@ TEST_CASE("Typed cloud credential lookup requires HTTPS and an opaque reference"
         CHECK(stream.error->code == ModelErrorCode::InvalidRequest);
         CHECK(credentials->references.empty());
     }
+    SECTION("malformed HTTPS routes are rejected before accessing the secure provider") {
+        using namespace std::string_literals;
+        const auto endpoint = GENERATE("https://provider.invalid\0/path"s, "https:///provider.invalid"s,
+                                       "https://provider.invalid/private path"s, "https://provider.invalid/\npath"s);
+        auto provider = CreateOpenAIModelProviderWithCredentials({endpoint, reference}, credentials);
+        const auto discovery = provider->Discover({});
+        const auto stream = provider->Stream(Request("normal"), sink, {});
+        REQUIRE(discovery.outcome.error);
+        REQUIRE(stream.error);
+        CHECK(discovery.outcome.error->code == ModelErrorCode::InvalidRequest);
+        CHECK(stream.error->code == ModelErrorCode::InvalidRequest);
+        CHECK(credentials->references.empty());
+    }
     SECTION("malformed references never reach the secure provider") {
         auto provider = CreateOpenAIModelProviderWithCredentials({"https://provider.invalid", "malformed"}, credentials);
         const auto discovery = provider->Discover({});
@@ -534,7 +563,9 @@ TEST_CASE("Typed cloud credential lookup requires HTTPS and an opaque reference"
         CHECK(credentials->references.empty());
     }
     SECTION("a typed rejection is redacted and resolved once for each operation") {
-        auto provider = CreateOpenAIModelProviderWithCredentials({"https://provider.invalid", reference}, credentials);
+        const auto *failure = GENERATE(&Horo::SecurityErrors::CredentialRevoked, &Horo::SecurityErrors::CredentialExpired);
+        auto typedCredentials = std::make_shared<UnavailableCredentialProvider>(*failure);
+        auto provider = CreateOpenAIModelProviderWithCredentials({"https://provider.invalid", reference}, typedCredentials);
         const auto discovery = provider->Discover({});
         const auto generation = provider->Stream(Request("normal"), sink, {});
         REQUIRE(discovery.outcome.error);
@@ -543,10 +574,34 @@ TEST_CASE("Typed cloud credential lookup requires HTTPS and an opaque reference"
         CHECK(generation.error->code == ModelErrorCode::CredentialUnavailable);
         CHECK(discovery.outcome.error->message.find("private vault detail") == std::string::npos);
         CHECK(generation.error->message.find("private vault detail") == std::string::npos);
-        CHECK(credentials->references == std::vector{reference, reference});
-        REQUIRE(credentials->times.size() == 2);
-        CHECK(credentials->times[1] >= credentials->times[0]);
+        CHECK(typedCredentials->references == std::vector{reference, reference});
+        REQUIRE(typedCredentials->times.size() == 2);
+        CHECK(typedCredentials->times[1] >= typedCredentials->times[0]);
     }
+}
+
+TEST_CASE("Cancellation during cloud credential lookup wins over the lookup result", "[agent][model][credentials]") {
+    std::stop_source operation;
+    const auto lookup = GENERATE(std::optional<std::string>{}, std::optional<std::string>{"fixture-token"});
+    auto provider = CreateOpenAIModelProvider({"https://provider.invalid", "opaque-ref"}, [&](std::string_view) {
+        operation.request_stop();
+        return lookup;
+    });
+
+    SECTION("discovery") {
+        const auto discovery = provider->Discover(operation.get_token());
+        REQUIRE(discovery.outcome.error);
+        CHECK(discovery.outcome.error->code == ModelErrorCode::Cancelled);
+    }
+    SECTION("generation") {
+        const auto outcome = provider->Stream(Request("normal"), [](const ModelEvent &) {
+            FAIL("A cancelled credential lookup cannot deliver model events");
+            return false;
+        }, operation.get_token());
+        REQUIRE(outcome.error);
+        CHECK(outcome.error->code == ModelErrorCode::Cancelled);
+    }
+    CHECK(operation.stop_requested());
 }
 
 TEST_CASE("Real adapters reject unconfirmed tool support before network dispatch", "[agent][model]") {

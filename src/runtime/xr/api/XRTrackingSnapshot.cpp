@@ -212,6 +212,21 @@ namespace Horo::XR {
                     descriptor.state == XRTrackingState::Active);
         }
 
+        /** @brief Fences an ordered hand's joints to one device, reference space and simulation cutoff. */
+        Result<void> ValidateNextHandJoint(const XRHandJointRecord &previous, const XRHandJointRecord &joint) {
+            if (!(std::pair{previous.hand, previous.joint} < std::pair{joint.hand, joint.joint}))
+                return Reject<void>(XRErrors::TrackingSnapshotInvalid);
+            if (previous.hand != joint.hand)
+                return Result<void>::Success();
+            if (previous.device != joint.device)
+                return Reject<void>(XRErrors::TrackingSnapshotInvalid);
+            if (previous.sample->Target() != joint.sample->Target())
+                return Reject<void>(XRErrors::CoordinateSpaceIncompatible);
+            if (previous.sample->Time() != joint.sample->Time())
+                return Reject<void>(XRErrors::TimeDomainIncompatible);
+            return Result<void>::Success();
+        }
+
         Result<void> ValidateHands(const XRTrackingSnapshotDescriptor &descriptor, const XRSessionId &activeSession,
                                    const XRWorldOriginRevision origin) {
             for (std::size_t index = 0; index < descriptor.handJoints.size(); ++index) {
@@ -223,9 +238,10 @@ namespace Horo::XR {
                     !device || device->role != role || device->state != XRTrackedDeviceState::Tracked ||
                     !device->capabilities.Has(XRTrackedDeviceCapability::HandJoints))
                     return Reject<void>(XRErrors::TrackingSnapshotInvalid);
-                if (index > 0 && !(std::pair{descriptor.handJoints[index - 1].hand, descriptor.handJoints[index - 1].joint} <
-                                   std::pair{joint.hand, joint.joint}))
-                    return Reject<void>(XRErrors::TrackingSnapshotInvalid);
+                if (index > 0) {
+                    if (auto next = ValidateNextHandJoint(descriptor.handJoints[index - 1], joint); next.HasError())
+                        return next;
+                }
             }
             return Result<void>::Success();
         }

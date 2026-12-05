@@ -13,7 +13,6 @@ namespace Horo::Editor {
         using LoadResult = Result<std::optional<EditorLocalAgentPatchReview>>;
         constexpr std::string_view Header = "horo.source-review.v1\n";
         constexpr auto CheckpointPath = ".horo/local/agent/source-review";
-        constexpr std::size_t MaximumPaths = 32;
         constexpr std::size_t MaximumBytes = Limits{}.maximumWireBytes + 512U * 1024U;
 
         /** @brief Reads one canonical decimal field and advances only over the bounded field. */
@@ -114,7 +113,7 @@ namespace Horo::Editor {
             input.remove_prefix(Header.size());
             const auto revision = Number(input);
             const auto count = Number(input);
-            if (!revision || !count || *count == 0 || *count > MaximumPaths)
+            if (!revision || !count || *count == 0 || *count > ProjectPolicy::MaximumPathRules)
                 return {};
             auto paths = ReadPaths(input, static_cast<std::size_t>(*count));
             if (paths.size() != *count)
@@ -161,7 +160,7 @@ namespace Horo::Editor {
         /** @brief Serializes the checkpoint within its on-disk size budget. */
         Result<std::string> EncodeCheckpoint(const EditorPatchCheckpoint &checkpoint) {
             using Output = Result<std::string>;
-            if (checkpoint.offeredPaths.empty() || checkpoint.offeredPaths.size() > MaximumPaths)
+            if (checkpoint.offeredPaths.empty() || checkpoint.offeredPaths.size() > ProjectPolicy::MaximumPathRules)
                 return Output::Failure(MakeError(Errors::Invalid));
             const auto proposal = EncodeRecovery(checkpoint.proposal);
             if (proposal.HasError())

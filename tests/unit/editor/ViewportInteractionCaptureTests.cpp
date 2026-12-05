@@ -61,4 +61,47 @@ namespace Horo::Editor {
         CHECK(capture.WorkspaceContext() == nullptr);
         CHECK_FALSE(capture.Begin(Input::PointerButton::Primary));
     }
+
+    TEST_CASE("Viewport capture retires its previous router before attaching a new workspace", "[editor][viewport][input]") {
+        Input::InputRouter previous;
+        Input::InputRouter next;
+        auto first = previous.PushContext(Input::InputContextId{"first"}, Input::InputContextKind::EditorWorkspace);
+        auto second = next.PushContext(Input::InputContextId{"second"}, Input::InputContextKind::EditorWorkspace);
+        CaptureSink sink;
+        ViewportInteractionCapture capture(sink);
+        capture.Attach(previous, first);
+        REQUIRE(capture.Begin(Input::PointerButton::Primary));
+
+        capture.Attach(next, second);
+        CHECK_FALSE(previous.HasCapture());
+        CHECK_FALSE(previous.HasHigherPriorityContext(Input::InputContextKind::EditorWorkspace));
+        CHECK_FALSE(next.HasCapture());
+        CHECK(sink.count == 1);
+        CHECK(sink.last == Input::CaptureCancellationReason::OwnerDestroyed);
+        REQUIRE(capture.Begin(Input::PointerButton::Primary));
+        CHECK(next.HasCapture());
+        capture.Detach();
+        CHECK_FALSE(next.HasCapture());
+        CHECK(sink.count == 2);
+    }
+
+    TEST_CASE("Viewport capture requires a current workspace context on its router", "[editor][viewport][input]") {
+        Input::InputRouter router;
+        Input::InputRouter other;
+        auto workspace = router.PushContext(Input::InputContextId{"workspace"}, Input::InputContextKind::EditorWorkspace);
+        auto foreign = other.PushContext(Input::InputContextId{"foreign"}, Input::InputContextKind::EditorWorkspace);
+        CaptureSink sink;
+        ViewportInteractionCapture capture(sink);
+        SECTION("workspace context was removed before interaction") {
+            capture.Attach(router, workspace);
+            workspace.Reset();
+        }
+        SECTION("workspace context belongs to a different router") {
+            capture.Attach(router, foreign);
+        }
+        CHECK_FALSE(capture.Begin(Input::PointerButton::Primary));
+        CHECK_FALSE(router.HasCapture());
+        CHECK_FALSE(router.HasHigherPriorityContext(Input::InputContextKind::EditorWorkspace));
+        CHECK(sink.count == 0);
+    }
 }  // namespace Horo::Editor

@@ -1,0 +1,292 @@
+#include "../../helpers/editor_ui/HeadlessEditorGuiFixture.h"
+#include "Horo/XR/XRErrors.h"
+#include "Horo/XR/XRFeatureNegotiation.h"
+#include "Horo/XR/XRSessionLifecycle.h"
+#include "Horo/XR/XRTrackingSnapshot.h"
+#include "editor/modals/xr_setup/XrSetupModal.h"
+
+#include <algorithm>
+#include <catch2/catch_test_macros.hpp>
+#include <filesystem>
+#include <imgui_internal.h>
+#include <memory>
+#include <string>
+#include <string_view>
+
+namespace {
+    using namespace Horo;
+    using namespace Horo::Editor;
+
+    /** @brief Records the cold commands submitted through the production modal's setup port. */
+    struct SetupPort final : IEditorXrSetup {
+        EditorXrSetupReport report;
+        EditorXrInspectionSnapshot inspection;
+        EditorXrSetupTestId cancelled;
+        const ErrorCodeDescriptor *rejection{};
+        unsigned refreshes{};
+        unsigned requests{};
+
+        EditorXrSetupReport ReadSetup() const noexcept override {
+            return report;
+        }
+
+        EditorXrInspectionSnapshot ReadInspection() const noexcept override {
+            return inspection;
+        }
+
+        Result<EditorXrSetupTestId> RequestSetupTest() override {
+            ++requests;
+            if (rejection)
+                return Result<EditorXrSetupTestId>::Failure(MakeError(*rejection, "private XR provider detail"));
+            report.mayRequestTest = false;
+            report.test = EditorXrSetupTestState::Queued;
+            return Result<EditorXrSetupTestId>::Success({requests});
+        }
+
+        void CancelSetupTest(EditorXrSetupTestId request) noexcept override {
+            cancelled = request;
+        }
+
+        void RequestSetupRefresh() noexcept override {
+            ++refreshes;
+        }
+    };
+
+    /** @brief Drives the production modal and modal host without any native XR or renderer. */
+    struct SetupFixture final {
+        Tests::EditorGuiContextFixture gui{{560.0F, 520.0F}};
+        SetupPort setup;
+        EditorModalHost host{gui.editorEvents, gui.input};
+        ModalId modalId{0};
+
+        SetupFixture() {
+            const auto catalog = std::filesystem::path{HORO_PROJECT_SOURCE_DIR} / "assets/localization/editor/en-US.json";
+            REQUIRE(gui.localization.LoadCatalogFile(catalog));
+            auto modal = std::make_unique<XrSetupModal>(gui.context, &setup);
+            modalId = modal->Id();
+            REQUIRE(host.OpenRoot(std::move(modal)).HasValue());
+        }
+
+        [[nodiscard]] std::string Draw() {
+            gui.imgui.BeginFrame();
+            ImGui::LogToBuffer();
+            host.Draw();
+            const std::string text{ImGui::GetCurrentContext()->LogBuffer.c_str()};
+            ImGui::LogFinish();
+            gui.imgui.EndFrame();
+            return text;
+        }
+
+        [[nodiscard]] const std::string &Label(const std::string_view key) const {
+            return gui.localization.Get("editor", std::string{"workspace.xr_setup."}.append(key));
+        }
+
+        void PressSessionTest() {
+            const auto *modal = ImGui::FindWindowByName("XrSetup");
+            REQUIRE(modal);
+            const auto &windows = ImGui::GetCurrentContext()->Windows;
+            const auto footer = std::ranges::find_if(windows, [modal](const ImGuiWindow *window) {
+                return window->ParentWindow == modal && std::string_view{window->Name}.find("##ModalFooter") != std::string_view::npos;
+            });
+            REQUIRE(footer != windows.end());
+            ImGui::ActivateItemByID((*footer)->GetID(Label("run_test").c_str()));
+            static_cast<void>(Draw());
+        }
+    };
+
+    TEST_CASE("XR Setup queues and cancels only its exact session test", "[editor][xr][setup]") {
+        SetupFixture fixture;
+        fixture.setup.report.requestedProfile = XR::XRFeatureProfile::FoveatedInsetProjection;
+        const auto first = fixture.Draw();
+        CHECK(fixture.setup.refreshes == 1);
+        CHECK(first.find(fixture.Label("test_not_run")) != std::string::npos);
+        CHECK(first.find(fixture.Label("profile_foveated_inset")) != std::string::npos);
+        fixture.PressSessionTest();
+        CHECK(fixture.setup.requests == 0);
+
+        fixture.setup.report.mayRequestTest = true;
+        static_cast<void>(fixture.Draw());
+        fixture.PressSessionTest();
+        REQUIRE(fixture.setup.requests == 1);
+        CHECK(fixture.Draw().find(fixture.Label("test_queued")) != std::string::npos);
+        REQUIRE(fixture.host.RequestClose(fixture.modalId, ModalCloseReason::Completed).HasValue());
+        fixture.host.OnUpdate(0.0F);
+        CHECK(fixture.setup.cancelled == EditorXrSetupTestId{1});
+        CHECK_FALSE(fixture.host.HasOpenModal());
+    }
+
+    TEST_CASE("XR Setup hides retained tracking observations outside the current inspection", "[editor][xr][setup][inspection]") {
+        SetupFixture fixture;
+        auto &inspection = fixture.setup.inspection;
+        inspection.session = XR::XRSessionState::Focused;
+        inspection.status = EditorXrInspectionStatus::Current;
+        inspection.tracking = XR::XRTrackingState::Active;
+        inspection.runtimeGeneration = 1;
+        inspection.systemGeneration = 2;
+        inspection.sessionGeneration = 3;
+        inspection.capabilityRevision = 4;
+        inspection.trackingRevision = 5;
+        inspection.originRevision = 6;
+        inspection.sampleNanoseconds = 1'000'000;
+        inspection.focused = true;
+        inspection.deviceCount = 2;
+        const auto current = fixture.Draw();
+        CHECK(current.find(fixture.Label("inspect_current")) != std::string::npos);
+        CHECK(current.find(fixture.Label("inspect_devices")) != std::string::npos);
+
+        using enum EditorXrInspectionStatus;
+        SECTION("a live session without current tracking keeps only the admitted plan visible") {
+            for (const auto status : {Unfocused, EventsPending, WaitingForSample}) {
+                inspection.status = status;
+                const auto text = fixture.Draw();
+                CHECK(text.find(fixture.Label("inspect_capability_revision")) != std::string::npos);
+                CHECK(text.find(fixture.Label("inspect_devices")) == std::string::npos);
+                if (status == Unfocused)
+                    CHECK(text.find(fixture.Label("inspect_yes")) == std::string::npos);
+            }
+        }
+        SECTION("retired or unavailable states hide both capability and tracking evidence") {
+            for (const auto status : {Stale, Unavailable, Idle, static_cast<EditorXrInspectionStatus>(255)}) {
+                inspection.status = status;
+                const auto text = fixture.Draw();
+                CHECK(text.find(fixture.Label("inspect_capability_revision")) == std::string::npos);
+                CHECK(text.find(fixture.Label("inspect_devices")) == std::string::npos);
+            }
+        }
+        SECTION("a current label cannot expose retained data without a session generation") {
+            inspection.sessionGeneration = 0;
+            const auto text = fixture.Draw();
+            CHECK(text.find(fixture.Label("inspect_capability_revision")) == std::string::npos);
+            CHECK(text.find(fixture.Label("inspect_devices")) == std::string::npos);
+        }
+        SECTION("an invalidated tracking revision cannot expose the previous sample") {
+            inspection.trackingRevision = 0;
+            const auto text = fixture.Draw();
+            CHECK(text.find(fixture.Label("inspect_waiting")) != std::string::npos);
+            CHECK(text.find(fixture.Label("inspect_current")) == std::string::npos);
+            CHECK(text.find(fixture.Label("inspect_devices")) == std::string::npos);
+        }
+        SECTION("focus loss hides a sample even if its status was copied as current") {
+            inspection.session = XR::XRSessionState::Visible;
+            inspection.focused = false;
+            const auto text = fixture.Draw();
+            CHECK(text.find(fixture.Label("inspect_unfocused")) != std::string::npos);
+            CHECK(text.find(fixture.Label("inspect_current")) == std::string::npos);
+            CHECK(text.find(fixture.Label("inspect_devices")) == std::string::npos);
+        }
+        SECTION("a retired session cannot expose retained negotiation or tracking facts") {
+            for (const auto state : {XR::XRSessionState::Stopping, XR::XRSessionState::Lost, XR::XRSessionState::Destroyed}) {
+                inspection.session = state;
+                const auto text = fixture.Draw();
+                CHECK(text.find(fixture.Label("inspect_stale")) != std::string::npos);
+                CHECK(text.find(fixture.Label("inspect_capability_revision")) == std::string::npos);
+                CHECK(text.find(fixture.Label("inspect_devices")) == std::string::npos);
+            }
+        }
+    }
+
+    TEST_CASE("XR Setup reports a redacted request rejection without replacing retained qualification", "[editor][xr][setup]") {
+        SetupFixture fixture;
+        fixture.setup.report.mayRequestTest = true;
+        fixture.setup.report.test = EditorXrSetupTestState::Passed;
+        fixture.setup.report.issue = EditorXrSetupIssue::None;
+        static_cast<void>(fixture.Draw());
+        const char *guidance = "request_capacity";
+        fixture.setup.rejection = &XR::XRErrors::CapacityExceeded;
+        SECTION("request serial capacity is exhausted") {}
+        SECTION("a runtime capability becomes stale before queuing") {
+            guidance = "stale";
+            fixture.setup.rejection = &XR::XRErrors::CapabilityStale;
+        }
+        SECTION("preflight evidence is stale") {
+            guidance = "stale";
+            fixture.setup.rejection = &XR::XRErrors::LoaderPreflightStale;
+        }
+        SECTION("the runtime refuses permission") {
+            guidance = "permission_denied";
+            fixture.setup.rejection = &XR::XRErrors::PermissionDenied;
+        }
+        SECTION("the runtime cannot support the selected profile") {
+            guidance = "unsupported";
+            fixture.setup.rejection = &XR::XRErrors::SystemUnsupported;
+        }
+        SECTION("the project configuration is invalid") {
+            guidance = "invalid";
+            fixture.setup.rejection = &XR::XRErrors::OperationInvalid;
+        }
+        fixture.PressSessionTest();
+        const auto rejected = fixture.Draw();
+        CHECK(rejected.find(fixture.Label(guidance)) != std::string::npos);
+        CHECK(rejected.find(fixture.Label("test_passed")) != std::string::npos);
+        CHECK(rejected.find("private XR provider detail") == std::string::npos);
+
+        fixture.setup.rejection = nullptr;
+        fixture.PressSessionTest();
+        const auto queued = fixture.Draw();
+        CHECK(queued.find(fixture.Label("test_queued")) != std::string::npos);
+        CHECK(queued.find(fixture.Label(guidance)) == std::string::npos);
+    }
+
+    TEST_CASE("XR Setup displays only complete runtime display observations", "[editor][xr][setup]") {
+        SetupFixture fixture;
+        fixture.setup.report.test = EditorXrSetupTestState::Passed;
+        fixture.setup.report.display = EditorXrDisplayObservation{.refreshRateState = XR::XRCapabilityState::Available,
+                                                                  .refreshMilliHertz = {72'000, 90'000},
+                                                                  .refreshRateCount = 2,
+                                                                  .viewExtents = {{{1024, 768}, {1100, 800}}},
+                                                                  .viewCount = 2};
+        const auto valid = fixture.Draw();
+        CHECK(valid.find("72.000 90.000") != std::string::npos);
+        const auto firstView = valid.find("1024×768");
+        const auto secondView = valid.find("1100×800");
+        REQUIRE(firstView != std::string::npos);
+        REQUIRE(secondView != std::string::npos);
+        CHECK(firstView < secondView);
+
+        auto &display = *fixture.setup.report.display;
+        bool refreshInvalid = true;
+        SECTION("an oversized refresh inventory is not cropped") {
+            display.refreshRateCount = static_cast<std::uint32_t>(display.refreshMilliHertz.size() + 1);
+        }
+        SECTION("a runtime without refresh admission cannot display retained values") {
+            display.refreshRateState = XR::XRCapabilityState::Unsupported;
+        }
+        SECTION("unordered refresh data is not presented as measured") {
+            std::swap(display.refreshMilliHertz[0], display.refreshMilliHertz[1]);
+        }
+        SECTION("duplicate refresh rates are incomplete evidence") {
+            display.refreshMilliHertz[1] = display.refreshMilliHertz[0];
+        }
+        SECTION("a refresh rate outside the runtime evidence range is not shown") {
+            display.refreshMilliHertz[1] = 1'000'001;
+        }
+        SECTION("a view inventory exceeding its capacity is rejected as a whole") {
+            refreshInvalid = false;
+            display.viewCount = static_cast<std::uint32_t>(display.viewExtents.size() + 1);
+        }
+        SECTION("an invalid extent withdraws every view in its observation") {
+            refreshInvalid = false;
+            display.viewExtents[1].height = 0;
+        }
+        const auto invalid = fixture.Draw();
+        CHECK((invalid.find(fixture.Label("display_refresh_unavailable")) != std::string::npos) == refreshInvalid);
+        CHECK((invalid.find(fixture.Label("display_views_unavailable")) != std::string::npos) == !refreshInvalid);
+        CHECK((invalid.find("72.000") == std::string::npos) == refreshInvalid);
+        CHECK((invalid.find("1024×768") != std::string::npos) == refreshInvalid);
+    }
+
+    TEST_CASE("XR Setup shows both the completed failure and the next request rejection", "[editor][xr][setup]") {
+        SetupFixture fixture;
+        fixture.setup.report.mayRequestTest = true;
+        fixture.setup.report.test = EditorXrSetupTestState::Failed;
+        fixture.setup.report.issue = EditorXrSetupIssue::Permission;
+        fixture.setup.rejection = &XR::XRErrors::CapabilityStale;
+        static_cast<void>(fixture.Draw());
+        fixture.PressSessionTest();
+        const auto text = fixture.Draw();
+        CHECK(text.find(fixture.Label("test_failed")) != std::string::npos);
+        CHECK(text.find(fixture.Label("permission_denied")) != std::string::npos);
+        CHECK(text.find(fixture.Label("stale")) != std::string::npos);
+        CHECK(text.find("private XR provider detail") == std::string::npos);
+    }
+}  // namespace

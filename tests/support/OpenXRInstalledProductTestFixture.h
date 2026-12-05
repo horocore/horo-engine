@@ -103,10 +103,13 @@ namespace Horo::Tests::OpenXRProduct {
             const std::string native{std::istreambuf_iterator<char>{input}, std::istreambuf_iterator<char>{}};
             REQUIRE_FALSE(native.empty());
             loaderSignature = key.Sign(TextBytes(native));
+            const auto loaderName = LoaderName();
+            const auto loaderPath = std::string{"runtime/xr/"} + loaderName;
             gate = std::make_shared<Security::DetachedFileArtifactGate>(verifier,
-                                                                        [signature = loaderSignature](const std::filesystem::path &path)
+                                                                        [signature = loaderSignature,
+                                                                         loaderName](const std::filesystem::path &path)
                                                                             -> Result<Security::DetachedSignatureEnvelope> {
-                if (path.filename() != "libopenxr_loader.so")
+                if (path.filename() != loaderName)
                     return Result<Security::DetachedSignatureEnvelope>::Failure(MakeError(Horo::SecurityErrors::MissingEvidence));
                 return Result<Security::DetachedSignatureEnvelope>::Success(signature);
             });
@@ -114,13 +117,13 @@ namespace Horo::Tests::OpenXRProduct {
             if (osDependencies)
                 deploymentFields["osAbiDependencies"] = std::move(*osDependencies);
             const auto deployment = deploymentFields.dump();
-            const auto component = Component(loaderSignature.artifactDigest, ComputeSha256(TextBytes(deployment))).dump();
+            const auto component = Component(loaderPath, loaderSignature.artifactDigest, ComputeSha256(TextBytes(deployment))).dump();
             const auto bindings = bindingDocument ? std::move(*bindingDocument) : Bindings().dump();
             const std::vector<std::pair<std::string, std::string>> contents{{"horo-package.toml", "schemaVersion = 1\n"},
                                                                             {"runtime/xr/component.json", component},
                                                                             {"runtime/xr/deployment.json", deployment},
                                                                             {"runtime/xr/bindings.json", bindings},
-                                                                            {"runtime/xr/libopenxr_loader.so", native}};
+                                                                            {loaderPath, native}};
             const auto bytes = Archive(contents);
             const auto archive = RequireValue(PackageAPI::ValidatedPackageArchive::Verify(bytes));
             source = std::make_unique<SignedSource>(bytes, key.Sign(bytes));
@@ -135,7 +138,7 @@ namespace Horo::Tests::OpenXRProduct {
                                                                             .publisher = RequireValue(PackageAPI::PackagePublisherId::Parse(
                                                                                 key.root.publisherId)),
                                                                             .signingKey = key.root.keyId,
-                                                                            .deploymentContract = "horo-test-linux-abi-v1",
+                                                                            .deploymentContract = DeploymentContract(),
                                                                             .platformBridge = 1,
                                                                             .rendererBridge = 1},
                                                               .deploymentSignature = key.Sign(TextBytes(deployment)),
@@ -192,7 +195,7 @@ namespace Horo::Tests::OpenXRProduct {
                                {"deploymentSignature", Host::EncodeDetachedSignatureDocument(policy->deploymentSignature)},
                                {"loaderSignature", Host::EncodeDetachedSignatureDocument(loaderSignature)},
                                {"bindings", "runtime/xr/bindings.json"},
-                               {"deploymentContract", "horo-test-linux-abi-v1"},
+                               {"deploymentContract", DeploymentContract()},
                                {"platformBridge", 1},
                                {"rendererBridge", 1},
                                {"expiresAt", now + 3600},
@@ -225,6 +228,16 @@ namespace Horo::Tests::OpenXRProduct {
         }
 
     private:
+        /** @brief Uses the fixture host's native loader filename for package and gate identity. */
+        const char *LoaderName() const noexcept {
+            return platform.operatingSystem == "windows" ? "openxr_loader.dll" : "libopenxr_loader.so";
+        }
+
+        /** @brief Keeps signed fixture deployment contracts distinct across host ABIs. */
+        const char *DeploymentContract() const noexcept {
+            return platform.operatingSystem == "windows" ? "horo-test-windows-abi-v1" : "horo-test-linux-abi-v1";
+        }
+
         /** @brief Serializes independent operator trust roots without deriving authority from package contents. */
         Json ApprovedRootsDocument() const {
             std::string publicKey;
@@ -251,13 +264,13 @@ namespace Horo::Tests::OpenXRProduct {
                     {"build", "test-build"},
                     {"releaseChannel", "development"},
                     {"platform", {{"os", platform.operatingSystem}, {"architecture", platform.architecture}, {"sdkAbi", platform.sdkAbi}}},
-                    {"deploymentContract", "horo-test-linux-abi-v1"},
+                    {"deploymentContract", DeploymentContract()},
                     {"loaderDigest", FormatSha256(loader)},
                     {"bundledDependencies", Json::array()},
-                    {"osAbiDependencies", {"libc.so.6"}}};
+                    {"osAbiDependencies", {platform.operatingSystem == "windows" ? "kernel32.dll" : "libc.so.6"}}};
         }
 
-        Json Component(const Sha256Digest &loader, const Sha256Digest &provenance) const {
+        Json Component(const std::string &loaderPath, const Sha256Digest &loader, const Sha256Digest &provenance) const {
             return {{"schemaVersion", 1},
                     {"backend", 7},
                     {"contractVersion", {1, 2, 0}},
@@ -266,7 +279,7 @@ namespace Horo::Tests::OpenXRProduct {
                     {"platform", {{"os", platform.operatingSystem}, {"architecture", platform.architecture}, {"sdkAbi", platform.sdkAbi}}},
                     {"linkage", "dynamic"},
                     {"loaderSource", "bundled_verified"},
-                    {"loader", {{"path", "runtime/xr/libopenxr_loader.so"}, {"sha256", FormatSha256(loader)}}},
+                    {"loader", {{"path", loaderPath}, {"sha256", FormatSha256(loader)}}},
                     {"loaderVersions", {{"minimum", {1, 0, 0}}, {"maximum", {1, 1, 63}}}},
                     {"bridges", {{"platform", 1}, {"renderer", 1}}},
                     {"dependencies", Json::array()},
@@ -303,7 +316,7 @@ namespace Horo::Tests::OpenXRProduct {
                 auto entry = Horo::Tests::Packages::FileInventoryEntry(name, bytes);
                 if (name.starts_with("runtime/xr/"))
                     entry["contributionRoot"] = "runtime/xr";
-                entry["executable"] = name.ends_with(".so");
+                entry["executable"] = name.ends_with(".so") || name.ends_with(".dll");
                 entries.push_back(std::move(entry));
                 REQUIRE(mz_zip_writer_add_mem(&zip, name.c_str(), bytes.data(), bytes.size(), MZ_BEST_COMPRESSION));
             }
@@ -311,7 +324,7 @@ namespace Horo::Tests::OpenXRProduct {
             REQUIRE(mz_zip_writer_add_mem(&zip, "files.manifest.json", inventory.data(), inventory.size(), MZ_BEST_COMPRESSION));
             auto archive = Horo::Tests::Packages::FinalizeArchive(zip);
             for (const auto &file : contents) {
-                if (file.first.ends_with(".so"))
+                if (file.first.ends_with(".so") || file.first.ends_with(".dll"))
                     Horo::Tests::Packages::SetArchiveFileUnixMode(archive, file.first, 0100755);
             }
             return archive;

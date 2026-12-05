@@ -1,9 +1,18 @@
 #include "Horo/XR/XRPlaneTracking.h"
 
+#include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <new>
 #include <utility>
 
 namespace Horo::XR {
+    /** @brief One grant-owned cutoff. The owner writes it and retained snapshots may read it concurrently. */
+    struct XRPlaneSnapshot::EvidenceAuthority final {
+        static constexpr std::int64_t Revoked = -1;
+        std::atomic<std::int64_t> earliest{}; /**< Earliest retained batch time, or zero before the first withdrawal. */
+    };
+
     namespace {
         /** @brief Validates the application-owned plane clearance and coordinate identity. */
         bool ValidScope(const XRPlaneScope &scope) noexcept {
@@ -22,6 +31,39 @@ namespace Horo::XR {
         }
     }  // namespace
 
+    /** @copydoc XRPlaneSnapshot::IsAuthorized */
+    bool XRPlaneSnapshot::IsAuthorized() const noexcept {
+        return GrantActive(authority_.get());
+    }
+
+    /** @copydoc XRPlaneSnapshot::IsRetained */
+    bool XRPlaneSnapshot::IsRetained() const noexcept {
+        return RetainsSample(authority_.get(), sampledAt_);
+    }
+
+    /** @copydoc XRPlaneSnapshot::RetainsObservation */
+    bool XRPlaneSnapshot::RetainsObservation(const XRRuntimeTime sampledAt) const noexcept {
+        return sampledAt.IsValid() && sampledAt <= sampledAt_ && RetainsSample(authority_.get(), sampledAt);
+    }
+
+    /** @copydoc XRPlaneSnapshot::GrantActive */
+    bool XRPlaneSnapshot::GrantActive(const EvidenceAuthority *authority) noexcept {
+        return authority && authority->earliest.load(std::memory_order_acquire) != EvidenceAuthority::Revoked;
+    }
+
+    /** @copydoc XRPlaneSnapshot::RetainsSample */
+    bool XRPlaneSnapshot::RetainsSample(const EvidenceAuthority *authority, XRRuntimeTime sampledAt) noexcept {
+        if (!authority)
+            return false;
+        const auto earliest = authority->earliest.load(std::memory_order_acquire);
+        return earliest != EvidenceAuthority::Revoked && sampledAt.Nanoseconds() >= earliest;
+    }
+
+    /** @copydoc XRPlanePublication::~XRPlanePublication */
+    XRPlanePublication::~XRPlanePublication() {
+        Revoke();
+    }
+
     /** @copydoc XRPlanePublication::Activate */
     Result<void> XRPlanePublication::Activate(const XRPlaneScope &scope, const XRPlaneLimits &limits) {
         if (!ValidScope(scope) || limits.maximumPlanes == 0 || limits.minimumUpdateInterval <= Duration{} ||
@@ -33,6 +75,11 @@ namespace Horo::XR {
             return Result<void>::Failure(MakeError(XRErrors::OperationIncompatible));
         if (scope.grant <= lastGrant_)
             return Result<void>::Failure(MakeError(XRErrors::IdentityStale));
+        try {
+            authority_ = std::make_shared<XRPlaneSnapshot::EvidenceAuthority>();
+        } catch (const std::bad_alloc &) {
+            return Result<void>::Failure(MakeError(XRErrors::CapacityExceeded));
+        }
         active_ = scope;
         lastGrant_ = scope.grant;
         limits_ = limits;
@@ -65,8 +112,12 @@ namespace Horo::XR {
         XRPlaneSnapshot candidate;
         candidate.scope_ = scope;
         candidate.sampledAt_ = sampledAt;
+        candidate.maximumAge_ = limits_.maximumAge;
+        candidate.authority_ = authority_;
         for (const auto &plane : planes) {
-            if (!ValidPlane(plane, scope.session) || (candidate.count_ != 0 && candidate.planes_[candidate.count_ - 1].id >= plane.id))
+            // Every validated plane belongs to this session, so slot order also excludes two live generations of one slot.
+            if (!ValidPlane(plane, scope.session) ||
+                (candidate.count_ != 0 && candidate.planes_[candidate.count_ - 1].id.slot.index >= plane.id.slot.index))
                 return Result<void>::Failure(MakeError(XRErrors::TrackingSnapshotInvalid));
             const auto orientation = plane.orientation.TryNormalized();
             if (orientation.HasError())
@@ -75,6 +126,10 @@ namespace Horo::XR {
             stored = plane;
             stored.orientation = orientation.Value();
         }
+        // A hit or miss describes a complete batch. Losing a plane invalidates older results as a whole.
+        if (planes.empty() || (current_ && !std::ranges::includes(candidate.Planes(), current_->Planes(), std::ranges::less{},
+                                                                 &XRPlaneObservation::id, &XRPlaneObservation::id)))
+            authority_->earliest.store(sampledAt.Nanoseconds(), std::memory_order_release);
         current_ = std::move(candidate);
         return Result<void>::Success();
     }
@@ -93,11 +148,17 @@ namespace Horo::XR {
             return Outcome::Failure(MakeError(XRErrors::TimeDomainIncompatible));
         if (now.Nanoseconds() - sample.Nanoseconds() > limits_.maximumAge.ToNanoseconds())
             return Outcome::Failure(MakeError(XRErrors::TrackingSnapshotStale));
-        return Outcome::Success(*current_);
+        auto snapshot = *current_;
+        snapshot.readAt_ = now;
+        return Outcome::Success(std::move(snapshot));
     }
 
     /** @copydoc XRPlanePublication::Revoke */
     void XRPlanePublication::Revoke() noexcept {
+        if (authority_) {
+            authority_->earliest.store(XRPlaneSnapshot::EvidenceAuthority::Revoked, std::memory_order_release);
+            authority_.reset();
+        }
         current_.reset();
         active_ = {};
         limits_ = {};

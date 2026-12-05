@@ -208,12 +208,13 @@ namespace Horo::XR::OpenXRInternal {
             publication_.Revoke();
             return Outcome::Failure(MakeError(XRErrors::PermissionDenied));
         }
-        if (response.state == XR_FUTURE_STATE_PENDING_EXT)
-            return Outcome::Success(false);
-        if (response.type != XR_TYPE_FUTURE_POLL_RESULT_EXT || response.next || response.state != XR_FUTURE_STATE_READY_EXT) {
+        if (response.type != XR_TYPE_FUTURE_POLL_RESULT_EXT || response.next ||
+            (response.state != XR_FUTURE_STATE_PENDING_EXT && response.state != XR_FUTURE_STATE_READY_EXT)) {
             publication_.Revoke();
             return Outcome::Failure(MakeError(XRErrors::OperationInvalid, "Malformed spatial future state"));
         }
+        if (response.state == XR_FUTURE_STATE_PENDING_EXT)
+            return Outcome::Success(false);
         if (const auto admitted = publication_.IsDue(scope_, now); admitted.HasError())
             return Outcome::Failure(MakeError(XRErrors::PermissionDenied));
         return context_ ? FinishScan(now) : FinishContext(native);
@@ -233,8 +234,10 @@ namespace Horo::XR::OpenXRInternal {
             return Outcome::Failure(
                 CaptureError("xrCreateSpatialContextCompleteEXT", result != XR_SUCCESS ? result : completed.futureResult));
         }
-        if (!context_)
-            return Outcome::Failure(MakeError(XRErrors::OperationInvalid, "Spatial context completion returned no context"));
+        if (completed.type != XR_TYPE_CREATE_SPATIAL_CONTEXT_COMPLETION_EXT || completed.next || !context_) {
+            publication_.Revoke();
+            return Outcome::Failure(MakeError(XRErrors::OperationInvalid, "Malformed spatial context completion"));
+        }
         return Outcome::Success(false);
     }
 
@@ -270,6 +273,10 @@ namespace Horo::XR::OpenXRInternal {
             publication_.Revoke();
             return Outcome::Failure(
                 CaptureError("xrCreateSpatialDiscoverySnapshotCompleteEXT", result != XR_SUCCESS ? result : completed.futureResult));
+        }
+        if (completed.type != XR_TYPE_CREATE_SPATIAL_DISCOVERY_SNAPSHOT_COMPLETION_EXT || completed.next || !snapshot_) {
+            publication_.Revoke();
+            return Outcome::Failure(MakeError(XRErrors::OperationInvalid, "Malformed spatial snapshot completion"));
         }
         return ReadCompletedScan(now);
     }

@@ -1,4 +1,5 @@
 #include "Horo/Runtime/Render/NativeReconstructionViewHistory.h"
+#include "Horo/Runtime/Render/TemporalHistoryErrors.h"
 #include "RenderFrontendTestSupport.h"
 #include "support/renderer/RenderBackendDrainTestSupport.h"
 
@@ -143,6 +144,33 @@ namespace Horo::Tests::RenderFrontendTesting {
         }
     }  // namespace
 
+    TEST_CASE("Reconstruction history rejects unrelated views and incompatible images at admission",
+              "[renderer][reconstruction][submission]") {
+        HistoryFrontend owner;
+        auto &frontend = *owner.frontend;
+        constexpr auto storage = RenderTextureUsage::Sampled | RenderTextureUsage::Storage;
+        const FramebufferExtent target{24, 20};
+        const auto pair = [&] {
+            return NativeReconstructionHistoryImages{MakeImage(frontend, RenderTextureFormat::Rgba32Float, storage, target),
+                                                     MakeImage(frontend, RenderTextureFormat::R32Float, storage, target)};
+        };
+        NativeReconstructionViewHistory::ImagePairs images{pair(), pair()};
+        const auto epoch = Compatibility(frontend, target);
+
+        SECTION("A ready view from another texture has the wrong image identity") {
+            std::swap(images[0].color.view, images[1].color.view);
+        }
+        SECTION("A live image has the render extent instead of the target extent") {
+            images[0].color = MakeImage(frontend, RenderTextureFormat::Rgba32Float, storage);
+        }
+        SECTION("The history depth image has no storage capability") {
+            images[1].depth = MakeImage(frontend, RenderTextureFormat::R32Float, RenderTextureUsage::Sampled, target);
+        }
+        const auto rejected = NativeReconstructionViewHistory::Create(frontend, epoch, images);
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == TemporalHistoryErrors::InvalidDescriptor.code.Value());
+    }
+
     TEST_CASE("Reconstruction history admits an accepted scene tail independently of presentation",
               "[renderer][reconstruction][submission]") {
         const auto targetExtent = GENERATE(Extent, FramebufferExtent{24, 20});
@@ -200,6 +228,14 @@ namespace Horo::Tests::RenderFrontendTesting {
             REQUIRE(published);
             CHECK(published->frameId == 1);
             CHECK(published->states.color.layout == RenderGraphTextureLayout::ShaderReadOnly);
+
+            auto wrongViews = pairs;
+            std::swap(wrongViews[0].depth.view, wrongViews[1].depth.view);
+            const auto rejected = history->Reset(frontend, epoch, wrongViews, TemporalHistoryResetCause::ExplicitRequest);
+            REQUIRE(rejected.HasError());
+            CHECK(rejected.ErrorValue().code.Value() == TemporalHistoryErrors::InvalidDescriptor.code.Value());
+            REQUIRE(history->Published(epoch));
+            CHECK(history->Published(epoch)->images.color.texture == published->images.color.texture);
 
             auto next = request;
             next.timing = {.frameId = 2, .predecessorFrameId = 1};

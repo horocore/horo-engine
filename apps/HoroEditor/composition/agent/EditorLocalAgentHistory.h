@@ -3,6 +3,8 @@
 #include "AgentHistoryReview.h"
 #include "Horo/Editor/Localization/LocalizedGui.h"
 
+#include <chrono>
+
 namespace Horo::Editor {
     struct EditorGuiContext;
 
@@ -78,12 +80,15 @@ namespace Horo::Editor {
             std::optional<Agent::AgentHistoryAnswerReview> answer;
             std::optional<Agent::AgentHistoryAnswerReview> draft;
             std::optional<Agent::AgentHistoryMessageState> pendingSettlement;
+            std::optional<std::chrono::steady_clock::time_point> settlementRetryAt;
         };
 
         [[nodiscard]] bool Button(const ILocalizationService &locale, const char *key, bool enabled = true);
         [[nodiscard]] bool Queue(const Result<Agent::AgentHistoryOperationId> &operation, Action action, std::uint64_t checkpointTime = 0);
         /** @brief Releases draft publication and advances a terminal outcome that arrived during the write. */
         void AdoptDraftReceipt(bool saved, std::uint64_t checkpointTime);
+        /** @brief Submits the pending status-only checkpoint with at most one delayed retry under queue pressure. */
+        void SubmitRecoverySettlement(bool allowDelayedRetry);
         void DrawRecovery(const ILocalizationService &locale, const Agent::AgentHistorySessionView &view);
         /** @brief Offers one frozen redacted streaming preview for explicit approval. */
         void DrawDraft(const ILocalizationService &locale, bool enabled);

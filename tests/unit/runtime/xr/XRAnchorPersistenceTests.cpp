@@ -3,6 +3,7 @@
 #include "support/TypedIdentityTestSupport.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <functional>
 
 namespace Horo::XR {
     namespace {
@@ -30,7 +31,8 @@ namespace Horo::XR {
             XRSpatialAnchorId live;
             bool authorized{true};
             bool available{true};
-            bool fault{};
+            const ErrorCodeDescriptor *resolveFault{};
+            std::function<void()> onClock;
             mutable unsigned lookups{};
 
             Result<void> Admit(const XRAnchorStoreScope &) const override {
@@ -38,6 +40,8 @@ namespace Horo::XR {
             }
 
             std::uint64_t CurrentUnixSeconds() const noexcept override {
+                if (onClock)
+                    onClock();
                 return now;
             }
 
@@ -49,8 +53,8 @@ namespace Horo::XR {
             Result<std::optional<XRProtectedAnchorEntry>> Resolve(const XRAnchorStoreScope &,
                                                                   const XRProtectedAnchorReference &reference) const override {
                 ++lookups;
-                if (fault)
-                    return Result<std::optional<XRProtectedAnchorEntry>>::Failure(MakeError(XRErrors::OperationUnavailable));
+                if (resolveFault)
+                    return Result<std::optional<XRProtectedAnchorEntry>>::Failure(MakeError(*resolveFault));
                 return Result<std::optional<XRProtectedAnchorEntry>>::Success(
                     available && reference == entry.reference ? std::optional{entry} : std::nullopt);
             }
@@ -232,9 +236,18 @@ namespace Horo::XR {
         auto transaction = fixture.Transaction(std::move(staged.participant));
         Fixture separate{2};
         CHECK(Take(separate.owner->Read()).status == XRDurableAnchorStatus::Missing);
-        SECTION("failed provider lookup rolls back before publishing") {
-            fixture.store->fault = true;
-            RequireFailureIdentity(transaction.Prepare(), XRErrors::OperationUnavailable);
+        SECTION("failed provider lookup retains its typed reason and rolls back before publishing") {
+            fixture.store->resolveFault = &XRErrors::CapacityExceeded;
+            RequireFailureIdentity(transaction.Prepare(), XRErrors::CapacityExceeded);
+            CHECK(Take(fixture.owner->Read()).reference == fixture.store->entry.reference);
+        }
+        SECTION("access withdrawn by the clock callback blocks a previously recorded reference") {
+            fixture.store->onClock = [&store = *fixture.store] {
+                store.authorized = false;
+            };
+            RequireFailureIdentity(fixture.owner->Read(), XRErrors::PermissionDenied);
+            fixture.store->onClock = {};
+            fixture.store->authorized = true;
             CHECK(Take(fixture.owner->Read()).reference == fixture.store->entry.reference);
         }
         SECTION("revoked local access fails the aggregate gate") {

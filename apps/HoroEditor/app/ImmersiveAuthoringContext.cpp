@@ -4,6 +4,7 @@
 #include "EditorCommandMcpSession.h"
 #include "EditorInspectionMcpTools.h"
 #include "Horo/Mcp/McpErrors.h"
+#include "ImmersiveCommandEnvelope.h"
 
 #include <algorithm>
 #include <atomic>
@@ -16,6 +17,32 @@ namespace Horo::Editor {
     };
 
     namespace {
+        /** @brief Keeps one Edit staging attempt in progress while workspace callbacks can reenter. */
+        struct EditStagingScope final {
+            explicit EditStagingScope(std::optional<CancellationSource> &active) : active_(active) {
+                active_.emplace();
+            }
+
+            ~EditStagingScope() {
+                if (!published_)
+                    active_->RequestCancellation();
+                active_.reset();
+            }
+
+            [[nodiscard]] CancellationToken Token() const noexcept {
+                return active_->Token();
+            }
+
+            /** @brief Leaves the successfully installed preview's approval live after the staging guard retires. */
+            void Commit() noexcept {
+                published_ = true;
+            }
+
+        private:
+            std::optional<CancellationSource> &active_;
+            bool published_{};
+        };
+
         /** @brief Proposed writes require a scope, and every scoped step must name the current planning document. */
         bool MatchesPlanScene(const Agent::AgentPlanToolInspection &inspection, const ImmersiveContextIdentity &scene) noexcept {
             if (!inspection.tool)
@@ -63,8 +90,7 @@ namespace Horo::Editor {
 
         /** @brief Admits only a complete document observation and the matching authority. */
         bool ValidIdentity(const ImmersiveContextIdentity &identity) noexcept {
-            return identity.projectOpening && identity.documentOpening && identity.documentRevision && ValidAuthority(identity) &&
-                   ValidXrScope(identity);
+            return identity.projectOpening && identity.documentOpening && ValidAuthority(identity) && ValidXrScope(identity);
         }
 
         /** @brief Play can consume speech locally. Other modes use the planning admission. */
@@ -112,7 +138,7 @@ namespace Horo::Editor {
 
     /** @copydoc ImmersiveAgentRequest::IsCurrent */
     bool ImmersiveAgentRequest::IsCurrent() const noexcept {
-        return context_.IsCurrent() && (!catalog_ || catalog_->IsCurrent());
+        return (!catalog_ || catalog_->IsCurrent()) && context_.IsCurrent() && evidence_.IsCurrent();
     }
 
     /** @copydoc ImmersiveAgentRequest::Run */
@@ -134,6 +160,37 @@ namespace Horo::Editor {
         return context_.IsCurrent() && authority_ && authority_();
     }
 
+    /** @copydoc ImmersivePlanReview::ReadSceneProposal */
+    const Agent::AgentTurnPlan *ImmersivePlanReview::ReadSceneProposal(const ImmersivePlanningContext &current) const & noexcept {
+        if (current.Identity().mode != ImmersiveAuthoringMode::Edit || !HasSceneProposal(plan_))
+            return nullptr;
+        const auto scene = scene_.lock();
+        if (!scene || scene->owner != std::this_thread::get_id() || !scene->inspectEditTargets || stagedPreview_ || staging_)
+            return nullptr;
+        const auto *plan = Read(current, [&scene](const Agent::AgentPlanObjectScope &scope) {
+            return InspectEditScope(*scene, scope);
+        });
+        return stagedPreview_ || staging_ ? nullptr : plan;
+    }
+
+    /** @copydoc ImmersivePlanReview::ReadSceneImpact */
+    bool ImmersivePlanReview::ReadSceneImpact(const ImmersivePlanningContext &current, EditorScenePlanImpact &impact) const noexcept {
+        const auto scene = scene_.lock();
+        const auto *plan = ReadSceneProposal(current);
+        if (!scene || !plan)
+            return false;
+        try {
+            const auto &intent = plan->draft->toolIntents.front();
+            auto result = InspectEditorScenePlanImpact(*scene, intent.name, nlohmann::json::parse(intent.argumentsJson, nullptr, false));
+            if (result.HasError() || !ReadSceneProposal(current))
+                return false;
+            impact = std::move(result).Value();
+            return true;
+        } catch (...) {
+            return false;
+        }
+    }
+
     /** @copydoc ImmersivePlanReview::StageScenePreview */
     Result<std::uint64_t> ImmersivePlanReview::StageScenePreview(const ImmersivePlanningContext &current) const {
         using Output = Result<std::uint64_t>;
@@ -142,17 +199,41 @@ namespace Horo::Editor {
         const auto scene = scene_.lock();
         if (!scene || scene->owner != std::this_thread::get_id() || !scene->inspectEditTargets)
             return Output::Failure(MakeError(Mcp::McpErrors::OwnerUnavailable));
+        if (stagedPreview_ || staging_)
+            return Output::Failure(MakeError(Mcp::McpErrors::OperationUnavailable));
+        EditStagingScope staging{staging_};
         const auto *plan = Read(current, [&scene](const Agent::AgentPlanObjectScope &scope) {
             return InspectEditScope(*scene, scope);
         });
         if (!plan || !HasSceneProposal(*plan))
             return Output::Failure(MakeError(Mcp::McpErrors::ToolUnavailable));
         const auto &intent = plan->draft->toolIntents.front();
-        auto authorized = [context = context_, authority = authority_, stop = stop_] {
-            return !stop.stop_requested() && context.IsCurrent() && authority();
+        const auto lease = staging.Token();
+        auto authorized = [context = context_, authority = authority_, stop = stop_, lease] {
+            return !lease.IsCancellationRequested() && !stop.stop_requested() && context.IsCurrent() && authority();
         };
-        return StageEditorScenePlan(*scene, intent.name, nlohmann::json::parse(intent.argumentsJson, nullptr, false),
-                                    std::move(authorized));
+        auto preview =
+            StageEditorScenePlan(*scene, intent.name, nlohmann::json::parse(intent.argumentsJson, nullptr, false), std::move(authorized));
+        if (preview.HasError())
+            return preview;
+        stagedPreview_ = preview.Value();
+        staging.Commit();
+        return preview;
+    }
+
+    /** @copydoc ImmersivePlanReview::IsScenePreviewPending */
+    bool ImmersivePlanReview::IsScenePreviewPending() const noexcept {
+        const auto id = stagedPreview_;
+        const auto scene = scene_.lock();
+        if (!id || !scene || scene->owner != std::this_thread::get_id() || !scene->isSceneReviewPending ||
+            scene->lifetime.IsCancellationRequested())
+            return false;
+        try {
+            const auto pending = scene->isSceneReviewPending(*id);
+            return pending.HasValue() && pending.Value() && !scene->lifetime.IsCancellationRequested();
+        } catch (...) {
+            return false;
+        }
     }
 
     ImmersiveSceneCandidate::ImmersiveSceneCandidate(ImmersivePlanningContext source, Agent::ModelToolIntent intent,
@@ -166,8 +247,8 @@ namespace Horo::Editor {
         if (current.Identity().mode != ImmersiveAuthoringMode::Simulate || !context_.SharesGeneration(current) ||
             Status() != Agent::AgentTurnStatus::Completed || scene_.expired() || !HasSceneProposal(plan_))
             return std::nullopt;
-        auto sourceAuthority = [authority = authority_, stop = stop_] {
-            return !stop.stop_requested() && authority();
+        auto sourceAuthority = [authority = authority_, stop = stop_, lifetime = context_.SourceLifetime()] {
+            return !stop.stop_requested() && !lifetime.IsCancellationRequested() && authority();
         };
         return ImmersiveSceneCandidate{context_, plan_.draft->toolIntents.front(), *plan_.tools.front().scope, std::move(sourceAuthority),
                                        scene_};
@@ -234,8 +315,9 @@ namespace Horo::Editor {
         };
         const auto projectLifetime = approvedContext ? approvedContext->project.cancellation : CancellationToken{};
         const auto projectDeadline = approvedContext ? approvedContext->project.deadline : std::chrono::steady_clock::time_point::max();
-        auto projectAuthority = [catalog = catalog_, projectLifetime, trust = *trustLifetime]() noexcept {
-            return !projectLifetime.IsCancellationRequested() && !trust.IsCancellationRequested() && (!catalog || catalog->IsCurrent());
+        auto projectAuthority = [catalog = catalog_, projectLifetime, trust = *trustLifetime, evidence = evidence_]() noexcept {
+            return (!catalog || catalog->IsCurrent()) && !projectLifetime.IsCancellationRequested() && !trust.IsCancellationRequested() &&
+                   evidence.IsCurrent();
         };
         const Agent::AgentTurnFreshness providerAuthority = [context = context_, projectAuthority]() noexcept {
             return context.IsCurrent() && projectAuthority();
@@ -257,6 +339,7 @@ namespace Horo::Editor {
     std::optional<ImmersivePlanningContext> ImmersiveAuthoringContext::Publish(const ImmersiveContextIdentity &identity,
                                                                                const std::span<const SceneSource::SceneObjectId> selection,
                                                                                const CancellationToken &sourceLifetime) noexcept {
+        RetireEditTransfer();
         if (sourceLifetime.IsCancellationRequested() || !ValidIdentity(identity) || !ValidSelection(selection)) {
             Revoke();
             return std::nullopt;
@@ -288,7 +371,14 @@ namespace Horo::Editor {
     void ImmersiveAuthoringContext::Revoke() noexcept {
         epoch_->current.store(0, std::memory_order_release);
         current_.reset();
+        RetireEditTransfer();
+    }
+
+    /** @copydoc ImmersiveAuthoringContext::RetireEditTransfer */
+    void ImmersiveAuthoringContext::RetireEditTransfer() noexcept {
         editTransferSource_ = 0;
+        if (stagingEditTransfer_)
+            stagingEditTransfer_->RequestCancellation();
     }
 
     /** @copydoc ImmersiveAuthoringContext::TransitionToEdit */
@@ -329,7 +419,8 @@ namespace Horo::Editor {
     std::optional<ImmersiveAgentRequest> ImmersiveAuthoringContext::CaptureRequest(const ImmersivePlanningContext &context,
                                                                                    const ImmersiveRequestKind kind,
                                                                                    Agent::ModelRequest &&request) const {
-        if (context.Identity().localSpeechOnly || kind == ImmersiveRequestKind::SpeechCapture)
+        const auto &identity = context.Identity();
+        if (identity.localSpeechOnly || identity.commandSession.principal || kind == ImmersiveRequestKind::SpeechCapture)
             return std::nullopt;
         if (Admit(context, kind) != ImmersiveAdmission::Admitted || !ValidFreshRequest(request, false))
             return std::nullopt;
@@ -411,11 +502,32 @@ namespace Horo::Editor {
         return captured;
     }
 
+    /** @copydoc ImmersiveAuthoringContext::CaptureMcpPlan */
+    std::optional<ImmersiveAgentRequest> ImmersiveAuthoringContext::CaptureMcpPlan(const ImmersivePlanningContext &context,
+                                                                                   Agent::ModelRequest request,
+                                                                                   const ImmersiveMcpCatalog &catalog,
+                                                                                   const ImmersiveCommandEnvelope &evidence,
+                                                                                   const XR::XRInteractionCutoff &cutoff) const {
+        const auto &speech = evidence.Speech();
+        const auto spatial = evidence.SpatialLifetime();
+        if (!context.SharesGeneration(speech.Context()) || !evidence.IsCurrent(cutoff) ||
+            (!evidence.Spatial().empty() && spatial == CancellationToken{}))
+            return std::nullopt;
+        auto captured = CaptureMcpPlan(context, std::move(request), catalog);
+        if (!captured)
+            return std::nullopt;
+        captured->evidence_ = {.release = speech.release_, .stop = speech.stop_, .spatial = spatial};
+        return captured->IsCurrent() ? std::move(captured) : std::nullopt;
+    }
+
     /** @copydoc ImmersiveAuthoringContext::StageSceneCandidate */
     Result<std::uint64_t> ImmersiveAuthoringContext::StageSceneCandidate(const ImmersivePlanningContext &current,
                                                                          const ImmersiveMcpCatalog &catalog,
-                                                                         const ImmersiveSceneCandidate &candidate) const {
+                                                                         const ImmersiveSceneCandidate &candidate) {
         using Output = Result<std::uint64_t>;
+        if (stagingEditTransfer_)
+            return Output::Failure(MakeError(Mcp::McpErrors::OperationUnavailable));
+        EditStagingScope staging{stagingEditTransfer_};
         if (Admit(current, ImmersiveRequestKind::Plan) != ImmersiveAdmission::Admitted ||
             candidate.source_.epoch_ != epoch_ || candidate.source_.Generation() != editTransferSource_ ||
             !catalog.context_.SharesGeneration(current) || !catalog.catalog_ || !candidate.sourceAuthority_ ||
@@ -430,10 +542,22 @@ namespace Horo::Editor {
             !MatchesPlanScene(inspected, current.Identity()) || inspected.tool->scope->objects != candidate.scope_.objects ||
             !InspectEditScope(*scene, *inspected.tool->scope))
             return Output::Failure(MakeError(Mcp::McpErrors::ToolUnavailable));
-        auto authorized = [current, approvedTools = catalog.catalog_, sourceAuthority = candidate.sourceAuthority_] {
-            return current.IsCurrent() && approvedTools->IsCurrent() && sourceAuthority();
+        if (candidate.source_.Generation() != editTransferSource_)
+            return Output::Failure(MakeError(Mcp::McpErrors::AuthorizationDenied));
+        const auto transfer = staging.Token();
+        auto authorized = [transfer, current, approvedTools = catalog.catalog_, sourceAuthority = candidate.sourceAuthority_] {
+            return !transfer.IsCancellationRequested() && current.IsCurrent() && approvedTools->IsCurrent() && sourceAuthority() &&
+                   !transfer.IsCancellationRequested();
         };
-        return StageEditorScenePlan(*scene, candidate.intent_.name, nlohmann::json::parse(candidate.intent_.argumentsJson, nullptr, false),
-                                    std::move(authorized));
+        auto staged = StageEditorScenePlan(*scene, candidate.intent_.name,
+                                          nlohmann::json::parse(candidate.intent_.argumentsJson, nullptr, false),
+                                          std::move(authorized));
+        if (staged.HasError())
+            return staged;
+        if (transfer.IsCancellationRequested())
+            return Output::Failure(MakeError(Mcp::McpErrors::AuthorizationDenied));
+        editTransferSource_ = 0;
+        staging.Commit();
+        return staged;
     }
 }  // namespace Horo::Editor

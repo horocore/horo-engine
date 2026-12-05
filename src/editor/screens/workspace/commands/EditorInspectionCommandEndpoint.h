@@ -3,6 +3,7 @@
 /** @file EditorInspectionCommandEndpoint.h @brief Private workspace lease for numeric Scene inspection. */
 
 #include "Horo/Editor/AgentSceneSelectionSnapshot.h"
+#include "Horo/Foundation/CancellationToken.h"
 #include "Horo/Foundation/Result.h"
 
 #include <array>
@@ -346,6 +347,9 @@ namespace Horo::Editor {
             proposeEdits;
         /** @brief Read-only target admission on this exact workspace owner lane. */
         std::function<Result<void>(InspectionSceneRevision, std::span<const std::uint64_t>)> inspectEditTargets;
+        /** @brief Reads whether the exact viewport review is still pending on this workspace owner lane. */
+        std::function<Result<bool>(std::uint64_t)> isSceneReviewPending;
         std::function<void()> retire; /**< Workspace-owned revocation of all callbacks and pending proposals from this binding. */
+        CancellationToken lifetime; /**< Can be checked by retained planning work even while another caller borrows this endpoint. */
     };
 }  // namespace Horo::Editor

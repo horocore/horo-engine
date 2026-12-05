@@ -1689,7 +1689,11 @@ def test_pr_bursts_bound_matrix_width_without_dropping_platforms() -> None:
     assert "max-parallel: 1" in workflow_job("shaders")
     android = (ROOT / ".github/workflows/android-package.yml").read_text(encoding="utf-8")
     assert "max-parallel: 1" in android
-    assert "profile: [qualification-debug, qualification-release, qualification-vulkan-development, qualification-openxr-development]" in android
+    profile_matrix = android.split("      matrix:\n        profile:\n", 1)[1].split("    steps:", 1)[0]
+    assert profile_matrix.split() == [
+        "-", "qualification-debug", "-", "qualification-release", "-", "qualification-vulkan-development",
+        "-", "qualification-openxr-development", "-", "qualification-openxr-quest-development",
+    ]
     assert preset("buildPresets", "ci-audio-release")["jobs"] == 2
     assert preset("testPresets", "ci-audio-release")["execution"]["jobs"] == 1
 

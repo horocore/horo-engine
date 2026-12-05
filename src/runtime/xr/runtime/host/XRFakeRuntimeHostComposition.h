@@ -32,7 +32,8 @@ namespace Horo::XR::RuntimeInternal {
         /** @brief Run one supplied prepared step through the existing fake execution and exact-owner fences. */
         [[nodiscard]] Result<XRFakeOutcome> Step(const XRSessionId &session, const XRFakeStep &step);
         /** @brief Observe current sources only after this owner's successful sampled frame. */
-        [[nodiscard]] Result<void> ObserveSources(const XRSessionId &session, std::span<const TrackingSourceEvidence> sources);
+        [[nodiscard]] Result<void> ObserveSources(const XRSessionId &session, const XRTimeEvidence &time,
+                                                  std::span<const TrackingSourceEvidence> sources);
         /** @brief Atomically publish evidence with the exact successful fake frame's sampling timestamp. */
         [[nodiscard]] Result<void> Publish(const XRSessionId &session, const TrackingPublicationRequest &request);
         /** @brief Applies an explicit observed source disconnection through the existing canonical device issuer.
@@ -60,6 +61,8 @@ namespace Horo::XR::RuntimeInternal {
 
         [[nodiscard]] Result<void> Lane() const;
         [[nodiscard]] Result<void> AdmitSample(const XRSessionId &session) const;
+        /** @brief Requires the exact timestamp from the most recent successful fake frame. */
+        [[nodiscard]] Result<void> AdmitSampleAt(const XRSessionId &session, XRRuntimeTime time) const;
         [[nodiscard]] Result<void> Prepare(XRSessionPreparation stage, const XRSessionId &candidate, const XRFeaturePlan &plan) override;
         [[nodiscard]] Result<void> PrepareTracking(const XRSessionId &candidate, const XRFeaturePlan &plan);
         void Release(XRSessionPreparation stage, const XRSessionId &session) noexcept override;

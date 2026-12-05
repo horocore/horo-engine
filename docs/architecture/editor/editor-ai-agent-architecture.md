@@ -176,16 +176,30 @@ Ownership rules:
 - The worker transcription session accepts one admitted Audio capture generation
   and one explicitly selected provider. It bounds input duration and transcript
   updates, rejects gaps and provider timestamps outside the admitted PCM window,
-  and issues final evidence only after input is explicitly sealed. The Editor
+  and issues final evidence only after input is explicitly sealed. The same text is
+  previewed and dispatched. Transcripts containing only Unicode whitespace or
+  default-ignorable code points are rejected, as are ASCII and C1 control
+  characters other than tab and line feed and explicit Unicode bidi controls.
+  Joiners and variation selectors remain part of otherwise admissible text. The Editor
   rechecks context and cancellation when it adopts evidence. PCM is borrowed
   for one provider call and is never replayed into a replacement provider.
+  On completion, interruption, or cancellation, the session signals the
+  provider's stop token before closing its stream. A successful final remains
+  under the microphone lease and authoring context throughout that cleanup.
 - The macOS adapter requires speech authorization and checks that the selected
   locale supports device-local recognition before creating a Speech request.
   It uses Audio-owned PCM and retains only the latest framework result. Its
   authorization action is separate from microphone permission and stream opening.
+  The adapter commits the input seal after submitting the last PCM block and
+  before calling the framework's end-of-audio operation. A terminal callback
+  received before that seal fails the stream and clears its pending result.
+  The adapter rechecks authorization before delivering copied PCM to Speech
+  and before returning a native hypothesis. It validates every segment's
+  bounds and order and converts the transcript directly into bounded scratch.
 - The macOS microphone owner reserves one foreground speech lease, separate
   from test and recording purposes. Reads use the exact Audio grant and report
-  interruption instead of delivering queued PCM after a drop. Explicit sealing
+  interruption when the Audio ring drops samples or the SDL capture clock loses
+  correlation with the host clock. Explicit sealing
   detaches the device before handing the last PCM blocks to the worker. The
   editor rechecks the lease after every live read, including an empty read,
   and after detaching the tail. The microphone owner also revalidates native
@@ -223,11 +237,17 @@ Ownership rules:
   and nonempty ray segments from that cutoff. The complete capture must share
   one exact World space identity, including observations outside the phrase.
   Scene and room lookup receipts belong to a measured controller press with a
-  ray and must match its World generation. A room receipt also identifies the
-  same reference space and a plane grant.
+  ray and must match its World generation. A Scene hit must lie at its
+  reported distance on the measured ray segment. A room receipt identifies
+  the same reference space and plane grant. Each hit identifies a plane in the
+  press session, and the plane batch must be recorded at or before the press
+  cutoff. Assembly and live review both check the receipt against the measured
+  segment. Combined review results stay separate from individual press receipts.
   The local panel retains eligible final speech when spatial geometry or timing
-  is unusable, or when the spatial history exceeds its capacity. It marks the
-  spatial evidence as unavailable and carries no rejected coordinates forward.
+  is unusable, or when the spatial history is stale or exceeds its capacity.
+  It revalidates the speech lease and planning generation independently of the
+  rejected observations. It marks the spatial evidence as unavailable and
+  carries no rejected coordinates forward.
 - The editor observes the existing player-scoped XR pointer after Input commits.
   A new selection press during the same listening operation retains its measured
   ray. Held buttons and source replacement do not create new observations.
@@ -257,17 +277,26 @@ Ownership rules:
   One elapsed-time budget covers provider open, input, and result polling.
   Expiration signals cooperative provider cancellation even during a provider call.
   The panel reports PCM accepted by the recognizer even before a draft arrives.
-  After microphone detachment it separately reports elapsed time until receipt
-  of final text. These transient measurements disappear when the scope retires.
+  After microphone detachment it reports input sealing, final recognition and
+  recognition stream teardown separately. Recognition time freezes when the
+  worker validates the final hypothesis. The editor still waits for teardown
+  and checks the live capture before showing final text. These transient
+  measurements disappear when the scope retires.
   The local panel displays only the latest admitted partial as a draft. Final
   recognition replaces it and enables reference review. Cancellation or context
   withdrawal clears the draft.
   Each new hypothesis revokes access to the prior draft, including copies
   already delivered to the editor. A low-confidence update withdraws the draft
-  while recognition continues. The final remains bound to the listening scope.
+  while recognition continues. The provider deadline withdraws every retained
+  draft when it signals stop, even while a native call is still returning.
+  The final remains bound to the listening scope.
+  Cancellation stays connected through provider teardown, and the final is
+  published only after the microphone lease and authoring context are rechecked.
   The editor clears its owned transcript byte storage on release. The macOS
-  adapter clears its own UTF-8 scratch before polling another result and on
-  cancellation.
+  adapter rechecks authorization and terminal callbacks after converting a
+  result. A final callback can supersede a partial during conversion, and a
+  native failure withdraws the copied result. The adapter clears its UTF-8
+  scratch when a result is withdrawn, before polling, and on cancellation.
 - The local Agent panel can request a read-only review of captured selection
   references. The workspace checks the exact authored revision and active Play
   scene, then reports each candidate's visibility, lock, or scope status.
@@ -276,26 +305,32 @@ Ownership rules:
   triangle hit per intersected draw. The query borrows the latest committed
   authored geometry on the owner lane and applies a fixed triangle and hit budget.
   The Agent panel can review the same-world hits aligned to the speech interval.
-  Incomplete or malformed hit evidence produces an unavailable result.
+  A malformed intersected draw aborts the full query. Review checks each hit's
+  reported distance and position against the admitted press ray. Incomplete or
+  malformed hit evidence produces an unavailable result.
   If some presses hit and others miss, the mesh and physical surface reviews
   keep the candidates visible and ask the user to point again. An utterance
   with only verified misses has an empty result.
   Location review shows press-time world coordinates in meters for eligible
   objects. Separate points on one object remain separate location candidates.
   Physical surface review uses the separate one-session plane grant. The
-  controller press copies bounded hit coordinates and plane identities from
-  the admitted publication. Each preview checks the exact World space of the
-  recorded ray and that the same grant and all referenced plane identities are
-  still live. It also verifies that every captured coordinate remains on its
+  controller press copies bounded hit coordinates, plane identities, and the
+  original sample time from the admitted publication. Each preview checks the
+  exact World space, grant, and whether the original sample survived an empty
+  batch. A returning plane needs a new press after such a withdrawal. The
+  preview also verifies that every captured coordinate remains on its
   current finite surface with the captured classification. Review preserves
   the original coordinates and withdraws the candidate set if a point no
-  longer has that support.
+  longer has that support. When a newer batch arrives, a prior miss must still
+  miss against current finite surfaces before the review uses it.
   Play mesh hits and listening lineage retain the structural revision of the
   draws, so recycled object identities require a new observation.
   World UI dispatch owns its targeted and reserved gestures. Scene evidence
   observes the raw button edge after every routing attempt, including releases,
-  UI-owned presses and routing failures. A press whose route failed produces
-  no scene evidence. It stays consumed until the controller returns to neutral.
+  UI-owned presses and routing failures. A failed route consumes the press
+  until neutral and prevents geometry queries. Its timing still participates in
+  phrase alignment. If the press could belong to the phrase, the editor
+  withdraws spatial candidates and keeps the eligible transcript available.
   Mounted XR Play resolves hits against the prepared origin-relative cell
   geometry. The review carries the exact Scene structural revision and uses
   runtime membership for read-only cell references. Cell or origin retirement
@@ -346,6 +381,9 @@ Ownership rules:
   new inference and withdraws any draft from the old catalog. During planning,
   a deadline thread observes the captured document, context and catalog lifetime
   so authority withdrawal stops a cooperative model even before its next event.
+  The turn also checks that authority before accepting provider events, reporting
+  provider failures or inspecting proposed tools. Once either lane sees withdrawal,
+  the turn cannot publish a draft or a provider retry hint.
   Plans with consented context also observe the exact project trust revision
   that admitted it. Replacing trust or retiring the policy stops inference and
   withdraws the draft even when the project remains open.
@@ -358,11 +396,29 @@ Ownership rules:
   selection for the plan and pins the project identity before inference.
   Disconnect, principal expiry, or withdrawal of the selected tools invalidates
   retained drafts without giving the planner an MCP execution channel.
+  A command-bound context uses that authenticated catalog path for model
+  dispatch. Its context generation alone cannot admit a text-only request.
+  A saved Scene starts at revision zero. Its nonzero opening identity fences
+  that revision from any previous opening.
+  Runtime replication authority does not authorize an editor proposal or its
+  approval.
   A local Edit action can take one validated batched Scene proposal to the
   normal viewport preview owner. The exact session's workspace endpoint
   revalidates each target first, then uses the same typed decoder as the MCP
-  proposal tool. The viewport retains the plan's revocation checks and still
+  proposal tool. The staging boundary checks session and endpoint authority
+  again before returning the viewport review ID. The viewport retains those
+  revocation checks and still
   requires its separate transaction confirmation.
+  When the bound Scene endpoint retires, the immersive catalog stops admitting
+  new plans and withdraws retained previews, even if the command session is
+  still connected.
+  An explicit Simulate-to-Edit handoff preserves the original upstream
+  workspace lifetime. Revoking it prevents staging and invalidates an existing
+  preview's approval even while the Edit generation and tool grants stay live.
+  MCP plans composed from a final command envelope retain the speech and
+  spatial cancellation tokens. A withdrawn transcript or retired pointer
+  invalidates the draft and any preview staged from it. The plan binding
+  retains no transcript or spatial observations.
   Approval rechecks the retained authority after removing the viewport preview,
   before handing the edit to the document transaction. A replacement review
   supersedes the previous approval.
@@ -386,6 +442,8 @@ During authored Play, the local Agent panel can also request the current
 selection without microphone permission, speech recognition or a model. The
 owner returns the same bounded reference receipt, and the panel withdraws it
 when the selection, scene or Play mode changes.
+Selection and Physics diagnostics are local read-only views available with
+either provider selected. Their receipts stay outside model requests.
 
 Immersive requests follow an explicit presentation state machine:
 
@@ -400,6 +458,8 @@ Voice, gaze, a pointing gesture, contact, or a physical throw cannot transition
 `ReadyForReview` to `Applying`. Approval uses an explicit admitted controller,
 keyboard, or accessible UI action bound to the exact proposal and document
 revision. Camera and world-transform changes receive heightened impact warning.
+Viewport review buttons bind pending navigation input to the workspace instance
+and full review serial so that replacing the proposal requires a fresh action.
 
 Authoring mode is part of admission, not presentation state:
 
@@ -417,7 +477,13 @@ the immediate transition to Edit on the same project, document revision, XR
 session and workspace owner. Edit requires a fresh catalog and revalidates the
 target objects before staging the normal viewport review. Only the editor owner's
 explicit transition from the live Simulate scope can admit that candidate.
-Ordinary Edit publication and context revocation discard handoff eligibility.
+Ordinary Edit publication discards unstaged handoff eligibility even if the
+observation keeps the same Edit generation. The handoff must remain current
+through target inspection and viewport publication. The owner rejects reentrant
+staging. A successful stage consumes the handoff and keeps its own revocable
+approval scope. Opening another preview requires a fresh handoff. Planning
+and approval both observe the Scene binding's cancellation token, including while another owner
+holds a temporary reference to the retired endpoint.
 An authored object removal lists its identity and name in the same proposal
 review. Each removal requires an explicit target and a separate local impact
 confirmation before Apply. The transaction rejects conflicting updates and
@@ -427,7 +493,9 @@ Creation-only proposals bind to the authored Scene revision even when they
 have no existing targets. Root creations accept an authored transform and an
 optional built-in renderable mesh from the primitive registry. The draft shows
 the proposed identity and placement. Mesh ghosts are non-pickable and hold
-their resources only through the review. Cancelling a draft consumes no
+their resources only through the review. If the combined transform and creation
+ghosts exceed the viewport draw budget, the full proposal stays available for
+text review and no ghost subset is shown. Cancelling a draft consumes no
 document identity. The local impact confirmation and atomic undo rules also
 apply to creation.
 Revoking workspace commands also invalidates Scene proposal staging and approval
@@ -441,6 +509,23 @@ An unchanged registry and tool grant cannot carry that catalog into a new
 project, document revision or mode. An authenticated Editor workflow also binds
 the context to the exact MCP principal, session and generation. A second session
 for the same project must publish its own context and obtain its own approval.
+The embedded MCP command panel's Enable Scene proposals action admits its local
+session for planning. Edit consent includes the exact authored Scene epoch and
+revision even if no object is selected. Entering Play or opening a World
+withdraws that scope.
+An accepted staging action can install one viewport review for the draft.
+
+With native Edit XR evidence, the Agent panel's Review XR Edit plan request
+action discloses the configured local model route, prompt, authored Scene
+evidence and Scene proposal tool. Approving this request runs the bounded
+planner. The panel lists the typed proposed operations, warns about spatial
+impact, and distinguishes direct camera changes confirmed by the workspace on
+the same revision. The impact summary is withdrawn with the proposal's scope.
+Open viewport review stages the current result using the same project and
+session authority. The viewport review owns effective impact, Apply and undo.
+The Agent panel tracks the exact staged ID on its workspace owner. Discarding
+the viewport review releases the Agent composer even when the Scene revision
+stays unchanged.
 
 The `[immersive][replay]` case in `HoroEditorAgentTurnTests` runs the Simulate
 path from synthetic speech and a measured controller press through the
@@ -457,12 +542,19 @@ than color/audio alone for critical states.
 
 The Play listening preview keeps speech and pointing data on the device.
 Its local timings distinguish admitted audio, finishing audio input, waiting
-for the final transcript, and preparing the local reference review. Completed
+for the final transcript, closing the recognition stream, and preparing the
+local reference review. While speech is finishing, the panel names the latest
+active speech phase and keeps cancellation available. Completed
 recognition stages freeze at their actual worker boundaries rather than at
 the next editor poll. Timing is visible only for the current listening scope.
 When the pointing source retires, the capture revokes derived reference
 reviews and the panel discards its copied spatial observations. An otherwise
 valid local transcript can continue without those references.
+
+In XR Play, the Agent panel can also arm a local pointing review without a
+microphone or model request. The next fresh controller Select press routed to
+the Scene supplies a bounded set of authored identities for workspace review.
+The panel withdraws results when the XR source or workspace evidence retires.
 
 ## Numeric-First Agent Perception
 
@@ -805,7 +897,9 @@ admits one inference or tool operation at a time, bounds its history, rounds,
 stream events, tool calls, output-token allowance and deadline, and returns one
 terminal outcome. One editor runtime admits one active turn and rejects
 concurrent or reentrant work. Malformed or repeated tool intents are rejected before their
-round submits any tool. Tool execution keeps the controller's approval check,
+round submits any tool. Each round reserves space for every tool result and the
+final assistant reply before submitting its first call. A result is withheld
+when its turn context expires during dispatch. Tool execution keeps the controller's approval check,
 and termination of the turn cancels a still-pending exact operation. The
 runtime does not retry provider requests or publish partial conversation history.
 
@@ -907,9 +1001,10 @@ visible authored objects on the exact Scene revision returned by inspection.
 state changes on existing authored lights in the same review and undo entry.
 The viewport displays the name and light changes alongside the visual transform
 preview. Light state takes effect only when the operator applies the review.
-The MCP proposal grant admits the preview. Apply and discard are local viewport
-controls. The preview is retired when the originating authority expires or the
-authored Scene is replaced. Rebinding or closing the workspace inspection
+The MCP proposal grant admits the preview. Impact confirmation, apply, and
+discard are local viewport decisions bound to the workspace incarnation and
+review ID. The preview is retired when the originating authority expires or
+the authored Scene is replaced. Rebinding or closing the workspace inspection
 port cancels the originating scope for its callbacks and pending previews.
 
 ### Communication Flow
@@ -968,11 +1063,19 @@ executes, and the editor command system owns mutation.
 | ---------------------------- | --------------------------------------------------- | ----- |
 | `inspect.transforms`         | Return transforms, pivots, and local/world matrices | No    |
 | `inspect.bounds`             | Return AABBs/OBBs, extents, centers, and volumes    | No    |
+| `inspect.components`         | Count authored components for the requested objects | No    |
+| `inspect.rendering`          | Read geometry counts from the committed viewport   | No    |
 | `inspect.distances`          | Measure gaps, overlaps, angles, and nearest points  | No    |
 | `inspect.surfaces`           | Sample normals, slopes, and hit positions           | No    |
-| `inspect.collisions`         | Return collider shapes and penetration reports      | No    |
+| `inspect.collisions`         | Return authored collider shapes                     | No    |
+| `inspect.penetrations`       | Measure penetration between an explicit body pair   | No    |
 | `inspect.grid_offsets`       | Return snap/grid deltas for selected objects        | No    |
 | `inspect.visual_issues`      | Generate numeric issue reports for visible region   | No    |
+
+The local and in-process MCP adapters expose the same results and errors. A
+rendering query requires matching committed viewport geometry. When that
+geometry is unavailable, the query returns a typed error and the authored
+transform and component queries remain available.
 
 ### Debug And Telemetry Tools
 
@@ -1044,8 +1147,10 @@ record declares an operation, its project-relative path, and the operation's
 allowed text, destination, or original-byte hunks. The editor supplies the
 proposal identity and the exact source snapshots offered to the model. Parsing
 checks duplicate fields, finite limits, project path policy, and the original
-hunk bytes. It returns a typed proposal without opening, editing, or saving any
-file. Recovery uses its separate committed envelope.
+hunk bytes. Structured and unified patches use the same UTF-8 source text
+rules, including rejection of binary control bytes. Parsing returns a typed
+proposal without opening, editing, or saving any file. Recovery uses its
+separate committed envelope.
 
 Unified text diffs use paired project-relative paths, declared old and new
 line ranges, and exact source context. The decoder accepts plain unified
@@ -1057,7 +1162,8 @@ structured format. Git hash text supplies no source revision authority.
 Workspace edit planning binds one admitted proposal to explicit read-only
 observations of its source and destination paths. Current source leases must
 match both the buffer and saved-base evidence. The workspace host supplies
-observed absence for creates and renames. The planner produces one bounded
+observed absence for creates and renames. An occupied alternate spelling of a
+destination is reported as a portable alias. The planner produces one bounded
 preview or typed conflict per operation in canonical proposal order. Its output
 retains the exact proposal digest and never changes source, history, or disk.
 Permissions, paths, and revision evidence are checked again by the mutation
@@ -1081,11 +1187,16 @@ A review decision set binds its canonical file and hunk indices to the
 proposal digest. File and bulk decisions update their selected units
 atomically. Structural operations have one file decision. Acceptance and
 undo validate current workspace evidence before publishing a decision.
+The proposed replacement must match the preview bytes at decision, recovery
+and application time.
 The detached review encoding retains the current unit states and proposal
 digest for recovery. It carries no source bytes or mutation authority.
-The chat shows one change range at a time for each selected edit. Its
-controls use the original byte range and the canonical hunk index for the
-decision, even if the displayed file later becomes stale.
+The chat shows one change range at a time for each selected edit or rename.
+Original and proposed text can be read in bounded pages that preserve UTF-8
+characters. Per-hunk edit decisions use the original byte range and the canonical
+hunk index. The panel binds queued keyboard input to that hunk within its file
+card, so navigating to another hunk requires a fresh decision. A rename remains
+one file-level decision.
 Deleting a source with unsaved edits is a planning conflict, even when the
 proposal captures the current revision. The review also identifies a case-only
 rename as a portable path conflict. Both checks reject acceptance independently
@@ -1094,7 +1205,7 @@ For create or rename review the user may name one exact project-relative
 destination for the current reply. An I/O worker walks the existing parent
 directories and distinguishes absent leaves, occupied names, missing parents,
 case aliases and redirects. The destination grants read-only review scope.
-New file text is shown as a bounded excerpt. Restoring a saved review checks
+New file text uses the same paged preview. Restoring a saved review checks
 its structural destinations again before restoring accepted decisions.
 Applying one accepted creation stages an ordinary dirty Source tab without a
 disk base. Even an empty draft stays dirty until an explicit Save or Save All
@@ -1138,7 +1249,9 @@ checkpoint preserves the decisions at save time. Undo tracks decisions made
 in the current review session.
 
 The Local Model panel queues an explicit Apply command with the accepted review
-and its exact offered-file policy. The workspace dispatches it after drawing.
+and its exact offered-file policy. A new review or a decision change gives its
+Apply control a fresh identity, so pending keyboard input cannot approve a
+different selection. The workspace dispatches the approved command after drawing.
 The preparation worker uses one plan, aggregate text budget, and audit for
 the entire accepted selection. It renders accepted text from original ranges,
 inspects each structural destination, and records saved-file evidence before
@@ -1207,21 +1320,40 @@ leases. Reopening a workspace reads historical attribution without restoring a
 live transaction or touching source files. Corrupt history stays on disk and
 the panel reports a read or publication error.
 Each record has a project-local sequence, assigned under the writer lease.
-The editor advances only the outcome of that exact record. An application is
-saved when every changed revision has a durable in-place source save receipt.
+The editor advances only the outcome of that exact record. If a previous
+outcome is still being written, the workspace can prepare the next application
+and publishes it only after consuming the prior write result. During orderly
+workspace shutdown, the editor retries a failed first write or an unconfirmed
+outcome. If the previous write became visible, the retry keeps its original
+sequence and replaces that record under the same publication leases. An
+application is saved when every changed revision has a durable in-place source
+save receipt.
 Post-apply validation captures a live saved review from the source owner.
 Later edits, closed buffers, and history restored on reopen cannot supply that
 receipt. The disk check compares the saved bytes and verifies that deleted or
-renamed source paths are still absent. It runs on an I/O worker and may reject
+renamed source paths are still absent. It rechecks file identities after reading
+the batch, so an earlier file replaced during the scan invalidates the evidence.
+It runs on an I/O worker and may reject
 changes that the workspace has not observed yet.
-The source review panel offers separate build and test approvals. Build
+Undo or a newer application withdraws the earlier validation receipt. A deleted
+path becoming absent again cannot restore validation of a reverted review.
+The source review panel offers separate build and test approvals. Pending
+keyboard input is scoped to the currently presented receipt and validation
+stage. A new receipt or stage requires a fresh approval. Build
 approval captures the saved application on the workspace command lane and
 starts an isolated native build. Test approval is available after that
 specific build succeeds. The result belongs to the live audit and its source
 revisions. Undo, edits, or workspace retirement invalidate that result.
 Source Save As, later edits, and unconfirmed writes cannot supply that proof.
-An explicit group undo records a reverted application. An invalidated unsaved
+An explicit group undo records a reverted application. The undo control binds
+pending keyboard input to the displayed transaction and its current undo
+eligibility. An invalidated unsaved
 revision or an applied-only record reopened without live ownership is stale.
+For a text-only group, the source owner also accepts each exact reviewed
+revision's immediate durable in-place save as the current undo base. Undo
+restores the previous text in the buffers and preserves the saved disk bytes.
+A later edit, reload, or other source publication invalidates this undo
+authority for the whole group.
 The reader retains older records without outcome evidence as historical
 attribution. It never authorizes replay or replaces source bytes.
 
@@ -1335,9 +1467,9 @@ Rate limiting, quota exhaustion, offline state, credential loss, and provider
 failure are normal lifecycle results. They may offer an admitted local provider,
 queue a user-visible retry, or stop the request. They never trigger unbounded
 background retries, silently switch data residency, or mutate scene state.
-HTTP model adapters expose a positive `Retry-After` on a throttled response as
-an optional duration, capped at five minutes so a remote hint cannot suspend an
-editor route indefinitely. The panel uses a monotonic deadline for the configured
+Model operations expose a positive retry hint only for a throttled response.
+The common editor policy caps it at five minutes before using it as a deadline.
+The panel uses a monotonic deadline for the configured
 provider and endpoint. A throttled capability probe for an approved scene tool
 updates that backoff deadline and stops before opening the tool session.
 Within an admitted scene turn, the capability probe, tool session setup and
@@ -1349,10 +1481,51 @@ own admission paths. An absent hint leaves existing manual retry behavior intact
 An immersive plan review exposes the failure class and throttle hint only to
 the current authoring context. Cancellation or scope retirement withdraws that
 metadata before presentation.
-Cancellation and shutdown revoke retries and release provider work. While a
-recognition operation is active, the speech deadline watchdog also observes the
-immutable authoring context. Retirement of the document or context generation
-signals the recognizer even when it has not delivered a callback.
+Model admission checks provider authority before consuming preview consent and
+while revalidating its context sources. The history byte budget includes the
+exact redacted context and rejects an oversized request before consuming consent.
+Cancellation and shutdown revoke retries and release provider work. The capture
+cancellation token immediately invalidates transcript evidence. While a recognition
+operation is active, the speech deadline watchdog checks cancellation and authoring
+context validity every 10 ms. It signals the recognizer on its own thread so provider
+stop callbacks run outside the editor control lane.
+
+### Core Runtime Qualification
+
+The focused suites use real agent owners and a scripted loopback HTTP endpoint.
+Both model adapters cover discovery, ordered text streaming, reported usage,
+cancellation and typed failures. Cloud chat requires explicit consent for the
+route and message. The current cloud chat route carries plain text. Local chat
+also supports reviewed project context and the approved scene-count query.
+
+| Coverage | Reproducible evidence |
+| --- | --- |
+| Provider errors, consent and redaction | `HoroModelProviderContractTests` and `HoroEditorLocalAgentPanelRenderTests` cover malformed replies, offline service, throttling, cancellation, and revoked or expired credentials. The panel verifies consent before credential lookup. |
+| Context and tool authority | `HoroEditorAgentWorkspaceTests`, `HoroEditorAgentTurnTests`, `HoroMcpControllerTests`, `HoroMcpSessionTests`, and the MCP panel tests exercise exact inputs, stale-owner fencing, denial, cancellation, and redacted audit navigation. |
+| Dock and degraded operation | `HoroEditorLocalAgentDockHttpTests` exercises a hidden dock with in-flight work, cancellation of quiet streams, project replacement, and recovery with a new turn. Panel tests cover keyboard ownership and localized narrow layouts. |
+| Queue, retention and restart | Background tests verify one admitted provider operation at a time. `HoroEditorAgentHistoryTests` covers a bounded writer, interrupted-turn recovery, and a full default conversation of 128 messages across restart. The default store also caps each message at 16 KiB and the snapshot at 1 MiB. |
+
+Reproduce the idle measurement from a Debug test build with editor GUI support
+configured. Use the existing build directory.
+
+```sh
+cmake --build build --target HoroEditorLocalAgentPanelRenderTests --parallel 1
+build/tests/HoroEditorLocalAgentPanelRenderTests '[performance]' -s
+```
+
+On an Apple M3 arm64 Mac, the focused fixture drew 120 frames at a width of
+420 logical pixels after 12 warm-up frames. Both modes used the same in-memory
+ImGui frame and the editor's configured panel registration and poll path.
+
+| Mode | Mean per fixture frame | Peak new live C++ bytes | New live C++ bytes after 120 frames |
+| --- | ---: | ---: | ---: |
+| AI disabled | 5.2 µs | 0 | 0 |
+| Local-only chat visible | 55.3 µs | 48 | 0 |
+
+Frame time is descriptive and varies with the build and host load. The
+allocation probe measures C++ requests and retained C++ allocations in the
+sample window. Whole-editor CPU and resident memory require a separate process
+measurement.
 
 ## Conversation Management
 
@@ -1381,8 +1554,11 @@ unavailable view.
 The original images remain available for recovery. Committed streaming
 responses reopen as incomplete. The history owner requires its own host text
 filter and keeps only admitted display text, numeric usage, and opaque typed
-attachment and tool references. Provider request envelopes and tool payloads
-remain ephemeral.
+attachment and tool references. Opening an image applies the current display
+policy before any text can reach the panel or export. Redaction changes and
+interrupted responses are published together as one recovered image. A policy
+rejection leaves the original image available for recovery and the editor
+history view empty. Provider request envelopes and tool payloads remain ephemeral.
 Version 1 images remain readable. The next durable write publishes the current
 version, which adds a build output reference kind.
 
@@ -1401,6 +1577,10 @@ so far. Later deltas never change that preview. A successful reply requires its
 own review before the panel completes the same checkpoint. A restart after an
 interruption shows the saved prompt, any approved draft, and an incomplete-response
 marker.
+If the history queue is full when a turn settles, the panel retains the exact
+response identity and terminal status for one delayed write attempt. A failed
+write remains available for manual retry in that project. Neither attempt
+retains the unapproved answer or starts another inference.
 
 Saved conversation management uses the same project worker and is bound to the
 selected conversation. The panel supports rename, archive, restore, and deletion
@@ -1472,6 +1652,9 @@ the proposed bytes against the project's compilation database. A separate
 language process owns the one-file preview, with a deadline and indexing
 disabled. The result describes that file's compilation context and stays within
 the review. It does not replace the open editor buffer's language publication.
+Cancellation is checked again when the preview receives diagnostics. A retired
+language process drains its pipes without sending queued requests or retaining
+late protocol output.
 
 The workspace can also capture up to sixteen selected IDs from the current
 ordinary Scene for a separate local-model review. The capture identifies the
@@ -1723,8 +1906,10 @@ inspection and proposal grants, the exact Scene revision, and a bounded list of
 visible object identities. An optional world-space stroke restricts that list to
 committed pivots inside its swept radius. It accepts at most 16 points, a 100 m
 radius and a 256 m total stroke length. An out-of-scope target rejects the whole
-request. The review uses typed light edits and the same local Apply, discard,
-history and authority checks as other Scene proposals.
+request. The stroke keeps its input precision when tested against the committed
+pivots. Workspace retirement withdraws review authority even when the endpoint
+is still borrowed. The review uses typed light edits and the same local Apply,
+discard, history and authority checks as other Scene proposals.
 
 ### Auto Alignment
 
@@ -1798,7 +1983,9 @@ frame cost and native renderer parity to backend qualification.
 
 | Configuration | Evidence |
 |---|---|
-| Windows editor panel | The `[viewport]` cases in `HoroEditorLocalAgentPanelRenderTests` exercise the numeric preview and the transform disclosure controls. A selection replaced during the component read withdraws the review. A new selection needs its own review. |
+| macOS arm64 focused editor and MCP | `HoroEditorViewportPresentationTests` checks that the review action is inert without agent admission. `HoroEditorAgentWorkspaceTests` and the chat panel fixture cover the exact, opt-in viewport evidence. `HoroMcpEditorTestTests` compares numeric results and failures across the two authenticated transports. |
+| Headless Scene transaction and MCP contracts | `HoroSceneDocumentCoreTests` verifies that one approved creation, rename, and removal batch produces one undo entry and that stale or cancelled reviews publish nothing. `HoroMcpEditorTestTests` checks trace identity and sample bounds at delivery and rejects stale or partial brush observations before opening a review. |
+| Editor panel fixture | The `[viewport]` cases in `HoroEditorLocalAgentPanelRenderTests` exercise the numeric preview and transform disclosure controls. If the selection or camera changes during the component read, the panel withdraws the old preview and requires a fresh review. |
 | Windows workspace lifecycle | The `[debug-capture]` cases in `HoroEditorWorkspaceControllerTests` verify that a Play attempt cancels the renderer's authored capture. In the scene without an authored camera, returning to Edit rejects the old capture approval and admits a fresh one. |
 | Windows native OpenGL | The `[image-capture]` case in `HoroEditorViewportOpenGLSmoke` checks the requested crop pixels and withdrawal after authorization ends. |
 | Linux Vulkan with Xvfb and software rendering | The `[image-capture]` case in `HoroEditorVulkanPresentationSmoke` uses the locked viewport shader package. It checks crop pixels, revocation after copy submission, and presentation of the next frame. |

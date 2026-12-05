@@ -21,6 +21,7 @@ namespace Horo::Runtime::Ui::ReloadTests {
         /** @brief Authors the requested canonical or legacy canvas through the same validated builder. */
         void AuthorCanvas(UiDocumentBuilder &builder, std::uint8_t i, const LayerOptions &layer) {
             UiCanvasDescriptor canvas{Stable<UiCanvasId>(2 + i), Stable<UiElementId>(10 + i * 2)};
+            canvas.renderMode = layer.renderMode;
             if (layer.canonicalElements) {
                 canvas.referenceResolution = {100, 100};
                 canvas.scaleMode = UiScaleMode::ConstantPhysicalSize;

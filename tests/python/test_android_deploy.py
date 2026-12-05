@@ -16,7 +16,9 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 import project
-from qualify_xr_android import check_android_preflight, validate_android_preflight
+from qualify_xr_android import (
+    check_android_host_deployment, check_android_preflight, check_host_deployment_observations, validate_android_preflight,
+)
 
 PROFILE = "qualification-debug"
 VULKAN_PROFILE = "qualification-vulkan-development"
@@ -40,6 +42,7 @@ LIFECYCLE = ("host-state lifecycleRevision=3 activity=1 state=2 process=1 window
 FRAME = ("host-frame stage=present outcome=accepted attempts=2 presentAccepted=1 beginPending=0 "
          "executePending=0 presentPending=0 completion=unobserved")
 OPENXR = "host-openxr abi=arm64-v8a stage=discovered result=0 runtimeMajor=1 runtimeMinor=1 runtimePatch=63"
+OPENXR_SESSION = "host-openxr-session abi=arm64-v8a outcome=passed referenceSpaces=3 swapchainFormats=8"
 ENTRY = project.DEPLOY_ENTRY_MARKER
 OPENXR_OPTIONS = ("--host", "linux-x64", "--connection", "emulator", "--runtime", "openxr")
 LAUNCH_NONCE = "d" * 32
@@ -178,6 +181,18 @@ class AndroidDeployTests(unittest.TestCase):
                                    "--device", serial, "--timeout", "1", *options])
         return status, json.loads(stdout.getvalue()), commands
 
+    def test_physical_vulkan_report_matches_the_xr_release_host_contract(self):
+        serial = "physical-test-device"
+        inventory = f"List of devices attached\n{serial} device product:probe usb:1-2 transport_id:{TRANSPORT}"
+        options = ("--connection", "usb", "--expect-apk-sha256", DIGEST,
+                   "--expect-device-build-sha256", DEVICE_BUILD_DIGEST)
+        status, report, _ = self.execute({("devices", "-l"): inventory}, options, VULKAN_PROFILE, serial=serial)
+        self.assertEqual(status, 0, report)
+        data = project.canonical_json(report)
+        check_android_host_deployment(data, {"deploymentSha256": hashlib.sha256(data).hexdigest(),
+                                             "sourceRevision": SOURCE_REVISION, "deviceBuildSha256": DEVICE_BUILD_DIGEST,
+                                             "abi": "arm64-v8a", "androidApi": 36})
+
     def test_scopes_install_launch_process_and_reports_only_typed_facts(self):
         status, report, commands = self.execute(profile_name=VULKAN_PROFILE)
         self.assertEqual(status, 0)
@@ -211,6 +226,35 @@ class AndroidDeployTests(unittest.TestCase):
                 self.assertEqual((status, report["status"], commands.count(LOGCAT)), (0, "complete", len(markers) + 1))
                 self.assertEqual(set(report["observed"]), {"crashObserved"} | expected)
                 self.assertFalse(any("force-stop" in cmd for cmd in commands))
+
+    def test_vulkan_waits_until_a_frame_was_accepted(self):
+        first_frame = FRAME.replace("outcome=accepted", "outcome=backpressure").replace("presentAccepted=1", "presentAccepted=0")
+        status, report, commands = self.execute(
+            {LOGCAT: [log_line(LIFECYCLE) + log_line(first_frame), log_line(FRAME)]}, profile_name=VULKAN_PROFILE)
+        self.assertEqual((status, report["status"], commands.count(LOGCAT)), (0, "complete", 3))
+        self.assertEqual(report["observed"]["renderer"]["presentAccepted"], 1)
+
+    def test_vulkan_waits_for_a_present_on_the_replacement_surface(self):
+        replacement = LIFECYCLE.replace("window=5 presentation=8", "window=6 presentation=9")
+        previous_frame = FRAME + " presentation=8 presentationAccepted=1"
+        pending = FRAME.replace("outcome=accepted", "outcome=backpressure") + " presentation=9 presentationAccepted=0"
+        accepted = FRAME.replace("attempts=2 presentAccepted=1", "attempts=3 presentAccepted=2")
+        accepted += " presentation=9 presentationAccepted=1"
+        status, report, commands = self.execute(
+            {LOGCAT: [log_line(replacement) + log_line(previous_frame), log_line(pending), log_line(accepted)]},
+            profile_name=VULKAN_PROFILE)
+        self.assertEqual((status, report["status"], commands.count(LOGCAT)), (0, "complete", 4))
+        self.assertEqual(report["observed"]["renderer"]["presentation"], 9)
+        self.assertEqual(report["observed"]["renderer"]["presentationAccepted"], 1)
+
+    def test_vulkan_without_an_accepted_frame_reports_partial_and_retires(self):
+        for attempts, accepted in ((2, 0), (1, 2)):
+            with self.subTest(attempts=attempts, accepted=accepted):
+                frame = FRAME.replace("attempts=2 presentAccepted=1", f"attempts={attempts} presentAccepted={accepted}")
+                status, report, _ = self.execute(
+                    {LOGCAT: log_line(LIFECYCLE) + log_line(frame)}, profile_name=VULKAN_PROFILE)
+                self.assertEqual((status, report["status"], report["error"]), (1, "partial", "application_evidence_unavailable"))
+                self.assertEqual(report["cleanup"], {"status": "stopped"})
 
     def test_vulkan_lifecycle_without_renderer_remains_partial_at_the_deadline(self):
         status, report, commands = self.execute({LOGCAT: log_line(LIFECYCLE)}, profile_name=VULKAN_PROFILE)
@@ -309,6 +353,26 @@ class AndroidDeployTests(unittest.TestCase):
             with self.subTest(serial=serial, details=details):
                 self.assertEqual(project.adb_connection_mode(serial, details), expected)
 
+    def test_windows_usb_matches_one_exact_present_parent(self):
+        parent = r"USB\VID_2833&PID_0186\AB123"
+        interface = r"USB\VID_2833&PID_0186&MI_01\AB123"
+        bluetooth = r"BTHENUM\DEV_012345\AB123"
+        self.assertTrue(project.windows_usb_serial_matches("ab123", [parent, interface, bluetooth]))
+        self.assertFalse(project.windows_usb_serial_matches("AB12", [parent]))
+        self.assertFalse(project.windows_usb_serial_matches("AB123", [interface, bluetooth]))
+        self.assertFalse(project.windows_usb_serial_matches("AB123", [parent, r"USB\VID_1234&PID_5678\AB123"]))
+
+    def test_windows_usb_proof_is_rechecked_for_adb_transports_without_usb_column(self):
+        serial = "AB123"
+        inventory = f"{serial} device product:headset transport_id:{TRANSPORT}"
+        with patch.object(project, "deploy_process", side_effect=[(0, inventory), (0, serial), (0, serial)]), \
+                patch.object(project, "windows_has_usb_serial", side_effect=[True, True, False]) as observed:
+            device = project.admit_adb_device("adb.exe", serial, time.monotonic() + 10)
+            self.assertEqual(device.connection, "usb")
+            with self.assertRaisesRegex(project.AndroidDeployError, "device_transport_changed"):
+                device.require_identity()
+            self.assertEqual(observed.call_count, 3)
+
     def test_openxr_discovery_launch_is_attributed_redacted_and_stopped(self):
         name = project.OPENXR_DEVELOPMENT_PROFILE
         _, profile = project.load_contract(name, ["arm64-v8a"])
@@ -343,6 +407,83 @@ class AndroidDeployTests(unittest.TestCase):
                     self.assertFalse(any(command[0] == "install" for command in commands))
                 else:
                     self.assertEqual(commands.count(DEVICE_BUILD_QUERY), 2)
+
+    def test_openxr_session_waits_for_same_process_and_is_recorded_as_setup_evidence(self):
+        name = project.OPENXR_QUEST_DEVELOPMENT_PROFILE
+        serial = "TESTHEADSET"
+        cold = log_line(OPENXR) + log_line(OPENXR_SESSION, pid=999)
+        status, report, commands = self.execute({
+            ("devices", "-l"): f"List of devices attached\n{serial} device usb:1-2 transport_id:{TRANSPORT}",
+            LOGCAT: [cold, cold + log_line(OPENXR_SESSION)],
+        }, ("--host", "linux-x64", "--connection", "usb", "--runtime", "openxr", "--require-openxr-session"),
+            name, serial=serial)
+        self.assertEqual((status, report["status"]), (0, "diagnostic_complete"))
+        self.assertEqual(report["cleanup"], {"status": "stopped"})
+        self.assertEqual(report["qualification"]["physicalXrQualification"], "not_run")
+        self.assertEqual(report["observed"]["openxrSession"],
+                         {"abi": "arm64-v8a", "outcome": "passed", "referenceSpaces": 3, "swapchainFormats": 8})
+        self.assertEqual(commands.count(LOGCAT), 3)
+
+        def verify(receipt_report):
+            receipt = project.canonical_json(receipt_report)
+            declaration = validate_android_preflight({
+                "receiptSha256": hashlib.sha256(receipt).hexdigest(), "apkSha256": DIGEST,
+                "deviceBuildSha256": DEVICE_BUILD_DIGEST, "profile": name, "adbConnection": "usb",
+            })
+            check_android_preflight(receipt, declaration, SOURCE_REVISION, "1.1.63", require_session=True)
+
+        verify(report)
+        session = report["observed"]["openxrSession"]
+        session["referenceSpaces"] = True
+        with self.assertRaisesRegex(ValueError, "Invalid OpenXR session capability counts"):
+            verify(report)
+        del report["observed"]["openxrSession"]
+        with self.assertRaisesRegex(ValueError, "did not record an OpenXR session test"):
+            verify(report)
+
+    def test_openxr_session_rejects_malformed_or_wrong_session_and_stops(self):
+        name = project.OPENXR_QUEST_DEVELOPMENT_PROFILE
+        options = (*OPENXR_OPTIONS, "--require-openxr-session")
+        cold = log_line(OPENXR)
+        passed = log_line(OPENXR_SESSION)
+        failed = log_line("host-openxr-session abi=arm64-v8a outcome=failed code=xr.operation.unavailable",
+                          tag="E/HoroPackageQualification")
+        for raw, reason in ((passed + cold, "openxr_session_diagnostic_out_of_order"),
+                            (cold + passed * 2, "openxr_session_diagnostic_ambiguous"),
+                            (cold + passed.replace("arm64-v8a", "x86_64"), "openxr_session_diagnostic_abi_mismatch"),
+                            (cold + passed.replace("referenceSpaces=3", "referenceSpaces=1"), "openxr_session_diagnostic_invalid"),
+                            (cold + passed.replace("swapchainFormats=8", "swapchainFormats=4294967296"),
+                             "openxr_session_diagnostic_invalid"),
+                            (cold + failed, "openxr_session_probe_failed"),
+                            (cold, "openxr_session_diagnostic_timeout")):
+            with self.subTest(reason=reason):
+                status, report, _ = self.execute({LOGCAT: raw}, options, name)
+                self.assertEqual((status, report["status"], report["error"]), (1, "partial", reason))
+                self.assertEqual(report["cleanup"], {"status": "stopped"})
+
+    def test_vulkan_deployment_accepts_only_the_pinned_system_build(self):
+        for digest in (DEVICE_BUILD_DIGEST, "f" * 64):
+            with self.subTest(matches=digest == DEVICE_BUILD_DIGEST):
+                options = ("--expect-device-build-sha256", digest)
+                status, report, commands = self.execute(options=options, profile_name=VULKAN_PROFILE)
+                self.assertEqual(report["device"]["expectedBuildSha256"], digest)
+                self.assertEqual(report["device"]["buildSha256"], DEVICE_BUILD_DIGEST)
+                self.assertNotIn(DEVICE_BUILD, json.dumps(report))
+                if digest == DEVICE_BUILD_DIGEST:
+                    self.assertEqual((status, report["status"]), (0, "complete"))
+                    self.assertEqual(commands.count(DEVICE_BUILD_QUERY), 2)
+                else:
+                    self.assertEqual((status, report["error"]), (1, "device_build_mismatch"))
+                    self.assertFalse(any(command[0] == "install" for command in commands))
+
+    def test_vulkan_drops_partial_crash_observation_from_changed_system_build(self):
+        log = log_line("FATAL EXCEPTION: private-thread", tag="E/AndroidRuntime")
+        status, report, _ = self.execute(
+            {DEVICE_BUILD_QUERY: [DEVICE_BUILD, "example/changed:14/build"], LOGCAT: log},
+            ("--expect-device-build-sha256", DEVICE_BUILD_DIGEST), VULKAN_PROFILE)
+        self.assertEqual((status, report["status"], report["error"]), (1, "partial", "device_build_changed"))
+        self.assertNotIn("observed", report)
+        self.assertNotIn("private-thread", json.dumps(report))
 
     def test_openxr_usb_deployment_report_matches_release_preflight_contract(self):
         name = project.OPENXR_QUEST_DEVELOPMENT_PROFILE
@@ -1074,11 +1215,15 @@ class AndroidDeployTests(unittest.TestCase):
 
     def test_vulkan_observation_keeps_ordered_pressure_and_lifecycle_transitions_across_polls(self):
         resumed = LIFECYCLE.replace("state=2", "state=3")
-        paused = resumed.replace("lifecycleRevision=3", "lifecycleRevision=4").replace("state=3", "state=4")
+        paused = resumed.replace("lifecycleRevision=3", "lifecycleRevision=4").replace("state=3", "state=4").replace("hasWindow=1", "hasWindow=0")
         recovered = resumed.replace("lifecycleRevision=3", "lifecycleRevision=5")
         initial_memory = log_line("host-memory revision=1 state=normal")
         startup = log_line(resumed) + log_line(FRAME) + initial_memory
         startup += log_line("host-pacing revision=1 state=baseline intervalMs=16 attempts=2")
+        startup += log_line("host-thermal revision=1 state=none")
+        startup += log_line("host-power revision=1 state=disabled")
+        startup += log_line("host-battery revision=1 state=unavailable percent=-1")
+        startup += log_line("host-refresh revision=1 state=observed milliHz=90000")
         pressure = log_line("host-pacing revision=2 state=memory-conservation intervalMs=32 attempts=29", stamp="1795000000.107000000")
         pressure += log_line("host-memory revision=2 state=low", stamp="1795000000.106000000")
         background = log_line(paused, stamp="1795000000.108000000")
@@ -1086,6 +1231,8 @@ class AndroidDeployTests(unittest.TestCase):
         recovery = log_line(recovered, stamp="1795000000.109000000")
         recovery += log_line("host-memory revision=4 state=normal", stamp="1795000000.109500000")
         recovery += log_line("host-pacing revision=3 state=baseline intervalMs=16 attempts=63", stamp="1795000000.110000000")
+        recovery += log_line("host-battery revision=2 state=charging percent=83", stamp="1795000000.110000000")
+        recovery += log_line("host-refresh revision=2 state=unavailable milliHz=0", stamp="1795000000.110000000")
         recovery += log_line("host-memory revision=99 state=critical", uid="10200")
         recovery += log_line("host-memory revision=100 state=critical payload=private-observation")
         status, report, commands = self.execute(
@@ -1094,6 +1241,7 @@ class AndroidDeployTests(unittest.TestCase):
 
         self.assertEqual((status, report["status"], report["qualification"]["physicalXrQualification"]), (0, "complete", "not_run"))
         self.assertEqual(commands.count(LOGCAT), 1 + 5)  # Launch receipt, then the two-second sampling window.
+        check_host_deployment_observations(report["observed"])
         window = report["observed"]["observationWindow"]
         self.assertEqual({key: window[key] for key in ("durationSeconds", "complete", "truncated")},
                          {"durationSeconds": 2, "complete": True, "truncated": False})
@@ -1297,7 +1445,7 @@ class AndroidDeployTests(unittest.TestCase):
             declared = {
                 "schema": 1, "profile": profile, "toolchain": tools,
                 "sourceRevision": SOURCE_REVISION,
-                "javaDependencyLockSha256": project.digest(project.ROOT / "android/gradle/gradle.lockfile"),
+                "javaDependencyLockSha256": project.java_dependency_lock_digest(project.ROOT / "android/gradle/gradle.lockfile"),
                 "abis": {"arm64-v8a": [{"name": name, "sha256": digest} for name in profile["nativeLibraries"]]},
                 "assets": [{"name": name, "sha256": digest} for name in profile["assets"]]
                           + [{"name": project.JAVA_DEPENDENCIES_ASSET, "sha256": hashlib.sha256(dependencies).hexdigest()}],
@@ -1315,7 +1463,7 @@ class AndroidDeployTests(unittest.TestCase):
             (artifact / "provenance.json").write_bytes(project.canonical_json(declared))
             inspection = project.inspect_package(package, declared) | {"signed": True}
             (artifact / "inspection.json").write_bytes(project.canonical_json(inspection))
-            badging = "\n".join([
+            badging = "\r\n".join([
                 f"package: name='{APPLICATION}' versionCode='1' versionName='0.2.0'",
                 "sdkVersion:'29'", "targetSdkVersion:'36'",
                 f"launchable-activity: name='{APPLICATION}.PackageActivity'",

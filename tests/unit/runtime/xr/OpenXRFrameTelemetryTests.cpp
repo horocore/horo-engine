@@ -9,14 +9,18 @@ namespace Horo::Tests::OpenXR {
         FrameMetricRecorder metrics;
         metrics.Start();
         bool waitFailed{};
-        bool endFailed{};
+        XrResult endResult = XR_SUCCESS;
         SECTION("successful empty frame") {}
         SECTION("failed wait") {
             waitFailed = true;
         }
         SECTION("failed end followed by explicit recovery") {
-            endFailed = true;
+            endResult = XR_ERROR_RUNTIME_FAILURE;
         }
+        SECTION("a result from a different native call cannot accept an empty frame") {
+            endResult = XR_TIMEOUT_EXPIRED;
+        }
+        const bool endFailed = endResult != XR_SUCCESS;
         {
             CompositorFixture fixture;
             REQUIRE(fixture.compositor.Bind({&FrameScript::GetProc}, {}, NativeCompositorColorSpace::RuntimeDefault, metrics.handles)
@@ -28,9 +32,10 @@ namespace Horo::Tests::OpenXR {
                 const auto frame = fixture.Begin();
                 if (endFailed) {
                     REQUIRE(fixture.frames.Abort(frame) == XRFrameStatus::Ok);
-                    fixture.script.endResult = XR_ERROR_RUNTIME_FAILURE;
+                    fixture.script.endResult = endResult;
                     CHECK(fixture.compositor.EndEmpty(frame).HasError());
                     CHECK(fixture.compositor.RetainedFault());
+                    CHECK(fixture.frames.Snapshot().phase != XRFramePhase::Idle);
                     fixture.Recover();
                 } else {
                     fixture.Empty(frame);
@@ -51,8 +56,9 @@ namespace Horo::Tests::OpenXR {
             if (descriptor.name == "horo.xr.native_frame") {
                 REQUIRE(descriptor.dimensions.size() == 1);
                 CHECK(descriptor.dimensions[0].key == "outcome");
-                CHECK(descriptor.dimensions[0].allowedValues.size() == 8);
-                CHECK(descriptor.maxSeries == 8);
+                constexpr auto outcomes = static_cast<std::size_t>(NativeFrameMetricOutcome::Count);
+                CHECK(descriptor.dimensions[0].allowedValues.size() == outcomes);
+                CHECK(descriptor.maxSeries == outcomes);
             } else {
                 CHECK(descriptor.dimensions.empty());
             }
@@ -62,6 +68,106 @@ namespace Horo::Tests::OpenXR {
             }
         }
         CHECK(periodObserved == !waitFailed);
+    }
+
+    TEST_CASE("Native XR wait and begin only publish their documented outcomes", "[xr][native][telemetry][lifecycle]") {
+        using enum NativeFrameMetricOutcome;
+        FrameMetricRecorder metrics;
+        metrics.Start();
+        bool badWait{};
+        bool discarded{};
+        SECTION("wait cannot admit a discarded result") { badWait = true; }
+        SECTION("begin cannot admit a timeout result") {}
+        SECTION("begin can report a discarded prior frame") { discarded = true; }
+        {
+            CompositorFixture fixture;
+            REQUIRE(fixture.compositor.Bind({&FrameScript::GetProc}, {}, NativeCompositorColorSpace::RuntimeDefault, metrics.handles)
+                        .HasValue());
+            if (badWait) {
+                fixture.script.waitResult = XR_FRAME_DISCARDED;
+                CHECK(fixture.compositor.Wait().HasError());
+                CHECK(fixture.frames.Snapshot().phase == XRFramePhase::WaitReserved);
+                CHECK(fixture.script.begins == 0);
+            } else {
+                const auto waited = fixture.compositor.Wait();
+                REQUIRE(waited.HasValue());
+                fixture.script.beginResult = discarded ? XR_FRAME_DISCARDED : XR_TIMEOUT_EXPIRED;
+                CHECK(fixture.compositor.Begin(waited.Value().frame).HasValue() == discarded);
+                if (discarded)
+                    fixture.Empty(waited.Value().frame);
+                else
+                    CHECK(fixture.frames.Snapshot().phase == XRFramePhase::Waited);
+            }
+            if (!discarded) {
+                CHECK(fixture.compositor.RetainedFault());
+                CHECK(fixture.compositor.Wait().HasError());
+                CHECK(fixture.script.waits == 1);
+                CHECK(fixture.script.ends == 0);
+                fixture.Recover();
+            }
+        }
+        metrics.Finish();
+        CHECK(metrics.sink->Total(WaitFailed) == (badWait ? 1 : 0));
+        CHECK(metrics.sink->Total(WaitCompleted) == (badWait ? 0 : 1));
+        CHECK(metrics.sink->Total(BeginFailed) == (!badWait && !discarded ? 1 : 0));
+        CHECK(metrics.sink->Total(BeginCompleted) == 0);
+        CHECK(metrics.sink->Total(BeginDiscarded) == (discarded ? 1 : 0));
+        CHECK(metrics.sink->Total(EmptyAccepted) == (discarded ? 1 : 0));
+    }
+
+    TEST_CASE("Native XR session loss never publishes frame acceptance", "[xr][native][telemetry][lifecycle]") {
+        using enum NativeFrameMetricOutcome;
+        FrameMetricRecorder metrics;
+        metrics.Start();
+        bool lostAtWait{};
+        bool lostAtBegin{};
+        SECTION("wait reports the session loss grace period") {
+            lostAtWait = true;
+        }
+        SECTION("begin reports the session loss grace period") {
+            lostAtBegin = true;
+        }
+        SECTION("projection end reports the session loss grace period") {}
+        {
+            CompositorFixture fixture;
+            REQUIRE(fixture.compositor.Bind({&FrameScript::GetProc}, {}, NativeCompositorColorSpace::RuntimeDefault, metrics.handles)
+                        .HasValue());
+            if (lostAtWait) {
+                fixture.script.waitResult = XR_SESSION_LOSS_PENDING;
+                CHECK(fixture.compositor.Wait().HasError());
+            } else if (lostAtBegin) {
+                const auto waited = fixture.compositor.Wait();
+                REQUIRE(waited.HasValue());
+                fixture.script.beginResult = XR_SESSION_LOSS_PENDING;
+                CHECK(fixture.compositor.Begin(waited.Value().frame).HasError());
+            } else {
+                const auto frame = fixture.Begin();
+                const auto image = fixture.Acquire(frame);
+                const auto plan = fixture.Plan(frame, image);
+                const std::array submitted{image};
+                REQUIRE(fixture.frames.Submit(frame, submitted) == XRFrameStatus::Ok);
+                fixture.images.complete = true;
+                REQUIRE(fixture.color.PollRelease().Value());
+                REQUIRE(fixture.frames.Release(frame, image) == XRFrameStatus::Ok);
+                const std::array targets{NativeProjectionTarget{&fixture.color, image}};
+                fixture.script.endResult = XR_SESSION_LOSS_PENDING;
+                CHECK(fixture.compositor.EndProjection(frame, plan, targets).HasError());
+                CHECK(fixture.frames.Snapshot().phase == XRFramePhase::Idle);
+                CHECK(fixture.script.ends == 1);
+            }
+            CHECK(fixture.compositor.RetainedFault());
+            CHECK(fixture.compositor.Wait().HasError());
+            fixture.Recover();
+        }
+        metrics.Finish();
+        CHECK(metrics.sink->Total(WaitCompleted) == (lostAtWait ? 0 : 1));
+        CHECK(metrics.sink->Total(BeginCompleted) == (!lostAtWait && !lostAtBegin ? 1 : 0));
+        CHECK(metrics.sink->Total(ProjectionAccepted) == 0);
+        CHECK(metrics.sink->Total(EmptyAccepted) == 0);
+        CHECK(metrics.sink->Total(EndFailed) == 0);
+        CHECK(metrics.sink->Total(WaitLossPending) == (lostAtWait ? 1 : 0));
+        CHECK(metrics.sink->Total(BeginLossPending) == (lostAtBegin ? 1 : 0));
+        CHECK(metrics.sink->Total(EndLossPending) == (!lostAtWait && !lostAtBegin ? 1 : 0));
     }
 
     TEST_CASE("Native XR projection cadence does not bridge an empty frame", "[xr][native][telemetry]") {
@@ -136,22 +242,128 @@ namespace Horo::Tests::OpenXR {
             REQUIRE(descriptor.name == "horo.xr.native_swapchain");
             REQUIRE(descriptor.dimensions.size() == 1);
             CHECK(descriptor.dimensions.front().key == "outcome");
-            CHECK(descriptor.maxSeries == 7);
+            CHECK(descriptor.maxSeries == static_cast<std::size_t>(NativeSwapchainMetricOutcome::Count));
         }
     }
 
+    TEST_CASE("Native XR swapchain loss revokes images without reporting successful release", "[xr][native][telemetry][lifecycle]") {
+        using enum NativeSwapchainMetricOutcome;
+        FrameMetricRecorder metrics;
+        metrics.Start();
+        std::string_view call;
+        SECTION("acquire") {
+            call = "acquire";
+        }
+        SECTION("wait") {
+            call = "wait";
+        }
+        SECTION("release") {
+            call = "release";
+        }
+        {
+            CompositorFixture fixture(false, false, false, NativeReprojectionRoute::SpaceWarpFb, false, 1,
+                                      XRReprojectionCadenceMode::FixedInterval, metrics.handles.swapchain);
+            fixture.swapScript.failure = XR_SESSION_LOSS_PENDING;
+            if (call == "acquire") {
+                fixture.swapScript.fail = call;
+                CHECK(fixture.color.Acquire().HasError());
+            } else {
+                REQUIRE(fixture.color.Acquire().HasValue());
+                if (call == "wait") {
+                    fixture.swapScript.fail = call;
+                    CHECK(fixture.color.Wait(0).HasError());
+                } else {
+                    REQUIRE(fixture.color.Wait(0).Value());
+                    const auto imported = fixture.color.Import();
+                    REQUIRE(imported.HasValue());
+                    fixture.swapScript.fail = call;
+                    CHECK_FALSE(fixture.color.PollRelease().Value());
+                    CHECK(fixture.swapScript.releases == 0);
+                    fixture.images.complete = true;
+                    CHECK(fixture.color.PollRelease().HasError());
+                    CHECK(fixture.color.BorrowReleased(imported.Value().image).HasError());
+                }
+            }
+            CHECK(fixture.color.Import().HasError());
+            CHECK(fixture.color.Acquire().HasError());
+            fixture.swapScript.fail = {};
+            REQUIRE(fixture.color.Close().Value());
+            CHECK(fixture.swapScript.releases == (call == "release" ? 1 : 0));
+            CHECK(fixture.swapScript.destroys == 1);
+        }
+        metrics.Finish();
+        CHECK(metrics.sink->Total(AcquireCompleted) == (call == "acquire" ? 0 : 1));
+        CHECK(metrics.sink->Total(WaitReady) == (call == "release" ? 1 : 0));
+        CHECK(metrics.sink->Total(ReleaseCompleted) == 0);
+        CHECK(metrics.sink->Total(AcquireLossPending) == (call == "acquire" ? 1 : 0));
+        CHECK(metrics.sink->Total(WaitLossPending) == (call == "wait" ? 1 : 0));
+        CHECK(metrics.sink->Total(ReleaseLossPending) == (call == "release" ? 1 : 0));
+    }
+
+    TEST_CASE("Undocumented swapchain outcomes cannot publish image ownership", "[xr][native][telemetry][lifecycle]") {
+        using enum NativeSwapchainMetricOutcome;
+        FrameMetricRecorder metrics;
+        metrics.Start();
+        std::string_view call;
+        SECTION("an unexpected acquire result cannot issue an image") { call = "acquire"; }
+        SECTION("an unexpected wait result cannot make the image ready") { call = "wait"; }
+        SECTION("an unexpected release result cannot issue release evidence") { call = "release"; }
+        {
+            CompositorFixture fixture(false, false, false, NativeReprojectionRoute::SpaceWarpFb, false, 1,
+                                      XRReprojectionCadenceMode::FixedInterval, metrics.handles.swapchain);
+            fixture.swapScript.failure = XR_FRAME_DISCARDED;
+            if (call == "acquire") {
+                fixture.swapScript.fail = call;
+                CHECK(fixture.color.Acquire().HasError());
+            } else {
+                REQUIRE(fixture.color.Acquire().HasValue());
+                if (call == "wait") {
+                    fixture.swapScript.fail = call;
+                    CHECK(fixture.color.Wait(0).HasError());
+                } else {
+                    REQUIRE(fixture.color.Wait(0).Value());
+                    const auto imported = fixture.color.Import();
+                    REQUIRE(imported.HasValue());
+                    fixture.swapScript.fail = call;
+                    CHECK_FALSE(fixture.color.PollRelease().Value());
+                    fixture.images.complete = true;
+                    CHECK(fixture.color.PollRelease().HasError());
+                    CHECK(fixture.color.BorrowReleased(imported.Value().image).HasError());
+                }
+            }
+            CHECK(fixture.color.Import().HasError());
+            CHECK(fixture.color.Acquire().HasError());
+            CHECK(fixture.color.PollRelease().HasError());
+            fixture.swapScript.fail = {};
+            REQUIRE(fixture.color.Close().Value());
+            CHECK(fixture.swapScript.releases == (call == "release" ? 1 : 0));
+            CHECK(fixture.swapScript.destroys == 1);
+        }
+        metrics.Finish();
+        CHECK(metrics.sink->Total(AcquireFailed) == (call == "acquire" ? 1 : 0));
+        CHECK(metrics.sink->Total(AcquireCompleted) == (call == "acquire" ? 0 : 1));
+        CHECK(metrics.sink->Total(WaitFailed) == (call == "wait" ? 1 : 0));
+        CHECK(metrics.sink->Total(WaitReady) == (call == "release" ? 1 : 0));
+        CHECK(metrics.sink->Total(ReleaseFailed) == (call == "release" ? 1 : 0));
+        CHECK(metrics.sink->Total(ReleaseCompleted) == 0);
+    }
+
     TEST_CASE("XR color coverage is sampled only after native projection acceptance", "[xr][native][telemetry][resolution]") {
-        bool rejected{};
+        XrResult endResult = XR_SUCCESS;
         bool saturated{};
         SECTION("runtime accepts the scaled projection") {
             // The fixture defaults to a successful native submission and an available metrics queue.
         }
         SECTION("runtime rejects the same projection") {
-            rejected = true;
+            endResult = XR_ERROR_RUNTIME_FAILURE;
+        }
+        SECTION("a result from a different native call cannot accept a projection") {
+            endResult = XR_TIMEOUT_EXPIRED;
         }
         SECTION("runtime accepts while telemetry drops records") {
             saturated = true;
         }
+        const bool rejected = endResult != XR_SUCCESS;
         FrameMetricRecorder metrics;
         metrics.Start(saturated ? 2U : 128U);
         {
@@ -166,15 +378,17 @@ namespace Horo::Tests::OpenXR {
             REQUIRE(fixture.frames.Submit(frame, submitted) == XRFrameStatus::Ok);
             REQUIRE(fixture.color.PollRelease().Value());
             REQUIRE(fixture.frames.Release(frame, image) == XRFrameStatus::Ok);
-            if (rejected)
-                fixture.script.endResult = XR_ERROR_RUNTIME_FAILURE;
+            fixture.script.endResult = endResult;
             const std::array targets{NativeProjectionTarget{&fixture.color, image}};
             const auto dropped = Telemetry::Runtime::GetStatistics().droppedRecords;
             CHECK(fixture.compositor.EndProjection(frame, plan, targets).HasError() == rejected);
             if (saturated)
                 CHECK(Telemetry::Runtime::GetStatistics().droppedRecords > dropped);
-            if (rejected)
+            if (rejected) {
+                CHECK(fixture.compositor.RetainedFault());
+                CHECK(fixture.frames.Snapshot().phase != XRFramePhase::Idle);
                 fixture.Recover();
+            }
         }
         metrics.Finish();
         std::size_t count{};

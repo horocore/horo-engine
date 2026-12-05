@@ -81,16 +81,15 @@ namespace Horo::XR {
                 return Reject<XRInteractionShape>(XRErrors::OperationUnavailable);
             const auto point = *components.positionMeters.value;
             if (const auto *ray = std::get_if<XRInteractionRayProbe>(&probe.shape)) {
-                if (!std::isfinite(ray->maximumDistanceMeters) || ray->maximumDistanceMeters <= 0 || !Math::IsFinite(ray->localDirection) ||
-                    Math::LengthSquared(ray->localDirection) <= 0)
+                if (!std::isfinite(ray->maximumDistanceMeters) || ray->maximumDistanceMeters <= 0)
+                    return Reject<XRInteractionShape>(XRErrors::OperationInvalid);
+                const auto local = Math::TryNormalize(ray->localDirection);
+                if (local.HasError())
                     return Reject<XRInteractionShape>(XRErrors::OperationInvalid);
                 if (!components.orientation.value)
                     return Reject<XRInteractionShape>(XRErrors::OperationUnavailable);
-                const auto direction = components.orientation.value->Rotate(ray->localDirection);
-                const auto segment = Math::TryMakeRay(point, direction, 0.0F, ray->maximumDistanceMeters);
-                if (segment.HasError())
-                    return Reject<XRInteractionShape>(XRErrors::OperationInvalid);
-                return Result<XRInteractionShape>::Success(segment.Value());
+                const auto direction = components.orientation.value->Rotate(local.Value());
+                return Result<XRInteractionShape>::Success(Math::Ray{point, direction, 0.0F, ray->maximumDistanceMeters});
             }
             if (const auto *proximity = std::get_if<XRInteractionProximityProbe>(&probe.shape)) {
                 if (!std::isfinite(proximity->radiusMeters) || proximity->radiusMeters <= 0)

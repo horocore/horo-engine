@@ -311,6 +311,45 @@ namespace Horo::Editor {
         }
     }
 
+    TEST_CASE("Immersive Edit consent binds an empty selection to its exact Scene revision", "[unit][agent][context][scene_selection]") {
+        using namespace Agent;
+        CancellationSource workspace;
+        CancellationSource scene;
+        AgentSceneSelectionSnapshot selection{.documentEpoch = 5, .documentRevision = 0, .lifetime = scene.Token()};
+        CHECK(EditorLocalAgentContext::PrepareSceneSelection(selection, "project", 1, workspace.Token(), 9).HasError());
+        auto incomplete = selection;
+        incomplete.truncated = true;
+        CHECK(EditorLocalAgentContext::PrepareImmersiveEditScope(incomplete, "project", 1, workspace.Token(), 9).HasError());
+
+        auto prepared = EditorLocalAgentContext::PrepareImmersiveEditScope(selection, "project", 1, workspace.Token(), 9);
+        REQUIRE(prepared.HasValue());
+        auto context = std::move(prepared).Value();
+        const auto approvedText = context.Items().front().candidate.text;
+        CHECK(approvedText.find(R"({"epoch":5,"revision":0})") != std::string::npos);
+        CHECK(approvedText.find("Selected object") == std::string::npos);
+        REQUIRE(context.Approve());
+
+        bool revoked{};
+        SECTION("the displayed revision is the one sent to the local model") {}
+        SECTION("leaving Edit before dispatch withholds the captured Scene evidence") {
+            scene.RequestCancellation();
+            revoked = true;
+        }
+        RecordingModel provider;
+        AgentTurnRuntime runtime;
+        const auto dispatch = context.Dispatch();
+        const ModelRequest request{.model = "local", .messages = {{.role = ModelRole::User, .text = "Plan a root creation"}}};
+        const auto result = runtime.Run(provider, nullptr, 9, request, {}, {}, &dispatch);
+        if (revoked) {
+            CHECK(result.status == AgentTurnStatus::ContextDenied);
+            CHECK(provider.sent.empty());
+        } else {
+            REQUIRE(result.status == AgentTurnStatus::Completed);
+            REQUIRE(provider.sent.size() == 2);
+            CHECK(provider.sent.front().text == approvedText);
+        }
+    }
+
     TEST_CASE("Explicit viewport consent binds numeric camera values to the captured scene", "[unit][agent][context][viewport]") {
         using namespace Agent;
         CancellationSource workspace;

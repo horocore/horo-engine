@@ -118,6 +118,9 @@ namespace Horo::Editor {
             if (!review.decisions.HasAcceptedChanges(index))
                 continue;
             const auto kind = review.files[index].kind;
+            const auto *preview = std::get_if<Proposals::FilePreview>(&review.plan->entries[index]);
+            if (!preview || (kind != Create && !preview->before.IsCurrent()))
+                return std::nullopt;
             if (!selected || *selected == Edit || kind == Delete || kind == Rename)
                 selected = kind;
         }

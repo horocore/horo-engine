@@ -374,6 +374,11 @@ namespace Horo::AI {
 
     private:
         friend class AiRuntimeCapability;
+        friend class AiSceneRuntime;
+
+        /** @brief Copies canonical values with the Scene's exact admitted projection replaced by schema defaults. */
+        [[nodiscard]] Result<BlackboardCanonicalState> CaptureCanonicalWithoutProjection(
+            std::span<const BlackboardKeyId> projectionKeys, const BlackboardValueAuthorization *projectionAuthorization) const;
 
         /** @brief Allows a derived projection to renew unchanged, already guarded values without waking observers. */
         [[nodiscard]] Result<BlackboardCommitResult> CommitAtBlackboardSync(BlackboardWriteBatch &&batch, bool notifyAuthorizationRefresh);

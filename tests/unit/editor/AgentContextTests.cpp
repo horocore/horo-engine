@@ -6,11 +6,13 @@
 #include "McpAuthorizationTestSupport.h"
 
 #include <array>
+#include <atomic>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <condition_variable>
 #include <future>
 #include <mutex>
+#include <stdexcept>
 #include <thread>
 
 namespace Horo::Agent {
@@ -114,6 +116,36 @@ namespace Horo::Agent {
         CHECK_FALSE(preview.InsertBeforeDispatch(policy, project, readers.isCurrent, Cloud, 21, request).Allowed());
         CHECK(sourceReads == 1);
         CHECK(queryReads == 1);
+    }
+
+    TEST_CASE("Agent context withholds a preview invalidated by a later attachment", "[agent][context]") {
+        using enum AgentContextAttachmentKind;
+        using enum AgentProviderResidence;
+        auto project = Project();
+        auto readers = Readers();
+        bool replaceProject{};
+        SECTION("a later redaction changes the project generation") {
+            replaceProject = true;
+        }
+        SECTION("a later redaction invalidates an earlier attachment revision") {}
+        bool firstCurrent = true;
+        readers.isCurrent = [&](const AgentContextProvenance &source) {
+            return source.origin != "first" || firstCurrent;
+        };
+        readers.redact = [&](const AgentContextProvenance &source, std::string_view text) {
+            if (source.origin == "second") {
+                if (replaceProject)
+                    ++project.projectGeneration;
+                else
+                    firstCurrent = false;
+            }
+            return Result<std::string>::Success(std::string{text});
+        };
+        const std::array<AgentContextSelection, 2> selected{AgentContextAttachment{Note, "first", "r1", "First attachment"},
+                                                            AgentContextAttachment{Note, "second", "r2", "Second attachment"}};
+        const auto preview = AgentContextPreview::Capture(selected, readers, project, Local, 21, 8);
+        REQUIRE(preview.HasError());
+        CHECK(preview.ErrorValue().code.Value() == CodeQueryErrors::Stale.code.Value());
     }
 
     TEST_CASE("Agent context captures only safe current textual selections", "[agent][context]") {
@@ -392,6 +424,168 @@ namespace Horo::Agent {
         CHECK(result.status == AgentTurnStatus::ContextDenied);
         CHECK(result.messages.empty());
         CHECK(presented == 0);
+    }
+
+    TEST_CASE("Context byte budgeting rejects oversized turns before consuming consent", "[agent][context][plan]") {
+        const auto project = Project();
+        const auto readers = Readers();
+        constexpr std::string_view prompt = "Review this build";
+        constexpr std::string_view attachment = "selected build log";
+        const std::array<AgentContextSelection, 1> selection{
+            AgentContextAttachment{AgentContextAttachmentKind::BuildOutput, "compiler", "r3", std::string{attachment}}};
+        const auto preview = AgentContextPreview::Capture(selection, readers, project, AgentProviderResidence::Local, 25, 4);
+        REQUIRE(preview.HasValue());
+        const auto items = preview.Value().Items();
+        REQUIRE(items.size() == 1);
+        const auto &approvedText = items.front().candidate.text;
+        const auto requestBytes = prompt.size() + approvedText.size();
+        AgentPolicy policy;
+        REQUIRE(policy.SetProjectTrust(true, 4));
+        REQUIRE(preview.Value().Grant(policy).Allowed());
+        const AgentTurnContext approved{preview.Value(), policy, project, readers.isCurrent, AgentProviderResidence::Local};
+        const ModelRequest request{.model = "fake", .messages = {{.role = ModelRole::User, .text = std::string{prompt}}}};
+        AgentTurnRuntime runtime;
+        RecordingModel model;
+        const auto rejected = runtime.Run(model, nullptr, 25, request, {.maximumHistoryBytes = requestBytes - 1}, {}, &approved);
+        CHECK(rejected.status == AgentTurnStatus::BudgetExceeded);
+        CHECK(model.sent.empty());
+
+        constexpr std::string_view response = "Result";
+        const auto accepted =
+            runtime.Run(model, nullptr, 25, request, {.maximumHistoryBytes = requestBytes + response.size()}, {}, &approved);
+        CHECK(accepted.status == AgentTurnStatus::Completed);
+        REQUIRE(model.sent.size() == 2);
+        CHECK(model.sent.front().text == approvedText);
+        REQUIRE(accepted.messages.size() == 2);
+        CHECK(accepted.messages.back().text == response);
+    }
+
+    TEST_CASE("Agent reserves provider message capacity before inspecting approved context", "[agent][context]") {
+        const auto project = Project();
+        auto readers = Readers();
+        using enum AgentContextAttachmentKind;
+        const std::array<AgentContextSelection, 2> selected{AgentContextAttachment{Note, "first note", "r1", "selection"},
+                                                            AgentContextAttachment{Note, "second note", "r2", "constraint"}};
+        const auto preview = AgentContextPreview::Capture(selected, readers, project, AgentProviderResidence::Local, 25, 4);
+        REQUIRE(preview.HasValue());
+        AgentPolicy policy;
+        REQUIRE(policy.SetProjectTrust(true, 4));
+        REQUIRE(preview.Value().Grant(policy).Allowed());
+        unsigned inspections{};
+        readers.isCurrent = [&](const auto &) {
+            ++inspections;
+            return true;
+        };
+        const AgentTurnContext context{preview.Value(), policy, project, readers.isCurrent, AgentProviderResidence::Local};
+        ModelRequest request{.model = "fake"};
+        request.messages.resize(ModelRequest::MaximumMessages - 1, {.role = ModelRole::User, .text = "Prompt"});
+        AgentTurnRuntime runtime;
+        RecordingModel model;
+        const auto rejected = runtime.Run(model, nullptr, 25, request, {}, {}, &context);
+        CHECK(rejected.status == AgentTurnStatus::BudgetExceeded);
+        CHECK(inspections == 0);
+        CHECK(model.sent.empty());
+
+        request.messages.erase(request.messages.begin());
+        const auto accepted = runtime.Run(model, nullptr, 25, request, {}, {}, &context);
+        CHECK(accepted.status == AgentTurnStatus::Completed);
+        CHECK(model.sent.size() == ModelRequest::MaximumMessages);
+        CHECK(accepted.messages.size() == request.messages.size() + 1);
+    }
+
+    TEST_CASE("Agent context authority failures settle the turn and withdraw consent", "[agent][context]") {
+        auto project = Project();
+        auto readers = Readers();
+        const std::array<AgentContextSelection, 1> selection{
+            AgentContextAttachment{AgentContextAttachmentKind::BuildOutput, "compiler", "r3", "selected log"}};
+        const auto preview = AgentContextPreview::Capture(selection, readers, project, AgentProviderResidence::Local, 25, 4);
+        REQUIRE(preview.HasValue());
+        AgentPolicy policy;
+        REQUIRE(policy.SetProjectTrust(true, 4));
+        REQUIRE(preview.Value().Grant(policy).Allowed());
+
+        bool unavailable = true;
+        const auto checkAuthority = [&]() -> bool {
+            if (unavailable)
+                throw std::runtime_error("Detached authority");
+            return true;
+        };
+        SECTION("The project lifetime check fails") {
+            project.authorityStopped = [&] {
+                return !checkAuthority();
+            };
+        }
+        SECTION("Attachment revision authority fails") {
+            readers.isCurrent = [&](const auto &) {
+                return checkAuthority();
+            };
+        }
+        const auto capture = AgentContextPreview::Capture(selection, readers, project, AgentProviderResidence::Local, 26, 4);
+        REQUIRE(capture.HasError());
+        CHECK(capture.ErrorValue().code.Value() == CodeQueryErrors::Unavailable.code.Value());
+        CHECK_FALSE(preview.Value().IsCurrent(policy, project, readers.isCurrent));
+
+        const AgentTurnContext context{preview.Value(), policy, project, readers.isCurrent, AgentProviderResidence::Local};
+        const ModelRequest request{.model = "fake", .messages = {{.role = ModelRole::User, .text = "Review this build"}}};
+        AgentTurnRuntime runtime;
+        RecordingModel model;
+        const auto denied = runtime.Run(model, nullptr, 25, request, {}, {}, &context);
+        CHECK(denied.status == AgentTurnStatus::ContextDenied);
+        CHECK(denied.contextError == AgentPolicyReason::StaleAuthority);
+        CHECK(denied.messages.empty());
+        CHECK(model.sent.empty());
+
+        unavailable = false;
+        const auto unapproved = runtime.Run(model, nullptr, 25, request, {}, {}, &context);
+        CHECK(unapproved.status == AgentTurnStatus::ContextDenied);
+        CHECK(unapproved.contextError == AgentPolicyReason::ConsentRequired);
+        CHECK(model.sent.empty());
+        REQUIRE(preview.Value().Grant(policy).Allowed());
+        CHECK(runtime.Run(model, nullptr, 25, request, {}, {}, &context).status == AgentTurnStatus::Completed);
+    }
+
+    TEST_CASE("Withdrawn provider authority cannot consume context before inference", "[agent][context][plan]") {
+        const auto project = Project();
+        auto readers = Readers();
+        const std::array<AgentContextSelection, 1> selection{
+            AgentContextAttachment{AgentContextAttachmentKind::BuildOutput, "compiler", "r3", "selected build log"}};
+        const auto preview = AgentContextPreview::Capture(selection, readers, project, AgentProviderResidence::Local, 25, 4);
+        REQUIRE(preview.HasValue());
+        AgentPolicy policy;
+        REQUIRE(policy.SetProjectTrust(true, 4));
+        REQUIRE(preview.Value().Grant(policy).Allowed());
+
+        const bool withdrawDuringInspection = GENERATE(false, true);
+        std::atomic_bool current{withdrawDuringInspection};
+        unsigned inspections{};
+        readers.isCurrent = [&](const auto &) {
+            ++inspections;
+            if (withdrawDuringInspection)
+                current.store(false);
+            return true;
+        };
+        const AgentTurnContext context{preview.Value(), policy, project, readers.isCurrent, AgentProviderResidence::Local};
+        const ModelRequest request{.model = "fake", .messages = {{.role = ModelRole::User, .text = "Review this build"}}};
+        const auto inspect = [](const ModelToolIntent &) {
+            return AgentPlanToolInspection{AgentTurnStatus::ToolDenied};
+        };
+        const AgentTurnFreshness authority = [&] {
+            return current.load();
+        };
+        AgentTurnRuntime runtime;
+        RecordingModel model;
+        const auto denied = runtime.Plan(model, 25, request, {}, inspect, {}, &context, authority);
+        CHECK(denied.status == AgentTurnStatus::ContextDenied);
+        CHECK(inspections == (withdrawDuringInspection ? 1U : 0U));
+        CHECK(model.sent.empty());
+
+        if (!withdrawDuringInspection) {
+            current.store(true);
+            const auto admitted = runtime.Plan(model, 25, request, {}, inspect, {}, &context, authority);
+            CHECK(admitted.status == AgentTurnStatus::Completed);
+            REQUIRE(model.sent.size() == 2);
+            CHECK(model.sent.front().text == preview.Value().Items().front().candidate.text);
+        }
     }
 
     TEST_CASE("Immersive planning dispatches only project-matched consented context", "[agent][context][plan]") {

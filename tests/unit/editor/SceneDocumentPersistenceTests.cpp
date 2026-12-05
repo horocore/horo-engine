@@ -521,6 +521,30 @@ TEST_CASE("Scene Recovery Round Trips Without Mutating Canonical Scene", "[unit]
     REQUIRE((!absent.Value().has_value()));
 }
 
+TEST_CASE("Retiring a Scene checkpoint preserves another writer's newer recovery", "[unit][editor][persistence][recovery]") {
+    TemporaryProject project;
+    project.PrepareEmptyScene();
+    NativeDurableFileSystem files;
+    ProjectMutationCoordinator mutations(files);
+    auto authored = AuthoredScene();
+    const auto original = WriteProjectSceneRecovery(project.Root(), project.ScenePath(), authored, {}, {1}, mutations, files, std::nullopt);
+    REQUIRE(original.HasValue());
+
+    // Distinct editor sessions can reuse the same document revision and state IDs.
+    authored.objects.front().name = "Newer recovery";
+    const auto replacement = WriteProjectSceneRecovery(project.Root(), project.ScenePath(), authored, {}, {1}, mutations, files, std::nullopt);
+    REQUIRE(replacement.HasValue());
+    REQUIRE(DiscardProjectSceneRecovery(project.Root(), mutations, files, &original.Value()).HasValue());
+    const auto inspected = InspectProjectSceneRecovery(project.Root(), project.ScenePath());
+    REQUIRE(inspected.HasValue());
+    REQUIRE(inspected.Value());
+    CHECK(inspected.Value()->objects.front().name == authored.objects.front().name);
+
+    REQUIRE(DiscardProjectSceneRecovery(project.Root(), mutations, files, &replacement.Value()).HasValue());
+    CHECK_FALSE(std::filesystem::exists(project.RecoveryPath()));
+    CHECK(DiscardProjectSceneRecovery(project.Root(), mutations, files, &replacement.Value()).HasValue());
+}
+
 TEST_CASE("Scene recovery validates redacted approval evidence separately from the Scene", "[unit][editor][persistence][recovery]") {
     TemporaryProject project;
     project.PrepareEmptyScene();

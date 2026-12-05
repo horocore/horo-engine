@@ -14,6 +14,10 @@ namespace Horo::XR::OpenXRInternal {
 }
 
 namespace Horo::AndroidQualification {
+#if defined(HORO_ANDROID_QUALIFICATION_OPENXR_SESSION)
+    class OpenXRSessionProbe;
+#endif
+
     /** @brief Queues one diagnostic per Activity and consumes it after pending lifecycle commands. */
     class OpenXRDiagnosticHost final {
     public:
@@ -34,7 +38,7 @@ namespace Horo::AndroidQualification {
          */
         void Pump(android_app &app) noexcept;
 
-        /** @brief Retries only the retained instance's native destruction on the Activity lane.
+        /** @brief Retries retained native destruction on the Activity lane.
          * @return True after successful native retirement or when there is no ownership debt.
          * @details Retirement can progress after pause, stop or destroy. This never republishes a diagnostic outcome.
          */
@@ -51,5 +55,8 @@ namespace Horo::AndroidQualification {
         };
         State state_{State::Waiting};
         std::unique_ptr<XR::OpenXRInternal::AndroidOpenXRColdDiscovery> discovery_;
+#if defined(HORO_ANDROID_QUALIFICATION_OPENXR_SESSION)
+        std::unique_ptr<OpenXRSessionProbe> session_;
+#endif
     };
 }  // namespace Horo::AndroidQualification

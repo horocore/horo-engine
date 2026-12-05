@@ -151,7 +151,7 @@ namespace Horo::Tests::OpenXRAction {
             CHECK(plan.Value().bindings.size() == 1);
             CHECK(fixture.script.liveActions == product.PreparedActionCount());
             CHECK(fixture.script.attaches == 1);
-            CHECK(fixture.script.haptic.source == fixture.script.Find("/user/hand/left/output/haptic"));
+            CHECK(fixture.script.haptic.routes[0].source == fixture.script.Find("/user/hand/left/output/haptic"));
             CHECK_FALSE(fixture.session.owner.Session().IsValid());
         }
         SECTION("an unregistered role path does not partly attach") {

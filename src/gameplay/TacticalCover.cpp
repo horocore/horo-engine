@@ -40,7 +40,7 @@ namespace Horo::Gameplay {
 
     /** @copydoc TacticalCoverRegistry::IsCurrent */
     bool TacticalCoverRegistry::IsCurrent(const Runtime::RuntimeSceneView &scene) const noexcept {
-        return scene.IsCurrent() && scene.RuntimeId() == scene_;
+        return scene.IsCurrent() && scene_.SameIncarnation(scene);
     }
 
     /** @copydoc TacticalCoverRegistry::Find */
@@ -65,7 +65,7 @@ namespace Horo::Gameplay {
             return Failure<void>(AI::AIErrors::EnvironmentQueryContextInvalid);
         if (!provider_.IsValid())
             return Failure<void>(AI::AIErrors::EnvironmentQueryLimitExceeded);
-        if (!scene.IsCurrent() || (scene_.IsValid() && scene.RuntimeId() != scene_) || revision <= revision_)
+        if (!scene.IsCurrent() || (revision_ != 0 && !scene_.SameIncarnation(scene)) || revision <= revision_)
             return Failure<void>(AI::AIErrors::EnvironmentQueryContextStale);
         if (points.size() > MaximumPoints)
             return Failure<void>(AI::AIErrors::EnvironmentQueryLimitExceeded);
@@ -92,7 +92,7 @@ namespace Horo::Gameplay {
                 }
             }
             points_.swap(candidate);
-            scene_ = scene.RuntimeId();
+            scene_ = scene;
             revision_ = revision;
             return Result<void>::Success();
         } catch (const std::bad_alloc &) {

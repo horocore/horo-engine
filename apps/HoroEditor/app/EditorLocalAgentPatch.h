@@ -58,10 +58,12 @@ namespace Horo::Editor {
         std::vector<SourceDocumentId> offeredPaths;
         std::optional<std::size_t> expandedFile;
         std::size_t displayedHunk{};
+        std::size_t displayedTextPage{};
+        std::size_t displayedFilePage{}; /**< Presentation only; decisions use canonical operation indices. */
     };
 
-    /** @brief Gives the available apply route for the accepted selection, including single-file confirmation.
-     * @return The accepted selection's physical operation kind if present, its buffer operation kind otherwise, or no route.
+    /** @brief Gives the available apply route across all pages of the accepted selection.
+     * @return The structural or buffer operation kind, or no route if nothing is accepted or an accepted preview has retired.
      */
     [[nodiscard]] std::optional<EditorPatchFileKind> EditorPatchApplyKind(const EditorLocalAgentPatchReview &review);
 

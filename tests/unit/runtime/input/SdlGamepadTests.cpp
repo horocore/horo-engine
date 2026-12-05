@@ -4,6 +4,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <limits>
+#include <optional>
 
 namespace {
     using namespace Horo::Input;
@@ -95,6 +96,55 @@ namespace {
         REQUIRE(backend.PlayRumble(id, {.lowFrequency = 0.5F, .durationMilliseconds = 1000}).HasError());
     }
 
+    TEST_CASE("SDL device removal retires vibration and controls before a slot can be reused", "[unit][input][sdl][gamepad]") {
+        NativeVirtualPad native{true};
+        SdlInputBackend backend;
+        Horo::Tests::BindFocusedSdlTestWindow(backend, 7);
+        backend.BeginFrame(1);
+        backend.PollEvents();
+        const auto &opening = backend.Commit();
+        const auto found = std::ranges::find(opening.gamepads, native.name, &GamepadState::name);
+        REQUIRE(found != opening.gamepads.end());
+        auto active = found->id;
+
+        const auto firstRemoval = GENERATE(SDL_EVENT_GAMEPAD_REMOVED, SDL_EVENT_JOYSTICK_REMOVED);
+        for (unsigned cycle = 0; cycle < 3; ++cycle) {
+            backend.BeginFrame(2 + cycle);
+            SDL_Event press{};
+            press.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+            press.gbutton.which = native.native;
+            press.gbutton.button = SDL_GAMEPAD_BUTTON_SOUTH;
+            press.gbutton.down = true;
+            backend.ProcessEvent(press);
+            REQUIRE(backend.PlayRumble(active, {.lowFrequency = 0.5F, .durationMilliseconds = 1000}).HasValue());
+            REQUIRE(native.low != 0);
+
+            // Keep the virtual joystick attached so retirement must explicitly stop its effect.
+            SDL_Event removed{};
+            removed.type = firstRemoval;
+            if (firstRemoval == SDL_EVENT_GAMEPAD_REMOVED)
+                removed.gdevice.which = native.native;
+            else
+                removed.jdevice.which = native.native;
+            backend.ProcessEvent(removed);
+            backend.ProcessEvent(removed);
+            CHECK(native.low == 0);
+            CHECK(backend.PlayRumble(active, {}).HasError());
+
+            SDL_Event added{};
+            added.type = SDL_EVENT_GAMEPAD_ADDED;
+            added.gdevice.which = native.native;
+            backend.ProcessEvent(added);
+            const auto &reopened = backend.Commit();
+            const auto next = std::ranges::find(reopened.gamepads, native.name, &GamepadState::name);
+            REQUIRE(next != reopened.gamepads.end());
+            CHECK(next->id.slot == active.slot);
+            CHECK(reopened.FindGamepad(active) == nullptr);
+            CHECK_FALSE(next->buttons[static_cast<std::size_t>(GamepadButton::South)].down);
+            active = next->id;
+        }
+    }
+
     TEST_CASE("Unknown SDL joystick remains usable without optional mapping or glyph packages", "[unit][input][sdl][gamepad]") {
         NativeVirtualPad native{false, false};
         SdlInputBackend backend;
@@ -117,6 +167,10 @@ namespace {
         event.gaxis.which = native.native;
         event.gaxis.axis = SDL_GAMEPAD_AXIS_LEFTX;
         event.gaxis.value = 24575;
+        backend.ProcessEvent(event);
+        event = {};
+        event.type = SDL_EVENT_GAMEPAD_REMOVED;
+        event.gdevice.which = native.native;
         backend.ProcessEvent(event);
 
         REQUIRE(SDL_SetJoystickVirtualButton(native.joystick, 0, true));
@@ -195,6 +249,26 @@ namespace {
         CHECK(button(*pad).pressed);
     }
 
+    TEST_CASE("SDL discovery waits for gamepad subsystem startup", "[unit][input][sdl][gamepad]") {
+        const bool canonical = GENERATE(true, false);
+        std::optional<NativeVirtualPad> native;
+        SdlInputBackend backend;
+        REQUIRE(SDL_WasInit(SDL_INIT_GAMEPAD) == 0);
+        backend.BeginFrame(1);
+        REQUIRE(backend.Commit().gamepads.empty());
+
+        native.emplace(canonical, false);
+        SDL_PumpEvents();
+        SDL_FlushEvents(SDL_EVENT_JOYSTICK_ADDED, SDL_EVENT_JOYSTICK_ADDED);
+        SDL_FlushEvents(SDL_EVENT_GAMEPAD_ADDED, SDL_EVENT_GAMEPAD_ADDED);
+        backend.BeginFrame(2);
+        const auto &snapshot = backend.Commit();
+        const auto found = std::ranges::find(snapshot.gamepads, native->name, &GamepadState::name);
+        REQUIRE(found != snapshot.gamepads.end());
+        CHECK(found->id.IsValid());
+        CHECK(found->canonicalMapping == canonical);
+    }
+
     TEST_CASE("Optional SDL mapping upgrades a raw device through a fresh canonical generation", "[unit][input][sdl][gamepad]") {
         NativeVirtualPad native{false, false};
         SdlInputBackend backend;
@@ -210,6 +284,12 @@ namespace {
         SDL_GUIDToString(SDL_GetJoystickGUID(native.joystick), guid.data(), static_cast<int>(guid.size()));
         const std::string mapping = std::string{guid.data()} + ",Horo mapped device,a:b0,leftx:a0,";
         REQUIRE(backend.InstallGamepadMapping(mapping).HasValue());
+        SECTION("the owner receives SDL mapping events") {}
+        SECTION("another consumer already drained the mapping events") {
+            SDL_PumpEvents();
+            SDL_FlushEvent(SDL_EVENT_GAMEPAD_ADDED);
+            SDL_FlushEvent(SDL_EVENT_GAMEPAD_REMAPPED);
+        }
         backend.BeginFrame(2);
         backend.PollEvents();
         const auto &mapped = backend.Commit();

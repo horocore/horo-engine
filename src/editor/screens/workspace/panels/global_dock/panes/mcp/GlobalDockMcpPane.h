@@ -62,7 +62,7 @@ namespace Horo::Editor {
             std::string scope;
         };
 
-        /** @brief Refreshes at most the newest bounded set when the log revision changes. */
+        /** @brief Refreshes the newest bounded set in the current operation scope on a log or scope change. */
         void Refresh();
         /** @brief Admits only the known audit schema and ignores unrelated log content. */
         void AppendRow(const Log::StructuredLogRecord &record);

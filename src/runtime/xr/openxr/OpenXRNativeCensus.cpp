@@ -20,7 +20,7 @@ namespace Horo::XR::OpenXRInternal {
         template <typename Function> Result<Function> Resolve(const NativeDiscoveryBorrow &owner, const char *name) {
             PFN_xrVoidFunction function{};
             const auto result = owner.getProc(owner.instance, name, &function);
-            if (XR_FAILED(result))
+            if (result != XR_SUCCESS)
                 return Result<Function>::Failure(QueryFailure(name, result));
             if (!function)
                 return Result<Function>::Failure(MakeError(XRErrors::LoaderIncompatible, name));
@@ -32,13 +32,13 @@ namespace Horo::XR::OpenXRInternal {
         Result<std::uint32_t> Enumerate(Function function, const char *name, std::array<Element, Size> &storage, Prefix... prefix) {
             std::uint32_t count{};
             auto result = function(prefix..., 0, &count, nullptr);
-            if (XR_FAILED(result))
+            if (result != XR_SUCCESS)
                 return Result<std::uint32_t>::Failure(QueryFailure(name, result));
             if (count == 0 || count > storage.size())
                 return Result<std::uint32_t>::Failure(MakeError(count == 0 ? XRErrors::OperationUnsupported : XRErrors::CapacityExceeded));
             const auto expected = count;
             result = function(prefix..., static_cast<std::uint32_t>(storage.size()), &count, storage.data());
-            if (XR_FAILED(result))
+            if (result != XR_SUCCESS)
                 return Result<std::uint32_t>::Failure(QueryFailure(name, result));
             if (count != expected || count > storage.size())
                 return Result<std::uint32_t>::Failure(
@@ -443,7 +443,7 @@ namespace Horo::XR::OpenXRInternal {
             XrResult status{};
             const auto count = Enumerate([&](XrSession target, std::uint32_t capacity, std::uint32_t *written, float *values) {
                 status = query.Value()(target, capacity, written, values);
-                return status == XR_SESSION_LOSS_PENDING ? XR_ERROR_SESSION_LOST : status;
+                return status;
             }, operation, storage, session);
             if (status == XR_SESSION_LOSS_PENDING || status == XR_ERROR_SESSION_LOST || status == XR_ERROR_INSTANCE_LOST)
                 return Outcome::Failure(QueryFailure(operation, status));

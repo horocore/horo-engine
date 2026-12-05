@@ -7,6 +7,7 @@
 #include "Horo/XR/XRSpacePose.h"
 
 #include <array>
+#include <memory>
 #include <optional>
 #include <span>
 
@@ -69,15 +70,51 @@ namespace Horo::XR {
             return sampledAt_;
         }
 
-        /** @return The complete validated batch in increasing plane identity order. */
+        /** @return Runtime time at which the owner last admitted this snapshot copy for reading. */
+        [[nodiscard]] XRRuntimeTime ReadAt() const noexcept {
+            return readAt_;
+        }
+
+        /** @return True while the publication owner still admits this grant. */
+        [[nodiscard]] bool IsAuthorized() const noexcept;
+
+        /** @return Whether this complete batch survives grant or geometry withdrawal. */
+        [[nodiscard]] bool IsRetained() const noexcept;
+
+        /** @brief Checks an earlier observation from this same plane publication.
+         * @param sampledAt Source batch time retained with the derived evidence.
+         * @return True if the time is valid, no later than this batch, and survives the withdrawal cutoff.
+         * @pre The caller matches the derived evidence's scope to this snapshot before checking its time.
+         */
+        [[nodiscard]] bool RetainsObservation(XRRuntimeTime sampledAt) const noexcept;
+
+        /** @return Maximum observation age allowed by the publication owner. */
+        [[nodiscard]] Duration MaximumAge() const noexcept {
+            return maximumAge_;
+        }
+
+        /** @return The validated batch in identity order, or an empty span after withdrawal.
+         * @pre Reacquire the span on use rather than retaining it across a change in owner authority.
+         */
         [[nodiscard]] std::span<const XRPlaneObservation> Planes() const noexcept {
+            if (!IsRetained())
+                return {};
             return std::span{planes_}.first(count_);
         }
 
     private:
         friend class XRPlanePublication;
+        friend class XRSpatialHits;
+        struct EvidenceAuthority;
+        /** @brief Reports whether the producer has retired the grant. */
+        [[nodiscard]] static bool GrantActive(const EvidenceAuthority *authority) noexcept;
+        /** @brief Checks the sample against the latest empty publication and grant retirement. */
+        [[nodiscard]] static bool RetainsSample(const EvidenceAuthority *authority, XRRuntimeTime sampledAt) noexcept;
         XRPlaneScope scope_;
         XRRuntimeTime sampledAt_;
+        XRRuntimeTime readAt_;
+        Duration maximumAge_;
+        std::shared_ptr<const EvidenceAuthority> authority_;
         std::array<XRPlaneObservation, MaximumPlanes> planes_{};
         std::uint32_t count_{};
     };
@@ -91,6 +128,8 @@ namespace Horo::XR {
     class XRPlanePublication final {
     public:
         XRPlanePublication() = default;
+        /** @brief Withdraws the active grant before releasing the owner. */
+        ~XRPlanePublication();
         XRPlanePublication(const XRPlanePublication &) = delete;
         XRPlanePublication &operator=(const XRPlanePublication &) = delete;
 
@@ -109,7 +148,8 @@ namespace Horo::XR {
         /** @brief Atomically publishes a complete provider result.
          * @param scope The exact active scope captured before provider work.
          * @param sampledAt Runtime-clock time when plane poses were located.
-         * @param planes Complete ordered batch. An empty result withdraws previously observed planes.
+         * @param planes Complete ordered batch. An empty result or the loss of a previously published plane identity
+         * withdraws earlier batches, including retained copies.
          * @return Success or typed stale, invalid, rate or capacity failure. Rejection retains the previous batch.
          * @note A valid batch takes bounded work and performs no allocation on success. */
         [[nodiscard]] Result<void> Publish(const XRPlaneScope &scope, XRRuntimeTime sampledAt, std::span<const XRPlaneObservation> planes);
@@ -127,6 +167,7 @@ namespace Horo::XR {
         XRPlaneScope active_;
         XRPlaneGrant lastGrant_;
         XRPlaneLimits limits_;
+        std::shared_ptr<XRPlaneSnapshot::EvidenceAuthority> authority_;
         std::optional<XRPlaneSnapshot> current_;
     };
 }  // namespace Horo::XR

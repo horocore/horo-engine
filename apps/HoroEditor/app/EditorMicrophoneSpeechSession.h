@@ -36,7 +36,7 @@ namespace Horo::Editor {
          */
         [[nodiscard]] ImmersiveSpatialCaptureStatus RecordPointing(const ImmersiveSpatialObservation &observation,
                                                                    std::uint64_t captureGeneration) noexcept;
-        /** @brief Forwards only timing for a scene-owned press lacking a usable pose in the current listening generation. */
+        /** @brief Forwards timing for a press with unresolved routing or no usable pose in the current listening generation. */
         [[nodiscard]] ImmersiveSpatialCaptureStatus RecordUnlocatedPress(const XR::XRInteractionCutoff &cutoff,
                                                                         XR::XRDeviceId device,
                                                                         const std::optional<ImmersiveControllerPress> &interval,

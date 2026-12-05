@@ -2387,7 +2387,9 @@ Console, so it does not supply evidence for the other Windows roles.
 A role resolves to an enumerated input only when
 the complete native name and supported preferred PCM uniquely match. If that
 evidence is missing, ambiguous or changes during discovery, the role stays
-unresolved and callers can still choose an explicit input. A resolved name
+unresolved and callers can still choose an explicit input. An endpoint with
+the same native name and no format prevents a default binding because it
+cannot be ruled out. A resolved name
 can be used to present a device, while capture opens the pinned physical ID.
 
 Capture producers write into preallocated or policy-bounded buffers and never
@@ -2426,10 +2428,16 @@ The recording postmix callback copies the selected mono or stereo float PCM
 without a bound SDL stream queue. SDL supplies no hardware timestamp here.
 The callback estimates the start on the SDL monotonic clock from the first
 buffer arrival, then timestamps later blocks by source sample position.
+Speech capture requires an initial buffer that fits on the host clock and
+checks each later block's projected end against its callback
+arrival on that clock. A difference above 250 ms faults the capture generation
+before the block is queued. This bounds the host-clock uncertainty when SDL
+resumes after a stall or supplies samples faster than the projected timeline.
 Audio control checks permission and endpoint health before delivering blocks
-and requires a current purpose-scoped host grant on each read. It checks native
-permission again before returning PCM or read status and overflow metadata.
-Withdrawal scrubs any samples copied by that read and retires the generation.
+and requires a current purpose-scoped host grant on each read. It rechecks
+native permission and callback health before returning PCM or overflow metadata.
+Withdrawal or a callback fault scrubs samples copied by that read and retires
+the generation.
 Audio control detaches the callback on cancellation. A virtual system default is
 available for discovery but capture requires an explicit endpoint to prevent
 silent hardware changes.
@@ -2453,6 +2461,8 @@ The macOS Audio Settings page also offers local monitoring through the optional
 discovery and capture. A user selects both endpoints and confirms headphone use
 before starting. Leaving the page or losing foreground focus or permission
 withdraws capture, and output retirement continues on the control lane.
+A monitor read in a foreign clock domain leaves the queued samples available
+to the admitted consumer.
 The Editor host and headless SDL3 tests share
 `HoroEditorMicrophoneMonitorInternal` from `apps/HoroEditor/composition/audio_preview/`.
 A live source revocation stops the ring reader and discards PCM already staged in
@@ -3069,6 +3079,33 @@ Required applicable tests cover:
 - allocation/lock checks on the capture callback path
 - speech consumers cannot obtain native device handles or convert transcripts
   into implicit editor approval
+
+### Capture and recording qualification
+
+`HoroAudioSdl3Tests` exercises SDL's dummy recording callback through bounded PCM
+overflow and capture restart. It checks that withdrawing monitor consent silences
+the private source while output callbacks keep running. The speech capture test
+switches from the system output to a pinned output, then drains past the old
+queue capacity to verify that newly captured PCM preserves its generation,
+sequence, and clock domain. Withdrawing speech consent then retires capture
+while the replacement output continues rendering. `HoroAudioOfflineTests`
+covers background WAV publication, cancellation, and a retry after running out
+of staging space. `HoroAudioApiTests` verifies that a revoked live PCM stream
+reports zero playable frames while keeping its reservation until retirement.
+
+Core Audio discovery and permission observation can run without opening a
+microphone. The supported-platform matrix also requires physical-device evidence
+for sustained recording, input disconnect and replacement, permission changes,
+and a monitored output route switch while playback is active.
+
+Record the host, backend, tested revision, and result for each physical route.
+For sustained recording, include the elapsed capture duration, overflow count,
+and whether the WAV imported through the normal project asset pipeline. For
+input replacement and consent withdrawal, record the observed terminal state
+and verify that the outgoing stream cannot publish a recording or a speech
+command. For an output route switch, verify that the private monitor retires
+with the old output and that playback resumes on the replacement. Record only
+aggregate outcomes and retain no microphone PCM or transcript in the evidence.
 
 ## Editor UI Wireframes
 

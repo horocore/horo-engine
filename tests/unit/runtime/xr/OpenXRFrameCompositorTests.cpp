@@ -740,6 +740,7 @@ namespace Horo::Tests::OpenXR {
                 resolution.ObserveCompletion(sample, std::chrono::nanoseconds{gpuNanoseconds});
                 resolution.ObserveCompletion(sample, std::chrono::nanoseconds{gpuNanoseconds});
                 CHECK_FALSE(resolution.AwaitsCompletion(frame));
+                resolution.AcceptProjection(frame);
                 ++frame.sequence;
             };
             using enum NativeFrameDeadline;
@@ -761,6 +762,9 @@ namespace Horo::Tests::OpenXR {
             auto last = frame;
             --last.sequence;
             CHECK(begin(last) == 100);
+            CHECK(begin(frame) == 95);
+            CHECK(begin(last, false) == 100);
+            CHECK(resolution.AwaitsCompletion(frame));
             CHECK(begin(frame) == 95);
             observe(DisplayMissed, 9'000'000);
             for (std::uint32_t index = 0; index < 12; ++index) {
@@ -784,21 +788,118 @@ namespace Horo::Tests::OpenXR {
             auto recovered = frame;
             ++recovered.session.slot.generation;
             recovered.configuration.session = recovered.session;
+            ++recovered.sequence;
             CHECK(begin(recovered) == 100);
             resolution.ObserveCompletion({.frame = frame, .predictedPeriodNanoseconds = 10'000'000}, std::chrono::milliseconds{9});
             CHECK(resolution.AwaitsCompletion(recovered));
             CHECK(begin(frame, true, 2) == 100);
-            auto replacement = frame;
-            replacement.capabilityRevision = IdentityValue<XRCapabilityRevision>(frame.capabilityRevision.Value() + 1);
+            CHECK(resolution.AwaitsCompletion(recovered));
+            auto replacement = recovered;
+            replacement.capabilityRevision = IdentityValue<XRCapabilityRevision>(recovered.capabilityRevision.Value() + 1);
             ++replacement.sequence;
             CHECK(begin(replacement, true, 2) == 100);
+            CHECK(begin(frame, true, 1) == 100);
+            CHECK(begin(frame, false, 1) == 100);
+            CHECK(begin({}) == 100);
+            CHECK(resolution.AwaitsCompletion(replacement));
             resolution.ObserveCompletion({.frame = frame, .predictedPeriodNanoseconds = 10'000'000, .deadline = DisplayMissed},
                                          std::chrono::milliseconds{9});
             CHECK(resolution.AwaitsCompletion(replacement));
+            resolution.ObserveCompletion({.frame = replacement,
+                                          .predictedPeriodNanoseconds = 10'000'000,
+                                          .deadline = static_cast<NativeFrameDeadline>(255)},
+                                         std::chrono::milliseconds{9});
+            CHECK(resolution.AwaitsCompletion(replacement));
+            resolution.ObserveCompletion({.frame = replacement, .predictedPeriodNanoseconds = 10'000'000, .deadline = WithinBudget},
+                                         std::chrono::milliseconds{9});
+            CHECK_FALSE(resolution.AwaitsCompletion(replacement));
+            resolution.AcceptProjection(replacement);
             CHECK(begin(replacement, false, 2) == 100);
             CHECK_FALSE(resolution.AwaitsCompletion(replacement));
+            CHECK(begin(frame, true, 1) == 100);
+            CHECK_FALSE(resolution.AwaitsCompletion(frame));
+            CHECK(begin(replacement, true, 2) == 100);
+            CHECK_FALSE(resolution.AwaitsCompletion(replacement));
+            auto resumed = replacement;
+            ++resumed.sequence;
+            CHECK(begin(resumed, true, 2) == 100);
+            CHECK(resolution.AwaitsCompletion(resumed));
             CHECK(begin({}) == 100);
             f.Empty(nativeFrame);
+        }
+
+        TEST_CASE("Native XR adaptive resolution ignores GPU timing from projections the runtime never accepted",
+                  "[unit][xr][compositor][resolution]") {
+            CompositorFixture fixture;
+            fixture.Bind();
+            const auto nativeFrame = fixture.Begin();
+            auto frame = nativeFrame;
+            NativeProjectionResolution resolution;
+            for (unsigned index = 0; index < 3; ++index) {
+                CHECK(resolution.BeginFrame(frame, true, 1, 1) == 100);
+                resolution.ObserveCompletion({.frame = frame, .predictedPeriodNanoseconds = 10'000'000}, std::chrono::milliseconds{9});
+                ++frame.sequence;
+                resolution.AcceptProjection(frame); // The pending sample belongs to the previous frame.
+            }
+            CHECK(resolution.BeginFrame(frame, true, 1, 1) == 100);
+            for (unsigned index = 0; index < 3; ++index) {
+                CHECK(resolution.BeginFrame(frame, true, 1, 1) == 100);
+                resolution.ObserveCompletion({.frame = frame, .predictedPeriodNanoseconds = 10'000'000}, std::chrono::milliseconds{9});
+                resolution.AcceptProjection(frame);
+                ++frame.sequence;
+            }
+            CHECK(resolution.BeginFrame(frame, true, 1, 1) == 95);
+            fixture.Empty(nativeFrame);
+        }
+
+        TEST_CASE("Native XR adaptive resolution retires timing if the renderer changes within a frame",
+                  "[unit][xr][compositor][resolution]") {
+            CompositorFixture fixture;
+            fixture.Bind();
+            const auto nativeFrame = fixture.Begin();
+            auto frame = nativeFrame;
+            NativeProjectionResolution resolution;
+            const auto complete = [&] {
+                resolution.ObserveCompletion({.frame = frame, .predictedPeriodNanoseconds = 10'000'000}, std::chrono::milliseconds{9});
+                resolution.AcceptProjection(frame);
+            };
+            for (unsigned index = 0; index < 3; ++index) {
+                REQUIRE(resolution.BeginFrame(frame, true, 1, 1) == 100);
+                complete();
+                ++frame.sequence;
+            }
+            REQUIRE(resolution.BeginFrame(frame, true, 1, 1) == 95);
+            REQUIRE(resolution.AwaitsCompletion(frame));
+
+            std::uint64_t device = 1;
+            std::uint64_t rendererRevision = 1;
+            SECTION("renderer device incarnation changes") {
+                ++device;
+            }
+            SECTION("renderer capability revision changes") {
+                ++rendererRevision;
+            }
+            auto stale = frame;
+            --stale.sequence;
+            CHECK(resolution.BeginFrame(stale, true, 1, 1) == 100);
+            auto foreign = frame;
+            ++foreign.session.slot.generation;
+            foreign.configuration.session = foreign.session;
+            CHECK(resolution.BeginFrame(foreign, true, 1, 1) == 100);
+            CHECK(resolution.AwaitsCompletion(frame));
+            CHECK(resolution.BeginFrame(stale, true, device, rendererRevision) == 100);
+            CHECK(resolution.AwaitsCompletion(frame));
+            CHECK(resolution.BeginFrame(frame, true, device, rendererRevision) == 100);
+            CHECK_FALSE(resolution.AwaitsCompletion(frame));
+            complete();
+            CHECK(resolution.BeginFrame(frame, true, 1, 1) == 100);
+            CHECK_FALSE(resolution.AwaitsCompletion(frame));
+            CHECK(resolution.BeginFrame(frame, true, device, rendererRevision) == 100);
+            CHECK_FALSE(resolution.AwaitsCompletion(frame));
+            ++frame.sequence;
+            CHECK(resolution.BeginFrame(frame, true, device, rendererRevision) == 100);
+            CHECK(resolution.AwaitsCompletion(frame));
+            fixture.Empty(nativeFrame);
         }
 
         TEST_CASE("Native XR projection submits scaled image rectangles inside the same allocation", "[unit][xr][compositor][resolution]") {

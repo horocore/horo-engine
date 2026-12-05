@@ -3,12 +3,71 @@
 #include "Horo/AI/PerceptionSpatialBroadphase.h"
 #include "Horo/Foundation/JobSystem.h"
 
+#include <thread>
+
 namespace Horo::AI {
     namespace {
         using TestSupport::ExpectError;
         using TestSupport::MakeFixture;
         using TestSupport::MakeIdentity;
         using TestSupport::Publish;
+
+        TEST_CASE("AI Scene owner keeps live task and restore authority off worker threads", "[unit][ai][scene][activation]") {
+            TestSupport::RestoreHarness harness;
+            auto &runtime = harness.runtime;
+            const auto view = harness.scene->View();
+            const auto binding = runtime.ActiveBinding().Value();
+            const auto canonical = harness.Capture();
+            const auto &fixture = harness.fixtures.front();
+            const auto task = MakeIdentity<TaskId>(41);
+            auto restore = runtime.PrepareRestoreAtSafePoint(view, binding, canonical);
+            REQUIRE(restore.HasValue());
+            auto activation = runtime.PrepareScene(fixture.binding, std::array{fixture.agent}, std::array{fixture.descriptor});
+            REQUIRE(activation.HasValue());
+            const auto capability = runtime.CapabilityAtSafePoint();
+            JobSystem jobs{{.workerCount = 1, .maxQueuedJobs = 2}};
+
+            const auto unavailable = [](const auto &result) {
+                return result.HasError() && result.ErrorValue().code.Value() == AIErrors::RuntimeUnavailable.code.Value();
+            };
+            std::array<bool, 15> refused{};
+            std::jthread worker{[&] {
+                refused = {unavailable(runtime.CapabilityAtSafePoint().ValidateAtSafePoint()),
+                           unavailable(capability.ValidateAtSafePoint()),
+                           unavailable(runtime.StartTaskAtSafePoint(harness.handle, task)),
+                           unavailable(runtime.DisableAtSafePoint(harness.handle)),
+                           unavailable(runtime.RetireOwnerAtSafePoint(fixture.owner)),
+                           unavailable(runtime.ConfigureTaskSchedulerAtSafePoint(jobs, {})),
+                           unavailable(runtime.Snapshot()),
+                           unavailable(runtime.Find(harness.handle)),
+                           unavailable(runtime.ActiveBinding()),
+                           unavailable(runtime.CaptureCanonicalState(view)),
+                           unavailable(runtime.PrepareRestoreAtSafePoint(view, binding, canonical)),
+                           unavailable(runtime.CommitRestoreAtSafePoint(std::move(restore).Value())),
+                           unavailable(activation.Value()->ValidatePublication()),
+                           unavailable(runtime.PrepareScene(fixture.binding, std::array{fixture.agent}, std::array{fixture.descriptor})),
+                           runtime.MakeStructuralParticipant(std::array{fixture.descriptor}) == nullptr};
+                activation.Value()->Publish();
+                activation.Value()->Shutdown();
+                runtime.BeginShutdown();
+            }};
+            worker.join();
+
+            for (std::size_t index = 0; index < refused.size(); ++index) {
+                CAPTURE(index);
+                CHECK(refused[index]);
+            }
+            REQUIRE(runtime.Find(harness.handle).HasValue());
+            CHECK(harness.Capture() == canonical);
+            CHECK_FALSE(runtime.IsShutdown());
+            REQUIRE(activation.Value()->ValidatePublication().HasValue());
+            REQUIRE(capability.ValidateAtSafePoint().HasValue());
+            REQUIRE(runtime.ConfigureTaskSchedulerAtSafePoint(jobs, {}).HasValue());
+            const auto started = runtime.StartTaskAtSafePoint(harness.handle, task);
+            REQUIRE(started.HasValue());
+            CHECK(started.Value().slot.index == 0);
+            runtime.BeginShutdown();
+        }
 
         TEST_CASE("AI activation rejects a failed controller admission without publishing an agent or task",
                   "[unit][ai][scene][activation]") {
@@ -324,9 +383,12 @@ namespace Horo::AI {
             auto runtime = std::move(AiSceneRuntime::Create()).Value();
             PerceptionSpatialBroadphase spatial;
             bool capturePositions = true;
+            bool retireDuringCapture = false;
             const AiScenePerceptionPositionSource positions = [&](const Runtime::RuntimeSceneView &) {
                 if (!capturePositions)
                     return Result<std::vector<AiScenePerceptionPosition>>::Failure(MakeError(AIErrors::PerceptionDependencyMissing));
+                if (retireDuringCapture)
+                    runtime.BeginShutdown();
                 return Result<std::vector<AiScenePerceptionPosition>>::Success({});
             };
             AiSceneActivationParticipant participant{runtime, {}, AiScenePerceptionActivationInput{spatial, {}, positions}};
@@ -354,6 +416,12 @@ namespace Horo::AI {
                 ExpectError(participant.Prepare(definition.Value(), second.Value()->View()), AIErrors::PerceptionDependencyMissing);
                 CHECK(spatial.Current() == previous);
                 CHECK(previous->ReadAuthorization()->IsCurrent());
+            }
+            SECTION("retirement during position capture refuses detached Perception staging") {
+                retireDuringCapture = true;
+                ExpectError(participant.Prepare(definition.Value(), second.Value()->View()), AIErrors::RuntimeUnavailable);
+                CHECK(runtime.IsShutdown());
+                CHECK(spatial.Current() == previous);
             }
             SECTION("abandoning a staged replacement has no publication effect") {
                 auto abandoned = participant.Prepare(definition.Value(), second.Value()->View());

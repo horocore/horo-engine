@@ -112,6 +112,7 @@ namespace Horo::AI {
             }
             if (selected->sensing) {
                 result.perceptionProjectionDrops = selected->sensing->projectionDrops;
+                result.perceptionEventDrops = selected->sensing->eventDrops;
                 InspectSenseProviders(result, *selected->sensing);
                 const auto memory = ReadPerceptionAtSafePoint(scene, result.owner);
                 if (memory.HasError())

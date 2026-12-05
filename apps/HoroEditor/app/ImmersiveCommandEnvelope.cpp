@@ -1,5 +1,7 @@
 #include "ImmersiveCommandEnvelope.h"
 
+#include "Horo/XR/XRSpatialHitTest.h"
+
 #include <algorithm>
 #include <cmath>
 #include <new>
@@ -7,11 +9,16 @@
 
 namespace Horo::Editor {
     /** @copydoc ImmersivePointingPressEdge::Observe */
-    bool ImmersivePointingPressEdge::Observe(const std::uint64_t captureGeneration, const bool down, const Result<bool> &route) noexcept {
+    ImmersivePointingPressEdge::Outcome ImmersivePointingPressEdge::Observe(const std::uint64_t captureGeneration, const bool down,
+                                                                            const Route route) noexcept {
         const bool pressed = captureGeneration != 0 && generation_ == captureGeneration && !down_ && down;
         generation_ = captureGeneration;
         down_ = down;
-        return pressed && route.HasValue() && !route.Value();
+        if (!pressed)
+            return Outcome::Ignored;
+        if (route == Route::Unresolved)
+            return Outcome::Unresolved;
+        return route == Route::Scene ? Outcome::Scene : Outcome::Ignored;
     }
 
     /** @copydoc ImmersivePointingPressEdge::Reset */
@@ -22,6 +29,11 @@ namespace Horo::Editor {
 
     namespace {
         using enum ImmersiveCommandStatus;
+
+        /** @brief Requires a committed tracking publication even for a speech-only XR command. */
+        bool ValidCutoff(const XR::XRInteractionCutoff &cutoff, const XR::XRSessionId session) noexcept {
+            return cutoff.session == session && cutoff.origin.IsValid() && cutoff.tracking.IsValid() && cutoff.sampledAt.IsValid();
+        }
 
         /** @brief Rejects observations across XR session, origin, binding or publication boundaries. */
         bool BelongsToHistory(const XR::XRInteractionCutoff &sample, const XR::XRInteractionCutoff &current) noexcept {
@@ -77,17 +89,64 @@ namespace Horo::Editor {
                    std::holds_alternative<XR::XRControllerInteractionPose>(observation.candidate.pose);
         }
 
+        /** @brief Requires an authored object and finite press-time geometry in world units. */
+        bool ValidPointingHit(const ImmersivePointingHits::Hit &hit) noexcept {
+            return hit.object.IsValid() && Math::IsFinite(hit.worldPosition) && std::isfinite(hit.distanceMeters) &&
+                   hit.distanceMeters >= 0.0F;
+        }
+
+        /** @brief Checks a point and its distance against a normalized, bounded press ray. */
+        bool PointMatchesRay(const Math::Ray &segment, const Math::Vec3 point, const float distance) noexcept {
+            return distance >= segment.minimumDistance - Math::DefaultEpsilon &&
+                   distance <= segment.maximumDistance + Math::DefaultEpsilon &&
+                   Math::NearlyEqual(point, segment.origin + segment.direction * distance);
+        }
+
+        /** @brief Matches copied Scene hits to the world-space segment used by the geometry query. */
+        bool MatchesPointingRay(const ImmersivePointingHits &hits, const Math::Ray &ray) noexcept {
+            const auto segment = Math::TryMakeRay(ray.origin, ray.direction, ray.minimumDistance, ray.maximumDistance);
+            if (segment.HasError() || ray.minimumDistance >= ray.maximumDistance || hits.count > hits.hits.size() || hits.hasMissedPress)
+                return false;
+            const auto &measured = segment.Value();
+            return std::ranges::all_of(std::span{hits.hits}.first(hits.count), [&measured](const auto &hit) {
+                return ValidPointingHit(hit) && PointMatchesRay(measured, hit.worldPosition, hit.distanceMeters);
+            });
+        }
+
+        /** @brief Verifies that copied room hits are reachable along the ray used for the plane query. */
+        bool MatchesSurfaceRay(const ImmersiveSurfaceHits &hits, const Math::Ray &ray) noexcept {
+            const auto segment = Math::TryMakeRay(ray.origin, ray.direction, ray.minimumDistance, ray.maximumDistance);
+            if (segment.HasError() || ray.minimumDistance >= ray.maximumDistance || hits.count > hits.hits.size() || hits.hasMissedPress)
+                return false;
+            const auto &measured = segment.Value();
+            return std::ranges::all_of(std::span{hits.hits}.first(hits.count), [&](const auto &hit) {
+                if (!hit.plane.IsValid() || hit.plane.session != hits.scope.session ||
+                    hit.classification >= XR::XRPlaneClassification::Count || !Math::IsFinite(hit.worldPosition))
+                    return false;
+                const auto distance = Math::Dot(hit.worldPosition - measured.origin, measured.direction);
+                return PointMatchesRay(measured, hit.worldPosition, distance);
+            });
+        }
+
+        /** @brief Binds a room query to its own measured press and rejects invalid or foreign plane identities. */
+        bool ValidSurfaceReceipt(const ImmersiveSpatialObservation &sample, const ImmersiveSurfaceHits &hits,
+                                 const std::uint64_t world) noexcept {
+            return hits.worldGeneration == world && hits.scope.session == sample.cutoff.session &&
+                   hits.scope.space == sample.candidate.space && hits.scope.grant.IsValid() &&
+                   hits.sampledAt.IsValid() && hits.sampledAt <= sample.cutoff.sampledAt &&
+                   MatchesSurfaceRay(hits, std::get<Math::Ray>(sample.candidate.shape));
+        }
+
         /** @brief Admits only bounded lookup receipts owned by this press and World generation. */
         bool ValidLookupReceipts(const ImmersiveSpatialObservation &sample, const std::uint64_t world) noexcept {
             if ((sample.pointing || sample.surfaces) && !IsPressedRay(sample))
                 return false;
             if (const auto &hits = sample.pointing;
-                hits && (hits->worldGeneration != world || hits->structuralRevision == 0 || hits->count > hits->hits.size()))
+                hits && (hits->worldGeneration != world || hits->structuralRevision == 0 ||
+                         !MatchesPointingRay(*hits, std::get<Math::Ray>(sample.candidate.shape))))
                 return false;
             const auto &surfaces = sample.surfaces;
-            return !surfaces || (surfaces->worldGeneration == world && surfaces->scope.session == sample.cutoff.session &&
-                                 surfaces->scope.space == sample.candidate.space && surfaces->scope.grant.IsValid() &&
-                                 surfaces->count <= surfaces->hits.size());
+            return !surfaces || ValidSurfaceReceipt(sample, *surfaces, world);
         }
 
         /** @brief Requires a single unambiguous order in both the capture and XR clocks. */
@@ -187,20 +246,10 @@ namespace Horo::Editor {
             return Aligned;
         }
 
-        /** @brief Requires an authored object and finite press-time geometry in world units. */
-        bool ValidPointingHit(const ImmersivePointingHits::Hit &hit) noexcept {
-            return hit.object.IsValid() && Math::IsFinite(hit.worldPosition) && std::isfinite(hit.distanceMeters) &&
-                   hit.distanceMeters >= 0.0F;
-        }
-
-        /** @brief Adds a complete support set without picking a preferred hit. */
+        /** @brief Adds verified hits without picking a preferred hit. */
         bool AppendPointingHits(ImmersivePointingHits &output, const ImmersivePointingHits &source,
                                 const ImmersivePointingReviewKind kind) noexcept {
-            if (source.count > source.hits.size())
-                return false;
             for (const auto &hit : std::span{source.hits}.first(source.count)) {
-                if (!ValidPointingHit(hit))
-                    return false;
                 const auto previous = std::span{output.hits}.first(output.count);
                 const auto sameHit = [&](const ImmersivePointingHits::Hit &prior) {
                     return prior.object == hit.object &&
@@ -236,8 +285,6 @@ namespace Horo::Editor {
 
         /** @brief Checks the copied press-time coordinates and classification against the current plane inventory. */
         bool ValidSurfaceHit(const ImmersiveSurfaceHits::Hit &hit, std::span<const XR::XRPlaneObservation> current) noexcept {
-            if (!Math::IsFinite(hit.worldPosition) || hit.classification >= XR::XRPlaneClassification::Count)
-                return false;
             const auto plane = std::ranges::find(current, hit.plane, &XR::XRPlaneObservation::id);
             return plane != current.end() && plane->classification == hit.classification && ContainsCapturedPoint(*plane, hit.worldPosition);
         }
@@ -245,8 +292,6 @@ namespace Horo::Editor {
         /** @brief Copies distinct current surface candidates or rejects the entire incomplete review. */
         bool AppendSurfaceHits(ImmersiveSurfaceHits &output, const ImmersiveSurfaceHits &source,
                                const std::span<const XR::XRPlaneObservation> current) noexcept {
-            if (source.count > source.hits.size())
-                return false;
             for (const auto &hit : std::span{source.hits}.first(source.count)) {
                 if (!ValidSurfaceHit(hit, current))
                     return false;
@@ -261,13 +306,25 @@ namespace Horo::Editor {
             }
             return true;
         }
+
+        /** @brief Checks the original ray against current geometry before showing a historical miss. */
+        bool IsCurrentSurfaceMiss(const XR::XRPlaneSnapshot &current, const Math::Ray &ray) noexcept {
+            try {
+                const auto hits = XR::QueryXRPlaneHits(current, {current.Scope(), ray, current.ReadAt(), current.MaximumAge(), 1});
+                return hits.HasValue() && hits.Value().IsRetained() && hits.Value().Hits().empty();
+            } catch (const std::bad_alloc &) {
+                return false;
+            }
+        }
     }  // namespace
 
     /** @copydoc CollectImmersiveSurfaceHits */
     std::optional<ImmersiveSurfaceHits> CollectImmersiveSurfaceHits(const std::span<const ImmersiveSpatialObservation> aligned,
                                                                     const std::uint64_t worldGeneration,
                                                                     const XR::XRPlaneSnapshot &current) noexcept {
-        ImmersiveSurfaceHits result{.scope = current.Scope(), .worldGeneration = worldGeneration};
+        if (!current.IsRetained())
+            return std::nullopt;
+        ImmersiveSurfaceHits result{.scope = current.Scope(), .sampledAt = current.SampledAt(), .worldGeneration = worldGeneration};
         bool queried{};
         for (const auto &observation : aligned) {
             if (!IsPressedRay(observation)) {
@@ -276,14 +333,17 @@ namespace Horo::Editor {
                 continue;
             }
             const auto &surfaces = observation.surfaces;
-            if (!surfaces || observation.candidate.space != result.scope.space ||
-                surfaces->scope != result.scope ||
-                surfaces->worldGeneration != worldGeneration || !AppendSurfaceHits(result, *surfaces, current.Planes()))
+            if (!surfaces || surfaces->scope != result.scope || !ValidSurfaceReceipt(observation, *surfaces, worldGeneration) ||
+                !current.RetainsObservation(surfaces->sampledAt) || !AppendSurfaceHits(result, *surfaces, current.Planes()))
+                return std::nullopt;
+            const bool historicalMiss = surfaces->count == 0 && surfaces->sampledAt != current.SampledAt();
+            if (historicalMiss && !IsCurrentSurfaceMiss(current, std::get<Math::Ray>(observation.candidate.shape)))
                 return std::nullopt;
             result.hasMissedPress |= surfaces->count == 0;
+            result.sampledAt = std::min(result.sampledAt, surfaces->sampledAt);
             queried = true;
         }
-        return queried ? std::optional{result} : std::nullopt;
+        return queried && current.RetainsObservation(result.sampledAt) ? std::optional{result} : std::nullopt;
     }
 
     /** @copydoc CollectImmersivePointingHits */
@@ -298,7 +358,8 @@ namespace Horo::Editor {
                 continue;
             }
             const auto &hits = observation.pointing;
-            if (!hits || !MatchesPointingScope(result, *hits))
+            if (!hits || !MatchesPointingScope(result, *hits) ||
+                !MatchesPointingRay(*hits, std::get<Math::Ray>(observation.candidate.shape)))
                 return std::nullopt;
             if (!AppendPointingHits(result, *hits, kind))
                 return std::nullopt;
@@ -316,7 +377,7 @@ namespace Horo::Editor {
 
     /** @copydoc ImmersiveCommandEnvelope::IsCurrent */
     bool ImmersiveCommandEnvelope::IsCurrent(const XR::XRInteractionCutoff &cutoff) const noexcept {
-        return speech_.IsCurrent() && cutoff.session == speech_.Context().Identity().xrSession &&
+        return speech_.IsCurrent() && ValidCutoff(cutoff, speech_.Context().Identity().xrSession) &&
                (count_ == 0 || (!spatialLifetime_.IsCancellationRequested() && BelongsToHistory(cutoff_, cutoff)));
     }
 
@@ -357,7 +418,7 @@ namespace Horo::Editor {
             return CapacityExceeded;
         if (history.lifetime.IsCancellationRequested())
             return InvalidSpatialEvidence;
-        if (!speech_.Context().SharesGeneration(history.context) || history.cutoff.session != history.context.Identity().xrSession)
+        if (!speech_.Context().SharesGeneration(history.context) || !ValidCutoff(history.cutoff, history.context.Identity().xrSession))
             return StaleEvidence;
         const ImmersiveSpatialObservation *previous = nullptr;
         for (std::size_t index = 0; index < history.observations.size(); ++index) {
@@ -517,16 +578,17 @@ namespace Horo::Editor {
     /** @copydoc ImmersiveSpatialCapture::AssemblePreview */
     ImmersiveCommandAssembly ImmersiveSpatialCapture::AssemblePreview(const ImmersiveSpeechEvidence &speech,
                                                                       const XR::XRInteractionCutoff &cutoff) const noexcept {
-        if (!context_ || context_->Identity().xrSession != cutoff.session)
+        if (!context_ || !ValidCutoff(cutoff, context_->Identity().xrSession))
             return {StaleEvidence, {}};
         auto preview = Assemble(speech, cutoff);
         switch (preview.status) {
+            case StaleEvidence:
             case InvalidSpatialEvidence:
             case AmbiguousTiming:
             case CapacityExceeded:
-                preview = ImmersiveCommandEnvelope::Assemble(*context_, speech);
-                if (preview.envelope)
-                    preview.status = SpeechOnlySpatialRejected;
+                // Revalidate the speech lease and planning generation independently of the rejected spatial history.
+                if (auto speechOnly = ImmersiveCommandEnvelope::Assemble(*context_, speech); speechOnly.envelope)
+                    return {SpeechOnlySpatialRejected, std::move(speechOnly.envelope)};
                 break;
             default:
                 break;

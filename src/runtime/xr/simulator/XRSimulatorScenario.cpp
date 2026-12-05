@@ -8,6 +8,7 @@
 #include <cmath>
 #include <limits>
 #include <memory>
+#include <new>
 
 namespace Horo::XR {
     namespace XRSimulatorErrors {
@@ -85,6 +86,7 @@ namespace Horo::XR {
         }
 
         Result<void> ValidateSources(const XRSimulatorStep &step) {
+            using enum XRTrackedDeviceState;
             for (std::size_t index = 0; index < step.sourceCount; ++index) {
                 const auto &source = step.sources[index];
                 if (!SourceKind(source) || !SourceState(source) || !ValidPose(source.pose))
@@ -94,7 +96,8 @@ namespace Horo::XR {
                 const auto &prior = step.sources[index - 1];
                 if (!(std::pair{prior.role, prior.kind} < std::pair{source.role, source.kind}))
                     return Invalid();
-                if (prior.role == source.role && prior.state != source.state)
+                // Grip and aim validity can differ, but disconnect applies to the whole device.
+                if (prior.role == source.role && (prior.state == Disconnected) != (source.state == Disconnected))
                     return Invalid();
             }
             return Result<void>::Success();
@@ -298,7 +301,11 @@ namespace Horo::XR {
             return Result<XRSimulatorScenario>::Failure(MakeError(XRSimulatorErrors::Invalid));
         if (auto validated = ValidateScenarioSteps(descriptor); validated.HasError())
             return Result<XRSimulatorScenario>::Failure(validated.ErrorValue());
-        return Result<XRSimulatorScenario>::Success(XRSimulatorScenario{descriptor});
+        try {
+            return Result<XRSimulatorScenario>::Success(XRSimulatorScenario{descriptor});
+        } catch (const std::bad_alloc &) {
+            return Result<XRSimulatorScenario>::Failure(MakeError(XRErrors::CapacityExceeded));
+        }
     }
 
     /** @copydoc XRSimulatorScenario::Steps */

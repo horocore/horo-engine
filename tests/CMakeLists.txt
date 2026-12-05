@@ -342,11 +342,13 @@ add_test(NAME HoroRuntimeConsoleSdkContract COMMAND ${CMAKE_COMMAND}
     -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/RuntimeConsoleSdkContract.cmake")
 set_tests_properties(HoroRuntimeConsoleSdkContract PROPERTIES LABELS "runtime;console;sdk;headless;ci-windows" RUN_SERIAL TRUE TIMEOUT 120)
 
-add_executable(HoroModelProviderTests unit/editor/ModelProviderContractTests.cpp support/AllocationProbe.cpp)
+add_executable(HoroModelProviderTests
+    unit/editor/CloudModelProfileTests.cpp unit/editor/ModelProviderContractTests.cpp support/AllocationProbe.cpp
+    ../apps/HoroEditor/app/EditorCloudModelProfile.cpp)
 target_compile_features(HoroModelProviderTests PRIVATE cxx_std_20)
 target_include_directories(HoroModelProviderTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support ${CMAKE_CURRENT_SOURCE_DIR}/unit/mcp)
 target_link_libraries(HoroModelProviderTests PRIVATE HoroEngine::ModelProviderAdapters HoroMcpEditorAgentToolsInternal HoroMcpEditorLocalSceneTurnInternal
-    HoroEngine::McpController HoroEngine::Security Catch2::Catch2WithMain)
+    HoroEngine::McpController HoroEngine::Platform HoroEngine::Security Catch2::Catch2WithMain)
 add_test(NAME HoroModelProviderContractTests
     COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/python/model_provider_http_fixture.py"
             "$<TARGET_FILE:HoroModelProviderTests>" "$<TARGET_FILE_DIR:HoroModelProviderTests>")
@@ -845,7 +847,7 @@ add_executable(HoroAudioOfflineTests
     ${PROJECT_SOURCE_DIR}/apps/HoroEditor/app/EditorMicrophoneRecording.cpp)
 target_include_directories(HoroAudioOfflineTests PRIVATE ${PROJECT_SOURCE_DIR}/tests/support)
 target_compile_features(HoroAudioOfflineTests PRIVATE cxx_std_20)
-target_link_libraries(HoroAudioOfflineTests PRIVATE HoroApplicationAudioExport HoroEngine::Platform)
+target_link_libraries(HoroAudioOfflineTests PRIVATE HoroApplicationAudioExport HoroEngine::AssetSourcePublication HoroEngine::Platform)
 horo_register_catch_test(HoroAudioOfflineTests LABELS "unit;audio;headless")
 
 add_executable(HoroCharacterSurfacePublicHeaderConsumer support/CharacterSurfacePublicHeaderConsumer.cpp)
@@ -1859,6 +1861,11 @@ target_link_libraries(HoroXRSimulatorWorkflowTests PRIVATE
 horo_register_catch_test(HoroXRSimulatorWorkflowTests
     LABELS "unit;xr;headless;simulator;workflow"
     TEST_SPEC "~[.materialize]")
+add_test(NAME HoroXRSimulatorSampleContract
+    COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/integration/xr_simulator_sample_contract.py"
+        "$<TARGET_FILE:HoroXRSimulatorSample>" "${PROJECT_SOURCE_DIR}/examples/xr-simulator")
+set_tests_properties(HoroXRSimulatorSampleContract PROPERTIES
+    LABELS "xr;headless;simulator;workflow" TIMEOUT 90)
 
 target_sources(HoroXRInputBindingsPublicHeaderConsumer PRIVATE public_headers/XRInputBindingsConsumer.cpp)
 target_sources(HoroXRCharacterLocomotionPublicHeaderConsumer PRIVATE public_headers/XRCharacterLocomotionConsumer.cpp)
@@ -1908,6 +1915,9 @@ if(HORO_BUILD_XR_OPENXR)
     target_link_libraries(HoroOpenXRProductHostTests PRIVATE HoroOpenXRProductHost HoroHostSignatureDocuments
         nlohmann_json::nlohmann_json MbedTLS::mbedcrypto)
     target_include_directories(HoroOpenXRProductHostTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    if(WIN32)
+        target_link_libraries(HoroOpenXRProductHostTests PRIVATE miniz HoroOpenXRApplicationBindings)
+    endif()
     if(TARGET HoroEditorOpenXRBootstrap)
         target_sources(HoroOpenXRProductHostTests PRIVATE unit/runtime/xr/EditorOpenXRBootstrapTests.cpp)
         target_link_libraries(HoroOpenXRProductHostTests PRIVATE HoroEditorOpenXRBootstrap)
@@ -3605,6 +3615,9 @@ if (HORO_BUILD_EDITOR_GUI)
 
     add_executable(HoroEditorWorkspaceControllerTests
             support/AllocationProbe.cpp
+            unit/editor/SourceReviewWorkspaceValidationTests.cpp
+            ../apps/HoroEditor/app/EditorLocalAgentPatch.cpp
+            ../apps/HoroEditor/app/EditorLocalAgentPatchCheckpoint.cpp
             unit/editor/EditorWorkspaceControllerTests.cpp
             unit/editor/EditorWorkspaceControllerHeaderBoundary.cpp
             unit/editor/EnvironmentQueryPreviewNavigationHeaderBoundary.cpp
@@ -3665,7 +3678,7 @@ if (HORO_BUILD_EDITOR_GUI)
     )
     target_link_libraries(HoroEditorWorkspaceControllerTests PRIVATE HoroEngine::Gui HoroEngine::EditorUiTable nlohmann_json::nlohmann_json
         HoroEditorAudioPreviewInternal HoroEngine::AudioNull HoroEngine::EditorRenderExtraction
-        HoroEngine::PlatformProjectReadFiles HoroEditorPCGPreviewSandboxInternal)
+        HoroEngine::GameplayBuild HoroEngine::PlatformProjectReadFiles HoroEditorPCGPreviewSandboxInternal)
     target_link_libraries(HoroEditorWorkspaceControllerTests PRIVATE
         HoroEditorPlaySaveHostInternal HoroEditorSourceDocumentViewInternal HoroEditorWorkspaceDockRoutingInternal
         HoroEngine::Application HoroEngine::Platform)
@@ -3785,9 +3798,11 @@ if (HORO_BUILD_EDITOR_GUI)
             HoroEngine::AISceneIntegration
             HoroEngine::DecisionCookHost
     )
+    # Exercise the real panel and workspace command values without composing a workspace screen.
     add_executable(HoroEditorLocalAgentPanelRenderTests
         unit/editor/EditorLocalAgentPanelRenderTests.cpp
-        unit/editor/SourceReviewWorkspaceValidationTests.cpp
+        ../src/editor/screens/workspace/commands/WorkspaceAiAuthoringCommand.cpp
+        ../src/editor/screens/workspace/source/EditorSourceReviewCommands.cpp
         support/AllocationProbe.cpp
         ../apps/HoroEditor/app/EditorLocalAgentPanel.cpp
         ../apps/HoroEditor/app/EditorCloudModelProfile.cpp
@@ -3796,11 +3811,25 @@ if (HORO_BUILD_EDITOR_GUI)
     target_include_directories(HoroEditorLocalAgentPanelRenderTests PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}" "${PROJECT_SOURCE_DIR}/src" "${PROJECT_SOURCE_DIR}/src/editor/screens/workspace")
     target_link_libraries(HoroEditorLocalAgentPanelRenderTests PRIVATE
-        HoroEngine::Gui HoroEngine::Platform HoroThirdParty::ImGui HoroEngine::AISceneIntegration HoroEngine::DecisionCookHost
-        HoroEngine::EditorRenderExtraction
+        HoroEditorPresentationContracts HoroEngine::EditorDesignSystem HoroEngine::EditorSettings
+        HoroEngine::EditorWorkspaceLayout HoroEngine::EditorWorkspacePanelRegistry HoroEngine::EditorMenuModel
+        HoroEngine::Platform HoroThirdParty::ImGui HoroEngine::AISceneModel
+        HoroEditorAudioPreview HoroEditorWorldDocumentTypes HoroGameplayTypeIdentity HoroSceneCameraContract
+        HoroSceneComponentValues HoroSceneAuthoring HoroPrefab HoroEditorPCGDocument HoroEngine::ProjectMutationGuard
+        HoroEngine::EditorPhysicsEditPreparation HoroEngine::AI HoroEditorBlackboardSnapshotTypes
+        HoroEditorSourceReviewInternal HoroEditorSourceWidgetInternal
+        HoroEditorLanguageToolsInternal HoroEditorScriptAuthoringInternal
         HoroMcpEditorAgentToolsInternal HoroMcpEditorLocalSceneTurnInternal
+        HoroMcpEditorImmersiveInternal HoroMcpEditorCommandsInternal
         HoroMcpEditorContextReviewInternal HoroEditorLocalAgentHistoryViewInternal
-        HoroEngine::ModelProviderAdapters HoroEngine::Assets)
+        HoroEngine::ModelProviderAdapters HoroEngine::AssetSourcePublication
+        HoroEngine::GameplayBuild HoroEngine::ProjectCodeQuery)
+    horo_collect_linked_targets(_horo_local_agent_panel_dependencies HoroEditorLocalAgentPanelRenderTests)
+    foreach(dependency IN ITEMS HoroGui HoroEditorServices HoroRuntime HoroRenderOpenGL HoroRenderVulkan HoroRenderMetal HoroRenderD3D12)
+        if(dependency IN_LIST _horo_local_agent_panel_dependencies)
+            message(FATAL_ERROR "The local agent panel test must remain independent of ${dependency}")
+        endif()
+    endforeach()
     horo_register_catch_test(HoroEditorLocalAgentPanelRenderTests LABELS "unit;editor;agent;gui;headless")
     add_test(NAME HoroEditorLocalAgentDockHttpTests
         COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/python/model_provider_http_fixture.py"
@@ -4328,6 +4357,7 @@ target_compile_definitions(HoroGameplayBuildServiceTests PRIVATE
 target_link_libraries(HoroGameplayBuildServiceTests
         PRIVATE
         HoroEngine::GameplayBuild
+        HoroEditorSourceReviewInternal
         HoroEngine::PackageSecurity
         HoroEngine::GameplayModuleHost
         HoroEngine::Platform
@@ -4442,7 +4472,7 @@ add_dependencies(HoroSceneDocumentTests HoroSceneDocumentCoreTests)
 target_compile_features(HoroSceneDocumentTests PRIVATE cxx_std_20)
 target_link_libraries(HoroSceneDocumentTests PRIVATE
     HoroEngine::EditorRenderExtraction HoroEngine::EditorSceneRuntimeConversion HoroEngine::EditorScenePersistence
-    HoroEditorSceneGameplayInspectionInternal HoroEditorXrSceneInternal
+    HoroEditorSceneGameplayInspectionInternal HoroEditorXrSceneInternal HoroRenderMaterialData
     HoroEngine::EditorNavigationSettingsWorkflow HoroEngine::SceneCook
     HoroEngine::SceneSource HoroEngine::ScenePrimitiveCatalog HoroEngine::ProjectMutationGuard HoroEngine::Platform
     HoroPrefabDocumentSessionInternal HoroPrefabHierarchyInternal)
@@ -4528,7 +4558,7 @@ endforeach ()
 
 if(TARGET HoroEditorWorkspaceTestContracts)
     foreach(target IN ITEMS HoroCameraCutEditorIntegrationTests HoroEditorIntegratedPanelRenderTests
-            HoroEditorLocalAgentPanelRenderTests HoroEditorPresentationTests HoroEditorUiAutomationTests
+            HoroEditorPresentationTests HoroEditorUiAutomationTests
             HoroEditorViewportResourceTests HoroEditorWorkspaceCliIntegrationTests HoroEditorWorkspaceControllerTests
             HoroExtensionActivityViewTests HoroGlobalDockPanelRenderTests HoroInspectorPanelRenderTests
             HoroInspectorWorkspaceInteractionTests HoroSourceEditorWorkspaceTests HoroTerrainWorkspaceTests HoroViewportPanelRenderTests)
@@ -4536,7 +4566,6 @@ if(TARGET HoroEditorWorkspaceTestContracts)
             target_link_libraries(${target} PRIVATE HoroEditorWorkspaceTestContracts)
         endif()
     endforeach()
-    target_link_libraries(HoroEditorLocalAgentPanelRenderTests PRIVATE HoroEngine::GameplayBuild HoroEngine::ProjectCodeQuery)
     target_link_libraries(HoroEditorWorkspaceControllerTests PRIVATE HoroEngine::EditorNativeAssetRegistrySource
         HoroEngine::EditorUiCanvasDocument HoroEngine::EditorWorkspaceReadSources HoroEngine::PrefabPersistence
         HoroEngine::SceneCook HoroEngine::PlatformImmutableFileStorage)
@@ -6405,6 +6434,10 @@ include(cmake/HoroRenderD3D12Tests.cmake)
 
 if (HORO_BUILD_RENDER_VULKAN)
     include(cmake/HoroRenderVulkanTests.cmake)
+    if(TARGET HoroXROpenXRVulkanEnable2)
+        target_sources(HoroRenderVulkanTests PRIVATE unit/runtime/xr/OpenXRVulkanEnable2BindingTests.cpp)
+        target_link_libraries(HoroRenderVulkanTests PRIVATE HoroXROpenXRVulkanEnable2)
+    endif()
     if (HORO_BUILD_XR_OPENXR)
         target_sources(HoroRenderVulkanTests PRIVATE unit/runtime/xr/OpenXRVulkanIntegrationTests.cpp
             unit/runtime/xr/OpenXRSelectedVulkanBindingTests.cpp)
@@ -6425,9 +6458,11 @@ if (HORO_BUILD_RENDER_VULKAN)
         set_target_properties(HoroScriptedOpenXRLoader PROPERTIES PREFIX "" OUTPUT_NAME "horo-scripted-openxr-loader")
         target_sources(HoroRenderVulkanTests PRIVATE unit/runtime/xr/OpenXRApplicationLifecycleTests.cpp)
         target_include_directories(HoroRenderVulkanTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${PROJECT_SOURCE_DIR}/src/physics")
-        target_link_libraries(HoroRenderVulkanTests PRIVATE HoroOpenXRApplicationHost HoroEngine::XRAnchorSaveIntegration HoroEngine::RenderNull HoroEngine::WorldRenderOrigin
+        target_link_libraries(HoroRenderVulkanTests PRIVATE HoroOpenXRApplicationHost HoroEngine::EditorSceneDocument
+            HoroEngine::EditorSceneRuntimeConversion HoroEngine::PrimitiveMesh HoroEngine::RuntimeUiCore HoroEngine::XRAnchorSaveIntegration
+            HoroEngine::RenderNull HoroEngine::WorldRenderOrigin
             HoroHostSignatureDocuments HoroEditorVulkanShaderInternal HoroUiPaintShaderPackage nlohmann_json::nlohmann_json MbedTLS::mbedcrypto miniz)
-        target_link_libraries(HoroRenderVulkanTests PRIVATE HoroThirdParty::ImGuiVulkan ${HORO_SDL3_TARGET})
+        target_link_libraries(HoroRenderVulkanTests PRIVATE HoroSdlVulkanPresentationInternal HoroThirdParty::ImGuiVulkan ${HORO_SDL3_TARGET})
         target_compile_definitions(HoroRenderVulkanTests PRIVATE HORO_TEST_OPENXR_LOADER="$<TARGET_FILE:HoroScriptedOpenXRLoader>")
         set_target_properties(HoroRenderVulkanTests PROPERTIES ENABLE_EXPORTS ON)
         add_dependencies(HoroRenderVulkanTests HoroScriptedOpenXRLoader)

@@ -24,6 +24,10 @@ finally:
 REVISION = "a" * 40
 COMPONENT = "1" * 64
 ANDROID_BUILD = "c" * 64
+STREAMING_CLIENT = {
+    "application": "Synthetic XR Client", "version": "2.7.1",
+    "operatingSystem": "Headset OS", "operatingSystemVersion": "4.3.2",
+}
 
 
 def store(root, content):
@@ -70,17 +74,20 @@ def make_claim(root, mode, category="Reference"):
                     connectionMode=mode, admittedExtensions=["XR_EXT_fixture"])
     if mode != "Standalone":
         identity.update(hostPlatform="Linux", renderer="Vulkan", runtimeVersion="1.2.3")
+    if mode == "WirelessStreaming":
+        identity["streamingClient"] = STREAMING_CLIENT.copy()
     observation = store(root, f"{mode} observation".encode())
     plan = "xr-smoke-v1"
     record = {
         "schemaVersion": 1, "category": category, "evidenceLevel": "PhysicalDeviceQualification",
-        "status": "Passed", "tuple": identity,
+        "status": "PassedWithLimitations", "tuple": identity,
         "provenance": {"testPlan": plan, "runId": mode, "sourceRevision": REVISION},
         "checks": {name: {"status": "Passed", "evidenceSha256": observation, "issue": None}
                    for name in ALL_CHECKS},
         "display": {"evidenceSha256": observation, "refreshMilliHertz": [90000],
                     "viewExtents": [{"width": 1024, "height": 800}, {"width": 1032, "height": 808}]},
     }
+    record["checks"]["optionalMR"].update(status="NotRun", evidenceSha256=None, issue="outside-test-plan")
     store_display_capture(root, record)
     store_timing_capture(root, record)
     store_physical_check_captures(root, record)
@@ -109,6 +116,7 @@ def release(tmp_path):
                     for name in REVIEWS},
         "tuples": [make_claim(evidence, "Standalone"), make_claim(evidence, "Tethered")],
     }
+    capture_android_smoke(matrix["tuples"][0], evidence)
     return matrix, evidence
 
 
@@ -131,6 +139,25 @@ def test_reference_pair_and_optional_planning_owner(release):
     assert result.returncode == 0, result.stderr
     assert "WirelessStreaming (xr-platform): Future planning" in result.stdout
     assert "XR 1.0 matrix evidence passed" in result.stdout
+
+
+@pytest.mark.parametrize(("host", "renderer"), [("visionOS", "Metal"), ("Linux", "Vulkan"), ("Android", "OpenGL")])
+def test_standalone_release_requires_the_packaged_android_vulkan_route(release, host, renderer):
+    matrix, evidence = release
+    candidate = make_claim(evidence, "Standalone")
+    candidate["id"] = "unqualified-standalone"
+    update_claim_identity(candidate, evidence, hostPlatform=host, renderer=renderer)
+    matrix["tuples"].append(candidate)
+
+    result = run_matrix(release)
+    assert result.returncode == 1
+    assert "unqualified-standalone (xr-platform): XR 1.0 standalone claims require the packaged Android Vulkan route" in result.stderr
+    assert "XR 1.0 matrix evidence passed" not in result.stdout
+
+    candidate.update(category="Future", releaseClaim=False, recordSha256=None)
+    planned = run_matrix(release)
+    assert planned.returncode == 0, planned.stderr
+    assert "unqualified-standalone (xr-platform): Future planning" in planned.stdout
 
 
 @pytest.mark.parametrize(("source_check", "target_check"), [
@@ -278,6 +305,42 @@ def test_unlisted_foreign_capture_cannot_supply_physical_observations(release, c
             else "Physical observation capture is from a different product tuple or smoke run") in result.stderr
 
 
+@pytest.mark.parametrize(("status", "foreign", "error"), [
+    ("Passed", False, None),
+    ("Passed", True, "haptics capture is from a different product tuple"),
+    ("PassedWithLimitations", True, "haptics capture is from a different product tuple"),
+    ("NotRun", False, None),
+])
+def test_reported_haptics_are_bound_to_the_smoke_run_even_without_a_claim(release, status, foreign, error):
+    matrix, evidence = release
+    row, other = matrix["tuples"]
+    row["requiredOptionalChecks"] = []
+    record = json.loads((evidence / row["recordSha256"]).read_bytes())
+    haptics = record["checks"]["haptics"]
+    haptics["status"] = status
+    if status != "Passed":
+        record["status"] = "PassedWithLimitations"
+        haptics["issue"] = "limited-haptics"
+    if status == "NotRun":
+        haptics["evidenceSha256"] = None
+    if foreign:
+        unrelated = json.loads((evidence / other["recordSha256"]).read_bytes())
+        haptics["evidenceSha256"] = unrelated["checks"]["haptics"]["evidenceSha256"]
+    row["recordSha256"] = store(evidence, json.dumps(record).encode())
+    declaration = evidence / store(evidence, json.dumps(row["declaration"]).encode())
+
+    release_result = run_matrix(release)
+    device_result = subprocess.run(
+        [sys.executable, str(SCRIPTS / "qualify_xr_device.py"), str(evidence / row["recordSha256"]),
+         "--expect", str(declaration), "--physical-check-evidence-dir", str(evidence)],
+        capture_output=True, text=True, check=False,
+    )
+    for result in (release_result, device_result):
+        assert result.returncode == int(error is not None), result.stderr
+        if error is not None:
+            assert error in result.stderr
+
+
 @pytest.mark.parametrize("view_count", [1, 4])
 def test_xr_1_0_claim_requires_physical_stereo_capture(release, view_count):
     matrix, evidence = release
@@ -403,7 +466,7 @@ def test_a_failed_unclaimed_capability_cannot_be_reported_as_limited(release):
     row = matrix["tuples"][0]
     record = json.loads((evidence / row["recordSha256"]).read_bytes())
     record["status"] = "PassedWithLimitations"
-    record["checks"]["optionalMR"].update(status="Failed", issue="XR-123")
+    record["checks"]["optionalMR"].update(status="Failed", evidenceSha256=store(evidence, b"MR failure"), issue="XR-123")
     row["recordSha256"] = store(evidence, json.dumps(record).encode())
     result = run_matrix(release)
     assert result.returncode == 1
@@ -415,6 +478,8 @@ def mr_claim(release):
     matrix, evidence = release
     row = matrix["tuples"][0]
     record = json.loads((evidence / row["recordSha256"]).read_bytes())
+    record["status"] = "Passed"
+    record["checks"]["optionalMR"].update(status="Passed", evidenceSha256=store(evidence, b"Legacy MR note"), issue=None)
     row["requiredOptionalChecks"].append("optionalMR")
     row["declaration"]["mixedRealityCapabilities"] = ["passthrough", "spatialAnchorPersistence"]
     extensions = ["XR_FB_passthrough", "XR_MSFT_spatial_anchor", "XR_MSFT_spatial_anchor_persistence"]
@@ -510,6 +575,44 @@ def test_unrun_mixed_reality_blocks_an_explicit_claim(release, mr_claim):
     result = run_matrix(release)
     assert result.returncode == 1
     assert "Standalone (xr-platform): Required physical check optionalMR did not pass" in result.stderr
+
+
+@pytest.mark.parametrize(("variation", "error"), [
+    ("passed", None),
+    ("limited", None),
+    ("undeclared", "Reported mixed reality requires declared capabilities"),
+    ("different-run", "Mixed reality capture is from a different smoke run"),
+    ("bare", "Invalid mixed reality capture JSON"),
+    ("private", "Unexpected fields in passthrough evidence"),
+])
+def test_reported_mixed_reality_requires_typed_evidence_even_outside_the_release_claim(release, mr_claim, variation, error):
+    _, evidence = release
+    row, record, capture = mr_claim
+    row["requiredOptionalChecks"].remove("optionalMR")
+    if variation == "limited":
+        record["status"] = "PassedWithLimitations"
+        record["checks"]["optionalMR"].update(status="PassedWithLimitations", issue="passthrough-quality")
+    elif variation == "undeclared":
+        del row["declaration"]["mixedRealityCapabilities"]
+    elif variation == "different-run":
+        capture["provenance"]["runId"] = "unrelated-run"
+    elif variation == "private":
+        capture["capabilities"]["passthrough"]["cameraPayload"] = "private-camera-payload"
+    content = b"Unclassified result" if variation == "bare" else json.dumps(capture).encode()
+    digest = store(evidence, content)
+    record["checks"]["optionalMR"]["evidenceSha256"] = digest
+    row["recordSha256"] = store(evidence, json.dumps(record).encode())
+    declaration = evidence / store(evidence, json.dumps(row["declaration"]).encode())
+    device = subprocess.run(
+        [sys.executable, str(SCRIPTS / "qualify_xr_device.py"), str(evidence / row["recordSha256"]),
+         "--expect", str(declaration), "--mr-capture", str(evidence / digest)],
+        capture_output=True, text=True, check=False,
+    )
+    for result in (device, run_matrix(release)):
+        assert result.returncode == int(error is not None), result.stderr
+        if error is not None:
+            assert error in result.stderr
+            assert "private-camera-payload" not in result.stderr
 
 
 def test_a_nonreference_pcvr_claim_cannot_fill_the_reference_requirement(release):
@@ -626,15 +729,52 @@ def update_claim_identity(row, evidence, **changes):
     row["recordSha256"] = store(evidence, json.dumps(record).encode())
 
 
-def capture_android_smoke(row, evidence, *, runtime_version="1.2.3", build=ANDROID_BUILD):
-    update_claim_identity(row, evidence, hostPlatform="Android", runtimeVersion=runtime_version)
-    if build is not None:
-        record = json.loads((evidence / row["recordSha256"]).read_bytes())
-        record["provenance"]["androidDeviceBuildSha256"] = build
-        store_display_capture(evidence, record)
-        store_timing_capture(evidence, record)
-        store_physical_check_captures(evidence, record)
-        row["recordSha256"] = store(evidence, json.dumps(record).encode())
+def android_host_deployment(build, abi, api):
+    name = "qualification-vulkan-development"
+    _, profile = qualify_xr_android.android_profile(name)
+    return {
+        "schema": 1, "status": "complete", "stage": "diagnostics",
+        "qualification": {"host": {"requested": None, "observed": "linux-x64"},
+                          "connection": {"requested": "usb", "observed": "usb"},
+                          "runtime": {"requested": "none", "status": "not_requested"},
+                          "physicalXrQualification": "not_run"},
+        "artifact": {"profile": name, "applicationId": profile["applicationId"], "declaredRenderer": "vulkan-android",
+                     "apkSha256": "d" * 64, "expectedApkSha256": "d" * 64, "provenanceSha256": "e" * 64,
+                     "sourceRevision": REVISION, "abis": [abi]},
+        "device": {"buildSha256": build, "expectedBuildSha256": build, "abi": abi, "androidApi": api},
+        "observed": {"crashObserved": False,
+                     "lifecycle": {"lifecycleRevision": 3, "activity": 1, "state": 2, "process": 1, "window": 5,
+                                   "presentation": 8, "factsRevision": 5, "width": 1280, "height": 720, "nativeAvailable": 1,
+                                   "ready": 1, "hasWindow": 1, "hasPresentation": 1, "attempts": 2, "presentAccepted": 1},
+                     "renderer": {"stage": "present", "outcome": "accepted", "presentAccepted": 1, "attempts": 2,
+                                  "beginPending": 0, "executePending": 0, "presentPending": 0}},
+    }
+
+
+def capture_android_smoke(row, evidence, *, runtime_version="1.2.3", build=ANDROID_BUILD, abi="arm64-v8a", api=34):
+    update_claim_identity(row, evidence, hostPlatform="Android", runtimeVersion=runtime_version, renderer="Vulkan")
+    record = json.loads((evidence / row["recordSha256"]).read_bytes())
+    android_facts = {"androidDeviceBuildSha256": build, "androidAbi": abi, "androidApi": api}
+    if build is None:
+        row.pop("androidHostQualificationSha256", None)
+        for key in android_facts:
+            record["provenance"].pop(key, None)
+    else:
+        record["provenance"].update(android_facts)
+    store_display_capture(evidence, record)
+    store_timing_capture(evidence, record)
+    store_physical_check_captures(evidence, record)
+    row["recordSha256"] = store(evidence, json.dumps(record).encode())
+    if build is None:
+        return
+    identity = record["tuple"]
+    host = {"schemaVersion": 1, "evidenceLevel": "PhysicalDeviceQualification", "status": "Passed",
+            "sourceRevision": REVISION, "deviceBuildSha256": build, "abi": abi, "androidApi": api,
+            "headsetModel": identity["headsetModel"], "hostVersion": identity["hostVersion"], "renderer": identity["renderer"],
+            "deploymentSha256": store(evidence, json.dumps(android_host_deployment(build, abi, api)).encode()),
+            "checks": {check: store(evidence, f"Android host observation {check}".encode())
+                       for check in ("lifecyclePresentation", "inputPermissionStorage", "pressureRecovery", "deploymentInterruption")}}
+    row["androidHostQualificationSha256"] = store(evidence, json.dumps(host).encode())
 
 
 @pytest.mark.parametrize(("field", "value", "reason"), [
@@ -663,33 +803,44 @@ def test_display_capture_cannot_be_reused_for_a_different_connection(release):
     matrix, evidence = release
     row = matrix["tuples"][0]
     record = json.loads((evidence / row["recordSha256"]).read_bytes())
-    capture = display_capture(record)
-    capture["tuple"] = {**capture["tuple"], "connectionMode": "Tethered"}
-    store_display_capture(evidence, record, json.dumps(capture).encode())
+    tethered = json.loads((evidence / matrix["tuples"][1]["recordSha256"]).read_bytes())
+    store_display_capture(evidence, record, (evidence / tethered["display"]["evidenceSha256"]).read_bytes())
     row["recordSha256"] = store(evidence, json.dumps(record).encode())
     result = run_matrix(release)
     assert result.returncode == 1
     assert "Standalone (xr-platform): Display capture is from a different product tuple" in result.stderr
 
 
-def android_receipt(row, evidence, *, profile="qualification-openxr-quest-development", abi="arm64-v8a"):
+def android_receipt(row, evidence, *, profile="qualification-openxr-quest-development", abi="arm64-v8a",
+                    edit_provenance=None):
+    _, package_profile = qualify_xr_android.android_profile(profile)
+    host_name = f"lib{package_profile['nativeLibrary']}.so"
+    host = b"synthetic diagnostic host"
+    loader = b"synthetic loader"
+    host_digest = hashlib.sha256(host).hexdigest()
+    loader_digest = hashlib.sha256(loader).hexdigest()
+    provenance = {"schema": 1, "sourceRevision": REVISION, "profile": package_profile,
+                  "abis": {abi: [{"name": host_name, "sha256": host_digest},
+                                 {"name": "libopenxr_loader.so", "sha256": loader_digest}]}}
+    if edit_provenance is not None:
+        edit_provenance(provenance)
+    provenance_bytes = json.dumps(provenance).encode()
     package = io.BytesIO()
     with zipfile.ZipFile(package, "w") as archive:
-        archive.writestr("assets/horo-package-provenance.json", b"synthetic provenance")
-        archive.writestr(f"lib/{abi}/libhoro-package-qualification.so", b"synthetic diagnostic host")
-        archive.writestr(f"lib/{abi}/libopenxr_loader.so", b"synthetic loader")
+        archive.writestr("assets/horo-package-provenance.json", provenance_bytes)
+        archive.writestr(f"lib/{abi}/{host_name}", host)
+        archive.writestr(f"lib/{abi}/libopenxr_loader.so", loader)
     expected = {"apkSha256": store(evidence, package.getvalue()),
                 "deviceBuildSha256": ANDROID_BUILD, "profile": profile, "adbConnection": "usb"}
     row["androidPreflight"] = expected
     return {
         "schema": 1, "status": "diagnostic_complete", "stage": "diagnostics",
         "artifact": {"apkSha256": expected["apkSha256"], "sourceRevision": REVISION, "profile": profile,
-                     "applicationId": qualify_xr_android.android_profile(profile)[1]["applicationId"],
+                     "applicationId": package_profile["applicationId"],
                      "declaredRenderer": "none", "abis": [abi],
-                     "provenanceSha256": hashlib.sha256(b"synthetic provenance").hexdigest(),
+                     "provenanceSha256": hashlib.sha256(provenance_bytes).hexdigest(),
                      "openxr": {"schema": 1, "runtime": "openxr", "loaderSource": "bundled", "activityRoute": "cold-discovery"},
-                     "openxrImages": {"abi": abi, "diagnosticHostSha256": hashlib.sha256(b"synthetic diagnostic host").hexdigest(),
-                                      "loaderSha256": hashlib.sha256(b"synthetic loader").hexdigest()}},
+                     "openxrImages": {"abi": abi, "diagnosticHostSha256": host_digest, "loaderSha256": loader_digest}},
         "qualification": {"host": {"requested": "linux-x64", "observed": "linux-x64"},
                           "connection": {"requested": "usb", "observed": "usb"}, "profile": profile,
                           "runtime": {"requested": "openxr", "selection": "system-default", "status": "cold_system_discovered"},
@@ -718,6 +869,89 @@ def test_android_discovery_can_accompany_physical_evidence_with_its_own_apk(rele
     result = run_matrix(release)
     assert result.returncode == 1
     assert "Standalone (xr-platform): Missing or invalid artifact digest" in result.stderr
+
+
+def make_planning_row(evidence):
+    row = make_claim(evidence, "WirelessStreaming", category="Future")
+    row.update(releaseClaim=False, recordSha256=None)
+    return row
+
+
+@pytest.mark.parametrize("source_claimed", [True, False])
+@pytest.mark.parametrize(("source", "reason"), [
+    ("buildSha256", "Physical observation refers to a product build or package receipt"),
+    ("packageReceiptSha256", "Physical observation refers to a product build or package receipt"),
+    ("apkSha256", "Physical observation refers to an XR preflight artifact"),
+])
+def test_physical_observation_cannot_reuse_other_tuple_product_or_diagnostic_bytes(
+        release, source, reason, source_claimed):
+    matrix, evidence = release
+    standalone, desktop = matrix["tuples"]
+    source_row = standalone
+    if not source_claimed:
+        source_row = make_planning_row(evidence)
+        matrix["tuples"].append(source_row)
+    if source == "apkSha256":
+        capture_android_smoke(standalone, evidence)
+        receipt = android_receipt(standalone, evidence)
+        standalone["androidPreflight"]["receiptSha256"] = store(evidence, json.dumps(receipt).encode())
+        if not source_claimed:
+            source_row["androidPreflight"] = standalone.pop("androidPreflight")
+        artifact = source_row["androidPreflight"][source]
+    else:
+        artifact = source_row["declaration"]["tuple"][source]
+    record = json.loads((evidence / desktop["recordSha256"]).read_bytes())
+    observation = json.loads((evidence / record["checks"]["input"]["evidenceSha256"]).read_bytes())
+    observation["artifactSha256"] = artifact
+    record["checks"]["input"]["evidenceSha256"] = store(evidence, json.dumps(observation).encode())
+    desktop["recordSha256"] = store(evidence, json.dumps(record).encode())
+    matrix["tuples"].reverse()
+
+    result = run_matrix(release)
+    assert result.returncode == 1
+    assert f"Tethered (xr-platform): {reason}" in result.stderr
+
+
+@pytest.mark.parametrize("source", ["summary", "setup", "displayEnumeration", "renderTiming"])
+@pytest.mark.parametrize("identity_field", ["buildSha256", "packageReceiptSha256"])
+def test_physical_receipts_cannot_double_as_another_tuples_product(release, source, identity_field):
+    matrix, evidence = release
+    desktop = matrix["tuples"][1]
+    record = json.loads((evidence / desktop["recordSha256"]).read_bytes())
+    digest = desktop["recordSha256"] if source == "summary" else record["checks"][source]["evidenceSha256"]
+    planning = make_planning_row(evidence)
+    planning["declaration"]["tuple"][identity_field] = digest
+    matrix["tuples"].append(planning)
+
+    result = run_matrix(release)
+    assert result.returncode == 1
+    assert "Tethered (xr-platform): Physical observation refers to a product build or package receipt" in result.stderr
+    assert "Standalone (xr-platform): Passed" in result.stdout
+
+
+@pytest.mark.parametrize("source_claimed", [True, False])
+@pytest.mark.parametrize("source", ["apkSha256", "receiptSha256"])
+@pytest.mark.parametrize("target", ["buildSha256", "packageReceiptSha256"])
+def test_product_identity_cannot_reuse_another_tuples_android_preflight(release, source, target, source_claimed):
+    matrix, evidence = release
+    standalone, desktop = matrix["tuples"]
+    capture_android_smoke(standalone, evidence)
+    receipt = android_receipt(standalone, evidence)
+    preflight = standalone["androidPreflight"]
+    preflight["receiptSha256"] = store(evidence, json.dumps(receipt).encode())
+    if not source_claimed:
+        planning = make_planning_row(evidence)
+        planning["androidPreflight"] = standalone.pop("androidPreflight")
+        matrix["tuples"].append(planning)
+
+    update_claim_identity(desktop, evidence, **{target: preflight[source]})
+    desktop["desktopPreflightSha256"] = store(evidence, desktop_receipt(desktop))
+    matrix["tuples"].reverse()
+
+    result = run_matrix(release)
+    assert result.returncode == 1
+    assert "Tethered (xr-platform): Android preflight artifacts cannot identify the qualified product" in result.stderr
+    assert "Standalone (xr-platform): Passed" in result.stdout
 
 
 @pytest.mark.parametrize(("change", "reason"), [
@@ -793,13 +1027,239 @@ def test_android_preflight_requires_the_system_build_observed_in_physical_smoke(
     assert f"Standalone (xr-platform): {reason}" in result.stderr
 
 
-def test_android_smoke_without_preflight_can_use_the_original_provenance(release):
+@pytest.mark.parametrize("build", [None, ANDROID_BUILD])
+def test_android_release_requires_a_matching_physical_host_qualification(release, build):
     matrix, evidence = release
-    capture_android_smoke(matrix["tuples"][0], evidence, build=None)
+    row = matrix["tuples"][0]
+    capture_android_smoke(row, evidence, build=build)
+    row.pop("androidHostQualificationSha256", None)
 
     result = run_matrix(release)
-    assert result.returncode == 0, result.stderr
-    assert "Standalone (xr-platform): Passed" in result.stdout
+    assert result.returncode == 1
+    assert "Missing Android host qualification for standalone claim" in result.stderr
+
+
+@pytest.mark.parametrize(("field", "value", "error"), [
+    ("sourceRevision", "b" * 40, "different sourceRevision"),
+    ("deviceBuildSha256", "b" * 64, "different deviceBuildSha256"),
+    ("headsetModel", "another headset", "different headsetModel"),
+    ("hostVersion", "another OS version", "different hostVersion"),
+    ("renderer", "OpenGL", "different renderer"),
+    ("abi", "x86_64", "different abi"),
+    ("androidApi", 33, "different androidApi"),
+    ("evidenceLevel", "SimulatorReplay", "requires a passing physical run"),
+    ("status", "Failed", "requires a passing physical run"),
+    ("checks", {}, "Unexpected fields in Android host qualification checks"),
+])
+def test_standalone_android_release_rejects_invalid_host_evidence(release, field, value, error):
+    matrix, evidence = release
+    row = matrix["tuples"][0]
+    capture_android_smoke(row, evidence)
+    host = json.loads((evidence / row["androidHostQualificationSha256"]).read_bytes())
+    host[field] = value
+    row["androidHostQualificationSha256"] = store(evidence, json.dumps(host).encode())
+    result = run_matrix(release)
+    assert result.returncode == 1
+    assert error in result.stderr
+
+
+def test_standalone_android_host_qualification_requires_observation_bytes(release):
+    matrix, evidence = release
+    row = matrix["tuples"][0]
+    capture_android_smoke(row, evidence)
+    accepted = run_matrix(release)
+    assert accepted.returncode == 0, accepted.stderr
+    host = json.loads((evidence / row["androidHostQualificationSha256"]).read_bytes())
+    (evidence / host["checks"]["pressureRecovery"]).unlink()
+    rejected = run_matrix(release)
+    assert rejected.returncode == 1
+    assert "Missing regular artifact" in rejected.stderr
+
+
+def test_standalone_android_host_requires_a_deployment_receipt(release):
+    matrix, evidence = release
+    row = matrix["tuples"][0]
+    capture_android_smoke(row, evidence)
+    host = json.loads((evidence / row["androidHostQualificationSha256"]).read_bytes())
+    host.pop("deploymentSha256", None)
+    row["androidHostQualificationSha256"] = store(evidence, json.dumps(host).encode())
+    result = run_matrix(release)
+    assert result.returncode == 1
+    assert "Unexpected fields in Android host qualification" in result.stderr
+
+
+@pytest.mark.parametrize(("path", "value", "reason"), [
+    (("status",), "partial", "Expected a completed Android host deployment"),
+    (("status",), "diagnostic_complete", "Expected a completed Android host deployment"),
+    (("device", "buildSha256"), "f" * 64, "different device build, ABI or API"),
+    (("device", "abi"), "x86_64", "different device build, ABI or API"),
+    (("device", "androidApi"), 35, "different device build, ABI or API"),
+    (("artifact", "expectedApkSha256"), "f" * 64, "requires pinned APK provenance"),
+    (("artifact", "sourceRevision"), "b" * 40, "is from another source revision"),
+    (("qualification", "connection"), {"requested": "emulator", "observed": "emulator"}, "confirmed physical ADB connection"),
+    (("observed", "lifecycle", "hasPresentation"), 0, "did not observe active native presentation"),
+    (("observed", "lifecycle", "presentAccepted"), 3, "Invalid Android host deployment lifecycle observation"),
+    (("observed", "renderer", "presentAccepted"), 0, "requires a crash-free accepted frame"),
+    (("observed", "renderer", "presentation"), 8, "requires a crash-free accepted frame for the live presentation"),
+    (("observed", "crashObserved"), True, "requires a crash-free accepted frame"),
+    (("observed", "observationWindow"), {"durationSeconds": 2, "complete": True, "truncated": True, "transitions": []},
+     "deployment observation is incomplete"),
+    (("observed", "thermal"), {"revision": 1, "state": "unsupported", "raw": "private-host-data"},
+     "Unexpected fields in Android host thermal observation"),
+    (("observed", "battery"), {"revision": 1, "state": "discharging", "percent": 101},
+     "Invalid Android host battery observation"),
+    (("observed", "refresh"), {"revision": 1, "state": "unavailable", "milliHz": 90000},
+     "Invalid Android host refresh observation"),
+    (("observed", "pacing"), {"revision": 1, "state": "baseline", "intervalMs": 16},
+     "Invalid Android host pacing observation"),
+    (("observed", "observationWindow"), {"durationSeconds": True, "complete": True, "truncated": False, "transitions": []},
+     "Invalid Android host deployment observation window duration"),
+    (("observed", "observationWindow"), {"durationSeconds": 2, "complete": True, "truncated": False, "transitions": {}},
+     "Invalid Android host deployment transition inventory"),
+    (("observed", "observationWindow"), {"durationSeconds": 2, "complete": True, "truncated": False, "transitions": [
+        {"category": "thermal", "elapsedNs": 2, "revision": 1, "state": "none"},
+        {"category": "thermal", "elapsedNs": 1, "revision": 2, "state": "light"},
+    ]}, "Invalid Android host deployment transition timestamp"),
+    (("observed", "observationWindow"), {"durationSeconds": 2, "complete": True, "truncated": False, "transitions": [
+        {"category": "thermal", "elapsedNs": 1, "revision": 1, "state": "none"},
+        {"category": "thermal", "elapsedNs": 2, "revision": 1, "state": "light"},
+    ]}, "Duplicate Android host deployment transition"),
+    (("observed", "observationWindow"), {"durationSeconds": 2, "complete": True, "truncated": False, "transitions": [
+        {"category": "memory", "elapsedNs": 1, "revision": 1, "state": "low", "raw": "private-host-data"},
+    ]}, "Unexpected fields in Android host memory observation"),
+])
+def test_standalone_android_host_rejects_invalid_deployment(release, path, value, reason):
+    matrix, evidence = release
+    row = matrix["tuples"][0]
+    capture_android_smoke(row, evidence)
+    host = json.loads((evidence / row["androidHostQualificationSha256"]).read_bytes())
+    report = json.loads((evidence / host["deploymentSha256"]).read_bytes())
+    target = report
+    for name in path[:-1]:
+        target = target[name]
+    target[path[-1]] = value
+    host["deploymentSha256"] = store(evidence, json.dumps(report).encode())
+    row["androidHostQualificationSha256"] = store(evidence, json.dumps(host).encode())
+    result = run_matrix(release)
+    assert result.returncode == 1
+    assert reason in result.stderr
+    assert "private-host-data" not in result.stderr + result.stdout
+
+
+@pytest.mark.parametrize("role", ["deployment", "diagnostic-apk", "package-provenance"])
+def test_android_host_scenario_requires_a_separate_observation(release, role):
+    matrix, evidence = release
+    row = matrix["tuples"][0]
+    host = json.loads((evidence / row["androidHostQualificationSha256"]).read_bytes())
+    report = json.loads((evidence / host["deploymentSha256"]).read_bytes())
+    host["checks"]["deploymentInterruption"] = {
+        "deployment": host["deploymentSha256"],
+        "diagnostic-apk": report["artifact"]["apkSha256"],
+        "package-provenance": report["artifact"]["provenanceSha256"],
+    }[role]
+    row["androidHostQualificationSha256"] = store(evidence, json.dumps(host).encode())
+    result = run_matrix(release)
+    assert result.returncode == 1
+    assert "Android host scenario observations cannot reuse the host receipt, deployment or diagnostic package" in result.stderr
+
+
+@pytest.mark.parametrize(("generation", "accepted", "passes"), [(8, 1, True), (7, 1, False), (8, 0, False), (8, 2, False)])
+def test_standalone_android_requires_accepted_frame_on_current_presentation(release, generation, accepted, passes):
+    matrix, evidence = release
+    row = matrix["tuples"][0]
+    host = json.loads((evidence / row["androidHostQualificationSha256"]).read_bytes())
+    report = json.loads((evidence / host["deploymentSha256"]).read_bytes())
+    report["observed"]["renderer"].update(presentation=generation, presentationAccepted=accepted)
+    host["deploymentSha256"] = store(evidence, json.dumps(report).encode())
+    row["androidHostQualificationSha256"] = store(evidence, json.dumps(host).encode())
+    result = run_matrix(release)
+    assert result.returncode == (0 if passes else 1), result.stderr
+    if not passes:
+        assert "requires a crash-free accepted frame for the live presentation" in result.stderr
+
+
+def test_standalone_android_host_deployment_requires_exact_receipt_bytes(release):
+    matrix, evidence = release
+    row = matrix["tuples"][0]
+    capture_android_smoke(row, evidence)
+    host = json.loads((evidence / row["androidHostQualificationSha256"]).read_bytes())
+    path = evidence / host["deploymentSha256"]
+    path.write_bytes(path.read_bytes() + b"\n")
+    result = run_matrix(release)
+    assert result.returncode == 1
+    assert "Android host deployment digest does not match" in result.stderr
+
+
+@pytest.mark.parametrize("artifact", ["deployment", "scenario", "apk", "provenance"])
+@pytest.mark.parametrize("other_tuple", [False, True])
+def test_android_host_artifacts_cannot_identify_the_xr_product(release, artifact, other_tuple):
+    matrix, evidence = release
+    row = matrix["tuples"][0]
+    capture_android_smoke(row, evidence)
+    host = json.loads((evidence / row["androidHostQualificationSha256"]).read_bytes())
+    if artifact == "deployment":
+        digest = host["deploymentSha256"]
+    elif artifact == "scenario":
+        digest = host["checks"]["pressureRecovery"]
+    else:
+        report = json.loads((evidence / host["deploymentSha256"]).read_bytes())
+        digest = store(evidence, f"synthetic host {artifact}".encode())
+        if artifact == "apk":
+            report["artifact"].update(apkSha256=digest, expectedApkSha256=digest)
+        else:
+            report["artifact"]["provenanceSha256"] = digest
+        host["deploymentSha256"] = store(evidence, json.dumps(report).encode())
+        row["androidHostQualificationSha256"] = store(evidence, json.dumps(host).encode())
+    product = matrix["tuples"][1] if other_tuple else row
+    update_claim_identity(product, evidence, packageReceiptSha256=digest)
+    result = run_matrix(release)
+    assert result.returncode == 1
+    assert "Android host qualification artifacts cannot identify the qualified product" in result.stderr
+
+
+@pytest.mark.parametrize(("artifact", "reason"), [
+    ("deployment", "Physical observation refers to an XR preflight artifact"),
+    ("scenario", "Physical observation refers to Android host qualification evidence"),
+])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_android_host_evidence_cannot_supply_another_tuples_smoke_check(release, artifact, reason, reverse):
+    matrix, evidence = release
+    android, pcvr = matrix["tuples"]
+    capture_android_smoke(android, evidence)
+    host = json.loads((evidence / android["androidHostQualificationSha256"]).read_bytes())
+    digest = host["deploymentSha256"] if artifact == "deployment" else host["checks"]["pressureRecovery"]
+    record = json.loads((evidence / pcvr["recordSha256"]).read_bytes())
+    receipt = json.loads((evidence / record["checks"]["input"]["evidenceSha256"]).read_bytes())
+    receipt["artifactSha256"] = digest
+    record["checks"]["input"]["evidenceSha256"] = store(evidence, json.dumps(receipt).encode())
+    pcvr["recordSha256"] = store(evidence, json.dumps(record).encode())
+    if reverse:
+        matrix["tuples"].reverse()
+    result = run_matrix(release)
+    assert result.returncode == 1
+    assert reason in result.stderr
+
+
+def test_android_host_qualification_cannot_be_used_as_the_product_receipt(release):
+    matrix, evidence = release
+    row = matrix["tuples"][0]
+    capture_android_smoke(row, evidence)
+    update_claim_identity(row, evidence, packageReceiptSha256=row["androidHostQualificationSha256"])
+    result = run_matrix(release)
+    assert result.returncode == 1
+    assert "Android host qualification cannot identify a qualified product" in result.stderr
+
+
+def test_android_preflight_and_host_must_match_the_physical_smoke_api(release):
+    matrix, evidence = release
+    row = matrix["tuples"][0]
+    capture_android_smoke(row, evidence)
+    receipt = android_receipt(row, evidence)
+    receipt["device"]["androidApi"] -= 1
+    row["androidPreflight"]["receiptSha256"] = store(evidence, json.dumps(receipt).encode())
+    result = run_matrix(release)
+    assert result.returncode == 1
+    assert "Android preflight and physical smoke use different ABI or API levels" in result.stderr
 
 
 def test_android_discovery_accepts_the_redacted_fields_emitted_by_deployment(release):
@@ -886,7 +1346,7 @@ def test_android_matrix_rejects_wrong_or_partial_discovery(release, section, key
 def test_android_preflight_requires_a_profile_that_supports_the_observed_abi(release, profile, accepted):
     matrix, evidence = release
     row = matrix["tuples"][0]
-    capture_android_smoke(row, evidence)
+    capture_android_smoke(row, evidence, abi="x86_64", api=29)
     receipt = android_receipt(row, evidence, profile=profile, abi="x86_64")
     receipt["device"]["androidApi"] = 29
     row["androidPreflight"]["receiptSha256"] = store(evidence, json.dumps(receipt).encode())
@@ -938,6 +1398,30 @@ def test_android_apk_is_rechecked_after_member_inspection(release, monkeypatch):
     monkeypatch.setattr(qualify_xr_android, "check_android_apk_members", inspect_then_append)
     with pytest.raises(ValueError, match="Android diagnostic APK changed during verification"):
         qualify_xr_android.check_android_preflight(raw, expected, REVISION, "1.2.3", apk=apk)
+
+
+@pytest.mark.parametrize(("field", "error"), [
+    ("sourceRevision", "different source revision"),
+    ("profile", "different diagnostic profile"),
+    ("abis", "different packaged ABI inventory"),
+    ("loader", "different loader digest"),
+])
+def test_android_apk_provenance_must_match_the_receipt(release, field, error):
+    matrix, evidence = release
+    row = matrix["tuples"][0]
+    capture_android_smoke(row, evidence)
+
+    def edit(provenance):
+        if field == "loader":
+            provenance["abis"]["arm64-v8a"][1]["sha256"] = "9" * 64
+        else:
+            provenance[field] = {"sourceRevision": "9" * 40, "profile": {}, "abis": {}}[field]
+
+    receipt = android_receipt(row, evidence, edit_provenance=edit)
+    row["androidPreflight"]["receiptSha256"] = store(evidence, json.dumps(receipt).encode())
+    result = run_matrix(release)
+    assert result.returncode == 1
+    assert f"Android APK provenance uses a {error}" in result.stderr
 
 
 def test_android_discovery_is_checked_against_the_runtime_version_in_the_smoke_tuple(release):
@@ -1018,7 +1502,10 @@ def desktop_receipt(row, *, host=None):
             f"{host} system-default vulkan sha256:{target} {connection} preflight 1 2 3 1 3 0 2 2 3\n").encode()
 
 
-@pytest.mark.parametrize("source", ["android-receipt", "android-apk", "desktop-receipt"])
+@pytest.mark.parametrize("source", ["android-receipt", "android-apk", "desktop-receipt", "desktop-component",
+                                     "desktop-probe", "desktop-display-probe",
+                                     "desktop-failed-probe", "desktop-padded-probe", "desktop-prefixed-probe",
+                                     "desktop-split-probe", "desktop-final-probe"])
 def test_preflight_artifact_cannot_supply_a_physical_check(release, source):
     matrix, evidence = release
     extra_args = []
@@ -1038,6 +1525,26 @@ def test_preflight_artifact_cannot_supply_a_physical_check(release, source):
     else:
         row = matrix["tuples"][1]
         preflight = row["desktopPreflightSha256"]
+        if source == "desktop-component":
+            component = store(evidence, b"verified desktop component metadata")
+            receipt = desktop_receipt(row).replace(f"sha256:{COMPONENT}".encode(), f"sha256:{component}".encode(), 1)
+            row["desktopPreflightSha256"] = store(evidence, receipt)
+            row["desktopComponentSha256"] = component
+            extra_args = ["--desktop-preflight", str(evidence / row["desktopPreflightSha256"]),
+                          "--desktop-preflight-sha256", row["desktopPreflightSha256"],
+                          "--desktop-component-sha256", component]
+            preflight = component
+        probe = {
+            "desktop-probe": b"horo-xr-package-probe-v1 runtime-preflight\n",
+            "desktop-display-probe": b"\xef\xbb\xbf  horo-xr-package-probe-v2\tdisplay-preflight\n",
+            "desktop-failed-probe": b"horo-xr-package-probe-failure-v1\n",
+            "desktop-padded-probe": b" " * (1024 * 1024 - 4) + b"horo-xr-package-probe-v2 runtime-preflight\n",
+            "desktop-prefixed-probe": b"[runtime launch]\nhoro-xr-package-probe-v2 runtime-preflight\n",
+            "desktop-split-probe": b"[runtime launch] " + b" " * (1024 * 1024 - 21) + b"horo-xr-package-probe-v2 output\n",
+            "desktop-final-probe": b"[runtime launch] horo-xr-package-probe-failure-v1",
+        }.get(source)
+        if probe is not None:
+            preflight = store(evidence, probe)
 
     record = json.loads((evidence / row["recordSha256"]).read_bytes())
     receipt = json.loads((evidence / record["checks"]["input"]["evidenceSha256"]).read_bytes())
@@ -1060,6 +1567,8 @@ def test_preflight_artifact_cannot_supply_a_physical_check(release, source):
 def test_desktop_claim_requires_and_consumes_packaged_preflight(release, host, mode):
     matrix, evidence = release
     row = matrix["tuples"][1]
+    if mode == "WirelessStreaming":
+        row["declaration"]["tuple"]["streamingClient"] = STREAMING_CLIENT.copy()
     update_claim_identity(row, evidence, hostPlatform=host, renderer="Vulkan", runtimeVersion="1.2.3", connectionMode=mode)
     row["desktopPreflightSha256"] = None
     missing = run_matrix(release)
@@ -1069,6 +1578,50 @@ def test_desktop_claim_requires_and_consumes_packaged_preflight(release, host, m
     row["desktopPreflightSha256"] = store(evidence, desktop_receipt(row))
     passed = run_matrix(release)
     assert passed.returncode == 0, passed.stderr
+
+
+@pytest.mark.parametrize(("route", "client", "error"), [
+    ("WirelessStreaming", None, "Wireless streaming requires a client identity"),
+    ("WirelessStreaming", {}, "Unexpected fields in streaming client"),
+    ("WirelessStreaming", STREAMING_CLIENT | {"deviceSerial": "serial"}, "Unexpected fields in streaming client"),
+    ("WirelessStreaming", STREAMING_CLIENT | {"version": 2}, "Invalid identity in streaming client version"),
+    ("Tethered", STREAMING_CLIENT, "Streaming client requires a wireless streaming tuple"),
+])
+def test_streaming_client_identity_is_required_and_bounded_in_both_gates(release, route, client, error):
+    matrix, evidence = release
+    row = make_claim(evidence, route)
+    matrix["tuples"][1] = row
+    identity = row["declaration"]["tuple"]
+    if client is None:
+        del identity["streamingClient"]
+    else:
+        identity["streamingClient"] = client
+    update_claim_identity(row, evidence)
+    declaration = evidence / store(evidence, json.dumps(row["declaration"]).encode())
+    device = subprocess.run(
+        [sys.executable, str(SCRIPTS / "qualify_xr_device.py"), str(evidence / row["recordSha256"]), "--expect", str(declaration)],
+        capture_output=True, text=True, check=False,
+    )
+
+    for result in (device, run_matrix(release)):
+        assert result.returncode == 1
+        assert error in result.stderr
+        assert "deviceSerial" not in result.stderr
+
+
+def test_wireless_display_capture_cannot_be_reused_after_a_client_upgrade(release):
+    matrix, evidence = release
+    row = make_claim(evidence, "WirelessStreaming")
+    matrix["tuples"][1] = row
+    original = json.loads((evidence / row["recordSha256"]).read_bytes())
+    update_claim_identity(row, evidence, streamingClient=STREAMING_CLIENT | {"version": "2.8.0"})
+    record = json.loads((evidence / row["recordSha256"]).read_bytes())
+    store_display_capture(evidence, record, json.dumps(display_capture(original)).encode())
+    row["recordSha256"] = store(evidence, json.dumps(record).encode())
+
+    result = run_matrix(release)
+    assert result.returncode == 1
+    assert "Display capture is from a different product tuple" in result.stderr
 
 
 def test_legacy_desktop_claim_uses_the_package_receipt_when_it_is_the_preflight(release):
@@ -1084,6 +1637,91 @@ def test_legacy_desktop_claim_uses_the_package_receipt_when_it_is_the_preflight(
     update_claim_identity(row, evidence, packageReceiptSha256=receipt)
     passed = run_matrix(release)
     assert passed.returncode == 0, passed.stderr
+
+
+@pytest.mark.parametrize("field", ["buildSha256", "packageReceiptSha256"])
+@pytest.mark.parametrize("route", ["separate", "legacy", "planning"])
+def test_desktop_preflight_cannot_identify_a_standalone_product(release, field, route):
+    matrix, evidence = release
+    standalone, desktop = matrix["tuples"]
+    if route == "planning":
+        desktop = make_claim(evidence, "WirelessStreaming", category="Future")
+        desktop.update(releaseClaim=False, recordSha256=None)
+        matrix["tuples"].append(desktop)
+    diagnostic = desktop["desktopPreflightSha256"]
+    if route == "legacy":
+        del desktop["desktopPreflightSha256"]
+        del desktop["desktopComponentSha256"]
+        update_claim_identity(desktop, evidence, packageReceiptSha256=diagnostic)
+    update_claim_identity(standalone, evidence, **{field: diagnostic})
+    result = run_matrix(release)
+    assert result.returncode == 1
+    assert "Standalone (xr-platform): Desktop preflight receipt cannot identify the qualified product" in result.stderr
+
+
+@pytest.mark.parametrize("field", ["buildSha256", "packageReceiptSha256"])
+@pytest.mark.parametrize("planning", [False, True])
+def test_desktop_component_cannot_identify_a_product_across_rows(release, field, planning):
+    matrix, evidence = release
+    standalone, desktop = matrix["tuples"]
+    if planning:
+        desktop = make_claim(evidence, "WirelessStreaming", category="Future")
+        desktop.update(releaseClaim=False, recordSha256=None)
+        matrix["tuples"].append(desktop)
+    component = standalone["declaration"]["tuple"][field]
+    desktop["desktopComponentSha256"] = component
+    receipt = desktop_receipt(desktop).replace(f"sha256:{COMPONENT}".encode(), f"sha256:{component}".encode(), 1)
+    desktop["desktopPreflightSha256"] = store(evidence, receipt)
+    result = run_matrix(release)
+    assert result.returncode == 1
+    assert "Standalone (xr-platform): Desktop component identity cannot identify the qualified product" in result.stderr
+
+
+def test_desktop_component_cannot_identify_another_setup_artifact(release):
+    matrix, _ = release
+    _, desktop = matrix["tuples"]
+    desktop["desktopComponentSha256"] = desktop["desktopPreflightSha256"]
+    result = run_matrix(release)
+    assert result.returncode == 1
+    assert "Desktop component identity cannot identify an XR setup artifact" in result.stderr
+
+
+@pytest.mark.parametrize("role", ["buildSha256", "desktopPreflightSha256"])
+def test_subsystem_review_requires_its_own_report(release, role):
+    matrix, _ = release
+    _, desktop = matrix["tuples"]
+    artifact = desktop["declaration"]["tuple"][role] if role == "buildSha256" else desktop[role]
+    matrix["reviews"]["backend"]["artifactSha256"] = artifact
+    result = run_matrix(release)
+    assert result.returncode == 1
+    assert "backend (xr-backend): Subsystem review cannot use a product artifact or XR preflight evidence" in result.stderr
+
+
+@pytest.mark.parametrize("role", ["smoke", "planning-smoke", "display", "check-receipt", "observation",
+                                  "android-host-deployment", "android-host-observation"])
+def test_physical_qualification_artifact_cannot_double_as_subsystem_review(release, role):
+    matrix, evidence = release
+    android, desktop = matrix["tuples"]
+    record = json.loads((evidence / desktop["recordSha256"]).read_bytes())
+    check_receipt = record["checks"]["input"]["evidenceSha256"]
+    observation = json.loads((evidence / check_receipt).read_bytes())["artifactSha256"]
+    host = json.loads((evidence / android["androidHostQualificationSha256"]).read_bytes())
+    planning_digest = store(evidence, b"unclaimed device smoke record")
+    planning = make_planning_row(evidence)
+    planning["recordSha256"] = planning_digest
+    matrix["tuples"].append(planning)
+    matrix["reviews"]["input"]["artifactSha256"] = {
+        "smoke": desktop["recordSha256"],
+        "planning-smoke": planning_digest,
+        "display": record["display"]["evidenceSha256"],
+        "check-receipt": check_receipt,
+        "observation": observation,
+        "android-host-deployment": host["deploymentSha256"],
+        "android-host-observation": host["checks"]["pressureRecovery"],
+    }[role]
+    result = run_matrix(release)
+    assert result.returncode == 1
+    assert "input (xr-input): Subsystem review cannot use physical qualification evidence as its report" in result.stderr
 
 
 @pytest.mark.parametrize(("component", "reason"), [
@@ -1111,6 +1749,37 @@ def test_every_claim_requires_its_own_runtime_evidence(release):
     assert result.returncode == 1
     assert "Tethered (xr-platform): Passed" in result.stdout
     assert "WirelessStreaming (xr-platform): Desktop preflight uses a different host" in result.stderr
+
+
+@pytest.mark.parametrize(("headset", "profile"), [
+    ("HTC Vive", "/interaction_profiles/htc/vive_controller"),
+    ("HTC Vive Pro 2", "/interaction_profiles/htc/vive_controller"),
+])
+def test_steamvr_headsets_need_separate_preflight_receipts(release, headset, profile):
+    matrix, evidence = release
+    row = matrix["tuples"][1]
+    update_claim_identity(row, evidence, runtime="SteamVR", headsetModel="Valve Index",
+                          interactionProfile="/interaction_profiles/valve/index_controller")
+    index_receipt = store(evidence, desktop_receipt(row))
+    update_claim_identity(row, evidence, headsetModel=headset, interactionProfile=profile)
+    row["desktopPreflightSha256"] = index_receipt
+    result = run_matrix(release)
+    assert result.returncode == 1
+    assert "Desktop preflight uses a different runtime or system" in result.stderr
+
+    row["desktopPreflightSha256"] = store(evidence, desktop_receipt(row))
+    result = run_matrix(release)
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("profile", ["/user/hand/left", "/interaction_profiles/htc//vive_controller",
+                                     "/interaction_profiles/htc/" + "a" * 256])
+def test_release_rejects_invalid_native_interaction_profiles(release, profile):
+    matrix, evidence = release
+    update_claim_identity(matrix["tuples"][1], evidence, interactionProfile=profile)
+    result = run_matrix(release)
+    assert result.returncode == 1
+    assert "Invalid OpenXR interaction profile path" in result.stderr
 
 
 def test_digest_matching_desktop_receipt_cannot_cover_a_standalone_claim(release):

@@ -41,7 +41,11 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self):
-        if self.path in {"/api/tags", "/other/api/tags"}:
+        if self.path == "/inventory/api/tags":
+            names = ["", "line\nbreak", "nul\0byte", "x" * 257, "normal", "normal"]
+            names += [f"model-{index}" for index in range(80)]
+            self.send_records([json.dumps({"models": [{"name": name} for name in names]})])
+        elif self.path in {"/api/tags", "/other/api/tags"}:
             self.send_records([json.dumps({"models": [{"name": "normal"}]})])
         elif self.path == "/v1/models" and self.headers.get("Authorization") == "Bearer fixture-token":
             self.send_records([json.dumps({"data": [{"id": "normal"}]})])
@@ -74,6 +78,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if not cloud and payload["model"] in APPROVED_SCENE_MODELS | {"editor-local-tool"}:
             self.send_editor_local_tool(payload)
+            return
+        if not cloud and payload["model"] == "editor-xr-edit-plan":
+            self.send_editor_xr_edit_plan(payload)
             return
         editor_chat = {
             "editor-dock-lifecycle": self.send_dock_lifecycle,
@@ -226,6 +233,28 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(first)
             self.wfile.flush()
         self.server.release_pending.wait(timeout=10)
+
+    def send_editor_xr_edit_plan(self, payload):
+        messages = payload.get("messages", [])
+        tools = [tool.get("function", {}).get("name") for tool in payload.get("tools", [])]
+        if (self.headers.get("Authorization") is not None or len(messages) != 2 or tools != ["scene.propose_edits"]
+                or '{"epoch":5,"revision":0}' not in messages[0].get("content", "")
+                or "Selected object ID 42" not in messages[0].get("content", "")
+                or messages[1].get("content") != "Rename the selected object for review"):
+            self.send_records(["{}"], status=400)
+            return
+        plan = {"function": {"name": "scene.propose_edits",
+                             "arguments": {"scene": {"epoch": 5, "revision": 0},
+                                           "transforms": [{"object": 42, "translation": [1, 0, 0],
+                                                           "rotationXYZW": [0, 0, 0, 1], "scale": [1, 1, 1]}],
+                                           "renames": [{"object": 42, "name": "Reviewed"}],
+                                           "lights": [{"object": 44, "enabled": False}],
+                                           "removals": [43],
+                                           "creations": [{"name": "Marker", "translation": [0, 0, 0],
+                                                          "rotationXYZW": [0, 0, 0, 1], "scale": [1, 1, 1]}]}}}
+        frames = [{"message": {"content": "Rename the object in a Scene preview.", "tool_calls": [plan]}},
+                  {"done": True, "eval_count": 24}]
+        self.send_records([json.dumps(frame) + "\n" for frame in frames])
 
     def send_editor_local_tool(self, payload):
         messages = payload.get("messages", [])

@@ -134,6 +134,11 @@ namespace Horo::Application::Internal {
             return Result<void>::Failure(MakeError(XRErrors::OperationInvalid));
         }
         input_.play = state;
+        if (OwnsEditorPreview()) {
+            if (state != Idle)
+                scene_->Retire(*this);
+            return Result<void>::Success();
+        }
         if (state == Paused) {
             tracking_.Revoke();
             input_.neutralPending = true;
@@ -149,6 +154,7 @@ namespace Horo::Application::Internal {
     void OpenXRPlayHost::RevokeSource() noexcept {
         HORO_INVARIANT_MSG(std::this_thread::get_id() == lane_, "XR Play revocation requires its owner lane");
         input_.admitted = false;
+        WithdrawEditorPreviewEvidence();
         CancelAuthoredLocomotion();
         tracking_.Revoke();
         RevokeSensitiveObservations();
@@ -176,7 +182,11 @@ namespace Horo::Application::Internal {
 
     /** @copydoc OpenXRPlayHost::RevokeInput */
     void OpenXRPlayHost::RevokeInput() noexcept {
-        RevokeSource();
+        if (OwnsEditorPreview())
+            scene_->Retire(*this);
+        else
+            RevokeSource();
+        failedEditorPreview_.reset();
         if (busy_) {
             pendingDetach_ = true;
             return;
@@ -207,10 +217,11 @@ namespace Horo::Application::Internal {
             return Result<void>::Success();
         }
         if (eventsBound_) {
-            const bool wantsPlay =
-                input_.admitted && (input_.play == Editor::EditorPlayState::Starting || input_.play == Editor::EditorPlayState::Playing ||
-                                    input_.play == Editor::EditorPlayState::Paused);
-            const auto observed = events_->Poll(wantsPlay);
+            using enum Editor::EditorPlayState;
+            const bool wantsSession =
+                input_.admitted &&
+                (OwnsEditorPreview() ? input_.play == Idle : input_.play == Starting || input_.play == Playing || input_.play == Paused);
+            const auto observed = events_->Poll(wantsSession);
             if (observed.HasError()) {
                 RevokeEventAdmission();
                 return Result<void>::Failure(observed.ErrorValue());
@@ -247,6 +258,7 @@ namespace Horo::Application::Internal {
         if (inputSuspended) {
             tracking_.Revoke();
             input_.neutralPending = true;
+            WithdrawEditorPreviewEvidence();
         }
         if (observed.actionsInterrupted)
             RevokeSensitiveObservations();
@@ -259,7 +271,7 @@ namespace Horo::Application::Internal {
                 return Result<bool>::Failure(stopped.ErrorValue());
             }
         }
-        if (observed.bindingsChanged) {
+        if (observed.bindingsChanged && !OwnsEditorPreview()) {
             tracking_.Revoke();
             if (const auto refreshed = composition_.session.RefreshInputProfiles(state.session); refreshed.HasError()) {
                 if (RetireIfInputProfileChanged(refreshed.ErrorValue()))
@@ -281,6 +293,7 @@ namespace Horo::Application::Internal {
             if (!scene_->retiring)
                 scene_->Retire(*this);
         }
+        ReconcileEditorPreviewEvidence(false);
         return Result<bool>::Success(!observed.morePending);
     }
 
@@ -329,7 +342,7 @@ namespace Horo::Application::Internal {
         const auto state = sessions_->Snapshot();
         if (auto valid = ValidateXRSession(session, state.session); valid.HasError())
             return Outcome::Failure(valid.ErrorValue());
-        if (state.state == XRSessionState::Lost || !scene_ || !scene_->published || scene_->retiring)
+        if (state.state == XRSessionState::Lost || !scene_ || OwnsEditorPreview() || !scene_->published || scene_->retiring)
             return Outcome::Failure(MakeError(XRErrors::IdentityStale));
         if (eventsPending_)
             return Outcome::Failure(MakeError(XRErrors::OperationUnavailable));
@@ -774,28 +787,55 @@ namespace Horo::Application::Internal {
                                  : Result<XRLocomotionAdmission>::Success(XRLocomotionAdmission::Queued);
     }
 
+    namespace {
+        /** @brief Borrows an active action from the committed binding and tracking cutoff. */
+        const XRTrackedActionRecord *ActiveAction(const XRTrackingSnapshot &tracking,
+                                                  const std::span<const XRResolvedActionBinding> bindings, const Input::ActionId &action) {
+            const auto binding = std::ranges::lower_bound(bindings, action.Value(), {}, [](const auto &entry) {
+                return entry.action.Value();
+            });
+            if (binding == bindings.end() || binding->action != action)
+                return nullptr;
+            const auto index = static_cast<std::uint32_t>(binding - bindings.begin());
+            const auto samples = tracking.Actions();
+            const auto sample = std::ranges::find(samples, index, &XRTrackedActionRecord::bindingIndex);
+            return sample != samples.end() && sample->active ? std::to_address(sample) : nullptr;
+        }
+    }  // namespace
+
     XRLocomotionSample OpenXRPlayHost::ReadAuthoredLocomotionSample(const OpenXRPlayLocomotionEvidence &current, float gameplayYawRadians,
                                                                     Duration delta) const {
         const auto &authored = *AuthoredLocomotion();
-        const auto readAxis = [this](const Input::ActionId &action) {
-            const auto axis = input_.port->ReadCollectedAxis(action).value_or(Input::ActionValue{});
-            return Math::Vec2{axis.x, axis.y};
-        };
+        const auto &bindings = input_.coordinator->Current()->bindings;
         XRLocomotionSample sample{.scope = {current.scope.cutoff, current.scope.player, current.assignmentRevision},
                                   .tick = current.fixedTick,
                                   .sequence = current.fixedTick,
                                   .fixedStepNanoseconds = delta.ToNanoseconds(),
-                                  .turn = authored.turn ? readAxis(authored.turn->action).x : 0.0F,
+                                  .turn = std::nullopt,
+                                  .teleportPressed = std::nullopt,
                                   .gameplayYawRadians = gameplayYawRadians};
+        if (authored.turn) {
+            const auto &action = authored.turn->action;
+            if (const auto *input = ActiveAction(current.tracking, bindings, action); input && input_.port->ReadCollectedAxis(action)) {
+                sample.turn = input->x;
+                sample.turnSource = input->device;
+            }
+        }
         const auto placement = scene_->locomotion ? scene_->locomotion->worldPlacement : std::nullopt;
-        if (const auto *stick = std::get_if<OpenXRStickMoveBinding>(&authored.translation))
-            sample.move = readAxis(stick->action);
-        else if (std::holds_alternative<OpenXRArmSwingBinding>(authored.translation))
+        if (const auto *stick = std::get_if<OpenXRStickMoveBinding>(&authored.translation)) {
+            if (const auto axis = input_.port->ReadCollectedAxis(stick->action))
+                sample.move = {axis->x, axis->y};
+        } else if (std::holds_alternative<OpenXRArmSwingBinding>(authored.translation))
             PopulatePhysicalGripMotion(sample, current.tracking, input_.sampledWorldPlacement, placement);
         else if (std::holds_alternative<OpenXRRoomScaleBinding>(authored.translation))
             PopulateRoomScaleMotion(sample, current.tracking, input_.sampledWorldPlacement, placement);
-        if (const auto &teleport = authoredCharacter_->teleport)
-            sample.teleportPressed = input_.port->ReadCollectedButton(teleport->route.action).value_or(false);
+        if (const auto &teleport = authoredCharacter_->teleport) {
+            const auto &action = teleport->route.action;
+            if (const auto *input = ActiveAction(current.tracking, bindings, action); input && input_.port->ReadCollectedButton(action)) {
+                sample.teleportPressed = input->x != 0.0F;
+                sample.teleportSource = input->device;
+            }
+        }
         return sample;
     }
 
@@ -951,8 +991,8 @@ namespace Horo::Application::Internal {
                 return Result<void>::Success();
             }
         }
-        if (neutral || !input_.port || !input_.admitted || eventsPending_ || input_.play != Editor::EditorPlayState::Playing ||
-            !composition_.session.HasInputProjection()) {
+        if (neutral || !input_.port || !input_.admitted || OwnsEditorPreview() || eventsPending_ ||
+            input_.play != Editor::EditorPlayState::Playing || !composition_.session.HasInputProjection()) {
             tracking_.Revoke();
             input_.router->BeginFrame(raw);
             return Result<void>::Success();

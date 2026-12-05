@@ -672,7 +672,9 @@ namespace Horo::Application::Internal {
 
     /** @copydoc OpenXRPlayHost::CanvasScene */
     Runtime::SceneRuntimeId OpenXRPlayHost::CanvasScene() const noexcept {
-        return std::this_thread::get_id() == lane_ && !busy_ && UsesXrScene() ? scene_->scene : Runtime::SceneRuntimeId{};
+        if (!UsesXrScene() || busy_ || OwnsEditorPreview())
+            return {};
+        return scene_->scene;
     }
 
     /** @copydoc OpenXRPlayHost::PrepareRenderFrame */
@@ -698,8 +700,13 @@ namespace Horo::Application::Internal {
             return Output::Success(false);
         if (!UsesXrScene() || !render_ || !eventsBound_)
             return Output::Failure(MakeError(XRErrors::OperationUnavailable));
-        if (auto valid = scene_->Validate(*this); valid.HasError())
+        if (auto valid = scene_->Validate(*this); valid.HasError()) {
+            if (OwnsEditorPreview()) {
+                scene_->Retire(*this);
+                return Output::Success(false);
+            }
             return Output::Failure(valid.ErrorValue());
+        }
         if (auto tail = ProgressTail(); tail.HasError())
             return Output::Failure(tail.ErrorValue());
         const auto state = frames_.Snapshot();
@@ -921,8 +928,12 @@ namespace Horo::Application::Internal {
                                                        input_.origin.Value(),     revision.Value().Value(),
                                                        support.deviceIncarnation, support.capabilityRevision};
         const auto nativeReference = render_->ReferencePose(*scene_, frame, input_.origin);
-        if (nativeReference.HasError())
+        if (nativeReference.HasError()) {
+            WithdrawEditorPreviewEvidence();
             return Result<void>::Failure(nativeReference.ErrorValue());
+        }
+        if (OwnsEditorPreview() && FrameState::HasTrackedEditorViews(*render_->views))
+            ReconcileEditorPreviewEvidence(true);
         const auto reference = render_->GameplayReferencePose(*scene_, nativeReference.Value());
         if (reference.HasError())
             return Result<void>::Failure(reference.ErrorValue());
@@ -1057,6 +1068,11 @@ namespace Horo::Application::Internal {
         if (!render_ || render_->hostFrameNumber != frameNumber || frames_.Snapshot().phase == XRFramePhase::Idle)
             return Allowed::Failure(MakeError(XRErrors::IdentityStale));
         const Operation operation{*this};
+        if (OwnsEditorPreview() && !EditorPreviewGeometryCurrent()) {
+            scene_->Retire(*this);
+            const auto aborted = AbortRenderFrame();
+            return aborted.HasError() ? Allowed::Failure(aborted.ErrorValue()) : Allowed::Success(false);
+        }
         if (!render_->GazeProfileCurrent()) {
             const auto aborted = AbortRenderFrame();
             return aborted.HasError() ? Allowed::Failure(aborted.ErrorValue()) : Allowed::Success(false);
@@ -1122,6 +1138,8 @@ namespace Horo::Application::Internal {
             return Result<void>::Success();  // Explicit destructive retirement owns this debt; ordinary End is no longer admitted.
         if (frames_.Snapshot().phase == XRFramePhase::Idle)
             return render_->gazeProfile && !render_->GazeProfileCurrent() ? render_->RestoreFixedGazeProfile() : Result<void>::Success();
+        if (OwnsEditorPreview() && !EditorPreviewGeometryCurrent())
+            scene_->Retire(*this);
         if (!render_->guiFinished && !(scene_ && scene_->retiring))
             return Result<void>::Success();
         if (scene_ && scene_->retiring) {
@@ -1159,8 +1177,10 @@ namespace Horo::Application::Internal {
         if (render_->acquisitionRecorded && render_->acquisition && state.phase != XRFramePhase::ImagesReleased &&
             frames_.Release(state.frame, render_->acquisition->image) != XRFrameStatus::Ok)
             return Result<void>::Failure(MakeError(XRErrors::OperationIncompatible));
-        // The native image release may invoke a callback that revokes the exact gaze grant.
-        if (render_->rendered && !render_->GazeProfileCurrent()) {
+        // A native release may invoke a callback which withdraws the published source or gaze grant.
+        if (render_->rendered && OwnsEditorPreview() && !EditorPreviewGeometryCurrent())
+            scene_->Retire(*this);
+        if (render_->rendered && ((scene_ && scene_->retiring) || !render_->GazeProfileCurrent())) {
             if (auto aborted = AbortRenderFrame(); aborted.HasError())
                 return aborted;
         }
@@ -1170,6 +1190,7 @@ namespace Horo::Application::Internal {
             return ended;
         const bool projected = hasProjection && render_->rendered;
         if (projected) {
+            render_->resolution.AcceptProjection(state.frame);
             if (scene_ && scene_->gazeRenderingConsent)
                 render_->lastProjectedViews = render_->views;
             composition_.metrics.RecordAcceptedProjectionComfort(render_->vignetteBound);

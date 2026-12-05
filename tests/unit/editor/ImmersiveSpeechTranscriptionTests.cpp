@@ -5,13 +5,16 @@
 
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <future>
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <thread>
 
 namespace Horo::Editor {
     namespace {
@@ -184,6 +187,24 @@ namespace Horo::Editor {
                 CHECK(update.status == expected);
                 CHECK_FALSE(update.evidence);
             }
+            SECTION("Deadline withdraws retained draft evidence before a blocked poll returns") {
+                REQUIRE(stream.Start(provider) == Status::Accepted);
+                REQUIRE(stream.Append(fixture.source, fixture.FirstBlock(), fixture.Samples) == Status::Accepted);
+                provider.next = Transcript(Kind::Partial);
+                const auto draft = stream.Poll();
+                REQUIRE(draft.evidence);
+                REQUIRE(draft.evidence->IsCurrent());
+                const auto retained = *draft.evidence;
+                std::promise<bool> withdrawn;
+                const auto check = std::stop_callback{provider.admittedStop, [&] {
+                    withdrawn.set_value(!retained.IsCurrent() && retained.PreviewText(Kind::Partial).empty() &&
+                                        !retained.AdmittedAudioDuration());
+                }};
+                provider.waitDuring = SpeechOperation::Poll;
+                CHECK(stream.Poll().status == Status::ProviderTimedOut);
+                CHECK(withdrawn.get_future().get());
+                CHECK_FALSE(fixture.stop.stop_requested());
+            }
             CHECK(provider.observedStop);
             CHECK(fixture.stop.stop_requested() == (expected == Status::Cancelled));
             CHECK(provider.cancelled == 1);
@@ -223,6 +244,100 @@ namespace Horo::Editor {
             CHECK(provider.observedStop);
             CHECK_FALSE(fixture.stop.stop_requested());
             CHECK(provider.cancelled == 1);
+        }
+
+        TEST_CASE("Capture cancellation signals the speech provider off the control lane", "[agent][immersive][speech]") {
+            SpeechFixture fixture;
+            fixture.StartWithAudio();
+            const auto controlThread = std::this_thread::get_id();
+            std::promise<std::thread::id> callbackThread;
+            auto observedThread = callbackThread.get_future();
+            std::stop_callback callback{fixture.provider.admittedStop, [&] {
+                                            callbackThread.set_value(std::this_thread::get_id());
+                                        }};
+
+            fixture.stop.request_stop();
+
+            REQUIRE(observedThread.wait_for(std::chrono::seconds(2)) == std::future_status::ready);
+            CHECK(observedThread.get() != controlThread);
+            const auto update = fixture.stream->Poll();
+            CHECK(update.status == Status::Cancelled);
+            CHECK_FALSE(update.evidence);
+        }
+
+        TEST_CASE("Provider teardown cannot publish a final transcript after revocation", "[agent][immersive][speech]") {
+            auto expected = Status::Cancelled;
+            bool relayedDuringClose{};
+            SpeechFixture fixture;
+            fixture.StartWithAudio();
+            REQUIRE(fixture.stream->FinishInput() == Status::Accepted);
+            fixture.provider.next = Transcript(Kind::Final);
+
+            SECTION("capture permission is withdrawn during teardown") {
+                fixture.provider.onClose = [&](std::stop_token providerStop) {
+                    fixture.stop.request_stop();
+                    std::mutex mutex;
+                    std::condition_variable_any wake;
+                    std::unique_lock lock{mutex};
+                    wake.wait_for(lock, providerStop, std::chrono::seconds(2), [] { return false; });
+                    relayedDuringClose = providerStop.stop_requested();
+                };
+            }
+            SECTION("the authoring context is retired during teardown") {
+                fixture.provider.onClose = [&](std::stop_token) { fixture.owner.Revoke(); };
+                expected = Status::StaleContext;
+            }
+
+            const auto final = fixture.stream->Poll();
+            CHECK(relayedDuringClose == (expected == Status::Cancelled));
+            CHECK(final.status == expected);
+            CHECK_FALSE(final.evidence);
+            const auto retired = fixture.stream->Poll();
+            CHECK(retired.status == expected);
+            CHECK_FALSE(retired.evidence);
+        }
+
+        TEST_CASE("Immersive speech signals provider stop before abandoning its stream", "[agent][immersive][speech]") {
+            bool stoppedAtClose{};
+            SpeechFixture fixture;
+            fixture.StartWithAudio();
+            fixture.provider.onClose = [&](std::stop_token stop) { stoppedAtClose = stop.stop_requested(); };
+
+            SECTION("explicit cancellation") {
+                fixture.stream->Cancel();
+            }
+            SECTION("interrupted capture") {
+                CHECK(fixture.stream->Append(fixture.source, fixture.FirstBlock(), SpeechFixture::Samples) == Status::CaptureInterrupted);
+            }
+
+            CHECK_FALSE(fixture.stop.stop_requested());
+            CHECK(fixture.provider.cancelled == 1);
+            CHECK(fixture.provider.stopRequestedAtCancel);
+            CHECK(stoppedAtClose);
+        }
+
+        TEST_CASE("A final transcript retires the provider without revoking the transcript", "[agent][immersive][speech]") {
+            bool stoppedAtClose{};
+            SpeechFixture fixture;
+            fixture.StartWithAudio();
+            fixture.provider.onClose = [&](std::stop_token stop) {
+                stoppedAtClose = stop.stop_requested();
+            };
+            REQUIRE(fixture.stream->FinishInput() == Status::Accepted);
+            fixture.provider.next = Transcript(Kind::Final);
+
+            const auto final = fixture.stream->Poll();
+            REQUIRE(final.status == Status::Finished);
+            REQUIRE(final.evidence);
+            CHECK(fixture.provider.cancelled == 1);
+            CHECK(fixture.provider.stopRequestedAtCancel);
+            CHECK(stoppedAtClose);
+            CHECK_FALSE(fixture.stop.stop_requested());
+            CHECK(final.evidence->IsCurrent());
+            fixture.stream.reset();
+            CHECK(final.evidence->IsCurrent());
+            fixture.stop.request_stop();
+            CHECK_FALSE(final.evidence->IsCurrent());
         }
 
         TEST_CASE("Speech usage counts admitted PCM frames and revokes with the transcript", "[agent][immersive][speech]") {
@@ -315,32 +430,48 @@ namespace Horo::Editor {
             auto foreign = cutoff;
             ++foreign.session.slot.generation;
             CHECK_FALSE(speechOnly.envelope->IsCurrent(foreign));
+            auto missingOrigin = cutoff;
+            missingOrigin.origin = {};
+            auto missingTracking = cutoff;
+            missingTracking.tracking = {};
+            auto missingTimestamp = cutoff;
+            missingTimestamp.sampledAt = {};
+            ImmersiveSpatialCapture emptyCapture;
+            emptyCapture.Begin(context);
+            emptyCapture.Seal();
+            for (const auto invalid : {missingOrigin, missingTracking, missingTimestamp}) {
+                CHECK_FALSE(speechOnly.envelope->IsCurrent(invalid));
+                CHECK_FALSE(emptyCapture.AssemblePreview(speech, invalid).envelope);
+                CHECK_FALSE(ImmersiveCommandEnvelope::Assemble(context, speech, ImmersiveSpatialHistoryView{context, invalid, {}}).envelope);
+            }
             fixture.stop.request_stop();
             CHECK_FALSE(assembled.envelope->IsCurrent(cutoff));
             CHECK(assembled.envelope->Spatial().empty());
             CHECK_FALSE(speechOnly.envelope->IsCurrent());
         }
 
-        TEST_CASE("Only successfully routed scene presses become evidence after neutral input", "[agent][immersive][speech]") {
+        TEST_CASE("Pointing press edges preserve unresolved routing without admitting geometry", "[agent][immersive][speech]") {
+            using enum ImmersivePointingPressEdge::Outcome;
             ImmersivePointingPressEdge edge;
-            const auto scene = Result<bool>::Success(false);
-            CHECK_FALSE(edge.Observe(8, false, scene));
+            using Route = ImmersivePointingPressEdge::Route;
+            constexpr auto scene = Route::Scene;
+            CHECK(edge.Observe(8, false, scene) == Ignored);
             SECTION("World UI reserves the press") {
-                CHECK_FALSE(edge.Observe(8, true, Result<bool>::Success(true)));
+                CHECK(edge.Observe(8, true, Route::WorldUi) == Ignored);
             }
-            SECTION("World UI cannot resolve the route") {
-                const auto failure = Result<bool>::Failure(MakeError(XR::XRErrors::OperationUnavailable));
-                CHECK_FALSE(edge.Observe(8, true, failure));
+            SECTION("World UI is waiting for presentation") {
+                CHECK(edge.Observe(8, true, Route::Unresolved) == Unresolved);
+                CHECK(edge.Observe(8, true, Route::Unresolved) == Ignored);
             }
-            CHECK_FALSE(edge.Observe(8, true, scene));
-            CHECK_FALSE(edge.Observe(8, false, scene));
-            CHECK(edge.Observe(8, true, scene));
-            CHECK_FALSE(edge.Observe(8, true, scene));
+            CHECK(edge.Observe(8, true, scene) == Ignored);
+            CHECK(edge.Observe(8, false, scene) == Ignored);
+            CHECK(edge.Observe(8, true, scene) == Scene);
+            CHECK(edge.Observe(8, true, scene) == Ignored);
             edge.Reset();
-            CHECK_FALSE(edge.Observe(8, true, scene));
-            CHECK_FALSE(edge.Observe(9, true, scene));
-            CHECK_FALSE(edge.Observe(9, false, scene));
-            CHECK(edge.Observe(9, true, scene));
+            CHECK(edge.Observe(8, true, scene) == Ignored);
+            CHECK(edge.Observe(9, true, scene) == Ignored);
+            CHECK(edge.Observe(9, false, scene) == Ignored);
+            CHECK(edge.Observe(9, true, scene) == Scene);
         }
 
         TEST_CASE("Pointing review preserves distinct locations on the same object", "[agent][immersive][speech]") {
@@ -348,10 +479,11 @@ namespace Horo::Editor {
             ImmersiveSpatialObservation first{.controllerPress = ImmersiveControllerPress{},
                                               .pointing =
                                                   ImmersivePointingHits{.worldGeneration = World, .structuralRevision = 1, .count = 1}};
-            first.candidate.shape = Math::Ray{};
+            first.candidate.shape = Math::Ray{{1, 2, 1}, {0, 0, 1}, 0, 5};
             first.pointing->hits[0] = {{17}, 2, {1, 2, 3}};
             auto second = first;
             second.pointing->hits[0].worldPosition = {1, 2, 4};
+            second.pointing->hits[0].distanceMeters = 3;
             std::array observations{first, second, first};
 
             using enum ImmersivePointingReviewKind;
@@ -388,7 +520,7 @@ namespace Horo::Editor {
                                                                                .structuralRevision = 1,
                                                                                .hits = {Hit{{17}, 2, {1, 2, 3}}},
                                                                                .count = 1}};
-            press.candidate.shape = Math::Ray{};
+            press.candidate.shape = Math::Ray{{1, 2, 1}, {0, 0, 1}, 0, 5};
             auto miss = press;
             miss.pointing->count = 0;
             ImmersiveSpatialObservation poseOnly;
@@ -413,6 +545,9 @@ namespace Horo::Editor {
                 auto incomplete = press;
                 incomplete.pointing.reset();
                 CHECK_FALSE(CollectImmersivePointingHits(std::array{press, incomplete}, World, kind));
+                auto combined = press;
+                combined.pointing->hasMissedPress = true;
+                CHECK_FALSE(CollectImmersivePointingHits(std::array{press, combined}, World, kind));
             }
         }
 
@@ -425,15 +560,20 @@ namespace Horo::Editor {
                                                                                .structuralRevision = 1,
                                                                                .hits = {Hit{{17}, 2, {1, 2, 3}}},
                                                                                .count = 1}};
-            valid.candidate.shape = Math::Ray{};
+            valid.candidate.shape = Math::Ray{{1, 2, 1}, {0, 0, 1}, 0, 5};
             auto observations = std::array{valid, valid};
             const auto review = [&] { return CollectImmersivePointingHits(observations, World, ImmersivePointingReviewKind::Objects); };
             REQUIRE(review());
             for (const auto &hit : {Hit{{}, 2, {1, 2, 3}}, Hit{{17}, -1, {1, 2, 3}}, Hit{{17}, Invalid, {1, 2, 3}},
-                                    Hit{{17}, 2, {1, Invalid, 3}}}) {
+                                    Hit{{17}, 2, {1, Invalid, 3}}, Hit{{17}, 2, {2, 2, 3}},
+                                    Hit{{17}, 2, {1, 2, 4}}, Hit{{17}, 6, {1, 2, 7}}}) {
                 observations[1].pointing->hits[0] = hit;
                 CHECK_FALSE(review());
             }
+            observations[1] = valid;
+            observations[1].pointing->count = 0;
+            std::get<Math::Ray>(observations[1].candidate.shape).maximumDistance = 0;
+            CHECK_FALSE(review());
         }
 
         TEST_CASE("Physical surface review requires its original grant and current geometric support", "[agent][immersive][speech]") {
@@ -456,8 +596,11 @@ namespace Horo::Editor {
             const auto live = publication.Read(scope, now);
             REQUIRE(live.HasValue());
             ImmersiveSpatialObservation press{.controllerPress = ImmersiveControllerPress{},
-                                              .surfaces = ImmersiveSurfaceHits{.scope = scope, .worldGeneration = World, .count = 1}};
-            press.candidate.shape = Math::Ray{};
+                                              .surfaces = ImmersiveSurfaceHits{.scope = scope, .sampledAt = now,
+                                                                               .worldGeneration = World, .count = 1}};
+            press.cutoff.session = scope.session;
+            press.cutoff.sampledAt = now;
+            press.candidate.shape = Math::Ray{{1, 2, 1}, {0, -1, 0}, 0, 3};
             press.candidate.space = scope.space;
             press.surfaces->hits[0] = {wall.id, wall.classification, {1, 0, 1}};
             ImmersiveSpatialObservation poseOnly;
@@ -476,6 +619,7 @@ namespace Horo::Editor {
             CHECK_FALSE(CollectImmersiveSurfaceHits(std::array{press, incomplete}, World, live.Value()));
             auto miss = press;
             miss.surfaces->count = 0;
+            std::get<Math::Ray>(miss.candidate.shape).origin.x = 4.0F;
             const std::array mixedWithMiss{press, miss};
             const auto mixedCandidates = CollectImmersiveSurfaceHits(mixedWithMiss, World, live.Value());
             REQUIRE(mixedCandidates);
@@ -491,6 +635,10 @@ namespace Horo::Editor {
             CHECK_FALSE(CollectImmersiveSurfaceHits(std::span{&foreignRay, 1}, World, live.Value()));
             const std::array mixed{press, foreignRay};
             CHECK_FALSE(CollectImmersiveSurfaceHits(mixed, World, live.Value()));
+
+            auto offRay = press;
+            offRay.surfaces->hits[0].worldPosition.x = 0;
+            CHECK_FALSE(CollectImmersiveSurfaceHits(std::array{press, offRay}, World, live.Value()));
 
             std::array malformed{press, press};
             auto &hit = malformed[1].surfaces->hits[0];
@@ -509,6 +657,26 @@ namespace Horo::Editor {
             const auto unchanged = CollectImmersiveSurfaceHits(repeated, World, compatible.Value());
             REQUIRE(unchanged);
             CHECK(unchanged->hits[0].worldPosition == press.surfaces->hits[0].worldPosition);
+            const auto stillMissed = CollectImmersiveSurfaceHits(mixedWithMiss, World, compatible.Value());
+            REQUIRE(stillMissed);
+            CHECK(stillMissed->hasMissedPress);
+            SECTION("A new plane invalidates the earlier miss without changing the recorded hit") {
+                auto incoming = wall;
+                ++incoming.id.slot.index;
+                incoming.centerMeters.x = 4.0F;
+                const auto expandedAt = XR::XRRuntimeTime::Create(102).Value();
+                REQUIRE(publication.Publish(scope, expandedAt, std::array{moved, incoming}).HasValue());
+                const auto expanded = publication.Read(scope, expandedAt);
+                REQUIRE(expanded.HasValue());
+                CHECK(live.Value().IsRetained());
+                CHECK(CollectImmersiveSurfaceHits(repeated, World, expanded.Value()));
+                CHECK_FALSE(CollectImmersiveSurfaceHits(mixedWithMiss, World, expanded.Value()));
+                CHECK_FALSE(CollectImmersiveSurfaceHits(std::span{&miss, 1}, World, expanded.Value()));
+                return;
+            }
+            auto futureReceipt = press;
+            futureReceipt.surfaces->sampledAt = movedAt;
+            CHECK_FALSE(CollectImmersiveSurfaceHits(std::span{&futureReceipt, 1}, World, compatible.Value()));
 
             auto narrowed = moved;
             narrowed.extentMeters.x = 0.5F;
@@ -531,17 +699,46 @@ namespace Horo::Editor {
             REQUIRE(corrected.HasValue());
             CHECK_FALSE(CollectImmersiveSurfaceHits(repeated, World, corrected.Value()));
             auto fresh = press;
+            fresh.cutoff.sampledAt = correctedAt;
+            fresh.surfaces->sampledAt = correctedAt;
             fresh.surfaces->hits[0].classification = floor.classification;
             const auto freshReview = CollectImmersiveSurfaceHits(std::span{&fresh, 1}, World, corrected.Value());
             REQUIRE(freshReview);
             CHECK(freshReview->hits[0].classification == floor.classification);
 
             const auto later = XR::XRRuntimeTime::Create(changedTime).Value();
-            REQUIRE(publication.Publish(scope, later, {}).HasValue());
+            SECTION("all planes are withdrawn") {
+                REQUIRE(publication.Publish(scope, later, {}).HasValue());
+            }
+            SECTION("only the referenced plane is withdrawn") {
+                auto other = wall;
+                ++other.id.slot.index;
+                other.centerMeters.x = 10;
+                REQUIRE(publication.Publish(scope, later, std::span{&other, 1}).HasValue());
+            }
             const auto missing = publication.Read(scope, later);
             REQUIRE(missing.HasValue());
             CHECK_FALSE(CollectImmersiveSurfaceHits(repeated, World, missing.Value()));
+            CHECK_FALSE(CollectImmersiveSurfaceHits(std::span{&miss, 1}, World, live.Value()));
+            CHECK_FALSE(CollectImmersiveSurfaceHits(std::span{&miss, 1}, World, missing.Value()));
+            auto emptyBatchMiss = miss;
+            emptyBatchMiss.cutoff.sampledAt = later;
+            emptyBatchMiss.surfaces->sampledAt = later;
+            const auto verifiedMiss = CollectImmersiveSurfaceHits(std::span{&emptyBatchMiss, 1}, World, missing.Value());
+            REQUIRE(verifiedMiss);
+            CHECK(verifiedMiss->count == 0);
+            CHECK(verifiedMiss->hasMissedPress);
+            const auto returnedAt = XR::XRRuntimeTime::Create(changedTime + 1).Value();
+            REQUIRE(publication.Publish(scope, returnedAt, std::span{&wall, 1}).HasValue());
+            const auto returned = publication.Read(scope, returnedAt);
+            REQUIRE(returned.HasValue());
+            CHECK_FALSE(CollectImmersiveSurfaceHits(repeated, World, returned.Value()));
+            auto newPress = press;
+            newPress.cutoff.sampledAt = returnedAt;
+            newPress.surfaces->sampledAt = returnedAt;
+            CHECK(CollectImmersiveSurfaceHits(std::span{&newPress, 1}, World, returned.Value()));
             publication.Revoke();
+            CHECK_FALSE(CollectImmersiveSurfaceHits(std::span{&miss, 1}, World, live.Value()));
             auto replacement = scope;
             replacement.grant = XR::XRPlaneGrant::Create(2).Value();
             REQUIRE(publication.Activate(replacement, limits).HasValue());
@@ -626,9 +823,16 @@ namespace Horo::Editor {
             sample.pointing = ImmersivePointingHits{.worldGeneration = world, .structuralRevision = 1};
             sample.surfaces =
                 ImmersiveSurfaceHits{.scope = {sample.cutoff.session, sample.candidate.space, XR::XRPlaneGrant::Create(1).Value()},
+                                     .sampledAt = sample.cutoff.sampledAt,
                                      .worldGeneration = world};
             bool admitted = false;
             SECTION("a valid pressed ray can carry verified misses") {
+                admitted = true;
+            }
+            SECTION("a valid Scene hit uses the measured segment and its reported distance") {
+                sample.candidate.shape = Math::Ray{{1, 2, 3}, {0, 0, -1}, 1, 5};
+                sample.pointing->hits[0] = {{42}, 2, {1, 2, 1}};
+                sample.pointing->count = 1;
                 admitted = true;
             }
             SECTION("a pose without a press carries Scene results") {
@@ -655,6 +859,21 @@ namespace Horo::Editor {
             SECTION("the Scene receipt exceeds its capacity") {
                 sample.pointing->count = sample.pointing->hits.size() + 1;
             }
+            SECTION("an aggregated Scene result cannot serve as a single-press receipt") {
+                sample.pointing->hasMissedPress = true;
+            }
+            SECTION("the Scene receipt cites a position off the measured ray") {
+                sample.pointing->hits[0] = {{42}, 2, {1, 0, -2}};
+                sample.pointing->count = 1;
+            }
+            SECTION("the Scene receipt cites a hit beyond the measured segment") {
+                sample.pointing->hits[0] = {{42}, 6, {0, 0, -6}};
+                sample.pointing->count = 1;
+            }
+            SECTION("the Scene receipt cites a distance for a different point on the ray") {
+                sample.pointing->hits[0] = {{42}, 2, {0, 0, -3}};
+                sample.pointing->count = 1;
+            }
             SECTION("the room receipt belongs to another World") {
                 ++sample.surfaces->worldGeneration;
             }
@@ -666,6 +885,42 @@ namespace Horo::Editor {
             }
             SECTION("the room receipt exceeds its capacity") {
                 sample.surfaces->count = sample.surfaces->hits.size() + 1;
+            }
+            SECTION("the room receipt has no plane sample time") {
+                sample.surfaces->sampledAt = {};
+            }
+            SECTION("the room receipt uses a plane batch newer than the press") {
+                sample.surfaces->sampledAt = XR::XRRuntimeTime::Create(sample.cutoff.sampledAt.Nanoseconds() + 1).Value();
+            }
+            SECTION("a valid room hit lies on the measured segment") {
+                sample.surfaces->hits[0] = {{sample.cutoff.session, {1, 1}}, XR::XRPlaneClassification::Wall, {0, 0, -2}};
+                sample.surfaces->count = 1;
+                admitted = true;
+            }
+            SECTION("the room hit cites an invalid plane") {
+                sample.surfaces->hits[0] = {{}, XR::XRPlaneClassification::Wall, {0, 0, -2}};
+                sample.surfaces->count = 1;
+            }
+            SECTION("the room hit cites a plane from another session") {
+                auto foreign = sample.cutoff.session;
+                ++foreign.slot.generation;
+                sample.surfaces->hits[0] = {{foreign, {1, 1}}, XR::XRPlaneClassification::Wall, {0, 0, -2}};
+                sample.surfaces->count = 1;
+            }
+            SECTION("the room hit cites an invalid classification value") {
+                sample.surfaces->hits[0] = {{sample.cutoff.session, {1, 1}}, XR::XRPlaneClassification::Count, {0, 0, -2}};
+                sample.surfaces->count = 1;
+            }
+            SECTION("an aggregated room result cannot serve as a single-press receipt") {
+                sample.surfaces->hasMissedPress = true;
+            }
+            SECTION("the room receipt cites a point off the measured ray") {
+                sample.surfaces->hits[0] = {{sample.cutoff.session, {1, 1}}, XR::XRPlaneClassification::Wall, {1, 0, -2}};
+                sample.surfaces->count = 1;
+            }
+            SECTION("the room receipt cites a point beyond the measured segment") {
+                sample.surfaces->hits[0] = {{sample.cutoff.session, {1, 1}}, XR::XRPlaneClassification::Wall, {0, 0, -6}};
+                sample.surfaces->count = 1;
             }
 
             ImmersiveSpatialCapture capture;
@@ -1017,27 +1272,40 @@ namespace Horo::Editor {
             const auto speech = FinalEvidence(fixture);
             const auto context = fixture.Context();
             auto sample = SpatialObservation(context, 1, 995'000, 1'005'000);
+            const auto currentCutoff = sample.cutoff;
             SECTION("measurement straddles the phrase start") {}
             SECTION("measurement belongs to a different clock domain") {
                 ++sample.latest.clockDomain;
             }
+            SECTION("retained observation belongs to an old origin") {
+                sample.cutoff.origin = XR::XRWorldOriginRevision::Create(2).Value();
+                sample.candidate.space.worldOriginRevision = sample.cutoff.origin;
+            }
+            SECTION("retained observation belongs to a different session") {
+                ++sample.cutoff.session.slot.generation;
+            }
             ImmersiveSpatialCapture capture;
             capture.Begin(context);
             REQUIRE(capture.Record(context, {&sample, 1}) == ImmersiveSpatialCaptureStatus::Recorded);
-            CHECK(capture.AssemblePreview(speech, sample.cutoff).status == SpatialCaptureOpen);
+            CHECK(capture.AssemblePreview(speech, currentCutoff).status == SpatialCaptureOpen);
             capture.Seal();
-            const auto preview = capture.AssemblePreview(speech, sample.cutoff);
+            const auto preview = capture.AssemblePreview(speech, currentCutoff);
             REQUIRE(preview.status == SpeechOnlySpatialRejected);
             REQUIRE(preview.envelope);
             CHECK(preview.envelope->Speech().Hypothesis().text == Transcript().text);
             CHECK(preview.envelope->Spatial().empty());
 
-            auto foreign = sample.cutoff;
+            SpeechFixture otherCapture;
+            const auto otherSpeech = FinalEvidence(otherCapture);
+            CHECK(capture.AssemblePreview(otherSpeech, currentCutoff).status == StaleEvidence);
+            CHECK_FALSE(capture.AssemblePreview(otherSpeech, currentCutoff).envelope);
+
+            auto foreign = currentCutoff;
             ++foreign.session.slot.generation;
             CHECK_FALSE(capture.AssemblePreview(speech, foreign).envelope);
             fixture.owner.Revoke();
-            CHECK_FALSE(preview.envelope->IsCurrent(sample.cutoff));
-            CHECK_FALSE(capture.AssemblePreview(speech, sample.cutoff).envelope);
+            CHECK_FALSE(preview.envelope->IsCurrent(currentCutoff));
+            CHECK_FALSE(capture.AssemblePreview(speech, currentCutoff).envelope);
         }
 
         TEST_CASE("An unmeasured controller press withdraws the complete spatial review", "[agent][immersive][speech]") {
@@ -1322,6 +1590,52 @@ namespace Horo::Editor {
                 REQUIRE(current.evidence);
                 CHECK(current.evidence->PreviewText(next.kind) == next.text);
             }
+        }
+
+        TEST_CASE("Speech evidence cannot carry invisible control formatting into review", "[agent][immersive][speech]") {
+            SpeechFixture fixture;
+            fixture.StartWithAudio();
+            auto readable = Transcript();
+            readable.text = "I\u0307\u015f\u0131k\u00a0\u0645\u06cc\u200c\u0631\u0648\u0645 \U0001f469\u200d\U0001f4bb";
+            fixture.provider.next = readable;
+            const auto draft = fixture.stream->Poll();
+            REQUIRE(draft.evidence);
+            CHECK(draft.evidence->PreviewText(Kind::Partial) == readable.text);
+
+            const auto kind = GENERATE(Kind::Partial, Kind::Final);
+            if (kind == Kind::Final)
+                REQUIRE(fixture.stream->FinishInput() == Status::Accepted);
+            auto unsafe = Transcript(kind);
+            SECTION("blank transcript") {
+                unsafe.text = " \t\n ";
+            }
+            SECTION("Unicode whitespace without display content") {
+                unsafe.text = "\u00a0\u202f\u3000";
+            }
+            SECTION("default-ignorable characters without display content") {
+                unsafe.text = "\u00a0\u200d\u2060\ufeff\U000e0100";
+            }
+            SECTION("ASCII control") {
+                unsafe.text = "preview\x1b hidden";
+            }
+            SECTION("Unicode control") {
+                unsafe.text = "preview\u0085 hidden";
+            }
+            SECTION("directional mark") {
+                unsafe.text = "preview \u061c\u200f hidden";
+            }
+            SECTION("directional override") {
+                unsafe.text = "preview \u202e hidden";
+            }
+            SECTION("directional isolate") {
+                unsafe.text = "preview \u2067 hidden";
+            }
+            fixture.provider.next = unsafe;
+            const auto update = fixture.stream->Poll();
+            CHECK(update.status == Status::InvalidTranscript);
+            CHECK_FALSE(update.evidence);
+            CHECK_FALSE(draft.evidence->IsCurrent());
+            CHECK(draft.evidence->PreviewText(Kind::Partial).empty());
         }
 
         TEST_CASE("Immersive speech distinguishes adapter-reported malformed output from unavailability", "[agent][immersive][speech]") {

@@ -14,9 +14,25 @@ Repeat the procedure for each tethered, wireless-streaming or standalone mode
 the product declares. A runtime, driver, extension, test plan or binary change
 requires a new exact declaration and matching evidence.
 
+For an observed OpenXR controller profile, use its native path in
+`interactionProfile`, for example `/interaction_profiles/valve/index_controller`.
+Existing records can still use their declared profile label. If the hands
+report different profiles, include both in the redacted input observation for
+the declared run.
+
 XR Setup shows the rates and ordered view sizes measured by its session test.
 The session test can inform setup and troubleshooting. Record physical display
 measurements for the exact product run in the release display capture.
+The inspector lists tracking, device and action observations only for the
+current sample. After focus loss, pending events or session retirement, use
+the displayed session status to diagnose the missing observations.
+
+`HoroEditorXrSetupModalTests` exercises the production modal against its typed
+setup port. It verifies that opening requests a refresh, running queues one
+test, and closing cancels the exact queued request. Inspector tests also verify
+that retired plans and tracking samples with missing identity or focus stay
+hidden. Pair these host-independent checks with a packaged native session test
+when qualifying a runtime.
 
 Use the existing package inspection and launch receipt to populate package and
 loader provenance. Hash that receipt into `packageReceiptSha256` and the exact
@@ -47,6 +63,17 @@ release plan pairs this run with a cold-discovery receipt. Capture the active
 system build during the physical run. Use the same SHA-256 encoding as the
 deployment probe, hashing the ASCII `ro.build.fingerprint` value without its
 trailing newline. Retain only the digest in the smoke record.
+
+For `WirelessStreaming`, include `tuple.streamingClient` in the declaration,
+smoke record, and every capture that carries the tuple. Its fields are
+`application`, `version`, `operatingSystem`, and `operatingSystemVersion`.
+Use the version fields to record the exact application and operating system
+builds of the client that participated in the run.
+Use product names and versions, and omit account, network and device identifiers.
+The `runtimeVersion` and `hostVersion` fields continue to identify the host.
+For older wireless records, restore the client facts from the original run
+and regenerate the associated digests. Rerun the physical checks if the
+original client facts cannot be established.
 
 | Check | Record the observed behavior |
 | --- | --- |
@@ -81,6 +108,30 @@ including failures in optional checks that were exercised.
 If a runtime cannot enumerate refresh rates, leave the refresh list empty and
 record the reason on the display check. Use its recommended width and height
 values if the view enumeration succeeded.
+
+### Input and tracking regression coverage
+
+With OpenXR enabled in an existing test build, run the same controller, hand
+and eye-gaze contracts together before testing a product package.
+
+```sh
+cmake --build "$build_dir" --parallel 1 --target HoroXRCoreTests HoroXRRuntimeTests HoroXRActionBindingTests HoroXROpenXRTests HoroInputTests
+ctest --test-dir "$build_dir" --parallel 1 --no-tests=error --output-on-failure -R '^(HoroXRCoreTests|HoroXRRuntimeTests|HoroXRActionBindingTests|HoroXROpenXRTests|HoroInputTests)::'
+```
+
+The XR core and fake runtime suites cover joint bounds, source identity,
+gesture confidence, and withdrawal on focus or device loss. Scripted OpenXR
+dispatch covers grip and aim, gaze freshness and in-flight consent revocation,
+and vibration cancellation. The Input suites check that an interrupted cutoff
+withdraws queued actions and that recovery reaches gameplay through committed,
+tick-assigned frames.
+
+These suites exercise deterministic tests. The release qualification owner
+records the real runtime and device results for the declared controller,
+hand-tracking and gaze capabilities. For optional tracking, exercise both the
+admitted route and its denied or unsupported fallback. Record whether each
+transition passed using capability states and reason codes. Omit raw joint and
+gaze data from the evidence.
 
 ## Record and check eligibility
 
@@ -160,15 +211,20 @@ python scripts/qualify_xr_device.py smoke.json --expect release-tuple.json \
   --render-timing-limits timing-limits.json
 ```
 
-Add `--require haptics` when the release claims haptics. For MR, add
-`mixedRealityCapabilities` to the declaration and pass `--require optionalMR`
-with `--mr-capture <capture.json>`. The
+Add `--require haptics` when the release claims haptics. For `optionalMR`
+reported as `Passed` or `PassedWithLimitations`, add
+`mixedRealityCapabilities` to the declaration and pass
+`--mr-capture <capture.json>`. Add `--require optionalMR` when the release
+claims those capabilities. The
 [XR release qualification guide](xr-release-qualification.md) defines the exact
 redacted record. Keep any limited optional results visible in the matrix.
 Pass `--physical-check-evidence-dir <directory>` with `--expect` to verify the
-setup, input, comfort, lifecycle, recovery and any required haptics receipts
+setup, input, comfort, lifecycle, recovery and reported haptics receipts
 against their SHA-256-named observation files. The checker verifies each receipt
-against the declared tuple and the same smoke run. It also rejects check
+against the declared tuple and the same smoke run. A haptics result of
+`Passed` or `PassedWithLimitations` requires a receipt even when haptics is
+outside the release claim. Unclaimed haptics may be marked `NotRun` without
+a receipt. The checker also rejects check
 receipts used as observations and JSON observations with another tuple or run.
 Display, timing and MR captures satisfy their dedicated checks only. A separate
 redacted observation may support several checks when it records each outcome.
@@ -179,6 +235,8 @@ receipt bytes directly. When the probe receipt and product package receipt
 are separate files, keep the product receipt's digest as
 `packageReceiptSha256`. Pass the independently recorded probe digest and
 installed OpenXR component digest for the separate receipt.
+When physical-check evidence is also supplied, the checker reserves both digests
+for Desktop preflight and rejects their use as physical observations.
 The launcher rejects a preflight if any child stdout line or the stdout byte
 budget was truncated. A complete receipt requires the full captured stream
 so the launcher can rule out conflicting records. It does not retain or
@@ -213,6 +271,9 @@ checker verifies the exact diagnostic APK bytes and the receipt's source
 revision, Android system build, OpenXR runtime version, declared ADB transport,
 and process retirement. Cold discovery remains setup evidence. Neither the
 diagnostic APK nor its preflight receipt can satisfy a physical observation.
+Desktop qualification receipts and the child probe's success and failure
+records are setup evidence too. The verifier rejects them as physical
+observations, including when they are saved in a padded log artifact.
 The deployment receipt must include the observed Android API level and the
 diagnostic package's application ID, declared renderer and packaged ABI list.
 The APK digest and the contents of its reported native images are checked on

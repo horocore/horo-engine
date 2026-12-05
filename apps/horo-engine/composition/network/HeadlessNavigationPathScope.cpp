@@ -6,6 +6,7 @@
 #include "Horo/Navigation/NavigationCrowdBatch.h"
 #include "Horo/Navigation/NavigationCrowdOverload.h"
 #include "Horo/Navigation/NavigationDefinition.h"
+#include "Horo/Navigation/NavigationErrors.h"
 #include "ProjectSceneNavigationComposition.h"
 #include "SceneAiNavigationMotion.h"
 
@@ -102,6 +103,24 @@ namespace Horo::Application::Internal {
                     .binding = capture.Binding(),
                     .dynamicRevision = capture.DynamicRevision(),
                     .captureTick = capture.CaptureTick()};
+        }
+
+        /** @brief Contains a target provider fault before the owning actor processes the observation. */
+        Result<std::optional<Nav::NavigationMovementTarget>> ObserveFollowTarget(const HeadlessNavigationMotionPolicy &policy,
+                                                                                 const Runtime::RuntimeSceneView &scene,
+                                                                                 const Nav::NavigationAgentOwner target,
+                                                                                 const std::uint64_t tick) {
+            using Target = Result<std::optional<Nav::NavigationMovementTarget>>;
+            const auto failure = [](const ErrorCodeDescriptor &error) {
+                return Target::Failure({.code = error.code, .domain = error.domain, .severity = error.defaultSeverity});
+            };
+            try {
+                return policy.follow(scene, target, tick);
+            } catch (const std::bad_alloc &) {
+                return failure(Nav::NavigationErrors::CapacityExceeded);
+            } catch (...) {
+                return failure(Nav::NavigationErrors::ProviderFailed);
+            }
         }
     }  // namespace
 
@@ -474,7 +493,7 @@ namespace Horo::Application::Internal {
         if (target) {
             if (!policy.follow)
                 return Observation::Failure(MakeError(Nav::NavigationErrors::CapabilityUnavailable));
-            auto followed = policy.follow(scene, *target, motionTick_);
+            auto followed = ObserveFollowTarget(policy, scene, *target, motionTick_);
             if (followed.HasError())
                 return Observation::Failure(std::move(followed).ErrorValue());
             current.target = std::move(followed).Value();

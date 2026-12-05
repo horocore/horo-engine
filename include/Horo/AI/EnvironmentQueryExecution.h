@@ -209,7 +209,7 @@ namespace Horo::AI {
         AgentHandle agent;
         Runtime::SceneRuntimeId scene;
         std::uint64_t contextRevision{};
-        std::weak_ptr<const QueryContextSnapshot> sourceContext; /**< Publication identity for cache admission; owns no context lifetime. */
+        std::weak_ptr<const QueryContextSnapshot> sourceContext; /**< Exact source identity for cache admission and BlackboardSync. */
         QueryGeneratorProvenance generator;
         std::size_t generated{};
         std::size_t evaluated{};
@@ -313,7 +313,7 @@ namespace Horo::AI {
         /** @brief Checks the exact query/task owner and timing supplied at admission. */
         [[nodiscard]] bool MatchesAdmission(QueryId query, AgentHandle agent, std::uint64_t submittedTick,
                                             std::uint64_t deadlineTick) const noexcept;
-        /** @brief Checks whether retained input authority can still be honored. */
+        /** @brief Checks the captured Scene lifetime and structural revision as well as adapter input authority. */
         [[nodiscard]] bool InputsAreCurrent() const noexcept;
 
         /** @brief Returns the live read authority to attach to the derived Blackboard output. */

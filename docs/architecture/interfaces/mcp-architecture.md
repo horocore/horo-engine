@@ -406,7 +406,10 @@ from that scheduler. A `tools/call` request admits a bounded queued operation an
 returns its ID immediately. `operations/get` and `operations/cancel` use the same
 session manager for local and embedded callers. Each operation retains its
 request ID, session generation, deadline, cancellation chain, registry snapshot,
-and application adapter lease. Queued cancellation removes work before execution;
+and application adapter lease. A caller holding an earlier approval can bind
+embedded dispatch, polling, and cancellation to its captured session. A project
+switch cannot redirect those operations to the replacement session.
+Queued cancellation removes work before execution;
 running cancellation requests cooperation and makes one terminal result. The
 owner callback may continue until its application capability observes the token;
 shutdown waits a finite drain interval and reports a typed timeout if that

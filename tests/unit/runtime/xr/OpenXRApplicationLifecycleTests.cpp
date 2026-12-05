@@ -3,6 +3,7 @@
 #include "Horo/Runtime/Render/RenderOriginScene.h"
 #include "Horo/Runtime/RuntimeHost.h"
 #include "Horo/Runtime/Save/SaveCaptureSnapshot.h"
+#include "Horo/Runtime/Scene/PrimitiveMesh.h"
 #include "Horo/Security/SecureMemory.h"
 #include "Horo/WorldStreaming/WorldPartitionRegistry.h"
 #include "Horo/WorldStreaming/WorldStreamingRuntimeComposition.h"
@@ -13,6 +14,8 @@
 #include "OpenXRPlayHost.h"
 #include "RenderExternalImages.h"
 #include "VulkanExternalImages.h"
+#include "editor/document/EditorAssetMeshCache.h"
+#include "editor/document/RuntimeSceneConversion.h"
 #include "editor/renderer/vulkan/EditorViewportRendererVulkan.h"
 #include "internal/CharacterSceneFixedAccess.h"
 #include "support/OpenXRApplicationNativeTestSupport.h"
@@ -21,7 +24,6 @@
 #include "support/OpenXRPassthroughTestSupport.h"
 #include "support/OpenXRPlaneCaptureTestSupport.h"
 #include "unit/editor/SceneDocumentHierarchyFixture.h"
-#include "editor/document/EditorAssetMeshCache.h"
 #include "unit/runtime/physics/CharacterWorldTestHelpers.h"
 #include "unit/runtime/world_streaming/WorldStreamingTestUtils.h"
 
@@ -942,6 +944,20 @@ namespace Horo::Tests::OpenXRApplication {
             CHECK(fixture.session->ValidateDeviceQualification(replacement, fixture.frontend->Capabilities().support).HasValue());
             CHECK(fixture.session->ValidateDeviceQualification(admitted, fixture.frontend->Capabilities().support).HasError());
         }
+        SECTION("loss while reading the test session withdraws the previous qualification") {
+            fixture.script.census.fail = GENERATE("read-spaces", "read-formats");
+            fixture.script.census.failureResult = XR_SESSION_LOSS_PENDING;
+            RequireValue(fixture.play->RequestSetupTest());
+            fixture.play->PumpSetupTest();
+
+            CHECK(fixture.play->ReadSetup().test == Failed);
+            CHECK(fixture.play->ReadSetup().issue == Editor::EditorXrSetupIssue::Unavailable);
+            CHECK_FALSE(fixture.play->ReadSetup().display);
+            CHECK(fixture.play->ReadDeviceQualificationPreflight().HasError());
+            CHECK(fixture.session->ValidateDeviceQualification(admitted, fixture.frontend->Capabilities().support).HasError());
+            CHECK(fixture.script.native.liveSessions == 0);
+            CHECK(fixture.script.native.liveInstances == 1);
+        }
         SECTION("changing installed-host admission invalidates the prerequisite") {
             fixture.admission = false;
             CHECK(fixture.play->ReadDeviceQualificationPreflight().HasError());
@@ -1380,6 +1396,169 @@ namespace Horo::Tests::OpenXRApplication {
             CHECK(receipt.HasError());
         }
         REQUIRE(RequireValue(fixture.ClosePlay()));
+    }
+
+    TEST_CASE("Native editor preview and Play use one exclusive session slot", "[xr][application][editor-preview]") {
+        ApplicationFixture fixture{true};
+        fixture.CreatePlay();
+        const auto input = fixture.InputPort();
+        REQUIRE(fixture.play->AttachInput(input, fixture.source.Port()).HasValue());
+        const auto source = fixture.scene->View();
+        REQUIRE(fixture.play->ReconcileEditorPreview(&source).HasValue());
+        CHECK_FALSE(fixture.play->ReadEditorPreview());
+        FocusPlay(fixture);
+        CHECK_FALSE(fixture.play->ReadEditorPreview());
+        fixture.script.clock.sample = 1;
+        fixture.script.frames.render = false;
+        REQUIRE_FALSE(RequireValue(fixture.play->PrepareRenderFrame(1)));
+        CHECK_FALSE(fixture.play->ReadEditorPreview());
+        CHECK(fixture.script.presentation.time == 0);
+        fixture.script.frames.render = true;
+        const auto projectPreviewFrame = [&](const std::uint64_t number) {
+            REQUIRE(RequireValue(fixture.play->PrepareRenderFrame(number)));
+            auto frame = RequireValue(fixture.frontend->BeginFrame({number, {8, 8}}));
+            RequireValue(fixture.play->ExecuteRenderFrame(frame, {}));
+            RequireValue(frame.Present());
+            RequireValue(fixture.play->FinishGui(true));
+            fixture.vulkan->native.commandState.state.Complete();
+            RequireValue(fixture.play->ProgressRenderTail());
+        };
+        projectPreviewFrame(2);
+        const auto preview = fixture.play->ReadEditorPreview();
+        REQUIRE(preview);
+        CHECK(preview->scene == source.RuntimeId());
+        CHECK(preview->definitionRevision == source.DefinitionRevision());
+        CHECK(preview->world.kind == XR::XRSpaceKind::World);
+        CHECK(preview->world.id.session == preview->session);
+        CHECK(preview->capabilities.IsValid());
+        CHECK_FALSE(preview->cancellation.IsCancellationRequested());
+        CHECK_FALSE(fixture.play->CanvasScene().IsValid());
+        CHECK(fixture.play->ReadReferences(preview->session).HasError());
+        CHECK(fixture.play->RequestSetupTest().HasError());
+
+        SECTION("the existing stereo compositor renders the exact preview scene while Play is idle") {
+            CHECK(fixture.play->ReadTrackedReference(preview->session, 2).HasError());
+            CHECK(fixture.script.frames.layers == 1);
+            CHECK(fixture.script.frames.views == 2);
+        }
+        SECTION("skipped predictions preserve a live tracked planning scope") {
+            SECTION("the native runtime declines rendering") {
+                fixture.script.frames.render = false;
+            }
+            SECTION("the prediction misses its presentation deadline") {
+                fixture.script.clock.sample = 100'000'000;
+            }
+            REQUIRE_FALSE(RequireValue(fixture.play->PrepareRenderFrame(3)));
+            const auto stillTracked = fixture.play->ReadEditorPreview();
+            REQUIRE(stillTracked);
+            CHECK(stillTracked->cancellation == preview->cancellation);
+            CHECK_FALSE(preview->cancellation.IsCancellationRequested());
+        }
+        SECTION("tracking loss cancels the exact planning scope until fresh tracked views") {
+            const auto validFlags = fixture.script.presentation.flags;
+            SECTION("valid but inferred eye position is insufficient") {
+                fixture.script.presentation.flags &= ~XR_VIEW_STATE_POSITION_TRACKED_BIT;
+                if (RequireValue(fixture.play->PrepareRenderFrame(3)))
+                    RequireValue(fixture.play->FinishGui(false));
+            }
+            SECTION("explicitly invalid eye orientation is insufficient") {
+                fixture.script.presentation.flags &= ~(XR_VIEW_STATE_ORIENTATION_VALID_BIT | XR_VIEW_STATE_ORIENTATION_TRACKED_BIT);
+                const auto attempted = fixture.play->PrepareRenderFrame(3);
+                if (attempted.HasValue() && attempted.Value())
+                    RequireValue(fixture.play->FinishGui(false));
+            }
+            SECTION("a rejected native locate withdraws the prior scope") {
+                fixture.script.presentation.malformedFov = true;
+                CHECK(fixture.play->PrepareRenderFrame(3).HasError());
+            }
+            CHECK_FALSE(fixture.play->ReadEditorPreview());
+            CHECK(preview->cancellation.IsCancellationRequested());
+            RequireValue(fixture.play->ProgressRenderTail());
+            REQUIRE(fixture.play->PollEvents().HasValue());
+            CHECK_FALSE(fixture.play->ReadEditorPreview());
+            fixture.script.presentation.flags = validFlags;
+            fixture.script.presentation.malformedFov = false;
+            projectPreviewFrame(4);
+            const auto recovered = fixture.play->ReadEditorPreview();
+            REQUIRE(recovered);
+            CHECK(recovered->session == preview->session);
+            CHECK(recovered->world == preview->world);
+            CHECK(recovered->cancellation != preview->cancellation);
+            CHECK_FALSE(recovered->cancellation.IsCancellationRequested());
+        }
+        SECTION("Play only prepares after native preview exit and retirement") {
+            auto participant = fixture.play->MakeSceneParticipant();
+            REQUIRE(participant->Prepare(fixture.definition, source).HasError());
+            REQUIRE(fixture.play->ReconcileEditorPreview(&source).HasValue());
+            const auto reconciled = fixture.play->ReadEditorPreview();
+            REQUIRE(reconciled);
+            CHECK(reconciled->session == preview->session);
+            CHECK_FALSE(RequireValue(fixture.play->RetireEditorPreview()));
+            CHECK_FALSE(fixture.play->ReadEditorPreview());
+            CHECK(preview->cancellation.IsCancellationRequested());
+            CHECK(fixture.script.events.exits == 1);
+            CHECK(fixture.script.native.liveSessions == 1);
+            REQUIRE(participant->Prepare(fixture.definition, source).HasError());
+            fixture.script.events.Push(XR_SESSION_STATE_STOPPING);
+            fixture.script.events.Push(XR_SESSION_STATE_IDLE);
+            REQUIRE(RequireValue(fixture.play->RetireEditorPreview()));
+            CHECK(fixture.script.native.liveSessions == 0);
+            REQUIRE(fixture.play->SetPlayState(Editor::EditorPlayState::Playing).HasValue());
+            auto play = RequireValue(participant->Prepare(fixture.definition, source));
+            REQUIRE(play->ValidatePublication().HasValue());
+            play->Publish();
+            FocusPlay(fixture);
+            CHECK(fixture.play->ReadReferences(preview->session).HasError());
+            CHECK(fixture.play->CanvasScene() == source.RuntimeId());
+            CHECK(RequireValue(fixture.play->RetireEditorPreview()));
+            CHECK(fixture.play->CanvasScene() == source.RuntimeId());
+            play->Shutdown();
+        }
+        SECTION("an authored edit withdraws evidence before the next reconciliation") {
+            Editor::EditorHistory history;
+            Editor::SceneDocumentCommandExecutor commands{fixture.document, history};
+            REQUIRE(commands.Execute(Editor::RenameSceneObjectCommand{fixture.objects.parent, "Renamed tracking root"}).HasValue());
+            CHECK_FALSE(fixture.play->ReadEditorPreview());
+            CHECK(preview->cancellation.IsCancellationRequested());
+            REQUIRE(fixture.play->ReconcileEditorPreview(&source).HasValue());
+            CHECK(preview->cancellation.IsCancellationRequested());
+        }
+        SECTION("losing focus cancels the exact planning scope even if focus is restored in the same event batch") {
+            fixture.script.events.Push(XR_SESSION_STATE_VISIBLE);
+            fixture.script.events.Push(XR_SESSION_STATE_FOCUSED);
+            REQUIRE(fixture.play->PollEvents().HasValue());
+            CHECK_FALSE(fixture.play->ReadEditorPreview());
+            CHECK(preview->cancellation.IsCancellationRequested());
+            projectPreviewFrame(3);
+            const auto refocused = fixture.play->ReadEditorPreview();
+            REQUIRE(refocused);
+            CHECK(refocused->session == preview->session);
+            CHECK(refocused->world == preview->world);
+            CHECK_FALSE(refocused->cancellation.IsCancellationRequested());
+            CHECK(refocused->cancellation != preview->cancellation);
+        }
+        SECTION("workspace detachment cancels its preview and retains the native exit obligation") {
+            REQUIRE(fixture.play->DetachInput().HasValue());
+            CHECK(preview->cancellation.IsCancellationRequested());
+            CHECK_FALSE(fixture.play->ReadEditorPreview());
+            CHECK_FALSE(RequireValue(fixture.play->RetireEditorPreview()));
+            CHECK(fixture.script.native.liveSessions == 1);
+        }
+        REQUIRE(RequireValue(fixture.ClosePlay()));
+    }
+
+    TEST_CASE("Native editor preview only attempts cold preparation once per failed scene revision", "[xr][application][editor-preview]") {
+        ApplicationFixture fixture;
+        fixture.CreatePlay();
+        const auto input = fixture.InputPort();
+        REQUIRE(fixture.play->AttachInput(input, fixture.source.Port()).HasValue());
+        const auto source = fixture.scene->View();
+        REQUIRE(fixture.play->ReconcileEditorPreview(&source).HasError());
+        const auto nativeSessions = std::ranges::count(fixture.script.native.calls, "session");
+        REQUIRE(fixture.play->ReconcileEditorPreview(&source).HasValue());
+        CHECK(std::ranges::count(fixture.script.native.calls, "session") == nativeSessions);
+        CHECK_FALSE(fixture.play->ReadEditorPreview());
+        REQUIRE(RequireValue(fixture.play->RetireEditorPreview()));
     }
 
     TEST_CASE("Selected quad Play renders and submits every native view with the same layout", "[xr][application][play][selected-quad]") {

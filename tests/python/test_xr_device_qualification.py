@@ -20,17 +20,29 @@ SPEC.loader.exec_module(xr)
 DIGEST = "1" * 64
 
 
+def set_connection(identity, mode):
+    identity["connectionMode"] = mode
+    if mode == "WirelessStreaming":
+        identity["streamingClient"] = {
+            "application": "Synthetic XR Client", "version": "2.7.1",
+            "operatingSystem": "Headset OS", "operatingSystemVersion": "4.3.2",
+        }
+    else:
+        identity.pop("streamingClient", None)
+
+
 @pytest.fixture
 def smoke():
     identity = dict.fromkeys(xr.IDENTITY_FIELDS, "synthetic")
     identity.update(buildSha256=DIGEST, packageReceiptSha256=DIGEST,
                     connectionMode="Tethered", admittedExtensions=["XR_EXT_fixture"])
+    checks = {name: {"status": "Passed", "evidenceSha256": DIGEST, "issue": None} for name in xr.ALL_CHECKS}
+    checks["optionalMR"].update(status="NotRun", evidenceSha256=None, issue="outside-test-plan")
     return {
         "schemaVersion": 1, "category": "Reference", "evidenceLevel": "PhysicalDeviceQualification",
-        "status": "Passed", "tuple": identity,
+        "status": "PassedWithLimitations", "tuple": identity,
         "provenance": {"testPlan": "xr-smoke-v1", "runId": "synthetic-fixture"},
-        "checks": {name: {"status": "Passed", "evidenceSha256": DIGEST, "issue": None}
-                   for name in xr.ALL_CHECKS},
+        "checks": checks,
         "display": {"evidenceSha256": DIGEST, "refreshMilliHertz": [72000, 90000],
                     "viewExtents": [{"width": 1024, "height": 800}, {"width": 1032, "height": 808}]},
     }
@@ -173,11 +185,11 @@ def test_android_system_build_digest_is_scoped_to_standalone_android(smoke):
 
 @pytest.mark.parametrize("mode", sorted(xr.CONNECTION_MODES))
 def test_each_connection_matches_only_its_own_complete_tuple(smoke, mode):
-    smoke["tuple"]["connectionMode"] = mode
+    set_connection(smoke["tuple"], mode)
     expected = declared(smoke)
     xr.check_physical_gate(xr.validate_record(smoke), expected, set())
     for other in xr.CONNECTION_MODES - {mode}:
-        expected["tuple"]["connectionMode"] = other
+        set_connection(expected["tuple"], other)
         with pytest.raises(ValueError, match="declared product tuple"):
             xr.check_physical_gate(smoke, expected, set())
     expected = declared(smoke)
@@ -229,7 +241,7 @@ def test_device_cli_checks_runtime_display_capture(tmp_path, smoke, change, erro
     if change == "run":
         capture["provenance"]["runId"] = "another-run"
     if change == "connection":
-        capture["tuple"]["connectionMode"] = "WirelessStreaming"
+        set_connection(capture["tuple"], "WirelessStreaming")
     if change == "eye-order":
         capture["viewExtents"].reverse()
     data = json.dumps(capture).encode("utf-8")
@@ -287,7 +299,8 @@ def test_device_cli_requires_the_declared_mixed_reality_capture(tmp_path, smoke)
                }}}
     data = json.dumps(capture).encode()
     capture_path.write_bytes(data)
-    smoke["checks"]["optionalMR"]["evidenceSha256"] = hashlib.sha256(data).hexdigest()
+    smoke["status"] = "Passed"
+    smoke["checks"]["optionalMR"].update(status="Passed", evidenceSha256=hashlib.sha256(data).hexdigest(), issue=None)
     record_path.write_text(json.dumps(smoke), encoding="utf-8")
     declaration = dict(declared(smoke), mixedRealityCapabilities=["lightEstimation"])
     declaration_path.write_text(json.dumps(declaration), encoding="utf-8")
@@ -295,7 +308,7 @@ def test_device_cli_requires_the_declared_mixed_reality_capture(tmp_path, smoke)
 
     missing = subprocess.run(command, capture_output=True, text=True, check=False)
     assert missing.returncode != 0
-    assert "must be used together" in missing.stderr
+    assert "--require optionalMR needs --mr-capture" in missing.stderr
     valid = subprocess.run([*command, "--mr-capture", str(capture_path)], capture_output=True, text=True, check=False)
     assert valid.returncode == 0, valid.stderr
 
@@ -415,6 +428,14 @@ def test_desktop_preflight_cli_can_verify_a_separate_receipt(tmp_path, smoke, de
             xr.main()
         assert rejected.value.code == 1
         assert error in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("field", ["buildSha256", "packageReceiptSha256"])
+def test_desktop_preflight_component_cannot_replace_a_product_artifact(desktop_identity, field):
+    component = desktop_identity[field]
+    data = desktop_preflight_receipt(desktop_identity).replace(f"sha256:{'2' * 64}".encode(), f"sha256:{component}".encode(), 1)
+    with pytest.raises(ValueError, match="Desktop component identity cannot identify a product artifact"):
+        xr.check_desktop_preflight(data, desktop_identity, hashlib.sha256(data).hexdigest(), component)
 
 
 @pytest.mark.parametrize(("field", "different", "message"), [

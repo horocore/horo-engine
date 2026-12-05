@@ -1,25 +1,30 @@
 #include "../../../apps/HoroEditor/app/EditorCloudModelProfile.h"
+#include "../mcp/McpAuthorizationTestSupport.h"
+#include "EditorCommandMcpSession.h"
+#include "EditorInspectionMcpTools.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "EditorLocalAgentContext.h"
+#include "EditorLocalAgentHistory.h"
 #include "../../../apps/HoroEditor/app/EditorLocalAgentPanel.h"
 #include "../../../apps/HoroEditor/app/EditorLocalAgentPatch.h"
 #include "../../../apps/HoroEditor/app/EditorLocalAgentPatchCheckpoint.h"
 #include "../../support/AllocationProbe.h"
+#include "../../support/CloudModelCredentialProbe.h"
 #include "../../support/OwnedTestDirectory.h"
 #include "../../support/SourceDocumentTestProject.h"
-#include "EditorWorkspaceViewModel.h"
 #include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Editor/IWorkspacePanel.h"
 #include "Horo/Editor/SourceFileOpenService.h"
 #include "Horo/Editor/WorkspaceMcpControls.h"
 #include "Horo/Editor/WorkspacePanelRegistry.h"
 #include "Horo/Editor/WorkspacePanelHost.h"
+#include "Horo/Editor/WorkspacePanelPresentation.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "Horo/Foundation/Logging/StructuredLogStore.h"
 #include "Horo/Foundation/Platform.h"
+#include "Horo/Mcp/McpErrors.h"
 #include "Horo/Platform/SecureRandom.h"
 #include "Horo/Security/CredentialStore.h"
-#include "Horo/Security/SecurityErrors.h"
 #include "Horo/Editor/WorkspacePanelContext.h"
 #include "editor/screens/workspace/source/EditorSourceReviewCommands.h"
 #include "editor/source_editor/SourceEditorSession.h"
@@ -28,12 +33,15 @@
 #include "helpers/editor_ui/HeadlessEditorGuiFixture.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <chrono>
 #include <cstdlib>
 #include <fstream>
 #include <functional>
+#include <future>
 #include <imgui_internal.h>
 #include <span>
 #include <stdexcept>
@@ -43,6 +51,7 @@
 namespace {
     using namespace Horo;
     using namespace Horo::Editor;
+    using Horo::TestSupport::CloudCredentialProbe;
 
     struct LocalAgentFixture final {
         Editor::Tests::EditorGuiContextFixture gui;
@@ -52,22 +61,26 @@ namespace {
         Input::InputContextToken workspace{
             gui.input.PushContext(Input::InputContextId{"workspace"}, Input::InputContextKind::EditorWorkspace)};
         Input::RawInputCollector collector;
-        EditorWorkspaceViewModel model;
+        WorkspacePanelPresentation presentation;
         DocumentIdentityRegistry documents;
-        WorkspacePanelHost tabHost{model.PanelPresentation(), documents};
+        WorkspacePanelHost tabHost{presentation, documents};
         EditorWorkspaceViewCommandData command;
         EditorLocalAgentPanelHost agent;
 
         explicit LocalAgentFixture(const std::string locale, const std::function<void(PanelContext &)> &configure = {},
-                                   std::shared_ptr<EditorCloudModelProfileStore> profiles = {}, EditorModelProviderOptions options = {})
-            : agent(MakeEditorLocalAgentPanel(jobs.Get(), files, std::move(profiles), nullptr, nullptr, options)) {
+                                   std::shared_ptr<EditorCloudModelProfileStore> profiles = {}, EditorModelProviderOptions options = {},
+                                   const bool enabled = true, EditorLocalAgentXrPointingPort pointing = {},
+                                   EditorImmersiveEditPlanningPort editPlanning = {})
+            : agent(enabled ? MakeEditorLocalAgentPanel(jobs.Get(), files, std::move(profiles), nullptr, nullptr, options,
+                                                        std::move(pointing), std::move(editPlanning))
+                            : EditorLocalAgentPanelHost{}) {
             ImGui::GetIO().IniFilename = nullptr;
             ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
             const auto catalog = std::filesystem::path{HORO_PROJECT_SOURCE_DIR} / "assets/localization/editor" / (locale + ".json");
             REQUIRE(gui.localization.LoadCatalogFile(catalog));
             REQUIRE(gui.localization.Prepare(LocaleTag{locale}));
             REQUIRE(gui.localization.ActivatePrepared());
-            panels.RegisterPanel(agent.panel);
+            agent.RegisterWith(panels);
             PanelContext ctx{.dataBus = gui.editorEvents,
                              .inputRouter = &gui.input,
                              .workspaceInputContext = &workspace,
@@ -88,24 +101,22 @@ namespace {
             gui.input.BeginFrame(collector.Commit());
         }
 
-        std::string Draw(const float width, const bool show = true, const bool log = false) {
-            agent.poll();
+        void Draw(const float width, const bool show = true, std::string *drawnText = nullptr) {
+            agent.Poll();
             gui.imgui.BeginFrame();
             ImGui::SetNextWindowPos({0, 0});
             ImGui::SetNextWindowSize({width, 750});
             ImGui::Begin("Chat dock fixture", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
-            if (log)
+            if (drawnText)
                 ImGui::LogToBuffer();
-            if (show)
-                agent.panel->DrawPanel(ImGui::GetCursorScreenPos(), ImGui::GetContentRegionAvail(), model, command, gui.context);
-            std::string drawn;
-            if (log) {
-                drawn = ImGui::GetCurrentContext()->LogBuffer.c_str();
+            if (show && agent.panel)
+                agent.panel->DrawChat(ImGui::GetContentRegionAvail(), command, gui.context);
+            if (drawnText) {
+                *drawnText = ImGui::GetCurrentContext()->LogBuffer.c_str();
                 ImGui::LogFinish();
             }
             ImGui::End();
             gui.imgui.EndFrame();
-            return drawn;
         }
 
         ImGuiWindow *ChatWindow() const {
@@ -126,6 +137,21 @@ namespace {
             Draw(420);
         }
 
+        ImGuiID SourceApplyId(const std::uint64_t revision, const char *label = "###source_patch_apply") const {
+            auto *chat = ChatWindow();
+            REQUIRE(chat);
+            const int high = static_cast<int>(revision >> 32U);
+            const int low = static_cast<int>(revision & 0xffffffffU);
+            const auto seed = ImHashData(&low, sizeof low, chat->GetID(high));
+            return ImHashStr(label, 0, seed);
+        }
+
+        void ActivateSourceApply(const std::uint64_t revision, const char *label = "###source_patch_apply") {
+            ImGui::FocusWindow(ChatWindow());
+            ImGui::ActivateItemByID(SourceApplyId(revision, label));
+            Draw(420);
+        }
+
         void Enter(const char *id, const char *value) {
             Activate(id, true);
             REQUIRE(ImGui::GetActiveID() == ChatWindow()->GetID(id));
@@ -133,8 +159,10 @@ namespace {
             Draw(420);
         }
 
-        std::string DrawnText() {
-            return Draw(420, true, true);
+        std::string DrawnText(const float width = 420) {
+            std::string text;
+            Draw(width, true, &text);
+            return text;
         }
     };
 
@@ -149,77 +177,91 @@ namespace {
         return false;
     }
 
-    /** @brief Observes credential admission, then prevents network access by rejecting each lookup. */
-    struct CloudCredentialProbe final : Security::CredentialBackend {
-        static constexpr std::string_view Key = "fixture-model-key";
-        std::atomic_uint resolutions{};
-        std::atomic_bool enrolled{};
-        std::vector<CredentialReference> stored;
+    TEST_CASE("Agent history settles the original response after write queue pressure", "[editor][agent][gui][history]") {
+        using Agent::AgentHistoryMessageState;
+        const bool manualRetry = GENERATE(false, true);
+        Horo::Tests::OwnedTestDirectory directory{"agent-history-settlement"};
+        const auto root = std::filesystem::canonical(directory.Path());
+        NativeDurableFileSystem files;
+        JobSystem jobs{{.workerCount = 1, .maxQueuedJobs = 1, .ioWorkerCount = 1}};
+        Editor::Tests::EditorGuiContextFixture gui;
+        const auto catalog = std::filesystem::path{HORO_PROJECT_SOURCE_DIR} / "assets/localization/editor/en-US.json";
+        REQUIRE(gui.localization.LoadCatalogFile(catalog));
+        REQUIRE(gui.localization.Prepare(LocaleTag{"en-US"}));
+        REQUIRE(gui.localization.ActivatePrepared());
+        ImGui::GetIO().IniFilename = nullptr;
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+        {
+            EditorLocalAgentHistory history{jobs, files};
+            history.Attach({root, "history-pressure"});
+            REQUIRE(Await([&] {
+                static_cast<void>(history.Poll());
+                return history.CanReviewRecovery();
+            }));
+            REQUIRE(history.ReviewRecoveryPrompt("A recoverable prompt"));
+            const auto draw = [&](const char *action = nullptr) {
+                constexpr auto windowName = "History settlement fixture";
+                if (action) {
+                    auto *window = ImGui::FindWindowByName(windowName);
+                    REQUIRE(window);
+                    ImGui::FocusWindow(window);
+                    ImGui::ActivateItemByID(window->GetID(action));
+                }
+                gui.imgui.BeginFrame();
+                ImGui::SetNextWindowPos({0, 0});
+                ImGui::SetNextWindowSize({460, 500});
+                ImGui::Begin(windowName);
+                ImGui::LogToBuffer();
+                static_cast<void>(history.Draw(gui.context));
+                const std::string text{ImGui::GetCurrentContext()->LogBuffer.c_str()};
+                ImGui::LogFinish();
+                ImGui::End();
+                gui.imgui.EndFrame();
+                return text;
+            };
+            static_cast<void>(draw());
+            static_cast<void>(draw("Save and send request##history_recovery_start"));
+            REQUIRE(Await([&] { return history.Poll(); }));
 
-        bool Available() const noexcept override {
-            return true;
+            const auto release = std::make_shared<std::atomic_bool>();
+            const auto started = std::make_shared<std::promise<void>>();
+            auto running = started->get_future();
+            auto blocker = jobs.Submit({.resource = JobResource::Io}, [release, started](const CancellationToken &stop) {
+                started->set_value();
+                while (!stop.IsCancellationRequested() && !release->load())
+                    std::this_thread::sleep_for(std::chrono::milliseconds{1});
+            });
+            REQUIRE(blocker.HasValue());
+            REQUIRE(running.wait_for(std::chrono::seconds{5}) == std::future_status::ready);
+            auto queued = jobs.Submit({.resource = JobResource::Io}, [](const CancellationToken &) {});
+            REQUIRE(queued.HasValue());
+
+            history.FinishRecovery(AgentHistoryMessageState::Cancelled);
+            CHECK(history.HasRecovery());
+            if (manualRetry) {
+                REQUIRE(Await([&] {
+                    static_cast<void>(history.Poll());
+                    return draw().find("Retry saving turn status") != std::string::npos;
+                }));
+            }
+            release->store(true);
+            REQUIRE(queued.Value().Wait().HasValue());
+            if (manualRetry)
+                static_cast<void>(draw("Retry saving turn status##history_recovery_retry_settlement"));
+            REQUIRE(Await([&] {
+                static_cast<void>(history.Poll());
+                return !history.HasRecovery();
+            }));
         }
 
-        Result<void> Put(const Security::CredentialReference &reference, Security::SecureBytes secret) override {
-            enrolled = std::ranges::equal(secret.View(), std::as_bytes(std::span{Key}));
-            stored.push_back(reference);
-            return Result<void>::Success();
-        }
-
-        Result<Security::SecureBytes> Resolve(const Security::CredentialReference &reference) override {
-            if (std::ranges::find(stored, reference) == stored.end())
-                return Result<Security::SecureBytes>::Failure(MakeError(SecurityErrors::CredentialNotFound));
-            ++resolutions;
-            return Result<Security::SecureBytes>::Failure(MakeError(SecurityErrors::CredentialRevoked));
-        }
-
-        Result<void> Remove(const Security::CredentialReference &reference) noexcept override {
-            std::erase(stored, reference);
-            enrolled = !stored.empty();
-            return Result<void>::Success();
-        }
-    };
-
-    TEST_CASE("Cloud profile preserves the active binding through stale and failed writes", "[editor][agent][cloud]") {
-        Horo::Tests::OwnedTestDirectory directory{"cloud-profile-write"};
-        const auto path = directory.Path() / "connection.profile";
-        const auto probe = std::make_shared<CloudCredentialProbe>();
-        EditorCloudModelProfileStore
-            store{path, std::make_shared<Security::PersistentCredentialStore>(probe, Platform::CreateNativeSecureRandomSource())};
-        const auto key = [] {
-            return Security::SecureBytes{std::as_bytes(std::span{CloudCredentialProbe::Key})};
-        };
-        CHECK(store.Enroll(std::nullopt, "https://example.invalid/?other=route", "model-a", key()).HasError());
-        std::ofstream{path} << "horo-cloud-model-v1\nhttps://first.invalid\nmodel-a\ninvalid-reference\n\n";
-        CHECK(store.Load().HasError());
-        CHECK(store.Enroll(std::nullopt, "https://first.invalid", "model-a", key()).HasError());
-        CHECK(probe->stored.empty());
-        REQUIRE(std::filesystem::remove(path));
-        const auto original = store.Enroll(std::nullopt, "https://first.invalid", "model-a", key());
-        REQUIRE(original.HasValue());
-        CHECK(store.Enroll(std::nullopt, "https://second.invalid", "model-b", key()).HasError());
-        REQUIRE(probe->stored.size() == 1);
-
-        auto blocked = path;
-        blocked += ".pending";
-        REQUIRE(std::filesystem::create_directory(blocked));
-        std::ofstream{blocked / "active"} << "owned fixture";
-        CHECK(store.Enroll(original.Value(), "https://second.invalid", "model-b", key()).HasError());
-        REQUIRE(probe->stored.size() == 1);
-        CHECK(probe->stored.front() == original.Value().credential);
-        const auto retained = store.Load();
-        REQUIRE(retained.HasValue());
-        CHECK(retained.Value() == original.Value());
-
-        REQUIRE(std::filesystem::remove(blocked / "active"));
-        REQUIRE(std::filesystem::remove(blocked));
-        const auto replaced = store.Enroll(original.Value(), "https://second.invalid", "model-b", key());
-        REQUIRE(replaced.HasValue());
-        REQUIRE(probe->stored.size() == 1);
-        CHECK(probe->stored.front() == replaced.Value().credential);
-        CHECK(store.Revoke(original.Value()).HasError());
-        REQUIRE(store.Revoke(replaced.Value()).HasValue());
-        CHECK(probe->stored.empty());
+        const auto reopened = Agent::AgentConversationStore::Open(files, root, "history-pressure", Agent::RedactHistoryDisplayText);
+        const auto conversations = reopened.Conversations();
+        REQUIRE(conversations.size() == 1);
+        const auto &messages = conversations.front().messages;
+        REQUIRE(messages.size() == 2);
+        CHECK(messages.front().text == "A recoverable prompt");
+        CHECK(messages.back().state == AgentHistoryMessageState::Cancelled);
+        CHECK(messages.back().text.empty());
     }
 
     TEST_CASE("Cloud chat asks before looking up credentials for either approved operation", "[editor][agent][gui][cloud]") {
@@ -361,7 +403,7 @@ namespace {
         {
             const Horo::Tests::AllocationProbe::ScopedMeasurement measurement;
             for (std::size_t frame = 0; frame < frames; ++frame)
-                local.agent.poll();
+                local.agent.Poll();
             idle = measurement.Snapshot();
         }
         CHECK(idle.requests == 0);
@@ -375,6 +417,44 @@ namespace {
         CAPTURE(locale, visible.requests, visible.requestedBytes);
         CHECK(visible.requests <= 4 * frames);
         CHECK(visible.requestedBytes <= 256 * frames);
+    }
+
+    TEST_CASE("Disabled and local-only agent frames do not retain idle allocations", "[editor][agent][gui][performance]") {
+        using namespace Horo::Tests::AllocationProbe;
+        const bool enabled = GENERATE(false, true);
+        LocalAgentFixture fixture{"en-US", {}, {}, {.policy = EditorModelProviderPolicy::LocalOnly}, enabled};
+        const auto &right = fixture.panels.GetPanelsForArea(WorkspaceDockArea::Right);
+        REQUIRE(right.size() == (enabled ? 1U : 0U));
+        fixture.Draw(420);
+        CHECK((fixture.ChatWindow() != nullptr) == enabled);
+        const auto ui = fixture.DrawnText();
+        CHECK((ui.find("Local-only AI mode.") != std::string::npos) == enabled);
+        CHECK(ui.find("Use a cloud model") == std::string::npos);
+        for (int warmup = 0; warmup < 12; ++warmup)
+            fixture.Draw(420);
+
+        constexpr std::size_t frames = 120;
+        Measurement requests;
+        LiveMeasurement retained;
+        std::array<LiveAllocation, 256> storage{};
+        std::chrono::steady_clock::duration elapsed;
+        {
+            ScopedMeasurement allocationProbe;
+            ScopedLiveMeasurement liveProbe{storage};
+            const auto start = std::chrono::steady_clock::now();
+            for (std::size_t frame = 0; frame < frames; ++frame)
+                fixture.Draw(420);
+            elapsed = std::chrono::steady_clock::now() - start;
+            requests = allocationProbe.Snapshot();
+            retained = liveProbe.Snapshot();
+        }
+        const auto meanFrameMicroseconds = std::chrono::duration<double, std::micro>{elapsed}.count() / frames;
+        CAPTURE(enabled, frames, meanFrameMicroseconds, requests.requests, requests.requestedBytes,
+                retained.liveBytes, retained.peakBytes);
+        CHECK_FALSE(retained.incomplete);
+        CHECK(retained.liveBytes == 0);
+        CHECK(requests.requests <= (enabled ? 4 * frames : 0));
+        CHECK(requests.requestedBytes <= (enabled ? 256 * frames : 0));
     }
 
     TEST_CASE("Local chat owns keyboard input only while its text field is presented", "[editor][agent][gui]") {
@@ -535,6 +615,122 @@ namespace {
         CHECK(reads == 1);
     }
 
+    TEST_CASE("Play pointing review waits for a current non-voice controller capture", "[editor][agent][gui][play]") {
+        CancellationSource selectionLifetime;
+        using Pointing = EditorLocalAgentXrPointingPort;
+        bool available{};
+        bool sourceCurrent{true};
+        std::size_t starts{}, reviews{}, cancellations{};
+        Pointing::Capture capture;
+        const Pointing pointing{
+            [&] { return available; },
+            [&](const CancellationToken lifetime) {
+                CHECK_FALSE(lifetime.IsCancellationRequested());
+                ++starts;
+                return std::optional<std::uint64_t>{8};
+            },
+            [&](const std::uint64_t id) -> std::optional<Pointing::Capture> {
+                CHECK(id == 8);
+                return sourceCurrent ? std::optional{capture} : std::nullopt;
+            },
+            [&](const std::uint64_t id) {
+                CHECK(id == 8);
+                ++cancellations;
+            }};
+        LocalAgentFixture fixture{"en-US", [&](PanelContext &context) {
+            context.captureSceneSelection = [&](const AgentSceneSelectionPurpose purpose) {
+                CHECK(purpose == AgentSceneSelectionPurpose::ImmersivePlay);
+                return std::optional{AgentSceneSelectionSnapshot{.documentEpoch = 5, .documentRevision = 9,
+                                                                 .lifetime = selectionLifetime.Token()}};
+            };
+            context.reviewAgentSceneReferences = [&](const AgentSceneReferenceRequest &request) {
+                ++reviews;
+                CHECK(request.documentEpoch == 5);
+                CHECK(request.documentRevision == 9);
+                CHECK(request.worldGeneration == 12);
+                CHECK(request.structuralRevision == 7);
+                CHECK(request.source == AgentSceneReferenceSource::Pointing);
+                REQUIRE(request.objects.size() == 2);
+                CHECK(request.objects[0] == 42);
+                CHECK(request.objects[1] == 91);
+                AgentSceneReferenceReview review{.documentRevision = request.documentRevision};
+                review.candidates[0] = {request.objects[0], AgentSceneReferenceState::Available};
+                review.candidates[1] = {request.objects[1], AgentSceneReferenceState::Locked};
+                review.count = 2;
+                return std::optional{review};
+            };
+            context.agentSceneReferencesCurrent = [](const auto &) { return true; };
+        }, {}, {.policy = EditorModelProviderPolicy::LocalOnly}, true, pointing};
+
+        constexpr std::string_view button = "Inspect XR pointing";
+        CHECK(fixture.DrawnText().find(button) == std::string::npos);
+        available = true;
+        CHECK(fixture.DrawnText().find(button) != std::string::npos);
+        CHECK(starts == 0);
+        fixture.Activate("###xr_play_pointing_review");
+        CHECK(fixture.DrawnText().find("press the controller's select control") != std::string::npos);
+        CHECK(starts == 1);
+        CHECK(reviews == 0);
+
+        capture.evidence =
+            EditorLocalAgentXrPointingEvidence{.worldGeneration = 12, .structuralRevision = 7, .objects = {42, 91}, .count = 2};
+        const auto reviewed = fixture.DrawnText();
+        CHECK(reviewed.find("Available #42") != std::string::npos);
+        CHECK(reviewed.find("Locked #91") != std::string::npos);
+        CHECK(fixture.DrawnText().find("Available #42") != std::string::npos);
+        CHECK(reviews == 1);
+
+        SECTION("source retirement withdraws the result") {
+            sourceCurrent = false;
+        }
+        SECTION("workspace retirement withdraws the result") {
+            selectionLifetime.RequestCancellation();
+        }
+        CHECK(fixture.DrawnText().find("Available #42") == std::string::npos);
+        fixture.agent.panel->OnPresentationHidden(fixture.command);
+        CHECK(cancellations == 1);
+        CHECK(fixture.DrawnText().find("Dismiss pointing review") == std::string::npos);
+        CHECK(reviews == 1);
+    }
+
+    TEST_CASE("Cloud provider selection leaves local Play diagnostics available", "[editor][agent][gui][play]") {
+        Horo::Tests::OwnedTestDirectory directory{"cloud-play-diagnostics"};
+        const auto probe = std::make_shared<CloudCredentialProbe>();
+        auto profiles = std::make_shared<EditorCloudModelProfileStore>(
+            directory.Path() / "connection.profile",
+            std::make_shared<Security::PersistentCredentialStore>(probe, Platform::CreateNativeSecureRandomSource()));
+        unsigned reads{};
+        bool current = true;
+        LocalAgentFixture fixture{"tr-TR", [&](PanelContext &context) {
+            context.canReviewSelectedPlayReferences = [] { return true; };
+            context.readSelectedPlayReferences = [&] {
+                ++reads;
+                AgentSceneReferenceReview review{.documentRevision = 9};
+                review.candidates[0] = {42, AgentSceneReferenceState::Available};
+                review.count = 1;
+                return std::optional{review};
+            };
+            context.agentSceneReferencesCurrent = [&](const auto &) { return current; };
+        }, std::move(profiles)};
+        Theme::ApplyUiScale(150, 1.0F);
+        fixture.Draw(420);
+        fixture.Activate("###cloud_use");
+        const auto cloud = fixture.DrawnText(330);
+        CHECK(cloud.find("Yerel model kullan") != std::string::npos);
+        CHECK(cloud.find("Play modundaki güncel seçimi incele") != std::string::npos);
+        CHECK(reads == 0);
+
+        fixture.Activate("###xr_play_selection_review");
+        const auto reviewed = fixture.DrawnText(330);
+        CHECK(reviewed.find("Kullanılabilir #42") != std::string::npos);
+        CHECK(reads == 1);
+        current = false;
+        const auto retired = fixture.DrawnText(330);
+        CHECK(retired.find("Kullanılabilir #42") == std::string::npos);
+        CHECK(retired.find("Kaydedilen seçim veya Play sahnesi artık güncel değil.") != std::string::npos);
+        CHECK(probe->resolutions == 0);
+    }
+
     TEST_CASE("Viewport numbers are captured only after a user opens their review", "[editor][agent][gui][viewport]") {
         CancellationSource owner;
         int captured{};
@@ -572,6 +768,7 @@ namespace {
         CancellationSource owner;
         CancellationSource replacement;
         bool replaceSelection = false;
+        bool moveCamera = false;
         AgentSceneSelectionSnapshot selection{.documentEpoch = 1,
                                               .objects = {42},
                                               .objectCount = 1,
@@ -594,6 +791,12 @@ namespace {
                     result.lifetime = replacement.Token();
                     result.selectionRevision = 2;
                     result.objects.front() = 77;
+                }
+                if (moveCamera) {
+                    owner.RequestCancellation();
+                    result.lifetime = replacement.Token();
+                    ++result.viewport->revision;
+                    result.viewport->position[0] = 20;
                 }
                 if (scope == AgentViewportComponents::LocalTransforms) {
                     result.transforms[0] = {result.objects.front(), {7, 8, 9}, {0, 0, 0, 1}, {1, 1, 1}};
@@ -618,6 +821,14 @@ namespace {
             const auto drawn = fixture.DrawnText();
             CHECK(drawn.find("camera.position") == std::string::npos);
             CHECK(drawn.find("object 77 local transform") == std::string::npos);
+            CHECK(drawn.find(fixture.gui.localization.Get("editor", "workspace.local_agent.context_stale")) != std::string::npos);
+        }
+        SECTION("a camera moved during the component read needs its own review") {
+            moveCamera = true;
+            fixture.Activate("###context_viewport_add_transforms");
+            const auto drawn = fixture.DrawnText();
+            CHECK(drawn.find("camera.position") == std::string::npos);
+            CHECK(drawn.find("object 42 local transform") == std::string::npos);
             CHECK(drawn.find(fixture.gui.localization.Get("editor", "workspace.local_agent.context_stale")) != std::string::npos);
         }
     }
@@ -662,6 +873,164 @@ namespace {
         CHECK(fixture.DrawnText().find("Stop") == std::string::npos);
         fixture.Activate("###scene_query_review");
         CHECK(fixture.DrawnText().find("Current scene objects " + std::to_string(scene.count)) != std::string::npos);
+    }
+
+    TEST_CASE("XR Edit planning requires separate local inference and viewport decisions", "[.][chat-http]") {
+        const auto *modelEndpoint = std::getenv("HORO_MODEL_TEST_ENDPOINT");
+        REQUIRE(modelEndpoint);
+        const bool currentCameraEvidence = GENERATE(true, false);
+        CancellationSource xrLifetime, documentLifetime, endpointLifetime;
+        const XR::XRSessionId xrSession{{XR::XRRuntimeGeneration::Create(1).Value(), {0, 1}}, {0, 1}};
+        const EditorImmersiveEditSource xr{xrSession, {xrSession, {0, 1}}, XR::XRCapabilityRevision::Create(1).Value(), xrLifetime.Token()};
+        bool nativeEditAvailable{};
+        bool targetRevisionCurrent = true;
+        std::size_t stages{};
+        std::size_t componentReads{};
+        std::function<bool()> canApply;
+        std::optional<std::uint64_t> pendingReview;
+        const auto readComponents = [&](const ObjectInspectionRequest &request) {
+            ++componentReads;
+            CHECK((request.expected == InspectionSceneRevision{5, 0}));
+            CHECK((request.objects == std::vector<std::uint64_t>{42, 43}));
+            return Result<ComponentInspectionPage>::Success(
+                {.scene = {5, currentCameraEvidence ? 0U : 1U}, .records = {{42, {1}}, {43, {}}}});
+        };
+        const auto proposeEdits = [&](const InspectionSceneRevision scene, const std::span<const AgentViewportTransform> transforms,
+                                      const std::span<const AgentSceneObjectRename> renames,
+                                      const std::span<const AgentSceneLightUpdate> lights,
+                                      const std::span<const AgentSceneObjectRemoval> removals,
+                                      const std::span<const AgentSceneObjectCreation> creations, std::function<bool()> authorized) {
+            CHECK((scene == InspectionSceneRevision{5, 0}));
+            REQUIRE(transforms.size() == 1);
+            CHECK(transforms.front().object == 42);
+            CHECK((transforms.front().translation == std::array{1.0F, 0.0F, 0.0F}));
+            REQUIRE(renames.size() == 1);
+            CHECK(renames.front().object == 42);
+            CHECK(renames.front().name == "Reviewed");
+            REQUIRE(lights.size() == 1);
+            CHECK(lights.front().object == 44);
+            CHECK_FALSE(lights.front().enabled);
+            REQUIRE(removals.size() == 1);
+            CHECK(removals.front().object == 43);
+            REQUIRE(creations.size() == 1);
+            CHECK(creations.front().name == "Marker");
+            CHECK(authorized());
+            canApply = std::move(authorized);
+            ++stages;
+            pendingReview = 55;
+            return Result<std::uint64_t>::Success(*pendingReview);
+        };
+        const auto inspectTargets = [&](const InspectionSceneRevision scene, const std::span<const std::uint64_t> objects) {
+            CHECK((scene == InspectionSceneRevision{5, 0}));
+            CHECK(std::ranges::equal(objects, std::array<std::uint64_t, 3>{42, 44, 43}));
+            return targetRevisionCurrent ? Result<void>::Success() : Result<void>::Failure(MakeError(Mcp::McpErrors::OperationUnavailable));
+        };
+        const auto isReviewPending = [&](const std::uint64_t id) {
+            return Result<bool>::Success(pendingReview == id);
+        };
+        const auto endpoint =
+            std::make_shared<const EditorInspectionCommandEndpoint>(EditorInspectionCommandEndpoint{.project = "layout-test",
+                                                                                                    .authorizationRevision = 1,
+                                                                                                    .owner = std::this_thread::get_id(),
+                                                                                                    .readComponents = readComponents,
+                                                                                                    .proposeEdits = proposeEdits,
+                                                                                                    .inspectEditTargets = inspectTargets,
+                                                                                                    .isSceneReviewPending = isReviewPending,
+                                                                                                    .lifetime = endpointLifetime.Token()});
+        auto policy = std::make_shared<Mcp::McpAuthorization>(std::make_shared<Mcp::Test::Entropy>());
+        REQUIRE(policy->SetTrust("layout-test", 1, true).HasValue());
+        auto session =
+            EditorCommandMcpSession::Create({.inspection = endpoint},
+                                            {"editor-command-panel", "layout-test", 1, {std::string{EditorSceneProposalGrant}}}, policy);
+        REQUIRE(session.HasValue());
+        LocalAgentFixture fixture{"en-US", [&](PanelContext &context) {
+            context.captureSceneSelection = [&](const AgentSceneSelectionPurpose purpose) {
+                CHECK(purpose == AgentSceneSelectionPurpose::ImmersiveEdit);
+                return std::optional{AgentSceneSelectionSnapshot{.documentEpoch = 5,
+                                                                 .objects = {42},
+                                                                 .objectCount = 1,
+                                                                 .lifetime = documentLifetime.Token()}};
+            };
+        }, {}, {.policy = EditorModelProviderPolicy::LocalOnly}, true, {}, {.readSource = [&] {
+            return nativeEditAvailable ? std::optional{xr} : std::nullopt;
+        }, .planningSession = [&] {
+            return session.Value().get();
+        }}};
+        fixture.Draw(420);
+        fixture.Enter("##Endpoint", modelEndpoint);
+        fixture.Enter("##Model", "editor-xr-edit-plan");
+        fixture.Enter("##Prompt", "Rename the selected object for review");
+        CHECK(fixture.DrawnText().find("Review XR Edit plan request") == std::string::npos);
+        nativeEditAvailable = true;
+        fixture.Draw(420);
+        fixture.Activate("###xr_edit_plan_offer");
+        const auto consent = fixture.DrawnText();
+        CHECK(consent.find("scene.propose_edits") != std::string::npos);
+        CHECK(consent.find(R"({"epoch":5,"revision":0})") != std::string::npos);
+        CHECK(consent.find("Selected object ID 42") != std::string::npos);
+        CHECK(consent.find("Rename the selected object for review") != std::string::npos);
+        CHECK(consent.find("Planning the Scene proposal") == std::string::npos);
+        CHECK(stages == 0);
+
+        fixture.Activate("###xr_edit_plan_send");
+        const auto ready = Await([&] {
+            return fixture.DrawnText().find("Open viewport review") != std::string::npos;
+        });
+        INFO(fixture.DrawnText());
+        REQUIRE(ready);
+        const auto impact = fixture.DrawnText();
+        CHECK(impact.find("Change transform of object #42") != std::string::npos);
+        CHECK(impact.find("Rename object #42 to Reviewed") != std::string::npos);
+        CHECK(impact.find("Disable light on object #44") != std::string::npos);
+        CHECK(impact.find("Remove object #43") != std::string::npos);
+        CHECK(impact.find("Create object Marker") != std::string::npos);
+        CHECK(impact.find("can change world-space placement") != std::string::npos);
+        CHECK((impact.find("changes the transform of a Scene camera") != std::string::npos) == currentCameraEvidence);
+        CHECK(impact.find("Model summary") != std::string::npos);
+        CHECK(impact.find("Rename the object in a Scene preview.") != std::string::npos);
+        CHECK(componentReads == 1);
+        CHECK(stages == 0);
+
+        SECTION("staging tracks the exact owner review while retaining separate approval") {
+            fixture.Activate("###xr_edit_plan_stage");
+            REQUIRE(stages == 1);
+            REQUIRE(canApply);
+            CHECK(canApply());
+            const auto open = fixture.DrawnText();
+            CHECK(open.find("Open viewport review") == std::string::npos);
+            CHECK(open.find("Viewport review opened") != std::string::npos);
+            SECTION("retiring the native source revokes approval") {
+                xrLifetime.RequestCancellation();
+                pendingReview.reset();
+                CHECK_FALSE(canApply());
+                CHECK(fixture.DrawnText().find("The selected context changed or expired.") != std::string::npos);
+            }
+            SECTION("viewport Discard clears the panel while the Scene and XR scope remain current") {
+                pendingReview.reset();
+                const auto closed = fixture.DrawnText();
+                CHECK(closed.find("Viewport review opened") == std::string::npos);
+                CHECK(closed.find("The selected context changed or expired.") == std::string::npos);
+                CHECK(closed.find("Review XR Edit plan request") != std::string::npos);
+                CHECK_FALSE(canApply());
+                CHECK_FALSE(xrLifetime.Token().IsCancellationRequested());
+                CHECK_FALSE(documentLifetime.Token().IsCancellationRequested());
+                fixture.Enter("##Prompt", "New request after discarding");
+                CHECK(stages == 1);
+            }
+        }
+        SECTION("closing the MCP session withdraws the plan before any staging") {
+            REQUIRE(session.Value()->Close().HasValue());
+            CHECK(fixture.DrawnText().find("Open viewport review") == std::string::npos);
+            CHECK(stages == 0);
+        }
+        SECTION("losing the target revision withdraws the cached impact and staging action") {
+            targetRevisionCurrent = false;
+            const auto withdrawn = fixture.DrawnText();
+            CHECK(withdrawn.find("Open viewport review") == std::string::npos);
+            CHECK(withdrawn.find("Remove object #43") == std::string::npos);
+            CHECK(withdrawn.find("changes the transform of a Scene camera") == std::string::npos);
+            CHECK(stages == 0);
+        }
     }
 
     TEST_CASE("An explicitly allowed scene query runs once against the disclosed count", "[.][chat-http]") {
@@ -1055,7 +1424,7 @@ namespace {
             return fixture.DrawnText().find("Review changes in source editor") != std::string::npos;
         }));
         fixture.Draw(350);
-        const auto narrow = fixture.Draw(350, true, true);
+        const auto narrow = fixture.DrawnText(350);
         const auto *chat = fixture.ChatWindow();
         REQUIRE(chat);
         CHECK(chat->ContentSizeIdeal.x <= chat->InnerRect.GetWidth());
@@ -1305,6 +1674,189 @@ namespace {
         CHECK(LoadEditorPatchCheckpoint(project.directory, "layout-test", std::span{&latest, 1}, {}).HasError());
     }
 
+    TEST_CASE("A review checkpoint retains the full set of offered source paths", "[editor][agent][source]") {
+        using namespace Proposals;
+        TestSupport::SourceProject project;
+        SourceDocumentService documents{project.directory};
+        EditorLocalAgentPatchSource offered{{}, "test", 1};
+        for (std::size_t index = 0; index < Limits{}.maximumFiles; ++index) {
+            const auto name = "source-" + std::to_string(index) + ".cpp";
+            project.Put("original", name.c_str());
+            const auto opened = documents.Open(project.Identity(name.c_str(), index + 1), project.directory / name);
+            REQUIRE(opened.HasValue());
+            offered.sources.push_back(opened.Value());
+        }
+        auto prepared = PrepareEditorLocalPatchReview(
+            R"({"version":1,"files":[{"kind":"edit","path":"source-0.cpp","hunks":[{"offset":0,"before":"original","after":"proposed"}]}]})",
+            offered, "workspace", 1);
+        REQUIRE(prepared.HasValue());
+        auto review = std::move(prepared).Value();
+        REQUIRE(review.decisions.Decide(*review.plan, {0}, ReviewChoice::Accept).HasValue());
+        NativeDurableFileSystem files;
+        REQUIRE(
+            SaveEditorPatchCheckpoint(files, project.directory, {review.proposal, review.decisions, review.offeredPaths}, {}).HasValue());
+        const auto loaded = LoadEditorPatchCheckpoint(project.directory, "workspace", offered.sources, {});
+        REQUIRE(loaded.HasValue());
+        REQUIRE(loaded.Value());
+        CHECK(loaded.Value()->offeredPaths == review.offeredPaths);
+        CHECK(loaded.Value()->proposal.Digest() == review.proposal.Digest());
+        CHECK(loaded.Value()->decisions.State({0}).Value() == ReviewState::Accepted);
+        CHECK(offered.sources.front().IsCurrent());
+        CHECK(offered.sources.front().Text() == "original");
+    }
+
+    TEST_CASE("A restored hunk review shows both texts and pages through the entire proposal", "[editor][agent][source]") {
+        TestSupport::SourceProject project;
+        project.Put("old value", "review.cpp");
+        SourceFileOpenService owner{project.directory};
+        const auto source = *owner.Open({.path = "review.cpp"}).Value().sourceSnapshot;
+        const std::array sources{source};
+        const std::string replacement = "new value " + std::string(1013, 'a') + "ğ final value";
+        auto prepared = PrepareEditorLocalPatchReview(
+            R"({"version":1,"files":[{"kind":"edit","path":"review.cpp","hunks":[{"offset":0,"before":"old value","after":")" +
+                replacement + R"("}]}]})",
+            {{source}, "test", 1}, "layout-test", 1);
+        REQUIRE(prepared.HasValue());
+        const auto &review = prepared.Value();
+        NativeDurableFileSystem files;
+        REQUIRE(SaveEditorPatchCheckpoint(files, project.directory, {review.proposal, review.decisions, review.offeredPaths}, {})
+                    .HasValue());
+        LocalAgentFixture fixture{"en-US", [&](PanelContext &panel) {
+            panel.projectFileRoot = &project.directory;
+            panel.openSourceSnapshots = [&] { return std::span<const SourceDocumentSnapshot>{sources}; };
+            panel.requestSourceReview = [](const auto &, const auto &, auto, auto &) { return false; };
+        }};
+        fixture.Draw(420);
+        fixture.Activate("###source_patch_checkpoint_load");
+        REQUIRE(Await([&] { return fixture.DrawnText().find("Saved source review restored.") != std::string::npos; }));
+        fixture.Activate("###source_patch_hunks");
+        const auto first = fixture.DrawnText();
+        REQUIRE(first.find("Change 1/1") != std::string::npos);
+        CHECK(first.find("old value") != std::string::npos);
+        CHECK(first.find("new value") != std::string::npos);
+        CHECK(first.find("final value") == std::string::npos);
+        fixture.Activate("###source_patch_next_text_page");
+        CHECK(fixture.DrawnText().find("final value") != std::string::npos);
+        CHECK(fixture.command.command == EditorWorkspaceViewCommand::None);
+        CHECK(owner.Documents().Snapshot(source.Identity().instance).Value().SharesStateWith(source));
+    }
+
+    TEST_CASE("A queued hunk decision cannot select the newly displayed change", "[editor][agent][source]") {
+        TestSupport::SourceProject project;
+        project.Put("one two", "review.cpp");
+        SourceFileOpenService owner{project.directory};
+        const auto source = *owner.Open({.path = "review.cpp"}).Value().sourceSnapshot;
+        const std::array sources{source};
+        const auto prepared = PrepareEditorLocalPatchReview(
+            R"({"version":1,"files":[{"kind":"edit","path":"review.cpp","hunks":[
+                {"offset":0,"before":"one","after":"three"},{"offset":4,"before":"two","after":"four"}
+            ]}]})",
+            {{source}, "test", 1}, "layout-test", 1);
+        REQUIRE(prepared.HasValue());
+        const auto &review = prepared.Value();
+        NativeDurableFileSystem files;
+        REQUIRE(SaveEditorPatchCheckpoint(files, project.directory, {review.proposal, review.decisions, review.offeredPaths}, {})
+                    .HasValue());
+        LocalAgentFixture fixture{"en-US", [&](PanelContext &panel) {
+            panel.projectFileRoot = &project.directory;
+            panel.openSourceSnapshots = [&] { return std::span<const SourceDocumentSnapshot>{sources}; };
+            panel.requestSourceReview = [](const auto &, const auto &, auto, auto &) { return false; };
+        }};
+        fixture.Draw(420);
+        fixture.Activate("###source_patch_checkpoint_load");
+        REQUIRE(Await([&] { return fixture.DrawnText().find("Saved source review restored.") != std::string::npos; }));
+        fixture.Activate("###source_patch_hunks");
+        REQUIRE(fixture.DrawnText().find("Change 1/2") != std::string::npos);
+        auto *chat = fixture.ChatWindow();
+        REQUIRE(chat);
+        const auto previous = ImHashStr("###source_patch_accept_hunk", 0, chat->GetID(0));
+        fixture.Activate("###source_patch_next_hunk");
+        REQUIRE(fixture.DrawnText().find("Change 2/2") != std::string::npos);
+        ImGui::FocusWindow(chat);
+        ImGui::ActivateItemByID(previous);
+        fixture.Draw(420);
+        CHECK(fixture.DrawnText().find("Mixed decisions") == std::string::npos);
+        ImGui::ActivateItemByID(ImHashStr("###source_patch_accept_hunk", 0, chat->GetID(1)));
+        fixture.Draw(420);
+        CHECK(fixture.DrawnText().find("Mixed decisions") != std::string::npos);
+        CHECK(fixture.command.command == EditorWorkspaceViewCommand::None);
+        CHECK(source.IsCurrent());
+    }
+
+    TEST_CASE("Chat keeps all proposal files reachable without drawing every card on one page", "[editor][agent][source]") {
+        using namespace Proposals;
+        TestSupport::SourceProject project;
+        SourceDocumentService documents{project.directory};
+        EditorLocalAgentPatchSource offered{{}, "test", 1};
+        const auto count = Limits{}.maximumFiles;
+        const auto path = [](std::size_t index) { return "paged-source-" + std::to_string(index) + ".cpp"; };
+        std::string reply = R"({"version":1,"files":[)";
+        for (std::size_t index = 0; index < count; ++index) {
+            const auto name = path(index);
+            project.Put("original", name.c_str());
+            const auto opened = documents.Open(project.Identity(name.c_str(), index + 1), project.directory / name);
+            REQUIRE(opened.HasValue());
+            offered.sources.push_back(opened.Value());
+            if (index > 0)
+                reply += ',';
+            reply += R"({"kind":"edit","path":")" + name + R"(","hunks":[{"offset":0,"before":"original","after":"proposed"}]})";
+        }
+        reply += "]}";
+        const auto prepared = PrepareEditorLocalPatchReview(reply, offered, "layout-test", 1);
+        REQUIRE(prepared.HasValue());
+        const auto &review = prepared.Value();
+        NativeDurableFileSystem files;
+        REQUIRE(SaveEditorPatchCheckpoint(files, project.directory, {review.proposal, review.decisions, review.offeredPaths}, {}).HasValue());
+
+        std::optional<std::size_t> selected;
+        std::size_t applyRequests{};
+        LocalAgentFixture fixture{"en-US", [&](PanelContext &panel) {
+            panel.projectFileRoot = &project.directory;
+            panel.openSourceSnapshots = [&] { return std::span<const SourceDocumentSnapshot>{offered.sources}; };
+            panel.requestSourceReview = [&](const auto &, const auto &, const std::size_t index, auto &) {
+                selected = index;
+                return true;
+            };
+            panel.requestSourceReviewApply = [&](const auto &, const auto &, const auto &, const auto &, auto &) {
+                ++applyRequests;
+                return false;
+            };
+        }};
+        fixture.Draw(350);
+        fixture.Activate("###source_patch_checkpoint_load");
+        REQUIRE(Await([&] { return fixture.DrawnText().find("Saved source review restored.") != std::string::npos; }));
+
+        constexpr std::size_t PageSize = 8;
+        for (std::size_t first = 0; first < count; first += PageSize) {
+            const auto text = fixture.DrawnText(350);
+            const auto last = std::min(first + PageSize, count);
+            for (std::size_t index = 0; index < count; ++index)
+                CHECK((text.find(review.files[index].path.Value()) != std::string::npos) == (index >= first && index < last));
+            if (last < count)
+                fixture.Activate("###source_patch_next_file_page");
+        }
+        const auto lastCard = fixture.ChatWindow()->GetID(static_cast<int>(count - 1));
+        ImGui::ActivateItemByID(ImHashStr("###source_patch_review", 0, lastCard));
+        fixture.Draw(350);
+        CHECK(selected == count - 1);
+        CHECK(fixture.command.command == EditorWorkspaceViewCommand::None);
+        CHECK(offered.sources.back().IsCurrent());
+
+        fixture.Activate("###source_patch_accept_all");
+        const auto &hidden = offered.sources.front();
+        REQUIRE(documents.Edit(hidden.Identity().instance, {hidden.Revision(), 0, hidden.Text().size(), "manual edit"}).HasValue());
+        const auto stale = fixture.DrawnText();
+        CHECK(stale.find(review.files.front().path.Value()) == std::string::npos);
+        CHECK(stale.find("The source changed after this request.") != std::string::npos);
+        fixture.ActivateSourceApply(2);
+        CHECK(applyRequests == 0);
+        CHECK(fixture.command.command == EditorWorkspaceViewCommand::None);
+        CHECK(offered.sources.back().IsCurrent());
+
+        fixture.Activate("###source_patch_previous_file_page");
+        CHECK(fixture.DrawnText().find(review.files.back().path.Value()) == std::string::npos);
+    }
+
     TEST_CASE("Chat checks detached proposed HoroScript and hides results after the source changes", "[editor][agent][source]") {
         TestSupport::SourceProject project;
         project.Put("return 1", "check.lua");
@@ -1371,14 +1923,35 @@ namespace {
         CHECK(ready.find("Approve build") != std::string::npos);
         CHECK(ready.find("Approve tests") == std::string::npos);
         CHECK_FALSE(requested);
-        fixture.Activate("###source_validation_approve_build");
+        const auto staleBuild = fixture.SourceApplyId(1, "###source_validation_approve_build");
+        state.audit = std::make_shared<const Proposals::SourceReviewAudit>();
+        ImGui::ActivateItemByID(staleBuild);
+        fixture.Draw(420);
+        CHECK_FALSE(requested);
+        requested.reset();
+        fixture.ActivateSourceApply(2, "###source_validation_approve_build");
+        CHECK(requested == SourceReviewValidationAction::Build);
+        requested.reset();
+        const auto priorBuildStage = fixture.SourceApplyId(2, "###source_validation_approve_build");
+        state.validation = BuildFailed;
+        ImGui::ActivateItemByID(priorBuildStage);
+        fixture.Draw(420);
+        CHECK_FALSE(requested);
+        requested.reset();
+        fixture.ActivateSourceApply(3, "###source_validation_approve_build");
         CHECK(requested == SourceReviewValidationAction::Build);
         requested.reset();
         state.validation = BuildPassed;
         state.canRunTests = true;
         CHECK(fixture.DrawnText().find("Approve tests") != std::string::npos);
         CHECK_FALSE(requested);
-        fixture.Activate("###source_validation_approve_test");
+        const auto staleTest = fixture.SourceApplyId(4, "###source_validation_approve_test");
+        state.audit = std::make_shared<const Proposals::SourceReviewAudit>();
+        ImGui::ActivateItemByID(staleTest);
+        fixture.Draw(420);
+        CHECK_FALSE(requested);
+        requested.reset();
+        fixture.ActivateSourceApply(5, "###source_validation_approve_test");
         CHECK(requested == SourceReviewValidationAction::Test);
         requested.reset();
         state.validation = Stale;
@@ -1386,6 +1959,26 @@ namespace {
         const auto stale = fixture.DrawnText();
         CHECK(stale.find("Validation is stale.") != std::string::npos);
         CHECK(stale.find("Approve tests") == std::string::npos);
+    }
+
+    TEST_CASE("A queued group undo cannot revert a replacement source review", "[editor][agent][source]") {
+        Proposals::SourceTransactionStatus state{.canUndo = true, .audit = std::make_shared<const Proposals::SourceReviewAudit>()};
+        unsigned requests{};
+        LocalAgentFixture fixture{"en-US", [&](PanelContext &panel) {
+            panel.sourceReviewTransaction = [&] { return state; };
+            panel.requestSourceReviewUndo = [&](const auto &, auto &) {
+                ++requests;
+                return true;
+            };
+        }};
+        fixture.Draw(420);
+        const auto previous = fixture.SourceApplyId(1, "###source_patch_revert");
+        state.audit = std::make_shared<const Proposals::SourceReviewAudit>();
+        ImGui::ActivateItemByID(previous);
+        fixture.Draw(420);
+        CHECK(requests == 0);
+        fixture.ActivateSourceApply(2, "###source_patch_revert");
+        CHECK(requests == 1);
     }
 
     TEST_CASE("Structural confirmation follows accepted files in a restored review", "[editor][agent][source]") {
@@ -1430,7 +2023,7 @@ namespace {
         REQUIRE(Await([&] {
             return fixture.DrawnText().find("Saved source review restored.") != std::string::npos;
         }));
-        fixture.Activate("###source_patch_apply");
+        fixture.ActivateSourceApply(1);
         CHECK(fixture.command.command == EditorWorkspaceViewCommand::None);
         bool mixed{};
         SECTION("A selected deletion keeps its dedicated confirmation") {
@@ -1438,11 +2031,11 @@ namespace {
             ImGui::FocusWindow(fixture.ChatWindow());
             ImGui::ActivateItemByID(ImHashStr("###source_patch_reject_file", 0, fixture.ChatWindow()->GetID(0)));
             fixture.Draw(420);
-            fixture.Activate("###source_patch_confirm_delete");
+            fixture.ActivateSourceApply(2, "###source_patch_confirm_delete");
         }
         SECTION("The group confirmation applies the deletion and text edit together") {
             mixed = true;
-            fixture.Activate("###source_patch_confirm_moves");
+            fixture.ActivateSourceApply(1, "###source_patch_confirm_moves");
         }
         REQUIRE(fixture.command.command == EditorWorkspaceViewCommand::ApplySourceReview);
         CHECK(std::filesystem::is_regular_file(project.directory / "remove.cpp"));
@@ -1512,6 +2105,19 @@ namespace {
             ImGui::ActivateItemByID(ImHashStr(id, 0, seed));
             fixture.Draw(420);
         };
+        const auto activateByKeyboard = [&](const ImGuiID id) {
+            auto *chat = fixture.ChatWindow();
+            REQUIRE(chat);
+            ImGui::ClearActiveID();
+            ImGui::FocusWindow(chat);
+            ImGui::SetNavID(id, ImGuiNavLayer_Main, chat->NavRootFocusScopeId, {});
+            ImGui::SetNavCursorVisible(true);
+            auto &io = ImGui::GetIO();
+            io.AddKeyEvent(ImGuiKey_Enter, true);
+            fixture.Draw(350);
+            io.AddKeyEvent(ImGuiKey_Enter, false);
+            fixture.Draw(350);
+        };
         select(fixture.ChatWindow()->GetID("2"), "###context_file_add");
         select(fixture.ChatWindow()->GetID("1"), "###context_file_add");
         fixture.Activate("###context_files_preview");
@@ -1523,18 +2129,24 @@ namespace {
             return first != std::string::npos && response.find("Awaiting review", first + 1) != std::string::npos;
         }));
         fixture.Draw(350);
-        const auto narrow = fixture.Draw(350, true, true);
+        const auto narrow = fixture.DrawnText(350);
         REQUIRE(fixture.ChatWindow());
         CHECK(fixture.ChatWindow()->ContentSizeIdeal.x <= fixture.ChatWindow()->InnerRect.GetWidth());
         CHECK(narrow.find(longPath) != std::string::npos);
-        select(fixture.ChatWindow()->GetID(1), "###source_patch_review");
-        select(fixture.ChatWindow()->GetID(0), "###source_patch_review");
+        Theme::ApplyUiScale(150, 1.0F);
+        INFO("Review cards at increased scale");
+        activateByKeyboard(ImHashStr("###source_patch_review", 0, fixture.ChatWindow()->GetID(1)));
+        activateByKeyboard(ImHashStr("###source_patch_review", 0, fixture.ChatWindow()->GetID(0)));
+        Theme::ApplyUiScale(100, 1.0F);
         CHECK(selections == std::vector{two.Identity().instance, one.Identity().instance});
         select(fixture.ChatWindow()->GetID(0), "###source_patch_hunks");
         CHECK(fixture.DrawnText().find("Change 1/2") != std::string::npos);
         select(fixture.ChatWindow()->GetID(0), "###source_patch_next_hunk");
         CHECK(fixture.DrawnText().find("Change 2/2") != std::string::npos);
-        select(fixture.ChatWindow()->GetID(0), "###source_patch_accept_hunk");
+        const auto hunkSeed = [&](const int index) {
+            return ImHashData(&index, sizeof index, fixture.ChatWindow()->GetID(0));
+        };
+        select(hunkSeed(1), "###source_patch_accept_hunk");
         CHECK(fixture.DrawnText().find("Mixed decisions") != std::string::npos);
         fixture.Activate("###source_patch_undo");
         CHECK(fixture.DrawnText().find("Mixed decisions") == std::string::npos);
@@ -1550,6 +2162,7 @@ namespace {
         REQUIRE(Await([&] {
             return fixture.DrawnText().find("Source review saved in this project.") != std::string::npos;
         }));
+        const auto priorWorkspaceApply = fixture.SourceApplyId(6);
         fixture.panels.DetachAll();
         PanelContext next{.dataBus = fixture.gui.editorEvents,
                           .inputRouter = &fixture.gui.input,
@@ -1565,10 +2178,18 @@ namespace {
         CHECK(fixture.DrawnText().find("Accepted") != std::string::npos);
         CHECK(one.IsCurrent());
         CHECK(two.IsCurrent());
+        activateByKeyboard(priorWorkspaceApply);
+        REQUIRE(fixture.command.command == EditorWorkspaceViewCommand::None);
+        const auto previousApply = fixture.SourceApplyId(7);
         select(fixture.ChatWindow()->GetID(0), "###source_patch_hunks");
-        select(fixture.ChatWindow()->GetID(0), "###source_patch_reject_hunk");
+        select(hunkSeed(0), "###source_patch_reject_hunk");
         select(fixture.ChatWindow()->GetID(1), "###source_patch_accept_file");
-        fixture.Activate("###source_patch_apply");
+        activateByKeyboard(previousApply);
+        REQUIRE(fixture.command.command == EditorWorkspaceViewCommand::None);
+        Theme::ApplyUiScale(150, 1.0F);
+        INFO("Apply at increased scale");
+        activateByKeyboard(fixture.SourceApplyId(9));
+        Theme::ApplyUiScale(100, 1.0F);
         REQUIRE(fixture.command.command == EditorWorkspaceViewCommand::ApplySourceReview);
         CHECK(one.IsCurrent());
         CHECK(two.IsCurrent());
@@ -1608,7 +2229,7 @@ namespace {
         SourceDocumentService disk(project.directory);
         CHECK(disk.Open(project.Identity("one.cpp", 1), project.directory / "one.cpp").Value().Text() == one.Text());
         CHECK(disk.Open(project.Identity(longPath, 2), project.directory / longPath).Value().Text() == two.Text());
-        fixture.Activate("###source_patch_revert");
+        fixture.ActivateSourceApply(1, "###source_patch_revert");
         REQUIRE(fixture.command.command == EditorWorkspaceViewCommand::UndoSourceReview);
         fixture.panels.DetachAll();
         REQUIRE(ProcessSourceReviewCommand(transactions, std::exchange(fixture.command, {}), owner, &sourceJobs, project.directory,
@@ -1618,14 +2239,38 @@ namespace {
         CHECK(appliedTwo.IsCurrent());
         fixture.panels.AttachAll(next);
         CHECK(fixture.DrawnText().find("The source review action was cancelled.") != std::string::npos);
-        fixture.Activate("###source_patch_revert");
-        REQUIRE(fixture.command.command == EditorWorkspaceViewCommand::UndoSourceReview);
-        REQUIRE(ProcessSourceReviewCommand(transactions, std::exchange(fixture.command, {}), owner, &sourceJobs, project.directory,
-                                           &fixture.files));
-        CHECK(fixture.DrawnText().find("Applied changes were undone together.") != std::string::npos);
-        CHECK_FALSE(transactions.Status().canUndo);
-        CHECK(transactions.Status().audit == audit);
-        CHECK(owner.Snapshot(one.Identity().instance).Value().Text() == one.Text());
-        CHECK(owner.Snapshot(two.Identity().instance).Value().Text() == two.Text());
+        SECTION("Saving admits validation and group undo changes only the buffers") {
+            REQUIRE(owner.Save({one.Identity().instance, appliedOne.Revision(), {}}, fixture.files).HasValue());
+            CHECK(transactions.CaptureSavedReview(owner).HasError());
+            REQUIRE(owner.Save({two.Identity().instance, appliedTwo.Revision(), {}}, fixture.files).HasValue());
+            const auto saved = transactions.CaptureSavedReview(owner);
+            REQUIRE(saved.HasValue());
+            REQUIRE(saved.Value().VerifyDisk(project.directory, fixture.files, CancellationToken{}).HasValue());
+            fixture.ActivateSourceApply(2, "###source_patch_revert");
+            REQUIRE(fixture.command.command == EditorWorkspaceViewCommand::UndoSourceReview);
+            REQUIRE(ProcessSourceReviewCommand(transactions, std::exchange(fixture.command, {}), owner, &sourceJobs, project.directory,
+                                               &fixture.files));
+            CHECK(transactions.Status().disposition == Proposals::SourceReviewDisposition::Reverted);
+            const auto undoneOne = owner.Snapshot(one.Identity().instance).Value();
+            const auto undoneTwo = owner.Snapshot(two.Identity().instance).Value();
+            CHECK(undoneOne.Text() == one.Text());
+            CHECK(undoneTwo.Text() == two.Text());
+            CHECK(undoneOne.Dirty());
+            CHECK(undoneTwo.Dirty());
+            SourceDocumentService savedDisk(project.directory);
+            CHECK(savedDisk.Open(project.Identity("one.cpp", 1), project.directory / "one.cpp").Value().Text() == appliedOne.Text());
+            CHECK(savedDisk.Open(project.Identity(longPath, 2), project.directory / longPath).Value().Text() == appliedTwo.Text());
+        }
+        SECTION("A new explicit group undo reverts the unsaved workspace transaction") {
+            fixture.ActivateSourceApply(2, "###source_patch_revert");
+            REQUIRE(fixture.command.command == EditorWorkspaceViewCommand::UndoSourceReview);
+            REQUIRE(ProcessSourceReviewCommand(transactions, std::exchange(fixture.command, {}), owner, &sourceJobs, project.directory,
+                                               &fixture.files));
+            CHECK(fixture.DrawnText().find("Applied changes were undone together.") != std::string::npos);
+            CHECK_FALSE(transactions.Status().canUndo);
+            CHECK(transactions.Status().audit == audit);
+            CHECK(owner.Snapshot(one.Identity().instance).Value().Text() == one.Text());
+            CHECK(owner.Snapshot(two.Identity().instance).Value().Text() == two.Text());
+        }
     }
 }  // namespace

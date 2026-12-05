@@ -78,6 +78,15 @@ action/context/type/role/profile/control or order rejects replay. This identity
 is neither authentication nor Input authorization. Fresh genuine sessions can
 replay equivalent semantic plans.
 
+Grip and aim can lose tracking independently. The simulator publishes the
+remaining valid pose and keeps scalar actions active while either pose remains
+tracked. Disconnect applies to both sources on the same controller. Losing all
+tracked poses neutralizes that controller's scalar actions before the next
+Input commit, even if the authored control stays held. Recovery can reuse the
+device generation when tracking resumes on an attached controller. Recordings
+keep the authored controls and per-pose tracking states so replay can reproduce
+partial loss, the neutral cutoff, and recovery.
+
 Artifacts have at most 256 steps, 64 scalar controls per step, seven pose sources,
 52 hand joints and the existing `XRFrameHardLimits` view ceiling. Parsing rejects
 unknown/duplicate fields, unsupported versions, invalid enums/order, nonfinite
@@ -97,8 +106,13 @@ bounds (hard maximum 60 seconds). Byte accounting reserves the manifest and
 measures encoded steps, not RSS or `sizeof` storage. Exhaustion preserves a
 partial result and dropped-step count. Cancellation exports nothing; successful
 session replacement finalizes an existing nonempty recording as partial. A
-rejected replacement preserves the prior owner and recording. Export retains
-complete/partial status, actual elapsed duration and capture limits.
+rejected replacement preserves the prior owner and recording. If arming needs
+more capture storage and allocation fails, it returns `CapacityExceeded` and
+the previous recording remains exportable. Export retains complete/partial
+status, actual elapsed duration and capture limits.
+Recording during replay finalizes after the last consumed step. A replay of
+an incomplete source produces a partial recording. Failed or stopped playback
+and exhausted replay reject arming and preserve the previous export.
 
 The connected developer workflow is documented in `examples/xr-simulator/README.md`.
 Explicit `--xr-simulator` selection composes the same shared `SimulatorPlayHost`

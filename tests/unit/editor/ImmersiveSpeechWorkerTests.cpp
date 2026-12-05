@@ -3,18 +3,24 @@
 #include <catch2/catch_test_macros.hpp>
 #include <future>
 #include <new>
+#include <semaphore>
 
 namespace Horo::Editor {
     namespace {
         using enum SpeechTranscriptionStatus;
         namespace Capture = Audio::Backend;
 
+        struct RetirementGate final {
+            std::binary_semaphore entered{0};
+            std::binary_semaphore release{0};
+        };
+
         /** @brief Worker-only fixture checks sample provenance and every sequence it receives. */
         class OrderedSpeechStream final : public ISpeechProviderStream {
         public:
             OrderedSpeechStream(const float confidence, const bool reviseDraft, std::stop_source *const revokeOnFinal,
-                                const std::string_view finalText) noexcept
-                : revokeOnFinal_(revokeOnFinal), finalText_(finalText), confidence_(confidence), reviseDraft_(reviseDraft) {}
+                                const std::string_view finalText, RetirementGate *const gate) noexcept
+                : revokeOnFinal_(revokeOnFinal), finalText_(finalText), confidence_(confidence), reviseDraft_(reviseDraft), gate_(gate) {}
 
             bool Append(const Capture::AudioCapturedBlock &block, const std::span<const Audio::AudioSample> pcm,
                         std::stop_token) noexcept override {
@@ -46,7 +52,10 @@ namespace Horo::Editor {
             }
 
             void Cancel() noexcept override {
-                // The fixture starts no nested work.
+                if (gate_) {
+                    gate_->entered.release();
+                    static_cast<void>(gate_->release.try_acquire_for(std::chrono::seconds{2}));
+                }
             }
 
         private:
@@ -57,14 +66,15 @@ namespace Horo::Editor {
             bool finished_{};
             bool reviseDraft_{};
             unsigned drafted_{};
+            RetirementGate *gate_{};
         };
 
         class OrderedSpeechProvider final : public ISpeechProvider {
         public:
             OrderedSpeechProvider(const float confidence, const bool reviseDraft, std::stop_source *const revokeOnFinal,
-                                  const std::string_view finalText, std::promise<void> *const retired) noexcept
+                                  const std::string_view finalText, std::promise<void> *const retired, RetirementGate *const gate) noexcept
                 : revokeOnFinal_(revokeOnFinal), finalText_(finalText), confidence_(confidence), reviseDraft_(reviseDraft),
-                  retired_(retired) {}
+                  retired_(retired), gate_(gate) {}
 
             ~OrderedSpeechProvider() override {
                 if (retired_)
@@ -74,7 +84,7 @@ namespace Horo::Editor {
             std::unique_ptr<ISpeechProviderStream> Open(std::string_view, const Audio::AudioProcessingFormat &,
                                                         std::stop_token) noexcept override {
                 try {
-                    return std::make_unique<OrderedSpeechStream>(confidence_, reviseDraft_, revokeOnFinal_, finalText_);
+                    return std::make_unique<OrderedSpeechStream>(confidence_, reviseDraft_, revokeOnFinal_, finalText_, gate_);
                 } catch (const std::bad_alloc &) {
                     return {};
                 }
@@ -86,6 +96,7 @@ namespace Horo::Editor {
             float confidence_{};
             bool reviseDraft_{};
             std::promise<void> *retired_{};
+            RetirementGate *gate_{};
         };
 
         /** @brief Signals when a failed provider has been released by the worker. */
@@ -140,9 +151,10 @@ namespace Horo::Editor {
             }
 
             void Start(const float confidence = 0.9F, const bool reviseDraft = false, const bool revokeOnFinal = false,
-                       const std::string_view finalText = "Both blocks", std::promise<void> *const retired = nullptr) {
-                StartWith(
-                    std::make_shared<OrderedSpeechProvider>(confidence, reviseDraft, revokeOnFinal ? &capture : nullptr, finalText, retired));
+                       const std::string_view finalText = "Both blocks", std::promise<void> *const retired = nullptr,
+                       RetirementGate *const gate = nullptr) {
+                StartWith(std::make_shared<OrderedSpeechProvider>(confidence, reviseDraft, revokeOnFinal ? &capture : nullptr,
+                                                                  finalText, retired, gate));
             }
         };
 
@@ -189,6 +201,7 @@ namespace Horo::Editor {
             SpeechWorkerFixture fixture;
             CHECK_FALSE(fixture.worker.ReadProgress());
             auto expected = Finished;
+            std::string_view finalText = "Both blocks";
             SECTION("accepted final stays revocable") {
                 expected = Finished;
             }
@@ -198,7 +211,11 @@ namespace Horo::Editor {
             SECTION("permission revocation during final polling hides both results") {
                 expected = Cancelled;
             }
-            fixture.Start(expected == LowConfidence ? 0.2F : 0.9F, false, expected == Cancelled, "Both blocks", &retired);
+            SECTION("invalid final formatting retires the latest draft") {
+                expected = InvalidTranscript;
+                finalText = "Both \u202e blocks";
+            }
+            fixture.Start(expected == LowConfidence ? 0.2F : 0.9F, false, expected == Cancelled, finalText, &retired);
             const auto started = fixture.worker.ReadProgress();
             REQUIRE(started);
             CHECK(started->admittedAudio == std::chrono::nanoseconds::zero());
@@ -223,6 +240,7 @@ namespace Horo::Editor {
                 live = fixture.worker.ReadProgress();
             }
             REQUIRE(live);
+            CHECK(live->CurrentPhase() == ImmersiveSpeechProgress::Phase::Listening);
             CHECK(live->admittedAudio == std::chrono::nanoseconds{20'833});
             CHECK_FALSE(live->closingInput);
             CHECK_FALSE(live->finalRecognition);
@@ -301,6 +319,76 @@ namespace Horo::Editor {
             const auto completed = WaitForUpdate(fixture.worker);
             CHECK(completed.status == Cancelled);
             CHECK_FALSE(completed.evidence);
+        }
+
+        TEST_CASE("Speech recognition timing freezes while its final stream is closing", "[agent][immersive][speech]") {
+            RetirementGate gate;
+            SpeechWorkerFixture fixture;
+            fixture.Start(0.9F, false, false, "Both blocks", nullptr, &gate);
+            auto native = Capture::AudioCaptureBuffer::Create(fixture.source);
+            REQUIRE(native.HasValue());
+            auto tail = std::move(native).Value();
+            const std::array<Audio::AudioSample, 1> first{0.25F};
+            const std::array<Audio::AudioSample, 1> second{0.5F};
+            REQUIRE(tail.TryWrite({5, 1'000'000}, 0, 1, first) == Capture::AudioCaptureWrite::Accepted);
+            REQUIRE(tail.TryWrite({5, 1'020'833}, 1, 1, second) == Capture::AudioCaptureWrite::Accepted);
+            Capture::AudioCapturedBlock live{};
+            std::array<Audio::AudioSample, 1> samples{};
+            REQUIRE(tail.TryRead(live, samples) == Capture::AudioCaptureRead::Copied);
+            REQUIRE(fixture.worker.Submit(live, samples) == Accepted);
+            const auto draft = WaitForUpdate(fixture.worker);
+            REQUIRE(draft.evidence);
+            CHECK(draft.evidence->PreviewText(SpeechHypothesisKind::Partial) == "First block");
+            REQUIRE(fixture.worker.Seal(std::move(tail)) == Accepted);
+            REQUIRE(gate.entered.try_acquire_for(std::chrono::seconds{2}));
+            const auto before = fixture.worker.ReadProgress();
+            REQUIRE(before);
+            REQUIRE(before->finalRecognition);
+            REQUIRE(before->closingProvider);
+            CHECK(before->CurrentPhase() == ImmersiveSpeechProgress::Phase::ClosingProvider);
+            CheckRevokedDraft(draft);
+            CHECK_FALSE(fixture.worker.Poll().evidence);
+            std::this_thread::sleep_for(std::chrono::milliseconds{4});
+            const auto during = fixture.worker.ReadProgress();
+            REQUIRE(during);
+            CHECK(during->finalRecognition == before->finalRecognition);
+            REQUIRE(during->closingProvider);
+            CHECK(*during->closingProvider >= *before->closingProvider + std::chrono::milliseconds{3});
+            auto expected = Finished;
+            SECTION("the current capture remains authorized") {}
+            SECTION("capture consent is withdrawn before the provider closes") {
+                expected = Cancelled;
+                fixture.capture.request_stop();
+                CHECK_FALSE(fixture.worker.ReadProgress());
+                CHECK_FALSE(fixture.worker.Poll().evidence);
+            }
+            gate.release.release();
+            const auto result = WaitForUpdate(fixture.worker);
+            REQUIRE(result.status == expected);
+            if (expected == Cancelled) {
+                CHECK_FALSE(result.evidence);
+                CHECK_FALSE(fixture.worker.ReadProgress());
+                return;
+            }
+            REQUIRE(result.evidence);
+            CHECK(result.evidence->PreviewText(SpeechHypothesisKind::Final) == "Both blocks");
+            const auto ready = fixture.worker.ReadProgress();
+            REQUIRE(ready);
+            CHECK(ready->finalRecognition == before->finalRecognition);
+            REQUIRE(ready->closingProvider);
+            CHECK(ready->closingProvider >= during->closingProvider);
+        }
+
+        TEST_CASE("Speech feedback distinguishes input sealing from final recognition", "[agent][immersive][speech]") {
+            using enum ImmersiveSpeechProgress::Phase;
+            ImmersiveSpeechProgress progress{};
+            CHECK(progress.CurrentPhase() == Listening);
+            progress.closingInput = std::chrono::milliseconds::zero();
+            CHECK(progress.CurrentPhase() == SealingInput);
+            progress.finalRecognition = std::chrono::milliseconds::zero();
+            CHECK(progress.CurrentPhase() == Recognizing);
+            progress.closingProvider = std::chrono::milliseconds::zero();
+            CHECK(progress.CurrentPhase() == ClosingProvider);
         }
 
         TEST_CASE("Retired authoring context refuses live PCM and the detached tail", "[agent][immersive][speech]") {

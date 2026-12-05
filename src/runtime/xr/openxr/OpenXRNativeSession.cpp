@@ -14,6 +14,25 @@ namespace Horo::XR::OpenXRInternal {
     struct NativeFeatureProviderIssuer final {};
 
     namespace {
+        /** @brief Keeps an owner-lane reservation active through nested calls and exception unwinding. */
+        class OwnerCallScope final {
+        public:
+            explicit OwnerCallScope(bool &active) noexcept : active_(active), previous_(active) {
+                active_ = true;
+            }
+
+            OwnerCallScope(const OwnerCallScope &) = delete;
+            OwnerCallScope &operator=(const OwnerCallScope &) = delete;
+
+            ~OwnerCallScope() {
+                active_ = previous_;
+            }
+
+        private:
+            bool &active_;
+            bool previous_;
+        };
+
         /** @brief Maps native result categories without discarding phase or numeric evidence. */
         const ErrorCodeDescriptor &NativeErrorDescriptor(XrResult result) noexcept {
             switch (result) {
@@ -681,9 +700,11 @@ namespace Horo::XR::OpenXRInternal {
         const XrSessionCreateInfo info{XR_TYPE_SESSION_CREATE_INFO, binding.Value(), 0, system_};
         XrSession candidate{XR_NULL_HANDLE};
         const auto result = dispatch_.createSession(instance_, &info, &candidate);
-        if (XR_FAILED(result))
+        // A nonnegative response may have created a native child even when it cannot publish a prepared session.
+        if (XR_SUCCEEDED(result))
+            session_ = candidate;
+        if (result != XR_SUCCESS)
             return Result<void>::Failure(NativeError("xrCreateSession", result));
-        session_ = candidate;
         if (session_ != XR_NULL_HANDLE)
             ++nativeSessionIncarnation_;
         return session_ != XR_NULL_HANDLE
@@ -765,17 +786,20 @@ namespace Horo::XR::OpenXRInternal {
 
     /** @copydoc OpenXRNativeSession::Validate */
     Result<void> OpenXRNativeSession::Validate(const XRSessionId &session) const {
+        if (controlThread_ != std::this_thread::get_id())
+            return Result<void>::Failure(MakeError(XRErrors::OperationIncompatible, "XR native owner requires its control thread"));
         if (const auto admitted = ValidateXRSession(session, owner_); admitted.HasError())
             return admitted;
         if (!retainedPreflight_ || !retainedPlan_)
             return Result<void>::Failure(MakeError(XRErrors::IdentityStale));
+        const OwnerCallScope scope{validatingOwner_};
         const auto current = fence_->Validate(session, *retainedPreflight_, *retainedPlan_);
         return current.HasError() ? current : graphics_->Validate(session);
     }
 
     /** @copydoc OpenXRNativeSession::Session */
     XRSessionId OpenXRNativeSession::Session() const noexcept {
-        return owner_;
+        return controlThread_ == std::this_thread::get_id() ? owner_ : XRSessionId{};
     }
 
     /** @copydoc OpenXRNativeSession::HasExtension */
@@ -854,22 +878,7 @@ namespace Horo::XR::OpenXRInternal {
         if (controlThread_ != std::this_thread::get_id() || registeringProvider_)
             return Outcome::Failure(MakeError(XRErrors::OperationIncompatible));
 
-        struct RegistrationScope final {
-            bool &registering;
-
-            explicit RegistrationScope(bool &active) noexcept : registering(active) {
-                active = true;
-            }
-
-            RegistrationScope(const RegistrationScope &) = delete;
-            RegistrationScope &operator=(const RegistrationScope &) = delete;
-
-            ~RegistrationScope() {
-                registering = false;
-            }
-        };
-
-        const RegistrationScope scope{registeringProvider_};
+        const OwnerCallScope scope{registeringProvider_};
         const auto current = Borrow(session);
         if (current.HasError())
             return Outcome::Failure(current.ErrorValue());

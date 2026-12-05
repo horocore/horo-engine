@@ -330,6 +330,8 @@ namespace Horo::AI {
     /** @copydoc AiSceneRuntime::MakeStructuralParticipant */
     std::unique_ptr<Runtime::SceneStructuralParticipant> AiSceneRuntime::MakeStructuralParticipant(
         const std::span<const AiControllerDescriptor> descriptors, std::optional<AiScenePerceptionGroupInput> perception) {
+        if (!IsOwnerThread())
+            return {};
         return Detail::MakeStructuralParticipant(*this, descriptors, std::move(perception));
     }
 
@@ -357,12 +359,18 @@ namespace Horo::AI {
     /** @copydoc AiSceneActivationCandidate::PreparePerception */
     Result<void> AiSceneActivationCandidate::PreparePerception(const Runtime::RuntimeSceneView &scene,
                                                                const AiScenePerceptionActivationInput &input) {
+        if (runtime_->IsShutdown())
+            return Result<void>::Failure(MakeError(AIErrors::RuntimeUnavailable));
+        if (!state_)
+            return Result<void>::Failure(MakeError(AIErrors::SceneActivationInvalid));
         if (!input.positions)
             return Result<void>::Failure(MakeError(AIErrors::PerceptionDependencyMissing));
         try {
             const auto positions = input.positions(scene);
             if (positions.HasError())
                 return Result<void>::Failure(positions.ErrorValue());
+            if (runtime_->IsShutdown())
+                return Result<void>::Failure(MakeError(AIErrors::RuntimeUnavailable));
             auto prepared = Detail::PerceptionGroupPublication::PrepareScene(input.spatial, scene, 1, positions.Value(), input.filtering,
                                                                              state_->agents);
             if (prepared.HasError())
@@ -383,9 +391,11 @@ namespace Horo::AI {
 
     /** @copydoc AiSceneActivationCandidate::ValidatePublication */
     Result<void> AiSceneActivationCandidate::ValidatePublication() const {
+        if (!runtime_->IsOwnerThread())
+            return Result<void>::Failure(MakeError(AIErrors::RuntimeUnavailable));
         if (published_)
             return Result<void>::Success();
-        if (runtime_ == nullptr || state_ == nullptr)
+        if (state_ == nullptr)
             return Failure(AIErrors::SceneActivationInvalid, "The AI scene activation candidate has no owned staged state.");
         if (auto valid = runtime_->ValidateCandidate(binding_); valid.HasError())
             return valid;
@@ -402,7 +412,7 @@ namespace Horo::AI {
 
     /** @copydoc AiSceneActivationCandidate::Publish */
     void AiSceneActivationCandidate::Publish() noexcept {
-        if (published_ || runtime_ == nullptr || state_ == nullptr)
+        if (!runtime_->IsOwnerThread() || published_ || state_ == nullptr)
             return;
         published_ = runtime_->PublishCandidate(state_, binding_, publicationToken_);
         if (published_ && perception_)
@@ -411,7 +421,7 @@ namespace Horo::AI {
 
     /** @copydoc AiSceneActivationCandidate::Shutdown */
     void AiSceneActivationCandidate::Shutdown() noexcept {
-        if (runtime_ == nullptr)
+        if (!runtime_->IsOwnerThread())
             return;
         if (state_ != nullptr) {
             runtime_->ShutdownState(*state_);
@@ -446,9 +456,9 @@ namespace Horo::AI {
         : settings_(settings), decisionExecution_(std::move(execution)) {}
 
     AiSceneRuntime::AiSceneRuntime(AiSceneRuntime &&other) noexcept
-        : settings_(other.settings_), decisionExecution_(std::move(other.decisionExecution_)), active_(std::move(other.active_)),
-          nextPublicationToken_(other.nextPublicationToken_), activePublicationToken_(other.activePublicationToken_),
-          shutdown_(other.shutdown_) {
+        : owner_(other.owner_), settings_(other.settings_), decisionExecution_(std::move(other.decisionExecution_)),
+          active_(std::move(other.active_)), nextPublicationToken_(other.nextPublicationToken_),
+          activePublicationToken_(other.activePublicationToken_), shutdown_(other.shutdown_) {
         other.activePublicationToken_ = 0;
         other.shutdown_ = true;
     }
@@ -469,6 +479,8 @@ namespace Horo::AI {
         const Runtime::RuntimeSceneView &scene, std::span<const AiControllerDescriptor> descriptors, const AiCanonicalState &state,
         std::span<const BlackboardSchemaMigration> migrations, CancellationToken cancellation) {
         using Candidate = Result<std::unique_ptr<AiSceneActivationCandidate>>;
+        if (IsShutdown())
+            return Candidate::Failure(MakeError(AIErrors::RuntimeUnavailable));
         const auto binding = MakeBinding(scene);
         if (binding.HasError())
             return Candidate::Failure(binding.ErrorValue());
@@ -501,8 +513,9 @@ namespace Horo::AI {
     Result<std::unique_ptr<AiSceneActivationCandidate>> AiSceneRuntime::PrepareSceneInternal(
         const AiSceneActivationBinding binding, const std::span<const AiSceneAgentDescriptor> agents,
         const std::span<const AiControllerDescriptor> descriptors, const Detail::SceneRestoreInput *restore) {
-        if (shutdown_)
-            return Failure<std::unique_ptr<AiSceneActivationCandidate>>(AIErrors::RuntimeUnavailable, "The AI scene runtime is shut down.");
+        if (IsShutdown())
+            return Failure<std::unique_ptr<AiSceneActivationCandidate>>(AIErrors::RuntimeUnavailable,
+                                                                        "The AI scene runtime is unavailable on this thread.");
         if (!binding.IsValid())
             return Failure<std::unique_ptr<AiSceneActivationCandidate>>(AIErrors::SceneActivationInvalid,
                                                                         "The AI scene activation binding is invalid.");
@@ -550,7 +563,7 @@ namespace Horo::AI {
 
     /** @copydoc AiSceneRuntime::ConfigureTaskSchedulerAtSafePoint */
     Result<void> AiSceneRuntime::ConfigureTaskSchedulerAtSafePoint(JobSystem &jobs, const AiTaskSchedulerSettings &settings) const {
-        if (shutdown_ || !active_ || active_->scheduler)
+        if (IsShutdown() || !active_ || active_->scheduler)
             return Result<void>::Failure(MakeError(AIErrors::RuntimeUnavailable));
         auto scheduler = AiTaskScheduler::Create(jobs, active_->binding.incarnation, settings);
         if (scheduler.HasError())
@@ -570,7 +583,7 @@ namespace Horo::AI {
         };
 
         PinnedExecutor captured{std::move(image), std::move(executor)};
-        if (shutdown_ || !active_ || !active_->scheduler)
+        if (IsShutdown() || !active_ || !active_->scheduler)
             return Result<void>::Failure(MakeError(AIErrors::RuntimeUnavailable));
         const auto *slot = FindAgent(*active_, agent);
         if (!slot || slot->record.state != AiAgentActivationState::Active)
@@ -581,14 +594,14 @@ namespace Horo::AI {
 
     /** @copydoc AiSceneRuntime::TaskSchedulerAtSafePoint */
     Result<AiTaskScheduler *> AiSceneRuntime::TaskSchedulerAtSafePoint() const {
-        if (shutdown_ || !active_ || !active_->scheduler)
+        if (IsShutdown() || !active_ || !active_->scheduler)
             return Result<AiTaskScheduler *>::Failure(MakeError(AIErrors::RuntimeUnavailable));
         return Result<AiTaskScheduler *>::Success(active_->scheduler.get());
     }
 
     /** @copydoc AiSceneRuntime::StartTaskAtSafePoint */
     Result<TaskHandle> AiSceneRuntime::StartTaskAtSafePoint(const AgentHandle agent, const TaskId taskDefinition) const {
-        if (shutdown_ || active_ == nullptr)
+        if (IsShutdown() || active_ == nullptr)
             return Failure<TaskHandle>(AIErrors::RuntimeUnavailable, "The AI scene runtime is not active.");
         try {
             return Detail::StartOwnedTask(*active_, agent, taskDefinition);
@@ -599,7 +612,7 @@ namespace Horo::AI {
 
     /** @copydoc AiSceneRuntime::DisableAtSafePoint */
     Result<void> AiSceneRuntime::DisableAtSafePoint(const AgentHandle agent) const {
-        if (shutdown_ || active_ == nullptr)
+        if (IsShutdown() || active_ == nullptr)
             return Failure(AIErrors::RuntimeUnavailable, "The AI scene runtime is not active.");
         if (active_->revision == std::numeric_limits<std::uint64_t>::max())
             return Result<void>::Failure(MakeError(AIErrors::CanonicalRestoreStale, "The AI mutation revision is exhausted."));
@@ -620,7 +633,7 @@ namespace Horo::AI {
 
     /** @copydoc AiSceneRuntime::RetireOwnerAtSafePoint */
     Result<std::size_t> AiSceneRuntime::RetireOwnerAtSafePoint(const Runtime::EntityRef owner) const {
-        if (shutdown_ || active_ == nullptr)
+        if (IsShutdown() || active_ == nullptr)
             return Failure<std::size_t>(AIErrors::RuntimeUnavailable, "The AI scene runtime is not active.");
         if (active_->revision == std::numeric_limits<std::uint64_t>::max())
             return Result<std::size_t>::Failure(MakeError(AIErrors::CanonicalRestoreStale, "The AI mutation revision is exhausted."));
@@ -646,7 +659,7 @@ namespace Horo::AI {
 
     /** @copydoc AiSceneRuntime::Snapshot */
     Result<AiSceneSnapshot> AiSceneRuntime::Snapshot() const {
-        if (shutdown_ || active_ == nullptr)
+        if (IsShutdown() || active_ == nullptr)
             return Failure<AiSceneSnapshot>(AIErrors::RuntimeUnavailable, "The AI scene runtime is not active.");
         AiSceneSnapshot snapshot;
         snapshot.binding_ = active_->binding;
@@ -668,7 +681,7 @@ namespace Horo::AI {
 
     /** @copydoc AiSceneRuntime::Find */
     Result<AiAgentRuntimeRecord> AiSceneRuntime::Find(const AgentHandle agent) const {
-        if (shutdown_ || active_ == nullptr)
+        if (IsShutdown() || active_ == nullptr)
             return Failure<AiAgentRuntimeRecord>(AIErrors::RuntimeUnavailable, "The AI scene runtime is not active.");
         if (const Result<void> valid = ValidateAiRuntimeHandle(agent, active_->binding.incarnation); valid.HasError())
             return Result<AiAgentRuntimeRecord>::Failure(valid.ErrorValue());
@@ -680,14 +693,14 @@ namespace Horo::AI {
 
     /** @copydoc AiSceneRuntime::ActiveBinding */
     Result<AiSceneActivationBinding> AiSceneRuntime::ActiveBinding() const {
-        if (shutdown_ || active_ == nullptr)
+        if (IsShutdown() || active_ == nullptr)
             return Failure<AiSceneActivationBinding>(AIErrors::RuntimeUnavailable, "The AI scene runtime is not active.");
         return Result<AiSceneActivationBinding>::Success(active_->binding);
     }
 
     /** @copydoc AiSceneRuntime::BeginShutdown */
     void AiSceneRuntime::BeginShutdown() noexcept {
-        if (shutdown_)
+        if (IsShutdown())
             return;
         shutdown_ = true;
         if (active_ != nullptr) {
@@ -698,8 +711,8 @@ namespace Horo::AI {
     }
 
     Result<void> AiSceneRuntime::ValidateCandidate(const AiSceneActivationBinding &binding) const {
-        if (shutdown_)
-            return Failure(AIErrors::RuntimeUnavailable, "The AI scene runtime is shut down.");
+        if (IsShutdown())
+            return Failure(AIErrors::RuntimeUnavailable, "The AI scene runtime is unavailable on this thread.");
         if (!binding.IsValid())
             return Failure(AIErrors::SceneActivationInvalid, "The AI scene activation binding is invalid.");
         return Result<void>::Success();
@@ -707,7 +720,7 @@ namespace Horo::AI {
 
     bool AiSceneRuntime::PublishCandidate(std::shared_ptr<Detail::AiSceneRuntimeState> &state, const AiSceneActivationBinding &binding,
                                           const std::uint64_t publicationToken) noexcept {
-        if (shutdown_ || state == nullptr || state->binding != binding)
+        if (IsShutdown() || state == nullptr || state->binding != binding)
             return false;
         std::shared_ptr<Detail::AiSceneRuntimeState> previous = std::move(active_);
         active_ = std::move(state);
@@ -820,6 +833,6 @@ namespace Horo::AI::Detail {
 namespace Horo::AI {
     /** @copydoc AiSceneRuntime::CapabilityAtSafePoint */
     AiRuntimeCapability AiSceneRuntime::CapabilityAtSafePoint() const {
-        return AiRuntimeCapability{shutdown_ ? std::weak_ptr<Detail::AiSceneRuntimeState>{} : active_, std::this_thread::get_id()};
+        return AiRuntimeCapability{IsShutdown() ? std::weak_ptr<Detail::AiSceneRuntimeState>{} : active_, owner_};
     }
 }  // namespace Horo::AI

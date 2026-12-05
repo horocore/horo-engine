@@ -1,9 +1,12 @@
 #include "Horo/XR/XRFakeRuntime.h"
+#include "Horo/XR/XRSessionErrors.h"
 #include "support/AllocationProbe.h"
 
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 #include <limits>
+#include <string>
+#include <thread>
 
 namespace Horo::XR {
     namespace {
@@ -44,17 +47,18 @@ namespace Horo::XR {
             return {.event = event, .executeFrame = false, .shouldRender = false};
         }
 
-        XRFakeStep Frame(const XRSessionId &session, const std::int64_t time = 100, const bool lost = false) {
+        XRFakeStep Frame(const XRSessionId &session, const std::int64_t time = 100, const bool lost = false,
+                         const std::uint32_t viewCount = 2) {
             XRFakeStep step;
             step.prediction = XRRenderPredictionTime::Create(time).Value();
-            step.viewCount = 2;
+            step.viewCount = viewCount;
             const auto origin = Generation<XRWorldOriginRevision>(1);
-            for (std::uint32_t i = 0; i < 2; ++i) {
+            for (std::uint32_t i = 0; i < viewCount; ++i) {
                 XRPoseDescriptor descriptor{.session = session,
                                             .source = {.id = {session, {.index = i + 1, .generation = 1}},
                                                        .kind = XRSpaceKind::View,
                                                        .worldOriginRevision = origin},
-                                            .target = {.id = {session, {.index = 3, .generation = 1}},
+                                            .target = {.id = {session, {.index = viewCount + 1, .generation = 1}},
                                                        .kind = XRSpaceKind::Local,
                                                        .worldOriginRevision = origin},
                                             .purpose = XRPosePurpose::PresentationPrediction,
@@ -100,24 +104,100 @@ namespace Horo::XR {
             REQUIRE(runtime.Step(session).status == XRFrameStatus::Unavailable);
         }
 
-        TEST_CASE("Fake XR tracking and focus loss neutralize actions and preserve explicit pose validity", "[unit][xr][fake]") {
+        TEST_CASE("Fake XR loses projection without discarding focused controller samples", "[unit][xr][fake]") {
             XRFakeRuntime runtime;
             const auto session = Activate(runtime);
+            auto incompleteProjection = Frame(session, 100, true);
+            incompleteProjection.failure = XRFakeFailure::Acquire;
             const std::array script{Event(XRSessionEvent::Started),       Event(XRSessionEvent::BecameVisible),
-                                    Event(XRSessionEvent::BecameFocused), Frame(session, 100, true),
+                                    Event(XRSessionEvent::BecameFocused), incompleteProjection,
                                     Event(XRSessionEvent::FocusLost),     Frame(session, 200)};
             REQUIRE(runtime.LoadScript(session, script) == XRFrameStatus::Ok);
             for (int i = 0; i < 3; ++i)
                 REQUIRE(runtime.Step(session).status == XRFrameStatus::Ok);
             auto outcome = runtime.Step(session);
             REQUIRE(outcome.status == XRFrameStatus::Ok);
-            REQUIRE_FALSE(outcome.actions[0].active);
-            REQUIRE(outcome.actions[0].value[0] == 0);
+            REQUIRE(outcome.actions[0].active);
+            REQUIRE(outcome.actions[0].value[0] == 1);
             REQUIRE(outcome.views[0]->Components().loss == XRTrackingLossState::FullyLost);
+            CHECK(outcome.frame.shouldRender);
+            CHECK(outcome.frame.acquiredImages == 0);
+            CHECK(outcome.frame.releasedImages == 0);
+            CHECK(outcome.failure == XRFakeFailure::None);
             REQUIRE(runtime.Step(session).status == XRFrameStatus::Ok);
             outcome = runtime.Step(session);
             REQUIRE(outcome.status == XRFrameStatus::Ok);
             REQUIRE_FALSE(outcome.actions[0].active);
+            CHECK(outcome.actions[0].value[0] == 0);
+        }
+
+        TEST_CASE("Fake XR rejects off-thread operations without retiring the owner's script", "[unit][xr][fake][lifecycle]") {
+            XRFakeRuntime runtime;
+            const auto capabilities = Capabilities();
+            const auto plan = Plan(capabilities);
+            const auto session = Activate(runtime);
+            const std::array script{Event(XRSessionEvent::Started), Frame(session)};
+            REQUIRE(runtime.LoadScript(session, script) == XRFrameStatus::Ok);
+            REQUIRE(runtime.Step(session).status == XRFrameStatus::Ok);
+
+            std::string activationError;
+            XRFrameStatus load{};
+            XRFakeOutcome scripted;
+            XRFakeOutcome supplied;
+            XRSessionSnapshot snapshot;
+            std::thread foreign{[&] {
+                const auto activated = runtime.Activate(capabilities, plan, {2, 1, 1}, XRSessionPreparation::InputAndUi);
+                if (activated.HasError())
+                    activationError = activated.ErrorValue().code.Value();
+                load = runtime.LoadScript(session, {});
+                scripted = runtime.Step(session);
+                supplied = runtime.Step(session, script.back());
+                snapshot = runtime.Snapshot();
+                runtime.Shutdown();
+            }};
+            foreign.join();
+
+            CHECK(activationError == XRSessionErrors::WrongThread.code.Value());
+            CHECK(load == XRFrameStatus::WrongThread);
+            CHECK(scripted.status == XRFrameStatus::WrongThread);
+            CHECK(supplied.status == XRFrameStatus::WrongThread);
+            CHECK(scripted.nextStep == 0);
+            CHECK(supplied.nextStep == 0);
+            CHECK_FALSE(snapshot.session.IsValid());
+            CHECK(runtime.Snapshot().session == session);
+            const auto frame = runtime.Step(session);
+            REQUIRE(frame.status == XRFrameStatus::Ok);
+            CHECK(frame.consumed);
+            CHECK(frame.nextStep == 2);
+        }
+
+        TEST_CASE("Fake XR rejects partial quad configurations and steps before publishing or consuming", "[unit][xr][fake][frame]") {
+            XRFakeRuntime runtime;
+            const auto prior = Activate(runtime);
+            const auto capabilities = Capabilities(2);
+            const auto quad = NegotiateXRFeatures(capabilities, capabilities.System(), capabilities.Revision(),
+                                                  {.profile = XRFeatureProfile::FoveatedInsetProjection, .requestedLimits = {4, 2, 4, 1}});
+            REQUIRE(quad.status == XRFeatureNegotiationStatus::Ok);
+            REQUIRE(quad.plan);
+            const auto partial = runtime.Activate(capabilities, *quad.plan, {2, 1, 1});
+            REQUIRE(partial.HasError());
+            CHECK(partial.ErrorValue().code.Value() == XRErrors::OperationInvalid.code.Value());
+            CHECK(runtime.Snapshot().session == prior);
+
+            const auto activated = runtime.Activate(capabilities, *quad.plan, {4, 1, 1});
+            REQUIRE(activated.HasValue());
+            const auto session = activated.Value();
+            REQUIRE(runtime.Step(session, Event(XRSessionEvent::Started)).status == XRFrameStatus::Ok);
+            const auto partialFrame = Frame(session);
+            CHECK(runtime.LoadScript(session, std::span{&partialFrame, 1}) == XRFrameStatus::InvalidInput);
+            const auto rejected = runtime.Step(session, partialFrame);
+            CHECK(rejected.status == XRFrameStatus::InvalidInput);
+            CHECK_FALSE(rejected.consumed);
+            CHECK(rejected.nextStep == 1);
+            const auto accepted = runtime.Step(session, Frame(session, 100, false, 4));
+            CHECK(accepted.status == XRFrameStatus::Ok);
+            CHECK(accepted.consumed);
+            CHECK(accepted.viewCount == 4);
         }
 
         TEST_CASE("Fake XR failure sequences close all frame debt and admit subsequent work", "[unit][xr][fake]") {

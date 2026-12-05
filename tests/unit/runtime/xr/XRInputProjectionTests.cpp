@@ -1,8 +1,11 @@
+#include "Horo/XR/XRErrors.h"
 #include "Horo/XR/XRInputProjection.h"
 #include "support/TypedIdentityTestSupport.h"
 
+#include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <memory>
+#include <span>
 #include <thread>
 
 namespace Horo::XR {
@@ -40,6 +43,12 @@ namespace Horo::XR {
              * @param binding Exact authored snapshot binding revision. @return Cold-owned real immutable snapshot. */
             std::unique_ptr<XRTrackingSnapshot> Snapshot(const std::uint64_t binding = 4) const {
                 const std::array actions{XRTrackedActionRecord{device.id, 0, XRTrackedActionKind::Boolean, true, 1, 0}};
+                return SnapshotWithActions(actions, binding);
+            }
+
+            /** @brief Builds an immutable snapshot with exact action evidence for this device. */
+            std::unique_ptr<XRTrackingSnapshot> SnapshotWithActions(std::span<const XRTrackedActionRecord> actions,
+                                                                    const std::uint64_t binding = 4) const {
                 auto value = XRTrackingSnapshot::Create({.session = session,
                                                          .revision = revision,
                                                          .sequence = 1,
@@ -48,7 +57,7 @@ namespace Horo::XR {
                                                          .focus = XRTrackingFocusState::Focused,
                                                          .visibility = XRTrackingVisibilityState::Visible,
                                                          .state = XRTrackingState::Active,
-                                                         .limits = {1, 1, 1},
+                                                         .limits = {.maximumDevices = 1, .maximumPoses = 1, .maximumActions = 2},
                                                          .devices = std::span{&device, 1},
                                                          .bindingRevision = binding,
                                                          .actions = actions},
@@ -103,6 +112,72 @@ namespace Horo::XR {
         CHECK(projection.Append(*fixture.Snapshot(), fixture.session, fixture.revision, fixture.origin, 5, frame).HasError());
         REQUIRE(frame.Commit().HasValue());
         CHECK_FALSE(fixture.router.ReadAction(fixture.context, fixture.action.id).down);
+    }
+
+    TEST_CASE("An out-of-plan XR action cannot publish an earlier valid action in the same cutoff", "[unit][xr][input]") {
+        ProjectionFixture fixture;
+        auto port = fixture.Port();
+        auto created = XRInputProjection::Create(port, fixture.session, fixture.bindings, 4);
+        REQUIRE(created.HasValue());
+        const auto projection = std::move(created).Value();
+        fixture.collector.BeginFrame(1);
+        auto opened = port.Begin(fixture.collector.Commit());
+        REQUIRE(opened.HasValue());
+        auto frame = std::move(opened).Value();
+        const std::array actions{XRTrackedActionRecord{fixture.device.id, 0, XRTrackedActionKind::Boolean, true, 1, 0},
+                                 XRTrackedActionRecord{fixture.device.id, 1, XRTrackedActionKind::Scalar, true, 0.5F, 0}};
+        const auto snapshot = fixture.SnapshotWithActions(actions);
+        const auto rejected = projection.Append(*snapshot, fixture.session, fixture.revision, fixture.origin, 4, frame);
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == XRErrors::TrackingSnapshotInvalid.code.Value());
+        REQUIRE(frame.Commit().HasValue());
+        CHECK_FALSE(fixture.router.ReadAction(fixture.context, fixture.action.id).down);
+
+        fixture.CommitProjection(2, port, projection);
+        CHECK(fixture.router.ReadAction(fixture.context, fixture.action.id).pressed);
+    }
+
+    TEST_CASE("XR projection rejects a gamepad retired in the current Input cutoff", "[unit][xr][input]") {
+        ProjectionFixture fixture;
+        constexpr Input::PlayerId player = 7;
+        fixture.collector.BeginFrame(1);
+        const auto device = fixture.collector.ConnectGamepad("host-assigned");
+        fixture.router.BeginFrame(fixture.collector.Commit());
+        REQUIRE(fixture.router.AssignGamepad(player, device));
+        const auto assigned = fixture.router.ActionCollection(fixture.context, device);
+        REQUIRE(assigned.HasValue());
+        const auto projection = XRInputProjection::Create(assigned.Value(), fixture.session, fixture.bindings, 4);
+        REQUIRE(projection.HasValue());
+        fixture.CommitProjection(2, assigned.Value(), projection.Value());
+        REQUIRE(fixture.router.ReadAction(fixture.context, fixture.action.id, player).down);
+
+        fixture.collector.BeginFrame(3);
+        REQUIRE(fixture.collector.DisconnectGamepad(device));
+        SECTION("disconnect") {}
+        SECTION("another generation reuses the same slot before commit") {
+            const auto replacement = fixture.collector.ConnectGamepad("replacement");
+            REQUIRE(replacement.slot == device.slot);
+            REQUIRE(replacement != device);
+        }
+        const auto playerPort = fixture.router.ActionCollectionForPlayer(fixture.context, player);
+        REQUIRE(playerPort.HasValue());
+        auto opened = playerPort.Value().Begin(fixture.collector.Commit());
+        REQUIRE(opened.HasValue());
+        auto frame = std::move(opened).Value();
+        const auto snapshot = fixture.Snapshot();
+        const auto rejected = projection.Value().Append(*snapshot, fixture.session, fixture.revision, fixture.origin, 4, frame);
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == "input.collection.stale");
+        REQUIRE(frame.Commit().HasValue());
+        const auto released = fixture.router.ReadAction(fixture.context, fixture.action.id, player);
+        CHECK(released.released);
+        CHECK_FALSE(released.down);
+        CHECK_FALSE(fixture.router.PlayerForGamepad(device));
+
+        auto independent = XRInputProjection::Create(playerPort.Value(), fixture.session, fixture.bindings, 4);
+        REQUIRE(independent.HasValue());
+        fixture.CommitProjection(4, playerPort.Value(), independent.Value());
+        CHECK(fixture.router.ReadAction(fixture.context, fixture.action.id, player).pressed);
     }
 
     TEST_CASE("Assigned XR actions remain with the exact host player and context through replacement", "[unit][xr][input]") {

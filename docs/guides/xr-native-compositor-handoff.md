@@ -263,6 +263,18 @@ gameplay input for the same player. Keyboard and gamepad ownership remains
 independent. Launches that omit the option continue to use the aggregate
 single-player preview input.
 
+Add `--xr-edit` to an explicitly selected native OpenXR Vulkan editor launch
+to present the committed authored Scene while the workspace is in Edit. The
+Scene must contain the selected calibrated tracking root. Play waits for the
+Edit session and its presentation resources to retire before starting its own
+Scene. The desktop viewport resumes when the editor preview has retired.
+For local immersive planning, also use `--local-agent` and enable Scene
+proposals in the workspace MCP panel. Planning becomes available after a
+tracked eye and World sample in the focused preview. Tracking loss or loss
+of focus withdraws planning and pending review authority. A fresh tracked
+sample opens a new planning scope. The Agent panel's provider review and
+the viewport's Apply approval are separate actions.
+
 An action-map reload commits one neutral Input cutoff before the existing
 signed plan can regain scalar routing. The same player, XR session and native
 binding publication remain selected. An incompatible map leaves the semantic

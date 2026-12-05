@@ -105,6 +105,16 @@ namespace Horo::Application::Internal {
         XR::XRPoseSample referenceToWorld;
     };
 
+    /** @brief Bounded read of the exact native session rendering the committed editor preview. */
+    struct OpenXREditorPreviewEvidence final {
+        XR::XRSessionId session;
+        XR::XRCoordinateSpace world;
+        XR::XRCapabilityRevision capabilities;
+        Runtime::SceneRuntimeId scene;
+        Runtime::SceneDefinitionRevision definitionRevision;
+        CancellationToken cancellation;
+    };
+
     /** @brief Committed XR interaction scope of the exact playing Scene and assigned local player. */
     struct OpenXRPlayInteractionScope final {
         XR::XRInteractionCutoff cutoff;
@@ -272,6 +282,19 @@ namespace Horo::Application::Internal {
          * closing still rejects new work. Only actual native destruction permits the quiescent frame reset.
          */
         [[nodiscard]] Result<bool> Close();
+        /** @brief Reconciles the workspace's explicit XR preview against its current committed Scene.
+         * @param scene Exact owner-lane authoring Scene, or null to withdraw the preview.
+         * @return Success during an idempotent reconciliation or pending retirement, or the first preparation error for this revision.
+         */
+        [[nodiscard]] Result<void> ReconcileEditorPreview(const Runtime::RuntimeSceneView *scene) override;
+        /** @brief Withdraws the editor preview and performs one finite retirement poll.
+         * @return True when no editor preview debt remains, false while retirement is pending, or the original retirement error.
+         */
+        [[nodiscard]] Result<bool> RetireEditorPreview() override;
+        /** @brief Observes the current preview scope without admitting gameplay or exposing a native handle.
+         * @return Evidence only for the focused preview after admitting a tracked eye and World sample.
+         */
+        [[nodiscard]] std::optional<OpenXREditorPreviewEvidence> ReadEditorPreview() const noexcept;
         [[nodiscard]] Editor::EditorXrSetupReport ReadSetup() const noexcept override;
         [[nodiscard]] Editor::EditorXrInspectionSnapshot ReadInspection() const noexcept override;
         [[nodiscard]] Result<Editor::EditorXrSetupTestId> RequestSetupTest() override;
@@ -729,7 +752,20 @@ namespace Horo::Application::Internal {
         [[nodiscard]] bool IsCommittedPlacement(const PendingCharacterPlacement &pending,
                                                 const Runtime::FixedStepContext &step) const noexcept;
 
+        enum class ScenePurpose {
+            Play,
+            EditorPreview
+        };
+
         struct SceneState final {
+            /** @brief The capability and calibrated-space lifetime observed by one focused planning scope. */
+            struct EditorPreviewPublication final {
+                XR::XRCapabilityRevision capabilities;
+                XR::XRCoordinateSpace world;
+                CancellationSource cancellation;
+            };
+
+            ScenePurpose purpose{ScenePurpose::Play};
             Runtime::SceneRuntimeId scene;
             std::optional<AuthoredCharacterPlacement> locomotion;
             std::optional<SceneGeometry> geometry;
@@ -745,6 +781,7 @@ namespace Horo::Application::Internal {
             std::optional<XR::XRPassthroughGrant> passthroughGrant;
             std::optional<NativeLightingState> nativeLighting;
             CancellationSource preparationCancellation; /**< Exact unpublished attempt; revocation cannot affect a replacement. */
+            std::optional<EditorPreviewPublication> editorPreview;
             bool activated{};
             bool published{};
             bool retiring{};
@@ -768,6 +805,8 @@ namespace Horo::Application::Internal {
              * @param host Same retained owner. @return Source/native/currentness failure or success.
              */
             [[nodiscard]] Result<void> Validate(const OpenXRPlayHost &host) const;
+            /** @brief Opens frame admission after complete same-owner preparation. */
+            void Publish(OpenXRPlayHost &host) noexcept;
             /** @brief Revokes this state only; native/GUI debt remains independently retained for retry.
              * @param host Same creating owner; owner lane required. Late retirement cannot revoke a replacement.
              */
@@ -779,6 +818,31 @@ namespace Horo::Application::Internal {
         };
         class SceneCandidate;
         class SceneParticipant;
+        /** @brief Captures the exact authored Scene geometry and rigid calibration for one native owner. */
+        [[nodiscard]] Result<std::shared_ptr<SceneState>> PrepareAuthoredScene(const Runtime::RuntimeSceneView &scene,
+                                                                               ScenePurpose purpose);
+        /** @brief Prepares the exclusive native Scene slot and retains failed native cleanup for the usual owner poll. */
+        [[nodiscard]] Result<std::shared_ptr<SceneState>> StageScene(std::shared_ptr<SceneState> state,
+                                                                     const XR::OpenXRInternal::NativeTrackingSpaceRequest &tracking);
+        /** @brief Whether the active slot, including any retained retirement debt, belongs to Edit preview. */
+        [[nodiscard]] bool OwnsEditorPreview() const noexcept;
+        /** @brief Checks whether the same authored geometry and runtime occurrence remain current. */
+        [[nodiscard]] bool EditorPreviewGeometryCurrent() const noexcept;
+        /** @brief Checks whether the focused slot still owns this exact preview geometry and calibrated World. */
+        [[nodiscard]] bool HasCurrentEditorPreview(const XR::XRSessionSnapshot &session) const noexcept;
+        /** @brief Cancels the issued planning lifetime at the first event or publication boundary that withdraws it. */
+        void WithdrawEditorPreviewEvidence() noexcept;
+        /** @brief Reconciles the focused scope and issues a lifetime only from verified tracking on the current prediction.
+         * @param trackedPrediction True only on the owner lane after exact tracked views and their World relation are admitted.
+         */
+        void ReconcileEditorPreviewEvidence(bool trackedPrediction);
+
+        struct EditorPreviewRevision final {
+            Runtime::SceneRuntimeId scene;
+            Runtime::SceneDefinitionRevision definition;
+            std::uint64_t structural{};
+            bool operator==(const EditorPreviewRevision &) const noexcept = default;
+        };
 
         /** @brief Drops logical frame/event debt only after this candidate's native session was actually destroyed.
          * @param candidate Exact retained Scene candidate whose nativeRetired receipt was committed on success.
@@ -926,6 +990,7 @@ namespace Horo::Application::Internal {
         InputState input_;
         std::optional<AuthoredCharacterDriver> authoredCharacter_;
         std::shared_ptr<SceneState> scene_;
+        std::optional<EditorPreviewRevision> failedEditorPreview_;
         Editor::EditorXrSetupReport setup_;
         std::optional<OpenXRPackagedPreflight> setupPreflight_;
         Editor::EditorXrSetupTestId queuedSetupTest_;

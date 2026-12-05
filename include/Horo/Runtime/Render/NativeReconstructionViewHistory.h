@@ -161,6 +161,12 @@ namespace Horo::Render {
 
         NativeReconstructionViewHistory(TemporalHistoryStore store, TemporalHistoryHandle handle, const ImagePairs &images,
                                         TemporalHistoryCompatibility compatibility) noexcept;
+        /** @brief Validates both resident ping-pong pairs before creating or replacing history. */
+        [[nodiscard]] static Result<void> ValidateImagePairs(RenderFrontend &frontend,
+                                                             const TemporalHistoryCompatibility &compatibility, const ImagePairs &images);
+        /** @brief Requires a live view of the exact texture and admitted reconstruction image shape. */
+        [[nodiscard]] static Result<void> ValidateHistoryImage(RenderFrontend &frontend, const NativeReconstructionSceneImage &image,
+                                                                NativeReconstructionImage role, const NativeReconstructionDispatchPlan &dispatch);
         bool OnOwner() const noexcept;
         bool SameFrontend(RenderFrontend &frontend) const;
         void BeginRecording(RenderTimelinePoint completion, NativeReconstructionHistoryStates states) noexcept;

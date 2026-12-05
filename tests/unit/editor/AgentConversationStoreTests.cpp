@@ -198,6 +198,63 @@ namespace Horo::Agent {
         CHECK(reopened.Conversations().front().messages.back().state == MessageState::Incomplete);
     }
 
+    TEST_CASE("Agent history applies the current display policy before restoring or exporting a saved exchange",
+              "[unit][agent][conversation_history]") {
+        Project project;
+        AgentHistoryStartedTurn saved;
+        {
+            auto store = project.Open();
+            const auto started = store.BeginTurn({std::nullopt, "legacy title", "legacy prompt", {}, 1});
+            REQUIRE(started.HasValue());
+            saved = started.Value();
+            const std::array references{AgentHistoryReference{AgentHistoryReferenceKind::ToolCall, 23, 7}};
+            REQUIRE(store.Checkpoint(saved.conversation, saved.response, MessageState::Streaming, "legacy draft", references, {3, 5}, 2)
+                        .HasValue());
+        }
+        const auto before = project.Image();
+        bool deny{};
+        SECTION("obsolete display text is redacted before recovering the interrupted turn") {}
+        SECTION("a rejected message leaves the original image available without publishing its text") {
+            deny = true;
+        }
+        const auto filter = [deny](const AgentHistoryTextKind kind, const std::string_view visible) -> AgentHistoryTextDecision {
+            if (visible.starts_with("legacy ")) {
+                if (deny && kind == AgentHistoryTextKind::AssistantMessage)
+                    return {Security::AgentDataClass::RawSensorData, std::nullopt};
+                return {Security::AgentDataClass::EditorContext, "[redacted]"};
+            }
+            return HistoryFilter(kind, visible);
+        };
+        auto reopened = AgentConversationStore::Open(project.files, project.root, "history-project", filter);
+        if (deny) {
+            CHECK(reopened.Availability() == Availability::Unavailable);
+            CHECK(reopened.Conversations().empty());
+            const auto denied = reopened.Export(saved.conversation);
+            RequireError(denied, AgentHistoryErrors::Unavailable);
+            CHECK(denied.ErrorValue().message == "Conversation history is unavailable.");
+            CHECK(project.Image() == before);
+            return;
+        }
+        REQUIRE(reopened.Availability() == Availability::Recovered);
+        REQUIRE(reopened.Conversations().size() == 1);
+        const auto &conversation = reopened.Conversations().front();
+        CHECK(conversation.id == saved.conversation);
+        CHECK(conversation.title == "[redacted]");
+        REQUIRE(conversation.messages.size() == 2);
+        CHECK(conversation.messages.front().text == "[redacted]");
+        const auto &response = conversation.messages.back();
+        CHECK(response.id == saved.response);
+        CHECK(response.state == MessageState::Incomplete);
+        CHECK(response.text == "[redacted]");
+        CHECK(response.usage.outputTokens == 5);
+        REQUIRE(response.references.size() == 1);
+        CHECK(response.references.front().revision == 7);
+        const auto exported = reopened.Export(saved.conversation);
+        REQUIRE(exported.HasValue());
+        CHECK(exported.Value().find("legacy ") == std::string::npos);
+        CHECK_FALSE(Contains(project.Image(), "legacy "));
+    }
+
     TEST_CASE("Agent history rejects raw inputs and enforces project and retention boundaries", "[unit][agent][conversation_history]") {
         Project project;
         const AgentHistoryLimits limits{.conversations = 1, .messagesPerConversation = 2};

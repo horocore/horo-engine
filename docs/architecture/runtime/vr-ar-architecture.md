@@ -250,9 +250,17 @@ snapshot revision, sequence, runtime sample time, world-origin revision, focus,
 visibility, aggregate tracking state, and admitted device/pose bounds. Devices and
 poses are generation-safe and canonically ordered. Pose validity and confidence come
 from `XRPoseSample`; tracking loss removes pose evidence instead of preserving a
-last-known value. `QueryXRTrackedPose` performs bounded binary lookup without
+last-known value. Joints for one hand share one device generation, reference
+space and complete simulation time evidence before the snapshot is published.
+`QueryXRTrackedPose` performs bounded binary lookup without
 allocation and distinguishes unsupported pose purposes, temporary unavailability,
 device replacement, snapshot replacement, shutdown, and origin replacement.
+The tracking owner keeps the latest accepted device packet or snapshot time
+across publication withdrawal and focus changes. A device packet establishes
+this time even when action sampling fails before publication. Every source packet,
+including an empty one, names its simulation cutoff. Older packets and poses
+from another cutoff are rejected before they can change the recorded devices
+or stage input. Equal timestamps can carry a new state revision.
 
 `XRViewRenderPlan` owns the implemented bounded runtime-ordered view/configuration and
 external-target contract. It uses one representation for mono simulator, primary stereo,
@@ -328,7 +336,10 @@ XRApi headers stay owned by XRApi. Consumers needing lifecycle events or admissi
 now depend on `HoroEngine::XRRuntime` instead of adding native policy to XRApi.
 The host-owned `IXRSessionResources` port must outlive the coordinator, clean a
 failing preparation stage before returning, and retire each completed stage for
-the exact generation without affecting a replacement. This is a new boundary;
+the exact generation without affecting a replacement. Resource callbacks cannot
+reenter activation, retirement or event publication. Shutdown during a callback
+closes admission immediately and lets the current resource transition unwind
+before releasing the remaining owner. This is a new boundary;
 there is no previous lifecycle API to migrate. Native session, predicted-frame,
 and OpenXR adapter implementations remain separate follow-up capabilities.
 `XRSessionErrors::Descriptors()` is XRRuntime's distinct `horo.xr` diagnostic
@@ -576,6 +587,9 @@ requested and admitted by the runtime census and host space budget, a Stage
 space. The Stage snapshot carries the optional finite X/Z play rectangle from
 the runtime's natural Stage origin. Space identities and bounds are copied by
 the exact published session with no native calls on read.
+Preparation rejects a nonfinite inverse World offset before passing calibration
+to OpenXR. A Stage boundary advisory requires an admitted Stage reference and a
+finite, nonnegative warning clearance.
 
 An admitted reference-change notification carries the session, reference kind,
 effective runtime time, and whether its relative pose was available. The
@@ -666,6 +680,10 @@ borrows an external lease with typed format, extent, render rectangle, subresour
 usage, color/depth/motion/density role, synchronization and generations. Release waits
 for Renderer completion evidence, not merely CPU command recording, without a normal-
 frame device-idle wait.
+An OpenXR pending-loss result during acquire, wait or release stops image
+admission and is recorded separately from ordinary success. Session retirement
+still waits for imported renderer references. A grace-period release clears the
+native obligation without publishing a released image for projection.
 
 XRRuntime validates one immutable frame/layer intent. XROpenXR performs wait/begin,
 view location, acquire/wait, native layer encoding and end-frame. Renderer performs
@@ -678,9 +696,17 @@ privacy state and fallback. Runtime asynchronous reprojection and guardian/
 chaperone composition never become Horo passes.
 
 OpenXR Play compares completed Vulkan projection GPU time with the predicted
-display period. The controller reserves a quarter of that period for the
-compositor and applies bounded changes across later frames. Missing timestamp
-support uses the full recommended projection rectangles. Fixed foveation and
+display period after native acceptance of the same projection. A frame that
+ends without a projection breaks the timing streak. The controller reserves
+a quarter of the period for the compositor and applies bounded changes across
+later frames. The coordinator's
+sequence keeps increasing across session and plan replacement. Older frames
+and conflicting identities at the current sequence get full resolution and
+leave the current timing sample untouched.
+Invalid timing classifications leave the current frame eligible for valid
+completion evidence. A fallback frame uses the full recommended rectangles
+and closes adaptive timing through its frame sequence. A later eligible
+frame starts fresh evidence. Fixed foveation and
 motion-reprojection routes keep their own extent and history contracts.
 
 A project can request optional space warp through `xr.features.space_warp` with
@@ -711,6 +737,9 @@ individual view's recommendation. Evaluation requires completed Renderer
 submission and native release for those exact images. Only a successful native
 projection establishes history. Skipped frames, session or origin replacement,
 and incompatible views, allocations, or prediction times break that history.
+An admitted frame can use one motion array and one depth array. Their target
+slots must be distinct from each other and from the ordinary projection, even
+when the image identities have different generations.
 Failed optional inputs leave a separately valid ordinary projection available.
 The Vulkan graph can record one projection pass and one auxiliary motion/depth
 pass in the same graphics submission. It validates the shared publication and
@@ -889,6 +918,13 @@ immutable joints/poses/gaze, publishes bounded candidates before Input commit an
 no focus, routing, gameplay meaning or scene mutation. Haptic admission/cancellation is
 owned by the Input/application coordinator; XROpenXR owns native apply/stop and reports
 submission separately from physical completion.
+Vibration admission requires the active registered profile and exactly one
+bound source on its dedicated hand action. The source query uses the count and
+leaves OpenXR's opaque paths untouched. Native session or instance loss closes
+vibration admission before the event pump catches up and preserves cancellation
+of any output that may have been submitted. Cancellation and shutdown attempt
+both hand outputs when their native owner is available. A failed stop retains
+its pending route for retry while a successful stop retires independently.
 
 The OpenXR editor requests native hand tracking only when the project enables
 `xr.features.hand_tracking`. Its Input cutoff can admit two anatomical hands
@@ -924,7 +960,9 @@ cutoff and assigned local player. The existing Input pose sampling uses the same
 native World space for controller and hand evidence. Consumers select exact controller aim/grip or hand joint
 generations and provide the direction, distance, radius and confidence floor their own
 query needs. The read returns bounded World-space ray segments, points and proximity
-spheres in request order. A single read requires one exact World space identity.
+spheres in request order. Ray directions are normalized in the pose's local axes
+before rotation, so their scale does not affect the segment. A single read requires
+one exact World space identity.
 Replaced or unfocused input and invalid probes reject the whole
 query. These live coordinates stay on the owner lane. World-space canvas resolution,
 contact ordering and focus or capture use the consuming domain's existing contracts.
@@ -968,11 +1006,23 @@ The gameplay host can bind `XRLocomotionPolicy` to that player's assignment and 
 smooth move, arm-swing, room-scale reconciliation, teleport or no translation.
 Snap turn is independent and uses distinct release and engage thresholds. The host
 provides committed action values, calibrated pose positions and the destination
-tick duration. Physical motion uses only fresh tracking samples in the same
+tick duration. Snap and teleport edges require an active release from the current
+controller generation. An inactive action withdraws its release history. Hosts filling
+`XRLocomotionSample` may continue assigning scalar values for observed input. Use
+`std::nullopt` for unavailable actions and supply the device identity when there is
+a physical owner. Consumers of `turn` and `teleportPressed` must check presence before
+reading their values so missing observations cannot create new edges. Physical motion
+uses only fresh tracking samples in the same
 calibration, with authored speed and continuity bounds. Profile changes, tracking
 loss and origin changes reset the pose history and require a neutral tick before
-resuming. Teleport checks a destination through the installed gameplay query owner,
-with the Character placement check still deciding whether the root can move.
+resuming. Loss or replacement of the head or a paired hand clears the affected
+baseline even if the runtime repeats the sample time. The next fresh pose starts
+a new baseline without adding movement across the interruption. The last
+accepted tracking cutoff survives those resets. A later fixed
+tick may reuse that exact publication or adopt a higher tracking revision with
+nondecreasing sample time and origin revision. Teleport checks a destination
+through the installed gameplay query owner. The Character placement check still
+decides whether the root can move.
 
 An installed OpenXR product can declare a `reducedMotionTeleport` route alongside
 stick or arm-swing movement in its signed `locomotion` bindings. This route uses
@@ -982,6 +1032,9 @@ and `xr.locomotion.teleport_when_reduced` are enabled. An independently authored
 primary `teleport` route remains available regardless of those preferences.
 Room-scale correction keeps its physical tracking policy. The existing gameplay
 query and Character placement owners decide whether a requested teleport is safe.
+If the optional reduced-motion destination is unavailable or unsupported at the
+current cutoff, snap turn remains available. Explicit teleport still returns the
+query failure. A held teleport action requires release before another query.
 
 When artificial locomotion/rotation exists, disable controls where gameplay permits,
 snap-turn configuration, speed/handedness, seated/standing/recenter behavior, motion-
@@ -1018,7 +1071,9 @@ failure states.
   dumps, metrics, replay, analytics, AI context and support bundles.
 - Structured log admission and support-bundle export redact named capture
   fields, including camera frames, gaze, joint and pose history, speech, and
-  environment geometry. Diagnostic producers publish allowed summaries only.
+  environment geometry. Bundle export applies the same policy to nested XR
+  fields, including gaze origins and protected anchor references. Diagnostic
+  producers publish allowed summaries only.
 - Permission revocation removes derived capability state and invalidates
   outstanding work.
 - Signed OpenXR Setup checks eye-gaze hardware support using the selected
@@ -1033,6 +1088,8 @@ failure states.
   requires both components tracked and at most 50 ms old for pointing.
   The native owner rechecks that same Play grant after the activity and
   location calls, before issuing another query or publishing a pose.
+  It rejects samples older than the last accepted gaze sample and requires
+  a sample strictly after an observed tracking loss before resuming.
   It requests no velocity, retains one current pose privately, and projects
   only redacted status to Setup. Pause, focus interruption, platform
   permission denial, explicit revocation and session retirement discard the
@@ -1044,6 +1101,16 @@ failure states.
   loss, origin replacement, permission denial and retirement withdraw geometry.
   Reading geometry or querying hits also checks the current native runtime
   clock, so a stalled Input cutoff cannot extend an observation's lifetime.
+  Each read records its admitted time. Hit queries must use that time or a later one.
+  Copied plane observations and hit batches retain the original grant lifetime.
+  A complete batch withdraws earlier observations under that grant if it is
+  empty or drops a previously published plane identity. The earlier hits and
+  misses refer to the whole batch, so both are withdrawn. Retained copies stay
+  withdrawn when later tracking resumes. Hit queries
+  report withdrawn samples as stale and retired grants as denied. A consumer
+  age limit may only narrow the original observation budget. Consumers reacquire
+  spans when using a retained batch and revalidate against the live owner before
+  accepting a placement.
   Setup exposes only redacted state, and room geometry stays out of records and diagnostics.
 - Persistent anchors identify localization state and failure; they do not imply
   that every runtime supports cross-session restore.
@@ -1090,7 +1157,9 @@ extension admission. The native session owns the anchor and child space for
 each portable ID. It locates one anchor per explicit sample call in the
 original World space. Permission loss withdraws the portable publication
 before native retirement. Anchor spaces and handles retire before the session,
-with failed cleanup retained for retry. The application must supply a current
+with failed cleanup retained for retry. Retiring one anchor invalidates its
+portable observation immediately and retains the original ID for cleanup retries.
+The application must supply a current
 focused grant and retire the grant before replacing its World space.
 Editor Play offers a one-session anchor preview with `xr.preview.spatial_anchors`
 or the signed-host invocation flag `--xr-enable-spatial-anchors`. An explicit
@@ -1155,7 +1224,9 @@ without an explicit destination-owned adapter and transaction. The portable plan
 authorizes one session and calibrated World origin at a time. It accepts a complete ordered
 batch at a bounded cadence and expires it by runtime-clock age. The owning host withdraws
 the publication on tracking, permission, origin or session loss. An empty valid batch removes
-earlier observations. Provider identifiers and geometry from previous grants must not be
+earlier observations. A consumer that copies a bounded subset of hit data retains the
+original scope and runtime sample time and checks both against the current plane
+publication before using the copy. Provider identifiers and geometry from previous grants must not be
 persisted or reused by the host.
 
 Hit tests cannot invoke
@@ -1223,6 +1294,9 @@ native handle only for cleanup retry.
 If consent is revoked during context completion or discovery submission,
 the in-flight call reports permission denial and the owner keeps any returned
 context or future until it can retire it.
+Malformed future poll or completion responses revoke the grant before the
+provider can publish geometry. The owner keeps any pending future or returned
+handle for cancellation and cleanup on the control lane.
 Anchor creation and restore recheck their grants before creating a reference
 space. If access was withdrawn while the native anchor call was in flight,
 the owner retires the partial anchor and leaves existing durable records intact.
@@ -1310,6 +1384,20 @@ separate fields. Editors validate drafts and invoke application commands; they n
 native XR or persist local discovery/evidence into project settings. Metrics admit only
 finite dimensions such as registered backend/profile/phase/outcome classes—never device
 names, serials, native strings/paths, live IDs, poses, gaze or environment geometry.
+Native frame metrics distinguish the session-loss grace period at wait, begin
+and end. An end during that period clears its native call obligation and
+withdraws projection history without publishing presentation or cadence
+evidence. Loss closes admission until the host retires the session.
+Wait and begin only advance the frame for their documented return codes.
+An unexpected non-error result retains the reservation for quiescent
+recovery and produces no completed wait or begin observation.
+Only `XR_SUCCESS` from `xrEndFrame` records frame acceptance. An unexpected
+result keeps the native completion obligation for quiescent recovery and
+produces no accepted projection, coverage or cadence observation.
+Swapchain acquire, wait, and release accept only their documented outcomes.
+An undocumented non-error result closes image admission. The owner retires
+renderer references before destroying the swapchain, without issuing a release
+receipt or retrying an uncertain native image operation.
 
 The editor's XR Setup command reads the selected application's discovery and graphics
 evidence through the same typed port available to non-graphical consumers. A session
@@ -1392,6 +1480,11 @@ show presence and binding/device generation, with an explicit omitted count
 beyond the display budget. The editor receives no action payloads, native
 handles, pose or joint coordinates, gaze, camera or room data. The inspector
 cannot authorize sensitive capture.
+Stopping, lost, and destroyed sessions withdraw capability and tracking rows.
+The Inspector marks a retained report as unfocused or waiting when it lacks
+focus or a current tracking sample. Setup test admission reports stale
+capability and request capacity using localized guidance. A rejected request
+leaves the last completed test and its guidance visible.
 
 Detailed capture is an explicit bounded operation with channels, duration/frame/byte
 limits, privacy purpose, retention/export and a manifest recording completeness,
@@ -1425,6 +1518,9 @@ Every result is `Passed`, `PassedWithLimitations`, `Failed`, `Blocked`, or
 `NotRun`, with evidence provenance and known issues. Simulator and replay results
 are never reported as physical-device qualification. Refresh rates and render
 extents are recorded from runtime enumeration, not a static headset table.
+Smoke summaries, check receipts, and specialized captures keep dedicated
+evidence identities. A digest assigned to a product build, package receipt,
+or preflight in any matrix row cannot serve as physical smoke evidence.
 The OpenXR editor host enables the optional display refresh rate extension
 when the runtime exposes it. The prepared session records its bounded,
 ascending list in integer millihertz. Unsupported or invalid enumeration
@@ -1442,6 +1538,9 @@ leaves the list empty. Session loss during enumeration rejects preparation.
 - Activation checks its caller's cancellation token between resource stages.
   A cancelled attempt retires the completed stages in reverse order and keeps
   the previous session publication until another activation commits.
+- A committed replacement or confirmed host retirement withdraws the outgoing
+  session and capability plan before releasing its resources. Release callbacks
+  see an empty publication until a replacement is published or shutdown completes.
 - Diagnostics observe revisions and snapshots at their own cadence; they never
   stall frame production.
 - Extension providers, action/profile state, spaces, images, and captures are
@@ -1554,6 +1653,9 @@ runtime-domain time with the simulation cutoff evidence and prepared base-space 
 Unavailable native components are absent, including undefined inactive payloads; an
 identity transform is only the explicit native space offset, never a tracking fallback.
 Presentation prediction cannot replace a committed simulation snapshot.
+The fake runtime also keeps the two streams independent. Loss of a predicted
+view completes the frame without a projection layer. Controller actions remain
+eligible according to the committed device evidence and session focus.
 
 
 ### Same-Instance Session Restart And Private Native Receipts
@@ -1616,6 +1718,12 @@ external providers must coordinate their incarnation namespace with their host.
 Synthetic scenario artifacts persist relative controls and semantic binding
 compatibility, never those live incarnations. Replay rebinds through the same
 canonical fake session, tracking publication and actual Input binding coordinator.
+Each session consumes strictly increasing Input serials and nondecreasing host
+simulation time. Rejected cutoffs cannot advance playback or enter a recording.
+Paused frames may repeat the same simulation time under a new Input serial.
+The tracking publisher independently requires nondecreasing runtime and
+simulation timestamps. Once it admits a device packet, both time bounds survive
+focus loss and later snapshot failure for the lifetime of that session.
 Recorded simulator interaction has fixed simulator-development purpose,
 memory-until-explicit-export retention and synthetic-only export. Native
 pose/history capture remains unavailable through this workflow.

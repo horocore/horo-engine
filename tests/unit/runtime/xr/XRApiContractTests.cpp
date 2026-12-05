@@ -177,6 +177,8 @@ namespace Horo::XR {
             std::array batch{plane, plane, plane};
             RequireFailureIdentity(publication.Publish(scope, next, batch), XRErrors::CapacityExceeded);
             RequireFailureIdentity(publication.Publish(scope, next, std::span{batch}.first(2)), XRErrors::TrackingSnapshotInvalid);
+            batch[1].id = {session, {1, 2}};
+            RequireFailureIdentity(publication.Publish(scope, next, std::span{batch}.first(2)), XRErrors::TrackingSnapshotInvalid);
             batch[1].id = {session, {2, 1}};
             batch[1].extentMeters.x = -1.0F;
             RequireFailureIdentity(publication.Publish(scope, next, std::span{batch}.first(2)), XRErrors::TrackingSnapshotInvalid);
@@ -184,6 +186,10 @@ namespace Horo::XR {
             batch[1].extentMeters.x = 1.0F;
             REQUIRE(publication.Publish(scope, next, std::span{batch}.first(2)).HasValue());
             REQUIRE(publication.Read(scope, next).Value().Planes().size() == 2);
+            const auto replacementTime = XRRuntimeTime::Create(220).Value();
+            batch[0].id = {session, {1, 2}};
+            REQUIRE(publication.Publish(scope, replacementTime, std::span{batch}.first(2)).HasValue());
+            CHECK(publication.Read(scope, replacementTime).Value().Planes().front().id == batch[0].id);
 
             publication.Revoke();
             RequireFailureIdentity(publication.Read(scope, next), XRErrors::OperationUnavailable);
@@ -265,6 +271,139 @@ namespace Horo::XR {
             RequireFailureIdentity(QueryXRPlaneHits(snapshot.Value(), request), XRErrors::IdentityStale);
             publication.Revoke();
             RequireFailureIdentity(publication.Read(scope, sampledAt), XRErrors::OperationUnavailable);
+        }
+
+        TEST_CASE("Retained XR plane copies cannot outlive their observation policy or grant", "[unit][xr][planes][spatial]") {
+            const auto session = MakeSession(MakeSystem());
+            const XRPlaneScope scope{session,
+                                     {{session, {2, 1}}, XRSpaceKind::World, MakeGeneration<XRWorldOriginRevision>(1)},
+                                     MakeGeneration<XRPlaneGrant>(1)};
+            const XRPlaneLimits limits{2, Duration::FromNanoseconds(10), Duration::FromNanoseconds(30)};
+            const auto sampledAt = XRRuntimeTime::Create(100).Value();
+            std::optional<XRPlanePublication> publication{std::in_place};
+            REQUIRE(publication->Activate(scope, limits).HasValue());
+            const XRPlaneObservation plane{.id = {session, {1, 1}}, .extentMeters = {2, 2}, .confidence = XRTrackingConfidence::High};
+            REQUIRE(publication->Publish(scope, sampledAt, std::span{&plane, 1}).HasValue());
+            const auto snapshot = publication->Read(scope, sampledAt);
+            REQUIRE(snapshot.HasValue());
+            XRSpatialHitRequest request{scope,
+                                        {{0, 1, 0}, {0, -1, 0}, 0, 2},
+                                        XRRuntimeTime::Create(130).Value(),
+                                        Duration::FromNanoseconds(60),
+                                        1};
+            const auto hits = QueryXRPlaneHits(snapshot.Value(), request);
+            REQUIRE(hits.HasValue());
+            REQUIRE(hits.Value().Hits().size() == 1);
+            const auto readLater = publication->Read(scope, request.now);
+            REQUIRE(readLater.HasValue());
+            CHECK(readLater.Value().ReadAt() == request.now);
+            REQUIRE(QueryXRPlaneHits(readLater.Value(), request).HasValue());
+            request.now = XRRuntimeTime::Create(129).Value();
+            RequireFailureIdentity(QueryXRPlaneHits(readLater.Value(), request), XRErrors::TimeDomainIncompatible);
+            request.now = XRRuntimeTime::Create(131).Value();
+            RequireFailureIdentity(QueryXRPlaneHits(snapshot.Value(), request), XRErrors::TrackingSnapshotStale);
+            request.now = sampledAt;
+
+            SECTION("an empty observation withdraws retained geometry without retiring the grant") {
+                const auto emptyAt = XRRuntimeTime::Create(110).Value();
+                REQUIRE(publication->Publish(scope, emptyAt, {}).HasValue());
+                REQUIRE(snapshot.Value().IsAuthorized());
+                CHECK(hits.Value().IsAuthorized());
+                CHECK_FALSE(hits.Value().IsRetained());
+                CHECK(snapshot.Value().Planes().empty());
+                CHECK(hits.Value().Hits().empty());
+                request.now = emptyAt;
+                RequireFailureIdentity(QueryXRPlaneHits(snapshot.Value(), request), XRErrors::TrackingSnapshotStale);
+                const auto empty = publication->Read(scope, emptyAt);
+                REQUIRE(empty.HasValue());
+                const auto miss = QueryXRPlaneHits(empty.Value(), request);
+                REQUIRE(miss.HasValue());
+                CHECK(miss.Value().Hits().empty());
+
+                const auto recoveredAt = XRRuntimeTime::Create(120).Value();
+                REQUIRE(publication->Publish(scope, recoveredAt, std::span{&plane, 1}).HasValue());
+                CHECK(publication->Read(scope, recoveredAt).Value().Planes().size() == 1);
+                CHECK(snapshot.Value().Planes().empty());
+                CHECK(hits.Value().Hits().empty());
+            }
+            SECTION("losing one plane withdraws prior complete batches without retiring the grant") {
+                auto other = plane;
+                ++other.id.slot.index;
+                other.centerMeters.x = 10;
+                const auto expandedAt = XRRuntimeTime::Create(110).Value();
+                REQUIRE(publication->Publish(scope, expandedAt, std::array{plane, other}).HasValue());
+                CHECK(snapshot.Value().IsRetained());
+
+                const auto lostAt = XRRuntimeTime::Create(120).Value();
+                request.now = lostAt;
+                SECTION("a different plane remains in the batch") {
+                    REQUIRE(publication->Publish(scope, lostAt, std::span{&other, 1}).HasValue());
+                }
+                SECTION("a new plane reuses the original slot") {
+                    auto replacement = plane;
+                    ++replacement.id.slot.generation;
+                    replacement.centerMeters.x = -10;
+                    REQUIRE(publication->Publish(scope, lostAt, std::array{replacement, other}).HasValue());
+                }
+                CHECK(snapshot.Value().IsAuthorized());
+                CHECK_FALSE(snapshot.Value().IsRetained());
+                CHECK(hits.Value().Hits().empty());
+                RequireFailureIdentity(QueryXRPlaneHits(snapshot.Value(), request), XRErrors::TrackingSnapshotStale);
+                const auto replacement = publication->Read(scope, lostAt);
+                REQUIRE(replacement.HasValue());
+                const auto miss = QueryXRPlaneHits(replacement.Value(), request);
+                REQUIRE(miss.HasValue());
+                CHECK(miss.Value().Hits().empty());
+            }
+            SECTION("grant revocation and replacement") {
+                publication->Revoke();
+                auto replacement = scope;
+                replacement.grant = MakeGeneration<XRPlaneGrant>(2);
+                REQUIRE(publication->Activate(replacement, limits).HasValue());
+                REQUIRE(publication->Publish(replacement, sampledAt, std::span{&plane, 1}).HasValue());
+                CHECK(publication->Read(replacement, sampledAt).Value().Planes().size() == 1);
+            }
+            SECTION("owner destruction") {
+                publication.reset();
+            }
+            if (publication)
+                publication->Revoke();
+            CHECK(snapshot.Value().Planes().empty());
+            CHECK(hits.Value().Hits().empty());
+            RequireFailureIdentity(QueryXRPlaneHits(snapshot.Value(), request), XRErrors::PermissionDenied);
+        }
+
+        TEST_CASE("XR environment queries evaluate asymmetric extents in the observed plane basis", "[unit][xr][spatial]") {
+            const auto session = MakeSession(MakeSystem());
+            const XRPlaneScope scope{session,
+                                     {{session, {2, 1}}, XRSpaceKind::World, MakeGeneration<XRWorldOriginRevision>(1)},
+                                     MakeGeneration<XRPlaneGrant>(1)};
+            const auto now = XRRuntimeTime::Create(100).Value();
+            XRPlanePublication publication;
+            REQUIRE(publication.Activate(scope, {1, Duration::FromNanoseconds(10), Duration::FromNanoseconds(30)}).HasValue());
+            const auto orientation = Math::Quaternion::FromAxisAngle({0.0F, 1.0F, 0.0F}, 1.5707963F);
+            const XRPlaneObservation plane{.id = {session, {1, 1}},
+                                           .centerMeters = {2.0F, 0.0F, 3.0F},
+                                           .orientation = orientation,
+                                           .extentMeters = {4.0F, 1.0F},
+                                           .confidence = XRTrackingConfidence::High};
+            REQUIRE(publication.Publish(scope, now, std::span{&plane, 1}).HasValue());
+            const auto snapshot = publication.Read(scope, now);
+            REQUIRE(snapshot.HasValue());
+            XRSpatialHitRequest request{scope,
+                                        {{2.25F, 1.0F, 4.5F}, {0.0F, -1.0F, 0.0F}, 0.0F, 2.0F},
+                                        now,
+                                        Duration::FromNanoseconds(30),
+                                        1};
+            const auto hit = QueryXRPlaneHits(snapshot.Value(), request);
+            REQUIRE(hit.HasValue());
+            REQUIRE(hit.Value().Hits().size() == 1);
+            CHECK(hit.Value().Hits().front().plane == plane.id);
+
+            request.ray.origin = {3.5F, 1.0F, 3.25F};
+            const auto miss = QueryXRPlaneHits(snapshot.Value(), request);
+            REQUIRE(miss.HasValue());
+            CHECK(miss.Value().Hits().empty());
         }
 
         TEST_CASE("XR capability snapshot owns exact immutable versioned evidence", "[unit][xr][capability]") {

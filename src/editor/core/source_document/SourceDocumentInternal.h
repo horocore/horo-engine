@@ -210,9 +210,9 @@ namespace Horo::Editor {
         /** @brief Verifies the exact ordered worker evidence and current metadata before publishing. */
         [[nodiscard]] Result<void> VerifyBatchEvidence(const StagedBatch &batch, const SourceBatchDiskEvidence &evidence,
                                                        const DurableFileSystem &files, CancellationToken cancellation) const;
-        /** @brief Prepares the history reversal against the exact publication in the supplied receipt. */
+        /** @brief Prepares a history reversal against the receipt or its admitted durable save. */
         [[nodiscard]] Result<StagedBatchUndo> StageBatchUndo(const SourceBatchItem &item, CancellationToken cancellation,
-                                                             std::size_t reservedBytes);
+                                                             std::size_t reservedBytes, bool allowSavedEdit);
         /** @brief Validates save intent/path and read reservation before filesystem callback admission. */
         [[nodiscard]] Result<std::filesystem::path> PrepareSavePath(const Record &record, const SourceSaveRequest &request,
                                                                     const DocumentIdentity &identity, std::filesystem::path path,

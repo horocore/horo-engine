@@ -28,6 +28,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -276,7 +277,7 @@ namespace Horo::AI {
         /** @brief Stages exact spatial authority while the whole Scene aggregate is still private. */
         [[nodiscard]] Result<void> PreparePerception(const Runtime::RuntimeSceneView &scene, const AiScenePerceptionActivationInput &input);
 
-        AiSceneRuntime *runtime_{};
+        AiSceneRuntime *const runtime_;
         AiSceneActivationBinding binding_;
         std::unique_ptr<Detail::PerceptionGroupPublication> perception_;
         std::shared_ptr<Detail::AiSceneRuntimeState> state_;
@@ -371,7 +372,9 @@ namespace Horo::AI {
     /**
      * @brief Owner-thread AI runtime bound to one exact RuntimeScene publication.
      * @details All active state is detached before publication. Handles include an AI incarnation and never outlive replacement,
-     * destruction, or shutdown. Disable retires owned task work before clearing blackboard and capability state.
+     * destruction, or shutdown. Creation binds the simulation owner thread, including through moves. Live operations reject
+     * other threads before accessing Scene state. Destroy the runtime and its activation candidates on the owner thread.
+     * Disable retires owned task work before clearing blackboard and capability state.
      */
     class AiSceneRuntime final {
     public:
@@ -389,7 +392,7 @@ namespace Horo::AI {
                                                            AiSceneCookedDecisionExecution decisionExecution);
 
         /** @brief Issues weak access to this exact publication on its simulation safe-point thread.
-         * @return Empty/unavailable access when inactive; replacement permanently invalidates retained access. */
+         * @return Empty/unavailable access on another thread or when inactive; replacement invalidates retained access. */
         [[nodiscard]] AiRuntimeCapability CapabilityAtSafePoint() const;
 
         AiSceneRuntime(const AiSceneRuntime &) = delete;
@@ -688,13 +691,15 @@ namespace Horo::AI {
         /** @brief Returns the exact active AI/Scene binding. */
         [[nodiscard]] Result<AiSceneActivationBinding> ActiveBinding() const;
 
-        /** @brief Cancels owned work and closes admission; retained external snapshots remain valid. */
+        /** @brief Cancels owned work and closes admission; retained external snapshots remain valid.
+         * @details A call from another thread leaves shutdown to the simulation owner.
+         */
         void BeginShutdown() noexcept;
 
         /** @brief Creates an explicit owner-lane adapter for atomic entity-group additions and retirement.
          * @param descriptors Immutable controller catalog copied into the owned adapter.
          * @param perception Optional host-owned atomic endpoint publication.
-         * @return Adapter borrowing this runtime, which must outlive the Scene service using it.
+         * @return Adapter borrowing this runtime, which must outlive the Scene service using it, or null on another thread.
          * @details Preparation never replaces existing agents/tasks. Detached candidates retain their publication
          * across shutdown and reject publication after any owner mutation. Public C++ consumers must rebuild.
          */
@@ -715,9 +720,9 @@ namespace Horo::AI {
             std::function<Result<Math::WorldCoordinate64>(const Runtime::RuntimeSceneView &, Runtime::EntityRef)> positions,
             std::optional<AiScenePerceptionGroupInput> perception = std::nullopt);
 
-        /** @brief Reports whether the runtime rejects new activation and safe-point operations. */
-        [[nodiscard]] constexpr bool IsShutdown() const noexcept {
-            return shutdown_;
+        /** @brief Reports whether the runtime rejects new activation and safe-point operations on the calling thread. */
+        [[nodiscard]] bool IsShutdown() const noexcept {
+            return !IsOwnerThread() || shutdown_;
         }
 
     private:
@@ -742,6 +747,15 @@ namespace Horo::AI {
                                                           std::span<DecisionActiveTask> output) const;
 
         explicit AiSceneRuntime(AiSceneRuntimeSettings settings, std::optional<AiSceneCookedDecisionExecution> execution) noexcept;
+
+        /** @brief Tests immutable owner identity before accessing live publication storage. */
+        [[nodiscard]] bool IsOwnerThread() const noexcept {
+            return std::this_thread::get_id() == owner_;
+        }
+
+        /** @brief Captures one base agent while omitting its exact admitted transient projection. */
+        [[nodiscard]] static Result<AiAgentCanonicalState> CaptureCanonicalAgent(const Detail::AgentRuntimeState &slot,
+                                                                                 Runtime::RuntimeSceneView scene);
 
         /** @brief Stages one exact Scene-owned execution and exclusive task interval without publishing the cursor. */
         [[nodiscard]] Result<AiScheduledDecisionRegistration> PrepareCookedDecisionRegistration(
@@ -772,6 +786,7 @@ namespace Horo::AI {
         void ShutdownState(Detail::AiSceneRuntimeState &state) const noexcept;
         void RetirePublication(std::uint64_t publicationToken) noexcept;
 
+        const std::thread::id owner_{std::this_thread::get_id()};
         AiSceneRuntimeSettings settings_;
         std::optional<AiSceneCookedDecisionExecution> decisionExecution_;
         std::shared_ptr<Detail::AiSceneRuntimeState> active_;

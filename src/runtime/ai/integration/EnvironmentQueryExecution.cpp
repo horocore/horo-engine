@@ -298,7 +298,7 @@ namespace Horo::AI {
         using Admission = Result<std::unique_ptr<QueryExecution>>;
         if (!source || !ValidInputs(inputs, provenance, settings))
             return Admission::Failure(MakeError(AIErrors::EnvironmentQuerySchemaInvalid));
-        if (inputs.ownerCancellation.IsCancellationRequested())
+        if (inputs.ownerCancellation.IsCancellationRequested() || !inputs.contexts->scene_.IsCurrent())
             return Admission::Failure(MakeError(AIErrors::EnvironmentQueryContextStale));
         if (inputs.contexts->query_ != scoring.query_ || provenance.stage != scoring.generatorStage_ ||
             provenance.generator != scoring.generator_ || provenance.provider != scoring.generatorProvider_ ||
@@ -484,10 +484,11 @@ namespace Horo::AI {
     std::optional<QueryExecutionStatus> QueryExecution::InputInvalidation() const noexcept {
         if (cancelled_ || inputs_.ownerCancellation.IsCancellationRequested())
             return QueryExecutionStatus::Cancelled;
-        const bool current = !stale_ && source_->IsCurrent(inputs_);
-        if (inputs_.ownerCancellation.IsCancellationRequested())
+        const auto &scene = inputs_.contexts->scene_;
+        const bool current = !stale_ && scene.IsCurrent() && source_->IsCurrent(inputs_);
+        if (cancelled_ || inputs_.ownerCancellation.IsCancellationRequested())
             return QueryExecutionStatus::Cancelled;
-        return current ? std::nullopt : std::optional{QueryExecutionStatus::StaleInputs};
+        return current && scene.IsCurrent() ? std::nullopt : std::optional{QueryExecutionStatus::StaleInputs};
     }
 
     /** @brief Retires provider work immediately and preserves the terminal reason for BlackboardSync. */

@@ -30,8 +30,8 @@ namespace Horo::AI {
         /** @brief Checks the actual publication and exact listener before exposing or staging facts. */
         bool Current(const Runtime::RuntimeSceneView &scene, const PerceptionSpatialBroadphase &spatial,
                      const std::shared_ptr<const PerceptionSpatialSnapshot> &snapshot, const Runtime::EntityRef listener) {
-            return scene.IsCurrent() && snapshot && snapshot == spatial.Current() && snapshot->ReadAuthorization()->IsCurrent() &&
-                   snapshot->Scene() == scene.RuntimeId() && listener.runtime == scene.RuntimeId() && scene.Get(listener).HasValue();
+            return snapshot && snapshot == spatial.CurrentFor(scene) && snapshot->ReadAuthorization()->IsCurrent() &&
+                   scene.Get(listener).HasValue();
         }
 
         /** @brief Admits the provider's owner lane before touching the live Scene/memory/spatial owner. */

@@ -343,6 +343,8 @@ namespace Horo::XR::OpenXRInternal {
         friend class OpenXRReprojectionFrameImages;
         [[nodiscard]] Result<void> CheckThread() const;
         [[nodiscard]] Result<void> CheckCurrent() const;
+        /** @brief Retires renderer references, allowing uncertain native ownership to be cleared only during close. */
+        [[nodiscard]] Result<bool> ProgressImageRetirement(bool closing);
         [[nodiscard]] Result<NativeSessionBorrow> AdmitCreate(const NativeSwapchainRequest &request) const;
         /** @brief Admits only exact negotiated stereo allocation geometry for the live native route. */
         [[nodiscard]] Result<void> AdmitReprojectionAllocation(const NativeSwapchainRequest &request) const;
@@ -412,6 +414,14 @@ namespace Horo::XR::OpenXRInternal {
 
         OpenXRNativeSession *session_;
         void RecordOutcome(NativeSwapchainMetricOutcome outcome) const noexcept;
+
+        /** @brief Withdraws image admission and records a pending-loss transition.
+         * @param outcome Finite metric for the native transition. @param operation Native operation description.
+         * @return Redacted error retaining the pending-loss result.
+         */
+        [[nodiscard]] Error RecordPendingSessionLoss(NativeSwapchainMetricOutcome outcome, const char *operation);
+        /** @brief Records a failed image operation and fences uncertain native ownership until close. */
+        [[nodiscard]] Error RecordImageFailure(NativeSwapchainMetricOutcome outcome, const char *operation, XrResult result);
         IOpenXRSwapchainImages *images_;
         NativeSwapchainMetricHandles metrics_;
         const std::thread::id thread_{std::this_thread::get_id()};
@@ -444,6 +454,7 @@ namespace Horo::XR::OpenXRInternal {
         bool closing_{};
         bool malformedAcquisition_{};
         bool lost_{};
+        bool imageProtocolFault_{}; /**< A native image call returned an undocumented non-error result. */
         bool retireRequested_{};
     };
 }  // namespace Horo::XR::OpenXRInternal

@@ -11,13 +11,15 @@ support claim against its own package and physical result.
 Start with the [XR simulator sample](../../examples/xr-simulator/README.md).
 Use its normal Play path, the focus and session-loss scenario, a fresh session
 reset, and Stop Play. The simulator evidence covers synthetic Input and owner
-lifecycle. Use the focused examples below to observe capability boundaries.
+lifecycle. The headless `HoroXRSimulatorSampleContract` checks the integrated
+CLI on live controls, a maximum-length replay, and terminal session loss.
+Use the focused examples below to observe capability boundaries.
 Run them from a build configured with `BUILD_TESTING=ON`.
 
 | Example | Run | Observe |
 | --- | --- | --- |
 | Controller input | `HoroXRActionBindingTests "[unit][xr][input]"` | Submit a scalar sample through the existing Input cutoff. Replace the session and verify stale provenance is refused. |
-| Hand tracking | `HoroXRApiTests "[xr][hands]"` | Inspect the bounded joint snapshot and exact gesture policy. Inject tracking loss and verify that the next snapshot has no stale joints. |
+| Hand tracking | `HoroXRCoreTests "[xr][hands]"` | Inspect the bounded joint snapshot and exact gesture policy. Inject tracking loss and verify that the next snapshot has no stale joints. |
 | World-space UI | `HoroRuntimeUiCanvasSpaceTests "[runtime_ui][canvas]"` | Resolve a logical world canvas. The fixture requires external projection before pointing at it. |
 | Comfort | `HoroXRCharacterLocomotionTests "[xr][character][locomotion]"` | Exercise movement and recenter ownership, reject unsupported input, and check that shutdown withdraws comfort hints. |
 
@@ -32,6 +34,22 @@ Keep exported evidence redacted and scoped to the permission and consent that
 were active during the run.
 
 ## Reproduce OpenXR backend checks
+
+In a test build with `HORO_BUILD_XR_OPENXR=ON`, exercise the native adapter
+with scripted dispatch and run the package evidence validators independently.
+This lane needs the OpenXR and Vulkan headers supplied by the test build.
+
+```sh
+cmake --build build --target HoroXROpenXRTests HoroOpenXRInputClockTests
+ctest --test-dir build -R '^(HoroXROpenXRTests|HoroOpenXRInputClockTests)::' --no-tests=error --output-on-failure
+python -m pytest -q tests/python/test_xr_device_qualification.py tests/python/test_xr_release_qualification.py
+```
+
+On macOS arm64 in Debug, the scripted dispatch and clock suites passed 202
+CTest cases with the Vulkan renderer disabled. The Python suite passed 229
+cases covering package receipt validation and release evidence admission.
+Record these results as deterministic evidence. Keep installed-product and
+physical runtime/device results in their own matrix entries.
 
 On Linux, configure the build with testing, Editor, Vulkan, and the OpenXR
 backend enabled. Build the native application fixture and terminal launcher.
@@ -63,7 +81,7 @@ Prepare a version 1 JSON matrix with these fields.
 
 Each claimed row has a complete smoke `declaration` with `tuple` and
 `testPlan`. Use `requiredOptionalChecks` to require `haptics` and
-`optionalMR` when the product claims them. When requiring `optionalMR`,
+`optionalMR` when the product claims them. When reporting a positive `optionalMR` result,
 add the exact `mixedRealityCapabilities` list to the declaration.
 Each claimed capability must have its OpenXR route in the tuple's admitted
 extensions. Passthrough requires `XR_FB_passthrough`. Native anchors require
@@ -114,8 +132,10 @@ For older records, use the original run's timing measurements to create the
 capture and update the check digest, or rerun the timing check with the declared
 limits. Planning rows need no timing limits until they are claimed.
 
-For `setup`, `input`, `comfort`, `lifecycle`, `recovery` and required `haptics`,
-store the redacted observation and a JSON receipt for each check. The receipt
+For `setup`, `input`, `comfort`, `lifecycle`, and `recovery`, store the
+redacted observation and a JSON receipt for each check. Store the same files
+for `haptics` reported as `Passed` or `PassedWithLimitations`, including when
+the matrix row leaves haptics out of `requiredOptionalChecks`. The receipt
 contains `schemaVersion: 1`, `evidenceLevel: "PhysicalDeviceQualification"`,
 the smoke record's exact `tuple` and `provenance`, the `check` name, and the
 observation's `artifactSha256`. Set the check's `evidenceSha256` to the digest
@@ -137,13 +157,27 @@ opaque logs and media before including them as evidence.
 The product build, package receipt, smoke summary, and Android or Desktop XR
 preflight receipts cannot serve as physical observations. Use the dedicated
 preflight fields for those receipts.
-Display, render-timing, and required mixed-reality captures also belong to the
+The release checker reserves declared product and preflight artifacts across
+the entire matrix, including planning rows, before validating any observation.
+A build, package receipt or diagnostic artifact from another tuple cannot fill
+a physical check.
+An Android diagnostic APK or preflight receipt also cannot identify the product
+build or package receipt of any claimed tuple in the matrix.
+A Desktop preflight receipt likewise cannot identify a build or a standalone
+package. A PCVR row may use its own verified Desktop preflight as its package
+receipt when the two roles share the same file.
+An installed Desktop component digest identifies that component only. It cannot
+identify a product build, package receipt or preflight receipt. Subsystem reviewers
+store their own report and may reference these artifacts from it. Declared smoke
+records, verified observations, check receipts, and Android host qualification
+artifacts cannot serve as subsystem review reports.
+Display, render-timing, and reported mixed-reality captures also belong to the
 original run and cannot be referenced as another tuple's physical observation.
 Adding metadata to these captures preserves their specialized evidence role.
 For older smoke records, create receipts from the original
 observations if their test run is known. Otherwise repeat the affected checks.
 
-When a release requires `optionalMR`, store a redacted physical-device result
+For `optionalMR` marked `Passed` or `PassedWithLimitations`, store a redacted physical-device result
 as JSON with `schemaVersion: 1`, `evidenceLevel: "PhysicalDeviceQualification"`,
 and the smoke record's exact `tuple` and `provenance`. Add a `capabilities`
 object keyed by the names in the declaration. Allowed names are
@@ -153,9 +187,23 @@ object keyed by the names in the declaration. Allowed names are
 results. Live anchors also require `relocalization`. Persistent anchors
 also require `restore` and `staleLocalization`. Record the passing results
 as `true` and reference the JSON digest in `checks.optionalMR.evidenceSha256`.
+Use `requiredOptionalChecks` to make a passing result a release condition.
+An unclaimed result may remain `NotRun`. For older positive results, recover
+the capability list and typed capture from the original smoke run or repeat
+the MR checks.
 Record failed or unavailable device work in the smoke check status. Keep raw
 images, geometry, gaze, anchor tokens, and diagnostic payloads out of this record.
 The release owner verifies the underlying observations before approving a claim.
+
+For each declared MR capability, start with consent denied and record the
+fallback. Grant access in a new admitted session, exercise the feature, then
+withdraw consent while an observation or native operation is active. Verify
+that the feature stops publishing and that shutdown retires the provider.
+For anchors, compare a fresh localization with a stale or missing restore
+after session replacement. For planes and hit testing, check that previously
+observed geometry cannot satisfy a placement query after withdrawal. For light
+estimation, verify the renderer returns to its neutral environment input.
+Record only the result and the capability state for each transition.
 
 The packaged PCVR route requires Windows or Linux with Vulkan and a
 successful Desktop OpenXR preflight receipt. Use Windows or Linux for
@@ -174,7 +222,11 @@ be omitted. Set
 reports such claims under their assigned owner. The receipt must match the
 same executable, runtime and HMD, runtime version, host, renderer, and declared
 connection mode as the physical evidence. Generate a separate receipt for each
-connection mode. Version 3 appends a bounded `display=` field containing a
+connection mode. For wireless streaming claims, the physical tuple also identifies
+the headset-side streaming application and OS with `streamingClient`. Desktop
+preflight establishes the host-side identity. Use the physical run for the
+client identity and observations.
+Version 3 appends a bounded `display=` field containing a
 refresh rate count, ascending rates in millihertz, a view count, and ordered
 width and height pairs. A zero rate count means enumeration was unavailable.
 The XR 1.0 matrix requires exactly two ordered views in the physical display
@@ -183,6 +235,13 @@ for setup evidence because they carry no view measurements. The single-device
 checker can also validate four-view measurements for post-1.0 work.
 Each release claim requires the remaining physical checks for its declared
 connection mode.
+The editor Setup view reports unavailable refresh rates or view sizes when the
+corresponding inventory is incomplete. A rejected request shows its own guidance
+alongside the previous test result and its retained observations.
+
+The XR 1.0 standalone release route requires Android with Vulkan and a
+matching physical Android host qualification. Other standalone platforms and
+renderer combinations can be recorded as planning rows.
 
 For a standalone Android claim, an optional `androidPreflight` object can
 attach the exact JSON stdout from a successful `project.py android-deploy
@@ -197,14 +256,24 @@ It uses the deployer's Android package profile to check the observed ABI and
 any API level reported by the receipt. The package's application, renderer and
 ABI inventory also have to match that profile when reported.
 The checker compares the receipt's provenance, diagnostic host and OpenXR
-loader digests with the corresponding entries in the pinned APK. The deployer
-verifies the APK signature before installation.
+loader digests with the corresponding entries in the pinned APK. The embedded
+provenance must also declare the same source revision, package profile, ABI
+inventory and selected ABI image digests. The deployer verifies the APK
+signature before installation.
 When deployment uses `--expect-runtime-version`, the checker verifies both the
 selected version and the observed version against the physical run's tuple.
 When the cold OpenXR instance can enumerate the primary stereo recommendations,
 the receipt includes both recommended widths and heights in runtime order.
 Those recommendations provide setup context. The physical run must still
 capture session display modes, refresh rates and view extents for its own tuple.
+Use the signed `android-qualification-openxr-quest-development-session` CI
+artifact with `android-deploy --runtime openxr --require-openxr-session` to
+record the bounded Vulkan/OpenXR session test. To assemble the same diagnostic
+variant locally, add `--openxr-session-probe` to the normal signed OpenXR
+assembly command. The deployer waits for session creation, reference-space and
+swapchain-format enumeration, and session retirement from the same process as
+cold discovery. The receipt includes the two capability counts and the selected
+ABI. Frame, input and display qualification still come from the physical run.
 Android deployment also checks that the foreground user is consistent before
 installation, launch, and evidence publication. A user switch invalidates the
 run. The receipt omits the Android user number.
@@ -215,10 +284,25 @@ only a process attributed to the original boot. The receipt omits the timestamp.
 Cleanup rechecks the selected ADB transport immediately before stopping the
 attributed process. A transport mismatch prevents the stop request and the
 deployment receipt stays partial.
-The physical smoke record must contain `provenance.androidDeviceBuildSha256`
-from the observed Android system build. It must match the row's
-`deviceBuildSha256` and the discovery receipt. Legacy smoke records remain
-usable for claims without an attached Android preflight.
+Every standalone Android release row must include
+`androidHostQualificationSha256`, the digest of its reviewed physical
+[Android host matrix result](android-window-presentation.md#physical-host-matrix-run).
+The XR smoke record must identify its observed build, ABI and API in
+`provenance.androidDeviceBuildSha256`, `provenance.androidAbi` and
+`provenance.androidApi`. The release checker matches those fields and the
+headset, OS version, renderer and source revision to the host result. The checks
+must reference redacted host scenario artifacts in the evidence directory,
+separate from the completed deployment report and diagnostic package.
+The host result must also reference the successful Vulkan Android deployment
+through `deploymentSha256`. The checker verifies the report bytes and requires
+the same source revision, build, ABI and API, a confirmed physical ADB connection,
+a pinned APK and a crash-free native presentation with an accepted frame.
+The host receipt, deployment report, diagnostic APK and provenance digests,
+and host scenario artifacts cannot identify a product or satisfy a physical
+XR smoke check anywhere in the release matrix.
+When cold discovery is attached, it must agree with the same build, ABI and API.
+The standalone device checker can still read legacy records. The release gate
+requires the matched host qualification before any standalone Android claim passes.
 The checker accepts only the typed fields emitted by the redacted deployment schema.
 Unknown or invalid fields are rejected without printing their contents.
 The diagnostic APK and its preflight receipt have separate digests from the
@@ -240,6 +324,69 @@ The command reports missing, stale and failed reviews and tuple results with
 their owners. Passing the command verifies the matrix and referenced bytes.
 The release qualification owner reviews the captured observations, grants
 approval, and records known limitations before publishing a support claim.
+
+## Meta Quest 3 reference route
+
+For [XRA-007.11](https://github.com/horocore/horo-engine/issues/2270), plan a
+Reference standalone row with the exact Quest 3 Android build, ABI, renderer,
+and OpenXR runtime. Qualify that Android host configuration before the
+physical XR run. Use the Quest diagnostic package for the cold-discovery
+receipt, then run the shared smoke checks on the separate product package.
+Record the active Touch Plus profile and controller behavior, session timing,
+refresh and view extents. Check hand tracking and passthrough when the runtime
+advertises them and the product grants access. [Meta device comparison](https://developers.meta.com/vr/essentials/compare-devices/)
+
+Keep any cable Link and Air Link qualification in separate Tethered and
+WirelessStreaming rows. USB or TCP/IP in the ADB receipt identifies the
+diagnostic transport for the standalone run. The standalone and PCVR rows
+remain `NotRun` until their own packages and physical observations qualify.
+
+Use the `android-qualification-openxr-quest-development` workflow artifact
+for the ARM64 Quest-specific cold-discovery profile. On Windows, when ADB omits
+the USB marker, the deployer requires an exact match to one present USB device
+in Windows PnP before recording the connection as USB.
+
+## SteamVR PCVR qualification routes
+
+Use a separate planning row for each headset, host and connection route. The
+rows below are `NotRun`. Keep `releaseClaim` false and leave the declaration
+and record empty until the exact test configuration is selected. Confirm the
+SteamVR system-default OpenXR runtime with the packaged Desktop preflight.
+During physical smoke, record the active profile on each hand, including any
+fallback, and measure runtime-advertised refresh rates and per-view extents.
+
+| Ticket | Planning category and route | Device-specific checks |
+| --- | --- | --- |
+| [XRA-007.15](https://github.com/horocore/horo-engine/issues/2274) | Reference PCVR, Valve Index tethered | Confirm the Valve Index controller profile and its application mappings. Check grip and aim, tracking recovery with the installed base stations, and the haptic pulse and stop on each controller. [Valve base stations](https://www.valvesoftware.com/en/index/base-stations) |
+| [XRA-007.16](https://github.com/horocore/horo-engine/issues/2275) | Compatibility PCVR, original HTC Vive tethered | Confirm the Vive controller profile, including trackpad, trigger, and grip bindings. Exercise tracking loss and recovery with the installed base stations. Record missing actions or layout limitations separately from runtime and renderer failures. [OpenXR Vive controller profile](https://registry.khronos.org/OpenXR/specs/1.0-khr/html/xrspec.html#_htc_vive_controller_profile) |
+| [XRA-007.17](https://github.com/horocore/horo-engine/issues/2276) | Compatibility PCVR, HTC Vive Pro 2 tethered | Record the VIVE Console display mode and active controller profile. Apply the declared frame limits to the observed render extents and record peak GPU memory, its units, and the measurement tool during that window. Qualify any separately advertised connection with its own declaration. [VIVE Pro 2 display settings](https://www.vive.com/eu/support/vive-pro2/category_howto/changing-display-settings.html) |
+
+The same SteamVR version can serve several headsets. Each claimed row still
+requires a matching package preflight, smoke record and same-run observations.
+Run the shared input, display, timing, comfort, haptics, lifecycle and recovery
+checks for each device. Keep observed optional-feature limitations with that row.
+
+## Future and conditional headset routes
+
+Start with the [shared smoke protocol](xr-device-qualification.md) and
+record each route as a separate planning row with `releaseClaim` false
+and `recordSha256` null. Promote a route to a release category only after
+the qualification owner approves the required evidence. The device and
+release checkers reject Desktop OpenXR preflight
+tokens in physical observations, including when a launch log surrounds them.
+Keep deployment diagnostics with the package setup evidence.
+
+| Ticket | Candidate route | Qualification prerequisites |
+| --- | --- | --- |
+| [XRA-007.24](https://github.com/horocore/horo-engine/issues/2283) | Conditional native PlayStation XR | Obtain licensed platform access, use the official toolchain, and ship a test package for an approved Horo console target. Record the console and headset versions and run the shared smoke checks there. The Windows PS VR2 adapter path has its own runtime and feature inventory, including different haptics and eye-tracking availability. [PlayStation PC and console comparison](https://www.playstation.com/en-us/support/hardware/ps-vr2-console-pc-difference/). |
+| [XRA-007.25](https://github.com/horocore/horo-engine/issues/2284) | Future Android XR standalone | Qualify the exact Android OS, API level, ABI, device and renderer through the [Android host matrix](https://github.com/horocore/horo-engine/issues/2265). Select the on-device runtime by the measured configuration. The Khronos registry lists Galaxy XR and Aura separately. Enumerate the interaction profiles, refresh rates and view extents on the selected device. [Android XR OpenXR guide](https://developer.android.com/develop/xr/openxr), [Khronos conformance registry](https://www.khronos.org/conformance/adopters/conformant-products/openxr). |
+| [XRA-007.26](https://github.com/horocore/horo-engine/issues/2285) | Future Vision Pro interoperability | Use the path-specific decision below to scope a host, client and runtime combination before scheduling a physical run. |
+| [XRA-007.27](https://github.com/horocore/horo-engine/issues/2286) | Future Magic Leap 2 standalone mixed reality | Qualify the Android host tuple and signed package, then observe controller and spatial input, runtime permission denial and withdrawal, and environment blending for the admitted MR capabilities. Record the blend mode and observed behavior. The separately registered remote-render route is deprecated by Magic Leap and remains available to previously licensed Enterprise users. [Magic Leap OpenXR manifest guide](https://developer-docs.magicleap.cloud/docs/guides/openxr/getting-started/android-manifest-settings/), [Magic Leap remote rendering guide](https://developer-docs.magicleap.cloud/docs/guides/remote-rendering/remote-rendering-openxr/). |
+
+These routes are `NotRun` for Horo. Record results against the exact host,
+package, renderer, connection and headset tuple. Evaluate optional
+capabilities against the declared profile and retain permission or runtime
+limitations in the qualification record.
 
 ## Apple Vision Pro interoperability decision
 
@@ -273,9 +420,14 @@ registers the streaming investigation without creating a release claim.
 ```
 
 For a CloudXR follow-up, start with the documented Linux x86-64/Vulkan
-conformance entry. Record the exact headset model and visionOS build, client
-and host runtime versions, host OS, loader, renderer and driver, network
-connection mode, interaction profile, admitted extensions, signed Horo
+conformance entry. NVIDIA documents application-managed runtime lifecycle as a
+Linux integration path. Confirm the host can initialize that runtime and admit
+a connected client before scheduling Horo's product qualification.
+[NVIDIA runtime management guide](https://docs.nvidia.com/cloudxr-sdk/latest/usr_guide/cloudxr_runtime/runtime_mgmt_api.html)
+
+Record the exact headset model and identify the client application and visionOS
+build in `streamingClient`. Record the host runtime version, OS, loader,
+renderer and driver, connection mode, interaction profile, admitted extensions, signed Horo
 package, and test-plan revision. Use the [device smoke procedure](xr-device-qualification.md)
 to record runtime-enumerated views and refresh rates, tracking and input
 neutralization, measured stream and render timing, comfort, and disconnect

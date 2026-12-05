@@ -8,9 +8,11 @@
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <cstdint>
+#include <functional>
 #include <set>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace Horo::XR {
@@ -61,6 +63,8 @@ namespace Horo::XR {
                 REQUIRE(plan.Profile() == XRFeatureProfile::Projection1_0);
                 REQUIRE(plan.System() == candidate.system);
                 calls.push_back({stage, candidate, false});
+                if (onPrepare)
+                    onPrepare(stage);
                 if (stage == failAt)
                     return Result<void>::Failure(MakeError(XRErrors::RuntimeUnavailable));
                 if (cancellation && stage == cancelAt)
@@ -70,11 +74,15 @@ namespace Horo::XR {
 
             void Release(const XRSessionPreparation stage, const XRSessionId &session) noexcept override {
                 calls.push_back({stage, session, true});
+                if (onRelease)
+                    onRelease(stage);
             }
 
             Result<bool> RetirementComplete(const XRSessionId &session) const override {
                 REQUIRE(session == retiring);
                 ++observations;
+                if (onRetirement)
+                    onRetirement();
                 if (cleanupFailed)
                     return Result<bool>::Failure(MakeError(XRErrors::RuntimeUnavailable));
                 return Result<bool>::Success(drained);
@@ -83,6 +91,9 @@ namespace Horo::XR {
             XRSessionPreparation failAt{XRSessionPreparation::Count};
             XRSessionPreparation cancelAt{XRSessionPreparation::Count};
             CancellationSource *cancellation{};
+            std::function<void(XRSessionPreparation)> onPrepare;
+            std::function<void(XRSessionPreparation)> onRelease;
+            std::function<void()> onRetirement;
             std::vector<Entry> calls;
             XRSessionId retiring;
             bool drained{};
@@ -228,6 +239,109 @@ namespace Horo::XR {
             CHECK(lifecycle.Snapshot().state == XRSessionState::Ready);
             REQUIRE(lifecycle.ApplyEvent(session, XRSessionEvent::Started).HasValue());
             CHECK(lifecycle.Admit(session, false).HasValue());
+        }
+
+        TEST_CASE("XR resource callbacks cannot replace or resurrect the publishing lifecycle", "[unit][xr][lifecycle]") {
+            RecordingResources resources;
+            XRSessionLifecycle lifecycle{resources};
+            const auto capabilities = Capabilities();
+            const auto original = Activate(lifecycle, capabilities);
+            REQUIRE(lifecycle.ApplyEvent(original, XRSessionEvent::Started).HasValue());
+            const auto next = Capabilities(2);
+
+            SECTION("Nested activation cannot publish a competing generation") {
+                bool attempted{};
+                resources.onPrepare = [&](XRSessionPreparation) {
+                    if (std::exchange(attempted, true))
+                        return;
+                    CHECK_FALSE(lifecycle.Snapshot().admitsFrames);
+                    RequireFailureIdentity(lifecycle.ApplyEvent(original, XRSessionEvent::Stopping), XRErrors::OperationIncompatible);
+                    RequireFailureIdentity(TryActivate(lifecycle, next), XRErrors::OperationIncompatible);
+                };
+                const auto replacement = Activate(lifecycle, next);
+                REQUIRE(attempted);
+                CHECK(replacement.slot.generation == original.slot.generation + 1);
+                CHECK(lifecycle.Snapshot().session == replacement);
+            }
+            SECTION("Shutdown during preparation rolls back the candidate before retiring the older session") {
+                resources.onPrepare = [&](const XRSessionPreparation stage) {
+                    if (stage == XRSessionPreparation::InstanceSystem)
+                        lifecycle.Shutdown();
+                };
+                RequireFailureIdentity(TryActivate(lifecycle, next), XRSessionErrors::ActivationCancelled);
+                CHECK(lifecycle.Snapshot().state == XRSessionState::Destroyed);
+                CHECK_FALSE(lifecycle.Snapshot().session.IsValid());
+                CHECK_FALSE(lifecycle.AcceptedPlan());
+                REQUIRE(resources.calls.size() == 18);
+                CHECK(resources.calls[9].release);
+                CHECK(resources.calls[9].session.system == next.System());
+                CHECK(resources.calls[11].session == original);
+            }
+            SECTION("Shutdown during replacement release does not release the old generation twice") {
+                resources.onRelease = [&](XRSessionPreparation) { lifecycle.Shutdown(); };
+                RequireFailureIdentity(TryActivate(lifecycle, next), XRSessionErrors::ActivationCancelled);
+                CHECK(lifecycle.Snapshot().state == XRSessionState::Destroyed);
+                CHECK_FALSE(lifecycle.Snapshot().session.IsValid());
+                REQUIRE(resources.calls.size() == 28);
+            }
+        }
+
+        TEST_CASE("XR release callbacks observe a withdrawn generation before replacement or host retirement",
+                  "[unit][xr][lifecycle][host]") {
+            using RuntimeInternal::XRSessionHostControl;
+            RecordingResources resources;
+            XRSessionLifecycle lifecycle{resources};
+            XRFrameLifecycle frames{lifecycle};
+            const auto capabilities = Capabilities();
+            const auto outgoing = Activate(lifecycle, capabilities);
+            std::size_t releases{};
+            resources.onRelease = [&](XRSessionPreparation) {
+                ++releases;
+                const auto snapshot = lifecycle.Snapshot();
+                CHECK(snapshot.state == XRSessionState::Inactive);
+                CHECK_FALSE(snapshot.session.IsValid());
+                CHECK_FALSE(snapshot.capabilityRevision.IsValid());
+                CHECK_FALSE(lifecycle.AcceptedPlan());
+                CHECK_FALSE(snapshot.admitsFrames);
+                CHECK_FALSE(snapshot.admitsActions);
+            };
+
+            SECTION("prepared replacement withdraws the outgoing publication before releasing it") {
+                const auto replacement = Activate(lifecycle, Capabilities(2));
+                CHECK(lifecycle.Snapshot().session == replacement);
+            }
+            SECTION("host retirement withdraws the publication after native cleanup is confirmed") {
+                resources.retiring = outgoing;
+                const auto pending = XRSessionHostControl::Retire(lifecycle, frames, resources, outgoing);
+                RequireFailureIdentity(pending, XRErrors::OperationUnavailable);
+                CHECK(lifecycle.Snapshot().session == outgoing);
+                CHECK(releases == 0);
+                resources.drained = true;
+                REQUIRE(XRSessionHostControl::Retire(lifecycle, frames, resources, outgoing).HasValue());
+                CHECK_FALSE(lifecycle.Snapshot().session.IsValid());
+            }
+            CHECK(releases == static_cast<std::size_t>(XRSessionPreparation::Count));
+            resources.onRelease = {};
+        }
+
+        TEST_CASE("XR host retirement checks physical completion only once across callback reentry", "[unit][xr][lifecycle][host]") {
+            using RuntimeInternal::XRSessionHostControl;
+            RecordingResources resources;
+            XRSessionLifecycle lifecycle{resources};
+            XRFrameLifecycle frames{lifecycle};
+            const auto capabilities = Capabilities();
+            const auto session = Activate(lifecycle, capabilities);
+            resources.retiring = session;
+            resources.drained = true;
+            resources.onRetirement = [&] {
+                if (resources.observations == 1)
+                    RequireFailureIdentity(XRSessionHostControl::Retire(lifecycle, frames, resources, session),
+                                           XRErrors::OperationIncompatible);
+            };
+            REQUIRE(XRSessionHostControl::Retire(lifecycle, frames, resources, session).HasValue());
+            CHECK(resources.observations == 1);
+            CHECK(resources.calls.size() == 14);
+            CHECK_FALSE(lifecycle.Snapshot().session.IsValid());
         }
 
         TEST_CASE("XR cancellation rolls back only the interrupted preparation and never publishes it", "[unit][xr][lifecycle]") {

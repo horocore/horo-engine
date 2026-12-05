@@ -319,7 +319,17 @@ class AndroidPackageTests(unittest.TestCase):
         with patch.object(android_package, "version_output", return_value="abc123"):
             evidence = android_package.provenance(self.tools, self.profile, {}, [])
         lock = android_package.ROOT / "android/gradle/gradle.lockfile"
-        self.assertEqual(evidence["javaDependencyLockSha256"], hashlib.sha256(lock.read_bytes()).hexdigest())
+        self.assertEqual(evidence["javaDependencyLockSha256"], hashlib.sha256(lock.read_bytes().replace(b"\r\n", b"\n")).hexdigest())
+
+    def test_dependency_lock_digest_is_portable_without_ignoring_version_changes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            lock = Path(directory) / "gradle.lockfile"
+            locked = b"# Gradle dependency lock\nandroidx.core:core:1.13.1=runtimeClasspath\n"
+            expected = hashlib.sha256(locked).hexdigest()
+            lock.write_bytes(locked.replace(b"\n", b"\r\n"))
+            self.assertEqual(android_package.java_dependency_lock_digest(lock), expected)
+            lock.write_bytes(locked.replace(b"1.13.1", b"1.13.2"))
+            self.assertNotEqual(android_package.java_dependency_lock_digest(lock), expected)
 
     def test_real_elf_admits_declared_abi_api_and_alignment(self):
         record = inspect_elf(self.library(), 183)
@@ -504,7 +514,7 @@ class AndroidAssemblyTests(unittest.TestCase):
                                   sdk=self.root / "sdk", ndk=self.root / "ndk",
                                   gradle=self.root / "gradle", game_activity=self.root / "activity.aar",
                                   output=self.root / "output", native_root=self.root / "prebuilt", unsigned=True,
-                                  openxr_loader=None)
+                                  openxr_loader=None, openxr_session_probe=False)
 
     def badging(self):
         return ("package: name='org.horocore.packagequalification' versionCode='1' versionName='0.2.0'\n"
@@ -657,7 +667,10 @@ class AndroidAssemblyTests(unittest.TestCase):
         self.assertLess(cache.index('if ! verified "$pending"'), cache.index('mv -- "$pending" "$loader"'))
         self.assertNotIn("restore-keys:", cache)
         self.assertNotIn("qualification.p12", cache)
+        self.assertEqual(cache.count("if: startsWith(matrix.profile, 'qualification-openxr-')"), 3)
         build = workflow.split("- name: Build two isolated signed packages and compare evidence", 1)[1]
+        self.assertIn('if [[ "$PACKAGE_PROFILE" == qualification-openxr-* ]]', build)
+        self.assertIn('"$PACKAGE_PROFILE" != qualification-openxr-quest-development', build)
         self.assertIn('--openxr-loader "$RUNNER_TEMP/openxr-loader.aar"', build)
         self.assertNotIn("curl ", build)
 
@@ -744,6 +757,13 @@ class AndroidAssemblyTests(unittest.TestCase):
             self.assertTrue((native / "arm64-v8a/libc++_shared.so").is_file())
             self.assertIn("android-debug",commands[0])
             self.assertEqual(os.environ["HORO_ANDROID_ABI"],"arm64-v8a")
+
+    def test_openxr_session_probe_requires_an_openxr_assembly(self):
+        arguments = self.arguments()
+        arguments.openxr_session_probe = True
+        with self.assertRaisesRegex(AndroidError, "requires a signed OpenXR development profile"):
+            android_package.assemble(arguments)
+        self.assertFalse(arguments.output.exists())
 
     def test_dependency_archive_traversal_and_api_drift(self):
         arguments = self.arguments()

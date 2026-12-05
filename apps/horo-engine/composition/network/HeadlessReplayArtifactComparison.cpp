@@ -10,6 +10,8 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <cmath>
+#include <limits>
 #include <new>
 #include <nlohmann/json.hpp>
 #include <ostream>
@@ -35,6 +37,36 @@ namespace Horo::Application::Internal {
         if (digest.HasError() || digest.Value() == Sha256Digest{})
             throw InvalidHeadlessReplayEvidence{};
         return digest.Value();
+    }
+
+    /** @copydoc ReadHeadlessReplayDecisionRecord */
+    nlohmann::json ReadHeadlessReplayDecisionRecord(const nlohmann::json &record) {
+        constexpr std::array stableIds{"graphId", "callerId", "nodeId", "taskId", "transitionId", "keyId"};
+        constexpr std::array ordinals{"kind", "occurrence", "parentOccurrence", "state", "transitionOrdinalOrCount"};
+        auto normalized = nlohmann::json::object();
+        for (const auto *key : stableIds)
+            normalized[key] = std::to_string(ReadHeadlessReplayWord(record.at(key)));
+        for (const auto *key : ordinals) {
+            const auto &value = record.at(key);
+            if (!value.is_number_unsigned() || value > std::numeric_limits<std::uint32_t>::max())
+                throw InvalidHeadlessReplayEvidence{};
+            normalized[key] = value;
+        }
+        const auto &activeTask = record.at("hasActiveTaskHandle");
+        const auto &score = record.at("utilityScore");
+        if (normalized.at("kind") > static_cast<unsigned>(AI::DecisionStepRecordKind::StateMachineTransition) ||
+            normalized.at("state") > static_cast<unsigned>(AI::AiTaskState::Cancelled) || !activeTask.is_boolean() ||
+            (!score.is_null() && !score.is_number()))
+            throw InvalidHeadlessReplayEvidence{};
+        normalized["hasActiveTaskHandle"] = activeTask;
+        normalized["utilityScore"] = nullptr;
+        if (!score.is_null()) {
+            const auto value = score.get<double>();
+            if (!std::isfinite(value))
+                throw InvalidHeadlessReplayEvidence{};
+            normalized["utilityScore"] = value == 0 ? 0.0 : value;
+        }
+        return normalized;
     }
 
     namespace {
@@ -83,8 +115,8 @@ namespace Horo::Application::Internal {
                 throw InvalidEvidence{};
         }
 
-        /** @brief Bounds the v4 record projection and requires the producer's stable observation fields. */
-        void ValidateDecision(const Json &decision) {
+        /** @brief Builds Decision compatibility and tick evidence from declared v4 fields. */
+        PortableBoundary ReadDecision(const Json &decision) {
             const auto &records = decision.at("records");
             const auto &blackboard = decision.at("blackboard");
             const auto &schemaVersion = blackboard.at("schemaVersion");
@@ -93,23 +125,18 @@ namespace Horo::Application::Internal {
             if (decision.at("traceVersion") != AI::DecisionTraceHeader::CurrentVersion || !records.is_array() ||
                 records.size() > AI::DecisionStepTrace::MaximumRecords || !outcome.is_number_unsigned() ||
                 outcome > static_cast<unsigned>(AI::AiTaskState::Cancelled) || !schemaVersion.is_number_unsigned() || schemaVersion == 0 ||
-                !instance.is_number_unsigned() || instance == 0)
+                schemaVersion > std::numeric_limits<std::uint32_t>::max() || !instance.is_number_unsigned() || instance == 0 ||
+                instance > std::numeric_limits<std::uint32_t>::max())
                 throw InvalidEvidence{};
-            (void)ReadIdentity(decision.at("rootGraphId"));
-            (void)ReadIdentity(blackboard.at("schemaId"));
-            for (const auto &record : records) {
-                constexpr std::array stableIds{"graphId", "callerId", "nodeId", "taskId", "transitionId", "keyId"};
-                constexpr std::array ordinals{"kind", "occurrence", "parentOccurrence", "state", "transitionOrdinalOrCount"};
-                const auto &score = record.at("utilityScore");
-                if ((!score.is_null() && !score.is_number()) || !record.at("hasActiveTaskHandle").is_boolean())
-                    throw InvalidEvidence{};
-                for (const auto *key : stableIds)
-                    if (!record.at(key).is_string())
-                        throw InvalidEvidence{};
-                for (const auto *key : ordinals)
-                    if (!record.at(key).is_number_unsigned())
-                        throw InvalidEvidence{};
-            }
+            const auto plan = ReadHeadlessReplayDigest(decision.at("planDigest"));
+            const auto profile = HashJson(Json::array(
+                {FormatSha256(plan), ReadIdentity(decision.at("rootGraphId")), ReadIdentity(blackboard.at("schemaId")), schemaVersion}));
+            auto normalized = Json::array();
+            for (const auto &record : records)
+                normalized.push_back(ReadHeadlessReplayDecisionRecord(record));
+            return {{AI::AiReplayCoverage::Deterministic, AI::DecisionTraceHeader::CurrentVersion, profile},
+                    {{ReadIdentity(blackboard.at("schemaGeneration")), ReadIdentity(blackboard.at("revision"))},
+                     HashJson(Json::array({outcome, instance, std::move(normalized)}))}};
         }
 
         /** @brief Reads scene, decision and canonical AI evidence with their original identifiers and revisions. */
@@ -118,12 +145,9 @@ namespace Horo::Application::Internal {
             const auto sceneId = ReadIdentity(file.at("sceneDefinitionId"));
             const auto &scene = file.at("sceneInput");
             const auto &canonical = file.at("canonicalAi");
-            const auto &decision = file.at("decision");
             if (scene.at("schemaVersion") != HeadlessSceneInputSchemaVersion ||
                 canonical.at("recordVersion") != AI::AiCanonicalReferenceRecordVersion)
                 throw InvalidEvidence{};
-            ValidateDecision(decision);
-            const auto &blackboard = decision.at("blackboard");
             const auto sceneDigest = ReadHeadlessReplayDigest(scene.at("digest"));
             PortableReplay result{ReadIdentity(file.at("tick")), ReadIdentity(file.at("agentId")), {}};
             result.At(SceneInput) = {{deterministic, HeadlessSceneInputSchemaVersion, sceneDigest},
@@ -131,10 +155,7 @@ namespace Horo::Application::Internal {
             result.At(CanonicalAi) = {{deterministic, AI::AiCanonicalReferenceRecordVersion, sceneDigest},
                                       {{sceneId, ReadIdentity(canonical.at("sceneStructureRevision"))},
                                        ReadHeadlessReplayDigest(canonical.at("digest"))}};
-            result.At(
-                Decision) = {{deterministic, AI::DecisionTraceHeader::CurrentVersion, ReadHeadlessReplayDigest(decision.at("planDigest"))},
-                             {{ReadIdentity(blackboard.at("schemaGeneration")), ReadIdentity(blackboard.at("revision"))},
-                              HashJson(decision)}};
+            result.At(Decision) = ReadDecision(file.at("decision"));
             return result;
         }
 

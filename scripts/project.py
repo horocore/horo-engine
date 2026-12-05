@@ -79,6 +79,12 @@ def digest(path: Path) -> str:
     return hashlib.sha256(bounded_bytes(path)).hexdigest()
 
 
+def java_dependency_lock_digest(path: Path) -> str:
+    """Hash the Gradle dependency lock with the same line endings on every host."""
+    data = bounded_bytes(path).replace(b"\r\n", b"\n")
+    return hashlib.sha256(data).hexdigest()
+
+
 def relative_name(value: str) -> str:
     """Admit only portable archive names, including Unicode, without native path normalization."""
     if not isinstance(value, str) or not value or len(value) > 4096:
@@ -781,7 +787,10 @@ def build_native(arguments: argparse.Namespace, profile: dict, activity_root: Pa
     for abi in arguments.abi:
         os.environ["HORO_ANDROID_ABI"] = abi
         binary = workspace / "cmake" / abi
-        android_run(["cmake", "--preset", profile["preset"], "-B", str(binary)], ROOT, workspace / f"configure-{abi}.log")
+        configure = ["cmake", "--preset", profile["preset"], "-B", str(binary)]
+        if arguments.openxr_session_probe:
+            configure.append("-DHORO_ANDROID_QUALIFICATION_OPENXR_SESSION=ON")
+        android_run(configure, ROOT, workspace / f"configure-{abi}.log")
         android_run(["cmake", "--build", str(binary), "--target", "HoroAndroidPackageQualification", "--parallel", "2"],
             ROOT, workspace / f"build-{abi}.log")
         destination = native_root / abi
@@ -796,7 +805,7 @@ def provenance(tools: dict, profile: dict, abis: dict, assets: list[dict]) -> di
     revision = version_output(["git", "-C", str(ROOT), "rev-parse", "HEAD"]).strip()
     return {"schema": 1, "sourceRevision": revision, "toolchain": tools, "profile": profile,
             "abis": abis, "assets": assets, "sourceDateEpoch": 315532800,
-            "javaDependencyLockSha256": digest(ROOT / "android/gradle/gradle.lockfile")}
+            "javaDependencyLockSha256": java_dependency_lock_digest(ROOT / "android/gradle/gradle.lockfile")}
 
 
 def archive_limits(archive: zipfile.ZipFile) -> None:
@@ -887,6 +896,8 @@ def assemble(arguments: argparse.Namespace) -> None:
     tools, profile = load_contract(arguments.profile, arguments.abi)
     if "openxrProfile" in profile and arguments.native_root:
         raise AndroidError("The Android OpenXR profile must build its declared native diagnostic host.")
+    if arguments.openxr_session_probe and "openxrProfile" not in profile:
+        raise AndroidError("The OpenXR session probe requires a signed OpenXR development profile.")
     openxr_loader = read_openxr_loader(arguments.openxr_loader, tools, arguments.abi, arguments.unsigned)
     capability = tools_preflight(tools, arguments.sdk, arguments.ndk, arguments.gradle, not arguments.unsigned)
     workspace = arguments.output.resolve()
@@ -996,6 +1007,8 @@ def apk_main(argv=None) -> int:
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--native-root", type=Path, help="Explicit prebuilt ABI directories; complete closure is inspected before assembly.")
     parser.add_argument("--openxr-loader", type=Path, help="Explicit pinned Khronos loader AAR for the signed OpenXR development profile.")
+    parser.add_argument("--openxr-session-probe", action="store_true",
+                        help="Build the reversible Vulkan/OpenXR session test into the signed diagnostic host.")
     parser.add_argument("--unsigned", action="store_true", help="Produce an unsigned qualification candidate; no install/signing claim.")
     arguments = parser.parse_args(argv)
     try:
@@ -1177,7 +1190,7 @@ def deploy_artifact(artifact: Path, stage: Path, sdk: Path, profile_name: str,
     revision = declared.get("sourceRevision")
     if not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{40}", revision):
         raise AndroidDeployError("artifact_source_revision_unavailable")
-    if declared.get("javaDependencyLockSha256") != digest(ROOT / "android/gradle/gradle.lockfile"):
+    if declared.get("javaDependencyLockSha256") != java_dependency_lock_digest(ROOT / "android/gradle/gradle.lockfile"):
         raise AndroidDeployError("artifact_dependency_lock_stale")
     package = stage / "signed.apk"
     package.write_bytes(bounded_bytes(input_path(artifact, "signed.apk")))
@@ -1193,6 +1206,7 @@ def deploy_artifact(artifact: Path, stage: Path, sdk: Path, profile_name: str,
     status, badging = deploy_process([deploy_tool(build_tools, "aapt2"), "dump", "badging", str(package)], deadline)
     if status:
         raise AndroidDeployError("artifact_manifest_unavailable")
+    badging = badging.replace("\r\n", "\n")
     verify_manifest(badging, profile)
     activity = profile["applicationId"] + "." + PACKAGE_ACTIVITY
     if re.findall(r"^launchable-activity: name='([^']+)'", badging, re.MULTILINE) != [activity]:
@@ -1210,6 +1224,7 @@ class AdmittedAdbDevice:
     transport: int
     deadline: float
     connection: str
+    windows_usb_verified: bool = False
 
     def run(self, *arguments: str, missing_process: bool = False) -> str:
         status, output = deploy_process([self.executable, "-t", str(self.transport), *arguments], self.deadline)
@@ -1229,6 +1244,8 @@ class AdmittedAdbDevice:
     def require_identity(self) -> None:
         """Confirm that the admitted transport still names the selected device."""
         if self.run("get-serialno") != self.serial:
+            raise AndroidDeployError("device_transport_changed")
+        if self.windows_usb_verified and not windows_has_usb_serial(self.serial):
             raise AndroidDeployError("device_transport_changed")
 
     def process_id(self, application: str) -> int | None:
@@ -1255,6 +1272,38 @@ def adb_connection_mode(serial: str, details: list[str]) -> str:
     return modes[0] if len(modes) == 1 else "unknown"
 
 
+def windows_usb_serial_matches(serial: str, devices: list[str]) -> bool:
+    """Match one exact USB parent device instance without exposing its identity."""
+    expected = serial.casefold()
+    matches = 0
+    for instance in devices:
+        parent = re.fullmatch(r"USB\\VID_[0-9A-F]{4}&PID_[0-9A-F]{4}\\([A-Z0-9_-]+)", instance, re.IGNORECASE)
+        if parent and parent[1].casefold() == expected:
+            matches += 1
+    return matches == 1
+
+
+def windows_has_usb_serial(serial: str) -> bool:
+    """Read a bounded list of currently present USB devices from Windows PnP."""
+    if sys.platform != "win32" or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", serial):
+        return False
+    import ctypes
+
+    config = ctypes.WinDLL("CfgMgr32.dll", winmode=0x800)  # LOAD_LIBRARY_SEARCH_SYSTEM32
+    get_size = config.CM_Get_Device_ID_List_SizeW
+    get_size.argtypes = [ctypes.POINTER(ctypes.c_ulong), ctypes.c_wchar_p, ctypes.c_ulong]
+    get_list = config.CM_Get_Device_ID_ListW
+    get_list.argtypes = [ctypes.c_wchar_p, ctypes.POINTER(ctypes.c_wchar), ctypes.c_ulong, ctypes.c_ulong]
+    flags = 0x101  # CM_GETIDLIST_FILTER_ENUMERATOR | CM_GETIDLIST_FILTER_PRESENT
+    size = ctypes.c_ulong()
+    if get_size(ctypes.byref(size), "USB", flags) != 0 or not 1 <= size.value <= 256 * 1024:
+        return False
+    buffer = ctypes.create_unicode_buffer(size.value)
+    if get_list("USB", buffer, size.value, flags) != 0:
+        return False
+    return windows_usb_serial_matches(serial, buffer[:].rstrip("\0").split("\0"))
+
+
 def admit_adb_device(executable: str, serial: str, deadline: float) -> AdmittedAdbDevice:
     """Resolve a serial to one current ADB transport. Reconnects require a new operation."""
     status, output = deploy_process([executable, "devices", "-l"], deadline, retain_adb_server=True)
@@ -1273,7 +1322,11 @@ def admit_adb_device(executable: str, serial: str, deadline: float) -> AdmittedA
     transport = deploy_number(identities[0], 2**63 - 1, "device_transport_unavailable")
     if transport == 0:
         raise AndroidDeployError("device_transport_unavailable")
-    device = AdmittedAdbDevice(executable, serial, transport, deadline, adb_connection_mode(serial, matches[0][2:]))
+    details = matches[0][2:]
+    mode = adb_connection_mode(serial, details)
+    windows_usb = (mode == "unknown" and not any(field.startswith("usb:") for field in details)
+                   and not serial.startswith("emulator-") and windows_has_usb_serial(serial))
+    device = AdmittedAdbDevice(executable, serial, transport, deadline, "usb" if windows_usb else mode, windows_usb)
     device.require_identity()
     return device
 
@@ -1309,7 +1362,7 @@ def deploy_device_identity(device: AdmittedAdbDevice, minimum_api: int, abis: fr
 
 
 def deploy_device_build_digest(device: AdmittedAdbDevice) -> str:
-    """Bind XR evidence to the Android system build without exporting the raw fingerprint."""
+    """Identify the Android system build without exporting the raw fingerprint."""
     fingerprint = device.run("shell", "getprop", "ro.build.fingerprint")
     if re.fullmatch(r"[!-~]{1,256}", fingerprint) is None:
         raise AndroidDeployError("device_build_unverifiable")
@@ -1352,6 +1405,7 @@ def deploy_verified_install(device: AdmittedAdbDevice, application: str, user: s
 STATE_FIELDS = ("lifecycleRevision", "activity", "state", "process", "window", "presentation", "factsRevision")
 STATE_FLAGS = ("nativeAvailable", "ready", "hasWindow", "hasPresentation")
 FRAME_FIELDS = ("attempts", "presentAccepted", "beginPending", "executePending", "presentPending")
+FRAME_PRESENTATION_FIELDS = ("presentation", "presentationAccepted")
 STATE_LINE = re.compile(
     r"host-state " + " ".join(fr"{name}=(?P<{name}>[0-9]{{1,20}})" for name in STATE_FIELDS)
     + r" extent=(?P<width>[0-9]{1,8})x(?P<height>[0-9]{1,8}) "
@@ -1359,7 +1413,8 @@ STATE_LINE = re.compile(
     + r" attempts=(?P<attempts>[0-9]{1,20}) presentAccepted=(?P<presentAccepted>[0-9]{1,20})")
 FRAME_LINE = re.compile(
     r"host-frame stage=(?P<stage>begin|execute|present) outcome=(?P<outcome>accepted|backpressure|failed) "
-    + " ".join(fr"{name}=(?P<{name}>[0-9]{{1,20}})" for name in FRAME_FIELDS) + r" completion=unobserved")
+    + " ".join(fr"{name}=(?P<{name}>[0-9]{{1,20}})" for name in FRAME_FIELDS) + r" completion=unobserved"
+    + "(?: " + " ".join(fr"{name}=(?P<{name}>[0-9]{{1,20}})" for name in FRAME_PRESENTATION_FIELDS) + ")?")
 PLATFORM_STATE_LINES = {
     "thermal": re.compile(
         r"host-thermal revision=(?P<revision>[1-9][0-9]{0,18}) "
@@ -1387,6 +1442,10 @@ OPENXR_LINE = re.compile(
     r"instance-creation|system-discovery|runtime-properties|instance-retirement|discovered) "
     r"result=(0|-?[1-9][0-9]{0,9}) runtimeMajor=([0-9]{1,5}) runtimeMinor=([0-9]{1,5}) runtimePatch=([0-9]{1,10})"
     r"(?: primaryView0=([1-9][0-9]{0,9})x([1-9][0-9]{0,9}) primaryView1=([1-9][0-9]{0,9})x([1-9][0-9]{0,9}))?")
+OPENXR_SESSION_LINE = re.compile(
+    r"host-openxr-session abi=(arm64-v8a|x86_64) (?:outcome=passed "
+    r"referenceSpaces=([1-9][0-9]{0,9}) swapchainFormats=([1-9][0-9]{0,9})|"
+    r"outcome=failed(?: code=xr\.[a-z._]{1,60})?)")
 
 
 LOG_ENTRY_TIME = re.compile(
@@ -1465,6 +1524,19 @@ def openxr_log_evidence(message: str) -> dict:
     elif result != 0 and not (major or minor or patch) and views[0] is None:
         return evidence
     raise AndroidDeployError("openxr_diagnostic_invalid")
+
+
+def openxr_session_log_evidence(message: str, priority: str) -> dict:
+    """Project the bounded result of session creation, capability enumeration and retirement."""
+    match = OPENXR_SESSION_LINE.fullmatch(message)
+    if match is None:
+        raise AndroidDeployError("openxr_session_diagnostic_invalid")
+    abi, spaces, formats = match.groups()
+    if spaces is None and priority == "E":
+        return {"abi": abi, "outcome": "failed"}
+    if spaces is not None and priority == "I" and 2 <= int(spaces) < 2**32 and 0 < int(formats) < 2**32:
+        return {"abi": abi, "outcome": "passed", "referenceSpaces": int(spaces), "swapchainFormats": int(formats)}
+    raise AndroidDeployError("openxr_session_diagnostic_invalid")
 
 
 def expected_openxr_runtime_version(value: str) -> dict[str, int]:
@@ -1584,7 +1656,7 @@ def record_render_evidence(evidence: dict, latest: dict, message: str, logged: i
     for category, pattern in (("lifecycle", STATE_LINE), ("renderer", FRAME_LINE)):
         if category not in categories or (match := pattern.fullmatch(message)) is None:
             continue
-        fields = {name: (int(value) if value.isdecimal() else value) for name, value in match.groupdict().items()}
+        fields = {name: (int(value) if value.isdecimal() else value) for name, value in match.groupdict().items() if value is not None}
         if any(isinstance(value, int) and value >= 2**64 for value in fields.values()):
             return
         if timeline is not None and category == "lifecycle":
@@ -1609,7 +1681,16 @@ def package_log_evidence(log: str, process: DeployedProcess, after: int, through
         if tag == "AndroidRuntime":
             evidence["crashObserved"] |= priority in ("E", "F") and message.startswith("FATAL EXCEPTION:")
             continue
-        if tag != "HoroPackageQualification" or priority != "I":
+        if tag != "HoroPackageQualification":
+            continue
+        if "openxrSession" in categories and message.startswith("host-openxr-session "):
+            if "openxrSession" in evidence:
+                raise AndroidDeployError("openxr_session_diagnostic_ambiguous")
+            if evidence.get("openxr", {}).get("stage") != "discovered" or logged < latest["openxr"]:
+                raise AndroidDeployError("openxr_session_diagnostic_out_of_order")
+            evidence["openxrSession"] = openxr_session_log_evidence(message, priority)
+            continue
+        if priority != "I":
             continue
         if "entry" in categories and message == DEPLOY_ENTRY_MARKER:
             evidence["entry"] = {"input": "accepted"}
@@ -1618,6 +1699,7 @@ def package_log_evidence(log: str, process: DeployedProcess, after: int, through
             if "openxr" in evidence:
                 raise AndroidDeployError("openxr_diagnostic_ambiguous")
             evidence["openxr"] = openxr_log_evidence(message)
+            latest["openxr"] = logged
             continue
         record_platform_transition(evidence, message, logged, categories, timeline)
         record_render_evidence(evidence, latest, message, logged, categories, timeline)
@@ -1690,12 +1772,26 @@ def deploy_diagnostics(device: AdmittedAdbDevice, application: str, process: Dep
     return facts
 
 
+def accepted_android_presentation(lifecycle: dict, renderer: dict) -> bool:
+    """Keep legacy totals readable, and bind new evidence to the live presentation generation."""
+    total = renderer["presentAccepted"]
+    if not 0 < total <= renderer["attempts"]:
+        return False
+    fields = renderer.keys() & set(FRAME_PRESENTATION_FIELDS)
+    if not fields:
+        return True
+    return (len(fields) == len(FRAME_PRESENTATION_FIELDS) and lifecycle["hasPresentation"] == lifecycle["ready"] == 1
+            and renderer["presentation"] == lifecycle["presentation"] != 0
+            and 0 < renderer["presentationAccepted"] <= total)
+
+
 def await_deploy_diagnostics(device: AdmittedAdbDevice, application: str, process: DeployedProcess,
-                             window: AndroidDiagnosticWindow, profile: dict, observe_seconds: int = 0) -> tuple[dict, bool]:
+                             window: AndroidDiagnosticWindow, profile: dict, observe_seconds: int = 0,
+                             *, require_openxr_session: bool = False) -> tuple[dict, bool]:
     """Wait for actual evidence from the selected profile on the verified ADB transport and process."""
     openxr = "openxrProfile" in profile
     if openxr:
-        required = ("openxr",)
+        required = ("openxr", "openxrSession") if require_openxr_session else ("openxr",)
     elif profile["renderer"] == "none":
         required = ("entry",)
     else:
@@ -1712,6 +1808,10 @@ def await_deploy_diagnostics(device: AdmittedAdbDevice, application: str, proces
                 observed.pop(category)
         facts.update(observed)
         applicable = all(key in facts for key in required)
+        if require_openxr_session and "openxr" in facts and facts["openxr"]["stage"] != "discovered":
+            return facts, True
+        if applicable and profile["renderer"] == "vulkan-android":
+            applicable = accepted_android_presentation(facts["lifecycle"], facts["renderer"])
         ready = applicable if timeline is None else time.monotonic() >= end
         if facts["crashObserved"] or ready:
             break
@@ -1721,6 +1821,8 @@ def await_deploy_diagnostics(device: AdmittedAdbDevice, application: str, proces
         facts["observationWindow"] = timeline.report(observe_seconds, complete)
         return facts, applicable and complete and not timeline.truncated
     if openxr and not applicable and not facts["crashObserved"]:
+        if require_openxr_session and "openxr" in facts:
+            raise AndroidDeployError("openxr_session_diagnostic_timeout")
         raise AndroidDeployError("openxr_diagnostic_timeout")
     return facts, applicable
 
@@ -1866,7 +1968,7 @@ class AndroidPackageLaunch:
         return True
 
     def require_rollback_target(self, device: AdmittedAdbDevice) -> None:
-        """Fence retirement against ADB transport replacement and, for XR, reboot."""
+        """Fence retirement against ADB transport replacement and any recorded boot change."""
         device.require_identity()
         require_deploy_boot(device, self.device_boot_time)
 
@@ -1905,7 +2007,8 @@ class AndroidPackageLaunch:
         if self.process is None and self.recovery is None:
             return {"status": "unconfirmed", "reason": "launch_process_unattributed"}
         device = AdmittedAdbDevice(self.device.executable, self.device.serial, self.device.transport,
-                                   time.monotonic() + DEPLOY_CLEANUP_SECONDS, self.device.connection)
+                                   time.monotonic() + DEPLOY_CLEANUP_SECONDS, self.device.connection,
+                                   self.device.windows_usb_verified)
         try:
             self.require_rollback_target(device)
             if self.retired_crash:
@@ -2032,8 +2135,10 @@ def android_deploy_main(argv=None) -> int:
                         help="Explicit runtime intent. OpenXR requires host and connection selections.")
     parser.add_argument("--expect-runtime-version", type=expected_openxr_runtime_version,
                         help="Require this exact OpenXR runtime version from the cold process.")
+    parser.add_argument("--require-openxr-session", action="store_true",
+                        help="Require reversible Vulkan/OpenXR session qualification from a session-enabled APK.")
     parser.add_argument("--expect-apk-sha256", help="Require the exact verified APK SHA-256 before contacting the device.")
-    parser.add_argument("--expect-device-build-sha256", help="Require the SHA-256 of the selected Android build fingerprint for OpenXR.")
+    parser.add_argument("--expect-device-build-sha256", help="Require the SHA-256 of the selected Android build fingerprint.")
     parser.add_argument("--java", default="java", help="Native Java executable for the locked signature verifier.")
     parser.add_argument("--timeout", type=int, default=120,
                         help=f"Total host command deadline in seconds (1-{DEPLOY_MAX_SECONDS}).")
@@ -2048,13 +2153,13 @@ def android_deploy_main(argv=None) -> int:
         parser.error("--expect-apk-sha256 requires 64 lowercase hexadecimal digits.")
     if arguments.expect_runtime_version is not None and arguments.runtime != "openxr":
         parser.error("--expect-runtime-version requires --runtime openxr.")
+    if arguments.require_openxr_session and arguments.runtime != "openxr":
+        parser.error("--require-openxr-session requires --runtime openxr.")
     if arguments.observe_seconds is not None and not 1 <= arguments.observe_seconds <= DEPLOY_OBSERVATION_MAX_SECONDS:
         parser.error(f"--observe-seconds must be from 1 to {DEPLOY_OBSERVATION_MAX_SECONDS}.")
-    if arguments.expect_device_build_sha256 is not None:
-        if not re.fullmatch(r"[a-f0-9]{64}", arguments.expect_device_build_sha256):
-            parser.error("--expect-device-build-sha256 requires 64 lowercase hexadecimal digits.")
-        if arguments.runtime != "openxr":
-            parser.error("--expect-device-build-sha256 requires --runtime openxr.")
+    expected_build = arguments.expect_device_build_sha256
+    if expected_build is not None and not re.fullmatch(r"[a-f0-9]{64}", expected_build):
+        parser.error("--expect-device-build-sha256 requires 64 lowercase hexadecimal digits.")
     deadline = time.monotonic() + arguments.timeout
     host = android_deploy_host()
     runtime = {"requested": arguments.runtime, "status": "not_requested" if arguments.runtime == "none" else "not_observed"}
@@ -2114,15 +2219,15 @@ def android_deploy_main(argv=None) -> int:
             report["device"] = {"androidApi": api, "abi": abi}
             device_boot_time = None
             device_build = None
-            if openxr:
+            if openxr or expected_build is not None:
                 device_boot_time = deploy_device_boot_time(device)
                 device_build = deploy_device_build_digest(device)
                 report["device"]["buildSha256"] = device_build
-                expected_build = arguments.expect_device_build_sha256
                 if expected_build is not None:
                     report["device"]["expectedBuildSha256"] = expected_build
                     if expected_build != device_build:
                         raise AndroidDeployError("device_build_mismatch")
+            if openxr:
                 report["artifact"]["openxrImages"] = select_openxr_device_images(artifact, abi)
             report["stage"] = "install"
             if device.process_id(application) is not None:
@@ -2142,7 +2247,9 @@ def android_deploy_main(argv=None) -> int:
                 process, window = launch.start()
                 report["stage"] = "diagnostics"
                 observe_seconds = arguments.observe_seconds or 0
-                observed, applicable = await_deploy_diagnostics(device, application, process, window, profile, observe_seconds)
+                observed, applicable = await_deploy_diagnostics(
+                    device, application, process, window, profile, observe_seconds,
+                    require_openxr_session=arguments.require_openxr_session)
             except AndroidDeployError as error:
                 if openxr and report["stage"] == "diagnostics" and error.code == "application_process_unavailable":
                     launch.retired_crash = launch.confirm_retired_crash()
@@ -2156,9 +2263,17 @@ def android_deploy_main(argv=None) -> int:
                 check_deploy_capture(observed, applicable, observe_seconds)
                 if openxr:
                     check_openxr_discovery(runtime_candidate, observed["openxr"], abi)
+                if arguments.require_openxr_session:
+                    session = observed["openxrSession"]
+                    if session["abi"] != abi:
+                        raise AndroidDeployError("openxr_session_diagnostic_abi_mismatch")
+                    if session["outcome"] != "passed":
+                        runtime_candidate["status"] = "session_probe_failed"
+                        raise AndroidDeployError("openxr_session_probe_failed")
             except AndroidDeployError:
-                if openxr:
+                if device_build is not None:
                     launch.confirm_capture_target(device_build)
+                if openxr:
                     runtime.update(runtime_candidate)
                 report["observed"] = observed
                 raise

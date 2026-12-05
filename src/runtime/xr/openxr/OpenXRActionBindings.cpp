@@ -395,9 +395,13 @@ namespace Horo::XR::OpenXRInternal {
         const XrSessionActionSetsAttachInfo info{XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO, nullptr, static_cast<std::uint32_t>(sets_.size()),
                                                  sets.data()};
         const auto result = dispatch_.attach(native_.session, &info);
-        if (XR_FAILED(result))
+        // A nonnegative result can leave the sets attached, including when session loss is pending.
+        if (XR_SUCCEEDED(result))
+            attached_ = {native_.session, native_.incarnation, owner_};
+        if (result != XR_SUCCESS)
             return Result<void>::Failure(NativeFailure("attach action sets", result));
-        attached_ = {native_.session, native_.incarnation, owner_};
+        if (auto valid = ValidateOwner(); valid.HasError())
+            return valid;
         if (auto spaces = tracking_.PrepareSpaces(TrackingContext{*this}); spaces.HasError())
             return spaces;
         return ValidateOwner();
@@ -423,11 +427,13 @@ namespace Horo::XR::OpenXRInternal {
 
     /** @copydoc OpenXRActionBindings::Profiles */
     Result<std::array<XRActiveInteractionProfile, 2>> OpenXRActionBindings::Profiles(const XRSessionId &session) const {
+        using Profiles = std::array<XRActiveInteractionProfile, 2>;
         if (auto lane = ControlLane(); lane.HasError())
-            return Result<std::array<XRActiveInteractionProfile, 2>>::Failure(lane.ErrorValue());
+            return Result<Profiles>::Failure(lane.ErrorValue());
+        if (sampling_)
+            return Result<Profiles>::Failure(MakeError(XRErrors::OperationUnavailable));
         const Operation operation{sampling_};
         const auto native = Current(session);
-        using Profiles = std::array<XRActiveInteractionProfile, 2>;
         if (native.HasError())
             return Result<Profiles>::Failure(native.ErrorValue());
         auto profiles = dispatch_.ReadProfiles(native.Value().session, hands_, profiles_);
@@ -563,6 +569,8 @@ namespace Horo::XR::OpenXRInternal {
         tracking_.request.reset();
         tracking_.sampledSequence = 0;
         tracking_.gazeSequence = 0;
+        tracking_.gazeLastSample = {};
+        tracking_.gazeLastLoss = {};
         return Result<void>::Success();
     }
 }  // namespace Horo::XR::OpenXRInternal

@@ -1,6 +1,7 @@
 #include "support/OpenXRActionBindingTestSupport.h"
 
 #include <limits>
+#include <utility>
 
 namespace {
     using namespace Horo;
@@ -179,6 +180,34 @@ namespace {
         REQUIRE(fixture.owner.Sync(session).HasValue());
         const std::array devices{fixture.Device()};
         CHECK(fixture.owner.Sample(session, fixture.Plan(), devices).HasError());
+    }
+
+    TEST_CASE("OpenXR profile observation blocks nested native profile queries", "[xr][openxr][actions]") {
+        ActionFixture fixture;
+        REQUIRE(fixture.Create().HasValue());
+        const auto session = fixture.session.Request().candidate;
+        bool attempted{};
+        fixture.script.onProfile = [&] {
+            if (std::exchange(attempted, true))
+                return;
+            const auto nested = fixture.owner.Profiles(session);
+            REQUIRE(nested.HasError());
+            CHECK(nested.ErrorValue().code.Value() == XRErrors::OperationUnavailable.code.Value());
+        };
+        const auto observed = [&] {
+            return std::ranges::count(fixture.session.script.calls, "profile");
+        };
+        const auto initial = observed();
+        SECTION("standalone profile read") {
+            REQUIRE(fixture.owner.Profiles(session).HasValue());
+        }
+        SECTION("scalar sampling holds the same admission fence") {
+            const std::array devices{fixture.Device()};
+            REQUIRE(fixture.owner.Sync(session).HasValue());
+            REQUIRE(fixture.owner.Sample(session, fixture.Plan(), devices).HasValue());
+        }
+        CHECK(attempted);
+        CHECK(observed() == initial + 2);
     }
 
 }  // namespace

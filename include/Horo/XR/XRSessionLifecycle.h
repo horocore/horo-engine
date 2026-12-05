@@ -125,7 +125,7 @@ namespace Horo::XR {
          * @param plan Complete immutable profile and optional-feature decision accepted before resource preparation.
          * @param cancellation Cooperative cancellation sampled before preparation, between stages and before commit.
          * @return New session ID, or typed wrong-thread, cancellation or activation failure with the adapter cause preserved.
-         * @post Failure leaves the prior publication unchanged and retires only the candidate's completed stages.
+         * @post Failure leaves the prior publication unchanged unless shutdown was requested. Completed candidate stages are retired.
          */
         [[nodiscard]] Result<XRSessionId> Activate(const XRCapabilitySnapshot &capabilities, const XRSystemId &activeSystem,
                                                    XRCapabilityRevision expectedRevision, const XRFeaturePlan &plan,
@@ -157,17 +157,31 @@ namespace Horo::XR {
         /** @brief Copy the active immutable decision plan on its control thread. @return Fixed-size plan or no value. */
         [[nodiscard]] std::optional<XRFeaturePlan> AcceptedPlan() const noexcept;
 
-        /** @brief Closes admission and retires resources in reverse order; idempotent and ignored off owner. */
+        /** @brief Closes admission immediately and retires resources in reverse order.
+         * @details Idempotent and ignored off owner. During a resource callback, physical retirement waits for the transition to unwind.
+         */
         void Shutdown() noexcept;
 
     private:
         friend class XRFrameLifecycle;
+        friend class XRFakeRuntime;
         friend class XRSpatialAnchors;
         friend class RuntimeInternal::XRSessionHostControl;
         friend class RuntimeInternal::XRTrackingPublication;
         /** @brief Tests immutable control-thread identity before accessing owner state. */
         [[nodiscard]] bool IsOwnerThread() const noexcept;
 
+        /** @brief Serializes resource callbacks on the owner lane and finishes any deferred shutdown. */
+        struct ResourceTransition final {
+            explicit ResourceTransition(XRSessionLifecycle &lifecycle) noexcept;
+            ~ResourceTransition();
+            ResourceTransition(const ResourceTransition &) = delete;
+            ResourceTransition &operator=(const ResourceTransition &) = delete;
+
+            XRSessionLifecycle &lifecycle;
+        };
+
+        void FinishShutdown() noexcept;
         void Retire(const XRSessionId &session) noexcept;
         void PublishState(XRSessionState state) noexcept;
 
@@ -179,5 +193,6 @@ namespace Horo::XR {
         std::uint64_t trackingContinuity_{};  // Owner lane; zero means no further cutoffs for this session.
         std::uint32_t lastSessionGeneration_{};
         bool destroyed_{};
+        bool resourceTransition_{};
     };
 }  // namespace Horo::XR

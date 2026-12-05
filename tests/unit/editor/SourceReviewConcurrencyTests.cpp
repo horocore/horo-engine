@@ -126,6 +126,169 @@ namespace {
         CHECK(source == (expected == SourceReviewDisposition::Saved ? "agent replacement" : "base"));
     }
 
+    TEST_CASE("A prepared review waits for the previous application's audit update", "[editor][source][review][history]") {
+        SourceReviewTestWorkspace workspace;
+        ProjectMutationCoordinator mutations{workspace.files};
+        const auto &root = workspace.project.directory;
+        REQUIRE(workspace.Process(workspace.Queue("first-review", "first edit")));
+        workspace.Drain();
+        const auto first = workspace.reviews.Status().audit;
+        REQUIRE(first);
+        workspace.reviews.RecordAppliedAudit(&workspace.jobs, root, &mutations, &workspace.files);
+        REQUIRE(workspace.reviews.DrainAuditHistory(&workspace.jobs, root, &mutations, &workspace.files));
+        REQUIRE(workspace.documents.SaveAll(workspace.files).HasValue());
+        const auto saved = workspace.Snapshots();
+
+        REQUIRE(workspace.Process(workspace.Queue("second-review", "second edit")));
+        REQUIRE(workspace.reviews.Status().feedback == SourceTransactionFeedback::Preparing);
+        const auto jobs = workspace.jobs.SnapshotIfChanged(0);
+        REQUIRE(jobs);
+        REQUIRE_FALSE(jobs->jobs.empty());
+        const auto preparation = jobs->jobs.back().id;
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{5};
+        auto prepared = workspace.jobs.Find(preparation);
+        while (prepared && !prepared->terminalResult && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(std::chrono::milliseconds{1});
+            prepared = workspace.jobs.Find(preparation);
+        }
+        REQUIRE(prepared);
+        REQUIRE(prepared->state == JobState::Succeeded);
+
+        workspace.reviews.UpdateAuditHistory(&workspace.jobs, root, &mutations, &workspace.files);
+        REQUIRE(workspace.reviews.Status().writingAudit);
+        CHECK_FALSE(workspace.reviews.Poll(workspace.documents, &workspace.files));
+        REQUIRE(saved[0].IsCurrent());
+        REQUIRE(saved[1].IsCurrent());
+        REQUIRE(workspace.reviews.DrainAuditHistory(&workspace.jobs, root, &mutations, &workspace.files));
+        const auto durableFirst = ReadSourceReviewHistory(root);
+        REQUIRE(durableFirst.HasValue());
+        REQUIRE(durableFirst.Value());
+        CHECK(durableFirst.Value()->proposal.digest == first->proposal.digest);
+        CHECK(durableFirst.Value()->historySequence == 1);
+        CHECK(durableFirst.Value()->disposition == SourceReviewDisposition::Saved);
+
+        workspace.Drain();
+        REQUIRE(workspace.reviews.Status().feedback == SourceTransactionFeedback::Applied);
+        workspace.reviews.RecordAppliedAudit(&workspace.jobs, root, &mutations, &workspace.files);
+        REQUIRE(workspace.reviews.DrainAuditHistory(&workspace.jobs, root, &mutations, &workspace.files));
+        const auto durableSecond = ReadSourceReviewHistory(root);
+        REQUIRE(durableSecond.HasValue());
+        REQUIRE(durableSecond.Value());
+        CHECK(durableSecond.Value()->proposal.digest == workspace.reviews.Status().audit->proposal.digest);
+        CHECK(durableSecond.Value()->proposal.digest != first->proposal.digest);
+        CHECK(durableSecond.Value()->historySequence == 2);
+        CHECK(durableSecond.Value()->disposition == SourceReviewDisposition::Applied);
+    }
+
+    TEST_CASE("Orderly source review shutdown retries an unconfirmed outcome under the existing audit sequence",
+              "[editor][source][review][history]") {
+        SourceReviewTestWorkspace workspace;
+        ProjectMutationCoordinator mutations{workspace.files};
+        const auto &root = workspace.project.directory;
+        auto &reviews = workspace.reviews;
+        const auto drain = [&] {
+            return reviews.DrainAuditHistory(&workspace.jobs, root, &mutations, &workspace.files);
+        };
+        REQUIRE(workspace.Process(workspace.Queue("existing-audit", "approved text")));
+        workspace.Drain();
+        REQUIRE(reviews.Status().feedback == SourceTransactionFeedback::Applied);
+        reviews.RecordAppliedAudit(&workspace.jobs, root, &mutations, &workspace.files);
+        REQUIRE(drain());
+        const auto initial = ReadSourceReviewHistory(root);
+        REQUIRE(initial.HasValue());
+        REQUIRE(initial.Value());
+        REQUIRE(initial.Value()->disposition == SourceReviewDisposition::Applied);
+        REQUIRE(workspace.documents.SaveAll(workspace.files).HasValue());
+
+        auto expected = SourceReviewDisposition::Saved;
+        SECTION("persist a durable save that raced with another project writer") {}
+        SECTION("persist a grouped undo that raced with another project writer") {
+            SourceReviewCommand undo;
+            REQUIRE(reviews.QueueUndo(workspace.lifetime.Token(), undo));
+            REQUIRE(workspace.Process(undo));
+            REQUIRE(reviews.Status().feedback == SourceTransactionFeedback::Undone);
+            expected = SourceReviewDisposition::Reverted;
+        }
+        {
+            const auto competingWriter = mutations.TryAcquire({root, ProjectMutationOwner::Asset, "source-review-test"});
+            REQUIRE(competingWriter.HasValue());
+            CHECK_FALSE(drain());
+            CHECK(reviews.Status().auditHistoryError);
+            const auto blocked = ReadSourceReviewHistory(root);
+            REQUIRE(blocked.HasValue());
+            REQUIRE(blocked.Value());
+            CHECK(blocked.Value()->disposition == SourceReviewDisposition::Applied);
+        }
+        REQUIRE(drain());
+        CHECK_FALSE(reviews.Status().auditHistoryError);
+        const auto recovered = ReadSourceReviewHistory(root);
+        REQUIRE(recovered.HasValue());
+        REQUIRE(recovered.Value());
+        CHECK(recovered.Value()->historySequence == initial.Value()->historySequence);
+        CHECK(recovered.Value()->proposal.digest == initial.Value()->proposal.digest);
+        CHECK(recovered.Value()->disposition == expected);
+        std::ifstream source(root / "a.cpp", std::ios::binary);
+        const std::string bytes{std::istreambuf_iterator<char>{source}, {}};
+        CHECK(bytes == "approved text");
+    }
+
+    TEST_CASE("Source review shutdown retries the first audit without duplicating the application",
+              "[editor][source][review][history]") {
+        struct Files final : TestSupport::NativePublicationFiles {
+            enum class Failure { None, BeforeCommit, AfterCommit };
+            Failure next{};
+
+            Result<void> WritePrivateDurable(const std::filesystem::path &path, std::span<const std::byte> bytes, bool &created,
+                                             std::filesystem::perms mode) override {
+                return native.WritePrivateDurable(path, bytes, created, mode);
+            }
+
+            Result<void> AtomicReplaceTracked(const std::filesystem::path &prepared, const std::filesystem::path &destination,
+                                              AtomicFileReplacementReceipt &receipt) override {
+                const auto failure = std::exchange(next, Failure::None);
+                if (failure == Failure::BeforeCommit)
+                    return Result<void>::Failure(MakeError(SourceDocumentErrors::ReadFailed));
+                auto published = native.AtomicReplaceTracked(prepared, destination, receipt);
+                if (failure == Failure::AfterCommit && receipt.WasCommitted())
+                    return Result<void>::Failure(MakeError(SourceDocumentErrors::ReadFailed));
+                return published;
+            }
+        } files;
+        SourceReviewTestWorkspace workspace;
+        ProjectMutationCoordinator mutations{files};
+        const auto &root = workspace.project.directory;
+        REQUIRE(workspace.Process(workspace.Queue("first-audit", "approved text")));
+        workspace.Drain();
+        auto &reviews = workspace.reviews;
+        REQUIRE(reviews.Status().feedback == SourceTransactionFeedback::Applied);
+
+        const auto failure = GENERATE(Files::Failure::BeforeCommit, Files::Failure::AfterCommit);
+        files.next = failure;
+        reviews.RecordAppliedAudit(&workspace.jobs, root, &mutations, &files);
+        REQUIRE(reviews.Status().writingAudit);
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{5};
+        while (reviews.Status().writingAudit && std::chrono::steady_clock::now() < deadline) {
+            reviews.UpdateAuditHistory(&workspace.jobs, root, &mutations, &files);
+            std::this_thread::sleep_for(std::chrono::milliseconds{1});
+        }
+        REQUIRE_FALSE(reviews.Status().writingAudit);
+        REQUIRE(reviews.Status().auditHistoryError);
+        const auto first = ReadSourceReviewHistory(root);
+        REQUIRE(first.HasValue());
+        REQUIRE(static_cast<bool>(first.Value()) == (failure == Files::Failure::AfterCommit));
+
+        REQUIRE(workspace.documents.SaveAll(workspace.files).HasValue());
+        REQUIRE(reviews.DrainAuditHistory(&workspace.jobs, root, &mutations, &files));
+        const auto recovered = ReadSourceReviewHistory(root);
+        REQUIRE(recovered.HasValue());
+        REQUIRE(recovered.Value());
+        CHECK(recovered.Value()->historySequence == 1);
+        CHECK(recovered.Value()->disposition == SourceReviewDisposition::Saved);
+        const auto historyPath = root / ".horo/local/agent/source-review-history";
+        std::ifstream stored(historyPath, std::ios::binary);
+        CHECK(std::count(std::istreambuf_iterator<char>{stored}, {}, '\n') == 2);
+    }
+
     TEST_CASE("Source review history retains bounded records and preserves corrupt evidence", "[editor][source][review][history]") {
         SourceReviewTestWorkspace workspace;
         ProjectMutationCoordinator mutations{workspace.files};
@@ -138,7 +301,8 @@ namespace {
             const auto written = WriteSourceReviewHistory(workspace.project.directory, audit, 0, SourceReviewDisposition::Applied,
                                                           mutations, workspace.files);
             REQUIRE(written.HasValue());
-            CHECK(written.Value() == index + 1);
+            CHECK(written.Value().sequence == index + 1);
+            CHECK_FALSE(written.Value().durabilityError);
         }
         const auto latest = ReadSourceReviewHistory(workspace.project.directory);
         REQUIRE(latest.HasValue());
@@ -216,6 +380,17 @@ namespace {
             REQUIRE(receipt.HasValue());
             REQUIRE(receipt.Value().sources.size() == 1);
             CHECK(receipt.Value().sources.front().SharesStateWith(saved.Value().snapshot));
+        }
+        SECTION("Save All includes an empty approved draft and records it as saved") {
+            const auto saved = open.Documents().SaveAll(files);
+            REQUIRE(saved.HasValue());
+            REQUIRE(saved.Value().size() == 1);
+            CHECK(saved.Value().front().instance == id->instance);
+            REQUIRE(saved.Value().front().result.HasValue());
+            CHECK_FALSE(saved.Value().front().result.Value().snapshot.Dirty());
+            REQUIRE(std::filesystem::is_regular_file(native));
+            CHECK(std::filesystem::file_size(native) == 0);
+            CHECK(reviews.Status().disposition == SourceReviewDisposition::Saved);
         }
         SECTION("Undo retires the exact unsaved draft") {
             SourceReviewCommand undo;
@@ -428,16 +603,18 @@ namespace {
             return;
         }
         if (expected == SourceTransactionFeedback::Deleted || expected == SourceTransactionFeedback::DeleteRecovery) {
+            std::optional<SavedSourceReview> validation;
             if (expected == SourceTransactionFeedback::Deleted) {
                 CHECK_FALSE(std::filesystem::exists(native));
                 CHECK_FALSE(open.DocumentRegistry().Find(identity.instance));
                 CHECK(reviews.Status().disposition == SourceReviewDisposition::Saved);
-                const auto receipt = reviews.CaptureSavedReview(open.Documents());
+                auto receipt = reviews.CaptureSavedReview(open.Documents());
                 REQUIRE(receipt.HasValue());
                 CHECK(receipt.Value().sources.empty());
                 REQUIRE(receipt.Value().removed.size() == 1);
                 CHECK(receipt.Value().removed.front() == identity.key.source);
                 CHECK(receipt.Value().VerifyDisk(project.directory, files, lifetime.Token()).HasValue());
+                validation = std::move(receipt).Value();
             } else {
                 CHECK(open.DocumentRegistry().Find(identity.instance) == identity);
                 CHECK(reviews.Status().disposition == SourceReviewDisposition::Stale);
@@ -498,6 +675,11 @@ namespace {
             REQUIRE(reopened.HasValue());
             REQUIRE(reopened.Value().sourceSnapshot);
             CHECK(reopened.Value().sourceSnapshot->Text() == "saved content");
+            REQUIRE(validation);
+            REQUIRE(std::filesystem::remove(native));
+            const auto stale = validation->VerifyDisk(project.directory, files, lifetime.Token());
+            REQUIRE(stale.HasError());
+            CHECK(stale.ErrorValue().code.Value() == Errors::StaleBase.code.Value());
             CHECK_FALSE(reopened.Value().sourceSnapshot->Dirty());
         } else {
             CHECK(open.DocumentRegistry().Find(identity.instance) == identity);
@@ -908,6 +1090,34 @@ namespace {
         }
     }
 
+    TEST_CASE("A competing proposal cannot replace completed preparation before publication", "[editor][source][review][concurrency]") {
+        SourceReviewTestWorkspace workspace;
+        const auto first = workspace.Queue("first", "first");
+        const auto second = workspace.Queue("second", "other");
+        REQUIRE(workspace.Process(first));
+        workspace.AwaitPrepared();
+        const auto before = workspace.Snapshots();
+
+        REQUIRE(workspace.Process(second));
+        CHECK(workspace.reviews.Status().feedback == SourceTransactionFeedback::Preparing);
+        CHECK(before[0].IsCurrent());
+        CHECK(before[1].IsCurrent());
+        workspace.Drain();
+
+        REQUIRE(workspace.reviews.Status().feedback == SourceTransactionFeedback::Applied);
+        for (const auto &source : workspace.Snapshots()) {
+            CHECK(source.Text() == "first");
+            CHECK(source.Revision() == 2);
+        }
+        REQUIRE(workspace.Process(second));
+        workspace.Drain();
+        CHECK(workspace.reviews.Status().feedback == SourceTransactionFeedback::Conflict);
+        for (const auto &source : workspace.Snapshots()) {
+            CHECK(source.Text() == "first");
+            CHECK(source.Revision() == 2);
+        }
+    }
+
     TEST_CASE("Source review disposition requires exact in-place saves for the entire applied group", "[editor][source][review][history]") {
         SourceReviewTestWorkspace workspace;
         REQUIRE(workspace.Process(workspace.Queue("proposal", "agent")));
@@ -959,6 +1169,45 @@ namespace {
             CHECK(workspace.reviews.Status().disposition == SourceReviewDisposition::Stale);
         }
         CHECK_FALSE(workspace.reviews.Status().canUndo);
+    }
+
+    TEST_CASE("Saved multi-file validation rejects an earlier file changed during the scan", "[editor][source][review][validation]") {
+        struct Files final : TestSupport::NativePublicationFiles {
+            std::filesystem::path first;
+            mutable bool changed{};
+
+            Result<std::optional<FileEntryInfo>> InspectEntry(const std::filesystem::path &path) const override {
+                if (!changed && path.filename() == "b.cpp") {
+                    std::ofstream stream{first, std::ios::binary | std::ios::trunc};
+                    stream << "external change";
+                    changed = static_cast<bool>(stream);
+                }
+                return native.InspectEntry(path);
+            }
+        };
+
+        SourceReviewTestWorkspace workspace;
+        REQUIRE(workspace.Process(workspace.Queue("proposal", "agent")));
+        workspace.Drain();
+        const auto applied = workspace.Snapshots();
+        REQUIRE(workspace.documents.Save({workspace.a.instance, applied[0].Revision(), {}}, workspace.files).HasValue());
+        REQUIRE(workspace.documents.Save({workspace.b.instance, applied[1].Revision(), {}}, workspace.files).HasValue());
+        const auto receipt = workspace.reviews.CaptureSavedReview(workspace.documents);
+        REQUIRE(receipt.HasValue());
+        REQUIRE(receipt.Value().sources.size() == 2);
+        REQUIRE(receipt.Value().sources.front().Identity().key.source == workspace.a.key.source);
+
+        Files files;
+        files.first = workspace.project.directory / "a.cpp";
+        const auto verified = receipt.Value().VerifyDisk(workspace.project.directory, files, workspace.lifetime.Token());
+        REQUIRE(files.changed);
+        REQUIRE(verified.HasError());
+        CHECK(verified.ErrorValue().code.Value() == SourceDocumentErrors::SaveConflict.code.Value());
+        CHECK(workspace.Snapshots()[0].Text() == "agent");
+        CHECK(workspace.Snapshots()[1].Text() == "agent");
+        std::ifstream external{files.first, std::ios::binary};
+        const std::string disk{std::istreambuf_iterator<char>{external}, {}};
+        CHECK(disk == "external change");
     }
 
     TEST_CASE("Source edits and retired workspace requests preserve all live documents", "[editor][source][review][concurrency]") {
@@ -1042,7 +1291,7 @@ namespace {
             const auto previousTime = std::filesystem::last_write_time(path);
             workspace.project.Put(expectedDisk, "b.cpp");
             std::filesystem::last_write_time(path, previousTime);
-            REQUIRE(std::filesystem::last_write_time(path) == previousTime);
+            REQUIRE((std::filesystem::last_write_time(path) == previousTime));
         }
         SECTION("workspace closes after the worker completes") {
             workspace.lifetime.RequestCancellation();
@@ -1066,5 +1315,93 @@ namespace {
         REQUIRE(second.HasValue());
         CHECK(std::ranges::equal(first.Value(), std::string_view{"base"}));
         CHECK(std::ranges::equal(second.Value(), expectedDisk));
+    }
+
+    TEST_CASE("Source review applies the file limit atomically and preserves rejected sources", "[editor][source][review][concurrency]") {
+        TestSupport::SourceProject project;
+        SourceDocumentService documents{project.directory};
+        SourceReviewTransactions reviews;
+        NativeDurableFileSystem files;
+        JobSystem jobs{JobSystemConfig{.workerCount = 1, .ioWorkerCount = 1}};
+        CancellationSource lifetime;
+
+        const auto maximumFiles = Limits{}.maximumFiles;
+        const std::string original(16 * 1024, 'a');
+        const std::string proposed(original.size(), 'b');
+        const std::string externalEdit(original.size(), 'c');
+        std::vector<PathRule> rules;
+        std::vector<SourcePathObservation> observations;
+        std::vector<SourceDocumentSnapshot> before;
+        Draft draft{"full-review", 1, {"provider", "model", "request"}, {}};
+        for (std::size_t index = 0; index < maximumFiles; ++index) {
+            const auto name = "source-" + std::to_string(index) + ".cpp";
+            const auto identity = project.Identity(name.c_str(), index + 1);
+            project.Put(original, name.c_str());
+            REQUIRE(documents.Open(identity, project.directory / name).HasValue());
+            const auto captured = documents.Snapshot(identity.instance);
+            REQUIRE(captured.HasValue());
+            const auto &snapshot = before.emplace_back(captured.Value());
+            rules.push_back({identity.key.source, false});
+            observations.emplace_back(identity.key.source, snapshot);
+            auto base = FileBase::Capture(snapshot);
+            REQUIRE(base.HasValue());
+            draft.files.emplace_back(EditFile{std::move(base).Value(), {{0, original, proposed}}});
+        }
+        const auto policy = ProjectPolicy::Capture("workspace", 1, std::move(rules));
+        REQUIRE(policy.HasValue());
+        const auto proposal = ChangeSet::Capture(policy.Value(), std::move(draft));
+        REQUIRE(proposal.HasValue());
+        auto planned = PlanWorkspaceEdits(proposal.Value(), policy.Value(), observations);
+        REQUIRE(planned.HasValue());
+        const auto plan = std::make_shared<const WorkspaceEditPlan>(std::move(planned).Value());
+        ReviewDecisions decisions{proposal.Value()};
+        REQUIRE(decisions.Decide(*plan, {}, ReviewChoice::Accept).HasValue());
+        constexpr std::size_t rejected = 0;
+        REQUIRE(decisions.Decide(*plan, {rejected}, ReviewChoice::Reject).HasValue());
+        SourceReviewCommand apply;
+        REQUIRE(QueueSourceReview(policy.Value().Project(), decisions, policy.Value(), plan, lifetime.Token(), apply));
+        REQUIRE(reviews.Process(apply, documents, &jobs, project.directory, &files));
+
+        using Feedback = SourceTransactionFeedback;
+        auto expected = Feedback::Applied;
+        const auto lastPath = project.directory / before.back().Identity().key.source.Value();
+        SECTION("all accepted sources are current") {}
+        SECTION("the last accepted source changes before publication") {
+            project.Put(externalEdit, lastPath.filename().string().c_str());
+            expected = Feedback::Conflict;
+        }
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{5};
+        while (reviews.Status().feedback == Feedback::Preparing && std::chrono::steady_clock::now() < deadline) {
+            static_cast<void>(reviews.Poll(documents, &files));
+            std::this_thread::sleep_for(std::chrono::milliseconds{1});
+        }
+        REQUIRE(reviews.Status().feedback == expected);
+        CHECK(reviews.Status().canUndo == (expected == Feedback::Applied));
+        for (std::size_t index = 0; index < before.size(); ++index) {
+            CAPTURE(index);
+            const auto &snapshot = before[index];
+            const auto current = documents.Snapshot(snapshot.Identity().instance);
+            REQUIRE(current.HasValue());
+            const bool changed = expected == Feedback::Applied && index != rejected;
+            CHECK(current.Value().Text() == (changed ? proposed : original));
+            CHECK(current.Value().Dirty() == changed);
+            CHECK(snapshot.IsCurrent() == !changed);
+            const auto file = files.ReadFileBounded(project.directory / snapshot.Identity().key.source.Value(), original.size(), {});
+            REQUIRE(file.HasValue());
+            const bool external = expected == Feedback::Conflict && index + 1 == before.size();
+            CHECK(std::ranges::equal(file.Value(), external ? externalEdit : original));
+        }
+        if (expected == Feedback::Applied) {
+            SourceReviewCommand undo;
+            REQUIRE(reviews.QueueUndo(lifetime.Token(), undo));
+            REQUIRE(reviews.Process(undo, documents, &jobs, project.directory, &files));
+            REQUIRE(reviews.Status().feedback == Feedback::Undone);
+            for (const auto &snapshot : before) {
+                const auto restored = documents.Snapshot(snapshot.Identity().instance);
+                REQUIRE(restored.HasValue());
+                CHECK(restored.Value().Text() == original);
+                CHECK_FALSE(restored.Value().Dirty());
+            }
+        }
     }
 }  // namespace

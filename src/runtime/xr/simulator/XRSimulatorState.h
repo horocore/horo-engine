@@ -34,7 +34,7 @@ namespace Horo::XR {
         std::optional<XRSimulatorScenario> scenario;
         XRSimulatorStep controls;
         std::optional<XRSessionEvent> pendingEvent;
-        XRSimulationTime simulationTime;
+        XRSimulationTime simulationTime; /**< Last consumed host simulation cutoff for this session. */
         XRSimulatorPlayback playback{XRSimulatorPlayback::Paused};
         bool replay{};
         std::size_t cursor{};

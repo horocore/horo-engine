@@ -1,4 +1,5 @@
 #include "SceneDocumentHierarchyFixture.h"
+#include "SceneDocumentTestSupport.h"
 #include "editor/document/EditorAssetMeshCache.h"
 #include "editor/renderer/xr/EditorXrSceneGeometry.h"
 
@@ -155,6 +156,38 @@ namespace {
         const auto missed = QueryPointingDraws(ray, instances, objects, meshes, hits);
         REQUIRE(missed.HasValue());
         CHECK(missed.Value() == 0);
+    }
+
+    TEST_CASE("XR pointing leaves the entire review untouched on incomplete draw evidence", "[unit][editor][xr][pointing]") {
+        using namespace Horo;
+        const std::array vertices{Render::MeshVertex{.position = {0, 0, 0}}, Render::MeshVertex{.position = {1, 0, 0}},
+                                  Render::MeshVertex{.position = {0, 1, 0}}};
+        const std::array<std::uint32_t, 3> indices{0, 1, 2};
+        const std::array<std::uint32_t, 3> invalidIndices{0, 1, 3};
+        const Math::Aabb bounds{{0, 0, 0}, {1, 1, 0}};
+        const Render::RenderMeshSourceHandle validHandle{{1}, 1};
+        const Render::RenderMeshSourceHandle otherHandle{{2}, 1};
+        std::array meshes{Render::RenderMeshResourceView{validHandle, vertices, indices, bounds},
+                          Render::RenderMeshResourceView{otherHandle, vertices, indices, bounds}};
+        const std::array instances{Render::RenderStaticMeshInstance{validHandle, Math::Mat4::Identity(), bounds},
+                                   Render::RenderStaticMeshInstance{otherHandle, Math::Mat4::Identity(), bounds}};
+        std::array objects{Render::RenderMotionObjectId{1}, Render::RenderMotionObjectId{2}};
+        SECTION("the next draw contains an incomplete triangle") {
+            meshes[1].indices = std::span{indices}.first(2);
+        }
+        SECTION("the next draw references a missing vertex") {
+            meshes[1].indices = invalidIndices;
+        }
+        SECTION("the next draw has no authored identity") {
+            objects[1] = {};
+        }
+        const Math::Ray ray{{0.2F, 0.2F, 4}, {0, 0, -1}, 0, 8};
+        std::array hits{Editor::EditorXrGeometryHit{{10}, -1}, Editor::EditorXrGeometryHit{{11}, -2}};
+        CHECK(Editor::XrSceneDetail::QueryPointingDraws(ray, instances, objects, meshes, hits).HasError());
+        CHECK(hits[0].object.value == 10);
+        CHECK(hits[0].distanceMeters == -1);
+        CHECK(hits[1].object.value == 11);
+        CHECK(hits[1].distanceMeters == -2);
     }
 
     TEST_CASE("XR strict geometry admission keeps the original desktop instance capacity", "[unit][editor][xr]") {

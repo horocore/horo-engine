@@ -61,5 +61,12 @@ rtk proxy <build>/apps/HoroXRSimulatorSample <project-copy> Scenarios/synthetic-
 
 The runner drives one real RuntimeHost, Scene service, shared simulator host and
 Lua gameplay composition. It reports the actual cube position and writes a
-synthetic capture to the same derived namespace. It runs a finite 32 opportunities;
-EOF remains neutral rather than replaying the last scalar value.
+synthetic capture to the same derived namespace. Live controls run for 32
+opportunities. With a scenario, the runner consumes the bounded replay through
+its end and commits the neutral Input cutoff. A terminal session-loss step
+ends playback immediately and produces a partial capture.
+
+With testing enabled, `HoroXRSimulatorSampleContract` runs the executable on a
+temporary project copy. It checks live controls, a replay at the 256-step
+scenario limit, and the shipped focus/session-loss scenario against both the
+cube position and the exported capture.

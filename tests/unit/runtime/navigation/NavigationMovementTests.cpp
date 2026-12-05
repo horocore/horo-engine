@@ -163,6 +163,15 @@ namespace Horo::Navigation {
                 return Update(Now(1));
             }
 
+            NavigationGeneration ReplaceTopology() {
+                const auto active = world.ActiveDescriptor().Value();
+                auto next = active;
+                next.topology = Topology(active.topology.Value() + 1);
+                REQUIRE(world.StageTopology(active, next.topology, std::make_unique<MovementBackend>(Answer::Reachable, 1)).HasValue());
+                REQUIRE(world.CommitStagedTopology(next).HasValue());
+                return next.topology;
+            }
+
             NavigationMovementIntent ReachTraversal(const CancellationToken &token = {}) {
                 auto request = Move();
                 request.cancellation = token;
@@ -594,6 +603,75 @@ namespace Horo::Navigation {
         CHECK_FALSE(fixture.movement->Status().error);
     }
 
+    TEST_CASE("Movement rejects stale topology observations without consuming a fresh update", "[unit][navigation][movement]") {
+        Fixture fixture;
+        CancellationSource cancellation;
+        auto request = fixture.Move();
+        request.repath = {};
+        request.cancellation = cancellation.Token();
+        const auto operation = fixture.Start(request, fixture.Now());
+        fixture.Update(fixture.Now());
+        const auto held = fixture.Publish();
+        REQUIRE(held.state == NavigationMovementState::Following);
+        REQUIRE(held.desiredVelocity.x > 0);
+        REQUIRE(fixture.movement->ValidateIntentAtSafePoint(held, fixture.Now(1)).HasValue());
+        const auto currentTopology = fixture.ReplaceTopology();
+
+        SECTION("previous authority on the same tick cannot validate the old intent or reset") {
+            const auto stale = fixture.Now(1);
+            TestSupport::RequireError(fixture.movement->ValidateIntentAtSafePoint(held, stale), NavigationErrors::StaleSnapshot);
+            TestSupport::RequireError(fixture.movement->ResetMotionAtSafePoint(stale), NavigationErrors::StaleSnapshot);
+        }
+        SECTION("stale input leaves the tick available for a repath") {
+            auto now = fixture.Now(2);
+            TestSupport::RequireError(fixture.movement->Update(now), NavigationErrors::StaleSnapshot);
+            CHECK(fixture.movement->Status().id == operation);
+            now.path.provenance.topology = currentTopology;
+            const auto refreshed = fixture.Update(now);
+            CHECK(refreshed.operation == operation);
+            CHECK(refreshed.state == NavigationMovementState::Querying);
+            CHECK_FALSE(refreshed.path.IsValid());
+            CHECK(refreshed.desiredVelocity == Math::Vec3{});
+            TestSupport::RequireError(fixture.movement->Update(now), NavigationErrors::OutcomeDescriptorInvalid);
+        }
+        SECTION("cancellation still retires a previously authorized intent") {
+            cancellation.RequestCancellation();
+            TestSupport::RequireError(fixture.movement->ValidateIntentAtSafePoint(held, fixture.Now(1)), NavigationErrors::QueryCancelled);
+            CHECK(fixture.movement->Status().state == NavigationMovementState::Cancelled);
+        }
+        SECTION("the exclusive movement deadline still retires the operation") {
+            const auto stopped = fixture.Update(fixture.Now(request.timeoutTicks));
+            CHECK(stopped.operation == operation);
+            CHECK(stopped.state == NavigationMovementState::TimedOut);
+            CHECK(stopped.desiredVelocity == Math::Vec3{});
+        }
+    }
+
+    TEST_CASE("Movement keeps malformed topology observations distinct from stale ones", "[unit][navigation][movement]") {
+        Fixture fixture;
+        const auto operation = fixture.Start(fixture.Move(), fixture.Now());
+        fixture.Update(fixture.Now());
+        const auto held = fixture.Publish();
+        REQUIRE(held.state == NavigationMovementState::Following);
+
+        auto invalid = fixture.Now(1);
+        invalid.path.provenance.topology = {};
+        SECTION("safe-point validation and reset reject the malformed descriptor") {
+            TestSupport::RequireError(fixture.movement->ValidateIntentAtSafePoint(held, invalid),
+                                      NavigationErrors::OutcomeDescriptorInvalid);
+            TestSupport::RequireError(fixture.movement->ResetMotionAtSafePoint(invalid), NavigationErrors::OutcomeDescriptorInvalid);
+        }
+        SECTION("a malformed update terminates the owning operation") {
+            invalid.path.tick = 2;
+            const auto stopped = fixture.Update(invalid);
+            CHECK(stopped.operation == operation);
+            CHECK(stopped.state == NavigationMovementState::Failed);
+            CHECK(stopped.desiredVelocity == Math::Vec3{});
+            REQUIRE(fixture.movement->Status().error);
+            CHECK(fixture.movement->Status().error->code.Value() == NavigationErrors::OutcomeDescriptorInvalid.code.Value());
+        }
+    }
+
     TEST_CASE("Changed world revisions stop held corridors and finite query budgets end retries", "[unit][navigation][movement]") {
         Fixture fixture;
         auto request = fixture.Move();
@@ -603,7 +681,7 @@ namespace Horo::Navigation {
         fixture.Update(fixture.Now());
         REQUIRE(fixture.Publish().path.IsValid());
         auto now = fixture.Now(2);
-        now.path.provenance.topology = Topology(now.path.provenance.topology.Value() + 1);
+        now.path.provenance.topology = fixture.ReplaceTopology();
         const auto intent = fixture.Update(now);
         REQUIRE(intent.state == NavigationMovementState::Failed);
         REQUIRE(intent.desiredVelocity == Math::Vec3{});

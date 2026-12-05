@@ -1,6 +1,7 @@
 #include "Horo/AI/AIErrors.h"
 #include "Horo/AI/BlackboardInstance.h"
 
+#include <algorithm>
 #include <new>
 #include <utility>
 
@@ -31,20 +32,30 @@ namespace Horo::AI {
 
     /** @copydoc BlackboardInstance::CaptureCanonical */
     Result<BlackboardCanonicalState> BlackboardInstance::CaptureCanonical() const {
+        return CaptureCanonicalWithoutProjection({}, nullptr);
+    }
+
+    /** @copydoc BlackboardInstance::CaptureCanonicalWithoutProjection */
+    Result<BlackboardCanonicalState> BlackboardInstance::CaptureCanonicalWithoutProjection(
+        const std::span<const BlackboardKeyId> projectionKeys, const BlackboardValueAuthorization *const projectionAuthorization) const {
         if (!active_)
             return Result<BlackboardCanonicalState>::Failure(MakeError(AIErrors::BlackboardInstanceStale));
-        for (const auto &authorization : authorizations_)
-            if (authorization)
+        const auto keys = schema_->Keys();
+        for (std::size_t index = 0; index < authorizations_.size(); ++index) {
+            const auto &authorization = authorizations_[index];
+            if (authorization && (authorization.get() != projectionAuthorization ||
+                                  std::ranges::find(projectionKeys, keys[index].key) == projectionKeys.end()))
                 return Result<BlackboardCanonicalState>::Failure(MakeError(AIErrors::BlackboardInstanceStale,
                                                                            "Canonical capture cannot persist read-authorized derived "
                                                                            "values. Reset only the derived keys to schema defaults "
                                                                            "with lease-free writes at BlackboardSync, preserving unrelated "
                                                                            "values; recompute derived perception after restore."));
+        }
         try {
             BlackboardCanonicalState state{.schema = schema_->Identity(), .schemaVersion = schema_->Version()};
             state.entries.reserve(values_.size());
             for (std::size_t index = 0; index < values_.size(); ++index)
-                state.entries.emplace_back(schema_->Keys()[index].key, values_[index]);
+                state.entries.emplace_back(keys[index].key, authorizations_[index] ? keys[index].defaultValue : values_[index]);
             return Result<BlackboardCanonicalState>::Success(std::move(state));
         } catch (const std::bad_alloc &) {
             return Result<BlackboardCanonicalState>::Failure(MakeError(AIErrors::BlackboardStorageUnavailable));

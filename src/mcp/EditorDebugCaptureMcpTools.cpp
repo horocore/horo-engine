@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cmath>
 #include <limits>
 #include <span>
 
@@ -31,6 +32,7 @@ namespace Horo::Editor {
             Mcp::McpSessionHandle session;
             std::weak_ptr<const Mcp::McpAuthority> principal;
             EditorViewportImageRegion region;
+            EditorDebugCaptureRequest trace;
 
             bool Matches(std::uint64_t requested, const Mcp::McpRequestContext &context) const {
                 return id == requested && session == context.session && principal.lock() == context.authority;
@@ -101,6 +103,38 @@ namespace Horo::Editor {
                     {"phase", PhaseName(artifact.phase)},
                     {"requestedSamples", artifact.request.samples},
                     {"samples", std::move(samples)}};
+        }
+
+        /** @brief Checks sample positions and timing before serializing detached capture evidence. */
+        bool ValidTraceSamples(const EditorDebugCaptureArtifact &artifact) noexcept {
+            std::optional<std::uint32_t> previous;
+            for (const auto &sample : std::span{artifact.samples}.first(artifact.count)) {
+                const bool finite = std::ranges::all_of(sample.worldPosition, [](const float coordinate) {
+                    return std::isfinite(coordinate);
+                });
+                if (!finite || std::chrono::milliseconds{sample.elapsedMs} >= EditorDebugCaptureStorage::Lifetime)
+                    return false;
+                if (previous && (sample.elapsedMs < *previous || sample.elapsedMs - *previous < artifact.request.intervalMs))
+                    return false;
+                previous = sample.elapsedMs;
+            }
+            return true;
+        }
+
+        /** @brief Accepts only the approved trace identity, sample budget and phase-consistent evidence. */
+        bool MatchesTrace(const EditorDebugCaptureArtifact &artifact, const CaptureOwner &owner) noexcept {
+            if (artifact.id != owner.id || artifact.request != owner.trace || artifact.count > artifact.samples.size())
+                return false;
+            switch (artifact.phase) {
+                case EditorDebugCapturePhase::Sampling:
+                    return artifact.count < owner.trace.samples && ValidTraceSamples(artifact);
+                case EditorDebugCapturePhase::Ready:
+                    return artifact.count == owner.trace.samples && ValidTraceSamples(artifact);
+                case EditorDebugCapturePhase::Cancelled:
+                case EditorDebugCapturePhase::SceneChanged:
+                    return artifact.count == 0;
+            }
+            return false;
         }
 
         std::optional<std::uint64_t> ReadCaptureId(const Json &arguments) {
@@ -268,7 +302,7 @@ namespace Horo::Editor {
                 if (kind_ == CaptureKind::Image)
                     return ReadImage(endpoint, *owner_, arguments.value("offset", std::size_t{0}), context);
                 const auto snapshot = endpoint.read(*id);
-                if (!snapshot)
+                if (!snapshot || !MatchesTrace(snapshot->artifact, *owner_))
                     return Output::Failure(MakeError(Mcp::McpErrors::OperationUnavailable));
                 if (snapshot->artifact.count != 0 &&
                     !context.BindResultLease({snapshot->publication, snapshot->expiresAt, endpoint.lifetime}))
@@ -278,11 +312,13 @@ namespace Horo::Editor {
 
             Output Start(const EditorDebugCaptureEndpoint &endpoint, const Json &arguments, const Mcp::McpRequestContext &context) {
                 EditorViewportImageRegion region{};
+                EditorDebugCaptureRequest trace{};
                 const auto result = [&] {
-                    if (kind_ == CaptureKind::Telemetry)
-                        return endpoint.start({arguments.at("target").get<std::uint64_t>(), arguments.at("samples").get<std::uint32_t>(),
-                                               arguments.at("intervalMs").get<std::uint32_t>()},
-                                              RetainedAuthority(context));
+                    if (kind_ == CaptureKind::Telemetry) {
+                        trace = {arguments.at("target").get<std::uint64_t>(), arguments.at("samples").get<std::uint32_t>(),
+                                 arguments.at("intervalMs").get<std::uint32_t>()};
+                        return endpoint.start(trace, RetainedAuthority(context));
+                    }
                     region = {arguments.at("x").get<std::uint32_t>(), arguments.at("y").get<std::uint32_t>(),
                               arguments.at("width").get<std::uint32_t>(), arguments.at("height").get<std::uint32_t>()};
                     const auto source = DecodeImageSource(arguments.at("source"));
@@ -292,7 +328,7 @@ namespace Horo::Editor {
                 }();
                 if (result.HasError())
                     return Output::Failure(result.ErrorValue());
-                *owner_ = {result.Value(), context.session, context.authority, region};
+                *owner_ = {result.Value(), context.session, context.authority, region, trace};
                 return Output::Success({{"captureId", std::to_string(result.Value())}});
             }
 

@@ -153,7 +153,7 @@ namespace Horo::XR {
                 return Outcome::Failure(reference.ErrorValue());
             const auto stored = owner_->store_->Resolve(owner_->storeScope_, reference.Value());
             if (stored.HasError())
-                return Outcome::Failure(MakeError(XRErrors::OperationUnavailable));
+                return Outcome::Failure(stored.ErrorValue());
             if (!stored.Value())
                 return Outcome::Success({});
             const auto &entry = *stored.Value();
@@ -249,7 +249,7 @@ namespace Horo::XR {
             return Result<void>::Failure(MakeError(XRErrors::OperationUnavailable));
         const auto stored = store_->FindLive(storeScope_, id);
         if (stored.HasError())
-            return Result<void>::Failure(MakeError(XRErrors::OperationUnavailable));
+            return Result<void>::Failure(stored.ErrorValue());
         const auto current = CheckCurrent();
         if (current.HasError())
             return Result<void>::Failure(current.ErrorValue());
@@ -335,9 +335,10 @@ namespace Horo::XR {
         const auto anchors = anchors_.lock();
         if (!anchors)
             return Outcome::Failure(MakeError(XRErrors::IdentityStale));
-        if (const auto authorized = store_->Admit(storeScope_); authorized.HasError())
-            return Outcome::Failure(MakeError(XRErrors::PermissionDenied));
+        // A host-supplied clock may withdraw storage access while reading the time.
         const auto now = store_->CurrentUnixSeconds();
+        if (const auto authorized = store_->Admit(storeScope_); authorized.HasError())
+            return Outcome::Failure(authorized.ErrorValue());
         if (now == 0 || now < lastUnixSeconds_)
             return Outcome::Failure(MakeError(XRErrors::TimeDomainIncompatible));
         const auto live = anchors->CheckScope(liveScope_);

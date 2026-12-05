@@ -44,6 +44,6 @@ namespace Horo::Editor {
         bool anchorStorageRejected_{};
         bool gazeRejected_{};
         bool passthroughRejected_{};
-        bool rejected_{};
+        EditorXrSetupIssue testRequestIssue_{EditorXrSetupIssue::None};
     };
 }  // namespace Horo::Editor

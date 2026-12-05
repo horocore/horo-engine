@@ -17,6 +17,7 @@ namespace Horo::Assets {
 }
 
 namespace Horo::Editor {
+    class IEditorMicrophoneMonitor;
     class ProjectMutationCoordinator;
     class ImmersiveAuthoringContext;
     class ImmersivePlanningContext;

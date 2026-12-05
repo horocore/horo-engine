@@ -103,6 +103,54 @@ namespace Horo::AI {
             CHECK(replacement.Release(*admitted.Value()));
         }
 
+        TEST_CASE("Cover selections require the exact Scene owner when runtime and entity IDs match",
+                  "[unit][ai][navigation][eqs][cover]") {
+            auto scene = QueryTestSupport::MakeScene();
+            const auto view = scene->View();
+            const auto replacement = QueryTestSupport::MakeScene();
+            const auto foreign = replacement->View();
+            REQUIRE(view.RuntimeId() == foreign.RuntimeId());
+            REQUIRE_FALSE(view.SameIncarnation(foreign));
+            const auto anchor = *view.Find({1});
+            const auto occupant = *view.Find({2});
+            REQUIRE(foreign.Find({1}) == anchor);
+            REQUIRE(foreign.Find({2}) == occupant);
+            const std::array points{CoverPoint(anchor)};
+            TacticalCoverRegistry cover;
+            REQUIRE(cover.Publish(view, 1, points).HasValue());
+            const auto selected = cover.Capture(view, 1).Value().front().handle;
+            const auto original = cover.TryReserve(view, selected, occupant);
+            REQUIRE(original.HasValue());
+            REQUIRE(original.Value());
+
+            const auto stale = [](const auto &result) {
+                return result.HasError() && result.ErrorValue().code.Value() == AIErrors::EnvironmentQueryContextStale.code.Value();
+            };
+            const auto reachable = QueryTestSample{.stage = QueryStageId::Create(1).Value(), .filter = true};
+            const auto occluded = QueryTestSample{.stage = QueryStageId::Create(2).Value(), .filter = false};
+            const auto contention = QueryStageId::Create(3).Value();
+            CHECK(stale(cover.Capture(foreign, 1)));
+            CHECK(stale(cover.Resolve(foreign, selected)));
+            CHECK(stale(cover.Score(foreign, selected, reachable, occluded, contention)));
+            CHECK(stale(cover.TryReserve(foreign, selected, occupant)));
+            CHECK(stale(cover.Publish(foreign, 2, points)));
+
+            Runtime::SceneCommandBuffer unrelatedEdit;
+            REQUIRE(unrelatedEdit.Create({}).IsValid());
+            REQUIRE(scene->Commit(unrelatedEdit).HasValue());
+            const auto current = scene->View();
+            CHECK(stale(cover.Capture(view, 1)));
+            REQUIRE(cover.Publish(current, 2, points).HasValue());
+            CHECK(cover.Resolve(current, selected).HasValue());
+            CHECK(cover.Score(current, selected, reachable, occluded, contention).Value().back().filter == false);
+            CHECK(cover.TryReserve(current, selected, occupant).Value() == original.Value());
+
+            scene.reset();
+            CHECK(stale(cover.Resolve(foreign, selected)));
+            CHECK(stale(cover.TryReserve(foreign, selected, occupant)));
+            CHECK(stale(cover.Publish(foreign, 3, points)));
+        }
+
         TEST_CASE("Cover registry rejects off-lane access before reading or changing the inventory", "[unit][ai][navigation][eqs][cover]") {
             const auto scene = QueryTestSupport::MakeScene();
             const auto view = scene->View();

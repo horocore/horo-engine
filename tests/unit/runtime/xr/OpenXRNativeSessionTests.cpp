@@ -8,6 +8,7 @@
 #include <array>
 #include <functional>
 #include <string>
+#include <thread>
 
 namespace Horo::Tests::OpenXR {
     namespace {
@@ -75,6 +76,8 @@ namespace Horo::Tests::OpenXR {
                 REQUIRE(world == NativeHandle<XrSpace>(11));
                 location->locationFlags = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT |
                                           XR_SPACE_LOCATION_POSITION_TRACKED_BIT | XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT;
+                if (Script::active->fail == "malformed-anchor-location")
+                    location->locationFlags &= ~XR_SPACE_LOCATION_POSITION_VALID_BIT;
                 location->pose = {{0, 0, 0, 1}, {1, 2, 3}};
                 return Script::Record("locate-anchor");
             }
@@ -210,10 +213,21 @@ namespace Horo::Tests::OpenXR {
         fixture.script.resolveExtra = AnchorScript::Resolve;
         const std::array extensions{NativeExtensionRequest{advertised.front()}};
         bool requested = true;
+        std::string_view destroyFailure;
+        bool malformedLocation{};
         SECTION("advertisement alone grants no native access") {
             requested = false;
         }
         SECTION("selected anchor route") {}
+        SECTION("individual retirement retries a failed space release") {
+            destroyFailure = "destroy-anchor-space";
+        }
+        SECTION("individual retirement retries only the remaining anchor release") {
+            destroyFailure = "destroy-anchor";
+        }
+        SECTION("contradictory tracked flags withdraw an earlier pose") {
+            malformedLocation = true;
+        }
         if (requested)
             request.extensions = extensions;
         REQUIRE(fixture.owner.Create(request).HasValue());
@@ -246,7 +260,28 @@ namespace Horo::Tests::OpenXR {
         const auto located = publication->Read(scope, anchor.Value(), observedAt);
         REQUIRE(located.HasValue());
         REQUIRE(located.Value().Observation().pose);
+        const auto interruptedAt = XRRuntimeTime::Create(21).Value();
+        if (malformedLocation) {
+            fixture.script.fail = "malformed-anchor-location";
+            RequireFailureIdentity(fixture.owner.SampleSpatialAnchor(scope, world, anchor.Value(), interruptedAt),
+                                   XRErrors::OperationInvalid);
+            fixture.script.fail = {};
+            const auto withdrawn = AnchorValue(publication->Read(scope, anchor.Value(), interruptedAt));
+            CHECK(withdrawn.Observation().state == XRAnchorLocalization::Lost);
+            CHECK_FALSE(withdrawn.Observation().pose);
+        }
+        if (!destroyFailure.empty()) {
+            fixture.script.fail = destroyFailure;
+            RequireFailureIdentity(fixture.owner.RetireSpatialAnchor(scope, world, anchor.Value()), XRErrors::OperationUnavailable);
+            RequireFailureIdentity(publication->Read(scope, anchor.Value(), interruptedAt), XRErrors::IdentityStale);
+            RequireFailureIdentity(fixture.owner.SampleSpatialAnchor(scope, world, anchor.Value(), interruptedAt), XRErrors::IdentityStale);
+            RequireFailureIdentity(fixture.owner.CreateSpatialAnchor(scope, world, {}, createdAt), XRErrors::CapacityExceeded);
+            fixture.script.fail = {};
+        }
+        const auto spaceCalls = std::ranges::count(fixture.script.calls, "destroy-anchor-space");
         REQUIRE(fixture.owner.RetireSpatialAnchor(scope, world, anchor.Value()).HasValue());
+        CHECK(std::ranges::count(fixture.script.calls, "destroy-anchor-space") ==
+              spaceCalls + (destroyFailure == "destroy-anchor" ? 0 : 1));
         RequireFailureIdentity(publication->Read(scope, anchor.Value(), observedAt), XRErrors::IdentityStale);
         const auto replacement = fixture.owner.CreateSpatialAnchor(scope, world, {}, createdAt);
         REQUIRE(replacement.HasValue());
@@ -866,6 +901,52 @@ namespace Horo::Tests::OpenXR {
         backend->RevokeFeatureProvider(first.Value());
         CHECK(backend->BorrowFeatureProvider(replacement.Value()).HasValue());
         REQUIRE(backend->Close().HasValue());
+    }
+
+    TEST_CASE("OpenXR provider borrows hold the owner across nested validation", "[unit][xr][native]") {
+        Fixture fixture;
+        constexpr std::string_view extension = "XR_TEST_borrow_fence";
+        auto request = fixture.Request();
+        const std::array extensions{NativeExtensionRequest{.name = extension, .promotedToCore = request.preflight.LoaderApiVersion()}};
+        request.extensions = extensions;
+        REQUIRE(fixture.owner.Create(request).HasValue());
+        const auto provider = fixture.owner.RegisterFeatureProvider(request.candidate, {extension, {}, "xrGetSystem"});
+        REQUIRE(provider.HasValue());
+
+        SECTION("a foreign thread cannot reach the host fence or read the native tuple") {
+            unsigned validationCalls{};
+            fixture.fence.onValidate = [&] {
+                ++validationCalls;
+            };
+            bool rejected{};
+            bool unpublished{};
+            std::thread other{[&] {
+                const auto outcome = fixture.owner.Borrow(request.candidate);
+                rejected = outcome.HasError() && outcome.ErrorValue().code.Value() == XRErrors::OperationIncompatible.code.Value();
+                unpublished = !fixture.owner.Session().IsValid();
+            }};
+            other.join();
+            CHECK(rejected);
+            CHECK(unpublished);
+            CHECK(validationCalls == 0);
+        }
+        SECTION("a nested borrow preserves the outer retirement reservation") {
+            bool nested{};
+            fixture.fence.onValidate = [&] {
+                if (nested)
+                    return;
+                nested = true;
+                REQUIRE(fixture.owner.Borrow(request.candidate).HasValue());
+                RequireFailureIdentity(fixture.owner.RetireSession(), XRErrors::OperationUnavailable);
+                RequireFailureIdentity(fixture.owner.Close(), XRErrors::OperationUnavailable);
+            };
+            REQUIRE(fixture.owner.BorrowFeatureProvider(provider.Value()).HasValue());
+            CHECK(nested);
+            CHECK(fixture.script.liveSessions == 1);
+        }
+        fixture.fence.onValidate = {};
+        REQUIRE(fixture.owner.Close().HasValue());
+        CHECK(fixture.owner.BorrowFeatureProvider(provider.Value()).HasError());
     }
 
     TEST_CASE("OpenXR extension evidence distinguishes host rejection and optional provider failure", "[unit][xr][native]") {

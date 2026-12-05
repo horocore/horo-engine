@@ -468,8 +468,14 @@ namespace Horo::Editor {
 
     /** @copydoc SourceDocumentService::Storage::StageBatchUndo */
     Result<SourceDocumentService::Storage::StagedBatchUndo> SourceDocumentService::Storage::StageBatchUndo(
-        const SourceBatchItem &item, const CancellationToken cancellation, const std::size_t reservedBytes) {
+        const SourceBatchItem &item, const CancellationToken cancellation, const std::size_t reservedBytes,
+        const bool allowSavedEdit) {
         auto *record = FindCurrent(item.snapshot);
+        if (!record && allowSavedEdit && item.snapshot.IsCurrentInPlaceSave()) {
+            auto *saved = Find(item.snapshot.Identity().instance);
+            if (saved && saved->root->currentRevision == item.snapshot.root_->currentRevision)
+                record = saved;
+        }
         if (!record)
             return Failure<StagedBatchUndo>(SourceDocumentErrors::Stale);
         const auto step = record->Step(false);
@@ -511,10 +517,11 @@ namespace Horo::Editor {
             staged.reserve(batch.Items().size());
             snapshots.reserve(batch.Items().size());
             std::size_t reservedBytes{};
+            const bool editsOnly = drafts.empty() && reverseRenames.empty() && restores.empty();
             for (const auto &item : batch.Items()) {
                 if (!item.changed)
                     continue;
-                auto next = storage_->StageBatchUndo(item, cancellation, reservedBytes);
+                auto next = storage_->StageBatchUndo(item, cancellation, reservedBytes, editsOnly);
                 if (next.HasError())
                     return Output::Failure(next.ErrorValue());
                 const auto &prepared = staged.emplace_back(std::move(next).Value());

@@ -16,13 +16,14 @@ namespace Horo::Application::Internal {
      */
     [[nodiscard]] bool IsWindowsOpenXRAbiDll(std::string_view name) noexcept;
 
-    /** @brief Verifies the exact direct Windows OpenXR loader imports before any staging or execution.
+    /** @brief Verifies the direct Windows OpenXR loader entry and imports before staging or execution.
      * @param image Digest-verified bytes from the authenticated component archive.
      * @param architecture Exact selected Windows tuple architecture. The implemented image profile is x64 PE32+.
      * @param signedImports Exact immutable signed OS ABI dependency basenames.
      * @return Success or typed invalid image, unsupported ABI, or signed dependency mismatch.
-     * @details The bounded inspection never maps or executes code. Delay imports, bound imports and managed images are
-     * outside this profile. Success describes the direct import table only; native loader/OS ABI authority is separate.
+     * @details The bounded inspection never maps or executes code. It verifies ordinary unbound symbol lookup and
+     * address tables and a direct executable xrGetInstanceProcAddr export. Delay imports, bound imports and managed
+     * images are outside this profile. Native dependency resolution and OS ABI authority are separate.
      */
     [[nodiscard]] Result<void> VerifyWindowsOpenXRLoaderImage(std::span<const std::byte> image, std::string_view architecture,
                                                               std::span<const std::string> signedImports);

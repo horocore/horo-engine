@@ -1,20 +1,69 @@
 #include "Horo/Application/Internal/AudioRecording.h"
 #include "Horo/Assets/AssetRegistry.h"
-
-#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Audio/Internal/Sdl3AudioBackend.h"
+#include "Horo/Audio/Internal/Sdl3CaptureClock.h"
+#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Foundation/Platform.h"
 #include "OwnedTestDirectory.h"
+#include "../../../../src/audio/backend/sdl3/Sdl3CaptureDefaults.h"
 
 #include <algorithm>
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
+#include <limits>
 #include <thread>
 #include <vector>
 
 namespace Horo::Audio::Backend {
     namespace {
+        TEST_CASE("SDL capture defaults require complete evidence from every matching endpoint", "[audio][sdl3][capture]") {
+            const auto owner = AudioRuntimeId::Create(731).Value();
+            const AudioProcessingFormat mono{48'000, MakeAudioSpeakerLayout(AudioSpeakerPreset::Mono)};
+            const Sdl3Detail::CaptureDefaultRoute route{"Same name microphone", mono};
+            const AudioDiscoveredCaptureDevice matching{{owner, 1, 1}, route.name, AudioDeviceClass::Unknown, mono};
+            AudioDiscoveredCaptureDevice peer{{owner, 2, 1}, route.name, AudioDeviceClass::Unknown, std::nullopt};
+            Sdl3Detail::CaptureDefaultMatch match;
+            REQUIRE(match.Observe(route, route.name.c_str(), matching));
+            SECTION("another endpoint has the same name and an unreadable format") {
+                CHECK_FALSE(match.Observe(route, route.name.c_str(), peer));
+            }
+            SECTION("another endpoint has the same name and format") {
+                peer.preferredFormat = mono;
+                CHECK_FALSE(match.Observe(route, route.name.c_str(), peer));
+            }
+            SECTION("another endpoint disappears while its name is being checked") {
+                CHECK_FALSE(match.Observe(route, nullptr, peer));
+            }
+            SECTION("another endpoint has the same name but a distinct format") {
+                peer.preferredFormat = AudioProcessingFormat{44'100, mono.layout};
+                REQUIRE(match.Observe(route, route.name.c_str(), peer));
+                CHECK(match.Device() == matching.id);
+            }
+            SECTION("an unreadable format for another name cannot match the route") {
+                REQUIRE(match.Observe(route, "Another microphone", peer));
+                CHECK(match.Device() == matching.id);
+            }
+        }
+
+        TEST_CASE("SDL speech clock rejects samples that cannot be aligned with the host clock", "[audio][sdl3][capture]") {
+            Sdl3Detail::CaptureClock clock;
+            constexpr std::uint32_t Rate = 48'000;
+            constexpr std::uint32_t Frames = 480;
+            CHECK_FALSE(clock.Timestamp(Frames, Frames, Rate, 1'010'000'000, true));
+            CHECK_FALSE(clock.Timestamp(0, Frames, 0, 1'010'000'000, true));
+            CHECK_FALSE(clock.Timestamp(0, 0, Rate, 1'010'000'000, true));
+            CHECK_FALSE(clock.Timestamp(0, Frames, Rate, 9'999'999, true));
+            CHECK_FALSE(clock.Timestamp(Frames, Frames, Rate, 20'000'000, true));
+            REQUIRE(clock.Timestamp(0, Frames, Rate, 1'010'000'000, true) == 1'000'000'000);
+            CHECK(clock.Timestamp(Frames, Frames, Rate, 1'028'000'000, true) == 1'010'000'000);
+            CHECK(clock.Timestamp(Frames, Frames, Rate, 1'270'000'000, true) == 1'010'000'000);
+            CHECK_FALSE(clock.Timestamp(Frames, Frames, Rate, 1'270'000'001, true));
+            CHECK_FALSE(clock.Timestamp(48'000, Frames, Rate, 1'700'000'000, true));
+            CHECK(clock.Timestamp(48'000, Frames, Rate, 1'700'000'000, false) == 2'000'000'000);
+            CHECK_FALSE(clock.Timestamp(std::numeric_limits<std::uint64_t>::max(), Frames, Rate, 2'000'000'000, true));
+        }
+
         /** @brief Creates an independent capture backend for the SDL dummy driver selected by CTest. */
         std::unique_ptr<Sdl3AudioBackend> MakeBackend() {
             const Sdl3AudioBackendConfig config{.owner = AudioRuntimeId::Create(731).Value(), .clockDomain = 4};
@@ -289,8 +338,15 @@ namespace Horo::Audio::Backend {
             SECTION("speech admission cannot authorize recording") {
                 grant.intent.purpose = Sdl3CapturePurpose::Speech;
                 REQUIRE(backend->StartCapture(descriptor, grant.intent, grant).HasValue());
+                WaitForActivity(*backend);
                 CHECK(backend->FinishRecording(descriptor.generation, grant).HasError());
-                REQUIRE(backend->StopCapture(descriptor.generation).HasValue());
+                auto recording = grant;
+                recording.intent.purpose = Sdl3CapturePurpose::Recording;
+                const auto denied = backend->FinishRecording(descriptor.generation, recording);
+                REQUIRE(denied.HasError());
+                CHECK(denied.ErrorValue().code.Value() == AudioErrors::CapturePermissionDenied.code.Value());
+                CHECK(backend->CaptureActivity().generation == grant.generation);
+                REQUIRE(backend->FinishSpeech(descriptor.generation, grant).HasValue());
             }
             SECTION("normal stop detaches the producer and transfers queued data") {
                 REQUIRE(backend->StartCapture(descriptor, grant.intent, grant).HasValue());
@@ -393,8 +449,15 @@ namespace Horo::Audio::Backend {
             SECTION("recording grant cannot seal speech") {
                 grant.intent.purpose = Sdl3CapturePurpose::Recording;
                 REQUIRE(backend->StartCapture(descriptor, grant.intent, grant).HasValue());
+                WaitForActivity(*backend);
                 CHECK(backend->FinishSpeech(grant.generation, grant).HasError());
-                REQUIRE(backend->StopCapture(grant.generation).HasValue());
+                auto speech = grant;
+                speech.intent.purpose = Sdl3CapturePurpose::Speech;
+                const auto denied = backend->FinishSpeech(grant.generation, speech);
+                REQUIRE(denied.HasError());
+                CHECK(denied.ErrorValue().code.Value() == AudioErrors::CapturePermissionDenied.code.Value());
+                CHECK(backend->CaptureActivity().generation == grant.generation);
+                REQUIRE(backend->FinishRecording(grant.generation, grant).HasValue());
             }
             SECTION("overflow invalidates the unread queue") {
                 REQUIRE(backend->StartCapture(descriptor, grant.intent, grant).HasValue());

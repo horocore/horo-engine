@@ -3,6 +3,7 @@
 #include "helpers/editor_ui/HeadlessEditorGuiFixture.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <cstddef>
 #include <filesystem>
 #include <imgui_internal.h>
 
@@ -55,11 +56,11 @@ namespace {
 
     struct AuditPaneFixture {
         Editor::Tests::EditorGuiContextFixture gui;
-        Log::StructuredLogStore log{16};
+        Log::StructuredLogStore log;
         GlobalDockMcpPane pane;
         std::string clipboard;
 
-        explicit AuditPaneFixture(IWorkspaceMcpControls *controls = nullptr) {
+        explicit AuditPaneFixture(IWorkspaceMcpControls *controls = nullptr, const std::size_t capacity = 16) : log{capacity} {
             auto &io = ImGui::GetIO();
             io.IniFilename = nullptr;
             io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
@@ -171,5 +172,27 @@ namespace {
         fixture.Press("McpExport");
         CHECK(fixture.clipboard.find("other.principal") != std::string::npos);
         CHECK(fixture.clipboard.find("scene.inspect") != std::string::npos);
+    }
+
+    TEST_CASE("A linked MCP operation finds retained events beyond the general history window", "[mcp][editor][gui]") {
+        AuditPaneFixture fixture{nullptr, 320};
+        fixture.log.Append(Audit("operation.started", "running", "scene.inspect", 3));
+        fixture.log.Append(Audit("operation.finished", "succeeded", "scene.inspect", 3));
+        for (std::uint64_t operation = 4; operation < 270; ++operation)
+            fixture.log.Append(Audit("operation.finished", "succeeded", "other.tool", operation));
+        fixture.Draw();
+        fixture.Press("McpExport");
+        CHECK(fixture.clipboard.find("scene.inspect") == std::string::npos);
+
+        fixture.pane.FocusAudit({{7, 3, 2}, 3});
+        fixture.Press("McpExport");
+        CHECK(fixture.clipboard.find("operation.started,scene.inspect,running") != std::string::npos);
+        CHECK(fixture.clipboard.find("operation.finished,scene.inspect,succeeded") != std::string::npos);
+        CHECK(fixture.clipboard.find("other.tool") == std::string::npos);
+
+        fixture.PressSessionAction("###McpClearAudit");
+        fixture.Press("McpExport");
+        CHECK(fixture.clipboard.find("other.tool") != std::string::npos);
+        CHECK(fixture.clipboard.find("scene.inspect") == std::string::npos);
     }
 }  // namespace

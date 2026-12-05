@@ -4,10 +4,13 @@
 #include "AgentLocalSceneTurn.h"
 #include "AgentTurn.h"
 #include "EditorCloudModelProfile.h"
+#include "EditorCommandMcpSession.h"
+#include "EditorInspectionMcpTools.h"
 #include "EditorLocalAgentContext.h"
 #include "EditorLocalAgentHistory.h"
 #include "EditorLocalAgentPatch.h"
 #include "EditorLocalAgentPatchCheckpoint.h"
+#include "ImmersiveAuthoringContext.h"
 #if defined(HORO_EDITOR_MAC_MICROPHONE_PERMISSION) && defined(HORO_HAS_OPENXR_VULKAN_HOST)
 #include "EditorImmersiveListening.h"
 #include "Horo/Editor/EditorSettingsService.h"
@@ -19,6 +22,7 @@
 #include "Horo/Editor/IWorkspacePanel.h"
 #include "Horo/Editor/WorkspaceMcpControls.h"
 #include "Horo/Editor/WorkspacePanelContext.h"
+#include "Horo/Editor/WorkspacePanelRegistry.h"
 #include "Horo/Platform/SecureRandom.h"
 #include "Horo/Runtime/Input.h"
 #include "Horo/Security/CredentialStore.h"
@@ -30,6 +34,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <limits>
 #include <map>
 #include <optional>
 #include <span>
@@ -53,7 +58,13 @@ namespace Horo::Editor {
             const char *status;
         };
 
-        using Reply = std::variant<ProviderDiscovery, AgentTurnResult, ContextReview, CloudProfileReply>;
+        /** @brief Keeps a planner result separate from chat and source proposal routing. */
+        struct EditPlanReply final {
+            std::uint64_t turn;
+            ImmersivePlanReview review;
+        };
+
+        using Reply = std::variant<ProviderDiscovery, AgentTurnResult, ContextReview, CloudProfileReply, EditPlanReply>;
         using BackgroundTurn = AgentBackgroundTurn<Reply>;
         using PatchLoad = Result<std::optional<EditorLocalAgentPatchReview>>;
         using SceneReviewClock = std::chrono::steady_clock;
@@ -70,6 +81,28 @@ namespace Horo::Editor {
             AgentSceneCountSnapshot scene;
             std::uint64_t projectGeneration;
             SceneReviewClock::time_point expires;
+        };
+
+        /** @brief Frozen local payload and authority displayed before admitting a planning turn. */
+        struct EditPlanOffer final {
+            EditorImmersiveEditSource xr;
+            WorkspaceMcpSessionKey session;
+            AgentSceneSelectionSnapshot scene;
+            EditorLocalAgentContext consent;
+            std::string endpoint;
+            ModelRequest request;
+        };
+
+        /** @brief Owner-lane review lifetime retained through the separate viewport approval. */
+        struct EditPlanState final {
+            std::uint64_t turn;
+            EditorImmersiveEditSource xr;
+            ImmersivePlanningContext context;
+            CancellationSource approval;
+            std::shared_ptr<EditorLocalAgentContext> consent; /**< Retains exact project policy until viewport approval retires. */
+            std::optional<ImmersivePlanReview> review;
+            std::optional<EditorScenePlanImpact> impact;
+            bool staged{};
         };
 
         struct PatchPreview final {
@@ -285,15 +318,17 @@ namespace Horo::Editor {
         }
 
         /** @brief Presents and reviews results from the editor-owned background operation. */
-        class LocalAgentPanel final : public IWorkspacePanel {
+        class LocalAgentPanel final : public EditorLocalAgentPanel {
         public:
             LocalAgentPanel(const JobSystem &jobs, DurableFileSystem &files, std::shared_ptr<BackgroundTurn> background,
                             std::shared_ptr<EditorCloudModelProfileStore> cloudProfiles, IExternalProcessRunner *processes,
-                            [[maybe_unused]] EditorImmersiveListening *listening, const EditorModelProviderOptions options)
-                : IWorkspacePanel("workspace.local_agent"),
+                            [[maybe_unused]] EditorImmersiveListening *listening, const EditorModelProviderOptions options,
+                            EditorLocalAgentXrPointingPort pointing, EditorImmersiveEditPlanningPort editPlanning)
+                : EditorLocalAgentPanel("workspace.local_agent"),
                   cloudProfiles_(options.policy == EditorModelProviderPolicy::AllowCloud ? std::move(cloudProfiles) : nullptr),
                   background_(std::move(background)), providerPolicy_(options.policy), providerBudget_(options.limits),
-                  history_(jobs, files), files_(files), processes_(processes) {
+                  history_(jobs, files), files_(files), processes_(processes), pointing_(std::move(pointing)),
+                  editPlanning_(std::move(editPlanning)) {
 #if defined(HORO_EDITOR_MAC_MICROPHONE_PERMISSION) && defined(HORO_HAS_OPENXR_VULKAN_HOST)
                 listening_ = listening;
 #endif
@@ -339,9 +374,7 @@ namespace Horo::Editor {
                 readSelectedPlayReferences_ = context.readSelectedPlayReferences;
                 canReviewSelectedPlayReferences_ = context.canReviewSelectedPlayReferences;
                 agentSceneReferencesCurrent_ = context.agentSceneReferencesCurrent;
-#if defined(HORO_EDITOR_MAC_MICROPHONE_PERMISSION) && defined(HORO_HAS_OPENXR_VULKAN_HOST)
                 reviewAgentSceneReferences_ = context.reviewAgentSceneReferences;
-#endif
                 readAgentSceneContacts_ = context.readAgentSceneContacts;
                 agentSceneContactsCurrent_ = context.agentSceneContactsCurrent;
                 canReviewAgentSceneContacts_ = context.canReviewAgentSceneContacts;
@@ -383,6 +416,7 @@ namespace Horo::Editor {
                 CancelListening();
                 ResetContactReview();
                 ResetPlaySelectionReview();
+                ResetPointingReview();
                 textInput_.Reset();
                 sceneQueryReview_.reset();
                 cloudReview_.reset();
@@ -403,6 +437,7 @@ namespace Horo::Editor {
                     awaitingCheckpoint_ = false;
                 }
                 PollReply();
+                ReconcileEditPlan();
                 PollPatchCheckpoint();
                 PollLiveResponse();
             }
@@ -414,8 +449,7 @@ namespace Horo::Editor {
                 draw->AddLine({low.x + size.x * 0.15F, high.y}, {low.x + size.x * 0.15F, high.y + size.y * 0.12F}, color);
             }
 
-            void DrawPanel(const ImVec2 &, const ImVec2 &size, const EditorWorkspaceViewModel &, EditorWorkspaceViewCommandData &command,
-                           const EditorGuiContext &context) override {
+            void DrawChat(const ImVec2 &size, EditorWorkspaceViewCommandData &command, const EditorGuiContext &context) override {
                 const auto &locale = context.localization;
                 const auto &fonts = context.theme.fonts;
                 ImGui::BeginChild("##LocalAgent", size, false, ImGuiWindowFlags_NoSavedSettings);
@@ -424,26 +458,31 @@ namespace Horo::Editor {
                 DrawProviderOperationUsage(locale);
                 if (cloudMode_) {
                     CancelListening();
-                    ResetContactReview();
-                    ResetPlaySelectionReview();
+                } else {
+                    ReviewOfferedViewport();
+                    DrawProvider(locale, fonts);
+                    DrawOptionalListening(context);
+                }
+                DrawSelectedPlayReferences(context);
+                DrawPlayPointingReview(context);
+                DrawPlayContacts(context);
+                if (cloudMode_) {
                     DrawCloud(locale, fonts);
                     UpdateTextInputFocus();
                     ImGui::EndChild();
                     return;
                 }
-                ReviewOfferedViewport();
-                DrawProvider(locale, fonts);
-                DrawOptionalListening(context);
-                DrawSelectedPlayReferences(context);
-                DrawPlayContacts(context);
                 Ui::WrappedText(ImGui::GetContentRegionAvail().x, LocalizedText(locale, "prompt"), Theme::Text(), fonts);
-                ImGui::BeginDisabled(awaitingCheckpoint_ || ContextLocksComposer() || sceneQueryReview_);
+                ImGui::BeginDisabled(awaitingCheckpoint_ || ContextLocksComposer() || sceneQueryReview_ || editPlanOffer_ || editPlan_);
                 static_cast<void>(DrawTextField("##Prompt", prompt_, 4096, fonts));
                 ImGui::EndDisabled();
                 DrawSendActions(locale, fonts);
                 const auto *cancel = sceneQuery_ ? "scene_query_revoke" : "stop";
                 if (Busy() && Button(locale, cancel, background_->CanCancel())) {
-                    background_->Cancel();
+                    if (editPlan_)
+                        ResetEditPlan();
+                    else
+                        background_->Cancel();
                     WithdrawLiveResponse();
                 }
                 if (status_)
@@ -515,7 +554,8 @@ namespace Horo::Editor {
             }
 
             /** @brief Maps the local capture state to one localized status. */
-            static const char *ListeningStatusKey(const EditorImmersiveListening &listening) noexcept {
+            static const char *ListeningStatusKey(const EditorImmersiveListening &listening,
+                                                  const std::optional<EditorImmersiveListening::Progress> &progress) noexcept {
                 using enum EditorImmersiveListening::State;
                 switch (listening.Status()) {
                     case Idle:
@@ -523,6 +563,14 @@ namespace Horo::Editor {
                     case Listening:
                         return "xr_listening_active";
                     case Finishing:
+                        if (progress) {
+                            using enum ImmersiveSpeechProgress::Phase;
+                            const auto phase = progress->speech.CurrentPhase();
+                            if (phase == SealingInput)
+                                return "xr_listening_sealing_input";
+                            if (phase == ClosingProvider)
+                                return "xr_listening_closing_provider";
+                        }
                         return "xr_listening_finishing";
                     case SpeechOnly:
                         return "xr_listening_speech_only";
@@ -636,8 +684,9 @@ namespace Horo::Editor {
                 const auto &locale = context.localization;
                 const auto &fonts = context.theme.fonts;
                 const auto width = ImGui::GetContentRegionAvail().x;
-                Ui::WrappedText(width, LocalizedText(locale, ListeningStatusKey(*listening_)), Theme::Text(), fonts);
-                DrawListeningUsage(locale);
+                const auto progress = listening_->ReadProgress();
+                Ui::WrappedText(width, LocalizedText(locale, ListeningStatusKey(*listening_, progress)), Theme::Text(), fonts);
+                DrawListeningUsage(locale, progress);
                 if (state == Idle || state == Interrupted) {
                     listeningReferences_.reset();
                     requestedListeningReferences_.reset();
@@ -670,16 +719,17 @@ namespace Horo::Editor {
             }
 
             /** @brief Shows the capture cap and the timings for the current local listening workflow. */
-            void DrawListeningUsage(const ILocalizationService &locale) const {
+            void DrawListeningUsage(const ILocalizationService &locale,
+                                    const std::optional<EditorImmersiveListening::Progress> &progress) const {
                 ImGui::TextWrapped("%s %lld", LocalizedText(locale, "xr_listening_max_audio_seconds").c_str(),
                                    static_cast<long long>(ImmersiveSpeechTranscription::MaximumInputDuration.count()));
-                const auto progress = listening_->ReadProgress();
                 if (!progress)
                     return;
                 DrawListeningDuration(locale, "xr_listening_admitted_audio_ms",
                                       std::chrono::duration_cast<std::chrono::milliseconds>(progress->speech.admittedAudio));
                 DrawListeningDuration(locale, "xr_listening_closing_input_ms", progress->speech.closingInput);
                 DrawListeningDuration(locale, "xr_listening_final_recognition_ms", progress->speech.finalRecognition);
+                DrawListeningDuration(locale, "xr_listening_closing_provider_ms", progress->speech.closingProvider);
                 DrawListeningDuration(locale, "xr_listening_review_preparation_ms", progress->reviewPreparation);
             }
 
@@ -772,7 +822,6 @@ namespace Horo::Editor {
             int listeningInput_{-1};
             std::optional<Audio::AudioCaptureDeviceId> listeningDevice_;
             const char *listeningBudgetFailure_{};
-            std::function<std::optional<AgentSceneReferenceReview>(const AgentSceneReferenceRequest &)> reviewAgentSceneReferences_;
             std::optional<EditorImmersiveListening::ReferenceReview> listeningReferences_;
             std::optional<AgentSceneReferenceSource> requestedListeningReferences_;
             bool reviewingSurfaces_{};
@@ -864,6 +913,89 @@ namespace Horo::Editor {
             std::function<bool(const AgentSceneReferenceReview &)> agentSceneReferencesCurrent_;
             std::optional<AgentSceneReferenceReview> playSelectionReview_;
             bool playSelectionRequested_{};
+
+            /** @brief Cancels the exact local pointing request before the workspace or presentation is released. */
+            void ResetPointingReview() noexcept {
+                if (const auto capture = std::exchange(pointingCapture_, std::nullopt); capture && pointing_.cancel)
+                    pointing_.cancel(*capture);
+                pointingSelection_.reset();
+                pointingReview_.reset();
+                pointingRequested_ = false;
+                pointingReviewRead_ = false;
+            }
+
+            /** @brief Captures owner-issued workspace authority at the explicit non-voice request. */
+            void StartPointingReview() {
+                ResetPointingReview();
+                pointingRequested_ = true;
+                pointingSelection_ = captureSceneSelection_(AgentSceneSelectionPurpose::ImmersivePlay);
+                if (pointingSelection_ && !pointingSelection_->lifetime.IsCancellationRequested())
+                    pointingCapture_ = pointing_.start(pointingSelection_->lifetime);
+            }
+
+            /** @brief Projects one complete controller press through the existing read-only Scene review. */
+            void PreparePointingReview(const std::uint64_t capture, const EditorLocalAgentXrPointingEvidence &evidence) {
+                pointingReviewRead_ = true;
+                if (!pointingSelection_ || evidence.count > evidence.objects.size())
+                    return;
+                const auto selection = *pointingSelection_;
+                auto result = reviewAgentSceneReferences_({
+                    .documentEpoch = selection.documentEpoch,
+                    .documentRevision = selection.documentRevision,
+                    .worldGeneration = evidence.worldGeneration,
+                    .objects = std::span{evidence.objects}.first(evidence.count),
+                    .source = AgentSceneReferenceSource::Pointing,
+                    .structuralRevision = evidence.structuralRevision,
+                    .mounted = evidence.mounted,
+                    .lifetime = selection.lifetime});
+                if (pointingCapture_ == capture && pointing_.read(capture))
+                    pointingReview_ = std::move(result);
+            }
+
+            /** @brief Presents bounded pointing diagnostics independently of speech or model availability. */
+            void DrawPlayPointingReview(const EditorGuiContext &context) {
+                if (!pointing_.available || !pointing_.start || !pointing_.read || !pointing_.cancel || !captureSceneSelection_ ||
+                    !reviewAgentSceneReferences_ || !agentSceneReferencesCurrent_)
+                    return;
+                const auto &locale = context.localization;
+                if (pointing_.available() && Button(locale, "xr_play_pointing_review", true))
+                    StartPointingReview();
+                if (!pointingRequested_)
+                    return;
+                if (Button(locale, "xr_play_pointing_cancel", true)) {
+                    ResetPointingReview();
+                    return;
+                }
+                const auto capture = pointingCapture_;
+                const auto sample = capture && pointingSelection_ && !pointingSelection_->lifetime.IsCancellationRequested()
+                                        ? pointing_.read(*capture)
+                                        : std::nullopt;
+                const auto width = ImGui::GetContentRegionAvail().x;
+                const auto &fonts = context.theme.fonts;
+                if (sample) {
+                    if (!sample->evidence) {
+                        Ui::WrappedText(width, LocalizedText(locale, "xr_play_pointing_waiting"), Theme::Text(), fonts);
+                        return;
+                    }
+                    if (!pointingReviewRead_)
+                        PreparePointingReview(*capture, *sample->evidence);
+                    const auto review = pointingReview_;
+                    if (review && review->count <= review->candidates.size() && agentSceneReferencesCurrent_(*review) &&
+                        pointingCapture_ == capture) {
+                        DrawReferenceCandidates(context, *review, "xr_play_pointing_empty");
+                        return;
+                    }
+                }
+                pointingReview_.reset();
+                Ui::WrappedText(width, LocalizedText(locale, "xr_play_pointing_unavailable"), Theme::Muted(), fonts);
+            }
+
+            std::function<std::optional<AgentSceneReferenceReview>(const AgentSceneReferenceRequest &)> reviewAgentSceneReferences_;
+            std::optional<std::uint64_t> pointingCapture_;
+            std::optional<AgentSceneSelectionSnapshot> pointingSelection_;
+            std::optional<AgentSceneReferenceReview> pointingReview_;
+            bool pointingRequested_{};
+            bool pointingReviewRead_{};
 
             /** @brief Clears the explicitly requested Physics snapshot. */
             void ResetContactReview() noexcept {
@@ -962,6 +1094,7 @@ namespace Horo::Editor {
             }
 
             void RevokeContext() noexcept {
+                ResetEditPlan();
                 textInput_.Reset();
                 inputRouter_ = nullptr;
                 if (contextLifetime_)
@@ -980,6 +1113,7 @@ namespace Horo::Editor {
                 requestSourceReviewUndo_ = {};
                 sourceReviewTransaction_ = {};
                 requestSourceReviewValidation_ = {};
+                sourceReviewActionAudit_.reset();
                 sourceApplyQueued_ = false;
                 patchSource_ = {};
                 patchReview_.reset();
@@ -987,13 +1121,12 @@ namespace Horo::Editor {
                 patchDestination_.clear();
                 patchCheckpoint_.Abandon();
                 captureSceneSelection_ = {};
-#if defined(HORO_EDITOR_MAC_MICROPHONE_PERMISSION) && defined(HORO_HAS_OPENXR_VULKAN_HOST)
                 reviewAgentSceneReferences_ = {};
-#endif
                 readSelectedPlayReferences_ = {};
                 canReviewSelectedPlayReferences_ = {};
                 agentSceneReferencesCurrent_ = {};
                 ResetPlaySelectionReview();
+                ResetPointingReview();
                 readAgentSceneContacts_ = {};
                 agentSceneContactsCurrent_ = {};
                 canReviewAgentSceneContacts_ = {};
@@ -1060,7 +1193,7 @@ namespace Horo::Editor {
                 if (!cloudProfiles_)
                     return;
                 const bool canSwitch = !Busy() && !awaitingCheckpoint_ && !history_.HasRecovery() && !ContextLocksComposer() &&
-                                       !sceneQueryReview_ && !cloudReview_;
+                                       !sceneQueryReview_ && !cloudReview_ && !editPlanOffer_ && !editPlan_;
                 if (!Button(locale, cloudMode_ ? "cloud_use_local" : "cloud_use", canSwitch))
                     return;
                 cloudMode_ = !cloudMode_;
@@ -1263,7 +1396,7 @@ namespace Horo::Editor {
             void DrawProvider(const ILocalizationService &locale, const Theme::Fonts &fonts) {
                 Ui::WrappedText(ImGui::GetContentRegionAvail().x, LocalizedText(locale, "endpoint"), Theme::Text(), fonts);
                 ImGui::BeginDisabled(Busy() || awaitingCheckpoint_ || history_.HasRecovery() || ContextLocksComposer() ||
-                                     sceneQueryReview_);
+                                     sceneQueryReview_ || editPlanOffer_ || editPlan_);
                 if (DrawTextField("##Endpoint", endpoint_, 256, fonts)) {
                     models_.clear();
                     selection_ = -1;
@@ -1291,6 +1424,253 @@ namespace Horo::Editor {
                     destination = models_[static_cast<std::size_t>(selection_)].id;
             }
 
+            /** @brief Admits only an owner-issued, calibrated Edit source with revocable lifetime. */
+            std::optional<EditorImmersiveEditSource> ReadEditSource() const {
+                if (!editPlanning_.readSource || !editPlanning_.planningSession || !captureSceneSelection_)
+                    return std::nullopt;
+                auto source = editPlanning_.readSource();
+                if (!source || !source->world.IsValid() || source->world.session != source->session || !source->capabilities.IsValid() ||
+                    source->lifetime == CancellationToken{} || source->lifetime.IsCancellationRequested())
+                    return std::nullopt;
+                return source;
+            }
+
+            /** @brief Checks both owner-lane sources without retaining a session pointer on the worker. */
+            bool EditPlanningCurrent(const EditorImmersiveEditSource &source, const WorkspaceMcpSessionKey session) const {
+                if (ReadEditSource() != source)
+                    return false;
+                const auto *current = editPlanning_.planningSession();
+                return current && current->SessionKey() == session;
+            }
+
+            /** @brief Revokes only the dedicated plan and any viewport review that borrowed its consent. */
+            void ResetEditPlan() noexcept {
+                if (editPlan_) {
+                    editPlan_->approval.RequestCancellation();
+                    if (!editPlan_->review && !editPlan_->staged)
+                        background_->Cancel();
+                }
+                if (editPlanContext_)
+                    editPlanContext_->Revoke();
+                editPlan_.reset();
+                editPlanOffer_.reset();
+            }
+
+            /** @brief Retires proposals when the viewport closes their review or the original authority is withdrawn. */
+            void ReconcileEditPlan() {
+                const bool offerRetired = editPlanOffer_ && (editPlanOffer_->scene.lifetime.IsCancellationRequested() ||
+                                                             !EditPlanningCurrent(editPlanOffer_->xr, editPlanOffer_->session));
+                const bool planRetired = editPlan_ && (!editPlan_->context.IsCurrent() ||
+                                                       !EditPlanningCurrent(editPlan_->xr, editPlan_->context.Identity().commandSession));
+                if (offerRetired || planRetired) {
+                    ResetEditPlan();
+                    status_ = "context_stale";
+                    return;
+                }
+                if (editPlan_ && editPlan_->staged && editPlan_->review) {
+                    const auto turn = editPlan_->turn;
+                    const bool pending = editPlan_->review->IsScenePreviewPending();
+                    if (editPlan_ && editPlan_->turn == turn && !pending) {
+                        ResetEditPlan();
+                        status_ = nullptr;
+                    }
+                }
+            }
+
+            /** @brief Captures the exact local prompt, tool source and Scene metadata for explicit approval. */
+            void OfferEditPlan(const EditorImmersiveEditSource &source, const WorkspaceMcpSessionKey session) {
+                const auto scene = captureSceneSelection_(AgentSceneSelectionPurpose::ImmersiveEdit);
+                if (!scene || !contextLifetime_ || !EditPlanningCurrent(source, session)) {
+                    status_ = "context_unavailable";
+                    return;
+                }
+                auto consent = EditorLocalAgentContext::PrepareImmersiveEditScope(*scene, contextProject_, contextGeneration_,
+                                                                                  contextLifetime_->Token(), turn_ + 1);
+                if (consent.HasError()) {
+                    status_ = "context_unavailable";
+                    return;
+                }
+                ModelRequest request{.model = model_, .messages = {{.role = ModelRole::User, .text = prompt_}}};
+                editPlanOffer_.emplace(source, session, *scene, std::move(consent).Value(), endpoint_, std::move(request));
+                status_ = nullptr;
+            }
+
+            /** @brief Starts only the exact consented local inference, with the same budget as ordinary chat. */
+            void SendEditPlan() {
+                auto offer = std::move(*editPlanOffer_);
+                editPlanOffer_.reset();
+                if (!CanRunTurn() || !EditPlanningCurrent(offer.xr, offer.session) || !offer.consent.Approve()) {
+                    status_ = "context_stale";
+                    return;
+                }
+                try {
+                    auto pending = CaptureEditPlan(offer);
+                    if (!pending) {
+                        ResetEditPlan();
+                        status_ = "context_unavailable";
+                        return;
+                    }
+                    editPlan_->consent = std::make_shared<EditorLocalAgentContext>(std::move(offer.consent));
+                    auto task =
+                        BackgroundTurn::Operation{[request = std::move(*pending), consent = editPlan_->consent, endpoint = offer.endpoint,
+                                                   serial = editPlan_->turn](const std::stop_token stop) mutable -> Reply {
+                        ModelProviderConfig config{.endpoint = std::move(endpoint)};
+                        config.enabledFeatures.bits |= static_cast<std::uint32_t>(ModelFeature::Tools);
+                        auto model = CreateOllamaModelProvider(std::move(config));
+                        auto context = consent->Dispatch(stop);
+                        const AgentTurnLimits limits{.maximumRounds = 1, .maximumToolCalls = 1};
+                        return EditPlanReply{serial, request.Plan(*model, serial, limits, {}, stop, &context)};
+                    }};
+                    response_.clear();
+                    modelUsage_.reset();
+                    status_ = StartModelOperation(offer.endpoint, std::move(task));
+                    if (status_)
+                        ResetEditPlan();
+                } catch (const std::exception &) {
+                    ResetEditPlan();
+                    status_ = "failed";
+                }
+            }
+
+            /** @brief Binds approved model input to the current native Edit generation and exact MCP catalog. */
+            std::optional<ImmersiveAgentRequest> CaptureEditPlan(EditPlanOffer &offer) {
+                const auto *session = editPlanning_.planningSession();
+                if (!session || session->SessionKey() != offer.session || offer.scene.objectCount > offer.scene.objects.size())
+                    return std::nullopt;
+                if (!editPlanContext_)
+                    editPlanContext_.emplace();
+                const auto serial = ++turn_;
+                std::array<SceneSource::SceneObjectId, AgentSceneSelectionSnapshot::MaximumObjects> selected;
+                for (std::size_t index = 0; index < offer.scene.objectCount; ++index)
+                    selected[index] = {offer.scene.objects[index]};
+                const auto lifetime = CancellationToken::AnyOf(offer.xr.lifetime, offer.scene.lifetime);
+                const ImmersiveContextIdentity identity{.projectOpening = contextGeneration_,
+                                                        .documentOpening = offer.scene.documentEpoch,
+                                                        .documentRevision = offer.scene.documentRevision,
+                                                        .xrSession = offer.xr.session,
+                                                        .referenceSpace = offer.xr.world,
+                                                        .user = offer.session.principal,
+                                                        .conversation = serial,
+                                                        .toolContext = serial,
+                                                        .capabilities = offer.xr.capabilities,
+                                                        .mode = ImmersiveAuthoringMode::Edit,
+                                                        .planningAllowed = true,
+                                                        .commandSession = offer.session};
+                auto context = editPlanContext_->Publish(identity, std::span{selected}.first(offer.scene.objectCount), lifetime);
+                if (!context)
+                    return std::nullopt;
+                editPlan_.emplace(serial, offer.xr, std::move(*context));
+                const std::array tools{std::string{EditorSceneEditsTool}};
+                const auto catalog =
+                    editPlanContext_->CaptureMcpCatalog(editPlan_->context, *session, contextProject_, tools, editPlan_->approval.Token());
+                if (!catalog)
+                    return std::nullopt;
+                return editPlanContext_->CaptureMcpPlan(editPlan_->context, std::move(offer.request), *catalog);
+            }
+
+            /** @brief Renders the reviewed payload with the exact provider and one allowed proposal tool. */
+            void DrawEditPlanOffer(const ILocalizationService &locale, const Theme::Fonts &fonts) {
+                const auto &offer = *editPlanOffer_;
+                const auto width = ImGui::GetContentRegionAvail().x;
+                Ui::WrappedText(width, LocalizedText(locale, "xr_edit_plan_consent"), Theme::Text(), fonts);
+                Ui::WrappedText(width, offer.endpoint, Theme::Text(), fonts);
+                Ui::WrappedText(width, offer.request.model, Theme::Text(), fonts);
+                Ui::WrappedText(width, EditorSceneEditsTool, Theme::Text(), fonts);
+                for (const auto &item : offer.consent.Items())
+                    Ui::WrappedText(width, item.candidate.text, Theme::Text(), fonts);
+                Ui::WrappedText(width, offer.request.messages.front().text, Theme::Text(), fonts);
+                if (Button(locale, "xr_edit_plan_send", CanRunTurn()))
+                    SendEditPlan();
+            }
+
+            /** @brief Localizes one typed operation with the proposed name or exact existing object ID. */
+            std::string EditPlanImpactRow(const ILocalizationService &locale, const EditorScenePlanImpact::Entry &entry) {
+                using enum EditorScenePlanImpact::Kind;
+                switch (entry.kind) {
+                    case Transform:
+                        return std::vformat(LocalizedText(locale, "xr_edit_plan_transform"), std::make_format_args(entry.object));
+                    case Rename:
+                        return std::vformat(LocalizedText(locale, "xr_edit_plan_rename"), std::make_format_args(entry.object, entry.name));
+                    case EnableLight:
+                        return std::vformat(LocalizedText(locale, "xr_edit_plan_enable_light"), std::make_format_args(entry.object));
+                    case DisableLight:
+                        return std::vformat(LocalizedText(locale, "xr_edit_plan_disable_light"), std::make_format_args(entry.object));
+                    case Remove:
+                        return std::vformat(LocalizedText(locale, "xr_edit_plan_remove"), std::make_format_args(entry.object));
+                    case Create:
+                        return std::vformat(LocalizedText(locale, "xr_edit_plan_create"), std::make_format_args(entry.name));
+                }
+                return {};
+            }
+
+            /** @brief Presents only current typed impact before the separate viewport review. */
+            void DrawEditPlanResult(const ILocalizationService &locale, const Theme::Fonts &fonts) {
+                auto &state = *editPlan_;
+                const auto width = ImGui::GetContentRegionAvail().x;
+                const auto *draft = state.review ? state.review->ReadSceneProposal(state.context) : nullptr;
+                if (!draft || !state.impact) {
+                    const char *status = state.staged ? "xr_edit_plan_staged"
+                                         : Busy()     ? "xr_edit_plan_pending"
+                                                      : "xr_edit_plan_unavailable";
+                    Ui::WrappedText(width, LocalizedText(locale, status), Theme::Text(), fonts);
+                    return;
+                }
+                Ui::WrappedText(width, LocalizedText(locale, "xr_edit_plan_impact"), Theme::Text(), fonts);
+                if (state.impact->changesPlacementOrRemovesObjects)
+                    Ui::WrappedText(width, LocalizedText(locale, "xr_edit_plan_spatial_warning"), Theme::ConsoleWarning(), fonts);
+                if (state.impact->changesCamera)
+                    Ui::WrappedText(width, LocalizedText(locale, "xr_edit_plan_camera_warning"), Theme::ConsoleWarning(), fonts);
+                for (const auto &entry : state.impact->entries)
+                    Ui::WrappedText(width, EditPlanImpactRow(locale, entry), Theme::Text(), fonts);
+                if (!draft->draft->text.empty()) {
+                    Ui::WrappedText(width, LocalizedText(locale, "xr_edit_plan_model_summary"), Theme::Muted(), fonts);
+                    Ui::WrappedText(width, draft->draft->text, Theme::Text(), fonts);
+                }
+                if (Button(locale, "xr_edit_plan_stage", true)) {
+                    const auto turn = state.turn;
+                    const auto context = state.context;
+                    auto review = std::move(*state.review);
+                    state.review.reset();
+                    const auto opened = review.StageScenePreview(context);
+                    if (!editPlan_ || editPlan_->turn != turn)
+                        return;
+                    editPlan_->review.emplace(std::move(review));
+                    editPlan_->staged = opened.HasValue();
+                    if (!editPlan_->staged)
+                        status_ = "xr_edit_plan_unavailable";
+                }
+            }
+
+            /** @brief Owns the composer only while one explicitly requested Edit review is active. */
+            bool DrawEditPlanning(const ILocalizationService &locale, const Theme::Fonts &fonts) {
+                if (editPlanOffer_ || editPlan_) {
+                    if (Button(locale, "xr_edit_plan_dismiss", true)) {
+                        ResetEditPlan();
+                        status_ = nullptr;
+                        return true;
+                    }
+                    if (editPlanOffer_)
+                        DrawEditPlanOffer(locale, fonts);
+                    else
+                        DrawEditPlanResult(locale, fonts);
+                    return true;
+                }
+                const auto source = ReadEditSource();
+                if (!source)
+                    return false;
+                const auto *session = editPlanning_.planningSession();
+                if (!session) {
+                    Ui::WrappedText(ImGui::GetContentRegionAvail().x, LocalizedText(locale, "xr_edit_plan_session_required"),
+                                    Theme::Muted(), fonts);
+                    return false;
+                }
+                if (Button(locale, "xr_edit_plan_offer", CanSendPrompt() && turn_ != (std::numeric_limits<std::uint64_t>::max)())) {
+                    OfferEditPlan(*source, session->SessionKey());
+                    return true;
+                }
+                return false;
+            }
+
             void DrawSendActions(const ILocalizationService &locale, const Theme::Fonts &fonts) {
                 if (sceneQueryReview_) {
                     DrawSceneQueryReview(locale, fonts);
@@ -1308,6 +1688,8 @@ namespace Horo::Editor {
                     DrawSavedFilePicker(locale, fonts);
                     return;
                 }
+                if (DrawEditPlanning(locale, fonts))
+                    return;
                 const bool ready = CanSendPrompt();
                 if (Button(locale, "ask", ready)) {
                     Send(prompt_);
@@ -1466,7 +1848,8 @@ namespace Horo::Editor {
 
             /** @brief Adopts an explicit viewport action on the editor lane, without sending a turn. */
             void ReviewOfferedViewport() {
-                if (!takeAgentViewportReview_ || Busy() || contextPreview_ || sceneQueryReview_ || awaitingCheckpoint_)
+                if (!takeAgentViewportReview_ || Busy() || contextPreview_ || sceneQueryReview_ || awaitingCheckpoint_ || editPlanOffer_ ||
+                    editPlan_)
                     return;
                 if (auto offered = takeAgentViewportReview_())
                     PrepareSceneSelectionReview(offered, "context_viewport_unavailable");
@@ -1783,7 +2166,13 @@ namespace Horo::Editor {
                                                                                                             : "source_patch_invalid";
                     return;
                 }
-                patchReview_.emplace(std::move(review).Value());
+                PresentPatchReview(std::move(review).Value());
+            }
+
+            /** @brief Presents a new review with a fresh apply identity, including when reopening the same proposal. */
+            void PresentPatchReview(EditorLocalAgentPatchReview review) {
+                patchReview_.emplace(std::move(review));
+                ++patchApplyRevision_;
             }
 
             /** @brief Rechecks this exact reply with one explicitly named, read-only destination. */
@@ -1830,6 +2219,8 @@ namespace Horo::Editor {
                              const Proposals::ReviewChoice choice) {
                 const auto result = review.decisions.Decide(*review.plan, target, choice);
                 status_ = result.HasError() ? "source_patch_stale" : nullptr;
+                if (result.HasValue())
+                    ++patchApplyRevision_;
             }
 
             /** @brief Draws review decisions for one canonical file or hunk. */
@@ -1845,56 +2236,107 @@ namespace Horo::Editor {
 
             /** @brief Navigates the bounded list while retaining the exact proposal hunk index. */
             void DrawHunkNavigation(EditorLocalAgentPatchReview &review, const std::size_t count, const ILocalizationService &locale) {
-                if (Button(locale, "source_patch_previous_hunk", review.displayedHunk != 0))
+                if (Button(locale, "source_patch_previous_hunk", review.displayedHunk != 0)) {
                     --review.displayedHunk;
-                if (Button(locale, "source_patch_next_hunk", review.displayedHunk + 1 < count))
+                    review.displayedTextPage = 0;
+                }
+                if (Button(locale, "source_patch_next_hunk", review.displayedHunk + 1 < count)) {
                     ++review.displayedHunk;
+                    review.displayedTextPage = 0;
+                }
             }
 
-            /** @brief Displays one hunk's original byte range without editing or retaining its text in the view. */
+            static constexpr std::size_t PatchTextPageBytes = 1024;
+
+            /** @brief Slices borrowed UTF-8 without losing or duplicating a scalar at page boundaries. */
+            static std::string_view PatchTextPage(const std::string_view text, const std::size_t page) noexcept {
+                const auto boundary = [text](std::size_t offset) {
+                    offset = std::min(offset, text.size());
+                    while (offset < text.size() && (static_cast<unsigned char>(text[offset]) & 0xc0U) == 0x80U)
+                        ++offset;
+                    return offset;
+                };
+                const auto begin = boundary(page * PatchTextPageBytes);
+                const auto end = boundary((page + 1) * PatchTextPageBytes);
+                return text.substr(begin, end - begin);
+            }
+
+            /** @brief Keeps the visible diff bounded while making the entire proposed text available. */
+            void DrawPatchText(EditorLocalAgentPatchReview &review, const std::string_view before, const std::string_view after,
+                               const ILocalizationService &locale, const Theme::Fonts &fonts) {
+                const auto bytes = std::max(before.size(), after.size());
+                const auto pages = std::max(std::size_t{1}, (bytes + PatchTextPageBytes - 1) / PatchTextPageBytes);
+                auto &page = review.displayedTextPage;
+                if (pages > 1) {
+                    if (Button(locale, "source_patch_previous_text_page", page > 0))
+                        --page;
+                    if (Button(locale, "source_patch_next_text_page", page + 1 < pages))
+                        ++page;
+                    const auto position = std::format("{} {}/{}", LocalizedText(locale, "source_patch_text_page"), page + 1, pages);
+                    Ui::WrappedText(ImGui::GetContentRegionAvail().x, position, Theme::Muted(), fonts);
+                }
+                const auto draw = [&](const std::string_view text, const char *label) {
+                    const auto slice = PatchTextPage(text, page);
+                    if (slice.empty())
+                        return;
+                    const auto width = ImGui::GetContentRegionAvail().x;
+                    Ui::WrappedText(width, LocalizedText(locale, label), Theme::Muted(), fonts);
+                    Ui::WrappedText(width, slice, Theme::Text(), fonts);
+                };
+                draw(before, "source_patch_before_text");
+                draw(after, "source_patch_after_text");
+            }
+
+            /** @brief Displays one edit or rename hunk without applying its text. */
             void DrawHunkReview(EditorLocalAgentPatchReview &review, const std::size_t file, const bool conflict,
                                 const ILocalizationService &locale, const Theme::Fonts &fonts) {
-                const auto *edit = std::get_if<Proposals::EditFile>(&review.proposal.Files()[file]);
-                if (!edit)
+                const auto &operation = review.proposal.Files()[file];
+                const auto *edit = std::get_if<Proposals::EditFile>(&operation);
+                std::span<const Proposals::TextHunk> hunks;
+                if (edit)
+                    hunks = edit->hunks;
+                else if (const auto *rename = std::get_if<Proposals::RenameFile>(&operation))
+                    hunks = rename->hunks;
+                if (hunks.empty())
                     return;
                 if (Button(locale, "source_patch_hunks", true)) {
                     review.expandedFile = review.expandedFile == file ? std::nullopt : std::optional{file};
                     review.displayedHunk = 0;
+                    review.displayedTextPage = 0;
                 }
                 if (review.expandedFile != file)
                     return;
-                DrawHunkNavigation(review, edit->hunks.size(), locale);
+                DrawHunkNavigation(review, hunks.size(), locale);
                 const auto index = review.displayedHunk;
-                const auto &hunk = edit->hunks[index];
+                const auto &hunk = hunks[index];
                 const auto range =
-                    std::format("{} {}/{} · {} {}–{}", LocalizedText(locale, "source_patch_range"), index + 1, edit->hunks.size(),
+                    std::format("{} {}/{} · {} {}–{}", LocalizedText(locale, "source_patch_range"), index + 1, hunks.size(),
                                 LocalizedText(locale, "source_patch_offset"), hunk.offset, hunk.offset + hunk.before.size());
-                const auto state = review.decisions.State({file, index}).Value();
-                const auto width = ImGui::GetContentRegionAvail().x;
-                Ui::WrappedText(width, range, Theme::Text(), fonts);
-                Ui::WrappedText(width, LocalizedText(locale, PatchDecisionLabel(state)), Theme::Muted(), fonts);
-                DrawUnitDecisions(review, {file, index}, state, conflict, locale);
+                Ui::WrappedText(ImGui::GetContentRegionAvail().x, range, Theme::Text(), fonts);
+                DrawPatchText(review, hunk.before, hunk.after, locale, fonts);
+                if (edit) {
+                    const auto state = review.decisions.State({file, index}).Value();
+                    Ui::WrappedText(ImGui::GetContentRegionAvail().x, LocalizedText(locale, PatchDecisionLabel(state)), Theme::Muted(), fonts);
+                    // A queued keyboard action must stay bound to the hunk that presented it.
+                    ImGui::PushID(static_cast<int>(index));
+                    DrawUnitDecisions(review, {file, index}, state, conflict, locale);
+                    ImGui::PopID();
+                }
             }
 
-            /** @brief Shows a bounded whole-scalar excerpt without opening or creating the destination. */
+            /** @brief Shows proposed source text without opening or creating the destination. */
             void DrawCreatePreview(EditorLocalAgentPatchReview &review, const std::size_t index, const ILocalizationService &locale,
                                    const Theme::Fonts &fonts) {
                 const auto *preview = std::get_if<Proposals::FilePreview>(&review.plan->entries[index]);
                 if (!preview || !preview->after)
                     return;
-                if (Button(locale, "source_patch_create_preview", true))
+                if (Button(locale, "source_patch_create_preview", true)) {
                     review.expandedFile = review.expandedFile == index ? std::nullopt : std::optional{index};
+                    review.displayedTextPage = 0;
+                }
                 if (review.expandedFile != index)
                     return;
-                const auto &text = *preview->after;
-                constexpr std::size_t MaximumPreviewBytes = 4096;
-                auto boundary = std::min(text.size(), MaximumPreviewBytes);
-                while (boundary < text.size() && (static_cast<unsigned char>(text[boundary]) & 0xc0U) == 0x80U)
-                    --boundary;
-                const auto width = ImGui::GetContentRegionAvail().x;
-                Ui::WrappedText(width, std::string_view{text}.substr(0, boundary), Theme::Text(), fonts);
-                if (boundary < text.size())
-                    Ui::WrappedText(width, LocalizedText(locale, "source_patch_create_excerpt"), Theme::Muted(), fonts);
+                DrawPatchText(review, {}, *preview->after, locale, fonts);
             }
 
             /** @brief Runs the selected language provider on immutable proposal bytes off the draw lane. */
@@ -1996,8 +2438,12 @@ namespace Horo::Editor {
                     DecidePatch(review, {}, Proposals::ReviewChoice::Accept);
                 if (Button(locale, "source_patch_reject", state != Rejected))
                     DecidePatch(review, {}, Proposals::ReviewChoice::Reject);
-                if (Button(locale, "source_patch_undo", review.decisions.CanUndo()))
-                    status_ = review.decisions.Undo(*review.plan).HasError() ? "source_patch_stale" : nullptr;
+                if (Button(locale, "source_patch_undo", review.decisions.CanUndo())) {
+                    const auto undone = review.decisions.Undo(*review.plan);
+                    status_ = undone.HasError() ? "source_patch_stale" : nullptr;
+                    if (undone.HasValue() && undone.Value())
+                        ++patchApplyRevision_;
+                }
             }
 
             /** @brief Rebuilds the exact offered-file policy before staging the explicit application. */
@@ -2051,9 +2497,28 @@ namespace Horo::Editor {
                 if (state.auditHistoryError)
                     Ui::WrappedText(ImGui::GetContentRegionAvail().x, LocalizedText(locale, "source_patch_audit_history_error"),
                                     Theme::Text(), fonts);
+                UpdateSourceReviewActionRevision(state);
+                ImGui::PushID(static_cast<int>(sourceReviewActionRevision_ >> 32U));
+                ImGui::PushID(static_cast<int>(sourceReviewActionRevision_ & 0xffffffffU));
                 DrawSourceValidation(state, locale, fonts, command);
-                if (requestSourceReviewUndo_ && contextLifetime_ && state.canUndo && Button(locale, "source_patch_revert", true))
+                const bool revert = requestSourceReviewUndo_ && contextLifetime_ && state.canUndo &&
+                                    Button(locale, "source_patch_revert", true);
+                ImGui::PopID();
+                ImGui::PopID();
+                if (revert)
                     status_ = requestSourceReviewUndo_(contextLifetime_->Token(), command) ? nullptr : "source_patch_revert_failed";
+            }
+
+            /** @brief Gives controls a fresh identity when their displayed transaction or eligibility changes. */
+            void UpdateSourceReviewActionRevision(const Proposals::SourceTransactionStatus &state) {
+                if (state.audit == sourceReviewActionAudit_.lock() && state.validation == sourceReviewActionValidation_ &&
+                    state.canRunTests == sourceReviewActionCanRunTests_ && state.canUndo == sourceReviewActionCanUndo_)
+                    return;
+                sourceReviewActionAudit_ = state.audit;
+                sourceReviewActionValidation_ = state.validation;
+                sourceReviewActionCanRunTests_ = state.canRunTests;
+                sourceReviewActionCanUndo_ = state.canUndo;
+                ++sourceReviewActionRevision_;
             }
 
             /** @brief Shows exact build/test outcome and queues only the clicked validation action. */
@@ -2074,11 +2539,12 @@ namespace Horo::Editor {
                     Ui::WrappedText(ImGui::GetContentRegionAvail().x, LocalizedText(locale, label), Theme::Text(), fonts);
                 if (!contextLifetime_ || !state.audit || !requestSourceReviewValidation_)
                     return;
-                if ((state.validation == Ready || state.validation == BuildFailed) &&
-                    Button(locale, "source_validation_approve_build", true))
-                    requestSourceReviewValidation_(SourceReviewValidationAction::Build, state, contextLifetime_->Token(), command);
-                else if (state.canRunTests && Button(locale, "source_validation_approve_test", true))
-                    requestSourceReviewValidation_(SourceReviewValidationAction::Test, state, contextLifetime_->Token(), command);
+                const bool approveBuild = (state.validation == Ready || state.validation == BuildFailed) &&
+                                          Button(locale, "source_validation_approve_build", true);
+                const bool approveTest = !approveBuild && state.canRunTests && Button(locale, "source_validation_approve_test", true);
+                if (approveBuild || approveTest)
+                    requestSourceReviewValidation_(approveBuild ? SourceReviewValidationAction::Build : SourceReviewValidationAction::Test,
+                                                   state, contextLifetime_->Token(), command);
             }
 
             /** @brief Presents the content-free proposal identifier for the latest successful application. */
@@ -2155,7 +2621,7 @@ namespace Horo::Editor {
                     status_ = "source_patch_checkpoint_missing";
                     return;
                 }
-                patchReview_ = std::move(loaded).Value();
+                PresentPatchReview(std::move(loaded).Value().value());
                 response_.clear();
                 status_ = "source_patch_checkpoint_loaded";
             }
@@ -2168,7 +2634,7 @@ namespace Horo::Editor {
                     status_ = "source_patch_invalid";
                     return;
                 }
-                patchReview_.emplace(std::move(preview.review).Value());
+                PresentPatchReview(std::move(preview.review).Value());
                 status_ = nullptr;
             }
 
@@ -2208,6 +2674,33 @@ namespace Horo::Editor {
             }
 
             /** @brief Renders file summaries in proposal order and stages only the selected current operation. */
+            void DrawPatchCards(EditorLocalAgentPatchReview &review, const ILocalizationService &locale, const Theme::Fonts &fonts,
+                                EditorWorkspaceViewCommandData &command) {
+                constexpr std::size_t FilesPerPage = 8;
+                const auto count = review.files.size();
+                auto &page = review.displayedFilePage;
+                if (count > FilesPerPage) {
+                    if (Button(locale, "source_patch_previous_file_page", page > 0))
+                        --page;
+                    if (Button(locale, "source_patch_next_file_page", (page + 1) * FilesPerPage < count))
+                        ++page;
+                }
+                const auto first = page * FilesPerPage;
+                const auto last = std::min(first + FilesPerPage, count);
+                if (count > FilesPerPage) {
+                    const auto range = std::format("{} {}–{} / {}", LocalizedText(locale, "source_patch_file_page"), first + 1, last, count);
+                    Ui::WrappedText(ImGui::GetContentRegionAvail().x, range, Theme::Muted(), fonts);
+                }
+                for (auto index = first; index < last; ++index) {
+                    if (count > 1)
+                        ImGui::PushID(static_cast<int>(index));
+                    DrawPatchCard(review, index, locale, fonts, command);
+                    if (count > 1)
+                        ImGui::PopID();
+                }
+            }
+
+            /** @brief Draws the current card page and actions for the entire proposal. */
             void DrawPatchReview(const ILocalizationService &locale, const Theme::Fonts &fonts, EditorWorkspaceViewCommandData &command) {
                 if (!patchReview_) {
                     DrawPatchDestination(locale, fonts);
@@ -2216,18 +2709,22 @@ namespace Horo::Editor {
                 }
                 ImGui::BeginDisabled(patchCheckpoint_.Busy() || sourceApplyQueued_);
                 auto &review = *patchReview_;
-                for (std::size_t index = 0; index < review.files.size(); ++index) {
-                    if (review.files.size() > 1)
-                        ImGui::PushID(static_cast<int>(index));
-                    DrawPatchCard(review, index, locale, fonts, command);
-                    if (review.files.size() > 1)
-                        ImGui::PopID();
-                }
+                DrawPatchCards(review, locale, fonts, command);
                 DrawPatchDecisions(review, locale);
                 const bool writingAudit = sourceReviewTransaction_ && sourceReviewTransaction_().writingAudit;
                 const auto kind = EditorPatchApplyKind(review);
-                const auto *action = PatchApplyLabel(kind.value_or(EditorPatchFileKind::Edit), review.decisions.AcceptedFileCount() > 1);
-                if (requestSourceReviewApply_ && Button(locale, action, kind.has_value() && !writingAudit))
+                const auto accepted = review.decisions.AcceptedFileCount();
+                if (!kind && accepted > 0) {
+                    Ui::WrappedText(ImGui::GetContentRegionAvail().x, LocalizedText(locale, "source_patch_stale"), Theme::ConsoleWarning(),
+                                    fonts);
+                }
+                const auto *action = PatchApplyLabel(kind.value_or(EditorPatchFileKind::Edit), accepted > 1);
+                ImGui::PushID(static_cast<int>(patchApplyRevision_ >> 32U));
+                ImGui::PushID(static_cast<int>(patchApplyRevision_ & 0xffffffffU));
+                const bool apply = requestSourceReviewApply_ && Button(locale, action, kind.has_value() && !writingAudit);
+                ImGui::PopID();
+                ImGui::PopID();
+                if (apply)
                     QueueSourceApply(review, command);
                 if (!buildRoot_.empty() && Button(locale, "source_patch_checkpoint_save", CanCheckpointPatchReview()))
                     SavePatchReview(review);
@@ -2417,7 +2914,7 @@ namespace Horo::Editor {
             void Adopt(ProviderDiscovery &discovery) {
                 if (!discovery.outcome.Succeeded()) {
                     models_.clear();
-                    RememberModelRetry(discovery.outcome.error->retryAfter);
+                    RememberModelRetry(BoundedModelRetryAfter(discovery.outcome.error->code, discovery.outcome.error->retryAfter));
                     status_ = FailureKey(discovery.outcome.error->code, cloudMode_);
                     return;
                 }
@@ -2430,9 +2927,28 @@ namespace Horo::Editor {
                 status_ = models_.empty() ? "no_models" : nullptr;
             }
 
+            /** @brief Keeps planning replies out of conversation persistence and source-patch ingestion. */
+            void Adopt(EditPlanReply &result) {
+                if (!editPlan_ || editPlan_->turn != result.turn)
+                    return;
+                if (const auto failure = result.review.ProviderFailure(editPlan_->context)) {
+                    RememberModelRetry(failure->retryAfter);
+                    status_ = FailureKey(failure->code, false);
+                }
+                const auto context = editPlan_->context;
+                EditorScenePlanImpact impact;
+                const bool ready = result.review.ReadSceneImpact(context, impact);
+                if (!editPlan_ || editPlan_->turn != result.turn)
+                    return;
+                if (ready)
+                    editPlan_->impact.emplace(std::move(impact));
+                editPlan_->review.emplace(std::move(result.review));
+            }
+
             void Adopt(AgentTurnResult &result) {
                 if (result.status == AgentTurnStatus::ContextDenied) {
                     status_ = result.contextError == Security::AgentPolicyReason::StaleAuthority ? "context_stale" : "context_unavailable";
+                    history_.FinishRecovery(AgentHistoryMessageState::Incomplete);
                     return;
                 }
                 if (result.status == AgentTurnStatus::Completed && !result.messages.empty()) {
@@ -2511,10 +3027,16 @@ namespace Horo::Editor {
             decltype(PanelContext::requestSourceReviewUndo) requestSourceReviewUndo_;
             decltype(PanelContext::sourceReviewTransaction) sourceReviewTransaction_;
             decltype(PanelContext::requestSourceReviewValidation) requestSourceReviewValidation_;
+            std::weak_ptr<const Proposals::SourceReviewAudit> sourceReviewActionAudit_;
+            Proposals::SourceReviewValidation sourceReviewActionValidation_{};
+            bool sourceReviewActionCanRunTests_{};
+            bool sourceReviewActionCanUndo_{};
+            std::uint64_t sourceReviewActionRevision_{}; /**< Identifies the presented transaction and available actions. */
             decltype(PanelContext::requestMcpAudit) requestMcpAudit_;
             bool sourceApplyQueued_{};
             EditorLocalAgentPatchSource patchSource_;
             std::optional<EditorLocalAgentPatchReview> patchReview_;
+            std::uint64_t patchApplyRevision_{}; /**< Changes with each presented review or accepted decision change. */
             std::vector<PatchDiagnostics> patchDiagnostics_;
             std::string patchDestination_;
             std::shared_ptr<const Platform::IProjectReadFiles> projectFiles_;
@@ -2555,17 +3077,31 @@ namespace Horo::Editor {
             std::vector<SourceDocumentSnapshot> selectedOpenFiles_;
             DurableFileSystem &files_;
             IExternalProcessRunner *processes_{};
+            EditorLocalAgentXrPointingPort pointing_;
+            EditorImmersiveEditPlanningPort editPlanning_;
+            std::optional<ImmersiveAuthoringContext> editPlanContext_;
+            std::optional<EditPlanOffer> editPlanOffer_;
+            std::optional<EditPlanState> editPlan_;
             PatchWorker patchCheckpoint_; /**< Joins before panel teardown while the host's file service is alive. */
         };
     }  // namespace
+
+    /** @copydoc EditorLocalAgentPanelHost::RegisterWith */
+    void EditorLocalAgentPanelHost::RegisterWith(WorkspacePanelRegistry &registry) const {
+        if (panel)
+            registry.RegisterPanel(panel);
+    }
 
     /** @copydoc MakeEditorLocalAgentPanel */
     EditorLocalAgentPanelHost MakeEditorLocalAgentPanel(const JobSystem &jobs, DurableFileSystem &files,
                                                         std::shared_ptr<EditorCloudModelProfileStore> cloudProfiles,
                                                         IExternalProcessRunner *processes, EditorImmersiveListening *listening,
-                                                        const EditorModelProviderOptions options) {
+                                                        const EditorModelProviderOptions options, EditorLocalAgentXrPointingPort pointing,
+                                                        EditorImmersiveEditPlanningPort editPlanning) {
         auto background = std::make_shared<BackgroundTurn>();
-        auto panel = std::make_shared<LocalAgentPanel>(jobs, files, background, std::move(cloudProfiles), processes, listening, options);
+        auto panel =
+            std::make_shared<LocalAgentPanel>(jobs, files, background, std::move(cloudProfiles), processes, listening, options,
+                                              std::move(pointing), std::move(editPlanning));
         return {panel, [background = std::move(background), owner = std::weak_ptr{panel}] {
             if (const auto current = owner.lock()) {
                 current->Poll();

@@ -4,6 +4,7 @@
 #include "Horo/Editor/ProposedChangeSet.h"
 
 #include <memory>
+#include <optional>
 
 namespace Horo {
     class DurableFileSystem;
@@ -22,16 +23,21 @@ namespace Horo::Editor {
     [[nodiscard]] Result<std::shared_ptr<const Proposals::SourceReviewAudit>> ReadSourceReviewHistory(const std::filesystem::path &root,
                                                                                                       const CancellationToken &stop = {});
 
+    /** @brief Identity of a published entry, including a visible write that still needs durability confirmation. */
+    struct SourceReviewHistoryWrite final {
+        std::uint64_t sequence{}; /**< Reused for subsequent writes to this exact application. */
+        std::optional<Error> durabilityError; /**< Present when the replacement is visible but its durability is unconfirmed. */
+    };
+
     /** @brief Appends a new application or updates the exact current history entry under the same lease.
      * @param root Authorized project root. @param audit Content-free application receipt.
-     * @param sequence Zero for a new entry, otherwise the identity returned by the durable append.
+     * @param sequence Zero for a new entry, otherwise the identity returned by the visible append.
      * @param outcome Exact latest observation of the application.
      * @param mutations Shared project authority. @param files Tracked filesystem. @param stop Cooperative cancellation.
-     * @return Durable sequence, or a typed error that preserves corrupt or concurrently changed history.
+     * @return Published sequence and any durability error, or a typed failure before publication.
      */
-    [[nodiscard]] Result<std::uint64_t> WriteSourceReviewHistory(const std::filesystem::path &root,
-                                                                 const Proposals::SourceReviewAudit &audit, std::uint64_t sequence,
-                                                                 Proposals::SourceReviewDisposition outcome,
-                                                                 const ProjectMutationCoordinator &mutations, DurableFileSystem &files,
-                                                                 const CancellationToken &stop = {});
+    [[nodiscard]] Result<SourceReviewHistoryWrite> WriteSourceReviewHistory(
+        const std::filesystem::path &root, const Proposals::SourceReviewAudit &audit, std::uint64_t sequence,
+        Proposals::SourceReviewDisposition outcome, const ProjectMutationCoordinator &mutations, DurableFileSystem &files,
+        const CancellationToken &stop = {});
 }  // namespace Horo::Editor

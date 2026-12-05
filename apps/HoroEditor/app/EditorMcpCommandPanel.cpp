@@ -40,6 +40,7 @@ namespace Horo::Editor {
         struct CommandPack {
             const char *label;
             std::array<std::string_view, 2> grants;
+            EditorMcpWorkspaceSessionUse use{EditorMcpWorkspaceSessionUse::Commands};
         };
 
         constexpr std::array Packs{
@@ -47,7 +48,9 @@ namespace Horo::Editor {
             CommandPack{"open_build", {EditorBuildExecutionGrant, EditorBuildObservationGrant}},
             CommandPack{"open_tests", {EditorTestExecutionGrant, EditorTestObservationGrant}},
             CommandPack{"open_inspection", {EditorSceneInspectionGrant, {}}},
-            CommandPack{"open_scene_proposals", {EditorSceneInspectionGrant, EditorSceneProposalGrant}},
+            CommandPack{"open_scene_proposals",
+                        {EditorSceneInspectionGrant, EditorSceneProposalGrant},
+                        EditorMcpWorkspaceSessionUse::LocalScenePlanning},
             CommandPack{"open_debug_capture", {EditorDebugCaptureGrant, {}}},
         };
         constexpr CommandPack LiveScenePack{"open_live_workspace", {EditorSceneInspectionGrant, EditorSceneProposalGrant}};
@@ -171,7 +174,7 @@ namespace Horo::Editor {
                 for (const auto grant : pack.grants)
                     if (!grant.empty())
                         grants.emplace_back(grant);
-                auto opened = host_.Open(std::move(client), std::move(grants));
+                auto opened = host_.Open(std::move(client), std::move(grants), pack.use);
                 if (opened.HasError()) {
                     message_ = "unavailable";
                     return;

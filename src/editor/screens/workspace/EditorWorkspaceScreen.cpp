@@ -88,8 +88,9 @@ namespace Horo::Editor::WorkspaceScreenDetail {
         : GuiScreen(kTextScope), packages_(std::move(packages)), host_(services.Get<GuiScreenHost>()), services_(services),
           modalHost_(services.Get<EditorModalHost>()), context_(services.GetConst<EditorGuiContext>()),
           contributions_{services.Get<WorkspacePanelRegistry>(), services.Get<EditorStatusItemRegistry>()},
-          input_(services.Get<Input::InputRouter>()),
-          xr_{services.TryGet<IEditorPlayXrHost>(), services.TryGetConst<EditorXrInputPlayerSelection>()},
+          input_(services.Get<Input::InputRouter>()), xr_{.host = services.TryGet<IEditorPlayXrHost>(),
+                                                          .playerSelection = services.TryGetConst<EditorXrInputPlayerSelection>(),
+                                                          .previewSelected = services.TryGetConst<EditorXrPreviewSelected>() != nullptr},
           view_(context_, contributions_.panels, services.Get<std::uintptr_t>(), input_.router, input_.context,
                 services.TryGet<Extensions::EditorActivityHost>(), services.TryGet<IEditorGuiRenderer>()),
           viewportSceneState_(services.Get<EditorViewportSceneState>()), runtimeScene_(services.Get<Runtime::RuntimeSceneService>()),
@@ -267,6 +268,8 @@ namespace Horo::Editor::WorkspaceScreenDetail {
                 preview.HasError()) {
                 viewportSceneState_.SetCameraPreviewError(std::move(preview).ErrorValue());
             }
+            if (xr_.attached && xr_.previewSelected)
+                controller_->ReconcileEditorXrPreview();
             controller_->UpdateEnvironmentQueryPreview();
             controller_->UpdateFps(ImGui::GetIO().Framerate);
             ReconcileEditorDiagnostics();

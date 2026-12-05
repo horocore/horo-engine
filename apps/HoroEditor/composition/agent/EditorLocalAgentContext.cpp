@@ -345,9 +345,30 @@ namespace Horo::Editor {
                                                                                    const std::uint64_t workspaceGeneration,
                                                                                    CancellationToken lifetime,
                                                                                    const std::uint64_t requestId) {
+        return PrepareSceneScope(selection, std::move(projectIdentity), workspaceGeneration, std::move(lifetime), requestId, false);
+    }
+
+    /** @copydoc EditorLocalAgentContext::PrepareImmersiveEditScope */
+    Result<EditorLocalAgentContext> EditorLocalAgentContext::PrepareImmersiveEditScope(const AgentSceneSelectionSnapshot &selection,
+                                                                                       std::string projectIdentity,
+                                                                                       const std::uint64_t workspaceGeneration,
+                                                                                       CancellationToken lifetime,
+                                                                                       const std::uint64_t requestId) {
+        if (selection.truncated || selection.viewport || selection.transformCount || selection.lifetime == CancellationToken{})
+            return Result<EditorLocalAgentContext>::Failure(MakeError(Application::CodeQueryErrors::Invalid));
+        return PrepareSceneScope(selection, std::move(projectIdentity), workspaceGeneration, std::move(lifetime), requestId, true);
+    }
+
+    /** @copydoc EditorLocalAgentContext::PrepareSceneScope */
+    Result<EditorLocalAgentContext> EditorLocalAgentContext::PrepareSceneScope(const AgentSceneSelectionSnapshot &selection,
+                                                                               std::string projectIdentity,
+                                                                               const std::uint64_t workspaceGeneration,
+                                                                               CancellationToken lifetime, const std::uint64_t requestId,
+                                                                               const bool immersiveEdit) {
         using Output = Result<EditorLocalAgentContext>;
         using namespace Agent;
-        if (!selection.documentEpoch || (!selection.viewport && (!selection.selectionRevision || !selection.objectCount)) ||
+        if (!selection.documentEpoch ||
+            (!immersiveEdit && !selection.viewport && (!selection.selectionRevision || !selection.objectCount)) ||
             selection.objectCount > selection.objects.size())
             return Output::Failure(MakeError(Application::CodeQueryErrors::Invalid));
         const auto objects = std::span{selection.objects}.first(selection.objectCount);
@@ -355,6 +376,9 @@ namespace Horo::Editor {
             return Output::Failure(MakeError(Application::CodeQueryErrors::Invalid));
         auto revision = std::format("scene:{}:{}:{}", selection.documentEpoch, selection.documentRevision, selection.selectionRevision);
         std::string text;
+        if (immersiveEdit)
+            text =
+                std::format("Edit Scene identity: {{\"epoch\":{},\"revision\":{}}}\n", selection.documentEpoch, selection.documentRevision);
         if (selection.viewport) {
             if (!ValidViewport(*selection.viewport))
                 return Output::Failure(MakeError(Application::CodeQueryErrors::Invalid));

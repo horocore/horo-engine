@@ -15,7 +15,7 @@ namespace Horo::Application::Internal {
         using namespace XR;
         if (const auto lane = Lane(); lane.HasError())
             return lane;
-        if (!scene_ || !scene_->published || scene_->retiring || frames_.Snapshot().phase != XRFramePhase::Idle)
+        if (!scene_ || OwnsEditorPreview() || !scene_->published || scene_->retiring || frames_.Snapshot().phase != XRFramePhase::Idle)
             return Result<void>::Failure(MakeError(XRErrors::OperationUnavailable));
         if (composition_.lighting || !Editor::EditorVulkanXrViewportAccess::SupportsEnvironmentLighting(composition_.viewport))
             return Result<void>::Failure(MakeError(XRErrors::OperationUnsupported));

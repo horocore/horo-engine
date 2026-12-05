@@ -1,4 +1,5 @@
 #include "Horo/Foundation/Platform.h"
+#include "Horo/XR/XRErrors.h"
 #include "SimulatorProjectWorkflow.h"
 
 #include <iostream>
@@ -38,6 +39,22 @@ namespace {
         return published;
     }
 
+    /** @brief Runs live controls or advances a replay through its terminal or neutral EOF cutoff. */
+    Result<void> Drive(SimulatorProjectWorkflow &workflow, const bool replay) {
+        constexpr std::size_t LiveOpportunities = 32;
+        constexpr auto ReplayOpportunities = XR::XRSimulatorHardLimits::MaximumSteps + 1;  // EOF needs one neutral cutoff.
+        const auto limit = replay ? ReplayOpportunities : LiveOpportunities;
+        for (std::size_t frame = 0; frame < limit; ++frame) {
+            if (auto advanced = workflow.Frame(); advanced.HasError())
+                return advanced;
+            if (replay && workflow.Model().Snapshot().state.playback != XR::XRSimulatorPlayback::Replaying)
+                return Result<void>::Success();
+        }
+        if (replay)
+            return Result<void>::Failure(MakeError(XR::XRErrors::OperationUnavailable, "Simulator replay did not reach its end."));
+        return Result<void>::Success();
+    }
+
     Result<void> Run(const std::filesystem::path &root, const std::string_view scenario) {
         auto created = SimulatorProjectWorkflow::Create({.projectRoot = std::filesystem::absolute(root).lexically_normal()});
         if (created.HasError())
@@ -49,9 +66,8 @@ namespace {
         auto view = model.Snapshot();
         if (auto armed = model.Apply({view.state.session.session, Editor::XRSimulatorCommandKind::ArmCapture, {}}); armed.HasError())
             return armed;
-        for (std::size_t frame = 0; frame < 32; ++frame)
-            if (auto advanced = workflow->Frame(); advanced.HasError())
-                return advanced;
+        if (auto advanced = Drive(*workflow, !scenario.empty()); advanced.HasError())
+            return advanced;
         view = model.Snapshot();
         if (auto stopped = model.Apply({view.state.session.session, Editor::XRSimulatorCommandKind::StopCapture, {}}); stopped.HasError())
             return stopped;

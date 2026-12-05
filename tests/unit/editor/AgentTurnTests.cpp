@@ -282,6 +282,88 @@ namespace Horo::Agent {
         CHECK(deltas == 0);
     }
 
+    TEST_CASE("Editor Agent reports cancellation from the final context check", "[agent][turn]") {
+        using enum AgentTurnStatus;
+        std::stop_source stop;
+        bool readyToSettle{};
+        AgentTurnRuntime runtime{[&] {
+            if (readyToSettle)
+                stop.request_stop();
+            return true;
+        }};
+        Model model;
+        SECTION("a provider failure cannot replace cancellation") {
+            model.action = [&](std::size_t, const ModelEventSink &, std::stop_token) {
+                readyToSettle = true;
+                return ModelOutcome{ModelError{ModelErrorCode::RateLimited, "Try again later", {}, 1s}};
+            };
+            const auto result = runtime.Run(model, nullptr, 1, Request(), {}, stop.get_token());
+            CHECK(result.status == Cancelled);
+            CHECK(result.messages.empty());
+            CHECK_FALSE(result.providerError);
+            CHECK_FALSE(result.retryAfter);
+        }
+        SECTION("a plan inspection denial cannot replace cancellation") {
+            model.action = [](std::size_t, const ModelEventSink &sink, std::stop_token) {
+                return Emit(sink, {Intent("inspect"), {.kind = ModelEventKind::Completed}});
+            };
+            const auto result = runtime.Plan(model, 1, Request(true), {}, [&](const ModelToolIntent &) {
+                readyToSettle = true;
+                return AgentPlanToolInspection{ToolDenied};
+            }, stop.get_token());
+            CHECK(result.status == Cancelled);
+            CHECK_FALSE(result.draft);
+            CHECK(result.tools.empty());
+        }
+    }
+
+    TEST_CASE("Editor Agent synchronously fences provider settlement from withdrawn authority", "[agent][turn][plan]") {
+        using enum AgentTurnStatus;
+        const auto owner = std::this_thread::get_id();
+        bool current{true};
+        // Keep the timer's observation stale to exercise the owner-lane boundary independently of its polling interval.
+        const AgentTurnFreshness authority = [&] { return std::this_thread::get_id() != owner || current; };
+        AgentTurnRuntime runtime;
+        Model model;
+        unsigned inspections{};
+        const AgentPlanToolValidator inspect = [&](const ModelToolIntent &) {
+            ++inspections;
+            current = false;
+            return AgentPlanToolInspection{Completed, AgentPlannedTool{AgentPlannedEffect::Read}};
+        };
+        SECTION("a withdrawn provider cannot publish a throttle hint") {
+            model.action = [&](std::size_t, const ModelEventSink &, std::stop_token) {
+                current = false;
+                return ModelOutcome{ModelError{ModelErrorCode::RateLimited, "Try again later", {}, 1s}};
+            };
+            const auto result = runtime.Plan(model, 1, Request(), {}, inspect, {}, nullptr, authority);
+            CHECK(result.status == ContextDenied);
+            CHECK_FALSE(result.providerError);
+            CHECK_FALSE(result.retryAfter);
+            CHECK(inspections == 0);
+        }
+        SECTION("the first stream event after withdrawal is declined") {
+            model.action = [&](std::size_t, const ModelEventSink &sink, std::stop_token) {
+                current = false;
+                CHECK_FALSE(sink({.kind = ModelEventKind::TextDelta, .text = "Retired response"}));
+                return ModelOutcome{};
+            };
+            const auto result = runtime.RunScopedText(model, 1, Request(), {}, {}, authority);
+            CHECK(result.status == ContextDenied);
+            CHECK(result.messages.empty());
+        }
+        SECTION("withdrawal during inspection stops the next sibling and withholds the draft") {
+            model.action = [](std::size_t, const ModelEventSink &sink, std::stop_token) {
+                return Emit(sink, {Intent("first"), Intent("second"), {.kind = ModelEventKind::Completed}});
+            };
+            const auto result = runtime.Plan(model, 1, Request(true), {}, inspect, {}, nullptr, authority);
+            CHECK(result.status == ContextDenied);
+            CHECK_FALSE(result.draft);
+            CHECK(result.tools.empty());
+            CHECK(inspections == 1);
+        }
+    }
+
     TEST_CASE("Editor Agent discards malformed sibling intents before making any tool visible", "[agent][turn]") {
         Tools tools;
         Model model;
@@ -461,6 +543,170 @@ namespace Horo::Agent {
             CHECK(activity.back().ordinal == 1);
             CHECK(activity.back().outcome == expected);
         }
+    }
+
+    TEST_CASE("Editor Agent reserves conversation space before executing a tool round", "[agent][turn]") {
+        Model model;
+        model.action = [](std::size_t round, const ModelEventSink &sink, std::stop_token) {
+            if (round == 1)
+                return Emit(sink, {Intent("first"), {.kind = ModelEventKind::Usage, .usage = {1, 1}}, {.kind = ModelEventKind::Completed}});
+            return Emit(sink, {{.kind = ModelEventKind::TextDelta, .text = "Done"}, {.kind = ModelEventKind::Completed}});
+        };
+        DispatchProbe bridge;
+        auto request = Request(true);
+        AgentTurnRuntime runtime;
+        SECTION("one slot remains for the result message at the exact boundary") {
+            request.messages.resize(ModelRequest::MaximumMessages - 3, request.messages.front());
+            const auto result = runtime.Run(model, &bridge, 58, std::move(request), {});
+            CHECK(result.status == AgentTurnStatus::Completed);
+            CHECK(result.messages.size() == ModelRequest::MaximumMessages);
+            CHECK(bridge.calls == 1);
+            CHECK(model.requests.size() == 2);
+        }
+        SECTION("the tool round would fill the next request and leave no room for the final answer") {
+            request.messages.resize(ModelRequest::MaximumMessages - 2, request.messages.front());
+            const auto result = runtime.Run(model, &bridge, 58, std::move(request), {});
+            CHECK(result.status == AgentTurnStatus::BudgetExceeded);
+            CHECK(result.messages.empty());
+            CHECK(bridge.calls == 0);
+            CHECK(model.requests.size() == 1);
+        }
+        SECTION("the assistant cannot append a text-only answer to a full conversation") {
+            request = Request();
+            request.messages.resize(ModelRequest::MaximumMessages, request.messages.front());
+            model.action = [](std::size_t, const ModelEventSink &sink, std::stop_token) {
+                return Emit(sink, {{.kind = ModelEventKind::TextDelta, .text = "Done"}, {.kind = ModelEventKind::Completed}});
+            };
+            const auto result = runtime.Run(model, nullptr, 58, std::move(request), {});
+            CHECK(result.status == AgentTurnStatus::BudgetExceeded);
+            CHECK(result.messages.empty());
+            CHECK(model.requests.empty());
+        }
+    }
+
+    TEST_CASE("Editor Agent reserves result correlation and completion before dispatching siblings", "[agent][turn]") {
+        using enum AgentTurnStatus;
+        const auto request = Request(true);
+        const auto first = Intent("first");
+        const auto second = Intent("second");
+        const auto &tool = request.tools.front();
+        const auto retainedIntentBytes = [](const ModelToolIntent &intent) {
+            return 2 * intent.callId.size() + intent.name.size() + intent.argumentsJson.size();
+        };
+        AgentTurnLimits limits{.maximumEvents = 4,
+                               .maximumHistoryBytes = request.messages.front().text.size() + tool.name.size() + tool.description.size() +
+                                                      tool.parametersJson.size() + retainedIntentBytes(first.tool) +
+                                                      retainedIntentBytes(second.tool)};
+        auto expected = Completed;
+        SECTION("exact reservation admits both tools and one terminal event") {}
+        SECTION("one missing byte for a result identifier prevents all dispatch") {
+            --limits.maximumHistoryBytes;
+            expected = BudgetExceeded;
+        }
+        SECTION("no room for the follow-up terminal event prevents all dispatch") {
+            --limits.maximumEvents;
+            expected = BudgetExceeded;
+        }
+
+        Model model;
+        model.action = [&](const std::size_t round, const ModelEventSink &sink, std::stop_token) {
+            if (round == 1)
+                return Emit(sink, {first, second, {.kind = ModelEventKind::Completed}});
+            return Emit(sink, {{.kind = ModelEventKind::Completed}});
+        };
+        DispatchProbe bridge;
+        AgentTurnRuntime runtime;
+        std::vector<AgentToolActivity> activity;
+        const auto result = runtime.Run(model, &bridge, 58, request, limits, {}, nullptr, {}, [&](const AgentToolActivity event) {
+            activity.push_back(event);
+        });
+
+        REQUIRE(result.status == expected);
+        if (expected == Completed) {
+            CHECK(bridge.calls == 2);
+            CHECK(activity.size() == 4);
+            REQUIRE(model.requests.size() == 2);
+            CHECK(model.requests.back().messages[2].toolCallId == first.tool.callId);
+            CHECK(model.requests.back().messages[3].toolCallId == second.tool.callId);
+        } else {
+            CHECK(bridge.calls == 0);
+            CHECK(activity.empty());
+            CHECK(result.messages.empty());
+            CHECK(model.requests.size() == 1);
+        }
+    }
+
+    TEST_CASE("Editor Agent withdraws completed tool evidence when the context expires during dispatch", "[agent][turn]") {
+        struct Bridge final : IAgentTurnTools {
+            bool &current;
+            mutable unsigned calls{};
+
+            explicit Bridge(bool &authority) : current(authority) {}
+
+            bool ValidArguments(std::string_view) const override {
+                return true;
+            }
+
+            AgentTurnStatus Run(std::uint64_t, std::size_t, const ModelToolIntent &, std::chrono::steady_clock::time_point,
+                                std::stop_token, std::string &result) const override {
+                ++calls;
+                result = "{}";
+                current = false;
+                return AgentTurnStatus::Completed;
+            }
+        };
+        bool current = true;
+        Bridge bridge{current};
+        Model model;
+        model.action = [](std::size_t, const ModelEventSink &sink, std::stop_token) {
+            return Emit(sink, {Intent("first"), Intent("second"), {.kind = ModelEventKind::Completed}});
+        };
+        AgentTurnRuntime runtime{[&] { return current; }};
+        std::vector<AgentToolActivity> events;
+        const auto result = runtime.Run(model, &bridge, 59, Request(true), {}, {}, nullptr, {}, [&](AgentToolActivity activity) {
+            events.push_back(activity);
+        });
+        CHECK(result.status == AgentTurnStatus::ContextDenied);
+        CHECK(result.messages.empty());
+        CHECK(bridge.calls == 1);
+        REQUIRE(events.size() == 2);
+        CHECK_FALSE(events.front().outcome);
+        CHECK(events.back().outcome == AgentTurnStatus::ContextDenied);
+    }
+
+    TEST_CASE("Editor MCP operation observation cannot run a queued tool after authority is withdrawn", "[agent][turn]") {
+        Tools tools;
+        std::stop_source stop;
+        unsigned pumps{};
+        std::uint64_t observed{};
+        auto expected = AgentTurnStatus::Cancelled;
+        bool disconnect{};
+        SECTION("the observer cancels the queued request") {}
+        SECTION("the observer retires the MCP session") {
+            disconnect = true;
+            expected = AgentTurnStatus::ToolDenied;
+        }
+        const auto pump = [&] {
+            ++pumps;
+            const auto pumped = tools.owner->Pump(Mcp::McpOwnerContext::Editor);
+            return pumped.HasError() ? Result<void>::Failure(pumped.ErrorValue()) : Result<void>::Success();
+        };
+        const auto observe = [&](const std::uint64_t operation) {
+            observed = operation;
+            if (disconnect)
+                tools.adapter->Disconnect();
+            else
+                stop.request_stop();
+        };
+        const AgentTurnMcp bridge{tools.adapter, {}, pump, observe};
+        std::string result;
+        const ModelToolIntent intent{"inspect", "scene.inspect", "{}"};
+        CHECK(bridge.Run(60, 1, intent, std::chrono::steady_clock::now() + 2s, stop.get_token(), result) == expected);
+        CHECK(observed != 0);
+        CHECK(pumps == 0);
+        CHECK(result.empty());
+        REQUIRE(tools.owner->Pump(Mcp::McpOwnerContext::Editor).HasValue());
+        CHECK(tools.scene->calls == 0);
     }
 
     TEST_CASE("Editor Agent deadline cancels the exact still queued authoring tool", "[agent][turn]") {

@@ -4,6 +4,7 @@
 #include "Horo/Security/SecureMemory.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <condition_variable>
 #include <limits>
@@ -19,7 +20,7 @@ namespace Horo::Editor {
         constexpr std::uint64_t NanosecondsPerSecond = 1'000'000'000;
         constexpr auto MaximumInputSeconds = static_cast<std::uint64_t>(ImmersiveSpeechTranscription::MaximumInputDuration.count());
         constexpr std::uint32_t MaximumHypotheses = 64;
-        constexpr auto ContextCheckInterval = std::chrono::milliseconds{10};
+        constexpr auto AuthorityCheckInterval = std::chrono::milliseconds{10};
 
         /** @brief Accepts a bounded ASCII language tag with nonempty hyphen-separated subtags. */
         bool ValidLocale(const std::string_view locale) noexcept {
@@ -65,35 +66,107 @@ namespace Horo::Editor {
             return std::isfinite(confidence) && confidence >= 0.0F && confidence <= 1.0F;
         }
 
-        /** @brief Validates text without copying any provider-owned bytes. */
+        struct UnicodeRange final {
+            char32_t first;
+            char32_t last;
+        };
+
+        // Unicode 17.0 PropList.txt (White_Space and Bidi_Control) and DerivedCoreProperties.txt (Default_Ignorable_Code_Point).
+        constexpr auto TranscriptWhitespace = std::to_array<UnicodeRange>({
+            {0x0009, 0x000D},
+            {0x0020, 0x0020},
+            {0x0085, 0x0085},
+            {0x00A0, 0x00A0},
+            {0x1680, 0x1680},
+            {0x2000, 0x200A},
+            {0x2028, 0x2029},
+            {0x202F, 0x202F},
+            {0x205F, 0x205F},
+            {0x3000, 0x3000},
+        });
+        constexpr auto TranscriptBidiControls = std::to_array<UnicodeRange>({
+            {0x061C, 0x061C},
+            {0x200E, 0x200F},
+            {0x202A, 0x202E},
+            {0x2066, 0x2069},
+        });
+        constexpr auto TranscriptDefaultIgnorables = std::to_array<UnicodeRange>({
+            {0x00AD, 0x00AD},
+            {0x034F, 0x034F},
+            {0x061C, 0x061C},
+            {0x115F, 0x1160},
+            {0x17B4, 0x17B5},
+            {0x180B, 0x180F},
+            {0x200B, 0x200F},
+            {0x202A, 0x202E},
+            {0x2060, 0x206F},
+            {0x3164, 0x3164},
+            {0xFE00, 0xFE0F},
+            {0xFEFF, 0xFEFF},
+            {0xFFA0, 0xFFA0},
+            {0xFFF0, 0xFFF8},
+            {0x1BCA0, 0x1BCA3},
+            {0x1D173, 0x1D17A},
+            {0xE0000, 0xE0FFF},
+        });
+
+        /** @brief Tests one scalar against a Unicode property table. */
+        bool InRanges(const char32_t scalar, const std::span<const UnicodeRange> ranges) noexcept {
+            return std::ranges::any_of(ranges, [scalar](const UnicodeRange range) {
+                return range.first <= scalar && scalar <= range.last;
+            });
+        }
+
+        /** @brief Consumes one scalar from a nonempty, already validated UTF-8 sequence. */
+        char32_t ReadValidatedScalar(std::string_view &text) noexcept {
+            const auto lead = static_cast<unsigned char>(text.front());
+            text.remove_prefix(1);
+            if (lead < 0x80)
+                return lead;
+            const auto trailing = lead < 0xE0 ? 1U : lead < 0xF0 ? 2U : 3U;
+            char32_t scalar = lead & (0x7FU >> (trailing + 1U));
+            for (unsigned index = 0; index < trailing; ++index)
+                scalar = (scalar << 6U) | (static_cast<unsigned char>(text[index]) & 0x3FU);
+            text.remove_prefix(trailing);
+            return scalar;
+        }
+
+        /** @brief Rejects explicit controls while retaining normal script and emoji joiners in admissible text. */
+        bool InvalidTranscriptControl(const char32_t scalar) noexcept {
+            const bool c0 = scalar < 0x20 && scalar != U'\t' && scalar != U'\n';
+            const bool delOrC1 = scalar >= 0x7F && scalar <= 0x9F;
+            return c0 || delOrC1 || InRanges(scalar, TranscriptBidiControls);
+        }
+
+        /** @brief Requires bounded, nonblank UTF-8 and preserves the exact admissible bytes for preview and dispatch. */
         bool ValidText(const std::string_view text) noexcept {
-            return !text.empty() && text.size() <= ImmersiveSpeechEvidence::MaximumTextBytes && text.find('\0') == std::string_view::npos &&
-                   IsValidUtf8ScalarSequence(text);
+            if (text.size() > ImmersiveSpeechEvidence::MaximumTextBytes || !IsValidUtf8ScalarSequence(text))
+                return false;
+            bool hasContent = false;
+            auto remaining = text;
+            while (!remaining.empty()) {
+                const auto scalar = ReadValidatedScalar(remaining);
+                if (InvalidTranscriptControl(scalar))
+                    return false;
+                hasContent = hasContent || (!InRanges(scalar, TranscriptWhitespace) && !InRanges(scalar, TranscriptDefaultIgnorables));
+            }
+            return hasContent;
         }
     }  // namespace
 
     /** @brief Stops a synchronous provider call on elapsed time, host cancellation, or stale authoring context. */
     struct ImmersiveSpeechTranscription::ProviderWindow final {
-        struct RelayStop final {
-            std::stop_source target;
-
-            void operator()() noexcept {
-                target.request_stop();
-            }
-        };
-
         std::stop_source providerStop;
         std::mutex mutex;
         std::condition_variable_any wake;
-        std::stop_callback<RelayStop> relay;
         std::jthread timer;
 
         ProviderWindow(const Clock::time_point deadline, const std::stop_token parent, const ImmersivePlanningContext &context)
-            : relay(parent, RelayStop{providerStop}), timer([this, deadline, context](const std::stop_token done) {
+            : timer([this, deadline, parent, context](const std::stop_token done) {
                   std::unique_lock lock{mutex};
                   auto now = Clock::now();
-                  while (!done.stop_requested() && now < deadline && context.IsCurrent()) {
-                      wake.wait_until(lock, done, std::min(deadline, now + ContextCheckInterval), [] {
+                  while (!done.stop_requested() && !parent.stop_requested() && now < deadline && context.IsCurrent()) {
+                      wake.wait_until(lock, done, std::min(deadline, now + AuthorityCheckInterval), [] {
                           return false;
                       });
                       now = Clock::now();
@@ -111,7 +184,7 @@ namespace Horo::Editor {
 
     /** @copydoc ImmersiveSpeechEvidence::IsCurrent */
     bool ImmersiveSpeechEvidence::IsCurrent() const noexcept {
-        return context_.IsCurrent() && !release_.stop_requested() && !stop_.stop_requested();
+        return context_.IsCurrent() && !release_.stop_requested() && !stop_.stop_requested() && !draftProvider_.stop_requested();
     }
 
     /** @copydoc ImmersiveSpeechEvidence::AdmittedAudioDuration */
@@ -232,14 +305,14 @@ namespace Horo::Editor {
     }
 
     /** @copydoc ImmersiveSpeechTranscription::Poll */
-    SpeechTranscriptionUpdate ImmersiveSpeechTranscription::Poll() {
+    SpeechTranscriptionUpdate ImmersiveSpeechTranscription::Poll(const std::function<void()> &onFinalRecognized) {
         if (const auto status = CheckLive(); status != Accepted)
             return {status, {}};
         const auto update = stream_->Poll(providerWindow_->providerStop.get_token());
         if (const auto status = CheckLive(); status != Accepted)
             return {status, {}};
         if (const auto *hypothesis = std::get_if<SpeechHypothesisView>(&update))
-            return Admit(*hypothesis);
+            return Admit(*hypothesis, onFinalRecognized);
         if (std::holds_alternative<SpeechProviderUnavailable>(update))
             return {CloseWith(ProviderUnavailable), {}};
         if (std::holds_alternative<SpeechProviderInvalidTranscript>(update))
@@ -275,18 +348,26 @@ namespace Horo::Editor {
         return accepted ? Accepted : CloseWith(ProviderUnavailable);
     }
 
-    SpeechTranscriptionStatus ImmersiveSpeechTranscription::CloseWith(const SpeechTranscriptionStatus status) noexcept {
-        release_.request_stop();
+    /** @copydoc ImmersiveSpeechTranscription::RetireProvider */
+    void ImmersiveSpeechTranscription::RetireProvider() noexcept {
+        if (providerWindow_)
+            providerWindow_->providerStop.request_stop();
         if (stream_) {
             stream_->Cancel();
             stream_.reset();
         }
         providerWindow_.reset();
+    }
+
+    SpeechTranscriptionStatus ImmersiveSpeechTranscription::CloseWith(const SpeechTranscriptionStatus status) noexcept {
+        release_.request_stop();
+        RetireProvider();
         status_ = status;
         return status_;
     }
 
-    SpeechTranscriptionUpdate ImmersiveSpeechTranscription::Admit(const SpeechHypothesisView &hypothesis) {
+    SpeechTranscriptionUpdate ImmersiveSpeechTranscription::Admit(const SpeechHypothesisView &hypothesis,
+                                                                  const std::function<void()> &onFinalRecognized) {
         using enum SpeechHypothesisKind;
         const bool isFinal = hypothesis.kind == Final;
         if (++hypotheses_ > MaximumHypotheses)
@@ -311,9 +392,14 @@ namespace Horo::Editor {
         owned.confidence_ = hypothesis.confidence;
         owned.textSize_ = hypothesis.text.size();
         std::ranges::copy(hypothesis.text, owned.text_.begin());
+        if (!isFinal)
+            owned.draftProvider_ = providerWindow_->providerStop.get_token();
         if (isFinal) {
-            providerWindow_.reset();
-            stream_.reset();
+            if (onFinalRecognized)
+                onFinalRecognized();
+            RetireProvider();
+            if (const auto live = CheckLive(); live != Accepted)
+                return {live, {}};
             status_ = Finished;
         }
         return {status_, std::move(owned)};

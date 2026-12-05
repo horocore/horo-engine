@@ -302,6 +302,8 @@ namespace Horo::Editor {
                 line(std::format("{} · {}", text("ai_inspection_perception"), snapshot.perceptionFailure->code.Value()), Theme::Warn());
             if (snapshot.perceptionProjectionDrops != 0)
                 line(std::format("{} {}", text("ai_inspection_perception_drops"), snapshot.perceptionProjectionDrops), Theme::Warn());
+            if (snapshot.perceptionEventDrops != 0)
+                line(std::format("{} {}", text("ai_inspection_perception_event_drops"), snapshot.perceptionEventDrops), Theme::Warn());
             for (const auto &provider : snapshot.senseProviders)
                 DrawSenseProvider(provider, context);
             if (const auto &navigation = entry.navigation)

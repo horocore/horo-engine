@@ -57,7 +57,7 @@ namespace Horo::Tests::OpenXR {
             *count = active->formatCount;
             if (capacity && *count <= capacity)
                 std::fill_n(formats, *count, active->format);
-            return Record("formats");
+            return Record(capacity == 0 ? "formats" : "read-formats");
         }
 
         static XRAPI_ATTR XrResult XRAPI_CALL Create(XrSession, const XrSwapchainCreateInfo *info, XrSwapchain *swapchain) {
@@ -94,7 +94,7 @@ namespace Horo::Tests::OpenXR {
             (void)capacity;
             (void)images;
 #endif
-            return Record("enumerate");
+            return Record(capacity == 0 ? "enumerate" : "read-images");
         }
 
         static XRAPI_ATTR XrResult XRAPI_CALL Acquire(XrSwapchain, const XrSwapchainImageAcquireInfo *, std::uint32_t *index) {

@@ -12,6 +12,7 @@
 
 #include <functional>
 #include <utility>
+#include <variant>
 
 namespace Horo::Runtime {
     class SceneActivationCandidate;
@@ -83,6 +84,13 @@ namespace Horo::Application::Internal {
         Runtime::Ui::UiPresentationReceipt presentation;
         Runtime::Ui::UiHitTestSnapshot hit;
     };
+
+    /** @brief An active canvas owns the World route while its native presentation is unavailable. */
+    struct RuntimeUiPaintWorldCanvasPending final {};
+
+    /** @brief World pointer ownership for one scene, with monostate representing no World canvas. */
+    using RuntimeUiPaintWorldPointerTarget =
+        std::variant<std::monostate, RuntimeUiPaintWorldCanvasPending, RuntimeUiPaintPresentedWorldCanvas>;
 
     /** @brief Bounded input submitted by the owner of an already admitted World pointer context. */
     struct RuntimeUiPaintWorldPointerBatch final {
@@ -233,6 +241,11 @@ namespace Horo::Application::Internal {
          */
         [[nodiscard]] Result<std::optional<RuntimeUiPaintPresentedWorldCanvas>> ReadPresentedWorldCanvas(
             Runtime::SceneRuntimeId scene) const;
+        /** @brief Resolves World UI ownership before a pointer may reach a scene consumer.
+         * @param scene Exact current scene identity.
+         * @return The route's ownership and current presentation, or a lifecycle or identity error.
+         */
+        [[nodiscard]] Result<RuntimeUiPaintWorldPointerTarget> ReadWorldPointerTarget(Runtime::SceneRuntimeId scene) const;
         /** @brief Routes admitted World rays through the source's exact presented geometry and shared UI owners.
          * @param scene Exact active scene. @param batch Caller-owned input and ordered default output.
          * @param observer Synchronous gesture observer.

@@ -632,13 +632,26 @@ namespace Horo::Editor {
         const auto &selection = m_selection.Current();
         if (m_viewModel->projectRoot.empty() || !SceneState().document.State().IsValid())
             return std::nullopt;
-        if (purpose == AgentSceneSelectionPurpose::ImmersivePlay) {
-            if ((m_viewModel->HasWorldDocument() && !m_mountedWorldPlaySelected) || !ReadAgentReferenceScene())
+        using enum AgentSceneSelectionPurpose;
+        switch (purpose) {
+            case ImmersivePlay:
+                if ((m_viewModel->HasWorldDocument() && !m_mountedWorldPlaySelected) || !ReadAgentReferenceScene())
+                    return std::nullopt;
+                break;
+            case ImmersiveEdit:
+                if (m_playSession->State() != EditorPlaySessionState::Idle || !InspectSceneRevision().HasValue() ||
+                    selection.objects.size() > AgentSceneSelectionSnapshot::MaximumObjects)
+                    return std::nullopt;
+                break;
+            case SelectedObjects:
+                if (m_viewModel->HasWorldDocument() || !selection.revision.value || selection.objects.empty())
+                    return std::nullopt;
+                break;
+            default:
                 return std::nullopt;
-        } else if (m_viewModel->HasWorldDocument() || !selection.revision.value || selection.objects.empty())
-            return std::nullopt;
+        }
         auto captured = CaptureAgentSelectionValues(AgentSceneSelectionLifetime());
-        if (purpose == AgentSceneSelectionPurpose::ImmersivePlay && m_mountedWorldPlaySelected) {
+        if (purpose == ImmersivePlay && m_mountedWorldPlaySelected) {
             captured.objectCount = 0;
             captured.truncated = false;
         }
@@ -971,10 +984,16 @@ namespace Horo::Editor {
                                                      [this](InspectionSceneRevision scene, std::span<const std::uint64_t> objects) {
             return InspectAgentSceneEditTargets(scene, objects);
         }),
+            .isSceneReviewPending = BindInspectionCall(owner, lifetime,
+                                                       [this](const std::uint64_t review) {
+            const auto &active = SceneState().agentReview;
+            return Result<bool>::Success(active && active->id == review && !active->context.cancellation.IsCancellationRequested());
+        }),
             .retire =
                 [source]() noexcept {
             source.RequestCancellation();
         },
+            .lifetime = lifetime,
         });
         RetireSceneInspectionBinding();
         m_inspectionCommandEndpoint = std::move(endpoint);

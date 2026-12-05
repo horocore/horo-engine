@@ -24,6 +24,9 @@ namespace Horo::XR::OpenXRInternal {
         ProjectionAccepted,
         EmptyAccepted,
         EndFailed,
+        WaitLossPending,
+        BeginLossPending,
+        EndLossPending,
         Count
     };
 
@@ -36,6 +39,9 @@ namespace Horo::XR::OpenXRInternal {
         WaitFailed,
         ReleaseCompleted,
         ReleaseFailed,
+        AcquireLossPending,
+        WaitLossPending,
+        ReleaseLossPending,
         Count
     };
 

@@ -714,6 +714,31 @@ namespace Horo::AI {
                 CHECK(std::get<Math::WorldCoordinate64>(std::get<BlackboardScalarValue>(*value.Value())) ==
                       Math::WorldCoordinate64::FromMillimeters(200, 0, 0));
             }
+            SECTION("a different Scene owner with the same runtime ID cannot write output") {
+                const auto foreign = MakeScene(view.RuntimeId().value);
+                const auto destination = foreign->View();
+                REQUIRE(destination.IsCurrent());
+                REQUIRE(destination.RuntimeId() == view.RuntimeId());
+                REQUIRE(destination.StructuralRevision() == view.StructuralRevision());
+                REQUIRE_FALSE(destination.SameIncarnation(view));
+                std::optional<DecisionQueryPublication> published;
+                for (std::uint64_t tick = 5; tick < 34; ++tick) {
+                    fixture.executor->SyncQuery(tick, &published);
+                    REQUIRE(fixture.Evaluate(*tree, tick) == AiTaskState::Running);
+                    if (published)
+                        break;
+                    AiWorkBudget budget{128};
+                    fixture.executor->AdvanceQuery(tick, {budget, budget, budget});
+                }
+                REQUIRE(published);
+                REQUIRE(published->status == QueryExecutionStatus::Completed);
+                REQUIRE(published->winner);
+                const auto outputTick = published->publicationTick + 1;
+                ExpectError(fixture.executor->CommitOutput(outputTick, destination, *fixture.blackboard),
+                            AIErrors::EnvironmentQueryContextStale);
+                CHECK_FALSE(fixture.executor->CommitOutput(outputTick, view, *fixture.blackboard).Value());
+                CHECK_FALSE(fixture.blackboard->Snapshot().Value().Read(fixture.output).Value());
+            }
         }
 
         TEST_CASE("Behavior tree EQS revalidates the exact winning actor at BlackboardSync", "[unit][ai][eqs][task]") {
@@ -1404,6 +1429,87 @@ namespace Horo::AI {
             CHECK(query->Published()->winners.empty());
             CHECK_FALSE(query->Sync(7));
             CHECK(probe.cancelled == cancelledRequests);
+        }
+
+        TEST_CASE("EQS retires accepted provider work when the captured Scene changes", "[unit][ai][eqs][execution]") {
+            enum class Invalidation {
+                BeforeSync,
+                DuringProviderCheck,
+                DuringProviderCheckWithOwnerCancellation,
+                DuringProviderCheckWithExplicitCancellation
+            };
+            const auto timing =
+                GENERATE(Invalidation::BeforeSync, Invalidation::DuringProviderCheck,
+                         Invalidation::DuringProviderCheckWithOwnerCancellation, Invalidation::DuringProviderCheckWithExplicitCancellation);
+            auto scene = MakeScene();
+            ExecutionProbe probe{.ready = false};
+            CancellationSource owner;
+            auto query = MakeExecution(probe, *scene, false, false, nullptr, {}, owner.Token());
+            REQUIRE_FALSE(query->Sync(5));
+            AiWorkBudget budget{32};
+            query->Advance(5, {budget, budget, budget});
+            REQUIRE(probe.attempts == 1);
+            REQUIRE(probe.cancelled == 0);
+
+            Runtime::SceneCommandBuffer changes;
+            REQUIRE(changes.Create({}).IsValid());
+            bool committed{};
+            const auto replaceStructure = [&] {
+                committed = scene->Commit(changes).HasValue();
+            };
+            const bool beforeSync = timing == Invalidation::BeforeSync;
+            const bool cancelOwner = timing == Invalidation::DuringProviderCheckWithOwnerCancellation;
+            const bool cancelExplicitly = timing == Invalidation::DuringProviderCheckWithExplicitCancellation;
+            if (beforeSync)
+                replaceStructure();
+            int currentChecks{};
+            probe.onCurrent = [&] {
+                ++currentChecks;
+                if (!beforeSync)
+                    replaceStructure();
+                if (cancelExplicitly)
+                    query->Cancel();
+            };
+            if (cancelOwner)
+                probe.revokeOnCurrent = &owner;
+
+            REQUIRE(query->Sync(6));
+            CHECK(committed);
+            REQUIRE(query->Published());
+            const auto expected = cancelOwner || cancelExplicitly ? QueryExecutionStatus::Cancelled : QueryExecutionStatus::StaleInputs;
+            CHECK(query->Published()->status == expected);
+            CHECK(query->Published()->winners.empty());
+            CHECK(currentChecks == (beforeSync ? 0 : 1));
+            CHECK(probe.polls == 0);
+            CHECK(probe.cancelled == 1);
+            CHECK_FALSE(query->Sync(7));
+            query.reset();
+            CHECK(probe.cancelled == 1);
+        }
+
+        TEST_CASE("EQS refuses admission with a retired Scene context", "[unit][ai][eqs][execution]") {
+            auto scene = MakeScene();
+            const auto view = scene->View();
+            const QueryFixture fixture;
+            const auto registry = fixture.Registry();
+            const auto plan = fixture.Plan(registry);
+            auto scoring = QueryScoringPlan::Capture(plan, registry, {}, QueryScoreTieBreak::StableIndex);
+            REQUIRE(scoring.HasValue());
+            const auto providers = QueryContextProviderRegistry::Capture({}, registry);
+            REQUIRE(providers.HasValue());
+            QueryContextCapture capture;
+            const auto contexts = capture.Capture(plan, registry, providers.Value(), view, Source(view));
+            REQUIRE(contexts.HasValue());
+            const QueryExecutionInputs inputs{{MakeIdentity<AiRuntimeIncarnation>(7), {1, 1}}, contexts.Value()};
+            const QueryGeneratorProvenance provenance{plan.Stages()[0].id, fixture.generator.id, fixture.generator.origin.provider, 1};
+            scene.reset();
+
+            ExecutionProbe probe;
+            ExpectError(QueryExecution::Admit(inputs, provenance, std::move(scoring).Value(), {4, 8, 2, 1, 1},
+                                              std::make_unique<ExecutionSource>(probe)),
+                        AIErrors::EnvironmentQueryContextStale);
+            CHECK(probe.generated == 0);
+            CHECK(probe.attempts == 0);
         }
 
         TEST_CASE("EQS publishes completed tests in scored order", "[unit][ai][eqs][execution]") {

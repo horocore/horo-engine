@@ -248,6 +248,12 @@ namespace Horo::Input {
             std::uint64_t gyroEventTimestamp{};
             std::uint64_t gyroSensorTimestamp{};
 
+            /** @brief Cancels this device's vibration before its input ownership is retired. */
+            void StopRumble() const noexcept {
+                if (gamepad)
+                    (void)SDL_RumbleGamepad(gamepad, 0, 0, 0);
+            }
+
             /** @brief Retires this owner's sensor interest before releasing either native device reference. */
             void Close() noexcept {
                 if (gamepad) {
@@ -287,7 +293,7 @@ namespace Horo::Input {
         bool touchAdmissionClosed{};
         bool gyroRequested{};
         bool gyroSyncPending{};
-        bool initialDiscoveryPending{true};
+        bool deviceDiscoveryPending{true};
 
         void HandleKeyboardEvent(const SDL_Event &event);
         void HandlePointerEvent(const SDL_Event &event);
@@ -312,8 +318,7 @@ namespace Horo::Input {
     void SdlInputBackend::Impl::StopRumble() noexcept {
         for (const auto &[nativeId, device] : devices) {
             static_cast<void>(nativeId);
-            if (device.gamepad)
-                (void)SDL_RumbleGamepad(device.gamepad, 0, 0, 0);
+            device.StopRumble();
         }
     }
 
@@ -578,15 +583,15 @@ namespace Horo::Input {
         devices.try_emplace(native, id, nullptr, joystick);
     }
 
-    /** @brief Admits attached devices on the first collection boundary even when another owner drained their add events. */
+    /** @brief Admits attached devices once SDL can enumerate them, even if another owner drained their add events. */
     void SdlInputBackend::Impl::OpenAttachedDevices() {
-        initialDiscoveryPending = false;
         if (SDL_WasInit(SDL_INIT_GAMEPAD) == 0)
             return;
         int count{};
         const std::unique_ptr<SDL_JoystickID[], decltype(&SDL_free)> nativeIds{SDL_GetJoysticks(&count), &SDL_free};
         if (!nativeIds)
             return;
+        deviceDiscoveryPending = false;
         for (int index = 0; index < count; ++index) {
             const auto native = nativeIds[static_cast<std::size_t>(index)];
             if (SDL_IsGamepad(native))
@@ -601,14 +606,12 @@ namespace Horo::Input {
         const auto found = devices.find(native);
         if (found == devices.end() || !found->second.gamepad)
             return;
-        (void)SDL_RumbleGamepad(found->second.gamepad, 0, 0, 0);
+        found->second.StopRumble();
         (void)collector.DisconnectGamepad(found->second.id);
         const char *name = SDL_GetGamepadName(found->second.gamepad);
         found->second.id = collector.ConnectGamepad(name ? name : "SDL Gamepad", true);
         if (!found->second.id.IsValid()) {
-            if (found->second.gyroTouched)
-                (void)SDL_SetGamepadSensorEnabled(found->second.gamepad, SDL_SENSOR_GYRO, false);
-            SDL_CloseGamepad(found->second.gamepad);
+            found->second.Close();
             devices.erase(found);
         } else {
             ConfigureGyroscope(found->second);
@@ -617,17 +620,13 @@ namespace Horo::Input {
 
     /** @brief Removes exactly one native incarnation, regardless of which removal event arrives first. */
     void SdlInputBackend::Impl::CloseDevice(const SDL_JoystickID native) {
-        const auto found = devices.find(native);
-        if (found == devices.end())
+        auto retired = devices.extract(native);
+        if (retired.empty())
             return;
-        (void)collector.DisconnectGamepad(found->second.id);
-        if (found->second.gamepad) {
-            if (found->second.gyroTouched)
-                (void)SDL_SetGamepadSensorEnabled(found->second.gamepad, SDL_SENSOR_GYRO, false);
-            SDL_CloseGamepad(found->second.gamepad);
-        } else if (found->second.joystick)
-            SDL_CloseJoystick(found->second.joystick);
-        devices.erase(found);
+        auto &device = retired.mapped();
+        (void)collector.DisconnectGamepad(device.id);
+        device.StopRumble();
+        device.Close();
     }
 
     /** @brief Applies native lifecycle events and forwards canonical button/axis state. */
@@ -639,9 +638,16 @@ namespace Horo::Input {
             case SDL_EVENT_GAMEPAD_REMAPPED:
                 RemapGamepad(event.gdevice.which);
                 break;
-            case SDL_EVENT_GAMEPAD_REMOVED:
-                CloseDevice(event.gdevice.which);
+            case SDL_EVENT_GAMEPAD_REMOVED: {
+                const auto native = event.gdevice.which;
+                const auto found = devices.find(native);
+                if (found != devices.end() && found->second.gamepad) {
+                    CloseDevice(native);
+                    // SDL also emits this event when a connected joystick loses its mapping.
+                    OpenRawJoystick(native);
+                }
                 break;
+            }
             case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
             case SDL_EVENT_GAMEPAD_BUTTON_UP:
                 if (const auto found = devices.find(event.gbutton.which); found != devices.end() && found->second.gamepad)
@@ -712,7 +718,7 @@ namespace Horo::Input {
             impl_->AdmitWindowFocus();
         if (impl_->gyroSyncPending)
             impl_->SyncGyroscopes();
-        if (impl_->initialDiscoveryPending)
+        if (impl_->deviceDiscoveryPending)
             impl_->OpenAttachedDevices();
     }
 
@@ -832,6 +838,7 @@ namespace Horo::Input {
         const std::string owned{mapping};
         if (SDL_AddGamepadMapping(owned.c_str()) < 0)
             return Result<void>::Failure(SdlError(MappingInvalid, "SDL rejected the optional gamepad mapping."));
+        impl_->deviceDiscoveryPending = true;
         return Result<void>::Success();
     }
 

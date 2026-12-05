@@ -59,7 +59,7 @@ namespace Horo::XR {
 
     struct XRSimulatorCutoff final {
         std::uint64_t serial{};      /**< Existing host Input cutoff serial, not a new simulation tick. */
-        XRSimulationTime simulation; /**< Existing simulation cutoff domain; never inferred from presentation prediction. */
+        XRSimulationTime simulation; /**< Nondecreasing host simulation time within one session. Paused frames may share it. */
     };
 
     struct XRSimulatorAdvance final {

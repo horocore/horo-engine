@@ -17,7 +17,8 @@ namespace Horo::Editor {
     /** @brief Identifies which local workflow is borrowing the current selection. */
     enum class AgentSceneSelectionPurpose : std::uint8_t {
         SelectedObjects,
-        ImmersivePlay
+        ImmersivePlay,
+        ImmersiveEdit /**< Exact authored Scene scope. An empty selection still permits a creation proposal. */
     };
 
     /** @brief Explicit component data scope for a viewport review. */

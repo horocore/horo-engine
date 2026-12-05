@@ -1443,6 +1443,12 @@ Native and verified package roles acquire the same generation through their
 actual module host. Retirement closes admission before image unload; an instance
 pins that image until its module-owned destroy callback has returned on the owner
 thread. No callback may survive solely through a copied function pointer.
+Deferred activation stages recipient instances outside the live AI population.
+It rejects nested activation and revalidates the Scene, spatial publication, and
+provider generation before publishing the complete set.
+During a synchronous poll, retirement revokes admission immediately and defers
+destruction of the selected provider until its active callback returns.
+A nested call cannot advance the active Scene sensing tick.
 
 Providers receive bounded frozen candidate identities and canonical positions.
 They return only binary outcomes indexed into that invocation's candidate set;
@@ -1557,6 +1563,15 @@ Decision. The projected prefix uses memory order and the smaller collection
 capacity. The Agent inspector reports omitted observations for that batch.
 The full memory snapshot keeps its raw observations. A spatial authorization
 renewal with unchanged values refreshes reads without waking the Decision.
+
+An explicitly composed Gameplay event feed can deliver hearing, damage, contact,
+and team observations to declared listeners during the same Scene sensing phase.
+Project Perception policy resolves those built-in listeners without a native
+provider registration. The host still owns committed event production and exact
+recipient disclosure. Invalid, stale, and filtered deliveries for a declared
+recipient are counted in its Agent inspection snapshot for that sensing tick.
+Superseded hearing records are coalesced without increasing the rejected count.
+A feed failure prevents that recipient's event batch from publishing to memory.
 
 Local Perception qualification uses the deterministic "Clustered Perception
 bursts" case in HoroAITests. The fixture publishes 8,192 sources across 32
@@ -1682,6 +1697,9 @@ loss. Gameplay event capture now requires the live broadphase owner; replacement
 revokes retained windows. Delivery checks subject and, for Team events, sender
 policy independently, in addition to the producer's explicit delivery permission,
 network authority, descriptor and generation admission.
+Each captured event batch also expires when the Scene structurally changes.
+Hosts reacquire a current Scene view and open a fresh sensing window after a
+streaming commit, even if the previous batch's specific entities survived.
 
 `PerceptionPublication` in `HoroAISceneIntegration` supplies the bounded
 BlackboardSync boundary for staged memory. It revalidates every remembered subject
@@ -1720,19 +1738,19 @@ worker checks use an atomic acquire read paired with owner release revocation.
 The atomic protects permission only, never value mutation. Reads linearize at the
 permission check; hosts still close/join old sensing windows at the safe point.
 
-Read-authorized derived values are deliberately not canonical/save input.
-`CaptureCanonical` fails before producing any raw value collection while any key
-has a process-local authorization. This prevents serializing an allowed value and
-restoring it later without its policy lease. Derived perception keys are recomputed
-from authorized memory after restore. Before saving this blackboard, the host stages
-lease-free writes of schema defaults for only the derived projection keys in one
-BlackboardSync transaction. This preserves unrelated durable values; the whole-board
-Reset operation is not selective save preparation. Canonical capture rejects remaining
-authorized keys with a typed error explaining this recovery, propagated unchanged by
-the Scene aggregate capture boundary. Schema replacement carries matching
-key leases so it cannot remove a revoked permission; reset clears derived values
-and their leases together. Ordinary unleased blackboards preserve existing save
-semantics.
+Read-authorized derived values never enter canonical data. Scene capture copies schema
+defaults for both declared Perception projection keys when they carry the exact lease
+installed by the Scene's last successful projection commit. This applies to revoked
+leases while they remain on the Blackboard. Save and replay use the same detached
+canonical model. Capture preserves other durable values and leaves the live values,
+leases, Blackboard revision, and observers untouched. A restored Scene recomputes
+the projection from newly admitted sensing facts.
+
+Standalone `CaptureCanonical` and the Scene aggregate both reject any read-authorized
+key outside this exact projection. A host that needs to capture other derived data
+must first stage lease-free default writes for those keys in `BlackboardSync`. Schema
+replacement carries matching leases, and reset clears derived values and their leases
+together. Ordinary unleased blackboards retain their existing canonical layout.
 
 Migration: Gameplay event hosts pass their Scene's filter owner to Capture and
 project all declared event listeners, subjects and provenance senders with enabled
@@ -2050,6 +2068,12 @@ snapshot and implement its own pathfinder, step physics or mutate sensory memory
 | Physics owner | Raycast, sweep, overlap and geometric visibility | Owner-thread queries outside Step, or leased read-only query snapshots |
 | Perception domain | Agent-specific sensed state and memory | Immutable authorized snapshot/query; not equivalent to geometric line of sight |
 | Behavior trees / decision graphs | Tactical intent consumption | Generation-checked query handles and immutable results; never blocking waits |
+
+Gameplay's `TacticalCoverRegistry` binds to the exact Scene owner on its first
+successful publication. It accepts fresh views from that owner after structural
+changes and checks live anchors and occupants on each query or reservation. A
+replacement Scene needs a new registry even when it reuses runtime and entity IDs.
+Native consumers should rebuild with the updated registry layout.
 
 ### EQS Asset, Context And Extension Contracts
 
@@ -3618,6 +3642,16 @@ through the Foundation `JobSystem`:
 - **Scene-Scoped Cancellation**: Every async AI job captures a `CancellationToken` bound to the active `SceneRuntime` generation. When a scene unloads or transitions, all active AI jobs are cancelled immediately.
 - **Worker Thread Invariant**: Background AI jobs never mutate scene ECS components or live blackboard instances directly. Completed results (e.g. `PathfindingResult`, visibility test results) are queued into thread-safe result buffers and applied to agent memory on the main simulation thread at designated phase safe points.
 
+### Scene AI Owner Lane
+
+The host creates `AiSceneRuntime` on its simulation owner thread. Moving the C++
+value preserves that identity. Live activation, task and agent mutation, restore,
+and snapshot capture refuse calls from other threads before reading the active
+publication. Workers can process detached snapshots or submit the typed task
+results their host admitted. They cannot acquire a live Scene capability. The
+owner closes the runtime and destroys it and its activation candidates on the
+same lane. C++ consumers must rebuild for the private runtime layout change.
+
 ### Fixed-Tick Agent Work Admission (GAI-001.8)
 
 `AiTaskScheduler` in `HoroAI` is the scene owner's cooperative admission policy
@@ -3696,6 +3730,12 @@ perception, task completion and explicit requests bypass cadence. Fixed-tick
 polling coalesces missed intervals without catch-up. Authored priority, overdue
 age and persistent `AgentId` determine stable admission independently of registration
 order. After the declared starvation age, overdue agents precede ordinary priority.
+When the command budget defers an intent, `AiDecisionSliceContext::tick` retains the
+original evaluation tick. At commit, `dispatchTick` identifies the fixed tick that
+grants the command allowance. Navigation validates the queued continuation against
+its evaluation identity and uses the dispatch tick to resolve current owner
+observations and admit movement. Custom scheduler consumers should rebuild with the
+updated context layout and use `dispatchTick` for current-phase admission.
 `AiSchedulingReport` exposes starved/deferred, exhausted/yielded, failure and
 cancellation counts plus the original first callback error and its exact agent
 generation, authored identity, and phase. A flat Behavior Tree also preserves
@@ -4078,6 +4118,10 @@ differing boundary and its publication revisions. Exit code `0` indicates equali
 within the declared coverage, `1` indicates divergence, and `2` indicates invalid
 or incompatible evidence. Reports written before comparison metadata was added
 must be regenerated for this command.
+Portable Decision compatibility includes the original plan digest, root graph,
+and authored Blackboard schema identity and version. Comparison and divergence
+location both use the declared v4 trace fields. Additional JSON metadata has no
+effect on Decision equality or the selected divergent record.
 
 Use `horo-engine --ai-replay-timeline <evidence.json> [max-events]` for a
 privacy-filtered JSON projection. It orders events by fixed tick, then boundary

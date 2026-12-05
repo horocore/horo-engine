@@ -62,6 +62,13 @@ namespace Horo::XR {
             return source.state != XRTrackedDeviceState::Disconnected;
         }
 
+        /** @brief Simulator scalar bindings always have an authored controller pose route. */
+        bool HasTrackedController(const XRSimulatorStep &step, const XRTrackedDeviceRole role) noexcept {
+            return std::ranges::any_of(std::span{step.sources}.first(step.sourceCount), [role](const XRSimulatorSource &source) {
+                return source.role == role && source.state == XRTrackedDeviceState::Tracked;
+            });
+        }
+
         XRTrackingState State(const std::span<const XRTrackedDeviceRecord> devices) noexcept {
             return std::ranges::any_of(devices,
                                        [](const auto &device) {
@@ -93,7 +100,7 @@ namespace Horo::XR {
         result.actionSampleTime = Value<XRRuntimeTime>(nextTime);
         result.viewCount = step.viewCount;
         for (std::size_t index = 0; index < step.viewCount; ++index) {
-            const auto sample = XRPoseSample::Create(Pose(step.views[index], session, nextTime, simulationTime, true, true), session,
+            const auto sample = XRPoseSample::Create(Pose(step.views[index], session, nextTime, {}, true, true), session,
                                                      Value<XRWorldOriginRevision>(1));
             if (sample.HasError())
                 return Result<XRFakeStep>::Failure(sample.ErrorValue());
@@ -102,7 +109,9 @@ namespace Horo::XR {
         result.actionCount = step.actionCount;
         for (std::size_t index = 0; index < step.actionCount; ++index) {
             const auto &action = step.actions[index];
-            result.actions[index] = {{session, {action.bindingIndex + 1, 1}}, FakeKind(action.kind), {action.x, action.y}, action.active};
+            const bool active = action.active && HasTrackedController(step, action.role);
+            const auto value = active ? std::array{action.x, action.y} : std::array<float, 2>{};
+            result.actions[index] = {{session, {action.bindingIndex + 1, 1}}, FakeKind(action.kind), value, active};
         }
         return Result<XRFakeStep>::Success(result);
     }
@@ -134,7 +143,9 @@ namespace Horo::XR {
             sources[index] = {source.role, source.kind, SourceActive(source),
                               Pose(source.pose, session, time, simulationTime, false, source.role == XRTrackedDeviceRole::Head)};
         }
-        if (auto observed = host.ObserveSources(session, std::span{sources}.first(step.sourceCount)); observed.HasError())
+        if (auto observed = host.ObserveSources(session, {outcome.actionSampleTime, simulationTime, {}},
+                                                std::span{sources}.first(step.sourceCount));
+            observed.HasError())
             return observed;
         if (auto disconnected = Disconnect(step); disconnected.HasError())
             return disconnected;
@@ -206,7 +217,8 @@ namespace Horo::XR {
     }
 
     Result<XRSimulatorAdvance> XRSimulatorRuntime::Impl::Advance(const XRSimulatorCutoff hostCutoff) {
-        if (hostCutoff.serial == 0 || hostCutoff.serial <= cutoff || !hostCutoff.simulation.IsValid())
+        if (hostCutoff.serial == 0 || hostCutoff.serial <= cutoff || !hostCutoff.simulation.IsValid() ||
+            hostCutoff.simulation < simulationTime)
             return Result<XRSimulatorAdvance>::Failure(MakeError(XRErrors::TimeDomainIncompatible));
         if (auto bindings = CheckBindings(); bindings.HasError()) {
             host.RevokeTracking();
@@ -233,7 +245,6 @@ namespace Horo::XR {
         if (constexpr auto maximum = static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()) - 1;
             step.deltaNanoseconds > maximum - time)
             return Result<XRSimulatorAdvance>::Failure(MakeError(XRErrors::CapacityExceeded));
-        simulationTime = hostCutoff.simulation;
         const auto nextTime = time + step.deltaNanoseconds;
         const auto compiled = Compile(step, nextTime);
         if (compiled.HasError())
@@ -255,6 +266,7 @@ namespace Horo::XR {
                                                                            const XRFakeOutcome &actual, const std::uint64_t nextTime) {
         time = nextTime;
         cutoff = hostCutoff.serial;
+        simulationTime = hostCutoff.simulation;
         ++cursor;
         Record(step);
         if (!replay) {
@@ -272,7 +284,8 @@ namespace Horo::XR {
         if (actual.session.state == XRSessionState::Lost) {
             playback = XRSimulatorPlayback::Failed;
             EndCapture(XRSimulatorCaptureState::Partial);
-        }
+        } else if (replay && scenario && cursor == scenario->Steps().size())
+            EndCapture(scenario->Complete() ? XRSimulatorCaptureState::Complete : XRSimulatorCaptureState::Partial);
         return Result<XRSimulatorAdvance>::Success({actual, true, cursor, time});
     }
 }  // namespace Horo::XR
