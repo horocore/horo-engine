@@ -47,6 +47,7 @@ namespace Horo::Editor {
     class MacSpeechRecognitionState final {
     public:
         enum class Callback { Ignore, Keep, Clear };
+        enum class Delivery { Pending, Ready, Failed };
 
         /** @brief Checks whether the native request can still accept PCM. */
         [[nodiscard]] bool AcceptsAudio() const noexcept {
@@ -77,6 +78,15 @@ namespace Horo::Editor {
         /** @brief Reports a native failure or a recognizer that finished while input was still open. */
         [[nodiscard]] bool Failed() const noexcept {
             return phase_ == Phase::Failed;
+        }
+
+        /** @brief Rechecks a result after conversion, when a newer terminal callback may have arrived. */
+        [[nodiscard]] Delivery Deliver(const bool final) const noexcept {
+            if (Failed())
+                return Delivery::Failed;
+            if (final ? phase_ == Phase::Final : (phase_ == Phase::Receiving || phase_ == Phase::Sealed))
+                return Delivery::Ready;
+            return Delivery::Pending;
         }
 
         /** @brief Rejects all further input and callbacks when the request retires. */

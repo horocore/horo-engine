@@ -68,6 +68,12 @@ namespace Horo::Editor {
                 return result;
             }
 
+            /** @brief Checks whether the copied result still agrees with the request's latest terminal state. */
+            MacSpeechRecognitionState::Delivery Deliver(const bool final) noexcept {
+                const std::lock_guard lock{mutex_};
+                return state_.Deliver(final);
+            }
+
             /** @brief Rejects later callbacks and releases queued recognition data before native cancellation. */
             void Close() noexcept {
                 const std::lock_guard lock{mutex_};
@@ -200,11 +206,15 @@ namespace Horo::Editor {
                     if (!result)
                         return {};
                     auto view = View(result);
-                    if (!Authorized(stop)) {
-                        ClearTranscript();
+                    const bool authorized = Authorized(stop);
+                    const auto delivery = mailbox_->Deliver(result.isFinal);
+                    using enum MacSpeechRecognitionState::Delivery;
+                    if (delivery == Ready && authorized)
+                        return view;
+                    ClearTranscript();
+                    if (delivery == Failed || !authorized)
                         return SpeechProviderUnavailable{};
-                    }
-                    return view;
+                    return {};
                 }
             }
 

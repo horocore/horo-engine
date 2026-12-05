@@ -76,6 +76,29 @@ namespace Horo::Editor {
         CHECK(state.Publish(true, false) == Ignore);
     }
 
+    TEST_CASE("Mac speech rechecks terminal callbacks before handing a converted result to the worker", "[agent][immersive][speech][macos]") {
+        using enum MacSpeechRecognitionState::Callback;
+        using Delivery = MacSpeechRecognitionState::Delivery;
+        MacSpeechRecognitionState state;
+        REQUIRE(state.Publish(false, false) == Keep);
+        REQUIRE(state.Deliver(false) == Delivery::Ready);
+        REQUIRE(state.Seal());
+        SECTION("a native failure arrives during partial conversion") {
+            REQUIRE(state.Publish(false, true) == Clear);
+            CHECK(state.Deliver(false) == Delivery::Failed);
+        }
+        SECTION("the final result supersedes a partial during conversion") {
+            REQUIRE(state.Publish(true, false) == Keep);
+            CHECK(state.Deliver(false) == Delivery::Pending);
+            CHECK(state.Deliver(true) == Delivery::Ready);
+        }
+        SECTION("retirement withdraws converted results") {
+            state.Close();
+            CHECK(state.Deliver(false) == Delivery::Pending);
+            CHECK(state.Deliver(true) == Delivery::Pending);
+        }
+    }
+
     TEST_CASE("Mac speech does not start a recognizer in an unpackaged test executable", "[agent][immersive][speech][macos]") {
         REQUIRE(ObserveMacSpeechAuthorization() == MacSpeechAuthorization::Unavailable);
         CHECK(RequestMacSpeechAuthorization() == MacSpeechAuthorization::Unavailable);

@@ -289,8 +289,10 @@ Ownership rules:
   Cancellation stays connected through provider teardown, and the final is
   published only after the microphone lease and authoring context are rechecked.
   The editor clears its owned transcript byte storage on release. The macOS
-  adapter clears its own UTF-8 scratch before polling another result and on
-  cancellation.
+  adapter rechecks authorization and terminal callbacks after converting a
+  result. A final callback can supersede a partial during conversion, and a
+  native failure withdraws the copied result. The adapter clears its UTF-8
+  scratch when a result is withdrawn, before polling, and on cancellation.
 - The local Agent panel can request a read-only review of captured selection
   references. The workspace checks the exact authored revision and active Play
   scene, then reports each candidate's visibility, lock, or scope status.
