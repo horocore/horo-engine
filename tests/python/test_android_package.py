@@ -514,7 +514,7 @@ class AndroidAssemblyTests(unittest.TestCase):
                                   sdk=self.root / "sdk", ndk=self.root / "ndk",
                                   gradle=self.root / "gradle", game_activity=self.root / "activity.aar",
                                   output=self.root / "output", native_root=self.root / "prebuilt", unsigned=True,
-                                  openxr_loader=None)
+                                  openxr_loader=None, openxr_session_probe=False)
 
     def badging(self):
         return ("package: name='org.horocore.packagequalification' versionCode='1' versionName='0.2.0'\n"
@@ -757,6 +757,13 @@ class AndroidAssemblyTests(unittest.TestCase):
             self.assertTrue((native / "arm64-v8a/libc++_shared.so").is_file())
             self.assertIn("android-debug",commands[0])
             self.assertEqual(os.environ["HORO_ANDROID_ABI"],"arm64-v8a")
+
+    def test_openxr_session_probe_requires_an_openxr_assembly(self):
+        arguments = self.arguments()
+        arguments.openxr_session_probe = True
+        with self.assertRaisesRegex(AndroidError, "requires a signed OpenXR development profile"):
+            android_package.assemble(arguments)
+        self.assertFalse(arguments.output.exists())
 
     def test_dependency_archive_traversal_and_api_drift(self):
         arguments = self.arguments()

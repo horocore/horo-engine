@@ -3,6 +3,9 @@
 #include "AndroidApkOpenXRLoader.h"
 #include "OpenXRAndroidDiscovery.h"
 #include "OpenXRLoaderPin.h"
+#if defined(HORO_ANDROID_QUALIFICATION_OPENXR_SESSION)
+#include "OpenXRSessionProbe.h"
+#endif
 
 #include <android/log.h>
 #include <array>
@@ -87,11 +90,26 @@ namespace Horo::AndroidQualification {
         }
         const NativeOpenXRAndroidApplication native{application->vm, application->applicationContext.get(), application->activity.get(),
                                                     application};
-        discovery_ = std::make_unique<AndroidOpenXRColdDiscovery>(std::move(loader).Value(), native);
+        auto loaderLease = std::move(loader).Value();
+        discovery_ = std::make_unique<AndroidOpenXRColdDiscovery>(loaderLease, native);
         const auto result = discovery_->Probe(XR_MAKE_VERSION(1, 0, 0));
         if (result.stage != AndroidOpenXRProbeStage::InstanceRetirement)
             discovery_.reset();
         Report(StageName(result.stage), result.result, result.runtimeVersion, result.recommendedViews);
+#if defined(HORO_ANDROID_QUALIFICATION_OPENXR_SESSION)
+        if (result.stage == AndroidOpenXRProbeStage::Discovered && result.result == XR_SUCCESS) {
+            session_ = std::make_unique<OpenXRSessionProbe>(std::move(loaderLease), native, digest.Value());
+            const auto outcome = session_->Run();
+            if (outcome.HasValue()) {
+                __android_log_print(ANDROID_LOG_INFO, "HoroPackageQualification",
+                                    "host-openxr-session abi=%s outcome=passed referenceSpaces=%u swapchainFormats=%u", OpenXRLoaderAbi,
+                                    outcome.Value().referenceSpaces, outcome.Value().swapchainFormats);
+            } else {
+                __android_log_print(ANDROID_LOG_ERROR, "HoroPackageQualification", "host-openxr-session abi=%s outcome=failed code=%s",
+                                    OpenXRLoaderAbi, outcome.ErrorValue().code.Value().c_str());
+            }
+        }
+#endif
     }
 
     /** @copydoc OpenXRDiagnosticHost::Command */
@@ -120,6 +138,13 @@ namespace Horo::AndroidQualification {
 
     /** @copydoc OpenXRDiagnosticHost::PollRetirement */
     bool OpenXRDiagnosticHost::PollRetirement() noexcept {
+#if defined(HORO_ANDROID_QUALIFICATION_OPENXR_SESSION)
+        if (session_) {
+            if (session_->Retire().HasError())
+                return false;
+            session_.reset();
+        }
+#endif
         if (!discovery_)
             return true;
         if (discovery_->Retire() != XR_SUCCESS)

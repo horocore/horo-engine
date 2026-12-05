@@ -1679,50 +1679,7 @@ target_link_libraries(HoroXRCharacterLocomotion PUBLIC HoroEngine::XRCoreApi Hor
 include(runtime/xr/simulator/Targets.cmake)
 
 if(HORO_BUILD_XR_OPENXR)
-    # Deliberate non-installed native composition boundary. Only explicit host
-    # adapters see native types; XRApi/XRRuntime remain backend-neutral.
-    add_library(HoroXROpenXRHostInterface INTERFACE)
-    target_include_directories(HoroXROpenXRHostInterface INTERFACE
-        "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/runtime/xr/openxr/host>")
-    target_link_libraries(HoroXROpenXRHostInterface INTERFACE
-        HoroEngine::XRRuntime HoroEngine::XRInputBindings HoroEngine::Platform HoroOpenXRHeaders)
-    target_compile_features(HoroXROpenXRHostInterface INTERFACE cxx_std_20)
-
-    if(HORO_BUILD_XR_META_QUEST)
-        add_library(HoroXRMetaQuestInternal OBJECT runtime/xr/openxr/modules/meta_quest/MetaQuestPassthrough.cpp)
-        target_link_libraries(HoroXRMetaQuestInternal PRIVATE HoroXROpenXRHostInterface)
-    endif()
-
-    add_library(HoroXROpenXR STATIC runtime/xr/openxr/OpenXRNativeSession.cpp runtime/xr/openxr/OpenXRNativePreparation.cpp
-        runtime/xr/openxr/OpenXRNativeRetirement.cpp
-        runtime/xr/openxr/OpenXRNativeCensus.cpp
-        runtime/xr/openxr/OpenXRLightEstimation.cpp
-        runtime/xr/openxr/OpenXRSpatialAnchors.cpp
-        runtime/xr/openxr/OpenXRSpatialAnchorStore.cpp
-        runtime/xr/openxr/OpenXRPlaneSnapshot.cpp
-        runtime/xr/openxr/OpenXRPlaneCapture.cpp
-        runtime/xr/openxr/OpenXRHandTracking.cpp
-        runtime/xr/openxr/OpenXRActionBindings.cpp
-        runtime/xr/openxr/OpenXRActionSampling.cpp
-        runtime/xr/openxr/OpenXRActionPreparation.cpp
-        runtime/xr/openxr/OpenXRHaptics.cpp
-        runtime/xr/openxr/OpenXRTrackingActions.cpp
-        runtime/xr/openxr/OpenXRTrackingSpaces.cpp
-        runtime/xr/openxr/OpenXRPoseSampling.cpp
-        runtime/xr/openxr/OpenXRSwapchain.cpp runtime/xr/openxr/OpenXRFrameCompositor.cpp
-        runtime/xr/openxr/OpenXRFrameTelemetry.cpp
-        runtime/xr/openxr/OpenXRSessionEvents.cpp)
-    if(ANDROID)
-        target_sources(HoroXROpenXR PRIVATE runtime/xr/openxr/OpenXRAndroidDiscovery.cpp)
-    endif()
-    if(TARGET HoroXRMetaQuestInternal)
-        target_link_libraries(HoroXROpenXR PRIVATE HoroXRMetaQuestInternal)
-    else()
-        target_sources(HoroXROpenXR PRIVATE runtime/xr/openxr/OpenXRPassthroughUnavailable.cpp)
-    endif()
-    add_library(HoroEngine::XROpenXR ALIAS HoroXROpenXR)
-    target_link_libraries(HoroXROpenXR PRIVATE HoroXROpenXRHostInterface)
-    target_compile_features(HoroXROpenXR PRIVATE cxx_std_20)
+    include(runtime/xr/openxr/Targets.cmake)
 
     add_library(HoroXROpenXRAnchorSaveHost STATIC runtime/xr/openxr/OpenXRProtectedAnchorStore.cpp)
     target_link_libraries(HoroXROpenXRAnchorSaveHost PUBLIC HoroXROpenXRHostInterface HoroEngine::XRAnchorSaveIntegration
@@ -2112,6 +2069,7 @@ if (HORO_BUILD_RENDER_VULKAN)
 endif ()
 
 if (HORO_BUILD_XR_OPENXR AND HORO_BUILD_RENDER_VULKAN)
+    include(runtime/xr/openxr/vulkan/Enable2Targets.cmake)
     add_library(HoroXROpenXRVulkanHostInterface INTERFACE)
     target_include_directories(HoroXROpenXRVulkanHostInterface INTERFACE
         "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/runtime/xr/openxr/vulkan/host>")

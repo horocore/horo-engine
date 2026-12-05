@@ -6433,6 +6433,10 @@ include(cmake/HoroRenderD3D12Tests.cmake)
 
 if (HORO_BUILD_RENDER_VULKAN)
     include(cmake/HoroRenderVulkanTests.cmake)
+    if(TARGET HoroXROpenXRVulkanEnable2)
+        target_sources(HoroRenderVulkanTests PRIVATE unit/runtime/xr/OpenXRVulkanEnable2BindingTests.cpp)
+        target_link_libraries(HoroRenderVulkanTests PRIVATE HoroXROpenXRVulkanEnable2)
+    endif()
     if (HORO_BUILD_XR_OPENXR)
         target_sources(HoroRenderVulkanTests PRIVATE unit/runtime/xr/OpenXRVulkanIntegrationTests.cpp
             unit/runtime/xr/OpenXRSelectedVulkanBindingTests.cpp)

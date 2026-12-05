@@ -161,7 +161,7 @@ namespace Horo::Tests::OpenXR {
             const auto result = Record("destroy-instance");
             if (active->failInstanceRetirement)
                 return XR_ERROR_RUNTIME_FAILURE;
-            if (XR_SUCCEEDED(result))
+            if (result == XR_SUCCESS)
                 --active->liveInstances;
             return result;
         }
@@ -192,7 +192,7 @@ namespace Horo::Tests::OpenXR {
             const auto result = Record("destroy-session");
             if (active->failRetirement)
                 return XR_ERROR_RUNTIME_FAILURE;
-            if (XR_SUCCEEDED(result))
+            if (result == XR_SUCCESS)
                 --active->liveSessions;
             return result;
         }

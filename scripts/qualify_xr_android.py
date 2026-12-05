@@ -1,4 +1,4 @@
-"""Validate bounded Android deployment and cold-discovery receipts for XR releases."""
+"""Validate bounded Android deployment and OpenXR setup receipts for XR releases."""
 
 from __future__ import annotations
 
@@ -286,8 +286,8 @@ def check_android_target(receipt: dict, expected: dict, profile: dict, runtime_v
     return device["abi"]
 
 
-def check_android_discovery(value: object, expected_version: str, abi: str) -> None:
-    observed = fields(value, {"crashObserved", "openxr"}, "Android preflight observations")
+def check_android_discovery(value: object, expected_version: str, abi: str, *, require_session: bool = False) -> None:
+    observed = receipt_fields(value, {"crashObserved", "openxr"}, {"openxrSession"}, "Android preflight observations")
     require(observed["crashObserved"] is False, "Android preflight recorded a crash")
     openxr = receipt_fields(observed["openxr"], {"abi", "stage", "result", "runtimeVersion"},
                             {"primaryStereoRecommendedViewExtents"}, "Android OpenXR discovery")
@@ -298,6 +298,15 @@ def check_android_discovery(value: object, expected_version: str, abi: str) -> N
             "Android preflight uses a different runtime version")
     if "primaryStereoRecommendedViewExtents" in openxr:
         check_recommended_stereo_extents(openxr["primaryStereoRecommendedViewExtents"])
+    if "openxrSession" in observed:
+        session = fields(observed["openxrSession"], {"abi", "outcome", "referenceSpaces", "swapchainFormats"},
+                         "Android OpenXR session test")
+        require(session["abi"] == abi and session["outcome"] == "passed", "Expected a successful OpenXR session on the selected ABI")
+        spaces, formats = session["referenceSpaces"], session["swapchainFormats"]
+        require(is_json_integer(spaces) and 2 <= spaces < 2**32 and is_json_integer(formats) and 0 < formats < 2**32,
+                "Invalid OpenXR session capability counts")
+    elif require_session:
+        raise ValueError("Android preflight did not record an OpenXR session test")
 
 
 def check_recommended_stereo_extents(value: object) -> None:
@@ -384,7 +393,7 @@ def check_android_apk(path: Path, profile: dict, artifact: dict, abi: str) -> No
 
 
 def check_android_preflight(data: bytes, expected: dict, revision: str, runtime_version: str,
-                            *, apk: Path | None = None, physical: dict | None = None) -> None:
+                            *, apk: Path | None = None, physical: dict | None = None, require_session: bool = False) -> None:
     """Bind a retired Android probe to the independently declared package, device build and runtime."""
     require(0 < len(data) <= MAX_ANDROID_RECEIPT_BYTES, "Android preflight exceeds the size limit")
     require(hashlib.sha256(data).hexdigest() == expected["receiptSha256"], "Android preflight receipt digest does not match")
@@ -404,7 +413,7 @@ def check_android_preflight(data: bytes, expected: dict, revision: str, runtime_
                 "Android preflight and physical smoke use different ABI or API levels")
     artifact = receipt["artifact"]
     check_android_artifact(artifact, expected, profile, revision, abi)
-    check_android_discovery(receipt.get("observed"), runtime_version, abi)
+    check_android_discovery(receipt.get("observed"), runtime_version, abi, require_session=require_session)
     if apk is not None:
         check_android_apk(apk, profile, artifact, abi)
 

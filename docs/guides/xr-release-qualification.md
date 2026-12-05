@@ -266,6 +266,14 @@ When the cold OpenXR instance can enumerate the primary stereo recommendations,
 the receipt includes both recommended widths and heights in runtime order.
 Those recommendations provide setup context. The physical run must still
 capture session display modes, refresh rates and view extents for its own tuple.
+Use the signed `android-qualification-openxr-quest-development-session` CI
+artifact with `android-deploy --runtime openxr --require-openxr-session` to
+record the bounded Vulkan/OpenXR session test. To assemble the same diagnostic
+variant locally, add `--openxr-session-probe` to the normal signed OpenXR
+assembly command. The deployer waits for session creation, reference-space and
+swapchain-format enumeration, and session retirement from the same process as
+cold discovery. The receipt includes the two capability counts and the selected
+ABI. Frame, input and display qualification still come from the physical run.
 Android deployment also checks that the foreground user is consistent before
 installation, launch, and evidence publication. A user switch invalidates the
 run. The receipt omits the Android user number.

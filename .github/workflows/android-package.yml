@@ -15,19 +15,21 @@ concurrency:
 
 jobs:
   package:
-    name: Android APK · ${{ matrix.profile }}
+    name: Android APK · ${{ matrix.profile }}${{ matrix.sessionProbe && ' · session probe' || '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     strategy:
       fail-fast: false
       max-parallel: 1
       matrix:
-        profile:
-          - qualification-debug
-          - qualification-release
-          - qualification-vulkan-development
-          - qualification-openxr-development
-          - qualification-openxr-quest-development
+        include:
+          - profile: qualification-openxr-quest-development
+            sessionProbe: true
+          - profile: qualification-debug
+          - profile: qualification-release
+          - profile: qualification-vulkan-development
+          - profile: qualification-openxr-development
+          - profile: qualification-openxr-quest-development
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
       - uses: actions/setup-java@v4
@@ -134,6 +136,7 @@ jobs:
         shell: bash
         env:
           PACKAGE_PROFILE: ${{ matrix.profile }}
+          SESSION_PROBE: ${{ matrix.sessionProbe && 'true' || 'false' }}
           HORO_ANDROID_KEY_ALIAS: qualification
         run: |
           set -euo pipefail
@@ -146,6 +149,9 @@ jobs:
           if [[ "$PACKAGE_PROFILE" == qualification-openxr-* ]]; then
             xr_args+=(--openxr-loader "$RUNNER_TEMP/openxr-loader.aar")
           fi
+          if [[ "$SESSION_PROBE" == true ]]; then
+            xr_args+=(--openxr-session-probe)
+          fi
           for iteration in first second; do
             python3 scripts/project.py android --profile "$PACKAGE_PROFILE" "${abi_args[@]}" "${xr_args[@]}" --sdk "$ANDROID_HOME" --ndk "$ANDROID_HOME/ndk/28.2.13676358" --gradle "$RUNNER_TEMP/gradle-8.11.1/bin/gradle" --game-activity "$RUNNER_TEMP/game-activity.aar" --output "$RUNNER_TEMP/$iteration"
           done
@@ -156,7 +162,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: android-${{ matrix.profile }}
+          name: android-${{ matrix.profile }}${{ matrix.sessionProbe && '-session' || '' }}
           retention-days: 7
           if-no-files-found: warn
           path: |

@@ -42,6 +42,7 @@ LIFECYCLE = ("host-state lifecycleRevision=3 activity=1 state=2 process=1 window
 FRAME = ("host-frame stage=present outcome=accepted attempts=2 presentAccepted=1 beginPending=0 "
          "executePending=0 presentPending=0 completion=unobserved")
 OPENXR = "host-openxr abi=arm64-v8a stage=discovered result=0 runtimeMajor=1 runtimeMinor=1 runtimePatch=63"
+OPENXR_SESSION = "host-openxr-session abi=arm64-v8a outcome=passed referenceSpaces=3 swapchainFormats=8"
 ENTRY = project.DEPLOY_ENTRY_MARKER
 OPENXR_OPTIONS = ("--host", "linux-x64", "--connection", "emulator", "--runtime", "openxr")
 LAUNCH_NONCE = "d" * 32
@@ -406,6 +407,59 @@ class AndroidDeployTests(unittest.TestCase):
                     self.assertFalse(any(command[0] == "install" for command in commands))
                 else:
                     self.assertEqual(commands.count(DEVICE_BUILD_QUERY), 2)
+
+    def test_openxr_session_waits_for_same_process_and_is_recorded_as_setup_evidence(self):
+        name = project.OPENXR_QUEST_DEVELOPMENT_PROFILE
+        serial = "TESTHEADSET"
+        cold = log_line(OPENXR) + log_line(OPENXR_SESSION, pid=999)
+        status, report, commands = self.execute({
+            ("devices", "-l"): f"List of devices attached\n{serial} device usb:1-2 transport_id:{TRANSPORT}",
+            LOGCAT: [cold, cold + log_line(OPENXR_SESSION)],
+        }, ("--host", "linux-x64", "--connection", "usb", "--runtime", "openxr", "--require-openxr-session"),
+            name, serial=serial)
+        self.assertEqual((status, report["status"]), (0, "diagnostic_complete"))
+        self.assertEqual(report["cleanup"], {"status": "stopped"})
+        self.assertEqual(report["qualification"]["physicalXrQualification"], "not_run")
+        self.assertEqual(report["observed"]["openxrSession"],
+                         {"abi": "arm64-v8a", "outcome": "passed", "referenceSpaces": 3, "swapchainFormats": 8})
+        self.assertEqual(commands.count(LOGCAT), 3)
+
+        def verify(receipt_report):
+            receipt = project.canonical_json(receipt_report)
+            declaration = validate_android_preflight({
+                "receiptSha256": hashlib.sha256(receipt).hexdigest(), "apkSha256": DIGEST,
+                "deviceBuildSha256": DEVICE_BUILD_DIGEST, "profile": name, "adbConnection": "usb",
+            })
+            check_android_preflight(receipt, declaration, SOURCE_REVISION, "1.1.63", require_session=True)
+
+        verify(report)
+        session = report["observed"]["openxrSession"]
+        session["referenceSpaces"] = True
+        with self.assertRaisesRegex(ValueError, "Invalid OpenXR session capability counts"):
+            verify(report)
+        del report["observed"]["openxrSession"]
+        with self.assertRaisesRegex(ValueError, "did not record an OpenXR session test"):
+            verify(report)
+
+    def test_openxr_session_rejects_malformed_or_wrong_session_and_stops(self):
+        name = project.OPENXR_QUEST_DEVELOPMENT_PROFILE
+        options = (*OPENXR_OPTIONS, "--require-openxr-session")
+        cold = log_line(OPENXR)
+        passed = log_line(OPENXR_SESSION)
+        failed = log_line("host-openxr-session abi=arm64-v8a outcome=failed code=xr.operation.unavailable",
+                          tag="E/HoroPackageQualification")
+        for raw, reason in ((passed + cold, "openxr_session_diagnostic_out_of_order"),
+                            (cold + passed * 2, "openxr_session_diagnostic_ambiguous"),
+                            (cold + passed.replace("arm64-v8a", "x86_64"), "openxr_session_diagnostic_abi_mismatch"),
+                            (cold + passed.replace("referenceSpaces=3", "referenceSpaces=1"), "openxr_session_diagnostic_invalid"),
+                            (cold + passed.replace("swapchainFormats=8", "swapchainFormats=4294967296"),
+                             "openxr_session_diagnostic_invalid"),
+                            (cold + failed, "openxr_session_probe_failed"),
+                            (cold, "openxr_session_diagnostic_timeout")):
+            with self.subTest(reason=reason):
+                status, report, _ = self.execute({LOGCAT: raw}, options, name)
+                self.assertEqual((status, report["status"], report["error"]), (1, "partial", reason))
+                self.assertEqual(report["cleanup"], {"status": "stopped"})
 
     def test_vulkan_deployment_accepts_only_the_pinned_system_build(self):
         for digest in (DEVICE_BUILD_DIGEST, "f" * 64):

@@ -36,7 +36,7 @@ namespace Horo::XR::OpenXRInternal {
             if (!dispatch_.destroySession)
                 return Result<void>::Failure(MakeError(XRErrors::LoaderIncompatible, "Native session has no retirement dispatch"));
             const auto result = dispatch_.destroySession(session_);
-            if (XR_FAILED(result))
+            if (result != XR_SUCCESS)
                 return Result<void>::Failure(NativeFailure("xrDestroySession", result));
             session_ = XR_NULL_HANDLE;
         }
@@ -67,7 +67,7 @@ namespace Horo::XR::OpenXRInternal {
             if (!dispatch_.destroyInstance)
                 return Result<void>::Failure(MakeError(XRErrors::LoaderIncompatible, "Native instance has no retirement dispatch"));
             const auto result = dispatch_.destroyInstance(instance_);
-            if (XR_FAILED(result))
+            if (result != XR_SUCCESS)
                 return Result<void>::Failure(NativeFailure("xrDestroyInstance", result));
             instance_ = XR_NULL_HANDLE;
         }

@@ -700,9 +700,11 @@ namespace Horo::XR::OpenXRInternal {
         const XrSessionCreateInfo info{XR_TYPE_SESSION_CREATE_INFO, binding.Value(), 0, system_};
         XrSession candidate{XR_NULL_HANDLE};
         const auto result = dispatch_.createSession(instance_, &info, &candidate);
-        if (XR_FAILED(result))
+        // A nonnegative response may have created a native child even when it cannot publish a prepared session.
+        if (XR_SUCCEEDED(result))
+            session_ = candidate;
+        if (result != XR_SUCCESS)
             return Result<void>::Failure(NativeError("xrCreateSession", result));
-        session_ = candidate;
         if (session_ != XR_NULL_HANDLE)
             ++nativeSessionIncarnation_;
         return session_ != XR_NULL_HANDLE
