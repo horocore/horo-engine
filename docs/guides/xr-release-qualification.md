@@ -210,7 +210,11 @@ be omitted. Set
 reports such claims under their assigned owner. The receipt must match the
 same executable, runtime and HMD, runtime version, host, renderer, and declared
 connection mode as the physical evidence. Generate a separate receipt for each
-connection mode. Version 3 appends a bounded `display=` field containing a
+connection mode. For wireless streaming claims, the physical tuple also identifies
+the headset-side streaming application and OS with `streamingClient`. Desktop
+preflight establishes the host-side identity. Use the physical run for the
+client identity and observations.
+Version 3 appends a bounded `display=` field containing a
 refresh rate count, ascending rates in millihertz, a view count, and ordered
 width and height pairs. A zero rate count means enumeration was unavailable.
 The XR 1.0 matrix requires exactly two ordered views in the physical display
@@ -331,9 +335,14 @@ registers the streaming investigation without creating a release claim.
 ```
 
 For a CloudXR follow-up, start with the documented Linux x86-64/Vulkan
-conformance entry. Record the exact headset model and visionOS build, client
-and host runtime versions, host OS, loader, renderer and driver, network
-connection mode, interaction profile, admitted extensions, signed Horo
+conformance entry. NVIDIA documents application-managed runtime lifecycle as a
+Linux integration path. Confirm the host can initialize that runtime and admit
+a connected client before scheduling Horo's product qualification.
+[NVIDIA runtime management guide](https://docs.nvidia.com/cloudxr-sdk/latest/usr_guide/cloudxr_runtime/runtime_mgmt_api.html)
+
+Record the exact headset model and identify the client application and visionOS
+build in `streamingClient`. Record the host runtime version, OS, loader,
+renderer and driver, connection mode, interaction profile, admitted extensions, signed Horo
 package, and test-plan revision. Use the [device smoke procedure](xr-device-qualification.md)
 to record runtime-enumerated views and refresh rates, tracking and input
 neutralization, measured stream and render timing, comfort, and disconnect

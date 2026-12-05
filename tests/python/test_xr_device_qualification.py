@@ -20,6 +20,17 @@ SPEC.loader.exec_module(xr)
 DIGEST = "1" * 64
 
 
+def set_connection(identity, mode):
+    identity["connectionMode"] = mode
+    if mode == "WirelessStreaming":
+        identity["streamingClient"] = {
+            "application": "Synthetic XR Client", "version": "2.7.1",
+            "operatingSystem": "Headset OS", "operatingSystemVersion": "4.3.2",
+        }
+    else:
+        identity.pop("streamingClient", None)
+
+
 @pytest.fixture
 def smoke():
     identity = dict.fromkeys(xr.IDENTITY_FIELDS, "synthetic")
@@ -173,11 +184,11 @@ def test_android_system_build_digest_is_scoped_to_standalone_android(smoke):
 
 @pytest.mark.parametrize("mode", sorted(xr.CONNECTION_MODES))
 def test_each_connection_matches_only_its_own_complete_tuple(smoke, mode):
-    smoke["tuple"]["connectionMode"] = mode
+    set_connection(smoke["tuple"], mode)
     expected = declared(smoke)
     xr.check_physical_gate(xr.validate_record(smoke), expected, set())
     for other in xr.CONNECTION_MODES - {mode}:
-        expected["tuple"]["connectionMode"] = other
+        set_connection(expected["tuple"], other)
         with pytest.raises(ValueError, match="declared product tuple"):
             xr.check_physical_gate(smoke, expected, set())
     expected = declared(smoke)
@@ -229,7 +240,7 @@ def test_device_cli_checks_runtime_display_capture(tmp_path, smoke, change, erro
     if change == "run":
         capture["provenance"]["runId"] = "another-run"
     if change == "connection":
-        capture["tuple"]["connectionMode"] = "WirelessStreaming"
+        set_connection(capture["tuple"], "WirelessStreaming")
     if change == "eye-order":
         capture["viewExtents"].reverse()
     data = json.dumps(capture).encode("utf-8")

@@ -24,6 +24,10 @@ finally:
 REVISION = "a" * 40
 COMPONENT = "1" * 64
 ANDROID_BUILD = "c" * 64
+STREAMING_CLIENT = {
+    "application": "Synthetic XR Client", "version": "2.7.1",
+    "operatingSystem": "Headset OS", "operatingSystemVersion": "4.3.2",
+}
 
 
 def store(root, content):
@@ -70,6 +74,8 @@ def make_claim(root, mode, category="Reference"):
                     connectionMode=mode, admittedExtensions=["XR_EXT_fixture"])
     if mode != "Standalone":
         identity.update(hostPlatform="Linux", renderer="Vulkan", runtimeVersion="1.2.3")
+    if mode == "WirelessStreaming":
+        identity["streamingClient"] = STREAMING_CLIENT.copy()
     observation = store(root, f"{mode} observation".encode())
     plan = "xr-smoke-v1"
     record = {
@@ -1185,6 +1191,8 @@ def test_preflight_artifact_cannot_supply_a_physical_check(release, source):
 def test_desktop_claim_requires_and_consumes_packaged_preflight(release, host, mode):
     matrix, evidence = release
     row = matrix["tuples"][1]
+    if mode == "WirelessStreaming":
+        row["declaration"]["tuple"]["streamingClient"] = STREAMING_CLIENT.copy()
     update_claim_identity(row, evidence, hostPlatform=host, renderer="Vulkan", runtimeVersion="1.2.3", connectionMode=mode)
     row["desktopPreflightSha256"] = None
     missing = run_matrix(release)
@@ -1194,6 +1202,50 @@ def test_desktop_claim_requires_and_consumes_packaged_preflight(release, host, m
     row["desktopPreflightSha256"] = store(evidence, desktop_receipt(row))
     passed = run_matrix(release)
     assert passed.returncode == 0, passed.stderr
+
+
+@pytest.mark.parametrize(("route", "client", "error"), [
+    ("WirelessStreaming", None, "Wireless streaming requires a client identity"),
+    ("WirelessStreaming", {}, "Unexpected fields in streaming client"),
+    ("WirelessStreaming", STREAMING_CLIENT | {"deviceSerial": "serial"}, "Unexpected fields in streaming client"),
+    ("WirelessStreaming", STREAMING_CLIENT | {"version": 2}, "Invalid identity in streaming client version"),
+    ("Tethered", STREAMING_CLIENT, "Streaming client requires a wireless streaming tuple"),
+])
+def test_streaming_client_identity_is_required_and_bounded_in_both_gates(release, route, client, error):
+    matrix, evidence = release
+    row = make_claim(evidence, route)
+    matrix["tuples"][1] = row
+    identity = row["declaration"]["tuple"]
+    if client is None:
+        del identity["streamingClient"]
+    else:
+        identity["streamingClient"] = client
+    update_claim_identity(row, evidence)
+    declaration = evidence / store(evidence, json.dumps(row["declaration"]).encode())
+    device = subprocess.run(
+        [sys.executable, str(SCRIPTS / "qualify_xr_device.py"), str(evidence / row["recordSha256"]), "--expect", str(declaration)],
+        capture_output=True, text=True, check=False,
+    )
+
+    for result in (device, run_matrix(release)):
+        assert result.returncode == 1
+        assert error in result.stderr
+        assert "deviceSerial" not in result.stderr
+
+
+def test_wireless_display_capture_cannot_be_reused_after_a_client_upgrade(release):
+    matrix, evidence = release
+    row = make_claim(evidence, "WirelessStreaming")
+    matrix["tuples"][1] = row
+    original = json.loads((evidence / row["recordSha256"]).read_bytes())
+    update_claim_identity(row, evidence, streamingClient=STREAMING_CLIENT | {"version": "2.8.0"})
+    record = json.loads((evidence / row["recordSha256"]).read_bytes())
+    store_display_capture(evidence, record, json.dumps(display_capture(original)).encode())
+    row["recordSha256"] = store(evidence, json.dumps(record).encode())
+
+    result = run_matrix(release)
+    assert result.returncode == 1
+    assert "Display capture is from a different product tuple" in result.stderr
 
 
 def test_legacy_desktop_claim_uses_the_package_receipt_when_it_is_the_preflight(release):

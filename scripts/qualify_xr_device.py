@@ -52,6 +52,7 @@ IDENTITY_FIELDS = (
     "driverClass", "driverVersion", "deviceClass", "connectionMode",
     "interactionProfile", "admittedExtensions",
 )
+STREAMING_CLIENT_FIELDS = {"application", "version", "operatingSystem", "operatingSystemVersion"}
 CORE_CHECKS = {"setup", "input", "displayEnumeration", "renderTiming",
                "comfort", "lifecycle", "recovery"}
 OPTIONAL_CHECKS = {"haptics", "optionalMR"}
@@ -190,7 +191,10 @@ def in_set(value: object, choices: set[str]) -> bool:
 
 
 def validate_identity(value: object, *, complete: bool) -> dict:
-    identity = fields(value, set(IDENTITY_FIELDS), "tuple")
+    keys = set(IDENTITY_FIELDS)
+    if isinstance(value, dict) and "streamingClient" in value:
+        keys.add("streamingClient")
+    identity = fields(value, keys, "tuple")
     for key in IDENTITY_FIELDS[:-1]:
         entry = identity[key]
         if entry is None and not complete:
@@ -206,6 +210,13 @@ def validate_identity(value: object, *, complete: bool) -> dict:
     require(all(isinstance(name, str) and EXTENSION.fullmatch(name) for name in extensions),
             "Invalid OpenXR extension name")
     require(extensions == sorted(set(extensions)), "Extensions must be unique and sorted")
+    if "streamingClient" in identity:
+        require(identity["connectionMode"] == "WirelessStreaming", "Streaming client requires a wireless streaming tuple")
+        client = fields(identity["streamingClient"], STREAMING_CLIENT_FIELDS, "streaming client")
+        for key in sorted(STREAMING_CLIENT_FIELDS):
+            require(is_token(client[key]), f"Invalid identity in streaming client {key}")
+    elif complete and identity["connectionMode"] == "WirelessStreaming":
+        raise ValueError("Wireless streaming requires a client identity")
     return identity
 
 

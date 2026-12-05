@@ -58,6 +58,17 @@ system build during the physical run. Use the same SHA-256 encoding as the
 deployment probe, hashing the ASCII `ro.build.fingerprint` value without its
 trailing newline. Retain only the digest in the smoke record.
 
+For `WirelessStreaming`, include `tuple.streamingClient` in the declaration,
+smoke record, and every capture that carries the tuple. Its fields are
+`application`, `version`, `operatingSystem`, and `operatingSystemVersion`.
+Use the version fields to record the exact application and operating system
+builds of the client that participated in the run.
+Use product names and versions, and omit account, network and device identifiers.
+The `runtimeVersion` and `hostVersion` fields continue to identify the host.
+For older wireless records, restore the client facts from the original run
+and regenerate the associated digests. Rerun the physical checks if the
+original client facts cannot be established.
+
 | Check | Record the observed behavior |
 | --- | --- |
 | `setup` | Launch with the selected package and XR configuration. Confirm the active system, renderer, permissions and admitted extensions. |
