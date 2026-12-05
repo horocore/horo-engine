@@ -115,11 +115,8 @@ namespace Horo::Editor {
      * @param pointing Optional Scene-routed XR input port. Its owner outlives the panel.
      * @param editPlanning Optional live native Edit and authenticated command authorities, borrowed on the editor lane.
      * @return Workspace panel and runtime pump that must remain on the editor lane. */
-    [[nodiscard]] EditorLocalAgentPanelHost MakeEditorLocalAgentPanel(const JobSystem &jobs, DurableFileSystem &files,
-                                                                      std::shared_ptr<EditorCloudModelProfileStore> cloudProfiles = {},
-                                                                      IExternalProcessRunner *processes = nullptr,
-                                                                      EditorImmersiveListening *listening = nullptr,
-                                                                      EditorModelProviderOptions options = {},
-                                                                      EditorLocalAgentXrPointingPort pointing = {},
-                                                                      EditorImmersiveEditPlanningPort editPlanning = {});
+    [[nodiscard]] EditorLocalAgentPanelHost MakeEditorLocalAgentPanel(
+        const JobSystem &jobs, DurableFileSystem &files, std::shared_ptr<EditorCloudModelProfileStore> cloudProfiles = {},
+        IExternalProcessRunner *processes = nullptr, EditorImmersiveListening *listening = nullptr, EditorModelProviderOptions options = {},
+        EditorLocalAgentXrPointingPort pointing = {}, EditorImmersiveEditPlanningPort editPlanning = {});
 }  // namespace Horo::Editor

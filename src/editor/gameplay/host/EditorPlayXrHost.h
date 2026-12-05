@@ -461,6 +461,7 @@ namespace Horo::Editor {
         [[nodiscard]] virtual Result<bool> RetireEditorPreview() {
             return Result<bool>::Success(true);
         }
+
         /** @brief Observes the actual existing Play state without inventing another Play lifecycle.
          * @param state Exact canonical controller projection, including Paused/Stopping/Failed.
          * @return Original native/admission outcome; failure closes this adapter's Input producer before returning.

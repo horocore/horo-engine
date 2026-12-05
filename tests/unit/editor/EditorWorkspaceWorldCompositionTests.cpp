@@ -131,8 +131,7 @@ namespace Horo::Editor::WorldCompositionTests {
         const auto purpose = AgentSceneSelectionPurpose::ImmersiveEdit;
         CHECK_FALSE(controller.CaptureAgentSceneSelection(purpose));
         const auto openWorld = controller.WorldDocuments().Snapshot().Value();
-        controller.ProcessCommand({.command = EditorWorkspaceViewCommand::CloseWorldComposition,
-                                   .worldDocumentFence = openWorld->fence});
+        controller.ProcessCommand({.command = EditorWorkspaceViewCommand::CloseWorldComposition, .worldDocumentFence = openWorld->fence});
         REQUIRE_FALSE(controller.ViewModel().World().document);
         const auto edit = controller.CaptureAgentSceneSelection(purpose);
         REQUIRE(edit);

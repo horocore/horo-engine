@@ -73,19 +73,23 @@ namespace {
     TEST_CASE("Only the explicitly enabled local Scene panel session admits immersive planning", "[editor][mcp][gui]") {
         CancellationSource endpointLifetime;
         std::shared_ptr<const EditorInspectionCommandEndpoint> inspection;
-        CommandPanelFixture fixture{"en-US", {.projectIdentity = std::string{CommandPanelFixture::Project}, .bind = [&](std::uint64_t revision) {
+        CommandPanelFixture fixture{"en-US",
+                                    {.projectIdentity = std::string{CommandPanelFixture::Project}, .bind = [&](std::uint64_t revision) {
             inspection = std::make_shared<const EditorInspectionCommandEndpoint>(
                 EditorInspectionCommandEndpoint{.project = std::string{CommandPanelFixture::Project},
                                                 .authorizationRevision = revision,
                                                 .owner = std::this_thread::get_id(),
-                                                .readScene = [](const ObjectInspectionRequest &) {
+                                                .readScene =
+                                                    [](const ObjectInspectionRequest &) {
                 FAIL("Capturing plan schemas must not execute a Scene query");
                 return Result<SceneSnapshotPage>::Success({});
             },
-                                                .proposeEdits = [](auto &&...) {
+                                                .proposeEdits =
+                                                    [](auto &&...) {
                 FAIL("Capturing plan schemas must not execute a Scene tool");
                 return Result<std::uint64_t>::Success(1);
-            }, .lifetime = endpointLifetime.Token()});
+            },
+                                                .lifetime = endpointLifetime.Token()});
             return EditorWorkspaceCommandEndpoints{.inspection = inspection};
         }, .revoke = [&] {
             inspection.reset();

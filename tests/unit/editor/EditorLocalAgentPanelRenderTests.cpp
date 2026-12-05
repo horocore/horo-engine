@@ -881,8 +881,7 @@ namespace {
         const bool currentCameraEvidence = GENERATE(true, false);
         CancellationSource xrLifetime, documentLifetime, endpointLifetime;
         const XR::XRSessionId xrSession{{XR::XRRuntimeGeneration::Create(1).Value(), {0, 1}}, {0, 1}};
-        const EditorImmersiveEditSource xr{xrSession, {xrSession, {0, 1}}, XR::XRCapabilityRevision::Create(1).Value(),
-                                          xrLifetime.Token()};
+        const EditorImmersiveEditSource xr{xrSession, {xrSession, {0, 1}}, XR::XRCapabilityRevision::Create(1).Value(), xrLifetime.Token()};
         bool nativeEditAvailable{};
         bool targetRevisionCurrent = true;
         std::size_t stages{};
@@ -941,12 +940,16 @@ namespace {
         LocalAgentFixture fixture{"en-US", [&](PanelContext &context) {
             context.captureSceneSelection = [&](const AgentSceneSelectionPurpose purpose) {
                 CHECK(purpose == AgentSceneSelectionPurpose::ImmersiveEdit);
-                return std::optional{AgentSceneSelectionSnapshot{.documentEpoch = 5, .objects = {42}, .objectCount = 1,
+                return std::optional{AgentSceneSelectionSnapshot{.documentEpoch = 5,
+                                                                 .objects = {42},
+                                                                 .objectCount = 1,
                                                                  .lifetime = documentLifetime.Token()}};
             };
-        }, {}, {.policy = EditorModelProviderPolicy::LocalOnly}, true, {},
-            {.readSource = [&] { return nativeEditAvailable ? std::optional{xr} : std::nullopt; },
-             .planningSession = [&] { return session.Value().get(); }}};
+        }, {}, {.policy = EditorModelProviderPolicy::LocalOnly}, true, {}, {.readSource = [&] {
+            return nativeEditAvailable ? std::optional{xr} : std::nullopt;
+        }, .planningSession = [&] {
+            return session.Value().get();
+        }}};
         fixture.Draw(420);
         fixture.Enter("##Endpoint", modelEndpoint);
         fixture.Enter("##Model", "editor-xr-edit-plan");
@@ -964,7 +967,9 @@ namespace {
         CHECK(stages == 0);
 
         fixture.Activate("###xr_edit_plan_send");
-        const auto ready = Await([&] { return fixture.DrawnText().find("Open viewport review") != std::string::npos; });
+        const auto ready = Await([&] {
+            return fixture.DrawnText().find("Open viewport review") != std::string::npos;
+        });
         INFO(fixture.DrawnText());
         REQUIRE(ready);
         const auto impact = fixture.DrawnText();

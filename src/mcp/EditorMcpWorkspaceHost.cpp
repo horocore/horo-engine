@@ -49,8 +49,7 @@ namespace Horo::Editor {
             return Outcome::Failure(MakeError(Mcp::McpErrors::OwnerUnavailable));
         if (session_ || trustRevision_ == std::numeric_limits<std::uint64_t>::max())
             return Outcome::Failure(MakeError(Mcp::McpErrors::SessionCapacityExceeded));
-        if (use == EditorMcpWorkspaceSessionUse::LocalScenePlanning &&
-            std::ranges::find(grants, EditorSceneProposalGrant) == grants.end())
+        if (use == EditorMcpWorkspaceSessionUse::LocalScenePlanning && std::ranges::find(grants, EditorSceneProposalGrant) == grants.end())
             return Outcome::Failure(MakeError(Mcp::McpErrors::AuthorizationDenied));
         const auto revision = ++trustRevision_;
         auto policy = std::make_shared<Mcp::McpAuthorization>(random_);

@@ -108,8 +108,7 @@ namespace Horo::Editor {
         [[nodiscard]] static Result<EditorLocalAgentContext> PrepareImmersiveEditScope(const AgentSceneSelectionSnapshot &selection,
                                                                                        std::string projectIdentity,
                                                                                        std::uint64_t workspaceGeneration,
-                                                                                       CancellationToken lifetime,
-                                                                                       std::uint64_t requestId);
+                                                                                       CancellationToken lifetime, std::uint64_t requestId);
 
         /** @brief Prepares a note or report explicitly copied from the clipboard by the user.
          * @param kind Note or Report chosen in the panel. @param text Borrowed complete clipboard text.
@@ -190,9 +189,10 @@ namespace Horo::Editor {
     private:
         /** @brief Builds the projection shared by Scene selection and immersive Edit scope consent. */
         [[nodiscard]] static Result<EditorLocalAgentContext> PrepareSceneScope(const AgentSceneSelectionSnapshot &selection,
-                                                                                std::string projectIdentity,
-                                                                                std::uint64_t workspaceGeneration, CancellationToken lifetime,
-                                                                                std::uint64_t requestId, bool immersiveEdit);
+                                                                               std::string projectIdentity,
+                                                                               std::uint64_t workspaceGeneration,
+                                                                               CancellationToken lifetime, std::uint64_t requestId,
+                                                                               bool immersiveEdit);
         /** @brief Admits the exact owned page and retains its producer witness for provider dispatch. */
         [[nodiscard]] static Result<EditorLocalAgentContext> CaptureDiagnosticPage(
             const Result<Application::CodeQueryPage> &page, std::function<bool()> current, Platform::ProjectReadContext project,

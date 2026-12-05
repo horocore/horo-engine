@@ -212,8 +212,8 @@ namespace Horo::Editor {
         auto authorized = [context = context_, authority = authority_, stop = stop_, lease] {
             return !lease.IsCancellationRequested() && !stop.stop_requested() && context.IsCurrent() && authority();
         };
-        auto preview = StageEditorScenePlan(*scene, intent.name, nlohmann::json::parse(intent.argumentsJson, nullptr, false),
-                                            std::move(authorized));
+        auto preview =
+            StageEditorScenePlan(*scene, intent.name, nlohmann::json::parse(intent.argumentsJson, nullptr, false), std::move(authorized));
         if (preview.HasError())
             return preview;
         previewStaged_ = true;
