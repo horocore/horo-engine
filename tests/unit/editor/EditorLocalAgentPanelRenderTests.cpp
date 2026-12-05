@@ -95,24 +95,22 @@ namespace {
             gui.input.BeginFrame(collector.Commit());
         }
 
-        std::string Draw(const float width, const bool show = true, const bool log = false) {
+        void Draw(const float width, const bool show = true, std::string *drawnText = nullptr) {
             agent.Poll();
             gui.imgui.BeginFrame();
             ImGui::SetNextWindowPos({0, 0});
             ImGui::SetNextWindowSize({width, 750});
             ImGui::Begin("Chat dock fixture", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
-            if (log)
+            if (drawnText)
                 ImGui::LogToBuffer();
             if (show && agent.panel)
                 agent.panel->DrawChat(ImGui::GetContentRegionAvail(), command, gui.context);
-            std::string drawn;
-            if (log) {
-                drawn = ImGui::GetCurrentContext()->LogBuffer.c_str();
+            if (drawnText) {
+                *drawnText = ImGui::GetCurrentContext()->LogBuffer.c_str();
                 ImGui::LogFinish();
             }
             ImGui::End();
             gui.imgui.EndFrame();
-            return drawn;
         }
 
         ImGuiWindow *ChatWindow() const {
@@ -155,8 +153,10 @@ namespace {
             Draw(420);
         }
 
-        std::string DrawnText() {
-            return Draw(420, true, true);
+        std::string DrawnText(const float width = 420) {
+            std::string text;
+            Draw(width, true, &text);
+            return text;
         }
     };
 
@@ -631,17 +631,17 @@ namespace {
         Theme::ApplyUiScale(150, 1.0F);
         fixture.Draw(420);
         fixture.Activate("###cloud_use");
-        const auto cloud = fixture.Draw(330, true, true);
+        const auto cloud = fixture.DrawnText(330);
         CHECK(cloud.find("Yerel model kullan") != std::string::npos);
         CHECK(cloud.find("Play modundaki güncel seçimi incele") != std::string::npos);
         CHECK(reads == 0);
 
         fixture.Activate("###xr_play_selection_review");
-        const auto reviewed = fixture.Draw(330, true, true);
+        const auto reviewed = fixture.DrawnText(330);
         CHECK(reviewed.find("Kullanılabilir #42") != std::string::npos);
         CHECK(reads == 1);
         current = false;
-        const auto retired = fixture.Draw(330, true, true);
+        const auto retired = fixture.DrawnText(330);
         CHECK(retired.find("Kullanılabilir #42") == std::string::npos);
         CHECK(retired.find("Kaydedilen seçim veya Play sahnesi artık güncel değil.") != std::string::npos);
         CHECK(probe->resolutions == 0);
@@ -1182,7 +1182,7 @@ namespace {
             return fixture.DrawnText().find("Review changes in source editor") != std::string::npos;
         }));
         fixture.Draw(350);
-        const auto narrow = fixture.Draw(350, true, true);
+        const auto narrow = fixture.DrawnText(350);
         const auto *chat = fixture.ChatWindow();
         REQUIRE(chat);
         CHECK(chat->ContentSizeIdeal.x <= chat->InnerRect.GetWidth());
@@ -1586,7 +1586,7 @@ namespace {
 
         constexpr std::size_t PageSize = 8;
         for (std::size_t first = 0; first < count; first += PageSize) {
-            const auto text = fixture.Draw(350, true, true);
+            const auto text = fixture.DrawnText(350);
             const auto last = std::min(first + PageSize, count);
             for (std::size_t index = 0; index < count; ++index)
                 CHECK((text.find(review.files[index].path.Value()) != std::string::npos) == (index >= first && index < last));
@@ -1887,7 +1887,7 @@ namespace {
             return first != std::string::npos && response.find("Awaiting review", first + 1) != std::string::npos;
         }));
         fixture.Draw(350);
-        const auto narrow = fixture.Draw(350, true, true);
+        const auto narrow = fixture.DrawnText(350);
         REQUIRE(fixture.ChatWindow());
         CHECK(fixture.ChatWindow()->ContentSizeIdeal.x <= fixture.ChatWindow()->InnerRect.GetWidth());
         CHECK(narrow.find(longPath) != std::string::npos);
