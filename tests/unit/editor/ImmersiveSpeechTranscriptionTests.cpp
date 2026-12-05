@@ -530,6 +530,9 @@ namespace Horo::Editor {
                 auto incomplete = press;
                 incomplete.pointing.reset();
                 CHECK_FALSE(CollectImmersivePointingHits(std::array{press, incomplete}, World, kind));
+                auto combined = press;
+                combined.pointing->hasMissedPress = true;
+                CHECK_FALSE(CollectImmersivePointingHits(std::array{press, combined}, World, kind));
             }
         }
 
@@ -580,6 +583,8 @@ namespace Horo::Editor {
             ImmersiveSpatialObservation press{.controllerPress = ImmersiveControllerPress{},
                                               .surfaces = ImmersiveSurfaceHits{.scope = scope, .sampledAt = now,
                                                                                .worldGeneration = World, .count = 1}};
+            press.cutoff.session = scope.session;
+            press.cutoff.sampledAt = now;
             press.candidate.shape = Math::Ray{{1, 2, 1}, {0, -1, 0}, 0, 3};
             press.candidate.space = scope.space;
             press.surfaces->hits[0] = {wall.id, wall.classification, {1, 0, 1}};
@@ -636,6 +641,9 @@ namespace Horo::Editor {
             const auto unchanged = CollectImmersiveSurfaceHits(repeated, World, compatible.Value());
             REQUIRE(unchanged);
             CHECK(unchanged->hits[0].worldPosition == press.surfaces->hits[0].worldPosition);
+            auto futureReceipt = press;
+            futureReceipt.surfaces->sampledAt = movedAt;
+            CHECK_FALSE(CollectImmersiveSurfaceHits(std::span{&futureReceipt, 1}, World, compatible.Value()));
 
             auto narrowed = moved;
             narrowed.extentMeters.x = 0.5F;
@@ -658,6 +666,7 @@ namespace Horo::Editor {
             REQUIRE(corrected.HasValue());
             CHECK_FALSE(CollectImmersiveSurfaceHits(repeated, World, corrected.Value()));
             auto fresh = press;
+            fresh.cutoff.sampledAt = correctedAt;
             fresh.surfaces->sampledAt = correctedAt;
             fresh.surfaces->hits[0].classification = floor.classification;
             const auto freshReview = CollectImmersiveSurfaceHits(std::span{&fresh, 1}, World, corrected.Value());
@@ -680,6 +689,7 @@ namespace Horo::Editor {
             CHECK_FALSE(CollectImmersiveSurfaceHits(std::span{&miss, 1}, World, live.Value()));
             CHECK_FALSE(CollectImmersiveSurfaceHits(std::span{&miss, 1}, World, missing.Value()));
             auto emptyBatchMiss = miss;
+            emptyBatchMiss.cutoff.sampledAt = later;
             emptyBatchMiss.surfaces->sampledAt = later;
             const auto verifiedMiss = CollectImmersiveSurfaceHits(std::span{&emptyBatchMiss, 1}, World, missing.Value());
             REQUIRE(verifiedMiss);
@@ -691,6 +701,7 @@ namespace Horo::Editor {
             REQUIRE(returned.HasValue());
             CHECK_FALSE(CollectImmersiveSurfaceHits(repeated, World, returned.Value()));
             auto newPress = press;
+            newPress.cutoff.sampledAt = returnedAt;
             newPress.surfaces->sampledAt = returnedAt;
             CHECK(CollectImmersiveSurfaceHits(std::span{&newPress, 1}, World, returned.Value()));
             publication.Revoke();
@@ -815,6 +826,9 @@ namespace Horo::Editor {
             SECTION("the Scene receipt exceeds its capacity") {
                 sample.pointing->count = sample.pointing->hits.size() + 1;
             }
+            SECTION("an aggregated Scene result cannot serve as a single-press receipt") {
+                sample.pointing->hasMissedPress = true;
+            }
             SECTION("the Scene receipt cites a position off the measured ray") {
                 sample.pointing->hits[0] = {{42}, 2, {1, 0, -2}};
                 sample.pointing->count = 1;
@@ -849,6 +863,23 @@ namespace Horo::Editor {
                 sample.surfaces->hits[0] = {{sample.cutoff.session, {1, 1}}, XR::XRPlaneClassification::Wall, {0, 0, -2}};
                 sample.surfaces->count = 1;
                 admitted = true;
+            }
+            SECTION("the room hit cites an invalid plane") {
+                sample.surfaces->hits[0] = {{}, XR::XRPlaneClassification::Wall, {0, 0, -2}};
+                sample.surfaces->count = 1;
+            }
+            SECTION("the room hit cites a plane from another session") {
+                auto foreign = sample.cutoff.session;
+                ++foreign.slot.generation;
+                sample.surfaces->hits[0] = {{foreign, {1, 1}}, XR::XRPlaneClassification::Wall, {0, 0, -2}};
+                sample.surfaces->count = 1;
+            }
+            SECTION("the room hit cites an invalid classification value") {
+                sample.surfaces->hits[0] = {{sample.cutoff.session, {1, 1}}, XR::XRPlaneClassification::Count, {0, 0, -2}};
+                sample.surfaces->count = 1;
+            }
+            SECTION("an aggregated room result cannot serve as a single-press receipt") {
+                sample.surfaces->hasMissedPress = true;
             }
             SECTION("the room receipt cites a point off the measured ray") {
                 sample.surfaces->hits[0] = {{sample.cutoff.session, {1, 1}}, XR::XRPlaneClassification::Wall, {1, 0, -2}};

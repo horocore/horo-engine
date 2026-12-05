@@ -235,8 +235,10 @@ Ownership rules:
   Scene and room lookup receipts belong to a measured controller press with a
   ray and must match its World generation. A Scene hit must lie at its
   reported distance on the measured ray segment. A room receipt identifies
-  the same reference space and plane grant. Its coordinates must lie on that
-  segment both when assembling the command and when reviewing the current planes.
+  the same reference space and plane grant. Each hit identifies a plane in the
+  press session, and the plane batch must be recorded at or before the press
+  cutoff. Assembly and live review both check the receipt against the measured
+  segment. Combined review results stay separate from individual press receipts.
   The local panel retains eligible final speech when spatial geometry or timing
   is unusable, or when the spatial history is stale or exceeds its capacity.
   It revalidates the speech lease and planning generation independently of the
