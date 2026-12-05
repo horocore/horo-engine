@@ -2364,6 +2364,10 @@ eviction cannot free a caller's data. This does not keep Actor entities alive. R
 carry as-of ticks/revisions and consumers validate entity/scene generation and their
 freshness tolerance again before later use. A retained result is a historical snapshot,
 not permission to dereference a stale handle or apply a now-invalid tactical action.
+Queries carrying an output authorization lease execute against the live provider and
+bypass cache lookup and storage. The terminal result records that restriction even
+after revocation, so cache admission still rejects it when supplied with fresh inputs.
+Native consumers should rebuild with the updated query result layout.
 
 ### EQS Cancellation And Resource Reclamation
 

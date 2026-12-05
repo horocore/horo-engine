@@ -46,7 +46,7 @@ namespace Horo::AI {
         /** @brief Checks the fresh submission independently of retained cache bytes. */
         bool CurrentRequest(const Runtime::RuntimeSceneView &scene, const QueryExecutionInputs &inputs, const IQueryExecutionSource &source,
                             const QueryCacheKey &key) {
-            if (!inputs.agent.IsValid() || !inputs.contexts || !inputs.contexts->MatchesScene(scene) ||
+            if (inputs.outputAuthorization || !inputs.agent.IsValid() || !inputs.contexts || !inputs.contexts->MatchesScene(scene) ||
                 inputs.contexts->Query() != key.query || !ValidKey(key) || inputs.ownerCancellation.IsCancellationRequested() ||
                 !source.IsCurrent(inputs) || inputs.ownerCancellation.IsCancellationRequested() || !scene.IsCurrent())
                 return false;
@@ -138,8 +138,9 @@ namespace Horo::AI {
                                          const IQueryExecutionSource &source, const QueryCacheKey &key, const QueryExecutionResult &result,
                                          const std::uint64_t tick) {
         using Output = Result<bool>;
-        if (result.status != QueryExecutionStatus::Completed || result.mode != QueryExecutionMode::AdaptiveRealtime || result.error ||
-            result.publicationTick != tick || result.scene != scene_.RuntimeId() || result.agent != inputs.agent || !IsFor(scene) ||
+        if (result.requiresOutputAuthorization || result.status != QueryExecutionStatus::Completed ||
+            result.mode != QueryExecutionMode::AdaptiveRealtime || result.error || result.publicationTick != tick ||
+            result.scene != scene_.RuntimeId() || result.agent != inputs.agent || !IsFor(scene) ||
             !CurrentRequest(scene, inputs, source, key) || result.sourceContext.lock() != inputs.contexts ||
             result.contextRevision != inputs.contexts->Revision() || result.winners.size() > EnvironmentQuerySchemaLimits::MaximumResults ||
             !CurrentWinners(scene, result, key.sharedPointData))

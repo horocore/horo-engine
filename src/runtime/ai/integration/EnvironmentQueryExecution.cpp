@@ -232,7 +232,8 @@ namespace Horo::AI {
                                                       .scene = inputs_.contexts->Scene(),
                                                       .contextRevision = inputs_.contexts->Revision(),
                                                       .sourceContext = inputs_.contexts,
-                                                      .generator = provenance} {
+                                                      .generator = provenance,
+                                                      .requiresOutputAuthorization = inputs_.outputAuthorization != nullptr} {
         samples_.resize(scoring_.stages_.size());
         testOrder_.resize(samples_.size());
         std::iota(testOrder_.begin(), testOrder_.end(), std::size_t{0});
@@ -344,7 +345,7 @@ namespace Horo::AI {
     }
 
     void QueryExecution::BindPointCache(const Runtime::RuntimeSceneView &scene, const BuiltinPointQueryReuse &reuse) {
-        if (debug_ || reuse.artifact == Sha256Digest{})
+        if (debug_ || inputs_.outputAuthorization || reuse.artifact == Sha256Digest{})
             return;
         static_assert(EnvironmentQuerySchemaLimits::MaximumResults <= 0xffffU);
         const auto candidates = settings_.maximumCandidates;

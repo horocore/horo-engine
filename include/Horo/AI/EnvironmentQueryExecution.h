@@ -217,6 +217,7 @@ namespace Horo::AI {
         std::vector<QueryExecutionWinner> winners;
         std::optional<Error> error;
         std::optional<QueryFailureDiagnostic> failure; /**< One representative fault or rejection when no winner was published. */
+        bool requiresOutputAuthorization{}; /**< The original execution carried an output lease. This result is ineligible for reuse. */
     };
 
     /** @brief One sampled candidate, without a live actor reference or custom provider state. */

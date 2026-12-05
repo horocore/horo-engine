@@ -1001,6 +1001,76 @@ namespace Horo::AI {
             CHECK(retired->Published()->status == QueryExecutionStatus::Cancelled);
         }
 
+        TEST_CASE("Adaptive native EQS keeps lease-bearing queries out of its result cache", "[unit][ai][eqs][cache]") {
+            const auto scene = MakeScene();
+            const auto view = scene->View();
+            const auto registry = CaptureBuiltinQuerySchema().Value();
+            const auto plan = LoadPatrolQuery(registry);
+            const auto providers = QueryContextProviderRegistry::Capture({}, registry).Value();
+            auto created = QueryResultCache::Create(view, {4, 32768, 40});
+            REQUIRE(created.HasValue());
+            const auto cache = std::make_shared<QueryResultCache>(std::move(created).Value());
+            Sha256Digest artifact{};
+            artifact.bytes[0] = 1;
+            const AgentHandle agent{AiRuntimeIncarnation::Create(7).Value(), {1, 1}};
+            const auto permission = std::make_shared<BlackboardValueAuthorization>();
+            const auto admit = [&](const std::uint64_t tick, std::shared_ptr<const BlackboardValueAuthorization> authorization) {
+                auto source = Source(view);
+                source.executionRevision = tick;
+                source.querierLocation = Math::WorldCoordinate64::FromMillimeters(1200, 0, 0);
+                QueryContextCapture capture;
+                const auto contexts = capture.Capture(plan, registry, providers, view, source);
+                REQUIRE(contexts.HasValue());
+                auto execution =
+                    AdmitBuiltinPointQuery(plan, registry, view, {agent, contexts.Value(), {}, std::move(authorization)},
+                                           {.submittedTick = tick, .deadlineTick = tick + 40, .maximumCandidates = 9, .bestCount = 1},
+                                           {cache, artifact});
+                REQUIRE(execution.HasValue());
+                return std::move(execution).Value();
+            };
+            const bool protectedFirst = GENERATE(true, false);
+            auto first = admit(4, protectedFirst ? permission : nullptr);
+            RunPointQuery(*first, 5);
+            const auto *completed = first->Published();
+            REQUIRE(completed);
+            REQUIRE(completed->status == QueryExecutionStatus::Completed);
+            REQUIRE(completed->winners.size() == 1);
+            CHECK(completed->requiresOutputAuthorization == protectedFirst);
+            const auto tick = completed->publicationTick;
+
+            const std::array canonical{std::byte{1}};
+            const QueryCacheKey key{plan.Id(), artifact, canonical, {}, true};
+            const QueryExecutionInputs publicInput{agent, completed->sourceContext.lock()};
+            REQUIRE(publicInput.contexts);
+            auto protectedInput = publicInput;
+            protectedInput.outputAuthorization = permission;
+            ExecutionProbe probe;
+            const ExecutionSource provider(probe);
+            if (protectedFirst) {
+                CHECK_FALSE(cache->Store(view, protectedInput, provider, key, *completed, tick).Value());
+                auto publicWhileGranted = admit(tick, nullptr);
+                CHECK_FALSE(publicWhileGranted->Sync(tick + 1));
+                permission->Revoke();
+                CHECK_FALSE(cache->Store(view, publicInput, provider, key, *completed, tick).Value());
+            } else {
+                REQUIRE(cache->Store(view, publicInput, provider, key, *completed, tick).Value());
+                REQUIRE(cache->Lookup(view, publicInput, provider, key, tick));
+                CHECK_FALSE(cache->Lookup(view, protectedInput, provider, key, tick));
+                auto publicHit = admit(tick, nullptr);
+                REQUIRE(publicHit->Sync(tick + 1));
+            }
+
+            const auto nextPermission = protectedFirst ? nullptr : permission;
+            auto next = admit(tick, nextPermission);
+            CHECK(next->OutputAuthorization() == nextPermission);
+            REQUIRE_FALSE(next->Sync(tick + 1));
+            RunPointQuery(*next, tick + 1);
+            REQUIRE(next->Published());
+            CHECK(next->Published()->status == QueryExecutionStatus::Completed);
+            REQUIRE(next->Published()->winners.size() == 1);
+            CHECK(next->Published()->winners.front().item == completed->winners.front().item);
+        }
+
         TEST_CASE("Adaptive native EQS bypasses reuse with an extension context footprint", "[unit][ai][eqs][cache]") {
             const auto scene = MakeScene();
             const auto view = scene->View();
