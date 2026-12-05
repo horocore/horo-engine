@@ -6,6 +6,10 @@
 #include <cstdint>
 #include <utility>
 
+#if defined(_WIN32)
+#include "support/OpenXRInstalledProductTestFixture.h"
+#endif
+
 namespace Horo::Application::Internal {
     namespace {
         /** @brief Minimal inert PE metadata fixture covering file/RVA boundaries. No executable or native loader is used. */
@@ -142,4 +146,47 @@ namespace Horo::Application::Internal {
         const std::array<std::string, MaximumOpenXRAbiDependencies + 1> excessive{};
         CHECK(VerifyWindowsOpenXRLoaderImage(image, "x64", excessive).HasError());
     }
+#if defined(_WIN32)
+    TEST_CASE("Installed Windows XR verifies signed PE imports before native activation is eligible", "[xr][windows-loader][install]") {
+        using Horo::Tests::OpenXRProduct::InstalledProductFixture;
+        using Horo::Tests::OpenXRProduct::RequireValue;
+        const auto hostPlatform = RequireValue(NativePackagePlatform());
+        if (hostPlatform.architecture != "x64")
+            SKIP("The signed PE32+ verification path requires a Windows x64 host.");
+
+        PeImportFixture pe;
+        const Horo::Tests::Packages::TemporaryDirectory artifact{"horo signed PE fixture"};
+        const auto path = artifact.Path() / "openxr_loader.dll";
+        {
+            std::ofstream output{path, std::ios::binary};
+            output.write(reinterpret_cast<const char *>(pe.bytes.data()), static_cast<std::streamsize>(pe.bytes.size()));
+            REQUIRE(output.good());
+        }
+        bool matches = true;
+        SECTION("exact case-insensitive signed import names") {}
+        SECTION("signed but inconsistent import names") {
+            pe.signedImports.back() = "alternate.dll";
+            matches = false;
+        }
+        InstalledProductFixture fixture{path, std::nullopt, Horo::Tests::OpenXRProduct::Json(pe.signedImports)};
+        auto candidate = SelectInstalledOpenXRProduct(*fixture.host, fixture.Root(), fixture.host->Generation(), &*fixture.policy, {});
+        if (!matches) {
+            REQUIRE(candidate.HasError());
+            CHECK(candidate.ErrorValue().code.Value() == XR::XRErrors::RuntimeRejected.code.Value());
+            return;
+        }
+        REQUIRE(candidate.HasValue());
+        REQUIRE(candidate.Value().deployment.OsAbiDependencyCount() == 2);
+        const auto imports = candidate.Value().deployment.OsAbiDependencies();
+        CHECK(imports.front() == "kernel32.dll");
+        CHECK(imports.back() == "shlwapi.dll");
+        const auto staging = artifact.Path() / "staging";
+        REQUIRE(std::filesystem::create_directory(staging));
+        auto admitted = OpenXRLoaderLease::Prepare(std::move(candidate.Value().component), std::move(candidate.Value().deployment), staging,
+                                                   fixture.gate, {});
+        REQUIRE(admitted.HasError());
+        CHECK(admitted.ErrorValue().code.Value() == XR::XRErrors::OperationUnsupported.code.Value());
+        CHECK(std::filesystem::is_empty(staging));
+    }
+#endif
 }  // namespace Horo::Application::Internal
