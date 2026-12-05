@@ -90,6 +90,8 @@ is on another page. The source tab presents the diff for
 per-file or per-hunk decisions. Apply publishes
 accepted text to source buffers. Save and Save All persist those buffers.
 Delete and rename also require a separate file-operation confirmation.
+Structured patch hunks use original byte offsets and may replace an entire line
+ending. The decoder and workspace planner reject a range that splits a CRLF pair.
 For a text-only review, Undo Applied Changes restores the previous text after
 an in-place save of the exact reviewed version. The saved bytes remain on disk
 and the restored buffers are dirty until the next explicit save.

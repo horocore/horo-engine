@@ -276,6 +276,41 @@ TEST_CASE("Applying accepted proposal hunks stages one unsaved buffer transactio
     CHECK(undone.Value()[1].Text() == b.Text());
 }
 
+TEST_CASE("Workspace review rejects a split CRLF before admitting a multi-file apply", "[editor][proposal][review]") {
+    Workspace workspace;
+    const auto first = workspace.Open("src/a.cpp", "one\n");
+    const auto second = workspace.Open("src/b.cpp", "two\r\n", 2);
+    const auto firstBase = FileBase::Capture(first).Value();
+    const auto secondBase = FileBase::Capture(second).Value();
+    const std::array observations{SourcePathObservation{firstBase.path, first}, SourcePathObservation{secondBase.path, second}};
+    const auto build = [&](TextHunk ending) {
+        return workspace.Build({EditFile{firstBase, {{0, "one", "new"}}}, EditFile{secondBase, {std::move(ending)}}});
+    };
+    const auto invalid = build({3, "\r", ""});
+    const auto rejected = PlanWorkspaceEdits(invalid, workspace.policy, observations);
+    REQUIRE(rejected.HasError());
+    CHECK(rejected.ErrorValue().code.Value() == Errors::Invalid.code.Value());
+    CHECK(first.IsCurrent());
+    CHECK(second.IsCurrent());
+
+    const auto valid = build({3, "\r\n", "\n"});
+    const auto plan = PlanWorkspaceEdits(valid, workspace.policy, observations);
+    REQUIRE(plan.HasValue());
+    ReviewDecisions decisions{valid};
+    REQUIRE(decisions.Decide(plan.Value(), {}, ReviewChoice::Accept).HasValue());
+    const auto applied = decisions.ApplyAccepted(workspace.documents, workspace.policy, plan.Value());
+    REQUIRE(applied.HasValue());
+    const auto edits = applied.Value().Items();
+    REQUIRE(edits.size() == 2);
+    CHECK(edits[0].snapshot.Text() == "new\n");
+    CHECK(edits[1].snapshot.Text() == "two\n");
+    CHECK(edits[1].snapshot.DiskBase() == second.DiskBase());
+    const auto undone = workspace.documents.UndoBatch(applied.Value());
+    REQUIRE(undone.HasValue());
+    CHECK(undone.Value()[0].Text() == first.Text());
+    CHECK(undone.Value()[1].Text() == second.Text());
+}
+
 TEST_CASE("Reviewed source batches stay atomic at the file and hunk limits", "[editor][proposal][scale]") {
     Workspace workspace;
     auto batch = OpenReviewBatch(workspace, Limits{});

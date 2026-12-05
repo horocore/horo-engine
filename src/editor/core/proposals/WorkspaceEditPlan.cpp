@@ -320,9 +320,9 @@ namespace Horo::Editor::Proposals {
             FilePreview preview{std::move(snapshot), {}, budget.sourceMatch};
             const auto validation = preview.ValidateSource(*operation.base, operation.hunks);
             if (validation.HasError()) {
-                if (validation.ErrorValue().code.Value() == Errors::Bounds.code.Value())
-                    return Entry::Failure(validation.ErrorValue());
-                return Entry::Success(PlanConflict{path, PlanConflictReason::SourceStale});
+                if (validation.ErrorValue().code.Value() == Errors::StaleBase.code.Value())
+                    return Entry::Success(PlanConflict{path, PlanConflictReason::SourceStale});
+                return Entry::Failure(validation.ErrorValue());
             }
             if (!operation.destination)
                 return Entry::Success(std::move(preview));

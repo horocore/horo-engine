@@ -37,7 +37,7 @@ namespace Horo::Editor {
             const auto begin = SourceWidgetText::ClampOffset(source, offset);
             auto end = offset + before.size();
             if (!SourceWidgetText::Boundary(source, end))
-                ++end;  // A validated scalar boundary can be inside a CRLF pair.
+                ++end;  // The minimal changed region can end inside a CRLF pair.
             const auto kind = before.empty()  ? SourceReviewKind::Added
                               : after.empty() ? SourceReviewKind::Removed
                                               : SourceReviewKind::Modified;

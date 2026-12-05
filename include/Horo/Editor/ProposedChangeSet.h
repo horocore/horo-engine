@@ -195,7 +195,7 @@ namespace Horo::Editor::Proposals {
         std::uint64_t policyRevision_{};
     };
 
-    /** @brief Checks real source text/base identity and UTF-8 hunk boundaries without applying anything.
+    /** @brief Checks source identity and ensures hunks preserve UTF-8 and CRLF boundaries without applying anything.
      * @param base Captured proposal base. @param hunks Original-base ranges. @param current Actual source lease.
      * @return Success or stale/invalid failure; no buffer, history, save-base or disk mutation. */
     Result<void> ValidateAgainstSnapshot(const FileBase &base, std::span<const TextHunk> hunks, const SourceDocumentSnapshot &current);

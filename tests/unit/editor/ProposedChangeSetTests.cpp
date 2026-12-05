@@ -211,11 +211,34 @@ TEST_CASE("Unified patches preserve source line endings and check context", "[ed
     }
     const auto decoded = DecodeUnifiedPatch(patch, fixture.policy, PatchIdentity(), sources);
     REQUIRE(decoded.HasValue());
-    const auto &hunk = std::get<EditFile>(decoded.Value().Files().front()).hunks.front();
+    const auto files = decoded.Value().Files();
+    const auto &hunk = std::get<EditFile>(files.front()).hunks.front();
     CHECK(hunk.before == "a\r\nb\r\nc\r\n");
     CHECK(hunk.after == "a\r\nnew\r\nc\r\n");
     patch.replace(patch.find(" c"), 2, " z");
     CHECK(DecodeUnifiedPatch(patch, fixture.policy, PatchIdentity(), sources).HasError());
+}
+
+TEST_CASE("Structured patch hunks cannot split a CRLF terminator", "[editor][proposal][patch]") {
+    Fixture fixture;
+    constexpr std::string_view text = "a\r\nb\r\n";
+    const auto changed =
+        fixture.documents.Edit(fixture.code.Identity().instance, {fixture.code.Revision(), 0, fixture.code.Text().size(), text});
+    REQUIRE(changed.HasValue());
+    const std::array sources{changed.Value()};
+    const auto decode = [&](const std::string_view hunk) {
+        const auto prefix = R"({"version":1,"files":[{"kind":"edit","path":"code.cpp","hunks":[)";
+        return DecodeStructuredPatch(std::string{prefix} + std::string{hunk} + "]}]}", fixture.policy, PatchIdentity(), sources);
+    };
+    for (const auto hunk : {R"({"offset":2,"before":"","after":"x"})", R"({"offset":1,"before":"\r","after":""})",
+                            R"({"offset":2,"before":"\n","after":"x"})"}) {
+        const auto rejected = decode(hunk);
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == Errors::Invalid.code.Value());
+    }
+    REQUIRE(decode(R"({"offset":1,"before":"\r\n","after":"\n"})").HasValue());
+    CHECK(fixture.documents.Snapshot(changed.Value().Identity().instance).Value().SharesStateWith(changed.Value()));
+    CHECK(fixture.Disk("code.cpp") == "int x;\n");
 }
 
 TEST_CASE("Unified patches reject malformed coordinates and stale or ambiguous input", "[editor][proposal][patch]") {

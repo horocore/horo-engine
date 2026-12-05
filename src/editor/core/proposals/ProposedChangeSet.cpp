@@ -292,12 +292,20 @@ namespace Horo::Editor::Proposals {
             return at == text.size() || (static_cast<unsigned char>(text[at]) & 0xc0U) != 0x80U;
         }
 
-        /** @brief Checks exact removed text and scalar/BOM boundaries against a real immutable snapshot. */
+        /** @brief Detects an offset between the two bytes of one logical CRLF terminator. */
+        bool SplitsCrLf(const std::string_view text, const std::uint64_t at) {
+            return at > 0 && at < text.size() && text[at - 1] == '\r' && text[at] == '\n';
+        }
+
+        /** @brief Checks exact removed text and safe edit boundaries against an immutable snapshot. */
         Result<void> ValidateSnapshotHunk(const FileBase &base, const TextHunk &hunk, const std::string_view text) {
             if (hunk.offset > text.size() || hunk.before.size() > text.size() - hunk.offset)
                 return Fail<void>(Errors::Invalid);
-            if (hunk.offset < (base.utf8Bom ? 3U : 0U) || !ScalarBoundary(text, hunk.offset) ||
-                !ScalarBoundary(text, hunk.offset + hunk.before.size()) || text.substr(hunk.offset, hunk.before.size()) != hunk.before)
+            const auto end = hunk.offset + hunk.before.size();
+            if (SplitsCrLf(text, hunk.offset) || SplitsCrLf(text, end))
+                return Result<void>::Failure(MakeError(Errors::Invalid, "A source hunk splits a CRLF line ending."));
+            if (hunk.offset < (base.utf8Bom ? 3U : 0U) || !ScalarBoundary(text, hunk.offset) || !ScalarBoundary(text, end) ||
+                text.substr(hunk.offset, hunk.before.size()) != hunk.before)
                 return Fail<void>(Errors::StaleBase);
             return Result<void>::Success();
         }
