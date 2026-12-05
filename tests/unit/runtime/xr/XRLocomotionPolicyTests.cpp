@@ -352,6 +352,55 @@ namespace {
         REQUIRE(Motion(policy, sample, *rebased).velocityMetersPerSecond == Math::Vec3{});
     }
 
+    TEST_CASE("XR locomotion keeps the tracking cutoff across neutralization and rejects replay", "[xr][locomotion][comfort]") {
+        const XRLocomotionProfile profile{XRRoomScaleMove{4.0F, 0.5F}, {}, MaxGap};
+        auto policy = Policy(profile);
+        const auto first = Tracking(1, Step);
+        REQUIRE(Motion(policy, Sample(*first, 1), *first).velocityMetersPerSecond == Math::Vec3{});
+
+        std::uint32_t revision = 1;
+        std::int64_t time = Step;
+        SECTION("focus loss cannot be undone by replaying a focused publication") {
+            const auto lost = Tracking(2, Step * 2, XRTrackingFocusState::Unfocused);
+            REQUIRE_FALSE(policy.Evaluate(Sample(*lost, 2), *lost).Value());
+        }
+        SECTION("origin replacement cannot be undone by replaying its predecessor") {
+            const auto rebased = Tracking(2, Step * 2, XRTrackingFocusState::Focused, 2);
+            REQUIRE(Motion(policy, Sample(*rebased, 2), *rebased).velocityMetersPerSecond == Math::Vec3{});
+        }
+        SECTION("profile replacement preserves the last admitted publication") {
+            const auto next = Tracking(2, Step * 2);
+            REQUIRE(Motion(policy, Sample(*next, 2), *next).velocityMetersPerSecond == Math::Vec3{});
+            REQUIRE(policy.SetProfile(profile).HasValue());
+        }
+        SECTION("a timestamp cannot make a reused revision current") {
+            const auto next = Tracking(2, Step * 2);
+            REQUIRE(Motion(policy, Sample(*next, 2), *next).velocityMetersPerSecond == Math::Vec3{});
+            revision = 2;
+            time = Step * 3;
+        }
+        SECTION("a new revision cannot move runtime time backwards") {
+            const auto next = Tracking(2, Step * 2);
+            REQUIRE(Motion(policy, Sample(*next, 2), *next).velocityMetersPerSecond == Math::Vec3{});
+            revision = 3;
+        }
+        SECTION("a new revision cannot reinstate a retired origin") {
+            const auto rebased = Tracking(2, Step * 2, XRTrackingFocusState::Focused, 2);
+            REQUIRE(Motion(policy, Sample(*rebased, 2), *rebased).velocityMetersPerSecond == Math::Vec3{});
+            revision = 3;
+            time = Step * 3;
+        }
+        const auto replay = Tracking(revision, time);
+        RequireError(policy.Evaluate(Sample(*replay, 3), *replay), XRErrors::TrackingSnapshotStale);
+
+        const auto fresh = Tracking(3, Step * 2, XRTrackingFocusState::Focused, 2);
+        auto resumed = Sample(*fresh, 3);
+        resumed.head = Math::Vec3{};
+        CHECK(Motion(policy, resumed, *fresh).velocityMetersPerSecond == Math::Vec3{});
+        resumed.tick = resumed.sequence = 4;
+        CHECK(Motion(policy, resumed, *fresh).velocityMetersPerSecond == Math::Vec3{});
+    }
+
     TEST_CASE("XR room-scale motion honors gameplay rotation and renews the baseline on head replacement", "[xr][locomotion]") {
         auto policy = Policy({XRRoomScaleMove{2.0F, 0.4F}, {}, MaxGap});
         const auto first = Tracking(1, Step);

@@ -113,6 +113,12 @@ namespace Horo::XR {
             return left.session == right.session && left.origin == right.origin && left.bindingRevision == right.bindingRevision;
         }
 
+        /** @brief Allows repeated fixed ticks at one immutable cutoff or forward tracking publication. */
+        bool CurrentOrNewer(const XRInteractionCutoff &current, const XRInteractionCutoff &previous) noexcept {
+            return current == previous || (current.tracking > previous.tracking && current.sampledAt >= previous.sampledAt &&
+                                           current.origin >= previous.origin);
+        }
+
         /** @brief Preserves the authored speed bound after rounding a float direction. */
         Math::Vec3 BoundVelocity(Math::Vec3 velocity, float limit) noexcept {
             const double length = std::hypot(static_cast<double>(velocity.x), static_cast<double>(velocity.z));
@@ -247,10 +253,7 @@ namespace Horo::XR {
 
     /** @brief Resolves the selected translation and combines it with the current turn edge. */
     Result<Operation> XRLocomotionPolicy::Select(const XRLocomotionSample &sample, History &next) const {
-        const auto &cutoff = sample.scope.tracking;
-        const auto elapsed = cutoff.sampledAt.Nanoseconds() - next.cutoff.sampledAt.Nanoseconds();
-        if (elapsed < 0)
-            return RejectPolicy<Operation>(XRErrors::TrackingSnapshotStale);
+        const auto elapsed = sample.scope.tracking.sampledAt.Nanoseconds() - lastCutoff_.sampledAt.Nanoseconds();
         auto destination = SelectTeleport(sample, next);
         if (destination.HasError())
             return Result<Operation>::Failure(destination.ErrorValue());
@@ -312,7 +315,8 @@ namespace Horo::XR {
         if (sample.tick <= tick_ || sample.sequence <= sequence_ || sample.scope.player != player_ ||
             sample.scope.assignmentRevision != assignmentRevision_)
             return RejectPolicy<void>(XRErrors::IdentityStale);
-        if (const auto &cutoff = sample.scope.tracking; cutoff.session != session_ || cutoff != DescribeXRInteractionCutoff(tracking))
+        const auto &cutoff = sample.scope.tracking;
+        if (cutoff.session != session_ || cutoff != DescribeXRInteractionCutoff(tracking) || !CurrentOrNewer(cutoff, lastCutoff_))
             return RejectPolicy<void>(XRErrors::TrackingSnapshotStale);
         return Result<void>::Success();
     }
@@ -341,8 +345,7 @@ namespace Horo::XR {
 
     /** @brief Publishes only a successful active observation; repeated poses never become a new baseline. */
     void XRLocomotionPolicy::Commit(const XRLocomotionSample &sample, History &next) {
-        if (const auto &cutoff = sample.scope.tracking; next.neutralRequired || cutoff.sampledAt != next.cutoff.sampledAt) {
-            next.cutoff = cutoff;
+        if (next.neutralRequired || sample.scope.tracking.sampledAt != lastCutoff_.sampledAt) {
             next.head = sample.head;
             next.leftHand = sample.leftHand;
             next.rightHand = sample.rightHand;
@@ -351,6 +354,12 @@ namespace Horo::XR {
         }
         next.neutralRequired = false;
         history_ = std::move(next);
+        RecordAcceptedSample(sample);
+    }
+
+    /** @copydoc XRLocomotionPolicy::RecordAcceptedSample */
+    void XRLocomotionPolicy::RecordAcceptedSample(const XRLocomotionSample &sample) noexcept {
+        lastCutoff_ = sample.scope.tracking;
         tick_ = sample.tick;
         sequence_ = sample.sequence;
     }
@@ -389,13 +398,12 @@ namespace Horo::XR {
             return Frame::Failure(valid.ErrorValue());
         if (!Available(tracking)) {
             history_ = {};
-            tick_ = sample.tick;
-            sequence_ = sample.sequence;
+            RecordAcceptedSample(sample);
             return Frame::Success({});
         }
         if (!ValidSample(sample))
             return RejectPolicy<XRLocomotionFrame>(XRErrors::OperationInvalid);
-        auto next = SameReference(history_.cutoff, sample.scope.tracking) ? history_ : History{};
+        auto next = SameReference(lastCutoff_, sample.scope.tracking) ? history_ : History{};
         auto operation = ResolveOperation(sample, next);
         if (stopped_)
             return RejectPolicy<XRLocomotionFrame>(XRErrors::OperationUnavailable);

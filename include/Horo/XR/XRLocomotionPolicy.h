@@ -119,7 +119,9 @@ namespace Horo::XR {
          * @param tracking Current immutable tracking publication.
          * @return Optional adapter-ready intent or typed failure. Errors preserve history and allow an exact retry.
          * @details Loss of focus or tracking clears history and emits no command. Recovery inserts a neutral tick before
-         * movement resumes. The caller can retry a produced intent at the Character adapter while its dispatch is current.
+         * movement resumes. The last accepted tracking cutoff survives both recovery and profile replacement. A later tick
+         * may reuse the same cutoff or advance to a newer publication. The caller can retry a produced intent at the
+         * Character adapter while its dispatch is current.
          */
         [[nodiscard]] Result<std::optional<XRLocomotionIntent>> Evaluate(const XRLocomotionSample &sample,
                                                                          const XRTrackingSnapshot &tracking);
@@ -136,7 +138,6 @@ namespace Horo::XR {
 
     private:
         struct History final {
-            XRInteractionCutoff cutoff;
             std::optional<Math::Vec3> head;
             std::optional<Math::Vec3> leftHand;
             std::optional<Math::Vec3> rightHand;
@@ -158,12 +159,15 @@ namespace Horo::XR {
         [[nodiscard]] Result<void> ValidateScope(const XRLocomotionSample &sample, const XRTrackingSnapshot &tracking) const;
         [[nodiscard]] Result<std::optional<XRLocomotionOperation>> ResolveOperation(const XRLocomotionSample &sample, History &next);
         void Commit(const XRLocomotionSample &sample, History &next);
+        /** @brief Advances admission even when the current publication cannot emit motion. */
+        void RecordAcceptedSample(const XRLocomotionSample &sample) noexcept;
         [[nodiscard]] float VignetteOpacity(const XRLocomotionOperation &operation) const noexcept;
         XRLocomotionProfile profile_;
         XRSessionId session_;
         Input::PlayerId player_{};
         std::uint64_t assignmentRevision_{};
         std::weak_ptr<const IXRLocomotionDestinationOwner> destination_;
+        XRInteractionCutoff lastCutoff_;
         History history_;
         std::uint64_t tick_{};
         std::uint64_t sequence_{};

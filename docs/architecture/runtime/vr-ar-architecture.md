@@ -990,8 +990,11 @@ provides committed action values, calibrated pose positions and the destination
 tick duration. Physical motion uses only fresh tracking samples in the same
 calibration, with authored speed and continuity bounds. Profile changes, tracking
 loss and origin changes reset the pose history and require a neutral tick before
-resuming. Teleport checks a destination through the installed gameplay query owner,
-with the Character placement check still deciding whether the root can move.
+resuming. The last accepted tracking cutoff survives those resets. A later fixed
+tick may reuse that exact publication or adopt a higher tracking revision with
+nondecreasing sample time and origin revision. Teleport checks a destination
+through the installed gameplay query owner. The Character placement check still
+decides whether the root can move.
 
 An installed OpenXR product can declare a `reducedMotionTeleport` route alongside
 stick or arm-swing movement in its signed `locomotion` bindings. This route uses
