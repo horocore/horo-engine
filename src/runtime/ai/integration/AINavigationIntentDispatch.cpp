@@ -44,21 +44,21 @@ namespace Horo::AI {
             entry = {};
             return Result<bool>::Success(true);
         }
-        if (entry.tick != context.tick)
+        if (entry.tick != context.tick || context.dispatchTick < entry.tick)
             return Result<bool>::Failure(MakeError(AIErrors::SchedulerPhaseInvalid));
         if (!budget.Consume())
             return Result<bool>::Success(false);
         try {
-            return Publish(entry);
+            return Publish(entry, context.dispatchTick);
         } catch (const std::bad_alloc &) {
             return Result<bool>::Failure(MakeError(AIErrors::TaskCapacityExceeded));
         }
     }
 
     /** @copydoc AiNavigationIntentDispatch::Publish */
-    Result<bool> AiNavigationIntentDispatch::Publish(Entry &entry) {
+    Result<bool> AiNavigationIntentDispatch::Publish(Entry &entry, const std::uint64_t dispatchTick) {
         if (!entry.rejected) {
-            auto admitted = admit_(entry.task, std::move(entry.request), entry.tick);
+            auto admitted = admit_(entry.task, std::move(entry.request), dispatchTick);
             if (admitted.HasValue()) {
                 entry = {};
                 return Result<bool>::Success(true);

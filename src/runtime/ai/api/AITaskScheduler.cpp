@@ -899,7 +899,9 @@ namespace Horo::AI {
         // Reserve the finite command slice before callbacks, including cancellation or zero-work yield.
         entry.commands += units;
         report_.commands += units;
-        const auto committed = entry.executor->Commit(entry.context, budget);
+        auto context = entry.context;
+        context.dispatchTick = report_.tick;
+        const auto committed = entry.executor->Commit(context, budget);
         if (closed_)
             return;
         if (RetireIfCancelled(entry))

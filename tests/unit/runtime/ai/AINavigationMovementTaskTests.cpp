@@ -1,3 +1,4 @@
+#include "AITaskSchedulerTestSupport.h"
 #include "AiSceneTestSupport.h"
 #include "BehaviorTreeAsyncTestSupport.h"
 #include "DecisionGraphCompilerTestSupport.h"
@@ -227,6 +228,7 @@ namespace Horo::AI {
     TEST_CASE("Cooked decisions stage navigation during evaluation and admit it within intent dispatch", "[ai][navigation][scheduler]") {
         namespace Cook = DecisionGraphTestSupport;
         const bool reject = GENERATE(false, true);
+        const bool defer = GENERATE(false, true);
         Fixture navigation;
         Cook::Fixture decision;
         decision.probe.succeedTick = 100;
@@ -236,8 +238,13 @@ namespace Horo::AI {
 
         AiRuntimeCapability capability;
         std::optional<AiNavigationMovementTask> active;
+        std::uint64_t currentTick{1};
+        std::uint64_t admittedTick{};
         auto dispatch = AiNavigationIntentDispatch::Create(8, [&](const AiTaskContinuation &task, NavigationMovementRequest request,
                                                                   std::uint64_t tick) {
+            admittedTick = tick;
+            if (tick != currentTick)
+                return Result<void>::Failure(MakeError(NavigationErrors::StaleSnapshot));
             auto admitted =
                 AiNavigationMovementTask::Start(capability, task, *navigation.movement, std::move(request), navigation.At(tick));
             if (admitted.HasError())
@@ -254,7 +261,14 @@ namespace Horo::AI {
         };
 
         JobSystem jobs{{.workerCount = 0}};
-        auto ai = AiSceneRuntime::Create({}, AiSceneCookedDecisionExecution{jobs, {}, {}, {}, dispatch}).Value();
+        AiSceneCookedDecisionExecution execution{jobs, {}, {}, {}, dispatch};
+        if (defer) {
+            execution.scheduler.mode = AiSchedulingMode::BestEffort;
+            execution.scheduler.commandsPerTick = 1;
+            execution.agent.commandsPerTick = 1;
+            execution.timing = AiCookedDecisionTiming::BestEffortExternalFeedback;
+        }
+        auto ai = AiSceneRuntime::Create({}, execution).Value();
         auto source = TestSupport::MakeFixture(1, 10, navigation.binding.scene.Value(), 1);
         source.schema = decision.schema;
         source.plan = plan->Graphs().front().bindings;
@@ -268,17 +282,32 @@ namespace Horo::AI {
         capability = ai.CapabilityAtSafePoint();
         auto &scheduler = *ai.TaskSchedulerAtSafePoint().Value();
 
-        REQUIRE(scheduler.EvaluateAtDecision(1).HasValue());
+        const auto competing = std::make_shared<SchedulerTestSupport::Probe>();
+        if (defer) {
+            REQUIRE(scheduler.Register({source.binding.incarnation, {4, 1}}, TestSupport::MakeIdentity<AgentId>(90),
+                                       {.priority = AiTaskPriority::Urgent, .intervalTicks = 0, .commandsPerTick = 1}, competing,
+                                       competing)
+                        .HasValue());
+        }
+
+        REQUIRE(scheduler.EvaluateAtDecision(currentTick).HasValue());
         REQUIRE(staged);
         CHECK(navigation.movement->Status().state == NavigationMovementState::Idle);
-        const auto committed = scheduler.CommitAtIntentDispatch(1);
-        REQUIRE(committed.HasValue());
-        CHECK(committed.Value().failed == 0);
+        REQUIRE(scheduler.CommitAtIntentDispatch(currentTick).Value().failed == 0);
+        if (defer) {
+            CHECK(competing->committed == 1);
+            CHECK(admittedTick == 0);
+            CHECK(navigation.movement->Status().state == NavigationMovementState::Idle);
+            ++currentTick;
+            REQUIRE(scheduler.EvaluateAtDecision(currentTick).HasValue());
+            REQUIRE(scheduler.CommitAtIntentDispatch(currentTick).Value().failed == 0);
+        }
+        CHECK(admittedTick == currentTick);
         if (reject) {
             CHECK_FALSE(active.has_value());
             CHECK(navigation.movement->Status().state == NavigationMovementState::Idle);
             CHECK(decision.probe.cleanups == 0);
-            REQUIRE(scheduler.EvaluateAtDecision(2).HasValue());
+            REQUIRE(scheduler.EvaluateAtDecision(currentTick + 1).HasValue());
             CHECK(decision.probe.cleanups == 1);
             CHECK(decision.probe.resumes == 0);
             return;

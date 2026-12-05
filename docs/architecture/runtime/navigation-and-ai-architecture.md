@@ -3724,6 +3724,12 @@ perception, task completion and explicit requests bypass cadence. Fixed-tick
 polling coalesces missed intervals without catch-up. Authored priority, overdue
 age and persistent `AgentId` determine stable admission independently of registration
 order. After the declared starvation age, overdue agents precede ordinary priority.
+When the command budget defers an intent, `AiDecisionSliceContext::tick` retains the
+original evaluation tick. At commit, `dispatchTick` identifies the fixed tick that
+grants the command allowance. Navigation validates the queued continuation against
+its evaluation identity and uses the dispatch tick to resolve current owner
+observations and admit movement. Custom scheduler consumers should rebuild with the
+updated context layout and use `dispatchTick` for current-phase admission.
 `AiSchedulingReport` exposes starved/deferred, exhausted/yielded, failure and
 cancellation counts plus the original first callback error and its exact agent
 generation, authored identity, and phase. A flat Behavior Tree also preserves

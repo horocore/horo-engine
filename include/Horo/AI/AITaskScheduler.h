@@ -122,10 +122,11 @@ namespace Horo::AI {
     /** @brief Exact owner execution identity and coalesced causes; no mutable Scene capability. */
     struct AiDecisionSliceContext final {
         AgentHandle agent;
-        std::uint64_t tick{};
+        std::uint64_t tick{}; /**< Original evaluation tick, retained while its intents wait for a command allowance. */
         DecisionWakeReasons reasons;
         CancellationToken cancellation;
         AiSimulationTier tier{AiSimulationTier::Full};
+        std::uint64_t dispatchTick{}; /**< Current intent-dispatch tick. Zero during evaluation. */
     };
 
     /**
@@ -151,7 +152,8 @@ namespace Horo::AI {
             return std::nullopt;
         }
 
-        /** @brief Publishes a bounded prefix of evaluated intents. @param context Evaluation identity, revalidated by the scheduler.
+        /** @brief Publishes a bounded prefix of evaluated intents.
+         * @param context Evaluation identity and the current owner-issued dispatch tick.
          * @param budget Command allowance. @return True when all intents are committed, false to retain the bounded remainder. */
         [[nodiscard]] virtual Result<bool> Commit(const AiDecisionSliceContext &context, AiWorkBudget &budget) noexcept = 0;
         /** @brief Discards retained intents and transient evaluation at cancellation. Must be idempotent. */

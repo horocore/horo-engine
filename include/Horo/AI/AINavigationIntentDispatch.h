@@ -12,7 +12,7 @@ namespace Horo::AI {
     /** @brief Stores at most one staged movement request per agent for the canonical decision commit phase. */
     class AiNavigationIntentDispatch final : public IAiCookedDecisionIntentSink {
     public:
-        /** @brief Host admission of exact tree work. The host retains the admitted movement until it terminates. */
+        /** @brief Host admission of exact tree work at the current dispatch tick. The host retains the movement until it terminates. */
         using Admit = std::function<Result<void>(const AiTaskContinuation &, Navigation::NavigationMovementRequest, std::uint64_t)>;
 
         /** @brief Allocate dispatch slots outside the fixed loop.
@@ -44,7 +44,7 @@ namespace Horo::AI {
 
         AiNavigationIntentDispatch(std::size_t agents, Admit admit);
         /** @brief Calls the selected host admission once and offers failures to the original task. */
-        [[nodiscard]] Result<bool> Publish(Entry &entry);
+        [[nodiscard]] Result<bool> Publish(Entry &entry, std::uint64_t dispatchTick);
 
         std::vector<Entry> entries_;
         Admit admit_;
