@@ -16,6 +16,7 @@
 #include "Horo/Gameplay/GameplayNavigationContext.h"
 #include "Horo/Navigation/Backends/DeterministicCrowdProvider.h"
 #include "Horo/Navigation/Backends/RecastDetourCrowdProvider.h"
+#include "Horo/Navigation/NavigationErrors.h"
 #include "Horo/Physics/PhysicsErrors.h"
 #include "Horo/Platform/DynamicLibrary.h"
 #include "Horo/Platform/ExternalProcess.h"
@@ -39,6 +40,7 @@
 #include <limits>
 #include <nlohmann/json.hpp>
 #include <sstream>
+#include <stdexcept>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -1257,6 +1259,7 @@ namespace Horo::Application::CharacterSceneProductTest {
         enum class Scenario {
             MoveTo,
             Follow,
+            FollowProviderFailure,
             MissingAnimation,
             Animated,
             Dedicated,
@@ -1266,9 +1269,10 @@ namespace Horo::Application::CharacterSceneProductTest {
             RelevanceCadence
         };
         const auto scenario =
-            GENERATE(Scenario::MoveTo, Scenario::Follow, Scenario::MissingAnimation, Scenario::Animated, Scenario::Dedicated,
-                     Scenario::MissedWorker, Scenario::SaturatedWorker, Scenario::QualifiedCrowd, Scenario::RelevanceCadence);
-        const bool follows = scenario == Scenario::Follow;
+            GENERATE(Scenario::MoveTo, Scenario::Follow, Scenario::FollowProviderFailure, Scenario::MissingAnimation, Scenario::Animated,
+                     Scenario::Dedicated, Scenario::MissedWorker, Scenario::SaturatedWorker, Scenario::QualifiedCrowd, Scenario::RelevanceCadence);
+        const bool failingFollow = scenario == Scenario::FollowProviderFailure;
+        const bool follows = scenario == Scenario::Follow || failingFollow;
         const bool dedicated = scenario == Scenario::Dedicated;
         const bool workerPressure = scenario == Scenario::SaturatedWorker;
         const bool animated = scenario == Scenario::Animated || dedicated || workerPressure;
@@ -1301,6 +1305,7 @@ namespace Horo::Application::CharacterSceneProductTest {
         std::optional<NavigationAgentOwner> target;
         bool targetVisible = true;
         bool staged{};
+        std::size_t followFailures{};
         auto dynamic = NavigationDynamicRegistry::Create().Value();
         Math::Vec3 position;
         Math::Vec3 velocity;
@@ -1363,6 +1368,10 @@ namespace Horo::Application::CharacterSceneProductTest {
         };
         policy->follow = [&](const Runtime::RuntimeSceneView &scene, const NavigationAgentOwner owner, const std::uint64_t) {
             using Target = Result<std::optional<NavigationMovementTarget>>;
+            if (failingFollow) {
+                ++followFailures;
+                throw std::runtime_error("Follow target provider failed");
+            }
             if (!targetVisible || owner.scene.Value() != scene.RuntimeId().value)
                 return Target::Success(std::nullopt);
             const auto member = scene.Get({scene.RuntimeId(), {.index = owner.entityIndex, .generation = owner.entityGeneration}});
@@ -1511,15 +1520,17 @@ namespace Horo::Application::CharacterSceneProductTest {
             target = NavigationAgentOwner{NavigationSceneRuntimeId::Create(scene->RuntimeId().value).Value(), following->entity.index,
                                           following->entity.generation};
         }
-        if (scenario == Scenario::MissingAnimation) {
+        if (failingFollow || scenario == Scenario::MissingAnimation) {
             product.RunFrame();
             product.RunFrame();
             CHECK(staged);
             CHECK(captures == 0);
+            CHECK(followFailures == (failingFollow ? 1 : 0));
             REQUIRE(decision.probe.cleanups == 1);
             CHECK(decision.probe.lastTerminal == AI::AiTaskState::Failed);
             REQUIRE(decision.probe.lastFailure);
-            CHECK(decision.probe.lastFailure->code.Value() == Animation::AnimationErrors::GraphAdmissionRejected.code.Value());
+            const auto &expected = failingFollow ? NavigationErrors::ProviderFailed : Animation::AnimationErrors::GraphAdmissionRejected;
+            CHECK(decision.probe.lastFailure->code.Value() == expected.code.Value());
             return;
         }
         const auto positionReached = [&] {

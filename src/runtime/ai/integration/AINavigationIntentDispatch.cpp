@@ -55,10 +55,22 @@ namespace Horo::AI {
         }
     }
 
+    /** @copydoc AiNavigationIntentDispatch::InvokeAdmission */
+    Result<void> AiNavigationIntentDispatch::InvokeAdmission(Entry &entry, const std::uint64_t dispatchTick) {
+        try {
+            return admit_(entry.task, std::move(entry.request), dispatchTick);
+        } catch (const std::bad_alloc &) {
+            throw;
+        } catch (...) {
+            const auto &failure = Navigation::NavigationErrors::ProviderFailed;
+            return Result<void>::Failure({.code = failure.code, .domain = failure.domain, .severity = failure.defaultSeverity});
+        }
+    }
+
     /** @copydoc AiNavigationIntentDispatch::Publish */
     Result<bool> AiNavigationIntentDispatch::Publish(Entry &entry, const std::uint64_t dispatchTick) {
         if (!entry.rejected) {
-            auto admitted = admit_(entry.task, std::move(entry.request), dispatchTick);
+            auto admitted = InvokeAdmission(entry, dispatchTick);
             if (admitted.HasValue()) {
                 entry = {};
                 return Result<bool>::Success(true);
