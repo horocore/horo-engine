@@ -5,6 +5,7 @@
 #include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Foundation/Platform.h"
 #include "OwnedTestDirectory.h"
+#include "../../../../src/audio/backend/sdl3/Sdl3CaptureDefaults.h"
 
 #include <algorithm>
 #include <array>
@@ -16,6 +17,35 @@
 
 namespace Horo::Audio::Backend {
     namespace {
+        TEST_CASE("SDL capture defaults require complete evidence from every matching endpoint", "[audio][sdl3][capture]") {
+            const auto owner = AudioRuntimeId::Create(731).Value();
+            const AudioProcessingFormat mono{48'000, MakeAudioSpeakerLayout(AudioSpeakerPreset::Mono)};
+            const Sdl3Detail::CaptureDefaultRoute route{"Same name microphone", mono};
+            const AudioDiscoveredCaptureDevice matching{{owner, 1, 1}, route.name, AudioDeviceClass::Unknown, mono};
+            AudioDiscoveredCaptureDevice peer{{owner, 2, 1}, route.name, AudioDeviceClass::Unknown, std::nullopt};
+            Sdl3Detail::CaptureDefaultMatch match;
+            REQUIRE(match.Observe(route, route.name.c_str(), matching));
+            SECTION("another endpoint has the same name and an unreadable format") {
+                CHECK_FALSE(match.Observe(route, route.name.c_str(), peer));
+            }
+            SECTION("another endpoint has the same name and format") {
+                peer.preferredFormat = mono;
+                CHECK_FALSE(match.Observe(route, route.name.c_str(), peer));
+            }
+            SECTION("another endpoint disappears while its name is being checked") {
+                CHECK_FALSE(match.Observe(route, nullptr, peer));
+            }
+            SECTION("another endpoint has the same name but a distinct format") {
+                peer.preferredFormat = AudioProcessingFormat{44'100, mono.layout};
+                REQUIRE(match.Observe(route, route.name.c_str(), peer));
+                CHECK(match.Device() == matching.id);
+            }
+            SECTION("an unreadable format for another name cannot match the route") {
+                REQUIRE(match.Observe(route, "Another microphone", peer));
+                CHECK(match.Device() == matching.id);
+            }
+        }
+
         TEST_CASE("SDL speech clock rejects samples that cannot be aligned with the host clock", "[audio][sdl3][capture]") {
             Sdl3Detail::CaptureClock clock;
             constexpr std::uint32_t Rate = 48'000;

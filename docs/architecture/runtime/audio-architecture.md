@@ -2387,7 +2387,9 @@ Console, so it does not supply evidence for the other Windows roles.
 A role resolves to an enumerated input only when
 the complete native name and supported preferred PCM uniquely match. If that
 evidence is missing, ambiguous or changes during discovery, the role stays
-unresolved and callers can still choose an explicit input. A resolved name
+unresolved and callers can still choose an explicit input. An endpoint with
+the same native name and no format prevents a default binding because it
+cannot be ruled out. A resolved name
 can be used to present a device, while capture opens the pinned physical ID.
 
 Capture producers write into preallocated or policy-bounded buffers and never
