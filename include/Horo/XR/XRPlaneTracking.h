@@ -9,6 +9,7 @@
 #include <array>
 #include <optional>
 #include <span>
+#include <stop_token>
 
 namespace Horo::XR {
     struct XRPlaneTag;
@@ -69,15 +70,32 @@ namespace Horo::XR {
             return sampledAt_;
         }
 
-        /** @return The complete validated batch in increasing plane identity order. */
+        /** @return True while the publication owner still admits this grant. */
+        [[nodiscard]] bool IsAuthorized() const noexcept {
+            return authorization_.stop_possible() && !authorization_.stop_requested();
+        }
+
+        /** @return Maximum observation age allowed by the publication owner. */
+        [[nodiscard]] Duration MaximumAge() const noexcept {
+            return maximumAge_;
+        }
+
+        /** @return The validated batch in identity order, or an empty span after grant retirement.
+         * @pre Reacquire the span on use rather than retaining it across a change in owner authority.
+         */
         [[nodiscard]] std::span<const XRPlaneObservation> Planes() const noexcept {
+            if (!IsAuthorized())
+                return {};
             return std::span{planes_}.first(count_);
         }
 
     private:
         friend class XRPlanePublication;
+        friend class XRSpatialHits;
         XRPlaneScope scope_;
         XRRuntimeTime sampledAt_;
+        Duration maximumAge_;
+        std::stop_token authorization_;
         std::array<XRPlaneObservation, MaximumPlanes> planes_{};
         std::uint32_t count_{};
     };
@@ -91,6 +109,8 @@ namespace Horo::XR {
     class XRPlanePublication final {
     public:
         XRPlanePublication() = default;
+        /** @brief Withdraws the active grant before releasing the owner. */
+        ~XRPlanePublication();
         XRPlanePublication(const XRPlanePublication &) = delete;
         XRPlanePublication &operator=(const XRPlanePublication &) = delete;
 
@@ -127,6 +147,7 @@ namespace Horo::XR {
         XRPlaneScope active_;
         XRPlaneGrant lastGrant_;
         XRPlaneLimits limits_;
+        std::optional<std::stop_source> authorization_;
         std::optional<XRPlaneSnapshot> current_;
     };
 }  // namespace Horo::XR

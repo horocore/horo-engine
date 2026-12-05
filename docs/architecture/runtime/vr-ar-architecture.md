@@ -1068,6 +1068,11 @@ failure states.
   loss, origin replacement, permission denial and retirement withdraw geometry.
   Reading geometry or querying hits also checks the current native runtime
   clock, so a stalled Input cutoff cannot extend an observation's lifetime.
+  Copied plane observations and hit batches retain the original grant lifetime.
+  After retirement they expose no geometry through their accessors, and hit
+  queries reject the retired grant. A consumer age limit may only narrow the
+  original observation budget. Consumers reacquire spans when using a retained
+  batch and revalidate against the live owner before accepting a placement.
   Setup exposes only redacted state, and room geometry stays out of records and diagnostics.
 - Persistent anchors identify localization state and failure; they do not imply
   that every runtime supports cross-session restore.

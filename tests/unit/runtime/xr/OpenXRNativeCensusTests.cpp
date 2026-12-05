@@ -945,6 +945,7 @@ namespace Horo::Tests::OpenXR {
                 CHECK(geometry.labelCalls == labels);
                 CHECK_FALSE(script.hasSnapshot);
                 RequireFailureIdentity(capture.Read(scope, time(122)), XRErrors::PermissionDenied);
+                CHECK(first.Planes().empty());
                 REQUIRE(capture.Close().HasValue());
                 RequireFailureIdentity(capture.Start(attempt, scope, world, limits, time(123)), XRErrors::IdentityStale);
             }
@@ -961,6 +962,7 @@ namespace Horo::Tests::OpenXR {
                 script.completeResult = XR_ERROR_PERMISSION_INSUFFICIENT;
                 RequireFailureIdentity(advance(122), XRErrors::PermissionDenied);
                 RequireFailureIdentity(capture.Read(scope, time(122)), XRErrors::OperationUnavailable);
+                CHECK(first.Planes().empty());
             }
             SECTION("native query denial revokes old geometry even when snapshot cleanup fails") {
                 geometry.result = XR_ERROR_PERMISSION_INSUFFICIENT;
@@ -1020,16 +1022,19 @@ namespace Horo::Tests::OpenXR {
                 script.snapshotDestroyResult = XR_SUCCESS;
                 const auto resumed = status == XR_ERROR_RUNTIME_FAILURE ? failed : advance(123);
                 CHECK(script.polls == polls);
-                REQUIRE(capture.Close().HasValue());
-                CHECK_FALSE(script.hasSnapshot);
                 RequireFailureIdentity(failed, *expected);
                 if (status == XR_ERROR_RUNTIME_FAILURE) {
                     REQUIRE(previous.HasValue());
+                    REQUIRE(previous.Value().Planes().size() == 2);
                     CHECK(previous.Value().Planes()[0].id == original);
                 } else {
                     RequireFailureIdentity(previous, XRErrors::OperationUnavailable);
                     RequireFailureIdentity(resumed, XRErrors::OperationUnavailable);
                 }
+                REQUIRE(capture.Close().HasValue());
+                CHECK_FALSE(script.hasSnapshot);
+                if (previous.HasValue())
+                    CHECK(previous.Value().Planes().empty());
             }
             SECTION("withdrawal in a native callback stops the remaining reads and permits a new grant after retirement") {
                 enum class Revocation {

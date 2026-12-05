@@ -298,6 +298,8 @@ namespace Horo::Editor {
     std::optional<ImmersiveSurfaceHits> CollectImmersiveSurfaceHits(const std::span<const ImmersiveSpatialObservation> aligned,
                                                                     const std::uint64_t worldGeneration,
                                                                     const XR::XRPlaneSnapshot &current) noexcept {
+        if (!current.IsAuthorized())
+            return std::nullopt;
         ImmersiveSurfaceHits result{.scope = current.Scope(), .worldGeneration = worldGeneration};
         bool queried{};
         for (const auto &observation : aligned) {

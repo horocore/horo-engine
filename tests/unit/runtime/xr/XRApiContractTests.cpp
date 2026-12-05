@@ -273,6 +273,47 @@ namespace Horo::XR {
             RequireFailureIdentity(publication.Read(scope, sampledAt), XRErrors::OperationUnavailable);
         }
 
+        TEST_CASE("Retained XR plane copies cannot outlive their observation policy or grant", "[unit][xr][planes][spatial]") {
+            const auto session = MakeSession(MakeSystem());
+            const XRPlaneScope scope{session,
+                                     {{session, {2, 1}}, XRSpaceKind::World, MakeGeneration<XRWorldOriginRevision>(1)},
+                                     MakeGeneration<XRPlaneGrant>(1)};
+            const XRPlaneLimits limits{1, Duration::FromNanoseconds(10), Duration::FromNanoseconds(30)};
+            const auto sampledAt = XRRuntimeTime::Create(100).Value();
+            std::optional<XRPlanePublication> publication{std::in_place};
+            REQUIRE(publication->Activate(scope, limits).HasValue());
+            const XRPlaneObservation plane{.id = {session, {1, 1}}, .extentMeters = {2, 2}, .confidence = XRTrackingConfidence::High};
+            REQUIRE(publication->Publish(scope, sampledAt, std::span{&plane, 1}).HasValue());
+            const auto snapshot = publication->Read(scope, sampledAt);
+            REQUIRE(snapshot.HasValue());
+            XRSpatialHitRequest request{scope,
+                                        {{0, 1, 0}, {0, -1, 0}, 0, 2},
+                                        XRRuntimeTime::Create(130).Value(),
+                                        Duration::FromNanoseconds(60),
+                                        1};
+            const auto hits = QueryXRPlaneHits(snapshot.Value(), request);
+            REQUIRE(hits.HasValue());
+            REQUIRE(hits.Value().Hits().size() == 1);
+            request.now = XRRuntimeTime::Create(131).Value();
+            RequireFailureIdentity(QueryXRPlaneHits(snapshot.Value(), request), XRErrors::TrackingSnapshotStale);
+            request.now = sampledAt;
+
+            SECTION("grant revocation and replacement") {
+                publication->Revoke();
+                auto replacement = scope;
+                replacement.grant = MakeGeneration<XRPlaneGrant>(2);
+                REQUIRE(publication->Activate(replacement, limits).HasValue());
+                REQUIRE(publication->Publish(replacement, sampledAt, std::span{&plane, 1}).HasValue());
+                CHECK(publication->Read(replacement, sampledAt).Value().Planes().size() == 1);
+            }
+            SECTION("owner destruction") {
+                publication.reset();
+            }
+            CHECK(snapshot.Value().Planes().empty());
+            CHECK(hits.Value().Hits().empty());
+            RequireFailureIdentity(QueryXRPlaneHits(snapshot.Value(), request), XRErrors::PermissionDenied);
+        }
+
         TEST_CASE("XR environment queries evaluate asymmetric extents in the observed plane basis", "[unit][xr][spatial]") {
             const auto session = MakeSession(MakeSystem());
             const XRPlaneScope scope{session,

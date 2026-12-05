@@ -33,12 +33,15 @@ namespace Horo::XR {
         using Outcome = Result<XRSpatialHits>;
         if (request.scope != snapshot.Scope())
             return Outcome::Failure(MakeError(XRErrors::IdentityStale));
+        if (!snapshot.IsAuthorized())
+            return Outcome::Failure(MakeError(XRErrors::PermissionDenied));
         if (request.expectedSampledAt && *request.expectedSampledAt != snapshot.SampledAt())
             return Outcome::Failure(MakeError(XRErrors::TrackingSnapshotStale));
         if (!snapshot.SampledAt().IsValid() || !request.now.IsValid() || request.now < snapshot.SampledAt() ||
             request.maximumAge <= Duration{})
             return Outcome::Failure(MakeError(XRErrors::TimeDomainIncompatible));
-        if (request.now.Nanoseconds() - snapshot.SampledAt().Nanoseconds() > request.maximumAge.ToNanoseconds())
+        const auto maximumAge = std::min(request.maximumAge, snapshot.MaximumAge());
+        if (request.now.Nanoseconds() - snapshot.SampledAt().Nanoseconds() > maximumAge.ToNanoseconds())
             return Outcome::Failure(MakeError(XRErrors::TrackingSnapshotStale));
         if (request.maximumHits == 0 || request.maximumHits > XRPlaneSnapshot::MaximumPlanes)
             return Outcome::Failure(MakeError(XRErrors::CapacityExceeded));
@@ -47,9 +50,7 @@ namespace Horo::XR {
         if (ray.HasError())
             return Outcome::Failure(MakeError(XRErrors::OperationInvalid));
 
-        XRSpatialHits result;
-        result.source_ = snapshot.Scope();
-        result.sampledAt_ = snapshot.SampledAt();
+        XRSpatialHits result{snapshot};
         for (const auto &plane : snapshot.Planes()) {
             const auto hit = Intersect(ray.Value(), plane);
             if (hit.HasError())

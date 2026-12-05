@@ -642,6 +642,7 @@ namespace Horo::Editor {
             REQUIRE(missing.HasValue());
             CHECK_FALSE(CollectImmersiveSurfaceHits(repeated, World, missing.Value()));
             publication.Revoke();
+            CHECK_FALSE(CollectImmersiveSurfaceHits(std::span{&miss, 1}, World, live.Value()));
             auto replacement = scope;
             replacement.grant = XR::XRPlaneGrant::Create(2).Value();
             REQUIRE(publication.Activate(replacement, limits).HasValue());

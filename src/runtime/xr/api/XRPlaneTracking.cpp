@@ -1,6 +1,7 @@
 #include "Horo/XR/XRPlaneTracking.h"
 
 #include <cmath>
+#include <new>
 #include <utility>
 
 namespace Horo::XR {
@@ -22,6 +23,11 @@ namespace Horo::XR {
         }
     }  // namespace
 
+    /** @copydoc XRPlanePublication::~XRPlanePublication */
+    XRPlanePublication::~XRPlanePublication() {
+        Revoke();
+    }
+
     /** @copydoc XRPlanePublication::Activate */
     Result<void> XRPlanePublication::Activate(const XRPlaneScope &scope, const XRPlaneLimits &limits) {
         if (!ValidScope(scope) || limits.maximumPlanes == 0 || limits.minimumUpdateInterval <= Duration{} ||
@@ -33,6 +39,11 @@ namespace Horo::XR {
             return Result<void>::Failure(MakeError(XRErrors::OperationIncompatible));
         if (scope.grant <= lastGrant_)
             return Result<void>::Failure(MakeError(XRErrors::IdentityStale));
+        try {
+            authorization_.emplace();
+        } catch (const std::bad_alloc &) {
+            return Result<void>::Failure(MakeError(XRErrors::CapacityExceeded));
+        }
         active_ = scope;
         lastGrant_ = scope.grant;
         limits_ = limits;
@@ -65,6 +76,8 @@ namespace Horo::XR {
         XRPlaneSnapshot candidate;
         candidate.scope_ = scope;
         candidate.sampledAt_ = sampledAt;
+        candidate.maximumAge_ = limits_.maximumAge;
+        candidate.authorization_ = authorization_->get_token();
         for (const auto &plane : planes) {
             // Every validated plane belongs to this session, so slot order also excludes two live generations of one slot.
             if (!ValidPlane(plane, scope.session) ||
@@ -100,6 +113,10 @@ namespace Horo::XR {
 
     /** @copydoc XRPlanePublication::Revoke */
     void XRPlanePublication::Revoke() noexcept {
+        if (authorization_) {
+            authorization_->request_stop();
+            authorization_.reset();
+        }
         current_.reset();
         active_ = {};
         limits_ = {};
