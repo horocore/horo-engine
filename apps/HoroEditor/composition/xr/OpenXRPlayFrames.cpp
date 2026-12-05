@@ -928,8 +928,12 @@ namespace Horo::Application::Internal {
                                                        input_.origin.Value(),     revision.Value().Value(),
                                                        support.deviceIncarnation, support.capabilityRevision};
         const auto nativeReference = render_->ReferencePose(*scene_, frame, input_.origin);
-        if (nativeReference.HasError())
+        if (nativeReference.HasError()) {
+            WithdrawEditorPreviewEvidence();
             return Result<void>::Failure(nativeReference.ErrorValue());
+        }
+        if (OwnsEditorPreview() && FrameState::HasTrackedEditorViews(*render_->views))
+            ReconcileEditorPreviewEvidence(true);
         const auto reference = render_->GameplayReferencePose(*scene_, nativeReference.Value());
         if (reference.HasError())
             return Result<void>::Failure(reference.ErrorValue());

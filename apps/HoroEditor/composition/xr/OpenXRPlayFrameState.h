@@ -221,6 +221,15 @@ namespace Horo::Application::Internal {
             return compositor.ObservePacing(frame, now.Value());
         }
 
+        /** @brief Requires tracked eye and reference components to admit native Edit planning. */
+        [[nodiscard]] static bool HasTrackedEditorViews(const XR::OpenXRInternal::NativePresentationViews &observed) noexcept {
+            constexpr XrViewStateFlags tracked = XR_VIEW_STATE_POSITION_TRACKED_BIT | XR_VIEW_STATE_ORIENTATION_TRACKED_BIT;
+            const auto &components = observed.referenceToWorld.components;
+            return (observed.flags & tracked) == tracked && components.positionMeters.validity == XR::XRPoseComponentValidity::Tracked &&
+                   components.orientation.validity == XR::XRPoseComponentValidity::Tracked &&
+                   components.loss == XR::XRTrackingLossState::None;
+        }
+
         /** @brief Captures the late presentation-only views for the exact begun prediction. */
         Result<void> LocatePresentationViews() {
             const auto state = host.frames_.Snapshot();
@@ -228,11 +237,16 @@ namespace Horo::Application::Internal {
             if (time.HasError())
                 return Result<void>::Failure(time.ErrorValue());
             auto observedViews = host.composition_.session.LocatePresentation(session, time.Value());
-            if (observedViews.HasError())
+            if (observedViews.HasError()) {
+                host.WithdrawEditorPreviewEvidence();
                 return Result<void>::Failure(observedViews.ErrorValue());
-            if (host.frames_.LocateViews(state.frame, observedViews.Value().count) != XR::XRFrameStatus::Ok)
+            }
+            const auto &observed = observedViews.Value();
+            if (host.OwnsEditorPreview() && !HasTrackedEditorViews(observed))
+                host.WithdrawEditorPreviewEvidence();
+            if (host.frames_.LocateViews(state.frame, observed.count) != XR::XRFrameStatus::Ok)
                 return Result<void>::Failure(MakeError(XR::XRErrors::OperationIncompatible));
-            this->views.emplace(std::move(observedViews).Value());
+            views.emplace(std::move(observedViews).Value());
             return Result<void>::Success();
         }
 

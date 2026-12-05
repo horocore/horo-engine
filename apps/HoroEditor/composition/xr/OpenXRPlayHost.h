@@ -292,7 +292,7 @@ namespace Horo::Application::Internal {
          */
         [[nodiscard]] Result<bool> RetireEditorPreview() override;
         /** @brief Observes the current preview scope without admitting gameplay or exposing a native handle.
-         * @return Evidence only for the exact fresh, focused preview.
+         * @return Evidence only for the focused preview after admitting a tracked eye and World sample.
          */
         [[nodiscard]] std::optional<OpenXREditorPreviewEvidence> ReadEditorPreview() const noexcept;
         [[nodiscard]] Editor::EditorXrSetupReport ReadSetup() const noexcept override;
@@ -832,8 +832,10 @@ namespace Horo::Application::Internal {
         [[nodiscard]] bool HasCurrentEditorPreview(const XR::XRSessionSnapshot &session) const noexcept;
         /** @brief Cancels the issued planning lifetime at the first event or publication boundary that withdraws it. */
         void WithdrawEditorPreviewEvidence() noexcept;
-        /** @brief Issues a new planning lifetime only for current focused preview evidence. */
-        void RefreshEditorPreviewEvidence();
+        /** @brief Reconciles the focused scope and issues a lifetime only from verified tracking on the current prediction.
+         * @param trackedPrediction True only on the owner lane after exact tracked views and their World relation are admitted.
+         */
+        void ReconcileEditorPreviewEvidence(bool trackedPrediction);
 
         struct EditorPreviewRevision final {
             Runtime::SceneRuntimeId scene;

@@ -261,8 +261,8 @@ namespace Horo::Application::Internal {
         scene_->editorPreview.reset();
     }
 
-    /** @copydoc OpenXRPlayHost::RefreshEditorPreviewEvidence */
-    void OpenXRPlayHost::RefreshEditorPreviewEvidence() {
+    /** @copydoc OpenXRPlayHost::ReconcileEditorPreviewEvidence */
+    void OpenXRPlayHost::ReconcileEditorPreviewEvidence(const bool trackedPrediction) {
         if (!OwnsEditorPreview())
             return;
         const auto session = sessions_->Snapshot();
@@ -271,7 +271,7 @@ namespace Horo::Application::Internal {
         if (publication && (!current || publication->capabilities != session.capabilityRevision ||
                             publication->world != scene_->worldReference || publication->cancellation.Token().IsCancellationRequested()))
             WithdrawEditorPreviewEvidence();
-        if (current && !publication)
+        if (trackedPrediction && current && !publication)
             publication.emplace(SceneState::EditorPreviewPublication{session.capabilityRevision, scene_->worldReference,
                                                                      CancellationSource{scene_->preparationCancellation.Token()}});
     }

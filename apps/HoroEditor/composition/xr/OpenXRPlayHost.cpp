@@ -293,7 +293,7 @@ namespace Horo::Application::Internal {
             if (!scene_->retiring)
                 scene_->Retire(*this);
         }
-        RefreshEditorPreviewEvidence();
+        ReconcileEditorPreviewEvidence(false);
         return Result<bool>::Success(!observed.morePending);
     }
 

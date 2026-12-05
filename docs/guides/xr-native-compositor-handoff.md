@@ -269,7 +269,10 @@ Scene must contain the selected calibrated tracking root. Play waits for the
 Edit session and its presentation resources to retire before starting its own
 Scene. The desktop viewport resumes when the editor preview has retired.
 For local immersive planning, also use `--local-agent` and enable Scene
-proposals in the workspace MCP panel. The Agent panel's provider review and
+proposals in the workspace MCP panel. Planning becomes available after a
+tracked eye and World sample in the focused preview. Tracking loss or loss
+of focus withdraws planning and pending review authority. A fresh tracked
+sample opens a new planning scope. The Agent panel's provider review and
 the viewport's Apply approval are separate actions.
 
 An action-map reload commits one neutral Input cutoff before the existing
