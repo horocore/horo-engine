@@ -289,8 +289,15 @@ namespace Horo::Audio::Backend {
             SECTION("speech admission cannot authorize recording") {
                 grant.intent.purpose = Sdl3CapturePurpose::Speech;
                 REQUIRE(backend->StartCapture(descriptor, grant.intent, grant).HasValue());
+                WaitForActivity(*backend);
                 CHECK(backend->FinishRecording(descriptor.generation, grant).HasError());
-                REQUIRE(backend->StopCapture(descriptor.generation).HasValue());
+                auto recording = grant;
+                recording.intent.purpose = Sdl3CapturePurpose::Recording;
+                const auto denied = backend->FinishRecording(descriptor.generation, recording);
+                REQUIRE(denied.HasError());
+                CHECK(denied.ErrorValue().code.Value() == AudioErrors::CapturePermissionDenied.code.Value());
+                CHECK(backend->CaptureActivity().generation == grant.generation);
+                REQUIRE(backend->FinishSpeech(descriptor.generation, grant).HasValue());
             }
             SECTION("normal stop detaches the producer and transfers queued data") {
                 REQUIRE(backend->StartCapture(descriptor, grant.intent, grant).HasValue());
@@ -393,8 +400,15 @@ namespace Horo::Audio::Backend {
             SECTION("recording grant cannot seal speech") {
                 grant.intent.purpose = Sdl3CapturePurpose::Recording;
                 REQUIRE(backend->StartCapture(descriptor, grant.intent, grant).HasValue());
+                WaitForActivity(*backend);
                 CHECK(backend->FinishSpeech(grant.generation, grant).HasError());
-                REQUIRE(backend->StopCapture(grant.generation).HasValue());
+                auto speech = grant;
+                speech.intent.purpose = Sdl3CapturePurpose::Speech;
+                const auto denied = backend->FinishSpeech(grant.generation, speech);
+                REQUIRE(denied.HasError());
+                CHECK(denied.ErrorValue().code.Value() == AudioErrors::CapturePermissionDenied.code.Value());
+                CHECK(backend->CaptureActivity().generation == grant.generation);
+                REQUIRE(backend->FinishRecording(grant.generation, grant).HasValue());
             }
             SECTION("overflow invalidates the unread queue") {
                 REQUIRE(backend->StartCapture(descriptor, grant.intent, grant).HasValue());

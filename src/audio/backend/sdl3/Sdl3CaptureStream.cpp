@@ -526,11 +526,13 @@ namespace Horo::Audio::Backend {
     Result<AudioCaptureBuffer> Sdl3AudioBackend::FinishCapture(const std::uint64_t generation, const Sdl3CaptureGrant &grant,
                                                                const Sdl3CapturePurpose purpose) {
         using Output = Result<AudioCaptureBuffer>;
-        if (auto current = ReconcileCapture(generation, grant); current.HasError())
-            return Output::Failure(current.ErrorValue());
         auto &capture = impl_->capture;
+        if (!capture.stream || generation != capture.lastGeneration)
+            return Output::Failure(MakeError(AudioErrors::HandleStale));
         if (capture.activeGrant.intent.purpose != purpose)
             return Output::Failure(MakeError(AudioErrors::CapturePermissionDenied));
+        if (const auto current = ReconcileCapture(generation, grant); current.HasError())
+            return Output::Failure(current.ErrorValue());
         auto tail = capture.stream->Finish();
         const auto *failure = capture.stream->Failure();
         capture.Stop();
