@@ -7,6 +7,13 @@
 
 namespace Horo::XR {
     namespace {
+        /** @brief Distinguishes retired geometry from a retired grant and a verified miss. */
+        const ErrorCodeDescriptor *ObservationFailure(const XRPlaneSnapshot &snapshot) noexcept {
+            if (snapshot.IsRetained())
+                return nullptr;
+            return snapshot.IsAuthorized() ? &XRErrors::TrackingSnapshotStale : &XRErrors::PermissionDenied;
+        }
+
         /** @brief Restricts an infinite plane hit to the observation's finite local X/Z rectangle. */
         Result<std::optional<Math::RayHit>> Intersect(const Math::Ray &ray, const XRPlaneObservation &plane) {
             using Outcome = Result<std::optional<Math::RayHit>>;
@@ -33,8 +40,8 @@ namespace Horo::XR {
         using Outcome = Result<XRSpatialHits>;
         if (request.scope != snapshot.Scope())
             return Outcome::Failure(MakeError(XRErrors::IdentityStale));
-        if (!snapshot.IsAuthorized())
-            return Outcome::Failure(MakeError(XRErrors::PermissionDenied));
+        if (const auto *failure = ObservationFailure(snapshot))
+            return Outcome::Failure(MakeError(*failure));
         if (request.expectedSampledAt && *request.expectedSampledAt != snapshot.SampledAt())
             return Outcome::Failure(MakeError(XRErrors::TrackingSnapshotStale));
         if (!snapshot.SampledAt().IsValid() || !request.now.IsValid() || request.now < snapshot.SampledAt() ||
@@ -64,6 +71,8 @@ namespace Horo::XR {
         std::ranges::sort(std::span{result.hits_}.first(result.count_), [](const XRSpatialHit &lhs, const XRSpatialHit &rhs) {
             return std::tie(lhs.intersection.distance, lhs.plane) < std::tie(rhs.intersection.distance, rhs.plane);
         });
+        if (const auto *failure = ObservationFailure(snapshot))
+            return Outcome::Failure(MakeError(*failure));
         return Outcome::Success(std::move(result));
     }
 }  // namespace Horo::XR

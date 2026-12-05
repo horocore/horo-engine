@@ -952,11 +952,13 @@ namespace Horo::Tests::OpenXR {
             SECTION("paused world observations expire and recovered entities use new portable generations") {
                 geometry.noTracking = true;
                 CHECK(publish(122).Planes().empty());
+                CHECK(first.Planes().empty());
                 geometry.noTracking = false;
                 noPublication(132);
                 const auto recovered = publish(133);
                 REQUIRE(recovered.Planes().size() == 2);
                 CHECK(recovered.Planes()[0].id != original);
+                CHECK(first.Planes().empty());
             }
             SECTION("native permission loss immediately revokes the previously published result") {
                 script.completeResult = XR_ERROR_PERMISSION_INSUFFICIENT;

@@ -41,14 +41,19 @@ namespace Horo::XR {
 
         /** @return True while the original plane grant still authorizes access. */
         [[nodiscard]] bool IsAuthorized() const noexcept {
-            return authorization_.stop_possible() && !authorization_.stop_requested();
+            return XRPlaneSnapshot::GrantActive(authority_.get());
         }
 
-        /** @return Matches ordered by distance and identity, or an empty span after grant retirement.
+        /** @return Whether the original observation has survived grant and empty-batch withdrawal. */
+        [[nodiscard]] bool IsRetained() const noexcept {
+            return XRPlaneSnapshot::RetainsSample(authority_.get(), sampledAt_);
+        }
+
+        /** @return Matches ordered by distance and identity, or an empty span after withdrawal.
          * @pre Reacquire the span on use rather than retaining it across a change in owner authority.
          */
         [[nodiscard]] std::span<const XRSpatialHit> Hits() const noexcept {
-            if (!IsAuthorized())
+            if (!IsRetained())
                 return {};
             return std::span{hits_}.first(count_);
         }
@@ -58,11 +63,11 @@ namespace Horo::XR {
 
         /** @brief Retains the publication's exact grant and sample identity for the derived hit batch. */
         explicit XRSpatialHits(const XRPlaneSnapshot &snapshot) noexcept
-            : source_(snapshot.Scope()), sampledAt_(snapshot.SampledAt()), authorization_(snapshot.authorization_) {}
+            : source_(snapshot.Scope()), sampledAt_(snapshot.SampledAt()), authority_(snapshot.authority_) {}
 
         XRPlaneScope source_;
         XRRuntimeTime sampledAt_;
-        std::stop_token authorization_;
+        std::shared_ptr<const XRPlaneSnapshot::EvidenceAuthority> authority_;
         std::array<XRSpatialHit, XRPlaneSnapshot::MaximumPlanes> hits_{};
         std::uint32_t count_{};
     };

@@ -2164,6 +2164,8 @@ namespace Horo::Editor {
                 if (result.HasError())
                     return std::nullopt;
                 const auto &batch = result.Value();
+                if (!batch.IsRetained())
+                    return std::nullopt;
                 ImmersiveSurfaceHits captured{.scope = batch.Source(), .worldGeneration = frame.source.scene.value};
                 for (const auto &hit : batch.Hits())
                     captured.hits[captured.count++] = {hit.plane, hit.classification, hit.intersection.position};

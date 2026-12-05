@@ -643,6 +643,8 @@ namespace Horo::Editor {
             const auto missing = publication.Read(scope, later);
             REQUIRE(missing.HasValue());
             CHECK_FALSE(CollectImmersiveSurfaceHits(repeated, World, missing.Value()));
+            CHECK_FALSE(CollectImmersiveSurfaceHits(std::span{&miss, 1}, World, live.Value()));
+            CHECK(CollectImmersiveSurfaceHits(std::span{&miss, 1}, World, missing.Value()));
             publication.Revoke();
             CHECK_FALSE(CollectImmersiveSurfaceHits(std::span{&miss, 1}, World, live.Value()));
             auto replacement = scope;

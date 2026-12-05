@@ -298,6 +298,28 @@ namespace Horo::XR {
             RequireFailureIdentity(QueryXRPlaneHits(snapshot.Value(), request), XRErrors::TrackingSnapshotStale);
             request.now = sampledAt;
 
+            SECTION("an empty observation withdraws retained geometry without retiring the grant") {
+                const auto emptyAt = XRRuntimeTime::Create(110).Value();
+                REQUIRE(publication->Publish(scope, emptyAt, {}).HasValue());
+                REQUIRE(snapshot.Value().IsAuthorized());
+                CHECK(hits.Value().IsAuthorized());
+                CHECK_FALSE(hits.Value().IsRetained());
+                CHECK(snapshot.Value().Planes().empty());
+                CHECK(hits.Value().Hits().empty());
+                request.now = emptyAt;
+                RequireFailureIdentity(QueryXRPlaneHits(snapshot.Value(), request), XRErrors::TrackingSnapshotStale);
+                const auto empty = publication->Read(scope, emptyAt);
+                REQUIRE(empty.HasValue());
+                const auto miss = QueryXRPlaneHits(empty.Value(), request);
+                REQUIRE(miss.HasValue());
+                CHECK(miss.Value().Hits().empty());
+
+                const auto recoveredAt = XRRuntimeTime::Create(120).Value();
+                REQUIRE(publication->Publish(scope, recoveredAt, std::span{&plane, 1}).HasValue());
+                CHECK(publication->Read(scope, recoveredAt).Value().Planes().size() == 1);
+                CHECK(snapshot.Value().Planes().empty());
+                CHECK(hits.Value().Hits().empty());
+            }
             SECTION("grant revocation and replacement") {
                 publication->Revoke();
                 auto replacement = scope;
@@ -309,6 +331,8 @@ namespace Horo::XR {
             SECTION("owner destruction") {
                 publication.reset();
             }
+            if (publication)
+                publication->Revoke();
             CHECK(snapshot.Value().Planes().empty());
             CHECK(hits.Value().Hits().empty());
             RequireFailureIdentity(QueryXRPlaneHits(snapshot.Value(), request), XRErrors::PermissionDenied);
