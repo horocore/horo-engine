@@ -35,6 +35,7 @@
 #endif
 #if defined(HORO_HAS_OPENXR_VULKAN_HOST)
 #include "Horo/XR/XRSessionErrors.h"
+#include "ImmersiveCommandEnvelope.h"
 #include "OpenXRApplicationSession.h"
 #include "OpenXRPackageProbeWire.h"
 #include "OpenXRPlayHost.h"
@@ -2100,7 +2101,7 @@ namespace Horo::Editor {
         public:
             /** @brief Observes one committed input frame. Pointing contributes evidence only. */
             void Update(EditorMicrophoneSpeechSession &speech, const Application::Internal::OpenXRPlayHost &xr,
-                        const std::optional<PointerFrame> &frame, const Result<bool> &route) {
+                        const std::optional<PointerFrame> &frame, const ImmersivePointingPressEdge::Route route) {
                 if (!frame || source_ != frame->source) {
                     if (source_)
                         speech.RetirePointingSource();
@@ -2210,30 +2211,33 @@ namespace Horo::Editor {
 
         /** @brief Composes the selected XR input source with the shared World UI route. */
         class EditorXrWorldUiPointer final : private Runtime::Ui::UiEventHandler {
+            using Route = ImmersivePointingPressEdge::Route;
+
         public:
-            /** @brief Routes a current pointer and reports whether the World UI owns its interaction. */
-            [[nodiscard]] Result<bool> Update(const std::optional<Application::Internal::OpenXRWorldUiPointerFrame> &frame,
-                                              const Application::Internal::RuntimeUiPaintPort &port, std::uint64_t milliseconds) {
+            /** @brief Routes the current pointer and reports ownership of its interaction. */
+            [[nodiscard]] Result<Route> Update(const std::optional<Application::Internal::OpenXRWorldUiPointerFrame> &frame,
+                                               const Application::Internal::RuntimeUiPaintPort &port, std::uint64_t milliseconds) {
                 if (!frame)
-                    return CancelToScene(port);
-                const auto target = port.ReadPresentedWorldCanvas(frame->source.scene);
+                    return CancelToRoute(port, Route::Scene);
+                const auto target = port.ReadWorldPointerTarget(frame->source.scene);
                 if (target.HasError()) {
                     const auto cancelled = Cancel(port);
-                    return Result<bool>::Failure(cancelled.HasError() ? WithCause(target.ErrorValue(), cancelled.ErrorValue())
-                                                                      : target.ErrorValue());
+                    return Result<Route>::Failure(cancelled.HasError() ? WithCause(target.ErrorValue(), cancelled.ErrorValue())
+                                                                       : target.ErrorValue());
                 }
-                if (!target.Value())
-                    return CancelToScene(port);
+                const auto *canvas = std::get_if<Application::Internal::RuntimeUiPaintPresentedWorldCanvas>(&target.Value());
+                if (!canvas)
+                    return CancelToRoute(port, std::holds_alternative<std::monostate>(target.Value()) ? Route::Scene : Route::Unresolved);
                 if (current_ != frame->source) {
                     if (const auto cancelled = Cancel(port); cancelled.HasError())
-                        return Result<bool>::Failure(cancelled.ErrorValue());
+                        return Result<Route>::Failure(cancelled.ErrorValue());
                     current_ = frame->source;
                 }
-                const auto applied = pointer_.Update(port, frame->source.scene, *target.Value(), frame->sample.ray,
-                                                     frame->sample.selectDown, milliseconds, *this);
+                const auto applied =
+                    pointer_.Update(port, frame->source.scene, *canvas, frame->sample.ray, frame->sample.selectDown, milliseconds, *this);
                 if (applied.HasError())
-                    return Result<bool>::Failure(applied.ErrorValue());
-                return Result<bool>::Success(pointer_.ReservesScenePress(applied.Value()));
+                    return Result<Route>::Failure(applied.ErrorValue());
+                return Result<Route>::Success(pointer_.ReservesScenePress(applied.Value()) ? Route::WorldUi : Route::Scene);
             }
 
             /** @brief Neutralizes the existing gesture before focus, presentation or source ownership changes. */
@@ -2247,10 +2251,10 @@ namespace Horo::Editor {
             }
 
         private:
-            /** @brief Releases any previous canvas capture before yielding the pointer to scene observation. */
-            Result<bool> CancelToScene(const Application::Internal::RuntimeUiPaintPort &port) {
+            /** @brief Releases any previous canvas capture before reporting the new route. */
+            Result<Route> CancelToRoute(const Application::Internal::RuntimeUiPaintPort &port, const Route route) {
                 const auto result = Cancel(port);
-                return result.HasError() ? Result<bool>::Failure(result.ErrorValue()) : Result<bool>::Success(false);
+                return result.HasError() ? Result<Route>::Failure(result.ErrorValue()) : Result<Route>::Success(route);
             }
 
             Result<Runtime::Ui::UiEventResponse> Handle(Runtime::Ui::UiElementHandle, Runtime::Ui::UiEventPhase,
@@ -2822,7 +2826,8 @@ namespace Horo::Editor {
                     const auto routed = xrWorldUiPointer_.Update(pointer, authorities_.ui, milliseconds);
 #if defined(HORO_EDITOR_MAC_MICROPHONE_PERMISSION)
                     if (auto *speech = screenHost_->Services().TryGet<EditorMicrophoneSpeechSession>())
-                        xrSpeechPointing_.Update(*speech, *composition.xrPlay, pointer, routed);
+                        xrSpeechPointing_.Update(*speech, *composition.xrPlay, pointer,
+                                                 routed.HasError() ? ImmersivePointingPressEdge::Route::Unresolved : routed.Value());
 #endif
                     if (routed.HasError())
                         return Result<void>::Failure(routed.ErrorValue());

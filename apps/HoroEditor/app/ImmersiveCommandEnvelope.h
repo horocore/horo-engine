@@ -15,6 +15,13 @@ namespace Horo::Editor {
     /** @brief Tracks the observed raw button edge while leaving gesture ownership with the routed input owner. */
     class ImmersivePointingPressEdge final {
     public:
+        /** @brief Ownership of the current XR pointer input at the shared World UI boundary. */
+        enum class Route : std::uint8_t {
+            Scene,
+            WorldUi,
+            Unresolved
+        };
+
         /** @brief Distinguishes Scene admission from an edge with unresolved routing. */
         enum class Outcome : std::uint8_t {
             Ignored,
@@ -25,10 +32,10 @@ namespace Horo::Editor {
         /** @brief Classifies a new press after a release in the same capture generation.
          * @param captureGeneration Current Audio capture generation.
          * @param down Observed hardware button state, including after a failed UI route.
-         * @param route World UI routing outcome. True reserves the gesture, and failure leaves ownership unresolved.
+         * @param route World UI routing outcome, including when no current presentation can establish ownership.
          * @return The edge's resolved ownership, or an ignored outcome for UI-owned gestures and non-edges.
          */
-        [[nodiscard]] Outcome Observe(std::uint64_t captureGeneration, bool down, const Result<bool> &route) noexcept;
+        [[nodiscard]] Outcome Observe(std::uint64_t captureGeneration, bool down, Route route) noexcept;
         /** @brief Disarms an outgoing pointer source before its replacement can report a neutral sample. */
         void Reset() noexcept;
 

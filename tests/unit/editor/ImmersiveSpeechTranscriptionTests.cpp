@@ -438,15 +438,15 @@ namespace Horo::Editor {
         TEST_CASE("Pointing press edges preserve unresolved routing without admitting geometry", "[agent][immersive][speech]") {
             using enum ImmersivePointingPressEdge::Outcome;
             ImmersivePointingPressEdge edge;
-            const auto scene = Result<bool>::Success(false);
+            using Route = ImmersivePointingPressEdge::Route;
+            constexpr auto scene = Route::Scene;
             CHECK(edge.Observe(8, false, scene) == Ignored);
             SECTION("World UI reserves the press") {
-                CHECK(edge.Observe(8, true, Result<bool>::Success(true)) == Ignored);
+                CHECK(edge.Observe(8, true, Route::WorldUi) == Ignored);
             }
-            SECTION("World UI cannot resolve the route") {
-                const auto failure = Result<bool>::Failure(MakeError(XR::XRErrors::OperationUnavailable));
-                CHECK(edge.Observe(8, true, failure) == Unresolved);
-                CHECK(edge.Observe(8, true, failure) == Ignored);
+            SECTION("World UI is waiting for presentation") {
+                CHECK(edge.Observe(8, true, Route::Unresolved) == Unresolved);
+                CHECK(edge.Observe(8, true, Route::Unresolved) == Ignored);
             }
             CHECK(edge.Observe(8, true, scene) == Ignored);
             CHECK(edge.Observe(8, false, scene) == Ignored);

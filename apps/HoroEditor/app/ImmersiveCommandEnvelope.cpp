@@ -8,15 +8,15 @@
 namespace Horo::Editor {
     /** @copydoc ImmersivePointingPressEdge::Observe */
     ImmersivePointingPressEdge::Outcome ImmersivePointingPressEdge::Observe(const std::uint64_t captureGeneration, const bool down,
-                                                                          const Result<bool> &route) noexcept {
+                                                                            const Route route) noexcept {
         const bool pressed = captureGeneration != 0 && generation_ == captureGeneration && !down_ && down;
         generation_ = captureGeneration;
         down_ = down;
         if (!pressed)
             return Outcome::Ignored;
-        if (route.HasError())
+        if (route == Route::Unresolved)
             return Outcome::Unresolved;
-        return route.Value() ? Outcome::Ignored : Outcome::Scene;
+        return route == Route::Scene ? Outcome::Scene : Outcome::Ignored;
     }
 
     /** @copydoc ImmersivePointingPressEdge::Reset */

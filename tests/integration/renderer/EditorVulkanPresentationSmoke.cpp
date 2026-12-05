@@ -851,6 +851,15 @@ namespace Horo::Tests::VulkanEditor {
                 Check(port.HeadsetCanvasPresented(headsetInstance, *headsetReceipt, headsetProjected));
                 const auto hit = UiRequire(port.ReadPresentedWorldCanvas(sceneId));
                 CHECK(hit.has_value() == headsetProjected);
+                const auto route = UiRequire(port.ReadWorldPointerTarget(sceneId));
+                if (headsetProjected) {
+                    const auto *routed = std::get_if<RuntimeUiPaintPresentedWorldCanvas>(&route);
+                    REQUIRE(routed);
+                    REQUIRE(hit);
+                    CHECK(routed->presentation.interactionRevision == hit->presentation.interactionRevision);
+                } else {
+                    CHECK(std::holds_alternative<RuntimeUiPaintWorldCanvasPending>(route));
+                }
                 if (hit) {
                     CHECK(hit->instance == headsetInstance);
                     CHECK(hit->presentation.view == view);
@@ -904,6 +913,7 @@ namespace Horo::Tests::VulkanEditor {
             scene.lightSceneDomain = sceneId.value;
             CHECK_FALSE(port.InputEligible(retired));
             CHECK_FALSE(UiRequire(port.ReadPresentedWorldCanvas(retiredScene)));
+            CHECK(std::holds_alternative<std::monostate>(UiRequire(port.ReadWorldPointerTarget(retiredScene))));
             clock.Advance(Duration::FromMilliseconds(16));
             Check(runtime->RunFrame());
             CHECK(view != retired);
@@ -919,6 +929,8 @@ namespace Horo::Tests::VulkanEditor {
         Check(runtime->RunFrame());
         CHECK_FALSE(port.InputEligible(view));
         CHECK_FALSE(UiRequire(port.ReadPresentedWorldCanvas(sceneId)));
+        if (mode == UiRenderMode::WorldSpace)
+            CHECK(std::holds_alternative<RuntimeUiPaintWorldCanvasPending>(UiRequire(port.ReadWorldPointerTarget(sceneId))));
         project.scenes.Shutdown();
         runtime->Shutdown();
         host.viewport->ReleaseViewportCanvas();
