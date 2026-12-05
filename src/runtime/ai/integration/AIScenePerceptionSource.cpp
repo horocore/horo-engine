@@ -466,7 +466,8 @@ namespace Horo::AI {
         using Publication = Result<std::shared_ptr<const PerceptionSpatialSnapshot>>;
         if (auto owner = CapabilityAtSafePoint().ValidateAtSafePoint(); owner.HasError())
             return Publication::Failure(owner.ErrorValue());
-        if (!scene.IsCurrent() || scene.RuntimeId() != active_->binding.scene)
+        if (!scene.IsCurrent() || scene.RuntimeId() != active_->binding.scene ||
+            (active_->perceptionSpatial && !active_->perceptionSpatial->CurrentFor(scene)))
             return Publication::Failure(MakeError(AIErrors::PerceptionSpatialStale));
         auto prepared = Detail::PerceptionGroupPublication::PrepareScene(spatial, scene, revision, positions, filtering, active_->agents);
         if (prepared.HasError())
@@ -485,19 +486,18 @@ namespace Horo::AI {
         const auto state = active_;
         if (state->perceptionExecution || state->activatingPerception)
             return Result<void>::Failure(MakeError(AIErrors::PerceptionDescriptorConflict));
-        const auto snapshot = spatial.Current();
+        const auto snapshot = spatial.CurrentFor(scene);
         const auto revision = state->revision;
-        if (revision == std::numeric_limits<std::uint64_t>::max() || !scene.IsCurrent() || state->binding.scene != scene.RuntimeId() ||
-            state->perceptionSpatial != &spatial || !snapshot || snapshot->Scene() != scene.RuntimeId() ||
-            !snapshot->ReadAuthorization()->IsCurrent())
+        if (revision == std::numeric_limits<std::uint64_t>::max() || state->binding.scene != scene.RuntimeId() ||
+            state->perceptionSpatial != &spatial || !snapshot || !snapshot->ReadAuthorization()->IsCurrent())
             return Result<void>::Failure(MakeError(AIErrors::PerceptionSpatialStale));
         const auto policy = execution;
         if (auto validated = ValidatePerceptionExecution(policy); validated.HasError())
             return validated;
         const PerceptionCallbackScope activating{state->activatingPerception};
         const auto current = [&] {
-            return active_ == state && !state->closed && state->revision == revision && scene.IsCurrent() &&
-                   spatial.Current() == snapshot && policy.generation->CanAdmit();
+            return active_ == state && !state->closed && state->revision == revision && spatial.CurrentFor(scene) == snapshot &&
+                   policy.generation->CanAdmit();
         };
         try {
             std::vector<std::shared_ptr<Detail::SceneAgentPerception>> staged;
@@ -646,7 +646,7 @@ namespace Horo::AI {
         const auto &policy = active_->perceptionExecution;
         if (!policy || !policy->generation->CanAdmit())
             return Admission::Failure(MakeError(AIErrors::RuntimeUnavailable));
-        if (!scene.IsCurrent() || active_->binding.scene != scene.RuntimeId() || active_->perceptionSpatial != &spatial)
+        if (active_->binding.scene != scene.RuntimeId() || active_->perceptionSpatial != &spatial || !spatial.CurrentFor(scene))
             return Admission::Failure(MakeError(AIErrors::PerceptionSpatialStale));
         return CheckPerceptionTick(*active_, tick, fixedStep, *policy);
     }
@@ -729,7 +729,8 @@ namespace Horo::AI {
         using Snapshot = Result<PerceptionMemorySnapshot>;
         if (auto owner = CapabilityAtSafePoint().ValidateAtSafePoint(); owner.HasError())
             return Snapshot::Failure(owner.ErrorValue());
-        if (!scene.IsCurrent() || scene.RuntimeId() != active_->binding.scene || !scene.Get(recipient).HasValue())
+        if (!scene.IsCurrent() || scene.RuntimeId() != active_->binding.scene ||
+            (active_->perceptionSpatial && !active_->perceptionSpatial->CurrentFor(scene)) || !scene.Get(recipient).HasValue())
             return Snapshot::Failure(MakeError(AIErrors::PerceptionSpatialStale));
         if (active_->perceptionPollFailure)
             return Snapshot::Failure(*active_->perceptionPollFailure);
