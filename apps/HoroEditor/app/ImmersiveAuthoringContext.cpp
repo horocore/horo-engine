@@ -89,8 +89,7 @@ namespace Horo::Editor {
 
         /** @brief Admits only a complete document observation and the matching authority. */
         bool ValidIdentity(const ImmersiveContextIdentity &identity) noexcept {
-            return identity.projectOpening && identity.documentOpening && identity.documentRevision && ValidAuthority(identity) &&
-                   ValidXrScope(identity);
+            return identity.projectOpening && identity.documentOpening && ValidAuthority(identity) && ValidXrScope(identity);
         }
 
         /** @brief Play can consume speech locally. Other modes use the planning admission. */

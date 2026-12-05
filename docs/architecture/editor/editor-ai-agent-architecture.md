@@ -393,6 +393,8 @@ Ownership rules:
   retained drafts without giving the planner an MCP execution channel.
   A command-bound context uses that authenticated catalog path for model
   dispatch. Its context generation alone cannot admit a text-only request.
+  A saved Scene starts at revision zero. Its nonzero opening identity fences
+  that revision from any previous opening.
   Runtime replication authority does not authorize an editor proposal or its
   approval.
   A local Edit action can take one validated batched Scene proposal to the

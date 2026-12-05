@@ -51,7 +51,7 @@ namespace Horo::Editor {
     struct ImmersiveContextIdentity final {
         std::uint64_t projectOpening{};
         std::uint64_t documentOpening{};
-        std::uint64_t documentRevision{};
+        std::uint64_t documentRevision{}; /**< Zero is the saved Scene's first revision within its opening. */
         XR::XRSessionId xrSession;
         XR::XRSpaceId referenceSpace; /**< Exact calibrated World space admitted for spatial evidence. */
         std::uint64_t user{};

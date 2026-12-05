@@ -134,6 +134,20 @@ namespace Horo::Editor {
             CHECK(owner.Admit(*first, ImmersiveRequestKind::Plan) == ImmersiveAdmission::StaleContext);
         }
 
+        TEST_CASE("Immersive planning admits a newly opened saved Scene at revision zero", "[agent][immersive]") {
+            ImmersiveAuthoringContext owner;
+            auto identity = Opening();
+            identity.documentRevision = 0;
+            const auto saved = owner.Publish(identity, {});
+            REQUIRE(saved);
+            CHECK(owner.Admit(*saved, ImmersiveRequestKind::Plan) == ImmersiveAdmission::Admitted);
+            ++identity.documentRevision;
+            const auto edited = owner.Publish(identity, {});
+            REQUIRE(edited);
+            CHECK_FALSE(saved->IsCurrent());
+            CHECK(edited->Generation() != saved->Generation());
+        }
+
         TEST_CASE("Immersive context rejects bad observations and fences Play planning", "[agent][immersive]") {
             ImmersiveAuthoringContext owner;
             auto identity = Opening();

@@ -1,16 +1,25 @@
-#include "ImmersiveSpeechTestSupport.h"
-#include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "AgentTurnMcp.h"
-#include "EditorInspectionMcpTools.h"
 #include "EditorCommandMcpSession.h"
+#include "EditorInspectionMcpTools.h"
+#include "EditorWorkspaceControllerFilesystemTestSupport.h"
+#include "Horo/Editor/ProjectMutation.h"
+#include "Horo/Foundation/Platform.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
+#include "Horo/Scene/SceneSource.h"
+#include "ImmersiveSpeechTestSupport.h"
 #include "McpAuthorizationTestSupport.h"
+#include "../../support/OwnedTestDirectory.h"
+#include "editor/core/document/SceneDocumentPersistence.h"
 #include "editor/core/project_model/SceneObjectPresentation.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
-#include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/assets/AssetSceneDropFence.h"
 #include "editor/screens/workspace/panels/viewport/ViewportSceneReview.h"
-#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
+
+#include <filesystem>
+#include <fstream>
 
 namespace Horo::Editor {
     namespace {
@@ -18,11 +27,26 @@ namespace Horo::Editor {
 
         TEST_CASE("Immersive replay stages and approves exactly one real Scene change", "[agent][immersive][replay][scene-review]") {
             constexpr std::string_view Project = "project-one";
+            Horo::Tests::OwnedTestDirectory directory{"immersive-replay-scene"};
+            const auto root = std::filesystem::canonical(directory.Path());
+            const auto scenePath = root / "assets/scenes/main.horo";
+            HoroEditorWorkspaceControllerFilesystemTests::PrepareEmptyDefaultScene(root, scenePath);
+            const SceneSource::SceneObjectSnapshot authored{.id = {7},
+                                                            .name = "Original",
+                                                            .primitiveMesh = Runtime::PrimitiveMeshDescriptor::Defaults(
+                                                                Runtime::PrimitiveMeshType::Box)};
+            const auto encoded = SceneSource::EncodeSceneSource({.objects = std::span{&authored, 1}});
+            REQUIRE(static_cast<bool>(std::ofstream{scenePath, std::ios::binary} << encoded));
+
+            NativeDurableFileSystem files;
+            ProjectMutationCoordinator mutations(files);
             Runtime::RuntimeSceneService scenes;
             CancellationSource process;
             EditorWorkspaceDependencies dependencies;
             dependencies.world.documentSessionOwner = Assets::AssetId::FromBytes({1});
-            EditorWorkspaceController workspace{Project, scenes, {}, dependencies};
+            dependencies.mutations = &mutations;
+            dependencies.durableFiles = &files;
+            EditorWorkspaceController workspace{root, scenes, {}, dependencies};
             REQUIRE(scenes.Startup(process.Token()).HasValue());
             const Runtime::FrameContext frame{.frameNumber = 1, .cancellation = process.Token()};
             REQUIRE(scenes.OnPhase(Runtime::RuntimePhase::CommitDeferredLifecycleChanges, frame).HasValue());
@@ -128,12 +152,32 @@ namespace Horo::Editor {
                 CHECK(workspace.ViewModel().isDirty);
                 CHECK(workspace.ViewModel().canUndo);
                 CHECK(workspace.ApproveAgentSceneReview(staged.Value()).HasError());
+                workspace.UpdateAutosave(1.0F, 10);
+                const auto recovered = InspectProjectSceneRecovery(root, scenePath);
+                REQUIRE(recovered.HasValue());
+                REQUIRE(recovered.Value());
+                REQUIRE(recovered.Value()->approval);
+                CHECK(recovered.Value()->approval->reviewId == staged.Value());
+                CHECK(recovered.Value()->approval->baseRevision.value == fence.revision.value);
+                CHECK(recovered.Value()->approval->spatialImpactConfirmed);
+                REQUIRE(recovered.Value()->objects.size() == 1);
+                CHECK(recovered.Value()->objects.front().name == "Replayed name");
+                CHECK(recovered.Value()->objects.front().localTransform == desired);
+
                 EditorWorkspaceViewCommandData undo;
                 undo.command = EditorWorkspaceViewCommand::UndoScene;
                 workspace.ProcessCommand(undo);
                 CHECK(workspace.ViewModel().objects.front().name == original.name);
                 CHECK(workspace.ViewModel().objects.front().localTransform == original.localTransform);
                 CHECK_FALSE(workspace.ViewModel().canUndo);
+                workspace.FlushAutosave();
+                const auto retired = InspectProjectSceneRecovery(root, scenePath);
+                REQUIRE(retired.HasValue());
+                CHECK_FALSE(retired.Value());
+                const auto canonical = LoadProjectScene(root, scenePath);
+                REQUIRE(canonical.HasValue());
+                REQUIRE(canonical.Value().objects.size() == 1);
+                CHECK(canonical.Value().objects.front().name == original.name);
             }
             SECTION("revoked source consent withdraws the preview without a history entry") {
                 permission.RequestCancellation();
@@ -149,6 +193,26 @@ namespace Horo::Editor {
                 CHECK_FALSE(workspace.ViewModel().SceneReview());
                 CHECK(workspace.ViewModel().objects.front().name == original.name);
                 CHECK_FALSE(workspace.ViewModel().canUndo);
+            }
+            SECTION("disconnect after impact confirmation revokes the pending approval") {
+                REQUIRE(workspace.ConfirmAgentSceneReviewImpact(staged.Value()).HasValue());
+                REQUIRE(session.Close().HasValue());
+                CHECK(workspace.ApproveAgentSceneReview(staged.Value()).HasError());
+                CHECK_FALSE(workspace.ViewModel().SceneReview());
+                CHECK(workspace.ViewModel().objects.front().name == original.name);
+                CHECK_FALSE(workspace.ViewModel().canUndo);
+            }
+            SECTION("another authored change supersedes the pending approval") {
+                REQUIRE(workspace.ConfirmAgentSceneReviewImpact(staged.Value()).HasValue());
+                EditorWorkspaceViewCommandData editName;
+                editName.command = EditorWorkspaceViewCommand::UpdateObjectName;
+                editName.objectPayload = original.id;
+                editName.stringPayload = "Local edit";
+                workspace.ProcessCommand(editName);
+                CHECK(workspace.ApproveAgentSceneReview(staged.Value()).HasError());
+                CHECK_FALSE(workspace.ViewModel().SceneReview());
+                CHECK(workspace.ViewModel().objects.front().name == "Local edit");
+                CHECK(workspace.ViewModel().objects.front().localTransform == original.localTransform);
             }
         }
     }  // namespace
