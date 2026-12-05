@@ -62,6 +62,13 @@ namespace Horo::XR {
             return source.state != XRTrackedDeviceState::Disconnected;
         }
 
+        /** @brief Simulator scalar bindings always have an authored controller pose route. */
+        bool HasTrackedController(const XRSimulatorStep &step, const XRTrackedDeviceRole role) noexcept {
+            return std::ranges::any_of(std::span{step.sources}.first(step.sourceCount), [role](const XRSimulatorSource &source) {
+                return source.role == role && source.state == XRTrackedDeviceState::Tracked;
+            });
+        }
+
         XRTrackingState State(const std::span<const XRTrackedDeviceRecord> devices) noexcept {
             return std::ranges::any_of(devices,
                                        [](const auto &device) {
@@ -102,7 +109,9 @@ namespace Horo::XR {
         result.actionCount = step.actionCount;
         for (std::size_t index = 0; index < step.actionCount; ++index) {
             const auto &action = step.actions[index];
-            result.actions[index] = {{session, {action.bindingIndex + 1, 1}}, FakeKind(action.kind), {action.x, action.y}, action.active};
+            const bool active = action.active && HasTrackedController(step, action.role);
+            const auto value = active ? std::array{action.x, action.y} : std::array<float, 2>{};
+            result.actions[index] = {{session, {action.bindingIndex + 1, 1}}, FakeKind(action.kind), value, active};
         }
         return Result<XRFakeStep>::Success(result);
     }

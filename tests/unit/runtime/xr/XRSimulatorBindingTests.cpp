@@ -124,6 +124,71 @@ namespace {
         REQUIRE(host.router.ReadAction(host.context, host.action.id).x == 0.5F);
     }
 
+    TEST_CASE("Simulator tracking loss neutralizes controller actions in live and replayed Input", "[xr][simulator][bindings][loss]") {
+        BoundHost host;
+        const auto tracked = host.Controls();
+        auto lost = tracked;
+        lost.sources[1].state = XRTrackedDeviceState::TrackingLost;
+        lost.sources[1].pose.positionValid = false;
+        lost.sources[1].pose.orientationValid = false;
+        const std::array steps{tracked, lost, tracked};
+        const auto replay = GENERATE(false, true);
+        if (replay) {
+            const auto scenario = XRSimulatorScenario::Create({.steps = steps, .bindings = host.Fingerprint()});
+            REQUIRE(scenario.HasValue());
+            const auto encoded = EncodeXRSimulatorScenario(scenario.Value());
+            REQUIRE(encoded.HasValue());
+            const auto imported = ParseXRSimulatorScenario(encoded.Value());
+            REQUIRE(imported.HasValue());
+            REQUIRE(host.runtime->LoadScenario(imported.Value()).HasValue());
+            REQUIRE(host.runtime->Replay().HasValue());
+        }
+        REQUIRE(host.runtime->ArmCapture().HasValue());
+        const auto port = host.router.ActionCollection(host.context);
+        REQUIRE(port.HasValue());
+        const auto session = host.candidate->Session();
+        const auto revision = host.candidate->Revision();
+        const auto projection = XRInputProjection::Create(port.Value(), session, *host.candidate->Current(), revision);
+        REQUIRE(projection.HasValue());
+
+        XRDeviceId controller;
+        for (std::size_t index = 0; index < steps.size(); ++index) {
+            CAPTURE(index);
+            if (!replay)
+                REQUIRE(host.runtime->SetControls(steps[index]).HasValue());
+            const auto cutoff = Cutoff(index + 1);
+            const auto advanced = replay ? host.runtime->Tick(cutoff) : host.runtime->Step(cutoff);
+            REQUIRE(advanced.HasValue());
+            REQUIRE(advanced.Value().consumed);
+            const bool active = index != 1;
+            REQUIRE(advanced.Value().frame.actionCount == 1);
+            CHECK(advanced.Value().frame.actions[0].active == active);
+            const auto *snapshot = host.runtime->Tracking();
+            REQUIRE(snapshot);
+            REQUIRE(snapshot->Actions().size() == 1);
+            if (index == 0)
+                controller = snapshot->Actions()[0].device;
+            CHECK(snapshot->Actions()[0].device == controller);
+            CHECK(snapshot->Actions()[0].active == active);
+
+            host.collector.BeginFrame(index + 1);
+            auto opened = port.Value().Begin(host.collector.Commit());
+            REQUIRE(opened.HasValue());
+            auto frame = std::move(opened).Value();
+            REQUIRE(projection.Value().Append(*snapshot, session, snapshot->Revision(), snapshot->WorldOriginRevision(), revision, frame)
+                        .HasValue());
+            REQUIRE(frame.Commit().HasValue());
+            const auto &action = host.router.ReadAction(host.context, host.action.id);
+            CHECK(action.x == (active ? 0.5F : 0.0F));
+            CHECK(action.y == (active ? -0.25F : 0.0F));
+        }
+        REQUIRE(host.runtime->StopCapture().HasValue());
+        const auto recorded = host.runtime->RecordedScenario();
+        REQUIRE(recorded.HasValue());
+        CHECK(recorded.Value().Steps()[1].actions[0].active);
+        CHECK(recorded.Value().Steps()[1].actions[0].x == 0.5F);
+    }
+
     TEST_CASE("Simulator persisted binding ordinals reject changed semantic schema and accept fresh genuine sessions",
               "[xr][simulator][bindings]") {
         BoundHost first;

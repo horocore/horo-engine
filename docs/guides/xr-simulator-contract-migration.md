@@ -78,6 +78,12 @@ action/context/type/role/profile/control or order rejects replay. This identity
 is neither authentication nor Input authorization. Fresh genuine sessions can
 replay equivalent semantic plans.
 
+Losing a simulated controller pose neutralizes that controller's scalar actions
+before the next Input commit, even if the authored control stays held. Recovery
+can publish the same device generation again when tracking resumes. Recordings
+keep the authored controls and tracking state so replay can reproduce both the
+neutral cutoff and recovery.
+
 Artifacts have at most 256 steps, 64 scalar controls per step, seven pose sources,
 52 hand joints and the existing `XRFrameHardLimits` view ceiling. Parsing rejects
 unknown/duplicate fields, unsupported versions, invalid enums/order, nonfinite
