@@ -130,6 +130,21 @@ namespace {
             Draw(420);
         }
 
+        ImGuiID SourceApplyId(const std::uint64_t revision, const char *label = "###source_patch_apply") const {
+            auto *chat = ChatWindow();
+            REQUIRE(chat);
+            const int high = static_cast<int>(revision >> 32U);
+            const int low = static_cast<int>(revision & 0xffffffffU);
+            const auto seed = ImHashData(&low, sizeof low, chat->GetID(high));
+            return ImHashStr(label, 0, seed);
+        }
+
+        void ActivateSourceApply(const std::uint64_t revision, const char *label = "###source_patch_apply") {
+            ImGui::FocusWindow(ChatWindow());
+            ImGui::ActivateItemByID(SourceApplyId(revision, label));
+            Draw(420);
+        }
+
         void Enter(const char *id, const char *value) {
             Activate(id, true);
             REQUIRE(ImGui::GetActiveID() == ChatWindow()->GetID(id));
@@ -1501,7 +1516,7 @@ namespace {
         const auto stale = fixture.DrawnText();
         CHECK(stale.find(review.files.front().path.Value()) == std::string::npos);
         CHECK(stale.find("The source changed after this request.") != std::string::npos);
-        fixture.Activate("###source_patch_apply");
+        fixture.ActivateSourceApply(2);
         CHECK(applyRequests == 0);
         CHECK(fixture.command.command == EditorWorkspaceViewCommand::None);
         CHECK(offered.sources.back().IsCurrent());
@@ -1635,7 +1650,7 @@ namespace {
         REQUIRE(Await([&] {
             return fixture.DrawnText().find("Saved source review restored.") != std::string::npos;
         }));
-        fixture.Activate("###source_patch_apply");
+        fixture.ActivateSourceApply(1);
         CHECK(fixture.command.command == EditorWorkspaceViewCommand::None);
         bool mixed{};
         SECTION("A selected deletion keeps its dedicated confirmation") {
@@ -1643,11 +1658,11 @@ namespace {
             ImGui::FocusWindow(fixture.ChatWindow());
             ImGui::ActivateItemByID(ImHashStr("###source_patch_reject_file", 0, fixture.ChatWindow()->GetID(0)));
             fixture.Draw(420);
-            fixture.Activate("###source_patch_confirm_delete");
+            fixture.ActivateSourceApply(2, "###source_patch_confirm_delete");
         }
         SECTION("The group confirmation applies the deletion and text edit together") {
             mixed = true;
-            fixture.Activate("###source_patch_confirm_moves");
+            fixture.ActivateSourceApply(1, "###source_patch_confirm_moves");
         }
         REQUIRE(fixture.command.command == EditorWorkspaceViewCommand::ApplySourceReview);
         CHECK(std::filesystem::is_regular_file(project.directory / "remove.cpp"));
@@ -1774,6 +1789,7 @@ namespace {
         REQUIRE(Await([&] {
             return fixture.DrawnText().find("Source review saved in this project.") != std::string::npos;
         }));
+        const auto priorWorkspaceApply = fixture.SourceApplyId(6);
         fixture.panels.DetachAll();
         PanelContext next{.dataBus = fixture.gui.editorEvents,
                           .inputRouter = &fixture.gui.input,
@@ -1789,12 +1805,17 @@ namespace {
         CHECK(fixture.DrawnText().find("Accepted") != std::string::npos);
         CHECK(one.IsCurrent());
         CHECK(two.IsCurrent());
+        activateByKeyboard(priorWorkspaceApply);
+        REQUIRE(fixture.command.command == EditorWorkspaceViewCommand::None);
+        const auto previousApply = fixture.SourceApplyId(7);
         select(fixture.ChatWindow()->GetID(0), "###source_patch_hunks");
         select(hunkSeed(0), "###source_patch_reject_hunk");
         select(fixture.ChatWindow()->GetID(1), "###source_patch_accept_file");
+        activateByKeyboard(previousApply);
+        REQUIRE(fixture.command.command == EditorWorkspaceViewCommand::None);
         Theme::ApplyUiScale(150, 1.0F);
         INFO("Apply at increased scale");
-        activateByKeyboard(fixture.ChatWindow()->GetID("###source_patch_apply"));
+        activateByKeyboard(fixture.SourceApplyId(9));
         Theme::ApplyUiScale(100, 1.0F);
         REQUIRE(fixture.command.command == EditorWorkspaceViewCommand::ApplySourceReview);
         CHECK(one.IsCurrent());

@@ -1795,7 +1795,13 @@ namespace Horo::Editor {
                                                                                                             : "source_patch_invalid";
                     return;
                 }
-                patchReview_.emplace(std::move(review).Value());
+                PresentPatchReview(std::move(review).Value());
+            }
+
+            /** @brief Presents a new review with a fresh apply identity, including when reopening the same proposal. */
+            void PresentPatchReview(EditorLocalAgentPatchReview review) {
+                patchReview_.emplace(std::move(review));
+                ++patchApplyRevision_;
             }
 
             /** @brief Rechecks this exact reply with one explicitly named, read-only destination. */
@@ -1842,6 +1848,8 @@ namespace Horo::Editor {
                              const Proposals::ReviewChoice choice) {
                 const auto result = review.decisions.Decide(*review.plan, target, choice);
                 status_ = result.HasError() ? "source_patch_stale" : nullptr;
+                if (result.HasValue())
+                    ++patchApplyRevision_;
             }
 
             /** @brief Draws review decisions for one canonical file or hunk. */
@@ -2059,8 +2067,12 @@ namespace Horo::Editor {
                     DecidePatch(review, {}, Proposals::ReviewChoice::Accept);
                 if (Button(locale, "source_patch_reject", state != Rejected))
                     DecidePatch(review, {}, Proposals::ReviewChoice::Reject);
-                if (Button(locale, "source_patch_undo", review.decisions.CanUndo()))
-                    status_ = review.decisions.Undo(*review.plan).HasError() ? "source_patch_stale" : nullptr;
+                if (Button(locale, "source_patch_undo", review.decisions.CanUndo())) {
+                    const auto undone = review.decisions.Undo(*review.plan);
+                    status_ = undone.HasError() ? "source_patch_stale" : nullptr;
+                    if (undone.HasValue() && undone.Value())
+                        ++patchApplyRevision_;
+                }
             }
 
             /** @brief Rebuilds the exact offered-file policy before staging the explicit application. */
@@ -2218,7 +2230,7 @@ namespace Horo::Editor {
                     status_ = "source_patch_checkpoint_missing";
                     return;
                 }
-                patchReview_ = std::move(loaded).Value();
+                PresentPatchReview(std::move(loaded).Value().value());
                 response_.clear();
                 status_ = "source_patch_checkpoint_loaded";
             }
@@ -2231,7 +2243,7 @@ namespace Horo::Editor {
                     status_ = "source_patch_invalid";
                     return;
                 }
-                patchReview_.emplace(std::move(preview.review).Value());
+                PresentPatchReview(std::move(preview.review).Value());
                 status_ = nullptr;
             }
 
@@ -2316,7 +2328,12 @@ namespace Horo::Editor {
                                     fonts);
                 }
                 const auto *action = PatchApplyLabel(kind.value_or(EditorPatchFileKind::Edit), accepted > 1);
-                if (requestSourceReviewApply_ && Button(locale, action, kind.has_value() && !writingAudit))
+                ImGui::PushID(static_cast<int>(patchApplyRevision_ >> 32U));
+                ImGui::PushID(static_cast<int>(patchApplyRevision_ & 0xffffffffU));
+                const bool apply = requestSourceReviewApply_ && Button(locale, action, kind.has_value() && !writingAudit);
+                ImGui::PopID();
+                ImGui::PopID();
+                if (apply)
                     QueueSourceApply(review, command);
                 if (!buildRoot_.empty() && Button(locale, "source_patch_checkpoint_save", CanCheckpointPatchReview()))
                     SavePatchReview(review);
@@ -2604,6 +2621,7 @@ namespace Horo::Editor {
             bool sourceApplyQueued_{};
             EditorLocalAgentPatchSource patchSource_;
             std::optional<EditorLocalAgentPatchReview> patchReview_;
+            std::uint64_t patchApplyRevision_{}; /**< Changes with each presented review or accepted decision change. */
             std::vector<PatchDiagnostics> patchDiagnostics_;
             std::string patchDestination_;
             std::shared_ptr<const Platform::IProjectReadFiles> projectFiles_;

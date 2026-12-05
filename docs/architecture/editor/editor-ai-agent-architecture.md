@@ -1196,7 +1196,9 @@ checkpoint preserves the decisions at save time. Undo tracks decisions made
 in the current review session.
 
 The Local Model panel queues an explicit Apply command with the accepted review
-and its exact offered-file policy. The workspace dispatches it after drawing.
+and its exact offered-file policy. A new review or a decision change gives its
+Apply control a fresh identity, so pending keyboard input cannot approve a
+different selection. The workspace dispatches the approved command after drawing.
 The preparation worker uses one plan, aggregate text budget, and audit for
 the entire accepted selection. It renders accepted text from original ranges,
 inspects each structural destination, and records saved-file evidence before
