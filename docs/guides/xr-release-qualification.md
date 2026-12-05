@@ -163,6 +163,9 @@ A build, package receipt or diagnostic artifact from another tuple cannot fill
 a physical check.
 An Android diagnostic APK or preflight receipt also cannot identify the product
 build or package receipt of any claimed tuple in the matrix.
+A Desktop preflight receipt likewise cannot identify a build or a standalone
+package. A PCVR row may use its own verified Desktop preflight as its package
+receipt when the two roles share the same file.
 Display, render-timing, and reported mixed-reality captures also belong to the
 original run and cannot be referenced as another tuple's physical observation.
 Adding metadata to these captures preserves their specialized evidence role.

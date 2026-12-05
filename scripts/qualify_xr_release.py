@@ -119,7 +119,7 @@ def verify_desktop_route(row: dict, evidence: Evidence, identity: dict) -> None:
         return
     require(identity["hostPlatform"].lower() in DESKTOP_HOSTS and identity["renderer"].lower() == DESKTOP_RENDERER,
             "Unsupported PCVR host or renderer for the packaged OpenXR route")
-    digest = row.get("desktopPreflightSha256", identity["packageReceiptSha256"])
+    digest = desktop_preflight_receipt(row)
     require(digest is not None, "Required Desktop preflight was not run")
     expected = desktop_receipt_digest(identity["packageReceiptSha256"], digest, component)
     evidence.desktop_preflight(expected, identity, component)
@@ -129,6 +129,26 @@ def declared_android_preflight_artifacts(row: dict) -> set[str]:
     """Return identities that can only serve as Android diagnostic setup evidence."""
     android = row.get("androidPreflight")
     return {android["receiptSha256"], android["apkSha256"]} if android is not None else set()
+
+
+def desktop_preflight_receipt(row: dict) -> str | None:
+    """Resolve a separately declared Desktop receipt or the legacy PCVR package receipt."""
+    if "desktopPreflightSha256" in row:
+        return row["desktopPreflightSha256"]
+    declaration = row["declaration"]
+    if declaration is not None and declaration["tuple"]["connectionMode"] != "Standalone":
+        return declaration["tuple"]["packageReceiptSha256"]
+    return None
+
+
+def check_product_artifact_roles(row: dict, android: frozenset[str], desktop: frozenset[str]) -> None:
+    """Keep setup evidence separate from product identity, including across matrix rows."""
+    identity = row["declaration"]["tuple"]
+    build, package = identity["buildSha256"], identity["packageReceiptSha256"]
+    require(android.isdisjoint((build, package)), "Android preflight artifacts cannot identify the qualified product")
+    legacy_pcvr_receipt = identity["connectionMode"] != "Standalone" and desktop_preflight_receipt(row) == package
+    require(build not in desktop and (package not in desktop or legacy_pcvr_receipt),
+            "Desktop preflight receipt cannot identify the qualified product")
 
 
 def declared_preflight_artifacts(row: dict) -> set[str]:
@@ -188,6 +208,7 @@ def assess(value: object, evidence: Evidence) -> tuple[list[str], list[str]]:
     )
     preflight_artifacts = frozenset(artifact for row in rows for artifact in declared_preflight_artifacts(row))
     android_diagnostics = frozenset(artifact for row in rows for artifact in declared_android_preflight_artifacts(row))
+    desktop_receipts = frozenset(filter(None, map(desktop_preflight_receipt, rows)))
     messages = []
     failures = []
     reference_modes = {row["declaration"]["tuple"]["connectionMode"] for row in claims if row["category"] == "Reference"}
@@ -209,9 +230,7 @@ def assess(value: object, evidence: Evidence) -> tuple[list[str], list[str]]:
             messages.append(f"{label}: {row['category']} planning")
             continue
         try:
-            identity = row["declaration"]["tuple"]
-            require(android_diagnostics.isdisjoint((identity["buildSha256"], identity["packageReceiptSha256"])),
-                    "Android preflight artifacts cannot identify the qualified product")
+            check_product_artifact_roles(row, android_diagnostics, desktop_receipts)
             status, observations = verify_claim(row, evidence, revision, product_artifacts=product_artifacts,
                                                 preflight_artifacts=preflight_artifacts)
             require(claimed_observations.isdisjoint(observations), "Physical observation artifact was reused across smoke runs")

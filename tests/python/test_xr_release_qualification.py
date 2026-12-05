@@ -1304,6 +1304,26 @@ def test_legacy_desktop_claim_uses_the_package_receipt_when_it_is_the_preflight(
     assert passed.returncode == 0, passed.stderr
 
 
+@pytest.mark.parametrize("field", ["buildSha256", "packageReceiptSha256"])
+@pytest.mark.parametrize("route", ["separate", "legacy", "planning"])
+def test_desktop_preflight_cannot_identify_a_standalone_product(release, field, route):
+    matrix, evidence = release
+    standalone, desktop = matrix["tuples"]
+    if route == "planning":
+        desktop = make_claim(evidence, "WirelessStreaming", category="Future")
+        desktop.update(releaseClaim=False, recordSha256=None)
+        matrix["tuples"].append(desktop)
+    diagnostic = desktop["desktopPreflightSha256"]
+    if route == "legacy":
+        del desktop["desktopPreflightSha256"]
+        del desktop["desktopComponentSha256"]
+        update_claim_identity(desktop, evidence, packageReceiptSha256=diagnostic)
+    update_claim_identity(standalone, evidence, **{field: diagnostic})
+    result = run_matrix(release)
+    assert result.returncode == 1
+    assert "Standalone (xr-platform): Desktop preflight receipt cannot identify the qualified product" in result.stderr
+
+
 @pytest.mark.parametrize(("component", "reason"), [
     (None, "Separate Desktop preflight requires the package component digest"),
     ("2" * 64, "Desktop preflight uses a different installed component"),
