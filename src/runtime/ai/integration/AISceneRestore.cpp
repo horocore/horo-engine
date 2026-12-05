@@ -256,7 +256,7 @@ namespace Horo::AI {
 
     /** @copydoc AiSceneRuntime::CaptureCanonicalState(Runtime::RuntimeSceneView, std::size_t) const */
     Result<AiCanonicalState> AiSceneRuntime::CaptureCanonicalState(const Runtime::RuntimeSceneView scene, std::size_t maximumBytes) const {
-        if (shutdown_ || !active_)
+        if (IsShutdown() || !active_)
             return Result<AiCanonicalState>::Failure(MakeError(AIErrors::RuntimeUnavailable));
         if (const auto valid = ValidateScene(scene, active_->binding); valid.HasError())
             return Result<AiCanonicalState>::Failure(valid.ErrorValue());
@@ -299,7 +299,7 @@ namespace Horo::AI {
         const Runtime::RuntimeSceneView scene, const AiSceneActivationBinding expectedBinding, const AiCanonicalState &state,
         const std::span<const BlackboardSchemaMigration> migrations, CancellationToken cancellation) const {
         using RestoreResult = Result<std::unique_ptr<AiSceneRestoreCandidate>>;
-        if (shutdown_ || !active_)
+        if (IsShutdown() || !active_)
             return RestoreResult::Failure(MakeError(AIErrors::RuntimeUnavailable));
         if (cancellation.IsCancellationRequested())
             return RestoreResult::Failure(MakeError(AIErrors::CanonicalRestoreCancelled));
@@ -341,7 +341,7 @@ namespace Horo::AI {
 
     /** @copydoc AiSceneRuntime::CommitRestoreAtSafePoint */
     Result<void> AiSceneRuntime::CommitRestoreAtSafePoint(std::unique_ptr<AiSceneRestoreCandidate> candidate) {
-        if (shutdown_ || !active_)
+        if (IsShutdown() || !active_)
             return Result<void>::Failure(MakeError(AIErrors::RuntimeUnavailable));
         if (!candidate || !candidate->state_ || candidate->state_->runtime != this)
             return Result<void>::Failure(MakeError(AIErrors::CanonicalStateInvalid));

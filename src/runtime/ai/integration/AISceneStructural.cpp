@@ -421,6 +421,8 @@ namespace Horo::AI {
         std::function<Result<Math::WorldCoordinate64>(const Runtime::RuntimeSceneView &, Runtime::EntityRef)> positions,
         std::optional<AiScenePerceptionGroupInput> perception) {
         using Output = Result<std::unique_ptr<Runtime::SceneStructuralParticipant>>;
+        if (!IsOwnerThread())
+            return Output::Failure(MakeError(AIErrors::RuntimeUnavailable));
         if (!population || !positions)
             return Output::Failure(MakeError(AIErrors::SceneActivationInvalid, "Reduced transfers require a population and world poses."));
         return Output::Success(std::make_unique<Detail::AiSceneStructuralParticipant>(

@@ -3636,6 +3636,16 @@ through the Foundation `JobSystem`:
 - **Scene-Scoped Cancellation**: Every async AI job captures a `CancellationToken` bound to the active `SceneRuntime` generation. When a scene unloads or transitions, all active AI jobs are cancelled immediately.
 - **Worker Thread Invariant**: Background AI jobs never mutate scene ECS components or live blackboard instances directly. Completed results (e.g. `PathfindingResult`, visibility test results) are queued into thread-safe result buffers and applied to agent memory on the main simulation thread at designated phase safe points.
 
+### Scene AI Owner Lane
+
+The host creates `AiSceneRuntime` on its simulation owner thread. Moving the C++
+value preserves that identity. Live activation, task and agent mutation, restore,
+and snapshot capture refuse calls from other threads before reading the active
+publication. Workers can process detached snapshots or submit the typed task
+results their host admitted. They cannot acquire a live Scene capability. The
+owner closes the runtime and destroys it and its activation candidates on the
+same lane. C++ consumers must rebuild for the private runtime layout change.
+
 ### Fixed-Tick Agent Work Admission (GAI-001.8)
 
 `AiTaskScheduler` in `HoroAI` is the scene owner's cooperative admission policy
