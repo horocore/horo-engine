@@ -35,7 +35,7 @@ def test_gameplay_ai_dependency_policy_matches_only_the_real_downstream_edges() 
     host = policy.split("TARGET HoroGameplayModuleHost", 1)[1].split(")", 1)[0].split()
     assert host == ["DEPENDENCIES", "HoroGameplayArtifactValidationInternal", "HoroGameplayRuntime", "HoroPlatform",
                     "HoroGameplayPhysicsIntegration", "HoroGameplayCharacterIntegration",
-                    "HoroGameplayNavigationIntegration", "HoroGameplayAiIntegration", "HoroRuntimeUi",
+                    "HoroGameplayNavigationIntegration", "HoroGameplayAiIntegration", "HoroRuntimeUiCore",
                     "HoroGameplayAnimationApi"]
 
 
