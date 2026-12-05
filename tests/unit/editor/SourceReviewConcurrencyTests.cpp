@@ -232,6 +232,63 @@ namespace {
         CHECK(bytes == "approved text");
     }
 
+    TEST_CASE("Source review shutdown retries the first audit without duplicating the application",
+              "[editor][source][review][history]") {
+        struct Files final : TestSupport::NativePublicationFiles {
+            enum class Failure { None, BeforeCommit, AfterCommit };
+            Failure next{};
+
+            Result<void> WritePrivateDurable(const std::filesystem::path &path, std::span<const std::byte> bytes, bool &created,
+                                             std::filesystem::perms mode) override {
+                return native.WritePrivateDurable(path, bytes, created, mode);
+            }
+
+            Result<void> AtomicReplaceTracked(const std::filesystem::path &prepared, const std::filesystem::path &destination,
+                                              AtomicFileReplacementReceipt &receipt) override {
+                const auto failure = std::exchange(next, Failure::None);
+                if (failure == Failure::BeforeCommit)
+                    return Result<void>::Failure(MakeError(SourceDocumentErrors::ReadFailed));
+                auto published = native.AtomicReplaceTracked(prepared, destination, receipt);
+                if (failure == Failure::AfterCommit && receipt.WasCommitted())
+                    return Result<void>::Failure(MakeError(SourceDocumentErrors::ReadFailed));
+                return published;
+            }
+        } files;
+        SourceReviewTestWorkspace workspace;
+        ProjectMutationCoordinator mutations{files};
+        const auto &root = workspace.project.directory;
+        REQUIRE(workspace.Process(workspace.Queue("first-audit", "approved text")));
+        workspace.Drain();
+        auto &reviews = workspace.reviews;
+        REQUIRE(reviews.Status().feedback == SourceTransactionFeedback::Applied);
+
+        const auto failure = GENERATE(Files::Failure::BeforeCommit, Files::Failure::AfterCommit);
+        files.next = failure;
+        reviews.RecordAppliedAudit(&workspace.jobs, root, &mutations, &files);
+        REQUIRE(reviews.Status().writingAudit);
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{5};
+        while (reviews.Status().writingAudit && std::chrono::steady_clock::now() < deadline) {
+            reviews.UpdateAuditHistory(&workspace.jobs, root, &mutations, &files);
+            std::this_thread::sleep_for(std::chrono::milliseconds{1});
+        }
+        REQUIRE_FALSE(reviews.Status().writingAudit);
+        REQUIRE(reviews.Status().auditHistoryError);
+        const auto first = ReadSourceReviewHistory(root);
+        REQUIRE(first.HasValue());
+        REQUIRE(static_cast<bool>(first.Value()) == (failure == Files::Failure::AfterCommit));
+
+        REQUIRE(workspace.documents.SaveAll(workspace.files).HasValue());
+        REQUIRE(reviews.DrainAuditHistory(&workspace.jobs, root, &mutations, &files));
+        const auto recovered = ReadSourceReviewHistory(root);
+        REQUIRE(recovered.HasValue());
+        REQUIRE(recovered.Value());
+        CHECK(recovered.Value()->historySequence == 1);
+        CHECK(recovered.Value()->disposition == SourceReviewDisposition::Saved);
+        const auto historyPath = root / ".horo/local/agent/source-review-history";
+        std::ifstream stored(historyPath, std::ios::binary);
+        CHECK(std::count(std::istreambuf_iterator<char>{stored}, {}, '\n') == 2);
+    }
+
     TEST_CASE("Source review history retains bounded records and preserves corrupt evidence", "[editor][source][review][history]") {
         SourceReviewTestWorkspace workspace;
         ProjectMutationCoordinator mutations{workspace.files};
@@ -244,7 +301,8 @@ namespace {
             const auto written = WriteSourceReviewHistory(workspace.project.directory, audit, 0, SourceReviewDisposition::Applied,
                                                           mutations, workspace.files);
             REQUIRE(written.HasValue());
-            CHECK(written.Value() == index + 1);
+            CHECK(written.Value().sequence == index + 1);
+            CHECK_FALSE(written.Value().durabilityError);
         }
         const auto latest = ReadSourceReviewHistory(workspace.project.directory);
         REQUIRE(latest.HasValue());

@@ -232,6 +232,7 @@ namespace Horo::Editor {
         std::uint64_t auditSequence_{};
         Proposals::SourceReviewDisposition scheduledDisposition_{};
         bool auditReadRequested_{};
+        bool auditWriteRequested_{}; /**< Current live audit has entered persistence, even if the first append failed. */
         bool auditHistoryError_{};
     };
 }  // namespace Horo::Editor

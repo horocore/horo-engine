@@ -452,6 +452,7 @@ namespace Horo::Editor {
         audit_ = std::move(audit);
         reverted_ = false;
         auditSequence_ = 0;
+        auditWriteRequested_ = false;
     }
 
     /** @copydoc SourceReviewTransactions::MarkUndone */
@@ -968,7 +969,7 @@ namespace Horo::Editor {
             }
         }
         PollHistoryWrite();
-        if (auditSequence_ && !auditWrite_ && Disposition() != scheduledDisposition_)
+        if (auditWriteRequested_ && !auditWrite_ && Disposition() != scheduledDisposition_)
             RecordAppliedAudit(jobs, root, mutations, files);
         BeginHistoryRead(jobs, root);
     }
@@ -981,8 +982,7 @@ namespace Horo::Editor {
         if (!snapshot || !snapshot->terminalResult)
             return;
         auditHistoryError_ = snapshot->state != JobState::Succeeded;
-        if (!auditHistoryError_)
-            auditSequence_ = *auditWrite_->sequence;
+        auditSequence_ = *auditWrite_->sequence;
         auditWrite_.reset();
     }
 
@@ -1021,8 +1021,8 @@ namespace Horo::Editor {
         }
         if (auditWrite_)
             return false;
-        // The acknowledged sequence makes an outcome retry safe even if the previous write became visible.
-        if (auditSequence_ && (auditHistoryError_ || Disposition() != scheduledDisposition_))
+        // The visible sequence is retained even if directory durability was not confirmed.
+        if (auditWriteRequested_ && (auditHistoryError_ || Disposition() != scheduledDisposition_))
             RecordAppliedAudit(jobs, root, mutations, files);
         if (auditWrite_) {
             static_cast<void>(auditWrite_->job.Wait(join));
@@ -1036,16 +1036,19 @@ namespace Horo::Editor {
                                                       const ProjectMutationCoordinator *mutations, DurableFileSystem *files) {
         if (!audit_ || auditWrite_ || !jobs || !mutations || !files)
             return;
+        auditWriteRequested_ = true;
         scheduledDisposition_ = Disposition();
         try {
             auto sequence = std::make_shared<std::uint64_t>(auditSequence_);
             auto job = jobs->SubmitResult({.priority = JobPriority::Interactive, .resource = JobResource::Io},
                                           [root, record = audit_, mutations, files, sequence,
                                            disposition = scheduledDisposition_](const CancellationToken &stop) {
-                const auto stored = WriteSourceReviewHistory(root, *record, *sequence, disposition, *mutations, *files, stop);
+                auto stored = WriteSourceReviewHistory(root, *record, *sequence, disposition, *mutations, *files, stop);
                 if (stored.HasError())
-                    return Result<void>::Failure(stored.ErrorValue());
-                *sequence = stored.Value();
+                    return Result<void>::Failure(std::move(stored).ErrorValue());
+                *sequence = stored.Value().sequence;
+                if (auto &error = stored.Value().durabilityError)
+                    return Result<void>::Failure(std::move(*error));
                 return Result<void>::Success();
             });
             if (job.HasValue()) {
