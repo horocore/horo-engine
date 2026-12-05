@@ -82,8 +82,10 @@ containment, multi-file application or durable publication implementations.
 ## Editor review qualification
 
 The Editor opens the review from a complete model reply tied to source snapshots
-that the user explicitly shared. Review cards list admitted operations, and the
-source tab presents the diff for per-file or per-hunk decisions. Apply publishes
+that the user explicitly shared. Review cards list admitted operations eight at
+a time and show the visible range. Page changes keep all review decisions and
+group actions tied to the same proposal. The source tab presents the diff for
+per-file or per-hunk decisions. Apply publishes
 accepted text to source buffers. Save and Save All persist those buffers.
 Delete and rename also require a separate file-operation confirmation.
 For a text-only review, Undo Applied Changes restores the previous text after

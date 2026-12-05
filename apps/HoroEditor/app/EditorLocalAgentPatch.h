@@ -59,6 +59,7 @@ namespace Horo::Editor {
         std::optional<std::size_t> expandedFile;
         std::size_t displayedHunk{};
         std::size_t displayedTextPage{};
+        std::size_t displayedFilePage{}; /**< Presentation only; decisions use canonical operation indices. */
     };
 
     /** @brief Gives the available apply route for the accepted selection, including single-file confirmation.

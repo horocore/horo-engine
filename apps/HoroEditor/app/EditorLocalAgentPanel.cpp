@@ -2257,6 +2257,33 @@ namespace Horo::Editor {
             }
 
             /** @brief Renders file summaries in proposal order and stages only the selected current operation. */
+            void DrawPatchCards(EditorLocalAgentPatchReview &review, const ILocalizationService &locale, const Theme::Fonts &fonts,
+                                EditorWorkspaceViewCommandData &command) {
+                constexpr std::size_t FilesPerPage = 8;
+                const auto count = review.files.size();
+                auto &page = review.displayedFilePage;
+                if (count > FilesPerPage) {
+                    if (Button(locale, "source_patch_previous_file_page", page > 0))
+                        --page;
+                    if (Button(locale, "source_patch_next_file_page", (page + 1) * FilesPerPage < count))
+                        ++page;
+                }
+                const auto first = page * FilesPerPage;
+                const auto last = std::min(first + FilesPerPage, count);
+                if (count > FilesPerPage) {
+                    const auto range = std::format("{} {}–{} / {}", LocalizedText(locale, "source_patch_file_page"), first + 1, last, count);
+                    Ui::WrappedText(ImGui::GetContentRegionAvail().x, range, Theme::Muted(), fonts);
+                }
+                for (auto index = first; index < last; ++index) {
+                    if (count > 1)
+                        ImGui::PushID(static_cast<int>(index));
+                    DrawPatchCard(review, index, locale, fonts, command);
+                    if (count > 1)
+                        ImGui::PopID();
+                }
+            }
+
+            /** @brief Draws the current card page and actions for the entire proposal. */
             void DrawPatchReview(const ILocalizationService &locale, const Theme::Fonts &fonts, EditorWorkspaceViewCommandData &command) {
                 if (!patchReview_) {
                     DrawPatchDestination(locale, fonts);
@@ -2265,13 +2292,7 @@ namespace Horo::Editor {
                 }
                 ImGui::BeginDisabled(patchCheckpoint_.Busy() || sourceApplyQueued_);
                 auto &review = *patchReview_;
-                for (std::size_t index = 0; index < review.files.size(); ++index) {
-                    if (review.files.size() > 1)
-                        ImGui::PushID(static_cast<int>(index));
-                    DrawPatchCard(review, index, locale, fonts, command);
-                    if (review.files.size() > 1)
-                        ImGui::PopID();
-                }
+                DrawPatchCards(review, locale, fonts, command);
                 DrawPatchDecisions(review, locale);
                 const bool writingAudit = sourceReviewTransaction_ && sourceReviewTransaction_().writingAudit;
                 const auto kind = EditorPatchApplyKind(review);

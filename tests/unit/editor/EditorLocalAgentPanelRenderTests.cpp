@@ -1394,6 +1394,63 @@ namespace {
         CHECK(owner.Documents().Snapshot(source.Identity().instance).Value().SharesStateWith(source));
     }
 
+    TEST_CASE("Chat keeps all proposal files reachable without drawing every card on one page", "[editor][agent][source]") {
+        using namespace Proposals;
+        TestSupport::SourceProject project;
+        SourceDocumentService documents{project.directory};
+        EditorLocalAgentPatchSource offered{{}, "test", 1};
+        const auto count = Limits{}.maximumFiles;
+        const auto path = [](std::size_t index) { return "paged-source-" + std::to_string(index) + ".cpp"; };
+        std::string reply = R"({"version":1,"files":[)";
+        for (std::size_t index = 0; index < count; ++index) {
+            const auto name = path(index);
+            project.Put("original", name.c_str());
+            const auto opened = documents.Open(project.Identity(name.c_str(), index + 1), project.directory / name);
+            REQUIRE(opened.HasValue());
+            offered.sources.push_back(opened.Value());
+            if (index > 0)
+                reply += ',';
+            reply += R"({"kind":"edit","path":")" + name + R"(","hunks":[{"offset":0,"before":"original","after":"proposed"}]})";
+        }
+        reply += "]}";
+        const auto prepared = PrepareEditorLocalPatchReview(reply, offered, "layout-test", 1);
+        REQUIRE(prepared.HasValue());
+        const auto &review = prepared.Value();
+        NativeDurableFileSystem files;
+        REQUIRE(SaveEditorPatchCheckpoint(files, project.directory, {review.proposal, review.decisions, review.offeredPaths}, {}).HasValue());
+
+        std::optional<std::size_t> selected;
+        LocalAgentFixture fixture{"en-US", [&](PanelContext &panel) {
+            panel.projectFileRoot = &project.directory;
+            panel.openSourceSnapshots = [&] { return std::span<const SourceDocumentSnapshot>{offered.sources}; };
+            panel.requestSourceReview = [&](const auto &, const auto &, const std::size_t index, auto &) {
+                selected = index;
+                return true;
+            };
+        }};
+        fixture.Draw(350);
+        fixture.Activate("###source_patch_checkpoint_load");
+        REQUIRE(Await([&] { return fixture.DrawnText().find("Saved source review restored.") != std::string::npos; }));
+
+        constexpr std::size_t PageSize = 8;
+        for (std::size_t first = 0; first < count; first += PageSize) {
+            const auto text = fixture.Draw(350, true, true);
+            const auto last = std::min(first + PageSize, count);
+            for (std::size_t index = 0; index < count; ++index)
+                CHECK((text.find(review.files[index].path.Value()) != std::string::npos) == (index >= first && index < last));
+            if (last < count)
+                fixture.Activate("###source_patch_next_file_page");
+        }
+        const auto lastCard = fixture.ChatWindow()->GetID(static_cast<int>(count - 1));
+        ImGui::ActivateItemByID(ImHashStr("###source_patch_review", 0, lastCard));
+        fixture.Draw(350);
+        CHECK(selected == count - 1);
+        CHECK(fixture.command.command == EditorWorkspaceViewCommand::None);
+        CHECK(offered.sources.back().IsCurrent());
+        fixture.Activate("###source_patch_previous_file_page");
+        CHECK(fixture.DrawnText().find(review.files.back().path.Value()) == std::string::npos);
+    }
+
     TEST_CASE("Chat checks detached proposed HoroScript and hides results after the source changes", "[editor][agent][source]") {
         TestSupport::SourceProject project;
         project.Put("return 1", "check.lua");
