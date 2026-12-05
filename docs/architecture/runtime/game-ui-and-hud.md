@@ -436,6 +436,8 @@ World ray callers now pass only a view, canvas and ray in `UiWorldRayQuery`.
 Hosts must supply the actual rendered plane in `UiPresentationReceipt`.
 Nondegenerate small planes retain their authored size. The ray's parallel
 cutoff uses its angle to the plane, independent of the canvas dimensions.
+Ray intersections are computed relative to the presented origin so a small
+pointer movement remains measurable far from the world origin.
 The input debugger follows the same targeting path.
 The scene UI host retains the hit geometry alongside the extracted World
 snapshot. Native presentation admits that exact pair. A headset submission

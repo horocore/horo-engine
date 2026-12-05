@@ -378,11 +378,12 @@ namespace Horo::Runtime::Ui {
         const float denominator = Math::Dot(normal, ray.direction);
         if (std::abs(denominator) <= Math::DefaultEpsilon * Math::Length(normal))
             return Outcome::Success({});
-        const float distance = Math::Dot(normal, projection.origin - ray.origin) / denominator;
+        const auto relativeOrigin = ray.origin - projection.origin;
+        const float distance = -Math::Dot(normal, relativeOrigin) / denominator;
         if (!std::isfinite(distance) || distance < ray.minimumDistance || distance > ray.maximumDistance)
             return Outcome::Success({});
 
-        const Math::Vec3 offset = ray.origin + ray.direction * distance - projection.origin;
+        const auto offset = relativeOrigin + ray.direction * distance;
         const double xx = Math::Dot(projection.horizontalExtent, projection.horizontalExtent);
         const double xy = Math::Dot(projection.horizontalExtent, projection.verticalExtent);
         const double yy = Math::Dot(projection.verticalExtent, projection.verticalExtent);

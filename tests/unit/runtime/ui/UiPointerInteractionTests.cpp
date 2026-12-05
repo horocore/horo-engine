@@ -207,6 +207,35 @@ namespace Horo::Runtime::Ui {
             }
         }
 
+        TEST_CASE("World pointer capture recognizes angled movement on a distant canvas", "[runtime_ui][pointer][world]") {
+            PointerFixture fixture{true, UiRenderMode::WorldSpace};
+            constexpr float originX = 16'777'216.0F;
+            const UiWorldCanvasProjection plane{{originX, 0, 0}, {2, 0, 0}, {0, 2, 0}};
+            const UiPresentationReceipt placement{fixture.view,
+                                                  fixture.descriptor.canvas,
+                                                  fixture.layout.Descriptor().interaction,
+                                                  UiRenderSnapshotRevision::Create(2).Value(),
+                                                  UiPresentationOutcome::Presented,
+                                                  UiPresentationReason::None,
+                                                  plane};
+            REQUIRE(fixture.presented.Apply(placement).HasValue());
+
+            auto pointer = WorldSample(UiPointerEdge::Press, originX);
+            pointer.worldRay->origin.z = 0.8F;
+            const std::span samples{&pointer, 1};
+            REQUIRE(fixture.PumpWorld(samples, 1).Value().activePointers == 1);
+            pointer.edge = UiPointerEdge::Move;
+            pointer.worldRay->direction = {0.6F, 0, -0.8F};
+            REQUIRE(fixture.PumpWorld(samples, 2).Value().activePointers == 1);
+            CHECK(fixture.observer.Count(UiGestureKind::DragBegin) == 1);
+
+            pointer.edge = UiPointerEdge::Cancel;
+            pointer.worldRay.reset();
+            REQUIRE(fixture.PumpWorld(samples, 3).Value().activePointers == 0);
+            CHECK(fixture.observer.Count(UiGestureKind::Cancel) == 1);
+            CHECK(fixture.observer.Count(UiGestureKind::Tap) == 0);
+        }
+
         TEST_CASE("A world ray without a plane intersection cannot advance a gesture", "[runtime_ui][pointer][world]") {
             PointerFixture fixture{true, UiRenderMode::WorldSpace};
             const std::array press{WorldSample(UiPointerEdge::Press)};

@@ -283,6 +283,26 @@ namespace Horo::Runtime::Ui {
             CHECK_FALSE(miss.Value());
         }
 
+        TEST_CASE_METHOD(HitTestFixture, "World canvas hits preserve local offsets far from the world origin",
+                         "[runtime_ui][hit_test][world]") {
+            auto store = HitStore(UiRenderMode::WorldSpace);
+            const auto snapshot = std::move(store.Publish(layout, projection)).Value();
+            const auto canvas = layout.Descriptor().canvas;
+            const auto interaction = layout.Descriptor().interaction;
+            for (const float originX : {0.0F, 16'777'216.0F}) {
+                CAPTURE(originX);
+                const UiWorldCanvasProjection plane{{originX, 0, 0}, {2, 0, 0}, {0, -2, 0}};
+                const auto presented = Presented(canvas, interaction, 1, plane);
+                const UiWorldRayQuery query{View(), canvas, {{originX, -0.5F, 0.8F}, {0.6F, 0, -0.8F}, 0, 2}};
+                const auto hit = snapshot.HitTestWorld(query, presented);
+                REQUIRE(hit.HasValue());
+                REQUIRE(hit.Value());
+                CHECK(hit.Value()->element == projection[2].element);
+                CHECK(hit.Value()->logicalPosition == UiLogicalPoint{60, 50});
+                CHECK(hit.Value()->rayDistance == 1.0F);
+            }
+        }
+
         TEST_CASE_METHOD(HitTestFixture, "World hit testing uses the exact successful placement and revokes it on presentation loss",
                          "[runtime_ui][hit_test][world]") {
             auto store = HitStore(UiRenderMode::WorldSpace);
