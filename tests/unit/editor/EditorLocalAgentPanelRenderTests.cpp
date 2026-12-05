@@ -1629,6 +1629,26 @@ namespace {
         CHECK(stale.find("Approve tests") == std::string::npos);
     }
 
+    TEST_CASE("A queued group undo cannot revert a replacement source review", "[editor][agent][source]") {
+        Proposals::SourceTransactionStatus state{.canUndo = true, .audit = std::make_shared<const Proposals::SourceReviewAudit>()};
+        unsigned requests{};
+        LocalAgentFixture fixture{"en-US", [&](PanelContext &panel) {
+            panel.sourceReviewTransaction = [&] { return state; };
+            panel.requestSourceReviewUndo = [&](const auto &, auto &) {
+                ++requests;
+                return true;
+            };
+        }};
+        fixture.Draw(420);
+        const auto previous = fixture.SourceApplyId(1, "###source_patch_revert");
+        state.audit = std::make_shared<const Proposals::SourceReviewAudit>();
+        ImGui::ActivateItemByID(previous);
+        fixture.Draw(420);
+        CHECK(requests == 0);
+        fixture.ActivateSourceApply(2, "###source_patch_revert");
+        CHECK(requests == 1);
+    }
+
     TEST_CASE("Structural confirmation follows accepted files in a restored review", "[editor][agent][source]") {
         using namespace Proposals;
         TestSupport::SourceProject project;
@@ -1877,7 +1897,7 @@ namespace {
         SourceDocumentService disk(project.directory);
         CHECK(disk.Open(project.Identity("one.cpp", 1), project.directory / "one.cpp").Value().Text() == one.Text());
         CHECK(disk.Open(project.Identity(longPath, 2), project.directory / longPath).Value().Text() == two.Text());
-        fixture.Activate("###source_patch_revert");
+        fixture.ActivateSourceApply(1, "###source_patch_revert");
         REQUIRE(fixture.command.command == EditorWorkspaceViewCommand::UndoSourceReview);
         fixture.panels.DetachAll();
         REQUIRE(ProcessSourceReviewCommand(transactions, std::exchange(fixture.command, {}), owner, &sourceJobs, project.directory,
@@ -1894,7 +1914,7 @@ namespace {
             const auto saved = transactions.CaptureSavedReview(owner);
             REQUIRE(saved.HasValue());
             REQUIRE(saved.Value().VerifyDisk(project.directory, fixture.files, CancellationToken{}).HasValue());
-            fixture.Activate("###source_patch_revert");
+            fixture.ActivateSourceApply(2, "###source_patch_revert");
             REQUIRE(fixture.command.command == EditorWorkspaceViewCommand::UndoSourceReview);
             REQUIRE(ProcessSourceReviewCommand(transactions, std::exchange(fixture.command, {}), owner, &sourceJobs, project.directory,
                                                &fixture.files));
@@ -1910,7 +1930,7 @@ namespace {
             CHECK(savedDisk.Open(project.Identity(longPath, 2), project.directory / longPath).Value().Text() == appliedTwo.Text());
         }
         SECTION("A new explicit group undo reverts the unsaved workspace transaction") {
-            fixture.Activate("###source_patch_revert");
+            fixture.ActivateSourceApply(2, "###source_patch_revert");
             REQUIRE(fixture.command.command == EditorWorkspaceViewCommand::UndoSourceReview);
             REQUIRE(ProcessSourceReviewCommand(transactions, std::exchange(fixture.command, {}), owner, &sourceJobs, project.directory,
                                                &fixture.files));

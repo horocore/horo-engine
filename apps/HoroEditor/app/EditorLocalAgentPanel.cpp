@@ -992,7 +992,7 @@ namespace Horo::Editor {
                 requestSourceReviewUndo_ = {};
                 sourceReviewTransaction_ = {};
                 requestSourceReviewValidation_ = {};
-                validationApprovalAudit_.reset();
+                sourceReviewActionAudit_.reset();
                 sourceApplyQueued_ = false;
                 patchSource_ = {};
                 patchReview_.reset();
@@ -2127,9 +2127,28 @@ namespace Horo::Editor {
                 if (state.auditHistoryError)
                     Ui::WrappedText(ImGui::GetContentRegionAvail().x, LocalizedText(locale, "source_patch_audit_history_error"),
                                     Theme::Text(), fonts);
+                UpdateSourceReviewActionRevision(state);
+                ImGui::PushID(static_cast<int>(sourceReviewActionRevision_ >> 32U));
+                ImGui::PushID(static_cast<int>(sourceReviewActionRevision_ & 0xffffffffU));
                 DrawSourceValidation(state, locale, fonts, command);
-                if (requestSourceReviewUndo_ && contextLifetime_ && state.canUndo && Button(locale, "source_patch_revert", true))
+                const bool revert = requestSourceReviewUndo_ && contextLifetime_ && state.canUndo &&
+                                    Button(locale, "source_patch_revert", true);
+                ImGui::PopID();
+                ImGui::PopID();
+                if (revert)
                     status_ = requestSourceReviewUndo_(contextLifetime_->Token(), command) ? nullptr : "source_patch_revert_failed";
+            }
+
+            /** @brief Gives controls a fresh identity when their displayed transaction or eligibility changes. */
+            void UpdateSourceReviewActionRevision(const Proposals::SourceTransactionStatus &state) {
+                if (state.audit == sourceReviewActionAudit_.lock() && state.validation == sourceReviewActionValidation_ &&
+                    state.canRunTests == sourceReviewActionCanRunTests_ && state.canUndo == sourceReviewActionCanUndo_)
+                    return;
+                sourceReviewActionAudit_ = state.audit;
+                sourceReviewActionValidation_ = state.validation;
+                sourceReviewActionCanRunTests_ = state.canRunTests;
+                sourceReviewActionCanUndo_ = state.canUndo;
+                ++sourceReviewActionRevision_;
             }
 
             /** @brief Shows exact build/test outcome and queues only the clicked validation action. */
@@ -2148,22 +2167,11 @@ namespace Horo::Editor {
                                                               "source_validation_stale"};
                 if (const auto *label = labels[static_cast<std::size_t>(state.validation)])
                     Ui::WrappedText(ImGui::GetContentRegionAvail().x, LocalizedText(locale, label), Theme::Text(), fonts);
-                if (state.audit != validationApprovalAudit_.lock() || state.validation != validationApprovalState_ ||
-                    state.canRunTests != validationApprovalCanRunTests_) {
-                    validationApprovalAudit_ = state.audit;
-                    validationApprovalState_ = state.validation;
-                    validationApprovalCanRunTests_ = state.canRunTests;
-                    ++validationApprovalRevision_;
-                }
                 if (!contextLifetime_ || !state.audit || !requestSourceReviewValidation_)
                     return;
-                ImGui::PushID(static_cast<int>(validationApprovalRevision_ >> 32U));
-                ImGui::PushID(static_cast<int>(validationApprovalRevision_ & 0xffffffffU));
                 const bool approveBuild = (state.validation == Ready || state.validation == BuildFailed) &&
                                           Button(locale, "source_validation_approve_build", true);
                 const bool approveTest = !approveBuild && state.canRunTests && Button(locale, "source_validation_approve_test", true);
-                ImGui::PopID();
-                ImGui::PopID();
                 if (approveBuild || approveTest)
                     requestSourceReviewValidation_(approveBuild ? SourceReviewValidationAction::Build : SourceReviewValidationAction::Test,
                                                    state, contextLifetime_->Token(), command);
@@ -2630,10 +2638,11 @@ namespace Horo::Editor {
             decltype(PanelContext::requestSourceReviewUndo) requestSourceReviewUndo_;
             decltype(PanelContext::sourceReviewTransaction) sourceReviewTransaction_;
             decltype(PanelContext::requestSourceReviewValidation) requestSourceReviewValidation_;
-            std::weak_ptr<const Proposals::SourceReviewAudit> validationApprovalAudit_;
-            Proposals::SourceReviewValidation validationApprovalState_{};
-            bool validationApprovalCanRunTests_{};
-            std::uint64_t validationApprovalRevision_{}; /**< Identifies the visible validation receipt and stage. */
+            std::weak_ptr<const Proposals::SourceReviewAudit> sourceReviewActionAudit_;
+            Proposals::SourceReviewValidation sourceReviewActionValidation_{};
+            bool sourceReviewActionCanRunTests_{};
+            bool sourceReviewActionCanUndo_{};
+            std::uint64_t sourceReviewActionRevision_{}; /**< Identifies the presented transaction and available actions. */
             decltype(PanelContext::requestMcpAudit) requestMcpAudit_;
             bool sourceApplyQueued_{};
             EditorLocalAgentPatchSource patchSource_;

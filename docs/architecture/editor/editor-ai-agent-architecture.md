@@ -1289,7 +1289,9 @@ starts an isolated native build. Test approval is available after that
 specific build succeeds. The result belongs to the live audit and its source
 revisions. Undo, edits, or workspace retirement invalidate that result.
 Source Save As, later edits, and unconfirmed writes cannot supply that proof.
-An explicit group undo records a reverted application. An invalidated unsaved
+An explicit group undo records a reverted application. The undo control binds
+pending keyboard input to the displayed transaction and its current undo
+eligibility. An invalidated unsaved
 revision or an applied-only record reopened without live ownership is stale.
 For a text-only group, the source owner also accepts each exact reviewed
 revision's immediate durable in-place save as the current undo base. Undo
