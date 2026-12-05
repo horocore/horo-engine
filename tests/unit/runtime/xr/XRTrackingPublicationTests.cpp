@@ -288,6 +288,44 @@ namespace Horo::XR::RuntimeInternal {
         CHECK(fixture.owner.Devices().back() == tracked);
     }
 
+    TEST_CASE("XRRuntime cannot rewind device evidence after snapshot publication fails", "[xr][tracking-owner]") {
+        using enum XRTrackedDeviceRole;
+        PublicationFixture fixture;
+        REQUIRE(fixture.owner.Publish(fixture.Request()).HasValue());
+        auto newer = fixture.Request();
+        newer.time.runtimeSample = Value<XRRuntimeTime>(110);
+        auto source = fixture.Source(LeftController);
+        source.pose.time = newer.time;
+        REQUIRE(fixture.owner.ObserveSources(newer.time, {&source, 1}).HasValue());
+        const auto tracked = fixture.owner.Devices().front();
+        REQUIRE(tracked.state == XRTrackedDeviceState::Tracked);
+
+        SECTION("native action sampling fails before attempting publication") {
+            fixture.owner.Revoke();
+        }
+        SECTION("snapshot validation fails after device admission") {
+            auto invalid = newer;
+            invalid.origin = Value<XRWorldOriginRevision>(2);
+            REQUIRE(fixture.owner.Publish(invalid).HasError());
+        }
+
+        auto stale = fixture.Request();
+        stale.time.runtimeSample = Value<XRRuntimeTime>(105);
+        const auto observation = fixture.owner.ObserveSources(stale.time, {});
+        REQUIRE(observation.HasError());
+        CHECK(observation.ErrorValue().code.Value() == XRErrors::TimeDomainIncompatible.code.Value());
+        CHECK(fixture.owner.Devices().front() == tracked);
+        const auto publication = fixture.owner.Publish(stale);
+        REQUIRE(publication.HasError());
+        CHECK(publication.ErrorValue().code.Value() == XRErrors::TimeDomainIncompatible.code.Value());
+        CHECK_FALSE(fixture.owner.Current());
+
+        REQUIRE(fixture.owner.Publish(newer).HasValue());
+        REQUIRE(fixture.owner.Current());
+        CHECK(fixture.owner.Current()->Sequence() == 2);
+        CHECK(fixture.owner.Current()->Devices().front() == tracked);
+    }
+
     TEST_CASE("XRRuntime tracking device reconnect retires old source evidence without replacing the canonical session",
               "[xr][tracking-owner]") {
         PublicationFixture fixture;

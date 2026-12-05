@@ -255,8 +255,9 @@ space and complete simulation time evidence before the snapshot is published.
 `QueryXRTrackedPose` performs bounded binary lookup without
 allocation and distinguishes unsupported pose purposes, temporary unavailability,
 device replacement, snapshot replacement, shutdown, and origin replacement.
-The tracking owner keeps the last accepted runtime sample time for the bound
-session across publication withdrawal and focus changes. Every source packet,
+The tracking owner keeps the latest accepted device packet or snapshot time
+across publication withdrawal and focus changes. A device packet establishes
+this time even when action sampling fails before publication. Every source packet,
 including an empty one, names its simulation cutoff. Older packets and poses
 from another cutoff are rejected before they can change the recorded devices
 or stage input. Equal timestamps can carry a new state revision.

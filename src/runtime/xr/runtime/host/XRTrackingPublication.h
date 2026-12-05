@@ -76,6 +76,7 @@ namespace Horo::XR::RuntimeInternal {
          * @return Success or typed source/session/origin/time/capacity failure; invalid input cannot partly replace devices.
          * @post No absent source is invented. Inactivity retains known devices as TrackingLost, never fabricated Disconnected.
          * Previously observed capabilities survive temporary loss; genuine replacements use ObserveDevice's existing generations.
+         * Success advances the runtime sample floor even if later action or snapshot sampling fails.
          * Current is revoked before validation. No snapshot publication, Input commit, native call or successful-path allocation occurs.
          * @pre Owner lane, Bind succeeded; borrows are consumed synchronously and never retained.
          */
@@ -88,7 +89,7 @@ namespace Horo::XR::RuntimeInternal {
         /** @brief Validates and publishes one complete cutoff atomically against the actual lifecycle.
          * @param request Normalized observations at the exact native/simulation time and binding generation.
          * @return Success or original typed validation/currentness failure. Failure revokes Current immediately.
-         * @post Only success advances the owner-issued revision and last accepted runtime sample time.
+         * @post Success advances the owner-issued revision and the runtime sample floor.
          */
         [[nodiscard]] Result<void> Publish(const TrackingPublicationRequest &request);
         /** @brief Borrows the sole current immutable snapshot.
@@ -121,7 +122,7 @@ namespace Horo::XR::RuntimeInternal {
         std::size_t deviceCount_{};
         std::vector<XRTrackedPoseRecord> poses_;  // Bounded allocation at Bind, retained through all frame work.
         std::optional<XRTrackingSnapshot> current_;
-        XRRuntimeTime lastRuntimeSample_; /**< Last accepted sample for the bound session, even after withdrawal. */
+        XRRuntimeTime lastRuntimeSample_; /**< Latest accepted device packet or snapshot for the bound session. */
         std::uint64_t publishedContinuity_{};
         std::uint64_t revision_{};
     };

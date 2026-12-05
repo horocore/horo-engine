@@ -280,7 +280,10 @@ namespace Horo::XR::RuntimeInternal {
             return Result<void>::Failure(prepared.ErrorValue());
         if (deviceCount_ > limits_.maximumDevices || prepared.Value().newCount > limits_.maximumDevices - deviceCount_)
             return Result<void>::Failure(MakeError(XRErrors::CapacityExceeded));
-        return ApplyDeviceUpdates(*this, prepared.Value());
+        if (auto applied = ApplyDeviceUpdates(*this, prepared.Value()); applied.HasError())
+            return applied;
+        lastRuntimeSample_ = time.runtimeSample;
+        return Result<void>::Success();
     }
 
     /** @copydoc XRTrackingPublication::Devices */
