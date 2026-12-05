@@ -282,6 +282,7 @@ namespace Horo::XR::OpenXRInternal {
             late_ = 0;
             headroom_ = 0;
         }
+        completion_.reset();
         frame_ = frame;
         deviceIncarnation_ = deviceIncarnation;
         rendererRevision_ = rendererRevision;
@@ -291,7 +292,7 @@ namespace Horo::XR::OpenXRInternal {
     }
 
     bool NativeProjectionResolution::AwaitsCompletion(const XRFrameId &frame) const noexcept {
-        return frame.IsValid() && frame == frame_ && !completed_;
+        return frame.IsValid() && frame == frame_ && !completed_ && !completion_;
     }
 
     /** @copydoc NativeProjectionResolution::ObserveCompletion */
@@ -300,10 +301,19 @@ namespace Horo::XR::OpenXRInternal {
         if (!AwaitsCompletion(observation.frame) || observation.predictedPeriodNanoseconds <= 0 || gpuElapsed.count() <= 0 ||
             observation.deadline > NativeFrameDeadline::DisplayMissed)
             return;
+        completion_ = Completion{observation.predictedPeriodNanoseconds, gpuElapsed, observation.deadline};
+    }
+
+    /** @copydoc NativeProjectionResolution::AcceptProjection */
+    void NativeProjectionResolution::AcceptProjection(const XRFrameId &frame) noexcept {
+        if (frame != frame_ || !completion_)
+            return;
+        const auto sample = *completion_;
+        completion_.reset();
         completed_ = true;
         // Keep one quarter of the native refresh interval outside scene rendering for the compositor.
-        const auto budget = observation.predictedPeriodNanoseconds - observation.predictedPeriodNanoseconds / 4;
-        if (gpuElapsed.count() > budget) {
+        const auto budget = sample.predictedPeriod - sample.predictedPeriod / 4;
+        if (sample.elapsed.count() > budget) {
             headroom_ = 0;
             if (++late_ == LateFrames) {
                 scale_ = std::max(MinimumPercent, scale_ - StepPercent);
@@ -312,7 +322,7 @@ namespace Horo::XR::OpenXRInternal {
             return;
         }
         late_ = 0;
-        if (observation.deadline != NativeFrameDeadline::WithinBudget || gpuElapsed.count() >= budget - budget / 5) {
+        if (sample.deadline != NativeFrameDeadline::WithinBudget || sample.elapsed.count() >= budget - budget / 5) {
             headroom_ = 0;
             return;
         }

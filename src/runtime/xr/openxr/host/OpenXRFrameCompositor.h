@@ -70,11 +70,13 @@ namespace Horo::XR::OpenXRInternal {
                                                std::uint64_t rendererRevision) noexcept;
         /** @brief True only for the current eligible frame with no retained completion sample. */
         [[nodiscard]] bool AwaitsCompletion(const XRFrameId &frame) const noexcept;
-        /** @brief Compares the exact completed GPU duration with the runtime's predicted frame period.
+        /** @brief Retains the exact completed GPU duration and runtime period until projection acceptance.
          * @param observation Current frame identity and runtime period.
          * @param gpuElapsed Positive scene submission duration from the selected renderer.
-         * @details Changes apply to the next admitted frame. Invalid or missing evidence cannot change scale. */
+         * @details Invalid or missing evidence cannot change scale. */
         void ObserveCompletion(const NativeFramePacingObservation &observation, std::chrono::nanoseconds gpuElapsed) noexcept;
+        /** @brief Commits a retained timing sample after the runtime accepts the exact projected frame. */
+        void AcceptProjection(const XRFrameId &frame) noexcept;
         /** @brief Converts the admitted scale to an active rectangle without changing the allocation. */
         [[nodiscard]] static XRRenderRectangle Rectangle(Render::FramebufferExtent extent, std::uint32_t percent) noexcept;
 
@@ -83,7 +85,13 @@ namespace Horo::XR::OpenXRInternal {
         static constexpr std::uint32_t StepPercent = 5;
         static constexpr std::uint32_t LateFrames = 3;
         static constexpr std::uint32_t HeadroomFrames = 10;
+        struct Completion final {
+            std::int64_t predictedPeriod;
+            std::chrono::nanoseconds elapsed;
+            NativeFrameDeadline deadline;
+        };
         XRFrameId frame_;
+        std::optional<Completion> completion_;
         std::uint64_t deviceIncarnation_{};
         std::uint64_t rendererRevision_{};
         std::uint32_t scale_{FullPercent};

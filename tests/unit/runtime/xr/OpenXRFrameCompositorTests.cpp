@@ -740,6 +740,7 @@ namespace Horo::Tests::OpenXR {
                 resolution.ObserveCompletion(sample, std::chrono::nanoseconds{gpuNanoseconds});
                 resolution.ObserveCompletion(sample, std::chrono::nanoseconds{gpuNanoseconds});
                 CHECK_FALSE(resolution.AwaitsCompletion(frame));
+                resolution.AcceptProjection(frame);
                 ++frame.sequence;
             };
             using enum NativeFrameDeadline;
@@ -812,6 +813,7 @@ namespace Horo::Tests::OpenXR {
             resolution.ObserveCompletion({.frame = replacement, .predictedPeriodNanoseconds = 10'000'000, .deadline = WithinBudget},
                                          std::chrono::milliseconds{9});
             CHECK_FALSE(resolution.AwaitsCompletion(replacement));
+            resolution.AcceptProjection(replacement);
             CHECK(begin(replacement, false, 2) == 100);
             CHECK_FALSE(resolution.AwaitsCompletion(replacement));
             CHECK(begin(frame, true, 1) == 100);
@@ -826,6 +828,30 @@ namespace Horo::Tests::OpenXR {
             f.Empty(nativeFrame);
         }
 
+        TEST_CASE("Native XR adaptive resolution ignores GPU timing from projections the runtime never accepted",
+                  "[unit][xr][compositor][resolution]") {
+            CompositorFixture fixture;
+            fixture.Bind();
+            const auto nativeFrame = fixture.Begin();
+            auto frame = nativeFrame;
+            NativeProjectionResolution resolution;
+            for (unsigned index = 0; index < 3; ++index) {
+                CHECK(resolution.BeginFrame(frame, true, 1, 1) == 100);
+                resolution.ObserveCompletion({.frame = frame, .predictedPeriodNanoseconds = 10'000'000}, std::chrono::milliseconds{9});
+                ++frame.sequence;
+                resolution.AcceptProjection(frame); // The pending sample belongs to the previous frame.
+            }
+            CHECK(resolution.BeginFrame(frame, true, 1, 1) == 100);
+            for (unsigned index = 0; index < 3; ++index) {
+                CHECK(resolution.BeginFrame(frame, true, 1, 1) == 100);
+                resolution.ObserveCompletion({.frame = frame, .predictedPeriodNanoseconds = 10'000'000}, std::chrono::milliseconds{9});
+                resolution.AcceptProjection(frame);
+                ++frame.sequence;
+            }
+            CHECK(resolution.BeginFrame(frame, true, 1, 1) == 95);
+            fixture.Empty(nativeFrame);
+        }
+
         TEST_CASE("Native XR adaptive resolution retires timing if the renderer changes within a frame",
                   "[unit][xr][compositor][resolution]") {
             CompositorFixture fixture;
@@ -835,6 +861,7 @@ namespace Horo::Tests::OpenXR {
             NativeProjectionResolution resolution;
             const auto complete = [&] {
                 resolution.ObserveCompletion({.frame = frame, .predictedPeriodNanoseconds = 10'000'000}, std::chrono::milliseconds{9});
+                resolution.AcceptProjection(frame);
             };
             for (unsigned index = 0; index < 3; ++index) {
                 REQUIRE(resolution.BeginFrame(frame, true, 1, 1) == 100);

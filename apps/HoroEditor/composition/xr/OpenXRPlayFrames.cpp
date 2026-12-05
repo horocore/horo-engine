@@ -1170,6 +1170,7 @@ namespace Horo::Application::Internal {
             return ended;
         const bool projected = hasProjection && render_->rendered;
         if (projected) {
+            render_->resolution.AcceptProjection(state.frame);
             if (scene_ && scene_->gazeRenderingConsent)
                 render_->lastProjectedViews = render_->views;
             composition_.metrics.RecordAcceptedProjectionComfort(render_->vignetteBound);

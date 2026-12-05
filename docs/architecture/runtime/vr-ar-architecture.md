@@ -694,8 +694,10 @@ privacy state and fallback. Runtime asynchronous reprojection and guardian/
 chaperone composition never become Horo passes.
 
 OpenXR Play compares completed Vulkan projection GPU time with the predicted
-display period. The controller reserves a quarter of that period for the
-compositor and applies bounded changes across later frames. The coordinator's
+display period after native acceptance of the same projection. A frame that
+ends without a projection breaks the timing streak. The controller reserves
+a quarter of the period for the compositor and applies bounded changes across
+later frames. The coordinator's
 sequence keeps increasing across session and plan replacement. Older frames
 and conflicting identities at the current sequence get full resolution and
 leave the current timing sample untouched.
