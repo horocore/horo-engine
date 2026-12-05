@@ -22,6 +22,7 @@ namespace Horo::Tests::OpenXRAction {
         std::array<XrPath, 2> currentProfiles{};
         XrResult profileResult{XR_SUCCESS};
         XrStructureType profileStateType{XR_TYPE_INTERACTION_PROFILE_STATE};
+        std::function<void()> onProfile;
         unsigned liveSets{};
         unsigned liveActions{};
         unsigned suggestions{};
@@ -234,6 +235,8 @@ namespace Horo::Tests::OpenXRAction {
             state->interactionProfile = active->currentProfiles[left->second == hand ? 0 : 1];
             state->type = active->profileStateType;
             const auto result = Script::Record("profile");
+            if (active->onProfile)
+                active->onProfile();
             return XR_FAILED(result) ? result : active->profileResult;
         }
 

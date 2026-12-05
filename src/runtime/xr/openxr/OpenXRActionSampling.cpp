@@ -178,11 +178,14 @@ namespace Horo::XR::OpenXRInternal {
         if (prepared.HasError())
             return Result<NativeScalarActionSamples>::Failure(prepared.ErrorValue());
         SamplingGuard guard{sampling_};
-        if (const auto current = Current(session); current.HasError())
-            return Result<NativeScalarActionSamples>::Failure(current.ErrorValue());
-        const auto profiles = Profiles(session);
+        const auto native = Current(session);
+        if (native.HasError())
+            return Result<NativeScalarActionSamples>::Failure(native.ErrorValue());
+        const auto profiles = dispatch_.ReadProfiles(native.Value().session, hands_, profiles_);
         if (profiles.HasError())
             return Result<NativeScalarActionSamples>::Failure(profiles.ErrorValue());
+        if (auto valid = session_->Validate(session); valid.HasError())
+            return Result<NativeScalarActionSamples>::Failure(valid.ErrorValue());
         NativeScalarActionSamples result;
         result.profiles_ = profiles.Value();
         if (previous)

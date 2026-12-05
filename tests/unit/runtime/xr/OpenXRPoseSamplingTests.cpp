@@ -967,6 +967,26 @@ namespace Horo::Tests::OpenXRAction {
         CHECK(fixture.actions.script.liveActions == 0);
     }
 
+    TEST_CASE("OpenXR action attachment on a retiring session does not create tracking spaces", "[xr][native][actions][spaces]") {
+        TrackingFixture fixture;
+        auto &script = fixture.actions.session.script;
+        script.fail = "attach";
+        script.failureResult = XR_SESSION_LOSS_PENDING;
+        const auto prepared = fixture.Prepare();
+        REQUIRE(prepared.HasError());
+        CHECK(prepared.ErrorValue().message.find("attach action sets") != std::string::npos);
+        CHECK(fixture.actions.script.attaches == 1);
+        CHECK(fixture.actions.script.tracking.references.empty());
+        CHECK(fixture.actions.script.liveActions == 0);
+        CHECK(fixture.actions.script.liveSets == 0);
+        CHECK_FALSE(fixture.actions.session.owner.Session().IsValid());
+
+        script.fail = {};
+        CHECK(fixture.Prepare().HasError());
+        CHECK(fixture.actions.script.attaches == 1);
+        REQUIRE(fixture.actions.owner.Close().HasValue());
+    }
+
     TEST_CASE("OpenXR space creation keeps loss-pending handles for rollback without publishing tracking", "[xr][native][spaces]") {
         TrackingFixture fixture;
         auto &script = fixture.actions.session.script;

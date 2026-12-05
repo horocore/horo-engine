@@ -237,7 +237,7 @@ namespace Horo::XR::OpenXRInternal {
         /**
          * @brief Queries both active controller profiles as Horo IDs; unrecognized native paths map to unknown identity.
          * @param session Exact retained session generation.
-         * @return Bounded per-role evidence or typed stale/native failure. Host resolves and neutralizes changes before Sync/sample.
+         * @return Bounded per-role evidence or typed stale, busy or native failure. The host resolves changes before Sync/sample.
          */
         [[nodiscard]] Result<std::array<XRActiveInteractionProfile, 2>> Profiles(const XRSessionId &session) const;
         /** @brief Observes actual profiles on the same unpublished session after its sole action-set attachment.
