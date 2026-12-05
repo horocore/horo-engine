@@ -1153,27 +1153,40 @@ namespace Horo::Editor {
             const auto speech = FinalEvidence(fixture);
             const auto context = fixture.Context();
             auto sample = SpatialObservation(context, 1, 995'000, 1'005'000);
+            const auto currentCutoff = sample.cutoff;
             SECTION("measurement straddles the phrase start") {}
             SECTION("measurement belongs to a different clock domain") {
                 ++sample.latest.clockDomain;
             }
+            SECTION("retained observation belongs to an old origin") {
+                sample.cutoff.origin = XR::XRWorldOriginRevision::Create(2).Value();
+                sample.candidate.space.worldOriginRevision = sample.cutoff.origin;
+            }
+            SECTION("retained observation belongs to a different session") {
+                ++sample.cutoff.session.slot.generation;
+            }
             ImmersiveSpatialCapture capture;
             capture.Begin(context);
             REQUIRE(capture.Record(context, {&sample, 1}) == ImmersiveSpatialCaptureStatus::Recorded);
-            CHECK(capture.AssemblePreview(speech, sample.cutoff).status == SpatialCaptureOpen);
+            CHECK(capture.AssemblePreview(speech, currentCutoff).status == SpatialCaptureOpen);
             capture.Seal();
-            const auto preview = capture.AssemblePreview(speech, sample.cutoff);
+            const auto preview = capture.AssemblePreview(speech, currentCutoff);
             REQUIRE(preview.status == SpeechOnlySpatialRejected);
             REQUIRE(preview.envelope);
             CHECK(preview.envelope->Speech().Hypothesis().text == Transcript().text);
             CHECK(preview.envelope->Spatial().empty());
 
-            auto foreign = sample.cutoff;
+            SpeechFixture otherCapture;
+            const auto otherSpeech = FinalEvidence(otherCapture);
+            CHECK(capture.AssemblePreview(otherSpeech, currentCutoff).status == StaleEvidence);
+            CHECK_FALSE(capture.AssemblePreview(otherSpeech, currentCutoff).envelope);
+
+            auto foreign = currentCutoff;
             ++foreign.session.slot.generation;
             CHECK_FALSE(capture.AssemblePreview(speech, foreign).envelope);
             fixture.owner.Revoke();
-            CHECK_FALSE(preview.envelope->IsCurrent(sample.cutoff));
-            CHECK_FALSE(capture.AssemblePreview(speech, sample.cutoff).envelope);
+            CHECK_FALSE(preview.envelope->IsCurrent(currentCutoff));
+            CHECK_FALSE(capture.AssemblePreview(speech, currentCutoff).envelope);
         }
 
         TEST_CASE("An unmeasured controller press withdraws the complete spatial review", "[agent][immersive][speech]") {

@@ -234,8 +234,10 @@ Ownership rules:
   the same reference space and plane grant. Its coordinates must lie on that
   segment both when assembling the command and when reviewing the current planes.
   The local panel retains eligible final speech when spatial geometry or timing
-  is unusable, or when the spatial history exceeds its capacity. It marks the
-  spatial evidence as unavailable and carries no rejected coordinates forward.
+  is unusable, or when the spatial history is stale or exceeds its capacity.
+  It revalidates the speech lease and planning generation independently of the
+  rejected observations. It marks the spatial evidence as unavailable and
+  carries no rejected coordinates forward.
 - The editor observes the existing player-scoped XR pointer after Input commits.
   A new selection press during the same listening operation retains its measured
   ray. Held buttons and source replacement do not create new observations.

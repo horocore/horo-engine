@@ -560,12 +560,13 @@ namespace Horo::Editor {
             return {StaleEvidence, {}};
         auto preview = Assemble(speech, cutoff);
         switch (preview.status) {
+            case StaleEvidence:
             case InvalidSpatialEvidence:
             case AmbiguousTiming:
             case CapacityExceeded:
-                preview = ImmersiveCommandEnvelope::Assemble(*context_, speech);
-                if (preview.envelope)
-                    preview.status = SpeechOnlySpatialRejected;
+                // Revalidate the speech lease and planning generation independently of the rejected spatial history.
+                if (auto speechOnly = ImmersiveCommandEnvelope::Assemble(*context_, speech); speechOnly.envelope)
+                    return {SpeechOnlySpatialRejected, std::move(speechOnly.envelope)};
                 break;
             default:
                 break;
