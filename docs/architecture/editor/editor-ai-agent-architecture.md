@@ -1843,8 +1843,10 @@ inspection and proposal grants, the exact Scene revision, and a bounded list of
 visible object identities. An optional world-space stroke restricts that list to
 committed pivots inside its swept radius. It accepts at most 16 points, a 100 m
 radius and a 256 m total stroke length. An out-of-scope target rejects the whole
-request. The review uses typed light edits and the same local Apply, discard,
-history and authority checks as other Scene proposals.
+request. The stroke keeps its input precision when tested against the committed
+pivots. Workspace retirement withdraws review authority even when the endpoint
+is still borrowed. The review uses typed light edits and the same local Apply,
+discard, history and authority checks as other Scene proposals.
 
 ### Auto Alignment
 

@@ -142,6 +142,7 @@ namespace {
         std::function<bool()> live;
         std::vector<AgentSceneLightUpdate> updates;
         std::function<void(TransformInspectionPage &)> replaceObservation;
+        CancellationSource workspaceLifetime;
         auto endpoint = std::make_shared<const EditorInspectionCommandEndpoint>(
             EditorInspectionCommandEndpoint{.project = "project-one",
                                             .authorizationRevision = 3,
@@ -170,7 +171,8 @@ namespace {
             updates.assign(lights.begin(), lights.end());
             live = std::move(authorized);
             return Result<std::uint64_t>::Success(71);
-        }});
+        },
+                                            .lifetime = workspaceLifetime.Token()});
         const std::vector<std::string> grants{std::string{EditorSceneProposalGrant}, std::string{EditorSceneInspectionGrant}};
         auto authorized =
             EditorCommandMcpSession::Create({.inspection = endpoint}, {"viewport-client", "project-one", 3, grants}, Test::Authorization());
@@ -204,6 +206,7 @@ namespace {
         CHECK(Execute(session, exceedLength).at("status") == "failed");
         CHECK_FALSE(live);
 
+        arguments["objects"] = {42};
         SECTION("a stale or truncated observation cannot open a review") {
             const auto stale = GENERATE(false, true);
             replaceObservation = [stale](TransformInspectionPage &page) {
@@ -221,10 +224,37 @@ namespace {
             replaceObservation = {};
         }
 
-        SECTION("a pivot on the brush boundary is included") {
-            arguments["objects"] = {42};
+        SECTION("a narrow brush keeps its center at large coordinates") {
+            replaceObservation = [](TransformInspectionPage &page) {
+                page.records.front().worldPivot = {16'777'216.0F, 0, 0};
+            };
+            auto precise = arguments;
+            precise["objects"] = {42};
+            precise["brush"] = {{"pointsMeters", {{16'777'217.0, 0, 0}}}, {"radiusMeters", 0.25}};
+            const auto command = Command("narrow-brush", "viewport.propose_light_state", precise);
+            Approve(session, command);
+            CHECK(Execute(session, command).at("status") == "failed");
+            CHECK(updates.empty());
+            CHECK_FALSE(live);
+            replaceObservation = {};
         }
+
+        SECTION("retirement during inspection prevents staging on a retained endpoint") {
+            replaceObservation = [&](TransformInspectionPage &) {
+                workspaceLifetime.RequestCancellation();
+            };
+            arguments.erase("brush");
+            const auto command = Command("retired-brush", "viewport.propose_light_state", arguments);
+            Approve(session, command);
+            CHECK(Execute(session, command).at("status") == "failed");
+            CHECK(updates.empty());
+            CHECK_FALSE(live);
+            return;
+        }
+
+        SECTION("a pivot on the brush boundary is included") {}
         SECTION("an explicit selection does not need a brush") {
+            arguments["objects"] = {42, 43};
             arguments.erase("brush");
         }
         const auto inside = Command("light-review", "viewport.propose_light_state", arguments);
@@ -237,6 +267,8 @@ namespace {
         CHECK_FALSE(updates.front().enabled);
         REQUIRE(live);
         CHECK(live());
+        workspaceLifetime.RequestCancellation();
+        CHECK_FALSE(live());
         endpoint.reset();
         CHECK_FALSE(live());
     }
