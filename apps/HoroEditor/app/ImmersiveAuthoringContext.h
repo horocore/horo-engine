@@ -319,13 +319,14 @@ namespace Horo::Editor {
                                                                           Agent::ModelRequest request, const ImmersiveMcpCatalog &catalog,
                                                                           std::string_view projectIdentity = {}) const;
 
-        /** @brief Stages a retained Simulate candidate on the first matching Edit generation.
+        /** @brief Stages one retained Simulate candidate on the first matching Edit generation.
+         * A successful stage consumes the handoff while the preview retains its own approval scope.
          * @param current Exact Edit scope. @param catalog Fresh tool catalog for that scope.
          * @param candidate Original candidate, still within its project, trust and deadline fences.
          * @return Viewport review ID or rejection. Document mutation requires separate approval.
          */
         [[nodiscard]] Result<std::uint64_t> StageSceneCandidate(const ImmersivePlanningContext &current, const ImmersiveMcpCatalog &catalog,
-                                                                const ImmersiveSceneCandidate &candidate) const;
+                                                                const ImmersiveSceneCandidate &candidate);
 
     private:
         /** @brief Publishes a validated owner observation, retiring any superseded generation. */
@@ -339,5 +340,6 @@ namespace Horo::Editor {
         std::optional<ImmersivePlanningContext> current_;
         std::uint64_t editTransferSource_{}; /**< Simulate generation admitted by the current explicit transition. */
         std::uint64_t generation_{};
+        bool stagingEditTransfer_{}; /**< Prevents nested staging on the workspace owner lane. */
     };
 }  // namespace Horo::Editor

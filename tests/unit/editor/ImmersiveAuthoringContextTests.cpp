@@ -511,6 +511,8 @@ namespace Horo::Editor {
 
             std::size_t staged{};
             std::function<bool()> viewportAuthority;
+            std::function<void()> beforeStaging;
+            bool rejectStaging{};
             bool targetsAvailable = true;
             std::optional<ImmersiveContextIdentity> publishDuringInspection;
             CancellationSource bindingLifetime;
@@ -533,6 +535,10 @@ namespace Horo::Editor {
                 REQUIRE(renames.size() == 1);
                 CHECK(renames.front().object == 42);
                 CHECK(renames.front().name == "Reviewed");
+                if (rejectStaging)
+                    return Result<std::uint64_t>::Failure(MakeError(Mcp::McpErrors::OwnerUnavailable));
+                if (auto callback = std::exchange(beforeStaging, {}))
+                    callback();
                 viewportAuthority = std::move(authorized);
                 ++staged;
                 return Result<std::uint64_t>::Success(1);
@@ -705,6 +711,13 @@ namespace Horo::Editor {
                 CHECK(owner.StageSceneCandidate(*current, *editCatalog, *candidate).HasError());
                 CHECK(staged == 0);
                 targetsAvailable = true;
+                rejectStaging = true;
+                CHECK(owner.StageSceneCandidate(*current, *editCatalog, *candidate).HasError());
+                CHECK(staged == 0);
+                rejectStaging = false;
+                beforeStaging = [&] {
+                    CHECK(owner.StageSceneCandidate(*current, *editCatalog, *candidate).HasError());
+                };
                 const auto stagedReview = owner.StageSceneCandidate(*current, *editCatalog, *candidate);
                 REQUIRE(stagedReview.HasValue());
                 CHECK(stagedReview.Value() == 1);
@@ -712,6 +725,8 @@ namespace Horo::Editor {
                 CHECK(model.calls == 1);
                 REQUIRE(viewportAuthority);
                 CHECK(viewportAuthority());
+                CHECK(owner.StageSceneCandidate(*current, *editCatalog, *candidate).HasError());
+                CHECK(staged == 1);
                 const auto observed = owner.Publish(edit, {});
                 REQUIRE(observed);
                 CHECK(observed->SharesGeneration(*current));

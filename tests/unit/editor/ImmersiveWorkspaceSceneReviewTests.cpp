@@ -143,6 +143,13 @@ namespace Horo::Editor {
                 CHECK_FALSE(workspace.ViewModel().isDirty);
                 CHECK_FALSE(workspace.ViewModel().canUndo);
             }
+            SECTION("dismissing the preview does not restore the consumed Edit handoff") {
+                REQUIRE(workspace.CancelAgentSceneReview(staged.Value()));
+                CHECK(fixture.owner.StageSceneCandidate(*edit, *editCatalog, *candidate).HasError());
+                CHECK_FALSE(workspace.ViewModel().SceneReview());
+                CHECK(workspace.ViewModel().objects.front().name == original.name);
+                CHECK_FALSE(workspace.ViewModel().canUndo);
+            }
         }
     }  // namespace
 }  // namespace Horo::Editor

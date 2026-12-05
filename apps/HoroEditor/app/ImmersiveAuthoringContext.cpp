@@ -16,6 +16,17 @@ namespace Horo::Editor {
     };
 
     namespace {
+        /** @brief Keeps one Edit handoff in progress while workspace callbacks can reenter. */
+        struct EditStagingScope final {
+            explicit EditStagingScope(bool &active) noexcept : active_(active) {
+                active_ = true;
+            }
+            ~EditStagingScope() {
+                active_ = false;
+            }
+            bool &active_;
+        };
+
         /** @brief Proposed writes require a scope, and every scoped step must name the current planning document. */
         bool MatchesPlanScene(const Agent::AgentPlanToolInspection &inspection, const ImmersiveContextIdentity &scene) noexcept {
             if (!inspection.tool)
@@ -416,8 +427,11 @@ namespace Horo::Editor {
     /** @copydoc ImmersiveAuthoringContext::StageSceneCandidate */
     Result<std::uint64_t> ImmersiveAuthoringContext::StageSceneCandidate(const ImmersivePlanningContext &current,
                                                                          const ImmersiveMcpCatalog &catalog,
-                                                                         const ImmersiveSceneCandidate &candidate) const {
+                                                                         const ImmersiveSceneCandidate &candidate) {
         using Output = Result<std::uint64_t>;
+        if (stagingEditTransfer_)
+            return Output::Failure(MakeError(Mcp::McpErrors::OperationUnavailable));
+        const EditStagingScope staging{stagingEditTransfer_};
         if (Admit(current, ImmersiveRequestKind::Plan) != ImmersiveAdmission::Admitted ||
             candidate.source_.epoch_ != epoch_ || candidate.source_.Generation() != editTransferSource_ ||
             !catalog.context_.SharesGeneration(current) || !catalog.catalog_ || !candidate.sourceAuthority_ ||
@@ -437,7 +451,11 @@ namespace Horo::Editor {
         auto authorized = [current, approvedTools = catalog.catalog_, sourceAuthority = candidate.sourceAuthority_] {
             return current.IsCurrent() && approvedTools->IsCurrent() && sourceAuthority();
         };
-        return StageEditorScenePlan(*scene, candidate.intent_.name, nlohmann::json::parse(candidate.intent_.argumentsJson, nullptr, false),
-                                    std::move(authorized));
+        auto staged = StageEditorScenePlan(*scene, candidate.intent_.name,
+                                          nlohmann::json::parse(candidate.intent_.argumentsJson, nullptr, false),
+                                          std::move(authorized));
+        if (staged.HasValue() && editTransferSource_ == candidate.source_.Generation())
+            editTransferSource_ = 0;
+        return staged;
     }
 }  // namespace Horo::Editor

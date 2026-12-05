@@ -454,9 +454,10 @@ target objects before staging the normal viewport review. Only the editor owner'
 explicit transition from the live Simulate scope can admit that candidate.
 Ordinary Edit publication discards unstaged handoff eligibility even if the
 observation keeps the same Edit generation. Target inspection must leave that
-handoff current before a preview can be staged. A staged preview continues to
-use its own revocable approval scope. Planning and approval both observe the
-workspace Scene binding's cancellation token, including while another owner
+handoff current before a preview can be staged. The owner rejects reentrant
+staging. A successful stage consumes the handoff and keeps its own revocable
+approval scope. Opening another preview requires a fresh handoff. Planning
+and approval both observe the Scene binding's cancellation token, including while another owner
 holds a temporary reference to the retired endpoint.
 An authored object removal lists its identity and name in the same proposal
 review. Each removal requires an explicit target and a separate local impact
