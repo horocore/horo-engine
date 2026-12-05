@@ -189,6 +189,9 @@ Ownership rules:
   The adapter commits the input seal after submitting the last PCM block and
   before calling the framework's end-of-audio operation. A terminal callback
   received before that seal fails the stream and clears its pending result.
+  The adapter rechecks authorization before delivering copied PCM to Speech
+  and before returning a native hypothesis. It validates every segment's
+  bounds and order and converts the transcript directly into bounded scratch.
 - The macOS microphone owner reserves one foreground speech lease, separate
   from test and recording purposes. Reads use the exact Audio grant and report
   interruption when the Audio ring drops samples or the SDL capture clock loses

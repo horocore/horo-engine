@@ -2,9 +2,36 @@
 #include "../../../apps/HoroEditor/app/MacSpeechRecognitionState.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <limits>
 #include <thread>
 
 namespace Horo::Editor {
+    TEST_CASE("Mac speech validates every native segment before exposing transcript timing", "[agent][immersive][speech][macos]") {
+        constexpr double Limit = 15.0;
+        MacSpeechSegmentRange range;
+        CHECK_FALSE(range.HasTiming());
+        REQUIRE(range.Add(1.0, 0.0, Limit));
+        CHECK_FALSE(range.HasTiming());
+        REQUIRE(range.Add(1.0, 1.0, Limit));
+        CHECK(range.HasTiming());
+        SECTION("ordered segments may overlap or end at the input limit") {
+            CHECK(range.Add(1.5, 1.0, Limit));
+            CHECK(range.Add(14.0, 1.0, Limit));
+            CHECK(range.Start() == 1.0);
+            CHECK(range.End() == Limit);
+        }
+        SECTION("malformed intermediate segments cannot change the range") {
+            CHECK_FALSE(range.Add(0.5, 2.0, Limit));
+            CHECK_FALSE(range.Add(1.5, 0.25, Limit));
+            CHECK_FALSE(range.Add(3.0, -0.5, Limit));
+            CHECK_FALSE(range.Add(14.0, 2.0, Limit));
+            CHECK_FALSE(range.Add(3.0, std::numeric_limits<double>::quiet_NaN(), Limit));
+            CHECK_FALSE(range.Add(std::numeric_limits<double>::infinity(), 1.0, Limit));
+            CHECK(range.Start() == 1.0);
+            CHECK(range.End() == 2.0);
+        }
+    }
+
     TEST_CASE("Mac speech rejects a final callback before the input seal", "[agent][immersive][speech][macos]") {
         using enum MacSpeechRecognitionState::Callback;
         MacSpeechRecognitionState state;

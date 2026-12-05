@@ -2,7 +2,47 @@
 
 /** @file MacSpeechRecognitionState.h @brief Input and callback ordering for one macOS speech request. */
 
+#include <cmath>
+#include <optional>
+
 namespace Horo::Editor {
+    /** @brief Validates the bounded audio-relative timeline supplied by one native transcription. */
+    class MacSpeechSegmentRange final {
+    public:
+        /** @brief Checks the next segment before extending the transcript's ordered bounds. */
+        [[nodiscard]] bool Add(const double start, const double duration, const double limit) noexcept {
+            const double end = start + duration;
+            if (!std::isfinite(start) || !std::isfinite(duration) || start < 0.0 || duration < 0.0 || end > limit ||
+                (first_ && (start < lastStart_ || end < end_)))
+                return false;
+            if (!first_)
+                first_ = start;
+            lastStart_ = start;
+            end_ = end;
+            return true;
+        }
+
+        /** @return Whether the complete range has a positive duration. */
+        [[nodiscard]] bool HasTiming() const noexcept {
+            return first_ && *first_ < end_;
+        }
+
+        /** @return First segment start in seconds. Requires HasTiming(). */
+        [[nodiscard]] double Start() const noexcept {
+            return *first_;
+        }
+
+        /** @return Last segment end in seconds. Requires HasTiming(). */
+        [[nodiscard]] double End() const noexcept {
+            return end_;
+        }
+
+    private:
+        std::optional<double> first_;
+        double lastStart_{};
+        double end_{};
+    };
+
     /** @brief Serializes recognition state through the enclosing mailbox's mutex. */
     class MacSpeechRecognitionState final {
     public:

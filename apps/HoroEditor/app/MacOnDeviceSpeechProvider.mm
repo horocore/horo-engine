@@ -94,15 +94,19 @@ namespace Horo::Editor {
 
         /** @brief Copies no more than the worker's transcript budget in canonical UTF-8. */
         std::size_t CopyTranscript(NSString *text, const std::span<char> output) noexcept {
-            const auto size = [text lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
-            if (size == 0 || size > output.size())
+            NSUInteger size{};
+            NSRange remaining{};
+            if (![text getBytes:output.data()
+                          maxLength:output.size()
+                         usedLength:&size
+                           encoding:NSUTF8StringEncoding
+                            options:0
+                              range:NSMakeRange(0, text.length)
+                     remainingRange:&remaining] || remaining.length != 0) {
+                Security::SecureZero(std::as_writable_bytes(output));
                 return 0;
-            NSData *encoded = [text dataUsingEncoding:NSUTF8StringEncoding allowLossyConversion:NO];
-            if (encoded.length != size)
-                return 0;
-            const std::span source{static_cast<const char *>(encoded.bytes), static_cast<std::size_t>(size)};
-            std::ranges::copy(source, output.begin());
-            return source.size();
+            }
+            return size;
         }
 
         /** @brief Uses the least confident segment, without inventing confidence for partial hypotheses. */
@@ -154,6 +158,10 @@ namespace Horo::Editor {
                         return false;
                     buffer.frameLength = block.frames;
                     CopyPcm(buffer, pcm);
+                    if (!Authorized(stop) || !mailbox_->AcceptsAudio()) {
+                        ClearPcm(buffer);
+                        return false;
+                    }
                     if (!origin_)
                         origin_ = block.start;
                     [request_ appendAudioPCMBuffer:buffer];
@@ -170,6 +178,8 @@ namespace Horo::Editor {
                     if (sealed_)
                         return true;
                     if (!mailbox_->SealInput())
+                        return false;
+                    if (!Authorized(stop))
                         return false;
                     sealed_ = true;
                     [request_ endAudio];
@@ -189,7 +199,12 @@ namespace Horo::Editor {
                         return SpeechProviderUnavailable{};
                     if (!result)
                         return {};
-                    return View(result);
+                    auto view = View(result);
+                    if (!Authorized(stop)) {
+                        ClearTranscript();
+                        return SpeechProviderUnavailable{};
+                    }
+                    return view;
                 }
             }
 
@@ -214,7 +229,7 @@ namespace Horo::Editor {
             /** @brief Checks revocation before every worker handoff. */
             bool Authorized(const std::stop_token stop) const noexcept {
                 return request_ != nil && !stop.stop_requested() && recognizer_.supportsOnDeviceRecognition &&
-                       ObserveMacSpeechAuthorization() == MacSpeechAuthorization::Granted;
+                       ObserveMacSpeechAuthorization() == MacSpeechAuthorization::Granted && !stop.stop_requested();
             }
 
             /** @brief Admits only the negotiated block shape and the same Audio clock. */
@@ -236,6 +251,13 @@ namespace Horo::Editor {
                         planes[channel][frame] = pcm[frame * channels + channel];
             }
 
+            /** @brief Scrubs a copied buffer when the framework never received it. */
+            void ClearPcm(AVAudioPCMBuffer *buffer) const noexcept {
+                auto *const planes = buffer.floatChannelData;
+                for (std::size_t channel = 0; channel < format_.channelCount; ++channel)
+                    Security::SecureZero(std::as_writable_bytes(std::span{planes[channel], buffer.frameLength}));
+            }
+
             /** @brief Projects bounded native text, confidence and segment timing into a borrowed hypothesis. */
             SpeechProviderPoll View(SFSpeechRecognitionResult *result) noexcept {
                 SFTranscription *transcription = result.bestTranscription;
@@ -244,9 +266,22 @@ namespace Horo::Editor {
                     return MissingTiming(result.isFinal);
                 if (segments.count > MaximumSegments)
                     return SpeechProviderInvalidTranscript{};
-                const auto start = MapTimestamp(*origin_, segments.firstObject.timestamp);
-                SFTranscriptionSegment *last = segments.lastObject;
-                const auto end = MapTimestamp(*origin_, last.timestamp + last.duration);
+                MacSpeechSegmentRange range;
+                bool hasUntimedSegment{};
+                for (SFTranscriptionSegment *segment in segments) {
+                    const double start = segment.timestamp;
+                    const double duration = segment.duration;
+                    if (start == 0.0 && duration == 0.0) {
+                        hasUntimedSegment = true;
+                        continue;
+                    }
+                    if (!range.Add(start, duration, MaximumTimestampSeconds))
+                        return SpeechProviderInvalidTranscript{};
+                }
+                if (hasUntimedSegment || !range.HasTiming())
+                    return MissingTiming(result.isFinal);
+                const auto start = MapTimestamp(*origin_, range.Start());
+                const auto end = MapTimestamp(*origin_, range.End());
                 if (!start || !end)
                     return SpeechProviderInvalidTranscript{};
                 if (start->nanoseconds >= end->nanoseconds)
