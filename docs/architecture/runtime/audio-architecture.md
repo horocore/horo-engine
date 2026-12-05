@@ -2426,14 +2426,16 @@ The recording postmix callback copies the selected mono or stereo float PCM
 without a bound SDL stream queue. SDL supplies no hardware timestamp here.
 The callback estimates the start on the SDL monotonic clock from the first
 buffer arrival, then timestamps later blocks by source sample position.
-Speech capture checks each later block's projected end against its callback
+Speech capture requires an initial buffer that fits on the host clock and
+checks each later block's projected end against its callback
 arrival on that clock. A difference above 250 ms faults the capture generation
 before the block is queued. This bounds the host-clock uncertainty when SDL
 resumes after a stall or supplies samples faster than the projected timeline.
 Audio control checks permission and endpoint health before delivering blocks
-and requires a current purpose-scoped host grant on each read. It checks native
-permission again before returning PCM or read status and overflow metadata.
-Withdrawal scrubs any samples copied by that read and retires the generation.
+and requires a current purpose-scoped host grant on each read. It rechecks
+native permission and callback health before returning PCM or overflow metadata.
+Withdrawal or a callback fault scrubs samples copied by that read and retires
+the generation.
 Audio control detaches the callback on cancellation. A virtual system default is
 available for discovery but capture requires an explicit endpoint to prevent
 silent hardware changes.

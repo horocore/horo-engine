@@ -20,6 +20,11 @@ namespace Horo::Audio::Backend {
             Sdl3Detail::CaptureClock clock;
             constexpr std::uint32_t Rate = 48'000;
             constexpr std::uint32_t Frames = 480;
+            CHECK_FALSE(clock.Timestamp(Frames, Frames, Rate, 1'010'000'000, true));
+            CHECK_FALSE(clock.Timestamp(0, Frames, 0, 1'010'000'000, true));
+            CHECK_FALSE(clock.Timestamp(0, 0, Rate, 1'010'000'000, true));
+            CHECK_FALSE(clock.Timestamp(0, Frames, Rate, 9'999'999, true));
+            CHECK_FALSE(clock.Timestamp(Frames, Frames, Rate, 20'000'000, true));
             REQUIRE(clock.Timestamp(0, Frames, Rate, 1'010'000'000, true) == 1'000'000'000);
             CHECK(clock.Timestamp(Frames, Frames, Rate, 1'028'000'000, true) == 1'010'000'000);
             CHECK(clock.Timestamp(Frames, Frames, Rate, 1'270'000'000, true) == 1'010'000'000);

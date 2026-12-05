@@ -65,27 +65,34 @@ namespace Horo::Audio::Backend::Sdl3Detail {
     std::optional<std::uint64_t> CaptureClock::Timestamp(const std::uint64_t firstFrame, const std::uint32_t frames,
                                                          const std::uint32_t rate, const std::uint64_t arrival,
                                                          const bool requireCorrelation) noexcept {
+        if (frames == 0 || rate == 0)
+            return std::nullopt;
         if (firstFrame == 0) {
             const auto duration = frames * NanosecondsPerSecond / rate;
+            if (requireCorrelation && arrival < duration)
+                return std::nullopt;
             origin_ = arrival - std::min(arrival, duration);
             return origin_;
         }
+        if (!origin_)
+            return std::nullopt;
+        const auto origin = *origin_;
         constexpr auto Maximum = std::numeric_limits<std::uint64_t>::max();
         const auto start = SampleOffset(firstFrame, rate);
-        if (!start || *start > Maximum - origin_)
+        if (!start || *start > Maximum - origin)
             return std::nullopt;
         if (requireCorrelation) {
             if (firstFrame > Maximum - frames)
                 return std::nullopt;
             const auto end = SampleOffset(firstFrame + frames, rate);
-            if (!end || *end > Maximum - origin_)
+            if (!end || *end > Maximum - origin)
                 return std::nullopt;
-            const auto predicted = origin_ + *end;
+            const auto predicted = origin + *end;
             const auto skew = std::max(predicted, arrival) - std::min(predicted, arrival);
             if (skew > MaximumSpeechClockSkew)
                 return std::nullopt;
         }
-        return origin_ + *start;
+        return origin + *start;
     }
 
     /** @copydoc CapturePermission */
@@ -297,15 +304,21 @@ namespace Horo::Audio::Backend {
                    grant.generation == descriptor.generation && grant.generation > capture.lastGeneration;
         }
 
-        /** @brief Rechecks authorization for every read result and scrubs any samples copied by that read on withdrawal. */
-        bool KeepCaptureRead(Sdl3Detail::CaptureControl &capture, const AudioCaptureBufferDescriptor &descriptor,
-                             const AudioCapturedBlock &candidate, const std::span<AudioSample> pcm) noexcept {
-            if (Sdl3Detail::CaptureAuthorized(Sdl3Detail::CapturePermission()))
-                return true;
-            const auto sampleCount = candidate.frames * descriptor.format.layout.orderedChannels.size();
+        /** @brief Discards copied PCM if permission or callback health changed during the read. */
+        const ErrorCodeDescriptor *CaptureReadFailure(Sdl3Detail::CaptureControl &capture, const AudioCapturedBlock &candidate,
+                                                       const std::span<AudioSample> pcm) noexcept {
+            const ErrorCodeDescriptor *failure = nullptr;
+            if (!Sdl3Detail::CaptureAuthorized(Sdl3Detail::CapturePermission()))
+                failure = &AudioErrors::CapturePermissionDenied;
+            else if (capture.stream->Activity() == Sdl3CaptureActivityState::Faulted)
+                failure = &AudioErrors::CallbackFault;
+            if (!failure)
+                return nullptr;
+            const auto channels = capture.stream->Buffer().Descriptor()->format.layout.orderedChannels.size();
+            const auto sampleCount = candidate.frames * channels;
             Security::SecureZero(std::as_writable_bytes(pcm.first(sampleCount)));
             capture.Stop();
-            return false;
+            return failure;
         }
     }  // namespace
 
@@ -412,8 +425,8 @@ namespace Horo::Audio::Backend {
         AudioCapturedBlock candidate;
         const auto status = buffer.TryRead(candidate, pcm);
         const Sdl3CaptureReadout readout{status, buffer.DroppedFrames(), buffer.LatestDroppedBlock()};
-        if (!KeepCaptureRead(capture, *buffer.Descriptor(), candidate, pcm))
-            return Output::Failure(MakeError(AudioErrors::CapturePermissionDenied));
+        if (const auto *failure = CaptureReadFailure(capture, candidate, pcm))
+            return Output::Failure(MakeError(*failure));
         if (status == AudioCaptureRead::Copied)
             block = candidate;
         return Output::Success(readout);
@@ -442,8 +455,8 @@ namespace Horo::Audio::Backend {
         auto &buffer = capture.stream->Buffer();
         AudioCapturedBlock candidate;
         const auto status = ReadAudioMonitorBlock(buffer, *capture.activeGrant.intent.monitor, now, candidate, pcm);
-        if (!KeepCaptureRead(capture, *buffer.Descriptor(), candidate, pcm))
-            return Output::Failure(MakeError(AudioErrors::CapturePermissionDenied));
+        if (const auto *failure = CaptureReadFailure(capture, candidate, pcm))
+            return Output::Failure(MakeError(*failure));
         if (status == AudioMonitorRead::Copied)
             block = candidate;
         return Output::Success(status);

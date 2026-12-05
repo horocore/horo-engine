@@ -20,6 +20,6 @@ namespace Horo::Audio::Backend::Sdl3Detail {
                                                              std::uint64_t arrival, bool requireCorrelation) noexcept;
 
     private:
-        std::uint64_t origin_{};
+        std::optional<std::uint64_t> origin_;
     };
 }  // namespace Horo::Audio::Backend::Sdl3Detail
