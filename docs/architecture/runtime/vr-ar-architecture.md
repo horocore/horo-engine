@@ -1006,7 +1006,13 @@ The gameplay host can bind `XRLocomotionPolicy` to that player's assignment and 
 smooth move, arm-swing, room-scale reconciliation, teleport or no translation.
 Snap turn is independent and uses distinct release and engage thresholds. The host
 provides committed action values, calibrated pose positions and the destination
-tick duration. Physical motion uses only fresh tracking samples in the same
+tick duration. Snap and teleport edges require an active release from the current
+controller generation. An inactive action withdraws its release history. Hosts filling
+`XRLocomotionSample` may continue assigning scalar values for observed input. Use
+`std::nullopt` for unavailable actions and supply the device identity when there is
+a physical owner. Consumers of `turn` and `teleportPressed` must check presence before
+reading their values so missing observations cannot create new edges. Physical motion
+uses only fresh tracking samples in the same
 calibration, with authored speed and continuity bounds. Profile changes, tracking
 loss and origin changes reset the pose history and require a neutral tick before
 resuming. Loss or replacement of the head or a paired hand clears the affected

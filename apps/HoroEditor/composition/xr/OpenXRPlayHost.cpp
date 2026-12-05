@@ -774,28 +774,55 @@ namespace Horo::Application::Internal {
                                  : Result<XRLocomotionAdmission>::Success(XRLocomotionAdmission::Queued);
     }
 
+    namespace {
+        /** @brief Borrows an active action from the committed binding and tracking cutoff. */
+        const XRTrackedActionRecord *ActiveAction(const XRTrackingSnapshot &tracking,
+                                                  const std::span<const XRResolvedActionBinding> bindings, const Input::ActionId &action) {
+            const auto binding = std::ranges::lower_bound(bindings, action.Value(), {}, [](const auto &entry) {
+                return entry.action.Value();
+            });
+            if (binding == bindings.end() || binding->action != action)
+                return nullptr;
+            const auto index = static_cast<std::uint32_t>(binding - bindings.begin());
+            const auto samples = tracking.Actions();
+            const auto sample = std::ranges::find(samples, index, &XRTrackedActionRecord::bindingIndex);
+            return sample != samples.end() && sample->active ? std::to_address(sample) : nullptr;
+        }
+    }  // namespace
+
     XRLocomotionSample OpenXRPlayHost::ReadAuthoredLocomotionSample(const OpenXRPlayLocomotionEvidence &current, float gameplayYawRadians,
                                                                     Duration delta) const {
         const auto &authored = *AuthoredLocomotion();
-        const auto readAxis = [this](const Input::ActionId &action) {
-            const auto axis = input_.port->ReadCollectedAxis(action).value_or(Input::ActionValue{});
-            return Math::Vec2{axis.x, axis.y};
-        };
+        const auto &bindings = input_.coordinator->Current()->bindings;
         XRLocomotionSample sample{.scope = {current.scope.cutoff, current.scope.player, current.assignmentRevision},
                                   .tick = current.fixedTick,
                                   .sequence = current.fixedTick,
                                   .fixedStepNanoseconds = delta.ToNanoseconds(),
-                                  .turn = authored.turn ? readAxis(authored.turn->action).x : 0.0F,
+                                  .turn = std::nullopt,
+                                  .teleportPressed = std::nullopt,
                                   .gameplayYawRadians = gameplayYawRadians};
+        if (authored.turn) {
+            const auto &action = authored.turn->action;
+            if (const auto *input = ActiveAction(current.tracking, bindings, action); input && input_.port->ReadCollectedAxis(action)) {
+                sample.turn = input->x;
+                sample.turnSource = input->device;
+            }
+        }
         const auto placement = scene_->locomotion ? scene_->locomotion->worldPlacement : std::nullopt;
-        if (const auto *stick = std::get_if<OpenXRStickMoveBinding>(&authored.translation))
-            sample.move = readAxis(stick->action);
-        else if (std::holds_alternative<OpenXRArmSwingBinding>(authored.translation))
+        if (const auto *stick = std::get_if<OpenXRStickMoveBinding>(&authored.translation)) {
+            if (const auto axis = input_.port->ReadCollectedAxis(stick->action))
+                sample.move = {axis->x, axis->y};
+        } else if (std::holds_alternative<OpenXRArmSwingBinding>(authored.translation))
             PopulatePhysicalGripMotion(sample, current.tracking, input_.sampledWorldPlacement, placement);
         else if (std::holds_alternative<OpenXRRoomScaleBinding>(authored.translation))
             PopulateRoomScaleMotion(sample, current.tracking, input_.sampledWorldPlacement, placement);
-        if (const auto &teleport = authoredCharacter_->teleport)
-            sample.teleportPressed = input_.port->ReadCollectedButton(teleport->route.action).value_or(false);
+        if (const auto &teleport = authoredCharacter_->teleport) {
+            const auto &action = teleport->route.action;
+            if (const auto *input = ActiveAction(current.tracking, bindings, action); input && input_.port->ReadCollectedButton(action)) {
+                sample.teleportPressed = input->x != 0.0F;
+                sample.teleportSource = input->device;
+            }
+        }
         return sample;
     }
 

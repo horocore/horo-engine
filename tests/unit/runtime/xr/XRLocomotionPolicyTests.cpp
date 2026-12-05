@@ -146,6 +146,53 @@ namespace {
         RequireError(policy.Evaluate(held, *focused), XRErrors::OperationUnavailable);
     }
 
+    TEST_CASE("XR snap and teleport require a release from the current action source", "[xr][locomotion][comfort]") {
+        const auto owner = std::make_shared<DestinationOwner>();
+        auto policy = Policy({XRTeleportMove{}, XRSnapTurn{0.5F, 0.8F, 0.3F}}, owner);
+        const auto tracking = Tracking(1, Step);
+        const XRDeviceId original{TestSession(), {5, 1}};
+        auto released = Sample(*tracking, 1);
+        released.turnSource = original;
+        released.teleportSource = original;
+        CHECK_FALSE(Motion(policy, released, *tracking).heading);
+
+        auto held = Sample(*tracking, 3);
+        held.turn = 1.0F;
+        held.teleportPressed = true;
+        SECTION("An inactive action withdraws the original source") {
+            auto inactive = Sample(*tracking, 2);
+            inactive.turn.reset();
+            inactive.teleportPressed.reset();
+            CHECK_FALSE(policy.Evaluate(inactive, *tracking).Value());
+            held.turnSource = original;
+            held.teleportSource = original;
+        }
+        SECTION("A replacement arrives already held") {
+            const XRDeviceId replacement{TestSession(), {5, 2}};
+            held.turnSource = replacement;
+            held.teleportSource = replacement;
+        }
+        CHECK_FALSE(policy.Evaluate(held, *tracking).Value());
+        CHECK(owner->observed == 0);
+
+        released = held;
+        released.tick = released.sequence = 4;
+        released.turn = 0.0F;
+        released.teleportPressed = false;
+        CHECK_FALSE(policy.Evaluate(released, *tracking).Value());
+        held = released;
+        held.tick = held.sequence = 5;
+        held.turn = 1.0F;
+        CHECK(Motion(policy, held, *tracking).heading);
+        held.tick = held.sequence = 6;
+        held.teleportPressed = true;
+        const auto teleport = policy.Evaluate(held, *tracking);
+        REQUIRE(teleport.HasValue());
+        REQUIRE(teleport.Value());
+        CHECK(std::holds_alternative<XRLocomotionTeleport>(teleport.Value()->operation));
+        CHECK(owner->observed == 1);
+    }
+
     TEST_CASE("XR comfort follows accepted motion and reduced motion preserves snap turning", "[xr][locomotion][comfort]") {
         const XRLocomotionProfile normal{.translation = XRSmoothMove{4.0F, 0.0F},
                                          .turn = XRSnapTurn{0.5F, 0.8F, 0.3F},
@@ -206,7 +253,8 @@ namespace {
         const auto tracking = Tracking(1, Step);
         REQUIRE(policy.EvaluateFrame(Sample(*tracking, 1), *tracking).HasValue());
         auto sample = Sample(*tracking, 2);
-        sample.move.y = sample.turn = 1.0F;
+        sample.move.y = 1.0F;
+        sample.turn = 1.0F;
         const auto frame = policy.EvaluateFrame(sample, *tracking);
         REQUIRE(frame.HasValue());
         REQUIRE(frame.Value().intent);

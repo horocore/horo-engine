@@ -88,6 +88,11 @@ namespace Horo::XR {
                    (sample.leftHand && sample.rightHand && (*hands)[0] != (*hands)[1] && current((*hands)[0]) && current((*hands)[1]));
         }
 
+        /** @brief Accepts a device identity only with an action from the same session. */
+        bool ValidActionSource(const std::optional<XRDeviceId> &source, const XRSessionId &session, bool actionAvailable) noexcept {
+            return !source || (actionAvailable && source->IsValid() && source->session == session);
+        }
+
         /** @brief Checks committed action values and provided calibrated pose coordinates. */
         bool ValidSample(const XRLocomotionSample &sample) noexcept {
             const auto finite = [](const std::optional<Math::Vec3> &position) {
@@ -96,10 +101,12 @@ namespace Horo::XR {
             const auto validYaw = [](float yaw) {
                 return std::abs(yaw) <= std::numbers::pi_v<float>;
             };
-            return sample.fixedStepNanoseconds > 0 && UnitAxis(sample.move.x) && UnitAxis(sample.move.y) && UnitAxis(sample.turn) &&
-                   validYaw(sample.gameplayYawRadians) && validYaw(sample.trackingYawRadians.value_or(0.0F)) &&
-                   validYaw(sample.trackingToGameplayYawRadians.value_or(0.0F)) && finite(sample.head) && finite(sample.leftHand) &&
-                   finite(sample.rightHand) && ValidPoseSources(sample);
+            return sample.fixedStepNanoseconds > 0 && UnitAxis(sample.move.x) && UnitAxis(sample.move.y) &&
+                   UnitAxis(sample.turn.value_or(0.0F)) && validYaw(sample.gameplayYawRadians) &&
+                   validYaw(sample.trackingYawRadians.value_or(0.0F)) && validYaw(sample.trackingToGameplayYawRadians.value_or(0.0F)) &&
+                   finite(sample.head) && finite(sample.leftHand) && finite(sample.rightHand) && ValidPoseSources(sample) &&
+                   ValidActionSource(sample.turnSource, sample.scope.tracking.session, sample.turn.has_value()) &&
+                   ValidActionSource(sample.teleportSource, sample.scope.tracking.session, sample.teleportPressed.has_value());
         }
 
         /** @brief Turns off policy emission on focus, visibility or tracking loss. */
@@ -169,15 +176,17 @@ namespace Horo::XR {
         }
 
         /** @brief Produces one absolute heading on an engage crossing after observed release. */
-        std::optional<Math::Quaternion> SnapHeading(const std::optional<XRSnapTurn> &turn, float action, float heading,
+        std::optional<Math::Quaternion> SnapHeading(const std::optional<XRSnapTurn> &turn, std::optional<float> action, float heading,
                                                     bool &armed) noexcept {
-            if (!turn)
+            if (!turn || !action) {
+                armed = false;
                 return {};
-            if (std::abs(action) <= turn->release)
+            }
+            if (std::abs(*action) <= turn->release)
                 armed = true;
-            if (std::abs(action) < turn->engage || !std::exchange(armed, false))
+            if (std::abs(*action) < turn->engage || !std::exchange(armed, false))
                 return {};
-            return Math::Quaternion::FromAxisAngle(Up, heading + std::copysign(turn->angleRadians, action));
+            return Math::Quaternion::FromAxisAngle(Up, heading + std::copysign(turn->angleRadians, *action));
         }
 
         /** @brief Applies the neutral transition without accepting a held action as a new edge. */
@@ -230,6 +239,10 @@ namespace Horo::XR {
         if (!useTeleport)
             return Result<Destination>::Success({});
         if (!sample.teleportPressed) {
+            next.teleportArmed = false;
+            return Result<Destination>::Success({});
+        }
+        if (!*sample.teleportPressed) {
             next.teleportArmed = true;
             return Result<Destination>::Success({});
         }
@@ -258,10 +271,11 @@ namespace Horo::XR {
         if (destination.HasError())
             return Result<Operation>::Failure(destination.ErrorValue());
         if (destination.Value()) {
-            if (const auto &turn = profile_.turn) {
-                const float action = std::abs(sample.turn);
+            if (const auto &turn = profile_.turn; turn && sample.turn) {
+                const float action = std::abs(*sample.turn);
                 next.snapArmed = action <= turn->release || (next.snapArmed && action < turn->engage);
-            }
+            } else
+                next.snapArmed = false;
             return Result<Operation>::Success(*std::move(destination).Value());
         }
         const auto turn = SnapHeading(profile_.turn, sample.turn, sample.gameplayYawRadians, next.snapArmed);
@@ -323,9 +337,17 @@ namespace Horo::XR {
 
     /** @brief Keeps tentative state private and contains foreign callback failures. */
     Result<Operation> XRLocomotionPolicy::ResolveOperation(const XRLocomotionSample &sample, History &next) {
+        if (next.turnSource != sample.turnSource) {
+            next.turnSource = sample.turnSource;
+            next.snapArmed = false;
+        }
+        if (next.teleportSource != sample.teleportSource) {
+            next.teleportSource = sample.teleportSource;
+            next.teleportArmed = false;
+        }
         if (next.neutralRequired) {
-            next.snapArmed = profile_.turn && std::abs(sample.turn) <= profile_.turn->release;
-            next.teleportArmed = !sample.teleportPressed;
+            next.snapArmed = profile_.turn && sample.turn && std::abs(*sample.turn) <= profile_.turn->release;
+            next.teleportArmed = sample.teleportPressed == false;
             return Result<Operation>::Success(NeutralOperation());
         }
         evaluating_ = true;

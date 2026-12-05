@@ -57,8 +57,8 @@ namespace Horo::XR {
         std::uint64_t sequence{};
         std::int64_t fixedStepNanoseconds{}; /**< Duration of the destination Character tick. */
         Math::Vec2 move;                     /**< Unit gameplay axis with positive Y forward. */
-        float turn{};                        /**< Signed unit turn action. */
-        bool teleportPressed{};
+        std::optional<float> turn{0.0F};     /**< Signed unit turn action. Empty withdraws the action. */
+        std::optional<bool> teleportPressed{false};           /**< Empty withdraws the action without observing a release. */
         float gameplayYawRadians{};                           /**< Gameplay's current heading around World +Y. */
         std::optional<Math::Vec3> head;                       /**< Tracked head position before presentation-late sampling. */
         std::optional<Math::Vec3> leftHand;                   /**< Tracked left hand position from the same cutoff. */
@@ -67,6 +67,8 @@ namespace Horo::XR {
         std::optional<std::array<XRDeviceId, 2>> handSources; /**< Exact left and right device generations when supplied. */
         std::optional<XRDeviceId> headSource;                 /**< Generation of the independently sampled head. */
         std::optional<float> trackingToGameplayYawRadians;    /**< Rotates physical room-scale deltas into gameplay World. */
+        std::optional<XRDeviceId> turnSource;                 /**< Physical device generation when supplied by the action owner. */
+        std::optional<XRDeviceId> teleportSource;             /**< Physical device generation when supplied by the action owner. */
     };
 
     /** @brief Gameplay navigation or physics owner that checks a teleport action against its live query cutoff. */
@@ -143,6 +145,8 @@ namespace Horo::XR {
             std::optional<Math::Vec3> rightHand;
             std::optional<std::array<XRDeviceId, 2>> handSources;
             std::optional<XRDeviceId> headSource;
+            std::optional<XRDeviceId> turnSource;
+            std::optional<XRDeviceId> teleportSource;
             bool snapArmed{};
             bool teleportArmed{};
             bool neutralRequired{true};
