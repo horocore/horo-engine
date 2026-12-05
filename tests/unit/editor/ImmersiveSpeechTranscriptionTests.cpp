@@ -1596,7 +1596,7 @@ namespace Horo::Editor {
             SpeechFixture fixture;
             fixture.StartWithAudio();
             auto readable = Transcript();
-            readable.text = "\u0627\u0644\u0646\u0635";
+            readable.text = "I\u0307\u015f\u0131k\u00a0\u0645\u06cc\u200c\u0631\u0648\u0645 \U0001f469\u200d\U0001f4bb";
             fixture.provider.next = readable;
             const auto draft = fixture.stream->Poll();
             REQUIRE(draft.evidence);
@@ -1609,8 +1609,20 @@ namespace Horo::Editor {
             SECTION("blank transcript") {
                 unsafe.text = " \t\n ";
             }
+            SECTION("Unicode whitespace without display content") {
+                unsafe.text = "\u00a0\u202f\u3000";
+            }
+            SECTION("default-ignorable characters without display content") {
+                unsafe.text = "\u00a0\u200d\u2060\ufeff\U000e0100";
+            }
             SECTION("ASCII control") {
                 unsafe.text = "preview\x1b hidden";
+            }
+            SECTION("Unicode control") {
+                unsafe.text = "preview\u0085 hidden";
+            }
+            SECTION("directional mark") {
+                unsafe.text = "preview \u061c\u200f hidden";
             }
             SECTION("directional override") {
                 unsafe.text = "preview \u202e hidden";

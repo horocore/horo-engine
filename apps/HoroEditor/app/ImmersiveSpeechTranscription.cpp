@@ -66,23 +66,91 @@ namespace Horo::Editor {
             return std::isfinite(confidence) && confidence >= 0.0F && confidence <= 1.0F;
         }
 
-        /** @brief Detects explicit directional formatting in the plain-text speech preview. */
-        bool ContainsDirectionalFormatting(const std::string_view text) noexcept {
-            constexpr std::array<std::string_view, 9> controls{"\u202a", "\u202b", "\u202c", "\u202d", "\u202e",
-                                                               "\u2066", "\u2067", "\u2068", "\u2069"};
-            return std::ranges::any_of(controls, [&](const auto control) {
-                return text.find(control) != std::string_view::npos;
+        struct UnicodeRange final {
+            char32_t first;
+            char32_t last;
+        };
+
+        // Unicode 17.0 PropList.txt (White_Space and Bidi_Control) and DerivedCoreProperties.txt (Default_Ignorable_Code_Point).
+        constexpr auto TranscriptWhitespace = std::to_array<UnicodeRange>({
+            {0x0009, 0x000D},
+            {0x0020, 0x0020},
+            {0x0085, 0x0085},
+            {0x00A0, 0x00A0},
+            {0x1680, 0x1680},
+            {0x2000, 0x200A},
+            {0x2028, 0x2029},
+            {0x202F, 0x202F},
+            {0x205F, 0x205F},
+            {0x3000, 0x3000},
+        });
+        constexpr auto TranscriptBidiControls = std::to_array<UnicodeRange>({
+            {0x061C, 0x061C},
+            {0x200E, 0x200F},
+            {0x202A, 0x202E},
+            {0x2066, 0x2069},
+        });
+        constexpr auto TranscriptDefaultIgnorables = std::to_array<UnicodeRange>({
+            {0x00AD, 0x00AD},
+            {0x034F, 0x034F},
+            {0x061C, 0x061C},
+            {0x115F, 0x1160},
+            {0x17B4, 0x17B5},
+            {0x180B, 0x180F},
+            {0x200B, 0x200F},
+            {0x202A, 0x202E},
+            {0x2060, 0x206F},
+            {0x3164, 0x3164},
+            {0xFE00, 0xFE0F},
+            {0xFEFF, 0xFEFF},
+            {0xFFA0, 0xFFA0},
+            {0xFFF0, 0xFFF8},
+            {0x1BCA0, 0x1BCA3},
+            {0x1D173, 0x1D17A},
+            {0xE0000, 0xE0FFF},
+        });
+
+        /** @brief Tests one scalar against a Unicode property table. */
+        bool InRanges(const char32_t scalar, const std::span<const UnicodeRange> ranges) noexcept {
+            return std::ranges::any_of(ranges, [scalar](const UnicodeRange range) {
+                return range.first <= scalar && scalar <= range.last;
             });
         }
 
-        /** @brief Admits bounded UTF-8 with visible content for exact preview and dispatch. */
+        /** @brief Consumes one scalar from a nonempty, already validated UTF-8 sequence. */
+        char32_t ReadValidatedScalar(std::string_view &text) noexcept {
+            const auto lead = static_cast<unsigned char>(text.front());
+            text.remove_prefix(1);
+            if (lead < 0x80)
+                return lead;
+            const auto trailing = lead < 0xE0 ? 1U : lead < 0xF0 ? 2U : 3U;
+            char32_t scalar = lead & (0x7FU >> (trailing + 1U));
+            for (unsigned index = 0; index < trailing; ++index)
+                scalar = (scalar << 6U) | (static_cast<unsigned char>(text[index]) & 0x3FU);
+            text.remove_prefix(trailing);
+            return scalar;
+        }
+
+        /** @brief Rejects explicit controls while retaining normal script and emoji joiners in admissible text. */
+        bool InvalidTranscriptControl(const char32_t scalar) noexcept {
+            const bool c0 = scalar < 0x20 && scalar != U'\t' && scalar != U'\n';
+            const bool delOrC1 = scalar >= 0x7F && scalar <= 0x9F;
+            return c0 || delOrC1 || InRanges(scalar, TranscriptBidiControls);
+        }
+
+        /** @brief Requires bounded, nonblank UTF-8 and preserves the exact admissible bytes for preview and dispatch. */
         bool ValidText(const std::string_view text) noexcept {
-            if (text.size() > ImmersiveSpeechEvidence::MaximumTextBytes || text.find_first_not_of(" \t\n") == std::string_view::npos ||
-                !IsValidUtf8ScalarSequence(text) || ContainsDirectionalFormatting(text))
+            if (text.size() > ImmersiveSpeechEvidence::MaximumTextBytes || !IsValidUtf8ScalarSequence(text))
                 return false;
-            return std::ranges::none_of(text, [](const unsigned char byte) {
-                return (byte < 0x20 && byte != '\t' && byte != '\n') || byte == 0x7f;
-            });
+            bool hasContent = false;
+            auto remaining = text;
+            while (!remaining.empty()) {
+                const auto scalar = ReadValidatedScalar(remaining);
+                if (InvalidTranscriptControl(scalar))
+                    return false;
+                hasContent = hasContent || (!InRanges(scalar, TranscriptWhitespace) && !InRanges(scalar, TranscriptDefaultIgnorables));
+            }
+            return hasContent;
         }
     }  // namespace
 

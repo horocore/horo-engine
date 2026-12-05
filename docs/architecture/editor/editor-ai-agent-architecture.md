@@ -177,8 +177,10 @@ Ownership rules:
   and one explicitly selected provider. It bounds input duration and transcript
   updates, rejects gaps and provider timestamps outside the admitted PCM window,
   and issues final evidence only after input is explicitly sealed. The same text is
-  previewed and dispatched. ASCII blank transcripts, ASCII controls other than tab and
-  line feed, and explicit Unicode directional formatting are rejected. The Editor
+  previewed and dispatched. Transcripts containing only Unicode whitespace or
+  default-ignorable code points are rejected, as are ASCII and C1 control
+  characters other than tab and line feed and explicit Unicode bidi controls.
+  Joiners and variation selectors remain part of otherwise admissible text. The Editor
   rechecks context and cancellation when it adopts evidence. PCM is borrowed
   for one provider call and is never replayed into a replacement provider.
   On completion, interruption, or cancellation, the session signals the
