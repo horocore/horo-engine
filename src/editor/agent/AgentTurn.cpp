@@ -116,11 +116,7 @@ namespace Horo::Agent {
             [[nodiscard]] bool Check() noexcept {
                 if (!CheckFreshness() || !context_)
                     return valid_;
-                try {
-                    valid_ = context_->preview.IsCurrent(context_->policy, context_->project, context_->isCurrent);
-                } catch (...) {
-                    valid_ = false;
-                }
+                valid_ = context_->preview.IsCurrent(context_->policy, context_->project, context_->isCurrent);
                 return CheckFreshness();
             }
 
@@ -453,6 +449,8 @@ namespace Horo::Agent {
             };
             const auto contextOffset = request.messages.size() - 1;
             const auto contextCount = context ? context->preview.Items().size() : 0;
+            if (contextCount > ModelRequest::MaximumMessages - request.messages.size())
+                return {BudgetExceeded, {}};
             if (context) {
                 const bool current = contextGate.CheckFreshness() && providerCurrent();
                 if (cancellation.stop_requested())

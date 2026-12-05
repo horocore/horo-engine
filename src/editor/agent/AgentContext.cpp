@@ -12,6 +12,7 @@ namespace Horo::Agent {
         using namespace Application;
         using namespace Security;
         constexpr AgentPolicyLimits ContextLimits{};
+        static_assert(ContextLimits.maximumContextItems <= ModelRequest::MaximumMessages);
         constexpr std::size_t MaximumQueryRows = 32;
 
         struct CapturedContext final {
@@ -291,6 +292,8 @@ namespace Horo::Agent {
             return Preview::Success(std::move(preview));
         } catch (const std::bad_alloc &) {
             return Preview::Failure(MakeError(Application::CodeQueryErrors::Capacity));
+        } catch (...) {
+            return Preview::Failure(MakeError(Application::CodeQueryErrors::Unavailable));
         }
     }
 
@@ -301,7 +304,7 @@ namespace Horo::Agent {
 
     /** @copydoc AgentContextPreview::IsCurrent */
     bool AgentContextPreview::IsCurrent(const Security::AgentPolicy &policy, const Platform::ProjectReadContext &context,
-                                        const std::function<bool(const AgentContextProvenance &)> &isCurrent) const {
+                                        const std::function<bool(const AgentContextProvenance &)> &isCurrent) const noexcept {
         if (!isCurrent)
             return false;
         const auto projectCurrent = [&] {
@@ -309,9 +312,13 @@ namespace Horo::Agent {
                    context.projectGeneration == generation_ && Platform::CheckProjectReadContext(context).HasValue() &&
                    !context.cancellation.IsCancellationRequested() && policy.ProjectRevision() == trustRevision_;
         };
-        return projectCurrent() && std::ranges::all_of(items_, [&](const auto &item) {
-            return isCurrent(item.provenance) && projectCurrent();
-        });
+        try {
+            return projectCurrent() && std::ranges::all_of(items_, [&](const auto &item) {
+                return isCurrent(item.provenance) && projectCurrent();
+            });
+        } catch (...) {
+            return false;
+        }
     }
 
     /** @copydoc AgentContextPreview::InsertBeforeDispatch */
@@ -322,6 +329,8 @@ namespace Horo::Agent {
         using enum Security::AgentPolicyReason;
         if (provider != provider_ || requestId != requestId_ || request.messages.empty() || request.messages.back().role != ModelRole::User)
             return {InvalidRequest, trustRevision_};
+        if (request.messages.size() > ModelRequest::MaximumMessages - items_.size())
+            return {ContextLimitExceeded, trustRevision_};
         if (!IsCurrent(policy, context, isCurrent)) {
             policy.DenyContext(requestId_);
             return {StaleAuthority, trustRevision_};
@@ -332,9 +341,6 @@ namespace Horo::Agent {
             messages.reserve(candidates.size());
             for (const auto &candidate : candidates)
                 messages.push_back({.role = ModelRole::User, .text = candidate.text});
-            if (messages.size() > ModelRequest::MaximumMessages ||
-                request.messages.size() > ModelRequest::MaximumMessages - messages.size())
-                return {ContextLimitExceeded, trustRevision_};
             request.messages.reserve(request.messages.size() + messages.size());
             auto [envelope, built] = policy.BuildContext(provider_, requestId_, candidates, trustRevision_);
             if (!built.Allowed())
