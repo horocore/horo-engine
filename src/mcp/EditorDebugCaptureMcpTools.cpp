@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cmath>
 #include <limits>
 #include <span>
 
@@ -104,15 +105,31 @@ namespace Horo::Editor {
                     {"samples", std::move(samples)}};
         }
 
+        /** @brief Checks sample positions and timing before serializing detached capture evidence. */
+        bool ValidTraceSamples(const EditorDebugCaptureArtifact &artifact) noexcept {
+            std::optional<std::uint32_t> previous;
+            for (const auto &sample : std::span{artifact.samples}.first(artifact.count)) {
+                const bool finite = std::ranges::all_of(sample.worldPosition, [](const float coordinate) {
+                    return std::isfinite(coordinate);
+                });
+                if (!finite || std::chrono::milliseconds{sample.elapsedMs} >= EditorDebugCaptureStorage::Lifetime)
+                    return false;
+                if (previous && (sample.elapsedMs < *previous || sample.elapsedMs - *previous < artifact.request.intervalMs))
+                    return false;
+                previous = sample.elapsedMs;
+            }
+            return true;
+        }
+
         /** @brief Accepts only the approved trace identity, sample budget and phase-consistent evidence. */
         bool MatchesTrace(const EditorDebugCaptureArtifact &artifact, const CaptureOwner &owner) noexcept {
             if (artifact.id != owner.id || artifact.request != owner.trace || artifact.count > artifact.samples.size())
                 return false;
             switch (artifact.phase) {
                 case EditorDebugCapturePhase::Sampling:
-                    return artifact.count < owner.trace.samples;
+                    return artifact.count < owner.trace.samples && ValidTraceSamples(artifact);
                 case EditorDebugCapturePhase::Ready:
-                    return artifact.count == owner.trace.samples;
+                    return artifact.count == owner.trace.samples && ValidTraceSamples(artifact);
                 case EditorDebugCapturePhase::Cancelled:
                 case EditorDebugCapturePhase::SceneChanged:
                     return artifact.count == 0;

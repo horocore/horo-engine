@@ -12,6 +12,7 @@
 
 #include <catch2/generators/catch_generators.hpp>
 #include <chrono>
+#include <limits>
 #include <numeric>
 #include <thread>
 
@@ -344,6 +345,26 @@ namespace {
             SECTION("a count beyond detached storage") {
                 replaceEvidence = [](auto &artifact) {
                     artifact.count = EditorDebugCaptureRequest::MaximumSamples + 1;
+                };
+            }
+            SECTION("a nonfinite position") {
+                replaceEvidence = [](auto &artifact) {
+                    artifact.samples.front().worldPosition.front() = std::numeric_limits<float>::quiet_NaN();
+                };
+            }
+            SECTION("a sample at the expiry deadline") {
+                replaceEvidence = [](auto &artifact) {
+                    constexpr auto lifetimeMs = std::chrono::duration_cast<std::chrono::milliseconds>(EditorDebugCaptureStorage::Lifetime);
+                    artifact.samples.front().elapsedMs = static_cast<std::uint32_t>(lifetimeMs.count());
+                };
+            }
+            SECTION("a second sample is too early or the clock rewinds") {
+                const auto secondElapsed = GENERATE(199U, 99U);
+                replaceEvidence = [secondElapsed](auto &artifact) {
+                    artifact.phase = EditorDebugCapturePhase::Ready;
+                    artifact.count = 2;
+                    artifact.samples[0].elapsedMs = 100;
+                    artifact.samples[1].elapsedMs = secondElapsed;
                 };
             }
             SECTION("a retired trace with retained samples") {
