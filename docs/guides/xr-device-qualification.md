@@ -23,8 +23,10 @@ the displayed session status to diagnose the missing observations.
 
 `HoroEditorXrSetupModalTests` exercises the production modal against its typed
 setup port. It verifies that opening requests a refresh, running queues one
-test, and closing cancels the exact queued request. Pair this host-independent
-check with a packaged native session test when qualifying a runtime.
+test, and closing cancels the exact queued request. Inspector tests also verify
+that retired plans and tracking samples with missing identity or focus stay
+hidden. Pair these host-independent checks with a packaged native session test
+when qualifying a runtime.
 
 Use the existing package inspection and launch receipt to populate package and
 loader provenance. Hash that receipt into `packageReceiptSha256` and the exact

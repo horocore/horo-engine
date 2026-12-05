@@ -135,6 +135,18 @@ namespace Horo::Editor {
             }
         }
 
+        /** @brief Requires a live session identity before displaying negotiated capability facts. */
+        bool HasInspectionPlan(const EditorXrInspectionSnapshot &report) noexcept {
+            return report.status != EditorXrInspectionStatus::Stale && report.runtimeGeneration != 0 && report.systemGeneration != 0 &&
+                   report.sessionGeneration != 0 && report.capabilityRevision != 0;
+        }
+
+        /** @brief Fences retained tracking facts to a focused session and an admitted cutoff. */
+        bool HasInspectionSample(const EditorXrInspectionSnapshot &report) noexcept {
+            return report.status == EditorXrInspectionStatus::Current && report.session == XR::XRSessionState::Focused && report.focused &&
+                   report.tracking && report.trackingRevision != 0 && report.originRevision != 0 && report.sampleNanoseconds > 0;
+        }
+
         /** @brief Wraps both columns and formats only bounded numbers into stack storage. */
         class InspectionRows final {
         public:
@@ -210,21 +222,25 @@ namespace Horo::Editor {
 
     /** @copydoc XrSetupModal::DrawInspection */
     void XrSetupModal::DrawInspection(const EditorXrInspectionSnapshot &report) const {
+        using enum EditorXrInspectionStatus;
         const auto &fonts = context_.theme.fonts;
         const float width = ImGui::GetContentRegionAvail().x;
         Ui::WrappedText(width, Text("inspect_title"), Theme::Text(), fonts);
         Ui::WrappedText(width, Text(InspectionKey(report.status, StatusKeys)), Theme::Muted(), fonts);
         if (report.privacy == EditorXrInspectionPrivacy::Redacted)
             Ui::WrappedText(width, Text("inspect_redacted"), Theme::Muted(), fonts);
-        if (!report.session || !ImGui::BeginTable("##XrInspection", 2, ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_RowBg))
+        if (!report.session || report.status == Unavailable || report.status == Idle ||
+            static_cast<std::size_t>(report.status) >= StatusKeys.size() ||
+            !ImGui::BeginTable("##XrInspection", 2, ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_RowBg))
             return;
         const InspectionRows rows{context_};
         rows.Text(Text("inspect_session"), Text(InspectionKey(*report.session, SessionKeys)));
-        if (report.status != EditorXrInspectionStatus::Stale && report.capabilityRevision != 0) {
+        const bool hasPlan = HasInspectionPlan(report);
+        if (hasPlan) {
             rows.Begin(Text("inspect_generations"));
             rows.Numbers("{} / {} / {}", report.runtimeGeneration, report.systemGeneration, report.sessionGeneration);
-            const auto focus = report.status == EditorXrInspectionStatus::EventsPending ? "inspect_not_available"
-                                                                                        : (report.focused ? "inspect_yes" : "inspect_no");
+            const bool focused = report.status != Unfocused && report.focused;
+            const auto focus = report.status == EventsPending ? "inspect_not_available" : (focused ? "inspect_yes" : "inspect_no");
             rows.Text(Text("inspect_focus"), Text(focus));
             rows.Begin(Text("inspect_capability_revision"));
             rows.Numbers("{}", report.capabilityRevision);
@@ -234,7 +250,7 @@ namespace Horo::Editor {
                 rows.Cell(Text(InspectionKey(entry.decision, DecisionKeys)));
             }
         }
-        if (report.status == EditorXrInspectionStatus::Current && report.tracking) {
+        if (hasPlan && HasInspectionSample(report)) {
             rows.Text(Text("inspect_tracking"), Text(InspectionKey(*report.tracking, TrackingKeys)));
             constexpr std::array boundaryKeys{"inspect_stage_inside", "inspect_stage_near", "inspect_stage_outside"};
             if (report.stageBoundary)

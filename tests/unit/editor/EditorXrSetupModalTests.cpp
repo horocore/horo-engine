@@ -117,12 +117,49 @@ namespace {
         inspection.session = XR::XRSessionState::Focused;
         inspection.status = EditorXrInspectionStatus::Current;
         inspection.tracking = XR::XRTrackingState::Active;
+        inspection.runtimeGeneration = 1;
+        inspection.systemGeneration = 2;
+        inspection.sessionGeneration = 3;
+        inspection.capabilityRevision = 4;
+        inspection.trackingRevision = 5;
+        inspection.originRevision = 6;
+        inspection.sampleNanoseconds = 1'000'000;
+        inspection.focused = true;
         inspection.deviceCount = 2;
         CHECK(fixture.Draw().find(fixture.Label("inspect_devices")) != std::string::npos);
 
-        for (const auto status : {EditorXrInspectionStatus::Stale, EditorXrInspectionStatus::Unfocused,
-                                  EditorXrInspectionStatus::EventsPending, EditorXrInspectionStatus::WaitingForSample}) {
-            inspection.status = status;
+        using enum EditorXrInspectionStatus;
+        SECTION("a live session without current tracking keeps only the admitted plan visible") {
+            for (const auto status : {Unfocused, EventsPending, WaitingForSample}) {
+                inspection.status = status;
+                const auto text = fixture.Draw();
+                CHECK(text.find(fixture.Label("inspect_capability_revision")) != std::string::npos);
+                CHECK(text.find(fixture.Label("inspect_devices")) == std::string::npos);
+                if (status == Unfocused)
+                    CHECK(text.find(fixture.Label("inspect_yes")) == std::string::npos);
+            }
+        }
+        SECTION("retired or unavailable states hide both capability and tracking evidence") {
+            for (const auto status : {Stale, Unavailable, Idle, static_cast<EditorXrInspectionStatus>(255)}) {
+                inspection.status = status;
+                const auto text = fixture.Draw();
+                CHECK(text.find(fixture.Label("inspect_capability_revision")) == std::string::npos);
+                CHECK(text.find(fixture.Label("inspect_devices")) == std::string::npos);
+            }
+        }
+        SECTION("a current label cannot expose retained data without a session generation") {
+            inspection.sessionGeneration = 0;
+            const auto text = fixture.Draw();
+            CHECK(text.find(fixture.Label("inspect_capability_revision")) == std::string::npos);
+            CHECK(text.find(fixture.Label("inspect_devices")) == std::string::npos);
+        }
+        SECTION("an invalidated tracking revision cannot expose the previous sample") {
+            inspection.trackingRevision = 0;
+            CHECK(fixture.Draw().find(fixture.Label("inspect_devices")) == std::string::npos);
+        }
+        SECTION("focus loss hides a sample even if its status was copied as current") {
+            inspection.session = XR::XRSessionState::Visible;
+            inspection.focused = false;
             CHECK(fixture.Draw().find(fixture.Label("inspect_devices")) == std::string::npos);
         }
     }
