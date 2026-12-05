@@ -824,6 +824,49 @@ namespace Horo::Tests::OpenXR {
             f.Empty(nativeFrame);
         }
 
+        TEST_CASE("Native XR adaptive resolution retires timing if the renderer changes within a frame",
+                  "[unit][xr][compositor][resolution]") {
+            CompositorFixture fixture;
+            fixture.Bind();
+            const auto nativeFrame = fixture.Begin();
+            auto frame = nativeFrame;
+            NativeProjectionResolution resolution;
+            const auto complete = [&] {
+                resolution.ObserveCompletion({.frame = frame, .predictedPeriodNanoseconds = 10'000'000}, std::chrono::milliseconds{9});
+            };
+            for (unsigned index = 0; index < 3; ++index) {
+                REQUIRE(resolution.BeginFrame(frame, true, 1, 1) == 100);
+                complete();
+                ++frame.sequence;
+            }
+            REQUIRE(resolution.BeginFrame(frame, true, 1, 1) == 95);
+            REQUIRE(resolution.AwaitsCompletion(frame));
+
+            std::uint64_t device = 1;
+            std::uint64_t rendererRevision = 1;
+            SECTION("renderer device incarnation changes") {
+                ++device;
+            }
+            SECTION("renderer capability revision changes") {
+                ++rendererRevision;
+            }
+            auto stale = frame;
+            --stale.sequence;
+            CHECK(resolution.BeginFrame(stale, true, device, rendererRevision) == 100);
+            CHECK(resolution.AwaitsCompletion(frame));
+            CHECK(resolution.BeginFrame(frame, true, device, rendererRevision) == 100);
+            CHECK_FALSE(resolution.AwaitsCompletion(frame));
+            complete();
+            CHECK(resolution.BeginFrame(frame, true, 1, 1) == 100);
+            CHECK_FALSE(resolution.AwaitsCompletion(frame));
+            CHECK(resolution.BeginFrame(frame, true, device, rendererRevision) == 100);
+            CHECK_FALSE(resolution.AwaitsCompletion(frame));
+            ++frame.sequence;
+            CHECK(resolution.BeginFrame(frame, true, device, rendererRevision) == 100);
+            CHECK(resolution.AwaitsCompletion(frame));
+            fixture.Empty(nativeFrame);
+        }
+
         TEST_CASE("Native XR projection submits scaled image rectangles inside the same allocation", "[unit][xr][compositor][resolution]") {
             CompositorFixture f;
             f.Bind();

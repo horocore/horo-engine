@@ -258,17 +258,18 @@ namespace Horo::XR::OpenXRInternal {
         if (!frame.IsValid())
             return FullPercent;
         const bool eligible = adaptive && deviceIncarnation != 0 && rendererRevision != 0;
-        if (frame.session == frame_.session && frame.sequence <= frame_.sequence && (frame != frame_ || eligible))
-            return eligible ? frameScale_ : FullPercent;
-        if (!eligible) {
+        const bool sameRenderer = deviceIncarnation == deviceIncarnation_ && rendererRevision == rendererRevision_;
+        const bool alreadySeen = frame.session == frame_.session && frame.sequence <= frame_.sequence;
+        if (alreadySeen && (frame != frame_ || (eligible && sameRenderer)))
+            return eligible && sameRenderer ? frameScale_ : FullPercent;
+        if (!eligible || alreadySeen) {
             *this = {};
             frame_ = frame;
             completed_ = true;
             return scale_;
         }
         if (frame.session != frame_.session || frame.configuration != frame_.configuration ||
-            frame.capabilityRevision != frame_.capabilityRevision || deviceIncarnation != deviceIncarnation_ ||
-            rendererRevision != rendererRevision_)
+            frame.capabilityRevision != frame_.capabilityRevision || !sameRenderer)
             *this = {};
         if (!completed_ || frame.sequence - frame_.sequence != 1) {
             late_ = 0;

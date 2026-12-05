@@ -62,8 +62,8 @@ namespace Horo::XR::OpenXRInternal {
         static constexpr std::uint32_t FullPercent = 100;
 
         /** @brief Selects the scale for this frame and resets evidence across owner or capability replacement.
-         * @details A disabled frame closes timing admission through its sequence. Stale calls within that
-         * session cannot change the admitted mode or reopen a closed frame.
+         * @details Disabling adaptation or replacing the renderer during an admitted frame closes that frame's
+         * timing admission and selects full resolution. Stale calls cannot change the admitted mode or reopen it.
          */
         [[nodiscard]] std::uint32_t BeginFrame(const XRFrameId &frame, bool adaptive, std::uint64_t deviceIncarnation,
                                                std::uint64_t rendererRevision) noexcept;
