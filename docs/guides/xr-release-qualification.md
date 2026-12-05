@@ -231,6 +231,10 @@ checker can also validate four-view measurements for post-1.0 work.
 Each release claim requires the remaining physical checks for its declared
 connection mode.
 
+The XR 1.0 standalone release route requires Android with Vulkan and a
+matching physical Android host qualification. Other standalone platforms and
+renderer combinations can be recorded as planning rows.
+
 For a standalone Android claim, an optional `androidPreflight` object can
 attach the exact JSON stdout from a successful `project.py android-deploy
 --runtime openxr` invocation. It contains `receiptSha256` for those stdout

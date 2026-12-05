@@ -116,6 +116,7 @@ def release(tmp_path):
                     for name in REVIEWS},
         "tuples": [make_claim(evidence, "Standalone"), make_claim(evidence, "Tethered")],
     }
+    capture_android_smoke(matrix["tuples"][0], evidence)
     return matrix, evidence
 
 
@@ -138,6 +139,25 @@ def test_reference_pair_and_optional_planning_owner(release):
     assert result.returncode == 0, result.stderr
     assert "WirelessStreaming (xr-platform): Future planning" in result.stdout
     assert "XR 1.0 matrix evidence passed" in result.stdout
+
+
+@pytest.mark.parametrize(("host", "renderer"), [("visionOS", "Metal"), ("Linux", "Vulkan"), ("Android", "OpenGL")])
+def test_standalone_release_requires_the_packaged_android_vulkan_route(release, host, renderer):
+    matrix, evidence = release
+    candidate = make_claim(evidence, "Standalone")
+    candidate["id"] = "unqualified-standalone"
+    update_claim_identity(candidate, evidence, hostPlatform=host, renderer=renderer)
+    matrix["tuples"].append(candidate)
+
+    result = run_matrix(release)
+    assert result.returncode == 1
+    assert "unqualified-standalone (xr-platform): XR 1.0 standalone claims require the packaged Android Vulkan route" in result.stderr
+    assert "XR 1.0 matrix evidence passed" not in result.stdout
+
+    candidate.update(category="Future", releaseClaim=False, recordSha256=None)
+    planned = run_matrix(release)
+    assert planned.returncode == 0, planned.stderr
+    assert "unqualified-standalone (xr-platform): Future planning" in planned.stdout
 
 
 @pytest.mark.parametrize(("source_check", "target_check"), [
@@ -733,21 +753,28 @@ def android_host_deployment(build, abi, api):
 
 def capture_android_smoke(row, evidence, *, runtime_version="1.2.3", build=ANDROID_BUILD, abi="arm64-v8a", api=34):
     update_claim_identity(row, evidence, hostPlatform="Android", runtimeVersion=runtime_version, renderer="Vulkan")
-    if build is not None:
-        record = json.loads((evidence / row["recordSha256"]).read_bytes())
-        record["provenance"].update(androidDeviceBuildSha256=build, androidAbi=abi, androidApi=api)
-        store_display_capture(evidence, record)
-        store_timing_capture(evidence, record)
-        store_physical_check_captures(evidence, record)
-        row["recordSha256"] = store(evidence, json.dumps(record).encode())
-        identity = record["tuple"]
-        host = {"schemaVersion": 1, "evidenceLevel": "PhysicalDeviceQualification", "status": "Passed",
-                "sourceRevision": REVISION, "deviceBuildSha256": build, "abi": abi, "androidApi": api,
-                "headsetModel": identity["headsetModel"], "hostVersion": identity["hostVersion"], "renderer": identity["renderer"],
-                "deploymentSha256": store(evidence, json.dumps(android_host_deployment(build, abi, api)).encode()),
-                "checks": {check: store(evidence, f"Android host observation {check}".encode())
-                           for check in ("lifecyclePresentation", "inputPermissionStorage", "pressureRecovery", "deploymentInterruption")}}
-        row["androidHostQualificationSha256"] = store(evidence, json.dumps(host).encode())
+    record = json.loads((evidence / row["recordSha256"]).read_bytes())
+    android_facts = {"androidDeviceBuildSha256": build, "androidAbi": abi, "androidApi": api}
+    if build is None:
+        row.pop("androidHostQualificationSha256", None)
+        for key in android_facts:
+            record["provenance"].pop(key, None)
+    else:
+        record["provenance"].update(android_facts)
+    store_display_capture(evidence, record)
+    store_timing_capture(evidence, record)
+    store_physical_check_captures(evidence, record)
+    row["recordSha256"] = store(evidence, json.dumps(record).encode())
+    if build is None:
+        return
+    identity = record["tuple"]
+    host = {"schemaVersion": 1, "evidenceLevel": "PhysicalDeviceQualification", "status": "Passed",
+            "sourceRevision": REVISION, "deviceBuildSha256": build, "abi": abi, "androidApi": api,
+            "headsetModel": identity["headsetModel"], "hostVersion": identity["hostVersion"], "renderer": identity["renderer"],
+            "deploymentSha256": store(evidence, json.dumps(android_host_deployment(build, abi, api)).encode()),
+            "checks": {check: store(evidence, f"Android host observation {check}".encode())
+                       for check in ("lifecyclePresentation", "inputPermissionStorage", "pressureRecovery", "deploymentInterruption")}}
+    row["androidHostQualificationSha256"] = store(evidence, json.dumps(host).encode())
 
 
 @pytest.mark.parametrize(("field", "value", "reason"), [
@@ -776,9 +803,8 @@ def test_display_capture_cannot_be_reused_for_a_different_connection(release):
     matrix, evidence = release
     row = matrix["tuples"][0]
     record = json.loads((evidence / row["recordSha256"]).read_bytes())
-    capture = display_capture(record)
-    capture["tuple"] = {**capture["tuple"], "connectionMode": "Tethered"}
-    store_display_capture(evidence, record, json.dumps(capture).encode())
+    tethered = json.loads((evidence / matrix["tuples"][1]["recordSha256"]).read_bytes())
+    store_display_capture(evidence, record, (evidence / tethered["display"]["evidenceSha256"]).read_bytes())
     row["recordSha256"] = store(evidence, json.dumps(record).encode())
     result = run_matrix(release)
     assert result.returncode == 1

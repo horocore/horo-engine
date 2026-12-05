@@ -135,9 +135,11 @@ def verify_review(value: object, evidence: Evidence, revision: str) -> None:
     evidence.verify(review["artifactSha256"])
 
 
-def verify_desktop_route(row: dict, evidence: Evidence, identity: dict) -> None:
+def verify_packaged_route(row: dict, evidence: Evidence, identity: dict) -> None:
     component = row.get("desktopComponentSha256")
     if identity["connectionMode"] == "Standalone":
+        require(is_standalone_android(identity) and identity["renderer"].lower() == "vulkan",
+                "XR 1.0 standalone claims require the packaged Android Vulkan route")
         require(row.get("desktopPreflightSha256") is None and component is None,
                 "Desktop preflight is unavailable for this tuple")
         return
@@ -196,7 +198,7 @@ def verify_claim(row: dict, evidence: Evidence, revision: str, *, product_artifa
     identity = record["tuple"]
     evidence.verify(identity["buildSha256"])
     evidence.verify(identity["packageReceiptSha256"])
-    verify_desktop_route(row, evidence, identity)
+    verify_packaged_route(row, evidence, identity)
     if "androidPreflight" in row:
         evidence.android_preflight(row["androidPreflight"], record)
     host = row.get("androidHostQualificationSha256")
