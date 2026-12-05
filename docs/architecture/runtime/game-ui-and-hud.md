@@ -858,6 +858,9 @@ context. It hit-tests the last successfully presented interaction snapshot. Swit
 ray/direct modes, tracking or session loss, assignment change, modal/route exclusion,
 presentation-revision loss and source destruction release capture and neutralize the
 source. A Physics/Renderer hit is evidence only; it cannot set focus or invoke a widget.
+World canvas input also requires the presented plane to remain current. A
+skipped or failed presentation withdraws input until a successful receipt
+supplies the plane again, even when the logical layout revision stays the same.
 The OpenXR Play host can provide a controller ray and the down state of a
 consumer-selected, registered digital action from one committed tracking cutoff.
 The action must come from the exact controller that supplied the ray. An
