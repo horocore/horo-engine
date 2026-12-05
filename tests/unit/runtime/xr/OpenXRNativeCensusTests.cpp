@@ -872,6 +872,18 @@ namespace Horo::Tests::OpenXR {
             RequireFailureIdentity(advance(131), XRErrors::TrackingSnapshotStale);
             CHECK(script.cancels == 1);
         }
+        SECTION("malformed context completion cannot start discovery and retains the native handle for close") {
+            script.ready = true;
+            script.malformedContext = true;
+            const auto result = advance(103);
+            const auto next = advance(110);
+            CHECK(script.hasContext);
+            REQUIRE(capture.Close().HasValue());
+            RequireFailureIdentity(result, XRErrors::OperationInvalid);
+            RequireFailureIdentity(next, XRErrors::OperationUnavailable);
+            CHECK(script.scans == 0);
+            CHECK(script.cancels == 0);
+        }
         SECTION("withdrawal is reported when the native context completes or a discovery is submitted") {
             enum class Step {
                 CompleteContext,
@@ -920,6 +932,30 @@ namespace Horo::Tests::OpenXR {
             CHECK_FALSE(script.hasSnapshot);
             noPublication(121);
 
+            SECTION("malformed pending poll withdraws preceding geometry and retains its future for cancellation") {
+                script.ready = false;
+                script.malformedPoll = true;
+                const auto result = advance(122);
+                const auto observed = capture.Read(scope, time(122));
+                CHECK(first.Planes().empty());
+                REQUIRE(capture.Close().HasValue());
+                RequireFailureIdentity(result, XRErrors::OperationInvalid);
+                RequireFailureIdentity(observed, XRErrors::OperationUnavailable);
+                CHECK(script.cancels == 1);
+            }
+            SECTION("malformed snapshot completion withdraws old geometry without querying the new handle") {
+                script.malformedSnapshot = true;
+                const auto queries = geometry.calls;
+                const auto result = advance(122);
+                const auto observed = capture.Read(scope, time(122));
+                CHECK(first.Planes().empty());
+                CHECK(script.hasSnapshot);
+                REQUIRE(capture.Close().HasValue());
+                RequireFailureIdentity(result, XRErrors::OperationInvalid);
+                RequireFailureIdentity(observed, XRErrors::OperationUnavailable);
+                CHECK(geometry.calls == queries);
+                CHECK(script.cancels == 0);
+            }
             SECTION("focus recovery cannot authorize geometry returned by an interrupted native query") {
                 for (const auto event : {XRSessionEvent::Started, XRSessionEvent::BecameVisible, XRSessionEvent::BecameFocused})
                     REQUIRE(sessions.ApplyEvent(session, event).HasValue());

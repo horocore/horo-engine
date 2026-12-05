@@ -71,6 +71,9 @@ namespace Horo::Tests::OpenXR {
         bool ready{};
         bool failDestroy{};
         bool failSnapshotDestroy{};
+        bool malformedPoll{};
+        bool malformedContext{};
+        bool malformedSnapshot{};
         XrResult completeResult{XR_SUCCESS};
         std::uint32_t contextStarts{};
         std::uint32_t scans{};
@@ -109,6 +112,8 @@ namespace Horo::Tests::OpenXR {
             current->hasContext = true;
             value->futureResult = XR_SUCCESS;
             value->spatialContext = NativeHandle<XrSpatialContextEXT>(33);
+            if (current->malformedContext)
+                value->type = XR_TYPE_UNKNOWN;
             if (current->onCompleteContext)
                 current->onCompleteContext();
             return XR_SUCCESS;
@@ -127,6 +132,8 @@ namespace Horo::Tests::OpenXR {
             CHECK(info->future == (current->hasContext ? ScanFuture : ContextFuture));
             ++current->polls;
             value->state = current->ready ? XR_FUTURE_STATE_READY_EXT : XR_FUTURE_STATE_PENDING_EXT;
+            if (current->malformedPoll)
+                value->type = XR_TYPE_UNKNOWN;
             if (current->onPoll)
                 current->onPoll();
             return XR_SUCCESS;
@@ -161,6 +168,8 @@ namespace Horo::Tests::OpenXR {
                 current->hasSnapshot = true;
                 value->snapshot = NativeHandle<XrSpatialSnapshotEXT>(44);
             }
+            if (current->malformedSnapshot)
+                value->type = XR_TYPE_UNKNOWN;
             if (current->onCompleteScan)
                 current->onCompleteScan();
             return XR_SUCCESS;

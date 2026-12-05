@@ -1279,6 +1279,9 @@ native handle only for cleanup retry.
 If consent is revoked during context completion or discovery submission,
 the in-flight call reports permission denial and the owner keeps any returned
 context or future until it can retire it.
+Malformed future poll or completion responses revoke the grant before the
+provider can publish geometry. The owner keeps any pending future or returned
+handle for cancellation and cleanup on the control lane.
 Anchor creation and restore recheck their grants before creating a reference
 space. If access was withdrawn while the native anchor call was in flight,
 the owner retires the partial anchor and leaves existing durable records intact.
