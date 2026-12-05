@@ -1191,7 +1191,9 @@ without an explicit destination-owned adapter and transaction. The portable plan
 authorizes one session and calibrated World origin at a time. It accepts a complete ordered
 batch at a bounded cadence and expires it by runtime-clock age. The owning host withdraws
 the publication on tracking, permission, origin or session loss. An empty valid batch removes
-earlier observations. Provider identifiers and geometry from previous grants must not be
+earlier observations. A consumer that copies a bounded subset of hit data retains the
+original scope and runtime sample time and checks both against the current plane
+publication before using the copy. Provider identifiers and geometry from previous grants must not be
 persisted or reused by the host.
 
 Hit tests cannot invoke

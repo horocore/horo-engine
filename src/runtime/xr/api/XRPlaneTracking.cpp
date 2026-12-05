@@ -40,6 +40,11 @@ namespace Horo::XR {
         return RetainsSample(authority_.get(), sampledAt_);
     }
 
+    /** @copydoc XRPlaneSnapshot::RetainsObservation */
+    bool XRPlaneSnapshot::RetainsObservation(const XRRuntimeTime sampledAt) const noexcept {
+        return sampledAt.IsValid() && sampledAt <= sampledAt_ && RetainsSample(authority_.get(), sampledAt);
+    }
+
     /** @copydoc XRPlaneSnapshot::GrantActive */
     bool XRPlaneSnapshot::GrantActive(const EvidenceAuthority *authority) noexcept {
         return authority && authority->earliest.load(std::memory_order_acquire) != EvidenceAuthority::Revoked;

@@ -2166,10 +2166,12 @@ namespace Horo::Editor {
                 const auto &batch = result.Value();
                 if (!batch.IsRetained())
                     return std::nullopt;
-                ImmersiveSurfaceHits captured{.scope = batch.Source(), .worldGeneration = frame.source.scene.value};
+                ImmersiveSurfaceHits captured{.scope = batch.Source(),
+                                               .sampledAt = batch.SampledAt(),
+                                               .worldGeneration = frame.source.scene.value};
                 for (const auto &hit : batch.Hits())
                     captured.hits[captured.count++] = {hit.plane, hit.classification, hit.intersection.position};
-                return captured;
+                return batch.IsRetained() ? std::optional{captured} : std::nullopt;
             }
 
             /** @brief Captures copied Scene identities at the press cutoff while both owners are live. */

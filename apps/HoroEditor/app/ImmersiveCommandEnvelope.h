@@ -79,6 +79,7 @@ namespace Horo::Editor {
         };
 
         XR::XRPlaneScope scope;
+        XR::XRRuntimeTime sampledAt; /**< Original plane sample time, or the earliest sample in a combined review. */
         std::uint64_t worldGeneration{};
         std::array<Hit, MaximumHits> hits{};
         std::size_t count{};

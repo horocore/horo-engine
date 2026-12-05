@@ -298,10 +298,11 @@ Ownership rules:
   Location review shows press-time world coordinates in meters for eligible
   objects. Separate points on one object remain separate location candidates.
   Physical surface review uses the separate one-session plane grant. The
-  controller press copies bounded hit coordinates and plane identities from
-  the admitted publication. Each preview checks the exact World space of the
-  recorded ray and that the same grant and all referenced plane identities are
-  still live. It also verifies that every captured coordinate remains on its
+  controller press copies bounded hit coordinates, plane identities, and the
+  original sample time from the admitted publication. Each preview checks the
+  exact World space, grant, and whether the original sample survived an empty
+  batch. A returning plane needs a new press after such a withdrawal. The
+  preview also verifies that every captured coordinate remains on its
   current finite surface with the captured classification. Review preserves
   the original coordinates and withdraws the candidate set if a point no
   longer has that support.

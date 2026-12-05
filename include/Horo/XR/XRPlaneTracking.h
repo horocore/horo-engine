@@ -76,6 +76,13 @@ namespace Horo::XR {
         /** @return Whether this batch still exposes observations after a grant or empty-batch withdrawal. */
         [[nodiscard]] bool IsRetained() const noexcept;
 
+        /** @brief Checks an earlier observation from this same plane publication.
+         * @param sampledAt Source batch time retained with the derived evidence.
+         * @return True if the time is valid, no later than this batch, and survives the withdrawal cutoff.
+         * @pre The caller matches the derived evidence's scope to this snapshot before checking its time.
+         */
+        [[nodiscard]] bool RetainsObservation(XRRuntimeTime sampledAt) const noexcept;
+
         /** @return Maximum observation age allowed by the publication owner. */
         [[nodiscard]] Duration MaximumAge() const noexcept {
             return maximumAge_;

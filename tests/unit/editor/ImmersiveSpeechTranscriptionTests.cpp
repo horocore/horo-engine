@@ -554,7 +554,8 @@ namespace Horo::Editor {
             const auto live = publication.Read(scope, now);
             REQUIRE(live.HasValue());
             ImmersiveSpatialObservation press{.controllerPress = ImmersiveControllerPress{},
-                                              .surfaces = ImmersiveSurfaceHits{.scope = scope, .worldGeneration = World, .count = 1}};
+                                              .surfaces = ImmersiveSurfaceHits{.scope = scope, .sampledAt = now,
+                                                                               .worldGeneration = World, .count = 1}};
             press.candidate.shape = Math::Ray{{1, 2, 1}, {0, -1, 0}, 0, 3};
             press.candidate.space = scope.space;
             press.surfaces->hits[0] = {wall.id, wall.classification, {1, 0, 1}};
@@ -633,6 +634,7 @@ namespace Horo::Editor {
             REQUIRE(corrected.HasValue());
             CHECK_FALSE(CollectImmersiveSurfaceHits(repeated, World, corrected.Value()));
             auto fresh = press;
+            fresh.surfaces->sampledAt = correctedAt;
             fresh.surfaces->hits[0].classification = floor.classification;
             const auto freshReview = CollectImmersiveSurfaceHits(std::span{&fresh, 1}, World, corrected.Value());
             REQUIRE(freshReview);
@@ -644,7 +646,21 @@ namespace Horo::Editor {
             REQUIRE(missing.HasValue());
             CHECK_FALSE(CollectImmersiveSurfaceHits(repeated, World, missing.Value()));
             CHECK_FALSE(CollectImmersiveSurfaceHits(std::span{&miss, 1}, World, live.Value()));
-            CHECK(CollectImmersiveSurfaceHits(std::span{&miss, 1}, World, missing.Value()));
+            CHECK_FALSE(CollectImmersiveSurfaceHits(std::span{&miss, 1}, World, missing.Value()));
+            auto emptyBatchMiss = miss;
+            emptyBatchMiss.surfaces->sampledAt = later;
+            const auto verifiedMiss = CollectImmersiveSurfaceHits(std::span{&emptyBatchMiss, 1}, World, missing.Value());
+            REQUIRE(verifiedMiss);
+            CHECK(verifiedMiss->count == 0);
+            CHECK(verifiedMiss->hasMissedPress);
+            const auto returnedAt = XR::XRRuntimeTime::Create(changedTime + 1).Value();
+            REQUIRE(publication.Publish(scope, returnedAt, std::span{&wall, 1}).HasValue());
+            const auto returned = publication.Read(scope, returnedAt);
+            REQUIRE(returned.HasValue());
+            CHECK_FALSE(CollectImmersiveSurfaceHits(repeated, World, returned.Value()));
+            auto newPress = press;
+            newPress.surfaces->sampledAt = returnedAt;
+            CHECK(CollectImmersiveSurfaceHits(std::span{&newPress, 1}, World, returned.Value()));
             publication.Revoke();
             CHECK_FALSE(CollectImmersiveSurfaceHits(std::span{&miss, 1}, World, live.Value()));
             auto replacement = scope;
@@ -731,6 +747,7 @@ namespace Horo::Editor {
             sample.pointing = ImmersivePointingHits{.worldGeneration = world, .structuralRevision = 1};
             sample.surfaces =
                 ImmersiveSurfaceHits{.scope = {sample.cutoff.session, sample.candidate.space, XR::XRPlaneGrant::Create(1).Value()},
+                                     .sampledAt = sample.cutoff.sampledAt,
                                      .worldGeneration = world};
             bool admitted = false;
             SECTION("a valid pressed ray can carry verified misses") {
@@ -789,6 +806,12 @@ namespace Horo::Editor {
             }
             SECTION("the room receipt exceeds its capacity") {
                 sample.surfaces->count = sample.surfaces->hits.size() + 1;
+            }
+            SECTION("the room receipt has no plane sample time") {
+                sample.surfaces->sampledAt = {};
+            }
+            SECTION("the room receipt uses a plane batch newer than the press") {
+                sample.surfaces->sampledAt = XR::XRRuntimeTime::Create(sample.cutoff.sampledAt.Nanoseconds() + 1).Value();
             }
             SECTION("a valid room hit lies on the measured segment") {
                 sample.surfaces->hits[0] = {{sample.cutoff.session, {1, 1}}, XR::XRPlaneClassification::Wall, {0, 0, -2}};

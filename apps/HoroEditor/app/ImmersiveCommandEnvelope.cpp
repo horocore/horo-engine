@@ -129,6 +129,7 @@ namespace Horo::Editor {
             const auto &surfaces = sample.surfaces;
             return !surfaces || (surfaces->worldGeneration == world && surfaces->scope.session == sample.cutoff.session &&
                                  surfaces->scope.space == sample.candidate.space && surfaces->scope.grant.IsValid() &&
+                                 surfaces->sampledAt.IsValid() && surfaces->sampledAt <= sample.cutoff.sampledAt &&
                                  MatchesSurfaceRay(*surfaces, std::get<Math::Ray>(sample.candidate.shape)));
         }
 
@@ -305,7 +306,7 @@ namespace Horo::Editor {
                                                                     const XR::XRPlaneSnapshot &current) noexcept {
         if (!current.IsRetained())
             return std::nullopt;
-        ImmersiveSurfaceHits result{.scope = current.Scope(), .worldGeneration = worldGeneration};
+        ImmersiveSurfaceHits result{.scope = current.Scope(), .sampledAt = current.SampledAt(), .worldGeneration = worldGeneration};
         bool queried{};
         for (const auto &observation : aligned) {
             if (!IsPressedRay(observation)) {
@@ -315,14 +316,15 @@ namespace Horo::Editor {
             }
             const auto &surfaces = observation.surfaces;
             if (!surfaces || observation.candidate.space != result.scope.space || surfaces->scope != result.scope ||
-                surfaces->worldGeneration != worldGeneration ||
+                surfaces->worldGeneration != worldGeneration || !current.RetainsObservation(surfaces->sampledAt) ||
                 !MatchesSurfaceRay(*surfaces, std::get<Math::Ray>(observation.candidate.shape)) ||
                 !AppendSurfaceHits(result, *surfaces, current.Planes()))
                 return std::nullopt;
             result.hasMissedPress |= surfaces->count == 0;
+            result.sampledAt = std::min(result.sampledAt, surfaces->sampledAt);
             queried = true;
         }
-        return queried ? std::optional{result} : std::nullopt;
+        return queried && current.RetainsObservation(result.sampledAt) ? std::optional{result} : std::nullopt;
     }
 
     /** @copydoc CollectImmersivePointingHits */
