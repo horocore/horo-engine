@@ -473,6 +473,8 @@ namespace Horo::Editor {
             enum class Transfer {
                 None,
                 Explicit,
+                RepublishedEdit,
+                RepublishedDuringInspection,
                 Revoked,
                 Implicit
             };
@@ -483,6 +485,12 @@ namespace Horo::Editor {
             }
             SECTION("a retained Simulate proposal needs a new Edit admission") {
                 transfer = Transfer::Explicit;
+            }
+            SECTION("an ordinary Edit publication retires the transfer even when the Edit observation is unchanged") {
+                transfer = Transfer::RepublishedEdit;
+            }
+            SECTION("target inspection can retire the transfer before staging") {
+                transfer = Transfer::RepublishedDuringInspection;
             }
             SECTION("revocation cannot be followed by a Simulate handoff") {
                 transfer = Transfer::Revoked;
@@ -499,6 +507,7 @@ namespace Horo::Editor {
             std::size_t staged{};
             std::function<bool()> viewportAuthority;
             bool targetsAvailable = true;
+            std::optional<ImmersiveContextIdentity> publishDuringInspection;
             auto endpoint = std::make_shared<const EditorInspectionCommandEndpoint>(
                 EditorInspectionCommandEndpoint{.project = std::string{projectIdentity},
                                                 .authorizationRevision = 3,
@@ -527,6 +536,8 @@ namespace Horo::Editor {
                 CHECK((revision == InspectionSceneRevision{identity.documentOpening, identity.documentRevision}));
                 REQUIRE(objects.size() == 1);
                 CHECK(objects.front() == 42);
+                if (publishDuringInspection)
+                    CHECK(owner.Publish(*publishDuringInspection, {}));
                 return targetsAvailable ? Result<void>::Success() : Result<void>::Failure(MakeError(Mcp::McpErrors::OwnerUnavailable));
             }});
             auto opened = EditorCommandMcpSession::Create({.inspection = endpoint},
@@ -652,7 +663,8 @@ namespace Horo::Editor {
                     owner.Revoke();
                     CHECK_FALSE(owner.TransitionToEdit(*context, edit, {}));
                 }
-                const auto current = transfer == Transfer::Explicit ? owner.TransitionToEdit(*context, edit, {}) : owner.Publish(edit, {});
+                const bool explicitTransition = transfer != Transfer::Revoked && transfer != Transfer::Implicit;
+                const auto current = explicitTransition ? owner.TransitionToEdit(*context, edit, {}) : owner.Publish(edit, {});
                 REQUIRE(current);
                 CHECK(review.Status() == ContextDenied);
                 CHECK_FALSE(review.RetainSceneCandidate(*context));
@@ -660,6 +672,22 @@ namespace Horo::Editor {
                 CancellationSource editApproval;
                 const auto editCatalog = owner.CaptureMcpCatalog(*current, session, projectIdentity, tools, editApproval.Token());
                 REQUIRE(editCatalog);
+                if (transfer == Transfer::RepublishedEdit) {
+                    const auto observed = owner.Publish(edit, {});
+                    REQUIRE(observed);
+                    CHECK(observed->SharesGeneration(*current));
+                    CHECK(current->IsCurrent());
+                    CHECK(owner.StageSceneCandidate(*observed, *editCatalog, *candidate).HasError());
+                    CHECK(staged == 0);
+                    return;
+                }
+                if (transfer == Transfer::RepublishedDuringInspection) {
+                    publishDuringInspection = edit;
+                    CHECK(owner.StageSceneCandidate(*current, *editCatalog, *candidate).HasError());
+                    CHECK(current->IsCurrent());
+                    CHECK(staged == 0);
+                    return;
+                }
                 if (transfer != Transfer::Explicit) {
                     CHECK(owner.StageSceneCandidate(*current, *editCatalog, *candidate).HasError());
                     CHECK(staged == 0);
@@ -676,6 +704,11 @@ namespace Horo::Editor {
                 CHECK(model.calls == 1);
                 REQUIRE(viewportAuthority);
                 CHECK(viewportAuthority());
+                const auto observed = owner.Publish(edit, {});
+                REQUIRE(observed);
+                CHECK(observed->SharesGeneration(*current));
+                CHECK(viewportAuthority());
+                CHECK(owner.StageSceneCandidate(*observed, *editCatalog, *candidate).HasError());
                 sourceLifetime.RequestCancellation();
                 CHECK(current->IsCurrent());
                 CHECK_FALSE(toolApproval.Token().IsCancellationRequested());

@@ -257,6 +257,7 @@ namespace Horo::Editor {
     std::optional<ImmersivePlanningContext> ImmersiveAuthoringContext::Publish(const ImmersiveContextIdentity &identity,
                                                                                const std::span<const SceneSource::SceneObjectId> selection,
                                                                                const CancellationToken &sourceLifetime) noexcept {
+        editTransferSource_ = 0;
         if (sourceLifetime.IsCancellationRequested() || !ValidIdentity(identity) || !ValidSelection(selection)) {
             Revoke();
             return std::nullopt;
@@ -436,6 +437,8 @@ namespace Horo::Editor {
             !MatchesPlanScene(inspected, current.Identity()) || inspected.tool->scope->objects != candidate.scope_.objects ||
             !InspectEditScope(*scene, *inspected.tool->scope))
             return Output::Failure(MakeError(Mcp::McpErrors::ToolUnavailable));
+        if (candidate.source_.Generation() != editTransferSource_)
+            return Output::Failure(MakeError(Mcp::McpErrors::AuthorizationDenied));
         auto authorized = [current, approvedTools = catalog.catalog_, sourceAuthority = candidate.sourceAuthority_] {
             return current.IsCurrent() && approvedTools->IsCurrent() && sourceAuthority();
         };

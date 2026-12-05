@@ -447,7 +447,10 @@ the immediate transition to Edit on the same project, document revision, XR
 session and workspace owner. Edit requires a fresh catalog and revalidates the
 target objects before staging the normal viewport review. Only the editor owner's
 explicit transition from the live Simulate scope can admit that candidate.
-Ordinary Edit publication and context revocation discard handoff eligibility.
+Ordinary Edit publication discards unstaged handoff eligibility even if the
+observation keeps the same Edit generation. Target inspection must leave that
+handoff current before a preview can be staged. A staged preview continues to
+use its own revocable approval scope.
 An authored object removal lists its identity and name in the same proposal
 review. Each removal requires an explicit target and a separate local impact
 confirmation before Apply. The transaction rejects conflicting updates and
