@@ -153,9 +153,10 @@ opaque logs and media before including them as evidence.
 The product build, package receipt, smoke summary, and Android or Desktop XR
 preflight receipts cannot serve as physical observations. Use the dedicated
 preflight fields for those receipts.
-The release checker reserves product and preflight artifacts across all claimed
-tuples before validating any observation. A build, package receipt or
-diagnostic artifact from another tuple cannot fill a physical check.
+The release checker reserves declared product and preflight artifacts across
+the entire matrix, including planning rows, before validating any observation.
+A build, package receipt or diagnostic artifact from another tuple cannot fill
+a physical check.
 An Android diagnostic APK or preflight receipt also cannot identify the product
 build or package receipt of any claimed tuple in the matrix.
 Display, render-timing, and required mixed-reality captures also belong to the

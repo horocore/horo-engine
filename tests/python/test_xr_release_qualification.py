@@ -720,21 +720,35 @@ def test_android_discovery_can_accompany_physical_evidence_with_its_own_apk(rele
     assert "Standalone (xr-platform): Missing or invalid artifact digest" in result.stderr
 
 
+def make_planning_row(evidence):
+    row = make_claim(evidence, "WirelessStreaming", category="Future")
+    row.update(releaseClaim=False, recordSha256=None)
+    return row
+
+
+@pytest.mark.parametrize("source_claimed", [True, False])
 @pytest.mark.parametrize(("source", "reason"), [
     ("buildSha256", "Physical observation refers to a product build or package receipt"),
     ("packageReceiptSha256", "Physical observation refers to a product build or package receipt"),
     ("apkSha256", "Physical observation refers to an XR preflight artifact"),
 ])
-def test_physical_observation_cannot_reuse_other_tuple_product_or_diagnostic_bytes(release, source, reason):
+def test_physical_observation_cannot_reuse_other_tuple_product_or_diagnostic_bytes(
+        release, source, reason, source_claimed):
     matrix, evidence = release
     standalone, desktop = matrix["tuples"]
+    source_row = standalone
+    if not source_claimed:
+        source_row = make_planning_row(evidence)
+        matrix["tuples"].append(source_row)
     if source == "apkSha256":
         capture_android_smoke(standalone, evidence)
         receipt = android_receipt(standalone, evidence)
         standalone["androidPreflight"]["receiptSha256"] = store(evidence, json.dumps(receipt).encode())
-        artifact = standalone["androidPreflight"][source]
+        if not source_claimed:
+            source_row["androidPreflight"] = standalone.pop("androidPreflight")
+        artifact = source_row["androidPreflight"][source]
     else:
-        artifact = standalone["declaration"]["tuple"][source]
+        artifact = source_row["declaration"]["tuple"][source]
     record = json.loads((evidence / desktop["recordSha256"]).read_bytes())
     observation = json.loads((evidence / record["checks"]["input"]["evidenceSha256"]).read_bytes())
     observation["artifactSha256"] = artifact
@@ -747,15 +761,20 @@ def test_physical_observation_cannot_reuse_other_tuple_product_or_diagnostic_byt
     assert f"Tethered (xr-platform): {reason}" in result.stderr
 
 
+@pytest.mark.parametrize("source_claimed", [True, False])
 @pytest.mark.parametrize("source", ["apkSha256", "receiptSha256"])
 @pytest.mark.parametrize("target", ["buildSha256", "packageReceiptSha256"])
-def test_product_identity_cannot_reuse_another_tuples_android_preflight(release, source, target):
+def test_product_identity_cannot_reuse_another_tuples_android_preflight(release, source, target, source_claimed):
     matrix, evidence = release
     standalone, desktop = matrix["tuples"]
     capture_android_smoke(standalone, evidence)
     receipt = android_receipt(standalone, evidence)
     preflight = standalone["androidPreflight"]
     preflight["receiptSha256"] = store(evidence, json.dumps(receipt).encode())
+    if not source_claimed:
+        planning = make_planning_row(evidence)
+        planning["androidPreflight"] = standalone.pop("androidPreflight")
+        matrix["tuples"].append(planning)
 
     update_claim_identity(desktop, evidence, **{target: preflight[source]})
     desktop["desktopPreflightSha256"] = store(evidence, desktop_receipt(desktop))

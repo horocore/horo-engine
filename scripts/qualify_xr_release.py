@@ -182,9 +182,12 @@ def assess(value: object, evidence: Evidence) -> tuple[list[str], list[str]]:
     identities = [row["declaration"]["tuple"] for row in claims]
     require(all(identity not in identities[:position] for position, identity in enumerate(identities)),
             "Duplicate claimed product tuple")
-    product_artifacts = frozenset(identity[name] for identity in identities for name in ("buildSha256", "packageReceiptSha256"))
-    preflight_artifacts = frozenset(artifact for row in claims for artifact in declared_preflight_artifacts(row))
-    android_diagnostics = frozenset(artifact for row in claims for artifact in declared_android_preflight_artifacts(row))
+    declared_tuples = [row["declaration"]["tuple"] for row in rows if row["declaration"] is not None]
+    product_artifacts = frozenset(
+        identity[name] for identity in declared_tuples for name in ("buildSha256", "packageReceiptSha256")
+    )
+    preflight_artifacts = frozenset(artifact for row in rows for artifact in declared_preflight_artifacts(row))
+    android_diagnostics = frozenset(artifact for row in rows for artifact in declared_android_preflight_artifacts(row))
     messages = []
     failures = []
     reference_modes = {row["declaration"]["tuple"]["connectionMode"] for row in claims if row["category"] == "Reference"}
