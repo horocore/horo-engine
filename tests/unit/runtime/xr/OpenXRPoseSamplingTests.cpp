@@ -188,6 +188,45 @@ namespace Horo::Tests::OpenXRAction {
         }
     }
 
+    TEST_CASE("OpenXR gaze cannot replay observations across time reversal or tracking loss", "[xr][native][poses][gaze]") {
+        TrackingFixture fixture;
+        REQUIRE(fixture.Prepare(std::nullopt, false, XRActionSetId{1}).HasValue());
+        fixture.Activate(4);
+        auto &gaze = fixture.actions.script.gaze;
+        auto &tracking = fixture.actions.script.tracking;
+        const auto flags = tracking.flags;
+        const auto sample = [&](const XrTime now, const XrTime observed) {
+            auto cutoff = fixture.Time();
+            cutoff.runtimeSample = IdentityValue<XRRuntimeTime>(now);
+            gaze.sampleTime = observed;
+            fixture.Sync();
+            return fixture.actions.owner.SampleConsentedGaze(fixture.actions.session.Request().candidate, cutoff,
+                                                             Duration::FromNanoseconds(10), true);
+        };
+        REQUIRE(sample(100, 95).Value());
+        REQUIRE(sample(101, 95).Value());
+
+        XrTime replay = 94;
+        SECTION("a fresh-looking sample can still move backwards") {}
+        SECTION("an inactive gaze action withdraws earlier samples") {
+            gaze.active = XR_FALSE;
+            REQUIRE_FALSE(sample(102, 95).Value());
+            gaze.active = XR_TRUE;
+            replay = 102;
+        }
+        SECTION("an untracked location withdraws earlier samples") {
+            tracking.flags = 0;
+            REQUIRE_FALSE(sample(102, 95).Value());
+            tracking.flags = flags;
+            replay = 102;
+        }
+        RequireFailureIdentity(sample(103, replay), XRErrors::TrackingSnapshotStale);
+        const auto recovered = sample(104, 103);
+        REQUIRE(recovered.HasValue());
+        REQUIRE(recovered.Value());
+        CHECK(recovered.Value()->Time().runtimeSample.Nanoseconds() == 103);
+    }
+
     TEST_CASE("OpenXR gaze discards an in-flight observation after a native focus interruption", "[xr][native][poses][gaze][revocation]") {
         TrackingFixture fixture;
         GazeEventResources resources;

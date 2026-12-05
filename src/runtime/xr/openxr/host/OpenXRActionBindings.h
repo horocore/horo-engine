@@ -574,6 +574,8 @@ namespace Horo::XR::OpenXRInternal {
             XRCoordinateSpace gazeIdentity;
             mutable std::uint64_t gazeSequence{};
             std::uint64_t gazeObservationRevision{};
+            mutable XRRuntimeTime gazeLastSample; /**< Latest accepted sample time for the current gaze grant. */
+            mutable XRRuntimeTime gazeLastLoss; /**< Cutoff after which a fresh gaze sample is required. */
 
             /** @brief Checks the exact current native spaces and origin for a reference calibration. */
             [[nodiscard]] Result<void> ValidateCalibrationBinding(const XRCoordinateSpace &reference,

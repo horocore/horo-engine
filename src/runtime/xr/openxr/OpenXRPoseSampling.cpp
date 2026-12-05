@@ -200,6 +200,9 @@ namespace Horo::XR::OpenXRInternal {
         if (!cutoff.runtimeSample.IsValid() || !cutoff.simulation || !cutoff.simulation->IsValid() || cutoff.renderPrediction ||
             ageLimit <= Duration{})
             return Outcome::Failure(MakeError(XRErrors::TimeDomainIncompatible));
+        const auto markTrackingLoss = [&] {
+            tracking_.gazeLastLoss = std::max(tracking_.gazeLastLoss, cutoff.runtimeSample);
+        };
         tracking_.gazeSequence = syncSequence_;
         const XrActionStateGetInfo info{XR_TYPE_ACTION_STATE_GET_INFO, nullptr, tracking_.gazeAction, XR_NULL_PATH};
         XrActionStatePose state{XR_TYPE_ACTION_STATE_POSE};
@@ -210,8 +213,10 @@ namespace Horo::XR::OpenXRInternal {
             return Outcome::Failure(GazeFailure("query gaze activity", queried));
         if (state.type != XR_TYPE_ACTION_STATE_POSE || state.next || state.isActive > XR_TRUE)
             return Outcome::Failure(MakeError(XRErrors::TrackingSnapshotInvalid));
-        if (state.isActive == XR_FALSE)
+        if (state.isActive == XR_FALSE) {
+            markTrackingLoss();
             return Outcome::Success(std::nullopt);
+        }
         if (const auto current = ValidateOwner(); current.HasError())
             return Outcome::Failure(current.ErrorValue());
         if (!authorized())
@@ -231,12 +236,13 @@ namespace Horo::XR::OpenXRInternal {
         constexpr auto position = XR_SPACE_LOCATION_POSITION_TRACKED_BIT;
         constexpr auto orientation = XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT;
         const auto tracked = location.locationFlags & (position | orientation);
-        if (tracked == 0)
-            return Outcome::Success(std::nullopt);
-        if (tracked != (position | orientation))
-            return Outcome::Failure(MakeError(XRErrors::PoseInvalid));
+        if (tracked != (position | orientation)) {
+            markTrackingLoss();
+            return tracked == 0 ? Outcome::Success(std::nullopt) : Outcome::Failure(MakeError(XRErrors::PoseInvalid));
+        }
         const auto when = XRRuntimeTime::Create(sampleTime.time);
         if (when.HasError() || when.Value() > cutoff.runtimeSample ||
+            when.Value() < tracking_.gazeLastSample || when.Value() <= tracking_.gazeLastLoss ||
             cutoff.runtimeSample.Nanoseconds() - when.Value().Nanoseconds() > ageLimit.ToNanoseconds())
             return Outcome::Failure(MakeError(XRErrors::TrackingSnapshotStale));
         if (const auto current = ValidateOwner(); current.HasError())
@@ -254,6 +260,7 @@ namespace Horo::XR::OpenXRInternal {
                                            session, tracking_.request->origin);
         if (sample.HasError())
             return Outcome::Failure(sample.ErrorValue());
+        tracking_.gazeLastSample = when.Value();
         return Outcome::Success(std::move(sample).Value());
     }
 

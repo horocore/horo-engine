@@ -1069,6 +1069,8 @@ failure states.
   requires both components tracked and at most 50 ms old for pointing.
   The native owner rechecks that same Play grant after the activity and
   location calls, before issuing another query or publishing a pose.
+  It rejects samples older than the last accepted gaze sample and requires
+  a sample strictly after an observed tracking loss before resuming.
   It requests no velocity, retains one current pose privately, and projects
   only redacted status to Setup. Pause, focus interruption, platform
   permission denial, explicit revocation and session retirement discard the

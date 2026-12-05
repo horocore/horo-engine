@@ -563,6 +563,8 @@ namespace Horo::XR::OpenXRInternal {
         tracking_.request.reset();
         tracking_.sampledSequence = 0;
         tracking_.gazeSequence = 0;
+        tracking_.gazeLastSample = {};
+        tracking_.gazeLastLoss = {};
         return Result<void>::Success();
     }
 }  // namespace Horo::XR::OpenXRInternal
