@@ -268,7 +268,7 @@ namespace Horo::XR::RuntimeInternal {
         current_.reset();
         if (auto admitted = lifecycle_->Admit(session_, true); admitted.HasError())
             return admitted;
-        if (!ValidSimulationTime(time) || time.runtimeSample < lastRuntimeSample_)
+        if (!ValidSimulationTime(time) || time.runtimeSample < lastRuntimeSample_ || *time.simulation < lastSimulationSample_)
             return Result<void>::Failure(MakeError(XRErrors::TimeDomainIncompatible));
         if (auto valid = ValidateSourceEvidence(time, sources, session_, origin_); valid.HasError())
             return valid;
@@ -283,6 +283,7 @@ namespace Horo::XR::RuntimeInternal {
         if (auto applied = ApplyDeviceUpdates(*this, prepared.Value()); applied.HasError())
             return applied;
         lastRuntimeSample_ = time.runtimeSample;
+        lastSimulationSample_ = *time.simulation;
         return Result<void>::Success();
     }
 
@@ -338,7 +339,7 @@ namespace Horo::XR::RuntimeInternal {
             return Result<void>::Failure(MakeError(XRErrors::CapacityExceeded));
         if (!ValidPublicationTime(request, lifecycle_->Snapshot(), origin_, revision_))
             return Result<void>::Failure(MakeError(XRErrors::TrackingSnapshotInvalid));
-        if (request.time.runtimeSample < lastRuntimeSample_)
+        if (request.time.runtimeSample < lastRuntimeSample_ || *request.time.simulation < lastSimulationSample_)
             return Result<void>::Failure(MakeError(XRErrors::TimeDomainIncompatible));
         if (auto hands = AdmitJointRecords(request.handJoints); hands.HasError())
             return hands;
@@ -368,6 +369,7 @@ namespace Horo::XR::RuntimeInternal {
             return Result<void>::Failure(candidate.ErrorValue());
         current_.emplace(std::move(candidate).Value());
         lastRuntimeSample_ = request.time.runtimeSample;
+        lastSimulationSample_ = *request.time.simulation;
         publishedContinuity_ = continuity;
         ++revision_;
         return Result<void>::Success();
@@ -394,6 +396,7 @@ namespace Horo::XR::RuntimeInternal {
         limits_ = {};
         origin_ = {};
         lastRuntimeSample_ = {};
+        lastSimulationSample_ = {};
     }
 
     /** @copydoc XRTrackingPublication::Revoke */

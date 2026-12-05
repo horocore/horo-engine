@@ -1719,6 +1719,9 @@ canonical fake session, tracking publication and actual Input binding coordinato
 Each session consumes strictly increasing Input serials and nondecreasing host
 simulation time. Rejected cutoffs cannot advance playback or enter a recording.
 Paused frames may repeat the same simulation time under a new Input serial.
+The tracking publisher independently requires nondecreasing runtime and
+simulation timestamps. Once it admits a device packet, both time bounds survive
+focus loss and later snapshot failure for the lifetime of that session.
 Recorded simulator interaction has fixed simulator-development purpose,
 memory-until-explicit-export retention and synthetic-only export. Native
 pose/history capture remains unavailable through this workflow.

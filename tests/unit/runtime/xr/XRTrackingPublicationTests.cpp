@@ -273,6 +273,10 @@ namespace Horo::XR::RuntimeInternal {
         SECTION("a pose outside the packet's cutoff cannot reconnect a controller") {
             time = fixture.Request().time;
         }
+        SECTION("a later runtime timestamp cannot reconnect using an older simulation time") {
+            old.pose.time = {Value<XRRuntimeTime>(101), Value<XRSimulationTime>(79), {}};
+            time = old.pose.time;
+        }
         const auto rejected = fixture.owner.ObserveSources(time, observations);
         REQUIRE(rejected.HasError());
         CHECK(rejected.ErrorValue().code.Value() == XRErrors::TimeDomainIncompatible.code.Value());
@@ -293,7 +297,7 @@ namespace Horo::XR::RuntimeInternal {
         PublicationFixture fixture;
         REQUIRE(fixture.owner.Publish(fixture.Request()).HasValue());
         auto newer = fixture.Request();
-        newer.time.runtimeSample = Value<XRRuntimeTime>(110);
+        newer.time = {Value<XRRuntimeTime>(110), Value<XRSimulationTime>(90), {}};
         auto source = fixture.Source(LeftController);
         source.pose.time = newer.time;
         REQUIRE(fixture.owner.ObserveSources(newer.time, {&source, 1}).HasValue());
@@ -309,16 +313,20 @@ namespace Horo::XR::RuntimeInternal {
             REQUIRE(fixture.owner.Publish(invalid).HasError());
         }
 
-        auto stale = fixture.Request();
-        stale.time.runtimeSample = Value<XRRuntimeTime>(105);
-        const auto observation = fixture.owner.ObserveSources(stale.time, {});
-        REQUIRE(observation.HasError());
-        CHECK(observation.ErrorValue().code.Value() == XRErrors::TimeDomainIncompatible.code.Value());
-        CHECK(fixture.owner.Devices().front() == tracked);
-        const auto publication = fixture.owner.Publish(stale);
-        REQUIRE(publication.HasError());
-        CHECK(publication.ErrorValue().code.Value() == XRErrors::TimeDomainIncompatible.code.Value());
-        CHECK_FALSE(fixture.owner.Current());
+        const std::array rewind{XRTimeEvidence{Value<XRRuntimeTime>(105), Value<XRSimulationTime>(90), {}},
+                                XRTimeEvidence{Value<XRRuntimeTime>(115), Value<XRSimulationTime>(89), {}}};
+        for (const auto &time : rewind) {
+            auto stale = fixture.Request();
+            stale.time = time;
+            const auto observation = fixture.owner.ObserveSources(stale.time, {});
+            REQUIRE(observation.HasError());
+            CHECK(observation.ErrorValue().code.Value() == XRErrors::TimeDomainIncompatible.code.Value());
+            CHECK(fixture.owner.Devices().front() == tracked);
+            const auto publication = fixture.owner.Publish(stale);
+            REQUIRE(publication.HasError());
+            CHECK(publication.ErrorValue().code.Value() == XRErrors::TimeDomainIncompatible.code.Value());
+            CHECK_FALSE(fixture.owner.Current());
+        }
 
         REQUIRE(fixture.owner.Publish(newer).HasValue());
         REQUIRE(fixture.owner.Current());
