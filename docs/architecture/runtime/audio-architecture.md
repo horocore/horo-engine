@@ -3076,7 +3076,11 @@ Required applicable tests cover:
 
 `HoroAudioSdl3Tests` exercises SDL's dummy recording callback through bounded PCM
 overflow and capture restart. It checks that withdrawing monitor consent silences
-the private source while output callbacks keep running. `HoroAudioOfflineTests`
+the private source while output callbacks keep running. The speech capture test
+switches from the system output to a pinned output, then drains past the old
+queue capacity to verify that newly captured PCM preserves its generation,
+sequence, and clock domain. Withdrawing speech consent then retires capture
+while the replacement output continues rendering. `HoroAudioOfflineTests`
 covers background WAV publication, cancellation, and a retry after running out
 of staging space. `HoroAudioApiTests` verifies that a revoked live PCM stream
 reports zero playable frames while keeping its reservation until retirement.
@@ -3085,6 +3089,15 @@ Core Audio discovery and permission observation can run without opening a
 microphone. The supported-platform matrix also requires physical-device evidence
 for sustained recording, input disconnect and replacement, permission changes,
 and a monitored output route switch while playback is active.
+
+Record the host, backend, tested revision, and result for each physical route.
+For sustained recording, include the elapsed capture duration, overflow count,
+and whether the WAV imported through the normal project asset pipeline. For
+input replacement and consent withdrawal, record the observed terminal state
+and verify that the outgoing stream cannot publish a recording or a speech
+command. For an output route switch, verify that the private monitor retires
+with the old output and that playback resumes on the replacement. Record only
+aggregate outcomes and retain no microphone PCM or transcript in the evidence.
 
 ## Editor UI Wireframes
 

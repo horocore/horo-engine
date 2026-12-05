@@ -153,8 +153,23 @@ namespace Horo::Audio::Backend {
             REQUIRE(WaitForEvent(backend, ExpectedCallbackEvent::Ready));
         }
 
+        /** @brief Waits for callback acknowledgement before stopping and closing the output. */
+        void CloseRendering(Sdl3AudioBackend &backend, const AudioDeviceEpoch &epoch) {
+            const auto quiesce = Begin(backend, Quiesce{epoch});
+            REQUIRE(backend.AdvanceControl().HasValue());
+            REQUIRE(WaitForEvent(backend, ExpectedCallbackEvent::Quiesced));
+            REQUIRE(backend.AdvanceControl().HasValue());
+            const auto completed = backend.Poll(quiesce);
+            REQUIRE(completed.HasValue());
+            REQUIRE(completed.Value());
+            REQUIRE(std::holds_alternative<Quiesced>(completed.Value()->outcome));
+            REQUIRE(backend.AcknowledgeCompletion(quiesce).HasValue());
+            REQUIRE(std::holds_alternative<Stopped>(Complete(backend, Stop{epoch}).outcome));
+            REQUIRE(std::holds_alternative<Closed>(Complete(backend, Close{}).outcome));
+        }
+
         /** @brief Pins an explicit SDL dummy microphone without touching a physical device. */
-        AudioCaptureBufferDescriptor MonitorCapture(const AudioCaptureDeviceSnapshot &catalog) {
+        AudioCaptureBufferDescriptor DummyCapture(const AudioCaptureDeviceSnapshot &catalog) {
             const auto source = std::ranges::find_if(catalog.devices, [](const auto &device) {
                 return device.deviceClass != AudioDeviceClass::Virtual && device.preferredFormat.has_value();
             });
@@ -265,7 +280,7 @@ namespace Horo::Audio::Backend {
             const auto discovered = backend.DiscoverCapture();
             REQUIRE(discovered.HasValue());
             const auto &catalog = discovered.Value().snapshot;
-            const auto capture = MonitorCapture(catalog);
+            const auto capture = DummyCapture(catalog);
             JobSystem jobs({.workerCount = 1});
             auto live = AudioStreamingService::CreateLive(jobs);
             REQUIRE(live.HasValue());
@@ -298,6 +313,75 @@ namespace Horo::Audio::Backend {
                 CHECK(OutputAdvances(trace));
         }
 
+        /** @brief Waits for the authorized speech queue to publish one block without losing continuity. */
+        AudioCapturedBlock RequireSpeechBlock(Sdl3AudioBackend &backend, const Sdl3CaptureGrant &grant,
+                                              const std::span<AudioSample> pcm) {
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{2};
+            AudioCapturedBlock block;
+            while (std::chrono::steady_clock::now() < deadline) {
+                const auto read = backend.ReadCapture(grant.generation, grant, block, pcm);
+                REQUIRE(read.HasValue());
+                REQUIRE(read.Value().droppedFrames == 0);
+                if (read.Value().status == AudioCaptureRead::Copied)
+                    return block;
+                REQUIRE(read.Value().status == AudioCaptureRead::Empty);
+                std::this_thread::sleep_for(std::chrono::milliseconds{1});
+            }
+            FAIL("The SDL recording callback did not supply a speech block.");
+            return {};
+        }
+
+        TEST_CASE("SDL output route replacement preserves speech capture until consent is withdrawn", "[audio][sdl3][capture]") {
+            Trace trace;
+            auto fixture = CreateOpenedBackend();
+            auto &backend = *fixture.backend;
+            StartRendering(backend, fixture.epoch, trace);
+            REQUIRE(backend.CommitRendering(fixture.epoch).HasValue());
+            const auto discovered = backend.DiscoverCapture();
+            REQUIRE(discovered.HasValue());
+            const auto &catalog = discovered.Value().snapshot;
+            auto capture = DummyCapture(catalog);
+            capture.slots = 32;
+            capture.budgetBytes = 2 * 1024 * 1024;
+            Sdl3CaptureGrant grant{.device = capture.device,
+                                   .discoveryRevision = catalog.revision,
+                                   .generation = capture.generation,
+                                   .authorityRevision = 1,
+                                   .intent = {.purpose = Sdl3CapturePurpose::Speech},
+                                   .foreground = true};
+            REQUIRE(backend.StartCapture(capture, grant.intent, grant).HasValue());
+            std::vector<AudioSample> pcm(capture.maximumFrames * capture.format.layout.orderedChannels.size());
+            const auto first = RequireSpeechBlock(backend, grant, pcm);
+            CHECK(first.sequence == 1);
+            CHECK(first.firstFrame == 0);
+
+            CloseRendering(backend, fixture.epoch);
+
+            const auto replacement = OpenPlayback(backend, PlaybackSelection::PinPhysical);
+            REQUIRE(replacement.device != fixture.epoch.device);
+            StartRendering(backend, replacement, trace);
+            REQUIRE(backend.CommitRendering(replacement).HasValue());
+            auto previous = first;
+            // Read past the maximum backlog to require PCM produced after the output replacement.
+            for (std::size_t index = 0; index <= capture.slots; ++index) {
+                const auto next = RequireSpeechBlock(backend, grant, pcm);
+                REQUIRE(next.sequence == previous.sequence + 1);
+                REQUIRE(next.firstFrame == previous.firstFrame + previous.frames);
+                CHECK(next.start.clockDomain == first.start.clockDomain);
+                CHECK(next.start.nanoseconds > previous.start.nanoseconds);
+                previous = next;
+            }
+            CHECK(backend.CaptureActivity().generation == grant.generation);
+
+            grant.foreground = false;
+            const auto rejected = backend.ReconcileCapture(grant.generation, grant);
+            REQUIRE(rejected.HasError());
+            CHECK(rejected.ErrorValue().code.Value() == AudioErrors::CapturePermissionDenied.code.Value());
+            CHECK(backend.CaptureActivity().state == Sdl3CaptureActivityState::Inactive);
+            CHECK(backend.FinishSpeech(grant.generation, grant).HasError());
+            CHECK(OutputAdvances(trace));
+        }
+
         TEST_CASE("SDL3 audio drives the Horo render port and detaches before close", "[unit][audio][sdl3]") {
             auto fixture = CreateOpenedBackend();
             auto &backend = fixture.backend;
@@ -326,18 +410,7 @@ namespace Horo::Audio::Backend {
             REQUIRE(WaitForEvent(*backend, ExpectedCallbackEvent::Fault));
             trace.invalidResponse.store(false, std::memory_order_relaxed);
 
-            const auto quiesce = Begin(*backend, Quiesce{epoch});
-            REQUIRE(backend->AdvanceControl().HasValue());
-            REQUIRE(WaitForEvent(*backend, ExpectedCallbackEvent::Quiesced));
-            REQUIRE(backend->AdvanceControl().HasValue());
-            const auto quiesced = backend->Poll(quiesce);
-            REQUIRE(quiesced.HasValue());
-            REQUIRE(quiesced.Value());
-            REQUIRE(std::get_if<Quiesced>(&quiesced.Value()->outcome));
-            REQUIRE(backend->AcknowledgeCompletion(quiesce).HasValue());
-            const auto stopped = Complete(*backend, Stop{epoch});
-            REQUIRE(std::get_if<Stopped>(&stopped.outcome));
-            REQUIRE(std::holds_alternative<Closed>(Complete(*backend, Close{}).outcome));
+            CloseRendering(*backend, epoch);
         }
 
         TEST_CASE("SDL3 audio retires attached priming without committing rendering", "[unit][audio][sdl3]") {
