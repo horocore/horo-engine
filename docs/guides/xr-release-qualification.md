@@ -11,7 +11,9 @@ support claim against its own package and physical result.
 Start with the [XR simulator sample](../../examples/xr-simulator/README.md).
 Use its normal Play path, the focus and session-loss scenario, a fresh session
 reset, and Stop Play. The simulator evidence covers synthetic Input and owner
-lifecycle. Use the focused examples below to observe capability boundaries.
+lifecycle. The headless `HoroXRSimulatorSampleContract` checks the integrated
+CLI on live controls, a maximum-length replay, and terminal session loss.
+Use the focused examples below to observe capability boundaries.
 Run them from a build configured with `BUILD_TESTING=ON`.
 
 | Example | Run | Observe |

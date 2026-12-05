@@ -1861,6 +1861,11 @@ target_link_libraries(HoroXRSimulatorWorkflowTests PRIVATE
 horo_register_catch_test(HoroXRSimulatorWorkflowTests
     LABELS "unit;xr;headless;simulator;workflow"
     TEST_SPEC "~[.materialize]")
+add_test(NAME HoroXRSimulatorSampleContract
+    COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/integration/xr_simulator_sample_contract.py"
+        "$<TARGET_FILE:HoroXRSimulatorSample>" "${PROJECT_SOURCE_DIR}/examples/xr-simulator")
+set_tests_properties(HoroXRSimulatorSampleContract PROPERTIES
+    LABELS "xr;headless;simulator;workflow" TIMEOUT 90)
 
 target_sources(HoroXRInputBindingsPublicHeaderConsumer PRIVATE public_headers/XRInputBindingsConsumer.cpp)
 target_sources(HoroXRCharacterLocomotionPublicHeaderConsumer PRIVATE public_headers/XRCharacterLocomotionConsumer.cpp)
