@@ -186,6 +186,24 @@ namespace Horo::Editor {
                 CHECK(update.status == expected);
                 CHECK_FALSE(update.evidence);
             }
+            SECTION("Deadline withdraws retained draft evidence before a blocked poll returns") {
+                REQUIRE(stream.Start(provider) == Status::Accepted);
+                REQUIRE(stream.Append(fixture.source, fixture.FirstBlock(), fixture.Samples) == Status::Accepted);
+                provider.next = Transcript(Kind::Partial);
+                const auto draft = stream.Poll();
+                REQUIRE(draft.evidence);
+                REQUIRE(draft.evidence->IsCurrent());
+                const auto retained = *draft.evidence;
+                std::promise<bool> withdrawn;
+                const auto check = std::stop_callback{provider.admittedStop, [&] {
+                    withdrawn.set_value(!retained.IsCurrent() && retained.PreviewText(Kind::Partial).empty() &&
+                                        !retained.AdmittedAudioDuration());
+                }};
+                provider.waitDuring = SpeechOperation::Poll;
+                CHECK(stream.Poll().status == Status::ProviderTimedOut);
+                CHECK(withdrawn.get_future().get());
+                CHECK_FALSE(fixture.stop.stop_requested());
+            }
             CHECK(provider.observedStop);
             CHECK(fixture.stop.stop_requested() == (expected == Status::Cancelled));
             CHECK(provider.cancelled == 1);

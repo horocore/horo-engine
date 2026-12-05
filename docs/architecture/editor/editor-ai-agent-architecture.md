@@ -277,7 +277,9 @@ Ownership rules:
   withdrawal clears the draft.
   Each new hypothesis revokes access to the prior draft, including copies
   already delivered to the editor. A low-confidence update withdraws the draft
-  while recognition continues. The final remains bound to the listening scope.
+  while recognition continues. The provider deadline withdraws every retained
+  draft when it signals stop, even while a native call is still returning.
+  The final remains bound to the listening scope.
   Cancellation stays connected through provider teardown, and the final is
   published only after the microphone lease and authoring context are rechecked.
   The editor clears its owned transcript byte storage on release. The macOS

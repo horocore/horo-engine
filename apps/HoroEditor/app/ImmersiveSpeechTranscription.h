@@ -101,7 +101,7 @@ namespace Horo::Editor {
         /** @brief Clears the owned transcript bytes before releasing the evidence. */
         ~ImmersiveSpeechEvidence() noexcept;
 
-        /** @brief Checks the context generation and both cancellation authorities before adoption. */
+        /** @brief Checks the live context and cancellation authorities before adoption. */
         [[nodiscard]] bool IsCurrent() const noexcept;
 
         [[nodiscard]] const ImmersivePlanningContext &Context() const & noexcept {
@@ -132,6 +132,7 @@ namespace Horo::Editor {
         ImmersivePlanningContext context_;
         std::stop_token release_;
         std::stop_token stop_;
+        std::stop_token draftProvider_; /**< Withdraws partial hypotheses as soon as their provider window closes. */
         std::array<char, MaximumTextBytes> text_{};
         std::array<char, MaximumLocaleBytes> locale_{};
         std::size_t textSize_{};

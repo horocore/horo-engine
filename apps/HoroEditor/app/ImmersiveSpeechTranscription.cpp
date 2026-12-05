@@ -102,7 +102,7 @@ namespace Horo::Editor {
 
     /** @copydoc ImmersiveSpeechEvidence::IsCurrent */
     bool ImmersiveSpeechEvidence::IsCurrent() const noexcept {
-        return context_.IsCurrent() && !release_.stop_requested() && !stop_.stop_requested();
+        return context_.IsCurrent() && !release_.stop_requested() && !stop_.stop_requested() && !draftProvider_.stop_requested();
     }
 
     /** @copydoc ImmersiveSpeechEvidence::AdmittedAudioDuration */
@@ -310,6 +310,8 @@ namespace Horo::Editor {
         owned.confidence_ = hypothesis.confidence;
         owned.textSize_ = hypothesis.text.size();
         std::ranges::copy(hypothesis.text, owned.text_.begin());
+        if (!isFinal)
+            owned.draftProvider_ = providerWindow_->providerStop.get_token();
         if (isFinal) {
             if (onFinalRecognized)
                 onFinalRecognized();
