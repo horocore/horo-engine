@@ -1,4 +1,5 @@
 #include "XRTrackingPublication.h"
+#include "Horo/XR/XRErrors.h"
 #include "support/AllocationProbe.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -216,6 +217,41 @@ namespace Horo::XR::RuntimeInternal {
         CHECK(fixture.owner.Current() == nullptr);
         REQUIRE(fixture.owner.Publish(request).HasValue());
         CHECK(fixture.owner.Current()->Sequence() == 2);
+    }
+
+    TEST_CASE("XRRuntime rejects a tracking sample whose runtime time goes backwards", "[xr][tracking-owner]") {
+        PublicationFixture fixture;
+        const auto device =
+            fixture.owner.ObserveDevice(XRTrackedDeviceRole::LeftController, XRTrackedDeviceState::TrackingLost, fixture.capabilities);
+        REQUIRE(device.HasValue());
+        const std::array actions{XRTrackedActionRecord{device.Value(), 0, XRTrackedActionKind::Boolean, true, 1.0F, 0.0F}};
+        const auto accepted = fixture.Request(actions);
+        REQUIRE(fixture.owner.Publish(accepted).HasValue());
+        REQUIRE(fixture.owner.Current());
+        const auto sequence = fixture.owner.Current()->Sequence();
+        SECTION("the previous publication is withdrawn by the next input cutoff") {
+            fixture.owner.Revoke();
+        }
+        SECTION("focus loss and return cannot reset the session clock") {
+            REQUIRE(fixture.lifecycle.ApplyEvent(fixture.session, XRSessionEvent::FocusLost).HasValue());
+            REQUIRE(fixture.lifecycle.ApplyEvent(fixture.session, XRSessionEvent::BecameFocused).HasValue());
+        }
+        auto stale = accepted;
+        stale.time.runtimeSample = Value<XRRuntimeTime>(99);
+        const auto rejected = fixture.owner.Publish(stale);
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == XRErrors::TimeDomainIncompatible.code.Value());
+        CHECK(fixture.owner.Current() == nullptr);
+
+        // A newer observation can report distinct state at the same runtime sample time.
+        auto invalid = accepted;
+        invalid.time.runtimeSample = Value<XRRuntimeTime>(200);
+        invalid.origin = Value<XRWorldOriginRevision>(2);
+        CHECK(fixture.owner.Publish(invalid).HasError());
+        REQUIRE(fixture.owner.Publish(fixture.Request()).HasValue());
+        REQUIRE(fixture.owner.Current());
+        CHECK(fixture.owner.Current()->Sequence() == sequence + 1);
+        CHECK(fixture.owner.Current()->Actions().empty());
     }
 
     TEST_CASE("XRRuntime tracking device reconnect retires old source evidence without replacing the canonical session",

@@ -253,6 +253,10 @@ from `XRPoseSample`; tracking loss removes pose evidence instead of preserving a
 last-known value. `QueryXRTrackedPose` performs bounded binary lookup without
 allocation and distinguishes unsupported pose purposes, temporary unavailability,
 device replacement, snapshot replacement, shutdown, and origin replacement.
+The tracking owner keeps the last accepted runtime sample time for the bound
+session across publication withdrawal and focus changes. It rejects older
+samples before input can be staged. Equal timestamps can carry a new state
+revision.
 
 `XRViewRenderPlan` owns the implemented bounded runtime-ordered view/configuration and
 external-target contract. It uses one representation for mono simulator, primary stereo,

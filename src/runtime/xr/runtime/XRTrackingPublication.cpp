@@ -334,6 +334,8 @@ namespace Horo::XR::RuntimeInternal {
             return Result<void>::Failure(MakeError(XRErrors::CapacityExceeded));
         if (!ValidPublicationTime(request, lifecycle_->Snapshot(), origin_, revision_))
             return Result<void>::Failure(MakeError(XRErrors::TrackingSnapshotInvalid));
+        if (request.time.runtimeSample < lastRuntimeSample_)
+            return Result<void>::Failure(MakeError(XRErrors::TimeDomainIncompatible));
         if (auto hands = AdmitJointRecords(request.handJoints); hands.HasError())
             return hands;
         if (auto prepared = PreparePoses(request); prepared.HasError())
@@ -361,6 +363,7 @@ namespace Horo::XR::RuntimeInternal {
         if (candidate.HasError())
             return Result<void>::Failure(candidate.ErrorValue());
         current_.emplace(std::move(candidate).Value());
+        lastRuntimeSample_ = request.time.runtimeSample;
         publishedContinuity_ = continuity;
         ++revision_;
         return Result<void>::Success();
@@ -386,6 +389,7 @@ namespace Horo::XR::RuntimeInternal {
         session_ = {};
         limits_ = {};
         origin_ = {};
+        lastRuntimeSample_ = {};
     }
 
     /** @copydoc XRTrackingPublication::Revoke */

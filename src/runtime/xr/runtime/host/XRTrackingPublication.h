@@ -87,7 +87,7 @@ namespace Horo::XR::RuntimeInternal {
         /** @brief Validates and publishes one complete cutoff atomically against the actual lifecycle.
          * @param request Normalized observations at the exact native/simulation time and binding generation.
          * @return Success or original typed validation/currentness failure. Failure revokes Current immediately.
-         * @post Only success advances the owner-issued snapshot revision/sequence; no partial candidate escapes.
+         * @post Only success advances the owner-issued revision and last accepted runtime sample time.
          */
         [[nodiscard]] Result<void> Publish(const TrackingPublicationRequest &request);
         /** @brief Borrows the sole current immutable snapshot.
@@ -120,6 +120,7 @@ namespace Horo::XR::RuntimeInternal {
         std::size_t deviceCount_{};
         std::vector<XRTrackedPoseRecord> poses_;  // Bounded allocation at Bind, retained through all frame work.
         std::optional<XRTrackingSnapshot> current_;
+        XRRuntimeTime lastRuntimeSample_; /**< Last accepted sample for the bound session, even after withdrawal. */
         std::uint64_t publishedContinuity_{};
         std::uint64_t revision_{};
     };
