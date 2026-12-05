@@ -583,15 +583,15 @@ namespace Horo::Input {
         devices.try_emplace(native, id, nullptr, joystick);
     }
 
-    /** @brief Admits attached devices on the first collection boundary even when another owner drained their add events. */
+    /** @brief Admits attached devices once SDL can enumerate them, even if another owner drained their add events. */
     void SdlInputBackend::Impl::OpenAttachedDevices() {
-        initialDiscoveryPending = false;
         if (SDL_WasInit(SDL_INIT_GAMEPAD) == 0)
             return;
         int count{};
         const std::unique_ptr<SDL_JoystickID[], decltype(&SDL_free)> nativeIds{SDL_GetJoysticks(&count), &SDL_free};
         if (!nativeIds)
             return;
+        initialDiscoveryPending = false;
         for (int index = 0; index < count; ++index) {
             const auto native = nativeIds[static_cast<std::size_t>(index)];
             if (SDL_IsGamepad(native))

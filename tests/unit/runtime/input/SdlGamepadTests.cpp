@@ -4,6 +4,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <limits>
+#include <optional>
 
 namespace {
     using namespace Horo::Input;
@@ -242,6 +243,26 @@ namespace {
         REQUIRE(pad != nullptr);
         REQUIRE(std::ranges::count(updated.gamepads, native.name, &GamepadState::name) == 1);
         CHECK(button(*pad).pressed);
+    }
+
+    TEST_CASE("SDL discovery waits for gamepad subsystem startup", "[unit][input][sdl][gamepad]") {
+        const bool canonical = GENERATE(true, false);
+        std::optional<NativeVirtualPad> native;
+        SdlInputBackend backend;
+        REQUIRE(SDL_WasInit(SDL_INIT_GAMEPAD) == 0);
+        backend.BeginFrame(1);
+        REQUIRE(backend.Commit().gamepads.empty());
+
+        native.emplace(canonical, false);
+        SDL_PumpEvents();
+        SDL_FlushEvents(SDL_EVENT_JOYSTICK_ADDED, SDL_EVENT_JOYSTICK_ADDED);
+        SDL_FlushEvents(SDL_EVENT_GAMEPAD_ADDED, SDL_EVENT_GAMEPAD_ADDED);
+        backend.BeginFrame(2);
+        const auto &snapshot = backend.Commit();
+        const auto found = std::ranges::find(snapshot.gamepads, native->name, &GamepadState::name);
+        REQUIRE(found != snapshot.gamepads.end());
+        CHECK(found->id.IsValid());
+        CHECK(found->canonicalMapping == canonical);
     }
 
     TEST_CASE("Optional SDL mapping upgrades a raw device through a fresh canonical generation", "[unit][input][sdl][gamepad]") {
