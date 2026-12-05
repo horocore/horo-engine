@@ -34,6 +34,38 @@ namespace {
         CHECK(runtime->Tracking() == nullptr);
     }
 
+    TEST_CASE("Simulator consumes ordered host simulation cutoffs without recording a rejected frame", "[xr][simulator][runtime]") {
+        auto runtime = Runtime();
+        REQUIRE(runtime->ArmCapture().HasValue());
+        const auto first = Cutoff(1);
+        REQUIRE(runtime->Step(first).Value().consumed);
+        REQUIRE(runtime->Tracking());
+        const auto revision = runtime->Tracking()->Revision();
+
+        auto stale = Cutoff(2);
+        stale.simulation = Value<XRSimulationTime>(0);
+        const auto rejected = runtime->Step(stale);
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == XRErrors::TimeDomainIncompatible.code.Value());
+        CHECK(runtime->Snapshot().cursor == 1);
+        CHECK(runtime->Snapshot().capture.steps == 1);
+        REQUIRE(runtime->Tracking());
+        CHECK(runtime->Tracking()->Revision() == revision);
+
+        // A second input frame at the same fixed tick is still a fresh opportunity.
+        auto paused = stale;
+        paused.simulation = first.simulation;
+        REQUIRE(runtime->Step(paused).Value().consumed);
+        REQUIRE(runtime->StopCapture().HasValue());
+        const auto captured = runtime->RecordedScenario();
+        REQUIRE(captured.HasValue());
+        CHECK(captured.Value().Steps().size() == 2);
+
+        REQUIRE(runtime->Reset().HasValue());
+        const XRSimulatorCutoff fresh{1, Value<XRSimulationTime>(0)};
+        REQUIRE(runtime->Step(fresh).Value().consumed);
+    }
+
     TEST_CASE("Simulator focus tracking loss and terminal events revoke prior publication", "[xr][simulator][runtime]") {
         auto runtime = Runtime();
         REQUIRE(runtime->Step(Cutoff(1)).HasValue());

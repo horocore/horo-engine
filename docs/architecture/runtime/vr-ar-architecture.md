@@ -1703,6 +1703,9 @@ external providers must coordinate their incarnation namespace with their host.
 Synthetic scenario artifacts persist relative controls and semantic binding
 compatibility, never those live incarnations. Replay rebinds through the same
 canonical fake session, tracking publication and actual Input binding coordinator.
+Each session consumes strictly increasing Input serials and nondecreasing host
+simulation time. Rejected cutoffs cannot advance playback or enter a recording.
+Paused frames may repeat the same simulation time under a new Input serial.
 Recorded simulator interaction has fixed simulator-development purpose,
 memory-until-explicit-export retention and synthetic-only export. Native
 pose/history capture remains unavailable through this workflow.

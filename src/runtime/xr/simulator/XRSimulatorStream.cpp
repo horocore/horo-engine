@@ -100,7 +100,7 @@ namespace Horo::XR {
         result.actionSampleTime = Value<XRRuntimeTime>(nextTime);
         result.viewCount = step.viewCount;
         for (std::size_t index = 0; index < step.viewCount; ++index) {
-            const auto sample = XRPoseSample::Create(Pose(step.views[index], session, nextTime, simulationTime, true, true), session,
+            const auto sample = XRPoseSample::Create(Pose(step.views[index], session, nextTime, {}, true, true), session,
                                                      Value<XRWorldOriginRevision>(1));
             if (sample.HasError())
                 return Result<XRFakeStep>::Failure(sample.ErrorValue());
@@ -217,7 +217,8 @@ namespace Horo::XR {
     }
 
     Result<XRSimulatorAdvance> XRSimulatorRuntime::Impl::Advance(const XRSimulatorCutoff hostCutoff) {
-        if (hostCutoff.serial == 0 || hostCutoff.serial <= cutoff || !hostCutoff.simulation.IsValid())
+        if (hostCutoff.serial == 0 || hostCutoff.serial <= cutoff || !hostCutoff.simulation.IsValid() ||
+            hostCutoff.simulation < simulationTime)
             return Result<XRSimulatorAdvance>::Failure(MakeError(XRErrors::TimeDomainIncompatible));
         if (auto bindings = CheckBindings(); bindings.HasError()) {
             host.RevokeTracking();
@@ -244,7 +245,6 @@ namespace Horo::XR {
         if (constexpr auto maximum = static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()) - 1;
             step.deltaNanoseconds > maximum - time)
             return Result<XRSimulatorAdvance>::Failure(MakeError(XRErrors::CapacityExceeded));
-        simulationTime = hostCutoff.simulation;
         const auto nextTime = time + step.deltaNanoseconds;
         const auto compiled = Compile(step, nextTime);
         if (compiled.HasError())
@@ -266,6 +266,7 @@ namespace Horo::XR {
                                                                            const XRFakeOutcome &actual, const std::uint64_t nextTime) {
         time = nextTime;
         cutoff = hostCutoff.serial;
+        simulationTime = hostCutoff.simulation;
         ++cursor;
         Record(step);
         if (!replay) {

@@ -153,6 +153,7 @@ namespace Horo::XR {
         cursor = 0;
         time = 0;
         cutoff = 0;
+        simulationTime = {};
         playback = XRSimulatorPlayback::Paused;
         return Result<void>::Success();
     }
