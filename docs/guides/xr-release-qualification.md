@@ -288,6 +288,26 @@ their owners. Passing the command verifies the matrix and referenced bytes.
 The release qualification owner reviews the captured observations, grants
 approval, and records known limitations before publishing a support claim.
 
+## SteamVR PCVR qualification routes
+
+Use a separate planning row for each headset, host and connection route. The
+rows below are `NotRun`. Keep `releaseClaim` false and leave the declaration
+and record empty until the exact test configuration is selected. Confirm the
+SteamVR system-default OpenXR runtime with the packaged Desktop preflight.
+During physical smoke, record the active profile on each hand, including any
+fallback, and measure runtime-advertised refresh rates and per-view extents.
+
+| Ticket | Planning category and route | Device-specific checks |
+| --- | --- | --- |
+| [XRA-007.15](https://github.com/horocore/horo-engine/issues/2274) | Reference PCVR, Valve Index tethered | Confirm the Valve Index controller profile and its application mappings. Check grip and aim, tracking recovery with the installed base stations, and the haptic pulse and stop on each controller. [Valve base stations](https://www.valvesoftware.com/en/index/base-stations) |
+| [XRA-007.16](https://github.com/horocore/horo-engine/issues/2275) | Compatibility PCVR, original HTC Vive tethered | Confirm the Vive controller profile, including trackpad, trigger, and grip bindings. Exercise tracking loss and recovery with the installed base stations. Record missing actions or layout limitations separately from runtime and renderer failures. [OpenXR Vive controller profile](https://registry.khronos.org/OpenXR/specs/1.0-khr/html/xrspec.html#_htc_vive_controller_profile) |
+| [XRA-007.17](https://github.com/horocore/horo-engine/issues/2276) | Compatibility PCVR, HTC Vive Pro 2 tethered | Record the VIVE Console display mode and active controller profile. Apply the declared frame limits to the observed render extents and record peak GPU memory, its units, and the measurement tool during that window. Qualify any separately advertised connection with its own declaration. [VIVE Pro 2 display settings](https://www.vive.com/eu/support/vive-pro2/category_howto/changing-display-settings.html) |
+
+The same SteamVR version can serve several headsets. Each claimed row still
+requires a matching package preflight, smoke record and same-run observations.
+Run the shared input, display, timing, comfort, haptics, lifecycle and recovery
+checks for each device. Keep observed optional-feature limitations with that row.
+
 ## Future and conditional headset routes
 
 Start with the [shared smoke protocol](xr-device-qualification.md) and

@@ -1351,6 +1351,37 @@ def test_every_claim_requires_its_own_runtime_evidence(release):
     assert "WirelessStreaming (xr-platform): Desktop preflight uses a different host" in result.stderr
 
 
+@pytest.mark.parametrize(("headset", "profile"), [
+    ("HTC Vive", "/interaction_profiles/htc/vive_controller"),
+    ("HTC Vive Pro 2", "/interaction_profiles/htc/vive_controller"),
+])
+def test_steamvr_headsets_need_separate_preflight_receipts(release, headset, profile):
+    matrix, evidence = release
+    row = matrix["tuples"][1]
+    update_claim_identity(row, evidence, runtime="SteamVR", headsetModel="Valve Index",
+                          interactionProfile="/interaction_profiles/valve/index_controller")
+    index_receipt = store(evidence, desktop_receipt(row))
+    update_claim_identity(row, evidence, headsetModel=headset, interactionProfile=profile)
+    row["desktopPreflightSha256"] = index_receipt
+    result = run_matrix(release)
+    assert result.returncode == 1
+    assert "Desktop preflight uses a different runtime or system" in result.stderr
+
+    row["desktopPreflightSha256"] = store(evidence, desktop_receipt(row))
+    result = run_matrix(release)
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("profile", ["/user/hand/left", "/interaction_profiles/htc//vive_controller",
+                                     "/interaction_profiles/htc/" + "a" * 256])
+def test_release_rejects_invalid_native_interaction_profiles(release, profile):
+    matrix, evidence = release
+    update_claim_identity(matrix["tuples"][1], evidence, interactionProfile=profile)
+    result = run_matrix(release)
+    assert result.returncode == 1
+    assert "Invalid OpenXR interaction profile path" in result.stderr
+
+
 def test_digest_matching_desktop_receipt_cannot_cover_a_standalone_claim(release):
     matrix, evidence = release
     desktop = matrix["tuples"][1]

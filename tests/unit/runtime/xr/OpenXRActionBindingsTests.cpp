@@ -185,6 +185,40 @@ namespace {
                                                    "Vibration"};
     constexpr NativeHapticVibration Pulse{0.5F, Duration::FromNanoseconds(40'000'000)};
 
+    TEST_CASE("OpenXR resolves SteamVR controller input and haptics through the active profile", "[xr][openxr][actions][haptics]") {
+        ActionFixture fixture;
+        SECTION("Valve Index controller") {
+            fixture.profilePaths[1].path = "/interaction_profiles/valve/index_controller";
+            fixture.controlPaths[1].path = "/user/hand/left/input/a/click";
+        }
+        SECTION("Vive controller") {
+            fixture.profilePaths[1].path = "/interaction_profiles/htc/vive_controller";
+            fixture.controlPaths[1].path = "/user/hand/left/input/trackpad/click";
+        }
+        auto vibration = LeftVibration;
+        vibration.profile = XRInteractionProfileId{2};
+        const std::array catalog{vibration};
+        REQUIRE(fixture.Create(catalog).HasValue());
+        const auto session = fixture.session.Request().candidate;
+        const auto profile = fixture.script.Find(fixture.profilePaths[1].path);
+        fixture.script.currentProfiles[0] = profile;
+        const auto profiles = fixture.owner.Profiles(session);
+        REQUIRE(profiles.HasValue());
+        REQUIRE(profiles.Value()[0].profile == vibration.profile);
+        const auto plan = ResolveXRActionBindings({1, fixture.actions, fixture.suggestions, {}, {1}, fixture.registered},
+                                                  fixture.controls, profiles.Value());
+        REQUIRE(plan.HasValue());
+        REQUIRE(plan.Value().bindings.size() == 1);
+        CHECK_FALSE(plan.Value().bindings[0].fallback);
+
+        auto &native = fixture.script.haptic;
+        CHECK(native.suggestedProfile == profile);
+        native.boundCount = 1;
+        REQUIRE(fixture.owner.ApplyHaptic(session, vibration.role, Pulse).HasValue());
+        CHECK(native.applies == 1);
+        REQUIRE(fixture.owner.Close().HasValue());
+    }
+
     TEST_CASE("OpenXR submits a bounded baseline pulse through the exact bound controller action", "[xr][openxr][haptics]") {
         ActionFixture fixture;
         const std::array catalog{LeftVibration};

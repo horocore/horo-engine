@@ -14,6 +14,12 @@ Repeat the procedure for each tethered, wireless-streaming or standalone mode
 the product declares. A runtime, driver, extension, test plan or binary change
 requires a new exact declaration and matching evidence.
 
+For an observed OpenXR controller profile, use its native path in
+`interactionProfile`, for example `/interaction_profiles/valve/index_controller`.
+Existing records can still use their declared profile label. If the hands
+report different profiles, include both in the redacted input observation for
+the declared run.
+
 XR Setup shows the rates and ordered view sizes measured by its session test.
 The session test can inform setup and troubleshooting. Record physical display
 measurements for the exact product run in the release display capture.

@@ -97,6 +97,7 @@ SHA256 = re.compile(r"[0-9a-f]{64}")
 SOURCE_REVISION = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._+/:@-]{0,127}")
 EXTENSION = re.compile(r"XR_[A-Za-z0-9_]{1,125}")
+NATIVE_INTERACTION_PROFILE = re.compile(r"/interaction_profiles/[a-z0-9][a-z0-9_.-]*/[a-z0-9][a-z0-9_.-]*")
 
 
 def require(condition: bool, message: str) -> None:
@@ -203,6 +204,9 @@ def validate_identity(value: object, *, complete: bool) -> dict:
             require(in_set(entry, CONNECTION_MODES), "Invalid connection mode")
         elif key.endswith("Sha256"):
             require(is_digest(entry), f"Invalid digest in {key}")
+        elif key == "interactionProfile" and isinstance(entry, str) and entry.startswith("/"):
+            require(len(entry) <= 255 and NATIVE_INTERACTION_PROFILE.fullmatch(entry) is not None,
+                    "Invalid OpenXR interaction profile path")
         else:
             require(is_token(entry), f"Invalid identity in {key}")
     extensions = identity["admittedExtensions"]
