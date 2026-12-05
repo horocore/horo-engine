@@ -992,7 +992,10 @@ provides committed action values, calibrated pose positions and the destination
 tick duration. Physical motion uses only fresh tracking samples in the same
 calibration, with authored speed and continuity bounds. Profile changes, tracking
 loss and origin changes reset the pose history and require a neutral tick before
-resuming. The last accepted tracking cutoff survives those resets. A later fixed
+resuming. Loss or replacement of the head or a paired hand clears the affected
+baseline even if the runtime repeats the sample time. The next fresh pose starts
+a new baseline without adding movement across the interruption. The last
+accepted tracking cutoff survives those resets. A later fixed
 tick may reuse that exact publication or adopt a higher tracking revision with
 nondecreasing sample time and origin revision. Teleport checks a destination
 through the installed gameplay query owner. The Character placement check still

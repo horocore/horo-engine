@@ -4,6 +4,7 @@
 #include "support/TypedIdentityTestSupport.h"
 
 #include <catch2/catch_approx.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <limits>
 #include <memory>
 #include <numbers>
@@ -399,6 +400,54 @@ namespace {
         CHECK(Motion(policy, resumed, *fresh).velocityMetersPerSecond == Math::Vec3{});
         resumed.tick = resumed.sequence = 4;
         CHECK(Motion(policy, resumed, *fresh).velocityMetersPerSecond == Math::Vec3{});
+    }
+
+    TEST_CASE("A same-time XR tracking interruption invalidates the physical motion baseline", "[xr][locomotion][comfort]") {
+        XRLocomotionProfile profile{XRRoomScaleMove{2.0F, 0.4F}, {}, MaxGap};
+        const bool armSwing = GENERATE(false, true);
+        if (armSwing)
+            profile.translation = XRArmSwingMove{2.0F, 2.0F};
+        auto policy = Policy(profile);
+        const auto first = Tracking(1, Step);
+        auto original = Sample(*first, 1);
+        original.head = Math::Vec3{};
+        original.leftHand = Math::Vec3{};
+        original.rightHand = Math::Vec3{};
+        original.headSource = XRDeviceId{TestSession(), {7, 1}};
+        original.handSources = std::array{XRDeviceId{TestSession(), {8, 1}}, XRDeviceId{TestSession(), {9, 1}}};
+        REQUIRE(Motion(policy, original, *first).velocityMetersPerSecond == Math::Vec3{});
+
+        const auto observe = [&](XRLocomotionSample sample, std::uint32_t revision, std::int64_t time) {
+            const auto tracking = Tracking(revision, time);
+            sample.tick = sample.sequence = revision;
+            sample.scope.tracking = DescribeXRInteractionCutoff(*tracking);
+            return Motion(policy, sample, *tracking).velocityMetersPerSecond;
+        };
+        auto interrupted = original;
+        SECTION("the pose becomes unavailable") {
+            interrupted.head.reset();
+            interrupted.headSource.reset();
+            interrupted.leftHand.reset();
+            interrupted.handSources.reset();
+        }
+        SECTION("the tracked source changes") {
+            ++interrupted.headSource->slot.generation;
+            ++(*interrupted.handSources)[0].slot.generation;
+        }
+        CHECK(observe(interrupted, 2, Step) == Math::Vec3{});
+
+        auto recovered = original;
+        recovered.head = Math::Vec3{0, 0, -0.025F};
+        recovered.leftHand = Math::Vec3{0, 0, 0.025F};
+        recovered.rightHand = Math::Vec3{0, 0, -0.025F};
+        CHECK(observe(recovered, 3, Step * 2) == Math::Vec3{});
+
+        recovered.head = Math::Vec3{0, 0, -0.05F};
+        recovered.leftHand = Math::Vec3{0, 0, 0.05F};
+        recovered.rightHand = Math::Vec3{0, 0, -0.05F};
+        const auto velocity = observe(recovered, 4, Step * 3);
+        REQUIRE(velocity);
+        CHECK(velocity->z < 0.0F);
     }
 
     TEST_CASE("XR room-scale motion honors gameplay rotation and renews the baseline on head replacement", "[xr][locomotion]") {

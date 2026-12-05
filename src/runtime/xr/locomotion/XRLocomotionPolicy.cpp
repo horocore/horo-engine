@@ -343,14 +343,22 @@ namespace Horo::XR {
         }
     }
 
-    /** @brief Publishes only a successful active observation; repeated poses never become a new baseline. */
+    /** @brief Updates pose baselines only at a fresh time and withdraws them immediately on source loss or replacement. */
     void XRLocomotionPolicy::Commit(const XRLocomotionSample &sample, History &next) {
-        if (next.neutralRequired || sample.scope.tracking.sampledAt != lastCutoff_.sampledAt) {
+        const bool refreshPose = next.neutralRequired || sample.scope.tracking.sampledAt != lastCutoff_.sampledAt;
+        if (refreshPose) {
             next.head = sample.head;
+            next.headSource = sample.headSource;
+        } else if (!sample.head || next.headSource != sample.headSource) {
+            next.head.reset();
+        }
+        if (refreshPose) {
             next.leftHand = sample.leftHand;
             next.rightHand = sample.rightHand;
             next.handSources = sample.handSources;
-            next.headSource = sample.headSource;
+        } else if (!sample.leftHand || !sample.rightHand || next.handSources != sample.handSources) {
+            next.leftHand.reset();
+            next.rightHand.reset();
         }
         next.neutralRequired = false;
         history_ = std::move(next);
