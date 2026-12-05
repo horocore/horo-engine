@@ -286,6 +286,44 @@ namespace Horo::XR {
             }
         }
 
+        TEST_CASE("XR release callbacks observe a withdrawn generation before replacement or host retirement",
+                  "[unit][xr][lifecycle][host]") {
+            using RuntimeInternal::XRSessionHostControl;
+            RecordingResources resources;
+            XRSessionLifecycle lifecycle{resources};
+            XRFrameLifecycle frames{lifecycle};
+            const auto capabilities = Capabilities();
+            const auto outgoing = Activate(lifecycle, capabilities);
+            std::size_t releases{};
+            resources.onRelease = [&](XRSessionPreparation) {
+                ++releases;
+                const auto snapshot = lifecycle.Snapshot();
+                CHECK(snapshot.state == XRSessionState::Inactive);
+                CHECK_FALSE(snapshot.session.IsValid());
+                CHECK_FALSE(snapshot.capabilityRevision.IsValid());
+                CHECK_FALSE(lifecycle.AcceptedPlan());
+                CHECK_FALSE(snapshot.admitsFrames);
+                CHECK_FALSE(snapshot.admitsActions);
+            };
+
+            SECTION("prepared replacement withdraws the outgoing publication before releasing it") {
+                const auto replacement = Activate(lifecycle, Capabilities(2));
+                CHECK(lifecycle.Snapshot().session == replacement);
+            }
+            SECTION("host retirement withdraws the publication after native cleanup is confirmed") {
+                resources.retiring = outgoing;
+                const auto pending = XRSessionHostControl::Retire(lifecycle, frames, resources, outgoing);
+                RequireFailureIdentity(pending, XRErrors::OperationUnavailable);
+                CHECK(lifecycle.Snapshot().session == outgoing);
+                CHECK(releases == 0);
+                resources.drained = true;
+                REQUIRE(XRSessionHostControl::Retire(lifecycle, frames, resources, outgoing).HasValue());
+                CHECK_FALSE(lifecycle.Snapshot().session.IsValid());
+            }
+            CHECK(releases == static_cast<std::size_t>(XRSessionPreparation::Count));
+            resources.onRelease = {};
+        }
+
         TEST_CASE("XR host retirement checks physical completion only once across callback reentry", "[unit][xr][lifecycle][host]") {
             using RuntimeInternal::XRSessionHostControl;
             RecordingResources resources;

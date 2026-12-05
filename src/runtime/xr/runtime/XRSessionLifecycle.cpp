@@ -183,8 +183,11 @@ namespace Horo::XR {
                 return Result<XRSessionId>::Failure(MakeError(XRSessionErrors::ActivationCancelled));
         }
 
-        // Transfer the old owner before invoking release callbacks, which may request shutdown.
-        Retire(std::exchange(ownedSession_, {}));
+        // Withdraw the outgoing publication before invoking release callbacks, which may request shutdown.
+        const auto outgoing = std::exchange(ownedSession_, {});
+        snapshot_ = {};
+        acceptedPlan_.reset();
+        Retire(outgoing);
         if (destroyed_)
             return Result<XRSessionId>::Failure(MakeError(XRSessionErrors::ActivationCancelled));
         ownedSession_ = candidate;

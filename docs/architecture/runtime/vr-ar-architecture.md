@@ -1487,6 +1487,9 @@ leaves the list empty. Session loss during enumeration rejects preparation.
 - Activation checks its caller's cancellation token between resource stages.
   A cancelled attempt retires the completed stages in reverse order and keeps
   the previous session publication until another activation commits.
+- A committed replacement or confirmed host retirement withdraws the outgoing
+  session and capability plan before releasing its resources. Release callbacks
+  see an empty publication until a replacement is published or shutdown completes.
 - Diagnostics observe revisions and snapshots at their own cadence; they never
   stall frame production.
 - Extension providers, action/profile state, spaces, images, and captures are

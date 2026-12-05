@@ -30,10 +30,10 @@ namespace Horo::XR::RuntimeInternal {
             return Result<void>::Failure(MakeError(XRErrors::OperationUnavailable));
 
         // Physical cleanup has already succeeded. These callbacks only retire exact-owner bookkeeping.
-        sessions.Retire(std::exchange(sessions.ownedSession_, {}));
-        if (!sessions.destroyed_)
-            sessions.snapshot_ = {};
+        const auto outgoing = std::exchange(sessions.ownedSession_, {});
+        sessions.snapshot_ = {};
         sessions.acceptedPlan_.reset();
+        sessions.Retire(outgoing);
         frames.ResetAfterQuiescence();
         return Result<void>::Success();
     }
