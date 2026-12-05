@@ -319,6 +319,11 @@ namespace Horo::Agent {
                     return *stopped;
                 if (admission != Completed)
                     return admission;
+                // Every result message repeats its intent ID. Reserve all of those bytes before running a sibling.
+                if (!std::ranges::all_of(message.toolIntents, [&](const ModelToolIntent &intent) {
+                    return Charge(progress.remaining.bytes, intent.callId);
+                }))
+                    return BudgetExceeded;
                 std::vector<ModelMessage> results;
                 results.reserve(message.toolIntents.size());
                 for (const auto &intent : message.toolIntents) {
@@ -330,7 +335,7 @@ namespace Horo::Agent {
                         return *stopped;
                     if (state != Completed)
                         return state;
-                    if (!Charge(progress.remaining.bytes, intent.callId) || !Charge(progress.remaining.bytes, result))
+                    if (!Charge(progress.remaining.bytes, result))
                         return BudgetExceeded;
                     results.push_back({.role = ModelRole::Tool, .text = std::move(result), .toolCallId = intent.callId});
                 }
@@ -526,7 +531,8 @@ namespace Horo::Agent {
                 }
                 if (!tools)
                     return {ToolDenied, {}};
-                if (round + 1 == limits.maximumRounds || tokens == 0 || !FitsToolRound(request, message, contextCount))
+                if (round + 1 == limits.maximumRounds || tokens == 0 || progress.remaining.events == 0 ||
+                    !FitsToolRound(request, message, contextCount))
                     return {BudgetExceeded, {}};
                 if (const auto status = AppendToolRound(*tools, request, std::move(message), progress); status != Completed)
                     return FailedRound(status);

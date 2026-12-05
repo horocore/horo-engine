@@ -584,6 +584,58 @@ namespace Horo::Agent {
         }
     }
 
+    TEST_CASE("Editor Agent reserves result correlation and completion before dispatching siblings", "[agent][turn]") {
+        using enum AgentTurnStatus;
+        const auto request = Request(true);
+        const auto first = Intent("first");
+        const auto second = Intent("second");
+        const auto &tool = request.tools.front();
+        const auto retainedIntentBytes = [](const ModelToolIntent &intent) {
+            return 2 * intent.callId.size() + intent.name.size() + intent.argumentsJson.size();
+        };
+        AgentTurnLimits limits{.maximumEvents = 4,
+                               .maximumHistoryBytes = request.messages.front().text.size() + tool.name.size() + tool.description.size() +
+                                                      tool.parametersJson.size() + retainedIntentBytes(first.tool) +
+                                                      retainedIntentBytes(second.tool)};
+        auto expected = Completed;
+        SECTION("exact reservation admits both tools and one terminal event") {}
+        SECTION("one missing byte for a result identifier prevents all dispatch") {
+            --limits.maximumHistoryBytes;
+            expected = BudgetExceeded;
+        }
+        SECTION("no room for the follow-up terminal event prevents all dispatch") {
+            --limits.maximumEvents;
+            expected = BudgetExceeded;
+        }
+
+        Model model;
+        model.action = [&](const std::size_t round, const ModelEventSink &sink, std::stop_token) {
+            if (round == 1)
+                return Emit(sink, {first, second, {.kind = ModelEventKind::Completed}});
+            return Emit(sink, {{.kind = ModelEventKind::Completed}});
+        };
+        DispatchProbe bridge;
+        AgentTurnRuntime runtime;
+        std::vector<AgentToolActivity> activity;
+        const auto result = runtime.Run(model, &bridge, 58, request, limits, {}, nullptr, {}, [&](const AgentToolActivity event) {
+            activity.push_back(event);
+        });
+
+        REQUIRE(result.status == expected);
+        if (expected == Completed) {
+            CHECK(bridge.calls == 2);
+            CHECK(activity.size() == 4);
+            REQUIRE(model.requests.size() == 2);
+            CHECK(model.requests.back().messages[2].toolCallId == first.tool.callId);
+            CHECK(model.requests.back().messages[3].toolCallId == second.tool.callId);
+        } else {
+            CHECK(bridge.calls == 0);
+            CHECK(activity.empty());
+            CHECK(result.messages.empty());
+            CHECK(model.requests.size() == 1);
+        }
+    }
+
     TEST_CASE("Editor Agent withdraws completed tool evidence when the context expires during dispatch", "[agent][turn]") {
         struct Bridge final : IAgentTurnTools {
             bool &current;
