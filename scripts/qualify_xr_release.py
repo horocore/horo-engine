@@ -64,10 +64,13 @@ class Evidence:
         deployment = receipt["deploymentSha256"]
         with self.path(deployment).open("rb") as source:
             package = check_android_host_deployment(source.read(DEPLOY_REPORT_BYTES + 1), receipt)
+        launch_artifacts = {digest, deployment} | package
         observations = set(receipt["checks"].values())
+        require(observations.isdisjoint(launch_artifacts),
+                "Android host scenario observations cannot reuse the host receipt, deployment or diagnostic package")
         for observation in sorted(observations):
             self.verify(observation)
-        return {digest, deployment} | package | observations
+        return launch_artifacts | observations
 
     def smoke_record(self, digest: str) -> dict:
         with self.path(digest).open("rb") as source:
@@ -125,7 +128,8 @@ def validate_row(value: object) -> dict:
     return row
 
 
-def verify_review(value: object, evidence: Evidence, revision: str, reserved_artifacts: frozenset[str]) -> None:
+def verify_review(value: object, evidence: Evidence, revision: str, reserved_artifacts: frozenset[str],
+                  physical_artifacts: set[str]) -> None:
     review = fields(value, {"owner", "status", "sourceRevision", "evidenceLevel", "artifactSha256"}, "subsystem review")
     require(is_token(review["owner"]), "Subsystem review needs an owner")
     require(in_set(review["status"], STATUSES), "Invalid subsystem review status")
@@ -135,6 +139,8 @@ def verify_review(value: object, evidence: Evidence, revision: str, reserved_art
     require(is_digest(review["artifactSha256"]), "Invalid subsystem review artifact digest")
     require(review["artifactSha256"] not in reserved_artifacts,
             "Subsystem review cannot use a product artifact or XR preflight evidence as its report")
+    require(review["artifactSha256"] not in physical_artifacts,
+            "Subsystem review cannot use physical qualification evidence as its report")
     evidence.verify(review["artifactSha256"])
 
 
@@ -267,14 +273,6 @@ def assess(value: object, evidence: Evidence) -> tuple[list[str], list[str]]:
         failures.append("Missing declared standalone reference tuple")
     if not reference_modes.intersection({"Tethered", "WirelessStreaming"}):
         failures.append("Missing declared PCVR reference tuple")
-    reserved_review_artifacts = product_artifacts | preflight_artifacts | desktop_receipts
-    for name, review in sorted(reviews.items()):
-        try:
-            verify_review(review, evidence, revision, reserved_review_artifacts)
-        except (OSError, ValueError) as error:
-            owner = review.get("owner") if isinstance(review, dict) else None
-            label = f"{name} ({owner})" if is_token(owner) else name
-            failures.append(f"{label}: {error}")
     claimed_observations: set[str] = set()
     verified_claims: dict[str, VerifiedClaim] = {}
     for row in rows:
@@ -297,6 +295,15 @@ def assess(value: object, evidence: Evidence) -> tuple[list[str], list[str]]:
         if not host_artifacts.isdisjoint(claim.observations):
             failures.append(f"{label}: Physical observation refers to Android host qualification evidence")
             del messages[label]
+    reserved_review_artifacts = product_artifacts | preflight_artifacts | desktop_receipts
+    physical_artifacts = claimed_observations | host_artifacts | {row["recordSha256"] for row in rows if row["recordSha256"] is not None}
+    for name, review in sorted(reviews.items()):
+        try:
+            verify_review(review, evidence, revision, reserved_review_artifacts, physical_artifacts)
+        except (OSError, ValueError) as error:
+            owner = review.get("owner") if isinstance(review, dict) else None
+            label = f"{name} ({owner})" if is_token(owner) else name
+            failures.append(f"{label}: {error}")
     return list(messages.values()), failures
 
 

@@ -168,7 +168,9 @@ package. A PCVR row may use its own verified Desktop preflight as its package
 receipt when the two roles share the same file.
 An installed Desktop component digest identifies that component only. It cannot
 identify a product build, package receipt or preflight receipt. Subsystem reviewers
-store their own report and may reference these artifacts from it.
+store their own report and may reference these artifacts from it. Declared smoke
+records, verified observations, check receipts, and Android host qualification
+artifacts cannot serve as subsystem review reports.
 Display, render-timing, and reported mixed-reality captures also belong to the
 original run and cannot be referenced as another tuple's physical observation.
 Adding metadata to these captures preserves their specialized evidence role.
@@ -281,7 +283,8 @@ The XR smoke record must identify its observed build, ABI and API in
 `provenance.androidDeviceBuildSha256`, `provenance.androidAbi` and
 `provenance.androidApi`. The release checker matches those fields and the
 headset, OS version, renderer and source revision to the host result. The checks
-must reference the redacted host scenario artifacts in the evidence directory.
+must reference redacted host scenario artifacts in the evidence directory,
+separate from the completed deployment report and diagnostic package.
 The host result must also reference the successful Vulkan Android deployment
 through `deploymentSha256`. The checker verifies the report bytes and requires
 the same source revision, build, ABI and API, a confirmed physical ADB connection,

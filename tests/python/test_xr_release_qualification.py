@@ -1098,6 +1098,7 @@ def test_standalone_android_host_requires_a_deployment_receipt(release):
     (("artifact", "sourceRevision"), "b" * 40, "is from another source revision"),
     (("qualification", "connection"), {"requested": "emulator", "observed": "emulator"}, "confirmed physical ADB connection"),
     (("observed", "lifecycle", "hasPresentation"), 0, "did not observe active native presentation"),
+    (("observed", "lifecycle", "presentAccepted"), 3, "Invalid Android host deployment lifecycle observation"),
     (("observed", "renderer", "presentAccepted"), 0, "requires a crash-free accepted frame"),
     (("observed", "crashObserved"), True, "requires a crash-free accepted frame"),
     (("observed", "observationWindow"), {"durationSeconds": 2, "complete": True, "truncated": True, "transitions": []},
@@ -1142,6 +1143,23 @@ def test_standalone_android_host_rejects_invalid_deployment(release, path, value
     assert result.returncode == 1
     assert reason in result.stderr
     assert "private-host-data" not in result.stderr + result.stdout
+
+
+@pytest.mark.parametrize("role", ["deployment", "diagnostic-apk", "package-provenance"])
+def test_android_host_scenario_requires_a_separate_observation(release, role):
+    matrix, evidence = release
+    row = matrix["tuples"][0]
+    host = json.loads((evidence / row["androidHostQualificationSha256"]).read_bytes())
+    report = json.loads((evidence / host["deploymentSha256"]).read_bytes())
+    host["checks"]["deploymentInterruption"] = {
+        "deployment": host["deploymentSha256"],
+        "diagnostic-apk": report["artifact"]["apkSha256"],
+        "package-provenance": report["artifact"]["provenanceSha256"],
+    }[role]
+    row["androidHostQualificationSha256"] = store(evidence, json.dumps(host).encode())
+    result = run_matrix(release)
+    assert result.returncode == 1
+    assert "Android host scenario observations cannot reuse the host receipt, deployment or diagnostic package" in result.stderr
 
 
 def test_standalone_android_host_deployment_requires_exact_receipt_bytes(release):
@@ -1661,6 +1679,33 @@ def test_subsystem_review_requires_its_own_report(release, role):
     result = run_matrix(release)
     assert result.returncode == 1
     assert "backend (xr-backend): Subsystem review cannot use a product artifact or XR preflight evidence" in result.stderr
+
+
+@pytest.mark.parametrize("role", ["smoke", "planning-smoke", "display", "check-receipt", "observation",
+                                  "android-host-deployment", "android-host-observation"])
+def test_physical_qualification_artifact_cannot_double_as_subsystem_review(release, role):
+    matrix, evidence = release
+    android, desktop = matrix["tuples"]
+    record = json.loads((evidence / desktop["recordSha256"]).read_bytes())
+    check_receipt = record["checks"]["input"]["evidenceSha256"]
+    observation = json.loads((evidence / check_receipt).read_bytes())["artifactSha256"]
+    host = json.loads((evidence / android["androidHostQualificationSha256"]).read_bytes())
+    planning_digest = store(evidence, b"unclaimed device smoke record")
+    planning = make_planning_row(evidence)
+    planning["recordSha256"] = planning_digest
+    matrix["tuples"].append(planning)
+    matrix["reviews"]["input"]["artifactSha256"] = {
+        "smoke": desktop["recordSha256"],
+        "planning-smoke": planning_digest,
+        "display": record["display"]["evidenceSha256"],
+        "check-receipt": check_receipt,
+        "observation": observation,
+        "android-host-deployment": host["deploymentSha256"],
+        "android-host-observation": host["checks"]["pressureRecovery"],
+    }[role]
+    result = run_matrix(release)
+    assert result.returncode == 1
+    assert "input (xr-input): Subsystem review cannot use physical qualification evidence as its report" in result.stderr
 
 
 @pytest.mark.parametrize(("component", "reason"), [

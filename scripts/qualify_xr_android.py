@@ -95,6 +95,7 @@ def check_host_lifecycle(value: object) -> dict:
                        "Android host deployment lifecycle")
     require(all(is_uint64(item) for item in lifecycle.values())
             and all(lifecycle[name] <= 1 for name in STATE_FLAGS)
+            and lifecycle["presentAccepted"] <= lifecycle["attempts"]
             and all(lifecycle[name] < 10**8 for name in ("width", "height")),
             "Invalid Android host deployment lifecycle observation")
     return lifecycle
