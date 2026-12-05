@@ -1141,7 +1141,9 @@ digest for recovery. It carries no source bytes or mutation authority.
 The chat shows one change range at a time for each selected edit or rename.
 Original and proposed text can be read in bounded pages that preserve UTF-8
 characters. Per-hunk edit decisions use the original byte range and the canonical
-hunk index. A rename remains one file-level decision.
+hunk index. The panel binds queued keyboard input to that hunk within its file
+card, so navigating to another hunk requires a fresh decision. A rename remains
+one file-level decision.
 Deleting a source with unsaved edits is a planning conflict, even when the
 proposal captures the current revision. The review also identifies a case-only
 rename as a portable path conflict. Both checks reject acceptance independently

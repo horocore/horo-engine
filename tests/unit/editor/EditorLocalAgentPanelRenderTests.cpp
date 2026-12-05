@@ -1394,6 +1394,48 @@ namespace {
         CHECK(owner.Documents().Snapshot(source.Identity().instance).Value().SharesStateWith(source));
     }
 
+    TEST_CASE("A queued hunk decision cannot select the newly displayed change", "[editor][agent][source]") {
+        TestSupport::SourceProject project;
+        project.Put("one two", "review.cpp");
+        SourceFileOpenService owner{project.directory};
+        const auto source = *owner.Open({.path = "review.cpp"}).Value().sourceSnapshot;
+        const std::array sources{source};
+        const auto prepared = PrepareEditorLocalPatchReview(
+            R"({"version":1,"files":[{"kind":"edit","path":"review.cpp","hunks":[
+                {"offset":0,"before":"one","after":"three"},{"offset":4,"before":"two","after":"four"}
+            ]}]})",
+            {{source}, "test", 1}, "layout-test", 1);
+        REQUIRE(prepared.HasValue());
+        const auto &review = prepared.Value();
+        NativeDurableFileSystem files;
+        REQUIRE(SaveEditorPatchCheckpoint(files, project.directory, {review.proposal, review.decisions, review.offeredPaths}, {})
+                    .HasValue());
+        LocalAgentFixture fixture{"en-US", [&](PanelContext &panel) {
+            panel.projectFileRoot = &project.directory;
+            panel.openSourceSnapshots = [&] { return std::span<const SourceDocumentSnapshot>{sources}; };
+            panel.requestSourceReview = [](const auto &, const auto &, auto, auto &) { return false; };
+        }};
+        fixture.Draw(420);
+        fixture.Activate("###source_patch_checkpoint_load");
+        REQUIRE(Await([&] { return fixture.DrawnText().find("Saved source review restored.") != std::string::npos; }));
+        fixture.Activate("###source_patch_hunks");
+        REQUIRE(fixture.DrawnText().find("Change 1/2") != std::string::npos);
+        auto *chat = fixture.ChatWindow();
+        REQUIRE(chat);
+        const auto previous = ImHashStr("###source_patch_accept_hunk", 0, chat->GetID(0));
+        fixture.Activate("###source_patch_next_hunk");
+        REQUIRE(fixture.DrawnText().find("Change 2/2") != std::string::npos);
+        ImGui::FocusWindow(chat);
+        ImGui::ActivateItemByID(previous);
+        fixture.Draw(420);
+        CHECK(fixture.DrawnText().find("Mixed decisions") == std::string::npos);
+        ImGui::ActivateItemByID(ImHashStr("###source_patch_accept_hunk", 0, chat->GetID(1)));
+        fixture.Draw(420);
+        CHECK(fixture.DrawnText().find("Mixed decisions") != std::string::npos);
+        CHECK(fixture.command.command == EditorWorkspaceViewCommand::None);
+        CHECK(source.IsCurrent());
+    }
+
     TEST_CASE("Chat keeps all proposal files reachable without drawing every card on one page", "[editor][agent][source]") {
         using namespace Proposals;
         TestSupport::SourceProject project;
@@ -1713,7 +1755,10 @@ namespace {
         CHECK(fixture.DrawnText().find("Change 1/2") != std::string::npos);
         select(fixture.ChatWindow()->GetID(0), "###source_patch_next_hunk");
         CHECK(fixture.DrawnText().find("Change 2/2") != std::string::npos);
-        select(fixture.ChatWindow()->GetID(0), "###source_patch_accept_hunk");
+        const auto hunkSeed = [&](const int index) {
+            return ImHashData(&index, sizeof index, fixture.ChatWindow()->GetID(0));
+        };
+        select(hunkSeed(1), "###source_patch_accept_hunk");
         CHECK(fixture.DrawnText().find("Mixed decisions") != std::string::npos);
         fixture.Activate("###source_patch_undo");
         CHECK(fixture.DrawnText().find("Mixed decisions") == std::string::npos);
@@ -1745,7 +1790,7 @@ namespace {
         CHECK(one.IsCurrent());
         CHECK(two.IsCurrent());
         select(fixture.ChatWindow()->GetID(0), "###source_patch_hunks");
-        select(fixture.ChatWindow()->GetID(0), "###source_patch_reject_hunk");
+        select(hunkSeed(0), "###source_patch_reject_hunk");
         select(fixture.ChatWindow()->GetID(1), "###source_patch_accept_file");
         Theme::ApplyUiScale(150, 1.0F);
         INFO("Apply at increased scale");

@@ -1938,7 +1938,10 @@ namespace Horo::Editor {
                 if (edit) {
                     const auto state = review.decisions.State({file, index}).Value();
                     Ui::WrappedText(ImGui::GetContentRegionAvail().x, LocalizedText(locale, PatchDecisionLabel(state)), Theme::Muted(), fonts);
+                    // A queued keyboard action must stay bound to the hunk that presented it.
+                    ImGui::PushID(static_cast<int>(index));
                     DrawUnitDecisions(review, {file, index}, state, conflict, locale);
+                    ImGui::PopID();
                 }
             }
 
