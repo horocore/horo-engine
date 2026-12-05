@@ -475,6 +475,7 @@ namespace Horo::Editor {
                 Explicit,
                 RepublishedEdit,
                 RepublishedDuringInspection,
+                RepublishedDuringStaging,
                 Revoked,
                 Implicit
             };
@@ -496,6 +497,9 @@ namespace Horo::Editor {
             }
             SECTION("target inspection can retire the transfer before staging") {
                 transfer = Transfer::RepublishedDuringInspection;
+            }
+            SECTION("viewport staging can retire the transfer without changing the Edit generation") {
+                transfer = Transfer::RepublishedDuringStaging;
             }
             SECTION("revocation cannot be followed by a Simulate handoff") {
                 transfer = Transfer::Revoked;
@@ -539,6 +543,8 @@ namespace Horo::Editor {
                     return Result<std::uint64_t>::Failure(MakeError(Mcp::McpErrors::OwnerUnavailable));
                 if (auto callback = std::exchange(beforeStaging, {}))
                     callback();
+                if (!authorized())
+                    return Result<std::uint64_t>::Failure(MakeError(Mcp::McpErrors::AuthorizationDenied));
                 viewportAuthority = std::move(authorized);
                 ++staged;
                 return Result<std::uint64_t>::Success(1);
@@ -700,6 +706,19 @@ namespace Horo::Editor {
                     CHECK(owner.StageSceneCandidate(*current, *editCatalog, *candidate).HasError());
                     CHECK(current->IsCurrent());
                     CHECK(staged == 0);
+                    return;
+                }
+                if (transfer == Transfer::RepublishedDuringStaging) {
+                    beforeStaging = [&] {
+                        const auto observed = owner.Publish(edit, {});
+                        REQUIRE(observed);
+                        CHECK(observed->SharesGeneration(*current));
+                    };
+                    CHECK(owner.StageSceneCandidate(*current, *editCatalog, *candidate).HasError());
+                    CHECK(current->IsCurrent());
+                    CHECK(staged == 0);
+                    CHECK_FALSE(viewportAuthority);
+                    CHECK(owner.StageSceneCandidate(*current, *editCatalog, *candidate).HasError());
                     return;
                 }
                 if (transfer != Transfer::Explicit) {

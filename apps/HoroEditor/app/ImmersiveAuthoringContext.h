@@ -321,6 +321,7 @@ namespace Horo::Editor {
 
         /** @brief Stages one retained Simulate candidate on the first matching Edit generation.
          * A successful stage consumes the handoff while the preview retains its own approval scope.
+         * Ordinary Edit publication during staging withdraws the pending preview.
          * @param current Exact Edit scope. @param catalog Fresh tool catalog for that scope.
          * @param candidate Original candidate, still within its project, trust and deadline fences.
          * @return Viewport review ID or rejection. Document mutation requires separate approval.
@@ -329,6 +330,9 @@ namespace Horo::Editor {
                                                                 const ImmersiveSceneCandidate &candidate);
 
     private:
+        /** @brief Clears the pending handoff and revokes any preview still being staged. */
+        void RetireEditTransfer() noexcept;
+
         /** @brief Publishes a validated owner observation, retiring any superseded generation. */
         [[nodiscard]] std::optional<ImmersivePlanningContext> PublishValidated(const ImmersiveContextIdentity &identity,
                                                                                std::span<const SceneSource::SceneObjectId> selection,
@@ -340,6 +344,6 @@ namespace Horo::Editor {
         std::optional<ImmersivePlanningContext> current_;
         std::uint64_t editTransferSource_{}; /**< Simulate generation admitted by the current explicit transition. */
         std::uint64_t generation_{};
-        bool stagingEditTransfer_{}; /**< Prevents nested staging on the workspace owner lane. */
+        std::optional<CancellationSource> stagingEditTransfer_; /**< Owner-lane staging guard and revocation source. */
     };
 }  // namespace Horo::Editor

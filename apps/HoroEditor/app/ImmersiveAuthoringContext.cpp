@@ -18,13 +18,28 @@ namespace Horo::Editor {
     namespace {
         /** @brief Keeps one Edit handoff in progress while workspace callbacks can reenter. */
         struct EditStagingScope final {
-            explicit EditStagingScope(bool &active) noexcept : active_(active) {
-                active_ = true;
+            explicit EditStagingScope(std::optional<CancellationSource> &active) : active_(active) {
+                active_.emplace();
             }
+
             ~EditStagingScope() {
-                active_ = false;
+                if (!published_)
+                    active_->RequestCancellation();
+                active_.reset();
             }
-            bool &active_;
+
+            [[nodiscard]] CancellationToken Token() const noexcept {
+                return active_->Token();
+            }
+
+            /** @brief Leaves the successfully installed preview's approval live after the staging guard retires. */
+            void Commit() noexcept {
+                published_ = true;
+            }
+
+        private:
+            std::optional<CancellationSource> &active_;
+            bool published_{};
         };
 
         /** @brief Proposed writes require a scope, and every scoped step must name the current planning document. */
@@ -268,7 +283,7 @@ namespace Horo::Editor {
     std::optional<ImmersivePlanningContext> ImmersiveAuthoringContext::Publish(const ImmersiveContextIdentity &identity,
                                                                                const std::span<const SceneSource::SceneObjectId> selection,
                                                                                const CancellationToken &sourceLifetime) noexcept {
-        editTransferSource_ = 0;
+        RetireEditTransfer();
         if (sourceLifetime.IsCancellationRequested() || !ValidIdentity(identity) || !ValidSelection(selection)) {
             Revoke();
             return std::nullopt;
@@ -300,7 +315,14 @@ namespace Horo::Editor {
     void ImmersiveAuthoringContext::Revoke() noexcept {
         epoch_->current.store(0, std::memory_order_release);
         current_.reset();
+        RetireEditTransfer();
+    }
+
+    /** @copydoc ImmersiveAuthoringContext::RetireEditTransfer */
+    void ImmersiveAuthoringContext::RetireEditTransfer() noexcept {
         editTransferSource_ = 0;
+        if (stagingEditTransfer_)
+            stagingEditTransfer_->RequestCancellation();
     }
 
     /** @copydoc ImmersiveAuthoringContext::TransitionToEdit */
@@ -431,7 +453,7 @@ namespace Horo::Editor {
         using Output = Result<std::uint64_t>;
         if (stagingEditTransfer_)
             return Output::Failure(MakeError(Mcp::McpErrors::OperationUnavailable));
-        const EditStagingScope staging{stagingEditTransfer_};
+        EditStagingScope staging{stagingEditTransfer_};
         if (Admit(current, ImmersiveRequestKind::Plan) != ImmersiveAdmission::Admitted ||
             candidate.source_.epoch_ != epoch_ || candidate.source_.Generation() != editTransferSource_ ||
             !catalog.context_.SharesGeneration(current) || !catalog.catalog_ || !candidate.sourceAuthority_ ||
@@ -448,14 +470,20 @@ namespace Horo::Editor {
             return Output::Failure(MakeError(Mcp::McpErrors::ToolUnavailable));
         if (candidate.source_.Generation() != editTransferSource_)
             return Output::Failure(MakeError(Mcp::McpErrors::AuthorizationDenied));
-        auto authorized = [current, approvedTools = catalog.catalog_, sourceAuthority = candidate.sourceAuthority_] {
-            return current.IsCurrent() && approvedTools->IsCurrent() && sourceAuthority();
+        const auto transfer = staging.Token();
+        auto authorized = [transfer, current, approvedTools = catalog.catalog_, sourceAuthority = candidate.sourceAuthority_] {
+            return !transfer.IsCancellationRequested() && current.IsCurrent() && approvedTools->IsCurrent() && sourceAuthority() &&
+                   !transfer.IsCancellationRequested();
         };
         auto staged = StageEditorScenePlan(*scene, candidate.intent_.name,
                                           nlohmann::json::parse(candidate.intent_.argumentsJson, nullptr, false),
                                           std::move(authorized));
-        if (staged.HasValue() && editTransferSource_ == candidate.source_.Generation())
-            editTransferSource_ = 0;
+        if (staged.HasError())
+            return staged;
+        if (transfer.IsCancellationRequested())
+            return Output::Failure(MakeError(Mcp::McpErrors::AuthorizationDenied));
+        editTransferSource_ = 0;
+        staging.Commit();
         return staged;
     }
 }  // namespace Horo::Editor

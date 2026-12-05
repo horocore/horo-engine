@@ -458,8 +458,8 @@ session and workspace owner. Edit requires a fresh catalog and revalidates the
 target objects before staging the normal viewport review. Only the editor owner's
 explicit transition from the live Simulate scope can admit that candidate.
 Ordinary Edit publication discards unstaged handoff eligibility even if the
-observation keeps the same Edit generation. Target inspection must leave that
-handoff current before a preview can be staged. The owner rejects reentrant
+observation keeps the same Edit generation. The handoff must remain current
+through target inspection and viewport publication. The owner rejects reentrant
 staging. A successful stage consumes the handoff and keeps its own revocable
 approval scope. Opening another preview requires a fresh handoff. Planning
 and approval both observe the Scene binding's cancellation token, including while another owner
