@@ -523,6 +523,9 @@ impact, and distinguishes direct camera changes confirmed by the workspace on
 the same revision. The impact summary is withdrawn with the proposal's scope.
 Open viewport review stages the current result using the same project and
 session authority. The viewport review owns effective impact, Apply and undo.
+The Agent panel tracks the exact staged ID on its workspace owner. Discarding
+the viewport review releases the Agent composer even when the Scene revision
+stays unchanged.
 
 The `[immersive][replay]` case in `HoroEditorAgentTurnTests` runs the Simulate
 path from synthetic speech and a measured controller press through the

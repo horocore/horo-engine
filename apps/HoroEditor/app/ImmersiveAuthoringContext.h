@@ -197,6 +197,11 @@ namespace Horo::Editor {
          */
         [[nodiscard]] Result<std::uint64_t> StageScenePreview(const ImmersivePlanningContext &current) const;
 
+        /** @brief Observes whether the workspace still holds the exact review installed by this plan.
+         * @return True only for the pending review ID on the original, live workspace owner lane.
+         */
+        [[nodiscard]] bool IsScenePreviewPending() const noexcept;
+
         /** @brief Retains the exact Simulate Scene intent before its planning generation is retired.
          * @param current Current authenticated Simulate context.
          * @return An inert candidate without transcript or model reply text, or empty on rejection.
@@ -217,7 +222,7 @@ namespace Horo::Editor {
         Agent::AgentTurnFreshness authority_;
         std::weak_ptr<const EditorInspectionCommandEndpoint> scene_;
         mutable std::optional<CancellationSource> staging_;
-        mutable bool previewStaged_{};
+        mutable std::optional<std::uint64_t> stagedPreview_;
     };
 
     /** @brief An owner-admitted inference request that can move to a worker without borrowing editor state. */

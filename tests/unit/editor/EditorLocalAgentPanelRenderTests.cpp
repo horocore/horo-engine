@@ -887,6 +887,7 @@ namespace {
         std::size_t stages{};
         std::size_t componentReads{};
         std::function<bool()> canApply;
+        std::optional<std::uint64_t> pendingReview;
         const auto readComponents = [&](const ObjectInspectionRequest &request) {
             ++componentReads;
             CHECK((request.expected == InspectionSceneRevision{5, 0}));
@@ -916,12 +917,16 @@ namespace {
             CHECK(authorized());
             canApply = std::move(authorized);
             ++stages;
-            return Result<std::uint64_t>::Success(55);
+            pendingReview = 55;
+            return Result<std::uint64_t>::Success(*pendingReview);
         };
         const auto inspectTargets = [&](const InspectionSceneRevision scene, const std::span<const std::uint64_t> objects) {
             CHECK((scene == InspectionSceneRevision{5, 0}));
             CHECK(std::ranges::equal(objects, std::array<std::uint64_t, 3>{42, 44, 43}));
             return targetRevisionCurrent ? Result<void>::Success() : Result<void>::Failure(MakeError(Mcp::McpErrors::OperationUnavailable));
+        };
+        const auto isReviewPending = [&](const std::uint64_t id) {
+            return Result<bool>::Success(pendingReview == id);
         };
         const auto endpoint =
             std::make_shared<const EditorInspectionCommandEndpoint>(EditorInspectionCommandEndpoint{.project = "layout-test",
@@ -930,6 +935,7 @@ namespace {
                                                                                                     .readComponents = readComponents,
                                                                                                     .proposeEdits = proposeEdits,
                                                                                                     .inspectEditTargets = inspectTargets,
+                                                                                                    .isSceneReviewPending = isReviewPending,
                                                                                                     .lifetime = endpointLifetime.Token()});
         auto policy = std::make_shared<Mcp::McpAuthorization>(std::make_shared<Mcp::Test::Entropy>());
         REQUIRE(policy->SetTrust("layout-test", 1, true).HasValue());
@@ -985,14 +991,32 @@ namespace {
         CHECK(componentReads == 1);
         CHECK(stages == 0);
 
-        SECTION("staging the exact draft retains approval only while its source is current") {
+        SECTION("staging tracks the exact owner review while retaining separate approval") {
             fixture.Activate("###xr_edit_plan_stage");
             REQUIRE(stages == 1);
             REQUIRE(canApply);
             CHECK(canApply());
-            CHECK(fixture.DrawnText().find("Open viewport review") == std::string::npos);
-            xrLifetime.RequestCancellation();
-            CHECK_FALSE(canApply());
+            const auto open = fixture.DrawnText();
+            CHECK(open.find("Open viewport review") == std::string::npos);
+            CHECK(open.find("Viewport review opened") != std::string::npos);
+            SECTION("retiring the native source revokes approval") {
+                xrLifetime.RequestCancellation();
+                pendingReview.reset();
+                CHECK_FALSE(canApply());
+                CHECK(fixture.DrawnText().find("The selected context changed or expired.") != std::string::npos);
+            }
+            SECTION("viewport Discard clears the panel while the Scene and XR scope remain current") {
+                pendingReview.reset();
+                const auto closed = fixture.DrawnText();
+                CHECK(closed.find("Viewport review opened") == std::string::npos);
+                CHECK(closed.find("The selected context changed or expired.") == std::string::npos);
+                CHECK(closed.find("Review XR Edit plan request") != std::string::npos);
+                CHECK_FALSE(canApply());
+                CHECK_FALSE(xrLifetime.Token().IsCancellationRequested());
+                CHECK_FALSE(documentLifetime.Token().IsCancellationRequested());
+                fixture.Enter("##Prompt", "New request after discarding");
+                CHECK(stages == 1);
+            }
         }
         SECTION("closing the MCP session withdraws the plan before any staging") {
             REQUIRE(session.Value()->Close().HasValue());

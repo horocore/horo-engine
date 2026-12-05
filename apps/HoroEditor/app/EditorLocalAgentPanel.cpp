@@ -1456,7 +1456,7 @@ namespace Horo::Editor {
                 editPlanOffer_.reset();
             }
 
-            /** @brief Removes an offer or draft as soon as its XR, editor or MCP source is withdrawn. */
+            /** @brief Retires proposals when the viewport closes their review or the original authority is withdrawn. */
             void ReconcileEditPlan() {
                 const bool offerRetired = editPlanOffer_ && (editPlanOffer_->scene.lifetime.IsCancellationRequested() ||
                                                              !EditPlanningCurrent(editPlanOffer_->xr, editPlanOffer_->session));
@@ -1465,6 +1465,15 @@ namespace Horo::Editor {
                 if (offerRetired || planRetired) {
                     ResetEditPlan();
                     status_ = "context_stale";
+                    return;
+                }
+                if (editPlan_ && editPlan_->staged && editPlan_->review) {
+                    const auto turn = editPlan_->turn;
+                    const bool pending = editPlan_->review->IsScenePreviewPending();
+                    if (editPlan_ && editPlan_->turn == turn && !pending) {
+                        ResetEditPlan();
+                        status_ = nullptr;
+                    }
                 }
             }
 

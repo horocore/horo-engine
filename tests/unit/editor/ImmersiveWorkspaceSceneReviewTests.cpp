@@ -311,7 +311,26 @@ namespace Horo::Editor {
                 CHECK_FALSE(workspace.ViewModel().canUndo);
             }
             SECTION("dismissing the preview does not restore the consumed Edit handoff") {
-                REQUIRE(workspace.CancelAgentSceneReview(staged.Value()));
+                const auto inspection = endpoint.lock();
+                REQUIRE(inspection);
+                REQUIRE(inspection->isSceneReviewPending);
+                const auto pending = inspection->isSceneReviewPending(staged.Value());
+                REQUIRE(pending.HasValue());
+                CHECK(pending.Value());
+                const auto wrong = inspection->isSceneReviewPending(staged.Value() + 1);
+                REQUIRE(wrong.HasValue());
+                CHECK_FALSE(wrong.Value());
+
+                EditorWorkspaceViewCommandData decision{.command = EditorWorkspaceViewCommand::ResolveAgentSceneReview};
+                decision.agentSceneReviewDecision = {staged.Value(), AgentSceneReviewDecision::Action::Discard,
+                                                     workspace.ViewModel().SceneReview()->workspaceIdentity};
+                workspace.ProcessCommand(decision);
+                const auto discarded = inspection->isSceneReviewPending(staged.Value());
+                REQUIRE(discarded.HasValue());
+                CHECK_FALSE(discarded.Value());
+                const auto unchanged = workspace.ViewModel().AssetDropFence();
+                CHECK(unchanged.replacementEpoch == fence.replacementEpoch);
+                CHECK(unchanged.revision == fence.revision);
                 CHECK(fixture.owner.StageSceneCandidate(*edit, *editCatalog, *candidate).HasError());
                 CHECK_FALSE(workspace.ViewModel().SceneReview());
                 CHECK(workspace.ViewModel().objects.front().name == original.name);

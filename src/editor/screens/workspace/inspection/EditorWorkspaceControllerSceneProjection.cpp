@@ -984,6 +984,11 @@ namespace Horo::Editor {
                                                      [this](InspectionSceneRevision scene, std::span<const std::uint64_t> objects) {
             return InspectAgentSceneEditTargets(scene, objects);
         }),
+            .isSceneReviewPending = BindInspectionCall(owner, lifetime,
+                                                       [this](const std::uint64_t review) {
+            const auto &active = SceneState().agentReview;
+            return Result<bool>::Success(active && active->id == review && !active->context.cancellation.IsCancellationRequested());
+        }),
             .retire =
                 [source]() noexcept {
             source.RequestCancellation();

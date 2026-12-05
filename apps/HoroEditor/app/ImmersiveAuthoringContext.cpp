@@ -165,12 +165,12 @@ namespace Horo::Editor {
         if (current.Identity().mode != ImmersiveAuthoringMode::Edit || !HasSceneProposal(plan_))
             return nullptr;
         const auto scene = scene_.lock();
-        if (!scene || scene->owner != std::this_thread::get_id() || !scene->inspectEditTargets || previewStaged_ || staging_)
+        if (!scene || scene->owner != std::this_thread::get_id() || !scene->inspectEditTargets || stagedPreview_ || staging_)
             return nullptr;
         const auto *plan = Read(current, [&scene](const Agent::AgentPlanObjectScope &scope) {
             return InspectEditScope(*scene, scope);
         });
-        return previewStaged_ || staging_ ? nullptr : plan;
+        return stagedPreview_ || staging_ ? nullptr : plan;
     }
 
     /** @copydoc ImmersivePlanReview::ReadSceneImpact */
@@ -199,7 +199,7 @@ namespace Horo::Editor {
         const auto scene = scene_.lock();
         if (!scene || scene->owner != std::this_thread::get_id() || !scene->inspectEditTargets)
             return Output::Failure(MakeError(Mcp::McpErrors::OwnerUnavailable));
-        if (previewStaged_ || staging_)
+        if (stagedPreview_ || staging_)
             return Output::Failure(MakeError(Mcp::McpErrors::OperationUnavailable));
         EditStagingScope staging{staging_};
         const auto *plan = Read(current, [&scene](const Agent::AgentPlanObjectScope &scope) {
@@ -216,9 +216,24 @@ namespace Horo::Editor {
             StageEditorScenePlan(*scene, intent.name, nlohmann::json::parse(intent.argumentsJson, nullptr, false), std::move(authorized));
         if (preview.HasError())
             return preview;
-        previewStaged_ = true;
+        stagedPreview_ = preview.Value();
         staging.Commit();
         return preview;
+    }
+
+    /** @copydoc ImmersivePlanReview::IsScenePreviewPending */
+    bool ImmersivePlanReview::IsScenePreviewPending() const noexcept {
+        const auto id = stagedPreview_;
+        const auto scene = scene_.lock();
+        if (!id || !scene || scene->owner != std::this_thread::get_id() || !scene->isSceneReviewPending ||
+            scene->lifetime.IsCancellationRequested())
+            return false;
+        try {
+            const auto pending = scene->isSceneReviewPending(*id);
+            return pending.HasValue() && pending.Value() && !scene->lifetime.IsCancellationRequested();
+        } catch (...) {
+            return false;
+        }
     }
 
     ImmersiveSceneCandidate::ImmersiveSceneCandidate(ImmersivePlanningContext source, Agent::ModelToolIntent intent,
