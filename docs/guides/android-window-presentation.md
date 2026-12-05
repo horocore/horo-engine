@@ -261,6 +261,17 @@ matrix row after reviewing the required scenarios and keep untested rows
 `NotRun`. Use the resulting host evidence alongside the separate
 [XR device smoke run](xr-device-qualification.md) for a standalone headset.
 
+For an XR release, store the reviewed host result as bounded JSON with
+`schemaVersion: 1`, `evidenceLevel: "PhysicalDeviceQualification"`, and
+`status: "Passed"` after all four scenario groups pass. Set `headsetModel`,
+`hostVersion`, `renderer` and `sourceRevision` to the exact values for this run.
+Include `deviceBuildSha256`, `abi` and `androidApi` from the measured Android host.
+The `checks` object maps `lifecyclePresentation`, `inputPermissionStorage`,
+`pressureRecovery` and `deploymentInterruption` to SHA-256 digests of the
+redacted observations. Store the receipt and its observations by digest in the
+XR evidence directory. The XR matrix links the host result through
+`androidHostQualificationSha256`.
+
 ### Native correction-batch runtime evidence
 
 The alpha-selection and exact one-fence zero-time polling correction passed

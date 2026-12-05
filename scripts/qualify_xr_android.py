@@ -20,6 +20,30 @@ from qualify_xr_device import (
 MAX_ANDROID_RECEIPT_BYTES = 16 * 1024
 DEPLOY_HOSTS = {"linux-x64", "macos-arm64", "macos-x64", "windows-x64"}
 ANDROID_PREFLIGHT_FIELDS = {"receiptSha256", "apkSha256", "deviceBuildSha256", "profile", "adbConnection"}
+HOST_CHECKS = {"lifecyclePresentation", "inputPermissionStorage", "pressureRecovery", "deploymentInterruption"}
+
+
+def check_android_host_qualification(data: bytes, digest: str, record: dict) -> tuple[str, ...]:
+    """Require an approved Android host result for the physical XR run's platform and render path."""
+    require(hashlib.sha256(data).hexdigest() == digest, "Android host qualification digest does not match")
+    receipt = fields(decode_record(data), {"schemaVersion", "evidenceLevel", "status", "sourceRevision", "headsetModel",
+                     "hostVersion", "renderer", "deviceBuildSha256", "abi", "androidApi", "checks"}, "Android host qualification")
+    require(type(receipt["schemaVersion"]) is int and receipt["schemaVersion"] == 1, "Unsupported Android host qualification schema")
+    require(receipt["evidenceLevel"] == "PhysicalDeviceQualification" and receipt["status"] == "Passed",
+            "Android host qualification requires a passing physical run")
+    identity, provenance = record["tuple"], record["provenance"]
+    require({"androidDeviceBuildSha256", "androidAbi", "androidApi"} <= provenance.keys(),
+            "Android XR smoke must identify its physical build, ABI and API level")
+    expected = {"headsetModel": identity["headsetModel"], "hostVersion": identity["hostVersion"],
+                "renderer": identity["renderer"], "sourceRevision": provenance["sourceRevision"],
+                "deviceBuildSha256": provenance["androidDeviceBuildSha256"], "abi": provenance["androidAbi"],
+                "androidApi": provenance["androidApi"]}
+    require(type(receipt["androidApi"]) is int, "Invalid Android host qualification API level")
+    for name, value in expected.items():
+        require(receipt[name] == value, f"Android host qualification uses a different {name}")
+    checks = fields(receipt["checks"], HOST_CHECKS, "Android host qualification checks")
+    require(all(is_digest(item) for item in checks.values()), "Invalid Android host qualification observation digest")
+    return tuple(sorted(set(checks.values())))
 
 
 def receipt_fields(value: object, required: set[str], optional: set[str], name: str) -> dict:
@@ -207,7 +231,7 @@ def check_android_apk(path: Path, profile: dict, artifact: dict, abi: str) -> No
 
 
 def check_android_preflight(data: bytes, expected: dict, revision: str, runtime_version: str,
-                            *, apk: Path | None = None) -> None:
+                            *, apk: Path | None = None, physical: dict | None = None) -> None:
     """Bind a retired Android probe to the independently declared package, device build and runtime."""
     require(0 < len(data) <= MAX_ANDROID_RECEIPT_BYTES, "Android preflight exceeds the size limit")
     require(hashlib.sha256(data).hexdigest() == expected["receiptSha256"], "Android preflight receipt digest does not match")
@@ -222,6 +246,9 @@ def check_android_preflight(data: bytes, expected: dict, revision: str, runtime_
     require(in_set(cleanup["status"], {"stopped", "already_exited"}), "Android preflight process retirement is unconfirmed")
     _, profile = android_profile(expected["profile"])
     abi = check_android_target(receipt, expected, profile, runtime_version)
+    if physical is not None and "androidAbi" in physical:
+        require(abi == physical["androidAbi"] and receipt["device"]["androidApi"] == physical["androidApi"],
+                "Android preflight and physical smoke use different ABI or API levels")
     artifact = receipt["artifact"]
     check_android_artifact(artifact, expected, profile, revision, abi)
     check_android_discovery(receipt.get("observed"), runtime_version, abi)
@@ -244,5 +271,6 @@ def check_android_preflight_file(path: Path, apk: Path, expected: dict, record: 
     revision = provenance.get("sourceRevision")
     require(revision is not None, "Device evidence does not record a source revision")
     with path.open("rb") as source:
-        check_android_preflight(source.read(MAX_ANDROID_RECEIPT_BYTES + 1), expected, revision, identity["runtimeVersion"], apk=apk)
+        check_android_preflight(source.read(MAX_ANDROID_RECEIPT_BYTES + 1), expected, revision, identity["runtimeVersion"],
+                                apk=apk, physical=provenance)
     return frozenset({expected["apkSha256"], expected["receiptSha256"]})

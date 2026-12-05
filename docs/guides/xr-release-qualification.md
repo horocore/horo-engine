@@ -264,10 +264,17 @@ only a process attributed to the original boot. The receipt omits the timestamp.
 Cleanup rechecks the selected ADB transport immediately before stopping the
 attributed process. A transport mismatch prevents the stop request and the
 deployment receipt stays partial.
-The physical smoke record must contain `provenance.androidDeviceBuildSha256`
-from the observed Android system build. It must match the row's
-`deviceBuildSha256` and the discovery receipt. Legacy smoke records remain
-usable for claims without an attached Android preflight.
+Every standalone Android release row must include
+`androidHostQualificationSha256`, the digest of its reviewed physical
+[Android host matrix result](android-window-presentation.md#physical-host-matrix-run).
+The XR smoke record must identify its observed build, ABI and API in
+`provenance.androidDeviceBuildSha256`, `provenance.androidAbi` and
+`provenance.androidApi`. The release checker matches those fields and the
+headset, OS version, renderer and source revision to the host result. The checks
+must reference the redacted host scenario artifacts in the evidence directory.
+When cold discovery is attached, it must agree with the same build, ABI and API.
+The standalone device checker can still read legacy records. The release gate
+requires the matched host qualification before any standalone Android claim passes.
 The checker accepts only the typed fields emitted by the redacted deployment schema.
 Unknown or invalid fields are rejected without printing their contents.
 The diagnostic APK and its preflight receipt have separate digests from the

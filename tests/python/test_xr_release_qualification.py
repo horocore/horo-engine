@@ -709,15 +709,22 @@ def update_claim_identity(row, evidence, **changes):
     row["recordSha256"] = store(evidence, json.dumps(record).encode())
 
 
-def capture_android_smoke(row, evidence, *, runtime_version="1.2.3", build=ANDROID_BUILD):
-    update_claim_identity(row, evidence, hostPlatform="Android", runtimeVersion=runtime_version)
+def capture_android_smoke(row, evidence, *, runtime_version="1.2.3", build=ANDROID_BUILD, abi="arm64-v8a", api=34):
+    update_claim_identity(row, evidence, hostPlatform="Android", runtimeVersion=runtime_version, renderer="Vulkan")
     if build is not None:
         record = json.loads((evidence / row["recordSha256"]).read_bytes())
-        record["provenance"]["androidDeviceBuildSha256"] = build
+        record["provenance"].update(androidDeviceBuildSha256=build, androidAbi=abi, androidApi=api)
         store_display_capture(evidence, record)
         store_timing_capture(evidence, record)
         store_physical_check_captures(evidence, record)
         row["recordSha256"] = store(evidence, json.dumps(record).encode())
+        identity = record["tuple"]
+        host = {"schemaVersion": 1, "evidenceLevel": "PhysicalDeviceQualification", "status": "Passed",
+                "sourceRevision": REVISION, "deviceBuildSha256": build, "abi": abi, "androidApi": api,
+                "headsetModel": identity["headsetModel"], "hostVersion": identity["hostVersion"], "renderer": identity["renderer"],
+                "checks": {check: store(evidence, f"Android host observation {check}".encode())
+                           for check in ("lifecyclePresentation", "inputPermissionStorage", "pressureRecovery", "deploymentInterruption")}}
+        row["androidHostQualificationSha256"] = store(evidence, json.dumps(host).encode())
 
 
 @pytest.mark.parametrize(("field", "value", "reason"), [
@@ -954,13 +961,75 @@ def test_android_preflight_requires_the_system_build_observed_in_physical_smoke(
     assert f"Standalone (xr-platform): {reason}" in result.stderr
 
 
-def test_android_smoke_without_preflight_can_use_the_original_provenance(release):
+@pytest.mark.parametrize("build", [None, ANDROID_BUILD])
+def test_android_release_requires_a_matching_physical_host_qualification(release, build):
     matrix, evidence = release
-    capture_android_smoke(matrix["tuples"][0], evidence, build=None)
+    row = matrix["tuples"][0]
+    capture_android_smoke(row, evidence, build=build)
+    row.pop("androidHostQualificationSha256", None)
 
     result = run_matrix(release)
-    assert result.returncode == 0, result.stderr
-    assert "Standalone (xr-platform): Passed" in result.stdout
+    assert result.returncode == 1
+    assert "Missing Android host qualification for standalone claim" in result.stderr
+
+
+@pytest.mark.parametrize(("field", "value", "error"), [
+    ("sourceRevision", "b" * 40, "different sourceRevision"),
+    ("deviceBuildSha256", "b" * 64, "different deviceBuildSha256"),
+    ("headsetModel", "another headset", "different headsetModel"),
+    ("hostVersion", "another OS version", "different hostVersion"),
+    ("renderer", "OpenGL", "different renderer"),
+    ("abi", "x86_64", "different abi"),
+    ("androidApi", 33, "different androidApi"),
+    ("evidenceLevel", "SimulatorReplay", "requires a passing physical run"),
+    ("status", "Failed", "requires a passing physical run"),
+    ("checks", {}, "Unexpected fields in Android host qualification checks"),
+])
+def test_standalone_android_release_rejects_invalid_host_evidence(release, field, value, error):
+    matrix, evidence = release
+    row = matrix["tuples"][0]
+    capture_android_smoke(row, evidence)
+    host = json.loads((evidence / row["androidHostQualificationSha256"]).read_bytes())
+    host[field] = value
+    row["androidHostQualificationSha256"] = store(evidence, json.dumps(host).encode())
+    result = run_matrix(release)
+    assert result.returncode == 1
+    assert error in result.stderr
+
+
+def test_standalone_android_host_qualification_requires_observation_bytes(release):
+    matrix, evidence = release
+    row = matrix["tuples"][0]
+    capture_android_smoke(row, evidence)
+    accepted = run_matrix(release)
+    assert accepted.returncode == 0, accepted.stderr
+    host = json.loads((evidence / row["androidHostQualificationSha256"]).read_bytes())
+    (evidence / host["checks"]["pressureRecovery"]).unlink()
+    rejected = run_matrix(release)
+    assert rejected.returncode == 1
+    assert "Missing regular artifact" in rejected.stderr
+
+
+def test_android_host_qualification_cannot_be_used_as_the_product_receipt(release):
+    matrix, evidence = release
+    row = matrix["tuples"][0]
+    capture_android_smoke(row, evidence)
+    update_claim_identity(row, evidence, packageReceiptSha256=row["androidHostQualificationSha256"])
+    result = run_matrix(release)
+    assert result.returncode == 1
+    assert "Android host qualification cannot identify a qualified product" in result.stderr
+
+
+def test_android_preflight_and_host_must_match_the_physical_smoke_api(release):
+    matrix, evidence = release
+    row = matrix["tuples"][0]
+    capture_android_smoke(row, evidence)
+    receipt = android_receipt(row, evidence)
+    receipt["device"]["androidApi"] -= 1
+    row["androidPreflight"]["receiptSha256"] = store(evidence, json.dumps(receipt).encode())
+    result = run_matrix(release)
+    assert result.returncode == 1
+    assert "Android preflight and physical smoke use different ABI or API levels" in result.stderr
 
 
 def test_android_discovery_accepts_the_redacted_fields_emitted_by_deployment(release):
@@ -1047,7 +1116,7 @@ def test_android_matrix_rejects_wrong_or_partial_discovery(release, section, key
 def test_android_preflight_requires_a_profile_that_supports_the_observed_abi(release, profile, accepted):
     matrix, evidence = release
     row = matrix["tuples"][0]
-    capture_android_smoke(row, evidence)
+    capture_android_smoke(row, evidence, abi="x86_64", api=29)
     receipt = android_receipt(row, evidence, profile=profile, abi="x86_64")
     receipt["device"]["androidApi"] = 29
     row["androidPreflight"]["receiptSha256"] = store(evidence, json.dumps(receipt).encode())

@@ -346,13 +346,19 @@ def validate_provenance(value: object, identity: dict, *, observed: bool) -> Non
     """Validate the test identity and any independently captured Android system build."""
     keys = {"testPlan", "runId"}
     if isinstance(value, dict):
-        keys |= value.keys() & {"sourceRevision", "androidDeviceBuildSha256"}
+        keys |= value.keys() & {"sourceRevision", "androidDeviceBuildSha256", "androidAbi", "androidApi"}
     provenance = fields(value, keys, "provenance")
     if "sourceRevision" in provenance:
         require(is_source_revision(provenance["sourceRevision"]), "Invalid device evidence source revision")
     if "androidDeviceBuildSha256" in provenance:
         require(is_digest(provenance["androidDeviceBuildSha256"]), "Invalid Android system build digest")
         require(is_standalone_android(identity), "Android system build digest requires a standalone Android tuple")
+    if "androidAbi" in provenance or "androidApi" in provenance:
+        require(is_standalone_android(identity) and "androidDeviceBuildSha256" in provenance,
+                "Android platform evidence requires a standalone Android build")
+        require(in_set(provenance.get("androidAbi"), {"arm64-v8a", "x86_64"}), "Invalid Android evidence ABI")
+        api = provenance.get("androidApi")
+        require(type(api) is int and 0 < api <= 65535, "Invalid Android evidence API level")
     require(is_token(provenance["testPlan"]), "Missing test-plan revision")
     require(is_token(provenance["runId"]) if observed else provenance["runId"] is None or is_token(provenance["runId"]),
             "Missing or invalid provenance run identity")

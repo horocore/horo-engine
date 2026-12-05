@@ -6,11 +6,11 @@ import argparse
 import hashlib
 from pathlib import Path
 
-from qualify_xr_android import check_android_preflight_file, validate_android_preflight
+from qualify_xr_android import check_android_host_qualification, check_android_preflight_file, validate_android_preflight
 from qualify_xr_device import (
     CATEGORIES, DESKTOP_HOSTS, DESKTOP_RENDERER, LEVELS, MAX_DESKTOP_PREFLIGHT_BYTES, MAX_RECORD_BYTES, OPTIONAL_CHECKS, STATUSES,
     artifact_path, check_desktop_preflight, check_display_capture, check_physical_gate, check_render_timing_file, decode_record,
-    desktop_receipt_digest, fields, in_set, is_digest, is_source_revision, is_token, load_record, physical_check_evidence,
+    desktop_receipt_digest, fields, in_set, is_digest, is_source_revision, is_standalone_android, is_token, load_record, physical_check_evidence,
     reported_mixed_reality, require,
     validate_declaration, validate_record,
     validate_timing_limits, verify_artifact, verify_physical_observations,
@@ -48,6 +48,12 @@ class Evidence:
     def android_preflight(self, expected: dict, record: dict) -> None:
         check_android_preflight_file(self.path(expected["receiptSha256"]), self.path(expected["apkSha256"]), expected, record)
 
+    def android_host_qualification(self, digest: str, record: dict) -> None:
+        with self.path(digest).open("rb") as source:
+            observations = check_android_host_qualification(source.read(MAX_RECORD_BYTES + 1), digest, record)
+        for observation in observations:
+            self.verify(observation)
+
     def smoke_record(self, digest: str) -> dict:
         with self.path(digest).open("rb") as source:
             data = source.read(MAX_RECORD_BYTES + 1)
@@ -72,6 +78,8 @@ def validate_preflight_declarations(row: dict) -> None:
     require(preflight is None or is_digest(preflight), "Invalid Desktop preflight digest")
     component = row.get("desktopComponentSha256")
     require(component is None or is_digest(component), "Invalid Desktop component digest")
+    host = row.get("androidHostQualificationSha256")
+    require(host is None or is_digest(host), "Invalid Android host qualification digest")
     if "androidPreflight" in row:
         validate_android_preflight(row["androidPreflight"])
 
@@ -79,7 +87,8 @@ def validate_preflight_declarations(row: dict) -> None:
 def validate_row(value: object) -> dict:
     required = {"id", "category", "owner", "releaseClaim", "declaration", "requiredOptionalChecks", "recordSha256"}
     if isinstance(value, dict):
-        required |= value.keys() & {"desktopPreflightSha256", "desktopComponentSha256", "androidPreflight", "renderTimingLimits"}
+        required |= value.keys() & {"desktopPreflightSha256", "desktopComponentSha256", "androidPreflight",
+                                    "androidHostQualificationSha256", "renderTimingLimits"}
     row = fields(value, required, "matrix row")
     require(is_token(row["id"]) and is_token(row["owner"]), "Each matrix row requires an ID and owner")
     require(in_set(row["category"], CATEGORIES), "Invalid matrix planning category")
@@ -153,7 +162,8 @@ def check_product_artifact_roles(row: dict, android: frozenset[str], desktop: fr
 
 def declared_preflight_artifacts(row: dict) -> set[str]:
     """Return digests reserved for setup by a validated matrix row."""
-    artifacts = {row.get("desktopPreflightSha256"), row.get("desktopComponentSha256")} - {None}
+    artifacts = {row.get("desktopPreflightSha256"), row.get("desktopComponentSha256"),
+                 row.get("androidHostQualificationSha256")} - {None}
     return artifacts | declared_android_preflight_artifacts(row)
 
 
@@ -174,6 +184,12 @@ def verify_claim(row: dict, evidence: Evidence, revision: str, *, product_artifa
     verify_desktop_route(row, evidence, identity)
     if "androidPreflight" in row:
         evidence.android_preflight(row["androidPreflight"], record)
+    host = row.get("androidHostQualificationSha256")
+    if is_standalone_android(identity):
+        require(host is not None, "Missing Android host qualification for standalone claim")
+        evidence.android_host_qualification(host, record)
+    else:
+        require(host is None, "Android host qualification requires a standalone Android tuple")
     evidence.display_capture(record)
     evidence.render_timing(record, row["renderTimingLimits"])
     observations = {record["display"]["evidenceSha256"], record["checks"]["renderTiming"]["evidenceSha256"]}
@@ -209,6 +225,9 @@ def assess(value: object, evidence: Evidence) -> tuple[list[str], list[str]]:
     preflight_artifacts = frozenset(artifact for row in rows for artifact in declared_preflight_artifacts(row))
     android_diagnostics = frozenset(artifact for row in rows for artifact in declared_android_preflight_artifacts(row))
     desktop_receipts = frozenset(filter(None, map(desktop_preflight_receipt, rows)))
+    android_host_receipts = frozenset(row["androidHostQualificationSha256"] for row in rows
+                                      if row.get("androidHostQualificationSha256") is not None)
+    require(product_artifacts.isdisjoint(android_host_receipts), "Android host qualification cannot identify a qualified product")
     messages = []
     failures = []
     reference_modes = {row["declaration"]["tuple"]["connectionMode"] for row in claims if row["category"] == "Reference"}
