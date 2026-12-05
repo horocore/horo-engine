@@ -1,8 +1,8 @@
 #include "Horo/Application/Internal/AudioRecording.h"
 #include "Horo/Assets/AssetRegistry.h"
-
-#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Audio/Internal/Sdl3AudioBackend.h"
+#include "Horo/Audio/Internal/Sdl3CaptureClock.h"
+#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Foundation/Platform.h"
 #include "OwnedTestDirectory.h"
 
@@ -10,11 +10,25 @@
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
+#include <limits>
 #include <thread>
 #include <vector>
 
 namespace Horo::Audio::Backend {
     namespace {
+        TEST_CASE("SDL speech clock rejects samples that cannot be aligned with the host clock", "[audio][sdl3][capture]") {
+            Sdl3Detail::CaptureClock clock;
+            constexpr std::uint32_t Rate = 48'000;
+            constexpr std::uint32_t Frames = 480;
+            REQUIRE(clock.Timestamp(0, Frames, Rate, 1'010'000'000, true) == 1'000'000'000);
+            CHECK(clock.Timestamp(Frames, Frames, Rate, 1'028'000'000, true) == 1'010'000'000);
+            CHECK(clock.Timestamp(Frames, Frames, Rate, 1'270'000'000, true) == 1'010'000'000);
+            CHECK_FALSE(clock.Timestamp(Frames, Frames, Rate, 1'270'000'001, true));
+            CHECK_FALSE(clock.Timestamp(48'000, Frames, Rate, 1'700'000'000, true));
+            CHECK(clock.Timestamp(48'000, Frames, Rate, 1'700'000'000, false) == 2'000'000'000);
+            CHECK_FALSE(clock.Timestamp(std::numeric_limits<std::uint64_t>::max(), Frames, Rate, 2'000'000'000, true));
+        }
+
         /** @brief Creates an independent capture backend for the SDL dummy driver selected by CTest. */
         std::unique_ptr<Sdl3AudioBackend> MakeBackend() {
             const Sdl3AudioBackendConfig config{.owner = AudioRuntimeId::Create(731).Value(), .clockDomain = 4};

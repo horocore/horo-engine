@@ -191,7 +191,8 @@ Ownership rules:
   received before that seal fails the stream and clears its pending result.
 - The macOS microphone owner reserves one foreground speech lease, separate
   from test and recording purposes. Reads use the exact Audio grant and report
-  interruption instead of delivering queued PCM after a drop. Explicit sealing
+  interruption when the Audio ring drops samples or the SDL capture clock loses
+  correlation with the host clock. Explicit sealing
   detaches the device before handing the last PCM blocks to the worker. The
   editor rechecks the lease after every live read, including an empty read,
   and after detaching the tail. The microphone owner also revalidates native

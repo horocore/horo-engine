@@ -1,5 +1,5 @@
-#include "Sdl3AudioBackendImpl.h"
 #include "Horo/Security/SecureMemory.h"
+#include "Sdl3AudioBackendImpl.h"
 
 #include <algorithm>
 #include <limits>
@@ -11,6 +11,8 @@ namespace Horo::Audio::Backend::Sdl3Detail {
         static_assert(std::atomic<Sdl3CaptureActivityState>::is_always_lock_free);
         static_assert(std::atomic<AudioSample>::is_always_lock_free);
         constexpr std::uint64_t NanosecondsPerSecond = 1'000'000'000;
+        // Beyond this bound, inferred speech timestamps are too uncertain for host-clock XR evidence.
+        constexpr std::uint64_t MaximumSpeechClockSkew = 250'000'000;
 
         /** @brief Converts a source frame position with checked whole-second arithmetic. */
         std::optional<std::uint64_t> SampleOffset(const std::uint64_t frames, const std::uint32_t rate) noexcept {
@@ -58,6 +60,33 @@ namespace Horo::Audio::Backend::Sdl3Detail {
             return driver == "dummy";
         }
     }  // namespace
+
+    /** @copydoc CaptureClock::Timestamp */
+    std::optional<std::uint64_t> CaptureClock::Timestamp(const std::uint64_t firstFrame, const std::uint32_t frames,
+                                                         const std::uint32_t rate, const std::uint64_t arrival,
+                                                         const bool requireCorrelation) noexcept {
+        if (firstFrame == 0) {
+            const auto duration = frames * NanosecondsPerSecond / rate;
+            origin_ = arrival - std::min(arrival, duration);
+            return origin_;
+        }
+        constexpr auto Maximum = std::numeric_limits<std::uint64_t>::max();
+        const auto start = SampleOffset(firstFrame, rate);
+        if (!start || *start > Maximum - origin_)
+            return std::nullopt;
+        if (requireCorrelation) {
+            if (firstFrame > Maximum - frames)
+                return std::nullopt;
+            const auto end = SampleOffset(firstFrame + frames, rate);
+            if (!end || *end > Maximum - origin_)
+                return std::nullopt;
+            const auto predicted = origin_ + *end;
+            const auto skew = std::max(predicted, arrival) - std::min(predicted, arrival);
+            if (skew > MaximumSpeechClockSkew)
+                return std::nullopt;
+        }
+        return origin_ + *start;
+    }
 
     /** @copydoc CapturePermission */
     AudioCapturePermission CapturePermission() noexcept {
@@ -186,15 +215,11 @@ namespace Horo::Audio::Backend::Sdl3Detail {
     /** @copydoc CaptureStream::Timestamp */
     std::optional<AudioMonotonicTimestamp> CaptureStream::Timestamp(const std::uint32_t frames) noexcept {
         const auto &descriptor = *buffer_.Descriptor();
-        if (firstFrame_ == 0) {
-            const auto duration = frames * NanosecondsPerSecond / descriptor.format.sampleRate;
-            const std::uint64_t arrived = SDL_GetTicksNS();
-            clockOrigin_ = arrived - std::min(arrived, duration);
-        }
-        const auto offset = SampleOffset(firstFrame_, descriptor.format.sampleRate);
-        if (!offset || *offset > std::numeric_limits<std::uint64_t>::max() - clockOrigin_)
-            return std::nullopt;
-        return AudioMonotonicTimestamp{descriptor.clockDomain, clockOrigin_ + *offset};
+        const bool speech = purpose_ == Sdl3CapturePurpose::Speech;
+        const auto arrival = firstFrame_ == 0 || speech ? SDL_GetTicksNS() : 0;
+        if (const auto start = clock_.Timestamp(firstFrame_, frames, descriptor.format.sampleRate, arrival, speech))
+            return AudioMonotonicTimestamp{descriptor.clockDomain, *start};
+        return std::nullopt;
     }
 
     /** @copydoc CaptureControl::ResolveEndpoint */
