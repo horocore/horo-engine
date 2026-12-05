@@ -63,7 +63,8 @@ namespace Horo::XR::OpenXRInternal {
 
         /** @brief Selects the scale for this frame and resets evidence across owner or capability replacement.
          * @details Disabling adaptation or replacing the renderer during an admitted frame closes that frame's
-         * timing admission and selects full resolution. Stale calls cannot change the admitted mode or reopen it.
+         * timing admission and selects full resolution. Only the exact admitted frame may reuse its scale. Older frames
+         * and conflicting identities at the same coordinator sequence get full resolution without changing admission.
          */
         [[nodiscard]] std::uint32_t BeginFrame(const XRFrameId &frame, bool adaptive, std::uint64_t deviceIncarnation,
                                                std::uint64_t rendererRevision) noexcept;

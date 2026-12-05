@@ -255,14 +255,14 @@ namespace Horo::XR::OpenXRInternal {
 
     std::uint32_t NativeProjectionResolution::BeginFrame(const XRFrameId &frame, const bool adaptive, const std::uint64_t deviceIncarnation,
                                                          const std::uint64_t rendererRevision) noexcept {
-        if (!frame.IsValid())
+        if (!frame.IsValid() || (frame.sequence <= frame_.sequence && frame != frame_))
             return FullPercent;
         const bool eligible = adaptive && deviceIncarnation != 0 && rendererRevision != 0;
         const bool sameRenderer = deviceIncarnation == deviceIncarnation_ && rendererRevision == rendererRevision_;
-        const bool alreadySeen = frame.session == frame_.session && frame.sequence <= frame_.sequence;
-        if (alreadySeen && (frame != frame_ || (eligible && sameRenderer)))
-            return eligible && sameRenderer ? frameScale_ : FullPercent;
-        if (!eligible || alreadySeen) {
+        const bool sameFrame = frame == frame_;
+        if (sameFrame && eligible && sameRenderer)
+            return frameScale_;
+        if (!eligible || sameFrame) {
             *this = {};
             frame_ = frame;
             completed_ = true;

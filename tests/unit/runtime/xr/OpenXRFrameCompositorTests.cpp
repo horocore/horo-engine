@@ -787,12 +787,14 @@ namespace Horo::Tests::OpenXR {
             auto recovered = frame;
             ++recovered.session.slot.generation;
             recovered.configuration.session = recovered.session;
+            ++recovered.sequence;
             CHECK(begin(recovered) == 100);
             resolution.ObserveCompletion({.frame = frame, .predictedPeriodNanoseconds = 10'000'000}, std::chrono::milliseconds{9});
             CHECK(resolution.AwaitsCompletion(recovered));
             CHECK(begin(frame, true, 2) == 100);
-            auto replacement = frame;
-            replacement.capabilityRevision = IdentityValue<XRCapabilityRevision>(frame.capabilityRevision.Value() + 1);
+            CHECK(resolution.AwaitsCompletion(recovered));
+            auto replacement = recovered;
+            replacement.capabilityRevision = IdentityValue<XRCapabilityRevision>(recovered.capabilityRevision.Value() + 1);
             ++replacement.sequence;
             CHECK(begin(replacement, true, 2) == 100);
             CHECK(begin(frame, true, 1) == 100);
@@ -852,6 +854,12 @@ namespace Horo::Tests::OpenXR {
             }
             auto stale = frame;
             --stale.sequence;
+            CHECK(resolution.BeginFrame(stale, true, 1, 1) == 100);
+            auto foreign = frame;
+            ++foreign.session.slot.generation;
+            foreign.configuration.session = foreign.session;
+            CHECK(resolution.BeginFrame(foreign, true, 1, 1) == 100);
+            CHECK(resolution.AwaitsCompletion(frame));
             CHECK(resolution.BeginFrame(stale, true, device, rendererRevision) == 100);
             CHECK(resolution.AwaitsCompletion(frame));
             CHECK(resolution.BeginFrame(frame, true, device, rendererRevision) == 100);
