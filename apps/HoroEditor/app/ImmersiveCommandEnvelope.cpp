@@ -1,5 +1,7 @@
 #include "ImmersiveCommandEnvelope.h"
 
+#include "Horo/XR/XRSpatialHitTest.h"
+
 #include <algorithm>
 #include <cmath>
 #include <new>
@@ -299,6 +301,16 @@ namespace Horo::Editor {
             }
             return true;
         }
+
+        /** @brief Checks the original ray against current geometry before showing a historical miss. */
+        bool IsCurrentSurfaceMiss(const XR::XRPlaneSnapshot &current, const Math::Ray &ray) noexcept {
+            try {
+                const auto hits = XR::QueryXRPlaneHits(current, {current.Scope(), ray, current.ReadAt(), current.MaximumAge(), 1});
+                return hits.HasValue() && hits.Value().IsRetained() && hits.Value().Hits().empty();
+            } catch (const std::bad_alloc &) {
+                return false;
+            }
+        }
     }  // namespace
 
     /** @copydoc CollectImmersiveSurfaceHits */
@@ -317,8 +329,10 @@ namespace Horo::Editor {
             }
             const auto &surfaces = observation.surfaces;
             if (!surfaces || surfaces->scope != result.scope || !ValidSurfaceReceipt(observation, *surfaces, worldGeneration) ||
-                !current.RetainsObservation(surfaces->sampledAt) ||
-                !AppendSurfaceHits(result, *surfaces, current.Planes()))
+                !current.RetainsObservation(surfaces->sampledAt) || !AppendSurfaceHits(result, *surfaces, current.Planes()))
+                return std::nullopt;
+            const bool historicalMiss = surfaces->count == 0 && surfaces->sampledAt != current.SampledAt();
+            if (historicalMiss && !IsCurrentSurfaceMiss(current, std::get<Math::Ray>(observation.candidate.shape)))
                 return std::nullopt;
             result.hasMissedPress |= surfaces->count == 0;
             result.sampledAt = std::min(result.sampledAt, surfaces->sampledAt);

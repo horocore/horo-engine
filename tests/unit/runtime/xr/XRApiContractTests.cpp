@@ -294,6 +294,12 @@ namespace Horo::XR {
             const auto hits = QueryXRPlaneHits(snapshot.Value(), request);
             REQUIRE(hits.HasValue());
             REQUIRE(hits.Value().Hits().size() == 1);
+            const auto readLater = publication->Read(scope, request.now);
+            REQUIRE(readLater.HasValue());
+            CHECK(readLater.Value().ReadAt() == request.now);
+            REQUIRE(QueryXRPlaneHits(readLater.Value(), request).HasValue());
+            request.now = XRRuntimeTime::Create(129).Value();
+            RequireFailureIdentity(QueryXRPlaneHits(readLater.Value(), request), XRErrors::TimeDomainIncompatible);
             request.now = XRRuntimeTime::Create(131).Value();
             RequireFailureIdentity(QueryXRPlaneHits(snapshot.Value(), request), XRErrors::TrackingSnapshotStale);
             request.now = sampledAt;

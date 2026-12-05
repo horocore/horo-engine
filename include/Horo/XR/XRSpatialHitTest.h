@@ -10,7 +10,7 @@ namespace Horo::XR {
     struct XRSpatialHitRequest final {
         XRPlaneScope scope;
         Math::Ray ray;
-        XRRuntimeTime now;   /**< Consumer's query time. A live host also applies its authoritative tracking cutoff. */
+        XRRuntimeTime now;   /**< Consumer's query time, no earlier than the owner's admitted read time. */
         Duration maximumAge; /**< Consumer age bound, which can only narrow the producer limit. */
         std::uint32_t maximumHits{};
         std::optional<XRRuntimeTime> expectedSampledAt{}; /**< Pins a previously observed sample when validating a placement preview. */

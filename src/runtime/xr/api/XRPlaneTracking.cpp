@@ -148,7 +148,9 @@ namespace Horo::XR {
             return Outcome::Failure(MakeError(XRErrors::TimeDomainIncompatible));
         if (now.Nanoseconds() - sample.Nanoseconds() > limits_.maximumAge.ToNanoseconds())
             return Outcome::Failure(MakeError(XRErrors::TrackingSnapshotStale));
-        return Outcome::Success(*current_);
+        auto snapshot = *current_;
+        snapshot.readAt_ = now;
+        return Outcome::Success(std::move(snapshot));
     }
 
     /** @copydoc XRPlanePublication::Revoke */

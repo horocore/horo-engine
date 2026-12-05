@@ -70,6 +70,11 @@ namespace Horo::XR {
             return sampledAt_;
         }
 
+        /** @return Runtime time at which the owner last admitted this snapshot copy for reading. */
+        [[nodiscard]] XRRuntimeTime ReadAt() const noexcept {
+            return readAt_;
+        }
+
         /** @return True while the publication owner still admits this grant. */
         [[nodiscard]] bool IsAuthorized() const noexcept;
 
@@ -107,6 +112,7 @@ namespace Horo::XR {
         [[nodiscard]] static bool RetainsSample(const EvidenceAuthority *authority, XRRuntimeTime sampledAt) noexcept;
         XRPlaneScope scope_;
         XRRuntimeTime sampledAt_;
+        XRRuntimeTime readAt_;
         Duration maximumAge_;
         std::shared_ptr<const EvidenceAuthority> authority_;
         std::array<XRPlaneObservation, MaximumPlanes> planes_{};

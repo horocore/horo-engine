@@ -317,7 +317,8 @@ Ownership rules:
   preview also verifies that every captured coordinate remains on its
   current finite surface with the captured classification. Review preserves
   the original coordinates and withdraws the candidate set if a point no
-  longer has that support.
+  longer has that support. When a newer batch arrives, a prior miss must still
+  miss against current finite surfaces before the review uses it.
   Play mesh hits and listening lineage retain the structural revision of the
   draws, so recycled object identities require a new observation.
   World UI dispatch owns its targeted and reserved gestures. Scene evidence

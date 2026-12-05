@@ -44,7 +44,7 @@ namespace Horo::XR {
             return Outcome::Failure(MakeError(*failure));
         if (request.expectedSampledAt && *request.expectedSampledAt != snapshot.SampledAt())
             return Outcome::Failure(MakeError(XRErrors::TrackingSnapshotStale));
-        if (!snapshot.SampledAt().IsValid() || !request.now.IsValid() || request.now < snapshot.SampledAt() ||
+        if (!snapshot.SampledAt().IsValid() || !snapshot.ReadAt().IsValid() || !request.now.IsValid() || request.now < snapshot.ReadAt() ||
             request.maximumAge <= Duration{})
             return Outcome::Failure(MakeError(XRErrors::TimeDomainIncompatible));
         const auto maximumAge = std::min(request.maximumAge, snapshot.MaximumAge());

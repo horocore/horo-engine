@@ -604,6 +604,7 @@ namespace Horo::Editor {
             CHECK_FALSE(CollectImmersiveSurfaceHits(std::array{press, incomplete}, World, live.Value()));
             auto miss = press;
             miss.surfaces->count = 0;
+            std::get<Math::Ray>(miss.candidate.shape).origin.x = 4.0F;
             const std::array mixedWithMiss{press, miss};
             const auto mixedCandidates = CollectImmersiveSurfaceHits(mixedWithMiss, World, live.Value());
             REQUIRE(mixedCandidates);
@@ -641,6 +642,23 @@ namespace Horo::Editor {
             const auto unchanged = CollectImmersiveSurfaceHits(repeated, World, compatible.Value());
             REQUIRE(unchanged);
             CHECK(unchanged->hits[0].worldPosition == press.surfaces->hits[0].worldPosition);
+            const auto stillMissed = CollectImmersiveSurfaceHits(mixedWithMiss, World, compatible.Value());
+            REQUIRE(stillMissed);
+            CHECK(stillMissed->hasMissedPress);
+            SECTION("A new plane invalidates the earlier miss without changing the recorded hit") {
+                auto incoming = wall;
+                ++incoming.id.slot.index;
+                incoming.centerMeters.x = 4.0F;
+                const auto expandedAt = XR::XRRuntimeTime::Create(102).Value();
+                REQUIRE(publication.Publish(scope, expandedAt, std::array{moved, incoming}).HasValue());
+                const auto expanded = publication.Read(scope, expandedAt);
+                REQUIRE(expanded.HasValue());
+                CHECK(live.Value().IsRetained());
+                CHECK(CollectImmersiveSurfaceHits(repeated, World, expanded.Value()));
+                CHECK_FALSE(CollectImmersiveSurfaceHits(mixedWithMiss, World, expanded.Value()));
+                CHECK_FALSE(CollectImmersiveSurfaceHits(std::span{&miss, 1}, World, expanded.Value()));
+                return;
+            }
             auto futureReceipt = press;
             futureReceipt.surfaces->sampledAt = movedAt;
             CHECK_FALSE(CollectImmersiveSurfaceHits(std::span{&futureReceipt, 1}, World, compatible.Value()));

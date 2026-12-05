@@ -1101,6 +1101,7 @@ failure states.
   loss, origin replacement, permission denial and retirement withdraw geometry.
   Reading geometry or querying hits also checks the current native runtime
   clock, so a stalled Input cutoff cannot extend an observation's lifetime.
+  Each read records its admitted time. Hit queries must use that time or a later one.
   Copied plane observations and hit batches retain the original grant lifetime.
   A complete batch withdraws earlier observations under that grant if it is
   empty or drops a previously published plane identity. The earlier hits and
