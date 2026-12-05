@@ -516,6 +516,7 @@ namespace Horo::Editor {
             std::size_t staged{};
             std::function<bool()> viewportAuthority;
             std::function<void()> beforeStaging;
+            std::function<void()> afterStaging;
             bool rejectStaging{};
             bool targetsAvailable = true;
             std::optional<ImmersiveContextIdentity> publishDuringInspection;
@@ -547,6 +548,8 @@ namespace Horo::Editor {
                     return Result<std::uint64_t>::Failure(MakeError(Mcp::McpErrors::AuthorizationDenied));
                 viewportAuthority = std::move(authorized);
                 ++staged;
+                if (auto callback = std::exchange(afterStaging, {}))
+                    callback();
                 return Result<std::uint64_t>::Success(1);
             },
                                                 .inspectEditTargets = [&](InspectionSceneRevision revision,
@@ -771,6 +774,32 @@ namespace Horo::Editor {
             CHECK(review.StageScenePreview(*context).HasError());
             CHECK(staged == 0);
             targetsAvailable = true;
+            SECTION("a session that closes during viewport publication cannot return a review ID") {
+                afterStaging = [&] {
+                    CHECK(session.Close().HasValue());
+                };
+                const auto rejected = review.StageScenePreview(*context);
+                REQUIRE(rejected.HasError());
+                CHECK(rejected.ErrorValue().code.Value() == Mcp::McpErrors::AuthorizationDenied.code.Value());
+                CHECK(staged == 1);
+                REQUIRE(viewportAuthority);
+                CHECK_FALSE(viewportAuthority());
+                CHECK(review.Status() == ContextDenied);
+                return;
+            }
+            SECTION("a retired workspace endpoint cannot return a pending review ID") {
+                afterStaging = [&] {
+                    endpoint->retire();
+                };
+                const auto rejected = review.StageScenePreview(*context);
+                REQUIRE(rejected.HasError());
+                CHECK(rejected.ErrorValue().code.Value() == Mcp::McpErrors::AuthorizationDenied.code.Value());
+                CHECK(staged == 1);
+                REQUIRE(viewportAuthority);
+                CHECK_FALSE(viewportAuthority());
+                CHECK(session.SessionKey() == identity.commandSession);
+                return;
+            }
             const auto stagedReview = review.StageScenePreview(*context);
             REQUIRE(stagedReview.HasValue());
             CHECK(stagedReview.Value() == 1);

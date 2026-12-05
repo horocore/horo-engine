@@ -723,12 +723,21 @@ namespace Horo::Editor {
         /** @brief Sends the shared validated Scene payload to the existing preview owner. */
         Result<std::uint64_t> StageSceneProposal(const EditorInspectionCommandEndpoint &endpoint, const Json &arguments,
                                                  std::function<bool()> authorized) {
+            using Output = Result<std::uint64_t>;
+            const auto admitted = [lifetime = endpoint.lifetime, authorized = std::move(authorized)] {
+                return !lifetime.IsCancellationRequested() && authorized && authorized() && !lifetime.IsCancellationRequested();
+            };
+            if (!admitted())
+                return Output::Failure(MakeError(Mcp::McpErrors::AuthorizationDenied));
             const auto proposal = ReadSceneProposal(arguments);
             if (proposal.HasError())
-                return Result<std::uint64_t>::Failure(proposal.ErrorValue());
+                return Output::Failure(proposal.ErrorValue());
             const auto &edits = proposal.Value();
-            return endpoint.proposeEdits(edits.revision, edits.transforms, edits.renames, edits.lights, edits.removals, edits.creations,
-                                         std::move(authorized));
+            auto staged = endpoint.proposeEdits(edits.revision, edits.transforms, edits.renames, edits.lights, edits.removals,
+                                                edits.creations, admitted);
+            if (staged.HasValue() && !admitted())
+                return Output::Failure(MakeError(Mcp::McpErrors::AuthorizationDenied));
+            return staged;
         }
 
         /** @brief Stages the exact proposal on the editor lane and retains a revocable, weak principal lease. */
@@ -817,7 +826,7 @@ namespace Horo::Editor {
         using Output = Result<std::uint64_t>;
         if (endpoint.owner != std::this_thread::get_id() || !endpoint.proposeEdits)
             return Output::Failure(MakeError(Mcp::McpErrors::OwnerUnavailable));
-        if ((tool != SceneEditsTool && tool != SceneTransformsTool) || !authorized || !authorized())
+        if (tool != SceneEditsTool && tool != SceneTransformsTool)
             return Output::Failure(MakeError(Mcp::McpErrors::AuthorizationDenied));
         return StageSceneProposal(endpoint, arguments, std::move(authorized));
     }

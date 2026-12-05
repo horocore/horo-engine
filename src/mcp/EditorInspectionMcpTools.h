@@ -14,7 +14,8 @@ namespace Horo::Editor {
     /** @brief Stages an already catalog-validated Scene intent on the bound editor owner lane.
      * @param endpoint Exact endpoint issued to the admitted editor session. @param tool Registered intent name.
      * @param arguments Arguments from the validated, immutable intent. @param authorized Retained review freshness.
-     * @return A viewport review ID. Applying it still requires the normal editor confirmation.
+     * @return A viewport review ID only while the endpoint and approval still admit it.
+     * Applying it requires separate editor confirmation.
      */
     [[nodiscard]] Result<std::uint64_t> StageEditorScenePlan(const EditorInspectionCommandEndpoint &endpoint, std::string_view tool,
                                                              const nlohmann::json &arguments, std::function<bool()> authorized);

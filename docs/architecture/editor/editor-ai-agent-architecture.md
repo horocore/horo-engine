@@ -398,7 +398,9 @@ Ownership rules:
   A local Edit action can take one validated batched Scene proposal to the
   normal viewport preview owner. The exact session's workspace endpoint
   revalidates each target first, then uses the same typed decoder as the MCP
-  proposal tool. The viewport retains the plan's revocation checks and still
+  proposal tool. The staging boundary checks session and endpoint authority
+  again before returning the viewport review ID. The viewport retains those
+  revocation checks and still
   requires its separate transaction confirmation.
   When the bound Scene endpoint retires, the immersive catalog stops admitting
   new plans and withdraws retained previews, even if the command session is
