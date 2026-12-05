@@ -65,17 +65,17 @@ namespace Horo::XR::RuntimeInternal {
                    (source.role != XRTrackedDeviceRole::Head || source.active == Located(source.pose));
         }
 
-        bool ValidSourceTime(const XRPoseDescriptor &pose, const XRTimeEvidence &first) noexcept {
-            return pose.purpose == XRPosePurpose::SimulationInput && pose.time.simulation && !pose.time.renderPrediction &&
-                   pose.time == first;
+        /** @brief Requires a runtime sample and simulation stamp without presentation prediction. */
+        bool ValidSimulationTime(const XRTimeEvidence &time) noexcept {
+            return time.runtimeSample.IsValid() && time.simulation && time.simulation->IsValid() && !time.renderPrediction;
         }
 
         /** @brief Validates a complete normalized packet before any canonical device generation can change.
-         * @param sources Bounded same-cutoff physical observations. @param session Exact active owner.
+         * @param time Exact validated simulation cutoff. @param sources Bounded same-cutoff physical observations. @param session Exact active owner.
          * @param origin Exact current reference-space origin. @return Original typed failure or complete admission.
          */
-        Result<void> ValidateSourceEvidence(const std::span<const TrackingSourceEvidence> sources, const XRSessionId &session,
-                                            const XRWorldOriginRevision origin) {
+        Result<void> ValidateSourceEvidence(const XRTimeEvidence &time, const std::span<const TrackingSourceEvidence> sources,
+                                            const XRSessionId &session, const XRWorldOriginRevision origin) {
             if (sources.size() > 7)
                 return Result<void>::Failure(MakeError(XRErrors::CapacityExceeded));
             for (std::size_t index = 0; index < sources.size(); ++index) {
@@ -87,7 +87,7 @@ namespace Horo::XR::RuntimeInternal {
                     return prior.role == source.role && prior.kind == source.kind;
                 }))
                     return Result<void>::Failure(MakeError(XRErrors::TrackingSnapshotInvalid));
-                if (!ValidSourceTime(pose, sources.front().pose.time))
+                if (pose.purpose != XRPosePurpose::SimulationInput || pose.time != time)
                     return Result<void>::Failure(MakeError(XRErrors::TimeDomainIncompatible));
                 if (const auto valid = XRPoseSample::Create(pose, session, origin); valid.HasError())
                     return Result<void>::Failure(valid.ErrorValue());
@@ -191,8 +191,7 @@ namespace Horo::XR::RuntimeInternal {
 
         bool ValidPublicationTime(const TrackingPublicationRequest &request, const XRSessionSnapshot &lifecycle,
                                   const XRWorldOriginRevision origin, const std::uint64_t revision) noexcept {
-            return (request.focus == XRTrackingFocusState::Focused) == lifecycle.admitsActions && request.time.runtimeSample.IsValid() &&
-                   request.time.simulation && request.time.simulation->IsValid() && !request.time.renderPrediction &&
+            return (request.focus == XRTrackingFocusState::Focused) == lifecycle.admitsActions && ValidSimulationTime(request.time) &&
                    request.origin == origin && revision != std::numeric_limits<std::uint64_t>::max();
         }
     }  // namespace
@@ -263,13 +262,15 @@ namespace Horo::XR::RuntimeInternal {
     }
 
     /** @copydoc XRTrackingPublication::ObserveSources */
-    Result<void> XRTrackingPublication::ObserveSources(const std::span<const TrackingSourceEvidence> sources) {
+    Result<void> XRTrackingPublication::ObserveSources(const XRTimeEvidence &time, const std::span<const TrackingSourceEvidence> sources) {
         if (auto lane = Lane(); lane.HasError())
             return lane;
         current_.reset();
         if (auto admitted = lifecycle_->Admit(session_, true); admitted.HasError())
             return admitted;
-        if (auto valid = ValidateSourceEvidence(sources, session_, origin_); valid.HasError())
+        if (!ValidSimulationTime(time) || time.runtimeSample < lastRuntimeSample_)
+            return Result<void>::Failure(MakeError(XRErrors::TimeDomainIncompatible));
+        if (auto valid = ValidateSourceEvidence(time, sources, session_, origin_); valid.HasError())
             return valid;
 
         if (auto admitted = AdmitSources(sources); admitted.HasError())

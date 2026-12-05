@@ -102,7 +102,7 @@ namespace Horo::XR::RuntimeInternal {
         PublicationFixture fixture;
         const std::array sources{fixture.Source(XRTrackedDeviceRole::Head), fixture.Source(XRTrackedDeviceRole::LeftController)};
         const auto before = Tests::AllocationProbe::Count();
-        const auto observed = fixture.owner.ObserveSources(sources);
+        const auto observed = fixture.owner.ObserveSources(fixture.Request().time, sources);
         const auto after = Tests::AllocationProbe::Count();
         REQUIRE(observed.HasValue());
         CHECK(after == before);
@@ -130,18 +130,18 @@ namespace Horo::XR::RuntimeInternal {
         PublicationFixture fixture;
         const std::array absent{fixture.Source(XRTrackedDeviceRole::Head, false),
                                 fixture.Source(XRTrackedDeviceRole::LeftController, false)};
-        REQUIRE(fixture.owner.ObserveSources(absent).HasValue());
+        REQUIRE(fixture.owner.ObserveSources(fixture.Request().time, absent).HasValue());
         CHECK(fixture.owner.Devices().empty());
         const std::array active{fixture.Source(XRTrackedDeviceRole::LeftController)};
-        REQUIRE(fixture.owner.ObserveSources(active).HasValue());
+        REQUIRE(fixture.owner.ObserveSources(fixture.Request().time, active).HasValue());
         REQUIRE(fixture.owner.Devices().size() == 1);
         const auto identity = fixture.owner.Devices().front().id;
-        REQUIRE(fixture.owner.ObserveSources(absent).HasValue());
+        REQUIRE(fixture.owner.ObserveSources(fixture.Request().time, absent).HasValue());
         REQUIRE(fixture.owner.Devices().size() == 1);
         CHECK(fixture.owner.Devices().front().id == identity);
         CHECK(fixture.owner.Devices().front().state == XRTrackedDeviceState::TrackingLost);
         CHECK(fixture.owner.Devices().front().capabilities.Has(XRTrackedDeviceCapability::GripPose));
-        REQUIRE(fixture.owner.ObserveSources(active).HasValue());
+        REQUIRE(fixture.owner.ObserveSources(fixture.Request().time, active).HasValue());
         CHECK(fixture.owner.Devices().front().id == identity);
         CHECK(fixture.owner.Devices().front().state == XRTrackedDeviceState::Tracked);
     }
@@ -150,7 +150,7 @@ namespace Horo::XR::RuntimeInternal {
               "[xr][tracking-owner]") {
         PublicationFixture fixture;
         const std::array original{fixture.Source(XRTrackedDeviceRole::LeftController)};
-        REQUIRE(fixture.owner.ObserveSources(original).HasValue());
+        REQUIRE(fixture.owner.ObserveSources(fixture.Request().time, original).HasValue());
         const auto device = fixture.owner.Devices().front();
         REQUIRE(fixture.owner.Publish(fixture.Request()).HasValue());
         std::array candidate{fixture.Source(XRTrackedDeviceRole::Head), fixture.Source(XRTrackedDeviceRole::LeftController)};
@@ -173,7 +173,7 @@ namespace Horo::XR::RuntimeInternal {
             candidate[1].pose.time.simulation.reset();
             candidate[1].pose.time.renderPrediction = Value<XRRenderPredictionTime>(120);
         }
-        CHECK(fixture.owner.ObserveSources(candidate).HasError());
+        CHECK(fixture.owner.ObserveSources(fixture.Request().time, candidate).HasError());
         CHECK(fixture.owner.Current() == nullptr);
         REQUIRE(fixture.owner.Devices().size() == 1);
         CHECK(fixture.owner.Devices().front() == device);
@@ -182,17 +182,17 @@ namespace Horo::XR::RuntimeInternal {
     TEST_CASE("XRRuntime source observations reject foreign lanes and lost canonical session admission", "[xr][tracking-owner]") {
         PublicationFixture fixture;
         const std::array source{fixture.Source(XRTrackedDeviceRole::LeftController)};
-        REQUIRE(fixture.owner.ObserveSources(source).HasValue());
+        REQUIRE(fixture.owner.ObserveSources(fixture.Request().time, source).HasValue());
         const auto device = fixture.owner.Devices().front();
         bool rejected = false;
         std::thread foreign{[&] {
-            rejected = fixture.owner.ObserveSources(source).HasError();
+            rejected = fixture.owner.ObserveSources(fixture.Request().time, source).HasError();
         }};
         foreign.join();
         CHECK(rejected);
         CHECK(fixture.owner.Devices().front() == device);
         REQUIRE(fixture.lifecycle.ApplyEvent(fixture.session, XRSessionEvent::SessionLost).HasValue());
-        CHECK(fixture.owner.ObserveSources(source).HasError());
+        CHECK(fixture.owner.ObserveSources(fixture.Request().time, source).HasError());
         CHECK(fixture.owner.Current() == nullptr);
     }
 
@@ -252,6 +252,40 @@ namespace Horo::XR::RuntimeInternal {
         REQUIRE(fixture.owner.Current());
         CHECK(fixture.owner.Current()->Sequence() == sequence + 1);
         CHECK(fixture.owner.Current()->Actions().empty());
+    }
+
+    TEST_CASE("XRRuntime rejects older observations before reconnecting a device", "[xr][tracking-owner]") {
+        using enum XRTrackedDeviceRole;
+        PublicationFixture fixture;
+        REQUIRE(fixture.owner.ObserveDevice(LeftController, XRTrackedDeviceState::Disconnected, fixture.capabilities).HasValue());
+        REQUIRE(fixture.owner.ObserveDevice(RightController, XRTrackedDeviceState::Tracked, fixture.capabilities).HasValue());
+        const auto retired = fixture.owner.Devices().front();
+        const auto tracked = fixture.owner.Devices().back();
+        REQUIRE(fixture.owner.Publish(fixture.Request()).HasValue());
+        auto old = fixture.Source(LeftController);
+        old.pose.time.runtimeSample = Value<XRRuntimeTime>(99);
+        std::span<const TrackingSourceEvidence> observations{&old, 1};
+        auto time = old.pose.time;
+        SECTION("an older packet cannot reconnect a controller") {}
+        SECTION("an older empty packet cannot mark a controller lost") {
+            observations = {};
+        }
+        SECTION("a pose outside the packet's cutoff cannot reconnect a controller") {
+            time = fixture.Request().time;
+        }
+        const auto rejected = fixture.owner.ObserveSources(time, observations);
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == XRErrors::TimeDomainIncompatible.code.Value());
+        CHECK_FALSE(fixture.owner.Current());
+        CHECK(fixture.owner.Devices().front() == retired);
+        CHECK(fixture.owner.Devices().back() == tracked);
+
+        const std::array current{fixture.Source(LeftController), fixture.Source(RightController)};
+        REQUIRE(fixture.owner.ObserveSources(fixture.Request().time, current).HasValue());
+        const auto reconnected = fixture.owner.Devices().front();
+        CHECK(reconnected.state == XRTrackedDeviceState::Tracked);
+        CHECK(reconnected.id.slot.generation == retired.id.slot.generation + 1);
+        CHECK(fixture.owner.Devices().back() == tracked);
     }
 
     TEST_CASE("XRRuntime tracking device reconnect retires old source evidence without replacing the canonical session",

@@ -71,6 +71,7 @@ namespace Horo::XR::RuntimeInternal {
         [[nodiscard]] Result<XRDeviceId> ObserveDevice(XRTrackedDeviceRole role, XRTrackedDeviceState state,
                                                        XRTrackedDeviceCapabilities capabilities);
         /** @brief Joins one complete native observation packet to the SAME canonical device issuer.
+         * @param time Exact simulation cutoff, required even when no source produced a sample.
          * @param sources At most seven unique head/grip/aim/hand-palm observations from this session's simulation cutoff.
          * @return Success or typed source/session/origin/time/capacity failure; invalid input cannot partly replace devices.
          * @post No absent source is invented. Inactivity retains known devices as TrackingLost, never fabricated Disconnected.
@@ -78,7 +79,7 @@ namespace Horo::XR::RuntimeInternal {
          * Current is revoked before validation. No snapshot publication, Input commit, native call or successful-path allocation occurs.
          * @pre Owner lane, Bind succeeded; borrows are consumed synchronously and never retained.
          */
-        [[nodiscard]] Result<void> ObserveSources(std::span<const TrackingSourceEvidence> sources);
+        [[nodiscard]] Result<void> ObserveSources(const XRTimeEvidence &time, std::span<const TrackingSourceEvidence> sources);
         /** @brief Borrows current canonical source records for one synchronous native sampling operation.
          * @return Bounded canonical slot order; invalidated by ObserveDevice/Bind/Close.
          * @pre Owner-lane serialized call, no retained pointer across a foreign lifecycle operation.

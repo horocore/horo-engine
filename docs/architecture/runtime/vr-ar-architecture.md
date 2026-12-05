@@ -256,9 +256,10 @@ space and complete simulation time evidence before the snapshot is published.
 allocation and distinguishes unsupported pose purposes, temporary unavailability,
 device replacement, snapshot replacement, shutdown, and origin replacement.
 The tracking owner keeps the last accepted runtime sample time for the bound
-session across publication withdrawal and focus changes. It rejects older
-samples before input can be staged. Equal timestamps can carry a new state
-revision.
+session across publication withdrawal and focus changes. Every source packet,
+including an empty one, names its simulation cutoff. Older packets and poses
+from another cutoff are rejected before they can change the recorded devices
+or stage input. Equal timestamps can carry a new state revision.
 
 `XRViewRenderPlan` owns the implemented bounded runtime-ordered view/configuration and
 external-target contract. It uses one representation for mono simulator, primary stereo,

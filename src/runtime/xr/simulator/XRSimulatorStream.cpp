@@ -143,7 +143,9 @@ namespace Horo::XR {
             sources[index] = {source.role, source.kind, SourceActive(source),
                               Pose(source.pose, session, time, simulationTime, false, source.role == XRTrackedDeviceRole::Head)};
         }
-        if (auto observed = host.ObserveSources(session, std::span{sources}.first(step.sourceCount)); observed.HasError())
+        if (auto observed = host.ObserveSources(session, {outcome.actionSampleTime, simulationTime, {}},
+                                                std::span{sources}.first(step.sourceCount));
+            observed.HasError())
             return observed;
         if (auto disconnected = Disconnect(step); disconnected.HasError())
             return disconnected;
