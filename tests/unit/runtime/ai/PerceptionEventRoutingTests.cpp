@@ -458,17 +458,32 @@ namespace Horo::AI {
             CHECK(other.StoredCount() == 0);
         }
 
-        TEST_CASE("Authoritative Gameplay hearing enters owned memory during the Scene sensing phase", "[unit][ai][perception][hearing]") {
+        TEST_CASE("Authoritative Gameplay events enter owned memory during Scene sensing", "[unit][ai][perception][hearing]") {
             auto runtime = std::move(AiSceneRuntime::Create()).Value();
             auto host = Host(Network::NetworkProjectRole::DedicatedServer);
             auto registry = std::make_shared<const PerceptionDescriptorRegistry>(Registry());
             const PerceptionBlackboardProjection projection{MakeIdentity<BlackboardKeyId>(3), MakeIdentity<BlackboardKeyId>(4)};
             auto controller = Controller(projection);
+            const auto damage = MakeIdentity<PerceptionListenerTypeId>(10);
+            const auto contact = MakeIdentity<PerceptionListenerTypeId>(11);
+            const auto team = MakeIdentity<PerceptionListenerTypeId>(12);
             const auto hearing = MakeIdentity<PerceptionListenerTypeId>(13);
+            bool mixed{};
+            bool descriptorConflict{};
+            SECTION("hearing keeps one coalesced observation per source") {}
+            SECTION("all authored event kinds share one sensing and projection window") {
+                mixed = true;
+            }
+            SECTION("a descriptor failure withdraws the whole event batch") {
+                mixed = true;
+                descriptorConflict = true;
+            }
             controller.perceptionEndpoints = std::make_shared<const AiControllerPerceptionEndpoints>(
                 AiControllerPerceptionEndpoints{.registry = registry,
-                                                .listeners = {hearing},
-                                                .sources = {SenseTypeIds::Hearing},
+                                                .listeners = mixed ? std::vector{damage, contact, team, hearing} : std::vector{hearing},
+                                                .sources = mixed ? std::vector{SenseTypeIds::Hearing, SenseTypeIds::Damage,
+                                                                               SenseTypeIds::Touch, SenseTypeIds::Team}
+                                                                 : std::vector{SenseTypeIds::Hearing},
                                                 .blackboardProjection = projection});
             const AiControllerComponent binding{.controller = controller.controller,
                                                 .decisionAsset = controller.decisionAsset,
@@ -513,7 +528,26 @@ namespace Horo::AI {
             auto &older = std::get<HearingPerceptionEvent>(superseded.delivery.event);
             older.emittedTick = 0;
             older.lifetimeTicks = 2;
-            const std::array batch{sound, independentSound, superseded};
+            std::vector batch{sound, independentSound, superseded};
+            if (mixed) {
+                const auto damagePosition = Math::WorldCoordinate64::FromMillimeters(200, 0, 0);
+                const auto sourceRef = ProjectPerceptionSource(source);
+                batch.push_back(
+                    {{recipient, damage, DamagePerceptionEvent{sourceRef, damagePosition, 2}, 1}, PerceptionFilterDecision::Accept});
+                batch.push_back(
+                    {{recipient, contact, ProximityPerceptionEvent{sourceRef, soundPosition}, 1}, PerceptionFilterDecision::Accept});
+                batch.push_back(
+                    {{recipient, team,
+                      TeamMessagePerceptionEvent{1, sourceRef, ProjectPerceptionSource(independentSource), independentPosition}, 1},
+                     PerceptionFilterDecision::Accept});
+                batch.push_back({{recipient, damage, DamagePerceptionEvent{sourceRef, {}, 0}, 1}, PerceptionFilterDecision::Accept});
+                batch.push_back({{recipient, contact, ProximityPerceptionEvent{sourceRef, {}}, 1}, PerceptionFilterDecision::Reject});
+                auto stale = sourceRef;
+                ++stale.generation;
+                batch.push_back({{recipient, contact, ProximityPerceptionEvent{stale, {}}, 1}, PerceptionFilterDecision::Accept});
+                if (descriptorConflict)
+                    batch.push_back({{recipient, contact, DamagePerceptionEvent{sourceRef, {}, 2}, 1}, PerceptionFilterDecision::Accept});
+            }
             const auto quantum = Duration::FromNanoseconds(execution.memory.fixedStep.count());
             PerceptionSpatialBroadphase foreignSpatial;
             const auto inputs = spatial.Current()->Inputs();
@@ -547,14 +581,40 @@ namespace Horo::AI {
                         AIErrors::PerceptionSpatialStale);
             ExpectError(Gameplay::PollPerceptionWithGameplay(runtime, view, spatial, 0, quantum, producer), AIErrors::PerceptionMemoryInvalid);
             CHECK(captures == 0);
+            if (descriptorConflict) {
+                ExpectError(Gameplay::PollPerceptionWithGameplay(runtime, view, spatial, 1, quantum, producer),
+                            AIErrors::PerceptionDependencyMissing);
+                REQUIRE(runtime.PollPerceptionAtSensePoll(view, spatial, 2, quantum).HasValue());
+                const auto afterTick = runtime.ReadPerceptionAtSafePoint(view, listener);
+                REQUIRE(afterTick.HasValue());
+                CHECK(afterTick.Value().count == 0);
+                runtime.BeginShutdown();
+                return;
+            }
             REQUIRE(Gameplay::PollPerceptionWithGameplay(runtime, view, spatial, 1, quantum, producer).HasValue());
             REQUIRE(Gameplay::PollPerceptionWithGameplay(runtime, view, spatial, 1, quantum, producer).HasValue());
             CHECK(captures == 1);
             REQUIRE(runtime.PublishPerceptionBlackboardsAtBlackboardSync(view, spatial, 1).HasValue());
             const auto perceived = runtime.ReadPerceptionAtSafePoint(view, listener);
             REQUIRE(perceived.HasValue());
-            REQUIRE(perceived.Value().count == 1);
-            CHECK(perceived.Value().entries[0].lastKnownPosition == independentPosition);
+            REQUIRE(perceived.Value().count == (mixed ? 4 : 1));
+            const auto observations = std::span{perceived.Value().entries}.first(perceived.Value().count);
+            const auto findSense = [&](const SenseTypeId sense) {
+                return std::ranges::find_if(observations, [sense](const auto &observation) {
+                    return observation.key.sense == sense;
+                });
+            };
+            const auto heard = findSense(SenseTypeIds::Hearing);
+            REQUIRE(heard != observations.end());
+            CHECK(heard->lastKnownPosition == independentPosition);
+            if (mixed) {
+                CHECK(findSense(SenseTypeIds::Damage) != observations.end());
+                CHECK(findSense(SenseTypeIds::Touch) != observations.end());
+                CHECK(findSense(SenseTypeIds::Team) != observations.end());
+            }
+            const auto inspection = runtime.CaptureAgentInspectionAtSafePoint(view, recipient, {});
+            REQUIRE(inspection.HasValue());
+            CHECK(inspection.Value().perceptionEventDrops == (mixed ? 3 : 0));
             CHECK(runtime.ReadPerceptionAtSafePoint(view, source).Value().count == 0);
             CHECK(runtime.ReadPerceptionAtSafePoint(view, independentSource).Value().count == 0);
             const auto projected = runtime.CapabilityAtSafePoint().ReadBlackboard(recipient, projection.positions);
@@ -562,24 +622,34 @@ namespace Horo::AI {
             REQUIRE(projected.Value());
             const auto &positionsValue = std::get<BlackboardCollectionValue>(*projected.Value());
             REQUIRE(positionsValue.count == 1);
-            CHECK(std::get<Math::WorldCoordinate64>(positionsValue.elements[0]) == independentPosition);
+            CHECK(std::get<Math::WorldCoordinate64>(positionsValue.elements[0]) == perceived.Value().entries[0].lastKnownPosition);
+            REQUIRE(runtime.PollPerceptionAtSensePoll(view, spatial, 2, quantum).HasValue());
+            const auto afterTick = runtime.CaptureAgentInspectionAtSafePoint(view, recipient, {});
+            REQUIRE(afterTick.HasValue());
+            CHECK(afterTick.Value().perceptionEventDrops == 0);
             runtime.BeginShutdown();
         }
 
-        TEST_CASE("Gameplay sensing windows acquired from a Scene view expire after structural publication",
-                  "[unit][ai][perception][events][hearing]") {
+        TEST_CASE("Gameplay sensing windows expire after structural publication", "[unit][ai][perception][events][hearing]") {
             Fixture fixture;
             auto memory = fixture.Memory(fixture.recipient);
             const auto sound = fixture.Sound();
-            const auto captured =
+            const auto fromView =
                 PerceptionEventSource::Capture(fixture.scene->View(), fixture.ai, fixture.host, Network::NetworkModeWorldKind::Standalone,
                                                fixture.registry, fixture.filtering, std::span{&sound, 1});
-            REQUIRE(captured.HasValue());
+            REQUIRE(fromView.HasValue());
+            auto fromOwner = fixture.Capture(std::span{&sound, 1});
             Runtime::SceneCommandBuffer addUnrelatedEntity;
             (void)addUnrelatedEntity.Create({});
             REQUIRE(fixture.scene->Commit(addUnrelatedEntity).HasValue());
-            ExpectError(captured.Value().Deliver(0, memory), AIErrors::PerceptionEventStale);
+            ExpectError(fromView.Value().Deliver(0, memory), AIErrors::PerceptionEventStale);
+            ExpectError(fromOwner.Deliver(0, memory), AIErrors::PerceptionEventStale);
             CHECK(memory.StoredCount() == 0);
+
+            REQUIRE(fixture.filtering.Publish(fixture.scene->View(), 2, fixture.listeners, fixture.sources).HasValue());
+            const auto current = fixture.Capture(std::span{&sound, 1});
+            REQUIRE(current.Deliver(0, memory).HasValue());
+            CHECK(memory.StoredCount() == 1);
         }
 
         TEST_CASE("Hearing coalesces by emission tick before producer order and only among admitted sounds",

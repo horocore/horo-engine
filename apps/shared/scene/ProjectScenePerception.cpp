@@ -1,6 +1,7 @@
 #include "ProjectScenePerception.h"
 
 #include "Horo/AI/AIErrors.h"
+#include "Horo/AI/PerceptionEventRouting.h"
 #include "Horo/AI/PerceptionSpatialBroadphase.h"
 #include "Horo/Runtime/Scene/RuntimeSceneDefinition.h"
 
@@ -22,17 +23,29 @@ namespace Horo::Application::Internal {
         constexpr std::size_t MaximumAncestors = 128;
         using Positions = Result<std::vector<AI::AiScenePerceptionPosition>>;
 
-        /** @brief Engine-owned hearing metadata. No executable provider is constructed. */
-        struct GameplayHearingDescriptors final {
-            const AI::PerceptionDescriptorOrigin origin{.provider = AI::PerceptionProviderId::Create(1).Value()};
-            const AI::SenseTypeDescriptor sense{AI::SenseTypeIds::Hearing, origin, "Gameplay hearing", {}};
-            const AI::StimulusTypeDescriptor stimulus{AI::StimulusTypeIds::Sound, origin, "Committed Gameplay sound", 1, {}};
+        /** @brief Engine-owned Gameplay route metadata. These senses do not instantiate native providers. */
+        struct GameplayEventDescriptor final {
+            AI::SenseTypeId sense;
+            AI::StimulusTypeId stimulus;
+            const char *senseName;
+            const char *stimulusName;
         };
 
-        /** @brief Copies native metadata and refuses claims on the engine-owned Gameplay hearing route. */
+        const std::array GameplayEventDescriptors{
+            GameplayEventDescriptor{AI::SenseTypeIds::Damage, AI::StimulusTypeIds::Damage, "Gameplay damage", "Committed Gameplay damage"},
+            GameplayEventDescriptor{AI::SenseTypeIds::Touch, AI::StimulusTypeIds::Contact, "Gameplay contact",
+                                    "Committed Gameplay contact"},
+            GameplayEventDescriptor{AI::SenseTypeIds::Team, AI::StimulusTypeIds::Team, "Gameplay team message",
+                                    "Committed Gameplay team message"},
+            GameplayEventDescriptor{AI::SenseTypeIds::Hearing, AI::StimulusTypeIds::Sound, "Gameplay hearing", "Committed Gameplay sound"},
+        };
+
+        /** @brief Copies native metadata and refuses claims on engine-owned Gameplay event routes. */
         Result<void> AddNativeContract(const AI::PerceptionSenseContract &contract, std::vector<AI::SenseTypeDescriptor> &senses,
                                         std::vector<AI::StimulusTypeDescriptor> &stimuli) {
-            if (contract.sense.identity == AI::SenseTypeIds::Hearing || contract.stimulus.identity == AI::StimulusTypeIds::Sound)
+            if (AI::IsGameplayEventSense(contract.sense.identity) ||
+                std::ranges::find(GameplayEventDescriptors, contract.stimulus.identity, &GameplayEventDescriptor::stimulus) !=
+                    GameplayEventDescriptors.end())
                 return Result<void>::Failure(MakeError(AI::AIErrors::PerceptionDescriptorConflict));
             senses.push_back(contract.sense);
             const auto existing = std::ranges::find(stimuli, contract.stimulus.identity, &AI::StimulusTypeDescriptor::identity);
@@ -427,25 +440,26 @@ namespace Horo::Application::Internal {
             std::vector<AI::SenseTypeDescriptor> senses;
             std::vector<AI::StimulusTypeDescriptor> stimuli;
             std::vector<AI::PerceptionListenerDescriptor> listeners;
-            const auto authoredHearing = std::ranges::find(policy.listeners, AI::SenseTypeIds::Hearing,
-                                                            &ProjectPerceptionListenerSelection::sense);
-            const bool usesHearing = authoredHearing != policy.listeners.end();
-            senses.reserve(contracts.size() + usesHearing);
-            stimuli.reserve(contracts.size() + usesHearing);
+            senses.reserve(contracts.size() + GameplayEventDescriptors.size());
+            stimuli.reserve(contracts.size() + GameplayEventDescriptors.size());
             listeners.reserve(policy.listeners.size());
             for (const auto &contract : contracts) {
                 if (auto added = AddNativeContract(contract, senses, stimuli); added.HasError())
                     return Output::Failure(std::move(added).ErrorValue());
             }
-            std::optional<GameplayHearingDescriptors> hearing;
-            if (usesHearing) {
-                hearing.emplace();
-                senses.push_back(hearing->sense);
-                stimuli.push_back(hearing->stimulus);
+            const AI::PerceptionDescriptorOrigin origin{.provider = AI::PerceptionProviderId::Create(1).Value()};
+            for (const auto &event : GameplayEventDescriptors) {
+                if (std::ranges::find(policy.listeners, event.sense, &ProjectPerceptionListenerSelection::sense) == policy.listeners.end())
+                    continue;
+                senses.push_back({event.sense, origin, event.senseName, {}});
+                stimuli.push_back({event.stimulus, origin, event.stimulusName, 1, {}});
             }
             for (const auto &listener : policy.listeners) {
-                if (listener.sense == AI::SenseTypeIds::Hearing) {
-                    listeners.push_back(BindListener(listener.listener, hearing->sense, hearing->stimulus));
+                const auto event = std::ranges::find(GameplayEventDescriptors, listener.sense, &GameplayEventDescriptor::sense);
+                if (event != GameplayEventDescriptors.end()) {
+                    const auto sense = std::ranges::find(senses, event->sense, &AI::SenseTypeDescriptor::identity);
+                    const auto stimulus = std::ranges::find(stimuli, event->stimulus, &AI::StimulusTypeDescriptor::identity);
+                    listeners.push_back(BindListener(listener.listener, *sense, *stimulus));
                     continue;
                 }
                 const auto owner = std::ranges::find(contracts, listener.sense, [](const auto &item) {

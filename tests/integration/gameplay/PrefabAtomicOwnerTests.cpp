@@ -942,6 +942,33 @@ namespace Horo::Application::PrefabAtomicTest {
             CHECK(Internal::FreezeProjectNativePerceptionRegistry(*policy.Value()->native, std::span{&contract, 1}).HasError());
         }
 
+        TEST_CASE("Project Perception binds all built-in Gameplay event types without a native provider",
+                  "[prefab][integration][ai][perception][host]") {
+            const auto asset = Assets::AssetId::Parse("5c881920-450f-4ca7-b938-d151696ea419").Value();
+            const auto definition = std::move(Runtime::SceneDefinitionBuilder{{7}, {42}}).Build().Value();
+            const auto policy = CaptureProjectPerception(definition, asset, R"({
+                "schema": 2,
+                "sceneAsset": "5c881920-450f-4ca7-b938-d151696ea419",
+                "sceneRevision": 42,
+                "worldOriginMillimeters": [0,0,0],
+                "controllers": [{"controller":11,"listeners":[91,92,93,94],"sources":[2,3,4,5],"layers":1,"mask":1}],
+                "native": {"listeners":[{"id":91,"sense":2},{"id":92,"sense":3},{"id":93,"sense":4},{"id":94,"sense":5}],
+                           "radiusMillimeters":4000,"visibleLayers":1,"workUnitsPerTick":64}
+            })");
+            REQUIRE(policy.HasValue());
+            REQUIRE(policy.Value()->native);
+            const auto captured = Internal::FreezeProjectNativePerceptionRegistry(*policy.Value()->native, {});
+            REQUIRE(captured.HasValue());
+            const auto listeners = captured.Value()->Listeners();
+            const std::array expected{AI::StimulusTypeIds::Sound, AI::StimulusTypeIds::Damage, AI::StimulusTypeIds::Contact,
+                                      AI::StimulusTypeIds::Team};
+            REQUIRE(listeners.size() == expected.size());
+            for (std::size_t index = 0; index < expected.size(); ++index) {
+                CHECK(listeners[index].availability == AI::PerceptionListenerAvailability::Available);
+                CHECK(listeners[index].descriptor.stimuli[0].identity == expected[index]);
+            }
+        }
+
         /** @brief Returns a well-formed authored controller for which the captured catalog has no descriptor. */
         AI::AiControllerComponent UnavailableController(AI::AiControllerComponent component) {
             component.controller = AI::TestSupport::MakeIdentity<AI::ControllerTypeId>(999);

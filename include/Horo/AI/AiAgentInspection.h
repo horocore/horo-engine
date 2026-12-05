@@ -85,5 +85,6 @@ namespace Horo::AI {
         std::optional<AiInspectionFailure> perceptionFailure;
         std::vector<AiInspectionSenseProvider> senseProviders;
         std::size_t perceptionProjectionDrops{}; /**< Capacity drops from the last synchronized projection. */
+        std::size_t perceptionEventDrops{};      /**< Invalid, stale or filtered Gameplay deliveries from the last sensing tick. */
     };
 }  // namespace Horo::AI

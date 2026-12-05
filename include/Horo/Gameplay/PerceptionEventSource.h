@@ -45,7 +45,7 @@ namespace Horo::Gameplay {
     /**
      * @brief One bounded owner-thread sensing window captured from authoritative Gameplay producers.
      * @details The composition root alone captures committed producer output. All borrowed owners and the frozen registry
-     * outlive this window. Delivery rechecks the live host role, AI publication and Scene generations; no producer callback,
+     * outlive this window. Delivery rechecks the live host role, AI publication and captured Scene structure; no producer callback,
      * mutable source-system capability, topology policy or durable squad state enters Perception. Close before owner teardown.
      */
     class PerceptionEventSource final {
@@ -54,7 +54,7 @@ namespace Horo::Gameplay {
 
         /**
          * @brief Captures one complete producer batch for an authoritative Scene window.
-         * @param scene Live scene owner, borrowed read-only.
+         * @param scene Live Scene whose exact current structural publication is captured read-only.
          * @param ai Live AI owner, borrowed read-only.
          * @param host Active host network composition, the authority for world roles.
          * @param world Exact selected host world; client worlds are denied under ADR-022.
@@ -71,7 +71,7 @@ namespace Horo::Gameplay {
                                                                    const AI::PerceptionSpatialBroadphase &filtering,
                                                                    std::span<const CommittedPerceptionDelivery> deliveries);
 
-        /** @brief Captures the same authoritative batch from an immutable view instead of borrowing the Scene owner.
+        /** @brief Captures the same authoritative batch from a previously acquired Scene view.
          * @param scene Exact current structural publication. Any subsequent structural change revokes the window.
          * @param ai Live AI owner. @param host Active network authority. @param world Exact selected hosted world.
          * @param registry Frozen perception descriptors. @param filtering Exact spatial owner for this Scene.
@@ -126,8 +126,6 @@ namespace Horo::Gameplay {
                               const Network::NetworkModeComposition &host,
                               const CapturedAuthority &authority, const AI::PerceptionDescriptorRegistry &registry,
                               const AI::PerceptionSpatialBroadphase &filtering, std::span<const CommittedPerceptionDelivery> deliveries);
-        /** @brief Returns live structural evidence for the owner overload, or the exact captured view. */
-        [[nodiscard]] Runtime::RuntimeSceneView CurrentScene() const noexcept;
         /** @brief Rejects retained windows after authority revocation, travel, AI replacement or source closure. */
         [[nodiscard]] Result<void> ValidateCurrent() const;
         /** @brief Binds a declared recipient to the current active AI owner and exact memory. */
@@ -135,12 +133,11 @@ namespace Horo::Gameplay {
                                                      const AI::AIPerceptionMemory &memory) const;
         /** @brief Routes a sound individually or skips superseded records during a complete sensing pass. */
         [[nodiscard]] Result<void> DeliverRecord(std::size_t index, AI::AIPerceptionMemory &memory, DeliveryMode mode) const;
-        /** @brief Consumes admitted hearing for one exact Scene-owned listener at this fixed tick. */
-        [[nodiscard]] Result<void> DeliverSensingWindow(std::uint64_t tick, const AI::AiControllerPerceptionEndpoints &endpoints,
-                                                        AI::AIPerceptionMemory &memory) const;
+        /** @brief Consumes admitted Gameplay facts for one recipient and reports the number of rejected deliveries. */
+        [[nodiscard]] Result<std::size_t> DeliverSensingWindow(std::uint64_t tick, const AI::AiControllerPerceptionEndpoints &endpoints,
+                                                               AI::AIPerceptionMemory &memory) const;
 
         Runtime::RuntimeSceneView capturedScene_;
-        const Runtime::RuntimeScene *scene_{};
         const AI::AiSceneRuntime *ai_;
         const Network::NetworkModeComposition *host_;
         Network::NetworkModeRoleView role_;

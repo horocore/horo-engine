@@ -868,6 +868,7 @@ namespace {
                                           "workspace.game.ai_inspection_provider",
                                           "workspace.game.ai_inspection_provider_available",
                                           "workspace.game.ai_inspection_provider_unavailable",
+                                          "workspace.game.ai_inspection_perception_event_drops",
                                           "workspace.game.ai_inspection_capability_spatial",
                                           "workspace.game.ai_inspection_capability_sight",
                                           "workspace.game.ai_inspection_capability_acoustic",

@@ -1443,6 +1443,12 @@ Native and verified package roles acquire the same generation through their
 actual module host. Retirement closes admission before image unload; an instance
 pins that image until its module-owned destroy callback has returned on the owner
 thread. No callback may survive solely through a copied function pointer.
+Deferred activation stages recipient instances outside the live AI population.
+It rejects nested activation and revalidates the Scene, spatial publication, and
+provider generation before publishing the complete set.
+During a synchronous poll, retirement revokes admission immediately and defers
+destruction of the selected provider until its active callback returns.
+A nested call cannot advance the active Scene sensing tick.
 
 Providers receive bounded frozen candidate identities and canonical positions.
 They return only binary outcomes indexed into that invocation's candidate set;
@@ -1557,6 +1563,15 @@ Decision. The projected prefix uses memory order and the smaller collection
 capacity. The Agent inspector reports omitted observations for that batch.
 The full memory snapshot keeps its raw observations. A spatial authorization
 renewal with unchanged values refreshes reads without waking the Decision.
+
+An explicitly composed Gameplay event feed can deliver hearing, damage, contact,
+and team observations to declared listeners during the same Scene sensing phase.
+Project Perception policy resolves those built-in listeners without a native
+provider registration. The host still owns committed event production and exact
+recipient disclosure. Invalid, stale, and filtered deliveries for a declared
+recipient are counted in its Agent inspection snapshot for that sensing tick.
+Superseded hearing records are coalesced without increasing the rejected count.
+A feed failure prevents that recipient's event batch from publishing to memory.
 
 Local Perception qualification uses the deterministic "Clustered Perception
 bursts" case in HoroAITests. The fixture publishes 8,192 sources across 32
@@ -1682,6 +1697,9 @@ loss. Gameplay event capture now requires the live broadphase owner; replacement
 revokes retained windows. Delivery checks subject and, for Team events, sender
 policy independently, in addition to the producer's explicit delivery permission,
 network authority, descriptor and generation admission.
+Each captured event batch also expires when the Scene structurally changes.
+Hosts reacquire a current Scene view and open a fresh sensing window after a
+streaming commit, even if the previous batch's specific entities survived.
 
 `PerceptionPublication` in `HoroAISceneIntegration` supplies the bounded
 BlackboardSync boundary for staged memory. It revalidates every remembered subject

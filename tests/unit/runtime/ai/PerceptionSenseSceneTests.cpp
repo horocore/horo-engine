@@ -17,7 +17,9 @@ namespace Horo::AI {
         struct State final {
             std::atomic_bool admission{true};
             std::function<void()> callback;
+            std::function<void()> factoryCallback;
             std::size_t calls{};
+            std::size_t destroyed{};
             bool sensed{true};
         };
 
@@ -78,8 +80,12 @@ namespace Horo::AI {
                                                           4,
                                                           2},
                                                          {state.get(), [](void *raw) -> IPerceptionSenseProvider * {
-                    return new Sense{*static_cast<State *>(raw)};
-                }, [](void *, IPerceptionSenseProvider *provider) noexcept {
+                    auto &test = *static_cast<State *>(raw);
+                    if (test.factoryCallback)
+                        test.factoryCallback();
+                    return new Sense{test};
+                }, [](void *raw, IPerceptionSenseProvider *provider) noexcept {
+                    ++static_cast<State *>(raw)->destroyed;
                     delete provider;
                 }}};
                 auto captured = PerceptionSenseGeneration::Capture(std::span{&registration, 1},
@@ -145,8 +151,33 @@ namespace Horo::AI {
             CHECK(fixture.memory->StoredCount() == 0);
         }
 
-        TEST_CASE("Scene agent inspection reports admitted provider capabilities and revocation", "[unit][ai][sense-scene]") {
+        TEST_CASE("Scene provider activation publishes only while its admission is current", "[unit][ai][sense-scene]") {
             Fixture fixture;
+            enum class Admission {
+                Immediate,
+                Nested,
+                Rejected,
+                Shutdown,
+                PollShutdown,
+                PollNested
+            };
+            auto admission = Admission::Immediate;
+            SECTION("initial Scene preparation publishes admitted capabilities") {}
+            SECTION("a deferred factory cannot enter nested Perception activation") {
+                admission = Admission::Nested;
+            }
+            SECTION("a rejected deferred factory leaves activation retryable") {
+                admission = Admission::Rejected;
+            }
+            SECTION("a deferred factory retiring the runtime cannot publish a provider") {
+                admission = Admission::Shutdown;
+            }
+            SECTION("retirement keeps the polling provider alive until its callback returns") {
+                admission = Admission::PollShutdown;
+            }
+            SECTION("nested sensing cannot advance the Scene tick while polling a provider") {
+                admission = Admission::PollNested;
+            }
             auto controller = TestSupport::MakeFixture(1, 11, 1, 0);
             controller.agent.controller->requiredCapabilities =
                 controller.agent.controller->requiredCapabilities.Union(AiCapabilitySet::Of(AiCapability::Perception));
@@ -174,9 +205,11 @@ namespace Horo::AI {
                                                        .radiusMillimeters = 10'000,
                                                        .visibleLayers = 1,
                                                        .workUnitsPerTick = 100};
+            const bool initialExecution =
+                admission == Admission::Immediate || admission == Admission::PollShutdown || admission == Admission::PollNested;
             const AiScenePerceptionActivationInput perception{spatial, {}, [entity](const Runtime::RuntimeSceneView &) {
                 return Result<std::vector<AiScenePerceptionPosition>>::Success({{*entity, {}}});
-            }, execution};
+            }, initialExecution ? std::optional{execution} : std::nullopt};
             AiSceneActivationParticipant participant{runtime, descriptors, perception};
             const auto prepared = participant.Prepare(definition.Value(), view);
             REQUIRE(prepared.HasValue());
@@ -184,6 +217,56 @@ namespace Horo::AI {
             prepared.Value()->Publish();
             const auto agent = runtime.CapabilityAtSafePoint().ResolveAgent(controller.agent.agent.agent);
             REQUIRE(agent.HasValue());
+            const auto activate = [&] {
+                return runtime.ActivatePerceptionAtSafePoint(view, spatial, execution);
+            };
+            if (admission == Admission::Nested) {
+                fixture.state->factoryCallback = [&] {
+                    ExpectError(activate(), AIErrors::PerceptionDescriptorConflict);
+                    ExpectError(runtime.ReadPerceptionAtSafePoint(view, *entity), AIErrors::RuntimeUnavailable);
+                };
+                REQUIRE(activate().HasValue());
+            } else if (admission == Admission::Rejected) {
+                fixture.state->factoryCallback = [] {
+                    throw std::runtime_error("test factory refused admission");
+                };
+                ExpectError(activate(), AIErrors::PerceptionProviderFailed);
+                ExpectError(runtime.ReadPerceptionAtSafePoint(view, *entity), AIErrors::RuntimeUnavailable);
+                fixture.state->factoryCallback = {};
+                REQUIRE(activate().HasValue());
+            } else if (admission == Admission::Shutdown) {
+                fixture.state->factoryCallback = [&] {
+                    runtime.BeginShutdown();
+                };
+                ExpectError(activate(), AIErrors::PerceptionSpatialStale);
+                CHECK(fixture.state->destroyed == 1);
+                ExpectError(runtime.ActiveBinding(), AIErrors::RuntimeUnavailable);
+                return;
+            }
+            if (admission == Admission::PollShutdown) {
+                fixture.state->callback = [&] {
+                    runtime.BeginShutdown();
+                    CHECK(fixture.state->destroyed == 0);
+                };
+                const auto quantum = Duration::FromNanoseconds(execution.memory.fixedStep.count());
+                ExpectError(runtime.PollPerceptionAtSensePoll(view, spatial, 1, quantum), AIErrors::RuntimeUnavailable);
+                CHECK(fixture.state->calls == 1);
+                CHECK(fixture.state->destroyed == 1);
+                ExpectError(runtime.ActiveBinding(), AIErrors::RuntimeUnavailable);
+                return;
+            }
+            if (admission == Admission::PollNested) {
+                const auto quantum = Duration::FromNanoseconds(execution.memory.fixedStep.count());
+                fixture.state->callback = [&] {
+                    ExpectError(runtime.PollPerceptionAtSensePoll(view, spatial, 2, quantum), AIErrors::SchedulerPhaseInvalid);
+                };
+                REQUIRE(runtime.PollPerceptionAtSensePoll(view, spatial, 1, quantum).HasValue());
+                CHECK(fixture.state->calls == 1);
+                fixture.state->callback = {};
+                REQUIRE(runtime.PollPerceptionAtSensePoll(view, spatial, 2, quantum).HasValue());
+                CHECK(fixture.state->calls == 2);
+                return;
+            }
             const auto active = runtime.CaptureAgentInspectionAtSafePoint(view, agent.Value(), {});
             REQUIRE(active.HasValue());
             REQUIRE(active.Value().senseProviders.size() == 1);

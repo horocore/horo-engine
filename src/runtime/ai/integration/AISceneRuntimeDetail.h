@@ -30,6 +30,7 @@ namespace Horo::AI::Detail {
         std::uint64_t projectedTick{};
         std::uint64_t projectedSpatialRevision{};
         std::size_t nextSense{};
+        std::size_t eventDrops{};
     };
 
     /** @brief Separates a provider fault from a failure of the Scene's sensing window. */
@@ -59,7 +60,8 @@ namespace Horo::AI::Detail {
         BlackboardInstanceBinding blackboardBinding;
         std::unique_ptr<BlackboardInstance> blackboard;
         std::unique_ptr<AiTaskLifecycle> task;
-        std::unique_ptr<SceneAgentPerception> sensing;
+        std::shared_ptr<SceneAgentPerception>
+            sensing; /**< A synchronous sensing pass pins the provider through callback-side retirement. */
         CancellationSource cancellation;
         bool retired{};
     };
@@ -136,6 +138,8 @@ namespace Horo::AI::Detail {
         std::optional<Error> perceptionPollFailure; /**< Same-tick retries cannot replay native callbacks. */
         bool replacingDecision{};                   /**< Owner-lane fence across replacement provider callbacks. */
         bool closed{};
+        bool activatingPerception{}; /**< Owner-lane fence across deferred Perception factory callbacks. */
+        bool pollingPerception{};    /**< A nested callback cannot advance the active owner-lane sensing tick. */
     };
 
     /** @brief Resolves node declarations to unique admitted listener identities. */
