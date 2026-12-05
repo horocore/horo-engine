@@ -9,14 +9,18 @@ namespace Horo::Tests::OpenXR {
         FrameMetricRecorder metrics;
         metrics.Start();
         bool waitFailed{};
-        bool endFailed{};
+        XrResult endResult = XR_SUCCESS;
         SECTION("successful empty frame") {}
         SECTION("failed wait") {
             waitFailed = true;
         }
         SECTION("failed end followed by explicit recovery") {
-            endFailed = true;
+            endResult = XR_ERROR_RUNTIME_FAILURE;
         }
+        SECTION("a result from a different native call cannot accept an empty frame") {
+            endResult = XR_TIMEOUT_EXPIRED;
+        }
+        const bool endFailed = endResult != XR_SUCCESS;
         {
             CompositorFixture fixture;
             REQUIRE(fixture.compositor.Bind({&FrameScript::GetProc}, {}, NativeCompositorColorSpace::RuntimeDefault, metrics.handles)
@@ -28,9 +32,10 @@ namespace Horo::Tests::OpenXR {
                 const auto frame = fixture.Begin();
                 if (endFailed) {
                     REQUIRE(fixture.frames.Abort(frame) == XRFrameStatus::Ok);
-                    fixture.script.endResult = XR_ERROR_RUNTIME_FAILURE;
+                    fixture.script.endResult = endResult;
                     CHECK(fixture.compositor.EndEmpty(frame).HasError());
                     CHECK(fixture.compositor.RetainedFault());
+                    CHECK(fixture.frames.Snapshot().phase != XRFramePhase::Idle);
                     fixture.Recover();
                 } else {
                     fixture.Empty(frame);
@@ -251,17 +256,21 @@ namespace Horo::Tests::OpenXR {
     }
 
     TEST_CASE("XR color coverage is sampled only after native projection acceptance", "[xr][native][telemetry][resolution]") {
-        bool rejected{};
+        XrResult endResult = XR_SUCCESS;
         bool saturated{};
         SECTION("runtime accepts the scaled projection") {
             // The fixture defaults to a successful native submission and an available metrics queue.
         }
         SECTION("runtime rejects the same projection") {
-            rejected = true;
+            endResult = XR_ERROR_RUNTIME_FAILURE;
+        }
+        SECTION("a result from a different native call cannot accept a projection") {
+            endResult = XR_TIMEOUT_EXPIRED;
         }
         SECTION("runtime accepts while telemetry drops records") {
             saturated = true;
         }
+        const bool rejected = endResult != XR_SUCCESS;
         FrameMetricRecorder metrics;
         metrics.Start(saturated ? 2U : 128U);
         {
@@ -276,15 +285,17 @@ namespace Horo::Tests::OpenXR {
             REQUIRE(fixture.frames.Submit(frame, submitted) == XRFrameStatus::Ok);
             REQUIRE(fixture.color.PollRelease().Value());
             REQUIRE(fixture.frames.Release(frame, image) == XRFrameStatus::Ok);
-            if (rejected)
-                fixture.script.endResult = XR_ERROR_RUNTIME_FAILURE;
+            fixture.script.endResult = endResult;
             const std::array targets{NativeProjectionTarget{&fixture.color, image}};
             const auto dropped = Telemetry::Runtime::GetStatistics().droppedRecords;
             CHECK(fixture.compositor.EndProjection(frame, plan, targets).HasError() == rejected);
             if (saturated)
                 CHECK(Telemetry::Runtime::GetStatistics().droppedRecords > dropped);
-            if (rejected)
+            if (rejected) {
+                CHECK(fixture.compositor.RetainedFault());
+                CHECK(fixture.frames.Snapshot().phase != XRFramePhase::Idle);
                 fixture.Recover();
+            }
         }
         metrics.Finish();
         std::size_t count{};

@@ -1365,6 +1365,9 @@ Native frame metrics distinguish the session-loss grace period at wait, begin
 and end. An end during that period clears its native call obligation and
 withdraws projection history without publishing presentation or cadence
 evidence. Loss closes admission until the host retires the session.
+Only `XR_SUCCESS` from `xrEndFrame` records frame acceptance. An unexpected
+result keeps the native completion obligation for quiescent recovery and
+produces no accepted projection, coverage or cadence observation.
 
 The editor's XR Setup command reads the selected application's discovery and graphics
 evidence through the same typed port available to non-graphical consumers. A session

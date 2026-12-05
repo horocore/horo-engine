@@ -695,14 +695,14 @@ namespace Horo::XR::OpenXRInternal {
             return Result<void>::Failure(dispatched.ErrorValue());
         const auto result = dispatched.Value();
         RecordProjectionInterval(projection && result == XR_SUCCESS);
-        if (XR_FAILED(result)) {
+        const bool lossPending = result == XR_SESSION_LOSS_PENDING;
+        if (result != XR_SUCCESS && !lossPending) {
             RecordOutcome(NativeFrameMetricOutcome::EndFailed);
             fault_ = passthrough && (result == XR_ERROR_NOT_PERMITTED_PASSTHROUGH_FB || result == XR_ERROR_PERMISSION_INSUFFICIENT)
                          ? MakeError(XRErrors::PermissionDenied, "end frame")
                          : NativeError("end frame", result);
             return Result<void>::Failure(*fault_);
         }
-        const bool lossPending = result == XR_SESSION_LOSS_PENDING;
         if (!lossPending)
             metrics_.RecordAcceptedEnd(projection);
         metrics_.frameDepth.Observe(0);
