@@ -132,8 +132,10 @@ For older records, use the original run's timing measurements to create the
 capture and update the check digest, or rerun the timing check with the declared
 limits. Planning rows need no timing limits until they are claimed.
 
-For `setup`, `input`, `comfort`, `lifecycle`, `recovery` and required `haptics`,
-store the redacted observation and a JSON receipt for each check. The receipt
+For `setup`, `input`, `comfort`, `lifecycle`, and `recovery`, store the
+redacted observation and a JSON receipt for each check. Store the same files
+for `haptics` reported as `Passed` or `PassedWithLimitations`, including when
+the matrix row leaves haptics out of `requiredOptionalChecks`. The receipt
 contains `schemaVersion: 1`, `evidenceLevel: "PhysicalDeviceQualification"`,
 the smoke record's exact `tuple` and `provenance`, the `check` name, and the
 observation's `artifactSha256`. Set the check's `evidenceSha256` to the digest

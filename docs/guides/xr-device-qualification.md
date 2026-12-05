@@ -200,9 +200,12 @@ with `--mr-capture <capture.json>`. The
 [XR release qualification guide](xr-release-qualification.md) defines the exact
 redacted record. Keep any limited optional results visible in the matrix.
 Pass `--physical-check-evidence-dir <directory>` with `--expect` to verify the
-setup, input, comfort, lifecycle, recovery and any required haptics receipts
+setup, input, comfort, lifecycle, recovery and reported haptics receipts
 against their SHA-256-named observation files. The checker verifies each receipt
-against the declared tuple and the same smoke run. It also rejects check
+against the declared tuple and the same smoke run. A haptics result of
+`Passed` or `PassedWithLimitations` requires a receipt even when haptics is
+outside the release claim. Unclaimed haptics may be marked `NotRun` without
+a receipt. The checker also rejects check
 receipts used as observations and JSON observations with another tuple or run.
 Display, timing and MR captures satisfy their dedicated checks only. A separate
 redacted observation may support several checks when it records each outcome.

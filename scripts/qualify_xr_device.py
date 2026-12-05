@@ -435,8 +435,11 @@ def physical_check_capture(path: Path, record: dict, check: str) -> str:
 
 
 def required_physical_check_receipts(record: dict, optional: set[str]) -> Iterator[tuple[str, str]]:
-    """List the required checks whose captures use the generic receipt format."""
-    for check in sorted((CORE_CHECKS | optional) - SPECIALIZED_PHYSICAL_CHECKS):
+    """List generic receipts required by the gate or by a reported haptics result."""
+    checks = CORE_CHECKS | optional
+    if record["checks"]["haptics"]["status"] in {"Passed", "PassedWithLimitations"}:
+        checks.add("haptics")
+    for check in sorted(checks - SPECIALIZED_PHYSICAL_CHECKS):
         yield check, record["checks"][check]["evidenceSha256"]
 
 

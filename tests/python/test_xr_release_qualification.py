@@ -278,6 +278,42 @@ def test_unlisted_foreign_capture_cannot_supply_physical_observations(release, c
             else "Physical observation capture is from a different product tuple or smoke run") in result.stderr
 
 
+@pytest.mark.parametrize(("status", "foreign", "error"), [
+    ("Passed", False, None),
+    ("Passed", True, "haptics capture is from a different product tuple"),
+    ("PassedWithLimitations", True, "haptics capture is from a different product tuple"),
+    ("NotRun", False, None),
+])
+def test_reported_haptics_are_bound_to_the_smoke_run_even_without_a_claim(release, status, foreign, error):
+    matrix, evidence = release
+    row, other = matrix["tuples"]
+    row["requiredOptionalChecks"] = []
+    record = json.loads((evidence / row["recordSha256"]).read_bytes())
+    haptics = record["checks"]["haptics"]
+    haptics["status"] = status
+    if status != "Passed":
+        record["status"] = "PassedWithLimitations"
+        haptics["issue"] = "limited-haptics"
+    if status == "NotRun":
+        haptics["evidenceSha256"] = None
+    if foreign:
+        unrelated = json.loads((evidence / other["recordSha256"]).read_bytes())
+        haptics["evidenceSha256"] = unrelated["checks"]["haptics"]["evidenceSha256"]
+    row["recordSha256"] = store(evidence, json.dumps(record).encode())
+    declaration = evidence / store(evidence, json.dumps(row["declaration"]).encode())
+
+    release_result = run_matrix(release)
+    device_result = subprocess.run(
+        [sys.executable, str(SCRIPTS / "qualify_xr_device.py"), str(evidence / row["recordSha256"]),
+         "--expect", str(declaration), "--physical-check-evidence-dir", str(evidence)],
+        capture_output=True, text=True, check=False,
+    )
+    for result in (release_result, device_result):
+        assert result.returncode == int(error is not None), result.stderr
+        if error is not None:
+            assert error in result.stderr
+
+
 @pytest.mark.parametrize("view_count", [1, 4])
 def test_xr_1_0_claim_requires_physical_stereo_capture(release, view_count):
     matrix, evidence = release
