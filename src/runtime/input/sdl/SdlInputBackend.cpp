@@ -293,7 +293,7 @@ namespace Horo::Input {
         bool touchAdmissionClosed{};
         bool gyroRequested{};
         bool gyroSyncPending{};
-        bool initialDiscoveryPending{true};
+        bool deviceDiscoveryPending{true};
 
         void HandleKeyboardEvent(const SDL_Event &event);
         void HandlePointerEvent(const SDL_Event &event);
@@ -591,7 +591,7 @@ namespace Horo::Input {
         const std::unique_ptr<SDL_JoystickID[], decltype(&SDL_free)> nativeIds{SDL_GetJoysticks(&count), &SDL_free};
         if (!nativeIds)
             return;
-        initialDiscoveryPending = false;
+        deviceDiscoveryPending = false;
         for (int index = 0; index < count; ++index) {
             const auto native = nativeIds[static_cast<std::size_t>(index)];
             if (SDL_IsGamepad(native))
@@ -638,9 +638,16 @@ namespace Horo::Input {
             case SDL_EVENT_GAMEPAD_REMAPPED:
                 RemapGamepad(event.gdevice.which);
                 break;
-            case SDL_EVENT_GAMEPAD_REMOVED:
-                CloseDevice(event.gdevice.which);
+            case SDL_EVENT_GAMEPAD_REMOVED: {
+                const auto native = event.gdevice.which;
+                const auto found = devices.find(native);
+                if (found != devices.end() && found->second.gamepad) {
+                    CloseDevice(native);
+                    // SDL also emits this event when a connected joystick loses its mapping.
+                    OpenRawJoystick(native);
+                }
                 break;
+            }
             case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
             case SDL_EVENT_GAMEPAD_BUTTON_UP:
                 if (const auto found = devices.find(event.gbutton.which); found != devices.end() && found->second.gamepad)
@@ -711,7 +718,7 @@ namespace Horo::Input {
             impl_->AdmitWindowFocus();
         if (impl_->gyroSyncPending)
             impl_->SyncGyroscopes();
-        if (impl_->initialDiscoveryPending)
+        if (impl_->deviceDiscoveryPending)
             impl_->OpenAttachedDevices();
     }
 
@@ -831,6 +838,7 @@ namespace Horo::Input {
         const std::string owned{mapping};
         if (SDL_AddGamepadMapping(owned.c_str()) < 0)
             return Result<void>::Failure(SdlError(MappingInvalid, "SDL rejected the optional gamepad mapping."));
+        impl_->deviceDiscoveryPending = true;
         return Result<void>::Success();
     }
 

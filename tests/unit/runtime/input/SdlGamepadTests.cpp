@@ -168,6 +168,10 @@ namespace {
         event.gaxis.axis = SDL_GAMEPAD_AXIS_LEFTX;
         event.gaxis.value = 24575;
         backend.ProcessEvent(event);
+        event = {};
+        event.type = SDL_EVENT_GAMEPAD_REMOVED;
+        event.gdevice.which = native.native;
+        backend.ProcessEvent(event);
 
         REQUIRE(SDL_SetJoystickVirtualButton(native.joystick, 0, true));
         SDL_UpdateJoysticks();
@@ -280,6 +284,12 @@ namespace {
         SDL_GUIDToString(SDL_GetJoystickGUID(native.joystick), guid.data(), static_cast<int>(guid.size()));
         const std::string mapping = std::string{guid.data()} + ",Horo mapped device,a:b0,leftx:a0,";
         REQUIRE(backend.InstallGamepadMapping(mapping).HasValue());
+        SECTION("the owner receives SDL mapping events") {}
+        SECTION("another consumer already drained the mapping events") {
+            SDL_PumpEvents();
+            SDL_FlushEvent(SDL_EVENT_GAMEPAD_ADDED);
+            SDL_FlushEvent(SDL_EVENT_GAMEPAD_REMAPPED);
+        }
         backend.BeginFrame(2);
         backend.PollEvents();
         const auto &mapped = backend.Commit();

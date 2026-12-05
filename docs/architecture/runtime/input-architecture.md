@@ -784,7 +784,10 @@ text for missing or unsupported package presentation. Runtime UI retains the
 provider through its descriptor/presentation lifetime. The SDL adapter accepts
 host-admitted mapping records. Raw-to-canonical upgrades and mapping changes
 publish a fresh device generation through ordinary event collection, requiring
-explicit reassignment. Rumble checks native capability, validates finite
+explicit reassignment. Installing a mapping also schedules device discovery on
+the next input frame so a raw controller can upgrade when its add event was
+already drained. A joystick that remains attached after losing its canonical
+mapping can return through the raw device path. Rumble checks native capability, validates finite
 amplitudes and stops on focus/window/mapping retirement and adapter shutdown.
 
 ### INP-001.6/7 consumer migration
