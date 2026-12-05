@@ -4346,7 +4346,7 @@
     "workspace.xr_setup.inspect_title": {"text": "XR Inspector"},
     "workspace.xr_setup.inspect_unavailable": {"text": "Inspector evidence is unavailable."},
     "workspace.xr_setup.inspect_idle": {"text": "Start XR Play to inspect a session."},
-    "workspace.xr_setup.inspect_waiting": {"text": "Waiting for the first current tracking sample."},
+    "workspace.xr_setup.inspect_waiting": {"text": "Waiting for a current tracking sample."},
     "workspace.xr_setup.inspect_unfocused": {"text": "The session does not have input focus."},
     "workspace.xr_setup.inspect_events": {"text": "Runtime events are pending. Tracking is temporarily withheld."},
     "workspace.xr_setup.inspect_current": {"text": "Current session and tracking evidence"},

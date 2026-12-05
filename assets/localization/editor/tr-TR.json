@@ -4346,7 +4346,7 @@
     "workspace.xr_setup.inspect_title": {"text": "XR Denetçisi"},
     "workspace.xr_setup.inspect_unavailable": {"text": "Denetim verisi kullanılamıyor."},
     "workspace.xr_setup.inspect_idle": {"text": "Oturumu incelemek için XR oynatmayı başlatın."},
-    "workspace.xr_setup.inspect_waiting": {"text": "İlk güncel izleme örneği bekleniyor."},
+    "workspace.xr_setup.inspect_waiting": {"text": "Güncel bir izleme örneği bekleniyor."},
     "workspace.xr_setup.inspect_unfocused": {"text": "Oturum girdi odağına sahip değil."},
     "workspace.xr_setup.inspect_events": {"text": "Çalışma zamanı olayları bekliyor. İzleme verisi geçici olarak gösterilmiyor."},
     "workspace.xr_setup.inspect_current": {"text": "Güncel oturum ve izleme verisi"},

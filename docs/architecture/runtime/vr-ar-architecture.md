@@ -1433,8 +1433,10 @@ beyond the display budget. The editor receives no action payloads, native
 handles, pose or joint coordinates, gaze, camera or room data. The inspector
 cannot authorize sensitive capture.
 Stopping, lost, and destroyed sessions withdraw capability and tracking rows.
-Setup test admission reports stale capability and request capacity using
-localized guidance. A rejected request leaves the last completed test intact.
+The Inspector marks a retained report as unfocused or waiting when it lacks
+focus or a current tracking sample. Setup test admission reports stale
+capability and request capacity using localized guidance. A rejected request
+leaves the last completed test and its guidance visible.
 
 Detailed capture is an explicit bounded operation with channels, duration/frame/byte
 limits, privacy purpose, retention/export and a manifest recording completeness,

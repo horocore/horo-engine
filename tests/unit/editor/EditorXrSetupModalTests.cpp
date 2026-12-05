@@ -130,7 +130,9 @@ namespace {
         inspection.sampleNanoseconds = 1'000'000;
         inspection.focused = true;
         inspection.deviceCount = 2;
-        CHECK(fixture.Draw().find(fixture.Label("inspect_devices")) != std::string::npos);
+        const auto current = fixture.Draw();
+        CHECK(current.find(fixture.Label("inspect_current")) != std::string::npos);
+        CHECK(current.find(fixture.Label("inspect_devices")) != std::string::npos);
 
         using enum EditorXrInspectionStatus;
         SECTION("a live session without current tracking keeps only the admitted plan visible") {
@@ -159,12 +161,18 @@ namespace {
         }
         SECTION("an invalidated tracking revision cannot expose the previous sample") {
             inspection.trackingRevision = 0;
-            CHECK(fixture.Draw().find(fixture.Label("inspect_devices")) == std::string::npos);
+            const auto text = fixture.Draw();
+            CHECK(text.find(fixture.Label("inspect_waiting")) != std::string::npos);
+            CHECK(text.find(fixture.Label("inspect_current")) == std::string::npos);
+            CHECK(text.find(fixture.Label("inspect_devices")) == std::string::npos);
         }
         SECTION("focus loss hides a sample even if its status was copied as current") {
             inspection.session = XR::XRSessionState::Visible;
             inspection.focused = false;
-            CHECK(fixture.Draw().find(fixture.Label("inspect_devices")) == std::string::npos);
+            const auto text = fixture.Draw();
+            CHECK(text.find(fixture.Label("inspect_unfocused")) != std::string::npos);
+            CHECK(text.find(fixture.Label("inspect_current")) == std::string::npos);
+            CHECK(text.find(fixture.Label("inspect_devices")) == std::string::npos);
         }
         SECTION("a retired session cannot expose retained negotiation or tracking facts") {
             for (const auto state : {XR::XRSessionState::Stopping, XR::XRSessionState::Lost, XR::XRSessionState::Destroyed}) {
@@ -201,5 +209,20 @@ namespace {
         const auto queued = fixture.Draw();
         CHECK(queued.find(fixture.Label("test_queued")) != std::string::npos);
         CHECK(queued.find(fixture.Label(guidance)) == std::string::npos);
+    }
+
+    TEST_CASE("XR Setup shows both the completed failure and the next request rejection", "[editor][xr][setup]") {
+        SetupFixture fixture;
+        fixture.setup.report.mayRequestTest = true;
+        fixture.setup.report.test = EditorXrSetupTestState::Failed;
+        fixture.setup.report.issue = EditorXrSetupIssue::Permission;
+        fixture.setup.rejection = &XR::XRErrors::CapabilityStale;
+        static_cast<void>(fixture.Draw());
+        fixture.PressSessionTest();
+        const auto text = fixture.Draw();
+        CHECK(text.find(fixture.Label("test_failed")) != std::string::npos);
+        CHECK(text.find(fixture.Label("permission_denied")) != std::string::npos);
+        CHECK(text.find(fixture.Label("stale")) != std::string::npos);
+        CHECK(text.find("private XR provider detail") == std::string::npos);
     }
 }  // namespace
