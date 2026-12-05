@@ -942,6 +942,20 @@ namespace Horo::Tests::OpenXRApplication {
             CHECK(fixture.session->ValidateDeviceQualification(replacement, fixture.frontend->Capabilities().support).HasValue());
             CHECK(fixture.session->ValidateDeviceQualification(admitted, fixture.frontend->Capabilities().support).HasError());
         }
+        SECTION("loss while reading the test session withdraws the previous qualification") {
+            fixture.script.census.fail = GENERATE("read-spaces", "read-formats");
+            fixture.script.census.failureResult = XR_SESSION_LOSS_PENDING;
+            RequireValue(fixture.play->RequestSetupTest());
+            fixture.play->PumpSetupTest();
+
+            CHECK(fixture.play->ReadSetup().test == Failed);
+            CHECK(fixture.play->ReadSetup().issue == Editor::EditorXrSetupIssue::Unavailable);
+            CHECK_FALSE(fixture.play->ReadSetup().display);
+            CHECK(fixture.play->ReadDeviceQualificationPreflight().HasError());
+            CHECK(fixture.session->ValidateDeviceQualification(admitted, fixture.frontend->Capabilities().support).HasError());
+            CHECK(fixture.script.native.liveSessions == 0);
+            CHECK(fixture.script.native.liveInstances == 1);
+        }
         SECTION("changing installed-host admission invalidates the prerequisite") {
             fixture.admission = false;
             CHECK(fixture.play->ReadDeviceQualificationPreflight().HasError());

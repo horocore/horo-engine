@@ -1323,4 +1323,28 @@ namespace Horo::Tests::OpenXR {
         CHECK(fixture.native.liveSessions == 0);
         CHECK(fixture.native.liveInstances == 0);
     }
+
+    TEST_CASE("OpenXR setup rejects loss-pending census counts and data before emitting preflight evidence", "[unit][xr][native][setup]") {
+        CensusFixture fixture;
+        const auto stage = GENERATE("spaces", "read-spaces", "formats", "read-formats");
+        fixture.census.fail = stage;
+        fixture.census.failureResult = XR_SESSION_LOSS_PENDING;
+        REQUIRE(fixture.owner.PrepareDiscovery(fixture.Discovery()).HasValue());
+        REQUIRE(fixture.owner.PrepareSession(fixture.Preparation()).HasValue());
+        const auto census = fixture.owner.DiscoverSession(fixture.Preparation());
+        REQUIRE(census.HasError());
+        const bool readingSpaces = fixture.census.fail == "spaces" || fixture.census.fail == "read-spaces";
+        const std::string_view operation = readingSpaces ? "xrEnumerateReferenceSpaces" : "xrEnumerateSwapchainFormats";
+        CHECK(census.ErrorValue().message.find(operation) != std::string::npos);
+        CHECK_FALSE(fixture.owner.Session().IsValid());
+        CHECK(fixture.native.liveSessions == 1);
+        CHECK(fixture.census.calls.back() == stage);
+        REQUIRE(fixture.owner.RetireSession().HasValue());
+        CHECK(fixture.native.liveSessions == 0);
+
+        fixture.census.fail = {};
+        REQUIRE(fixture.owner.PrepareSession(fixture.Preparation()).HasValue());
+        REQUIRE(fixture.owner.DiscoverSession(fixture.Preparation()).HasValue());
+        REQUIRE(fixture.owner.Close().HasValue());
+    }
 }  // namespace Horo::Tests::OpenXR
