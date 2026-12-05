@@ -273,6 +273,9 @@ diagnostic bundle. The release checker requires the same build, ABI, API level
 and source revision, a matching physical ADB connection, and an active native
 presentation with at least one accepted frame and no crash. Pin both the APK
 and Android build digests when collecting this report.
+Optional pressure readings and observation windows must retain the deployer's
+typed fields and transition order. The release checker rejects incomplete
+windows, duplicate transition identities, and unrecognized fields.
 The `checks` object maps `lifecyclePresentation`, `inputPermissionStorage`,
 `pressureRecovery` and `deploymentInterruption` to SHA-256 digests of the
 redacted observations. Keep the interruption result separately, including a

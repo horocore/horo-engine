@@ -1059,6 +1059,29 @@ def test_standalone_android_host_requires_a_deployment_receipt(release):
     (("observed", "crashObserved"), True, "requires a crash-free accepted frame"),
     (("observed", "observationWindow"), {"durationSeconds": 2, "complete": True, "truncated": True, "transitions": []},
      "deployment observation is incomplete"),
+    (("observed", "thermal"), {"revision": 1, "state": "unsupported", "raw": "private-host-data"},
+     "Unexpected fields in Android host thermal observation"),
+    (("observed", "battery"), {"revision": 1, "state": "discharging", "percent": 101},
+     "Invalid Android host battery observation"),
+    (("observed", "refresh"), {"revision": 1, "state": "unavailable", "milliHz": 90000},
+     "Invalid Android host refresh observation"),
+    (("observed", "pacing"), {"revision": 1, "state": "baseline", "intervalMs": 16},
+     "Invalid Android host pacing observation"),
+    (("observed", "observationWindow"), {"durationSeconds": True, "complete": True, "truncated": False, "transitions": []},
+     "Invalid Android host deployment observation window duration"),
+    (("observed", "observationWindow"), {"durationSeconds": 2, "complete": True, "truncated": False, "transitions": {}},
+     "Invalid Android host deployment transition inventory"),
+    (("observed", "observationWindow"), {"durationSeconds": 2, "complete": True, "truncated": False, "transitions": [
+        {"category": "thermal", "elapsedNs": 2, "revision": 1, "state": "none"},
+        {"category": "thermal", "elapsedNs": 1, "revision": 2, "state": "light"},
+    ]}, "Invalid Android host deployment transition timestamp"),
+    (("observed", "observationWindow"), {"durationSeconds": 2, "complete": True, "truncated": False, "transitions": [
+        {"category": "thermal", "elapsedNs": 1, "revision": 1, "state": "none"},
+        {"category": "thermal", "elapsedNs": 2, "revision": 1, "state": "light"},
+    ]}, "Duplicate Android host deployment transition"),
+    (("observed", "observationWindow"), {"durationSeconds": 2, "complete": True, "truncated": False, "transitions": [
+        {"category": "memory", "elapsedNs": 1, "revision": 1, "state": "low", "raw": "private-host-data"},
+    ]}, "Unexpected fields in Android host memory observation"),
 ])
 def test_standalone_android_host_rejects_invalid_deployment(release, path, value, reason):
     matrix, evidence = release
@@ -1075,6 +1098,7 @@ def test_standalone_android_host_rejects_invalid_deployment(release, path, value
     result = run_matrix(release)
     assert result.returncode == 1
     assert reason in result.stderr
+    assert "private-host-data" not in result.stderr + result.stdout
 
 
 def test_standalone_android_host_deployment_requires_exact_receipt_bytes(release):

@@ -16,7 +16,9 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 import project
-from qualify_xr_android import check_android_host_deployment, check_android_preflight, validate_android_preflight
+from qualify_xr_android import (
+    check_android_host_deployment, check_android_preflight, check_host_deployment_observations, validate_android_preflight,
+)
 
 PROFILE = "qualification-debug"
 VULKAN_PROFILE = "qualification-vulkan-development"
@@ -1110,11 +1112,15 @@ class AndroidDeployTests(unittest.TestCase):
 
     def test_vulkan_observation_keeps_ordered_pressure_and_lifecycle_transitions_across_polls(self):
         resumed = LIFECYCLE.replace("state=2", "state=3")
-        paused = resumed.replace("lifecycleRevision=3", "lifecycleRevision=4").replace("state=3", "state=4")
+        paused = resumed.replace("lifecycleRevision=3", "lifecycleRevision=4").replace("state=3", "state=4").replace("hasWindow=1", "hasWindow=0")
         recovered = resumed.replace("lifecycleRevision=3", "lifecycleRevision=5")
         initial_memory = log_line("host-memory revision=1 state=normal")
         startup = log_line(resumed) + log_line(FRAME) + initial_memory
         startup += log_line("host-pacing revision=1 state=baseline intervalMs=16 attempts=2")
+        startup += log_line("host-thermal revision=1 state=none")
+        startup += log_line("host-power revision=1 state=disabled")
+        startup += log_line("host-battery revision=1 state=unavailable percent=-1")
+        startup += log_line("host-refresh revision=1 state=observed milliHz=90000")
         pressure = log_line("host-pacing revision=2 state=memory-conservation intervalMs=32 attempts=29", stamp="1795000000.107000000")
         pressure += log_line("host-memory revision=2 state=low", stamp="1795000000.106000000")
         background = log_line(paused, stamp="1795000000.108000000")
@@ -1122,6 +1128,8 @@ class AndroidDeployTests(unittest.TestCase):
         recovery = log_line(recovered, stamp="1795000000.109000000")
         recovery += log_line("host-memory revision=4 state=normal", stamp="1795000000.109500000")
         recovery += log_line("host-pacing revision=3 state=baseline intervalMs=16 attempts=63", stamp="1795000000.110000000")
+        recovery += log_line("host-battery revision=2 state=charging percent=83", stamp="1795000000.110000000")
+        recovery += log_line("host-refresh revision=2 state=unavailable milliHz=0", stamp="1795000000.110000000")
         recovery += log_line("host-memory revision=99 state=critical", uid="10200")
         recovery += log_line("host-memory revision=100 state=critical payload=private-observation")
         status, report, commands = self.execute(
@@ -1130,6 +1138,7 @@ class AndroidDeployTests(unittest.TestCase):
 
         self.assertEqual((status, report["status"], report["qualification"]["physicalXrQualification"]), (0, "complete", "not_run"))
         self.assertEqual(commands.count(LOGCAT), 1 + 5)  # Launch receipt, then the two-second sampling window.
+        check_host_deployment_observations(report["observed"])
         window = report["observed"]["observationWindow"]
         self.assertEqual({key: window[key] for key in ("durationSeconds", "complete", "truncated")},
                          {"durationSeconds": 2, "complete": True, "truncated": False})

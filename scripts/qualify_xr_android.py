@@ -11,8 +11,9 @@ import zipfile
 import zlib
 
 from project import (
-    DEPLOY_REPORT_BYTES, FRAME_FIELDS, OPENXR_DEVELOPMENT_PROFILES, OPENXR_LOADER_NAME, PLATFORM_STATE_LINES,
-    PROVENANCE_ASSET, STATE_FIELDS, STATE_FLAGS, android_profile, archive_limits,
+    DEPLOY_OBSERVATION_MAX_SECONDS, DEPLOY_REPORT_BYTES, DEPLOY_TRANSITION_BYTES, DEPLOY_TRANSITION_LIMIT,
+    FRAME_FIELDS, OPENXR_DEVELOPMENT_PROFILES, OPENXR_LOADER_NAME, PLATFORM_STATE_LINES, PROVENANCE_ASSET,
+    STATE_FIELDS, STATE_FLAGS, android_profile, archive_limits, canonical_json, platform_state,
 )
 from qualify_xr_device import (
     ANDROID_DEPLOYMENT_FIELDS, ANDROID_RECEIPT_FIELDS, MAX_ARTIFACT_BYTES, MAX_RECORD_BYTES, decode_record, fields, in_set, is_digest,
@@ -25,6 +26,7 @@ DEPLOY_HOSTS = {"linux-x64", "macos-arm64", "macos-x64", "windows-x64"}
 ANDROID_PREFLIGHT_FIELDS = {"receiptSha256", "apkSha256", "deviceBuildSha256", "profile", "adbConnection"}
 HOST_CHECKS = {"lifecyclePresentation", "inputPermissionStorage", "pressureRecovery", "deploymentInterruption"}
 HOST_DEPLOYMENT_PROFILE = "qualification-vulkan-development"
+HOST_TRANSITION_CATEGORIES = set(PLATFORM_STATE_LINES) | {"lifecycle"}
 
 
 def check_android_host_qualification(data: bytes, digest: str, record: dict) -> dict:
@@ -87,28 +89,91 @@ def check_host_deployment_artifact(value: object, receipt: dict) -> None:
             and receipt["androidApi"] >= profile["minimumApi"], "Invalid Android host deployment ABI or API")
 
 
+def check_host_lifecycle(value: object) -> dict:
+    """Read a typed lifecycle sample, including samples with a withdrawn surface."""
+    lifecycle = fields(value, {*STATE_FIELDS, *STATE_FLAGS, "width", "height", "attempts", "presentAccepted"},
+                       "Android host deployment lifecycle")
+    require(all(is_uint64(item) for item in lifecycle.values())
+            and all(lifecycle[name] <= 1 for name in STATE_FLAGS)
+            and all(lifecycle[name] < 10**8 for name in ("width", "height")),
+            "Invalid Android host deployment lifecycle observation")
+    return lifecycle
+
+
+def check_host_platform_observation(category: str, value: object) -> None:
+    """Admit only the typed values that round-trip through the deployer's redacted parser."""
+    pattern = PLATFORM_STATE_LINES[category]
+    required = {"revision", "state"}
+    observation = receipt_fields(value, required, pattern.groupindex.keys() - required,
+                                 f"Android host {category} observation")
+    error = f"Invalid Android host {category} observation"
+    state = observation["state"]
+    require(isinstance(state, str) and len(state) <= 32
+            and all(is_uint64(item) for name, item in observation.items() if name != "state"), error)
+    payload = dict(observation)
+    if category == "battery":
+        payload.setdefault("percent", -1)
+    elif category == "refresh":
+        payload.setdefault("milliHz", 0)
+    encoded = " ".join(f"{name}={payload[name]}" for name in pattern.groupindex if name in payload)
+    match = pattern.fullmatch(f"host-{category} {encoded}")
+    require(match is not None and platform_state(category, match) == observation, error)
+
+
+def check_host_observation_window(value: object) -> None:
+    """Verify the deployer's bounded, ordered pressure and lifecycle timeline."""
+    window = fields(value, {"durationSeconds", "complete", "truncated", "transitions"},
+                    "Android host deployment observation window")
+    require(window["complete"] is True and window["truncated"] is False, "Android host deployment observation is incomplete")
+    duration = window["durationSeconds"]
+    require(is_json_integer(duration) and 1 <= duration <= DEPLOY_OBSERVATION_MAX_SECONDS,
+            "Invalid Android host deployment observation window duration")
+    transitions = window["transitions"]
+    require(isinstance(transitions, list) and len(transitions) <= DEPLOY_TRANSITION_LIMIT,
+            "Invalid Android host deployment transition inventory")
+    previous = 0
+    seen = set()
+    size = 0
+    for transition in transitions:
+        require(isinstance(transition, dict) and {"category", "elapsedNs"} <= transition.keys(),
+                "Invalid Android host deployment transition")
+        category, elapsed = transition["category"], transition["elapsedNs"]
+        require(in_set(category, HOST_TRANSITION_CATEGORIES), "Invalid Android host deployment transition category")
+        require(is_uint64(elapsed) and elapsed >= previous, "Invalid Android host deployment transition timestamp")
+        previous = elapsed
+        sample = {key: item for key, item in transition.items() if key not in {"category", "elapsedNs"}}
+        if category == "lifecycle":
+            check_host_lifecycle(sample)
+            identity = (category, elapsed, tuple(sorted(sample.items())))
+        else:
+            check_host_platform_observation(category, sample)
+            identity = (category, sample["revision"])
+        require(identity not in seen, "Duplicate Android host deployment transition")
+        seen.add(identity)
+        size += len(canonical_json(transition)) + 1
+        require(size <= DEPLOY_TRANSITION_BYTES, "Android host deployment transition bytes exceed the size limit")
+
+
 def check_host_deployment_observations(value: object) -> None:
     """Require an active native presentation and an accepted frame from the launch."""
     observed = receipt_fields(value, {"crashObserved", "lifecycle", "renderer"},
                               set(PLATFORM_STATE_LINES) | {"observationWindow"}, "Android host deployment observations")
-    lifecycle = fields(observed["lifecycle"], {*STATE_FIELDS, *STATE_FLAGS, "width", "height", "attempts", "presentAccepted"},
-                       "Android host deployment lifecycle")
-    require(all(is_json_integer(item) and 0 <= item < 2**64 for item in lifecycle.values()),
-            "Invalid Android host deployment lifecycle observation")
+    lifecycle = check_host_lifecycle(observed["lifecycle"])
     require(all(lifecycle[name] == 1 for name in STATE_FLAGS)
             and all(lifecycle[name] > 0 for name in ("activity", "process", "window", "presentation", "width", "height")),
             "Android host deployment did not observe active native presentation")
     renderer = fields(observed["renderer"], {*FRAME_FIELDS, "stage", "outcome"}, "Android host deployment renderer")
-    require(all(is_json_integer(renderer[name]) and 0 <= renderer[name] < 2**64 for name in FRAME_FIELDS)
+    require(all(is_uint64(renderer[name]) for name in FRAME_FIELDS)
             and in_set(renderer["stage"], {"begin", "execute", "present"})
             and in_set(renderer["outcome"], {"accepted", "backpressure", "failed"}),
             "Invalid Android host deployment frame observation")
     require(observed["crashObserved"] is False and 0 < renderer["presentAccepted"] <= renderer["attempts"],
             "Android host deployment requires a crash-free accepted frame")
+    for category in PLATFORM_STATE_LINES:
+        if category in observed:
+            check_host_platform_observation(category, observed[category])
     if "observationWindow" in observed:
-        window = fields(observed["observationWindow"], {"durationSeconds", "complete", "truncated", "transitions"},
-                        "Android host deployment observation window")
-        require(window["complete"] is True and window["truncated"] is False, "Android host deployment observation is incomplete")
+        check_host_observation_window(observed["observationWindow"])
 
 
 def check_android_host_deployment(data: bytes, receipt: dict) -> set[str]:
@@ -134,6 +199,11 @@ def receipt_fields(value: object, required: set[str], optional: set[str], name: 
 def is_json_integer(value: object) -> bool:
     """Exclude JSON booleans from integer fields."""
     return isinstance(value, int) and not isinstance(value, bool)
+
+
+def is_uint64(value: object) -> bool:
+    """Read nonnegative integers within the native counter range."""
+    return is_json_integer(value) and 0 <= value < 2**64
 
 
 def android_runtime_version(value: object) -> str:
