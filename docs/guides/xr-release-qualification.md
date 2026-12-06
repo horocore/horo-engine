@@ -299,8 +299,9 @@ retirement. The deployment requires successful renderer session census and a
 stereo target outcome from the same process, including a recorded target refusal.
 Controller sampling and interaction still require physical qualification.
 Use the signed `android-qualification-openxr-quest-projection-development`
-artifact and `android-deploy --runtime openxr --require-openxr-frame` to record
-one stereo frame accepted by the runtime. To assemble this variant, choose
+artifact and `android-deploy --runtime openxr` to record one stereo frame
+accepted by the runtime. The immersive profile requires frame evidence by default.
+To assemble this variant, choose
 `qualification-openxr-quest-projection-development` and add `--openxr-frame-probe`
 alongside the renderer session and action Input options. This profile uses a
 dedicated immersive Activity identity and targets Android API 34 for Quest 3.

@@ -715,6 +715,16 @@ class AndroidDeployTests(unittest.TestCase):
                 self.assertEqual((status, result["error"]), (1, error))
                 self.assertEqual(result["cleanup"], {"status": "stopped"})
 
+    def test_immersive_profile_waits_for_the_frame_by_default(self):
+        profile = project.OPENXR_QUEST_PROJECTION_PROFILE
+        observations = (log_line(OPENXR) + log_line(OPENXR_SESSION) + log_line(OPENXR_RENDERER_SESSION)
+                        + log_line(OPENXR_PROJECTION_TARGET) + log_line(OPENXR_ACTION_INPUT))
+        status, report, _ = self.execute({LOGCAT: observations}, OPENXR_OPTIONS, profile)
+        self.assertEqual((status, report.get("error")), (1, "openxr_frame_diagnostic_timeout"))
+        self.assertEqual(report["cleanup"], {"status": "stopped"})
+        status, report, _ = self.execute({LOGCAT: observations + log_line(OPENXR_FRAME)}, OPENXR_OPTIONS, profile)
+        self.assertEqual((status, report["observed"]["openxrFrame"]["outcome"]), (0, "accepted"))
+
     def test_openxr_session_rejects_malformed_or_wrong_session_and_stops(self):
         name = project.OPENXR_QUEST_DEVELOPMENT_PROFILE
         options = (*OPENXR_OPTIONS, "--require-openxr-session")

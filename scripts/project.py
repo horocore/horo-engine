@@ -2409,6 +2409,8 @@ def android_deploy_main(argv=None) -> int:
                         help=f"Collect Vulkan pressure transitions for 1-{DEPLOY_OBSERVATION_MAX_SECONDS} seconds after launch.")
     parser.add_argument("--diagnostic-bundle", type=Path, help="New absolute ZIP path for redacted deployment evidence.")
     arguments = parser.parse_args(argv)
+    projection_profile = arguments.profile == OPENXR_QUEST_PROJECTION_PROFILE
+    require_openxr_frame = arguments.require_openxr_frame or projection_profile
     if (not re.fullmatch(r"[A-Za-z0-9\[][A-Za-z0-9_.:@%+\[\]-]{0,127}", arguments.device)
             or not 1 <= arguments.timeout <= DEPLOY_MAX_SECONDS):
         parser.error(f"Supply a valid explicit ADB serial and a deadline of 1-{DEPLOY_MAX_SECONDS} seconds.")
@@ -2424,9 +2426,9 @@ def android_deploy_main(argv=None) -> int:
         parser.error("--require-openxr-projection-target requires --runtime openxr.")
     if arguments.require_openxr_action_input and arguments.runtime != "openxr":
         parser.error("--require-openxr-action-input requires --runtime openxr.")
-    if arguments.require_openxr_frame and arguments.runtime != "openxr":
-        parser.error("--require-openxr-frame requires --runtime openxr.")
-    if arguments.require_openxr_frame and arguments.profile != OPENXR_QUEST_PROJECTION_PROFILE:
+    if require_openxr_frame and arguments.runtime != "openxr":
+        parser.error("OpenXR projection frame qualification requires --runtime openxr.")
+    if arguments.require_openxr_frame and not projection_profile:
         parser.error(f"--require-openxr-frame requires the {OPENXR_QUEST_PROJECTION_PROFILE} profile.")
     if arguments.observe_seconds is not None and not 1 <= arguments.observe_seconds <= DEPLOY_OBSERVATION_MAX_SECONDS:
         parser.error(f"--observe-seconds must be from 1 to {DEPLOY_OBSERVATION_MAX_SECONDS}.")
@@ -2526,7 +2528,7 @@ def android_deploy_main(argv=None) -> int:
                     require_openxr_renderer_session=arguments.require_openxr_renderer_session,
                     require_openxr_projection_target=arguments.require_openxr_projection_target,
                     require_openxr_action_input=arguments.require_openxr_action_input,
-                    require_openxr_frame=arguments.require_openxr_frame)
+                    require_openxr_frame=require_openxr_frame)
             except AndroidDeployError as error:
                 if openxr and report["stage"] == "diagnostics" and error.code == "application_process_unavailable":
                     launch.retired_crash = launch.confirm_retired_crash()
@@ -2547,8 +2549,8 @@ def android_deploy_main(argv=None) -> int:
                     if session["outcome"] != "passed":
                         runtime_candidate["status"] = "session_probe_failed"
                         raise AndroidDeployError("openxr_session_probe_failed")
-                action_input = arguments.require_openxr_action_input or arguments.require_openxr_frame
-                projection_target = arguments.require_openxr_projection_target or arguments.require_openxr_frame
+                action_input = arguments.require_openxr_action_input or require_openxr_frame
+                projection_target = arguments.require_openxr_projection_target or require_openxr_frame
                 projection_outcome = projection_target or action_input
                 if arguments.require_openxr_renderer_session or projection_outcome:
                     session = observed["openxrRendererSession"]
@@ -2571,7 +2573,7 @@ def android_deploy_main(argv=None) -> int:
                     if action["outcome"] != "prepared":
                         runtime_candidate["status"] = "action_input_probe_failed"
                         raise AndroidDeployError("openxr_action_input_probe_failed")
-                if arguments.require_openxr_frame:
+                if require_openxr_frame:
                     frame = observed["openxrFrame"]
                     if frame["abi"] != abi:
                         raise AndroidDeployError("openxr_frame_diagnostic_abi_mismatch")
