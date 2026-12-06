@@ -188,10 +188,13 @@ def validate_renderer_profile(profile: dict) -> None:
 
 
 def validate_profile_features(profile_name: str, profile: dict) -> None:
-    """Reserve required passthrough hardware for the opt-in Quest application."""
+    """Admit only the hardware requirements declared by the selected Android Activity."""
     immersive = profile_name == OPENXR_QUEST_PROJECTION_PROFILE
     quest = immersive or profile_name == OPENXR_QUEST_DEVELOPMENT_PROFILE
-    if profile["features"] != ([QUEST_PASSTHROUGH_FEATURE] if quest else []):
+    features = [QUEST_PASSTHROUGH_FEATURE] if quest else []
+    if immersive:
+        features.append("android.hardware.screen.landscape")
+    if profile["features"] != features:
         raise AndroidError("Qualification profile has an invalid required hardware feature list.")
     application = "org.horocore.packagequalification.openxr.quest" + (".projection" if immersive else "")
     if quest and (profile["applicationId"] != application

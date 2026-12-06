@@ -156,7 +156,7 @@
         "org.khronos.openxr.permission.OPENXR",
         "org.khronos.openxr.permission.OPENXR_SYSTEM"
       ],
-      "features": ["com.oculus.feature.PASSTHROUGH"],
+      "features": ["com.oculus.feature.PASSTHROUGH", "android.hardware.screen.landscape"],
       "assets": {"qualification.json": "android/qualification.json"},
       "nativeLibraries": ["libhoro-package-qualification.so", "libc++_shared.so", "libopenxr_loader.so"],
       "generatedAssets": [],

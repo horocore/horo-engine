@@ -256,7 +256,11 @@ class AndroidPackageTests(unittest.TestCase):
         self.assertNotEqual(profile["applicationId"], panel["applicationId"])
         self.assertEqual(profile["targetApi"], 34)
         attr = "{http://schemas.android.com/apk/res/android}"
-        app = ElementTree.fromstring(android_package.apk_manifest(profile)).find("application")
+        manifest = ElementTree.fromstring(android_package.apk_manifest(profile))
+        self.assertEqual({element.attrib[attr + "name"] for element in manifest.findall("uses-feature")
+                          if element.attrib[attr + "required"] == "true"},
+                         {android_package.QUEST_PASSTHROUGH_FEATURE, "android.hardware.screen.landscape"})
+        app = manifest.find("application")
         activity = app.find("activity")
         self.assertEqual(app.attrib[attr + "theme"], "@style/HoroImmersiveQualification")
         self.assertEqual(app.find("meta-data").attrib,
@@ -270,6 +274,8 @@ class AndroidPackageTests(unittest.TestCase):
         self.assertNotIn("category.VR", android_package.apk_manifest(panel))
         with self.assertRaisesRegex(AndroidError, "target API 34"):
             android_package.validate_profile(dict(profile, targetApi=36), tools, ["arm64-v8a"], profile_name=name)
+        with self.assertRaisesRegex(AndroidError, "invalid required hardware feature list"):
+            android_package.validate_profile(dict(profile, features=panel["features"]), tools, ["arm64-v8a"], profile_name=name)
 
     def test_badging_rejects_missing_optional_or_cross_profile_passthrough(self):
         _, quest = load_contract(android_package.OPENXR_QUEST_DEVELOPMENT_PROFILE, ["arm64-v8a"])
