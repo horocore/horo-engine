@@ -252,6 +252,8 @@ namespace Horo::Editor::Proposals {
             const auto &path = paths.before ? *paths.before : *paths.after;
             if (!policy.Allows(path))
                 throw PatchError{Errors::PolicyDenied};
+            if (lines.Empty() || !lines.Peek().starts_with("@@ "))
+                throw PatchError{Errors::Malformed};
             FileCursor file;
             std::optional<FileBase> base;
             if (paths.before) {
@@ -271,14 +273,14 @@ namespace Horo::Editor::Proposals {
                 used.push_back(source);
             }
             std::vector<TextHunk> hunks;
-            while (!lines.Empty() && lines.Peek().starts_with("@@ ")) {
+            do {
                 if (hunks.size() == limits.maximumHunksPerFile)
                     throw PatchError{Errors::Bounds};
                 auto hunk = ReadHunk(lines, file, limits);
                 if (hunk.before == hunk.after || (!paths.after && !hunk.after.empty()))
                     throw PatchError{Errors::Malformed};
                 hunks.push_back(std::move(hunk));
-            }
+            } while (!lines.Empty() && lines.Peek().starts_with("@@ "));
             if (file.newEnded && file.offset != file.source.size())
                 throw PatchError{Errors::Malformed};
             if (!base) {
@@ -288,7 +290,7 @@ namespace Horo::Editor::Proposals {
                 return CreateFile{std::move(*paths.after), std::move(text)};
             }
             if (!paths.after) {
-                if (file.offset != file.source.size() || (!hunks.empty() && hunks.front().offset != (base->utf8Bom ? 3U : 0U)))
+                if (file.offset != file.source.size() || hunks.front().offset != (base->utf8Bom ? 3U : 0U))
                     throw PatchError{Errors::Malformed};
                 std::size_t removed = base->utf8Bom ? 3U : 0U;
                 for (const auto &hunk : hunks)

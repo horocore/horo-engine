@@ -1769,6 +1769,28 @@ namespace {
         CHECK(edited.Value().IsCurrent());
     }
 
+    TEST_CASE("A selected destination does not make an incomplete unified reply reviewable", "[editor][agent][source]") {
+        TestSupport::SourceProject project;
+        project.Put("base");
+        SourceDocumentService owner{project.directory};
+        const auto source = owner.Open(project.Identity(), project.directory / "code.cpp").Value();
+        const EditorLocalAgentPatchSource offered{{source}, "test", 1};
+        const std::array paths{SourceDocumentId::Parse("generated.cpp").Value()};
+        NativeDurableFileSystem files;
+        const EditorPatchReviewFiles destinations{paths, project.directory, files, {}};
+        constexpr auto partial = "```diff\n--- /dev/null\n+++ b/generated.cpp\n```";
+        constexpr auto complete = "```diff\n--- /dev/null\n+++ b/generated.cpp\n@@ -0,0 +1 @@\n+new text\n```";
+        const auto rejected = PrepareEditorLocalPatchReview(partial, offered, "workspace", 1, &destinations);
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == Proposals::Errors::Malformed.code.Value());
+        const auto admitted = PrepareEditorLocalPatchReview(complete, offered, "workspace", 1, &destinations);
+        REQUIRE(admitted.HasValue());
+        REQUIRE(admitted.Value().plan->entries.size() == 1);
+        CHECK(std::get<Proposals::FilePreview>(admitted.Value().plan->entries.front()).after == "new text\n");
+        CHECK(source.IsCurrent());
+        CHECK_FALSE(std::filesystem::exists(project.directory / "generated.cpp"));
+    }
+
     TEST_CASE("An explicitly selected structural destination is inspected without publishing files", "[editor][agent][source]") {
         using namespace Proposals;
         TestSupport::SourceProject project;

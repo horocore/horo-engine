@@ -219,6 +219,42 @@ TEST_CASE("Unified patches preserve source line endings and check context", "[ed
     CHECK(DecodeUnifiedPatch(patch, fixture.policy, PatchIdentity(), sources).HasError());
 }
 
+TEST_CASE("Header-only unified file sections cannot propose empty structural changes", "[editor][proposal][patch]") {
+    Fixture fixture;
+    fixture.project.Put("", "remove.cpp");
+    const auto empty = fixture.documents.Reload(fixture.removed.Identity().instance, fixture.removed.Revision()).Value();
+    const std::array sources{fixture.code, empty};
+    constexpr auto create = "--- /dev/null\n+++ b/src/empty.cpp\n";
+    constexpr auto remove = "--- a/remove.cpp\n+++ /dev/null\n";
+    std::string patch;
+    SECTION("a newly announced path has no hunk") {
+        patch = create;
+    }
+    SECTION("an empty source deletion has no hunk") {
+        patch = remove;
+    }
+    SECTION("a complete earlier edit cannot publish before a truncated file section") {
+        patch = "--- a/code.cpp\n+++ b/code.cpp\n@@ -1 +1 @@\n-int x;\n+int y;\n";
+        patch += create;
+    }
+    const auto rejected = DecodeUnifiedPatch(patch, fixture.policy, PatchIdentity(), sources);
+    REQUIRE(rejected.HasError());
+    CHECK(rejected.ErrorValue().code.Value() == Errors::Malformed.code.Value());
+
+    const auto explicitOperations = DecodeStructuredPatch(
+        R"({"version":1,"files":[{"kind":"create","path":"src/empty.cpp","text":""},{"kind":"delete","path":"remove.cpp"}]})",
+        fixture.policy, PatchIdentity(), sources);
+    REQUIRE(explicitOperations.HasValue());
+    REQUIRE(explicitOperations.Value().Files().size() == 2);
+    CHECK(std::get<DeleteFile>(explicitOperations.Value().Files()[0]).base.bytes == 0);
+    CHECK(std::get<CreateFile>(explicitOperations.Value().Files()[1]).text.empty());
+    CHECK(fixture.code.IsCurrent());
+    CHECK(empty.IsCurrent());
+    CHECK(fixture.Disk("code.cpp") == "int x;\n");
+    CHECK(std::filesystem::is_regular_file(fixture.project.directory / "remove.cpp"));
+    CHECK_FALSE(std::filesystem::exists(fixture.project.directory / "src"));
+}
+
 TEST_CASE("Structured patch hunks cannot split a CRLF terminator", "[editor][proposal][patch]") {
     Fixture fixture;
     constexpr std::string_view text = "a\r\nb\r\n";
