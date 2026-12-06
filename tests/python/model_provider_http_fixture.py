@@ -13,6 +13,7 @@ from pathlib import Path
 
 
 DELAYED_SCENE_MODEL = "editor-delayed-scene-tool"
+VIEWPORT_DISCOVERY_MODEL = "editor-viewport-discovery"
 APPROVED_SCENE_MODELS = {"editor-approved-tool", DELAYED_SCENE_MODEL}
 SCENE_PHASE_DELAY = 0.85
 
@@ -41,7 +42,10 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self):
-        if self.path == "/inventory/api/tags":
+        if self.path == "/viewport-discovery/api/tags":
+            self.server.viewport_discovered = True
+            self.send_records([json.dumps({"models": [{"name": VIEWPORT_DISCOVERY_MODEL}]})])
+        elif self.path == "/inventory/api/tags":
             names = ["", "line\nbreak", "nul\0byte", "x" * 257, "normal", "normal"]
             names += [f"model-{index}" for index in range(80)]
             self.send_records([json.dumps({"models": [{"name": name} for name in names]})])
@@ -55,6 +59,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         length = int(self.headers.get("Content-Length", "0"))
         payload = json.loads(self.rfile.read(length))
+        if self.path == "/viewport-discovery/api/chat":
+            self.send_editor_viewport_review(payload)
+            return
         if self.path == "/api/show":
             if payload == {"model": "editor-throttled-tool-probe"} and self.headers.get("Authorization") is None:
                 self.send_records(["{}"], status=429, retry_after="30")
@@ -145,6 +152,22 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_records(["{}"], status=400)
                 return
         self.send_model_stream(payload["model"], cloud)
+
+    def send_editor_viewport_review(self, payload):
+        self.server.viewport_requests += 1
+        context = (
+            "Editor context evidence (selection)\nOrigin: scene selection\nRevision: scene:5:9:7:viewport:3\n"
+            "Offset: 0\nPartial: no\n\ncamera.position = [4, 5, 6]\ncamera.target = [0, 0, 0]\n"
+            "camera.up = [0, 1, 0]\ncamera.projection = perspective\ncamera.verticalFovRadians = 1\n"
+            "camera.clip = [0.1, 100]\nviewport.tool = rotate\nSelected object ID 42\n"
+        )
+        expected = [{"role": "user", "content": context}, {"role": "user", "content": "Explain this viewport"}]
+        if (not self.server.viewport_discovered or self.server.viewport_requests != 1 or self.headers.get("Authorization") is not None
+                or payload.get("model") != VIEWPORT_DISCOVERY_MODEL or payload.get("tools") or payload.get("messages") != expected):
+            self.send_records(["{}"], status=400)
+            return
+        self.send_records([json.dumps({"message": {"content": "Received exactly the reviewed viewport evidence."}}) + "\n",
+                           json.dumps({"done": True}) + "\n"])
 
     def send_inline_patch(self, payload):
         messages = payload.get("messages", [])
@@ -354,6 +377,8 @@ def main():
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     server.local_restart_observed = False
     server.approved_tool_probe = False
+    server.viewport_discovered = False
+    server.viewport_requests = 0
     server.release_pending = threading.Event()
     gate = tempfile.TemporaryDirectory(prefix="horo-chat-gate-")
     server.chat_gate = Path(gate.name)

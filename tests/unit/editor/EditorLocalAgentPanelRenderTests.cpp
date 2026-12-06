@@ -911,6 +911,80 @@ namespace {
         CHECK(fixture.DrawnText().find("Current scene objects " + std::to_string(scene.count)) != std::string::npos);
     }
 
+    TEST_CASE("Model discovery preserves the viewport review for the next inference", "[.][chat-http]") {
+        const auto *modelEndpoint = std::getenv("HORO_MODEL_TEST_ENDPOINT");
+        REQUIRE(modelEndpoint);
+        const auto endpoint = std::string{modelEndpoint} + "/viewport-discovery";
+        Horo::Tests::OwnedTestDirectory directory{"viewport-discovery-profile"};
+        const auto probe = std::make_shared<CloudCredentialProbe>();
+        const auto profiles = std::make_shared<
+            EditorCloudModelProfileStore>(directory.Path() / "connection.profile",
+                                          std::make_shared<
+                                              Security::PersistentCredentialStore>(probe, Platform::CreateNativeSecureRandomSource()));
+        REQUIRE(profiles
+                    ->Enroll(std::nullopt, "https://provider.invalid", "fixture-model",
+                             Security::SecureBytes{std::as_bytes(std::span{CloudCredentialProbe::Key})})
+                    .HasValue());
+        CancellationSource owner;
+        auto offered = std::optional{AgentSceneSelectionSnapshot{.documentEpoch = 5,
+                                                                 .documentRevision = 9,
+                                                                 .selectionRevision = 7,
+                                                                 .objects = {42},
+                                                                 .objectCount = 1,
+                                                                 .lifetime = owner.Token(),
+                                                                 .viewport = AgentViewportOverview{.revision = 3,
+                                                                                                   .position = {4, 5, 6},
+                                                                                                   .up = {0, 1, 0},
+                                                                                                   .verticalExtent = 1,
+                                                                                                   .nearPlane = 0.1F,
+                                                                                                   .farPlane = 100,
+                                                                                                   .tool = AgentViewportTool::Rotate}}};
+        LocalAgentFixture fixture{"en-US", [&](PanelContext &context) {
+            context.takeAgentViewportReview = [&] {
+                return std::exchange(offered, std::nullopt);
+            };
+        }, profiles, {.limits = {.session = 3}}};
+        const auto shows = [&](const std::string_view text) {
+            return fixture.DrawnText().find(text) != std::string::npos;
+        };
+        constexpr auto received = "Received exactly the reviewed viewport evidence.";
+
+        fixture.Draw(420);
+        CHECK_FALSE(offered);
+        CHECK(shows("camera.position = [4, 5, 6]"));
+        fixture.Enter("##Endpoint", endpoint.c_str());
+        fixture.Activate("###discover");
+        REQUIRE(Await([&] {
+            return shows("Editor session AI operations 1/3") && !shows("Waiting for the local model service");
+        }));
+        CHECK_FALSE(shows(received));
+        fixture.Activate("###cloud_use");
+        REQUIRE(Await([&] {
+            return shows("Use a local model") && !shows("Updating cloud connection");
+        }));
+        fixture.Activate("###discover");
+        CHECK(shows("Review the destination for the authenticated model list request."));
+        CHECK(probe->resolutions == 0);
+        fixture.Activate("###cloud_approve");
+        REQUIRE(Await([&] {
+            return shows("Cloud authentication failed");
+        }));
+        CHECK(probe->resolutions == 1);
+        CHECK(shows("Editor session AI operations 2/3"));
+        fixture.Activate("###cloud_use_local");
+        fixture.Enter("##Model", "editor-viewport-discovery");
+        fixture.Enter("##Prompt", "Explain this viewport");
+        CHECK(shows("camera.position = [4, 5, 6]"));
+        CHECK(shows("Selected object ID 42"));
+        CHECK(shows("Editor session AI operations 2/3"));
+        CHECK_FALSE(shows(received));
+        fixture.Activate("###context_approve");
+        REQUIRE(Await([&] {
+            return shows(received);
+        }));
+        CHECK(shows("Editor session AI operations 3/3"));
+    }
+
     TEST_CASE("XR Edit planning requires separate local inference and viewport decisions", "[.][chat-http]") {
         const auto *modelEndpoint = std::getenv("HORO_MODEL_TEST_ENDPOINT");
         REQUIRE(modelEndpoint);

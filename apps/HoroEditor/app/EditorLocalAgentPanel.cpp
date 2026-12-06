@@ -1336,8 +1336,9 @@ namespace Horo::Editor {
                 modelUsage_.reset();
                 try {
                     const auto endpoint = reviewed.config.endpoint;
+                    const auto requestId = reviewed.request ? ++turn_ : 0;
                     BackgroundTurn::Operation task{[review = std::move(reviewed), credentials = cloudProfiles_->Provider(),
-                                                    turn = ++turn_](std::stop_token stop) mutable {
+                                                    turn = requestId](std::stop_token stop) mutable {
                         return RunCloudOperation(std::move(review), std::move(credentials), turn, stop);
                     }};
                     status_ = StartModelOperation(endpoint, std::move(task));
@@ -2936,8 +2937,10 @@ namespace Horo::Editor {
                     auto offeredModel = request && !offeredSources.empty() ? request->model : std::string{};
                     auto draft = request && !sceneCount ? std::make_shared<AgentHistoryLiveDraft>() : nullptr;
                     auto sceneQuery = sceneCount ? std::make_shared<SceneQueryProgress>() : nullptr;
+                    // Model discovery can run while a viewport preview reserves the next inference identity.
+                    const auto requestId = request ? ++turn_ : 0;
                     BackgroundTurn::Operation task{[endpoint = endpoint_, request = std::move(request), sceneCount,
-                                                    source = std::move(source), turn = ++turn_, draft,
+                                                    source = std::move(source), turn = requestId, draft,
                                                     sceneQuery](std::stop_token stop) mutable {
                         return RunLocalOperation(std::move(endpoint), std::move(request), sceneCount, std::move(source), turn, draft,
                                                  sceneQuery, stop);
