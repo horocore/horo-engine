@@ -1319,6 +1319,7 @@ namespace Horo::Application::PrefabAtomicTest {
             std::string_view missingController;
             std::string_view perceptionPolicy;
             std::string_view refusal{"Selected cooked AI artifact has the wrong family."};
+            std::size_t degradedAgents{};
         };
 
         /** @brief Runs the real terminal executable and checks its bounded admission outcome. */
@@ -1371,10 +1372,13 @@ namespace Horo::Application::PrefabAtomicTest {
             const std::string_view diagnostic = expected == 0 ? "network product completed 2 frames" : options.refusal;
             CHECK(output.find(diagnostic) != std::string::npos);
             if (expected == 0) {
-                CHECK(output.find("AI health ready decision_tick=") != std::string::npos);
+                const bool degraded = options.degradedAgents != 0;
+                CHECK(output.find(degraded ? "AI health degraded decision_tick=" : "AI health ready decision_tick=") != std::string::npos);
+                CHECK(output.find(" degraded_agents=" + std::to_string(options.degradedAgents) + '\n') != std::string::npos);
                 if (!options.perceptionPolicy.empty())
                     CHECK(output.find("perception_listeners=2") != std::string::npos);
-            }
+            } else
+                CHECK(output.find("AI health ") == std::string::npos);
         }
 
         TEST_CASE("Configured headless Scene admits exact committed cooked AI plans before publishing its controller",
@@ -2005,9 +2009,16 @@ namespace Horo::Application::PrefabAtomicTest {
                     ExpectDecisionProductExit(3, project.path, directory.path, target, sceneId, *gameplay, controller.descriptor.controller,
                                               artifactId, strict);
                     options.missingController = "degrade";
+                    options.degradedAgents = 1;
                 }
                 ExpectDecisionProductExit(0, project.path, directory.path, target, sceneId, *gameplay, controller.descriptor.controller,
                                           artifactId, options);
+                if (!preserveInactive) {
+                    auto permissive = options;
+                    permissive.missingController = "degrade";
+                    ExpectDecisionProductExit(0, project.path, directory.path, target, sceneId, *gameplay, controller.descriptor.controller,
+                                              artifactId, permissive);
+                }
                 ExpectDecisionProductExit(3, project.path, directory.path, target, sceneId, *gameplay, controller.descriptor.controller,
                                           sceneId, options);
                 return;

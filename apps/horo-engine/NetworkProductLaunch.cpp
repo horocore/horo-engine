@@ -709,7 +709,8 @@ namespace Horo::Application::Internal {
                           << " evaluated=" << health->evaluated << " work_units=" << health->workUnits
                           << " worker_submissions=" << health->workersSubmitted << " deferred=" << health->deferred
                           << " exhausted=" << health->exhausted << " failed=" << health->failed
-                          << " perception_listeners=" << health->perceptionListeners << '\n';
+                          << " perception_listeners=" << health->perceptionListeners << " degraded_agents=" << health->degradedAgents
+                          << '\n';
                 if (health->crowdPressure)
                     PrintCrowdPressure(*health->crowdPressure);
                 if (health->crowdMetrics)
