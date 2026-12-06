@@ -115,6 +115,12 @@ rtk proxy cmake --build <engine-build> --target HoroGuardCoverSample
 rtk proxy <engine-build>/examples/HoroGuardCoverSample
 ```
 
+With `BUILD_TESTING=ON`, the engine also registers the sample with CTest.
+
+```sh
+ctest --test-dir <engine-build> -C Debug -R '^HoroGuardCoverSample$' --output-on-failure
+```
+
 If the node is unavailable, verify that the gameplay module built successfully
 and that the loaded module matches the project's SDK fingerprint. In cooked
 Editor Play, select the guard and open the Game panel's **AI agent inspector**.

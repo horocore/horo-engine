@@ -1,4 +1,6 @@
 #include "GuardCover.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
+#include "Horo/Runtime/Scene/RuntimeSceneDefinition.h"
 
 #include <array>
 #include <iostream>
