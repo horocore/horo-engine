@@ -192,16 +192,22 @@ namespace Horo::Application::Internal {
             return profile;
         }
 
-        /** @brief Reads the redacted query publication or its confirmed Blackboard write records. */
-        PortableBoundary ReadQueryBoundary(const Json &section, std::uint64_t agent) {
+        /** @brief Binds terminal query evidence and Blackboard writes to their declared commit owners. */
+        PortableBoundary ReadQueryBoundary(const Json &section, const AI::AiReplayStamp owner, const std::uint64_t tick,
+                                           const AI::AiReplayBoundary boundary) {
             const auto &records = section.at("records");
-            if (section.at("schemaVersion") != 1 || !records.is_array() || records.size() > 32)
+            if (section.at("schemaVersion") != 1 || !records.is_array() || records.size() > 32 ||
+                ReadIdentity(section.at("revision")) != owner.revision)
                 throw InvalidEvidence{};
+            for (const auto &record : records) {
+                const auto publicationTick = ReadIdentity(record.at("publicationTick"));
+                if (boundary == BlackboardSync ? publicationTick >= tick : publicationTick != tick)
+                    throw InvalidEvidence{};
+            }
             const auto hash = HashJson(records);
             if (hash != ReadHeadlessReplayDigest(section.at("digest")))
                 throw InvalidEvidence{};
-            return {{AI::AiReplayCoverage::Deterministic, 1, ReadHeadlessReplayDigest(section.at("profile"))},
-                    {{agent, ReadIdentity(section.at("revision"))}, hash}};
+            return {{AI::AiReplayCoverage::Deterministic, 1, ReadHeadlessReplayDigest(section.at("profile"))}, {owner, hash}};
         }
 
         /** @brief Validates both published path schemas and projects fixed-owner output as an observation. */
@@ -262,8 +268,11 @@ namespace Horo::Application::Internal {
                                        {{ReadIdentity(gameplay.at("revision")), result.tick}, digest}};
             }
             if (file.contains("queryPublication") || file.contains("blackboardSync")) {
-                result.At(QueryPublication) = ReadQueryBoundary(file.at("queryPublication"), result.agent);
-                result.At(BlackboardSync) = ReadQueryBoundary(file.at("blackboardSync"), result.agent);
+                const auto blackboardRevision = result.At(Decision).observation.stamp.revision;
+                result.At(QueryPublication) =
+                    ReadQueryBoundary(file.at("queryPublication"), {result.agent, result.tick}, result.tick, QueryPublication);
+                result.At(BlackboardSync) =
+                    ReadQueryBoundary(file.at("blackboardSync"), {result.agent, blackboardRevision}, result.tick, BlackboardSync);
                 if (result.At(QueryPublication).profile != result.At(BlackboardSync).profile)
                     throw InvalidEvidence{};
             }

@@ -422,6 +422,33 @@ namespace Horo::Application::PrefabAtomicTest {
             REQUIRE(same.HasValue());
             CHECK_FALSE(same.Value());
             const auto candidate = output.Directory() / "candidate.json";
+            const auto expectQueryFrameRejected = [&](const nlohmann::json &frame) {
+                std::ofstream changed{candidate, std::ios::binary | std::ios::trunc};
+                changed << frame;
+                changed.close();
+                REQUIRE(changed.good());
+                auto path = candidate.u8string();
+                std::array<char *, 2> comparison{reinterpret_cast<char *>(path.data()), reinterpret_cast<char *>(path.data())};
+                std::ostringstream out, err;
+                CHECK(Internal::RunHeadlessReplayComparison(comparison, out, err) == 2);
+                CHECK(out.str().empty());
+                CHECK(err.str().find(AI::AIErrors::CanonicalStateInvalid.code.Value()) != std::string::npos);
+            };
+            for (const auto index : {0, 1}) {
+                const auto key = index == 0 ? "queryPublication" : "blackboardSync";
+                auto imported = encoded.at(index);
+                auto &boundary = imported.at(key);
+                const auto revision = boundary.at("revision");
+                boundary.at("revision") = "99";
+                CAPTURE(key);
+                expectQueryFrameRejected(imported);
+                boundary.at("revision") = revision;
+
+                boundary.at("records").at(0).at("publicationTick") = index == 0 ? "2" : "4";
+                const auto records = boundary.at("records").dump();
+                boundary.at("digest") = FormatSha256(ComputeSha256(std::as_bytes(std::span{records})));
+                expectQueryFrameRejected(imported);
+            }
             const auto writeCandidate = [&] {
                 std::ofstream changed{candidate, std::ios::binary | std::ios::trunc};
                 changed << window;
