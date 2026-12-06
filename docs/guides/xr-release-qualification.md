@@ -273,7 +273,14 @@ variant locally, add `--openxr-session-probe` to the normal signed OpenXR
 assembly command. The deployer waits for session creation, reference-space and
 swapchain-format enumeration, and session retirement from the same process as
 cold discovery. The receipt includes the two capability counts and the selected
-ABI. Frame, input and display qualification still come from the physical run.
+ABI. When available, its optional `vulkan13` record contains the Vulkan version
+interval reported by OpenXR and the admission outcome. For an eligible interval,
+the Activity test asks the same OpenXR runtime to create and retire a Vulkan 1.3
+device with dynamic rendering, synchronization2 and timeline semaphores explicitly
+enabled. If the independent Vulkan 1.1 OpenXR session census fails, the receipt
+preserves the retired Vulkan 1.3 observation and reports the session failure.
+Older receipts may omit `vulkan13`. Frame, input and display qualification still
+come from the physical run.
 Android deployment also checks that the foreground user is consistent before
 installation, launch, and evidence publication. A user switch invalidates the
 run. The receipt omits the Android user number.

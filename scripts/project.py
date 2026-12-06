@@ -1445,7 +1445,8 @@ OPENXR_LINE = re.compile(
 OPENXR_SESSION_LINE = re.compile(
     r"host-openxr-session abi=(arm64-v8a|x86_64) (?:outcome=passed "
     r"referenceSpaces=([1-9][0-9]{0,9}) swapchainFormats=([1-9][0-9]{0,9})|"
-    r"outcome=failed(?: code=xr\.[a-z._]{1,60})?)")
+    r"outcome=failed(?: code=xr\.[a-z._]{1,60})?)"
+    r"(?: vulkan13=([a-z-]{1,32})(?: runtimeVulkanMin=([0-9.]{5,22}) runtimeVulkanMax=([0-9.]{5,22}))?)?")
 
 
 LOG_ENTRY_TIME = re.compile(
@@ -1526,17 +1527,56 @@ def openxr_log_evidence(message: str) -> dict:
     raise AndroidDeployError("openxr_diagnostic_invalid")
 
 
+def check_openxr_vulkan13_admission(value: object) -> None:
+    """Validate the same bounded admission facts in deployment and release receipts."""
+    failure = "Invalid OpenXR Vulkan 1.3 admission"
+    if not isinstance(value, dict):
+        raise ValueError(failure)
+    if value == {"outcome": "unavailable"}:
+        return
+    acceptable = ("runtime-api-unsupported", "physical-device-unsupported", "renderer-features-unsupported",
+                  "probe-failed", "device-created")
+    if value.keys() != {"outcome", "runtimeMinimum", "runtimeMaximum"} or value["outcome"] not in acceptable:
+        raise ValueError(failure)
+
+    def version(candidate):
+        if not isinstance(candidate, dict) or candidate.keys() != {"major", "minor", "patch"}:
+            raise ValueError(failure)
+        parts = tuple(candidate[key] for key in ("major", "minor", "patch"))
+        if not all(type(part) is int and low <= part < upper
+                   for part, low, upper in zip(parts, (1, 0, 0), (2**16, 2**16, 2**32))):
+            raise ValueError(failure)
+        return parts
+
+    minimum, maximum = version(value["runtimeMinimum"]), version(value["runtimeMaximum"])
+    supports = minimum <= (1, 3, 0) <= maximum
+    if minimum > maximum or supports == (value["outcome"] == "runtime-api-unsupported"):
+        raise ValueError(failure)
+
+
 def openxr_session_log_evidence(message: str, priority: str) -> dict:
     """Project the bounded result of session creation, capability enumeration and retirement."""
     match = OPENXR_SESSION_LINE.fullmatch(message)
     if match is None:
         raise AndroidDeployError("openxr_session_diagnostic_invalid")
-    abi, spaces, formats = match.groups()
+    abi, spaces, formats, admission, minimum, maximum = match.groups()
     if spaces is None and priority == "E":
-        return {"abi": abi, "outcome": "failed"}
-    if spaces is not None and priority == "I" and 2 <= int(spaces) < 2**32 and 0 < int(formats) < 2**32:
-        return {"abi": abi, "outcome": "passed", "referenceSpaces": int(spaces), "swapchainFormats": int(formats)}
-    raise AndroidDeployError("openxr_session_diagnostic_invalid")
+        evidence = {"abi": abi, "outcome": "failed"}
+    elif spaces is not None and priority == "I" and 2 <= int(spaces) < 2**32 and 0 < int(formats) < 2**32:
+        evidence = {"abi": abi, "outcome": "passed", "referenceSpaces": int(spaces), "swapchainFormats": int(formats)}
+    else:
+        raise AndroidDeployError("openxr_session_diagnostic_invalid")
+    if admission is not None:
+        vulkan = {"outcome": admission}
+        try:
+            if minimum is not None:
+                vulkan.update(runtimeMinimum=expected_openxr_runtime_version(minimum),
+                              runtimeMaximum=expected_openxr_runtime_version(maximum))
+            check_openxr_vulkan13_admission(vulkan)
+        except (ValueError, argparse.ArgumentTypeError):
+            raise AndroidDeployError("openxr_session_diagnostic_invalid") from None
+        evidence["vulkan13"] = vulkan
+    return evidence
 
 
 def expected_openxr_runtime_version(value: str) -> dict[str, int]:

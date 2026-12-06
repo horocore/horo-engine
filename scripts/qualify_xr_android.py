@@ -14,7 +14,7 @@ from project import (
     DEPLOY_OBSERVATION_MAX_SECONDS, DEPLOY_REPORT_BYTES, DEPLOY_TRANSITION_BYTES, DEPLOY_TRANSITION_LIMIT,
     FRAME_FIELDS, FRAME_PRESENTATION_FIELDS, OPENXR_DEVELOPMENT_PROFILES, OPENXR_LOADER_NAME, PLATFORM_STATE_LINES,
     PROVENANCE_ASSET, STATE_FIELDS, STATE_FLAGS, accepted_android_presentation, android_profile, archive_limits, canonical_json,
-    platform_state,
+    check_openxr_vulkan13_admission, platform_state,
 )
 from qualify_xr_device import (
     ANDROID_DEPLOYMENT_FIELDS, ANDROID_RECEIPT_FIELDS, MAX_ARTIFACT_BYTES, MAX_RECORD_BYTES, decode_record, fields, in_set, is_digest,
@@ -299,10 +299,12 @@ def check_android_discovery(value: object, expected_version: str, abi: str, *, r
     if "primaryStereoRecommendedViewExtents" in openxr:
         check_recommended_stereo_extents(openxr["primaryStereoRecommendedViewExtents"])
     if "openxrSession" in observed:
-        session = fields(observed["openxrSession"], {"abi", "outcome", "referenceSpaces", "swapchainFormats"},
-                         "Android OpenXR session test")
+        session = receipt_fields(observed["openxrSession"], {"abi", "outcome"}, {"referenceSpaces", "swapchainFormats", "vulkan13"},
+                                 "Android OpenXR session test")
+        if "vulkan13" in session:
+            check_openxr_vulkan13_admission(session["vulkan13"])
         require(session["abi"] == abi and session["outcome"] == "passed", "Expected a successful OpenXR session on the selected ABI")
-        spaces, formats = session["referenceSpaces"], session["swapchainFormats"]
+        spaces, formats = session.get("referenceSpaces"), session.get("swapchainFormats")
         require(is_json_integer(spaces) and 2 <= spaces < 2**32 and is_json_integer(formats) and 0 < formats < 2**32,
                 "Invalid OpenXR session capability counts")
     elif require_session:

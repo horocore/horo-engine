@@ -19,6 +19,56 @@ namespace Horo::AndroidQualification {
         using XR::OpenXRInternal::AndroidOpenXRProbeStage;
         using XR::OpenXRInternal::OpenXRPrimaryStereoExtents;
 
+#if defined(HORO_ANDROID_QUALIFICATION_OPENXR_SESSION)
+        /** @brief Keeps driver strings and native handles out of the installation receipt. */
+        const char *VulkanOutcome(XR::OpenXRInternal::OpenXRVulkan13Outcome outcome) noexcept {
+            using enum XR::OpenXRInternal::OpenXRVulkan13Outcome;
+            switch (outcome) {
+                case RuntimeApiUnsupported:
+                    return "runtime-api-unsupported";
+                case PhysicalDeviceUnsupported:
+                    return "physical-device-unsupported";
+                case RendererFeaturesUnsupported:
+                    return "renderer-features-unsupported";
+                case ProbeFailed:
+                    return "probe-failed";
+                case DeviceCreated:
+                    return "device-created";
+                case Unavailable:
+                    return "unavailable";
+            }
+            return "unavailable";
+        }
+
+        /** @brief Logs the session census and independent reversible feature-device outcome for this exact process. */
+        void ReportSession(const OpenXRSessionDiagnostic &diagnostic) noexcept {
+            std::array<char, 144> evidence{};
+            if (diagnostic.vulkan13) {
+                const auto &vulkan = *diagnostic.vulkan13;
+                if (vulkan.minimum && vulkan.maximum) {
+                    std::snprintf(evidence.data(), evidence.size(), " vulkan13=%s runtimeVulkanMin=%u.%u.%u runtimeVulkanMax=%u.%u.%u",
+                                  VulkanOutcome(vulkan.outcome), static_cast<unsigned>(XR_VERSION_MAJOR(vulkan.minimum)),
+                                  static_cast<unsigned>(XR_VERSION_MINOR(vulkan.minimum)),
+                                  static_cast<unsigned>(XR_VERSION_PATCH(vulkan.minimum)),
+                                  static_cast<unsigned>(XR_VERSION_MAJOR(vulkan.maximum)),
+                                  static_cast<unsigned>(XR_VERSION_MINOR(vulkan.maximum)),
+                                  static_cast<unsigned>(XR_VERSION_PATCH(vulkan.maximum)));
+                } else {
+                    std::snprintf(evidence.data(), evidence.size(), " vulkan13=%s", VulkanOutcome(vulkan.outcome));
+                }
+            }
+            if (diagnostic.session.HasError()) {
+                __android_log_print(ANDROID_LOG_ERROR, "HoroPackageQualification", "host-openxr-session abi=%s outcome=failed code=%s%s",
+                                    OpenXRLoaderAbi, diagnostic.session.ErrorValue().code.Value().c_str(), evidence.data());
+                return;
+            }
+            const auto &session = diagnostic.session.Value();
+            __android_log_print(ANDROID_LOG_INFO, "HoroPackageQualification",
+                                "host-openxr-session abi=%s outcome=passed referenceSpaces=%u swapchainFormats=%u%s", OpenXRLoaderAbi,
+                                session.referenceSpaces, session.swapchainFormats, evidence.data());
+        }
+#endif
+
         /** @brief Defines the closed process-scoped diagnostic vocabulary. */
         const char *StageName(AndroidOpenXRProbeStage stage) noexcept {
             using enum AndroidOpenXRProbeStage;
@@ -99,15 +149,7 @@ namespace Horo::AndroidQualification {
 #if defined(HORO_ANDROID_QUALIFICATION_OPENXR_SESSION)
         if (result.stage == AndroidOpenXRProbeStage::Discovered && result.result == XR_SUCCESS) {
             session_ = std::make_unique<OpenXRSessionProbe>(std::move(loaderLease), native, digest.Value());
-            const auto outcome = session_->Run();
-            if (outcome.HasValue()) {
-                __android_log_print(ANDROID_LOG_INFO, "HoroPackageQualification",
-                                    "host-openxr-session abi=%s outcome=passed referenceSpaces=%u swapchainFormats=%u", OpenXRLoaderAbi,
-                                    outcome.Value().referenceSpaces, outcome.Value().swapchainFormats);
-            } else {
-                __android_log_print(ANDROID_LOG_ERROR, "HoroPackageQualification", "host-openxr-session abi=%s outcome=failed code=%s",
-                                    OpenXRLoaderAbi, outcome.ErrorValue().code.Value().c_str());
-            }
+            ReportSession(session_->Run());
         }
 #endif
     }

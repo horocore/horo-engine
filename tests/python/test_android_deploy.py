@@ -434,12 +434,41 @@ class AndroidDeployTests(unittest.TestCase):
 
         verify(report)
         session = report["observed"]["openxrSession"]
+        session["vulkan13"] = project.openxr_session_log_evidence(
+            OPENXR_SESSION + " vulkan13=device-created runtimeVulkanMin=1.1.0 runtimeVulkanMax=1.3.295", "I")["vulkan13"]
+        verify(report)
+        session["vulkan13"]["runtimeMaximum"]["minor"] = 2
+        with self.assertRaisesRegex(ValueError, "Invalid OpenXR Vulkan 1.3 admission"):
+            verify(report)
+        del session["vulkan13"]
         session["referenceSpaces"] = True
         with self.assertRaisesRegex(ValueError, "Invalid OpenXR session capability counts"):
             verify(report)
         del report["observed"]["openxrSession"]
         with self.assertRaisesRegex(ValueError, "did not record an OpenXR session test"):
             verify(report)
+
+    def test_openxr_vulkan13_observation_rejects_impossible_or_incomplete_admission(self):
+        cases = (
+            ("unavailable", "", True),
+            ("device-created", " runtimeVulkanMin=1.1.0 runtimeVulkanMax=1.3.295", True),
+            ("runtime-api-unsupported", " runtimeVulkanMin=1.1.0 runtimeVulkanMax=1.2.255", True),
+            ("renderer-features-unsupported", " runtimeVulkanMin=1.1.0 runtimeVulkanMax=1.3.295", True),
+            ("device-created", " runtimeVulkanMin=1.1.0 runtimeVulkanMax=1.2.255", False),
+            ("runtime-api-unsupported", " runtimeVulkanMin=1.1.0 runtimeVulkanMax=1.3.295", False),
+            ("device-created", " runtimeVulkanMin=1.3.1 runtimeVulkanMax=1.2.255", False),
+            ("device-created", "", False),
+            ("unavailable", " runtimeVulkanMin=1.1.0 runtimeVulkanMax=1.3.295", False),
+        )
+        for outcome, interval, accepted in cases:
+            with self.subTest(outcome=outcome, interval=interval):
+                message = OPENXR_SESSION + f" vulkan13={outcome}{interval}"
+                if accepted:
+                    evidence = project.openxr_session_log_evidence(message, "I")
+                    self.assertEqual(evidence["vulkan13"]["outcome"], outcome)
+                else:
+                    with self.assertRaisesRegex(project.AndroidDeployError, "openxr_session_diagnostic_invalid"):
+                        project.openxr_session_log_evidence(message, "I")
 
     def test_openxr_session_rejects_malformed_or_wrong_session_and_stops(self):
         name = project.OPENXR_QUEST_DEVELOPMENT_PROFILE
@@ -460,6 +489,38 @@ class AndroidDeployTests(unittest.TestCase):
                 status, report, _ = self.execute({LOGCAT: raw}, options, name)
                 self.assertEqual((status, report["status"], report["error"]), (1, "partial", reason))
                 self.assertEqual(report["cleanup"], {"status": "stopped"})
+
+    def test_failed_openxr_session_preserves_independent_vulkan13_admission(self):
+        name = project.OPENXR_QUEST_DEVELOPMENT_PROFILE
+        prefix = "host-openxr-session abi=arm64-v8a outcome=failed code=xr.operation.unsupported"
+        suffix = " vulkan13=device-created runtimeVulkanMin=1.2.0 runtimeVulkanMax=1.3.295"
+        failed = log_line(prefix + suffix, tag="E/HoroPackageQualification")
+        status, report, _ = self.execute({LOGCAT: log_line(OPENXR) + failed}, (*OPENXR_OPTIONS, "--require-openxr-session"), name)
+        self.assertEqual((status, report["status"], report["error"]), (1, "partial", "openxr_session_probe_failed"))
+        self.assertEqual(report["cleanup"], {"status": "stopped"})
+        self.assertEqual(report["observed"]["openxrSession"], {
+            "abi": "arm64-v8a", "outcome": "failed",
+            "vulkan13": {
+                "outcome": "device-created",
+                "runtimeMinimum": {"major": 1, "minor": 2, "patch": 0},
+                "runtimeMaximum": {"major": 1, "minor": 3, "patch": 295},
+            },
+        })
+        receipt = project.canonical_json(report)
+        declaration = validate_android_preflight({
+            "receiptSha256": hashlib.sha256(receipt).hexdigest(), "apkSha256": DIGEST,
+            "deviceBuildSha256": DEVICE_BUILD_DIGEST, "profile": name, "adbConnection": "usb",
+        })
+        with self.assertRaises(ValueError):
+            check_android_preflight(receipt, declaration, SOURCE_REVISION, "1.1.63", require_session=True)
+        for malformed, priority in (
+            (prefix + " referenceSpaces=3 swapchainFormats=8" + suffix, "E"),
+            (prefix + suffix.replace("1.3.295", "1.2.295"), "E"),
+            (prefix + suffix, "I"),
+        ):
+            with self.subTest(message=malformed, priority=priority):
+                with self.assertRaisesRegex(project.AndroidDeployError, "openxr_session_diagnostic_invalid"):
+                    project.openxr_session_log_evidence(malformed, priority)
 
     def test_vulkan_deployment_accepts_only_the_pinned_system_build(self):
         for digest in (DEVICE_BUILD_DIGEST, "f" * 64):

@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <utility>
 
 namespace Horo::AndroidQualification {
     using namespace XR;
@@ -48,16 +49,18 @@ namespace Horo::AndroidQualification {
     }
 
     /** @copydoc OpenXRSessionProbe::Run */
-    Result<OpenXRSessionObservation> OpenXRSessionProbe::Run() {
-        auto observed = Probe();
+    OpenXRSessionDiagnostic OpenXRSessionProbe::Run() {
+        std::optional<OpenXRVulkan13Observation> vulkan13;
+        auto observed = Probe(vulkan13);
         if (auto retired = Retire(); retired.HasError())
-            return Result<OpenXRSessionObservation>::Failure(observed.HasError() ? WithCause(observed.ErrorValue(), retired.ErrorValue())
-                                                                                 : retired.ErrorValue());
-        return observed;
+            return {Result<OpenXRSessionObservation>::Failure(observed.HasError() ? WithCause(observed.ErrorValue(), retired.ErrorValue())
+                                                                                  : retired.ErrorValue()),
+                    std::nullopt};
+        return {std::move(observed), vulkan13};
     }
 
     /** @copydoc OpenXRSessionProbe::Probe */
-    Result<OpenXRSessionObservation> OpenXRSessionProbe::Probe() {
+    Result<OpenXRSessionObservation> OpenXRSessionProbe::Probe(std::optional<OpenXRVulkan13Observation> &vulkan13) {
         using Outcome = Result<OpenXRSessionObservation>;
         const std::array extensions{NativeExtensionRequest{AndroidOpenXRInstanceExtension, true}};
         if (const auto discovered = owner_.PrepareDiscovery({selection_, Api, extensions}); discovered.HasError())
@@ -72,6 +75,8 @@ namespace Horo::AndroidQualification {
                                              XRRuntimeGeneration::Create(selection_.attempt.Value()).Value(), 3});
         if (preflight.HasError())
             return Outcome::Failure(preflight.ErrorValue());
+        const auto &native = evidence.Value();
+        vulkan13 = graphics_.ProbeVulkan13(native.instance, native.system, {native.getProc});
         const NativeSessionPreparation preparation{preflight.Value(), selection_.attempt};
         if (const auto session = owner_.PrepareSession(preparation); session.HasError())
             return Outcome::Failure(session.ErrorValue());
