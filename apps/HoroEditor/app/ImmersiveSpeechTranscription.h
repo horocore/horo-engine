@@ -76,6 +76,8 @@ namespace Horo::Editor {
         StaleContext,
         Cancelled,
         CaptureInterrupted,
+        CapturePermissionDenied,
+        CaptureDeviceLost,
         InvalidRequest,
         CaptureLimitExceeded,
         ProviderTimedOut,
@@ -86,6 +88,15 @@ namespace Horo::Editor {
         LowConfidence,
         DraftWithdrawn /**< A newer partial fell below threshold. Recognition can continue. */
     };
+
+    /** @brief Identifies the editor's foreground speech capture deadline in a typed Audio result. */
+    extern const ErrorCodeDescriptor EditorSpeechCaptureDurationLimit;
+
+    /** @brief Preserves actionable capture failures across the Audio-to-listening boundary.
+     * @param error Typed failure from the admitted capture owner.
+     * @return Stable listening status without the native diagnostic or captured content.
+     */
+    [[nodiscard]] SpeechTranscriptionStatus ClassifySpeechCaptureFailure(const Error &error) noexcept;
 
     class ImmersiveSpeechTranscription;
 

@@ -247,6 +247,8 @@ namespace {
             "workspace.local_agent.xr_listening_discard",
         };
         RequireCatalogKeys(service, keys);
+        RequireCatalogKeys(service, std::array{"workspace.local_agent.xr_listening_capture_permission_lost",
+                                               "workspace.local_agent.xr_listening_capture_device_lost"});
     }
 
     /** @brief Covers the localized read-only XR evidence reviews. */

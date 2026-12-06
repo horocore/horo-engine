@@ -18,11 +18,6 @@
 #include <vector>
 
 namespace Horo::Editor {
-    const ErrorCodeDescriptor EditorSpeechCaptureDurationLimit{ErrorDomainId{"horo.editor.speech_capture"},
-                                                               ErrorCode{"horo.editor.speech_capture.duration_limit"},
-                                                               ErrorSeverity::Warning, "The speech recording reached its duration limit.",
-                                                               "Start a shorter recording."};
-
     namespace {
         /** @brief Projects typed capture and storage failures into safe settings messages. */
         EditorMicrophoneRecordingStatus RecordingFailureStatus(const Error &error) noexcept {
@@ -39,9 +34,9 @@ namespace Horo::Editor {
             return Failed;
         }
 
-        /** @brief Requires foreground admission and both independent native permissions. */
-        bool SpeechCaptureAllowed(const bool foreground) noexcept {
-            return foreground && Audio::Backend::ObserveSdl3MacCapturePermission().permission == Audio::AudioCapturePermission::Granted &&
+        /** @brief Observes both independent native permissions. */
+        bool SpeechCapturePermissionsGranted() noexcept {
+            return Audio::Backend::ObserveSdl3MacCapturePermission().permission == Audio::AudioCapturePermission::Granted &&
                    ObserveMacSpeechAuthorization() == MacSpeechAuthorization::Granted;
         }
 
@@ -70,9 +65,15 @@ namespace Horo::Editor {
             ImmersivePlanningContext context;
         };
 
+        /** @brief One typed failure waiting for the retired speech generation's owner. */
+        struct RetiredSpeech final {
+            std::uint64_t generation;
+            Error error;
+        };
+
         std::optional<SpeechAdmission> speech;
+        std::optional<RetiredSpeech> retiredSpeech;
         std::uint64_t generation{};
-        std::uint64_t expiredSpeechGeneration{};
         Clock::time_point deadline{};
         Clock::time_point nextHealth{};
         EditorMicrophoneTestStatus status{EditorMicrophoneTestStatus::Idle};
@@ -131,9 +132,9 @@ namespace Horo::Editor {
             return grant && now >= deadline;
         }
 
-        /** @brief Releases expired PCM immediately while preserving its reason for the exact caller. */
-        void ExpireSpeech() noexcept {
-            expiredSpeechGeneration = generation;
+        /** @brief Revokes PCM and worker authority while preserving the original failure for the exact caller. */
+        void RetireSpeech(Error error) noexcept {
+            retiredSpeech.emplace(generation, std::move(error));
             Stop();
         }
 
@@ -208,6 +209,7 @@ namespace Horo::Editor {
             if (generation == std::numeric_limits<std::uint64_t>::max())
                 return Output::Failure(MakeError(Audio::AudioErrors::HandleGenerationExhausted));
             ++generation;
+            retiredSpeech.reset();
             const Audio::Backend::Sdl3CaptureGrant admission{.device = selected,
                                                              .discoveryRevision = input.revision,
                                                              .generation = generation,
@@ -451,7 +453,9 @@ namespace Horo::Editor {
                                                                                     const ImmersiveAuthoringContext &owner,
                                                                                     const ImmersivePlanningContext &context) {
         using Output = Result<EditorSpeechCaptureLease>;
-        if (!SpeechCaptureAllowed(foreground) || owner.Admit(context, ImmersiveRequestKind::SpeechCapture) != ImmersiveAdmission::Admitted)
+        if (!foreground || owner.Admit(context, ImmersiveRequestKind::SpeechCapture) != ImmersiveAdmission::Admitted)
+            return Output::Failure(MakeError(Audio::AudioErrors::OperationCancelled));
+        if (!SpeechCapturePermissionsGranted())
             return Output::Failure(MakeError(Audio::AudioErrors::CapturePermissionDenied));
         if (check_->InputBusy())
             return Output::Failure(MakeError(Audio::AudioErrors::HandleCapacityExhausted));
@@ -527,28 +531,26 @@ namespace Horo::Editor {
 
     /** @copydoc EditorMicrophonePermission::ReconcileSpeechLease */
     Result<void> EditorMicrophonePermission::ReconcileSpeechLease(const std::uint64_t generation, const bool foreground) {
-        if (generation != 0 && generation == check_->expiredSpeechGeneration)
-            return Result<void>::Failure(MakeError(EditorSpeechCaptureDurationLimit));
+        if (check_->retiredSpeech && check_->retiredSpeech->generation == generation)
+            return Result<void>::Failure(check_->retiredSpeech->error);
         if (!check_->OwnsSpeech(generation))
             return Result<void>::Failure(MakeError(Audio::AudioErrors::HandleStale));
-        if (!SpeechCaptureAllowed(foreground)) {
-            CancelSpeechCapture(generation);
-            return Result<void>::Failure(MakeError(Audio::AudioErrors::CapturePermissionDenied));
-        }
-        if (!check_->speech->context.IsCurrent()) {
+        if (!foreground || !check_->speech->context.IsCurrent()) {
             CancelSpeechCapture(generation);
             return Result<void>::Failure(MakeError(Audio::AudioErrors::OperationCancelled));
         }
-        if (check_->SpeechExpired(CaptureCheck::Clock::now())) {
-            check_->ExpireSpeech();
-            return Result<void>::Failure(MakeError(EditorSpeechCaptureDurationLimit));
-        }
-        return Result<void>::Success();
+        if (!SpeechCapturePermissionsGranted())
+            check_->RetireSpeech(MakeError(Audio::AudioErrors::CapturePermissionDenied));
+        else if (check_->SpeechExpired(CaptureCheck::Clock::now()))
+            check_->RetireSpeech(MakeError(EditorSpeechCaptureDurationLimit));
+        else
+            return Result<void>::Success();
+        return Result<void>::Failure(check_->retiredSpeech->error);
     }
 
     /** @copydoc EditorMicrophonePermission::CanPresentSpeech */
     bool EditorMicrophonePermission::CanPresentSpeech(const std::uint64_t generation) const noexcept {
-        return check_->OwnsSpeech(generation) && check_->SpeechCurrent(CaptureCheck::Clock::now()) && SpeechCaptureAllowed(true);
+        return check_->OwnsSpeech(generation) && check_->SpeechCurrent(CaptureCheck::Clock::now()) && SpeechCapturePermissionsGranted();
     }
 
     /** @copydoc EditorMicrophonePermission::ReadSpeechClock */
@@ -563,6 +565,8 @@ namespace Horo::Editor {
     void EditorMicrophonePermission::CancelSpeechCapture(const std::uint64_t generation) noexcept {
         if (check_->OwnsSpeech(generation))
             check_->Stop();
+        if (check_->retiredSpeech && check_->retiredSpeech->generation == generation)
+            check_->retiredSpeech.reset();
     }
 
     /** @copydoc EditorMicrophonePermission::ScanInputs */
@@ -601,9 +605,11 @@ namespace Horo::Editor {
             check_->PollPublication();
             if (check_->speech) {
                 // This tick's foreground flag belongs to Audio Settings. Play owns its own focus fence.
-                if (ReconcileSpeechLease(check_->generation, true).HasValue() &&
-                    check_->PollNativeHealth(CaptureCheck::Clock::now()).HasError())
-                    CancelSpeechCapture(check_->generation);
+                if (ReconcileSpeechLease(check_->generation, true).HasValue()) {
+                    auto health = check_->PollNativeHealth(CaptureCheck::Clock::now());
+                    if (health.HasError())
+                        check_->RetireSpeech(std::move(health).ErrorValue());
+                }
             } else if (check_->scanning || check_->pending || check_->grant) {
                 check_->Advance(foreground, CaptureCheck::Clock::now());
             }

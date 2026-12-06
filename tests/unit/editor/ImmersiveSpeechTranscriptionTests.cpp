@@ -1,7 +1,7 @@
-#include "ImmersiveSpeechTestSupport.h"
 #include "AgentTurnMcp.h"
 #include "EditorInspectionMcpTools.h"
-
+#include "Horo/Audio/AudioErrors.h"
+#include "ImmersiveSpeechTestSupport.h"
 
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>
@@ -19,6 +19,18 @@
 namespace Horo::Editor {
     namespace {
         using namespace Tests::ImmersiveSpeech;
+
+        TEST_CASE("Immersive listening preserves permission loss and missing input from the capture owner", "[agent][immersive][speech]") {
+            using enum SpeechTranscriptionStatus;
+            namespace CaptureErrors = Audio::AudioErrors;
+            CHECK(ClassifySpeechCaptureFailure(MakeError(CaptureErrors::CapturePermissionDenied)) == CapturePermissionDenied);
+            CHECK(ClassifySpeechCaptureFailure(MakeError(CaptureErrors::CaptureDeviceLost)) == CaptureDeviceLost);
+            CHECK(ClassifySpeechCaptureFailure(MakeError(CaptureErrors::DeviceUnavailable)) == CaptureDeviceLost);
+            CHECK(ClassifySpeechCaptureFailure(WrapError(CaptureErrors::BackendFailed, MakeError(CaptureErrors::CaptureDeviceLost))) ==
+                  CaptureDeviceLost);
+            CHECK(ClassifySpeechCaptureFailure(MakeError(CaptureErrors::OperationCancelled)) == CaptureInterrupted);
+            CHECK(ClassifySpeechCaptureFailure(MakeError(EditorSpeechCaptureDurationLimit)) == CaptureLimitExceeded);
+        }
 
         TEST_CASE("Immersive replay binds speech and pointing to an inert registered Scene draft", "[agent][immersive][replay]") {
             using enum Agent::AgentTurnStatus;

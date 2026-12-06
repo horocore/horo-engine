@@ -558,6 +558,10 @@ local reference review. While speech is finishing, the panel names the latest
 active speech phase and keeps cancellation available. Completed
 recognition stages freeze at their actual worker boundaries rather than at
 the next editor poll. Timing is visible only for the current listening scope.
+Permission denial and loss of the selected input end that listening window.
+The Audio control lane revokes capture before reporting the exact reason to
+the owning editor generation. The panel discards any partial or final preview
+from that window.
 When the pointing source retires, the capture revokes derived reference
 reviews and the panel discards its copied spatial observations. An otherwise
 valid local transcript can continue without those references.

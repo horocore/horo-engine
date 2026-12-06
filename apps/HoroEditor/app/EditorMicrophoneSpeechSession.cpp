@@ -16,11 +16,6 @@ namespace Horo::Editor {
             return status != Accepted && status != Pending && status != DraftWithdrawn && status != Finished;
         }
 
-        /** @brief Preserves expiration as a user-visible limit across the native capture boundary. */
-        SpeechTranscriptionStatus CaptureFailure(const Error &error) noexcept {
-            const auto &limit = EditorSpeechCaptureDurationLimit;
-            return ErrorChainContains(error, limit.domain, limit.code) ? CaptureLimitExceeded : CaptureInterrupted;
-        }
     }  // namespace
 
     EditorMicrophoneSpeechSession::EditorMicrophoneSpeechSession(EditorMicrophonePermission &microphone) noexcept
@@ -42,7 +37,7 @@ namespace Horo::Editor {
             auto provider = std::make_shared<MacOnDeviceSpeechProvider>();
             auto begun = microphone_.BeginSpeechCapture(input, foreground, owner, context);
             if (begun.HasError())
-                return CaptureInterrupted;
+                return ClassifySpeechCaptureFailure(begun.ErrorValue());
             const auto &lease = begun.Value();
             generation_ = lease.source.generation;
             channels_ = lease.source.format.layout.orderedChannels.size();
@@ -106,7 +101,7 @@ namespace Horo::Editor {
         if (generation_ == 0 || sealed_ || !worker_.Busy())
             return Closed;
         auto tail = microphone_.SealSpeechCapture(generation_, foreground);
-        const auto status = tail.HasValue() ? worker_.Seal(std::move(tail).Value()) : CaptureFailure(tail.ErrorValue());
+        const auto status = tail.HasValue() ? worker_.Seal(std::move(tail).Value()) : ClassifySpeechCaptureFailure(tail.ErrorValue());
         if (status == Accepted) {
             sealed_ = true;
             spatial_.Seal();
@@ -134,7 +129,7 @@ namespace Horo::Editor {
             const auto current = microphone_.ReconcileSpeechLease(generation_, foreground);
             if (current.HasError()) {
                 Cancel();
-                return {CaptureFailure(current.ErrorValue()), {}};
+                return {ClassifySpeechCaptureFailure(current.ErrorValue()), {}};
             }
         }
         auto update = worker_.Poll();
@@ -170,7 +165,7 @@ namespace Horo::Editor {
         Audio::Backend::AudioCapturedBlock block{};
         const auto read = microphone_.ReadSpeechCapture(generation_, foreground, block, scratch_);
         if (read.HasError())
-            return CaptureFailure(read.ErrorValue());
+            return ClassifySpeechCaptureFailure(read.ErrorValue());
         using enum Audio::Backend::AudioCaptureRead;
         if (read.Value() == Empty)
             return Pending;

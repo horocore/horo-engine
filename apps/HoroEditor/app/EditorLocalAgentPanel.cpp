@@ -551,6 +551,10 @@ namespace Horo::Editor {
             static const char *ListeningFailureKey(const SpeechTranscriptionStatus reason) noexcept {
                 using enum SpeechTranscriptionStatus;
                 switch (reason) {
+                    case CapturePermissionDenied:
+                        return "xr_listening_capture_permission_lost";
+                    case CaptureDeviceLost:
+                        return "xr_listening_capture_device_lost";
                     case CaptureLimitExceeded:
                         return "xr_listening_limit";
                     case ProviderTimedOut:

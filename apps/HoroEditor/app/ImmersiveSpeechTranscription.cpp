@@ -1,5 +1,6 @@
 #include "ImmersiveSpeechTranscription.h"
 
+#include "Horo/Audio/AudioErrors.h"
 #include "Horo/Foundation/Utf8.h"
 #include "Horo/Security/SecureMemory.h"
 
@@ -14,6 +15,26 @@
 #include <thread>
 
 namespace Horo::Editor {
+    const ErrorCodeDescriptor EditorSpeechCaptureDurationLimit{ErrorDomainId{"horo.editor.speech_capture"},
+                                                               ErrorCode{"horo.editor.speech_capture.duration_limit"},
+                                                               ErrorSeverity::Warning, "The speech recording reached its duration limit.",
+                                                               "Start a shorter recording."};
+
+    /** @copydoc ClassifySpeechCaptureFailure */
+    SpeechTranscriptionStatus ClassifySpeechCaptureFailure(const Error &error) noexcept {
+        using enum SpeechTranscriptionStatus;
+        const auto contains = [&error](const ErrorCodeDescriptor &reason) {
+            return ErrorChainContains(error, reason.domain, reason.code);
+        };
+        if (contains(Audio::AudioErrors::CapturePermissionDenied))
+            return CapturePermissionDenied;
+        if (contains(Audio::AudioErrors::CaptureDeviceLost) || contains(Audio::AudioErrors::DeviceUnavailable))
+            return CaptureDeviceLost;
+        if (contains(EditorSpeechCaptureDurationLimit))
+            return CaptureLimitExceeded;
+        return CaptureInterrupted;
+    }
+
     namespace {
         using enum SpeechTranscriptionStatus;
         using Clock = std::chrono::steady_clock;
