@@ -163,24 +163,31 @@ namespace Horo::Render {
                 return loaderPort_->RequiredPresentationExtensions();
             }
 
+            /** @brief Validates the exact route against the retained host policy before native instance creation. */
+            Result<void> ValidateInstanceRequest(const VulkanInstanceRequest &request) const {
+                if (!enabledGraphics_.host)
+                    return Result<void>::Failure(MakeError(VulkanBackendErrors::NotInitialized));
+                if (request.apiVersion != Detail::VulkanVersionForRoute(request.route) ||
+                    !enabledGraphics_.host->Allows(request.apiVersion))
+                    return Result<void>::Failure(MakeError(VulkanBackendErrors::LoaderVersionUnsupported));
+                if (request.route == VulkanExecutionRoute::ShaderFree12Khr &&
+                    (enabledGraphics_.host->Policy() != VulkanHostApiPolicy::AllowShaderFree12 ||
+                     Detail::VulkanContains(request.enabledExtensions, VK_KHR_SURFACE_EXTENSION_NAME)))
+                    return Result<void>::Failure(MakeError(VulkanBackendErrors::InvalidConfig));
+                if (!std::ranges::all_of(enabledGraphics_.host->Instance(), [&request](const auto &name) {
+                    return std::ranges::find(request.enabledExtensions, name) != request.enabledExtensions.end();
+                }))
+                    return Result<void>::Failure(MakeError(VulkanBackendErrors::InstanceExtensionMissing));
+                return Result<void>::Success();
+            }
+
             Result<void> CreateInstance(const VulkanInstanceRequest &request) override {
                 if (instance_ != VK_NULL_HANDLE)
                     return Result<void>::Failure(MakeError(VulkanBackendErrors::AlreadyInitialized));
                 // Native/host callbacks can mutate the caller's request; publication retains this admitted value.
                 const auto admitted = request;
-                if (!enabledGraphics_.host)
-                    return Result<void>::Failure(MakeError(VulkanBackendErrors::NotInitialized));
-                if (admitted.apiVersion != Detail::VulkanVersionForRoute(admitted.route) ||
-                    !enabledGraphics_.host->Allows(admitted.apiVersion))
-                    return Result<void>::Failure(MakeError(VulkanBackendErrors::LoaderVersionUnsupported));
-                if (admitted.route == VulkanExecutionRoute::ShaderFree12Khr &&
-                    (enabledGraphics_.host->Policy() != VulkanHostApiPolicy::AllowShaderFree12 ||
-                     Detail::VulkanContains(admitted.enabledExtensions, VK_KHR_SURFACE_EXTENSION_NAME)))
-                    return Result<void>::Failure(MakeError(VulkanBackendErrors::InvalidConfig));
-                if (!std::ranges::all_of(enabledGraphics_.host->Instance(), [&admitted](const auto &name) {
-                    return std::ranges::find(admitted.enabledExtensions, name) != admitted.enabledExtensions.end();
-                }))
-                    return Result<void>::Failure(MakeError(VulkanBackendErrors::InstanceExtensionMissing));
+                if (const auto valid = ValidateInstanceRequest(admitted); valid.HasError())
+                    return valid;
                 const std::vector<const char *> extensionNames = NativeNames(admitted.enabledExtensions);
                 const auto extensionCount = static_cast<std::uint32_t>(extensionNames.size());
                 const char *validationLayer = "VK_LAYER_KHRONOS_validation";
@@ -380,6 +387,32 @@ namespace Horo::Render {
                 return Outcome::Success(std::move(queues));
             }
 
+            /** @brief Initializes program support and the command graph for the exact selected device route and incarnation. */
+            Result<void> InitializeDeviceGraph(const VulkanDeviceRequest &request, const VkPhysicalDeviceProperties &properties,
+                                               std::span<const Detail::VulkanCommandQueue> queues, const std::uint64_t timelineDifference,
+                                               const std::uint64_t incarnation) {
+                const bool shaderFree = request.route == VulkanExecutionRoute::ShaderFree12Khr;
+                if (!shaderFree) {
+                    if (auto shaders = resources_.InitializeShaders(properties, request.adapter, dispatch_.getDeviceProcAddr, incarnation,
+                                                                    request.enableVertexLayerRouting, request.enableShaderDemote);
+                        shaders.HasError())
+                        return shaders;
+                }
+                const auto resolver = [resolve = dispatch_.getDeviceProcAddr, route = request.route](VkDevice device, const char *name) {
+                    return Detail::ResolveVulkanExecutionCommand(resolve, device, route, name);
+                };
+                return graph_.Initialize({.device = device_,
+                                          .queues = queues,
+                                          .frames = request.maxFramesInFlight,
+                                          .timelineDifference = timelineDifference,
+                                          .deviceIncarnation = incarnation,
+                                          .resources = resources_,
+                                          .resolver = resolver,
+                                          .vertexLayerEnabled = request.enableVertexLayerRouting,
+                                          .properties = &properties,
+                                          .shaderFree = shaderFree});
+            }
+
             /** @brief Attaches the sole resource registry and shader owner to the selected native device. */
             Result<void> InitializeResources(VkPhysicalDevice physical, const VulkanDeviceRequest &request) {
                 if (auto bound = BindEditorDevice(physical, request); bound.HasError())
@@ -401,29 +434,10 @@ namespace Horo::Render {
                 const auto incarnation = AcquireRenderDeviceIncarnation();
                 if (incarnation.HasError())
                     return Result<void>::Failure(incarnation.ErrorValue());
-                const bool shaderFree = request.route == VulkanExecutionRoute::ShaderFree12Khr;
-                if (!shaderFree) {
-                    if (auto shaders =
-                            resources_.InitializeShaders(properties.properties, request.adapter, dispatch_.getDeviceProcAddr,
-                                                         incarnation.Value(), request.enableVertexLayerRouting, request.enableShaderDemote);
-                        shaders.HasError())
-                        return shaders;
-                }
-                const auto resolver = [resolve = dispatch_.getDeviceProcAddr, route = request.route](VkDevice device, const char *name) {
-                    return Detail::ResolveVulkanExecutionCommand(resolve, device, route, name);
-                };
-                if (auto prepared = graph_.Initialize({.device = device_,
-                                                       .queues = queues.Value(),
-                                                       .frames = request.maxFramesInFlight,
-                                                       .timelineDifference = timeline.maxTimelineSemaphoreValueDifference,
-                                                       .deviceIncarnation = incarnation.Value(),
-                                                       .resources = resources_,
-                                                       .resolver = resolver,
-                                                       .vertexLayerEnabled = request.enableVertexLayerRouting,
-                                                       .properties = &properties.properties,
-                                                       .shaderFree = shaderFree});
-                    prepared.HasError())
-                    return prepared;
+                if (const auto graph = InitializeDeviceGraph(request, properties.properties, queues.Value(),
+                                                             timeline.maxTimelineSemaphoreValueDifference, incarnation.Value());
+                    graph.HasError())
+                    return graph;
                 const bool computeRole = std::ranges::any_of(request.queueAssignments, [](const auto &assignment) {
                     return assignment.role == RenderQueueRole::Compute;
                 });
