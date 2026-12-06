@@ -166,17 +166,18 @@ namespace Horo::XR::OpenXRInternal {
         std::size_t count_{};
     };
 
-    /** @brief Complete bounded native view result in the retained base space, before canonical view-plan admission.
-     * @details Native ABI values remain private. Validity flags are preserved independently; absent tracking never
-     * becomes a default-valid camera. The reference-to-World pose comes from the same native time and owned spaces.
-     */
-    struct NativePresentationViews final {
+    /** @brief Bounded native views in the session's exact Local or Stage compositor reference space. */
+    struct NativeProjectionViews {
         std::array<XrView, XRHardLimits::MaximumViews> views{};
         std::uint32_t count{};
         XrViewStateFlags flags{};
         XRCoordinateSpace reference;
         std::array<XRCoordinateSpace, 2> eyes; /**< Left/right physical eye identities shared by the corresponding inset views.
                                                  Issued only after successful xrLocateViews; never native XrSpace children. */
+    };
+
+    /** @brief A projection observation with an independently located, same-prediction relation to authored World. */
+    struct NativePresentationViews final : NativeProjectionViews {
         XRPoseDescriptor referenceToWorld;
     };
 
@@ -368,10 +369,20 @@ namespace Horo::XR::OpenXRInternal {
          * @param getProc Resolver retained by that parent's installed loader.
          * @return Original native/currentness/capacity failure or complete dispatch. Actual stereo configuration is
          * enumerated cold; distinct logical eye identities reserve from the SAME bound semantic-space allocator.
-         * No eye identity is exposed until a successful LocatePresentation, and none grants native XrSpace borrowing.
+         * No eye identity is exposed until a successful view location, and none grants native XrSpace borrowing.
          * No frame/capability or tracking validity is published.
          */
         [[nodiscard]] Result<void> PreparePresentation(NativeOpenXRDispatch dispatch);
+
+        /** @brief Locates complete projection views in the retained native base without requesting a World relation.
+         * @param session Exact activated native session owner.
+         * @param prediction Native prediction of the successfully waited/begun frame.
+         * @param expectedViews Actual count of the active view configuration.
+         * @return Validated views, logical eyes, and the matching Local or Stage compositor reference.
+         * @pre PreparePresentation succeeded. Call on the owner lane under canonical frame admission.
+         */
+        [[nodiscard]] Result<NativeProjectionViews> LocateProjectionViews(const XRSessionId &session, XRRenderPredictionTime prediction,
+                                                                          std::uint32_t expectedViews) const;
 
         /**
          * @brief Reads at most one consented gaze sample from the exact synchronized cutoff.
@@ -705,6 +716,9 @@ namespace Horo::XR::OpenXRInternal {
         [[nodiscard]] Result<XRTrackedActionRecord> ReadScalar(const Action &action, const XRTrackedDeviceRecord &device,
                                                                std::uint32_t bindingIndex) const;
         [[nodiscard]] Result<NativeSessionBorrow> Current(const XRSessionId &session) const;
+        /** @brief Locates the bounded base-space views with the owner's operation guard already held. */
+        [[nodiscard]] Result<NativeProjectionViews> LocateBaseViews(const XRSessionId &session, XRRenderPredictionTime prediction,
+                                                                    std::uint32_t expectedViews) const;
         OpenXRNativeSession *session_;
         const std::thread::id controlThread_{std::this_thread::get_id()};
         XRSessionId owner_;

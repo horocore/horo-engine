@@ -6447,11 +6447,15 @@ if (HORO_BUILD_RENDER_VULKAN)
     endif()
     if (HORO_BUILD_XR_OPENXR)
         target_sources(HoroRenderVulkanTests PRIVATE unit/runtime/xr/OpenXRVulkanIntegrationTests.cpp
-            unit/runtime/xr/OpenXRSelectedVulkanBindingTests.cpp)
+            unit/runtime/xr/OpenXRSelectedVulkanBindingTests.cpp
+            "${PROJECT_SOURCE_DIR}/apps/android-package-qualification/OpenXRQualificationFrame.cpp"
+            "${PROJECT_SOURCE_DIR}/apps/android-package-qualification/OpenXRQualificationInput.cpp")
+        target_include_directories(HoroRenderVulkanTests PRIVATE "${PROJECT_SOURCE_DIR}/apps/android-package-qualification")
         add_library(HoroXROpenXRVulkanHostInterfaceConsumer OBJECT public_headers/OpenXRVulkanSwapchainConsumer.cpp)
         target_link_libraries(HoroXROpenXRVulkanHostInterfaceConsumer PRIVATE HoroXROpenXRVulkanHostInterface)
         add_dependencies(HoroRenderVulkanTests HoroXROpenXRVulkanHostInterfaceConsumer)
-        target_link_libraries(HoroRenderVulkanTests PRIVATE HoroXROpenXRVulkanHostInterface HoroXROpenXRVulkan)
+        target_link_libraries(HoroRenderVulkanTests PRIVATE HoroXROpenXRVulkanHostInterface HoroXROpenXRVulkan
+            HoroOpenXRApplicationClock HoroEngine::XRInputBindings)
     endif ()
     if (TARGET HoroEditorVulkanXrHostInterface)
         target_sources(HoroRenderVulkanTests PRIVATE unit/editor/EditorVulkanXrMirrorTests.cpp)

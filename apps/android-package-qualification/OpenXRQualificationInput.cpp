@@ -70,8 +70,7 @@ namespace Horo::AndroidQualification {
 
     /** @copydoc OpenXRQualificationInput::Prepare */
     Result<OpenXRQualificationInputObservation> OpenXRQualificationInput::Prepare(const NativeSessionPreparation &session,
-                                                                                  PFN_xrGetInstanceProcAddr getProc,
-                                                                                  const Input::RawInputSnapshot &raw) {
+                                                                                  PFN_xrGetInstanceProcAddr getProc) {
         using Outcome = Result<OpenXRQualificationInputObservation>;
         const Input::InputContextId id{"xr.qualification"};
         const Catalog catalog{id};
@@ -123,16 +122,38 @@ namespace Horo::AndroidQualification {
         if (source.HasError())
             return Outcome::Failure(source.ErrorValue());
         projection_.emplace(std::move(source).Value());
-        if (const auto withdrawn = projection_->Reset(); withdrawn.HasError())
-            return Outcome::Failure(withdrawn.ErrorValue());
-        projection_.reset();
+        return Outcome::Success({static_cast<std::uint32_t>(catalog.actions.size()), PoseActions});
+    }
+
+    /** @copydoc OpenXRQualificationInput::Bind */
+    Result<void> OpenXRQualificationInput::Bind(const XRSessionId &session, NativeOpenXRDispatch dispatch) {
+        if (!projection_)
+            return Result<void>::Failure(MakeError(XRErrors::OperationUnavailable));
+        if (auto bound = native_.Bind(session); bound.HasError())
+            return bound;
+        return native_.PreparePresentation(dispatch);
+    }
+
+    /** @copydoc OpenXRQualificationInput::Native */
+    OpenXRActionBindings &OpenXRQualificationInput::Native() noexcept {
+        return native_;
+    }
+
+    /** @copydoc OpenXRQualificationInput::CommitNeutral */
+    Result<void> OpenXRQualificationInput::CommitNeutral(const Input::RawInputSnapshot &raw) {
+        if (projection_) {
+            if (const auto withdrawn = projection_->Reset(); withdrawn.HasError())
+                return withdrawn;
+            projection_.reset();
+        }
+        const auto collection = router_.ActionCollection(context_);
+        if (collection.HasError())
+            return Result<void>::Failure(collection.ErrorValue());
         auto opened = collection.Value().Begin(raw);
         if (opened.HasError())
-            return Outcome::Failure(opened.ErrorValue());
+            return Result<void>::Failure(opened.ErrorValue());
         auto neutral = std::move(opened).Value();
-        if (const auto committed = neutral.Commit(); committed.HasError())
-            return Outcome::Failure(committed.ErrorValue());
-        return Outcome::Success({static_cast<std::uint32_t>(catalog.actions.size()), PoseActions});
+        return neutral.Commit();
     }
 
     /** @copydoc OpenXRQualificationInput::Close */

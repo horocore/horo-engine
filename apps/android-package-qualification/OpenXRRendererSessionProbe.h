@@ -7,6 +7,9 @@
 #if defined(HORO_ANDROID_QUALIFICATION_OPENXR_INPUT)
 #include "OpenXRQualificationInput.h"
 #endif
+#if defined(HORO_ANDROID_QUALIFICATION_OPENXR_FRAME)
+#include "OpenXRQualificationFrame.h"
+#endif
 
 namespace Horo::Input {
     struct RawInputSnapshot;
@@ -48,6 +51,12 @@ namespace Horo::AndroidQualification {
         /** @brief Supplies the independent cold action and neutral commit result once its native children are retired. */
         [[nodiscard]] const Result<OpenXRQualificationInputObservation> *CompletedInput() const noexcept;
 #endif
+#if defined(HORO_ANDROID_QUALIFICATION_OPENXR_FRAME)
+        /** @brief Advances the opt-in frame while the exact Activity is live and reports when retirement may proceed. */
+        [[nodiscard]] bool PumpFrame(bool resumed, const Input::RawInputSnapshot &raw);
+        /** @brief Supplies the actual stereo projection outcome after complete retirement. */
+        [[nodiscard]] const Result<void> *CompletedFrame() const noexcept;
+#endif
 
     private:
         /** @brief Prepares the selected runtime, exact Vulkan device and unpublished native census. */
@@ -58,6 +67,10 @@ namespace Horo::AndroidQualification {
         [[nodiscard]] Result<OpenXRProjectionTargetObservation> PrepareProjectionTarget(
             const XR::OpenXRInternal::NativeSessionPreparation &session, const XR::OpenXRInternal::NativeSessionCensus &census,
             PFN_xrGetInstanceProcAddr getProc);
+#if defined(HORO_ANDROID_QUALIFICATION_OPENXR_INPUT)
+        /** @brief Commits the exact neutral cutoff or retains its original action/Input refusal. */
+        void CompleteInput(const Input::RawInputSnapshot &raw);
+#endif
         [[nodiscard]] Result<void> ValidatePreparation(const XR::XRLoaderPreflightSnapshot &snapshot,
                                                        XR::XRLoaderPreflightAttempt attempt) const override;
         [[nodiscard]] Result<void> Validate(const XR::XRSessionId &, const XR::XRLoaderPreflightSnapshot &,
@@ -71,6 +84,7 @@ namespace Horo::AndroidQualification {
 
             XR::OpenXRInternal::OpenXRVulkanSwapchainImages images;
             XR::OpenXRInternal::OpenXRSwapchain owner;
+            Render::RenderTextureDescriptor texture;
         };
 
         const XR::XRLoaderPreflightRequest selection_;
@@ -85,6 +99,11 @@ namespace Horo::AndroidQualification {
 #if defined(HORO_ANDROID_QUALIFICATION_OPENXR_INPUT)
         std::optional<OpenXRQualificationInput> input_;
         std::optional<Result<OpenXRQualificationInputObservation>> inputObservation_;
+        bool neutralCommitted_{};
+#endif
+#if defined(HORO_ANDROID_QUALIFICATION_OPENXR_FRAME)
+        std::optional<OpenXRQualificationFrame> frame_;
+        std::optional<Result<void>> frameObservation_;
 #endif
         bool retireSession_{};
         bool retired_{};

@@ -18,15 +18,22 @@ namespace Horo::AndroidQualification {
         /** @brief Borrows the same unpublished session through action and reference-space retirement. */
         explicit OpenXRQualificationInput(XR::OpenXRInternal::OpenXRNativeSession &session);
 
-        /** @brief Attaches the authored native set, reserves its canonical source and commits a neutral GameActivity cutoff.
+        /** @brief Attaches the authored native set and reserves its canonical source.
          * @param session Exact live unpublished native session.
          * @param getProc Official resolver for the selected instance.
-         * @param raw Actual immutable cutoff from this qualification Activity's raw input collector.
          * @return Counts for the validated and attached route, or a typed refusal with native retirement retained.
          */
         [[nodiscard]] Result<OpenXRQualificationInputObservation> Prepare(const XR::OpenXRInternal::NativeSessionPreparation &session,
-                                                                          PFN_xrGetInstanceProcAddr getProc,
-                                                                          const Input::RawInputSnapshot &raw);
+                                                                          PFN_xrGetInstanceProcAddr getProc);
+
+        /** @brief Binds the prepared action and presentation space children to the issued session. */
+        [[nodiscard]] Result<void> Bind(const XR::XRSessionId &session, XR::OpenXRInternal::NativeOpenXRDispatch dispatch);
+
+        /** @brief Revokes the source and commits its neutral contribution through the actual GameActivity cutoff. */
+        [[nodiscard]] Result<void> CommitNeutral(const Input::RawInputSnapshot &raw);
+
+        /** @brief Borrows the native children for the projection-only Active session path. */
+        [[nodiscard]] XR::OpenXRInternal::OpenXRActionBindings &Native() noexcept;
 
         /** @brief Withdraws the exact source and closes native action children before their parent session. */
         [[nodiscard]] Result<void> Close();

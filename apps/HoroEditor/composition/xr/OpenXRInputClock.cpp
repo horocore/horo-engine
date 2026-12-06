@@ -1,26 +1,11 @@
 #include "OpenXRInputClock.h"
 
-#include <bit>
 #include <format>
 #include <limits>
 #include <string>
-#if defined(_WIN32)
-#include <windows.h>
-#ifndef XR_USE_PLATFORM_WIN32
-#define XR_USE_PLATFORM_WIN32
-#endif
-#else
-#include <time.h>
-#ifndef XR_USE_TIMESPEC
-#define XR_USE_TIMESPEC
-#endif
-#endif
-#if defined(XR_USE_GRAPHICS_API_VULKAN)
-#include <vulkan/vulkan.h>
-#endif
-#include <openxr/openxr_platform.h>
 
 namespace Horo::Application::Internal {
+    using XR::OpenXRInternal::SampleOpenXRPlatformTime;
     namespace {
         /** @brief Clears only the synchronous native-call reservation, including exception/reentry failure paths. */
         struct ReadScope final {
@@ -154,33 +139,6 @@ namespace Horo::Application::Internal {
         return Result<void>::Success();
     }
 
-    /** @copydoc OpenXRInputClock::NativeSample */
-    Result<XR::XRRuntimeTime> OpenXRInputClock::NativeSample(XrInstance instance, PFN_xrVoidFunction convert) {
-        using Outcome = Result<XR::XRRuntimeTime>;
-        XrTime sample{};
-#if defined(_WIN32)
-        using NativeCounter = LARGE_INTEGER;
-        using NativeCounterConversion = PFN_xrConvertWin32PerformanceCounterToTimeKHR;
-#else
-        using NativeCounter = timespec;
-        using NativeCounterConversion = PFN_xrConvertTimespecTimeToTimeKHR;
-#endif
-        NativeCounter counter{};
-#if defined(_WIN32)
-        if (!QueryPerformanceCounter(&counter))
-#else
-        // xrConvertTimespecTimeToTimeKHR requires the CLOCK_MONOTONIC epoch.
-        // std::chrono::steady_clock does not promise that native epoch across platforms.
-        if (clock_gettime(CLOCK_MONOTONIC, &counter) != 0)
-#endif
-            return Outcome::Failure(MakeError(XR::XRErrors::OperationUnavailable));
-        if (const auto result = std::bit_cast<NativeCounterConversion>(convert)(instance, &counter, &sample); result != XR_SUCCESS)
-            return Outcome::Failure(MakeError(XR::XRErrors::OperationUnavailable,
-                                              std::format("{} failed (XrResult {})", OpenXRPlatformTimeRoute().extensionSymbol,
-                                                          static_cast<std::int32_t>(result))));
-        return XR::XRRuntimeTime::Create(sample);
-    }
-
     /** @copydoc OpenXRInputClock::Read */
     Result<XR::XRTimeEvidence> OpenXRInputClock::Read(const Runtime::FrameContext &context) const {
         auto observation = ReadWithCaptureClock(context, {});
@@ -206,7 +164,7 @@ namespace Horo::Application::Internal {
         auto native = native_->BorrowFeatureProvider(*provider_);
         if (native.HasError())
             return Outcome::Failure(native.ErrorValue());
-        auto sample = NativeSample(native.Value().native.instance, native.Value().function);
+        auto sample = SampleOpenXRPlatformTime(native.Value().native.instance, native.Value().function);
         if (sample.HasError())
             return Outcome::Failure(sample.ErrorValue());
         const auto latest = capture.Now();
@@ -275,7 +233,7 @@ namespace Horo::Application::Internal {
             return Outcome::Failure(
                 MakeError(XR::XRErrors::LoaderIncompatible,
                           std::format("{} unavailable (XrResult {})", route.extensionSymbol, static_cast<std::int32_t>(resolved))));
-        auto sampled = NativeSample(native.instance, convert);
+        auto sampled = SampleOpenXRPlatformTime(native.instance, convert);
         if (auto current = fenced(); current.HasError())
             return Outcome::Failure(current.ErrorValue());
         return sampled;
@@ -290,7 +248,7 @@ namespace Horo::Application::Internal {
         auto native = native_->BorrowFeatureProvider(*provider_);
         if (native.HasError())
             return Outcome::Failure(native.ErrorValue());
-        auto sample = NativeSample(native.Value().native.instance, native.Value().function);
+        auto sample = SampleOpenXRPlatformTime(native.Value().native.instance, native.Value().function);
         if (sample.HasError())
             return Outcome::Failure(sample.ErrorValue());
         if (auto fenced = native_->BorrowFeatureProvider(*provider_); fenced.HasError())

@@ -48,6 +48,7 @@ OPENXR_PROJECTION_TARGET = (
     "host-openxr-projection-target abi=arm64-v8a outcome=prepared width=1680 height=1760 views=2 images=3 format=rgba8-srgb"
 )
 OPENXR_ACTION_INPUT = "host-openxr-action-input abi=arm64-v8a outcome=prepared scalarActions=3 poseActions=1 neutralCommit=1"
+OPENXR_FRAME = "host-openxr-frame abi=arm64-v8a outcome=accepted views=2 frames=1"
 ENTRY = project.DEPLOY_ENTRY_MARKER
 OPENXR_OPTIONS = ("--host", "linux-x64", "--connection", "emulator", "--runtime", "openxr")
 LAUNCH_NONCE = "d" * 32
@@ -660,6 +661,59 @@ class AndroidDeployTests(unittest.TestCase):
                 self.assertEqual(report["cleanup"], {"status": "stopped"})
                 if error == "openxr_action_input_probe_failed":
                     self.assertEqual(report["observed"]["openxrActionInput"]["error"], "input.action.invalid")
+
+    def test_openxr_frame_requires_exact_ordered_projection_evidence(self):
+        name = project.OPENXR_QUEST_PROJECTION_PROFILE
+        options = (*OPENXR_OPTIONS, "--require-openxr-frame")
+        prefix = log_line(OPENXR) + log_line(OPENXR_SESSION) + log_line(OPENXR_RENDERER_SESSION)
+        target = log_line(OPENXR_PROJECTION_TARGET)
+        action = log_line(OPENXR_ACTION_INPUT)
+        frame = log_line(OPENXR_FRAME)
+        serial = "TESTHEADSET"
+        status, report, _ = self.execute({
+            ("devices", "-l"): f"List of devices attached\n{serial} device usb:1-2 transport_id:{TRANSPORT}",
+            LOGCAT: prefix + target + action + frame,
+        }, ("--host", "linux-x64", "--connection", "usb", "--runtime", "openxr", "--require-openxr-frame"), name, serial=serial)
+        self.assertEqual((status, report["status"]), (0, "diagnostic_complete"))
+        self.assertEqual(report["observed"]["openxrFrame"], {
+            "abi": "arm64-v8a", "outcome": "accepted", "views": 2, "frames": 1,
+        })
+        self.assertEqual(report["cleanup"], {"status": "stopped"})
+
+        def verify():
+            receipt = project.canonical_json(report)
+            declaration = validate_android_preflight({
+                "receiptSha256": hashlib.sha256(receipt).hexdigest(), "apkSha256": DIGEST,
+                "deviceBuildSha256": DEVICE_BUILD_DIGEST, "profile": name, "adbConnection": "usb",
+            })
+            check_android_preflight(receipt, declaration, SOURCE_REVISION, "1.1.63")
+
+        verify()
+        report["observed"]["openxrFrame"]["frames"] = True
+        with self.assertRaisesRegex(ValueError, "Invalid OpenXR projection frame evidence"):
+            verify()
+
+        refused_target = log_line("host-openxr-projection-target abi=arm64-v8a outcome=failed code=xr.operation.unsupported",
+                                  tag="E/HoroPackageQualification")
+        refused_action = log_line("host-openxr-action-input abi=arm64-v8a outcome=failed code=input.action.invalid",
+                                  tag="E/HoroPackageQualification")
+        refused_frame = log_line("host-openxr-frame abi=arm64-v8a outcome=failed code=xr.operation.unavailable",
+                                 tag="E/HoroPackageQualification")
+        for tail, error in (
+            (target + frame + action, "openxr_frame_diagnostic_out_of_order"),
+            (target + action + frame * 2, "openxr_frame_diagnostic_ambiguous"),
+            (target + action + frame.replace("arm64-v8a", "x86_64"), "openxr_frame_diagnostic_abi_mismatch"),
+            (target + action + frame.replace("views=2", "views=1"), "openxr_frame_diagnostic_invalid"),
+            (target + action + frame.replace("frames=1", "frames=2"), "openxr_frame_diagnostic_invalid"),
+            (target + action + log_line(OPENXR_FRAME, pid=456), "openxr_frame_diagnostic_timeout"),
+            (target + action + refused_frame, "openxr_frame_probe_failed"),
+            (target + refused_action, "openxr_action_input_probe_failed"),
+            (refused_target, "openxr_projection_target_probe_failed"),
+        ):
+            with self.subTest(error=error, tail=tail):
+                status, result, _ = self.execute({LOGCAT: prefix + tail}, options, name)
+                self.assertEqual((status, result["error"]), (1, error))
+                self.assertEqual(result["cleanup"], {"status": "stopped"})
 
     def test_openxr_session_rejects_malformed_or_wrong_session_and_stops(self):
         name = project.OPENXR_QUEST_DEVELOPMENT_PROFILE

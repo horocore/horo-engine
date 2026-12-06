@@ -27,7 +27,7 @@ add_library(HoroXROpenXR STATIC ${CMAKE_CURRENT_LIST_DIR}/OpenXRNativeSession.cp
     ${CMAKE_CURRENT_LIST_DIR}/OpenXRHaptics.cpp
     ${CMAKE_CURRENT_LIST_DIR}/OpenXRTrackingActions.cpp
     ${CMAKE_CURRENT_LIST_DIR}/OpenXRTrackingSpaces.cpp
-    ${CMAKE_CURRENT_LIST_DIR}/OpenXRPoseSampling.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/OpenXRPoseSampling.cpp ${CMAKE_CURRENT_LIST_DIR}/OpenXRPlatformTime.cpp
     ${CMAKE_CURRENT_LIST_DIR}/OpenXRSwapchain.cpp ${CMAKE_CURRENT_LIST_DIR}/OpenXRFrameCompositor.cpp
     ${CMAKE_CURRENT_LIST_DIR}/OpenXRFrameTelemetry.cpp
     ${CMAKE_CURRENT_LIST_DIR}/OpenXRSessionEvents.cpp)

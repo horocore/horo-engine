@@ -249,6 +249,28 @@ class AndroidPackageTests(unittest.TestCase):
         for profile in (generic, self.profile):
             self.assertNotIn(feature, android_package.apk_manifest(profile))
 
+    def test_quest_projection_is_an_explicit_immersive_activity(self):
+        name = android_package.OPENXR_QUEST_PROJECTION_PROFILE
+        tools, profile = load_contract(name, ["arm64-v8a"])
+        _, panel = load_contract(android_package.OPENXR_QUEST_DEVELOPMENT_PROFILE, ["arm64-v8a"])
+        self.assertNotEqual(profile["applicationId"], panel["applicationId"])
+        self.assertEqual(profile["targetApi"], 34)
+        attr = "{http://schemas.android.com/apk/res/android}"
+        app = ElementTree.fromstring(android_package.apk_manifest(profile)).find("application")
+        activity = app.find("activity")
+        self.assertEqual(app.attrib[attr + "theme"], "@style/HoroImmersiveQualification")
+        self.assertEqual(app.find("meta-data").attrib,
+                         {attr + "name": "com.oculus.supportedDevices", attr + "value": "quest3"})
+        self.assertEqual(activity.attrib[attr + "screenOrientation"], "landscape")
+        self.assertEqual(activity.attrib[attr + "launchMode"], "singleTask")
+        self.assertEqual(activity.attrib[attr + "resizeableActivity"], "false")
+        self.assertEqual({element.attrib[attr + "name"] for element in activity.findall("intent-filter/category")}, {
+            "android.intent.category.LAUNCHER", "org.khronos.openxr.intent.category.IMMERSIVE_HMD", "com.oculus.intent.category.VR",
+        })
+        self.assertNotIn("category.VR", android_package.apk_manifest(panel))
+        with self.assertRaisesRegex(AndroidError, "target API 34"):
+            android_package.validate_profile(dict(profile, targetApi=36), tools, ["arm64-v8a"], profile_name=name)
+
     def test_badging_rejects_missing_optional_or_cross_profile_passthrough(self):
         _, quest = load_contract(android_package.OPENXR_QUEST_DEVELOPMENT_PROFILE, ["arm64-v8a"])
         _, generic = load_contract(android_package.OPENXR_DEVELOPMENT_PROFILE, ["arm64-v8a"])
@@ -515,7 +537,7 @@ class AndroidAssemblyTests(unittest.TestCase):
                                   gradle=self.root / "gradle", game_activity=self.root / "activity.aar",
                                   output=self.root / "output", native_root=self.root / "prebuilt", unsigned=True,
                                   openxr_loader=None, openxr_session_probe=False, openxr_renderer_session_probe=False,
-                                  openxr_action_input_probe=False)
+                                  openxr_action_input_probe=False, openxr_frame_probe=False)
 
     def badging(self):
         return ("package: name='org.horocore.packagequalification' versionCode='1' versionName='0.2.0'\n"
@@ -760,7 +782,7 @@ class AndroidAssemblyTests(unittest.TestCase):
             self.assertEqual(os.environ["HORO_ANDROID_ABI"],"arm64-v8a")
 
     def test_openxr_session_probe_requires_an_openxr_assembly(self):
-        for flag in ("openxr_session_probe", "openxr_renderer_session_probe", "openxr_action_input_probe"):
+        for flag in ("openxr_session_probe", "openxr_renderer_session_probe", "openxr_action_input_probe", "openxr_frame_probe"):
             with self.subTest(flag=flag):
                 arguments = self.arguments()
                 setattr(arguments, flag, True)
@@ -777,7 +799,31 @@ class AndroidAssemblyTests(unittest.TestCase):
             android_package.assemble(arguments)
         self.assertFalse(arguments.output.exists())
 
-    def test_renderer_session_and_action_input_control_native_diagnostics(self):
+    def test_frame_assembly_requires_explicit_action_input_probe(self):
+        arguments = self.arguments()
+        arguments.profile = android_package.OPENXR_QUEST_PROJECTION_PROFILE
+        arguments.native_root = None
+        arguments.openxr_renderer_session_probe = True
+        arguments.openxr_frame_probe = True
+        with self.assertRaisesRegex(AndroidError, "requires --openxr-action-input-probe"):
+            android_package.assemble(arguments)
+        self.assertFalse(arguments.output.exists())
+
+    def test_frame_flag_and_immersive_recipe_are_admitted_together(self):
+        arguments = self.arguments()
+        arguments.native_root = None
+        arguments.openxr_renderer_session_probe = True
+        arguments.openxr_action_input_probe = True
+        for profile, with_frame in ((android_package.OPENXR_QUEST_DEVELOPMENT_PROFILE, True),
+                                    (android_package.OPENXR_QUEST_PROJECTION_PROFILE, False)):
+            with self.subTest(profile=profile):
+                arguments.profile = profile
+                arguments.openxr_frame_probe = with_frame
+                with self.assertRaisesRegex(AndroidError, "Use --openxr-frame-probe together"):
+                    android_package.assemble(arguments)
+                self.assertFalse(arguments.output.exists())
+
+    def test_renderer_session_action_input_and_frame_control_native_diagnostics(self):
         arguments = self.arguments()
         arguments.profile = android_package.OPENXR_QUEST_DEVELOPMENT_PROFILE
         arguments.native_root = None
@@ -792,10 +838,11 @@ class AndroidAssemblyTests(unittest.TestCase):
 
         runtime = self.root / "libc++_shared.so"
         runtime.write_bytes(elf())
-        for with_input in (False, True):
-            with self.subTest(with_input=with_input):
-                workspace = self.root / f"renderer-native-build-{with_input}"
+        for with_input, with_frame in ((False, False), (True, False), (True, True)):
+            with self.subTest(with_input=with_input, with_frame=with_frame):
+                workspace = self.root / f"renderer-native-build-{with_input}-{with_frame}"
                 arguments.openxr_action_input_probe = with_input
+                arguments.openxr_frame_probe = with_frame
                 with patch.dict(os.environ, {}, clear=False), patch.object(android_package, "android_run", side_effect=build) as run, \
                      patch.object(android_package, "ndk_shared_runtime", return_value=runtime):
                     android_package.build_native(arguments, profile, self.root / "activity", workspace)
@@ -803,6 +850,7 @@ class AndroidAssemblyTests(unittest.TestCase):
                 self.assertIn("-DHORO_ANDROID_QUALIFICATION_OPENXR_SESSION=ON", configure)
                 self.assertIn("-DHORO_ANDROID_QUALIFICATION_OPENXR_RENDERER_SESSION=ON", configure)
                 self.assertEqual("-DHORO_ANDROID_QUALIFICATION_OPENXR_INPUT=ON" in configure, with_input)
+                self.assertEqual("-DHORO_ANDROID_QUALIFICATION_OPENXR_FRAME=ON" in configure, with_frame)
 
     def test_dependency_archive_traversal_and_api_drift(self):
         arguments = self.arguments()

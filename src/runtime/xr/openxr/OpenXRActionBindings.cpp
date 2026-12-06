@@ -192,7 +192,7 @@ namespace Horo::XR::OpenXRInternal {
         const auto getProc = dispatch.getProc;
         if (auto lane = ControlLane(); lane.HasError())
             return lane;
-        if (sampling_ || !active_ || !getProc || !tracking_.request || tracking_.world == XR_NULL_HANDLE || dispatch_.locateViews)
+        if (sampling_ || !active_ || !getProc || !tracking_.request || tracking_.base == XR_NULL_HANDLE || dispatch_.locateViews)
             return Result<void>::Failure(MakeError(XRErrors::OperationIncompatible));
         const Operation operation{sampling_};
         auto current = Current(owner_);
@@ -225,7 +225,7 @@ namespace Horo::XR::OpenXRInternal {
         if (auto fenced = Current(owner_); fenced.HasError())
             return Result<void>::Failure(fenced.ErrorValue());
         // Cold reserve from the SAME session/space allocator only after real configuration census.
-        // LocatePresentation exposes them only alongside a fully successful actual view observation.
+        // Location exposes them only alongside a validated view observation.
         for (auto &eye : tracking_.eyeIdentities)
             eye = {{owner_, {tracking_.nextSpaceSlot++, tracking_.generation}}, XRSpaceKind::View, tracking_.request->origin};
         dispatch_.locateViews = locate;

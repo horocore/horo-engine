@@ -538,6 +538,38 @@ namespace Horo::Tests::OpenXRAction {
         CHECK(fixture.actions.owner.BorrowPresentationReference(reference).HasError());
     }
 
+    TEST_CASE("OpenXR projection locates the active Local reference without inventing a World mapping", "[xr][native][views]") {
+        TrackingFixture fixture;
+        PresentationScript native;
+        REQUIRE(fixture.Prepare().HasValue());
+        auto &owner = fixture.actions.owner;
+        const auto session = fixture.actions.session.Request().candidate;
+        const auto prediction = IdentityValue<XRRenderPredictionTime>(250);
+        CHECK(owner.LocateProjectionViews(session, prediction, 2).HasError());
+        fixture.Activate(6);
+        CHECK(owner.LocateProjectionViews(session, prediction, 2).HasError());
+        REQUIRE(owner.PreparePresentation({&PresentationScript::GetProc}).HasValue());
+        CHECK(owner.LocateProjectionViews(session, {}, 2).HasError());
+        CHECK(owner.LocateProjectionViews(session, prediction, 1).HasError());
+        CHECK(native.time == 0);
+
+        const auto views = owner.LocateProjectionViews(session, prediction, 2);
+        REQUIRE(views.HasValue());
+        CHECK(native.time == prediction.Nanoseconds());
+        CHECK(views.Value().count == 2);
+        CHECK(views.Value().reference.kind == XRSpaceKind::Local);
+        CHECK(views.Value().eyes[0].id.session == session);
+        CHECK(views.Value().eyes[0] != views.Value().eyes[1]);
+        const auto exactReference = owner.BorrowPresentationReference(views.Value().reference);
+        REQUIRE(exactReference.HasValue());
+        CHECK(exactReference.Value() == native.reference);
+        CHECK(std::ranges::count(fixture.actions.session.script.calls, "locate-space") == 0);
+        CHECK(owner.WorldSpace(session).HasError());
+        CHECK(owner.LocatePresentation(session, {IdentityValue<XRRuntimeTime>(200), {}, prediction}, 2).HasError());
+        REQUIRE(owner.Close().HasValue());
+        CHECK(owner.LocateProjectionViews(session, prediction, 2).HasError());
+    }
+
     TEST_CASE("OpenXR cold reference calibration observes only the exact bound runtime spaces", "[xr][native][poses][reference]") {
         TrackingFixture fixture;
         REQUIRE(fixture.Prepare(Math::Transform{.translation = {1.0F, 2.0F, 3.0F}}).HasValue());

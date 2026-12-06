@@ -1,6 +1,7 @@
 #include "../../../support/renderer/MultiviewTestSupport.h"
 #include "Horo/Runtime/Render/RenderFrontend.h"
 #include "OpenXRMultiviewGraph.h"
+#include "OpenXRQualificationFrame.h"
 #include "OpenXRSwapchainTestSupport.h"
 #include "OpenXRVulkanSwapchain.h"
 #include "RenderFrontendResourceAccess.h"
@@ -8,6 +9,11 @@
 #include "VulkanExternalGraphBackendTestSupport.h"
 #include "runtime/renderer/modules/vulkan/VulkanRenderBackendErrors.h"
 #include "support/OpenXRCensusTestSupport.h"
+#include "support/OpenXRClockTestSupport.h"
+#include "support/OpenXREventScriptTestSupport.h"
+#include "support/OpenXRFrameScriptTestSupport.h"
+#include "support/OpenXRPresentationTestSupport.h"
+#include "support/OpenXRQualificationInputTestSupport.h"
 
 #include <catch2/generators/catch_generators.hpp>
 
@@ -70,12 +76,15 @@ namespace {
 
         explicit NativeXRSessionFixture(const bool depth,
                                         const NativeXR::NativeReprojectionRoute route = NativeXR::NativeReprojectionRoute::None,
-                                        const bool enable = true, const bool prepared = false) {
+                                        const bool enable = true, const bool prepared = false, const bool qualifiedClock = false) {
             script.depthExtension = depth && route == NativeXR::NativeReprojectionRoute::None;
             script.synthesisExtension = route == NativeXR::NativeReprojectionRoute::FrameSynthesisExt;
             script.spaceWarpExtension = route == NativeXR::NativeReprojectionRoute::SpaceWarpFb;
-            script.extensionCount = 1 + script.depthExtension + script.synthesisExtension + script.spaceWarpExtension;
+            script.clockExtension = qualifiedClock;
+            script.extensionCount = 1 + script.depthExtension + script.synthesisExtension + script.spaceWarpExtension + qualifiedClock;
             std::vector<NativeXR::NativeExtensionRequest> extensions;
+            if (qualifiedClock)
+                extensions.push_back({XRTest::ClockExtension, true});
             if (script.depthExtension)
                 extensions.push_back({XR_KHR_COMPOSITION_LAYER_DEPTH_EXTENSION_NAME, true});
             if (enable && route != NativeXR::NativeReprojectionRoute::None)
@@ -139,8 +148,8 @@ namespace {
         explicit XRBridgeFixture(const bool depth,
                                  const Detail::VulkanExternalViewDispatch views = {&FakeCreateImageView, &FakeDestroyImageView},
                                  const NativeXR::NativeReprojectionRoute route = NativeXR::NativeReprojectionRoute::None,
-                                 const bool enable = true, const bool prepared = false)
-            : session(depth, route, enable, prepared), frontend(CreateFrontend(native)),
+                                 const bool enable = true, const bool prepared = false, const bool qualifiedClock = false)
+            : session(depth, route, enable, prepared, qualifiedClock), frontend(CreateFrontend(native)),
               images(*frontend, session.graphics, session.graphics.binding, {1}, views), swapchain(session.owner, images),
               request{.target = {session.identity, {.index = 1, .generation = 1}},
                       .texture = {.extent = {640, 480},
@@ -647,6 +656,154 @@ namespace {
             REQUIRE(SubmissionTest::Take(fixture.swapchain.Close()));
             CHECK(fixture.xr.destroys == 1);
         }
+    }
+
+    /** @brief Routes the real Activity preparation and frame adapter into bounded native test scripts. */
+    XrResult XRAPI_CALL ResolveQualificationFrame(XrInstance instance, const char *name, PFN_xrVoidFunction *function) {
+        using namespace Horo::Tests::OpenXRAction;
+        constexpr std::array resolvers{&XRTest::EventScript::GetProc, &XRTest::FrameScript::GetProc, &XRTest::ClockScript::Resolve,
+                                       &XRTest::SwapchainScript::GetProc};
+        for (const auto resolve : resolvers)
+            if (const auto result = resolve(instance, name, function); result != XR_ERROR_FUNCTION_UNSUPPORTED)
+                return result;
+        if (std::string_view{name} == "xrLocateViews") {
+            *function = std::bit_cast<PFN_xrVoidFunction>(&PresentationScript::Locate);
+            return XR_SUCCESS;
+        }
+        return QualificationScript::Resolve(instance, name, function);
+    }
+
+    TEST_CASE("Android frame helper clears one adopted stereo target and preserves native frame debt on abort",
+              "[xr][vulkan][one-frame-qualification]") {
+        using namespace Horo::AndroidQualification;
+        using namespace Horo::Tests::OpenXRAction;
+        using namespace Horo::XR;
+        enum class Outcome {
+            Projection,
+            RejectSubmit,
+            Pause,
+            RuntimeLoss
+        };
+        const auto expected = GENERATE(Outcome::Projection, Outcome::RejectSubmit, Outcome::Pause, Outcome::RuntimeLoss);
+        XRBridgeFixture fixture{false, {&FakeCreateImageView, &FakeDestroyImageView}, NativeXR::NativeReprojectionRoute::None, true, true,
+                                true};
+        auto &native = fixture.session;
+        const auto attempt = native.preflight.Attempt();
+        const auto preparation = NativeXR::NativeSessionPreparation{native.preflight, attempt};
+        QualificationScript actions;
+        PresentationScript presentation;
+        XRTest::ClockScript clock;
+        XRTest::FrameScript frames;
+        XRTest::EventScript events;
+        XRTest::EventScript::active = &events;
+        native.census.extraProc = &ResolveQualificationFrame;
+        const auto system = SubmissionTest::Take(native.owner.DiscoverSystem(attempt));
+        const auto session = SubmissionTest::Take(native.owner.DiscoverSession(preparation));
+        for (std::size_t eye = 0; eye < system.primaryViewCount; ++eye) {
+            fixture.request.texture.extent.width =
+                std::max(fixture.request.texture.extent.width, system.primaryViews[eye].recommendedImageRectWidth);
+            fixture.request.texture.extent.height =
+                std::max(fixture.request.texture.extent.height, system.primaryViews[eye].recommendedImageRectHeight);
+        }
+        REQUIRE(fixture.swapchain.StageColorProjection(preparation, fixture.request.texture, &XRTest::CensusScript::GetProc).HasValue());
+        OpenXRQualificationInput input{native.owner};
+        REQUIRE(input.Prepare(preparation, &XRTest::CensusScript::GetProc).HasValue());
+        OpenXRQualificationFrame host{native.owner,
+                                      fixture.swapchain,
+                                      input,
+                                      *fixture.frontend,
+                                      {1},
+                                      native.preflight,
+                                      {&XRTest::CensusScript::GetProc},
+                                      fixture.request.texture};
+        const auto started = host.Start(system, session);
+        INFO((started.HasError() ? started.ErrorValue().message : "real Activity frame helper activated"));
+        INFO((started.HasError() && started.ErrorValue().cause ? started.ErrorValue().cause.Get()->message : ""));
+        REQUIRE(started.HasValue());
+        events.session = SubmissionTest::Take(native.owner.Borrow(native.owner.Session())).session;
+        events.Push(XR_SESSION_STATE_READY);
+        frames.render = false;
+        host.Pump(true);
+        CHECK(frames.waits == 1);
+        CHECK(frames.begins == 1);
+        CHECK(frames.ends == 1);
+        CHECK(frames.layers == 0);
+        CHECK(clock.conversions == 0);
+        CHECK_FALSE(host.Finished());
+        frames.render = true;
+        fixture.xr.timeout = true;
+        host.Pump(true);
+        host.Pump(true);
+        CHECK(frames.begins == 2);
+        CHECK(frames.ends == 1);
+        CHECK(fixture.xr.releases == 0);
+        CHECK(clock.conversions == 0);
+        fixture.xr.timeout = false;
+        if (expected == Outcome::RejectSubmit)
+            fixture.native.commandState.state.submitResult = VK_ERROR_OUT_OF_HOST_MEMORY;
+        host.Pump(true);
+        CHECK(presentation.time == frames.prediction);
+        CHECK(clock.conversions == 1);
+        CHECK(frames.ends == 1);
+        CHECK(fixture.xr.releases == 0);
+        CHECK_FALSE(host.Finished());
+        if (expected == Outcome::RejectSubmit) {
+            CHECK(fixture.native.commandState.state.accepted.empty());
+        } else {
+            REQUIRE(fixture.native.encoded.renderingCalls.size() == 1);
+            CHECK(fixture.native.encoded.layers == 2);
+            CHECK(fixture.native.encoded.renderingCalls.front().colorLoad == VK_ATTACHMENT_LOAD_OP_CLEAR);
+            if (expected == Outcome::Pause) {
+                host.Pump(false);
+                CHECK(fixture.xr.releases == 0);
+                CHECK(frames.ends == 1);
+                CHECK_FALSE(host.Observation());
+            }
+            if (expected == Outcome::RuntimeLoss) {
+                events.loseInstance = true;
+                host.Pump(true);
+                REQUIRE(host.Observation());
+                CHECK(host.Observation()->HasError());
+                REQUIRE_FALSE(SubmissionTest::Take(host.Retire()));
+                CHECK(fixture.xr.destroys == 0);
+                fixture.native.commandState.state.Complete();
+                REQUIRE(SubmissionTest::Take(host.Retire()));
+                CHECK(fixture.xr.releases == 0);
+                CHECK(frames.ends == 1);
+                REQUIRE(input.Close().HasValue());
+                REQUIRE(native.owner.RetireSession().HasValue());
+                REQUIRE(host.FinishRetirement().HasValue());
+                XRTest::EventScript::active = nullptr;
+                return;
+            }
+            fixture.native.commandState.state.Complete();
+        }
+        host.Pump(expected != Outcome::Pause);
+        CHECK(frames.ends == 2);
+        CHECK(fixture.xr.releases == 1);
+        if (expected != Outcome::Projection) {
+            CHECK(frames.layers == 0);
+        } else {
+            CHECK(frames.layers == 1);
+            CHECK(frames.views == 2);
+            CHECK(frames.encoded[0].subImage.imageArrayIndex == 0);
+            CHECK(frames.encoded[1].subImage.imageArrayIndex == 1);
+        }
+        host.Pump(true);
+        CHECK(events.exits == 1);
+        CHECK_FALSE(host.Observation());
+        events.Push(XR_SESSION_STATE_STOPPING);
+        host.Pump(true);
+        REQUIRE(host.Observation());
+        CHECK(host.Observation()->HasValue() == (expected == Outcome::Projection));
+        CHECK(events.ends == 1);
+        CHECK(fixture.xr.creates == 1);
+        CHECK(std::ranges::count(fixture.xr.calls, "read-images") == 1);
+        REQUIRE(host.Retire().Value());
+        REQUIRE(input.Close().HasValue());
+        REQUIRE(native.owner.RetireSession().HasValue());
+        REQUIRE(host.FinishRetirement().HasValue());
+        XRTest::EventScript::active = nullptr;
     }
 
 #include "../renderer/OpenXRMultiviewGraphTests.inl"

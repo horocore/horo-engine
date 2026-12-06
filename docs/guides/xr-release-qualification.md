@@ -298,6 +298,18 @@ action and a committed neutral Input frame after source revocation and native
 retirement. The deployment requires successful renderer session census and a
 stereo target outcome from the same process, including a recorded target refusal.
 Controller sampling and interaction still require physical qualification.
+Use the signed `android-qualification-openxr-quest-projection-development`
+artifact and `android-deploy --runtime openxr --require-openxr-frame` to record
+one stereo frame accepted by the runtime. To assemble this variant, choose
+`qualification-openxr-quest-projection-development` and add `--openxr-frame-probe`
+alongside the renderer session and action Input options. This profile uses a
+dedicated immersive Activity identity and targets Android API 34 for Quest 3.
+The Activity waits for session readiness and uses the runtime's monotonic clock
+conversion and predicted Local views. It clears an acquired image on the Vulkan
+renderer, retires the GPU work, releases the image and submits two views in one
+projection layer. The `openxrFrame` receipt records the selected ABI, two views
+and one accepted frame after teardown. Physical qualification still records
+headset display behavior, performance and controller interaction.
 Android deployment also checks that the foreground user is consistent before
 installation, launch, and evidence publication. A user switch invalidates the
 run. The receipt omits the Android user number.

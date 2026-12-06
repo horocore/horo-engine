@@ -61,6 +61,9 @@ namespace Horo::AndroidQualification {
             Attempted
         };
         State state_{State::Waiting};
+#if defined(HORO_ANDROID_QUALIFICATION_OPENXR_FRAME)
+        bool resumed_{};
+#endif
         std::unique_ptr<XR::OpenXRInternal::AndroidOpenXRColdDiscovery> discovery_;
 #if defined(HORO_ANDROID_QUALIFICATION_OPENXR_SESSION)
         std::unique_ptr<OpenXRSessionProbe> session_;

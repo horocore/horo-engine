@@ -230,6 +230,12 @@ namespace Horo::AndroidQualification {
 
     /** @copydoc OpenXRDiagnosticHost::Command */
     void OpenXRDiagnosticHost::Command(std::int32_t command) noexcept {
+#if defined(HORO_ANDROID_QUALIFICATION_OPENXR_FRAME)
+        if (command == APP_CMD_RESUME)
+            resumed_ = true;
+        else if (command == APP_CMD_PAUSE || command == APP_CMD_STOP || command == APP_CMD_DESTROY)
+            resumed_ = false;
+#endif
         if (state_ == State::Attempted)
             return;
         if (command == APP_CMD_RESUME)
@@ -240,6 +246,10 @@ namespace Horo::AndroidQualification {
 
     /** @copydoc OpenXRDiagnosticHost::Pump */
     void OpenXRDiagnosticHost::Pump(android_app &app, const Input::RawInputSnapshot &raw) noexcept {
+#if defined(HORO_ANDROID_QUALIFICATION_OPENXR_FRAME)
+        if (rendererSession_ && !rendererSession_->PumpFrame(resumed_ && !app.destroyRequested, raw))
+            return;
+#endif
         if (!PollRetirement())
             return;
         if (state_ != State::Queued || app.destroyRequested)
@@ -266,6 +276,17 @@ namespace Horo::AndroidQualification {
 #if defined(HORO_ANDROID_QUALIFICATION_OPENXR_INPUT)
                 if (const auto *input = rendererSession_->CompletedInput(); result->HasValue() && input)
                     ReportInput(*input);
+#endif
+#if defined(HORO_ANDROID_QUALIFICATION_OPENXR_FRAME)
+                if (const auto *frame = rendererSession_->CompletedFrame(); result->HasValue() && frame) {
+                    if (frame->HasValue())
+                        __android_log_print(ANDROID_LOG_INFO, "HoroPackageQualification",
+                                            "host-openxr-frame abi=%s outcome=accepted views=2 frames=1", OpenXRLoaderAbi);
+                    else
+                        __android_log_print(ANDROID_LOG_ERROR, "HoroPackageQualification",
+                                            "host-openxr-frame abi=%s outcome=failed code=%s", OpenXRLoaderAbi,
+                                            frame->ErrorValue().code.Value().c_str());
+                }
 #endif
             }
             rendererSession_.reset();

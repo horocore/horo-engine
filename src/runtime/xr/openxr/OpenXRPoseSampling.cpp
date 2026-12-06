@@ -119,8 +119,7 @@ namespace Horo::XR::OpenXRInternal {
         }
 
         /** @brief Validates the complete native ABI, independent component flags and asymmetric view ranges. */
-        Result<void> ValidatePresentationViews(const NativePresentationViews &output, const XrViewState &state,
-                                               std::uint32_t expectedViews) {
+        Result<void> ValidatePresentationViews(const NativeProjectionViews &output, const XrViewState &state, std::uint32_t expectedViews) {
             if (constexpr XrViewStateFlags known = XR_VIEW_STATE_ORIENTATION_VALID_BIT | XR_VIEW_STATE_POSITION_VALID_BIT |
                                                    XR_VIEW_STATE_ORIENTATION_TRACKED_BIT | XR_VIEW_STATE_POSITION_TRACKED_BIT;
                 state.type != XR_TYPE_VIEW_STATE || state.next || output.count != expectedViews || (state.viewStateFlags & ~known) != 0 ||
@@ -241,8 +240,8 @@ namespace Horo::XR::OpenXRInternal {
             return tracked == 0 ? Outcome::Success(std::nullopt) : Outcome::Failure(MakeError(XRErrors::PoseInvalid));
         }
         const auto when = XRRuntimeTime::Create(sampleTime.time);
-        if (when.HasError() || when.Value() > cutoff.runtimeSample ||
-            when.Value() < tracking_.gazeLastSample || when.Value() <= tracking_.gazeLastLoss ||
+        if (when.HasError() || when.Value() > cutoff.runtimeSample || when.Value() < tracking_.gazeLastSample ||
+            when.Value() <= tracking_.gazeLastLoss ||
             cutoff.runtimeSample.Nanoseconds() - when.Value().Nanoseconds() > ageLimit.ToNanoseconds())
             return Outcome::Failure(MakeError(XRErrors::TrackingSnapshotStale));
         if (const auto current = ValidateOwner(); current.HasError())
@@ -494,12 +493,45 @@ namespace Horo::XR::OpenXRInternal {
         using Outcome = Result<NativePresentationViews>;
         if (auto lane = ControlLane(); lane.HasError())
             return Outcome::Failure(lane.ErrorValue());
-        if (sampling_ || !active_ || !dispatch_.locateViews || !tracking_.request || tracking_.base == XR_NULL_HANDLE ||
-            tracking_.world == XR_NULL_HANDLE)
+        if (sampling_ || tracking_.world == XR_NULL_HANDLE)
             return Outcome::Failure(MakeError(XRErrors::OperationUnavailable));
         if (!time.runtimeSample.IsValid() || !time.renderPrediction || !time.renderPrediction->IsValid() || time.simulation)
             return Outcome::Failure(MakeError(XRErrors::TimeDomainIncompatible));
         const Operation operation{sampling_};
+        auto views = LocateBaseViews(session, *time.renderPrediction, expectedViews);
+        if (views.HasError())
+            return Outcome::Failure(views.ErrorValue());
+        auto reference = tracking_.PresentationReference(TrackingContext{*this}, time);
+        if (reference.HasError())
+            return Outcome::Failure(reference.ErrorValue());
+        if (const auto validated = XRPoseSample::Create(reference.Value(), owner_, tracking_.request->origin); validated.HasError())
+            return Outcome::Failure(validated.ErrorValue());
+        if (auto fenced = Current(session); fenced.HasError())
+            return Outcome::Failure(fenced.ErrorValue());
+        return Outcome::Success({std::move(views).Value(), std::move(reference).Value()});
+    }
+
+    /** @copydoc OpenXRActionBindings::LocateProjectionViews */
+    Result<NativeProjectionViews> OpenXRActionBindings::LocateProjectionViews(const XRSessionId &session,
+                                                                              const XRRenderPredictionTime prediction,
+                                                                              const std::uint32_t expectedViews) const {
+        using Outcome = Result<NativeProjectionViews>;
+        if (auto lane = ControlLane(); lane.HasError())
+            return Outcome::Failure(lane.ErrorValue());
+        if (sampling_)
+            return Outcome::Failure(MakeError(XRErrors::OperationUnavailable));
+        if (!prediction.IsValid())
+            return Outcome::Failure(MakeError(XRErrors::TimeDomainIncompatible));
+        const Operation operation{sampling_};
+        return LocateBaseViews(session, prediction, expectedViews);
+    }
+
+    /** @copydoc OpenXRActionBindings::LocateBaseViews */
+    Result<NativeProjectionViews> OpenXRActionBindings::LocateBaseViews(const XRSessionId &session, const XRRenderPredictionTime prediction,
+                                                                        const std::uint32_t expectedViews) const {
+        using Outcome = Result<NativeProjectionViews>;
+        if (!active_ || !dispatch_.locateViews || !tracking_.request || tracking_.base == XR_NULL_HANDLE)
+            return Outcome::Failure(MakeError(XRErrors::OperationUnavailable));
         const auto configuration = session_->ProjectionConfiguration(session);
         if (configuration.HasError())
             return Outcome::Failure(configuration.ErrorValue());
@@ -508,10 +540,10 @@ namespace Horo::XR::OpenXRInternal {
         const auto current = Current(session);
         if (current.HasError())
             return Outcome::Failure(current.ErrorValue());
-        NativePresentationViews output;
+        NativeProjectionViews output;
         for (auto &view : output.views)
             view.type = XR_TYPE_VIEW;
-        const XrViewLocateInfo info{XR_TYPE_VIEW_LOCATE_INFO, nullptr, configuration.Value().type, time.renderPrediction->Nanoseconds(),
+        const XrViewLocateInfo info{XR_TYPE_VIEW_LOCATE_INFO, nullptr, configuration.Value().type, prediction.Nanoseconds(),
                                     tracking_.base};
         XrViewState state{XR_TYPE_VIEW_STATE};
         if (const auto located =
@@ -526,9 +558,6 @@ namespace Horo::XR::OpenXRInternal {
             return Outcome::Failure(MakeError(XRErrors::ViewPlanInvalid));
         if (auto fenced = Current(session); fenced.HasError())
             return Outcome::Failure(fenced.ErrorValue());
-        auto reference = tracking_.PresentationReference(TrackingContext{*this}, time);
-        if (reference.HasError())
-            return Outcome::Failure(reference.ErrorValue());
         output.flags = state.viewStateFlags;
         for (std::size_t eye = 0; eye < output.eyes.size(); ++eye) {
             const auto &identity = tracking_.eyeIdentities[eye];
@@ -537,11 +566,6 @@ namespace Horo::XR::OpenXRInternal {
             output.eyes[eye] = identity;
         }
         output.reference = tracking_.baseIdentity;
-        output.referenceToWorld = std::move(reference).Value();
-        if (const auto validated = XRPoseSample::Create(output.referenceToWorld, owner_, tracking_.request->origin); validated.HasError())
-            return Outcome::Failure(validated.ErrorValue());
-        if (auto fenced = Current(session); fenced.HasError())
-            return Outcome::Failure(fenced.ErrorValue());
         return Outcome::Success(std::move(output));
     }
 }  // namespace Horo::XR::OpenXRInternal
