@@ -1354,6 +1354,7 @@ namespace Horo::AI {
                 CHECK_FALSE(runtime.ReadDecisionFailureAtSafePoint(scene.Value()->View()).Value());
                 CHECK(fixture.probe.starts == 1);
             }
+            REQUIRE(runtime.ArmDecisionTraceAtSafePoint(agent.handle, failureTick).HasValue());
             const auto evaluated = scheduler.Value()->EvaluateAtDecision(failureTick);
             REQUIRE(evaluated.HasValue());
             CHECK(evaluated.Value().failed == 0);
@@ -1364,6 +1365,28 @@ namespace Horo::AI {
             CHECK(fixture.probe.starts == 2);
             CHECK(fixture.probe.resumes == failureTick - 1);
             CHECK(fixture.probe.cleanups == 2);
+            const auto view = scene.Value()->View();
+            const auto foreign = Runtime::RuntimeScene::Create(definition.Value(), view.RuntimeId());
+            REQUIRE(foreign.HasValue());
+            const auto foreignView = foreign.Value()->View();
+            REQUIRE(foreignView.Find({1}) == view.Find({1}));
+            REQUIRE_FALSE(view.SameIncarnation(foreignView));
+            const auto foreignDiagnostic = runtime.ReadDecisionFailureAtSafePoint(foreignView);
+            CHECK(foreignDiagnostic.HasError());
+            if (foreignDiagnostic.HasError())
+                TestSupport::ExpectError(foreignDiagnostic, AIErrors::TaskContextInvalid);
+            const auto foreignTrace = runtime.TakeDecisionTraceAtSafePoint(foreignView, agent.handle, failureTick);
+            CHECK(foreignTrace.HasError());
+            if (foreignTrace.HasError())
+                TestSupport::ExpectError(foreignTrace, AIErrors::CanonicalRestoreStale);
+            const auto trace = runtime.TakeDecisionTraceAtSafePoint(view, agent.handle, failureTick);
+            CHECK(trace.HasValue());
+            if (trace.HasValue()) {
+                CHECK(trace.Value()->Header().tick == failureTick);
+                CHECK(trace.Value()->Header().planDigest == plan->Digest());
+            }
+            TestSupport::ExpectError(runtime.TakeDecisionTraceAtSafePoint(view, agent.handle, failureTick),
+                                     AIErrors::CanonicalRestoreStale);
             const auto diagnostic = runtime.ReadDecisionFailureAtSafePoint(scene.Value()->View());
             REQUIRE(diagnostic.HasValue());
             REQUIRE(diagnostic.Value().has_value() == advisory);

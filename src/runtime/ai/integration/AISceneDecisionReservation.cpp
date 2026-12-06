@@ -26,6 +26,13 @@ namespace Horo::AI {
     }
 
     namespace {
+        /** @brief Checks Decision access against the live Scene that owns the active population. */
+        [[nodiscard]] bool OwnsCurrentDecisionScene(const Detail::AiSceneRuntimeState &state,
+                                                    const Runtime::RuntimeSceneView &scene) noexcept {
+            return scene.IsCurrent() && state.binding.scene == scene.RuntimeId() &&
+                   (!state.sceneOwner || state.sceneOwner->SameIncarnation(scene));
+        }
+
         /** @brief Keeps nested provider callbacks from replacing the decision being prepared or retired. */
         class DecisionReplacementGuard final {
         public:
@@ -367,9 +374,8 @@ namespace Horo::AI {
         const auto *report = scheduler ? scheduler->CompletedReportAtSafePoint() : nullptr;
         if (!report || report->tick != tick)
             return Pending::Failure(MakeError(AIErrors::SchedulerPhaseInvalid));
-        if (!scene.IsCurrent() || scene.RuntimeId() != state->binding.scene || !state->decisionReplay ||
-            state->decisionReplay->tick != tick || !state->decisionReplay->observed ||
-            state->decisionReplay->schedulerRevision != scheduler->populationRevision_)
+        if (!OwnsCurrentDecisionScene(*state, scene) || !state->decisionReplay || state->decisionReplay->tick != tick ||
+            !state->decisionReplay->observed || state->decisionReplay->schedulerRevision != scheduler->populationRevision_)
             return Pending::Failure(MakeError(AIErrors::CanonicalRestoreStale));
         auto &pending = *state->decisionReplay;
         const auto &observed = *pending.observed;
@@ -437,7 +443,7 @@ namespace Horo::AI {
         const auto scheduler = TaskSchedulerAtSafePoint();
         if (scheduler.HasError())
             return Diagnostic::Failure(scheduler.ErrorValue());
-        if (!scene.IsCurrent() || scene.RuntimeId() != active_->binding.scene)
+        if (!OwnsCurrentDecisionScene(*active_, scene))
             return Diagnostic::Failure(MakeError(AIErrors::TaskContextInvalid, "Decision diagnostics require the current AI Scene."));
         const auto *report = scheduler.Value()->CompletedReportAtSafePoint();
         if (!report)
