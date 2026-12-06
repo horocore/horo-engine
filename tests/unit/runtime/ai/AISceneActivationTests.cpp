@@ -334,6 +334,14 @@ namespace Horo::AI {
                 const auto foreign = Runtime::RuntimeScene::Create(definition.Value(), Runtime::SceneRuntimeId{48});
                 REQUIRE(foreign.HasValue());
                 ExpectError(runtime.CaptureAgentInspectionAtSafePoint(foreign.Value()->View(), record.handle, {}), AIErrors::HandleInvalid);
+                const auto view = scene.Value()->View();
+                const auto colliding = Runtime::RuntimeScene::Create(definition.Value(), view.RuntimeId());
+                REQUIRE(colliding.HasValue());
+                const auto collidingView = colliding.Value()->View();
+                REQUIRE(collidingView.Get(record.owner).HasValue());
+                REQUIRE_FALSE(collidingView.SameIncarnation(view));
+                ExpectError(runtime.CaptureAgentInspectionAtSafePoint(collidingView, record.handle, std::array{key}),
+                            AIErrors::HandleInvalid);
                 REQUIRE(runtime.RetireOwnerAtSafePoint(record.owner).Value() == 1);
                 ExpectError(runtime.CaptureAgentInspectionAtSafePoint(scene.Value()->View(), record.handle, {}), AIErrors::HandleInvalid);
                 CHECK(visible.Value().keys.front().value == fixture.schema->Keys().front().defaultValue);

@@ -86,7 +86,8 @@ namespace Horo::AI {
             return Snapshot::Failure(MakeError(AIErrors::BlackboardSchemaInvalid));
         const auto *selected = Detail::FindAgent(*active_, agent);
         if (!selected || selected->record.state != AiAgentActivationState::Active || !selected->blackboard || !scene.IsCurrent() ||
-            scene.RuntimeId() != active_->binding.scene || !scene.Get(selected->record.owner).HasValue())
+            scene.RuntimeId() != active_->binding.scene || (active_->sceneOwner && !active_->sceneOwner->SameIncarnation(scene)) ||
+            !scene.Get(selected->record.owner).HasValue())
             return Snapshot::Failure(MakeError(AIErrors::HandleInvalid));
         try {
             const auto &board = *selected->blackboard;
