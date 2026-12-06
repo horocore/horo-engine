@@ -2467,13 +2467,15 @@ namespace {
         SourceDocumentService owner{project.directory};
         const auto source = owner.Open(project.Identity(), project.directory / "code.cpp").Value();
         const std::array sources{source};
+        std::size_t openedReviews{};
         LocalAgentFixture fixture{"en-US", [&](PanelContext &panel) {
             panel.projectFileRoot = &project.directory;
             panel.openSourceSnapshots = [&] {
                 return std::span<const SourceDocumentSnapshot>{sources};
             };
-            panel.requestSourceReview = [](const auto &, const auto &, auto, auto &) {
-                return false;
+            panel.requestSourceReview = [&](const auto &, const auto &, auto, auto &) {
+                ++openedReviews;
+                return true;
             };
         }};
         fixture.Draw(420);
@@ -2492,6 +2494,12 @@ namespace {
             return fixture.DrawnText().find("src/renamed.cpp") != std::string::npos;
         }));
 
+        bool external = false;
+        SECTION("the saved source is unchanged") {}
+        SECTION("the source changed externally before structural review") {
+            project.Put("int value = 2;\n");
+            external = true;
+        }
         fixture.Enter("##PatchDestination", "src/new.cpp");
         fixture.Activate("###source_patch_destination_add");
         fixture.Enter("##PatchDestination", "src/new.cpp");
@@ -2512,11 +2520,30 @@ namespace {
         CHECK(review.find("Rename file") != std::string::npos);
         CHECK(review.find("src/new.cpp") != std::string::npos);
         CHECK(review.find("src/renamed.cpp") != std::string::npos);
+        CHECK((review.find("The original source changed on disk.") != std::string::npos) == external);
+        REQUIRE(fixture.ChatWindow());
+        ImGui::ActivateItemByID(ImHashStr("###source_patch_accept_file", 0, fixture.ChatWindow()->GetID(0)));
+        fixture.Draw(350);
+        CHECK((fixture.DrawnText(350).find("Accepted") != std::string::npos) == !external);
+        if (external) {
+            ImGui::ActivateItemByID(ImHashStr("###source_patch_accept_file", 0, fixture.ChatWindow()->GetID(1)));
+            fixture.Draw(350);
+            CHECK(fixture.DrawnText(350).find("Accepted") != std::string::npos);
+        }
         CHECK(fixture.command.command == EditorWorkspaceViewCommand::None);
         CHECK(owner.Snapshot(source.Identity().instance).Value().SharesStateWith(source));
         CHECK(std::filesystem::is_regular_file(project.directory / "code.cpp"));
+        std::ifstream disk{project.directory / "code.cpp"};
+        CHECK(std::string(std::istreambuf_iterator<char>{disk}, {}) == (external ? "int value = 2;\n" : "int value = 1;\n"));
         CHECK_FALSE(std::filesystem::exists(project.directory / "src/new.cpp"));
         CHECK_FALSE(std::filesystem::exists(project.directory / "src/renamed.cpp"));
+        if (!external) {
+            REQUIRE(owner.Edit(source.Identity().instance, {source.Revision(), 12, 1, "3"}).HasValue());
+            CHECK(fixture.DrawnText(350).find("The source changed after this request.") != std::string::npos);
+        }
+        ImGui::ActivateItemByID(ImHashStr("###source_patch_review", 0, fixture.ChatWindow()->GetID(0)));
+        fixture.Draw(350);
+        CHECK(openedReviews == 0);
     }
 
     TEST_CASE("The file picker sends the selected sources and routes each returned card", "[.][chat-http]") {

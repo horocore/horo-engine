@@ -1227,6 +1227,9 @@ the proposal's structural operands before inspecting any destination. An I/O
 worker walks the existing parent directories and distinguishes absent leaves,
 occupied names, missing parents, case aliases and redirects. The selection
 grants read-only review scope.
+The same worker checks saved bytes and native file identity for each proposed
+rename's current source. A source that changed on disk blocks that rename
+before it can be accepted. Independent operations keep their previews.
 New file text uses the same paged preview. Restoring a saved review checks
 its structural destinations again before restoring accepted decisions.
 Applying one accepted creation stages an ordinary dirty Source tab without a
