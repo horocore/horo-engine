@@ -620,6 +620,30 @@ namespace Horo::Application::CharacterSceneProductTest {
             std::size_t &calls_;
         };
 
+        /** @brief Withdraws a Follow target between a real qualified solve and Character publication. */
+        class RetireFollowTargetDuringSolve final : public Navigation::INavigationQualifiedCrowdBackend {
+        public:
+            RetireFollowTargetDuringSolve(std::shared_ptr<Navigation::INavigationQualifiedCrowdBackend> provider,
+                                          std::optional<std::uint64_t> &retiredTick)
+                : provider_(std::move(provider)), retiredTick_(retiredTick) {}
+
+            const Navigation::NavigationCrowdQualification &Qualification() const noexcept override {
+                return provider_->Qualification();
+            }
+
+            Result<Navigation::NavigationAvoidanceOutcome> Solve(const Navigation::NavigationCrowdSnapshot &snapshot,
+                                                                 const Navigation::NavigationAvoidanceRequest &request) override {
+                auto result = provider_->Solve(snapshot, request);
+                if (!retiredTick_ && result.HasValue() && result.Value().desiredVelocity != Math::Vec3{})
+                    retiredTick_.emplace(snapshot.CaptureTick());
+                return result;
+            }
+
+        private:
+            std::shared_ptr<Navigation::INavigationQualifiedCrowdBackend> provider_;
+            std::optional<std::uint64_t> &retiredTick_;
+        };
+
         /** @brief Captures a real Headless path, decision and Character replay under one scheduler configuration. */
         std::vector<Internal::HeadlessDecisionReplayData> CaptureQualifiedCrowdReplay(const NavigationProductFixture &fixture,
                                                                                       DecisionFixture::Fixture &decision,
@@ -1306,6 +1330,7 @@ namespace Horo::Application::CharacterSceneProductTest {
             Follow,
             FollowProviderFailure,
             LateFollowProviderFailure,
+            FollowTargetRetiredDuringSolve,
             CrowdProviderFailure,
             CrowdProviderCapacity,
             MissingAnimation,
@@ -1319,12 +1344,13 @@ namespace Horo::Application::CharacterSceneProductTest {
         };
         const auto scenario =
             GENERATE(Scenario::MoveTo, Scenario::Follow, Scenario::FollowProviderFailure, Scenario::LateFollowProviderFailure,
-                     Scenario::CrowdProviderFailure, Scenario::CrowdProviderCapacity, Scenario::MissingAnimation, Scenario::Animated,
-                     Scenario::Dedicated, Scenario::MissedWorker, Scenario::SaturatedWorker, Scenario::QualifiedCrowd,
-                     Scenario::QualifiedCrowdProviderFailure, Scenario::RelevanceCadence);
+                     Scenario::FollowTargetRetiredDuringSolve, Scenario::CrowdProviderFailure, Scenario::CrowdProviderCapacity,
+                     Scenario::MissingAnimation, Scenario::Animated, Scenario::Dedicated, Scenario::MissedWorker, Scenario::SaturatedWorker,
+                     Scenario::QualifiedCrowd, Scenario::QualifiedCrowdProviderFailure, Scenario::RelevanceCadence);
         const bool failingFollow = scenario == Scenario::FollowProviderFailure;
         const bool lateFollowFailure = scenario == Scenario::LateFollowProviderFailure;
-        const bool follows = scenario == Scenario::Follow || failingFollow || lateFollowFailure;
+        const bool retiringFollowTarget = scenario == Scenario::FollowTargetRetiredDuringSolve;
+        const bool follows = scenario == Scenario::Follow || failingFollow || lateFollowFailure || retiringFollowTarget;
         const bool crowdCapacity = scenario == Scenario::CrowdProviderCapacity;
         const bool failingCrowd = scenario == Scenario::CrowdProviderFailure || crowdCapacity;
         const bool failingQualifiedCrowd = scenario == Scenario::QualifiedCrowdProviderFailure;
@@ -1332,7 +1358,7 @@ namespace Horo::Application::CharacterSceneProductTest {
         const bool workerPressure = scenario == Scenario::SaturatedWorker;
         const bool animated = scenario == Scenario::Animated || dedicated || workerPressure;
         const bool workerDeadline = workerPressure || scenario == Scenario::MissedWorker;
-        const bool qualifiedCrowd = scenario == Scenario::QualifiedCrowd || failingQualifiedCrowd;
+        const bool qualifiedCrowd = scenario == Scenario::QualifiedCrowd || failingQualifiedCrowd || retiringFollowTarget;
         JobSystem queuedJobs({.workerCount = 0, .maxQueuedJobs = 1});
         std::optional<JobHandle> blocker;
         if (workerPressure) {
@@ -1358,6 +1384,7 @@ namespace Horo::Application::CharacterSceneProductTest {
                                                                 animated ? std::optional{motionTrigger} : std::nullopt);
         Math::Vec3 goal{3, 0, 2};
         std::optional<NavigationAgentOwner> target;
+        std::optional<std::uint64_t> retiredDuringSolve;
         bool targetVisible = true;
         bool throwFollowFailure = failingFollow;
         bool staged{};
@@ -1403,7 +1430,11 @@ namespace Horo::Application::CharacterSceneProductTest {
         if (qualifiedCrowd) {
             SelectQualifiedCrowd(*policy);
             if (failingQualifiedCrowd)
-                policy->qualified->provider = std::make_shared<ThrowingQualifiedCrowdProvider>(policy->qualified->admitted, crowdSolverCalls);
+                policy->qualified->provider =
+                    std::make_shared<ThrowingQualifiedCrowdProvider>(policy->qualified->admitted, crowdSolverCalls);
+            if (retiringFollowTarget)
+                policy->qualified->provider =
+                    std::make_shared<RetireFollowTargetDuringSolve>(policy->qualified->provider, retiredDuringSolve);
         } else if (workerDeadline)
             policy->workerSolvers.emplace_back(CreateRecastDetourCrowdBackend().Value());
         else if (failingCrowd) {
@@ -1434,7 +1465,7 @@ namespace Horo::Application::CharacterSceneProductTest {
                 ++followFailures;
                 throw std::runtime_error("Follow target provider failed");
             }
-            if (!targetVisible || owner.scene.Value() != scene.RuntimeId().value)
+            if (!targetVisible || retiredDuringSolve || owner.scene.Value() != scene.RuntimeId().value)
                 return Target::Success(std::nullopt);
             const auto member = scene.Get({scene.RuntimeId(), {.index = owner.entityIndex, .generation = owner.entityGeneration}});
             if (member.HasError())
@@ -1627,6 +1658,23 @@ namespace Horo::Application::CharacterSceneProductTest {
             REQUIRE(following);
             target = NavigationAgentOwner{NavigationSceneRuntimeId::Create(scene->RuntimeId().value).Value(), following->entity.index,
                                           following->entity.generation};
+        }
+        if (retiringFollowTarget) {
+            const auto initial = scene->Get(*actor).Value().localTransform->translation;
+            for (std::size_t frame = 0; frame < 64 && decision.probe.cleanups == 0; ++frame)
+                product.RunFrame();
+            REQUIRE(staged);
+            REQUIRE(retiredDuringSolve);
+            REQUIRE(decision.probe.cleanups == 1);
+            CHECK(decision.probe.lastTerminal == AI::AiTaskState::Failed);
+            REQUIRE(decision.probe.lastFailure);
+            CHECK(decision.probe.lastFailure->code.Value() == NavigationErrors::InvalidHandle.code.Value());
+            CHECK(position.x == initial.x);
+            CHECK(position.z == initial.z);
+            const auto completedTick = product.tick;
+            product.RunFrame();
+            CHECK(product.tick == completedTick + 1);
+            return;
         }
         if (failingFollow || scenario == Scenario::MissingAnimation) {
             product.RunFrame();

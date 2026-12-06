@@ -370,6 +370,38 @@ namespace Horo::Navigation {
         }
     }
 
+    TEST_CASE("A held Follow intent loses movement authority before publication when its target retires", "[unit][navigation][movement]") {
+        Fixture fixture;
+        auto request = fixture.Move();
+        request.mode = NavigationMovementMode::Follow;
+        request.entity = NavigationAgentOwner{fixture.binding.scene, 4, 3};
+        auto current = fixture.Now();
+        current.target = NavigationMovementTarget{*request.entity, {10, 0, 0}, 1};
+        const auto operation = fixture.Start(request, current);
+        fixture.Update(current);
+        REQUIRE(fixture.coordinator.Dispatch(0) == 1);
+        fixture.jobs.Shutdown(ShutdownPolicy::Drain);
+        fixture.Commit(1);
+        current.path.tick = 1;
+        const auto intent = fixture.Update(current);
+        REQUIRE(intent.state == NavigationMovementState::Following);
+        REQUIRE(intent.path.IsValid());
+        REQUIRE(intent.desiredVelocity.x > 0);
+        REQUIRE(fixture.movement->ValidateIntentAtSafePoint(intent, current).HasValue());
+
+        SECTION("the target disappears") {
+            current.target.reset();
+        }
+        SECTION("the same target slot now refers to a different generation") {
+            ++current.target->owner.entityGeneration;
+        }
+        TestSupport::RequireError(fixture.movement->ValidateIntentAtSafePoint(intent, current), NavigationErrors::InvalidHandle);
+        CHECK(fixture.movement->Status().id == operation);
+        CHECK(fixture.movement->Status().state == NavigationMovementState::TargetLost);
+        CHECK_FALSE(fixture.movement->IsCurrentIntent(intent));
+        CHECK(fixture.movement->IsDrained());
+    }
+
     TEST_CASE("Agent removal Scene replacement and navigation unload revoke movement authority", "[unit][navigation][movement]") {
         for (int cause = 0; cause < 3; ++cause) {
             Fixture fixture;

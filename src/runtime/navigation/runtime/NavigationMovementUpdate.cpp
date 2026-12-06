@@ -456,6 +456,10 @@ namespace Horo::Navigation {
         }
         if (authority.HasError())
             return Result<void>::Failure(std::move(authority).ErrorValue());
+        if (intent.path.IsValid() && request_.entity && (!current.target || current.target->owner != *request_.entity)) {
+            Finish(NavigationMovementState::TargetLost);
+            return Result<void>::Failure(MakeError(NavigationErrors::InvalidHandle));
+        }
         auto path = current.path;
         path.goalRevision = goalRevision_;
         if (const auto observed = policy_.Observe(path); observed.HasError())
