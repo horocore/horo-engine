@@ -982,6 +982,13 @@ views, remain within their near/far depth range, and meet the selected minimum
 projected span in pixels in both eyes. This admission keeps the authored
 plane unchanged for interaction. Opaque scene depth and presentation completion
 remain the consuming renderer and application's responsibilities.
+The selected OpenXR Vulkan projection writes depth with two-sided opaque core
+draws. The host retains their bounded draw transforms with the matching
+successful headset canvas receipt and clips the controller ray to the nearest
+opaque blocker in that World space. An occluded ray cannot acquire focus or
+activate a control. An existing capture still follows the shared UI rules for
+a ray that cannot reach the plane, including release without a tap. Stale or
+incomplete visibility evidence withdraws the route.
 OpenXR Play captures `xr.world_canvas.minimum_span_pixels` from the admitted
 project configuration at reopen. Existing projects inherit a one-pixel floor.
 When a canvas is drawn, Play submits the ordinary projection and clears motion

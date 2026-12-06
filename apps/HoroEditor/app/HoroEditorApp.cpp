@@ -2337,6 +2337,7 @@ namespace Horo::Editor {
         public:
             /** @brief Routes the current pointer and reports ownership of its interaction. */
             [[nodiscard]] Result<Route> Update(const std::optional<Application::Internal::OpenXRWorldUiPointerFrame> &frame,
+                                               const Application::Internal::OpenXRPlayHost &xr,
                                                const Application::Internal::RuntimeUiPaintPort &port, std::uint64_t milliseconds) {
                 if (!frame)
                     return CancelToRoute(port, Route::Scene);
@@ -2349,13 +2350,21 @@ namespace Horo::Editor {
                 const auto *canvas = std::get_if<Application::Internal::RuntimeUiPaintPresentedWorldCanvas>(&target.Value());
                 if (!canvas)
                     return CancelToRoute(port, std::holds_alternative<std::monostate>(target.Value()) ? Route::Scene : Route::Unresolved);
+                if (!canvas->headsetFrame)
+                    return CancelToRoute(port, Route::Unresolved);
+                const auto ray = xr.ClipWorldUiRay(*frame, *canvas->headsetFrame);
+                if (ray.HasError()) {
+                    const auto cancelled = Cancel(port);
+                    return Result<Route>::Failure(cancelled.HasError() ? WithCause(ray.ErrorValue(), cancelled.ErrorValue())
+                                                                       : ray.ErrorValue());
+                }
                 if (current_ != frame->source) {
                     if (const auto cancelled = Cancel(port); cancelled.HasError())
                         return Result<Route>::Failure(cancelled.ErrorValue());
                     current_ = frame->source;
                 }
                 const auto applied =
-                    pointer_.Update(port, frame->source.scene, *canvas, frame->sample.ray, frame->sample.selectDown, milliseconds, *this);
+                    pointer_.Update(port, frame->source.scene, *canvas, ray.Value(), frame->sample.selectDown, milliseconds, *this);
                 if (applied.HasError())
                     return Result<Route>::Failure(applied.ErrorValue());
                 return Result<Route>::Success(pointer_.ReservesScenePress(applied.Value()) ? Route::WorldUi : Route::Scene);
@@ -2948,7 +2957,7 @@ namespace Horo::Editor {
                     const auto milliseconds =
                         static_cast<std::uint64_t>(context.presentationAdmittedDuration.ToNanoseconds() / nanosecondsPerMillisecond);
                     const auto pointer = composition.xrPlay->ReadWorldUiPointer(p_->options.xrInputPlayer->player);
-                    const auto routed = xrWorldUiPointer_.Update(pointer, authorities_.ui, milliseconds);
+                    const auto routed = xrWorldUiPointer_.Update(pointer, *composition.xrPlay, authorities_.ui, milliseconds);
                     const auto route = routed.HasError() ? ImmersivePointingPressEdge::Route::Unresolved : routed.Value();
                     if (authorities_.agentPointing)
                         authorities_.agentPointing->Observe(pointer, route);

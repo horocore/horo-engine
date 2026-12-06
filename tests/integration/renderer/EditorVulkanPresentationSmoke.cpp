@@ -22,6 +22,7 @@
 #include "editor/renderer/vulkan/EditorViewportRendererVulkan.h"
 #include "editor/renderer/vulkan/SdlVulkanPresentationPort.h"
 #include "editor/renderer/vulkan/host/EditorVulkanXrViewportAccess.h"
+#include "editor/renderer/xr/EditorXrSceneGeometry.h"
 #include "runtime/renderer/frontend/RenderFrontendResourceAccess.h"
 
 #include <SDL3/SDL.h>
@@ -382,6 +383,41 @@ namespace Horo::Tests::VulkanEditor {
         }
     };
 
+    TEST_CASE("XR canvas occlusion draws follow the exact completed frame", "[xr][world-canvas][headless]") {
+        using Render::Test::UiRequire;
+        CameraViewportFixture fixture;
+        Editor::XrSceneDetail::CanvasOcclusionFrames occlusion;
+        const Math::Ray ray{{0, 0, 2}, {0, 0, -1}, 0, 4};
+        const auto clip = [&](const std::uint64_t frame) {
+            return occlusion.Clip(frame, ray, fixture.meshes);
+        };
+
+        REQUIRE(occlusion.Prepare(1, fixture.instances));
+        CHECK(clip(1).HasError());
+        occlusion.Complete(1, true);
+        CHECK(UiRequire(clip(1)).maximumDistance == Catch::Approx(2.0F));
+
+        fixture.instances.front().localToWorld.values[14] = -1;
+        REQUIRE(occlusion.Prepare(2, fixture.instances));
+        occlusion.Complete(1, false);
+        CHECK(UiRequire(clip(1)).maximumDistance == Catch::Approx(2.0F));
+        CHECK(clip(2).HasError());
+        occlusion.Complete(2, true);
+        CHECK(clip(1).HasError());
+        CHECK_FALSE(occlusion.Prepare(1, fixture.instances));
+        CHECK(UiRequire(clip(2)).maximumDistance == Catch::Approx(3.0F));
+
+        REQUIRE(occlusion.Prepare(3, fixture.instances));
+        occlusion.Complete(3, false);
+        CHECK(clip(2).HasError());
+        CHECK(clip(3).HasError());
+        REQUIRE(occlusion.Prepare(4, fixture.instances));
+        occlusion.Complete(4, true);
+        REQUIRE(clip(4).HasValue());
+        occlusion.Invalidate();
+        CHECK(clip(4).HasError());
+    }
+
     /** @brief Counts the fixture's opaque magenta pixels independently of the clear color and destination alpha. */
     std::size_t CountCameraTint(const std::span<const std::uint8_t> pixels) {
         std::size_t count{};
@@ -724,6 +760,26 @@ namespace Horo::Tests::VulkanEditor {
             CHECK_FALSE(Render::Test::UiRequire(port.TryDequeueWorldFeedback(scene)));
         }
 
+        void VerifyOcclusion(const Port &port, Runtime::SceneRuntimeId scene, const Presented &target, const Math::Ray &covered,
+                             const Math::Ray &exposed) {
+            using Render::Test::UiRequire;
+            const auto update = [&](const Math::Ray &ray, const bool down, const std::uint64_t time) {
+                const auto result = UiRequire(pointer_.Update(port, scene, target, ray, down, time, *this));
+                return std::pair{result.activePointers, pointer_.ReservesScenePress(result)};
+            };
+            CHECK(update(covered, false, 1) == std::pair{0U, false});
+            CHECK(update(covered, true, 2) == std::pair{0U, false});
+            CHECK(pressCount_ == 0);
+            CHECK_FALSE(UiRequire(port.TryDequeueWorldFeedback(scene)));
+            CHECK(update(exposed, false, 3) == std::pair{0U, false});
+            REQUIRE(update(exposed, true, 4) == std::pair{1U, true});
+            CHECK(update(covered, true, 550) == std::pair{1U, true});
+            CHECK(update(covered, false, 551) == std::pair{0U, false});
+            CHECK(pressCount_ == 1);
+            CHECK(releaseCount_ == 1);
+            CHECK_FALSE(completedGesture_);
+        }
+
         [[nodiscard]] bool Pressed() const noexcept {
             return pressed_;
         }
@@ -733,6 +789,11 @@ namespace Horo::Tests::VulkanEditor {
             if (phase == Runtime::Ui::UiEventPhase::Target && event.gesture && event.gesture->kind == Runtime::Ui::UiGestureKind::Press) {
                 pressed_ = true;
                 ++pressCount_;
+            }
+            if (phase == Runtime::Ui::UiEventPhase::Target && event.gesture) {
+                using enum Runtime::Ui::UiGestureKind;
+                releaseCount_ += event.gesture->kind == Release;
+                completedGesture_ |= event.gesture->kind == Tap || event.gesture->kind == LongPress;
             }
             return Result<Runtime::Ui::UiEventResponse>::Success({});
         }
@@ -745,7 +806,9 @@ namespace Horo::Tests::VulkanEditor {
         Application::Internal::RuntimeUiPaintWorldPointer pointer_;
         Math::Ray lastRay_{};
         std::uint32_t pressCount_{};
+        std::uint32_t releaseCount_{};
         bool pressed_{};
+        bool completedGesture_{};
     };
 
     TEST_CASE("Native Vulkan presents an authored project canvas before admitting its interaction",
@@ -863,6 +926,7 @@ namespace Horo::Tests::VulkanEditor {
                 if (hit) {
                     CHECK(hit->instance == headsetInstance);
                     CHECK(hit->presentation.view == view);
+                    CHECK(hit->headsetFrame == number);
                     CHECK(hit->hit.Descriptor().renderMode == UiRenderMode::WorldSpace);
                     auto presented = UiRequire(UiPresentedInteractionState::Create(view, hit->presentation.canvas));
                     Check(presented.Apply(hit->presentation));
@@ -922,6 +986,24 @@ namespace Horo::Tests::VulkanEditor {
             REQUIRE(center + 2 < occluded.size());
             CHECK(occluded[center] > 240);
             CHECK(occluded[center + 1] < 8);
+            if (deferHeadsetReceipt) {
+                const auto hit = UiRequire(port.ReadPresentedWorldCanvas(sceneId));
+                REQUIRE(hit);
+                const auto &plane = *hit->presentation.worldProjection;
+                const auto planeCenter = plane.origin + (plane.horizontalExtent + plane.verticalExtent) * 0.5F;
+                const auto ray = [&](const Math::Vec3 offset) {
+                    return UiRequire(Math::TryMakeRay(planeCenter + offset, -offset, 0, 4));
+                };
+                const auto clip = [&](const Math::Ray &sample) {
+                    return UiRequire(Editor::XrSceneDetail::ClipOpaqueCanvasRay(sample, scene.instances, scene.meshResources));
+                };
+                const auto covered = clip(ray({0, 0, 2}));
+                REQUIRE(covered.maximumDistance == Catch::Approx(1.0F));
+                const auto exposed = clip(ray({3, 0, 2}));
+                REQUIRE(exposed.maximumDistance == 4.0F);
+                auto pointer = std::make_unique<AuthoredWorldPointer>();
+                pointer->VerifyOcclusion(port, sceneId, *hit, covered, exposed);
+            }
         }
 
         draw = false;

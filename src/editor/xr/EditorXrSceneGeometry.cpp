@@ -315,6 +315,69 @@ namespace Horo::Editor {
         return Hits::Success(count);
     }
 
+    /** @copydoc XrSceneDetail::ClipOpaqueCanvasRay */
+    Result<Math::Ray> XrSceneDetail::ClipOpaqueCanvasRay(const Math::Ray &ray,
+                                                         const std::span<const Render::RenderStaticMeshInstance> instances,
+                                                         const std::span<const Render::RenderMeshResourceView> meshes) {
+        using Segment = Result<Math::Ray>;
+        if (instances.size() > PreparedEditorXrGeometry::MaximumInstances)
+            return Segment::Failure(GeometryError("XR canvas occlusion exceeded its draw capacity."));
+        const auto normalized = Math::TryMakeRay(ray.origin, ray.direction, ray.minimumDistance, ray.maximumDistance);
+        if (normalized.HasError())
+            return normalized;
+        auto visible = normalized.Value();
+        std::size_t triangleBudget = 16'384;
+        for (const auto &instance : instances) {
+            if (instance.material != Render::CoreDefaultMaterial)
+                return Segment::Failure(GeometryError("XR canvas occlusion requires an admitted opaque projection draw."));
+            const auto distance = QueryPointingDraw(visible, instance, meshes, triangleBudget);
+            if (distance.HasError())
+                return Segment::Failure(distance.ErrorValue());
+            if (distance.Value())
+                visible.maximumDistance = *distance.Value();
+        }
+        return Segment::Success(visible);
+    }
+
+    /** @copydoc XrSceneDetail::CanvasOcclusionFrames::Prepare */
+    bool XrSceneDetail::CanvasOcclusionFrames::Prepare(const std::uint64_t frame,
+                                                       const std::span<const Render::RenderStaticMeshInstance> instances) noexcept {
+        auto &pending = slots_[1 - presented_];
+        if (frame <= slots_[presented_].frame || frame <= pending.frame || instances.size() > pending.draws.size())
+            return false;
+        std::ranges::copy(instances, pending.draws.begin());
+        pending.count = instances.size();
+        pending.frame = frame;
+        return true;
+    }
+
+    /** @copydoc XrSceneDetail::CanvasOcclusionFrames::Complete */
+    void XrSceneDetail::CanvasOcclusionFrames::Complete(const std::uint64_t frame, const bool presented) noexcept {
+        const auto pending = 1 - presented_;
+        if (frame == 0 || slots_[pending].frame != frame)
+            return;
+        slots_[presented_].frame = 0;
+        if (presented)
+            presented_ = pending;
+        else
+            slots_[pending].frame = 0;
+    }
+
+    /** @copydoc XrSceneDetail::CanvasOcclusionFrames::Invalidate */
+    void XrSceneDetail::CanvasOcclusionFrames::Invalidate() noexcept {
+        slots_.front().frame = 0;
+        slots_.back().frame = 0;
+    }
+
+    /** @copydoc XrSceneDetail::CanvasOcclusionFrames::Clip */
+    Result<Math::Ray> XrSceneDetail::CanvasOcclusionFrames::Clip(const std::uint64_t frame, const Math::Ray &ray,
+                                                                 const std::span<const Render::RenderMeshResourceView> meshes) const {
+        const auto &current = slots_[presented_];
+        if (frame == 0 || frame != current.frame)
+            return Result<Math::Ray>::Failure(GeometryError("XR canvas occlusion receipt is stale."));
+        return ClipOpaqueCanvasRay(ray, std::span{current.draws}.first(current.count), meshes);
+    }
+
     /** @copydoc PreparedEditorXrGeometry::Update */
     Result<std::span<const Render::RenderStaticMeshInstance>> PreparedEditorXrGeometry::Update(const Runtime::RuntimeSceneView &scene) {
         using Output = Result<std::span<const Render::RenderStaticMeshInstance>>;

@@ -1008,6 +1008,11 @@ namespace Horo::Application::Internal {
         };
         if (auto baseline = bind(nullptr); baseline.HasError())
             return baseline;
+        if (placement) {
+            if (!render_->canvasOcclusion.Prepare(frameNumber, instances))
+                return Result<void>::Failure(MakeError(XRErrors::OperationIncompatible));
+            render_->pendingCanvasOcclusionOwner = {scene_, reference.Value().Target()};
+        }
         if (const auto pair = ordinaryOnly ? std::nullopt : AcquireAuxiliaryProjection(frame.frame, plan.Value());
             pair && bind(&*pair).HasError())
             if (auto baseline = bind(nullptr); baseline.HasError())
@@ -1052,6 +1057,22 @@ namespace Horo::Application::Internal {
         if (std::this_thread::get_id() != lane_ || busy_)
             return std::nullopt;
         return std::exchange(canvasCompletion_, std::nullopt);
+    }
+
+    /** @copydoc OpenXRPlayHost::ClipWorldUiRay */
+    Result<Math::Ray> OpenXRPlayHost::ClipWorldUiRay(const OpenXRWorldUiPointerFrame &pointer, const std::uint64_t headsetFrame) const {
+        using Ray = Result<Math::Ray>;
+        const auto active = ReadWorldUiPointer(pointer.source.player);
+        if (!active || active->source != pointer.source || active->cutoff != pointer.cutoff ||
+            active->sample.selectDown != pointer.sample.selectDown || !render_ || !scene_)
+            return Ray::Failure(MakeError(XRErrors::IdentityStale));
+        const auto &presented = render_->presentedCanvasOcclusionOwner;
+        const auto owner = presented.scene.lock();
+        if (owner != scene_ || presented.world != active->sample.space)
+            return Ray::Failure(MakeError(XRErrors::IdentityStale));
+        if (const auto valid = owner->geometry->ValidateSource(); valid.HasError())
+            return Ray::Failure(valid.ErrorValue());
+        return render_->canvasOcclusion.Clip(headsetFrame, active->sample.ray, owner->geometry->Resources());
     }
 
     /** @copydoc OpenXRPlayHost::ReadTrackedReference */
@@ -1220,8 +1241,15 @@ namespace Horo::Application::Internal {
             render_->writer->nativeSubmitted = false;
             render_->writer->frame = {};
         }
-        if (std::exchange(render_->canvasBound, false))
+        const auto canvasBound = std::exchange(render_->canvasBound, false);
+        if (canvasBound) {
             canvasCompletion_ = WorldCanvasCompletion{render_->hostFrameNumber, projected};
+            render_->canvasOcclusion.Complete(render_->hostFrameNumber, projected);
+        } else {
+            render_->canvasOcclusion.Invalidate();
+        }
+        const auto occlusionOwner = std::exchange(render_->pendingCanvasOcclusionOwner, {});
+        render_->presentedCanvasOcclusionOwner = canvasBound && projected ? occlusionOwner : FrameState::CanvasOcclusionOwner{};
         render_->encoded.reset();
         render_->acquisition.reset();
         render_->plan.reset();

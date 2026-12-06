@@ -6527,7 +6527,7 @@ if (HORO_ENABLE_GPU_SMOKE_TESTS AND (WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux"
     target_link_libraries(HoroEditorVulkanPresentationSmoke PRIVATE
         HoroEditorVulkanGuiInternal HoroEngine::RenderVulkan HoroThirdParty::ImGuiVulkan ${HORO_SDL3_TARGET}
         HoroEngine::CinematicCameraRuntime HoroColorOutputPackageInternal HoroEditorImageProviderHostInternal HoroEngine::Platform
-        HoroRuntimeUiPaintHost HoroUiPaintShaderPackage HoroEngine::AssetCore)
+        HoroRuntimeUiPaintHost HoroUiPaintShaderPackage HoroEngine::AssetCore HoroEditorXrSceneInternal)
     horo_register_catch_test(HoroEditorVulkanPresentationSmoke LABELS "native;renderer;vulkan;gui;qualification")
 endif ()
 

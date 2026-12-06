@@ -396,7 +396,7 @@ namespace Horo::Application::Internal {
                                             UiPresentationReason::None,
                                             plane};
         source->frame.extractedFrame.reset();
-        return Outcome::Success(RuntimeUiPaintHeadsetCanvasReceipt{receipt, std::move(*source->frame.worldHit)});
+        return Outcome::Success(RuntimeUiPaintHeadsetCanvasReceipt{receipt, std::move(*source->frame.worldHit), frameNumber});
     }
 
     /** @copydoc RuntimeUiPaintPort::HeadsetCanvasPresented */
@@ -419,7 +419,7 @@ namespace Horo::Application::Internal {
         source->output.awaitingPresentation = !presented;
         source->presentedWorld.reset();
         if (presented)
-            source->presentedWorld.emplace(instance, receipt, std::move(pending.hit_));
+            source->presentedWorld.emplace(instance, receipt, std::move(pending.hit_), pending.frame_);
         else if (source->worldFeedback)
             source->worldFeedback->DiscardPending();
         return Result<void>::Success();

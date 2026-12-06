@@ -9,7 +9,9 @@
 #include "Horo/Runtime/Render/RenderScene.h"
 #include "Horo/Runtime/Scene/SceneIdentity.h"
 
+#include <array>
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <span>
 
@@ -34,6 +36,16 @@ namespace Horo::Editor {
                                                              std::span<const Render::RenderMotionObjectId> objects,
                                                              std::span<const Render::RenderMeshResourceView> meshes,
                                                              std::span<EditorXrGeometryHit> output);
+
+        /** @brief Clips a normalized World ray to the nearest opaque depth-writing draw.
+         * @param ray Finite World-space segment, measured in metres.
+         * @param instances Exact two-sided, core-opaque draws from one admitted projection.
+         * @param meshes Immutable CPU meshes retained by that projection's Scene owner.
+         * @return Visible ray segment or typed failure when the bounded query cannot prove visibility. */
+        [[nodiscard]] Result<Math::Ray> ClipOpaqueCanvasRay(const Math::Ray &ray,
+                                                            std::span<const Render::RenderStaticMeshInstance> instances,
+                                                            std::span<const Render::RenderMeshResourceView> meshes);
+
     }  // namespace XrSceneDetail
 
     /** @brief Owned exact Scene mapping and mesh leases, with cold bounded topology and allocation-free updates. */
@@ -88,5 +100,31 @@ namespace Horo::Editor {
         friend class EditorXrSceneSourcePort;
         std::unique_ptr<Impl> impl_;
     };
+
+    namespace XrSceneDetail {
+        /** @brief Keeps only the current presented and pending opaque draws, without retaining triangle storage. */
+        class CanvasOcclusionFrames final {
+        public:
+            /** @brief Stages the exact bound draw transforms in the inactive slot. */
+            [[nodiscard]] bool Prepare(std::uint64_t frame, std::span<const Render::RenderStaticMeshInstance> instances) noexcept;
+            /** @brief Publishes only a matching successful completion and invalidates the previous presentation. */
+            void Complete(std::uint64_t frame, bool presented) noexcept;
+            /** @brief Revokes both slots on authoritative presentation or Scene loss. */
+            void Invalidate() noexcept;
+            /** @brief Resolves a ray against the current frame with the caller's validated owner resources. */
+            [[nodiscard]] Result<Math::Ray> Clip(std::uint64_t frame, const Math::Ray &ray,
+                                                 std::span<const Render::RenderMeshResourceView> meshes) const;
+
+        private:
+            struct Frame final {
+                std::array<Render::RenderStaticMeshInstance, PreparedEditorXrGeometry::MaximumInstances> draws;
+                std::size_t count{};
+                std::uint64_t frame{};
+            };
+
+            std::array<Frame, 2> slots_;
+            std::size_t presented_{};
+        };
+    }  // namespace XrSceneDetail
 
 }  // namespace Horo::Editor

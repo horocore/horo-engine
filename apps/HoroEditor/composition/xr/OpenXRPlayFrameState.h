@@ -141,6 +141,15 @@ namespace Horo::Application::Internal {
         [[nodiscard]] Result<void> UpdateGazeProfile();
         /** @brief Checks whether this frame still presents its exact live review, or carries only committed draws. */
         [[nodiscard]] bool EditorReviewCurrent() const noexcept;
+        /** @brief Exact Scene and coordinate basis retaining the submitted draw resources. */
+        struct CanvasOcclusionOwner final {
+            std::weak_ptr<SceneState> scene;
+            XR::XRCoordinateSpace world;
+        };
+
+        Editor::XrSceneDetail::CanvasOcclusionFrames canvasOcclusion;
+        CanvasOcclusionOwner pendingCanvasOcclusionOwner;
+        CanvasOcclusionOwner presentedCanvasOcclusionOwner;
         std::optional<Editor::EditorVulkanXrViewportAccess::ProjectionSubmission> encoded;
         std::uint64_t hostFrameNumber{}; /**< Exact successful bind receipt, not another frame issuer. */
         bool canvasBound{};

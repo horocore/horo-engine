@@ -536,6 +536,13 @@ namespace Horo::Application::Internal {
          * @param player Current Play assignment. @return Empty when disabled, blocked or no current ray/selection is available.
          */
         [[nodiscard]] std::optional<OpenXRWorldUiPointerFrame> ReadWorldUiPointer(Input::PlayerId player) const;
+
+        /** @brief Clips a current World UI ray against the opaque draws submitted with its exact headset canvas.
+         * @param pointer Current controller evidence on the owner lane.
+         * @param headsetFrame Host frame confirmed by the Runtime UI headset receipt.
+         * @return Visible World ray segment or typed stale or incomplete visibility evidence.
+         */
+        [[nodiscard]] Result<Math::Ray> ClipWorldUiRay(const OpenXRWorldUiPointerFrame &pointer, std::uint64_t headsetFrame) const;
         /** @brief Resolves the exact controller press against the current Play draws.
          * @param frame Pointer observation issued at the current Input cutoff.
          * @param hits Caller-owned candidate storage.

@@ -83,6 +83,7 @@ namespace Horo::Application::Internal {
         Runtime::Ui::RuntimeUiInstanceId instance;
         Runtime::Ui::UiPresentationReceipt presentation;
         Runtime::Ui::UiHitTestSnapshot hit;
+        std::optional<std::uint64_t> headsetFrame; /**< Exact host frame for a successful headset receipt. */
     };
 
     /** @brief An active canvas owns the World route while its native presentation is unavailable. */
@@ -106,11 +107,13 @@ namespace Horo::Application::Internal {
     class RuntimeUiPaintHeadsetCanvasReceipt final {
         friend class RuntimeUiPaintPort;
 
-        RuntimeUiPaintHeadsetCanvasReceipt(Runtime::Ui::UiPresentationReceipt receipt, Runtime::Ui::UiHitTestSnapshot hit)
-            : receipt_(std::move(receipt)), hit_(std::move(hit)) {}
+        RuntimeUiPaintHeadsetCanvasReceipt(Runtime::Ui::UiPresentationReceipt receipt, Runtime::Ui::UiHitTestSnapshot hit,
+                                           const std::uint64_t frame)
+            : receipt_(std::move(receipt)), hit_(std::move(hit)), frame_(frame) {}
 
         Runtime::Ui::UiPresentationReceipt receipt_;
         Runtime::Ui::UiHitTestSnapshot hit_;
+        std::uint64_t frame_;
     };
 
     /** @brief Complete safe-point source/derived/renderer preparation; only the trusted executable host supplies these resources. */
