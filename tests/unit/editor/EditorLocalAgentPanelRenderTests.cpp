@@ -884,6 +884,7 @@ namespace {
         const EditorImmersiveEditSource xr{xrSession, {xrSession, {0, 1}}, XR::XRCapabilityRevision::Create(1).Value(), xrLifetime.Token()};
         bool nativeEditAvailable{};
         bool targetRevisionCurrent = true;
+        AgentSceneCountSnapshot currentScene{5, 0, 3};
         std::size_t stages{};
         std::size_t componentReads{};
         std::function<bool()> canApply;
@@ -944,9 +945,13 @@ namespace {
                                             {"editor-command-panel", "layout-test", 1, {std::string{EditorSceneProposalGrant}}}, policy);
         REQUIRE(session.HasValue());
         LocalAgentFixture fixture{"en-US", [&](PanelContext &context) {
+            context.sceneObjectCount = [&] {
+                return currentScene;
+            };
             context.captureSceneSelection = [&](const AgentSceneSelectionPurpose purpose) {
                 CHECK(purpose == AgentSceneSelectionPurpose::ImmersiveEdit);
-                return std::optional{AgentSceneSelectionSnapshot{.documentEpoch = 5,
+                return std::optional{AgentSceneSelectionSnapshot{.documentEpoch = currentScene.documentEpoch,
+                                                                 .documentRevision = currentScene.documentRevision,
                                                                  .objects = {42},
                                                                  .objectCount = 1,
                                                                  .lifetime = documentLifetime.Token()}};
@@ -1045,10 +1050,49 @@ namespace {
                 CHECK(exhausted.find("Planning the Scene proposal") == std::string::npos);
                 CHECK(stages == 1);
             }
+            SECTION("a staged review does not second-guess the transaction owner's revision advance") {
+                currentScene.documentRevision = 1;
+                documentLifetime.RequestCancellation();
+                pendingReview.reset();
+                CHECK_FALSE(canApply());
+                const auto closed = fixture.DrawnText();
+                CHECK(closed.find("Viewport review opened") == std::string::npos);
+                CHECK(closed.find("The XR plan was based on Scene revision") == std::string::npos);
+            }
         }
         SECTION("closing the MCP session withdraws the plan before any staging") {
             REQUIRE(session.Value()->Close().HasValue());
-            CHECK(fixture.DrawnText().find("Open viewport review") == std::string::npos);
+            ++currentScene.documentRevision;
+            documentLifetime.RequestCancellation();
+            const auto closed = fixture.DrawnText();
+            CHECK(closed.find("Open viewport review") == std::string::npos);
+            CHECK(closed.find("The selected context changed or expired.") != std::string::npos);
+            CHECK(closed.find("The XR plan was based on Scene revision") == std::string::npos);
+            CHECK(stages == 0);
+        }
+        SECTION("a newer revision in the same authored opening is a reviewable conflict") {
+            currentScene.documentRevision = 3;
+            documentLifetime.RequestCancellation();
+            const auto conflict = fixture.DrawnText();
+            CHECK(conflict.find("The XR plan was based on Scene revision 0. The current revision is 3.") != std::string::npos);
+            CHECK(conflict.find("Open viewport review") == std::string::npos);
+            CHECK(conflict.find("Remove object #43") == std::string::npos);
+            CHECK(stages == 0);
+            documentLifetime = CancellationSource{};
+            fixture.Activate("###xr_edit_plan_offer");
+            const auto retry = fixture.DrawnText();
+            CHECK(retry.find("Scene opening 5 · revision 3") != std::string::npos);
+            CHECK(retry.find("Approve and request plan") != std::string::npos);
+            CHECK(retry.find("The XR plan was based on Scene revision") == std::string::npos);
+            CHECK(stages == 0);
+        }
+        SECTION("replacing the document does not disclose its revision as a conflict") {
+            currentScene = {6, 3, 3};
+            documentLifetime.RequestCancellation();
+            const auto replaced = fixture.DrawnText();
+            CHECK(replaced.find("The selected context changed or expired.") != std::string::npos);
+            CHECK(replaced.find("The XR plan was based on Scene revision") == std::string::npos);
+            CHECK(replaced.find("Open viewport review") == std::string::npos);
             CHECK(stages == 0);
         }
         SECTION("losing the target revision withdraws the cached impact and staging action") {

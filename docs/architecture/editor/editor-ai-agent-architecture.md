@@ -412,6 +412,11 @@ Ownership rules:
   When the bound Scene endpoint retires, the immersive catalog stops admitting
   new plans and withdraws retained previews, even if the command session is
   still connected.
+  An unstaged Edit offer or plan withdrawn because the same authored Scene
+  opening advanced reports its base and observed revisions when the original
+  authenticated command session is still active at withdrawal. Those revision
+  numbers are local diagnostics. A new review and separate approval are
+  required before any viewport transaction.
   An explicit Simulate-to-Edit handoff preserves the original upstream
   workspace lifetime. Revoking it prevents staging and invalidates an existing
   preview's approval even while the Edit generation and tool grants stay live.

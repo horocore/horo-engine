@@ -109,6 +109,12 @@ namespace Horo::Editor {
             bool staged{};
         };
 
+        /** @brief Inert diagnostics for a withdrawn plan superseded within its original Scene opening. */
+        struct EditPlanRevisionConflict final {
+            std::uint64_t baseRevision;
+            std::uint64_t currentRevision;
+        };
+
         struct PatchPreview final {
             std::uint64_t turn;
             Result<EditorLocalAgentPatchReview> review;
@@ -489,8 +495,15 @@ namespace Horo::Editor {
                         background_->Cancel();
                     WithdrawLiveResponse();
                 }
-                if (status_)
+                if (status_ && std::string_view{status_} == "xr_edit_plan_revision_conflict" && editPlanRevisionConflict_) {
+                    const auto &conflict = *editPlanRevisionConflict_;
+                    Ui::WrappedText(ImGui::GetContentRegionAvail().x,
+                                    std::vformat(LocalizedText(locale, status_),
+                                                 std::make_format_args(conflict.baseRevision, conflict.currentRevision)),
+                                    Theme::Text(), fonts);
+                } else if (status_) {
                     ImGui::TextWrapped("%s", LocalizedText(locale, status_).c_str());
+                }
                 DrawSceneQueryActivity(locale, fonts, command);
                 if (!response_.empty()) {
                     Ui::WrappedText(ImGui::GetContentRegionAvail().x, response_, Theme::Text(), fonts);
@@ -1458,6 +1471,38 @@ namespace Horo::Editor {
                     editPlanContext_->Revoke();
                 editPlan_.reset();
                 editPlanOffer_.reset();
+                editPlanRevisionConflict_.reset();
+            }
+
+            /** @brief Withdraws approval first, then explains a confirmed same-session authored revision advance. */
+            void RetireStaleEditPlan() {
+                InspectionSceneRevision base;
+                WorkspaceMcpSessionKey session;
+                const bool awaitingPlan = editPlan_ && !editPlan_->staged && !editPlan_->review;
+                if (editPlanOffer_) {
+                    base = {editPlanOffer_->scene.documentEpoch, editPlanOffer_->scene.documentRevision};
+                    session = editPlanOffer_->session;
+                } else if (editPlan_ && !editPlan_->staged) {
+                    const auto &identity = editPlan_->context.Identity();
+                    base = {identity.documentOpening, identity.documentRevision};
+                    session = identity.commandSession;
+                }
+                ResetEditPlan();
+                status_ = "context_stale";
+                if (!session.principal || !sceneCount_ || !contextLifetime_ || contextProject_.empty())
+                    return;
+                const auto attachment = contextLifetime_->Token();
+                const auto current = sceneCount_();
+                if (attachment.IsCancellationRequested() || !current || current->documentEpoch != base.epoch ||
+                    current->documentRevision <= base.revision)
+                    return;
+                const auto *participant = editPlanning_.planningSession();
+                if (attachment.IsCancellationRequested() || !participant || participant->SessionKey() != session)
+                    return;
+                if (awaitingPlan)
+                    background_->Abandon();
+                editPlanRevisionConflict_.emplace(base.revision, current->documentRevision);
+                status_ = "xr_edit_plan_revision_conflict";
             }
 
             /** @brief Retires proposals when the viewport closes their review or the original authority is withdrawn. */
@@ -1467,8 +1512,7 @@ namespace Horo::Editor {
                 const bool planRetired = editPlan_ && (!editPlan_->context.IsCurrent() ||
                                                        !EditPlanningCurrent(editPlan_->xr, editPlan_->context.Identity().commandSession));
                 if (offerRetired || planRetired) {
-                    ResetEditPlan();
-                    status_ = "context_stale";
+                    RetireStaleEditPlan();
                     return;
                 }
                 if (editPlan_ && editPlan_->staged && editPlan_->review) {
@@ -1496,6 +1540,7 @@ namespace Horo::Editor {
                 }
                 ModelRequest request{.model = model_, .messages = {{.role = ModelRole::User, .text = prompt_}}};
                 editPlanOffer_.emplace(source, session, *scene, std::move(consent).Value(), endpoint_, std::move(request));
+                editPlanRevisionConflict_.reset();
                 status_ = nullptr;
             }
 
@@ -3145,6 +3190,7 @@ namespace Horo::Editor {
             std::optional<ImmersiveAuthoringContext> editPlanContext_;
             std::optional<EditPlanOffer> editPlanOffer_;
             std::optional<EditPlanState> editPlan_;
+            std::optional<EditPlanRevisionConflict> editPlanRevisionConflict_;
             PatchWorker patchCheckpoint_; /**< Joins before panel teardown while the host's file service is alive. */
         };
     }  // namespace

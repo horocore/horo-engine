@@ -282,6 +282,7 @@ namespace {
             "workspace.local_agent.xr_edit_plan_destination",
             "workspace.local_agent.xr_edit_plan_allowed_tool",
             "workspace.local_agent.xr_edit_plan_scene_revision",
+            "workspace.local_agent.xr_edit_plan_revision_conflict",
             "workspace.local_agent.xr_edit_plan_selection",
             "workspace.local_agent.xr_edit_plan_no_selection",
             "workspace.local_agent.xr_edit_plan_context_bytes",

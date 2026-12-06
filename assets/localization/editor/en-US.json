@@ -230,6 +230,7 @@
     "workspace.local_agent.xr_edit_plan_destination": {"text": "Local model service address"},
     "workspace.local_agent.xr_edit_plan_allowed_tool": {"text": "Proposal tool sent"},
     "workspace.local_agent.xr_edit_plan_scene_revision": {"text": "Scene opening {0} · revision {1}"},
+    "workspace.local_agent.xr_edit_plan_revision_conflict": {"text": "The XR plan was based on Scene revision {0}. The current revision is {1}. Review a new request to continue."},
     "workspace.local_agent.xr_edit_plan_selection": {"text": "Selected object IDs"},
     "workspace.local_agent.xr_edit_plan_no_selection": {"text": "Selection is empty."},
     "workspace.local_agent.xr_edit_plan_context_bytes": {"text": "Exact Scene context sent"},
