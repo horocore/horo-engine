@@ -1551,16 +1551,27 @@ namespace Horo::AI {
             auto scene = SceneFixture(fixture, *plan);
             scene.descriptor.cookedPlan = plan;
             Runtime::SceneDefinitionBuilder builder{{7}, {1}};
-            builder.Add({.object = {1}});
+            builder.Add({.object = {1}, .components = {.aiAgent = scene.agent.agent, .aiController = scene.agent.controller}});
             const auto definition = std::move(builder).Build();
             REQUIRE(definition.HasValue());
             const auto live = Runtime::RuntimeScene::Create(definition.Value(), scene.binding.scene);
             REQUIRE(live.HasValue());
+            const auto view = live.Value()->View();
+            const auto foreign = Runtime::RuntimeScene::Create(definition.Value(), view.RuntimeId());
+            REQUIRE(foreign.HasValue());
+            const auto foreignView = foreign.Value()->View();
+            REQUIRE(foreignView.Find({1}) == view.Find({1}));
+            REQUIRE_FALSE(view.SameIncarnation(foreignView));
             auto owner = std::make_shared<PointQueryOwner>(*live.Value(), scene.owner, std::move(preparedDecision.query),
                                                            std::move(preparedDecision.registry));
             JobSystem jobs{{.workerCount = 1, .maxQueuedJobs = 4}};
             auto runtime = std::move(AiSceneRuntime::Create()).Value();
-            auto publication = TestSupport::Publish(runtime, scene);
+            const std::array descriptors{scene.descriptor};
+            AiSceneActivationParticipant participant{runtime, descriptors};
+            auto publication = participant.Prepare(definition.Value(), view);
+            REQUIRE(publication.HasValue());
+            REQUIRE(publication.Value()->ValidatePublication().HasValue());
+            publication.Value()->Publish();
 
             TestSupport::ExpectError(runtime.ActivateCookedDecisionsAtSafePoint({jobs, {}, {}}), AIErrors::CapabilityUnavailable);
             CHECK(runtime.TaskSchedulerAtSafePoint().HasError());
@@ -1585,12 +1596,28 @@ namespace Horo::AI {
             REQUIRE(owner->task);
             const auto agent = owner->observed->agent;
             bool published = false;
+            std::size_t resultPublications{};
             std::size_t resumedSlices{};
             for (std::uint64_t tick = 1; tick < 16 && !published; ++tick) {
                 if (tick != 1) {
-                    const auto sync = runtime.SyncDecisionQueryAtBlackboardSync(*owner->task, live.Value()->View(), tick);
+                    std::optional<DecisionQueryPublication> rejectedPublication;
+                    const auto rejected = runtime.SyncDecisionQueryAtBlackboardSync(*owner->task, foreignView, tick, &rejectedPublication);
+                    CHECK(rejected.HasError());
+                    if (rejected.HasError())
+                        TestSupport::ExpectError(rejected, AIErrors::EnvironmentQueryContextStale);
+                    CHECK_FALSE(rejectedPublication);
+                    std::optional<DecisionQueryPublication> observed;
+                    const auto sync = runtime.SyncDecisionQueryAtBlackboardSync(*owner->task, view, tick, &observed);
                     REQUIRE(sync.HasValue());
                     published = sync.Value();
+                    if (observed) {
+                        CHECK(observed->status == QueryExecutionStatus::Completed);
+                        CHECK(observed->blackboardCommitted == published);
+                        if (!observed->blackboardCommitted)
+                            ++resultPublications;
+                    }
+                    if (published)
+                        CHECK(observed);
                     const auto snapshot = runtime.CaptureDecisionSnapshotAtSafePoint(agent);
                     REQUIRE(snapshot.HasValue());
                     const auto value = snapshot.Value().Read(key);
@@ -1609,6 +1636,7 @@ namespace Horo::AI {
                 AiWorkBudget budget{tick < 3 ? 0U : 128U};
                 owner->task->AdvanceQuery(tick, {budget, budget, budget});
             }
+            CHECK(resultPublications == 1);
             REQUIRE(published);
             if (eventOnly)
                 CHECK(resumedSlices == 2);

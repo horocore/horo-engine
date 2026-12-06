@@ -472,7 +472,7 @@ namespace Horo::AI {
         if (tick == 0)
             return Sync::Failure(MakeError(AIErrors::TaskContextInvalid));
         const auto state = active_;
-        if (!scene.IsCurrent() || scene.RuntimeId() != state->binding.scene)
+        if (!OwnsCurrentDecisionScene(*state, scene))
             return Sync::Failure(MakeError(AIErrors::EnvironmentQueryContextStale));
         const auto owner = task.ActiveAgent();
         if (!owner.IsValid())
