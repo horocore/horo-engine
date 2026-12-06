@@ -102,6 +102,15 @@ namespace Horo::Application::Internal {
         };
 
         std::optional<PassthroughFrame> passthrough;
+
+        /** @brief Pins the exact workspace review and tracked Edit scope used by a bound ghost frame. */
+        struct EditorReviewFrame final {
+            std::uint64_t review;
+            CancellationToken lifetime;
+            CancellationToken trackedScope;
+        };
+
+        std::optional<EditorReviewFrame> editorReview;
         std::optional<Render::MultiviewMotionFrame> motionFrame;
         std::optional<XR::XRLightEstimateScope> nativeLightingScope; /**< Exact authorization for pixels in this projection. */
         std::optional<XR::XRFrameId> coverageFrame;
@@ -130,6 +139,8 @@ namespace Horo::Application::Internal {
         [[nodiscard]] bool GazeProfileCurrent() const;
         [[nodiscard]] Result<void> RestoreFixedGazeProfile();
         [[nodiscard]] Result<void> UpdateGazeProfile();
+        /** @brief Checks whether this frame still presents its exact live review, or carries only committed draws. */
+        [[nodiscard]] bool EditorReviewCurrent() const noexcept;
         std::optional<Editor::EditorVulkanXrViewportAccess::ProjectionSubmission> encoded;
         std::uint64_t hostFrameNumber{}; /**< Exact successful bind receipt, not another frame issuer. */
         bool canvasBound{};
@@ -169,6 +180,7 @@ namespace Horo::Application::Internal {
             views.reset();
             plan.reset();
             passthrough.reset();
+            editorReview.reset();
             motionFrame.reset();
             nativeLightingScope.reset();
             reduction.reset();

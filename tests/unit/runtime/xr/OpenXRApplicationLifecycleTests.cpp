@@ -32,6 +32,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <cmath>
+#include <cstddef>
 #include <functional>
 #include <thread>
 #include <type_traits>
@@ -1399,6 +1400,7 @@ namespace Horo::Tests::OpenXRApplication {
     }
 
     TEST_CASE("Native editor preview and Play use one exclusive session slot", "[xr][application][editor-preview]") {
+        const Input::RawInputSnapshot raw{};
         ApplicationFixture fixture{true};
         fixture.CreatePlay();
         const auto input = fixture.InputPort();
@@ -1440,6 +1442,68 @@ namespace Horo::Tests::OpenXRApplication {
             CHECK(fixture.play->ReadTrackedReference(preview->session, 2).HasError());
             CHECK(fixture.script.frames.layers == 1);
             CHECK(fixture.script.frames.views == 2);
+        }
+        SECTION("only an eligible tracked review can bind non-pickable preview draws") {
+            const auto prepared = RequireValue(fixture.source.Port().Capture(source.DefinitionRevision(), source));
+            REQUIRE_FALSE(prepared->Instances().empty());
+            auto ghost = prepared->Instances().front();
+            ghost.localToWorld = Math::Mat4::Identity();
+            ghost.localToWorld.values[14] = -3.0F;
+            ghost.presentation = {{1.0F, 0.6F, 0.2F}, 1.0F};
+            const auto sphere =
+                RequireValue(fixture.primitives.Acquire(Runtime::PrimitiveMeshDescriptor::Defaults(Runtime::PrimitiveMeshType::Sphere)));
+            fixture.vulkan->native.encoded.alternateIndexCount = static_cast<std::uint32_t>(sphere.Data().indices.size());
+            auto creation = ghost;
+            creation.mesh = {sphere.Id(), 1};
+            creation.localBounds = sphere.Data().localBounds;
+            creation.localToWorld.values[12] = 0.5F;
+            CHECK(std::ranges::find(prepared->Resources(), creation.mesh, &Render::RenderMeshResourceView::handle) ==
+                  prepared->Resources().end());
+            std::vector<Render::RenderStaticMeshInstance> draws{ghost};
+            std::ptrdiff_t expectedGhosts = 1;
+            SECTION("a prepared mesh stays attached to its pending review") {}
+            SECTION("a creation can use a default mesh absent from the committed Scene") {
+                draws.front() = creation;
+            }
+            SECTION("a transform and a creation from the same review are both rendered") {
+                draws.push_back(creation);
+                expectedGhosts = 2;
+            }
+            SECTION("one unknown mesh generation withdraws the entire mixed batch") {
+                ++creation.mesh.generation;
+                draws.push_back(creation);
+                expectedGhosts = 0;
+            }
+            SECTION("a batch above the limit falls back without admitting a subset") {
+                draws.resize(Editor::EditorXrSceneReviewGhosts::MaximumDraws + 1, ghost);
+                expectedGhosts = 0;
+            }
+            CancellationSource review{preview->cancellation};
+            const Editor::EditorXrSceneReviewGhosts ghosts{source.RuntimeId(), source.DefinitionRevision(), 7, review.Token(), draws};
+            RequireValue(fixture.play->ReconcileEditorPreview(&source, &ghosts));
+            auto &tints = fixture.vulkan->port.multiviewTints;
+            const std::array neutralTint{1.0F, 1.0F, 1.0F, 0.0F};
+            const auto committedDraws = std::ranges::count(tints, neutralTint);
+            tints.clear();
+            projectPreviewFrame(3);
+            const std::array expectedTint{1.0F, 0.6F, 0.2F, 1.0F};
+            CHECK(std::ranges::count(tints, expectedTint) == expectedGhosts);
+            CHECK(std::ranges::count(tints, neutralTint) == committedDraws);
+            const auto stillCurrent = fixture.play->ReadEditorPreview();
+            REQUIRE(stillCurrent);
+            CHECK(stillCurrent->session == preview->session);
+            REQUIRE(RequireValue(fixture.play->PrepareRenderFrame(4)));
+            review.RequestCancellation();
+            const auto current = fixture.play->RevalidateRenderPresentation(4);
+            REQUIRE(current.HasValue());
+            CHECK(current.Value() == (expectedGhosts == 0));
+            if (current.Value())
+                RequireValue(fixture.play->FinishGui(false));
+            RequireValue(fixture.play->ProgressRenderTail());
+            tints.clear();
+            projectPreviewFrame(5);
+            CHECK(std::ranges::count(tints, expectedTint) == 0);
+            CHECK(fixture.script.frames.layers == 1);
         }
         SECTION("skipped predictions preserve a live tracked planning scope") {
             SECTION("the native runtime declines rendering") {
@@ -1501,9 +1565,18 @@ namespace Horo::Tests::OpenXRApplication {
             REQUIRE(participant->Prepare(fixture.definition, source).HasError());
             fixture.script.events.Push(XR_SESSION_STATE_STOPPING);
             fixture.script.events.Push(XR_SESSION_STATE_IDLE);
-            REQUIRE(RequireValue(fixture.play->RetireEditorPreview()));
+            CHECK_FALSE(RequireValue(fixture.play->RetireEditorPreview()));
+            CHECK(fixture.script.native.liveSessions == 0);
+            REQUIRE(fixture.play->ReconcileEditorPreview(&source).HasValue());
             CHECK(fixture.script.native.liveSessions == 0);
             REQUIRE(fixture.play->SetPlayState(Editor::EditorPlayState::Playing).HasValue());
+            const auto beforeCutoff = participant->Prepare(fixture.definition, source);
+            REQUIRE(beforeCutoff.HasError());
+            CHECK(beforeCutoff.ErrorValue().code.Value() == XR::XRErrors::OperationUnavailable.code.Value());
+            CHECK(fixture.script.native.liveSessions == 0);
+            const CancellationSource cutoff;
+            REQUIRE(fixture.play->BuildInputSnapshot({.frameNumber = 3, .cancellation = cutoff.Token()}, raw).HasValue());
+            REQUIRE(RequireValue(fixture.play->RetireEditorPreview()));
             auto play = RequireValue(participant->Prepare(fixture.definition, source));
             REQUIRE(play->ValidatePublication().HasValue());
             play->Publish();
@@ -1548,6 +1621,7 @@ namespace Horo::Tests::OpenXRApplication {
     }
 
     TEST_CASE("Native editor preview only attempts cold preparation once per failed scene revision", "[xr][application][editor-preview]") {
+        const Input::RawInputSnapshot raw{};
         ApplicationFixture fixture;
         fixture.CreatePlay();
         const auto input = fixture.InputPort();
@@ -1558,6 +1632,8 @@ namespace Horo::Tests::OpenXRApplication {
         REQUIRE(fixture.play->ReconcileEditorPreview(&source).HasValue());
         CHECK(std::ranges::count(fixture.script.native.calls, "session") == nativeSessions);
         CHECK_FALSE(fixture.play->ReadEditorPreview());
+        const CancellationSource cutoff;
+        REQUIRE(fixture.play->BuildInputSnapshot({.frameNumber = 1, .cancellation = cutoff.Token()}, raw).HasValue());
         REQUIRE(RequireValue(fixture.play->RetireEditorPreview()));
     }
 
@@ -5231,7 +5307,7 @@ namespace Horo::Tests::OpenXRApplication {
         const auto sampler = RequireValue(fixture.frontend->CreateSampler({}));
         const auto cooked = ApplicationVulkanFixture::Cook(true);
         const auto layout = RequireValue(Render::PrepareMaterialBindingLayout(cooked.reflected.reflection));
-        REQUIRE(RequireValue(Render::ComputeMaterialParameterBufferByteSize(layout, {1})) == 2612);
+        REQUIRE(RequireValue(Render::ComputeMaterialParameterBufferByteSize(layout, {1})) == 2640);
         REQUIRE(fixture.frontend->ProcessResourceRequests().HasValue());
         REQUIRE(fixture.frontend->ResourceOperationResult(sampler.operation).HasValue());
 

@@ -927,6 +927,7 @@ namespace Horo::Editor {
         std::array<MultiviewGraphGeometry, RenderMaterialPass::MaximumDraws> draws{};
         std::array<MultiviewGraphTarget, Projection::QuadViews> targets{};
         std::size_t drawCount{};
+        std::array<RenderInstancePresentation, RenderMaterialPass::MaximumDraws> presentations{};
 
         struct ReprojectionDraws {
             std::shared_ptr<SnapshotStorage> payload{std::make_shared<SnapshotStorage>()};
@@ -1334,7 +1335,7 @@ namespace Horo::Editor {
         void PublishScene(const Projection &projection, const Projection::Topology &topology, MultiviewSceneSnapshot &&extracted,
                           std::span<const RenderTextureViewHandle> eyeViews, std::span<const DrawSlot> slots,
                           const std::array<const Projection::Geometry *, RenderMaterialPass::MaximumDraws> &meshes,
-                          std::span<const MultiviewRenderRectangle> rectangles) {
+                          std::span<const MultiviewRenderRectangle> rectangles, std::span<const RenderStaticMeshInstance> instances) {
             active = &topology;
             payload->value.emplace(std::move(extracted));
             scene = std::shared_ptr<const MultiviewSceneSnapshot>{payload, &*payload->value};
@@ -1343,6 +1344,7 @@ namespace Horo::Editor {
                 const auto instance = scene->Draws()[draw].instanceIndex;
                 draws[draw] = {instance, meshes[instance]->vertices, meshes[instance]->indices, topology.parameters[instance],
                                slots[instance].material};
+                presentations[instance] = instances[instance].presentation;
             }
             for (std::uint32_t view = 0; view < eyeViews.size(); ++view)
                 targets[view] = {topology.color.resource,
@@ -1742,7 +1744,8 @@ namespace Horo::Editor {
         }
         if (!storage.mirror.Bind(publication.frame, eyeViews[0]))
             return Result<void>::Failure(MakeError(RendererErrors::ViewportStaleTarget));
-        storage.PublishScene(projection, *topology, std::move(extracted).Value(), eyeViews, xrDrawSlots_[0], meshes, activeRectangles);
+        storage.PublishScene(projection, *topology, std::move(extracted).Value(), eyeViews, xrDrawSlots_[0], meshes, activeRectangles,
+                             instances);
         const auto draws = std::span{storage.draws}.first(storage.drawCount);
         if (auxiliary) {
             storage.auxiliary->Publish(std::move(*auxiliaryScene), topology->auxiliary->parameters, draws, xrMotionDrawSlots_);
@@ -1908,11 +1911,12 @@ namespace Horo::Editor {
         for (const auto &draw : storage.scene->Draws()) {
             const auto instance = draw.instanceIndex;
             const auto &localToWorld = storage.scene->Instances()[instance].localToWorld;
-            const auto packed =
-                xrEnvironmentLighting_
-                    ? PackMultiviewEnvironmentParameters(xrShader_.layout, storage.scene->Views(), localToWorld, singleLayerRouting,
-                                                         storage.environment, scratch)
-                    : PackMultiviewShaderParameters(xrShader_.layout, storage.scene->Views(), localToWorld, singleLayerRouting, scratch);
+            const auto &presentation = storage.presentations[instance];
+            const auto packed = xrEnvironmentLighting_
+                                    ? PackMultiviewEnvironmentParameters(xrShader_.layout, storage.scene->Views(), localToWorld,
+                                                                         singleLayerRouting, storage.environment, scratch, presentation)
+                                    : PackMultiviewShaderParameters(xrShader_.layout, storage.scene->Views(), localToWorld,
+                                                                    singleLayerRouting, scratch, presentation);
             if (packed.HasError())
                 return fail(packed.ErrorValue());
             if (packed.Value() != xrShader_.parameterBytes)

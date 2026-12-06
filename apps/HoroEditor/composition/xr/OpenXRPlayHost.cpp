@@ -153,6 +153,8 @@ namespace Horo::Application::Internal {
     /** @copydoc OpenXRPlayHost::RevokeSource */
     void OpenXRPlayHost::RevokeSource() noexcept {
         HORO_INVARIANT_MSG(std::this_thread::get_id() == lane_, "XR Play revocation requires its owner lane");
+        if (OwnsEditorPreview() && composition_.session.HasInputProjection())
+            input_.editorPreviewNeutralPending = true;
         input_.admitted = false;
         WithdrawEditorPreviewEvidence();
         CancelAuthoredLocomotion();
@@ -961,6 +963,11 @@ namespace Horo::Application::Internal {
         if (!input_.router)
             return Result<void>::Failure(MakeError(XRErrors::OperationUnavailable));
         const Operation operation{*this};
+        const auto commitEmptyInput = [this, &raw] {
+            input_.router->BeginFrame(raw);
+            if (!composition_.session.HasInputProjection())
+                input_.editorPreviewNeutralPending = false;
+        };
         const bool neutral = std::exchange(input_.neutralPending, false);
         if (input_.admitted && scene_ && scene_->geometry && scene_->geometry->mounted) {
             if (const auto current = scene_->geometry->ValidateSource(); current.HasError()) {
@@ -973,14 +980,14 @@ namespace Horo::Application::Internal {
             const auto refreshed = input_.router->RefreshPlayerActionCollection(*input_.port);
             if (refreshed.HasError()) {
                 RevokeSource();
-                input_.router->BeginFrame(raw);
+                commitEmptyInput();
                 return Result<void>::Failure(refreshed.ErrorValue());
             }
             if (refreshed.Value()) {
                 tracking_.Revoke();
                 if (input_.admitted)
                     composition_.session.RetireInputProjection();
-                input_.router->BeginFrame(raw);
+                commitEmptyInput();
                 if (input_.admitted && input_.coordinator) {
                     const auto rebound = composition_.session.RebuildInputProjection(*input_.port, *input_.coordinator,
                                                                                      *composition_.bindings, input_.router->Actions());
@@ -991,10 +998,10 @@ namespace Horo::Application::Internal {
                 return Result<void>::Success();
             }
         }
-        if (neutral || !input_.port || !input_.admitted || OwnsEditorPreview() || eventsPending_ ||
+        if (neutral || input_.editorPreviewNeutralPending || !input_.port || !input_.admitted || OwnsEditorPreview() || eventsPending_ ||
             input_.play != Editor::EditorPlayState::Playing || !composition_.session.HasInputProjection()) {
             tracking_.Revoke();
-            input_.router->BeginFrame(raw);
+            commitEmptyInput();
             return Result<void>::Success();
         }
         auto opened = input_.port->Begin(raw);

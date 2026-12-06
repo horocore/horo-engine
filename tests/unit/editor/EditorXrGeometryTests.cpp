@@ -3,6 +3,7 @@
 #include "editor/document/EditorAssetMeshCache.h"
 #include "editor/renderer/xr/EditorXrSceneGeometry.h"
 
+#include <algorithm>
 #include <thread>
 #include <type_traits>
 
@@ -123,6 +124,43 @@ namespace {
         CHECK(hits[0].object.value == objects.child.value);
         prepared->Revoke();
         CHECK(prepared->QueryPointing(pointed, hits).HasError());
+    }
+
+    TEST_CASE_METHOD(XrGeometryFixture, "XR Edit optionally pins creation resources without adding Scene draws", "[unit][editor][xr]") {
+        using namespace Horo;
+        using namespace Horo::Editor;
+        const auto candidate = scene->View();
+        constexpr auto edit = EditorXrGeometryCapture::AuthoredAndReviewPrimitives;
+        SECTION("desktop review reuses the exact pinned mesh generation") {
+            REQUIRE(primitives.ItemCount() == 1);
+            const auto capture = port.Capture(revision, candidate, edit);
+            REQUIRE(capture.HasValue());
+            const auto &geometry = *capture.Value();
+            REQUIRE(geometry.Resources().size() > 1);
+            CHECK(geometry.Resources().front().handle == prepared->Resources().front().handle);
+            const auto sphere = primitives.Acquire(Runtime::PrimitiveMeshDescriptor::Defaults(Runtime::PrimitiveMeshType::Sphere));
+            REQUIRE(sphere.HasValue());
+            const Render::RenderMeshSourceHandle handle{sphere.Value().Id(), 1};
+            const auto resource = std::ranges::find(geometry.Resources(), handle, &Render::RenderMeshResourceView::handle);
+            REQUIRE(resource != geometry.Resources().end());
+            CHECK(resource->vertices.data() == sphere.Value().Data().vertices.data());
+            REQUIRE(geometry.Instances().size() == 1);
+            CHECK(geometry.Instances().front().mesh == prepared->Instances().front().mesh);
+            REQUIRE(geometry.MotionObjects().size() == 1);
+            CHECK(geometry.MotionObjects().front() == prepared->MotionObjects().front());
+        }
+        SECTION("a cache miss after pinning a subset leaves only authored resources") {
+            Runtime::PrimitiveMeshCache constrained{{.maximumItems = 2}};
+            EditorXrSceneSourceOwner source{document, constrained, assets};
+            const auto capture = source.Port().Capture(revision, candidate, edit);
+            REQUIRE(capture.HasValue());
+            CHECK(constrained.ItemCount() == 2);
+            const auto &geometry = *capture.Value();
+            REQUIRE(geometry.Resources().size() == 1);
+            REQUIRE(geometry.Instances().size() == 1);
+            CHECK(geometry.Resources().front().handle == geometry.Instances().front().mesh);
+            CHECK(geometry.Resources().front().IsValid());
+        }
     }
 
     TEST_CASE("XR pointing orders triangle hits and rejects bounds-only intersections", "[unit][editor][xr][pointing]") {

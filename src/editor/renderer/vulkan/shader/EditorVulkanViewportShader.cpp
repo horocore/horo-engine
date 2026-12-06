@@ -514,16 +514,24 @@ namespace Horo::Editor {
         using namespace Render;
         return {.schemaVersion = 1,
                 .sourceIdentity = "assets/shaders/runtime/multiview_mesh.hlsl",
-                .sourceRevision = 1,
+                .sourceRevision = 2,
                 .entryPoints = {{ShaderStage::Vertex, "VSMain"}, {ShaderStage::Fragment, "PSMain"}},
                 .bindings = {{{1}, ShaderResourceKind::UniformBuffer, ShaderResourceAccess::ReadOnly, 1, ShaderStageVisibility::Vertex}},
-                .parameters = {{{1}, {1}, Float32, 4, 4, 32}, {{2}, {1}, Float32, 4, 4, 1}, {{3}, {1}, Uint32, 1, 1, 32}},
+                .parameters = {{{1}, {1}, Float32, 4, 4, 32},
+                               {{2}, {1}, Float32, 4, 4, 1},
+                               {{3}, {1}, Uint32, 1, 1, 32},
+                               {MultiviewShaderParameterIds::InstanceTint, {1}, Float32, 1, 4, 1}},
                 .targets = {EditorVulkanViewportShaderTarget()}};
     }
 
     /** @copydoc EditorVulkanMultiviewReflectionNames */
     std::vector<Render::ShaderReflectionBindingName> EditorVulkanMultiviewReflectionNames() {
-        return {{{1}, "type.MultiviewParameters", {{{1}, "WorldToClip"}, {{2}, "LocalToWorld"}, {{3}, "ViewLayers"}}}};
+        return {{{1},
+                 "type.MultiviewParameters",
+                 {{{1}, "WorldToClip"},
+                  {{2}, "LocalToWorld"},
+                  {{3}, "ViewLayers"},
+                  {Render::MultiviewShaderParameterIds::InstanceTint, "InstanceTint"}}}};
     }
 
     /** @copydoc LoadEditorVulkanMultiviewCook */
@@ -568,7 +576,8 @@ namespace Horo::Editor {
                                    ShaderParameter{EnvironmentAmbient, Buffer, Float32, 1, 4, 1},
                                    ShaderParameter{EnvironmentDirectional, Buffer, Float32, 1, 4, 1},
                                    ShaderParameter{EnvironmentDirection, Buffer, Float32, 1, 4, 1}};
-        manifest.parameters.insert(manifest.parameters.end(), additions.begin(), additions.end());
+        const auto tint = std::ranges::lower_bound(manifest.parameters, InstanceTint, {}, &ShaderParameter::id);
+        manifest.parameters.insert(tint, additions.begin(), additions.end());
         return manifest;
     }
 
@@ -583,7 +592,8 @@ namespace Horo::Editor {
                   {NormalToWorld, "NormalToWorld"},
                   {EnvironmentAmbient, "EnvironmentAmbient"},
                   {EnvironmentDirectional, "EnvironmentDirectional"},
-                  {EnvironmentDirection, "EnvironmentDirection"}}}};
+                  {EnvironmentDirection, "EnvironmentDirection"},
+                  {InstanceTint, "InstanceTint"}}}};
     }
 
     /** @copydoc LoadEditorVulkanMultiviewEnvironmentCook */

@@ -8,6 +8,7 @@
 #include "EditorXrSceneGeometry.h"
 #include "Horo/Foundation/CancellationToken.h"
 #include "Horo/Physics/CharacterCapability.h"
+#include "Horo/Runtime/Render/RenderScene.h"
 #include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "Horo/XR/XRInteraction.h"
 #include "Horo/XR/XRLightProjection.h"
@@ -21,6 +22,7 @@
 #include "XRTrackingPublication.h"
 
 #include <chrono>
+#include <vector>
 
 namespace Horo::Character {
     class CharacterWorld;
@@ -284,11 +286,13 @@ namespace Horo::Application::Internal {
         [[nodiscard]] Result<bool> Close();
         /** @brief Reconciles the workspace's explicit XR preview against its current committed Scene.
          * @param scene Exact owner-lane authoring Scene, or null to withdraw the preview.
+         * @param ghosts Optional bounded review draws borrowing already prepared geometry for this Scene.
          * @return Success during an idempotent reconciliation or pending retirement, or the first preparation error for this revision.
          */
-        [[nodiscard]] Result<void> ReconcileEditorPreview(const Runtime::RuntimeSceneView *scene) override;
+        [[nodiscard]] Result<void> ReconcileEditorPreview(const Runtime::RuntimeSceneView *scene,
+                                                          const Editor::EditorXrSceneReviewGhosts *ghosts = nullptr) override;
         /** @brief Withdraws the editor preview and performs one finite retirement poll.
-         * @return True when no editor preview debt remains, false while retirement is pending, or the original retirement error.
+         * @return True after native retirement and its neutral Input cutoff, false while either is pending, or the original error.
          */
         [[nodiscard]] Result<bool> RetireEditorPreview() override;
         /** @brief Observes the current preview scope without admitting gameplay or exposing a native handle.
@@ -765,6 +769,13 @@ namespace Horo::Application::Internal {
                 CancellationSource cancellation;
             };
 
+            /** @brief Complete projection draw list for one exact review over the unchanged Edit geometry. */
+            struct EditorReviewGhostDraws final {
+                std::uint64_t review{};
+                CancellationToken lifetime;
+                std::vector<Render::RenderStaticMeshInstance> draws;
+            };
+
             ScenePurpose purpose{ScenePurpose::Play};
             Runtime::SceneRuntimeId scene;
             std::optional<AuthoredCharacterPlacement> locomotion;
@@ -782,10 +793,17 @@ namespace Horo::Application::Internal {
             std::optional<NativeLightingState> nativeLighting;
             CancellationSource preparationCancellation; /**< Exact unpublished attempt; revocation cannot affect a replacement. */
             std::optional<EditorPreviewPublication> editorPreview;
+            std::optional<EditorReviewGhostDraws> editorReviewGhosts;
             bool activated{};
             bool published{};
             bool retiring{};
             bool nativeRetired{}; /**< Exact candidate's successful physical destruction, retained across bookkeeping retry. */
+            /** @brief Returns the cold native graph draw capacity, including the bounded Edit review tail. */
+            [[nodiscard]] std::size_t RenderDrawCapacity() const noexcept;
+            /** @brief Copies a current complete review, or uses text fallback for unavailable resources or capacity.
+             * @param ghosts Borrowed workspace publication for this owner call, or null to withdraw it.
+             */
+            void ReconcileEditorReviewGhosts(const Editor::EditorXrSceneReviewGhosts *ghosts);
             /** @brief Prepares native/Input/render children for this exact state under the canonical Scene rollback scope.
              * @param host Same retained application owner. @param tracking Actual calibrated tracking-root request.
              * @return Original native/resource/activation error; no Scene publication occurs here.
@@ -957,6 +975,7 @@ namespace Horo::Application::Internal {
             Editor::EditorPlayState play{Editor::EditorPlayState::Idle};
             bool admitted{};
             bool neutralPending{}; /**< A suspension requires an empty committed cutoff before resampling. */
+            bool editorPreviewNeutralPending{}; /**< A retired Edit source awaits its neutral Input cutoff. */
         };
 
         struct Parents final {

@@ -48,12 +48,15 @@ namespace Horo::Tests::ShaderCook {
     inline std::array<SpirvReflectionStage, 2> MultiviewEvidence() {
         return {{{ShaderStage::Vertex, "VSMain", R"({"entryPoints":[{"name":"VSMain","mode":"vert"}],
           "inputs":[{"name":"position","type":"vec3","location":0}],
+          "outputs":[{"name":"tintColor","type":"vec3","location":0}],
           "types":{"_1":{"members":[
             {"name":"WorldToClip","type":"mat4","offset":0,"matrix_stride":16,"array":[32],"array_size_is_literal":[true],"array_stride":64},
             {"name":"LocalToWorld","type":"mat4","offset":2048,"matrix_stride":16},
-            {"name":"ViewLayers","type":"uint","offset":2112,"array":[32],"array_size_is_literal":[true],"array_stride":16}]}},
-          "ubos":[{"type":"_1","name":"type.MultiviewParameters","block_size":2624,"set":0,"binding":0}]})"},
+            {"name":"ViewLayers","type":"uint","offset":2112,"array":[32],"array_size_is_literal":[true],"array_stride":16},
+            {"name":"InstanceTint","type":"vec4","offset":2624}]}},
+          "ubos":[{"type":"_1","name":"type.MultiviewParameters","block_size":2640,"set":0,"binding":0}]})"},
                  {ShaderStage::Fragment, "PSMain", R"({"entryPoints":[{"name":"PSMain","mode":"frag"}],
+          "inputs":[{"name":"tintColor","type":"vec3","location":0}],
           "outputs":[{"name":"color","type":"vec4","location":0}]})"}}};
     }
 

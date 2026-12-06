@@ -900,6 +900,17 @@ namespace Horo::Application::Internal {
         return sample->lighting;
     }
 
+    /** @copydoc OpenXRPlayHost::FrameState::EditorReviewCurrent */
+    bool OpenXRPlayHost::FrameState::EditorReviewCurrent() const noexcept {
+        if (!editorReview)
+            return true;
+        if (!host.OwnsEditorPreview() || editorReview->lifetime.IsCancellationRequested() ||
+            editorReview->trackedScope.IsCancellationRequested())
+            return false;
+        const auto &active = host.scene_->editorReviewGhosts;
+        return active && active->review == editorReview->review && active->lifetime == editorReview->lifetime;
+    }
+
     /** @copydoc OpenXRPlayHost::BindRenderFrame */
     Result<void> OpenXRPlayHost::BindRenderFrame(const std::uint64_t frameNumber, const WorldCanvasFrame *canvas,
                                                  const float comfortOpacity) {
@@ -970,7 +981,16 @@ namespace Horo::Application::Internal {
         const float vignette = alpha == Editor::EditorXrProjectionAlpha::Opaque ? comfortOpacity : 0.0F;
         // A canvas or display-locked comfort effect has no signed per-pixel motion writer.
         const bool virtualPlacement = scene_->locomotion && scene_->locomotion->worldPlacement.has_value();
-        const bool ordinaryOnly = placement.has_value() || vignette > 0.0F || virtualPlacement;
+        auto instances = scene_->geometry->Instances();
+        const auto &batch = scene_->editorReviewGhosts;
+        const auto &tracked = scene_->editorPreview;
+        render_->editorReview.reset();
+        if (OwnsEditorPreview() && batch && !batch->draws.empty() && tracked && !tracked->cancellation.Token().IsCancellationRequested() &&
+            !batch->lifetime.IsCancellationRequested()) {
+            instances = batch->draws;
+            render_->editorReview.emplace(batch->review, batch->lifetime, tracked->cancellation.Token());
+        }
+        const bool ordinaryOnly = placement.has_value() || vignette > 0.0F || virtualPlacement || render_->editorReview.has_value();
         const bool prepareMotion = !ordinaryOnly && WantsMotionHistory(scene_->projection->plan);
         if (!ordinaryOnly && render_->writer && render_->writer->coordinated)
             static_cast<void>(frames_.RecordReprojectionReference(frame.frame, reference.Value()));
@@ -983,9 +1003,8 @@ namespace Horo::Application::Internal {
         });
         const auto bind = [&](const Viewport::AuxiliaryImages *auxiliary) {
             return Viewport::Bind(composition_.viewport, render_->acquisition->texture, activeViews, publication,
-                                  converted.Value().Scene().Views(), scene_->geometry->Instances(), prepareMotion ? &motion : nullptr,
-                                  alpha, auxiliary, environmentInput, std::span{rectangles}.first(viewCount),
-                                  placement ? &*placement : nullptr, vignette);
+                                  converted.Value().Scene().Views(), instances, prepareMotion ? &motion : nullptr, alpha, auxiliary,
+                                  environmentInput, std::span{rectangles}.first(viewCount), placement ? &*placement : nullptr, vignette);
         };
         if (auto baseline = bind(nullptr); baseline.HasError())
             return baseline;
@@ -1012,7 +1031,7 @@ namespace Horo::Application::Internal {
         if (!UsesXrScene() || !render_ || !render_->plan || !render_->acquisition || render_->encoded)
             return Result<void>::Failure(MakeError(XRErrors::OperationUnavailable));
         const Operation operation{*this};
-        if (!render_->GazeProfileCurrent())
+        if (!render_->GazeProfileCurrent() || !render_->EditorReviewCurrent())
             return AbortRenderFrame();
         if (!FrameLightingAuthorized())
             return AbortForLostFrameLighting();
@@ -1073,7 +1092,7 @@ namespace Horo::Application::Internal {
             const auto aborted = AbortRenderFrame();
             return aborted.HasError() ? Allowed::Failure(aborted.ErrorValue()) : Allowed::Success(false);
         }
-        if (!render_->GazeProfileCurrent()) {
+        if (!render_->GazeProfileCurrent() || !render_->EditorReviewCurrent()) {
             const auto aborted = AbortRenderFrame();
             return aborted.HasError() ? Allowed::Failure(aborted.ErrorValue()) : Allowed::Success(false);
         }
@@ -1087,7 +1106,7 @@ namespace Horo::Application::Internal {
     Editor::EditorViewportTextureView OpenXRPlayHost::MirrorView(const std::uint64_t frameNumber) const noexcept {
         if (std::this_thread::get_id() != lane_ || busy_ || !UsesXrScene() || !render_ || !render_->encoded || render_->guiFinished ||
             !render_->plan || !render_->acquisition || render_->hostFrameNumber != frameNumber ||
-            sessions_->Snapshot().state == XRSessionState::Lost)
+            sessions_->Snapshot().state == XRSessionState::Lost || !render_->EditorReviewCurrent())
             return {};
         if (render_->gazeProfile) {
             const auto *cutoff = render_->GazeCutoff();
@@ -1107,7 +1126,7 @@ namespace Horo::Application::Internal {
         if (!render_ || render_->guiFinished || frames_.Snapshot().phase == XRFramePhase::Idle || (accepted && !render_->encoded))
             return Result<void>::Failure(MakeError(XRErrors::OperationIncompatible));
         const Operation operation{*this};
-        if (accepted && !render_->GazeProfileCurrent())
+        if (accepted && (!render_->GazeProfileCurrent() || !render_->EditorReviewCurrent()))
             return AbortRenderFrame();
         if (accepted && !FrameLightingAuthorized())
             return AbortForLostFrameLighting();
@@ -1146,7 +1165,7 @@ namespace Horo::Application::Internal {
             auto aborted = AbortRenderFrame();
             if (aborted.HasError())
                 return aborted;
-        } else if (render_->rendered && !render_->GazeProfileCurrent()) {
+        } else if (render_->rendered && (!render_->GazeProfileCurrent() || !render_->EditorReviewCurrent())) {
             if (auto aborted = AbortRenderFrame(); aborted.HasError())
                 return aborted;
         } else if (render_->rendered && !FrameLightingAuthorized()) {
@@ -1180,7 +1199,7 @@ namespace Horo::Application::Internal {
         // A native release may invoke a callback which withdraws the published source or gaze grant.
         if (render_->rendered && OwnsEditorPreview() && !EditorPreviewGeometryCurrent())
             scene_->Retire(*this);
-        if (render_->rendered && ((scene_ && scene_->retiring) || !render_->GazeProfileCurrent())) {
+        if (render_->rendered && ((scene_ && scene_->retiring) || !render_->GazeProfileCurrent() || !render_->EditorReviewCurrent())) {
             if (auto aborted = AbortRenderFrame(); aborted.HasError())
                 return aborted;
         }
@@ -1207,6 +1226,7 @@ namespace Horo::Application::Internal {
         render_->acquisition.reset();
         render_->plan.reset();
         render_->passthrough.reset();
+        render_->editorReview.reset();
         render_->nativeLightingScope.reset();
         render_->views.reset();
         return render_->gazeProfile && !render_->GazeProfileCurrent() ? render_->RestoreFixedGazeProfile() : Result<void>::Success();

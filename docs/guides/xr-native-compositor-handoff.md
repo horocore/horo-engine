@@ -274,6 +274,11 @@ tracked eye and World sample in the focused preview. Tracking loss or loss
 of focus withdraws planning and pending review authority. A fresh tracked
 sample opens a new planning scope. The Agent panel's provider review and
 the viewport's Apply approval are separate actions.
+Reviews can show tinted transforms and creations that use built-in mesh
+primitives in the headset. The headset displays the complete eligible batch
+while review and tracking are current. The viewport text remains available
+for unsupported edits and batches that exceed the prepared resource or draw
+budget.
 
 An action-map reload commits one neutral Input cutoff before the existing
 signed plan can regain scalar routing. The same player, XR session and native

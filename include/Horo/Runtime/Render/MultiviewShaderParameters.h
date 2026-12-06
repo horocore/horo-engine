@@ -24,6 +24,7 @@ namespace Horo::Render {
         inline constexpr ShaderParameterId EnvironmentAmbient{7};
         inline constexpr ShaderParameterId EnvironmentDirectional{8};
         inline constexpr ShaderParameterId EnvironmentDirection{9};
+        inline constexpr ShaderParameterId InstanceTint{10};
     }  // namespace MultiviewShaderParameterIds
 
     /** @brief Optional renderer-owned lighting for one multiview presentation, in scene-linear ACEScg and World axes. */
@@ -48,6 +49,18 @@ namespace Horo::Render {
                                                                     const Math::Mat4 &localToWorld, std::span<const std::uint32_t> layers,
                                                                     std::span<std::byte> destination);
 
+    /** @brief Writes projection uniforms with a reflected instance tint when supported by the program.
+     * @param layout Exact final-artifact layout. @param views Ordered active views.
+     * @param localToWorld Canonical instance transform. @param layers Ordered view routing.
+     * @param destination Bounded frame scratch. @param presentation Validated tint and strength.
+     * @return Written bytes or typed failure if the layout cannot represent a requested tint.
+     */
+    [[nodiscard]] Result<std::size_t> PackMultiviewShaderParameters(const MaterialBindingLayout &layout,
+                                                                    std::span<const MultiviewSceneView> views,
+                                                                    const Math::Mat4 &localToWorld, std::span<const std::uint32_t> layers,
+                                                                    std::span<std::byte> destination,
+                                                                    const RenderInstancePresentation &presentation);
+
     /** @brief Validates the exact bounded final-artifact matrix/array layout.
      * @param layout Canonical reflected immutable material layout.
      * @param viewCount Complete active runtime view count.
@@ -70,6 +83,18 @@ namespace Horo::Render {
     [[nodiscard]] Result<std::size_t> PackMultiviewEnvironmentParameters(
         const MaterialBindingLayout &layout, std::span<const MultiviewSceneView> views, const Math::Mat4 &localToWorld,
         std::span<const std::uint32_t> layers, const MultiviewEnvironmentLighting &lighting, std::span<std::byte> destination);
+
+    /** @brief Writes environment-lit projection uniforms with a reflected instance tint when supported by the program.
+     * @param layout Exact final-artifact layout. @param views Ordered active views.
+     * @param localToWorld Canonical instance transform. @param layers Ordered view routing.
+     * @param lighting Current renderer inputs. @param destination Bounded frame scratch.
+     * @param presentation Validated tint and strength.
+     * @return Written bytes or typed failure if the layout cannot represent a requested tint.
+     */
+    [[nodiscard]] Result<std::size_t> PackMultiviewEnvironmentParameters(
+        const MaterialBindingLayout &layout, std::span<const MultiviewSceneView> views, const Math::Mat4 &localToWorld,
+        std::span<const std::uint32_t> layers, const MultiviewEnvironmentLighting &lighting, std::span<std::byte> destination,
+        const RenderInstancePresentation &presentation);
 
     /** @brief Checks the distinct multipass motion or stereo coverage program's uniform block.
      * @param layout Exact program layout. @param viewCount Active ordered view count.

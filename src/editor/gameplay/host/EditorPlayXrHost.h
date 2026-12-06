@@ -3,6 +3,7 @@
  * @brief Non-installed explicit application XR bridge for the existing workspace input and Play owners.
  */
 #include "EditorPlayState.h"
+#include "Horo/Foundation/CancellationToken.h"
 #include "Horo/Foundation/Time.h"
 #include "Horo/Math/SceneMath.h"
 #include "Horo/Runtime/InputCollection.h"
@@ -23,6 +24,7 @@ namespace Horo::Runtime {
 
 namespace Horo::Render {
     struct RenderOriginLocalScene;
+    struct RenderStaticMeshInstance;
 }  // namespace Horo::Render
 
 namespace Horo::XR {
@@ -40,6 +42,17 @@ namespace Horo::XR {
 
 namespace Horo::Editor {
     class EditorXrSceneSourcePort;
+
+    /** @brief Non-pickable transforms of existing draws for one pending authored Scene review. */
+    struct EditorXrSceneReviewGhosts final {
+        static constexpr std::size_t MaximumDraws = 16; /**< Complete headset draw tail budget, including transformed descendants. */
+
+        Runtime::SceneRuntimeId scene;
+        Runtime::SceneDefinitionRevision definitionRevision;
+        std::uint64_t review{};
+        CancellationToken lifetime;
+        std::span<const Render::RenderStaticMeshInstance> draws;
+    };
 
     /** @brief Selected geometry and explicit authored Local reference placement in its exact mounted World origin.
      * @details The shared owner pins geometry and the canonical origin lease. Native reference observation remains separately owned.
@@ -449,14 +462,16 @@ namespace Horo::Editor {
 
         /** @brief Reconciles the exact committed authoring preview, or withdraws it when the Scene is absent.
          * @param scene Borrowed current authored occurrence, or null to withdraw it.
+         * @param ghosts Optional bounded review draws borrowed for this call. Copy only if the existing mesh leases can render the batch.
          * @return Preparation outcome. Implementations without a native preview leave the host idle.
          */
-        [[nodiscard]] virtual Result<void> ReconcileEditorPreview(const Runtime::RuntimeSceneView *) {
+        [[nodiscard]] virtual Result<void> ReconcileEditorPreview(const Runtime::RuntimeSceneView *,
+                                                                  const EditorXrSceneReviewGhosts * = nullptr) {
             return Result<void>::Success();
         }
 
         /** @brief Withdraws authoring presentation before the workspace can start Play.
-         * @return True when the preview holds no native or renderer debt, false while retirement progresses.
+         * @return True after native, renderer, and Input retirement, false while retirement progresses.
          */
         [[nodiscard]] virtual Result<bool> RetireEditorPreview() {
             return Result<bool>::Success(true);

@@ -1,5 +1,6 @@
 #include "editor/renderer/xr/EditorXrSceneGeometry.h"
 
+#include "Horo/Runtime/Scene/PrimitiveCatalog.h"
 #include "Horo/Runtime/Scene/RuntimeSceneView.h"
 #include "editor/core/document/SceneDocument.h"
 #include "editor/document/EditorAssetMeshCache.h"
@@ -12,6 +13,7 @@
 #include <limits>
 #include <thread>
 #include <utility>
+#include <vector>
 
 namespace Horo::Editor {
     namespace XrSceneDetail {
@@ -39,6 +41,42 @@ namespace Horo::Editor {
                 return Result<std::shared_ptr<XrSceneDetail::SourceState>>::Failure(
                     GeometryError("XR geometry workspace owner is retired or on another lane."));
             return Result<std::shared_ptr<XrSceneDetail::SourceState>>::Success(std::move(state));
+        }
+
+        /** @brief Appends the complete optional creation resource set, leaving the authored resource and instance prefixes intact. */
+        void PinReviewPrimitives(Runtime::PrimitiveMeshCache &primitives, EditorViewportSceneSnapshot &snapshot) {
+            constexpr auto maximum = PreparedEditorXrGeometry::MaximumInstances;
+            if (snapshot.instances.size() >= maximum || snapshot.meshResources.size() >= maximum)
+                return;
+            const auto available = maximum - snapshot.meshResources.size();
+            const auto catalog = Runtime::PrimitiveCatalog::All();
+            std::vector<Runtime::PrimitiveMeshLease> additions;
+            additions.reserve(std::min(available, catalog.size()));
+            for (const auto &primitive : catalog) {
+                if (!primitive.meshType || !primitive.isRenderable ||
+                    primitive.creationGroup == Runtime::PrimitiveCreationGroup::NotCreatable)
+                    continue;
+                auto acquired = primitives.Acquire(Runtime::PrimitiveMeshDescriptor::Defaults(*primitive.meshType));
+                if (acquired.HasError())
+                    return;
+                auto &lease = acquired.Value();
+                const Render::RenderMeshSourceHandle handle{lease.Id(), 1};
+                if (std::ranges::find(snapshot.meshResources, handle, &EditorViewportMeshResourceView::handle) !=
+                        snapshot.meshResources.end() ||
+                    std::ranges::find(additions, lease.Id(), &Runtime::PrimitiveMeshLease::Id) != additions.end())
+                    continue;
+                if (additions.size() == available)
+                    return;
+                additions.push_back(std::move(lease));
+            }
+            snapshot.meshResources.reserve(snapshot.meshResources.size() + additions.size());
+            snapshot.meshLeases.reserve(snapshot.meshLeases.size() + additions.size());
+            for (auto &lease : additions) {
+                const auto &mesh = lease.Data();
+                snapshot.meshResources.emplace_back(Render::RenderMeshSourceHandle{lease.Id(), 1}, mesh.vertices, mesh.indices,
+                                                    mesh.localBounds);
+                snapshot.meshLeases.push_back(std::move(lease));
+            }
         }
 
         /** @brief Finite two-sided triangle test, with edge hits inclusive for adjacent faces. */
@@ -316,7 +354,8 @@ namespace Horo::Editor {
 
     /** @copydoc EditorXrSceneSourcePort::Capture */
     Result<std::unique_ptr<PreparedEditorXrGeometry>> EditorXrSceneSourcePort::Capture(const Runtime::SceneDefinitionRevision revision,
-                                                                                       const Runtime::RuntimeSceneView &candidate) const {
+                                                                                       const Runtime::RuntimeSceneView &candidate,
+                                                                                       const EditorXrGeometryCapture capture) const {
         using Output = Result<std::unique_ptr<PreparedEditorXrGeometry>>;
         auto source = BorrowSource(state_);
         if (source.HasError())
@@ -337,6 +376,8 @@ namespace Horo::Editor {
         impl->state = document.state;
         impl->assetGeneration = owner.assets->Generation();
         impl->snapshot = std::move(extracted).Value();
+        if (capture == EditorXrGeometryCapture::AuthoredAndReviewPrimitives)
+            PinReviewPrimitives(*owner.primitives, impl->snapshot);
         if (auto hierarchy = impl->CaptureHierarchy(candidate); hierarchy.HasError())
             return Output::Failure(hierarchy.ErrorValue());
         if (auto mapped = impl->MapInstances(candidate); mapped.HasError())

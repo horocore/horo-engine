@@ -1,25 +1,27 @@
 #include "../commands/EditorInspectionCommandEndpoint.h"
-#include "editor/screens/workspace/viewport/EditorWorkspaceViewportPublication.h"
+#include "EditorPlayXrHost.h"
 #include "Horo/Foundation/Logging/Logger.h"
-#include "Horo/Runtime/Scene/LightComponent.h"
-#include "Horo/Runtime/Scene/RuntimeSceneView.h"
 #include "Horo/Foundation/Utf8.h"
+#include "Horo/Runtime/Scene/LightComponent.h"
 #include "Horo/Runtime/Scene/PrimitiveCatalog.h"
+#include "Horo/Runtime/Scene/RuntimeSceneView.h"
 #include "editor/core/document/SceneDocumentValidation.h"
 #include "editor/core/document/ScenePersistenceValues.h"
 #include "editor/core/project_model/EditorModelErrors.h"
 #include "editor/core/project_model/SceneObjectPresentation.h"
 #include "editor/document/EditorViewportSceneExtractor.h"
-#include "editor/screens/workspace/EditorWorkspaceController.h"
-#include "editor/project_model/EditorViewportModel.h"
-#include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
 #include "editor/gameplay/EditorPlaySessionController.h"
+#include "editor/project_model/EditorViewportModel.h"
+#include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/panels/viewport/ViewportSceneReview.h"
+#include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
+#include "editor/screens/workspace/viewport/EditorWorkspaceViewportPublication.h"
 
 #include <algorithm>
 #include <array>
 #include <limits>
+#include <new>
 #include <numeric>
 #include <optional>
 #include <span>
@@ -332,16 +334,24 @@ namespace Horo::Editor {
         auto projection = ProjectAgentSceneReview(preview.Value(), SceneState().document.Objects());
         auto &view = projection.view;
         view.workspaceIdentity = m_workspaceSession.ToString();
+        std::optional<Runtime::RuntimeSceneView> ghostScene;
+        std::span<const EditorViewportInstance> xrDraws;
         if (!projection.transforms.empty() || !projection.creations.empty()) {
             const auto scene = ReadAuthoredRuntimeScene();
             if (!scene)
                 return Output::Failure(RejectReview(SceneTransactionFailure::Stale));
+            const auto firstGhost = m_viewportPublication->scene.instances.size();
             const auto ghosts = StageEditorViewportSceneReviewGhosts(*scene, projection.transforms, projection.creations,
                                                                      m_viewportPublication->primitiveMeshes,
                                                                      m_viewportPublication->scene);
             if (ghosts.HasError())
                 return Output::Failure(ghosts.ErrorValue());
             view.hasSpatialPreview = ghosts.Value();
+            if (m_selectedXrPlayHost && view.hasSpatialPreview && projection.creations.size() == view.creations.size() &&
+                view.removals.empty() && view.lights.empty() && view.renames.empty()) {
+                ghostScene = scene;
+                xrDraws = std::span{m_viewportPublication->scene.instances}.subspan(firstGhost);
+            }
         }
         auto kind = view.renames.empty() ? DocumentChangeKind::TransformChanged : DocumentChangeKind::Renamed;
         if (!view.lights.empty())
@@ -352,6 +362,14 @@ namespace Horo::Editor {
             kind = DocumentChangeKind::Deleted;
         const auto review = ++m_agentSceneReviewSerial;
         view.id = review;
+        if (ghostScene && !xrDraws.empty() && xrDraws.size() <= EditorXrSceneReviewGhosts::MaximumDraws) {
+            try {
+                m_viewportPublication->xrReviewGhosts.emplace(ghostScene->RuntimeId(), ghostScene->DefinitionRevision(), review,
+                                                              context.cancellation, xrDraws);
+            } catch (const std::bad_alloc &) {
+                // The normal viewport still owns the review and its text.
+            }
+        }
         SceneState().agentReview.emplace(review, std::move(lifetime), context, std::move(owner).Value(), std::move(preview).Value(),
                                    std::move(authorized), kind);
         auto &published = m_viewModel->EditSceneReview();
@@ -542,6 +560,7 @@ namespace Horo::Editor {
     void EditorWorkspaceController::CancelObjectTransformPreview() {
         auto &viewportScene = m_viewportPublication->scene;
         const bool retiringReview = SceneState().agentReview.has_value();
+        m_viewportPublication->xrReviewGhosts.reset();
         SceneState().agentReview.reset();
         m_viewModel->EditSceneReview().reset();
         const bool removedGhosts = retiringReview && ClearEditorViewportSceneReviewGhosts(viewportScene);

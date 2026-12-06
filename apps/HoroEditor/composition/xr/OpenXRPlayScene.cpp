@@ -1,6 +1,7 @@
 #include "EditorVulkanXrViewportAccess.h"
 #include "EditorXrTrackingRoot.h"
 #include "Horo/Foundation/Assertions.h"
+#include "Horo/Runtime/Render/RenderMaterialRasterTypes.h"
 #include "Horo/Runtime/Render/RenderOriginScene.h"
 #include "Horo/XR/XRSessionErrors.h"
 #include "OpenXRPlayFrameState.h"
@@ -8,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <new>
 
 namespace Horo::Application::Internal {
     using namespace XR;
@@ -277,7 +279,8 @@ namespace Horo::Application::Internal {
     }
 
     /** @copydoc OpenXRPlayHost::ReconcileEditorPreview */
-    Result<void> OpenXRPlayHost::ReconcileEditorPreview(const Runtime::RuntimeSceneView *preview) {
+    Result<void> OpenXRPlayHost::ReconcileEditorPreview(const Runtime::RuntimeSceneView *preview,
+                                                        const Editor::EditorXrSceneReviewGhosts *ghosts) {
         if (auto lane = Lane(); lane.HasError())
             return lane;
         if (!preview) {
@@ -293,15 +296,18 @@ namespace Horo::Application::Internal {
         if (scene_) {
             const auto &source = scene_->geometry->sourceScene;
             if (!scene_->retiring && source.SameIncarnation(*preview) && source.StructuralRevision() == revision.structural &&
-                EditorPreviewGeometryCurrent())
+                EditorPreviewGeometryCurrent()) {
+                scene_->ReconcileEditorReviewGhosts(ghosts);
                 return Result<void>::Success();
+            }
             scene_->Retire(*this);
             const auto retired = SceneState::ProgressRetirement(*this);
             if (retired.HasError())
                 return Result<void>::Failure(retired.ErrorValue());
             return Result<void>::Success();
         }
-        if (failedEditorPreview_ == revision || !input_.port || !input_.geometry || setupCleanupPending_ || queuedSetupTest_.value)
+        if (failedEditorPreview_ == revision || !input_.port || !input_.geometry || input_.editorPreviewNeutralPending ||
+            setupCleanupPending_ || queuedSetupTest_.value)
             return Result<void>::Success();
         if (instanceLost_) {
             failedEditorPreview_ = revision;
@@ -314,6 +320,7 @@ namespace Horo::Application::Internal {
         if (prepared.HasError())
             return Result<void>::Failure(prepared.ErrorValue());
         prepared.Value()->Publish(*this);
+        scene_->ReconcileEditorReviewGhosts(ghosts);
         failedEditorPreview_.reset();
         return Result<void>::Success();
     }
@@ -324,10 +331,13 @@ namespace Horo::Application::Internal {
             return Result<bool>::Failure(lane.ErrorValue());
         failedEditorPreview_.reset();
         if (!OwnsEditorPreview())
-            return Result<bool>::Success(true);
+            return Result<bool>::Success(!input_.editorPreviewNeutralPending);
         const Operation operation{*this};
         scene_->Retire(*this);
-        return SceneState::ProgressRetirement(*this);
+        const auto retired = SceneState::ProgressRetirement(*this);
+        if (retired.HasError())
+            return retired;
+        return Result<bool>::Success(retired.Value() && !input_.editorPreviewNeutralPending);
     }
 
     /** @copydoc OpenXRPlayHost::ReadEditorPreview */
@@ -405,6 +415,43 @@ namespace Horo::Application::Internal {
         return Result<void>::Failure(MakeError(XRErrors::OperationInvalid));
     }
 
+    /** @copydoc OpenXRPlayHost::SceneState::RenderDrawCapacity */
+    std::size_t OpenXRPlayHost::SceneState::RenderDrawCapacity() const noexcept {
+        const auto base = geometry->Instances().size();
+        return purpose == ScenePurpose::EditorPreview
+                   ? std::min(Render::MaximumMaterialRasterDraws, base + Editor::EditorXrSceneReviewGhosts::MaximumDraws)
+                   : base;
+    }
+
+    /** @copydoc OpenXRPlayHost::SceneState::ReconcileEditorReviewGhosts */
+    void OpenXRPlayHost::SceneState::ReconcileEditorReviewGhosts(const Editor::EditorXrSceneReviewGhosts *ghosts) {
+        if (!ghosts || !ghosts->review || ghosts->lifetime == CancellationToken{} || ghosts->lifetime.IsCancellationRequested() ||
+            ghosts->scene != scene || ghosts->definitionRevision != geometry->sourceScene.DefinitionRevision()) {
+            editorReviewGhosts.reset();
+            return;
+        }
+        if (editorReviewGhosts && editorReviewGhosts->review == ghosts->review && editorReviewGhosts->lifetime == ghosts->lifetime)
+            return;
+        auto &batch = editorReviewGhosts.emplace(ghosts->review, ghosts->lifetime, std::vector<Render::RenderStaticMeshInstance>{});
+        const auto base = geometry->Instances();
+        const auto capacity = RenderDrawCapacity();
+        if (ghosts->draws.empty() || base.size() > capacity || ghosts->draws.size() > capacity - base.size())
+            return;
+        const auto resources = geometry->Resources();
+        if (!std::ranges::all_of(ghosts->draws, [resources](const auto &draw) {
+            return draw.IsValid() && draw.presentation.tintStrength > 0.0F && draw.material == Render::CoreDefaultMaterial &&
+                   std::ranges::find(resources, draw.mesh, &Render::RenderMeshResourceView::handle) != resources.end();
+        }))
+            return;
+        try {
+            batch.draws.reserve(base.size() + ghosts->draws.size());
+            batch.draws.insert(batch.draws.end(), base.begin(), base.end());
+            batch.draws.insert(batch.draws.end(), ghosts->draws.begin(), ghosts->draws.end());
+        } catch (const std::bad_alloc &) {
+            batch.draws.clear();
+        }
+    }
+
     /** @copydoc OpenXRPlayHost::SceneState::PrewarmRenderer */
     Result<void> OpenXRPlayHost::SceneState::PrewarmRenderer(OpenXRPlayHost &host, OpenXRProjectionDraft &draft) {
         using Viewport = Editor::EditorVulkanXrViewportAccess;
@@ -419,7 +466,7 @@ namespace Horo::Application::Internal {
             return Result<void>::Failure(device.ErrorValue());
         const auto acquired = ProjectionAcquired(device.Value().graphicsIdentity);
         auto ready = Viewport::PreparePairedTargets(viewport, geometry->Resources(), draft.color, acquired, NativeRelease(acquired),
-                                                    PairedTargets(*writer, acquired), geometry->Instances().size());
+                                                    PairedTargets(*writer, acquired), RenderDrawCapacity());
         if (ready.HasValue()) {
             prewarmedRenderer.emplace(std::move(ready).Value());
             return Result<void>::Success();
@@ -442,7 +489,7 @@ namespace Horo::Application::Internal {
         const auto acquired = ProjectionAcquired(device.Value().graphicsIdentity);
         const auto prepare = [&](const Viewport::AuxiliaryPlan *auxiliary) {
             return Viewport::Prepare(viewport, geometry->Resources(), projection->color, acquired, NativeRelease(acquired),
-                                     host.WantsMotionHistory(plan), auxiliary, geometry->Instances().size());
+                                     host.WantsMotionHistory(plan), auxiliary, RenderDrawCapacity());
         };
         if (const auto &writer = projection->writer) {
             const auto auxiliary = PairedTargets(*writer, acquired);
@@ -498,6 +545,8 @@ namespace Horo::Application::Internal {
             return Output::Failure(MakeError(XRErrors::RuntimeUnavailable, "Reopen the editor to select a fresh XR instance and device."));
         if (owner.setupCleanupPending_)
             return Output::Failure(MakeError(XRSessionErrors::SetupCleanupPending));
+        if (owner.input_.editorPreviewNeutralPending)
+            return Output::Failure(MakeError(XRErrors::OperationUnavailable));
         if (owner.scene_ || !owner.input_.port || !owner.input_.router || candidate.DefinitionRevision() != definition.Revision())
             return Output::Failure(MakeError(XRErrors::OperationIncompatible));
         const Operation operation{owner};
@@ -514,7 +563,9 @@ namespace Horo::Application::Internal {
         using Output = Result<std::shared_ptr<SceneState>>;
         if (!input_.geometry)
             return Output::Failure(MakeError(XRErrors::OperationIncompatible));
-        auto geometry = input_.geometry->Capture(candidate.DefinitionRevision(), candidate);
+        using enum Editor::EditorXrGeometryCapture;
+        const auto capture = purpose == ScenePurpose::EditorPreview ? AuthoredAndReviewPrimitives : AuthoredOnly;
+        auto geometry = input_.geometry->Capture(candidate.DefinitionRevision(), candidate, capture);
         if (geometry.HasError())
             return Output::Failure(geometry.ErrorValue());
         auto root = Editor::ResolveXrTrackingRoot(candidate, composition_.trackingRoot);

@@ -17,7 +17,8 @@ target_include_directories(HoroEditorXrSceneInternal PUBLIC "${HORO_EDITOR_XR_SC
 target_link_libraries(HoroEditorXrSceneInternal
     PUBLIC HoroEngine::FoundationCore HoroEngine::RenderSceneData HoroEngine::SceneIdentity
     PRIVATE HoroEngine::EditorRenderExtraction HoroEngine::EditorSceneDocument HoroEngine::EditorSceneRuntimeConversion
-        HoroEngine::PrimitiveMesh HoroEngine::RuntimeSceneCore HoroEngine::RuntimeSceneDefinition HoroEngine::SceneSource HoroEngine::XRApi)
+        HoroEngine::PrimitiveMesh HoroEngine::RuntimeSceneCore HoroEngine::RuntimeSceneDefinition HoroEngine::ScenePrimitiveCatalog
+        HoroEngine::SceneSource HoroEngine::XRApi)
 
 # Simulator controls and copied presentation state stay usable without the GUI.
 include("${CMAKE_CURRENT_LIST_DIR}/ModelTargets.cmake")

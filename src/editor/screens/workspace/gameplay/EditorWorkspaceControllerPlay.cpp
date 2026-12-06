@@ -539,7 +539,16 @@ namespace Horo::Editor {
             scene->DefinitionRevision() != m_activeRuntimeRevision ||
             scene->DefinitionRevision().value != SceneState().document.State().value)
             scene.reset();
-        if (const auto status = m_selectedXrPlayHost->ReconcileEditorPreview(scene ? &*scene : nullptr); status.HasError())
+        const auto &activeReview = SceneState().agentReview;
+        const auto &staged = m_viewportPublication->xrReviewGhosts;
+        std::optional<EditorXrSceneReviewGhosts> ghosts;
+        if (scene && staged && activeReview && activeReview->id == staged->review &&
+            activeReview->context.revision == SceneState().document.Revision().value && scene->RuntimeId() == staged->scene &&
+            scene->DefinitionRevision() == staged->definitionRevision && !staged->lifetime.Token().IsCancellationRequested()) {
+            ghosts.emplace(staged->scene, staged->definitionRevision, staged->review, staged->lifetime.Token(), staged->draws);
+        }
+        if (const auto status = m_selectedXrPlayHost->ReconcileEditorPreview(scene ? &*scene : nullptr, ghosts ? &*ghosts : nullptr);
+            status.HasError())
             LOG_WARN("editor.xr", "XR Edit preview unavailable: %s", status.ErrorValue().message.c_str());
     }
 

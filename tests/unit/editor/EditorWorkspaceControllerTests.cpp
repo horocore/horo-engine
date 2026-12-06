@@ -1381,8 +1381,17 @@ namespace {
                 return Result<void>::Success();
             }
 
-            Result<void> ReconcileEditorPreview(const Runtime::RuntimeSceneView *scene) override {
+            Result<void> ReconcileEditorPreview(const Runtime::RuntimeSceneView *scene, const EditorXrSceneReviewGhosts *ghosts) override {
                 preview = scene ? scene->RuntimeId() : Runtime::SceneRuntimeId{};
+                drawings.clear();
+                if (ghosts) {
+                    REQUIRE(scene);
+                    CHECK(ghosts->scene == scene->RuntimeId());
+                    CHECK(ghosts->definitionRevision == scene->DefinitionRevision());
+                    review = ghosts->review;
+                    lifetime = ghosts->lifetime;
+                    drawings.assign(ghosts->draws.begin(), ghosts->draws.end());
+                }
                 return Result<void>::Success();
             }
 
@@ -1407,12 +1416,22 @@ namespace {
             void RevokeInput() noexcept override {}
 
             Runtime::SceneRuntimeId preview;
+            std::vector<EditorViewportInstance> drawings;
+            CancellationToken lifetime;
+            std::uint64_t review{};
             std::uint32_t retirementCalls{};
             bool retirementComplete{};
         } xr;
 
         Tests::OwnedTestDirectory project{"workspace-xr-preview-retirement"};
-        PrepareEmptyDefaultScene(project.Path(), project.Path() / "assets/scenes/main.horo");
+        const auto scenePath = project.Path() / "assets/scenes/main.horo";
+        PrepareEmptyDefaultScene(project.Path(), scenePath);
+        const SceneSource::SceneObjectSnapshot object{.id = {7},
+                                                      .name = "Review cube",
+                                                      .primitiveMesh =
+                                                          Runtime::PrimitiveMeshDescriptor::Defaults(Runtime::PrimitiveMeshType::Box)};
+        REQUIRE(static_cast<bool>(std::ofstream{scenePath, std::ios::binary}
+                                  << SceneSource::EncodeSceneSource({.objects = std::span{&object, 1}})));
         Tests::WriteReplicationProject(project.Path());
         const auto metadataPath = project.Path() / ".horo/project.json";
         {
@@ -1429,6 +1448,7 @@ namespace {
         REQUIRE(scenes.Startup(process.Token()).HasValue());
         std::uint32_t factoryCalls{};
         EditorWorkspaceDependencies dependencies;
+        dependencies.world.documentSessionOwner = Assets::AssetId::FromBytes({1});
         dependencies.gameplay.sceneFactory = [&](Runtime::SceneRuntimeId, const Runtime::RuntimeSceneDefinition &) {
             ++factoryCalls;
             return Result<std::unique_ptr<EditorPlaySceneHost>>::Failure(
@@ -1444,33 +1464,100 @@ namespace {
         const auto initial = workspace.CaptureAgentSceneSelection(AgentSceneSelectionPurpose::ImmersiveEdit);
         REQUIRE(initial);
 
-        workspace.ProcessCommand(SceneCommand(EditorWorkspaceViewCommand::StartPlay));
-        CHECK(xr.retirementCalls == 1);
-        CHECK_FALSE(xr.preview.IsValid());
-        CHECK(initial->lifetime.IsCancellationRequested());
-        CHECK(workspace.ViewModel().playState == EditorPlayState::Starting);
-        CHECK_FALSE(workspace.CaptureAgentSceneSelection(AgentSceneSelectionPurpose::ImmersiveEdit));
-        workspace.ReconcileEditorXrPreview();
-        CHECK_FALSE(xr.preview.IsValid());
-        workspace.UpdatePlayPresentation(0.0F);
-        CHECK(xr.retirementCalls == 2);
-        CHECK(factoryCalls == 0);
-
-        SECTION("Play opens after retirement settles") {
-            xr.retirementComplete = true;
-            workspace.UpdatePlayPresentation(0.0F);
-            INFO(workspace.ViewModel().playError);
-            CHECK(xr.retirementCalls == 3);
-            CHECK(factoryCalls == 1);
-            CHECK(workspace.ViewModel().playState == EditorPlayState::Failed);
+        SECTION("Edit publishes the exact spatial review rows and cancels them before viewport Discard returns") {
+            const auto fence = workspace.ViewModel().AssetDropFence();
+            const InspectionSceneRevision scene{fence.replacementEpoch, fence.revision.value};
+            const auto baseline = workspace.ViewportScene();
+            REQUIRE(baseline.instances.size() == 1);
+            const auto original = baseline.instances.front();
+            Math::Transform moved;
+            moved.translation.x = 2.0F;
+            const std::array updates{SceneObjectTransformUpdate{object.id, moved}};
+            Math::Transform placed;
+            placed.translation.z = -3.0F;
+            AgentSceneObjectCreation creation{.name = "New object", .transform = placed};
+            auto transforms = std::span<const SceneObjectTransformUpdate>{updates};
+            auto creations = std::span<const AgentSceneObjectCreation>{};
+            SECTION("a transform of committed mesh geometry is offered to the XR host") {}
+            SECTION("a creation with a renderable primitive is offered to the XR host") {
+                creation.primitive = "primitive.mesh.sphere";
+                creations = std::span{&creation, 1};
+                transforms = {};
+            }
+            SECTION("a transform and a renderable creation are offered in one review") {
+                creation.primitive = "primitive.mesh.sphere";
+                creations = std::span{&creation, 1};
+            }
+            SECTION("an empty creation mixed with a transform uses text review in XR") {
+                creations = std::span{&creation, 1};
+            }
+            CancellationSource approval;
+            const auto staged = workspace.PreviewAgentSceneEdits(scene, transforms, {}, approval.Token(), {}, {}, {}, creations);
+            REQUIRE(staged.HasValue());
+            REQUIRE(workspace.ViewModel().SceneReview());
+            workspace.ReconcileEditorXrPreview();
+            const bool spatialReview = creations.empty() || creation.primitive.has_value();
+            CHECK(workspace.ViewModel().SceneReview()->creations.size() == creations.size());
+            if (spatialReview) {
+                REQUIRE(xr.drawings.size() == transforms.size() + creations.size());
+                CHECK(xr.review == staged.Value());
+                if (!transforms.empty()) {
+                    CHECK(xr.drawings.front().mesh == original.mesh);
+                    CHECK(xr.drawings.front().localToWorld == moved.ToMatrix());
+                }
+                if (!creations.empty()) {
+                    CHECK(xr.drawings.back().mesh != original.mesh);
+                    CHECK(xr.drawings.back().localToWorld == placed.ToMatrix());
+                }
+                CHECK(std::ranges::all_of(xr.drawings, [](const auto &draw) {
+                    return draw.presentation.tintStrength > 0.0F;
+                }));
+                CHECK_FALSE(xr.lifetime.IsCancellationRequested());
+                CHECK(workspace.ViewportScene().instances.front().localToWorld == original.localToWorld);
+            } else {
+                CHECK(xr.drawings.empty());
+            }
+            EditorWorkspaceViewCommandData discard{.command = EditorWorkspaceViewCommand::ResolveAgentSceneReview};
+            discard.agentSceneReviewDecision = {staged.Value(), AgentSceneReviewDecision::Action::Discard,
+                                                workspace.ViewModel().SceneReview()->workspaceIdentity};
+            workspace.ProcessCommand(discard);
+            if (spatialReview)
+                CHECK(xr.lifetime.IsCancellationRequested());
+            CHECK_FALSE(approval.Token().IsCancellationRequested());
+            workspace.ReconcileEditorXrPreview();
+            CHECK(xr.drawings.empty());
+            CHECK(workspace.ViewModel().AssetDropFence().revision == fence.revision);
         }
-        SECTION("Stop cancels the queued Play request") {
-            workspace.ProcessCommand(SceneCommand(EditorWorkspaceViewCommand::StopPlay));
-            xr.retirementComplete = true;
+
+        SECTION("Play waits for the Edit preview owner") {
+            workspace.ProcessCommand(SceneCommand(EditorWorkspaceViewCommand::StartPlay));
+            CHECK(xr.retirementCalls == 1);
+            CHECK_FALSE(xr.preview.IsValid());
+            CHECK(initial->lifetime.IsCancellationRequested());
+            CHECK(workspace.ViewModel().playState == EditorPlayState::Starting);
+            CHECK_FALSE(workspace.CaptureAgentSceneSelection(AgentSceneSelectionPurpose::ImmersiveEdit));
+            workspace.ReconcileEditorXrPreview();
+            CHECK_FALSE(xr.preview.IsValid());
             workspace.UpdatePlayPresentation(0.0F);
             CHECK(xr.retirementCalls == 2);
             CHECK(factoryCalls == 0);
-            CHECK(workspace.ViewModel().playState == EditorPlayState::Idle);
+
+            SECTION("Play opens after retirement settles") {
+                xr.retirementComplete = true;
+                workspace.UpdatePlayPresentation(0.0F);
+                INFO(workspace.ViewModel().playError);
+                CHECK(xr.retirementCalls == 3);
+                CHECK(factoryCalls == 1);
+                CHECK(workspace.ViewModel().playState == EditorPlayState::Failed);
+            }
+            SECTION("Stop cancels the queued Play request") {
+                workspace.ProcessCommand(SceneCommand(EditorWorkspaceViewCommand::StopPlay));
+                xr.retirementComplete = true;
+                workspace.UpdatePlayPresentation(0.0F);
+                CHECK(xr.retirementCalls == 2);
+                CHECK(factoryCalls == 0);
+                CHECK(workspace.ViewModel().playState == EditorPlayState::Idle);
+            }
         }
     }
 
