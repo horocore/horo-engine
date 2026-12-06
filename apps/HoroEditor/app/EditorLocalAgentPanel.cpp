@@ -2525,9 +2525,9 @@ namespace Horo::Editor {
                     Ui::WrappedText(width, LocalizedText(locale, "source_patch_diagnostics_truncated"), Theme::Muted(), fonts);
             }
 
-            /** @brief Offers a detached language check for the exact proposed file. */
-            void DrawPatchDiagnostics(const EditorLocalAgentPatchReview &review, std::size_t index, const ILocalizationService &locale,
-                                      const Theme::Fonts &fonts) {
+            /** @brief Offers a detached language check or reports retirement of a result for the exact proposed file. */
+            void DrawPatchDiagnostics(const EditorLocalAgentPatchReview &review, std::size_t index, bool canCheck,
+                                      const ILocalizationService &locale, const Theme::Fonts &fonts) {
                 const auto &file = review.files[index];
                 const auto &destination = file.destination ? *file.destination : file.path;
                 const auto *preview = std::get_if<Proposals::FilePreview>(&review.plan->entries[index]);
@@ -2537,12 +2537,18 @@ namespace Horo::Editor {
                 const bool script = language == SourceLanguage::HoroScript;
                 if (!script && (language != SourceLanguage::Cpp || !processes_ || buildRoot_.empty()))
                     return;
-                const auto *action = script ? "source_patch_check_syntax" : "source_patch_check_cpp";
-                if (Button(locale, action, !patchCheckpoint_.Busy()))
-                    StartPatchDiagnostics(review.plan, index, destination, script);
                 const auto observed = std::ranges::find_if(patchDiagnostics_, [&review, index](const PatchDiagnostics &candidate) {
                     return candidate.file == index && candidate.plan.lock() == review.plan;
                 });
+                if (!canCheck) {
+                    if (observed != patchDiagnostics_.end() && preview->before.Revision() && !preview->before.IsCurrent())
+                        Ui::WrappedText(ImGui::GetContentRegionAvail().x, LocalizedText(locale, "source_validation_stale"),
+                                        Theme::ConsoleWarning(), fonts);
+                    return;
+                }
+                const auto *action = script ? "source_patch_check_syntax" : "source_patch_check_cpp";
+                if (Button(locale, action, !patchCheckpoint_.Busy()))
+                    StartPatchDiagnostics(review.plan, index, destination, script);
                 if (observed != patchDiagnostics_.end())
                     DrawPatchFindings(observed->diagnostics, script, locale, fonts);
             }
@@ -2563,8 +2569,7 @@ namespace Horo::Editor {
                     DrawCreatePreview(review, index, locale, fonts);
                 else if (Button(locale, "source_patch_review", canOpen))
                     status_ = requestSourceReview_(review.proposal, *review.plan, index, command) ? nullptr : "source_patch_unavailable";
-                if (canOpen)
-                    DrawPatchDiagnostics(review, index, locale, fonts);
+                DrawPatchDiagnostics(review, index, canOpen, locale, fonts);
                 DrawUnitDecisions(review, {index}, state, conflict != nullptr, locale);
                 DrawHunkReview(review, index, conflict != nullptr, locale, fonts);
             }

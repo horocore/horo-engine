@@ -1348,6 +1348,11 @@ outcome. If the previous write became visible, the retry keeps its original
 sequence and replaces that record under the same publication leases. An
 application is saved when every changed revision has a durable in-place source
 save receipt.
+A detached language check belongs to the reviewed file and its source
+revision. After a later source edit, the file card marks the check stale and
+withholds the previous findings. Files without a requested check show only the
+source conflict.
+
 Post-apply validation captures a live saved review from the source owner.
 Later edits, closed buffers, and history restored on reopen cannot supply that
 receipt. The disk check compares the saved bytes and verifies that deleted or

@@ -2141,7 +2141,7 @@ namespace {
         CHECK(documents.Snapshot(hidden.Identity().instance).Value().Text() == "manual edit");
     }
 
-    TEST_CASE("Chat checks detached proposed HoroScript and hides results after the source changes", "[editor][agent][source]") {
+    TEST_CASE("Chat checks detached proposed HoroScript and marks results stale after the source changes", "[editor][agent][source]") {
         TestSupport::SourceProject project;
         project.Put("return 1", "check.lua");
         SourceFileOpenService owner{project.directory};
@@ -2173,10 +2173,15 @@ namespace {
         REQUIRE(Await([&fixture] {
             return fixture.DrawnText().find("Check proposed script syntax") != std::string::npos;
         }));
-        fixture.Activate("###source_patch_check_syntax");
-        REQUIRE(Await([&fixture, expected] {
-            return fixture.DrawnText().find(expected) != std::string::npos;
-        }));
+        bool checked = false;
+        SECTION("after a requested check") {
+            fixture.Activate("###source_patch_check_syntax");
+            REQUIRE(Await([&fixture, expected] {
+                return fixture.DrawnText().find(expected) != std::string::npos;
+            }));
+            checked = true;
+        }
+        SECTION("with no requested check") {}
         CHECK(fixture.command.command == EditorWorkspaceViewCommand::None);
         CHECK(owner.Documents().Snapshot(base.Identity().instance).Value().SharesStateWith(base));
         std::ifstream disk{project.directory / "check.lua"};
@@ -2184,7 +2189,9 @@ namespace {
         REQUIRE(owner.Documents().Edit(base.Identity().instance, {base.Revision(), 7, 1, "2"}).HasValue());
         const auto stale = fixture.DrawnText();
         CHECK(stale.find(expected) == std::string::npos);
+        CHECK(stale.find("Check proposed script syntax") == std::string::npos);
         CHECK(stale.find("The source changed after this request.") != std::string::npos);
+        CHECK((stale.find("Validation is stale. Review the current sources before trying again.") != std::string::npos) == checked);
     }
 
     TEST_CASE("Source review validation requires distinct approvals for build and tests", "[editor][agent][source]") {
