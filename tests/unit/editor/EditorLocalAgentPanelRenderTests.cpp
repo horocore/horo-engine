@@ -528,6 +528,79 @@ namespace {
         }
     }
 
+    TEST_CASE("Narrow Turkish Play pointing buttons wrap and retain their keyboard identity", "[editor][agent][gui][play]") {
+        CancellationSource selectionLifetime;
+        using Pointing = EditorLocalAgentXrPointingPort;
+        std::size_t starts{}, cancellations{};
+        const Pointing pointing{[] {
+            return true;
+        }, [&](CancellationToken lifetime) {
+            CHECK(lifetime == selectionLifetime.Token());
+            ++starts;
+            return std::optional<std::uint64_t>{8};
+        }, [](std::uint64_t) -> std::optional<Pointing::Capture> {
+            return Pointing::Capture{};
+        }, [&](std::uint64_t) {
+            ++cancellations;
+        }};
+        LocalAgentFixture fixture{"tr-TR", [&](PanelContext &context) {
+            context.captureSceneSelection = [&](AgentSceneSelectionPurpose) {
+                return std::optional{AgentSceneSelectionSnapshot{.lifetime = selectionLifetime.Token()}};
+            };
+            context.reviewAgentSceneReferences = [](const AgentSceneReferenceRequest &) -> std::optional<AgentSceneReferenceReview> {
+                return std::nullopt;
+            };
+            context.agentSceneReferencesCurrent = [](const AgentSceneReferenceReview &) {
+                return true;
+            };
+        }, {}, {.policy = EditorModelProviderPolicy::LocalOnly}, true, pointing};
+        Theme::ApplyUiScale(100, 1.0F, 2.0F);
+
+        fixture.Draw(185);
+        fixture.Activate("###xr_play_pointing_review");
+        REQUIRE(starts == 1);
+        fixture.Draw(185);
+        fixture.Draw(185);
+        const auto drawn = fixture.DrawnText(185);
+        const auto &translated = fixture.gui.localization.Get("editor", "workspace.local_agent.xr_play_pointing_cancel");
+        const auto withoutLayoutWhitespace = [](std::string text) {
+            std::erase_if(text, [](const char value) {
+                return value == ' ' || value == '\n' || value == '\r';
+            });
+            return text;
+        };
+        const auto letters = withoutLayoutWhitespace(translated);
+        std::string_view wrapped;
+        for (auto begin = drawn.find('['); begin != std::string::npos; begin = drawn.find('[', begin + 1)) {
+            const auto end = drawn.find(']', begin + 1);
+            REQUIRE(end != std::string::npos);
+            const auto button = std::string_view{drawn}.substr(begin + 1, end - begin - 1);
+            if (withoutLayoutWhitespace(std::string{button}) == letters) {
+                wrapped = button;
+                break;
+            }
+        }
+        REQUIRE_FALSE(wrapped.empty());
+        CHECK(wrapped.find('\n') != std::string_view::npos);
+
+        constexpr std::size_t steadyFrames = 16;
+        {
+            const Horo::Tests::AllocationProbe::ScopedMeasurement measurement;
+            for (std::size_t frame = 0; frame < steadyFrames; ++frame)
+                fixture.Draw(185);
+            CHECK(measurement.Snapshot().requests <= 4 * steadyFrames);
+        }
+
+        auto *chat = fixture.ChatWindow();
+        REQUIRE(chat);
+        ImGui::FocusWindow(chat);
+        ImGui::SetFocusID(chat->GetID("###xr_play_pointing_cancel"), chat);
+        CHECK(fixture.DrawnText(185).find(translated) != std::string::npos);
+
+        fixture.Activate("###xr_play_pointing_cancel");
+        CHECK(cancellations == 1);
+    }
+
     TEST_CASE("Play contact review works without a speech provider and clears when its scene retires", "[editor][agent][gui][play]") {
         unsigned reads = 0;
         bool current = true;

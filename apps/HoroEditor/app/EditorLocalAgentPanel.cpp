@@ -29,6 +29,7 @@
 #include "editor/language/ClangdProvider.h"
 #include "editor/language/HoroScriptSyntax.h"
 #include "editor/source_editor/SourceSyntax.h"
+#include "editor/widgets/controls/EditorUiLabelWrap.h"
 
 #include <algorithm>
 #include <array>
@@ -993,11 +994,11 @@ namespace Horo::Editor {
                     !reviewAgentSceneReferences_ || !agentSceneReferencesCurrent_)
                     return;
                 const auto &locale = context.localization;
-                if (pointing_.available() && Button(locale, "xr_play_pointing_review", true))
+                if (pointing_.available() && PointingButton(locale, "xr_play_pointing_review", reviewPointingButton_))
                     StartPointingReview();
                 if (!pointingRequested_)
                     return;
-                if (Button(locale, "xr_play_pointing_cancel", true)) {
+                if (PointingButton(locale, "xr_play_pointing_cancel", dismissPointingButton_)) {
                     ResetPointingReview();
                     return;
                 }
@@ -1037,6 +1038,22 @@ namespace Horo::Editor {
             std::optional<AgentSceneReferenceReview> pointingReview_;
             bool pointingRequested_{};
             bool pointingReviewRead_{};
+
+            /** @brief Keeps the two pointing labels stable on steady-state frames. */
+            struct PointingButtonPresentation final {
+                struct MeasureKey final {
+                    const ImFont *font{};
+                    float fontSize{}, width{}, paddingX{}, paddingY{}, minimumHeight{};
+                    bool operator==(const MeasureKey &) const noexcept = default;
+                };
+
+                MeasureKey geometry;
+                std::string source;
+                Ui::WrappedButtonLabel layout;
+            };
+
+            PointingButtonPresentation reviewPointingButton_;
+            PointingButtonPresentation dismissPointingButton_;
 
             /** @brief Clears the explicitly requested Physics snapshot. */
             void ResetContactReview() noexcept {
@@ -1186,6 +1203,32 @@ namespace Horo::Editor {
                 gameplayBuilds_ = nullptr;
                 buildRoot_.clear();
                 contextProject_.clear();
+            }
+
+            /** @brief Keeps the full localized action legible and preserves the stable navigation ID. */
+            [[nodiscard]] bool PointingButton(const ILocalizationService &locale, const char *key,
+                                              PointingButtonPresentation &presentation) {
+                const auto &visible = LocalizedText(locale, key);
+                const auto &tokens = Theme::GetActiveTokens();
+                const auto &metrics = DesignSystem::MetricsFor(tokens, Ui::ComponentSize::Medium);
+                const float available = std::max(1.0F, ImGui::GetContentRegionAvail().x);
+                {
+                    const Theme::ScopedTextStyle textStyle{nullptr, metrics.fontSize, Theme::FontPx::Sans};
+                    const PointingButtonPresentation::MeasureKey geometry{ImGui::GetFont(), ImGui::GetFontSize(), available,
+                                                                          metrics.paddingX, metrics.paddingY,     metrics.minimumHeight};
+                    if (geometry != presentation.geometry || visible != presentation.source) {
+                        presentation.layout = Ui::MeasureWrappedButtonLabel(visible, key, available, metrics);
+                        presentation.source = visible;
+                        presentation.geometry = geometry;
+                    }
+                }
+                const bool clicked = Ui::Button({.label = presentation.layout.label.c_str(),
+                                                 .size = {0, presentation.layout.height / tokens.sizes.uiScale},
+                                                 .style = {.width = Ui::StyleWidth::FillAvailable}});
+                if (presentation.layout.label.find('\n') != std::string::npos &&
+                    (ImGui::IsItemFocused() || ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)))
+                    Ui::ShowTooltip(visible.c_str());
+                return clicked;
             }
 
             [[nodiscard]] bool Button(const ILocalizationService &locale, const char *key, bool enabled) {
