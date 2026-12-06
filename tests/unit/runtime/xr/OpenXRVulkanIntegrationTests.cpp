@@ -862,12 +862,43 @@ namespace {
             pump();
             CHECK(input.ReadCommitted(primary).pressed);
 
+            const auto beforeOtherRole = actions.native.syncs;
+            actions.native.currentProfiles[0] = actions.native.currentProfiles[1];
+            pump();
+            CHECK(input.SampleRefusal() == nullptr);
+            CHECK(input.ReadCommitted(primary).down);
+            CHECK_FALSE(input.ReadCommitted(primary).released);
+            CHECK(input.ReadCommitted(stick).x == actions.native.sample.vector.x);
+            CHECK(actions.native.syncs == beforeOtherRole + 1);
+            int profilesRead{};
+            actions.native.onProfile = [&] {
+                if (++profilesRead == 2)
+                    actions.native.currentProfiles[0] = XR_NULL_PATH;
+            };
+            pump();
+            actions.native.onProfile = {};
+            CHECK(profilesRead == 4);
+            CHECK(input.SampleRefusal() == nullptr);
+            CHECK(input.ReadCommitted(primary).down);
+            CHECK_FALSE(input.ReadCommitted(primary).released);
+
+            actions.native.profileResult = XR_ERROR_RUNTIME_FAILURE;
+            pump();
+            REQUIRE(input.SampleRefusal());
+            CHECK(input.SampleRefusal()->code.Value() == XRErrors::OperationUnavailable.code.Value());
+            CHECK(input.ReadCommitted(primary).released);
+            actions.native.profileResult = XR_SUCCESS;
+            pump();
+            CHECK(input.ReadCommitted(primary).pressed);
+
             const auto beforeProfileChange = actions.native.syncs;
             actions.native.currentProfiles[1] = actions.native.Find("/interaction_profiles/meta/touch_controller_plus");
             REQUIRE(actions.native.currentProfiles[1] != XR_NULL_PATH);
             pump();
             CHECK(actions.native.syncs == beforeProfileChange);
             CHECK(input.ReadCommitted(primary).released);
+            REQUIRE(input.SampleRefusal());
+            CHECK(input.SampleRefusal()->code.Value() == XRErrors::ActionProfileChanged.code.Value());
             pump();
             CHECK(input.SampleRefusal() == nullptr);
             CHECK(input.ReadCommitted(primary).pressed);
@@ -879,6 +910,8 @@ namespace {
             pump();
             CHECK(actions.native.syncs == beforeUnknown);
             CHECK(input.ReadCommitted(primary).released);
+            REQUIRE(input.SampleRefusal());
+            CHECK(input.SampleRefusal()->code.Value() == XRErrors::ActionProfileChanged.code.Value());
             pump(false);
             events.Push(XR_SESSION_STATE_STOPPING);
             pump(false);

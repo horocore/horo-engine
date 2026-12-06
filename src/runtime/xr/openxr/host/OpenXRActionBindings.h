@@ -252,7 +252,7 @@ namespace Horo::XR::OpenXRInternal {
          * @return Success or typed focus/session/native failure; no gameplay or Input mutation occurs here.
          */
         [[nodiscard]] Result<void> Sync(const XRSessionId &session) const;
-        /** @brief Preserves confirmed profile identities across observation and allows startup fallback confirmation.
+        /** @brief Preserves confirmed profiles for attached controller roles and allows startup fallback confirmation.
          * @param previous Profiles retained from the exact preparation or last admitted cutoff.
          * @param current Fresh native observation in canonical role order.
          * @return Success or a typed malformed or changed-profile error. Performs no native calls.

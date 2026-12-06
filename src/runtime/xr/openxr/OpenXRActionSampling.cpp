@@ -150,12 +150,19 @@ namespace Horo::XR::OpenXRInternal {
     /** @copydoc OpenXRActionBindings::ValidateProfileContinuity */
     Result<void> OpenXRActionBindings::ValidateProfileContinuity(const std::array<XRActiveInteractionProfile, 2> &previous,
                                                                  const std::array<XRActiveInteractionProfile, 2> &current) const {
-        for (std::size_t index = 0; index < previous.size(); ++index) {
-            if (previous[index].role != current[index].role)
+        constexpr std::array roles{XRTrackedDeviceRole::LeftController, XRTrackedDeviceRole::RightController};
+        for (std::size_t index = 0; index < roles.size(); ++index) {
+            if (previous[index].role != roles[index] || current[index].role != roles[index])
                 return Result<void>::Failure(MakeError(XRErrors::TrackingSnapshotInvalid));
+        }
+        for (std::size_t index = 0; index < roles.size(); ++index) {
             const auto before = previous[index].profile;
             const auto after = current[index].profile;
-            if (before != after && (before.value != 0 || after != fallbackProfile_))
+            if (before == after || (before.value == 0 && after == fallbackProfile_))
+                continue;
+            const auto role = roles[index];
+            if (haptics_[index].native != XR_NULL_HANDLE || std::ranges::find(actions_, role, &Action::role) != actions_.end() ||
+                std::ranges::find(tracking_.actions, role, &PoseAction::role) != tracking_.actions.end())
                 return Result<void>::Failure(MakeError(XRErrors::ActionProfileChanged));
         }
         return Result<void>::Success();

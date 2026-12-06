@@ -204,19 +204,23 @@ namespace Horo::AndroidQualification {
         const auto observed = native_.Profiles(session);
         if (observed.HasError())
             return Outcome::Failure(observed.ErrorValue());
-        // An unknown profile is not evidence that a known physical device disconnected.
-        if (observed.Value()[1].profile.value == 0)
-            return Outcome::Success(false);
+        const bool rightProfileKnown = observed.Value()[1].profile.value != 0;
         if (projection_) {
-            if (native_.ValidateProfileContinuity(profiles_, observed.Value()).HasValue()) {
+            const auto continuity = native_.ValidateProfileContinuity(profiles_, observed.Value());
+            if (continuity.HasValue()) {
                 profiles_ = observed.Value();
-                return Outcome::Success(true);
+                return Outcome::Success(rightProfileKnown);
             }
+            if (!ErrorChainContains(continuity.ErrorValue(), XRErrors::ActionProfileChanged.domain, XRErrors::ActionProfileChanged.code))
+                return Outcome::Failure(continuity.ErrorValue());
             if (const auto retired = projection_->Reset(); retired.HasError())
                 return Outcome::Failure(retired.ErrorValue());
             projection_.reset();
-            return Outcome::Success(false);  // Input must first commit the withdrawal on this cutoff.
+            return Outcome::Failure(continuity.ErrorValue());  // The caller must commit this withdrawal before sampling again.
         }
+        // An unknown profile carries no proof of a physical disconnect or a compatible binding.
+        if (!rightProfileKnown)
+            return Outcome::Success(false);
         if (const auto updated = bindings_->Update(session, catalog_->Schema(router_.Actions()), catalog_->Controls(), observed.Value());
             updated.HasError())
             return Outcome::Failure(updated.ErrorValue());
