@@ -38,6 +38,7 @@
 #include <functional>
 #include <iterator>
 #include <limits>
+#include <new>
 #include <nlohmann/json.hpp>
 #include <sstream>
 #include <stdexcept>
@@ -574,6 +575,29 @@ namespace Horo::Application::CharacterSceneProductTest {
             REQUIRE(provider.HasValue());
             policy.qualified.emplace(std::move(provider).Value(), admitted);
         }
+
+        /** @brief Exercises the runtime boundary around a host-selected Crowd solver. */
+        class ThrowingCrowdProvider final : public Navigation::INavigationCrowdBackend {
+        public:
+            enum class Fault {
+                Provider,
+                Capacity
+            };
+
+            ThrowingCrowdProvider(std::size_t &calls, const Fault fault) : calls_(calls), fault_(fault) {}
+
+            Result<Navigation::NavigationAvoidanceOutcome> Solve(const Navigation::NavigationCrowdSnapshot &,
+                                                                 const Navigation::NavigationAvoidanceRequest &) override {
+                ++calls_;
+                if (fault_ == Fault::Capacity)
+                    throw std::bad_alloc{};
+                throw std::runtime_error("Crowd provider failed");
+            }
+
+        private:
+            std::size_t &calls_;
+            const Fault fault_;
+        };
 
         /** @brief Captures a real Headless path, decision and Character replay under one scheduler configuration. */
         std::vector<Internal::HeadlessDecisionReplayData> CaptureQualifiedCrowdReplay(const NavigationProductFixture &fixture,
@@ -1261,6 +1285,8 @@ namespace Horo::Application::CharacterSceneProductTest {
             Follow,
             FollowProviderFailure,
             LateFollowProviderFailure,
+            CrowdProviderFailure,
+            CrowdProviderCapacity,
             MissingAnimation,
             Animated,
             Dedicated,
@@ -1269,13 +1295,15 @@ namespace Horo::Application::CharacterSceneProductTest {
             QualifiedCrowd,
             RelevanceCadence
         };
-        const auto scenario =
-            GENERATE(Scenario::MoveTo, Scenario::Follow, Scenario::FollowProviderFailure, Scenario::LateFollowProviderFailure,
-                     Scenario::MissingAnimation, Scenario::Animated, Scenario::Dedicated, Scenario::MissedWorker, Scenario::SaturatedWorker,
-                     Scenario::QualifiedCrowd, Scenario::RelevanceCadence);
+        const auto scenario = GENERATE(Scenario::MoveTo, Scenario::Follow, Scenario::FollowProviderFailure,
+                                       Scenario::LateFollowProviderFailure, Scenario::CrowdProviderFailure, Scenario::CrowdProviderCapacity,
+                                       Scenario::MissingAnimation, Scenario::Animated, Scenario::Dedicated, Scenario::MissedWorker,
+                                       Scenario::SaturatedWorker, Scenario::QualifiedCrowd, Scenario::RelevanceCadence);
         const bool failingFollow = scenario == Scenario::FollowProviderFailure;
         const bool lateFollowFailure = scenario == Scenario::LateFollowProviderFailure;
         const bool follows = scenario == Scenario::Follow || failingFollow || lateFollowFailure;
+        const bool crowdCapacity = scenario == Scenario::CrowdProviderCapacity;
+        const bool failingCrowd = scenario == Scenario::CrowdProviderFailure || crowdCapacity;
         const bool dedicated = scenario == Scenario::Dedicated;
         const bool workerPressure = scenario == Scenario::SaturatedWorker;
         const bool animated = scenario == Scenario::Animated || dedicated || workerPressure;
@@ -1310,6 +1338,7 @@ namespace Horo::Application::CharacterSceneProductTest {
         bool throwFollowFailure = failingFollow;
         bool staged{};
         std::size_t followFailures{};
+        std::size_t crowdSolverCalls{};
         auto dynamic = NavigationDynamicRegistry::Create().Value();
         Math::Vec3 position;
         Math::Vec3 velocity;
@@ -1351,7 +1380,10 @@ namespace Horo::Application::CharacterSceneProductTest {
             SelectQualifiedCrowd(*policy);
         else if (workerDeadline)
             policy->workerSolvers.emplace_back(CreateRecastDetourCrowdBackend().Value());
-        else
+        else if (failingCrowd) {
+            const auto fault = crowdCapacity ? ThrowingCrowdProvider::Fault::Capacity : ThrowingCrowdProvider::Fault::Provider;
+            policy->solver = std::make_shared<ThrowingCrowdProvider>(crowdSolverCalls, fault);
+        } else
             policy->solver = CreateRecastDetourCrowdBackend().Value();
         if (workerDeadline)
             policy->workerBudget.emplace(4, 2);
@@ -1433,6 +1465,33 @@ namespace Horo::Application::CharacterSceneProductTest {
         const auto actor = scene->Find({3});
         REQUIRE(actor);
         goal.y = scene->Get(*actor).Value().localTransform->translation.y;
+        if (failingCrowd) {
+            const auto initial = scene->Get(*actor).Value().localTransform->translation;
+            for (std::size_t frame = 0; frame < 64 && decision.probe.cleanups == 0; ++frame) {
+                product.RunFrame();
+                std::this_thread::yield();
+            }
+            REQUIRE(staged);
+            REQUIRE(crowdSolverCalls == 1);
+            REQUIRE(decision.probe.cleanups == 1);
+            CHECK(decision.probe.lastTerminal == AI::AiTaskState::Failed);
+            REQUIRE(decision.probe.lastFailure);
+            const auto &expected = crowdCapacity ? NavigationErrors::CapacityExceeded : NavigationErrors::ProviderFailed;
+            CHECK(decision.probe.lastFailure->code.Value() == expected.code.Value());
+            const auto failedTick = product.tick;
+            product.RunFrame();
+            product.RunFrame();
+            CHECK(product.tick == failedTick + 2);
+            CHECK(crowdSolverCalls == 1);
+            const auto current = Internal::InspectHeadlessScene(product.SceneService());
+            REQUIRE(current);
+            CHECK(current->SameIncarnation(*scene));
+            const auto entity = current->Get(*actor);
+            REQUIRE(entity.HasValue());
+            CHECK(entity.Value().localTransform->translation.x == initial.x);
+            CHECK(entity.Value().localTransform->translation.z == initial.z);
+            return;
+        }
         if (scenario == Scenario::RelevanceCadence) {
             for (int frame = 0; frame < 12; ++frame)
                 product.RunFrame();
