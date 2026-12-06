@@ -234,3 +234,72 @@ TEST_CASE("Source review clips long tooltips and marks an insertion in an empty 
     CHECK(DrawsColor(Theme::GetActiveTokens().colors.statusOk));
     CHECK(source.Text().empty());
 }
+
+TEST_CASE("Opening source review reveals the first exact change once", "[editor][source][review]") {
+    WidgetFixture fixture;
+    std::string prefix = "\xef\xbb\xbf";
+    for (int line = 0; line < 100; ++line)
+        prefix += "earlier line\r\n";
+    const auto source = fixture.Open("code.cpp", prefix + "label ğ\r\n");
+    const auto instance = source.Identity().instance;
+    SourceEditorSession session;
+    auto *view = session.Acquire(instance);
+    REQUIRE(view);
+    view->Publish(source);
+    constexpr SourceWidgetSelection initial{3, 3};
+    REQUIRE(view->widget.Select(initial));
+
+    SECTION("opening a current review reveals the UTF-8 change beyond the visible lines") {
+        const auto overlay = std::make_shared<const SourceReviewOverlay>(Overlay(source, {{prefix.size(), "label ğ", "label ş"}}));
+        REQUIRE(session.StageReview(overlay));
+        view->Publish(source);
+        const auto position = prefix.size() + std::string_view{"label "}.size();
+        CHECK(view->widget.Selection() == SourceWidgetSelection{position, position});
+        CHECK_FALSE(fixture.Frame(view->widget, true, 2.0F));
+        CHECK_FALSE(fixture.Frame(view->widget, true, 2.0F));
+        CHECK(view->widget.View().scrollLines > 0);
+
+        REQUIRE(view->widget.Select(initial));
+        view->Publish(source);
+        CHECK(view->widget.Selection() == initial);
+        const auto &documents = fixture.documents.Documents();
+        CHECK(documents.Snapshot(instance).Value().SharesStateWith(source));
+        CHECK(documents.History(instance).Value().undoEntries == 0);
+        CHECK(documents.History(instance).Value().redoEntries == 0);
+    }
+
+    SECTION("a queued review withdrawn by an authoritative revision leaves the restored caret alone") {
+        const auto overlay = std::make_shared<const SourceReviewOverlay>(Overlay(source, {{prefix.size(), "label ğ", "label ş"}}));
+        REQUIRE(session.StageReview(overlay));
+        const auto changed = fixture.documents.Documents().Edit(instance, {source.Revision(), prefix.size(), 5, "value"});
+        REQUIRE(changed.HasValue());
+        view->Publish(changed.Value());
+        CHECK(view->widget.ReviewStatus() == SourceReviewStatus::Conflicted);
+        CHECK(view->widget.Selection() == initial);
+        CHECK(fixture.documents.Documents().Snapshot(instance).Value().SharesStateWith(changed.Value()));
+        CHECK(fixture.documents.Documents().History(instance).Value().undoEntries == 1);
+    }
+
+    SECTION("a rename without text changes leaves the caret and history alone") {
+        const auto path = source.Identity().key.source;
+        const auto destination = SourceDocumentId::Parse("renamed.cpp").Value();
+        const auto policy = ProjectPolicy::Capture("workspace", 1, {{path, false}, {destination, false}}).Value();
+        const auto proposal = ChangeSet::Capture(policy, {"rename",
+                                                          1,
+                                                          {"provider", "model", "request"},
+                                                          {RenameFile{FileBase::Capture(source).Value(), destination, {}}}});
+        REQUIRE(proposal.HasValue());
+        const std::array observed{SourcePathObservation{path, source}, SourcePathObservation{destination, SourcePathState::Absent}};
+        const auto plan = PlanWorkspaceEdits(proposal.Value(), policy, observed);
+        REQUIRE(plan.HasValue());
+        auto overlay = SourceReviewOverlay::Capture(proposal.Value(), plan.Value(), 0);
+        REQUIRE(overlay.HasValue());
+        REQUIRE(overlay.Value().Changes().empty());
+        REQUIRE(session.StageReview(std::make_shared<const SourceReviewOverlay>(std::move(overlay).Value())));
+        view->Publish(source);
+        CHECK(view->widget.ReviewStatus() == SourceReviewStatus::Ready);
+        CHECK(view->widget.Selection() == initial);
+        CHECK(fixture.documents.Documents().History(instance).Value().undoEntries == 0);
+        CHECK_FALSE(std::filesystem::exists(fixture.directory.Path() / "renamed.cpp"));
+    }
+}

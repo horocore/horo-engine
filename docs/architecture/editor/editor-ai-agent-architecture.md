@@ -1189,7 +1189,8 @@ owner before application.
 The source editor projects the selected operation from that plan into its
 existing gutter and text decorations. It maps original byte coordinates to
 display coordinates and retains the exact source publication. Navigation
-only moves the caret. A newer source publication or a tentative widget edit
+only moves the caret. An explicit open reveals the first changed byte once.
+A newer source publication or a tentative widget edit
 retires the markers and reports a conflict until a new plan is selected.
 The local model panel offers review for a complete JSON change or unified diff
 returned to a turn with explicitly selected whole source files. The open-tab

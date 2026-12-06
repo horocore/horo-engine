@@ -1638,6 +1638,7 @@ namespace {
             REQUIRE(view);
             view->Publish(source);
             CHECK(view->widget.ReviewStatus() == SourceReviewStatus::Ready);
+            CHECK(view->widget.Selection() == SourceWidgetSelection{12, 12});
             fixture.Activate("###source_patch_review");
             REQUIRE(session.StageReview(queued));
             CHECK(session.Acquire(source.Identity().instance) == view);

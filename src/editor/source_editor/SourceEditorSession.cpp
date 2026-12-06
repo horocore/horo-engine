@@ -25,8 +25,12 @@ namespace Horo::Editor {
     void SourceEditorView::Publish(const SourceDocumentSnapshot &source) {
         widget.Publish(source);
         if (pendingReview) {
-            if (!widget.PresentReview(*pendingReview))
+            if (!widget.PresentReview(*pendingReview)) {
                 widget.ShowReviewConflict();
+            } else if (const auto changes = pendingReview->Changes(); !changes.empty()) {
+                const auto first = changes.front().begin;
+                static_cast<void>(widget.Select({first, first}));
+            }
             pendingReview.reset();
         }
         if (syntax.Publish(source) || !widget.HasHighlight(source.Revision()))
