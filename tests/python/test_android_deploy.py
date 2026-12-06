@@ -689,6 +689,10 @@ class AndroidDeployTests(unittest.TestCase):
             check_android_preflight(receipt, declaration, SOURCE_REVISION, "1.1.63")
 
         verify()
+        frames = report["observed"].pop("openxrFrame")
+        with self.assertRaisesRegex(ValueError, "did not record an OpenXR projection frame"):
+            verify()
+        report["observed"]["openxrFrame"] = frames
         report["observed"]["openxrFrame"]["frames"] = True
         with self.assertRaisesRegex(ValueError, "Invalid OpenXR projection frame evidence"):
             verify()

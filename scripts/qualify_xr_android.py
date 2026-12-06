@@ -12,7 +12,8 @@ import zlib
 
 from project import (
     DEPLOY_OBSERVATION_MAX_SECONDS, DEPLOY_REPORT_BYTES, DEPLOY_TRANSITION_BYTES, DEPLOY_TRANSITION_LIMIT,
-    FRAME_FIELDS, FRAME_PRESENTATION_FIELDS, OPENXR_DEVELOPMENT_PROFILES, OPENXR_LOADER_NAME, PLATFORM_STATE_LINES,
+    FRAME_FIELDS, FRAME_PRESENTATION_FIELDS, OPENXR_DEVELOPMENT_PROFILES, OPENXR_IMMERSIVE_ROUTE, OPENXR_LOADER_NAME,
+    PLATFORM_STATE_LINES,
     PROVENANCE_ASSET, STATE_FIELDS, STATE_FLAGS, accepted_android_presentation, android_profile, archive_limits, canonical_json,
     check_openxr_action_input, check_openxr_projection_target, check_openxr_projection_target_outcome,
     check_openxr_vulkan13_admission, platform_state,
@@ -287,11 +288,16 @@ def check_android_target(receipt: dict, expected: dict, profile: dict, runtime_v
     return device["abi"]
 
 
-def check_android_discovery(value: object, expected_version: str, abi: str, *, require_session: bool = False) -> None:
+def check_android_discovery(value: object, expected_version: str, abi: str, *, require_session: bool = False,
+                            require_frame: bool = False) -> None:
     observed = receipt_fields(value, {"crashObserved", "openxr"},
                               {"openxrSession", "openxrRendererSession", "openxrProjectionTarget", "openxrActionInput", "openxrFrame"},
                               "Android preflight observations")
     action_input = "openxrActionInput" in observed
+    if require_frame:
+        require("openxrFrame" in observed, "Android preflight did not record an OpenXR projection frame")
+    else:
+        require("openxrFrame" not in observed, "Android preflight recorded an OpenXR projection frame for a cold profile")
     require(observed["crashObserved"] is False, "Android preflight recorded a crash")
     openxr = receipt_fields(observed["openxr"], {"abi", "stage", "result", "runtimeVersion"},
                             {"primaryStereoRecommendedViewExtents"}, "Android OpenXR discovery")
@@ -321,14 +327,14 @@ def check_android_discovery(value: object, expected_version: str, abi: str, *, r
         check_openxr_session_census(renderer, abi)
     if "openxrProjectionTarget" in observed:
         require("openxrRendererSession" in observed, "Android preflight did not record the renderer-owned OpenXR session")
-        if action_input and "openxrFrame" not in observed:
+        if action_input and not require_frame:
             check_openxr_projection_target_outcome(observed["openxrProjectionTarget"], abi)
         else:
             check_openxr_projection_target(observed["openxrProjectionTarget"], abi)
     if action_input:
         require("openxrProjectionTarget" in observed, "Android preflight did not record the OpenXR projection target outcome")
         check_openxr_action_input(observed["openxrActionInput"], abi)
-    if "openxrFrame" in observed:
+    if require_frame:
         require(action_input, "Android preflight did not record the preceding OpenXR action Input evidence")
         frame = fields(observed["openxrFrame"], {"abi", "outcome", "views", "frames"}, "Android OpenXR projection frame")
         require(frame["abi"] == abi and frame["outcome"] == "accepted" and is_json_integer(frame["views"])
@@ -448,7 +454,9 @@ def check_android_preflight(data: bytes, expected: dict, revision: str, runtime_
                 "Android preflight and physical smoke use different ABI or API levels")
     artifact = receipt["artifact"]
     check_android_artifact(artifact, expected, profile, revision, abi)
-    check_android_discovery(receipt.get("observed"), runtime_version, abi, require_session=require_session)
+    require_frame = profile["openxrProfile"]["activityRoute"] == OPENXR_IMMERSIVE_ROUTE
+    check_android_discovery(receipt.get("observed"), runtime_version, abi,
+                            require_session=require_session, require_frame=require_frame)
     if apk is not None:
         check_android_apk(apk, profile, artifact, abi)
 
