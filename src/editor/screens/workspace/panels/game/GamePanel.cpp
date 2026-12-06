@@ -10,6 +10,7 @@
 #include "EditorPlayState.h"
 #include "editor/screens/workspace/gameplay/PlayWorkspaceInspection.h"
 #include "editor/screens/workspace/panels/input_mapping/InputMappingIdentity.h"
+#include "editor/screens/workspace/panels/viewport/ViewportPlayCaptions.h"
 
 #include <imgui.h>
 #include <memory>
@@ -127,6 +128,7 @@ namespace Horo::Editor {
             .debug = inspection.decisionDebug ? &*inspection.decisionDebug : nullptr,
             .inputMappingLabel = inputMappingDock ? &kInputMappingTextScope.Text(context.localization, "title") : nullptr,
             .canRequestDecisionAction = command.command == EditorWorkspaceViewCommand::None,
+            .captions = {context.playCaptions, &DrawViewportPlayCaptions},
         };
         std::optional<BoundGameViewport> viewport;
         if (viewportSurface_)

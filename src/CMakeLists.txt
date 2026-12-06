@@ -2828,7 +2828,7 @@ if (HORO_BUILD_EDITOR_GUI)
             HoroEditorViewportCaptureInternal HoroEditorViewportNavigationInternal)
     target_link_libraries(HoroGui PRIVATE HoroEditorPrefabDocumentCommandsInternal HoroEditorPrefabReviewContractsInternal
         "$<LINK_ONLY:HoroEditorAccessibilityContrastViewInternal>"
-        "$<LINK_ONLY:HoroEditorViewportPlayCaptionsInternal>" HoroEditorXRSimulatorPanelViewInternal)
+        HoroEditorViewportPlayCaptionsInternal HoroEditorXRSimulatorPanelViewInternal)
     # The host already has private access to its pane headers and presentation contracts.
     horo_editor_dock_targets(_horo_dock_pane_targets)
     list(REMOVE_ITEM _horo_dock_pane_targets HoroEditorGlobalDockAssetViewInternal HoroEditorAssetBrowserInteractionInternal)

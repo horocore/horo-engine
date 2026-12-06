@@ -73,9 +73,15 @@ namespace Horo::Editor {
                                                              .hasTexture = image.textureId != 0});
                 if (route == GameViewportImageRoute::SelectedXr ||
                     (route == GameViewportImageRoute::NeedsReadyRenderer && viewport->IsReady())) {
-                    ImGui::GetWindowDrawList()->AddImage(static_cast<ImTextureID>(image.textureId), origin,
-                                                         ImVec2(origin.x + size.x, origin.y + size.y), ImVec2(image.u0, image.v0),
-                                                         ImVec2(image.u1, image.v1));
+                    auto &draw = *ImGui::GetWindowDrawList();
+                    const ImVec2 end{origin.x + size.x, origin.y + size.y};
+                    draw.AddImage(static_cast<ImTextureID>(image.textureId), origin, end, ImVec2(image.u0, image.v0),
+                                  ImVec2(image.u1, image.v1));
+                    if (route == GameViewportImageRoute::SelectedXr && frame.captions.preview && frame.captions.draw) {
+                        draw.PushClipRect(origin, end, true);
+                        frame.captions.draw(draw, origin, size, context.fonts, *frame.captions.preview);
+                        draw.PopClipRect();
+                    }
                     return;
                 }
             }

@@ -13,8 +13,17 @@
 #include <variant>
 
 struct ImVec2;
+struct ImDrawList;
 
 namespace Horo::Editor {
+    struct EditorPlayCaptionPreview;
+
+    /** @brief Synchronous caption overlay supplied by the desktop Play composition. */
+    struct GameMirrorCaptionOverlay final {
+        const EditorPlayCaptionPreview *preview{};
+        void (*draw)(ImDrawList &, const ImVec2 &, const ImVec2 &, const Theme::Fonts &, const EditorPlayCaptionPreview &){};
+    };
+
     /** @brief Play and editor presentation data borrowed for one Game panel draw. */
     struct GamePanelFrame final {
         EditorPlayState state{EditorPlayState::Idle};
@@ -26,6 +35,7 @@ namespace Horo::Editor {
         const EditorPlayDecisionDebugState *debug{};
         const std::string *inputMappingLabel{}; /**< Current localized name, present when the Input Mapping panel has a route. */
         bool canRequestDecisionAction{};        /**< Whether the workspace has a command slot for Decision actions. */
+        GameMirrorCaptionOverlay captions;
     };
 
     /** @brief Logical ImGui texture binding and normalized coordinates for one draw. */

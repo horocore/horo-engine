@@ -4,6 +4,7 @@
 #include "../../helpers/editor_ui/HeadlessEditorGuiFixture.h"
 #include "Horo/AI/AiAgentInspection.h"
 #include "Horo/Editor/WorkspacePanelContext.h"
+#include "Horo/Runtime/Ui/UiCaptionSettings.h"
 #include "editor/gameplay/EditorPlayInspection.h"
 #include "editor/renderer/EditorViewportSurface.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
@@ -13,6 +14,7 @@
 #include "editor/screens/workspace/gameplay/PlayWorkspaceInspection.h"
 #include "editor/screens/workspace/panels/game/GamePanel.h"
 #include "editor/screens/workspace/panels/input_mapping/InputMappingIdentity.h"
+#include "editor/screens/workspace/panels/viewport/ViewportPlayCaptions.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -91,6 +93,96 @@ namespace Horo::Editor::Tests {
         CHECK_FALSE(viewport.IsReady());
         panel.OnDetach();
         CHECK(DrawImages(gui, panel, model, viewport.identity) == 0);
+    }
+
+    TEST_CASE("Selected XR Game mirror paints current semantic captions inside its image", "[unit][editor][gui][xr][captions]") {
+        using namespace Runtime::Ui;
+        EditorGuiContextFixture gui;
+        LogicalViewport viewport;
+        GamePanel panel;
+        PanelContext context{gui.editorEvents, nullptr, &viewport};
+        panel.OnAttach(context);
+        EditorWorkspaceViewModel model;
+        model.playState = EditorPlayState::Playing;
+        model.playViewSource = EditorPlayViewSource::SelectedXr;
+        ImGui::GetIO().DisplayFramebufferScale = {1.5F, 1.5F};
+
+        ConfigurationSchema schema;
+        for (const auto &setting : MakeCaptionSettingsContribution().settings)
+            REQUIRE(schema.Register(setting).HasValue());
+        REQUIRE(schema.Seal().HasValue());
+        constexpr ImU32 captionInk = IM_COL32(23, 117, 231, 255);
+        const SettingKey enabled{"accessibility.captions.enabled"};
+        const SettingKey fontSize{"accessibility.captions.font_size"};
+        ConfigurationResolutionRequest settings;
+        settings.user.emplace(enabled, ConfigurationInputValue{true, {}});
+        settings.user.emplace(fontSize, ConfigurationInputValue{std::int64_t{1500}, {}});
+        settings.user.emplace(SettingKey{"accessibility.captions.text_color"}, ConfigurationInputValue{std::int64_t{0x1775e7ff}, {}});
+        ConfigurationService configuration{std::move(schema), nullptr, settings};
+
+        CaptionTimeline timeline;
+        REQUIRE(timeline.Reset(1).HasValue());
+        auto message = LocalizedMessageRef::Create(UiMessageKey::Create("game.dialogue", "ready").Value(), "Ready.");
+        REQUIRE(message.HasValue());
+        auto queue = CaptionCueQueue::Create(1, {std::move(message).Value()});
+        REQUIRE(queue.HasValue());
+        REQUIRE(queue.Value()->TryEnqueue({{1, 1}, CaptionCueKind::Dialogue, 0, 0, 10, 20}) == CaptionAdmission::Accepted);
+        REQUIRE(timeline.Drain(*queue.Value()) == 0);
+        const EditorPlayCaptionPreview preview{timeline, configuration, gui.localization};
+        gui.context.playCaptions = &preview;
+
+        const auto identity = viewport.identity;
+        const auto draw = [&]() -> std::optional<ImRect> {
+            static_cast<void>(DrawImages(gui, panel, model, identity));
+            const auto *output = ImGui::GetDrawData();
+            std::optional<ImRect> label;
+            for (const auto *list : output->CmdLists) {
+                std::optional<ImRect> image;
+                for (const auto &command : list->CmdBuffer) {
+                    for (unsigned index = command.IdxOffset; index < command.IdxOffset + command.ElemCount; ++index) {
+                        const auto &vertex = list->VtxBuffer[command.VtxOffset + list->IdxBuffer[index]];
+                        if (static_cast<std::uintptr_t>(command.GetTexID()) == identity) {
+                            if (!image)
+                                image.emplace(vertex.pos, vertex.pos);
+                            image->Add(vertex.pos);
+                        } else if (vertex.col == captionInk) {
+                            REQUIRE(image);
+                            CHECK(image->Contains(vertex.pos));
+                            if (!label)
+                                label.emplace(vertex.pos, vertex.pos);
+                            label->Add(vertex.pos);
+                        }
+                    }
+                }
+            }
+            return label;
+        };
+
+        CHECK_FALSE(draw());
+        timeline.BeginFrame(10);
+        const auto enlarged = draw();
+        REQUIRE(enlarged);
+        settings.user.at(fontSize).value = std::int64_t{1000};
+        REQUIRE(configuration.ResolveAndCommit(settings).HasValue());
+        const auto normal = draw();
+        REQUIRE(normal);
+        CHECK(enlarged->GetHeight() > normal->GetHeight());
+
+        settings.user.at(enabled).value = false;
+        REQUIRE(configuration.ResolveAndCommit(settings).HasValue());
+        CHECK_FALSE(draw());
+        settings.user.at(enabled).value = true;
+        REQUIRE(configuration.ResolveAndCommit(settings).HasValue());
+        viewport.identity = 0;
+        CHECK_FALSE(draw());
+        viewport.identity = identity;
+        model.playViewSource = EditorPlayViewSource::AuthoredCamera;
+        viewport.ready = true;
+        CHECK_FALSE(draw());
+        model.playViewSource = EditorPlayViewSource::SelectedXr;
+        timeline.BeginFrame(30);
+        CHECK_FALSE(draw());
+        panel.OnDetach();
     }
 
     TEST_CASE("Authored-camera Game panel preserves physical readiness and stopped selection", "[unit][editor][gui][xr]") {
