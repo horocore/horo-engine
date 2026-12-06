@@ -41,6 +41,26 @@
 
 namespace Horo::Editor {
     namespace {
+        /** @brief Maps session lifecycle to the workspace view before the XR handoff override. */
+        [[nodiscard]] EditorPlayState ProjectPlaySessionState(const EditorPlaySessionState state, const EditorPlayState current) noexcept {
+            switch (state) {
+                case EditorPlaySessionState::Idle:
+                    return EditorPlayState::Idle;
+                case EditorPlaySessionState::Starting:
+                case EditorPlaySessionState::Reloading:
+                    return EditorPlayState::Starting;
+                case EditorPlaySessionState::Playing:
+                    return EditorPlayState::Playing;
+                case EditorPlaySessionState::Paused:
+                    return EditorPlayState::Paused;
+                case EditorPlaySessionState::Stopping:
+                    return EditorPlayState::Stopping;
+                case EditorPlaySessionState::Failed:
+                    return EditorPlayState::Failed;
+            }
+            return current;
+        }
+
         [[nodiscard]] Math::Transform ResolveRuntimeEntityTransform(const Runtime::RuntimeSceneView &runtimeView,
                                                                     const Runtime::RuntimeEntityView &entity) {
             if (!entity.authoredObject.has_value())
@@ -311,29 +331,7 @@ namespace Horo::Editor {
             m_debugCaptureEntity.reset();
         }
         RefreshCollisionActivation();
-        switch (state) {
-            case EditorPlaySessionState::Idle:
-                m_viewModel->playState = EditorPlayState::Idle;
-                break;
-            case EditorPlaySessionState::Starting:
-                m_viewModel->playState = EditorPlayState::Starting;
-                break;
-            case EditorPlaySessionState::Playing:
-                m_viewModel->playState = EditorPlayState::Playing;
-                break;
-            case EditorPlaySessionState::Paused:
-                m_viewModel->playState = EditorPlayState::Paused;
-                break;
-            case EditorPlaySessionState::Reloading:
-                m_viewModel->playState = EditorPlayState::Starting;
-                break;
-            case EditorPlaySessionState::Stopping:
-                m_viewModel->playState = EditorPlayState::Stopping;
-                break;
-            case EditorPlaySessionState::Failed:
-                m_viewModel->playState = EditorPlayState::Failed;
-                break;
-        }
+        m_viewModel->playState = ProjectPlaySessionState(state, m_viewModel->playState);
         if (m_waitingForXrPreviewRetirement)
             m_viewModel->playState = EditorPlayState::Starting;
         else if (m_xrPreviewHandoffError)
