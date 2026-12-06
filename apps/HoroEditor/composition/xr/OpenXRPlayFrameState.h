@@ -172,9 +172,12 @@ namespace Horo::Application::Internal {
             return Result<bool>::Failure(error);
         }
 
-        /** @brief Starts the sole native prediction and closes non-renderable waits with the same zero-layer protocol. */
+        /** @brief Refreshes gaze for a new prediction and closes non-renderable waits with the same zero-layer protocol. */
         Result<bool> StartPrediction() {
             using Output = Result<bool>;
+            coverageFrame.reset();
+            if (const auto profile = UpdateGazeProfile(); profile.HasError())
+                return Output::Failure(profile.ErrorValue());
             auto state = host.frames_.Snapshot();
             if (writer && writer->frame.IsValid())
                 return Output::Failure(MakeError(XR::XRErrors::OperationIncompatible));

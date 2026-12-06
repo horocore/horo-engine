@@ -716,9 +716,6 @@ namespace Horo::Application::Internal {
         if (admittedCanvas.HasError())
             return Output::Failure(admittedCanvas.ErrorValue());
         if (state.phase == XRFramePhase::Idle) {
-            render_->coverageFrame.reset();
-            if (auto profile = render_->UpdateGazeProfile(); profile.HasError())
-                return Output::Failure(profile.ErrorValue());
             const auto started = render_->StartPrediction();
             if (started.HasError() || !started.Value())
                 return started;
