@@ -94,6 +94,7 @@ class Handler(BaseHTTPRequestHandler):
             "editor-project-lifecycle": self.send_project_lifecycle,
             "editor-inline-patch": self.send_inline_patch,
             "editor-multi-inline-patch": self.send_multi_inline_patch,
+            "editor-structural-patch": self.send_structural_patch,
         }.get(payload["model"])
         if not cloud and editor_chat:
             editor_chat(payload)
@@ -196,6 +197,20 @@ class Handler(BaseHTTPRequestHandler):
                 {"offset": 0, "before": "o", "after": "O"},
                 {"offset": 2, "before": "e", "after": "E"},
             ]},
+        ]}
+        frames = [{"message": {"content": json.dumps(patch)}}, {"done": True}]
+        self.send_records([json.dumps(frame) + "\n" for frame in frames])
+
+    def send_structural_patch(self, payload):
+        messages = payload.get("messages", [])
+        if (len(messages) != 2 or payload.get("tools") or self.headers.get("Authorization") is not None
+                or messages[-1] != {"role": "user", "content": "Propose a new file and rename the attached one"}
+                or not messages[0].get("content", "").endswith("\n\nint value = 1;\n")):
+            self.send_records(["{}"], status=400)
+            return
+        patch = {"version": 1, "files": [
+            {"kind": "create", "path": "src/new.cpp", "text": "int added = 2;\n"},
+            {"kind": "rename", "path": "code.cpp", "destination": "src/renamed.cpp", "hunks": []},
         ]}
         frames = [{"message": {"content": json.dumps(patch)}}, {"done": True}]
         self.send_records([json.dumps(frame) + "\n" for frame in frames])

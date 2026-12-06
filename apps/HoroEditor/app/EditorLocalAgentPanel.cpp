@@ -1160,6 +1160,7 @@ namespace Horo::Editor {
                 patchReview_.reset();
                 patchDiagnostics_.clear();
                 patchDestination_.clear();
+                patchDestinations_.clear();
                 patchCheckpoint_.Abandon();
                 captureSceneSelection_ = {};
                 reviewAgentSceneReferences_ = {};
@@ -1444,6 +1445,8 @@ namespace Horo::Editor {
                     selection_ = -1;
                     response_.clear();
                     patchReview_.reset();
+                    patchDestination_.clear();
+                    patchDestinations_.clear();
                     status_ = nullptr;
                 }
                 if (Button(locale, "discover", !Busy() && !endpoint_.empty()))
@@ -2314,22 +2317,40 @@ namespace Horo::Editor {
                 ++patchApplyRevision_;
             }
 
-            /** @brief Rechecks this exact reply with one explicitly named, read-only destination. */
-            void ReviewPatchDestination() {
+            /** @brief Retains one explicitly named destination without reading the filesystem. */
+            bool AddPatchDestination() {
+                if (patchDestination_.empty())
+                    return true;
                 auto path = SourceDocumentId::Parse(patchDestination_);
                 if (path.HasError()) {
                     status_ = "source_patch_invalid";
-                    return;
+                    return false;
                 }
+                if (std::ranges::find(patchDestinations_, path.Value()) == patchDestinations_.end()) {
+                    if (patchDestinations_.size() == Proposals::Limits{}.maximumFiles) {
+                        status_ = "source_patch_invalid";
+                        return false;
+                    }
+                    patchDestinations_.push_back(std::move(path).Value());
+                }
+                patchDestination_.clear();
+                status_ = nullptr;
+                return true;
+            }
+
+            /** @brief Rechecks this exact reply with the complete explicitly selected read-only destination list. */
+            void ReviewPatchDestinations() {
+                if (!AddPatchDestination() || patchDestinations_.empty())
+                    return;
                 const auto started = patchCheckpoint_.Start(PatchWorker::Operation{
-                    [root = buildRoot_, project = contextProject_, generation = contextGeneration_, path = std::move(path).Value(),
+                    [root = buildRoot_, project = contextProject_, generation = contextGeneration_, paths = patchDestinations_,
                      files = &files_, offered = patchSource_, reply = response_](const std::stop_token stop) -> PatchWorker::Reply {
                     const CancellationSource cancellation;
                     const std::stop_callback cancel{stop, [&] {
                         cancellation.RequestCancellation();
                     }};
-                    const EditorPatchDestination destination{path, root, *files, cancellation.Token()};
-                    return PatchPreview{offered.turn, PrepareEditorLocalPatchReview(reply, offered, project, generation, &destination)};
+                    const EditorPatchDestinations destinations{paths, root, *files, cancellation.Token()};
+                    return PatchPreview{offered.turn, PrepareEditorLocalPatchReview(reply, offered, project, generation, &destinations)};
                 }});
                 status_ = started ? "working" : "source_patch_invalid";
             }
@@ -2772,7 +2793,7 @@ namespace Horo::Editor {
 
             /** @brief Publishes the destination observation as an inert review in the attached workspace. */
             void AdoptPatchCheckpoint(PatchPreview &preview) {
-                if (preview.turn != patchSource_.turn)
+                if (preview.turn != patchSource_.turn || !IsEditorLocalPatchReply(response_))
                     return;
                 if (preview.review.HasError()) {
                     status_ = "source_patch_invalid";
@@ -2805,15 +2826,28 @@ namespace Horo::Editor {
                     LoadPatchReview();
             }
 
-            /** @brief Lets the user name the exact structural destination without reading any source from it. */
+            /** @brief Lets the user name each structural destination before requesting a detached review. */
             void DrawPatchDestination(const ILocalizationService &locale, const Theme::Fonts &fonts) {
                 if (!patchSource_.turn || !requestSourceReview_ || buildRoot_.empty() || !IsEditorLocalPatchReply(response_))
                     return;
                 Ui::WrappedText(ImGui::GetContentRegionAvail().x, LocalizedText(locale, "source_patch_destination"), Theme::Text(), fonts);
                 ImGui::BeginDisabled(!CanCheckpointPatchReview());
+                for (auto selected = patchDestinations_.begin(); selected != patchDestinations_.end(); ++selected) {
+                    const auto &path = selected->Value();
+                    ImGui::PushID(static_cast<int>(std::hash<std::string>{}(path)));
+                    Ui::WrappedText(ImGui::GetContentRegionAvail().x, path, Theme::Muted(), fonts);
+                    const bool remove = Button(locale, "source_patch_destination_remove", true);
+                    ImGui::PopID();
+                    if (remove) {
+                        patchDestinations_.erase(selected);
+                        break;
+                    }
+                }
                 static_cast<void>(DrawTextField("##PatchDestination", patchDestination_, MaximumSourceDocumentIdBytes, fonts));
-                if (Button(locale, "source_patch_destination_review", !patchDestination_.empty()))
-                    ReviewPatchDestination();
+                if (Button(locale, "source_patch_destination_add", !patchDestination_.empty()))
+                    static_cast<void>(AddPatchDestination());
+                if (Button(locale, "source_patch_destination_review", !patchDestination_.empty() || !patchDestinations_.empty()))
+                    ReviewPatchDestinations();
                 ImGui::EndDisabled();
             }
 
@@ -2973,6 +3007,7 @@ namespace Horo::Editor {
                             patchSource_.turn = 0;
                         patchReview_.reset();
                         patchDestination_.clear();
+                        patchDestinations_.clear();
                         return true;
                     }
                 } catch (const std::bad_alloc &) {
@@ -3189,6 +3224,7 @@ namespace Horo::Editor {
             std::uint64_t patchApplyRevision_{}; /**< Changes with each presented review or accepted decision change. */
             std::vector<PatchDiagnostics> patchDiagnostics_;
             std::string patchDestination_;
+            std::vector<SourceDocumentId> patchDestinations_;
             std::shared_ptr<const Platform::IProjectReadFiles> projectFiles_;
             std::string projectReadIdentity_;
             std::string savedFilePath_;

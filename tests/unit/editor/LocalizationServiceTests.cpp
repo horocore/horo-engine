@@ -392,6 +392,8 @@ namespace {
             "workspace.local_agent.patch_file_dirty_delete",
             "workspace.local_agent.patch_file_case_only_rename",
             "workspace.local_agent.source_patch_destination",
+            "workspace.local_agent.source_patch_destination_add",
+            "workspace.local_agent.source_patch_destination_remove",
             "workspace.local_agent.source_patch_destination_review",
             "workspace.local_agent.source_patch_create_preview",
             "workspace.local_agent.source_patch_check_syntax",

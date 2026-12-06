@@ -1221,10 +1221,12 @@ Deleting a source with unsaved edits is a planning conflict, even when the
 proposal captures the current revision. The review also identifies a case-only
 rename as a portable path conflict. Both checks reject acceptance independently
 of the preview so a supplied preview cannot bypass them.
-For create or rename review the user may name one exact project-relative
-destination for the current reply. An I/O worker walks the existing parent
-directories and distinguishes absent leaves, occupied names, missing parents,
-case aliases and redirects. The destination grants read-only review scope.
+For create or rename review the user selects every exact project-relative
+destination for the current reply. The editor matches the complete selection to
+the proposal's structural operands before inspecting any destination. An I/O
+worker walks the existing parent directories and distinguishes absent leaves,
+occupied names, missing parents, case aliases and redirects. The selection
+grants read-only review scope.
 New file text uses the same paged preview. Restoring a saved review checks
 its structural destinations again before restoring accepted decisions.
 Applying one accepted creation stages an ordinary dirty Source tab without a

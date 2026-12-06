@@ -41,9 +41,9 @@ namespace Horo::Editor {
                                         const DurableFileSystem &files, std::vector<Proposals::SourcePathObservation> &observations,
                                         const CancellationToken &stop);
 
-    /** @brief One destination explicitly selected for the current reply's read-only review. */
-    struct EditorPatchDestination final {
-        SourceDocumentId path;
+    /** @brief Exact destinations explicitly selected for the current reply's read-only review. */
+    struct EditorPatchDestinations final {
+        std::span<const SourceDocumentId> paths;
         const std::filesystem::path &root;
         const DurableFileSystem &files;
         CancellationToken stop;
@@ -70,14 +70,14 @@ namespace Horo::Editor {
     /** @brief Reports whether a complete reply begins with a supported patch format. */
     [[nodiscard]] bool IsEditorLocalPatchReply(std::string_view answer);
 
-    /** @brief Prepares a complete supported reply using the exact offered sources and optional read-only destination.
+    /** @brief Prepares a complete supported reply using the exact offered sources and optional read-only destinations.
      * @param answer Complete model reply. @param source Exact sources originally offered to the turn.
      * @param project Current project identity. @param generation Current project attachment generation.
-     * @param destination Optional exact destination selected by the user. When supplied this runs on the I/O worker.
+     * @param destinations Optional bounded list of exact destinations selected by the user. When supplied this runs on the I/O worker.
      * @return Detached review or a typed admission failure. No source is opened, created, or changed.
      */
     [[nodiscard]] Result<EditorLocalAgentPatchReview> PrepareEditorLocalPatchReview(std::string_view answer,
                                                                                     const EditorLocalAgentPatchSource &source,
                                                                                     std::string_view project, std::uint64_t generation,
-                                                                                    const EditorPatchDestination *destination = nullptr);
+                                                                                    const EditorPatchDestinations *destinations = nullptr);
 }  // namespace Horo::Editor

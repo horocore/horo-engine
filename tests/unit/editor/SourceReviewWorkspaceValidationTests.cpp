@@ -116,7 +116,7 @@ namespace {
         EditorWorkspaceViewCommandData ApplyReview(
             const std::string_view patch =
                 R"({"version":1,"files":[{"kind":"edit","path":"source.cpp","hunks":[{"offset":12,"before":"1","after":"2"}]}]})",
-            const EditorPatchDestination *destination = nullptr, const Validation expected = Validation::SaveRequired) {
+            const EditorPatchDestinations *destination = nullptr, const Validation expected = Validation::SaveRequired) {
             workspace->ProcessCommand(
                 {.command = Command::OpenSourceFile,
                  .sourceOpenRequest = SourceOpenRequest{.path = project.directory / "source.cpp", .mode = SourceOpenMode::EmbeddedOnly}});
@@ -271,17 +271,16 @@ namespace {
         const auto original = fixture.project.directory / "source.cpp";
         REQUIRE(std::filesystem::create_directory(fixture.project.directory / "nested"));
         const auto renamed = fixture.project.directory / "nested/renamed.cpp";
-        const EditorPatchDestination destination{SourceDocumentId::Parse("nested/renamed.cpp").Value(), fixture.project.directory,
-                                                 fixture.files, fixture.lifetime.Token()};
-        REQUIRE(ObserveSourceDestination(destination.path, destination.root, destination.files, destination.stop) ==
-                SourcePathState::Absent);
+        const std::array paths{SourceDocumentId::Parse("nested/renamed.cpp").Value()};
+        const EditorPatchDestinations destination{paths, fixture.project.directory, fixture.files, fixture.lifetime.Token()};
+        REQUIRE(ObserveSourceDestination(paths.front(), destination.root, destination.files, destination.stop) == SourcePathState::Absent);
         constexpr auto patch =
             R"({"version":1,"files":[{"kind":"rename","path":"source.cpp","destination":"nested/renamed.cpp","hunks":[]}]})";
         auto approved = fixture.ApplyReview(patch, &destination, Validation::Ready);
         REQUIRE(workspace.ReadSourceReviewStatus().disposition == SourceReviewDisposition::Saved);
         REQUIRE_FALSE(std::filesystem::exists(original));
         const auto renamedSource = workspace.ViewModel().Source().documents.front();
-        REQUIRE(renamedSource.Identity().key.source == destination.path);
+        REQUIRE(renamedSource.Identity().key.source == paths.front());
         REQUIRE_FALSE(renamedSource.Dirty());
         {
             std::ifstream disk(renamed, std::ios::binary);

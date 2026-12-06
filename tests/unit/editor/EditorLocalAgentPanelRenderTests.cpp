@@ -1764,7 +1764,8 @@ namespace {
         const EditorLocalAgentPatchSource offered{{source}, "example/model:latest", 1};
         NativeDurableFileSystem files;
         const auto path = SourceDocumentId::Parse("src/new.cpp").Value();
-        const EditorPatchDestination destination{path, project.directory, files, {}};
+        const std::array paths{path};
+        const EditorPatchDestinations destination{paths, project.directory, files, {}};
         constexpr auto create = R"({"version":1,"files":[{"kind":"create","path":"src/new.cpp","text":"new text"}]})";
         constexpr auto rename = R"({"version":1,"files":[{"kind":"rename","path":"code.cpp","destination":"src/new.cpp","hunks":[]}]})";
         CHECK(PrepareEditorLocalPatchReview(create, offered, "workspace", 1).HasError());
@@ -2406,6 +2407,116 @@ namespace {
         CHECK((reviewed.find("replacement context line") != std::string::npos) == selectReplacement);
         CHECK(reviewed.find("Review the exact context") != std::string::npos);
         CHECK(owner.Snapshot(retained.Identity().instance).Value().SharesStateWith(retained));
+    }
+
+    TEST_CASE("Structural review requires the exact destination set", "[editor][agent][source]") {
+        using namespace Proposals;
+        TestSupport::SourceProject project;
+        project.Put("base");
+        REQUIRE(std::filesystem::create_directory(project.directory / "src"));
+        SourceDocumentService owner{project.directory};
+        const auto source = owner.Open(project.Identity(), project.directory / "code.cpp").Value();
+        const EditorLocalAgentPatchSource offered{{source}, "test", 1};
+        constexpr auto reply = R"({"version":1,"files":[{"kind":"create","path":"src/new.cpp","text":"new"},
+            {"kind":"rename","path":"code.cpp","destination":"src/renamed.cpp","hunks":[]}]})";
+        NativeDurableFileSystem files;
+        CancellationSource stop;
+        auto paths = std::vector{SourceDocumentId::Parse("src/new.cpp").Value(), SourceDocumentId::Parse("src/renamed.cpp").Value()};
+        auto expected = std::optional<ErrorCode>{};
+        SECTION("a destination is omitted") {
+            paths.pop_back();
+            expected = Errors::PolicyDenied.code;
+        }
+        SECTION("a destination is not in the proposal") {
+            paths.push_back(SourceDocumentId::Parse("src/unrelated.cpp").Value());
+            expected = Errors::PolicyDenied.code;
+        }
+        SECTION("destination inspection was cancelled") {
+            stop.RequestCancellation();
+            expected = SourceDocumentErrors::Cancelled.code;
+        }
+        bool collision = false;
+        SECTION("a destination is occupied") {
+            project.Put("existing", "src/new.cpp");
+            collision = true;
+        }
+        const EditorPatchDestinations destinations{paths, project.directory, files, stop.Token()};
+        const auto result = PrepareEditorLocalPatchReview(reply, offered, "workspace", 1, &destinations);
+        if (expected) {
+            REQUIRE(result.HasError());
+            CHECK(result.ErrorValue().code.Value() == expected->Value());
+        } else {
+            REQUIRE(result.HasValue());
+            REQUIRE(result.Value().plan->entries.size() == 2);
+            CHECK(std::holds_alternative<FilePreview>(result.Value().plan->entries[0]));
+            REQUIRE(std::holds_alternative<PlanConflict>(result.Value().plan->entries[1]));
+            CHECK(std::get<PlanConflict>(result.Value().plan->entries[1]).reason == PlanConflictReason::DestinationOccupied);
+        }
+        CHECK(owner.Snapshot(source.Identity().instance).Value().SharesStateWith(source));
+        CHECK(std::filesystem::exists(project.directory / "src/new.cpp") == collision);
+        CHECK_FALSE(std::filesystem::exists(project.directory / "src/renamed.cpp"));
+        CHECK_FALSE(std::filesystem::exists(project.directory / "src/unrelated.cpp"));
+    }
+
+    TEST_CASE("Chat reviews a structural group only after every destination is explicitly selected", "[.][chat-http]") {
+        const auto *endpoint = std::getenv("HORO_MODEL_TEST_ENDPOINT");
+        REQUIRE(endpoint);
+        TestSupport::SourceProject project;
+        project.Put("int value = 1;\n");
+        REQUIRE(std::filesystem::create_directory(project.directory / "src"));
+        SourceDocumentService owner{project.directory};
+        const auto source = owner.Open(project.Identity(), project.directory / "code.cpp").Value();
+        const std::array sources{source};
+        LocalAgentFixture fixture{"en-US", [&](PanelContext &panel) {
+            panel.projectFileRoot = &project.directory;
+            panel.openSourceSnapshots = [&] {
+                return std::span<const SourceDocumentSnapshot>{sources};
+            };
+            panel.requestSourceReview = [](const auto &, const auto &, auto, auto &) {
+                return false;
+            };
+        }};
+        fixture.Draw(420);
+        fixture.Enter("##Endpoint", endpoint);
+        fixture.Enter("##Model", "editor-structural-patch");
+        fixture.Enter("##Prompt", "Propose a new file and rename the attached one");
+        fixture.Activate("###context_file_offer");
+        auto *chat = fixture.ChatWindow();
+        REQUIRE(chat);
+        const auto instance = std::to_string(source.Identity().instance.Value());
+        ImGui::ActivateItemByID(ImHashStr("###context_file_add", 0, chat->GetID(instance.c_str())));
+        fixture.Draw(420);
+        fixture.Activate("###context_files_preview");
+        fixture.Activate("###context_approve");
+        REQUIRE(Await([&] {
+            return fixture.DrawnText().find("src/renamed.cpp") != std::string::npos;
+        }));
+
+        fixture.Enter("##PatchDestination", "src/new.cpp");
+        fixture.Activate("###source_patch_destination_add");
+        fixture.Enter("##PatchDestination", "src/new.cpp");
+        fixture.Activate("###source_patch_destination_add");
+        const auto selected = fixture.DrawnText();
+        const auto firstRemoval = selected.find("Remove destination");
+        REQUIRE(firstRemoval != std::string::npos);
+        CHECK(selected.find("Remove destination", firstRemoval + 1) == std::string::npos);
+        fixture.Enter("##PatchDestination", "src/renamed.cpp");
+        fixture.Activate("###source_patch_destination_review");
+        REQUIRE(Await([&] {
+            const auto response = fixture.DrawnText(350);
+            const auto first = response.find("Awaiting review");
+            return first != std::string::npos && response.find("Awaiting review", first + 1) != std::string::npos;
+        }));
+        const auto review = fixture.DrawnText(350);
+        CHECK(review.find("New file") != std::string::npos);
+        CHECK(review.find("Rename file") != std::string::npos);
+        CHECK(review.find("src/new.cpp") != std::string::npos);
+        CHECK(review.find("src/renamed.cpp") != std::string::npos);
+        CHECK(fixture.command.command == EditorWorkspaceViewCommand::None);
+        CHECK(owner.Snapshot(source.Identity().instance).Value().SharesStateWith(source));
+        CHECK(std::filesystem::is_regular_file(project.directory / "code.cpp"));
+        CHECK_FALSE(std::filesystem::exists(project.directory / "src/new.cpp"));
+        CHECK_FALSE(std::filesystem::exists(project.directory / "src/renamed.cpp"));
     }
 
     TEST_CASE("The file picker sends the selected sources and routes each returned card", "[.][chat-http]") {
