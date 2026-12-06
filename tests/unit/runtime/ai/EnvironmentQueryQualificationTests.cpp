@@ -130,6 +130,34 @@ namespace Horo::AI {
                 CHECK(evidence.workUnits == CandidateCount * (2 + std::bit_width(CandidateCount) + TestUnits + ScoringUnits));
                 CHECK(evidence.allocations == 0);
                 SUCCEED("Fixed-tick distance workload completed");
+
+                const auto snapshot = query->ReadDebugSnapshot(scene->View());
+                if (samples == 0) {
+                    CHECK_FALSE(snapshot.has_value());
+                    continue;
+                }
+
+                REQUIRE(snapshot.has_value());
+                CHECK_FALSE(snapshot->stale);
+                CHECK(snapshot->terminalStatus == QueryExecutionStatus::Completed);
+                CHECK(snapshot->generated == CandidateCount);
+                CHECK(snapshot->evaluated == CandidateCount);
+                REQUIRE(snapshot->candidates.size() == samples);
+                REQUIRE(snapshot->stages.size() == samples);
+                CHECK(snapshot->candidates.front().index == 0);
+                CHECK(snapshot->candidates.back().index == CandidateCount - 1);
+                for (std::size_t sample = 0; sample < samples; ++sample) {
+                    const auto &candidate = snapshot->candidates[sample];
+                    CHECK_FALSE(candidate.point.has_value());
+                    REQUIRE(candidate.score.has_value());
+                    CHECK(candidate.score->itemIndex == candidate.index);
+                    CHECK(snapshot->stages[sample].candidateIndex == candidate.index);
+                }
+                REQUIRE(snapshot->winners.size() == WinnerCount);
+                for (std::size_t index = 0; index < WinnerCount; ++index) {
+                    CHECK(snapshot->winners[index].itemIndex == result.winners[index].score.itemIndex);
+                    CHECK(snapshot->winners[index].scoreKey == result.winners[index].score.scoreKey);
+                }
             }
         }
     }  // namespace

@@ -119,6 +119,31 @@ build/tests/HoroAISightTests '[allocation]'
 build/tests/HoroGameplayPhysicsTests '[ai][perception][hearing]'
 ```
 
+## Environment Query qualification
+
+The deterministic distance fixture evaluated 4,096 authored points and returned
+the same four ranked winners with debug capture disabled and with a 64-sample
+budget. Each profile charged 69,632 work units and requested zero C++ allocations
+between admission and terminal publication. Capture retained 64 candidate rows
+and 64 stage rows without world positions. On Windows x64 Debug on a Ryzen 7
+9800X3D, five paired runs took 3.78–3.85 ms with capture off and 3.82–4.03 ms
+with capture on. The timing excludes admission, plan creation, and reading the
+copied diagnostic snapshot.
+
+The same build passed 83 `[eqs]` cases across `HoroAITests`,
+`HoroAINavigationTests`, and `HoroAISightTests`, with native Navigation and
+Physics enabled. These include real reachability and occlusion for cover,
+stable scoring and tie breaks, partial paths, exact cache invalidation, and
+pending work retirement on cancellation or Scene replacement. Streaming-package
+I/O was outside this run.
+
+```sh
+cmake --build build --parallel 5 --target HoroAITests HoroAINavigationTests HoroAISightTests
+build/tests/HoroAITests '[eqs]'
+build/tests/HoroAINavigationTests '[eqs]'
+build/tests/HoroAISightTests '[eqs]'
+```
+
 ## Offline evaluation manifests
 
 Use `qualify_ai_evaluation.py` to export metadata from an existing headless
