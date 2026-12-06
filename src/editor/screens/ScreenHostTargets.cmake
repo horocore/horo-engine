@@ -46,7 +46,9 @@ target_link_libraries(HoroGuiScreenHostSupportInternal INTERFACE HoroEngine::Gui
     HoroEngine::PlatformFileStorage HoroEditorSettingsPresentationInternal)
 
 # The modal consumes the typed setup port independently of the product renderer.
-add_library(HoroEditorXrSetupModalInternal STATIC editor/modals/xr_setup/XrSetupModal.cpp)
+add_library(HoroEditorXrSetupModalInternal STATIC
+    editor/modals/xr_setup/XrSetupModal.cpp
+    editor/modals/xr_setup/XrSetupObservationView.cpp)
 target_compile_features(HoroEditorXrSetupModalInternal PUBLIC cxx_std_20)
 set(_horo_xr_setup_modal_headers "${CMAKE_CURRENT_BINARY_DIR}/internal/editor-xr-setup-modal")
 horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/editor/modals/xr_setup/XrSetupModal.h"
