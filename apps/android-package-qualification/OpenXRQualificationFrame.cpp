@@ -1,7 +1,7 @@
 #include "OpenXRQualificationFrame.h"
 
-#include "Horo/Runtime/Render/RenderGraphSynchronization.h"
 #include "Horo/XR/XRErrors.h"
+#include "OpenXRVulkanSwapchain.h"
 
 #include <algorithm>
 #include <array>
@@ -28,60 +28,6 @@ namespace Horo::AndroidQualification {
                     return Result<void>::Failure(MakeError(XRErrors::OperationUnavailable));
             }
             return Result<void>::Success();
-        }
-
-        /** @brief Clears one acquired color attachment on the canonical graphics queue and promises its required final state. */
-        Result<void> ClearProjectionImage(RenderFrontend &renderer, RenderQueueId queue, const XRFrameSnapshot &snapshot,
-                                          const NativeSwapchainAcquisition &image, FramebufferExtent extent,
-                                          std::optional<RenderCpuWait> &gpu) {
-            using Outcome = Result<void>;
-            auto created = RenderGraphBuilder::Create({.maxPasses = 1, .maxResources = 1, .maxUsages = 1, .maxDependencies = 1});
-            if (created.HasError())
-                return Outcome::Failure(created.ErrorValue());
-            auto builder = std::move(created).Value();
-            const auto pass = builder.AddPass(RenderPassKind::Graphics, RenderQueueRole::Graphics);
-            if (pass.HasError())
-                return Outcome::Failure(pass.ErrorValue());
-            const auto target = builder.ImportTexture(image.texture, RenderGraphResourceClass::External);
-            if (target.HasError())
-                return Outcome::Failure(target.ErrorValue());
-            if (auto added =
-                    builder.AddUsage({pass.Value(), target.Value(), RenderGraphAccess::Write, RenderGraphUsageKind::ColorAttachment});
-                added.HasError())
-                return added;
-            const auto graph = builder.Finalize();
-            if (graph.HasError())
-                return Outcome::Failure(graph.ErrorValue());
-            const auto schedule = CompileRenderGraph(graph.Value());
-            if (schedule.HasError())
-                return Outcome::Failure(schedule.ErrorValue());
-            const std::array queues{RenderQueueAssignment{RenderQueueRole::Graphics, queue}};
-            const std::array initial{RenderGraphImportedState{target.Value(), {}, RenderGraphInitialContents::Discarded}};
-            const std::array final{
-                RenderGraphFinalState{target.Value(),
-                                      {RenderGraphSynchronizationAccess::ReadWrite, RenderGraphSynchronizationOperation::ColorAttachment,
-                                       RenderGraphPipelineScope::External, RenderGraphTextureLayout::ColorAttachment, queue}}};
-            const auto synchronization = SynthesizeRenderGraphSynchronization(graph.Value(), schedule.Value(), queues, initial, final);
-            if (synchronization.HasError())
-                return Outcome::Failure(synchronization.ErrorValue());
-            const auto execution = CompileRenderGraphExecution(graph.Value(), schedule.Value(), synchronization.Value(), queues);
-            if (execution.HasError())
-                return Outcome::Failure(execution.ErrorValue());
-            const std::array workload{RenderGraphPassWorkload{pass.Value(), RenderGraphColorAttachment{target.Value(), {}}}};
-            const std::array submission{RenderGraphQueueSubmission{{queue, {1}, {}, {queue, 1}}, {0, 1}}};
-            auto opened = renderer.BeginFrame({snapshot.frame.sequence, extent});
-            if (opened.HasError())
-                return Outcome::Failure(opened.ErrorValue());
-            auto rendererFrame = std::move(opened).Value();
-            const auto cleared = rendererFrame.ExecuteSubmittedGraph(execution.Value(), workload, submission);
-            if (cleared.HasError())
-                return Outcome::Failure(cleared.ErrorValue());
-            const auto submitted = rendererFrame.Present();
-            if (submitted.HasError())
-                return submitted;
-            gpu.emplace(RenderCpuWait{.completion = submission.front().submission.signal,
-                                      .expectedDeviceIncarnation = renderer.Capabilities().support.deviceIncarnation});
-            return Outcome::Success();
         }
 
         /** @brief Maps native validated camera values to the canonical Local projection plan. */
@@ -113,13 +59,78 @@ namespace Horo::AndroidQualification {
         }
     }  // namespace
 
+    /** @copydoc OpenXRQualificationClear::OpenXRQualificationClear */
+    OpenXRQualificationClear::OpenXRQualificationClear(RenderFrontend &renderer, FramebufferExtent extent, RenderGraphResourceId slot,
+                                                       RenderGraphPassRef pass, Detail::PreparedRenderGraphTemplate topology,
+                                                       std::uint64_t deviceIncarnation) noexcept
+        : renderer_(&renderer), extent_(extent), slot_(slot), pass_(pass), topology_(std::move(topology)),
+          deviceIncarnation_(deviceIncarnation) {}
+
+    /** @copydoc OpenXRQualificationClear::Prepare */
+    Result<OpenXRQualificationClear> OpenXRQualificationClear::Prepare(RenderFrontend &renderer,
+                                                                       const Detail::RenderExternalTextureFacts &color) {
+        using Outcome = Result<OpenXRQualificationClear>;
+        if (color.descriptor.layerCount != StereoViews || color.deviceIncarnation != renderer.Capabilities().support.deviceIncarnation)
+            return Outcome::Failure(MakeError(XRErrors::ExternalTargetInvalid));
+        auto created = RenderGraphBuilder::Create({.maxPasses = 1, .maxResources = 1, .maxUsages = 1, .maxDependencies = 1});
+        if (created.HasError())
+            return Outcome::Failure(created.ErrorValue());
+        auto builder = std::move(created).Value();
+        const auto pass = builder.AddPass(RenderPassKind::Graphics, RenderQueueRole::Graphics);
+        if (pass.HasError())
+            return Outcome::Failure(pass.ErrorValue());
+        const auto slot = Detail::PreparedRenderGraphTemplate::DeclareTexture(builder, color.descriptor, color.acquired,
+                                                                              color.requiredFinal, color.deviceIncarnation);
+        if (slot.HasError())
+            return Outcome::Failure(slot.ErrorValue());
+        const auto target = slot.Value().resource;
+        if (const auto added = builder.AddUsage({pass.Value(), target, RenderGraphAccess::Write, RenderGraphUsageKind::ColorAttachment});
+            added.HasError())
+            return Outcome::Failure(added.ErrorValue());
+        auto graph = builder.Finalize();
+        if (graph.HasError())
+            return Outcome::Failure(graph.ErrorValue());
+        const std::array queues{RenderQueueAssignment{RenderQueueRole::Graphics, color.acquired.queue}};
+        const std::array slots{slot.Value()};
+        auto topology = Detail::PreparedRenderGraphTemplate::Prepare(std::move(graph).Value(), slots, {}, queues, 1);
+        if (topology.HasError())
+            return Outcome::Failure(topology.ErrorValue());
+        return Outcome::Success(
+            {renderer, color.descriptor.extent, target, pass.Value(), std::move(topology).Value(), color.deviceIncarnation});
+    }
+
+    /** @copydoc OpenXRQualificationClear::Submit */
+    Result<RenderCpuWait> OpenXRQualificationClear::Submit(std::uint64_t frame, RenderTextureHandle texture) {
+        using Outcome = Result<RenderCpuWait>;
+        const std::array bindings{Detail::RenderGraphExternalTextureBinding{slot_, texture}};
+        const auto graph = topology_.Bind(*renderer_, 0, bindings);
+        if (graph.HasError())
+            return Outcome::Failure(graph.ErrorValue());
+        auto opened = renderer_->BeginFrame({frame, extent_});
+        if (opened.HasError())
+            return Outcome::Failure(opened.ErrorValue());
+        auto rendererFrame = std::move(opened).Value();
+        auto reserved = rendererFrame.ReserveSubmission(RenderQueueRole::Graphics);
+        if (reserved.HasError())
+            return Outcome::Failure(reserved.ErrorValue());
+        const std::array workload{RenderGraphPassWorkload{pass_, RenderGraphColorAttachment{slot_, {}}}};
+        const std::array submission{RenderGraphQueueSubmission{reserved.Value(), {0, 1}}};
+        const auto cleared = rendererFrame.ExecuteSubmittedGraph(*graph.Value(), workload, submission);
+        if (cleared.HasError())
+            return Outcome::Failure(cleared.ErrorValue());
+        const auto submitted = rendererFrame.Present();
+        if (submitted.HasError())
+            return Outcome::Failure(submitted.ErrorValue());
+        return Outcome::Success({.completion = reserved.Value().signal, .expectedDeviceIncarnation = deviceIncarnation_});
+    }
+
     /** @copydoc OpenXRQualificationFrame::OpenXRQualificationFrame */
     OpenXRQualificationFrame::OpenXRQualificationFrame(OpenXRNativeSession &native, OpenXRSwapchain &swapchain,
-                                                       OpenXRQualificationInput &input, RenderFrontend &renderer,
-                                                       RenderQueueId graphicsQueue, const XRLoaderPreflightSnapshot &preflight,
-                                                       NativeOpenXRDispatch dispatch, RenderTextureDescriptor texture)
-        : native_(native), swapchain_(swapchain), input_(input), renderer_(renderer), graphicsQueue_(graphicsQueue), preflight_(preflight),
-          dispatch_(dispatch), texture_(texture) {}
+                                                       const OpenXRVulkanSwapchainImages &images, OpenXRQualificationInput &input,
+                                                       RenderFrontend &renderer, const XRLoaderPreflightSnapshot &preflight,
+                                                       NativeOpenXRDispatch dispatch)
+        : native_(native), swapchain_(swapchain), images_(images), input_(input), renderer_(renderer), preflight_(preflight),
+          dispatch_(dispatch) {}
 
     /** @copydoc OpenXRQualificationFrame::Start */
     Result<void> OpenXRQualificationFrame::Start(const NativeSystemCensus &system, const NativeSessionCensus &session) {
@@ -135,6 +146,15 @@ namespace Horo::AndroidQualification {
         if (clock.Value().state != NativeExtensionState::Enabled || system.primaryViewCount != StereoViews ||
             swapchain_.Phase() != NativeSwapchainPhase::Prepared)
             return Outcome::Failure(MakeError(XRErrors::OperationUnsupported));
+
+        const auto color = images_.PreparedColorFacts();
+        if (color.HasError())
+            return Outcome::Failure(color.ErrorValue());
+        auto clear = OpenXRQualificationClear::Prepare(renderer_, color.Value());
+        if (clear.HasError())
+            return Outcome::Failure(clear.ErrorValue());
+        texture_ = color.Value().descriptor;
+        clear_.emplace(std::move(clear).Value());
 
         const auto selectedSystem = native_.PreparedSystem({preflight_, preflight_.Attempt()});
         if (selectedSystem.HasError())
@@ -306,8 +326,10 @@ namespace Horo::AndroidQualification {
                                              {XRViewAdmissionMode::PrimaryStereo, StereoViews});
         if (plan.HasError())
             return Outcome::Failure(plan.ErrorValue());
-        if (auto cleared = ClearProjectionImage(renderer_, graphicsQueue_, snapshot, *image_, texture_.extent, gpu_); cleared.HasError())
-            return cleared;
+        const auto cleared = clear_->Submit(snapshot.frame.sequence, image_->texture);
+        if (cleared.HasError())
+            return Outcome::Failure(cleared.ErrorValue());
+        gpu_.emplace(cleared.Value());
         if (frames_.Submit(snapshot.frame, images) != XRFrameStatus::Ok)
             return Outcome::Failure(MakeError(XRErrors::OperationIncompatible));
         plan_.emplace(std::move(plan).Value());

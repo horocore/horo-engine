@@ -84,7 +84,6 @@ namespace Horo::AndroidQualification {
 
             XR::OpenXRInternal::OpenXRVulkanSwapchainImages images;
             XR::OpenXRInternal::OpenXRSwapchain owner;
-            Render::RenderTextureDescriptor texture;
         };
 
         const XR::XRLoaderPreflightRequest selection_;

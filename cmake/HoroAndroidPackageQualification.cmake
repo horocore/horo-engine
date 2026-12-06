@@ -145,6 +145,7 @@ if(HORO_ANDROID_QUALIFICATION_OPENXR_DISCOVERY)
                     target_sources(HoroAndroidPackageQualification PRIVATE
                         "${CMAKE_CURRENT_SOURCE_DIR}/apps/android-package-qualification/OpenXRQualificationFrame.cpp")
                     target_compile_definitions(HoroAndroidPackageQualification PRIVATE HORO_ANDROID_QUALIFICATION_OPENXR_FRAME=1)
+                    target_link_libraries(HoroAndroidPackageQualification PRIVATE HoroRenderGraphTemplateInterface)
                 endif()
             endif()
         endif()

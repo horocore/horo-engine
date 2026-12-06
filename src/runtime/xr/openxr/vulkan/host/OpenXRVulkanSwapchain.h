@@ -76,6 +76,11 @@ namespace Horo::XR::OpenXRInternal {
                                                                      std::span<const std::int64_t> formats) const override;
         [[nodiscard]] Result<void> EnumeratePreparedColor(const Render::RenderTextureDescriptor &texture, std::uint32_t count,
                                                           const IOpenXRSwapchainImageEnumeration &enumeration) override;
+        /** @brief Copies cold ordinary color allocation facts from the same prepared Vulkan source.
+         * @return Exact descriptor, acquire/final state and selected device, or typed unprepared/stale refusal.
+         * @pre Owner lane after StageColorProjection and before adoption. No image is imported or made available.
+         */
+        [[nodiscard]] Result<Render::Detail::RenderExternalTextureFacts> PreparedColorFacts() const;
         [[nodiscard]] Result<Render::RenderTextureHandle> Import(const NativeSwapchainRequest &request, const XRSwapchainImageId &image,
                                                                  std::uint32_t index) override;
         [[nodiscard]] Result<void> Retire(Render::RenderTextureHandle texture) override;

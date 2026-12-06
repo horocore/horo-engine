@@ -6455,7 +6455,7 @@ if (HORO_BUILD_RENDER_VULKAN)
         target_link_libraries(HoroXROpenXRVulkanHostInterfaceConsumer PRIVATE HoroXROpenXRVulkanHostInterface)
         add_dependencies(HoroRenderVulkanTests HoroXROpenXRVulkanHostInterfaceConsumer)
         target_link_libraries(HoroRenderVulkanTests PRIVATE HoroXROpenXRVulkanHostInterface HoroXROpenXRVulkan
-            HoroOpenXRApplicationClock HoroEngine::XRInputBindings)
+            HoroOpenXRApplicationClock HoroEngine::XRInputBindings HoroRenderGraphTemplateInterface)
     endif ()
     if (TARGET HoroEditorVulkanXrHostInterface)
         target_sources(HoroRenderVulkanTests PRIVATE unit/editor/EditorVulkanXrMirrorTests.cpp)

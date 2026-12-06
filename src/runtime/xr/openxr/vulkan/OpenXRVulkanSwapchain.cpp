@@ -360,6 +360,22 @@ namespace Horo::XR::OpenXRInternal {
         return EnumerateViews({{}, texture, NativeSwapchainRole::Color}, count, enumeration);
     }
 
+    /** @copydoc OpenXRVulkanSwapchainImages::PreparedColorFacts */
+    Result<Render::Detail::RenderExternalTextureFacts> OpenXRVulkanSwapchainImages::PreparedColorFacts() const {
+        using Outcome = Result<Render::Detail::RenderExternalTextureFacts>;
+        if (const auto graphics = graphics_->ValidatePreparation(); graphics.HasError())
+            return Outcome::Failure(graphics.ErrorValue());
+        if (!owner_ || owner_->Phase() != NativeSwapchainPhase::Prepared || count_ == 0 || !sources_.front() || imported_.IsValid())
+            return Outcome::Failure(MakeError(XRErrors::OperationUnavailable));
+        const auto &source = *sources_.front();
+        if (source.request.role != NativeSwapchainRole::Color || source.request.target.IsValid())
+            return Outcome::Failure(MakeError(XRErrors::OperationIncompatible));
+        if (source.incarnation != frontend_->Capabilities().support.deviceIncarnation || source.device != binding_->device ||
+            source.family != binding_->queueFamilyIndex)
+            return Outcome::Failure(MakeError(XRErrors::CapabilityStale));
+        return Outcome::Success({source.Descriptor(), source.AcquiredState(), source.RequiredFinalState(), source.DeviceIncarnation()});
+    }
+
     /** @copydoc OpenXRVulkanSwapchainImages::Enumerate */
     Result<void> OpenXRVulkanSwapchainImages::Enumerate(const NativeSwapchainRequest &request, const std::uint32_t count,
                                                         const IOpenXRSwapchainImageEnumeration &enumeration) {

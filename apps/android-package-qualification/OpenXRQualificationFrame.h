@@ -7,18 +7,52 @@
 #include "OpenXRPlatformTime.h"
 #include "OpenXRQualificationInput.h"
 #include "OpenXRSessionEvents.h"
+#include "RenderGraphTemplate.h"
 
 #include <chrono>
 
+namespace Horo::XR::OpenXRInternal {
+    class OpenXRVulkanSwapchainImages;
+}
+
+namespace Horo::Render::Detail {
+    struct RenderExternalTextureFacts;
+}
+
 namespace Horo::AndroidQualification {
+    /** @brief One cold-prepared stereo clear topology whose binding is retained by the frontend's native completion lease. */
+    class OpenXRQualificationClear final {
+    public:
+        /** @brief Prepares the graph for the exact cold allocation without importing a runtime image. */
+        [[nodiscard]] static Result<OpenXRQualificationClear> Prepare(Render::RenderFrontend &renderer,
+                                                                      const Render::Detail::RenderExternalTextureFacts &color);
+
+        /** @brief Binds a fresh acquired texture and submits the whole stereo color clear on the selected graphics queue.
+         * @return Actual admitted completion receipt or typed failure. An in-flight prior binding remains untouched.
+         */
+        [[nodiscard]] Result<Render::RenderCpuWait> Submit(std::uint64_t frame, Render::RenderTextureHandle texture);
+
+    private:
+        /** @brief Retains the validated graph, workload identities and matching selected renderer. */
+        OpenXRQualificationClear(Render::RenderFrontend &renderer, Render::FramebufferExtent extent, Render::RenderGraphResourceId slot,
+                                 Render::RenderGraphPassRef pass, Render::Detail::PreparedRenderGraphTemplate topology,
+                                 std::uint64_t deviceIncarnation) noexcept;
+        Render::RenderFrontend *renderer_;
+        Render::FramebufferExtent extent_;
+        Render::RenderGraphResourceId slot_;
+        Render::RenderGraphPassRef pass_;
+        Render::Detail::PreparedRenderGraphTemplate topology_;
+        std::uint64_t deviceIncarnation_;
+    };
+
     /** @brief Drives one real stereo clear on the same already prepared native and renderer owners. */
     class OpenXRQualificationFrame final : private XR::IXRSessionResources, private XR::OpenXRInternal::IOpenXRCompositionSpace {
     public:
         /** @brief Borrows exact owners until all frame, image, event and session work is retired. */
         OpenXRQualificationFrame(XR::OpenXRInternal::OpenXRNativeSession &native, XR::OpenXRInternal::OpenXRSwapchain &swapchain,
-                                 OpenXRQualificationInput &input, Render::RenderFrontend &renderer, Render::RenderQueueId graphicsQueue,
-                                 const XR::XRLoaderPreflightSnapshot &preflight, XR::OpenXRInternal::NativeOpenXRDispatch dispatch,
-                                 Render::RenderTextureDescriptor texture);
+                                 const XR::OpenXRInternal::OpenXRVulkanSwapchainImages &images, OpenXRQualificationInput &input,
+                                 Render::RenderFrontend &renderer, const XR::XRLoaderPreflightSnapshot &preflight,
+                                 XR::OpenXRInternal::NativeOpenXRDispatch dispatch);
 
         /** @brief Negotiates real projection evidence and activates the cold owners once. */
         [[nodiscard]] Result<void> Start(const XR::OpenXRInternal::NativeSystemCensus &system,
@@ -59,9 +93,9 @@ namespace Horo::AndroidQualification {
 
         XR::OpenXRInternal::OpenXRNativeSession &native_;
         XR::OpenXRInternal::OpenXRSwapchain &swapchain_;
+        const XR::OpenXRInternal::OpenXRVulkanSwapchainImages &images_;
         OpenXRQualificationInput &input_;
         Render::RenderFrontend &renderer_;
-        Render::RenderQueueId graphicsQueue_;
         XR::XRLoaderPreflightSnapshot preflight_;
         XR::OpenXRInternal::NativeOpenXRDispatch dispatch_;
         Render::RenderTextureDescriptor texture_;
@@ -76,6 +110,7 @@ namespace Horo::AndroidQualification {
         std::optional<XR::OpenXRInternal::NativeProjectionViews> views_;
         std::optional<XR::OpenXRInternal::NativeSwapchainAcquisition> image_;
         std::optional<XR::XRViewRenderPlan> plan_;
+        std::optional<OpenXRQualificationClear> clear_;
         std::optional<Render::RenderCpuWait> gpu_;
         std::optional<Result<void>> observation_;
         std::chrono::steady_clock::time_point deadline_;

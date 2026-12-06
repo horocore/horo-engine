@@ -658,6 +658,66 @@ namespace {
         }
     }
 
+    TEST_CASE("Android prepared stereo clear rebinds two native image generations with monotonic renderer receipts",
+              "[xr][vulkan][prepared-stereo-qualification]") {
+        using Horo::AndroidQualification::OpenXRQualificationClear;
+        XRBridgeFixture fixture{false, {&FakeCreateImageView, &FakeDestroyImageView}, NativeXR::NativeReprojectionRoute::None, true, true};
+        const auto &preflight = fixture.session.preflight;
+        const NativeXR::NativeSessionPreparation preparation{preflight, preflight.Attempt()};
+        CHECK(fixture.images.PreparedColorFacts().HasError());
+        REQUIRE(fixture.swapchain.StageColorProjection(preparation, fixture.request.texture, &XRTest::SwapchainScript::GetProc).HasValue());
+        const auto device = fixture.session.graphics.binding.device;
+        fixture.session.graphics.binding.device = NativeHandle<VkDevice>(99);
+        const auto stale = fixture.images.PreparedColorFacts();
+        fixture.session.graphics.binding.device = device;
+        REQUIRE(stale.HasError());
+        CHECK(stale.ErrorValue().code.Value() == Horo::XR::XRErrors::CapabilityStale.code.Value());
+        const auto color = SubmissionTest::Take(fixture.images.PreparedColorFacts());
+        CHECK(color.deviceIncarnation == fixture.frontend->Capabilities().support.deviceIncarnation);
+        auto clear = SubmissionTest::Take(OpenXRQualificationClear::Prepare(*fixture.frontend, color));
+        fixture.session.Activate();
+        REQUIRE(fixture.swapchain.AdoptColorProjection(fixture.request.target).HasValue());
+        CHECK(fixture.images.PreparedColorFacts().HasError());
+
+        const auto acquire = [&] {
+            REQUIRE(fixture.swapchain.Acquire().HasValue());
+            REQUIRE(SubmissionTest::Take(fixture.swapchain.Wait(0)));
+            return SubmissionTest::Take(fixture.swapchain.Import());
+        };
+        const auto firstImage = acquire();
+        const auto first = SubmissionTest::Take(clear.Submit(1, firstImage.texture));
+        CHECK_FALSE(SubmissionTest::Take(fixture.frontend->ObserveSubmission(first)));
+        CHECK(clear.Submit(2, firstImage.texture).HasError());
+        CHECK(fixture.native.commandState.state.accepted.size() == 1);
+        CHECK_FALSE(SubmissionTest::Take(fixture.swapchain.PollRelease()));
+        CHECK(fixture.xr.releases == 0);
+        fixture.native.commandState.state.Complete();
+        REQUIRE(SubmissionTest::Take(fixture.frontend->ObserveSubmission(first)));
+        REQUIRE(SubmissionTest::Take(fixture.swapchain.PollRelease()));
+        CHECK(fixture.xr.releases == 1);
+
+        fixture.xr.imageIndex = 1;
+        const auto secondImage = acquire();
+        CHECK(secondImage.image != firstImage.image);
+        CHECK(secondImage.texture != firstImage.texture);
+        CHECK(clear.Submit(2, firstImage.texture).HasError());
+        const auto second = SubmissionTest::Take(clear.Submit(2, secondImage.texture));
+        CHECK(second.completion.queue == first.completion.queue);
+        CHECK(second.completion.value > first.completion.value);
+        CHECK(second.expectedDeviceIncarnation == first.expectedDeviceIncarnation);
+        CHECK(fixture.native.commandState.state.accepted.size() == 2);
+        CHECK(fixture.native.encoded.renderingCalls.size() == 2);
+        CHECK(fixture.native.encoded.layers == 2);
+        CHECK_FALSE(SubmissionTest::Take(fixture.swapchain.PollRelease()));
+        fixture.native.commandState.state.Complete();
+        REQUIRE(SubmissionTest::Take(fixture.frontend->ObserveSubmission(second)));
+        REQUIRE(SubmissionTest::Take(fixture.swapchain.PollRelease()));
+        REQUIRE(SubmissionTest::Take(fixture.swapchain.Close()));
+        CHECK(fixture.xr.releases == 2);
+        CHECK(fixture.xr.creates == 1);
+        CHECK(std::ranges::count(fixture.xr.calls, "read-images") == 1);
+    }
+
     /** @brief Routes the real Activity preparation and frame adapter into bounded native test scripts. */
     XrResult XRAPI_CALL ResolveQualificationFrame(XrInstance instance, const char *name, PFN_xrVoidFunction *function) {
         using namespace Horo::Tests::OpenXRAction;
@@ -710,12 +770,11 @@ namespace {
         REQUIRE(input.Prepare(preparation, &XRTest::CensusScript::GetProc).HasValue());
         OpenXRQualificationFrame host{native.owner,
                                       fixture.swapchain,
+                                      fixture.images,
                                       input,
                                       *fixture.frontend,
-                                      {1},
                                       native.preflight,
-                                      {&XRTest::CensusScript::GetProc},
-                                      fixture.request.texture};
+                                      {&XRTest::CensusScript::GetProc}};
         const auto started = host.Start(system, session);
         INFO((started.HasError() ? started.ErrorValue().message : "real Activity frame helper activated"));
         INFO((started.HasError() && started.ErrorValue().cause ? started.ErrorValue().cause.Get()->message : ""));

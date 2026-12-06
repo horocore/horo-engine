@@ -109,7 +109,6 @@ namespace Horo::AndroidQualification {
         const auto staged = projection_->owner.StageColorProjection(session, color.Value(), getProc);
         if (staged.HasError())
             return Outcome::Failure(staged.ErrorValue());
-        projection_->texture = color.Value();
         return Outcome::Success({color.Value().extent, color.Value().format, color.Value().layerCount, staged.Value()});
     }
 
@@ -171,8 +170,8 @@ namespace Horo::AndroidQualification {
                 if (system.HasError()) {
                     frameObservation_.emplace(Result<void>::Failure(system.ErrorValue()));
                 } else {
-                    frame_.emplace(native_, projection_->owner, *input_, *renderer_, GraphicsQueue, preflight.Value(),
-                                   NativeOpenXRDispatch{evidence.Value().getProc}, projection_->texture);
+                    frame_.emplace(native_, projection_->owner, projection_->images, *input_, *renderer_, preflight.Value(),
+                                   NativeOpenXRDispatch{evidence.Value().getProc});
                     if (const auto started = frame_->Start(system.Value(), facts); started.HasError())
                         frameObservation_.emplace(Result<void>::Failure(started.ErrorValue()));
                 }
