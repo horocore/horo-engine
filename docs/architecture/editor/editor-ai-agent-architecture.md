@@ -1597,8 +1597,12 @@ ctest --test-dir build --parallel 3 --output-on-failure --no-tests=error -R '^Ho
 ```
 
 The selected Windows CTest entries reported 169 passes and two skips. The skipped
-cases require file and directory symlink creation. Separate Linux, macOS, live
-model, and manual accessibility results are pending.
+cases require file and directory symlink creation. A Linux x64 Release build
+with GCC ran the `HoroProposedChangeSetTests` and `HoroSourceReviewTests` targets
+and passed all 54 CTest entries. These cover unified patch parsing, explicit
+structural review, external source conflicts, rollback, and grouped publication.
+Linux GUI and language routes, macOS, live models, and manual accessibility
+results are pending.
 
 ## Conversation Management
 
