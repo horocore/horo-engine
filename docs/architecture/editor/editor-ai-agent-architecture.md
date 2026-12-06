@@ -517,7 +517,10 @@ An accepted staging action can install one viewport review for the draft.
 
 With native Edit XR evidence, the Agent panel's Review XR Edit plan request
 action discloses the configured local model route, prompt, authored Scene
-evidence, Scene proposal tool, and output limit. Approving this request
+evidence, Scene proposal tool, and output limit. Localized labels identify
+the destination and data fields. The panel shows the exact transmitted Scene
+attachment alongside its localized opening, revision, and selection summary.
+Declining the request discards this consent before provider admission. Approving it
 charges the shared provider operation budget and opens cancellable elapsed-time
 feedback. The panel reports model inference and proposal-tool inspection
 separately. Opening viewport review measures its own preparation time.

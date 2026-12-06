@@ -965,6 +965,11 @@ namespace {
         fixture.Draw(420);
         fixture.Activate("###xr_edit_plan_offer");
         const auto consent = fixture.DrawnText();
+        CHECK(consent.find("Local model service address") != std::string::npos);
+        CHECK(consent.find("Proposal tool sent") != std::string::npos);
+        CHECK(consent.find("Scene opening 5 · revision 0") != std::string::npos);
+        CHECK(consent.find("Selected object IDs") != std::string::npos);
+        CHECK(consent.find("Exact Scene context sent") != std::string::npos);
         CHECK(consent.find("scene.propose_edits") != std::string::npos);
         CHECK(consent.find(R"({"epoch":5,"revision":0})") != std::string::npos);
         CHECK(consent.find("Selected object ID 42") != std::string::npos);
@@ -973,6 +978,12 @@ namespace {
         CHECK(consent.find("Planning the Scene proposal") == std::string::npos);
         CHECK(stages == 0);
 
+        fixture.Activate("###xr_edit_plan_deny");
+        const auto declined = fixture.DrawnText();
+        CHECK(declined.find("Approve and request plan") == std::string::npos);
+        CHECK(declined.find("Planning the Scene proposal") == std::string::npos);
+        CHECK(stages == 0);
+        fixture.Activate("###xr_edit_plan_offer");
         fixture.Activate("###xr_edit_plan_send");
         const auto pending = fixture.DrawnText();
         CHECK(pending.find("Planning the Scene proposal") != std::string::npos);
@@ -1049,6 +1060,92 @@ namespace {
             CHECK(withdrawn.find("Model inference") == std::string::npos);
             CHECK(stages == 0);
         }
+    }
+
+    TEST_CASE("XR Edit discloses an empty-selection creation request in Turkish", "[.][chat-http]") {
+        const auto *modelEndpoint = std::getenv("HORO_MODEL_TEST_ENDPOINT");
+        REQUIRE(modelEndpoint);
+        CancellationSource xrLifetime, documentLifetime, endpointLifetime;
+        const XR::XRSessionId xrSession{{XR::XRRuntimeGeneration::Create(1).Value(), {0, 1}}, {0, 1}};
+        const EditorImmersiveEditSource xr{xrSession, {xrSession, {0, 1}}, XR::XRCapabilityRevision::Create(1).Value(), xrLifetime.Token()};
+        std::size_t stages{};
+        bool pending{};
+        const auto proposeEdits = [&](const InspectionSceneRevision scene, const auto transforms, const auto renames, const auto lights,
+                                      const auto removals, const std::span<const AgentSceneObjectCreation> creations,
+                                      const std::function<bool()> &authorized) {
+            CHECK((scene == InspectionSceneRevision{5, 0}));
+            CHECK(transforms.empty());
+            CHECK(renames.empty());
+            CHECK(lights.empty());
+            CHECK(removals.empty());
+            REQUIRE(creations.size() == 1);
+            CHECK(creations.front().name == "Marker");
+            CHECK(authorized());
+            ++stages;
+            pending = true;
+            return Result<std::uint64_t>::Success(55);
+        };
+        const auto endpoint = std::make_shared<const EditorInspectionCommandEndpoint>(
+            EditorInspectionCommandEndpoint{.project = "layout-test",
+                                            .authorizationRevision = 1,
+                                            .owner = std::this_thread::get_id(),
+                                            .proposeEdits = proposeEdits,
+                                            .inspectEditTargets =
+                                                [](const InspectionSceneRevision scene, const std::span<const std::uint64_t> objects) {
+            CHECK((scene == InspectionSceneRevision{5, 0}));
+            CHECK(objects.empty());
+            return Result<void>::Success();
+        },
+                                            .isSceneReviewPending =
+                                                [&](const std::uint64_t review) {
+            return Result<bool>::Success(pending && review == 55);
+        },
+                                            .lifetime = endpointLifetime.Token()});
+        auto policy = std::make_shared<Mcp::McpAuthorization>(std::make_shared<Mcp::Test::Entropy>());
+        REQUIRE(policy->SetTrust("layout-test", 1, true).HasValue());
+        auto session =
+            EditorCommandMcpSession::Create({.inspection = endpoint},
+                                            {"editor-command-panel", "layout-test", 1, {std::string{EditorSceneProposalGrant}}}, policy);
+        REQUIRE(session.HasValue());
+        LocalAgentFixture fixture{"tr-TR", [&](PanelContext &context) {
+            context.captureSceneSelection = [&](const AgentSceneSelectionPurpose purpose) {
+                CHECK(purpose == AgentSceneSelectionPurpose::ImmersiveEdit);
+                return std::optional{AgentSceneSelectionSnapshot{.documentEpoch = 5, .lifetime = documentLifetime.Token()}};
+            };
+        }, {}, {.policy = EditorModelProviderPolicy::LocalOnly}, true, {}, {.readSource = [&] {
+            return std::optional{xr};
+        }, .planningSession = [&] {
+            return session.Value().get();
+        }}};
+        fixture.Draw(310);
+        fixture.Enter("##Endpoint", modelEndpoint);
+        fixture.Enter("##Model", "editor-xr-edit-plan-create-only");
+        fixture.Enter("##Prompt", "Create a Marker at the origin");
+        fixture.Activate("###xr_edit_plan_offer");
+        const auto consent = fixture.DrawnText(310);
+        constexpr std::array<std::string_view, 7> disclosure{"Yerel model hizmeti adresi",
+                                                             "editor-xr-edit-plan-create-only",
+                                                             "Gönderilecek öneri aracı",
+                                                             "Sahne açılışı 5 · revizyon 0",
+                                                             "Seçim boş.",
+                                                             "Gönderilecek Sahne bağlamının",
+                                                             R"({"epoch":5,"revision":0})"};
+        std::size_t cursor{};
+        for (const auto label : disclosure) {
+            INFO(label);
+            cursor = consent.find(label, cursor);
+            REQUIRE(cursor != std::string::npos);
+            cursor += label.size();
+        }
+        CHECK(consent.find("Selected object ID") == std::string::npos);
+        CHECK(stages == 0);
+        fixture.Activate("###xr_edit_plan_send");
+        REQUIRE(Await([&] {
+            return fixture.DrawnText().find("Marker adlı nesneyi oluştur") != std::string::npos;
+        }));
+        CHECK(stages == 0);
+        fixture.Activate("###xr_edit_plan_stage");
+        CHECK(stages == 1);
     }
 
     TEST_CASE("An explicitly allowed scene query runs once against the disclosed count", "[.][chat-http]") {

@@ -79,7 +79,7 @@ class Handler(BaseHTTPRequestHandler):
         if not cloud and payload["model"] in APPROVED_SCENE_MODELS | {"editor-local-tool"}:
             self.send_editor_local_tool(payload)
             return
-        if not cloud and payload["model"] == "editor-xr-edit-plan":
+        if not cloud and payload["model"] in {"editor-xr-edit-plan", "editor-xr-edit-plan-create-only"}:
             self.send_editor_xr_edit_plan(payload)
             return
         editor_chat = {
@@ -235,13 +235,18 @@ class Handler(BaseHTTPRequestHandler):
         self.server.release_pending.wait(timeout=10)
 
     def send_editor_xr_edit_plan(self, payload):
+        create_only = payload["model"] == "editor-xr-edit-plan-create-only"
         messages = payload.get("messages", [])
         tools = [tool.get("function", {}).get("name") for tool in payload.get("tools", [])]
+        context = ('Editor context evidence (selection)\nOrigin: scene selection\nRevision: scene:5:0:0\n'
+                   'Offset: 0\nPartial: no\n\nEdit Scene identity: {"epoch":5,"revision":0}\n')
+        if not create_only:
+            context += "Selected object ID 42\n"
+        prompt = "Create a Marker at the origin" if create_only else "Rename the selected object for review"
         if (self.headers.get("Authorization") is not None or len(messages) != 2 or tools != ["scene.propose_edits"]
                 or payload.get("options", {}).get("num_predict") != 1024
-                or '{"epoch":5,"revision":0}' not in messages[0].get("content", "")
-                or "Selected object ID 42" not in messages[0].get("content", "")
-                or messages[1].get("content") != "Rename the selected object for review"):
+                or messages[0] != {"role": "user", "content": context}
+                or messages[1] != {"role": "user", "content": prompt}):
             self.send_records(["{}"], status=400)
             return
         plan = {"function": {"name": "scene.propose_edits",
@@ -253,9 +258,14 @@ class Handler(BaseHTTPRequestHandler):
                                            "removals": [43],
                                            "creations": [{"name": "Marker", "translation": [0, 0, 0],
                                                           "rotationXYZW": [0, 0, 0, 1], "scale": [1, 1, 1]}]}}}
-        frames = [{"message": {"content": "Rename the object in a Scene preview.", "tool_calls": [plan]}},
+        if create_only:
+            arguments = plan["function"]["arguments"]
+            plan["function"]["arguments"] = {key: arguments[key] for key in ("scene", "creations")}
+        summary = "Create a Marker for review." if create_only else "Rename the object in a Scene preview."
+        frames = [{"message": {"content": summary, "tool_calls": [plan]}},
                   {"done": True, "eval_count": 24}]
-        time.sleep(SCENE_PHASE_DELAY)
+        if not create_only:
+            time.sleep(SCENE_PHASE_DELAY)
         self.send_records([json.dumps(frame) + "\n" for frame in frames])
 
     def send_editor_local_tool(self, payload):

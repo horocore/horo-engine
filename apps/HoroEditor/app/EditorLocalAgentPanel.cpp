@@ -34,6 +34,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <optional>
@@ -1578,13 +1579,29 @@ namespace Horo::Editor {
             void DrawEditPlanOffer(const ILocalizationService &locale, const Theme::Fonts &fonts) {
                 const auto &offer = *editPlanOffer_;
                 const auto width = ImGui::GetContentRegionAvail().x;
+                const auto field = [&](const char *key, const std::string_view value) {
+                    Ui::WrappedText(width, LocalizedText(locale, key), Theme::Muted(), fonts);
+                    Ui::WrappedText(width, value, Theme::Text(), fonts);
+                };
                 Ui::WrappedText(width, LocalizedText(locale, "xr_edit_plan_consent"), Theme::Text(), fonts);
-                Ui::WrappedText(width, offer.endpoint, Theme::Text(), fonts);
-                Ui::WrappedText(width, offer.request.model, Theme::Text(), fonts);
-                Ui::WrappedText(width, EditorSceneEditsTool, Theme::Text(), fonts);
+                field("xr_edit_plan_destination", offer.endpoint);
+                field("model", offer.request.model);
+                field("xr_edit_plan_allowed_tool", EditorSceneEditsTool);
+                const auto &scene = offer.scene;
+                const auto revision = std::vformat(LocalizedText(locale, "xr_edit_plan_scene_revision"),
+                                                   std::make_format_args(scene.documentEpoch, scene.documentRevision));
+                Ui::WrappedText(width, revision, Theme::Text(), fonts);
+                if (scene.objectCount == 0) {
+                    Ui::WrappedText(width, LocalizedText(locale, "xr_edit_plan_no_selection"), Theme::Text(), fonts);
+                } else {
+                    std::string selected;
+                    for (const auto id : std::span{scene.objects}.first(scene.objectCount))
+                        std::format_to(std::back_inserter(selected), "{}#{}", selected.empty() ? "" : " · ", id);
+                    field("xr_edit_plan_selection", selected);
+                }
                 for (const auto &item : offer.consent.Items())
-                    Ui::WrappedText(width, item.candidate.text, Theme::Text(), fonts);
-                Ui::WrappedText(width, offer.request.messages.front().text, Theme::Text(), fonts);
+                    field("xr_edit_plan_context_bytes", item.candidate.text);
+                field("prompt", offer.request.messages.front().text);
                 DrawModelRequestBudget(locale, offer.request);
                 if (Button(locale, "xr_edit_plan_send", CanRunTurn()))
                     SendEditPlan();
@@ -1686,7 +1703,7 @@ namespace Horo::Editor {
             /** @brief Owns the composer only while one explicitly requested Edit review is active. */
             bool DrawEditPlanning(const ILocalizationService &locale, const Theme::Fonts &fonts) {
                 if (editPlanOffer_ || editPlan_) {
-                    if (Button(locale, "xr_edit_plan_dismiss", true)) {
+                    if (Button(locale, editPlanOffer_ ? "xr_edit_plan_deny" : "xr_edit_plan_dismiss", true)) {
                         ResetEditPlan();
                         status_ = nullptr;
                         return true;
