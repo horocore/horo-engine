@@ -24,14 +24,14 @@ jobs:
       matrix:
         include:
           - profile: qualification-openxr-quest-development
+            rendererSessionProbe: true
+          - profile: qualification-openxr-quest-development
             sessionProbe: true
           - profile: qualification-debug
           - profile: qualification-release
           - profile: qualification-vulkan-development
           - profile: qualification-openxr-development
           - profile: qualification-openxr-quest-development
-          - profile: qualification-openxr-quest-development
-            rendererSessionProbe: true
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
       - uses: actions/setup-java@v4
