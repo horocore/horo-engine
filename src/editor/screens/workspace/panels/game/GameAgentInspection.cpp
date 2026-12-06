@@ -149,11 +149,20 @@ namespace Horo::Editor {
                          DecisionDebugRequest &command, const GameInspectionDrawContext &context,
                          const std::optional<EditorPlayDecisionBreakpoint> breakpoint = std::nullopt) {
             const auto &label = kGameTextScope.Text(context.localization, key);
-            if (Ui::Button({.label = label.c_str(),
-                            .variant = Ui::ButtonVariant::Secondary,
-                            .font = context.fonts.sans,
-                            .componentSize = Ui::ComponentSize::Small}) &&
-                command.canRequestAction && !command.action)
+            const auto incarnation = state.agent.incarnation.Value();
+            ImGui::PushID(static_cast<int>(incarnation >> 32U));
+            ImGui::PushID(static_cast<int>(incarnation & 0xffffffffU));
+            ImGui::PushID(static_cast<int>(state.agent.slot.index));
+            ImGui::PushID(static_cast<int>(state.agent.slot.generation));
+            const bool activated = Ui::Button({.label = label.c_str(),
+                                               .variant = Ui::ButtonVariant::Secondary,
+                                               .font = context.fonts.sans,
+                                               .componentSize = Ui::ComponentSize::Small});
+            ImGui::PopID();
+            ImGui::PopID();
+            ImGui::PopID();
+            ImGui::PopID();
+            if (activated && command.canRequestAction && !command.action)
                 command.action = EditorPlayDecisionDebugCommand{state.agent, action, breakpoint};
         }
 

@@ -51,6 +51,19 @@ namespace Horo::Editor::Tests {
             ImGui::FocusWindow(&window);
             ImGui::ActivateItemByID(window.GetID(kGameTextScope.Text(localization, key).c_str()));
         }
+
+        /** @brief Queues a keyboard activation scoped to an exact displayed debugger owner. */
+        void ActivateDebugger(ImGuiWindow &window, const LocalizationService &localization, const AI::AgentHandle agent,
+                              const std::string_view key) {
+            const auto incarnation = agent.incarnation.Value();
+            const std::array parts{static_cast<int>(incarnation >> 32U), static_cast<int>(incarnation & 0xffffffffU),
+                                   static_cast<int>(agent.slot.index), static_cast<int>(agent.slot.generation)};
+            auto seed = window.IDStack.back();
+            for (const auto part : parts)
+                seed = ImHashData(&part, sizeof part, seed);
+            ImGui::FocusWindow(&window);
+            ImGui::ActivateItemByID(ImHashStr(kGameTextScope.Text(localization, key).c_str(), 0, seed));
+        }
     }  // namespace
 
     TEST_CASE("Game inspection reports the visible agent while fencing debugger actions", "[unit][editor][game][ai]") {
@@ -69,6 +82,7 @@ namespace Horo::Editor::Tests {
         const std::array history{Snapshot(first, 1), Snapshot(first, 5)};
         const std::array newHistory{Snapshot(replacement, 6)};
         const EditorPlayDecisionDebugState debug{.agent = first};
+        const EditorPlayDecisionDebugState replacementDebug{.agent = replacement};
         const auto draw = [&](const std::span<const EditorPlayAgentInspection> frames, const EditorPlayDecisionDebugState *state = nullptr,
                               const bool canRequestAction = true) {
             gui.BeginFrame();
@@ -91,26 +105,37 @@ namespace Horo::Editor::Tests {
 
         auto *child = FindInspectionChild(window);
         REQUIRE(child);
-        Activate(*child, localization, "ai_debug_pause");
+        ActivateDebugger(*child, localization, first, "ai_debug_pause");
         CHECK_FALSE(draw(history).action);
 
         static_cast<void>(draw(history, &debug));
-        Activate(*child, localization, "ai_debug_pause");
+        ActivateDebugger(*child, localization, first, "ai_debug_pause");
         const auto blocked = draw(history, &debug, false);
         CHECK(blocked.visibleAgent == first);
         CHECK_FALSE(blocked.action);
 
-        Activate(*child, localization, "ai_debug_pause");
+        ActivateDebugger(*child, localization, first, "ai_debug_pause");
         const auto paused = draw(history, &debug);
         CHECK(paused.visibleAgent == first);
         REQUIRE(paused.action);
         CHECK(paused.action->action == EditorPlayDecisionDebugAction::Pause);
         CHECK(paused.action->agent == first);
 
-        Activate(*child, localization, "ai_debug_pause");
+        ActivateDebugger(*child, localization, first, "ai_debug_pause");
         const auto changed = draw(newHistory, &debug);
         CHECK(changed.visibleAgent == replacement);
         CHECK_FALSE(changed.action);
+
+        static_cast<void>(draw(history, &debug));
+        ActivateDebugger(*child, localization, first, "ai_debug_pause");
+        const auto rebound = draw(newHistory, &replacementDebug);
+        CHECK(rebound.visibleAgent == replacement);
+        CHECK_FALSE(rebound.action);
+        ActivateDebugger(*child, localization, replacement, "ai_debug_pause");
+        const auto explicitlyPaused = draw(newHistory, &replacementDebug);
+        REQUIRE(explicitlyPaused.action);
+        CHECK(explicitlyPaused.action->agent == replacement);
+        CHECK(explicitlyPaused.action->action == EditorPlayDecisionDebugAction::Pause);
 
         CHECK_FALSE(draw({}).visibleAgent);
         CHECK_FALSE(FindInspectionChild(window));
