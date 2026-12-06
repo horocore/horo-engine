@@ -47,6 +47,47 @@ def elf(machine=183, api=29, alignment=16384, needed=b"libc.so", rpath=False):
     return bytes(data)
 
 
+def immersive_manifest_tree(application: str) -> str:
+    """A minimal pinned aapt2 XML tree with the same indentation and typed values as the APK."""
+    namespace = "http://schemas.android.com/apk/res/android"
+    return f'''N: android={namespace} (line=2)
+  E: manifest (line=2)
+      E: queries (line=25)
+          E: provider (line=26)
+            A: {namespace}:authorities(0x01010018)="org.khronos.openxr.runtime_broker;org.khronos.openxr.system_runtime_broker"
+          E: intent (line=28)
+              E: action (line=29)
+                A: {namespace}:name(0x01010003)="org.khronos.openxr.OpenXRRuntimeService"
+          E: intent (line=31)
+              E: action (line=32)
+                A: {namespace}:name(0x01010003)="org.khronos.openxr.OpenXRApiLayerService"
+      E: application (line=42)
+        A: {namespace}:extractNativeLibs(0x010104ea)=false
+          E: meta-data (line=49)
+            A: {namespace}:name(0x01010003)="com.oculus.supportedDevices"
+            A: {namespace}:value(0x01010024)="quest3" (Raw: "quest3")
+          E: activity (line=53)
+            A: {namespace}:name(0x01010003)="{application}.PackageActivity"
+            A: {namespace}:exported(0x01010010)=true
+            A: {namespace}:launchMode(0x0101001d)=2
+            A: {namespace}:screenOrientation(0x0101001e)=0
+            A: {namespace}:configChanges(0x0101001f)=0x000017f0
+            A: {namespace}:resizeableActivity(0x010104f6)=false
+              E: meta-data (line=60)
+                A: {namespace}:name(0x01010003)="android.app.lib_name"
+                A: {namespace}:value(0x01010024)="horo-package-qualification"
+              E: intent-filter (line=64)
+                  E: action (line=65)
+                    A: {namespace}:name(0x01010003)="android.intent.action.MAIN"
+                  E: category (line=67)
+                    A: {namespace}:name(0x01010003)="android.intent.category.LAUNCHER"
+                  E: category (line=68)
+                    A: {namespace}:name(0x01010003)="org.khronos.openxr.intent.category.IMMERSIVE_HMD"
+                  E: category (line=69)
+                    A: {namespace}:name(0x01010003)="com.oculus.intent.category.VR"
+'''
+
+
 class AndroidPackageTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix="horo android ü ")
@@ -531,6 +572,73 @@ class AndroidPackageTests(unittest.TestCase):
                               ("qualification-debug", ["arm64-v8a", "arm64-v8a"])):
             with self.assertRaises(AndroidError):
                 load_contract(profile, abis)
+
+
+class ImmersiveAndroidManifestTests(unittest.TestCase):
+    def setUp(self):
+        _, self.profile = load_contract(android_package.OPENXR_QUEST_PROJECTION_PROFILE, ["arm64-v8a"])
+        self.tree = immersive_manifest_tree(self.profile["applicationId"])
+
+    def test_compiled_activity_and_queries_are_bound_to_the_exact_hierarchy(self):
+        validate = android_package.verify_immersive_manifest
+        validate(self.tree, self.profile)
+        vr_node = self.tree.index("                  E: category (line=69)\n")
+        without_vr = self.tree[:vr_node]
+        activity = "          E: activity (line=53)\n"
+        duplicate = self.tree[self.tree.index(activity):]
+        mutate = {
+            "missing VR category": without_vr,
+            "VR category present in a different Activity": without_vr + duplicate.replace(".PackageActivity", ".OtherActivity"),
+            "VR category detached from the launcher filter": without_vr + "              E: intent-filter (line=70)\n" + self.tree[vr_node:],
+            "duplicate Activity": self.tree + duplicate,
+            "foreign Activity": self.tree.replace(".PackageActivity", ".OtherActivity"),
+            "Activity alias": self.tree + "          E: activity-alias (line=71)\n",
+            "native launch library": self.tree.replace('"horo-package-qualification"', '"foreign-runtime"'),
+            "wrong Quest hardware": self.tree.replace('"quest3"', '"quest2"'),
+            "incorrect Android attribute identity": self.tree.replace("exported(0x01010010)", "exported(0x01010011)"),
+            "extracts installed images": self.tree.replace("extractNativeLibs(0x010104ea)=false", "extractNativeLibs(0x010104ea)=true"),
+            "interrupts lifecycle on expected config changes": self.tree.replace("0x000017f0", "0x00000080"),
+            "wrong broker visibility": self.tree.replace("org.khronos.openxr.system_runtime_broker", "other.broker"),
+            "missing runtime service query": self.tree.replace("org.khronos.openxr.OpenXRRuntimeService", "other.Service"),
+            "oversized tree": self.tree + ("x" * android_package.MAXIMUM_ANDROID_MANIFEST_TREE),
+        }
+        for description, invalid in mutate.items():
+            with self.subTest(description=description), self.assertRaisesRegex(AndroidError, "artifact_immersive_manifest_invalid"):
+                validate(invalid, self.profile)
+
+    def test_checks_only_the_immersive_package_through_pinned_aapt2(self):
+        package = Path("stage/signed.apk")
+        deadline = 123
+        _, cold = load_contract(android_package.OPENXR_QUEST_DEVELOPMENT_PROFILE, ["arm64-v8a"])
+        verify = android_package.verify_packaged_immersive_manifest
+        with patch.object(android_package, "deploy_process", return_value=(0, self.tree)) as run:
+            verify("pinned-aapt2", package, cold, deadline)
+            run.assert_not_called()
+            verify("pinned-aapt2", package, self.profile, deadline)
+            run.assert_called_once_with(["pinned-aapt2", "dump", "xmltree", str(package), "--file", "AndroidManifest.xml"], deadline)
+        with patch.object(android_package, "deploy_process", return_value=(1, self.tree)), self.assertRaisesRegex(
+                AndroidError, "artifact_immersive_manifest_unavailable"):
+            verify("pinned-aapt2", package, self.profile, deadline)
+
+    def test_final_assembly_rejects_bad_compiled_route_before_publishing_evidence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            work = root / "final"
+            work.mkdir()
+            candidate = root / "build/outputs/apk/debug/application.apk"
+            candidate.parent.mkdir(parents=True)
+            candidate.touch()
+            capabilities = {"commands": {"zipalign": "zipalign", "aapt2": "pinned-aapt2"}}
+            with patch.object(android_package, "include_generated_assets"), patch.object(android_package, "canonical_apk"), \
+                 patch.object(android_package, "android_run"), patch.object(android_package, "version_output", return_value="badging"), \
+                 patch.object(android_package, "verify_manifest"), patch.object(android_package, "inspect_package") as inspect, \
+                 patch.object(android_package, "deploy_process", return_value=(0, self.tree.replace('"quest3"', '"quest2"'))) as run:
+                with self.assertRaisesRegex(AndroidError, "artifact_immersive_manifest_invalid"):
+                    android_package.complete_package(root, work, self.profile, {}, capabilities, {}, unsigned=True)
+                self.assertEqual(run.call_args.args[0],
+                                 ["pinned-aapt2", "dump", "xmltree", str(work / "unsigned.apk"), "--file", "AndroidManifest.xml"])
+                inspect.assert_not_called()
+                self.assertFalse((work / "provenance.json").exists())
 
 
 class AndroidAssemblyTests(unittest.TestCase):

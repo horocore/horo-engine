@@ -305,6 +305,10 @@ To assemble this variant, choose
 `qualification-openxr-quest-projection-development` and add `--openxr-frame-probe`
 alongside the renderer session and action Input options. This profile uses a
 dedicated immersive Activity identity and targets Android API 34 for Quest 3.
+Assembly and deployment inspect the final APK's compiled manifest. They require
+the Khronos and Meta immersive categories on the same launcher Activity,
+its declared lifecycle flags and native library, Quest 3 metadata, and the
+OpenXR runtime broker queries.
 The Activity waits for session readiness and uses the runtime's monotonic clock
 conversion and predicted Local views. It clears an acquired image on the Vulkan
 renderer, retires the GPU work, releases the image and submits two views in one

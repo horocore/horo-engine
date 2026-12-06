@@ -28,6 +28,7 @@ from threading import Thread
 import time
 import urllib.request
 import zipfile
+from xml.etree.ElementTree import Element
 
 
 # Android
@@ -39,6 +40,16 @@ OPENXR_QUEST_DEVELOPMENT_PROFILE = "qualification-openxr-quest-development"
 OPENXR_QUEST_PROJECTION_PROFILE = "qualification-openxr-quest-projection-development"
 OPENXR_DEVELOPMENT_PROFILES = frozenset((OPENXR_DEVELOPMENT_PROFILE, OPENXR_QUEST_DEVELOPMENT_PROFILE, OPENXR_QUEST_PROJECTION_PROFILE))
 OPENXR_IMMERSIVE_ROUTE = "immersive-projection"
+OPENXR_IMMERSIVE_CATEGORIES = ("org.khronos.openxr.intent.category.IMMERSIVE_HMD", "com.oculus.intent.category.VR")
+OPENXR_BROKERS = "org.khronos.openxr.runtime_broker;org.khronos.openxr.system_runtime_broker"
+OPENXR_QUERY_ACTIONS = ("org.khronos.openxr.OpenXRRuntimeService", "org.khronos.openxr.OpenXRApiLayerService")
+ANDROID_XML_NAMESPACE = "http://schemas.android.com/apk/res/android"
+MAXIMUM_ANDROID_MANIFEST_TREE = 64 * 1024
+ANDROID_IMMERSIVE_ATTRIBUTE_IDS = {
+    "name": "0x01010003", "exported": "0x01010010", "authorities": "0x01010018", "launchMode": "0x0101001d",
+    "screenOrientation": "0x0101001e", "configChanges": "0x0101001f", "value": "0x01010024", "resource": "0x01010025",
+    "extractNativeLibs": "0x010104ea", "resizeableActivity": "0x010104f6",
+}
 QUEST_PASSTHROUGH_FEATURE = "com.oculus.feature.PASSTHROUGH"
 OPENXR_LOADER_NAME = "libopenxr_loader.so"
 OPENXR_LOADER_LICENSE = "licenses/openxr-loader.txt"
@@ -646,13 +657,13 @@ def apk_manifest(profile: dict) -> str:
     application = profile["applicationId"]  # Validated restricted identifier; cannot contain XML metacharacters.
     library = profile["nativeLibrary"]
     features = "".join(f'\n  <uses-feature android:name="{name}" android:required="true" />' for name in profile["features"])
-    openxr = "" if "openxrProfile" not in profile else """
+    openxr = "" if "openxrProfile" not in profile else f"""
   <uses-permission android:name="org.khronos.openxr.permission.OPENXR" />
   <uses-permission android:name="org.khronos.openxr.permission.OPENXR_SYSTEM" />
   <queries>
-    <provider android:authorities="org.khronos.openxr.runtime_broker;org.khronos.openxr.system_runtime_broker" />
-    <intent><action android:name="org.khronos.openxr.OpenXRRuntimeService" /></intent>
-    <intent><action android:name="org.khronos.openxr.OpenXRApiLayerService" /></intent>
+    <provider android:authorities="{OPENXR_BROKERS}" />
+    <intent><action android:name="{OPENXR_QUERY_ACTIONS[0]}" /></intent>
+    <intent><action android:name="{OPENXR_QUERY_ACTIONS[1]}" /></intent>
   </queries>"""
     immersive = profile.get("openxrProfile", {}).get("activityRoute") == OPENXR_IMMERSIVE_ROUTE
     theme = "@style/HoroImmersiveQualification" if immersive else "@style/Theme.AppCompat.NoActionBar"
@@ -661,8 +672,7 @@ def apk_manifest(profile: dict) -> str:
     if immersive:
         activity_changes = "density|keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|uiMode"
         activity_options = ' android:screenOrientation="landscape" android:launchMode="singleTask" android:resizeableActivity="false"'
-        categories = ('<category android:name="org.khronos.openxr.intent.category.IMMERSIVE_HMD" />'
-                      '<category android:name="com.oculus.intent.category.VR" />')
+        categories = "".join(f'<category android:name="{name}" />' for name in OPENXR_IMMERSIVE_CATEGORIES)
         device_metadata = '\n    <meta-data android:name="com.oculus.supportedDevices" android:value="quest3" />'
     return f'''<manifest xmlns:android="http://schemas.android.com/apk/res/android">
   <uses-feature android:name="android.hardware.touchscreen" android:required="false" />{features}
@@ -1007,6 +1017,7 @@ def complete_package(stage: Path, workspace: Path, profile: dict, tools: dict, c
     badging = version_output([capability["commands"]["aapt2"], "dump", "badging", str(package)])
     (workspace / "manifest-badging.txt").write_text(badging, encoding="utf-8")
     verify_manifest(badging, profile)
+    verify_packaged_immersive_manifest(capability["commands"]["aapt2"], package, profile, time.monotonic() + 30)
     inspection = inspect_package(package, evidence)
     inspection["signed"] = not unsigned
     (workspace / "inspection.json").write_bytes(canonical_json(inspection))
@@ -1040,6 +1051,106 @@ def verify_manifest(badging: str, profile: dict) -> None:
     optional_features = set(re.findall(r"^[ \t]*uses-feature-not-required: name='([^']+)'", badging, re.MULTILINE))
     if QUEST_PASSTHROUGH_FEATURE in optional_features:
         raise AndroidError("Quest passthrough must only appear as an explicit required feature.")
+
+
+def parse_android_manifest_tree(tree: str) -> Element:
+    """Reconstruct the bounded element hierarchy emitted by pinned aapt2 xmltree."""
+    invalid = AndroidDeployError("artifact_immersive_manifest_invalid")
+    if not tree or len(tree.encode("utf-8")) > MAXIMUM_ANDROID_MANIFEST_TREE:
+        raise invalid
+    document = Element("document")
+    parents = [(0, document)]
+    for line in tree.splitlines():
+        name = re.fullmatch(r"( +)E: ([a-zA-Z0-9_-]+) \(line=\d+\)", line)
+        if name:
+            indent = len(name[1])
+            while parents[-1][0] >= indent:
+                parents.pop()
+            parent_indent, parent = parents[-1]
+            if indent != parent_indent + (2 if parent is document else 4) or indent > 40:
+                raise invalid
+            child = Element(name[2])
+            parent.append(child)
+            parents.append((indent, child))
+        elif not len(document) and re.fullmatch(rf"N: android={re.escape(ANDROID_XML_NAMESPACE)} \(line=\d+\)", line):
+            continue
+        else:
+            attribute = re.fullmatch(r"( +)A: ([^ ()=]+)(?:\((0x[0-9a-f]{8})\))?=(.+)", line)
+            indent, owner = parents[-1]
+            if (not attribute or owner is document or len(attribute[1]) != indent + 2
+                    or attribute[2] in owner.attrib):
+                raise invalid
+            namespace, _, key = attribute[2].rpartition(":")
+            expected_id = ANDROID_IMMERSIVE_ATTRIBUTE_IDS.get(key) if namespace == ANDROID_XML_NAMESPACE else None
+            if expected_id and attribute[3] != expected_id:
+                raise invalid
+            owner.set(attribute[2], attribute[4])
+    if len(document) != 1 or document[0].tag != "manifest":
+        raise invalid
+    return document[0]
+
+
+def verify_immersive_manifest(tree: str, profile: dict) -> None:
+    """Admit only the compiled Activity and its exact Quest projection route."""
+    invalid = AndroidDeployError("artifact_immersive_manifest_invalid")
+
+    def one(parent: Element, tag: str) -> Element:
+        children = parent.findall(tag)
+        if len(children) != 1:
+            raise invalid
+        return children[0]
+
+    def android(node: Element, name: str) -> str:
+        return node.get(f"{ANDROID_XML_NAMESPACE}:{name}", "")
+
+    def literal(node: Element, name: str) -> str:
+        value = android(node, name).partition(" (Raw: ")[0]
+        return value[1:-1] if value.startswith('"') and value.endswith('"') else ""
+
+    def named(parent: Element, tag: str) -> list[str]:
+        return [literal(child, "name") for child in parent.findall(tag)]
+
+    def metadata(parent: Element, name: str, value: str) -> None:
+        items = [item for item in parent.findall("meta-data") if literal(item, "name") == name]
+        if len(items) != 1 or literal(items[0], "value") != value or android(items[0], "resource"):
+            raise invalid
+
+    root = parse_android_manifest_tree(tree)
+    application = one(root, "application")
+    activity = one(application, "activity")
+    if application.findall("activity-alias") or android(application, "extractNativeLibs") != "false":
+        raise invalid
+    metadata(application, "com.oculus.supportedDevices", "quest3")
+    metadata(activity, "android.app.lib_name", profile["nativeLibrary"])
+    expected_activity = {
+        "exported": "true", "launchMode": "2", "screenOrientation": "0", "resizeableActivity": "false",
+        "configChanges": "0x000017f0",  # Compiled flags for the declared callbacks in apk_manifest.
+    }
+    if (literal(activity, "name") != f"{profile['applicationId']}.{PACKAGE_ACTIVITY}"
+            or any(android(activity, key) != value for key, value in expected_activity.items())):
+        raise invalid
+    launch = one(activity, "intent-filter")
+    categories = ("android.intent.category.LAUNCHER", *OPENXR_IMMERSIVE_CATEGORIES)
+    if (len(launch) != 1 + len(categories) or named(launch, "action") != ["android.intent.action.MAIN"]
+            or sorted(named(launch, "category")) != sorted(categories)):
+        raise invalid
+    queries = one(root, "queries")
+    if literal(one(queries, "provider"), "authorities") != OPENXR_BROKERS:
+        raise invalid
+    intents = queries.findall("intent")
+    if (len(queries) != 1 + len(OPENXR_QUERY_ACTIONS) or any(len(intent) != 1 for intent in intents)
+            or sorted(literal(one(intent, "action"), "name") for intent in intents) != sorted(OPENXR_QUERY_ACTIONS)):
+        raise invalid
+
+
+def verify_packaged_immersive_manifest(aapt2: str, package: Path, profile: dict, deadline: float) -> None:
+    """Inspect only the projection profile's final binary manifest, at either package boundary."""
+    if profile.get("openxrProfile", {}).get("activityRoute") != OPENXR_IMMERSIVE_ROUTE:
+        return
+    status, tree = deploy_process([aapt2, "dump", "xmltree", str(package), "--file", "AndroidManifest.xml"], deadline)
+    if status:
+        raise AndroidDeployError("artifact_immersive_manifest_unavailable")
+    verify_immersive_manifest(tree, profile)
 
 
 def apk_main(argv=None) -> int:
@@ -1260,6 +1371,7 @@ def deploy_artifact(artifact: Path, stage: Path, sdk: Path, profile_name: str,
     activity = profile["applicationId"] + "." + PACKAGE_ACTIVITY
     if re.findall(r"^launchable-activity: name='([^']+)'", badging, re.MULTILINE) != [activity]:
         raise AndroidDeployError("artifact_activity_mismatch")
+    verify_packaged_immersive_manifest(deploy_tool(build_tools, "aapt2"), package, profile, deadline)
     return VerifiedAndroidArtifact(package, profile, actual["apkSha256"], actual["provenanceSha256"], revision, abis,
                                    verified_openxr_images(profile, actual, abis))
 
