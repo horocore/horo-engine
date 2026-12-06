@@ -94,6 +94,31 @@ batch preparation is allocation-free. Regression coverage checks consumption
 on successful, invalid, stale and reentrant exits, authorization release on
 rejection, and unchanged values, revisions and observer notifications.
 
+## Built-in Perception qualification
+
+| Workload | Observed result |
+| --- | --- |
+| Clustered spatial queries against 8,192 Scene sources | Each of 512 listeners returned the same bounded prefix of 128 candidates from its cluster. The run examined 131,072 sources, with at most 256 examined per query, and recorded zero C++ allocation requests during the query loop. A retained snapshot rejected queries after Scene teardown. |
+| Canonical sight against native Physics | A burst of 129 candidates returned 128 outcomes. With eight rays admitted, eight outcomes reported occlusion and 120 reported budget exhaustion. Separate fixtures verify sight gain and loss, cancel pending rays when an endpoint retires, and reacquire a fresh entity generation. |
+| Mixed committed Gameplay facts | The event window rejected 129 deliveries and accepted 128. Memory held four entries across hearing, damage, contact, and team. After source removal two entries remained at tick five, and at tick six memory was empty. |
+| Authoritative fixed-step hearing | The headless product propagated committed sound into agent memory with no Audio service. |
+
+On Windows x64 Debug with native Physics enabled and a Ryzen 7 9800X3D, five
+isolated runs of the clustered fixture spent 65.0–71.3 ms in the full 512-query
+loop (69.5 ms median). The sample excludes Scene creation and spatial snapshot
+publication. The allocation probe covers that same loop. These fixtures use
+Scene structural retirement and replacement. Streaming-package I/O and whole-frame
+cost need separate measurements.
+
+```sh
+cmake --build build --parallel 5 --target HoroAITests HoroAISightTests HoroGameplayPhysicsTests
+build/tests/HoroAITests '[perception]'
+build/tests/HoroAITests 'Clustered Perception bursts bound worker visits and retained candidates through teardown' -s
+build/tests/HoroAISightTests '[canonical]'
+build/tests/HoroAISightTests '[allocation]'
+build/tests/HoroGameplayPhysicsTests '[ai][perception][hearing]'
+```
+
 ## Offline evaluation manifests
 
 Use `qualify_ai_evaluation.py` to export metadata from an existing headless
