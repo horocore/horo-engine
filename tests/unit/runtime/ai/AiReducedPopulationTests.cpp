@@ -181,5 +181,70 @@ namespace Horo::AI {
             CHECK(population->EvaluatePromotions({0, 0, 0}, nearby).Value() == 0);
             scenes.Shutdown();
         }
+
+        TEST_CASE("Scene structural retirement rejects a foreign Scene with equal entity identities", "[ai][scene][structural]") {
+            using namespace Runtime;
+            const auto fixture = TestSupport::MakeFixture(10, 20, 30, 0);
+            const std::array descriptors{fixture.descriptor};
+            constexpr SceneObjectId object{1};
+            SceneDefinitionBuilder builder{{30}, {1}};
+            builder.Add({.object = object, .components = {.aiAgent = fixture.agent.agent, .aiController = fixture.agent.controller}});
+            const auto definition = std::move(builder).Build();
+            REQUIRE(definition.HasValue());
+
+            auto runtime = std::move(AiSceneRuntime::Create()).Value();
+            RuntimeSceneService owner{fixture.binding.scene};
+            RuntimeSceneService foreign{fixture.binding.scene};
+            REQUIRE(owner.AddActivationParticipant(std::make_unique<AiSceneActivationParticipant>(runtime, descriptors)).HasValue());
+            REQUIRE(owner.AddStructuralParticipant(runtime.MakeStructuralParticipant(descriptors)).HasValue());
+            REQUIRE(foreign.AddStructuralParticipant(runtime.MakeStructuralParticipant(descriptors)).HasValue());
+            const CancellationToken cancellation;
+            const auto advance = [&](RuntimeSceneService &scenes, const std::uint64_t frame) {
+                REQUIRE(scenes.OnPhase(RuntimePhase::CommitDeferredLifecycleChanges, {.frameNumber = frame, .cancellation = cancellation})
+                            .HasValue());
+            };
+            for (auto *scenes : {&owner, &foreign}) {
+                REQUIRE(scenes->Startup(cancellation).HasValue());
+                REQUIRE(scenes->QueuePreparation(definition.Value()).HasValue());
+                advance(*scenes, 1);
+                REQUIRE(scenes->ActiveScene());
+            }
+            const auto ownerScene = *owner.ActiveScene();
+            const auto foreignScene = *foreign.ActiveScene();
+            REQUIRE_FALSE(ownerScene.SameIncarnation(foreignScene));
+            const auto ownedEntity = ownerScene.Find(object);
+            REQUIRE(ownedEntity);
+            REQUIRE(foreignScene.Find(object) == ownedEntity);
+            const auto capability = runtime.CapabilityAtSafePoint();
+            const auto agent = capability.ResolveAgent(fixture.agent.agent.agent);
+            REQUIRE(agent.HasValue());
+
+            const auto retire = [&](RuntimeSceneService &scenes) {
+                SceneCommandBuffer commands;
+                commands.Destroy(*ownedEntity);
+                const auto queued = scenes.QueueTrackedStructuralCommands(std::move(commands));
+                REQUIRE(queued.HasValue());
+                advance(scenes, 2);
+                REQUIRE(queued.Value()->Complete());
+                return queued.Value();
+            };
+            const auto rejected = retire(foreign);
+            CHECK(rejected->ResultValue() == nullptr);
+            if (const auto *failure = rejected->Failure())
+                CHECK(failure->code.Value() == AIErrors::SceneActivationInvalid.code.Value());
+            else
+                FAIL_CHECK("Foreign Scene retirement must preserve both Scenes and their AI population.");
+            CHECK(foreignScene.IsCurrent());
+            CHECK(ownerScene.IsCurrent());
+            const auto preserved = capability.ResolveAgent(fixture.agent.agent.agent);
+            CHECK(preserved.HasValue());
+            if (preserved.HasValue())
+                CHECK(preserved.Value() == agent.Value());
+
+            CHECK(retire(owner)->ResultValue());
+            CHECK_FALSE(owner.ActiveScene()->Find(object));
+            CHECK(foreign.ActiveScene()->Find(object) == ownedEntity);
+            CHECK(capability.ResolveAgent(fixture.agent.agent.agent).HasError());
+        }
     }  // namespace
 }  // namespace Horo::AI

@@ -39,6 +39,12 @@ namespace Horo::AI::Detail {
             return Result<T>::Failure(MakeError(AIErrors::SceneActivationInvalid, message));
         }
 
+        /** @brief Checks the live Scene borrow against the authored owner when activation supplied one. */
+        [[nodiscard]] bool OwnsCurrentScene(const AiSceneRuntimeState &state, const Runtime::RuntimeSceneView &scene) noexcept {
+            return scene.IsCurrent() && state.binding.scene == scene.RuntimeId() &&
+                   (!state.sceneOwner || state.sceneOwner->SameIncarnation(scene));
+        }
+
         using ReducedPositionSource = std::function<Result<Math::WorldCoordinate64>(const Runtime::RuntimeSceneView &, Runtime::EntityRef)>;
 
         /** @brief Detached additions and preallocated indexes; existing tasks never move during preparation. */
@@ -79,8 +85,7 @@ namespace Horo::AI::Detail {
             }
 
             Result<void> ValidatePublication() const override {
-                if (!state || state->closed || state->revision != revision || !scene.IsCurrent() ||
-                    state->binding.scene != scene.RuntimeId())
+                if (!state || state->closed || state->revision != revision || !OwnsCurrentScene(*state, scene))
                     return Failure<void>("The staged AI group lost its exact owner or Scene publication.");
                 if (state->scheduler.get() != scheduler)
                     return Failure<void>("The staged AI group lost its decision scheduler.");
@@ -210,8 +215,7 @@ namespace Horo::AI::Detail {
         Result<std::unique_ptr<Runtime::SceneStructuralCandidate>> PrepareWithHierarchy(
             const Runtime::RuntimeSceneView &scene, std::span<const Runtime::RuntimeEntityView> created,
             std::span<const Runtime::EntityRef> destroyed, const Runtime::SceneStructuralHierarchyView &hierarchy) override {
-            if (runtime_->shutdown_ || !runtime_->active_ || runtime_->active_->closed || !scene.IsCurrent() ||
-                runtime_->active_->binding.scene != scene.RuntimeId())
+            if (runtime_->shutdown_ || !runtime_->active_ || runtime_->active_->closed || !OwnsCurrentScene(*runtime_->active_, scene))
                 return Failure<std::unique_ptr<Runtime::SceneStructuralCandidate>>(
                     "AI structural admission requires the active Scene owner.");
             try {
