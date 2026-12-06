@@ -2125,6 +2125,20 @@ namespace {
 
         fixture.Activate("###source_patch_previous_file_page");
         CHECK(fixture.DrawnText().find(review.files.back().path.Value()) == std::string::npos);
+        for (auto page = (count - 1) / PageSize - 1; page > 0; --page)
+            fixture.Activate("###source_patch_previous_file_page");
+
+        fixture.Activate("###source_patch_reject");
+        const auto rejected = fixture.DrawnText(350);
+        REQUIRE(rejected.find(review.files.front().path.Value()) != std::string::npos);
+        CHECK(rejected.find("Rejected") != std::string::npos);
+        CHECK(rejected.find("The source changed after this request.") != std::string::npos);
+        const auto staleCard = fixture.ChatWindow()->GetID(0);
+        ImGui::ActivateItemByID(ImHashStr("###source_patch_review", 0, staleCard));
+        fixture.Draw(350);
+        CHECK(selected == count - 1);
+        CHECK(fixture.command.command == EditorWorkspaceViewCommand::None);
+        CHECK(documents.Snapshot(hidden.Identity().instance).Value().Text() == "manual edit");
     }
 
     TEST_CASE("Chat checks detached proposed HoroScript and hides results after the source changes", "[editor][agent][source]") {

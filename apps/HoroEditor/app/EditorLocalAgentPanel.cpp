@@ -2554,11 +2554,11 @@ namespace Horo::Editor {
                 const auto *conflict = DrawPatchFile(file, review.plan->entries[index], locale, fonts);
                 using enum Proposals::ReviewState;
                 const auto state = review.decisions.State({index}).Value();
-                const bool rejected = state == Rejected;
-                const auto *status = conflict && !rejected ? conflict : PatchDecisionLabel(state);
-                Ui::WrappedText(ImGui::GetContentRegionAvail().x, LocalizedText(locale, status),
-                                conflict && !rejected ? Theme::ConsoleWarning() : Theme::Muted(), fonts);
-                const bool canOpen = !rejected && !conflict;
+                const auto width = ImGui::GetContentRegionAvail().x;
+                Ui::WrappedText(width, LocalizedText(locale, PatchDecisionLabel(state)), Theme::Muted(), fonts);
+                if (conflict)
+                    Ui::WrappedText(width, LocalizedText(locale, conflict), Theme::ConsoleWarning(), fonts);
+                const bool canOpen = state != Rejected && !conflict;
                 if (file.kind == EditorPatchFileKind::Create)
                     DrawCreatePreview(review, index, locale, fonts);
                 else if (Button(locale, "source_patch_review", canOpen))
