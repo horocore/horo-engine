@@ -289,8 +289,14 @@ artifact and `android-deploy --runtime openxr --require-openxr-renderer-session`
 to check the session created on the canonical Vulkan renderer's device. The
 corresponding assembly option is `--openxr-renderer-session-probe`. The process
 reports its separate `openxrRendererSession` census after retiring the session
-and renderer. Current receipts also identify the renderer's application API in
-`vulkanApiVersion`. Pass `--require-openxr-projection-target` to require its separate
+and renderer. Current receipts identify the renderer's application API in
+`vulkanApiVersion` and preserve the session's optional
+`displayRefreshRates` inventory. The runtime supplies the ascending integer
+millihertz values through `XR_FB_display_refresh_rate`. Unsupported, unavailable,
+denied, or incompatible enumeration leaves the list empty and keeps the session
+result. This preflight inventory complements the release run's separately
+verified display and timing captures.
+Pass `--require-openxr-projection-target` to require its separate
 `openxrProjectionTarget` result for the retired stereo swapchain and image views.
 The result records extent, format, view count, and image count. Physical
 projection still requires submitted headset frames.

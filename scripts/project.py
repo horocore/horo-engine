@@ -1610,7 +1610,9 @@ OPENXR_SESSION_LINE = re.compile(
     r"(?: vulkan13=([a-z-]{1,32})(?: runtimeVulkanMin=([0-9.]{5,22}) runtimeVulkanMax=([0-9.]{5,22}))?)?")
 OPENXR_RENDERER_SESSION_LINE = re.compile(
     r"host-openxr-renderer-session abi=(arm64-v8a|x86_64) (?:outcome=passed "
-    r"referenceSpaces=([1-9][0-9]{0,9}) swapchainFormats=([1-9][0-9]{0,9})(?: vulkanApiVersion=(1\.[23]\.0))?|"
+    r"referenceSpaces=([1-9][0-9]{0,9}) swapchainFormats=([1-9][0-9]{0,9})(?: vulkanApiVersion=(1\.[23]\.0))?"
+    r"(?: refreshState=(available|unsupported|incompatible|denied|unavailable)"
+    r" refreshMilliHertz=(none|[1-9][0-9]{0,6}(?:,[1-9][0-9]{0,6}){0,31}))?|"
     r"outcome=failed code=((?:xr|render)\.[a-z][a-z._]{0,59}))")
 OPENXR_PROJECTION_TARGET_FORMATS = frozenset({"rgba8-srgb", "bgra8-srgb", "rgba8-unorm", "bgra8-unorm"})
 OPENXR_PROJECTION_TARGET_LINE = re.compile(
@@ -1756,18 +1758,41 @@ def openxr_session_log_evidence(message: str, priority: str) -> dict:
     return evidence
 
 
+def check_openxr_display_refresh_rates(value: object) -> None:
+    """Validate the optional display inventory from a retired renderer-owned session."""
+    failure = "Invalid OpenXR display refresh inventory"
+    if not isinstance(value, dict) or value.keys() != {"state", "milliHertz"}:
+        raise ValueError(failure)
+    state, rates = value["state"], value["milliHertz"]
+    if not isinstance(rates, list) or not isinstance(state, str):
+        raise ValueError(failure)
+    if state == "available":
+        if (not 0 < len(rates) <= 32 or any(type(rate) is not int or not 0 < rate <= 1_000_000 for rate in rates)
+                or any(previous >= current for previous, current in zip(rates, rates[1:]))):
+            raise ValueError(failure)
+    elif state not in {"unsupported", "incompatible", "denied", "unavailable"} or rates:
+        raise ValueError(failure)
+
+
 def openxr_renderer_session_log_evidence(message: str, priority: str) -> dict:
     """Admit only the closed canonical-renderer session diagnostic."""
     match = OPENXR_RENDERER_SESSION_LINE.fullmatch(message)
     if match is None:
         raise AndroidDeployError("openxr_renderer_session_diagnostic_invalid")
-    abi, spaces, formats, api, failure = match.groups()
+    abi, spaces, formats, api, state, rates, failure = match.groups()
     if failure is not None and priority == "E":
         return {"abi": abi, "outcome": "failed", "error": failure}
     if spaces is not None and priority == "I" and 2 <= int(spaces) < 2**32 and 0 < int(formats) < 2**32:
         record = {"abi": abi, "outcome": "passed", "referenceSpaces": int(spaces), "swapchainFormats": int(formats)}
         if api is not None:
             record["vulkanApiVersion"] = api
+        if state is not None:
+            refresh = {"state": state, "milliHertz": [] if rates == "none" else [int(rate) for rate in rates.split(",")]}
+            try:
+                check_openxr_display_refresh_rates(refresh)
+            except ValueError:
+                raise AndroidDeployError("openxr_renderer_session_diagnostic_invalid") from None
+            record["displayRefreshRates"] = refresh
         return record
     raise AndroidDeployError("openxr_renderer_session_diagnostic_invalid")
 

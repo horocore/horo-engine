@@ -15,6 +15,7 @@ namespace Horo::Input {
     struct RawInputSnapshot;
 }
 
+#include "OpenXRNativeCensus.h"
 #include "OpenXRRendererVulkanBinding.h"
 #include "OpenXRSessionProbe.h"
 #include "OpenXRVulkanSwapchain.h"
@@ -24,6 +25,7 @@ namespace Horo::AndroidQualification {
     struct OpenXRRendererSessionObservation final {
         OpenXRSessionObservation census;
         Render::VulkanApiVersion api;
+        XR::OpenXRInternal::NativeDisplayRates displayRates;
     };
 
     /** @brief Exact dimensions and format of an ordinary stereo color allocation after complete native teardown. */

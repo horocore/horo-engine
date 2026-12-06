@@ -12,6 +12,7 @@
 
 #include <android/log.h>
 #include <array>
+#include <charconv>
 #include <cstdio>
 #include <game-activity/native_app_glue/android_native_app_glue.h>
 #include <utility>
@@ -73,6 +74,36 @@ namespace Horo::AndroidQualification {
 #endif
 
 #if defined(HORO_ANDROID_QUALIFICATION_OPENXR_RENDERER_SESSION)
+        /** @brief Keeps optional refresh observation outcomes in the deployment receipt vocabulary. */
+        const char *DisplayRefreshState(XR::XRCapabilityState state) noexcept {
+            using enum XR::XRCapabilityState;
+            switch (state) {
+                case Available:
+                    return "available";
+                case Unsupported:
+                    return "unsupported";
+                case Incompatible:
+                    return "incompatible";
+                case Denied:
+                    return "denied";
+                default:
+                    return "unavailable";
+            }
+        }
+
+        /** @brief Emits a bounded list in the exact order already checked by the native census. */
+        auto FormatDisplayRefreshRates(const XR::OpenXRInternal::NativeDisplayRates &display) noexcept {
+            // The census bounds each millihertz value to seven digits and reserves at most 32 entries.
+            std::array<char, XR::OpenXRInternal::NativeDisplayRates::MaximumRates * 8> list{};
+            auto *next = list.data();
+            for (std::size_t index = 0; index < display.count; ++index) {
+                if (index != 0)
+                    *next++ = ',';
+                next = std::to_chars(next, list.data() + list.size() - 1, display.milliHertz[index]).ptr;
+            }
+            return list;
+        }
+
         /** @brief Emits only redacted census or typed failure for the renderer-owned process observation. */
         void ReportRendererSession(const Result<OpenXRRendererSessionObservation> &observed) noexcept {
             if (observed.HasError()) {
@@ -82,11 +113,13 @@ namespace Horo::AndroidQualification {
                 return;
             }
             const auto &session = observed.Value();
+            const auto rates = FormatDisplayRefreshRates(session.displayRates);
             __android_log_print(ANDROID_LOG_INFO, "HoroPackageQualification",
                                 "host-openxr-renderer-session abi=%s outcome=passed referenceSpaces=%u swapchainFormats=%u "
-                                "vulkanApiVersion=%u.%u.%u",
+                                "vulkanApiVersion=%u.%u.%u refreshState=%s refreshMilliHertz=%s",
                                 OpenXRLoaderAbi, session.census.referenceSpaces, session.census.swapchainFormats, session.api.major,
-                                session.api.minor, session.api.patch);
+                                session.api.minor, session.api.patch, DisplayRefreshState(session.displayRates.state),
+                                session.displayRates.count ? rates.data() : "none");
         }
 
         /** @brief Redacts projection target facts to the cold qualification format vocabulary. */

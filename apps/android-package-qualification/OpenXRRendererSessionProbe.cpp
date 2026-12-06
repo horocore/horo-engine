@@ -147,22 +147,22 @@ namespace Horo::AndroidQualification {
 #if defined(HORO_ANDROID_QUALIFICATION_OPENXR_INPUT)
         PrepareInput(preparation, facts, resolver, raw);
 #endif
-        return Outcome::Success({{facts.spaceCount, facts.formatCount}, api.Value()});
+        return Outcome::Success({{facts.spaceCount, facts.formatCount}, api.Value(), facts.displayRates});
     }
 
     /** @copydoc OpenXRRendererSessionProbe::PrepareRendererSession */
     Result<OpenXRRendererSessionProbe::PreparedRendererSession> OpenXRRendererSessionProbe::PrepareRendererSession() {
         using Outcome = Result<PreparedRendererSession>;
-#if defined(HORO_ANDROID_QUALIFICATION_OPENXR_FRAME)
-        const std::array extensions{NativeExtensionRequest{AndroidOpenXRInstanceExtension, true},
-                                    NativeExtensionRequest{XR_META_TOUCH_CONTROLLER_PLUS_EXTENSION_NAME},
-                                    NativeExtensionRequest{OpenXRPlatformTimeRoute().extension}};
-#elif defined(HORO_ANDROID_QUALIFICATION_OPENXR_INPUT)
-        const std::array extensions{NativeExtensionRequest{AndroidOpenXRInstanceExtension, true},
-                                    NativeExtensionRequest{XR_META_TOUCH_CONTROLLER_PLUS_EXTENSION_NAME}};
-#else
-        const std::array extensions{NativeExtensionRequest{AndroidOpenXRInstanceExtension, true}};
+        const std::array extensions{
+            NativeExtensionRequest{AndroidOpenXRInstanceExtension, true},
+            NativeExtensionRequest{XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME},
+#if defined(HORO_ANDROID_QUALIFICATION_OPENXR_INPUT)
+            NativeExtensionRequest{XR_META_TOUCH_CONTROLLER_PLUS_EXTENSION_NAME},
 #endif
+#if defined(HORO_ANDROID_QUALIFICATION_OPENXR_FRAME)
+            NativeExtensionRequest{OpenXRPlatformTimeRoute().extension},
+#endif
+        };
         if (const auto discovered = native_.PrepareDiscovery({selection_, selection_.admittedLoaderVersions.minimum, extensions});
             discovered.HasError())
             return Outcome::Failure(discovered.ErrorValue());

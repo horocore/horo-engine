@@ -572,6 +572,74 @@ class AndroidDeployTests(unittest.TestCase):
                             with self.assertRaisesRegex(ValueError, "Android OpenXR renderer API is not admitted for this route"):
                                 verify(report, profile)
 
+    def test_renderer_session_retains_only_valid_runtime_refresh_inventory(self):
+        serial = "TESTHEADSET"
+        name = project.OPENXR_QUEST_DEVELOPMENT_PROFILE
+        prefix = log_line(OPENXR) + log_line(OPENXR_SESSION)
+        options = ("--host", "linux-x64", "--connection", "usb", "--runtime", "openxr", "--require-openxr-renderer-session")
+
+        def verify(report):
+            receipt = project.canonical_json(report)
+            declaration = validate_android_preflight({
+                "receiptSha256": hashlib.sha256(receipt).hexdigest(), "apkSha256": DIGEST,
+                "deviceBuildSha256": DEVICE_BUILD_DIGEST, "profile": name, "adbConnection": "usb",
+            })
+            check_android_preflight(receipt, declaration, SOURCE_REVISION, "1.1.63", require_session=True)
+
+        for state, native_rates, expected in (
+            ("available", "59940,72000,120000", [59940, 72000, 120000]),
+            ("unsupported", "none", []),
+            ("incompatible", "none", []),
+            ("denied", "none", []),
+            ("unavailable", "none", []),
+        ):
+            with self.subTest(state=state):
+                renderer = f"{OPENXR_RENDERER_SESSION} vulkanApiVersion=1.3.0 refreshState={state} refreshMilliHertz={native_rates}"
+                status, report, _ = self.execute({
+                    ("devices", "-l"): f"List of devices attached\n{serial} device usb:1-2 transport_id:{TRANSPORT}",
+                    LOGCAT: prefix + log_line(renderer),
+                }, options, name, serial=serial)
+                self.assertEqual((status, report["status"]), (0, "diagnostic_complete"))
+                self.assertEqual(report["cleanup"], {"status": "stopped"})
+                self.assertEqual(report["qualification"]["physicalXrQualification"], "not_run")
+                observation = report["observed"]["openxrRendererSession"]
+                self.assertEqual(observation["displayRefreshRates"], {"state": state, "milliHertz": expected})
+                verify(report)
+
+        for invalid in (
+            {"state": "available", "milliHertz": []},
+            {"state": "available", "milliHertz": [True]},
+            {"state": "available", "milliHertz": [1_000_001]},
+            {"state": "available", "milliHertz": [72000, 59940]},
+            {"state": "available", "milliHertz": [72000, 72000]},
+            {"state": "available", "milliHertz": list(range(1, 34))},
+            {"state": "unsupported", "milliHertz": [72000]},
+            {"state": "unsupported"},
+            {"state": "running", "milliHertz": []},
+        ):
+            with self.subTest(invalid=invalid):
+                observation["displayRefreshRates"] = invalid
+                with self.assertRaisesRegex(ValueError, "Invalid OpenXR display refresh inventory"):
+                    verify(report)
+
+    def test_renderer_session_rejects_malformed_refresh_log_evidence(self):
+        for suffix in (
+            " refreshState=available refreshMilliHertz=none",
+            " refreshState=available refreshMilliHertz=0",
+            " refreshState=available refreshMilliHertz=1000001",
+            " refreshState=available refreshMilliHertz=72000,59940",
+            " refreshState=available refreshMilliHertz=72000,72000",
+            " refreshState=available refreshMilliHertz=" + ",".join(map(str, range(1, 34))),
+            " refreshState=unsupported refreshMilliHertz=72000",
+            " refreshState=available",
+            " refreshMilliHertz=72000",
+        ):
+            with self.subTest(suffix=suffix), self.assertRaises(project.AndroidDeployError):
+                project.openxr_renderer_session_log_evidence(OPENXR_RENDERER_SESSION + suffix, "I")
+        failed = "host-openxr-renderer-session abi=arm64-v8a outcome=failed code=render.vulkan.device_creation_failed"
+        with self.assertRaises(project.AndroidDeployError):
+            project.openxr_renderer_session_log_evidence(failed + " refreshState=unsupported refreshMilliHertz=none", "E")
+
     def test_projection_target_is_separate_from_session_and_frame_evidence(self):
         name = project.OPENXR_QUEST_DEVELOPMENT_PROFILE
         serial = "TESTHEADSET"

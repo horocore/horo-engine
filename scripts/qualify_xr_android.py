@@ -16,7 +16,7 @@ from project import (
     FRAME_FIELDS, FRAME_PRESENTATION_FIELDS, OPENXR_DEVELOPMENT_PROFILES, OPENXR_IMMERSIVE_ROUTE, OPENXR_LOADER_NAME,
     PLATFORM_STATE_LINES,
     PROVENANCE_ASSET, STATE_FIELDS, STATE_FLAGS, accepted_android_presentation, android_profile, archive_limits, canonical_json,
-    check_openxr_action_input, check_openxr_projection_target, check_openxr_projection_target_outcome,
+    check_openxr_action_input, check_openxr_display_refresh_rates, check_openxr_projection_target, check_openxr_projection_target_outcome,
     check_openxr_vulkan13_admission, platform_state,
 )
 from qualify_xr_device import (
@@ -327,8 +327,10 @@ def check_android_discovery(value: object, expected_version: str, abi: str, *, r
     if "openxrRendererSession" in observed:
         require("openxrSession" in observed, "Android preflight did not record the preceding OpenXR diagnostic session")
         renderer = receipt_fields(observed["openxrRendererSession"], {"abi", "outcome", "referenceSpaces", "swapchainFormats"},
-                                  {"vulkanApiVersion"}, "Android OpenXR renderer session test")
+                                  {"vulkanApiVersion", "displayRefreshRates"}, "Android OpenXR renderer session test")
         check_openxr_session_census(renderer, abi)
+        if "displayRefreshRates" in renderer:
+            check_openxr_display_refresh_rates(renderer["displayRefreshRates"])
         if "vulkanApiVersion" in renderer:
             supported_apis = {"1.2.0", "1.3.0"} if require_frame else {"1.3.0"}
             require(in_set(renderer["vulkanApiVersion"], supported_apis), "Android OpenXR renderer API is not admitted for this route")
