@@ -2,20 +2,21 @@
  * @brief Game panel image admission and Play command routing with offscreen rendering.
  */
 #include "../../helpers/editor_ui/HeadlessEditorGuiFixture.h"
+#include "EditorPlayState.h"
 #include "Horo/AI/AiAgentInspection.h"
 #include "Horo/Editor/WorkspacePanelContext.h"
 #include "Horo/Runtime/Ui/UiCaptionSettings.h"
+#include "editor/core/workspace/WorkspaceDockLayoutState.h"
 #include "editor/gameplay/EditorPlayInspection.h"
 #include "editor/renderer/EditorViewportSurface.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
-#include "editor/core/workspace/WorkspaceDockLayoutState.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
-#include "EditorPlayState.h"
 #include "editor/screens/workspace/gameplay/PlayWorkspaceInspection.h"
 #include "editor/screens/workspace/panels/game/GamePanel.h"
 #include "editor/screens/workspace/panels/input_mapping/InputMappingIdentity.h"
 #include "editor/screens/workspace/panels/viewport/ViewportPlayCaptions.h"
 
+#include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <imgui_internal.h>
@@ -411,13 +412,20 @@ namespace Horo::Editor::Tests {
         REQUIRE(inspector);
 
         const auto &pauseLabel = GamePanel::kTextScope.Text(gui.localization, "ai_debug_pause");
+        const auto incarnation = handle.incarnation.Value();
+        const std::array scope{static_cast<int>(incarnation >> 32U), static_cast<int>(incarnation & 0xffffffffU),
+                               static_cast<int>(handle.slot.index), static_cast<int>(handle.slot.generation)};
+        auto seed = inspector->IDStack.back();
+        for (const auto part : scope)
+            seed = ImHashData(&part, sizeof part, seed);
+        const auto pauseId = ImHashStr(pauseLabel.c_str(), 0, seed);
         ImGui::FocusWindow(inspector);
-        ImGui::ActivateItemByID(inspector->GetID(pauseLabel.c_str()));
+        ImGui::ActivateItemByID(pauseId);
         CHECK_FALSE(draw().playDecisionDebugCommand);
 
         model.PlayInspection().decisionDebug = EditorPlayDecisionDebugState{.agent = handle};
         static_cast<void>(draw());
-        ImGui::ActivateItemByID(inspector->GetID(pauseLabel.c_str()));
+        ImGui::ActivateItemByID(pauseId);
         const auto pause = draw();
         CHECK(pause.command == EditorWorkspaceViewCommand::ControlPlayDecision);
         REQUIRE(pause.playDecisionDebugCommand);
