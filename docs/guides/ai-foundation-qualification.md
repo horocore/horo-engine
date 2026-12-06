@@ -102,21 +102,22 @@ rejection, and unchanged values, revisions and observer notifications.
 | Canonical sight against native Physics | A burst of 129 candidates returned 128 outcomes. With eight rays admitted, eight outcomes reported occlusion and 120 reported budget exhaustion. Separate fixtures verify sight gain and loss, cancel pending rays when an endpoint retires, and reacquire a fresh entity generation. |
 | Mixed committed Gameplay facts | The event window rejected 129 deliveries and accepted 128. Memory held four entries across hearing, damage, contact, and team. After source removal two entries remained at tick five, and at tick six memory was empty. |
 | Authoritative fixed-step hearing | The headless product propagated committed sound into agent memory with no Audio service. |
+| Cooked World cell attach, withdraw, and reacquire | The Scene published one Perception listener and source at the expected hierarchical position. Withdrawing the cell removed both endpoints, invalidated its previous authorization and pending agent task, and left the sibling cell resident. Mounting it again used fresh entity and agent generations at the same authored position. The fixture also exercises cancellation before attach and shutdown while preparation is in flight. |
 
 On Windows x64 Debug with native Physics enabled and a Ryzen 7 9800X3D, five
 isolated runs of the clustered fixture spent 65.0–71.3 ms in the full 512-query
 loop (69.5 ms median). The sample excludes Scene creation and spatial snapshot
-publication. The allocation probe covers that same loop. These fixtures use
-Scene structural retirement and replacement. Streaming-package I/O and whole-frame
-cost need separate measurements.
+publication. The allocation probe covers that same loop. Streaming throughput
+and whole-frame cost need separate measurements.
 
 ```sh
-cmake --build build --parallel 5 --target HoroAITests HoroAISightTests HoroGameplayPhysicsTests
+cmake --build build --parallel 5 --target HoroAITests HoroAISightTests HoroGameplayPhysicsTests HoroWorldCookIntegrationTests
 build/tests/HoroAITests '[perception]'
 build/tests/HoroAITests 'Clustered Perception bursts bound worker visits and retained candidates through teardown' -s
 build/tests/HoroAISightTests '[canonical]'
 build/tests/HoroAISightTests '[allocation]'
 build/tests/HoroGameplayPhysicsTests '[ai][perception][hearing]'
+build/tests/HoroWorldCookIntegrationTests '[perception]'
 ```
 
 ## Environment Query qualification

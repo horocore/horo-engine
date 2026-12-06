@@ -27,6 +27,7 @@
 
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <chrono>
 #include <cstring>
 #include <fstream>
@@ -514,7 +515,14 @@ namespace Horo::WorldCook {
     }  // namespace
 
     TEST_CASE("Mounted World streams a verified cell through the real structural cutoff and detaches only its occurrence",
-              "[world_cook][native][mounted_world][live_cell]") {
+              "[world_cook][native][mounted_world][live_cell][perception]") {
+        enum class InitialDemand {
+            Attach,
+            CancelAndRetry,
+            Shutdown
+        };
+        const auto initialDemand = GENERATE(InitialDemand::Attach, InitialDemand::CancelAndRetry, InitialDemand::Shutdown);
+        CAPTURE(static_cast<int>(initialDemand));
         const auto parentPoint = Math::WorldCoordinate64::FromMillimeters(-1000, 0, 0);
         const W::WorldSpatialAssignmentCandidate parent{Endpoint(3).address,
                                                         Endpoint(3).revision,
@@ -526,6 +534,8 @@ namespace Horo::WorldCook {
         auto agentEntity = fixture.entities.front();
         agentEntity.components.aiAgent = controller.agent.agent;
         agentEntity.components.aiController = controller.agent.controller;
+        auto &required = agentEntity.components.aiController->requiredCapabilities;
+        required = required.Union(AI::AiCapabilitySet::Of(AI::AiCapability::Perception));
         agentEntity.parent = S::SceneObjectId{10};
         agentEntity.localTransform.translation.x = 0.25F;
         const std::array cellEntities{S::RuntimeEntityDefinition{.object = {10}, .localTransform = {.translation = {-1.0F, 0, 0}}},
@@ -662,14 +672,14 @@ namespace Horo::WorldCook {
         W::TestSupport::RequireError(*progress.duplicate, W::WorldArtifactErrors::Stale);
         REQUIRE_FALSE(attached());
 
-        SECTION("Cold teardown drains an in-flight preparation without shutting down the unrelated parent") {
+        if (initialDemand == InitialDemand::Shutdown) {
             host->Shutdown();
             mount.reset();
             REQUIRE_FALSE(attached());
             return;
         }
 
-        SECTION("Cancelling submitted preparation cannot attach a Scene or block fresh demand") {
+        if (initialDemand == InitialDemand::CancelAndRetry) {
             REQUIRE(mount->WithdrawLiveCell().HasValue());
             until([&](const Result<Stage> &last) {
                 return last.HasError();
@@ -699,6 +709,8 @@ namespace Horo::WorldCook {
         REQUIRE(originalOwner.HasValue());
         const auto originalSpatial = spatial.Current();
         REQUIRE(originalSpatial);
+        CHECK(originalSpatial->ListenerCount() == 1);
+        CHECK(originalSpatial->SourceCount() == 1);
         const auto originalPosition = originalSpatial->ListenerPosition(originalOwner.Value());
         REQUIRE(originalPosition.HasValue());
         CHECK(originalPosition.Value() == Math::WorldCoordinate64::FromMillimeters(-750, 0, 0));
@@ -754,6 +766,8 @@ namespace Horo::WorldCook {
         CHECK(originalLifetime.Value().IsCancellationRequested());
         CHECK_FALSE(originalPolicy->IsCurrent());
         REQUIRE(spatial.Current());
+        CHECK(spatial.Current()->ListenerCount() == 0);
+        CHECK(spatial.Current()->SourceCount() == 0);
         CHECK(spatial.Current()->ListenerPosition(originalOwner.Value()).HasError());
         CHECK(capability.ResolveAgent(authoredAgent).HasError());
         CHECK(capability.CompleteTask(original.Value(), originalTask.Value()).HasError());
@@ -791,6 +805,8 @@ namespace Horo::WorldCook {
         REQUIRE(replacementOwner.HasValue());
         CHECK(replacementOwner.Value() != originalOwner.Value());
         REQUIRE(spatial.Current());
+        CHECK(spatial.Current()->ListenerCount() == 1);
+        CHECK(spatial.Current()->SourceCount() == 1);
         CHECK(spatial.Current()->ListenerPosition(originalOwner.Value()).HasError());
         const auto replacementPosition = spatial.Current()->ListenerPosition(replacementOwner.Value());
         REQUIRE(replacementPosition.HasValue());
