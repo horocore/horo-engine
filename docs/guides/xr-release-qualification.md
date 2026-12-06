@@ -286,7 +286,10 @@ artifact and `android-deploy --runtime openxr --require-openxr-renderer-session`
 to check the session created on the canonical Vulkan renderer's device. The
 corresponding assembly option is `--openxr-renderer-session-probe`. The process
 reports its separate `openxrRendererSession` census after retiring the session
-and renderer. Physical projection still requires submitted headset frames.
+and renderer. Pass `--require-openxr-projection-target` to require its separate
+`openxrProjectionTarget` result for the retired stereo swapchain and image views.
+The result records extent, format, view count, and image count. Physical
+projection still requires submitted headset frames.
 Android deployment also checks that the foreground user is consistent before
 installation, launch, and evidence publication. A user switch invalidates the
 run. The receipt omits the Android user number.

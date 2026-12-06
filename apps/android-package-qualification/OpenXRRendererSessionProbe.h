@@ -2,10 +2,20 @@
 
 /** @file OpenXRRendererSessionProbe.h @brief Reversible renderer-owned Android OpenXR session qualification. */
 
+#include "Horo/Runtime/Render/RenderFrontend.h"
 #include "OpenXRRendererVulkanBinding.h"
 #include "OpenXRSessionProbe.h"
+#include "OpenXRVulkanSwapchain.h"
 
 namespace Horo::AndroidQualification {
+    /** @brief Exact dimensions and format of an ordinary stereo color allocation after complete native teardown. */
+    struct OpenXRProjectionTargetObservation final {
+        Render::FramebufferExtent extent;
+        Render::RenderTextureFormat format;
+        std::uint32_t viewCount{};
+        std::uint32_t imageCount{};
+    };
+
     /** @brief Owns an unpublished session using the canonical Vulkan renderer without a window surface. */
     class OpenXRRendererSessionProbe final : private XR::OpenXRInternal::IOpenXRCompositionFence {
     public:
@@ -23,24 +33,42 @@ namespace Horo::AndroidQualification {
 
         /** @brief Supplies the one census when all native owners have retired. */
         [[nodiscard]] const Result<OpenXRSessionObservation> *CompletedObservation() const noexcept;
+        /** @brief Supplies independent projection target preparation or refusal evidence after native retirement. */
+        [[nodiscard]] const Result<OpenXRProjectionTargetObservation> *CompletedProjectionTarget() const noexcept;
 
     private:
         /** @brief Prepares the selected runtime, exact Vulkan device and unpublished native census. */
         [[nodiscard]] Result<OpenXRSessionObservation> Probe();
         /** @brief Registers and initializes the existing Vulkan graph backend without WSI. */
         [[nodiscard]] Result<void> InitializeRenderer();
+        /** @brief Creates a real cold target and prepares the borrowed Vulkan color views on the selected renderer. */
+        [[nodiscard]] Result<OpenXRProjectionTargetObservation> PrepareProjectionTarget(
+            const XR::OpenXRInternal::NativeSessionPreparation &session, const XR::OpenXRInternal::NativeSessionCensus &census,
+            PFN_xrGetInstanceProcAddr getProc);
         [[nodiscard]] Result<void> ValidatePreparation(const XR::XRLoaderPreflightSnapshot &snapshot,
                                                        XR::XRLoaderPreflightAttempt attempt) const override;
         [[nodiscard]] Result<void> Validate(const XR::XRSessionId &, const XR::XRLoaderPreflightSnapshot &,
                                             const XR::XRFeaturePlan &) const override;
+
+        /** @brief Native swapchain dies before the translator and its matching renderer reference. */
+        struct ProjectionTarget final {
+            ProjectionTarget(Render::RenderFrontend &renderer, XR::OpenXRInternal::OpenXRRendererVulkanBinding &binding,
+                             XR::OpenXRInternal::OpenXRNativeSession &native, const XrGraphicsBindingVulkan2KHR &graphics,
+                             Render::Detail::VulkanExternalViewDispatch views);
+
+            XR::OpenXRInternal::OpenXRVulkanSwapchainImages images;
+            XR::OpenXRInternal::OpenXRSwapchain owner;
+        };
 
         const XR::XRLoaderPreflightRequest selection_;
         Render::Detail::VulkanEditorGraphicsBridge graphics_;
         XR::OpenXRInternal::OpenXRRendererVulkanBinding binding_;
         XR::OpenXRInternal::OpenXRNativeSession native_;
         Render::RenderBackendRegistry registry_;
-        std::unique_ptr<Render::IRenderBackend> renderer_;
+        std::unique_ptr<Render::RenderFrontend> renderer_;
+        std::optional<ProjectionTarget> projection_;
         std::optional<Result<OpenXRSessionObservation>> observation_;
+        std::optional<Result<OpenXRProjectionTargetObservation>> projectionObservation_;
         bool retireSession_{};
         bool retired_{};
     };

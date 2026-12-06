@@ -344,6 +344,70 @@ namespace Horo::XR::OpenXRInternal {
         return Result<void>::Success();
     }
 
+    /** @copydoc OpenXRSwapchain::PrepareColorProjection */
+    Result<void> OpenXRSwapchain::PrepareColorProjection(const NativeSessionPreparation &session, const NativeSessionBorrow &owner,
+                                                         const Render::RenderTextureDescriptor &texture) {
+        const auto validateOwner = [&]() -> Result<void> {
+            const auto current = session_->BorrowPreparedSession(session);
+            if (current.HasError())
+                return Result<void>::Failure(current.ErrorValue());
+            if (current.Value().incarnation != owner.incarnation)
+                return Result<void>::Failure(MakeError(XRErrors::IdentityStale));
+            return Result<void>::Success();
+        };
+        const auto formats = ReadRuntimeFormats(owner.session);
+        if (formats.HasError())
+            return Result<void>::Failure(formats.ErrorValue());
+        const auto available = std::span{formats.Value().entries}.first(formats.Value().count);
+        const auto selected = images_->SelectPreparedColorFormat(texture, available);
+        if (selected.HasError())
+            return Result<void>::Failure(selected.ErrorValue());
+        if (std::ranges::find(available, selected.Value()) == available.end())
+            return Result<void>::Failure(MakeError(XRErrors::OperationUnsupported));
+        if (auto current = validateOwner(); current.HasError())
+            return current;
+        if (auto created = CreateAllocation(owner.session, texture, NativeSwapchainRole::Color, selected.Value()); created.HasError())
+            return created;
+        const OpenXRSwapchainImageEnumeration enumeration{native_, dispatch_.enumerate};
+        if (auto images = images_->EnumeratePreparedColor(texture, count_, enumeration); images.HasError())
+            return images;
+        if (auto current = validateOwner(); current.HasError())
+            return current;
+        phase_ = NativeSwapchainPhase::Prepared;
+        return Result<void>::Success();
+    }
+
+    /** @copydoc OpenXRSwapchain::StageColorProjection */
+    Result<std::uint32_t> OpenXRSwapchain::StageColorProjection(const NativeSessionPreparation &session,
+                                                                const Render::RenderTextureDescriptor &texture,
+                                                                PFN_xrGetInstanceProcAddr getProc) {
+        using Outcome = Result<std::uint32_t>;
+        if (const auto lane = CheckThread(); lane.HasError())
+            return Outcome::Failure(lane.ErrorValue());
+        if (!getProc || native_ != XR_NULL_HANDLE || phase_ != NativeSwapchainPhase::Empty || !texture.IsValid() ||
+            texture.layerCount != 2 || texture.sampleCount != 1 || texture.mipCount != 1 ||
+            texture.dimension != Render::RenderTextureDimension::TwoD)
+            return Outcome::Failure(MakeError(XRErrors::OperationIncompatible));
+        const auto owner = session_->BorrowPreparedSession(session);
+        if (owner.HasError())
+            return Outcome::Failure(owner.ErrorValue());
+        if (auto resolved = Resolve(getProc, owner.Value().instance); resolved.HasError())
+            return Outcome::Failure(resolved.ErrorValue());
+        closing_ = false;
+        lost_ = false;
+        malformedAcquisition_ = false;
+        try {
+            const auto prepared = PrepareColorProjection(session, owner.Value(), texture);
+            if (prepared.HasValue())
+                return Outcome::Success(count_);
+            const auto rollback = Close();
+            return Outcome::Failure(rollback.HasError() ? WithCause(prepared.ErrorValue(), rollback.ErrorValue()) : prepared.ErrorValue());
+        } catch (...) {
+            (void)Close();
+            throw;
+        }
+    }
+
     Result<bool> OpenXRSwapchain::StageFixedProjection(const NativeSessionPreparation &session,
                                                        const Render::RenderTextureDescriptor &texture, const std::int64_t format,
                                                        const std::array<Render::FramebufferExtent, 2> eyes,

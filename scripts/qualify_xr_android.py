@@ -14,7 +14,7 @@ from project import (
     DEPLOY_OBSERVATION_MAX_SECONDS, DEPLOY_REPORT_BYTES, DEPLOY_TRANSITION_BYTES, DEPLOY_TRANSITION_LIMIT,
     FRAME_FIELDS, FRAME_PRESENTATION_FIELDS, OPENXR_DEVELOPMENT_PROFILES, OPENXR_LOADER_NAME, PLATFORM_STATE_LINES,
     PROVENANCE_ASSET, STATE_FIELDS, STATE_FLAGS, accepted_android_presentation, android_profile, archive_limits, canonical_json,
-    check_openxr_vulkan13_admission, platform_state,
+    check_openxr_projection_target, check_openxr_vulkan13_admission, platform_state,
 )
 from qualify_xr_device import (
     ANDROID_DEPLOYMENT_FIELDS, ANDROID_RECEIPT_FIELDS, MAX_ARTIFACT_BYTES, MAX_RECORD_BYTES, decode_record, fields, in_set, is_digest,
@@ -287,7 +287,7 @@ def check_android_target(receipt: dict, expected: dict, profile: dict, runtime_v
 
 
 def check_android_discovery(value: object, expected_version: str, abi: str, *, require_session: bool = False) -> None:
-    observed = receipt_fields(value, {"crashObserved", "openxr"}, {"openxrSession", "openxrRendererSession"},
+    observed = receipt_fields(value, {"crashObserved", "openxr"}, {"openxrSession", "openxrRendererSession", "openxrProjectionTarget"},
                               "Android preflight observations")
     require(observed["crashObserved"] is False, "Android preflight recorded a crash")
     openxr = receipt_fields(observed["openxr"], {"abi", "stage", "result", "runtimeVersion"},
@@ -312,6 +312,9 @@ def check_android_discovery(value: object, expected_version: str, abi: str, *, r
         renderer = fields(observed["openxrRendererSession"], {"abi", "outcome", "referenceSpaces", "swapchainFormats"},
                           "Android OpenXR renderer session test")
         check_openxr_session_census(renderer, abi)
+    if "openxrProjectionTarget" in observed:
+        require("openxrRendererSession" in observed, "Android preflight did not record the renderer-owned OpenXR session")
+        check_openxr_projection_target(observed["openxrProjectionTarget"], abi)
 
 
 def check_openxr_session_census(session: dict, abi: str) -> None:

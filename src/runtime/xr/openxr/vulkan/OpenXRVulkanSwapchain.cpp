@@ -3,6 +3,7 @@
 #include "Horo/Runtime/Render/RenderFrontend.h"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cstddef>
 #include <format>
@@ -10,6 +11,9 @@
 
 namespace Horo::XR::OpenXRInternal {
     namespace {
+        constexpr std::array PreparedColorFormats{Render::RenderTextureFormat::Rgba8UnormSrgb, Render::RenderTextureFormat::Bgra8UnormSrgb,
+                                                  Render::RenderTextureFormat::Rgba8Unorm, Render::RenderTextureFormat::Bgra8Unorm};
+
         /** @brief Checks the immutable resident allocation fields shared by staged and active images. */
         bool SameAllocation(const NativeSwapchainRequest &a, const NativeSwapchainRequest &b) noexcept {
             if (a.role != b.role || a.foveation != b.foveation || a.reprojection != b.reprojection)
@@ -60,6 +64,42 @@ namespace Horo::XR::OpenXRInternal {
             }
         }
     }  // namespace
+
+    /** @copydoc SelectOpenXRStereoProjectionColor */
+    Result<Render::RenderTextureDescriptor> SelectOpenXRStereoProjectionColor(const Render::RenderCapabilitySnapshot &renderer,
+                                                                              const NativeSystemCensus &system,
+                                                                              const NativeSessionCensus &session) {
+        using Outcome = Result<Render::RenderTextureDescriptor>;
+        if (system.primaryBlendModeCount > system.primaryBlendModes.size() || session.formatCount > session.formats.size())
+            return Outcome::Failure(MakeError(XRErrors::OperationInvalid));
+        const auto blends = std::span{system.primaryBlendModes}.first(system.primaryBlendModeCount);
+        if (system.primaryViewCount != 2 || std::ranges::find(blends, XR_ENVIRONMENT_BLEND_MODE_OPAQUE) == blends.end())
+            return Outcome::Failure(MakeError(XRErrors::OperationUnsupported, "Runtime offered no opaque stereo projection."));
+        const auto views = std::span{system.primaryViews}.first<2>();
+        const auto valid = [](const XrViewConfigurationView &view) {
+            return view.type == XR_TYPE_VIEW_CONFIGURATION_VIEW && view.next == nullptr && view.recommendedImageRectWidth > 0 &&
+                   view.recommendedImageRectHeight > 0 && view.maxSwapchainSampleCount > 0;
+        };
+        if (!std::ranges::all_of(views, valid))
+            return Outcome::Failure(MakeError(XRErrors::OperationInvalid));
+        Render::RenderTextureDescriptor color{.extent = {std::max(views[0].recommendedImageRectWidth, views[1].recommendedImageRectWidth),
+                                                         std::max(views[0].recommendedImageRectHeight,
+                                                                  views[1].recommendedImageRectHeight)},
+                                              .layerCount = 2,
+                                              .usage = Render::RenderTextureUsage::RenderAttachment};
+        if (std::ranges::any_of(views, [&color](const XrViewConfigurationView &view) {
+            return color.extent.width > view.maxImageRectWidth || color.extent.height > view.maxImageRectHeight;
+        }))
+            return Outcome::Failure(MakeError(XRErrors::OperationUnsupported, "Primary views cannot share the stereo array extent."));
+        const auto formats = std::span{session.formats}.first(session.formatCount);
+        for (auto format : PreparedColorFormats) {
+            color.format = format;
+            const auto native = NativeFormat(format);
+            if (native && std::ranges::find(formats, *native) != formats.end() && renderer.Supports(color))
+                return Outcome::Success(color);
+        }
+        return Outcome::Failure(MakeError(XRErrors::OperationUnsupported, "Runtime and renderer share no qualified stereo color format."));
+    }
 
     /** @copydoc SelectOpenXRVulkanReprojectionFormats */
     std::optional<OpenXRVulkanReprojectionFormats> SelectOpenXRVulkanReprojectionFormats(const Render::RenderCapabilitySnapshot &renderer,
@@ -291,6 +331,33 @@ namespace Horo::XR::OpenXRInternal {
         if (auto valid = ValidatePrepared(allocation); valid.HasError())
             return Result<std::int64_t>::Failure(valid.ErrorValue());
         return OfferedFormat(allocation.texture.format, formats);
+    }
+
+    /** @copydoc OpenXRVulkanSwapchainImages::ValidatePreparedColor */
+    Result<void> OpenXRVulkanSwapchainImages::ValidatePreparedColor(const Render::RenderTextureDescriptor &texture) const {
+        if (std::ranges::find(PreparedColorFormats, texture.format) == PreparedColorFormats.end())
+            return Result<void>::Failure(MakeError(XRErrors::OperationUnsupported));
+        if (auto valid = ValidateAllocation(texture, NativeSwapchainRole::Color, NativeSwapchainFoveation::None); valid.HasError())
+            return valid;
+        if (!frontend_->Capabilities().support.Supports(texture))
+            return Result<void>::Failure(MakeError(XRErrors::OperationUnsupported));
+        return graphics_->ValidatePreparation();
+    }
+
+    /** @copydoc OpenXRVulkanSwapchainImages::SelectPreparedColorFormat */
+    Result<std::int64_t> OpenXRVulkanSwapchainImages::SelectPreparedColorFormat(const Render::RenderTextureDescriptor &texture,
+                                                                                std::span<const std::int64_t> formats) const {
+        if (auto valid = ValidatePreparedColor(texture); valid.HasError())
+            return Result<std::int64_t>::Failure(valid.ErrorValue());
+        return OfferedFormat(texture.format, formats);
+    }
+
+    /** @copydoc OpenXRVulkanSwapchainImages::EnumeratePreparedColor */
+    Result<void> OpenXRVulkanSwapchainImages::EnumeratePreparedColor(const Render::RenderTextureDescriptor &texture, std::uint32_t count,
+                                                                     const IOpenXRSwapchainImageEnumeration &enumeration) {
+        if (auto valid = ValidatePreparedColor(texture); valid.HasError())
+            return valid;
+        return EnumerateViews({{}, texture, NativeSwapchainRole::Color}, count, enumeration);
     }
 
     /** @copydoc OpenXRVulkanSwapchainImages::Enumerate */

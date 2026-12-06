@@ -29,6 +29,12 @@ namespace Horo::XR::OpenXRInternal {
     [[nodiscard]] std::optional<OpenXRVulkanReprojectionFormats> SelectOpenXRVulkanReprojectionFormats(
         const Render::RenderCapabilitySnapshot &renderer, std::span<const std::int64_t> offered, Render::FramebufferExtent extent);
 
+    /** @brief Selects an opaque, single-sample primary stereo color target from real runtime and renderer census.
+     * @return Exact two-layer descriptor or typed rejection when the runtime or renderer does not admit the tuple.
+     */
+    [[nodiscard]] Result<Render::RenderTextureDescriptor> SelectOpenXRStereoProjectionColor(
+        const Render::RenderCapabilitySnapshot &renderer, const NativeSystemCensus &system, const NativeSessionCensus &session);
+
     /**
      * @brief Concrete official Vulkan image enumeration and canonical frontend import/retirement adapter.
      * @details The graphics binding is the exact stable storage used to create the native session,
@@ -66,6 +72,10 @@ namespace Horo::XR::OpenXRInternal {
         [[nodiscard]] Result<void> EnumeratePrepared(const NativePreparedReprojectionSwapchain &allocation, std::uint32_t count,
                                                      const IOpenXRSwapchainImageEnumeration &enumeration) override;
         [[nodiscard]] Result<void> AdoptPrepared(const NativeSwapchainRequest &request) override;
+        [[nodiscard]] Result<std::int64_t> SelectPreparedColorFormat(const Render::RenderTextureDescriptor &texture,
+                                                                     std::span<const std::int64_t> formats) const override;
+        [[nodiscard]] Result<void> EnumeratePreparedColor(const Render::RenderTextureDescriptor &texture, std::uint32_t count,
+                                                          const IOpenXRSwapchainImageEnumeration &enumeration) override;
         [[nodiscard]] Result<Render::RenderTextureHandle> Import(const NativeSwapchainRequest &request, const XRSwapchainImageId &image,
                                                                  std::uint32_t index) override;
         [[nodiscard]] Result<void> Retire(Render::RenderTextureHandle texture) override;
@@ -76,6 +86,8 @@ namespace Horo::XR::OpenXRInternal {
         /** @brief Validates the same selected Vulkan allocation shape for staged and active graphics ownership. */
         [[nodiscard]] Result<void> ValidateAllocation(const Render::RenderTextureDescriptor &texture, NativeSwapchainRole role,
                                                       NativeSwapchainFoveation foveation) const;
+        /** @brief Fences a cold color target against the same frontend and current renderer-owned session binding. */
+        [[nodiscard]] Result<void> ValidatePreparedColor(const Render::RenderTextureDescriptor &texture) const;
         /** @brief Enumerates actual native images and creates their retained views before any import. */
         [[nodiscard]] Result<void> EnumerateViews(const NativeSwapchainRequest &request, std::uint32_t count,
                                                   const IOpenXRSwapchainImageEnumeration &enumeration);

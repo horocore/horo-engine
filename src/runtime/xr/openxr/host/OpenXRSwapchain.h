@@ -172,6 +172,18 @@ namespace Horo::XR::OpenXRInternal {
             return Result<void>::Failure(MakeError(XRErrors::OperationUnsupported));
         }
 
+        /** @brief Validates an unissued stereo color allocation and selects its exact renderer format from the runtime offer. */
+        [[nodiscard]] virtual Result<std::int64_t> SelectPreparedColorFormat(const Render::RenderTextureDescriptor &,
+                                                                             std::span<const std::int64_t>) const {
+            return Result<std::int64_t>::Failure(MakeError(XRErrors::OperationUnsupported));
+        }
+
+        /** @brief Enumerates the native color images and retains their attachment views without importing an acquisition. */
+        [[nodiscard]] virtual Result<void> EnumeratePreparedColor(const Render::RenderTextureDescriptor &, std::uint32_t,
+                                                                  const IOpenXRSwapchainImageEnumeration &) {
+            return Result<void>::Failure(MakeError(XRErrors::OperationUnsupported));
+        }
+
         /** @brief Imports one exact ready acquisition into the canonical registry.
          * @post Failure retains no registry or native work; partial asynchronous ownership must return a handle for retirement. */
         [[nodiscard]] virtual Result<Render::RenderTextureHandle> Import(const NativeSwapchainRequest &request,
@@ -287,6 +299,17 @@ namespace Horo::XR::OpenXRInternal {
          */
         [[nodiscard]] Result<void> AdoptReprojection(const XRSessionId &session);
 
+        /** @brief Prepares one ordinary stereo color allocation and its native views on the exact unpublished session.
+         * @param session Same current prepared native session and admitted attempt.
+         * @param texture Exact single-sample, two-layer color descriptor accepted by the selected renderer.
+         * @param getProc Official resolver from the selected loader.
+         * @return Actual bounded native image count, or the original preparation error with any cleanup debt retained for Close.
+         * @post No acquisition, renderer import, issued target or frame authority exists. Close before retiring the session or renderer.
+         */
+        [[nodiscard]] Result<std::uint32_t> StageColorProjection(const NativeSessionPreparation &session,
+                                                                 const Render::RenderTextureDescriptor &texture,
+                                                                 PFN_xrGetInstanceProcAddr getProc);
+
         /** @brief Applies the runtime's fixed profile to an unissued stereo color allocation. */
         [[nodiscard]] Result<bool> StageFixedProjection(const NativeSessionPreparation &session,
                                                         const Render::RenderTextureDescriptor &texture, std::int64_t format,
@@ -362,6 +385,9 @@ namespace Horo::XR::OpenXRInternal {
         /** @brief Runs staged validation and renderer enumeration once the exact dispatch is retained. */
         [[nodiscard]] Result<void> PrepareReprojection(const NativeSessionPreparation &session, const NativeSessionBorrow &owner,
                                                        const NativePreparedReprojectionSwapchain &allocation);
+        /** @brief Resolves the selected color format and warms its real Vulkan attachment views. */
+        [[nodiscard]] Result<void> PrepareColorProjection(const NativeSessionPreparation &session, const NativeSessionBorrow &owner,
+                                                          const Render::RenderTextureDescriptor &texture);
         [[nodiscard]] static Error DispatchFailure(const char *name, XrResult result);
 
         /** @brief Secures candidate-scoped dispatch before native allocation. */

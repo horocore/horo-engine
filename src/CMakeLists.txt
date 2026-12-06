@@ -3,6 +3,15 @@ if(MSVC AND CMAKE_GENERATOR MATCHES "^Ninja")
     set(CMAKE_NINJA_FORCE_RESPONSE_FILE ON)
 endif()
 
+if(ANDROID AND HORO_ANDROID_PACKAGE_QUALIFICATION AND HORO_ANDROID_QUALIFICATION_OPENXR_RENDERER_SESSION)
+    # The reduced package already owns Foundation, renderer API and native backend targets.
+    foreach(fragment IN LISTS horo_render_frontend_fragments)
+        include("${fragment}")
+    endforeach()
+    include(runtime/xr/openxr/vulkan/SwapchainTargets.cmake)
+    return()
+endif()
+
 include(cmake/FoundationTargets.cmake)
 if(HORO_ISOLATED_BUILD_MODULE)
     foreach(fragment IN LISTS HORO_ISOLATED_SOURCE_FRAGMENTS)
@@ -2070,19 +2079,11 @@ endif ()
 
 if (HORO_BUILD_XR_OPENXR AND HORO_BUILD_RENDER_VULKAN)
     include(runtime/xr/openxr/vulkan/Enable2Targets.cmake)
-    add_library(HoroXROpenXRVulkanHostInterface INTERFACE)
-    target_include_directories(HoroXROpenXRVulkanHostInterface INTERFACE
-        "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/runtime/xr/openxr/vulkan/host>")
-    target_compile_definitions(HoroXROpenXRVulkanHostInterface INTERFACE XR_USE_GRAPHICS_API_VULKAN)
-    target_link_libraries(HoroXROpenXRVulkanHostInterface INTERFACE
-        HoroXROpenXRHostInterface HoroEngine::XRApi HoroRenderVulkanExternalImagesInterface HoroRenderVulkanHostInterface)
-    add_library(HoroXROpenXRVulkan STATIC
-        runtime/xr/openxr/vulkan/OpenXRVulkanSwapchain.cpp
+    include(runtime/xr/openxr/vulkan/SwapchainTargets.cmake)
+    target_link_libraries(HoroXROpenXRVulkanHostInterface INTERFACE HoroEngine::XRApi)
+    target_sources(HoroXROpenXRVulkan PRIVATE
         runtime/xr/openxr/vulkan/OpenXRMultiviewGraph.cpp
         runtime/xr/openxr/vulkan/OpenXRSelectedVulkanBinding.cpp)
-    target_link_libraries(HoroXROpenXRVulkan PRIVATE HoroXROpenXRVulkanHostInterface
-        HoroEngine::XROpenXR HoroEngine::RenderFrontend HoroEngine::RenderVulkan)
-    target_compile_features(HoroXROpenXRVulkan PRIVATE cxx_std_20)
 endif ()
 
 include(scene/source/PrefabComponentProjectionTargets.cmake)

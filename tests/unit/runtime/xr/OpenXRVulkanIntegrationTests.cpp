@@ -511,5 +511,103 @@ namespace {
         CHECK(fixture.xr.destroys == 1);
     }
 
+    TEST_CASE("OpenXR cold stereo target intersects runtime and renderer formats and prepares real Vulkan views",
+              "[xr][vulkan][projection-target]") {
+        XRBridgeFixture fixture{false, {&FakeCreateImageView, &FakeDestroyImageView}, NativeXR::NativeReprojectionRoute::None, true, true};
+        NativeXR::NativeSystemCensus system;
+        system.primaryViewCount = 2;
+        system.primaryBlendModes[0] = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
+        system.primaryBlendModeCount = 1;
+        auto &left = system.primaryViews[0];
+        auto &right = system.primaryViews[1];
+        left = {XR_TYPE_VIEW_CONFIGURATION_VIEW, nullptr, 640, 800, 450, 600, 1, 1};
+        right = {XR_TYPE_VIEW_CONFIGURATION_VIEW, nullptr, 620, 800, 480, 600, 1, 1};
+        NativeXR::NativeSessionCensus census;
+        census.formats[0] = VK_FORMAT_R8G8B8A8_UNORM;
+        census.formats[1] = VK_FORMAT_R8G8B8A8_SRGB;
+        census.formatCount = 2;
+        auto support = fixture.frontend->Capabilities().support;
+        SECTION("Both views must admit the same array extent") {
+            right.maxImageRectWidth = 630;
+            CHECK(NativeXR::SelectOpenXRStereoProjectionColor(support, system, census).HasError());
+            CHECK(fixture.xr.creates == 0);
+            return;
+        }
+        SECTION("The selected runtime may refuse both supported renderer formats") {
+            census.formats[0] = VK_FORMAT_R32G32B32A32_SFLOAT;
+            census.formatCount = 1;
+            CHECK(NativeXR::SelectOpenXRStereoProjectionColor(support, system, census).HasError());
+            CHECK(fixture.xr.creates == 0);
+            return;
+        }
+        SECTION("Preferred sRGB is validated against the renderer's actual attachment usage") {
+            CHECK(SubmissionTest::Take(NativeXR::SelectOpenXRStereoProjectionColor(support, system, census)).format ==
+                  RenderTextureFormat::Rgba8UnormSrgb);
+            support.formats.usages[static_cast<std::size_t>(RenderTextureFormat::Rgba8UnormSrgb)] = RenderTextureUsage::None;
+            CHECK(SubmissionTest::Take(NativeXR::SelectOpenXRStereoProjectionColor(support, system, census)).format ==
+                  RenderTextureFormat::Rgba8Unorm);
+        }
+        const auto color = SubmissionTest::Take(NativeXR::SelectOpenXRStereoProjectionColor(support, system, census));
+        CHECK(color.extent == FramebufferExtent{640, 480});
+        const auto &preflight = fixture.session.preflight;
+        const NativeXR::NativeSessionPreparation preparation{preflight, preflight.Attempt()};
+        const auto count = fixture.swapchain.StageColorProjection(preparation, color, &XRTest::SwapchainScript::GetProc);
+        REQUIRE(count.HasValue());
+        CHECK(count.Value() == fixture.xr.imageCount);
+        CHECK(fixture.xr.created.width == color.extent.width);
+        CHECK(fixture.xr.created.height == color.extent.height);
+        CHECK(fixture.xr.created.arraySize == color.layerCount);
+        CHECK(fixture.xr.created.format == VK_FORMAT_R8G8B8A8_UNORM);
+        CHECK(fixture.xr.created.usageFlags == XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT);
+        CHECK(fixture.swapchain.Phase() == NativeXR::NativeSwapchainPhase::Prepared);
+        CHECK(fixture.native.resourceState.state.createViewCount == static_cast<int>(fixture.xr.imageCount * 3));
+        CHECK(fixture.swapchain.Acquire().HasError());
+        CHECK(fixture.swapchain.Import().HasError());
+        CHECK(std::ranges::count(fixture.xr.calls, "acquire") == 0);
+        fixture.xr.fail = "destroy";
+        REQUIRE(fixture.swapchain.Close().HasError());
+        CHECK(fixture.native.resourceState.state.destroyViewCount == fixture.native.resourceState.state.createViewCount);
+        CHECK(fixture.native.resourceState.state.destroyImageCount == 0);
+        CHECK(fixture.xr.destroys == 0);
+        fixture.xr.fail = {};
+        REQUIRE(SubmissionTest::Take(fixture.swapchain.Close()));
+        CHECK(fixture.xr.destroys == 1);
+    }
+
+    TEST_CASE("OpenXR cold stereo allocation retires partially built Vulkan views before retrying native destruction",
+              "[xr][vulkan][projection-target]") {
+        viewAttempts = 0;
+        failedViewAttempt = 5;
+        XRBridgeFixture fixture{false, {&FailSecondView, &FakeDestroyImageView}, NativeXR::NativeReprojectionRoute::None, true, true};
+        const auto &preflight = fixture.session.preflight;
+        const NativeXR::NativeSessionPreparation preparation{preflight, preflight.Attempt()};
+        SECTION("The runtime can refuse the exact advertised allocation without preparing any views") {
+            fixture.xr.rejectCreateFormat = fixture.xr.format;
+            fixture.xr.failure = XR_ERROR_SWAPCHAIN_FORMAT_UNSUPPORTED;
+            const auto refused =
+                fixture.swapchain.StageColorProjection(preparation, fixture.request.texture, &XRTest::SwapchainScript::GetProc);
+            REQUIRE(refused.HasError());
+            CHECK(refused.ErrorValue().code.Value() == Horo::XR::XRErrors::OperationUnsupported.code.Value());
+            CHECK(fixture.swapchain.Phase() == NativeXR::NativeSwapchainPhase::Empty);
+            CHECK(std::ranges::count(fixture.xr.calls, "create") == 1);
+            CHECK(fixture.xr.creates == 0);
+            CHECK(viewAttempts == 0);
+        }
+        SECTION("A later attachment failure withdraws all earlier views before native destruction") {
+            fixture.xr.fail = "destroy";
+            REQUIRE(
+                fixture.swapchain.StageColorProjection(preparation, fixture.request.texture, &XRTest::SwapchainScript::GetProc).HasError());
+            CHECK(fixture.swapchain.Phase() == NativeXR::NativeSwapchainPhase::Closing);
+            CHECK(fixture.native.resourceState.state.createViewCount == failedViewAttempt - 1);
+            CHECK(fixture.native.resourceState.state.destroyViewCount == failedViewAttempt - 1);
+            CHECK(fixture.xr.destroys == 0);
+            CHECK(fixture.swapchain.Acquire().HasError());
+            CHECK(std::ranges::count(fixture.xr.calls, "acquire") == 0);
+            fixture.xr.fail = {};
+            REQUIRE(SubmissionTest::Take(fixture.swapchain.Close()));
+            CHECK(fixture.xr.destroys == 1);
+        }
+    }
+
 #include "../renderer/OpenXRMultiviewGraphTests.inl"
 }  // namespace

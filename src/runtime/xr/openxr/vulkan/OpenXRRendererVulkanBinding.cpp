@@ -54,6 +54,16 @@ namespace Horo::XR::OpenXRInternal {
         return observed.HasError() ? Result<void>::Failure(observed.ErrorValue()) : Result<void>::Success();
     }
 
+    /** @copydoc OpenXRRendererVulkanBinding::BorrowPreparedBinding */
+    Result<const XrGraphicsBindingVulkan2KHR *> OpenXRRendererVulkanBinding::BorrowPreparedBinding() const {
+        using Outcome = Result<const XrGraphicsBindingVulkan2KHR *>;
+        if (!HasLoader() || !bound_)
+            return Outcome::Failure(MakeError(XRErrors::CapabilityStale));
+        if (auto current = ValidatePreparation(); current.HasError())
+            return Outcome::Failure(current.ErrorValue());
+        return Outcome::Success(&binding_);
+    }
+
     /** @copydoc IOpenXRGraphicsBinding::Validate */
     Result<void> OpenXRRendererVulkanBinding::Validate(const XRSessionId &candidate) const {
         if (lane_ != std::this_thread::get_id() || !candidate.IsValid() || !bound_)

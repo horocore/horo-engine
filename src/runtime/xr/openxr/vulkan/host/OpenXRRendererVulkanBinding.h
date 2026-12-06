@@ -21,6 +21,11 @@ namespace Horo::XR::OpenXRInternal {
         /** @brief Captures the live discovery system and its verified immutable Vulkan API interval before backend initialization. */
         [[nodiscard]] Result<void> SelectRuntime(const NativeDiscoveryBorrow &owner);
 
+        /** @brief Borrows the exact stable Vulkan binding from the current unpublished session.
+         * @return Renderer-generation-fenced binding valid only through the session's explicit retirement.
+         */
+        [[nodiscard]] Result<const XrGraphicsBindingVulkan2KHR *> BorrowPreparedBinding() const;
+
         [[nodiscard]] const char *RequiredExtension() const noexcept override;
         [[nodiscard]] Result<void> ValidatePreparation() const override;
         [[nodiscard]] Result<void> Validate(const XRSessionId &candidate) const override;

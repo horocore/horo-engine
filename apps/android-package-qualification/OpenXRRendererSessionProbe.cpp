@@ -4,11 +4,22 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <utility>
 
 namespace Horo::AndroidQualification {
     using namespace XR;
     using namespace XR::OpenXRInternal;
+
+    namespace {
+        constexpr Render::RenderQueueId GraphicsQueue{1};
+    }
+
+    /** @brief Keeps the native swapchain and its borrowed images on the frontend's configured graphics queue. */
+    OpenXRRendererSessionProbe::ProjectionTarget::ProjectionTarget(Render::RenderFrontend &renderer, OpenXRRendererVulkanBinding &binding,
+                                                                   OpenXRNativeSession &native, const XrGraphicsBindingVulkan2KHR &graphics,
+                                                                   Render::Detail::VulkanExternalViewDispatch views)
+        : images(renderer, binding, graphics, GraphicsQueue, views), owner(native, images) {}
 
     /** @copydoc OpenXRRendererSessionProbe::OpenXRRendererSessionProbe */
     OpenXRRendererSessionProbe::OpenXRRendererSessionProbe(std::shared_ptr<const Platform::DynamicLibrary> loader,
@@ -33,17 +44,65 @@ namespace Horo::AndroidQualification {
         return retired_ && observation_ ? &*observation_ : nullptr;
     }
 
+    /** @copydoc OpenXRRendererSessionProbe::CompletedProjectionTarget */
+    const Result<OpenXRProjectionTargetObservation> *OpenXRRendererSessionProbe::CompletedProjectionTarget() const noexcept {
+        return retired_ && projectionObservation_ ? &*projectionObservation_ : nullptr;
+    }
+
     /** @copydoc OpenXRRendererSessionProbe::InitializeRenderer */
     Result<void> OpenXRRendererSessionProbe::InitializeRenderer() {
         if (auto registered = Render::RegisterVulkanRenderBackend(registry_, binding_, &graphics_); registered.HasError())
             return registered;
         if (auto sealed = registry_.Seal(); sealed.HasError())
             return sealed;
-        auto renderer = registry_.Create(Render::GetVulkanRenderBackendModuleInfo().id);
+        const Render::RenderBackendConfig config{.requirePresentation = false,
+                                                 .maxFramesInFlight = 1,
+                                                 .queueAssignments = {{Render::RenderQueueRole::Graphics, GraphicsQueue},
+                                                                      {Render::RenderQueueRole::Transfer, GraphicsQueue}}};
+        auto renderer = Render::RenderFrontend::Create(registry_, Render::GetVulkanRenderBackendModuleInfo().id, config);
         if (renderer.HasError())
             return Result<void>::Failure(renderer.ErrorValue());
         renderer_ = std::move(renderer).Value();
-        return renderer_->Initialize({.requirePresentation = false});
+        return Result<void>::Success();
+    }
+
+    /** @copydoc OpenXRRendererSessionProbe::PrepareProjectionTarget */
+    Result<OpenXRProjectionTargetObservation> OpenXRRendererSessionProbe::PrepareProjectionTarget(const NativeSessionPreparation &session,
+                                                                                                  const NativeSessionCensus &census,
+                                                                                                  PFN_xrGetInstanceProcAddr getProc) {
+        using Outcome = Result<OpenXRProjectionTargetObservation>;
+        const auto system = native_.DiscoverSystem(session.activeAttempt);
+        if (system.HasError())
+            return Outcome::Failure(system.ErrorValue());
+        const auto &support = renderer_->Capabilities().support;
+        const auto color = SelectOpenXRStereoProjectionColor(support, system.Value(), census);
+        if (color.HasError())
+            return Outcome::Failure(color.ErrorValue());
+        const auto binding = binding_.BorrowPreparedBinding();
+        if (binding.HasError())
+            return Outcome::Failure(binding.ErrorValue());
+        const auto *port = graphics_.Port();
+        if (!port)
+            return Outcome::Failure(MakeError(XRErrors::CapabilityStale));
+        const auto graphics = port->QueryGraphicsDevice();
+        if (graphics.HasError())
+            return Outcome::Failure(graphics.ErrorValue());
+        const auto &device = graphics.Value();
+        if (device.incarnation != support.deviceIncarnation || device.device != binding.Value()->device)
+            return Outcome::Failure(MakeError(XRErrors::CapabilityStale));
+        const Render::Detail::VulkanExternalViewDispatch views{std::bit_cast<PFN_vkCreateImageView>(
+                                                                   vkGetDeviceProcAddr(device.device, "vkCreateImageView")),
+                                                               std::bit_cast<PFN_vkDestroyImageView>(
+                                                                   vkGetDeviceProcAddr(device.device, "vkDestroyImageView"))};
+        if (!views.create || !views.destroy)
+            return Outcome::Failure(MakeError(XRErrors::OperationUnavailable));
+        projection_.emplace(*renderer_, binding_, native_, *binding.Value(), views);
+        if (const auto bound = projection_->images.Bind(projection_->owner); bound.HasError())
+            return Outcome::Failure(bound.ErrorValue());
+        const auto staged = projection_->owner.StageColorProjection(session, color.Value(), getProc);
+        if (staged.HasError())
+            return Outcome::Failure(staged.ErrorValue());
+        return Outcome::Success({color.Value().extent, color.Value().format, color.Value().layerCount, staged.Value()});
     }
 
     /** @copydoc OpenXRRendererSessionProbe::Probe */
@@ -80,6 +139,11 @@ namespace Horo::AndroidQualification {
         if (facts.formatCount == 0 || std::ranges::find(spaces, XR_REFERENCE_SPACE_TYPE_VIEW) == spaces.end() ||
             std::ranges::find(spaces, XR_REFERENCE_SPACE_TYPE_LOCAL) == spaces.end())
             return Outcome::Failure(MakeError(XRErrors::OperationUnsupported));
+        try {
+            projectionObservation_.emplace(PrepareProjectionTarget(preparation, facts, evidence.Value().getProc));
+        } catch (...) {
+            projectionObservation_.emplace(Result<OpenXRProjectionTargetObservation>::Failure(MakeError(XRErrors::OperationUnavailable)));
+        }
         return Outcome::Success({facts.spaceCount, facts.formatCount});
     }
 
@@ -88,6 +152,12 @@ namespace Horo::AndroidQualification {
         using Outcome = Result<bool>;
         if (retired_)
             return Outcome::Success(true);
+        if (projection_) {
+            const auto closed = projection_->owner.Close();
+            if (closed.HasError() || !closed.Value())
+                return closed;
+            projection_.reset();
+        }
         if (retireSession_) {
             if (const auto retired = native_.RetireSession(); retired.HasError())
                 return Outcome::Failure(retired.ErrorValue());

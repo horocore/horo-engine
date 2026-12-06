@@ -86,6 +86,38 @@ namespace Horo::AndroidQualification {
                                 "host-openxr-renderer-session abi=%s outcome=passed referenceSpaces=%u swapchainFormats=%u",
                                 OpenXRLoaderAbi, session.referenceSpaces, session.swapchainFormats);
         }
+
+        /** @brief Redacts projection target facts to the cold qualification format vocabulary. */
+        const char *ProjectionFormat(Render::RenderTextureFormat format) noexcept {
+            using enum Render::RenderTextureFormat;
+            switch (format) {
+                case Rgba8UnormSrgb:
+                    return "rgba8-srgb";
+                case Bgra8UnormSrgb:
+                    return "bgra8-srgb";
+                case Rgba8Unorm:
+                    return "rgba8-unorm";
+                case Bgra8Unorm:
+                    return "bgra8-unorm";
+                default:
+                    return nullptr;
+            }
+        }
+
+        /** @brief Emits exact prepared allocation facts only after views, swapchain, session and renderer retire. */
+        void ReportProjectionTarget(const Result<OpenXRProjectionTargetObservation> &observed) noexcept {
+            const auto *format = observed.HasValue() ? ProjectionFormat(observed.Value().format) : nullptr;
+            if (!format) {
+                const auto &code = observed.HasError() ? observed.ErrorValue().code : XR::XRErrors::OperationInvalid.code;
+                __android_log_print(ANDROID_LOG_ERROR, "HoroPackageQualification",
+                                    "host-openxr-projection-target abi=%s outcome=failed code=%s", OpenXRLoaderAbi, code.Value().c_str());
+                return;
+            }
+            const auto &target = observed.Value();
+            __android_log_print(ANDROID_LOG_INFO, "HoroPackageQualification",
+                                "host-openxr-projection-target abi=%s outcome=prepared width=%u height=%u views=%u images=%u format=%s",
+                                OpenXRLoaderAbi, target.extent.width, target.extent.height, target.viewCount, target.imageCount, format);
+        }
 #endif
 
         /** @brief Defines the closed process-scoped diagnostic vocabulary. */
@@ -213,8 +245,11 @@ namespace Horo::AndroidQualification {
             const auto retired = rendererSession_->Retire();
             if (retired.HasError() || !retired.Value())
                 return false;
-            if (const auto *result = rendererSession_->CompletedObservation())
+            if (const auto *result = rendererSession_->CompletedObservation()) {
                 ReportRendererSession(*result);
+                if (const auto *target = rendererSession_->CompletedProjectionTarget(); result->HasValue() && target)
+                    ReportProjectionTarget(*target);
+            }
             rendererSession_.reset();
         }
 #endif
