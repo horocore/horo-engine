@@ -1558,6 +1558,48 @@ allocation probe measures C++ requests and retained C++ allocations in the
 sample window. Whole-editor CPU and resident memory require a separate process
 measurement.
 
+### Source Review Qualification
+
+The Windows x64 Debug qualification uses the editor's ImGui controls, embedded
+source documents, native project-file storage, and scripted loopback HTTP.
+
+| Route | Windows x64 evidence |
+| --- | --- |
+| Local Model | Ollama-compatible loopback replies exercise explicit source attachment, multi-file response cards, inline source review, and grouped decisions. The same panel stages create and rename review only after the user selects each destination. |
+| Cloud chat | The OpenAI-compatible loopback contract exercises the configured plain-text chat and discovery routes. Source proposal review is a Local Model workflow. |
+| Language diagnostics | The HoroScript parser checks exact proposed text. Installed Clangd 23 exercises detached C++ diagnostics and a Unicode compilation database without changing the open buffer or saved source. |
+
+The saved structural group fixture restores accepted create and rename decisions,
+applies them after an explicit confirmation, retains the audit digest, and
+undoes the group. A same-size external write prevents restore and leaves the
+stored checkpoint and disk bytes intact. The workspace tests cover approved
+validation, cancellation after undo, and preserving user changes after failed
+validation. Native transaction cases exercise competing proposals, cancelled
+work, exclusive moves, rollback, and durable audit updates.
+
+Keyboard fixtures exercise narrow chat cards and inline source review. The
+64-file response fixture displays eight cards per page. The native batch
+fixture proposes changes to 64 files with 16 KiB of original and replacement
+text per file. It leaves one rejected file unchanged and checks that a
+concurrent disk edit blocks the entire accepted batch. In the Debug run on a
+Ryzen 7 9800X3D, CTest reported 1.02 s for the paged response, 1.67 s for the
+bounded batch, and 1.49 s for competing applications and undo.
+These are elapsed fixture times including setup.
+
+Set `HORO_TEST_CLANGD` to the installed executable before running the language
+suite. With a configured Debug build and editor GUI support, run the focused
+targets from the repository root.
+
+```sh
+cmake --build build --parallel 5 --target HoroEditorLocalAgentPanelRenderTests HoroEditorWorkspaceControllerTests HoroSourceReviewTests HoroSourceEditorWidgetTests HoroProposedChangeSetTests HoroSourceLanguageSessionTests HoroModelProviderTests
+ctest --test-dir build --parallel 3 --output-on-failure --no-tests=error -R '^Horo(SourceReviewTests::|SourceEditorWidgetTests::|ProposedChangeSetTests::|SourceLanguageSessionTests::|ModelProviderContractTests$)'
+ctest --test-dir build --parallel 3 --output-on-failure --no-tests=error -R '^HoroEditorLocalAgentPanelRenderTests::|^HoroEditorLocalAgentDockHttpTests$|^HoroEditorWorkspaceControllerTests::(Undoing a saved source rename|Workspace review build|Failed approved workspace build|Recovered multi-file reviews)'
+```
+
+The selected Windows CTest entries reported 169 passes and two skips. The skipped
+cases require file and directory symlink creation. Separate Linux, macOS, live
+model, and manual accessibility results are pending.
+
 ## Conversation Management
 
 ### History
