@@ -36,6 +36,14 @@ namespace Horo::AndroidQualification {
         std::uint32_t imageCount{};
     };
 
+#if defined(HORO_ANDROID_QUALIFICATION_OPENXR_FRAME)
+    /** @brief Keeps the original failure and its redacted stage together until native retirement. */
+    struct OpenXRQualificationFrameObservation final {
+        Result<void> result;
+        OpenXRQualificationFrameFailure failurePhase{OpenXRQualificationFrameFailure::None};
+    };
+#endif
+
     /** @brief Owns an unpublished session using the canonical Vulkan renderer without a window surface. */
     class OpenXRRendererSessionProbe final : private XR::OpenXRInternal::IOpenXRCompositionFence {
     public:
@@ -63,7 +71,7 @@ namespace Horo::AndroidQualification {
         /** @brief Advances the opt-in frame while the exact Activity is live and reports when retirement may proceed. */
         [[nodiscard]] bool PumpFrame(bool resumed, const Input::RawInputSnapshot &raw, bool windowFocusInterrupted);
         /** @brief Supplies the actual stereo projection outcome after complete retirement. */
-        [[nodiscard]] const Result<void> *CompletedFrame() const noexcept;
+        [[nodiscard]] const OpenXRQualificationFrameObservation *CompletedFrame() const noexcept;
 #endif
 
     private:
@@ -95,6 +103,8 @@ namespace Horo::AndroidQualification {
         /** @brief Starts the bounded frame attempt after both projection and Input preparation succeeded. */
         void StartFrame(const XR::OpenXRInternal::NativeSessionPreparation &preparation,
                         const XR::OpenXRInternal::NativeSessionCensus &facts, PFN_xrGetInstanceProcAddr resolver);
+        /** @brief Keeps the original error with its qualifying failure stage until cleanup completes. */
+        void FailFrame(const Error &error, OpenXRQualificationFrameFailure phase);
 #endif
         /** @brief Commits the exact neutral cutoff or retains its original action/Input refusal. */
         void CompleteInput(const Input::RawInputSnapshot &raw);
@@ -130,7 +140,7 @@ namespace Horo::AndroidQualification {
 #endif
 #if defined(HORO_ANDROID_QUALIFICATION_OPENXR_FRAME)
         std::optional<OpenXRQualificationFrame> frame_;
-        std::optional<Result<void>> frameObservation_;
+        std::optional<OpenXRQualificationFrameObservation> frameObservation_;
 #endif
         bool retireSession_{};
         bool retired_{};

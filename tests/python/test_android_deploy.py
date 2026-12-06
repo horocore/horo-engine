@@ -819,6 +819,9 @@ class AndroidDeployTests(unittest.TestCase):
                                   tag="E/HoroPackageQualification")
         refused_frame = log_line("host-openxr-frame abi=arm64-v8a outcome=failed code=xr.operation.unavailable",
                                  tag="E/HoroPackageQualification")
+        reference_refusal = log_line(
+            "host-openxr-frame abi=arm64-v8a outcome=failed code=xr.operation.unavailable phase=reference-stage",
+            tag="E/HoroPackageQualification")
         for tail, error in (
             (target + frame + action, "openxr_frame_diagnostic_out_of_order"),
             (target + action + frame * 2, "openxr_frame_diagnostic_ambiguous"),
@@ -827,6 +830,7 @@ class AndroidDeployTests(unittest.TestCase):
             (target + action + frame.replace("frames=1", "frames=2"), "openxr_frame_diagnostic_invalid"),
             (target + action + log_line(OPENXR_FRAME, pid=456), "openxr_frame_diagnostic_timeout"),
             (target + action + refused_frame, "openxr_frame_probe_failed"),
+            (target + action + reference_refusal, "openxr_frame_probe_failed"),
             (target + refused_action, "openxr_action_input_probe_failed"),
             (refused_target, "openxr_projection_target_probe_failed"),
         ):
@@ -834,6 +838,26 @@ class AndroidDeployTests(unittest.TestCase):
                 status, result, _ = self.execute({LOGCAT: prefix + tail}, options, name)
                 self.assertEqual((status, result["error"]), (1, error))
                 self.assertEqual(result["cleanup"], {"status": "stopped"})
+                if error == "openxr_frame_probe_failed":
+                    observed = result["observed"]["openxrFrame"]
+                    self.assertEqual(observed, {"abi": "arm64-v8a", "outcome": "failed", "error": "xr.operation.unavailable"}
+                                     | ({"phase": "reference-stage"} if tail.endswith(reference_refusal) else {}))
+
+    def test_openxr_frame_failure_phase_is_closed_and_failure_only(self):
+        failed = "host-openxr-frame abi=arm64-v8a outcome=failed code=xr.operation.unavailable"
+        for phase in ("start", "activity-pause", "timeout", "events", "session-loss", "session-exit", "reference-view", "reference-local",
+                      "reference-stage", "open", "progress", "attempt-limit", "input-neutral", "retirement", "internal"):
+            with self.subTest(phase=phase):
+                result = project.openxr_frame_log_evidence(f"{failed} phase={phase}", "E")
+                self.assertEqual(result["phase"], phase)
+        for message, priority in (
+            (f"{failed} phase=unknown", "E"),
+            (f"{failed} phase=open phase=progress", "E"),
+            (f"{failed} phase=open", "I"),
+            (f"{OPENXR_FRAME} phase=open", "I"),
+        ):
+            with self.subTest(message=message, priority=priority), self.assertRaises(project.AndroidDeployError):
+                project.openxr_frame_log_evidence(message, priority)
 
     def test_immersive_profile_waits_for_the_frame_by_default(self):
         profile = project.OPENXR_QUEST_PROJECTION_PROFILE

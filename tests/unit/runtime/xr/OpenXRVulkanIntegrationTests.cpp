@@ -748,10 +748,17 @@ namespace {
             RejectSubmit,
             Pause,
             RuntimeLoss,
-            ActiveInput
+            ActiveInput,
+            StartupStage,
+            StartupLocal,
+            StartupPause,
+            StartupExit,
+            StartupEvents,
+            StartupWait
         };
-        const auto expected =
-            GENERATE(Outcome::Projection, Outcome::RejectSubmit, Outcome::Pause, Outcome::RuntimeLoss, Outcome::ActiveInput);
+        const auto expected = GENERATE(Outcome::Projection, Outcome::RejectSubmit, Outcome::Pause, Outcome::RuntimeLoss,
+                                       Outcome::ActiveInput, Outcome::StartupStage, Outcome::StartupLocal, Outcome::StartupPause,
+                                       Outcome::StartupExit, Outcome::StartupEvents, Outcome::StartupWait);
         XRBridgeFixture fixture{false, {&FakeCreateImageView, &FakeDestroyImageView}, NativeXR::NativeReprojectionRoute::None, true, true,
                                 true};
         auto &native = fixture.session;
@@ -787,6 +794,62 @@ namespace {
         INFO((started.HasError() && started.ErrorValue().cause ? started.ErrorValue().cause.Get()->message : ""));
         REQUIRE(started.HasValue());
         events.session = SubmissionTest::Take(native.owner.Borrow(native.owner.Session())).session;
+        using Phase = OpenXRQualificationFrameFailure;
+        Phase startupFailure = Phase::None;
+        switch (expected) {
+            case Outcome::StartupStage:
+            case Outcome::StartupLocal: {
+                const bool stage = expected == Outcome::StartupStage;
+                events.referenceChange =
+                    XrEventDataReferenceSpaceChangePending{XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING,
+                                                           nullptr,
+                                                           events.session,
+                                                           stage ? XR_REFERENCE_SPACE_TYPE_STAGE : XR_REFERENCE_SPACE_TYPE_LOCAL,
+                                                           1,
+                                                           XR_FALSE};
+                startupFailure = stage ? Phase::ReferenceStage : Phase::ReferenceLocal;
+                break;
+            }
+            case Outcome::StartupPause:
+                startupFailure = Phase::ActivityPause;
+                break;
+            case Outcome::StartupExit:
+                events.Push(XR_SESSION_STATE_EXITING);
+                startupFailure = Phase::SessionExit;
+                break;
+            case Outcome::StartupEvents:
+                events.pollResult = XR_ERROR_RUNTIME_FAILURE;
+                startupFailure = Phase::Events;
+                break;
+            case Outcome::StartupWait:
+                events.Push(XR_SESSION_STATE_READY);
+                frames.waitResult = XR_ERROR_RUNTIME_FAILURE;
+                startupFailure = Phase::Open;
+                break;
+            default:
+                break;
+        }
+        if (startupFailure != Phase::None) {
+            host.Pump(startupFailure != Phase::ActivityPause);
+            CHECK(host.FailurePhase() == startupFailure);
+            if (events.running) {
+                host.Pump(false);
+                events.Push(XR_SESSION_STATE_STOPPING);
+                host.Pump(false);
+            }
+            REQUIRE(host.Observation());
+            REQUIRE(host.Observation()->HasError());
+            CHECK(host.Observation()->ErrorValue().code.Value() == XRErrors::OperationUnavailable.code.Value());
+            CHECK(host.FailurePhase() == startupFailure);
+            CHECK(frames.layers == 0);
+            CHECK(fixture.xr.releases == 0);
+            REQUIRE(host.Retire().Value());
+            REQUIRE(input.Close().HasValue());
+            REQUIRE(native.owner.RetireSession().HasValue());
+            REQUIRE(host.FinishRetirement().HasValue());
+            XRTest::EventScript::active = nullptr;
+            return;
+        }
         events.Push(XR_SESSION_STATE_READY);
         frames.render = false;
         host.Pump(true);
@@ -918,6 +981,7 @@ namespace {
             CHECK(events.ends == 1);
             REQUIRE(host.Observation());
             CHECK(host.Observation()->HasError());
+            CHECK(host.FailurePhase() == Phase::ActivityPause);
             REQUIRE(host.Retire().Value());
             REQUIRE(input.Close().HasValue());
             REQUIRE(native.owner.RetireSession().HasValue());
@@ -959,6 +1023,7 @@ namespace {
                 host.Pump(true);
                 REQUIRE(host.Observation());
                 CHECK(host.Observation()->HasError());
+                CHECK(host.FailurePhase() == Phase::SessionLoss);
                 REQUIRE_FALSE(SubmissionTest::Take(host.Retire()));
                 CHECK(fixture.xr.destroys == 0);
                 fixture.native.commandState.state.Complete();
@@ -991,6 +1056,9 @@ namespace {
         host.Pump(true);
         REQUIRE(host.Observation());
         CHECK(host.Observation()->HasValue() == (expected == Outcome::Projection));
+        CHECK(host.FailurePhase() == (expected == Outcome::Pause          ? Phase::ActivityPause
+                                      : expected == Outcome::RejectSubmit ? Phase::Progress
+                                                                          : Phase::None));
         CHECK(events.ends == 1);
         CHECK(fixture.xr.creates == 1);
         CHECK(std::ranges::count(fixture.xr.calls, "read-images") == 1);

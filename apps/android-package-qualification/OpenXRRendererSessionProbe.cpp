@@ -18,7 +18,7 @@ namespace Horo::AndroidQualification {
 #else
         constexpr auto ApiPolicy = Render::VulkanHostApiPolicy::Core13;
 #endif
-    }
+    }  // namespace
 
     /** @brief Keeps the native swapchain and its borrowed images on the frontend's configured graphics queue. */
     OpenXRRendererSessionProbe::ProjectionTarget::ProjectionTarget(Render::RenderFrontend &renderer, OpenXRRendererVulkanBinding &binding,
@@ -200,7 +200,7 @@ namespace Horo::AndroidQualification {
         } catch (...) {
             inputObservation_.emplace(Result<OpenXRQualificationInputObservation>::Failure(MakeError(XRErrors::OperationUnavailable)));
 #if defined(HORO_ANDROID_QUALIFICATION_OPENXR_FRAME)
-            frameObservation_.emplace(Result<void>::Failure(MakeError(XRErrors::OperationUnavailable)));
+            FailFrame(MakeError(XRErrors::OperationUnavailable), OpenXRQualificationFrameFailure::Start);
 #endif
         }
     }
@@ -218,22 +218,27 @@ namespace Horo::AndroidQualification {
 #endif
 
 #if defined(HORO_ANDROID_QUALIFICATION_OPENXR_FRAME)
+    /** @copydoc OpenXRRendererSessionProbe::FailFrame */
+    void OpenXRRendererSessionProbe::FailFrame(const Error &error, const OpenXRQualificationFrameFailure phase) {
+        frameObservation_.emplace(OpenXRQualificationFrameObservation{Result<void>::Failure(error), phase});
+    }
+
     /** @copydoc OpenXRRendererSessionProbe::StartFrame */
     void OpenXRRendererSessionProbe::StartFrame(const NativeSessionPreparation &preparation, const NativeSessionCensus &facts,
                                                 PFN_xrGetInstanceProcAddr resolver) {
         if (inputObservation_->HasError() || projectionObservation_->HasError()) {
-            frameObservation_.emplace(Result<void>::Failure(MakeError(XRErrors::OperationUnsupported)));
+            FailFrame(MakeError(XRErrors::OperationUnsupported), OpenXRQualificationFrameFailure::Start);
             return;
         }
         const auto system = native_.DiscoverSystem(preparation.activeAttempt);
         if (system.HasError()) {
-            frameObservation_.emplace(Result<void>::Failure(system.ErrorValue()));
+            FailFrame(system.ErrorValue(), OpenXRQualificationFrameFailure::Start);
             return;
         }
         frame_.emplace(native_, projection_->owner, projection_->images, *input_, *renderer_, preparation.preflight,
                        NativeOpenXRDispatch{resolver});
         if (const auto started = frame_->Start(system.Value(), facts); started.HasError())
-            frameObservation_.emplace(Result<void>::Failure(started.ErrorValue()));
+            FailFrame(started.ErrorValue(), OpenXRQualificationFrameFailure::Start);
     }
 
     /** @copydoc OpenXRRendererSessionProbe::PumpFrame */
@@ -247,17 +252,17 @@ namespace Horo::AndroidQualification {
                 return false;
             CompleteInput(raw);
             if (outcome->HasValue() && inputObservation_->HasError())
-                frameObservation_.emplace(Result<void>::Failure(inputObservation_->ErrorValue()));
+                FailFrame(inputObservation_->ErrorValue(), OpenXRQualificationFrameFailure::InputNeutral);
             else
-                frameObservation_.emplace(*outcome);
+                frameObservation_.emplace(OpenXRQualificationFrameObservation{*outcome, frame_->FailurePhase()});
         } catch (...) {
-            frameObservation_.emplace(Result<void>::Failure(MakeError(XRErrors::OperationUnavailable)));
+            FailFrame(MakeError(XRErrors::OperationUnavailable), OpenXRQualificationFrameFailure::Internal);
         }
         return true;
     }
 
     /** @copydoc OpenXRRendererSessionProbe::CompletedFrame */
-    const Result<void> *OpenXRRendererSessionProbe::CompletedFrame() const noexcept {
+    const OpenXRQualificationFrameObservation *OpenXRRendererSessionProbe::CompletedFrame() const noexcept {
         return retired_ && frameObservation_ ? &*frameObservation_ : nullptr;
     }
 #endif
@@ -295,7 +300,7 @@ namespace Horo::AndroidQualification {
             if (retirement.HasError() || !retirement.Value())
                 return retirement;
             if (!frameObservation_)
-                frameObservation_.emplace(Result<void>::Failure(MakeError(XRErrors::OperationUnavailable)));
+                FailFrame(MakeError(XRErrors::OperationUnavailable), OpenXRQualificationFrameFailure::Retirement);
         }
 #endif
 #if defined(HORO_ANDROID_QUALIFICATION_OPENXR_INPUT)

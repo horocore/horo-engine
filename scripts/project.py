@@ -1625,7 +1625,9 @@ OPENXR_ACTION_INPUT_LINE = re.compile(
     r"outcome=failed code=((?:xr|input)\.[a-z][a-z._]{0,59}))")
 OPENXR_FRAME_LINE = re.compile(
     r"host-openxr-frame abi=(arm64-v8a|x86_64) (?:"
-    r"(outcome=accepted views=2 frames=1)|outcome=failed code=((?:xr|render|input)\.[a-z][a-z._]{0,59}))")
+    r"(outcome=accepted views=2 frames=1)|outcome=failed code=((?:xr|render|input)\.[a-z][a-z._]{0,59})"
+    r"(?: phase=(start|activity-pause|timeout|events|session-loss|session-exit|reference-view|reference-local|reference-stage|"
+    r"open|progress|attempt-limit|input-neutral|retirement|internal))?)")
 
 
 LOG_ENTRY_TIME = re.compile(
@@ -1866,9 +1868,12 @@ def openxr_frame_log_evidence(message: str, priority: str) -> dict:
     """Admit one redacted OpenXR compositor outcome."""
     match = OPENXR_FRAME_LINE.fullmatch(message)
     if match is not None:
-        abi, accepted, failure = match.groups()
+        abi, accepted, failure, phase = match.groups()
         if failure is not None and priority == "E":
-            return {"abi": abi, "outcome": "failed", "error": failure}
+            record = {"abi": abi, "outcome": "failed", "error": failure}
+            if phase is not None:
+                record["phase"] = phase
+            return record
         if accepted is not None and priority == "I":
             return {"abi": abi, "outcome": "accepted", "views": 2, "frames": 1}
     raise AndroidDeployError("openxr_frame_diagnostic_invalid")

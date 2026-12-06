@@ -10,6 +10,7 @@
 #include "OpenXRRendererSessionProbe.h"
 #endif
 
+#include <algorithm>
 #include <android/log.h>
 #include <array>
 #include <charconv>
@@ -121,6 +122,48 @@ namespace Horo::AndroidQualification {
                                 session.api.minor, session.api.patch, DisplayRefreshState(session.displayRates.state),
                                 session.displayRates.count ? rates.data() : "none");
         }
+
+#if defined(HORO_ANDROID_QUALIFICATION_OPENXR_FRAME)
+        /** @brief Converts the typed refusal stage to the closed diagnostic vocabulary. */
+        const char *FrameFailurePhase(const OpenXRQualificationFrameFailure phase) noexcept {
+            using enum OpenXRQualificationFrameFailure;
+            using Entry = std::pair<OpenXRQualificationFrameFailure, const char *>;
+            constexpr std::array names{Entry{Start, "start"},
+                                       Entry{ActivityPause, "activity-pause"},
+                                       Entry{Timeout, "timeout"},
+                                       Entry{Events, "events"},
+                                       Entry{SessionLoss, "session-loss"},
+                                       Entry{SessionExit, "session-exit"},
+                                       Entry{ReferenceView, "reference-view"},
+                                       Entry{ReferenceLocal, "reference-local"},
+                                       Entry{ReferenceStage, "reference-stage"},
+                                       Entry{Open, "open"},
+                                       Entry{Progress, "progress"},
+                                       Entry{AttemptLimit, "attempt-limit"},
+                                       Entry{InputNeutral, "input-neutral"},
+                                       Entry{Retirement, "retirement"},
+                                       Entry{Internal, "internal"}};
+            const auto entry = std::ranges::find(names, phase, &Entry::first);
+            return entry == names.end() ? nullptr : entry->second;
+        }
+
+        /** @brief Publishes the original error and optional bounded stage only after total native retirement. */
+        void ReportFrame(const OpenXRQualificationFrameObservation &frame) noexcept {
+            if (frame.result.HasValue()) {
+                __android_log_print(ANDROID_LOG_INFO, "HoroPackageQualification",
+                                    "host-openxr-frame abi=%s outcome=accepted views=2 frames=1", OpenXRLoaderAbi);
+                return;
+            }
+            const auto code = frame.result.ErrorValue().code.Value().c_str();
+            if (const char *phase = FrameFailurePhase(frame.failurePhase)) {
+                __android_log_print(ANDROID_LOG_ERROR, "HoroPackageQualification",
+                                    "host-openxr-frame abi=%s outcome=failed code=%s phase=%s", OpenXRLoaderAbi, code, phase);
+            } else {
+                __android_log_print(ANDROID_LOG_ERROR, "HoroPackageQualification", "host-openxr-frame abi=%s outcome=failed code=%s",
+                                    OpenXRLoaderAbi, code);
+            }
+        }
+#endif
 
         /** @brief Redacts projection target facts to the cold qualification format vocabulary. */
         const char *ProjectionFormat(Render::RenderTextureFormat format) noexcept {
@@ -318,15 +361,8 @@ namespace Horo::AndroidQualification {
                     ReportInput(*input);
 #endif
 #if defined(HORO_ANDROID_QUALIFICATION_OPENXR_FRAME)
-                if (const auto *frame = rendererSession_->CompletedFrame(); result->HasValue() && frame) {
-                    if (frame->HasValue())
-                        __android_log_print(ANDROID_LOG_INFO, "HoroPackageQualification",
-                                            "host-openxr-frame abi=%s outcome=accepted views=2 frames=1", OpenXRLoaderAbi);
-                    else
-                        __android_log_print(ANDROID_LOG_ERROR, "HoroPackageQualification",
-                                            "host-openxr-frame abi=%s outcome=failed code=%s", OpenXRLoaderAbi,
-                                            frame->ErrorValue().code.Value().c_str());
-                }
+                if (const auto *frame = rendererSession_->CompletedFrame(); result->HasValue() && frame)
+                    ReportFrame(*frame);
 #endif
             }
             rendererSession_.reset();

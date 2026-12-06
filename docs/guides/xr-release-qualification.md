@@ -323,7 +323,11 @@ The Activity waits for session readiness and uses the runtime's monotonic clock
 conversion and predicted Local views. It clears an acquired image on the Vulkan
 renderer, retires the GPU work, releases the image and submits two views in one
 projection layer. The `openxrFrame` receipt records the selected ABI, two views
-and one accepted frame after teardown. An OpenXR interval capped at Vulkan 1.2
+and one accepted frame after teardown. A failed frame records its error code
+and can also carry a redacted failure `phase`. This distinguishes Activity
+pause, runtime event or reference-space notices, frame opening and completion,
+and bounded attempt or retirement outcomes. Failed frame evidence leaves the
+deployment partial. An OpenXR interval capped at Vulkan 1.2
 can admit the dedicated shader-free clear route when the selected device exposes
 the required KHR extensions and feature bits. Its renderer receipt records
 `1.2.0`; the independent cold `vulkan13` observation can still report

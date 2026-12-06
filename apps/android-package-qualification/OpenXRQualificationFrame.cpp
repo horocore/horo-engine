@@ -18,6 +18,21 @@ namespace Horo::AndroidQualification {
         constexpr std::uint32_t MaximumFrameAttempts{32};
         constexpr auto FrameOpportunityBudget = std::chrono::seconds{15};
 
+        /** @brief Identifies the notified reference without recording native timestamps, transforms or handles. */
+        OpenXRQualificationFrameFailure ReferencePhase(const XRSpaceKind kind) noexcept {
+            using enum OpenXRQualificationFrameFailure;
+            switch (kind) {
+                case XRSpaceKind::View:
+                    return ReferenceView;
+                case XRSpaceKind::Local:
+                    return ReferenceLocal;
+                case XRSpaceKind::Stage:
+                    return ReferenceStage;
+                default:
+                    return Events;
+            }
+        }
+
         /** @brief Validates the official event/frame dispatch before treating it as prepared capability evidence. */
         Result<void> ValidateProtocol(const NativeDiscoveryBorrow &owner) {
             constexpr std::array names{"xrWaitFrame",    "xrBeginFrame", "xrEndFrame",           "xrPollEvent",
@@ -366,47 +381,51 @@ namespace Horo::AndroidQualification {
 
     /** @copydoc OpenXRQualificationFrame::Pump */
     void OpenXRQualificationFrame::Pump(bool resumed, const Input::RawInputSnapshot *raw, bool windowFocusInterrupted) {
+        using enum OpenXRQualificationFrameFailure;
         if (!eventBound_ || lost_)
             return;
         if ((!resumed || std::chrono::steady_clock::now() >= deadline_) && !observation_)
-            Fail(MakeError(XRErrors::OperationUnavailable));
+            Fail(MakeError(XRErrors::OperationUnavailable), resumed ? Timeout : ActivityPause);
         const auto events = events_.Poll(resumed && !observation_);
         if (events.HasError()) {
-            Fail(events.ErrorValue());
+            Fail(events.ErrorValue(), Events);
             if (raw && !Finished())
                 PumpInput(*raw, true);
             return;
         }
         if (events.Value().loss != NativeSessionEventLoss::None) {
             lost_ = true;
-            Fail(MakeError(XRErrors::IdentityStale));
+            Fail(MakeError(XRErrors::IdentityStale), SessionLoss);
             return;
         }
         if ((events.Value().exitRequested || events.Value().referenceChange) && !observation_)
-            Fail(MakeError(XRErrors::OperationUnavailable));
+            Fail(MakeError(XRErrors::OperationUnavailable),
+                 events.Value().exitRequested ? SessionExit : ReferencePhase(events.Value().referenceChange->kind));
         if (raw && !Finished()) {
             PumpInput(*raw, observation_.has_value() || windowFocusInterrupted || events.Value().actionsInterrupted ||
                                 events.Value().bindingsChanged || events.Value().morePending);
         }
         const auto tail = ProgressFrame();
         if (tail.HasError()) {
-            Fail(tail.ErrorValue());
+            Fail(tail.ErrorValue(), Progress);
             return;
         }
         if (!tail.Value() || observation_ || !sessions_.Snapshot().admitsFrames || events.Value().morePending)
             return;
         if (framesWaited_ >= MaximumFrameAttempts) {
-            Fail(MakeError(XRErrors::OperationUnavailable));
+            Fail(MakeError(XRErrors::OperationUnavailable), AttemptLimit);
             return;
         }
         if (const auto opened = OpenFrame(); opened.HasError())
-            Fail(opened.ErrorValue());
+            Fail(opened.ErrorValue(), Open);
     }
 
     /** @copydoc OpenXRQualificationFrame::Fail */
-    void OpenXRQualificationFrame::Fail(const Error &error) {
-        if (!observation_ || observation_->HasValue())
+    void OpenXRQualificationFrame::Fail(const Error &error, const OpenXRQualificationFrameFailure phase) {
+        if (!observation_ || observation_->HasValue()) {
             observation_.emplace(Result<void>::Failure(error));
+            failurePhase_ = phase;
+        }
     }
 
     /** @copydoc OpenXRQualificationFrame::Finished */
@@ -417,6 +436,11 @@ namespace Horo::AndroidQualification {
     /** @copydoc OpenXRQualificationFrame::Observation */
     const Result<void> *OpenXRQualificationFrame::Observation() const noexcept {
         return Finished() ? &*observation_ : nullptr;
+    }
+
+    /** @copydoc OpenXRQualificationFrame::FailurePhase */
+    OpenXRQualificationFrameFailure OpenXRQualificationFrame::FailurePhase() const noexcept {
+        return failurePhase_;
     }
 
     /** @copydoc OpenXRQualificationFrame::Retire */

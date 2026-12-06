@@ -17,6 +17,26 @@ namespace Horo::XR::OpenXRInternal {
 }
 
 namespace Horo::AndroidQualification {
+    /** @brief Redacted first refusal source for one qualification frame transaction. */
+    enum class OpenXRQualificationFrameFailure : std::uint8_t {
+        None,
+        Start,
+        ActivityPause,
+        Timeout,
+        Events,
+        SessionLoss,
+        SessionExit,
+        ReferenceView,
+        ReferenceLocal,
+        ReferenceStage,
+        Open,
+        Progress,
+        AttemptLimit,
+        InputNeutral,
+        Retirement,
+        Internal,
+    };
+
     /** @brief Drives one real stereo clear on the same already prepared native and renderer owners. */
     class OpenXRQualificationFrame final : private XR::IXRSessionResources, private XR::OpenXRInternal::IOpenXRCompositionSpace {
     public:
@@ -44,6 +64,8 @@ namespace Horo::AndroidQualification {
 
         /** @brief Exact result once run completed. Success requires acceptance of one two-eye projection. */
         [[nodiscard]] const Result<void> *Observation() const noexcept;
+        /** @brief Returns the first recorded failure stage. A successful attempt carries no failure stage. */
+        [[nodiscard]] OpenXRQualificationFrameFailure FailurePhase() const noexcept;
 
         /** @brief Progresses image and event retirement before the app destroys parent owners. */
         [[nodiscard]] Result<bool> Retire();
@@ -73,7 +95,7 @@ namespace Horo::AndroidQualification {
         [[nodiscard]] Result<void> BuildInputCutoff(const Runtime::FrameContext &context);
         [[nodiscard]] Result<XR::XRTimeEvidence> SampleInputTime(const Runtime::FrameContext &context) const;
         void PumpInput(const Input::RawInputSnapshot &raw, bool interrupted);
-        void Fail(const Error &error);
+        void Fail(const Error &error, OpenXRQualificationFrameFailure phase);
 
         XR::OpenXRInternal::OpenXRNativeSession &native_;
         XR::OpenXRInternal::OpenXRSwapchain &swapchain_;
@@ -102,6 +124,7 @@ namespace Horo::AndroidQualification {
         std::optional<OpenXRQualificationClear> clear_;
         std::optional<Render::RenderCpuWait> gpu_;
         std::optional<Result<void>> observation_;
+        OpenXRQualificationFrameFailure failurePhase_{OpenXRQualificationFrameFailure::None};
         std::chrono::steady_clock::time_point deadline_;
         XR::XRSessionId session_;
         std::uint32_t framesWaited_{};
