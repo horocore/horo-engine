@@ -1810,7 +1810,7 @@ namespace Horo::Editor {
                     return;
                 }
                 if (sourcePicker_ == SourcePickerMode::OpenTabs) {
-                    DrawSourcePicker(locale);
+                    DrawSourcePicker(locale, fonts);
                     return;
                 }
                 if (sourcePicker_ == SourcePickerMode::SavedFile) {
@@ -1998,6 +1998,7 @@ namespace Horo::Editor {
                 if (Button(locale, "context_file_offer", enabled && openSources_)) {
                     sourcePage_ = 0;
                     selectedOpenFiles_.clear();
+                    retiredSourceChoices_ = false;
                     sourcePicker_ = SourcePickerMode::OpenTabs;
                     return true;
                 }
@@ -2031,9 +2032,18 @@ namespace Horo::Editor {
             }
 
             /** @brief Browses existing workspace snapshots without opening files or changing the active tab. */
-            void DrawSourcePicker(const ILocalizationService &locale) {
+            void DrawSourcePicker(const ILocalizationService &locale, const Theme::Fonts &fonts) {
                 constexpr std::size_t PageSize = 5;
                 const auto sources = openSources_();
+                if (std::erase_if(selectedOpenFiles_, [&](const SourceDocumentSnapshot &selected) {
+                    return !selected.IsCurrent() || std::ranges::none_of(sources, [&](const auto &open) {
+                        return open.SharesStateWith(selected);
+                    });
+                }))
+                    retiredSourceChoices_ = true;
+                if (retiredSourceChoices_)
+                    Ui::WrappedText(ImGui::GetContentRegionAvail().x, LocalizedText(locale, "context_file_selection_retired"),
+                                    Theme::Text(), fonts);
                 if (sources.empty()) {
                     ImGui::TextWrapped("%s", LocalizedText(locale, "context_file_empty").c_str());
                 } else {
@@ -3208,6 +3218,7 @@ namespace Horo::Editor {
             BuildContextChoice buildContextChoice_{BuildContextChoice::ActiveOutput};
             SourcePickerMode sourcePicker_{SourcePickerMode::None};
             bool reviewingOpenSource_{};
+            bool retiredSourceChoices_{};
             std::size_t sourcePage_{};
             std::vector<SourceDocumentSnapshot> selectedOpenFiles_;
             DurableFileSystem &files_;

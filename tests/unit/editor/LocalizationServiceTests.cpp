@@ -1324,6 +1324,7 @@ TEST_CASE("Local model panel copy resolves in both shipped locales", "[unit][edi
                                "context_viewport_add_transforms",
                                "context_viewport_remove_transforms",
                                "context_file_empty",
+                               "context_file_selection_retired",
                                "context_saved_file_offer",
                                "context_saved_file_path",
                                "context_saved_file_reading",

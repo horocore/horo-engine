@@ -370,6 +370,7 @@
     "workspace.local_agent.context_viewport_add_transforms": {"text": "Seçili nesnelerin yerel dönüşümlerini ekle"},
     "workspace.local_agent.context_viewport_remove_transforms": {"text": "Yerel dönüşümleri kaldır"},
     "workspace.local_agent.context_file_empty": {"text": "Burada incelemek için editörde bir kaynak dosyası açın."},
+    "workspace.local_agent.context_file_selection_retired": {"text": "Seçilen kaynaklardan biri değişti veya kapandı. Eklemek istiyorsanız güncel sürümünü yeniden seçin."},
     "workspace.local_agent.context_saved_file_offer": {"text": "Kayıtlı proje dosyasını incele"},
     "workspace.local_agent.context_saved_file_path": {"text": "Projeye göre göreli dosya yolunu girin. Önizlemede dosyanın kayıtlı hâli kullanılır."},
     "workspace.local_agent.context_saved_file_reading": {"text": "Seçilen dosya okunuyor…"},

@@ -2327,6 +2327,66 @@ namespace {
         CHECK(current.Value().Text() == (mixed ? "two" : "one"));
     }
 
+    TEST_CASE("Open file context review keeps current choices when another choice retires", "[editor][agent][gui][source]") {
+        TestSupport::SourceProject project;
+        constexpr auto originalText = "original context line\n";
+        constexpr auto replacementText = "replacement context line\n";
+        constexpr auto retainedText = "retained context line\n";
+        project.Put(originalText, "changing.cpp");
+        project.Put(retainedText, "retained.cpp");
+        SourceDocumentService owner{project.directory};
+        const auto changing = owner.Open(project.Identity("changing.cpp", 1), project.directory / "changing.cpp").Value();
+        const auto retained = owner.Open(project.Identity("retained.cpp", 2), project.directory / "retained.cpp").Value();
+        std::vector open{changing, retained};
+        LocalAgentFixture fixture{"en-US", [&](PanelContext &context) {
+            context.openSourceSnapshots = [&]() -> std::span<const SourceDocumentSnapshot> {
+                return open;
+            };
+        }};
+        fixture.Draw(420);
+        fixture.Enter("##Endpoint", "http://127.0.0.1:11434");
+        fixture.Enter("##Model", "local-test");
+        fixture.Enter("##Prompt", "Compare the explicitly selected sources");
+        fixture.Activate("###context_file_offer");
+        const auto selectFile = [&](const DocumentInstanceId instance) {
+            auto *chat = fixture.ChatWindow();
+            REQUIRE(chat);
+            const auto key = std::to_string(instance.Value());
+            ImGui::FocusWindow(chat);
+            ImGui::ActivateItemByID(ImHashStr("###context_file_add", 0, chat->GetID(key.c_str())));
+            fixture.Draw(420);
+        };
+        selectFile(changing.Identity().instance);
+        selectFile(retained.Identity().instance);
+
+        bool selectReplacement = false;
+        SECTION("a closed tab is no longer an invisible selection") {
+            REQUIRE(owner.Close(changing.Identity().instance).HasValue());
+            open.erase(open.begin());
+        }
+        SECTION("a revised open tab requires fresh selection of its new bytes") {
+            const auto edited = owner.Edit(changing.Identity().instance, {changing.Revision(), 0, changing.Text().size(), replacementText});
+            REQUIRE(edited.HasValue());
+            open.front() = edited.Value();
+            SECTION("the revised tab is omitted by default") {}
+            SECTION("the revised tab can be explicitly selected again") {
+                selectReplacement = true;
+            }
+        }
+
+        const auto picker = fixture.DrawnText();
+        CHECK(picker.find("A selected source changed or closed.") != std::string::npos);
+        if (selectReplacement)
+            selectFile(changing.Identity().instance);
+        fixture.Activate("###context_files_preview");
+        const auto reviewed = fixture.DrawnText();
+        CHECK(reviewed.find("retained context line") != std::string::npos);
+        CHECK(reviewed.find("original context line") == std::string::npos);
+        CHECK((reviewed.find("replacement context line") != std::string::npos) == selectReplacement);
+        CHECK(reviewed.find("Review the exact context") != std::string::npos);
+        CHECK(owner.Snapshot(retained.Identity().instance).Value().SharesStateWith(retained));
+    }
+
     TEST_CASE("The file picker sends the selected sources and routes each returned card", "[.][chat-http]") {
         const auto *endpoint = std::getenv("HORO_MODEL_TEST_ENDPOINT");
         REQUIRE(endpoint);
