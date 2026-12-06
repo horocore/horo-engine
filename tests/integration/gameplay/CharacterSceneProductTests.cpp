@@ -599,6 +599,27 @@ namespace Horo::Application::CharacterSceneProductTest {
             const Fault fault_;
         };
 
+        /** @brief Keeps exact qualification evidence while exercising a fault during the fixed owner solve. */
+        class ThrowingQualifiedCrowdProvider final : public Navigation::INavigationQualifiedCrowdBackend {
+        public:
+            ThrowingQualifiedCrowdProvider(Navigation::NavigationCrowdQualification qualification, std::size_t &calls)
+                : qualification_(qualification), calls_(calls) {}
+
+            const Navigation::NavigationCrowdQualification &Qualification() const noexcept override {
+                return qualification_;
+            }
+
+            Result<Navigation::NavigationAvoidanceOutcome> Solve(const Navigation::NavigationCrowdSnapshot &,
+                                                                 const Navigation::NavigationAvoidanceRequest &) override {
+                ++calls_;
+                throw std::runtime_error("Qualified Crowd provider failed");
+            }
+
+        private:
+            const Navigation::NavigationCrowdQualification qualification_;
+            std::size_t &calls_;
+        };
+
         /** @brief Captures a real Headless path, decision and Character replay under one scheduler configuration. */
         std::vector<Internal::HeadlessDecisionReplayData> CaptureQualifiedCrowdReplay(const NavigationProductFixture &fixture,
                                                                                       DecisionFixture::Fixture &decision,
@@ -1293,22 +1314,25 @@ namespace Horo::Application::CharacterSceneProductTest {
             MissedWorker,
             SaturatedWorker,
             QualifiedCrowd,
+            QualifiedCrowdProviderFailure,
             RelevanceCadence
         };
-        const auto scenario = GENERATE(Scenario::MoveTo, Scenario::Follow, Scenario::FollowProviderFailure,
-                                       Scenario::LateFollowProviderFailure, Scenario::CrowdProviderFailure, Scenario::CrowdProviderCapacity,
-                                       Scenario::MissingAnimation, Scenario::Animated, Scenario::Dedicated, Scenario::MissedWorker,
-                                       Scenario::SaturatedWorker, Scenario::QualifiedCrowd, Scenario::RelevanceCadence);
+        const auto scenario =
+            GENERATE(Scenario::MoveTo, Scenario::Follow, Scenario::FollowProviderFailure, Scenario::LateFollowProviderFailure,
+                     Scenario::CrowdProviderFailure, Scenario::CrowdProviderCapacity, Scenario::MissingAnimation, Scenario::Animated,
+                     Scenario::Dedicated, Scenario::MissedWorker, Scenario::SaturatedWorker, Scenario::QualifiedCrowd,
+                     Scenario::QualifiedCrowdProviderFailure, Scenario::RelevanceCadence);
         const bool failingFollow = scenario == Scenario::FollowProviderFailure;
         const bool lateFollowFailure = scenario == Scenario::LateFollowProviderFailure;
         const bool follows = scenario == Scenario::Follow || failingFollow || lateFollowFailure;
         const bool crowdCapacity = scenario == Scenario::CrowdProviderCapacity;
         const bool failingCrowd = scenario == Scenario::CrowdProviderFailure || crowdCapacity;
-        const bool dedicated = scenario == Scenario::Dedicated;
+        const bool failingQualifiedCrowd = scenario == Scenario::QualifiedCrowdProviderFailure;
+        const bool dedicated = scenario == Scenario::Dedicated || failingQualifiedCrowd;
         const bool workerPressure = scenario == Scenario::SaturatedWorker;
         const bool animated = scenario == Scenario::Animated || dedicated || workerPressure;
         const bool workerDeadline = workerPressure || scenario == Scenario::MissedWorker;
-        const bool qualifiedCrowd = scenario == Scenario::QualifiedCrowd;
+        const bool qualifiedCrowd = scenario == Scenario::QualifiedCrowd || failingQualifiedCrowd;
         JobSystem queuedJobs({.workerCount = 0, .maxQueuedJobs = 1});
         std::optional<JobHandle> blocker;
         if (workerPressure) {
@@ -1376,9 +1400,11 @@ namespace Horo::Application::CharacterSceneProductTest {
                                                         product.tick)
                     .HasValue();
         };
-        if (qualifiedCrowd)
+        if (qualifiedCrowd) {
             SelectQualifiedCrowd(*policy);
-        else if (workerDeadline)
+            if (failingQualifiedCrowd)
+                policy->qualified->provider = std::make_shared<ThrowingQualifiedCrowdProvider>(policy->qualified->admitted, crowdSolverCalls);
+        } else if (workerDeadline)
             policy->workerSolvers.emplace_back(CreateRecastDetourCrowdBackend().Value());
         else if (failingCrowd) {
             const auto fault = crowdCapacity ? ThrowingCrowdProvider::Fault::Capacity : ThrowingCrowdProvider::Fault::Provider;
@@ -1465,6 +1491,25 @@ namespace Horo::Application::CharacterSceneProductTest {
         const auto actor = scene->Find({3});
         REQUIRE(actor);
         goal.y = scene->Get(*actor).Value().localTransform->translation.y;
+        if (failingQualifiedCrowd) {
+            REQUIRE(product.scheduled);
+            const auto initial = scene->Get(*actor).Value().localTransform->translation;
+            std::optional<Error> failure;
+            for (std::size_t frame = 0; frame < 64 && !failure; ++frame) {
+                ++product.tick;
+                product.clock.Advance(Duration::FromNanoseconds(16'666'667));
+                if (auto advanced = product.scheduled->RunFrame(); advanced.HasError())
+                    failure.emplace(std::move(advanced).ErrorValue());
+            }
+            REQUIRE(staged);
+            REQUIRE(crowdSolverCalls == 1);
+            REQUIRE(failure);
+            CHECK(failure->code.Value() == NavigationErrors::ProviderFailed.code.Value());
+            CHECK(position.x == initial.x);
+            CHECK(position.z == initial.z);
+            CHECK_FALSE(scene->IsCurrent());
+            return;
+        }
         if (failingCrowd) {
             const auto initial = scene->Get(*actor).Value().localTransform->translation;
             for (std::size_t frame = 0; frame < 64 && decision.probe.cleanups == 0; ++frame) {

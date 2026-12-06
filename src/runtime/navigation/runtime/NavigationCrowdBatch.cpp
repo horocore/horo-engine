@@ -82,6 +82,20 @@ namespace Horo::Navigation {
                    Detail::ValidCrowdOutcome(outcome, request, capture.Agents()[request.agentIndex].velocity);
         }
 
+        /** @brief Keeps a qualified provider exception inside the deterministic tick's typed failure boundary. */
+        Result<NavigationAvoidanceOutcome> SolveQualifiedRequest(INavigationQualifiedCrowdBackend &provider,
+                                                                 const NavigationCrowdSnapshot &capture,
+                                                                 const NavigationAvoidanceRequest &request) {
+            using Outcome = Result<NavigationAvoidanceOutcome>;
+            try {
+                return provider.Solve(capture, request);
+            } catch (const std::bad_alloc &) {
+                return Outcome::Failure(MakeError(NavigationErrors::CapacityExceeded));
+            } catch (...) {
+                return Outcome::Failure(MakeError(NavigationErrors::ProviderFailed));
+            }
+        }
+
         /** @brief Runs a complete validated set in capture order. Results remain private until the entire tick succeeds. */
         QualifiedResults SolveQualifiedTick(const NavigationCrowdSnapshot &capture,
                                             const std::span<const NavigationAvoidanceRequest *const> indexed,
@@ -92,7 +106,7 @@ namespace Horo::Navigation {
                 if (cancellation.IsCancellationRequested())
                     return QualifiedResults::Failure(MakeError(NavigationErrors::QueryCancelled));
                 const auto &request = *indexed[agentIndex];
-                auto outcome = provider.Solve(capture, request);
+                auto outcome = SolveQualifiedRequest(provider, capture, request);
                 if (outcome.HasError())
                     return QualifiedResults::Failure(std::move(outcome).ErrorValue());
                 if (!ValidResult(capture, request, outcome.Value()))
