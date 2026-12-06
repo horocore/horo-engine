@@ -951,7 +951,7 @@ namespace {
                                                                  .objectCount = 1,
                                                                  .lifetime = documentLifetime.Token()}};
             };
-        }, {}, {.policy = EditorModelProviderPolicy::LocalOnly}, true, {}, {.readSource = [&] {
+        }, {}, {.limits = {.session = 1}, .policy = EditorModelProviderPolicy::LocalOnly}, true, {}, {.readSource = [&] {
             return nativeEditAvailable ? std::optional{xr} : std::nullopt;
         }, .planningSession = [&] {
             return session.Value().get();
@@ -969,16 +969,26 @@ namespace {
         CHECK(consent.find(R"({"epoch":5,"revision":0})") != std::string::npos);
         CHECK(consent.find("Selected object ID 42") != std::string::npos);
         CHECK(consent.find("Rename the selected object for review") != std::string::npos);
+        CHECK(consent.find("Maximum output tokens 1024") != std::string::npos);
         CHECK(consent.find("Planning the Scene proposal") == std::string::npos);
         CHECK(stages == 0);
 
         fixture.Activate("###xr_edit_plan_send");
+        const auto pending = fixture.DrawnText();
+        CHECK(pending.find("Planning the Scene proposal") != std::string::npos);
+        CHECK(pending.find("Elapsed since request") != std::string::npos);
+        CHECK(pending.find("Cancel XR Edit plan and preview") != std::string::npos);
+        CHECK(pending.find("Viewport preview preparation") == std::string::npos);
         const auto ready = Await([&] {
             return fixture.DrawnText().find("Open viewport review") != std::string::npos;
         });
         INFO(fixture.DrawnText());
         REQUIRE(ready);
         const auto impact = fixture.DrawnText();
+        CHECK(impact.find("Model inference") != std::string::npos);
+        CHECK(impact.find("Proposal tool inspection") != std::string::npos);
+        CHECK(impact.find("Elapsed since request") == std::string::npos);
+        CHECK(impact.find("Viewport preview preparation") == std::string::npos);
         CHECK(impact.find("Change transform of object #42") != std::string::npos);
         CHECK(impact.find("Rename object #42 to Reviewed") != std::string::npos);
         CHECK(impact.find("Disable light on object #44") != std::string::npos);
@@ -999,6 +1009,7 @@ namespace {
             const auto open = fixture.DrawnText();
             CHECK(open.find("Open viewport review") == std::string::npos);
             CHECK(open.find("Viewport review opened") != std::string::npos);
+            CHECK(open.find("Viewport preview preparation") != std::string::npos);
             SECTION("retiring the native source revokes approval") {
                 xrLifetime.RequestCancellation();
                 pendingReview.reset();
@@ -1009,12 +1020,18 @@ namespace {
                 pendingReview.reset();
                 const auto closed = fixture.DrawnText();
                 CHECK(closed.find("Viewport review opened") == std::string::npos);
+                CHECK(closed.find("Viewport preview preparation") == std::string::npos);
                 CHECK(closed.find("The selected context changed or expired.") == std::string::npos);
                 CHECK(closed.find("Review XR Edit plan request") != std::string::npos);
                 CHECK_FALSE(canApply());
                 CHECK_FALSE(xrLifetime.Token().IsCancellationRequested());
                 CHECK_FALSE(documentLifetime.Token().IsCancellationRequested());
                 fixture.Enter("##Prompt", "New request after discarding");
+                fixture.Activate("###xr_edit_plan_offer");
+                fixture.Activate("###xr_edit_plan_send");
+                const auto exhausted = fixture.DrawnText();
+                CHECK(exhausted.find("AI provider operation limit for this editor session") != std::string::npos);
+                CHECK(exhausted.find("Planning the Scene proposal") == std::string::npos);
                 CHECK(stages == 1);
             }
         }
@@ -1029,6 +1046,7 @@ namespace {
             CHECK(withdrawn.find("Open viewport review") == std::string::npos);
             CHECK(withdrawn.find("Remove object #43") == std::string::npos);
             CHECK(withdrawn.find("changes the transform of a Scene camera") == std::string::npos);
+            CHECK(withdrawn.find("Model inference") == std::string::npos);
             CHECK(stages == 0);
         }
     }

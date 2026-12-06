@@ -102,6 +102,9 @@ namespace Horo::Editor {
             std::shared_ptr<EditorLocalAgentContext> consent; /**< Retains exact project policy until viewport approval retires. */
             std::optional<ImmersivePlanReview> review;
             std::optional<EditorScenePlanImpact> impact;
+            std::optional<SceneReviewClock::time_point> dispatchedAt;
+            std::optional<AgentPlanTiming> stagedTiming;
+            std::optional<std::chrono::milliseconds> previewPreparation;
             bool staged{};
         };
 
@@ -1523,9 +1526,12 @@ namespace Horo::Editor {
                     }};
                     response_.clear();
                     modelUsage_.reset();
+                    const auto dispatchedAt = SceneReviewClock::now();
                     status_ = StartModelOperation(offer.endpoint, std::move(task));
                     if (status_)
                         ResetEditPlan();
+                    else
+                        editPlan_->dispatchedAt = dispatchedAt;
                 } catch (const std::exception &) {
                     ResetEditPlan();
                     status_ = "failed";
@@ -1579,6 +1585,7 @@ namespace Horo::Editor {
                 for (const auto &item : offer.consent.Items())
                     Ui::WrappedText(width, item.candidate.text, Theme::Text(), fonts);
                 Ui::WrappedText(width, offer.request.messages.front().text, Theme::Text(), fonts);
+                DrawModelRequestBudget(locale, offer.request);
                 if (Button(locale, "xr_edit_plan_send", CanRunTurn()))
                     SendEditPlan();
             }
@@ -1603,6 +1610,25 @@ namespace Horo::Editor {
                 return {};
             }
 
+            /** @brief Uses the captured worker phase times without estimating provider billing or processing. */
+            void DrawEditPlanTiming(const ILocalizationService &locale, const Theme::Fonts &fonts,
+                                    const std::optional<AgentPlanTiming> &timing) const {
+                if (!timing)
+                    return;
+                DrawEditPlanTime(locale, fonts, "xr_edit_plan_inference_ms",
+                                 std::chrono::duration_cast<std::chrono::milliseconds>(timing->inference).count());
+                if (timing->toolInspection)
+                    DrawEditPlanTime(locale, fonts, "xr_edit_plan_tool_inspection_ms",
+                                     std::chrono::duration_cast<std::chrono::milliseconds>(*timing->toolInspection).count());
+            }
+
+            /** @brief Wraps an exact elapsed duration within the active editor layout. */
+            void DrawEditPlanTime(const ILocalizationService &locale, const Theme::Fonts &fonts, const char *key,
+                                  const std::int64_t elapsed) const {
+                const auto text = std::vformat(LocalizedText(locale, key), std::make_format_args(elapsed));
+                Ui::WrappedText(ImGui::GetContentRegionAvail().x, text, Theme::Muted(), fonts);
+            }
+
             /** @brief Presents only current typed impact before the separate viewport review. */
             void DrawEditPlanResult(const ILocalizationService &locale, const Theme::Fonts &fonts) {
                 auto &state = *editPlan_;
@@ -1613,9 +1639,18 @@ namespace Horo::Editor {
                                          : Busy()     ? "xr_edit_plan_pending"
                                                       : "xr_edit_plan_unavailable";
                     Ui::WrappedText(width, LocalizedText(locale, status), Theme::Text(), fonts);
+                    if (state.staged && state.previewPreparation) {
+                        DrawEditPlanTiming(locale, fonts, state.stagedTiming);
+                        DrawEditPlanTime(locale, fonts, "xr_edit_plan_preview_preparation_ms", state.previewPreparation->count());
+                    } else if (Busy() && state.dispatchedAt) {
+                        const auto elapsed =
+                            std::chrono::duration_cast<std::chrono::seconds>(SceneReviewClock::now() - *state.dispatchedAt);
+                        DrawEditPlanTime(locale, fonts, "xr_edit_plan_elapsed_seconds", elapsed.count());
+                    }
                     return;
                 }
                 Ui::WrappedText(width, LocalizedText(locale, "xr_edit_plan_impact"), Theme::Text(), fonts);
+                DrawEditPlanTiming(locale, fonts, draft->timing);
                 if (state.impact->changesPlacementOrRemovesObjects)
                     Ui::WrappedText(width, LocalizedText(locale, "xr_edit_plan_spatial_warning"), Theme::ConsoleWarning(), fonts);
                 if (state.impact->changesCamera)
@@ -1629,15 +1664,22 @@ namespace Horo::Editor {
                 if (Button(locale, "xr_edit_plan_stage", true)) {
                     const auto turn = state.turn;
                     const auto context = state.context;
+                    const auto timing = draft->timing;
                     auto review = std::move(*state.review);
                     state.review.reset();
+                    const auto started = SceneReviewClock::now();
                     const auto opened = review.StageScenePreview(context);
+                    const auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(SceneReviewClock::now() - started);
                     if (!editPlan_ || editPlan_->turn != turn)
                         return;
                     editPlan_->review.emplace(std::move(review));
                     editPlan_->staged = opened.HasValue();
-                    if (!editPlan_->staged)
+                    if (editPlan_->staged) {
+                        editPlan_->stagedTiming = timing;
+                        editPlan_->previewPreparation = duration;
+                    } else {
                         status_ = "xr_edit_plan_unavailable";
+                    }
                 }
             }
 
@@ -2934,6 +2976,10 @@ namespace Horo::Editor {
                 if (const auto failure = result.review.ProviderFailure(editPlan_->context)) {
                     RememberModelRetry(failure->retryAfter);
                     status_ = FailureKey(failure->code, false);
+                } else if (const auto status = result.review.Status(); status == AgentTurnStatus::BudgetExceeded) {
+                    status_ = "request_budget_exceeded";
+                } else if (status == AgentTurnStatus::TimedOut) {
+                    status_ = "xr_edit_plan_timeout";
                 }
                 const auto context = editPlan_->context;
                 EditorScenePlanImpact impact;

@@ -238,6 +238,7 @@ class Handler(BaseHTTPRequestHandler):
         messages = payload.get("messages", [])
         tools = [tool.get("function", {}).get("name") for tool in payload.get("tools", [])]
         if (self.headers.get("Authorization") is not None or len(messages) != 2 or tools != ["scene.propose_edits"]
+                or payload.get("options", {}).get("num_predict") != 1024
                 or '{"epoch":5,"revision":0}' not in messages[0].get("content", "")
                 or "Selected object ID 42" not in messages[0].get("content", "")
                 or messages[1].get("content") != "Rename the selected object for review"):
@@ -254,6 +255,7 @@ class Handler(BaseHTTPRequestHandler):
                                                           "rotationXYZW": [0, 0, 0, 1], "scale": [1, 1, 1]}]}}}
         frames = [{"message": {"content": "Rename the object in a Scene preview.", "tool_calls": [plan]}},
                   {"done": True, "eval_count": 24}]
+        time.sleep(SCENE_PHASE_DELAY)
         self.send_records([json.dumps(frame) + "\n" for frame in frames])
 
     def send_editor_local_tool(self, payload):
