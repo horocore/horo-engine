@@ -169,6 +169,24 @@ build/tests/HoroAITests 'Reduced population proposes a bounded batch without con
 build/tests/HoroWorldCookIntegrationTests 'Mounted headless World transfers reduced agents*'
 ```
 
+## Authoring and product qualification
+
+| Windows x64 Debug route | Executed evidence |
+| --- | --- |
+| Fresh editor workspace | The workspace fixture creates and saves an authored Blackboard and Decision graph, then cooks the exact saved revisions. Ten ImGui widget tests exercised the palette, schema feedback, and typed property controls. |
+| Fresh SDK example | CTest configured a fresh copy of the Guard SDK sample and ran its fixed-tick waypoint and native proximity checks. The cover sample selected and released its protected point. The cooked PatrolPoints test used the checked-in GuardPatrol schema for its actual Blackboard output. |
+| Release cook | The release tests kept the last valid generation after rejecting an invalid AI policy, archived the admitted model, and refused revoked task declarations. |
+| Headless product | The native host admitted the controller's exact committed cooked plan before publication. The fixture ran the controller through real frame scheduling and exercised invalid plan and provider paths. |
+
+```sh
+ctest --test-dir build --output-on-failure --no-tests=error -R '^(HoroGameplayAiGuardSdkQualification|HoroGuardCoverSample|HoroEditorAiAuthoringWidgetsTests::|HoroPrefabSceneCookHostTests::(Release content cooking rejects invalid AI policy|Player release archives an admitted model)|HoroEditorWorkspaceControllerTests::Fresh workspace Decision authoring cooks the exact saved schema and graph|HoroGameplayPhysicsTests::Configured headless Scene admits exact committed cooked AI plans)'
+```
+
+All 16 selected CTest entries passed on a Windows build with native Physics,
+native Navigation, and Editor GUI support. The signed two-process authority
+proof requires a POSIX host with native Physics and GameNetworkingSockets.
+Manual visual and interaction checks and equivalent macOS runs remain separate.
+
 ## Offline evaluation manifests
 
 Use `qualify_ai_evaluation.py` to export metadata from an existing headless
