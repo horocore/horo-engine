@@ -15,6 +15,7 @@ namespace Horo::Tests::OpenXRApplication {
     /** @brief Fills the native pair from fixed scripted anatomical joint locations. */
     struct ApplicationHandScript final {
         static inline thread_local ApplicationHandScript *active{};
+        static constexpr auto AllJoints = (std::uint32_t{1} << XR_HAND_JOINT_COUNT_EXT) - 1;
         std::array<bool, 2> live{};
         std::size_t locates{};
         std::size_t locateLookups{};
@@ -22,6 +23,7 @@ namespace Horo::Tests::OpenXRApplication {
         bool failRight{};
         bool malformed{};
         bool leftActive{true};
+        std::uint32_t leftJointMask{AllJoints};
         XrResult rightLocateResult{XR_SUCCESS};
 
         static XRAPI_ATTR XrResult XRAPI_CALL Create(XrSession session, const XrHandTrackerCreateInfoEXT *info, XrHandTrackerEXT *tracker) {
@@ -59,7 +61,10 @@ namespace Horo::Tests::OpenXRApplication {
             if (!left || !active->leftActive)
                 return XR_SUCCESS;
             locations->isActive = XR_TRUE;
-            for (auto &joint : std::span{locations->jointLocations, locations->jointCount}) {
+            for (std::size_t index = 0; index < locations->jointCount; ++index) {
+                if ((active->leftJointMask & (std::uint32_t{1} << index)) == 0)
+                    continue;
+                auto &joint = locations->jointLocations[index];
                 joint.locationFlags = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT |
                                       XR_SPACE_LOCATION_POSITION_TRACKED_BIT | XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT;
                 joint.pose.orientation.w = 1.0F;

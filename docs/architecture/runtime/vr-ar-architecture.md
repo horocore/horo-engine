@@ -939,6 +939,8 @@ unsupported hand dispatch close further hand sampling for that session. The
 redacted inspector reports the current hand availability against the exact
 cutoff. Required hand failures and shared session or clock failures still
 reject the input cutoff with their typed cause.
+An occluded Palm does not withdraw other located joints or replace the hand
+device. The current snapshot exposes a Palm only when the runtime locates it.
 The default pinch policy requires tracked thumb and index tips and uses their
 observed radii to determine contact. Host composition can supply a different
 typed policy. The policy receives a bounded copy of the joint evidence and the

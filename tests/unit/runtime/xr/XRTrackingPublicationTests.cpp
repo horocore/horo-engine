@@ -15,10 +15,12 @@ namespace Horo::XR::RuntimeInternal {
 
         struct Resources final : IXRSessionResources {
             XRTrackingPublication *tracking{};
+            bool hands{};
 
             Result<void> Prepare(XRSessionPreparation stage, const XRSessionId &candidate, const XRFeaturePlan &) override {
                 if (stage == XRSessionPreparation::InputAndUi)
-                    return tracking->Bind(candidate, {3, 5, 1}, Value<XRWorldOriginRevision>(1));
+                    return tracking->Bind(candidate, {3, 5, 1, hands ? XRHandTrackingHardLimits::MaximumJoints : 0},
+                                          Value<XRWorldOriginRevision>(1));
                 return Result<void>::Success();
             }
 
@@ -35,8 +37,9 @@ namespace Horo::XR::RuntimeInternal {
             XRSessionId session;
             XRTrackedDeviceCapabilities capabilities;
 
-            PublicationFixture() {
+            explicit PublicationFixture(const bool hands = false) {
                 resources.tracking = &owner;
+                resources.hands = hands;
                 XRCapabilityDescriptor descriptor{.system = {Value<XRRuntimeGeneration>(1), {0, 1}},
                                                   .revision = Value<XRCapabilityRevision>(1),
                                                   .limits = {.maximumViews = 2,
@@ -46,12 +49,16 @@ namespace Horo::XR::RuntimeInternal {
                 descriptor.states.fill(XRCapabilityState::Available);
                 const auto evidence = XRCapabilitySnapshot::Create(descriptor);
                 REQUIRE(evidence.HasValue());
+                const std::array handFeature{
+                    XRFeatureRequest{XRCapability::HandTracking, XRFeatureRequirementKind::Optional, XRFeatureFallback::Disable}};
                 const auto plan = NegotiateXRFeatures(evidence.Value(), descriptor.system, descriptor.revision,
                                                       {.profile = XRFeatureProfile::Projection1_0,
                                                        .requestedLimits = {.maximumViews = 2,
                                                                            .maximumSpaces = 3,
                                                                            .maximumActions = 8,
-                                                                           .maximumDevices = 3}});
+                                                                           .maximumDevices = 3},
+                                                       .features = hands ? std::span<const XRFeatureRequest>{handFeature}
+                                                                         : std::span<const XRFeatureRequest>{}});
                 REQUIRE(plan.plan.has_value());
                 const auto activated = lifecycle.Activate(evidence.Value(), descriptor.system, descriptor.revision, *plan.plan);
                 REQUIRE(activated.HasValue());
@@ -144,6 +151,73 @@ namespace Horo::XR::RuntimeInternal {
         REQUIRE(fixture.owner.ObserveSources(fixture.Request().time, active).HasValue());
         CHECK(fixture.owner.Devices().front().id == identity);
         CHECK(fixture.owner.Devices().front().state == XRTrackedDeviceState::Tracked);
+    }
+
+    TEST_CASE("XRRuntime issues a stable hand source from located joints without synthesizing a Palm pose", "[xr][tracking-owner]") {
+        PublicationFixture fixture{true};
+        const auto request = fixture.Request();
+        const auto pose = fixture.Source(XRTrackedDeviceRole::Head).pose;
+        std::array hands{TrackingHandSourceEvidence{XRHandedness::Left, XRHandJoint::IndexTip, pose, true}};
+        const auto before = Tests::AllocationProbe::Count();
+        const auto observed = fixture.owner.ObserveSources(request.time, {}, hands);
+        const auto after = Tests::AllocationProbe::Count();
+        REQUIRE(observed.HasValue());
+        CHECK(after == before);
+        REQUIRE(fixture.owner.Devices().size() == 1);
+        const auto hand = fixture.owner.Devices().front();
+        CHECK(hand.state == XRTrackedDeviceState::Tracked);
+        CHECK(hand.capabilities.Has(XRTrackedDeviceCapability::HandJoints));
+        CHECK(hand.capabilities.Has(XRTrackedDeviceCapability::PalmPose));
+        const auto tip = XRPoseSample::Create(pose, fixture.session, request.origin);
+        REQUIRE(tip.HasValue());
+        const std::array joints{XRHandJointRecord{hand.id, XRHandedness::Left, XRHandJoint::IndexTip, tip.Value(), 0.01F}};
+        auto publication = request;
+        publication.handJoints = joints;
+        REQUIRE(fixture.owner.Publish(publication).HasValue());
+        const auto *current = fixture.owner.Current();
+        REQUIRE(current);
+        CHECK(current->Poses().empty());
+        REQUIRE(current->HandJoints().size() == 1);
+        CHECK(current->HandJoints()[0].joint == XRHandJoint::IndexTip);
+
+        hands[0].joint = XRHandJoint::Palm;
+        REQUIRE(fixture.owner.ObserveSources(request.time, {}, hands).HasValue());
+        CHECK(fixture.owner.Devices().front().id == hand.id);
+        REQUIRE(fixture.owner.ObserveSources(request.time, {}).HasValue());
+        CHECK(fixture.owner.Devices().front().state == XRTrackedDeviceState::TrackingLost);
+        CHECK(fixture.owner.Devices().front().id == hand.id);
+        hands[0].joint = XRHandJoint::ThumbTip;
+        REQUIRE(fixture.owner.ObserveSources(request.time, {}, hands).HasValue());
+        CHECK(fixture.owner.Devices().front() == hand);
+    }
+
+    TEST_CASE("XRRuntime validates articulated hand evidence atomically with ordinary physical sources", "[xr][tracking-owner]") {
+        PublicationFixture fixture{true};
+        const auto request = fixture.Request();
+        const std::array original{fixture.Source(XRTrackedDeviceRole::LeftController)};
+        REQUIRE(fixture.owner.ObserveSources(request.time, original).HasValue());
+        const auto controller = fixture.owner.Devices().front();
+        REQUIRE(fixture.owner.Publish(request).HasValue());
+        const auto head = fixture.Source(XRTrackedDeviceRole::Head);
+        std::array hands{TrackingHandSourceEvidence{XRHandedness::Left, XRHandJoint::IndexTip, head.pose, true},
+                         TrackingHandSourceEvidence{XRHandedness::Right, XRHandJoint::IndexTip, head.pose, true}};
+        SECTION("duplicate hand side") {
+            hands[1].hand = hands[0].hand;
+        }
+        SECTION("unknown joint identity") {
+            hands[1].joint = XRHandJoint::Count;
+        }
+        SECTION("wrong native sampling time") {
+            hands[1].pose.time.runtimeSample = Value<XRRuntimeTime>(101);
+        }
+        SECTION("stale session") {
+            ++hands[1].pose.session.slot.generation;
+        }
+        SECTION("valid mixed packet cannot exceed the device budget") {}
+        CHECK(fixture.owner.ObserveSources(request.time, {&head, 1}, hands).HasError());
+        CHECK(fixture.owner.Current() == nullptr);
+        REQUIRE(fixture.owner.Devices().size() == 1);
+        CHECK(fixture.owner.Devices().front() == controller);
     }
 
     TEST_CASE("XRRuntime invalid observation packets revoke publication without partially replacing source generations",

@@ -3782,6 +3782,100 @@ namespace Horo::Tests::OpenXRApplication {
         CHECK_FALSE(hands.live[1]);
     }
 
+    TEST_CASE("Installed XR Play preserves articulated fingertip tracking through palm occlusion",
+              "[xr][application][play][hands][partial-joints]") {
+        using enum XR::XRHandJoint;
+        using XR::XRProjectFeaturePolicy::OptionalDisable;
+        using XR::XRProjectFeaturePolicy::Unrequested;
+        auto document = OpenXRProduct::Json::parse(OpenXRProduct::InstalledProductFixture::BindingDocument());
+        document["poses"].push_back({{"profile", 1},
+                                     {"set", 1},
+                                     {"role", static_cast<unsigned>(XR::XRTrackedDeviceRole::LeftController)},
+                                     {"kind", static_cast<unsigned>(XR::XRTrackedPoseKind::Grip)},
+                                     {"path", "/user/hand/left/input/grip/pose"},
+                                     {"label", "Grip"}});
+        ApplicationFixture fixture{true, 6, Unrequested, OptionalDisable, Unrequested, false, document.dump()};
+        fixture.script.actions.tracking.enabled = true;
+        const auto mask = [](const XR::XRHandJoint joint) {
+            return std::uint32_t{1} << static_cast<unsigned>(joint);
+        };
+        auto &hands = fixture.script.hands;
+        constexpr Input::PlayerId player = 7;
+        auto scene = PublishPlay(fixture, player);
+        auto cutoff = std::make_unique<AppInputSample>(*fixture.play);
+        const auto *observed = cutoff.get();
+        REQUIRE(fixture.scheduler->AddParticipant(std::move(cutoff)).HasValue());
+        RequireValue(fixture.scheduler->Startup());
+        const auto runCutoff = [&](bool first = false) {
+            RequireValue(fixture.scheduler->RunFrame());
+            REQUIRE(observed->result.has_value());
+            RequireValue(*observed->result);
+            const auto select = fixture.router.ReadAction(fixture.inputContext, Input::ActionId{"select"}, player);
+            CHECK(select.down);
+            CHECK(select.pressed == first);
+            CHECK_FALSE(select.released);
+        };
+        const auto pinchDevice = [&] {
+            const auto gestures = fixture.play->ReadHandGestures();
+            REQUIRE(gestures.Candidates().size() == 1);
+            CHECK(gestures.Candidates()[0].kind == XR::XRHandGestureKind::Pinch);
+            CHECK(gestures.Candidates()[0].hand == XR::XRHandedness::Left);
+            return gestures.Candidates()[0].device;
+        };
+        const auto validateJoint = [&](const XR::XRDeviceId &device, XR::XRHandJoint joint, bool present) {
+            const auto sources = RequireValue(fixture.play->ReadInteractionSources(player));
+            const std::array probes{XR::XRInteractionProbe{device, joint, XR::XRInteractionDirectProbe{}, XR::XRTrackingConfidence::High}};
+            const auto captured = fixture.play->ReadInteractionCandidates(sources.Scope(), probes);
+            if (present)
+                CHECK(RequireValue(captured).Candidates().size() == 1);
+            else {
+                REQUIRE(captured.HasError());
+                CHECK(captured.ErrorValue().code.Value() == XR::XRErrors::OperationUnavailable.code.Value());
+            }
+        };
+
+        hands.leftJointMask = mask(ThumbTip) | mask(IndexTip);
+        runCutoff(true);
+        const auto device = pinchDevice();
+        const auto initial = fixture.play->ReadInspection();
+        const auto hand =
+            std::ranges::find(initial.capabilities, XR::XRCapability::HandTracking, &Editor::EditorXrInspectionCapability::kind);
+        REQUIRE(hand != initial.capabilities.end());
+        CHECK(hand->observed == XR::XRCapabilityState::Available);
+        CHECK(initial.hands[0].validity.position[2] == 2);
+        validateJoint(device, IndexTip, true);
+        validateJoint(device, Palm, false);
+
+        hands.leftJointMask |= mask(Palm);
+        runCutoff();
+        CHECK(pinchDevice() == device);
+        validateJoint(device, Palm, true);
+        hands.leftJointMask = mask(IndexTip);
+        runCutoff();
+        CHECK(fixture.play->ReadHandGestures().Candidates().empty());
+        validateJoint(device, IndexTip, true);
+        validateJoint(device, Palm, false);
+
+        hands.leftActive = false;
+        runCutoff();
+        CHECK(fixture.play->ReadHandGestures().Candidates().empty());
+        const auto lost = fixture.play->ReadInspection();
+        CHECK(lost.hands[0].state == XR::XRTrackedDeviceState::TrackingLost);
+        CHECK(lost.hands[0].generation == device.slot.generation);
+        CHECK(lost.hands[0].validity.position[2] == 0);
+
+        hands.leftActive = true;
+        hands.leftJointMask = mask(ThumbTip) | mask(IndexTip);
+        runCutoff();
+        CHECK(pinchDevice() == device);
+        CHECK(fixture.play->ReadInspection().trackingRevision > lost.trackingRevision);
+        fixture.scheduler->Shutdown();
+        scene->Shutdown();
+        REQUIRE(RequireValue(fixture.ClosePlay()));
+        CHECK_FALSE(hands.live[0]);
+        CHECK_FALSE(hands.live[1]);
+    }
+
     TEST_CASE("Signed Play observes a tracked native reference only for its exact render frame and generation",
               "[xr][application][play][spaces]") {
         const bool fullyTracked = GENERATE(true, false);

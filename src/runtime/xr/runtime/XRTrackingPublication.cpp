@@ -10,6 +10,11 @@ namespace Horo::XR::RuntimeInternal {
             return role == XRTrackedDeviceRole::LeftHand || role == XRTrackedDeviceRole::RightHand;
         }
 
+        /** @brief Maps admitted anatomical hand identities to independent canonical roles. */
+        XRTrackedDeviceRole HandRole(const TrackingHandSourceEvidence &hand) noexcept {
+            return hand.hand == XRHandedness::Left ? XRTrackedDeviceRole::LeftHand : XRTrackedDeviceRole::RightHand;
+        }
+
         bool CapabilitiesMatch(const XRTrackedDeviceRole role, const XRTrackedDeviceCapabilities &capabilities) {
             using enum Horo::XR::XRTrackedDeviceCapability;
             XRTrackedDeviceCapabilities expected;
@@ -70,27 +75,50 @@ namespace Horo::XR::RuntimeInternal {
             return time.runtimeSample.IsValid() && time.simulation && time.simulation->IsValid() && !time.renderPrediction;
         }
 
+        /** @brief Verifies that an observation belongs to the exact simulation cutoff. */
+        Result<void> ValidateObservedPose(const XRPoseDescriptor &pose, const XRTimeEvidence &time, const XRSessionId &session,
+                                          const XRWorldOriginRevision origin) {
+            if (pose.purpose != XRPosePurpose::SimulationInput || pose.time != time)
+                return Result<void>::Failure(MakeError(XRErrors::TimeDomainIncompatible));
+            const auto admitted = XRPoseSample::Create(pose, session, origin);
+            return admitted.HasValue() ? Result<void>::Success() : Result<void>::Failure(admitted.ErrorValue());
+        }
+
         /** @brief Validates a complete normalized packet before any canonical device generation can change.
          * @param time Exact validated simulation cutoff. @param sources Bounded same-cutoff physical observations. @param session Exact active owner.
          * @param origin Exact current reference-space origin. @return Original typed failure or complete admission.
          */
         Result<void> ValidateSourceEvidence(const XRTimeEvidence &time, const std::span<const TrackingSourceEvidence> sources,
                                             const XRSessionId &session, const XRWorldOriginRevision origin) {
-            if (sources.size() > 7)
-                return Result<void>::Failure(MakeError(XRErrors::CapacityExceeded));
             for (std::size_t index = 0; index < sources.size(); ++index) {
                 const auto &source = sources[index];
-                const auto &pose = source.pose;
                 if (!ValidSourceShape(source))
                     return Result<void>::Failure(MakeError(XRErrors::TrackingSnapshotInvalid));
                 if (std::ranges::any_of(sources.first(index), [&](const TrackingSourceEvidence &prior) {
                     return prior.role == source.role && prior.kind == source.kind;
                 }))
                     return Result<void>::Failure(MakeError(XRErrors::TrackingSnapshotInvalid));
-                if (pose.purpose != XRPosePurpose::SimulationInput || pose.time != time)
-                    return Result<void>::Failure(MakeError(XRErrors::TimeDomainIncompatible));
-                if (const auto valid = XRPoseSample::Create(pose, session, origin); valid.HasError())
-                    return Result<void>::Failure(valid.ErrorValue());
+                if (const auto valid = ValidateObservedPose(source.pose, time, session, origin); valid.HasError())
+                    return valid;
+            }
+            return Result<void>::Success();
+        }
+
+        /** @brief Validates distinct located hand witnesses before any device or capability is changed. */
+        Result<void> ValidateHandSourceEvidence(const XRTimeEvidence &time, std::span<const TrackingSourceEvidence> sources,
+                                                std::span<const TrackingHandSourceEvidence> hands, const XRSessionId &session,
+                                                const XRWorldOriginRevision origin) {
+            std::array<bool, XRHandTrackingHardLimits::MaximumHands> seen{};
+            for (const auto &hand : hands) {
+                if (hand.hand >= XRHandedness::Count || hand.joint >= XRHandJoint::Count || !Located(hand.pose) ||
+                    (hand.joint == XRHandJoint::Palm && !hand.supportsPalmPose))
+                    return Result<void>::Failure(MakeError(XRErrors::TrackingSnapshotInvalid));
+                const auto index = static_cast<std::size_t>(hand.hand);
+                if (seen[index] || std::ranges::find(sources, HandRole(hand), &TrackingSourceEvidence::role) != sources.end())
+                    return Result<void>::Failure(MakeError(XRErrors::TrackingSnapshotInvalid));
+                if (const auto valid = ValidateObservedPose(hand.pose, time, session, origin); valid.HasError())
+                    return valid;
+                seen[index] = true;
             }
             return Result<void>::Success();
         }
@@ -128,12 +156,19 @@ namespace Horo::XR::RuntimeInternal {
         }
 
         std::optional<DeviceUpdate> CollectDeviceUpdate(const std::span<const TrackingSourceEvidence> sources,
-                                                        const XRTrackedDeviceRole role, const XRTrackedDeviceRecord *prior) {
+                                                        std::span<const TrackingHandSourceEvidence> hands, const XRTrackedDeviceRole role,
+                                                        const XRTrackedDeviceRecord *prior) {
             auto collected = CollectRole(sources, role, prior ? prior->capabilities : XRTrackedDeviceCapabilities{});
+            if (IsHand(role)) {
+                if (const auto hand = std::ranges::find(hands, role, HandRole); hand != hands.end()) {
+                    collected.observed = true;
+                    collected.located = true;
+                    collected.capabilities.values[static_cast<std::size_t>(XRTrackedDeviceCapability::PalmPose)] |= hand->supportsPalmPose;
+                }
+                collected.capabilities.values[static_cast<std::size_t>(XRTrackedDeviceCapability::HandJoints)] = true;
+            }
             if (!collected.observed && !prior)
                 return std::nullopt;
-            if (IsHand(role))
-                collected.capabilities.values[static_cast<std::size_t>(XRTrackedDeviceCapability::HandJoints)] = true;
             return DeviceUpdate{role, SourceState(collected, prior), collected.capabilities};
         }
 
@@ -162,13 +197,14 @@ namespace Horo::XR::RuntimeInternal {
         };
 
         Result<DeviceUpdates> PrepareDeviceUpdates(const std::span<const TrackingSourceEvidence> sources,
+                                                   std::span<const TrackingHandSourceEvidence> hands,
                                                    const std::span<const XRTrackedDeviceRecord> existing) {
             using enum Horo::XR::XRTrackedDeviceRole;
             DeviceUpdates result;
             constexpr std::array roles{Head, LeftController, RightController, LeftHand, RightHand};
             for (const auto role : roles) {
                 const auto prior = std::ranges::find(existing, role, &XRTrackedDeviceRecord::role);
-                const auto update = CollectDeviceUpdate(sources, role, prior == existing.end() ? nullptr : std::to_address(prior));
+                const auto update = CollectDeviceUpdate(sources, hands, role, prior == existing.end() ? nullptr : std::to_address(prior));
                 if (!update)
                     continue;
                 if (prior == existing.end())
@@ -253,16 +289,24 @@ namespace Horo::XR::RuntimeInternal {
         return IsHand(role) ? AdmitHands() : Result<void>::Success();
     }
 
-    Result<void> XRTrackingPublication::AdmitSources(const std::span<const TrackingSourceEvidence> sources) const {
-        if (std::ranges::any_of(sources, [](const auto &source) {
+    Result<void> XRTrackingPublication::AdmitSources(const std::span<const TrackingSourceEvidence> sources,
+                                                     std::span<const TrackingHandSourceEvidence> hands) const {
+        if (!hands.empty() || std::ranges::any_of(sources, [](const auto &source) {
             return IsHand(source.role);
         }))
             return AdmitHands();
         return Result<void>::Success();
     }
 
-    /** @copydoc XRTrackingPublication::ObserveSources */
+    /** @copydoc XRTrackingPublication::ObserveSources(const XRTimeEvidence&, std::span<const TrackingSourceEvidence>) */
     Result<void> XRTrackingPublication::ObserveSources(const XRTimeEvidence &time, const std::span<const TrackingSourceEvidence> sources) {
+        return ObserveSources(time, sources, {});
+    }
+
+    /** @copydoc XRTrackingPublication::ObserveSources(const XRTimeEvidence&, std::span<const TrackingSourceEvidence>, std::span<const
+     * TrackingHandSourceEvidence>) */
+    Result<void> XRTrackingPublication::ObserveSources(const XRTimeEvidence &time, const std::span<const TrackingSourceEvidence> sources,
+                                                       std::span<const TrackingHandSourceEvidence> hands) {
         if (auto lane = Lane(); lane.HasError())
             return lane;
         current_.reset();
@@ -270,12 +314,17 @@ namespace Horo::XR::RuntimeInternal {
             return admitted;
         if (!ValidSimulationTime(time) || time.runtimeSample < lastRuntimeSample_ || *time.simulation < lastSimulationSample_)
             return Result<void>::Failure(MakeError(XRErrors::TimeDomainIncompatible));
+        constexpr std::size_t MaximumSources = 7;
+        if (sources.size() > MaximumSources || hands.size() > XRHandTrackingHardLimits::MaximumHands ||
+            hands.size() > MaximumSources - sources.size())
+            return Result<void>::Failure(MakeError(XRErrors::CapacityExceeded));
         if (auto valid = ValidateSourceEvidence(time, sources, session_, origin_); valid.HasError())
             return valid;
-
-        if (auto admitted = AdmitSources(sources); admitted.HasError())
+        if (auto valid = ValidateHandSourceEvidence(time, sources, hands, session_, origin_); valid.HasError())
+            return valid;
+        if (auto admitted = AdmitSources(sources, hands); admitted.HasError())
             return admitted;
-        const auto prepared = PrepareDeviceUpdates(sources, Devices());
+        const auto prepared = PrepareDeviceUpdates(sources, hands, Devices());
         if (prepared.HasError())
             return Result<void>::Failure(prepared.ErrorValue());
         if (deviceCount_ > limits_.maximumDevices || prepared.Value().newCount > limits_.maximumDevices - deviceCount_)

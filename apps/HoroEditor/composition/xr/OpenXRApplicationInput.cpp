@@ -32,6 +32,13 @@ namespace Horo::Application::Internal {
             return hand == 0 ? XR::XRTrackedDeviceRole::LeftHand : XR::XRTrackedDeviceRole::RightHand;
         }
 
+        /** @brief Finds a current joint independently of whether the runtime located the Palm. */
+        auto FirstLocatedHandJoint(const XR::OpenXRInternal::NativeHandSamples::Hand &hand) noexcept {
+            return std::ranges::find_if(hand.joints, [](const auto &joint) {
+                return joint.pose.has_value();
+            });
+        }
+
         /** @brief Allows controller fallback only for failures known to affect the optional hand evidence. */
         std::optional<XR::XRCapabilityState> HandOutage(const Error &error) noexcept {
             using namespace XR;
@@ -123,7 +130,7 @@ namespace Horo::Application::Internal {
         }
         const auto &hands = tracked.Value().hands;
         if (std::ranges::none_of(hands, [](const auto &hand) {
-            return hand.joints[static_cast<std::size_t>(XRHandJoint::Palm)].pose.has_value();
+            return FirstLocatedHandJoint(hand) != hand.joints.end();
         }))
             return Outcome::Success({{}, XRCapabilityState::TemporarilyUnavailable});
         return Outcome::Success({std::move(tracked).Value(), XRCapabilityState::Available});
@@ -316,18 +323,25 @@ namespace Horo::Application::Internal {
         if (!bindingsCurrent())
             return Result<void>::Failure(MakeError(XRErrors::TrackingSnapshotStale));
         const auto &hands = handSample.Value().hands;
-        std::array<RuntimeInternal::TrackingSourceEvidence, 7> sources{};
+        std::array<RuntimeInternal::TrackingSourceEvidence, 5> sources{};
         std::size_t sourceCount = 0;
         for (const auto &pose : poses.Value().Poses())
             sources[sourceCount++] = {pose.role, pose.kind, pose.active, pose.pose};
+        std::array<RuntimeInternal::TrackingHandSourceEvidence, XRHandTrackingHardLimits::MaximumHands> handSources{};
+        std::size_t handSourceCount{};
         if (hands)
             for (std::size_t hand = 0; hand < hands->hands.size(); ++hand) {
-                const auto &palm = hands->hands[hand].joints[static_cast<std::size_t>(XRHandJoint::Palm)].pose;
-                if (!palm)
+                const auto &sample = hands->hands[hand];
+                const auto joint = FirstLocatedHandJoint(sample);
+                if (joint == sample.joints.end())
                     continue;
-                sources[sourceCount++] = {HandRole(hand), XRTrackedPoseKind::Palm, true, Describe(*palm)};
+                // The native default joint set includes a Palm route even when no Palm was located on this cutoff.
+                handSources[handSourceCount++] = {static_cast<XRHandedness>(hand), static_cast<XRHandJoint>(joint - sample.joints.begin()),
+                                                  Describe(*joint->pose), true};
             }
-        if (auto observed = publication.ObserveSources(time, std::span{sources}.first(sourceCount)); observed.HasError())
+        if (auto observed =
+                publication.ObserveSources(time, std::span{sources}.first(sourceCount), std::span{handSources}.first(handSourceCount));
+            observed.HasError())
             return observed;
         bool controllerLost = false;
         for (const auto &device : publication.Devices()) {

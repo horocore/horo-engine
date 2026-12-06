@@ -28,6 +28,17 @@ namespace Horo::XR::RuntimeInternal {
         XRPoseDescriptor pose;
     };
 
+    /** @brief One located joint that establishes current anatomical hand tracking before device assignment.
+     * @details A provider's prepared Palm route is independent of whether the current witness is a Palm sample.
+     * This record issues no pose authority. Publication still requires independently sampled joint and Palm records.
+     */
+    struct TrackingHandSourceEvidence final {
+        XRHandedness hand;
+        XRHandJoint joint;
+        XRPoseDescriptor pose;
+        bool supportsPalmPose{};
+    };
+
     /** @brief One complete simulation-cutoff candidate; caller borrows are consumed synchronously. */
     struct TrackingPublicationRequest final {
         XRTimeEvidence time;
@@ -81,6 +92,15 @@ namespace Horo::XR::RuntimeInternal {
          * @pre Owner lane, Bind succeeded; borrows are consumed synchronously and never retained.
          */
         [[nodiscard]] Result<void> ObserveSources(const XRTimeEvidence &time, std::span<const TrackingSourceEvidence> sources);
+        /** @brief Admits physical pose sources and articulated hands as one complete source observation.
+         * @param time Exact simulation cutoff, including samples without available sources.
+         * @param sources Bounded same-cutoff head, controller or legacy Palm pose observations.
+         * @param hands At most one located witness per anatomical hand, independent of Palm visibility.
+         * @return Success or typed admission error. Failure revokes Current without partially replacing device identities.
+         * @pre Owner lane, Bind succeeded; all borrows are synchronous. Each hand uses only one evidence route.
+         */
+        [[nodiscard]] Result<void> ObserveSources(const XRTimeEvidence &time, std::span<const TrackingSourceEvidence> sources,
+                                                  std::span<const TrackingHandSourceEvidence> hands);
         /** @brief Borrows current canonical source records for one synchronous native sampling operation.
          * @return Bounded canonical slot order; invalidated by ObserveDevice/Bind/Close.
          * @pre Owner-lane serialized call, no retained pointer across a foreign lifecycle operation.
@@ -109,7 +129,8 @@ namespace Horo::XR::RuntimeInternal {
         [[nodiscard]] Result<void> Lane() const;
         [[nodiscard]] Result<void> AdmitHands() const;
         [[nodiscard]] Result<void> AdmitJointRecords(std::span<const XRHandJointRecord> joints) const;
-        [[nodiscard]] Result<void> AdmitSources(std::span<const TrackingSourceEvidence> sources) const;
+        [[nodiscard]] Result<void> AdmitSources(std::span<const TrackingSourceEvidence> sources,
+                                                std::span<const TrackingHandSourceEvidence> hands) const;
         [[nodiscard]] Result<void> ValidateDevice(XRTrackedDeviceRole role, XRTrackedDeviceState state,
                                                   XRTrackedDeviceCapabilities capabilities) const;
         [[nodiscard]] Result<void> PreparePoses(const TrackingPublicationRequest &request);
