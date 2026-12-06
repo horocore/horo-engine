@@ -14,8 +14,8 @@ from qualify_xr_android import (
 from qualify_xr_device import (
     CATEGORIES, DESKTOP_HOSTS, DESKTOP_RENDERER, LEVELS, MAX_DESKTOP_PREFLIGHT_BYTES, MAX_RECORD_BYTES, OPTIONAL_CHECKS, STATUSES,
     artifact_path, check_desktop_preflight, check_display_capture, check_physical_gate, check_render_timing_file, decode_record,
-    desktop_receipt_digest, fields, in_set, is_digest, is_source_revision, is_standalone_android, is_token, load_record, physical_check_evidence,
-    reported_mixed_reality, require,
+    desktop_receipt_digest, fields, in_set, is_digest, is_json_integer, is_source_revision, is_standalone_android, is_token, load_record,
+    physical_check_evidence, reported_mixed_reality, require,
     validate_declaration, validate_record,
     validate_timing_limits, verify_artifact, verify_physical_observations,
 )
@@ -247,13 +247,8 @@ def verify_claim(row: dict, evidence: Evidence, revision: str, *, product_artifa
     return VerifiedClaim(record["status"], physical_artifacts, android_host_artifacts)
 
 
-def assess(value: object, evidence: Evidence) -> tuple[list[str], list[str]]:
-    matrix = fields(value, {"schemaVersion", "sourceRevision", "reviews", "tuples"}, "release matrix")
-    require(type(matrix["schemaVersion"]) is int and matrix["schemaVersion"] == 1, "Unsupported release matrix schema")
-    revision = matrix["sourceRevision"]
-    require(is_source_revision(revision), "Missing exact release source revision")
-    reviews = fields(matrix["reviews"], REVIEWS, "subsystem reviews")
-    raw_rows = matrix["tuples"]
+def validate_matrix_rows(raw_rows: object) -> tuple[list[dict], list[dict]]:
+    """Admit the bounded inventory and its distinct product claims."""
     require(isinstance(raw_rows, list) and len(raw_rows) <= MAX_TUPLES, "Invalid matrix tuple inventory")
     rows = [validate_row(row) for row in raw_rows]
     require(len({row["id"] for row in rows}) == len(rows), "Duplicate matrix row IDs")
@@ -261,6 +256,30 @@ def assess(value: object, evidence: Evidence) -> tuple[list[str], list[str]]:
     identities = [row["declaration"]["tuple"] for row in claims]
     require(all(identity not in identities[:position] for position, identity in enumerate(identities)),
             "Duplicate claimed product tuple")
+    return rows, claims
+
+
+def subsystem_review_failures(reviews: dict, evidence: Evidence, revision: str,
+                              reserved_artifacts: frozenset[str], physical_artifacts: set[str]) -> list[str]:
+    """Check each independent review and retain its failure for the assessment report."""
+    failures = []
+    for name, review in sorted(reviews.items()):
+        try:
+            verify_review(review, evidence, revision, reserved_artifacts, physical_artifacts)
+        except (OSError, ValueError) as error:
+            owner = review.get("owner") if isinstance(review, dict) else None
+            label = f"{name} ({owner})" if is_token(owner) else name
+            failures.append(f"{label}: {error}")
+    return failures
+
+
+def assess(value: object, evidence: Evidence) -> tuple[list[str], list[str]]:
+    matrix = fields(value, {"schemaVersion", "sourceRevision", "reviews", "tuples"}, "release matrix")
+    require(is_json_integer(matrix["schemaVersion"]) and matrix["schemaVersion"] == 1, "Unsupported release matrix schema")
+    revision = matrix["sourceRevision"]
+    require(is_source_revision(revision), "Missing exact release source revision")
+    reviews = fields(matrix["reviews"], REVIEWS, "subsystem reviews")
+    rows, claims = validate_matrix_rows(matrix["tuples"])
     declared_tuples = [row["declaration"]["tuple"] for row in rows if row["declaration"] is not None]
     product_artifacts = frozenset(
         identity[name] for identity in declared_tuples for name in ("buildSha256", "packageReceiptSha256")
@@ -305,13 +324,7 @@ def assess(value: object, evidence: Evidence) -> tuple[list[str], list[str]]:
             del messages[label]
     reserved_review_artifacts = product_artifacts | preflight_artifacts | desktop_receipts
     physical_artifacts = claimed_observations | host_artifacts | {row["recordSha256"] for row in rows if row["recordSha256"] is not None}
-    for name, review in sorted(reviews.items()):
-        try:
-            verify_review(review, evidence, revision, reserved_review_artifacts, physical_artifacts)
-        except (OSError, ValueError) as error:
-            owner = review.get("owner") if isinstance(review, dict) else None
-            label = f"{name} ({owner})" if is_token(owner) else name
-            failures.append(f"{label}: {error}")
+    failures.extend(subsystem_review_failures(reviews, evidence, revision, reserved_review_artifacts, physical_artifacts))
     return list(messages.values()), failures
 
 

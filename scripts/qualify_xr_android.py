@@ -21,7 +21,7 @@ from project import (
 )
 from qualify_xr_device import (
     ANDROID_DEPLOYMENT_FIELDS, ANDROID_RECEIPT_FIELDS, MAX_ARTIFACT_BYTES, MAX_RECORD_BYTES, decode_record, fields, in_set, is_digest,
-    is_standalone_android, require,
+    is_json_integer, is_standalone_android, require,
 )
 
 
@@ -42,7 +42,7 @@ def check_android_host_qualification(data: bytes, digest: str, record: dict) -> 
     receipt = fields(decode_record(data), {"schemaVersion", "evidenceLevel", "status", "sourceRevision", "headsetModel",
                      "hostVersion", "renderer", "deviceBuildSha256", "abi", "androidApi", "checks",
                      "deploymentSha256"}, "Android host qualification")
-    require(type(receipt["schemaVersion"]) is int and receipt["schemaVersion"] == 1, "Unsupported Android host qualification schema")
+    require(is_json_integer(receipt["schemaVersion"]) and receipt["schemaVersion"] == 1, "Unsupported Android host qualification schema")
     require(receipt["evidenceLevel"] == "PhysicalDeviceQualification" and receipt["status"] == "Passed",
             "Android host qualification requires a passing physical run")
     identity, provenance = record["tuple"], record["provenance"]
@@ -52,7 +52,7 @@ def check_android_host_qualification(data: bytes, digest: str, record: dict) -> 
                 "renderer": identity["renderer"], "sourceRevision": provenance["sourceRevision"],
                 "deviceBuildSha256": provenance["androidDeviceBuildSha256"], "abi": provenance["androidAbi"],
                 "androidApi": provenance["androidApi"]}
-    require(type(receipt["androidApi"]) is int, "Invalid Android host qualification API level")
+    require(is_json_integer(receipt["androidApi"]), "Invalid Android host qualification API level")
     for name, value in expected.items():
         require(receipt[name] == value, f"Android host qualification uses a different {name}")
     checks = fields(receipt["checks"], HOST_CHECKS, "Android host qualification checks")
@@ -206,11 +206,6 @@ def receipt_fields(value: object, required: set[str], optional: set[str], name: 
     return value
 
 
-def is_json_integer(value: object) -> bool:
-    """Exclude JSON booleans from integer fields."""
-    return isinstance(value, int) and not isinstance(value, bool)
-
-
 def is_uint64(value: object) -> bool:
     """Read nonnegative integers within the native counter range."""
     return is_json_integer(value) and 0 <= value < 2**64
@@ -292,6 +287,19 @@ def check_android_target(receipt: dict, expected: dict, profile: dict, runtime_v
     return device["abi"]
 
 
+def check_android_openxr_runtime(value: object, expected_version: str, abi: str) -> None:
+    """Validate the selected OpenXR runtime before considering session evidence."""
+    openxr = receipt_fields(value, {"abi", "stage", "result", "runtimeVersion"},
+                            {"primaryStereoRecommendedViewExtents"}, "Android OpenXR discovery")
+    require(openxr["stage"] == "discovered" and is_json_integer(openxr["result"]) and openxr["result"] == 0,
+            "Expected successful Android OpenXR discovery")
+    require(openxr["abi"] == abi, "Android preflight uses a different runtime ABI")
+    require(android_runtime_version(openxr["runtimeVersion"]) == expected_version,
+            "Android preflight uses a different runtime version")
+    if "primaryStereoRecommendedViewExtents" in openxr:
+        check_recommended_stereo_extents(openxr["primaryStereoRecommendedViewExtents"])
+
+
 def check_android_discovery(value: object, expected_version: str, abi: str, *, require_session: bool = False,
                             require_frame: bool = False) -> None:
     observed = receipt_fields(value, {"crashObserved", "openxr"},
@@ -303,15 +311,7 @@ def check_android_discovery(value: object, expected_version: str, abi: str, *, r
     else:
         require("openxrFrame" not in observed, "Android preflight recorded an OpenXR projection frame for a cold profile")
     require(observed["crashObserved"] is False, "Android preflight recorded a crash")
-    openxr = receipt_fields(observed["openxr"], {"abi", "stage", "result", "runtimeVersion"},
-                            {"primaryStereoRecommendedViewExtents"}, "Android OpenXR discovery")
-    require(openxr["stage"] == "discovered" and is_json_integer(openxr["result"]) and openxr["result"] == 0,
-            "Expected successful Android OpenXR discovery")
-    require(openxr["abi"] == abi, "Android preflight uses a different runtime ABI")
-    require(android_runtime_version(openxr["runtimeVersion"]) == expected_version,
-            "Android preflight uses a different runtime version")
-    if "primaryStereoRecommendedViewExtents" in openxr:
-        check_recommended_stereo_extents(openxr["primaryStereoRecommendedViewExtents"])
+    check_android_openxr_runtime(observed["openxr"], expected_version, abi)
     if "openxrSession" in observed:
         session = receipt_fields(observed["openxrSession"], {"abi", "outcome"}, {"referenceSpaces", "swapchainFormats", "vulkan13"},
                                  "Android OpenXR session test")

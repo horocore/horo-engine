@@ -141,6 +141,15 @@ def test_reference_pair_and_optional_planning_owner(release):
     assert "XR 1.0 matrix evidence passed" in result.stdout
 
 
+@pytest.mark.parametrize("version", [True, 1.0])
+def test_release_matrix_requires_an_integer_schema_version(release, version):
+    matrix, _ = release
+    matrix["schemaVersion"] = version
+    result = run_matrix(release)
+    assert result.returncode == 1
+    assert "Unsupported release matrix schema" in result.stderr
+
+
 @pytest.mark.parametrize(("host", "renderer"), [("visionOS", "Metal"), ("Linux", "Vulkan"), ("Android", "OpenGL")])
 def test_standalone_release_requires_the_packaged_android_vulkan_route(release, host, renderer):
     matrix, evidence = release

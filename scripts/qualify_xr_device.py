@@ -192,6 +192,11 @@ def in_set(value: object, choices: set[str]) -> bool:
     return isinstance(value, str) and value in choices
 
 
+def is_json_integer(value: object) -> bool:
+    """Exclude JSON booleans from integer fields."""
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
 def validate_identity(value: object, *, complete: bool) -> dict:
     keys = set(IDENTITY_FIELDS)
     if isinstance(value, dict) and "streamingClient" in value:
@@ -249,14 +254,14 @@ def validate_display_values(display: dict) -> None:
     """Validate the bounded display values shared by the capture and smoke record."""
     refresh = display["refreshMilliHertz"]
     require(isinstance(refresh, list) and len(refresh) <= MAX_DISPLAY_RATES, "Invalid refresh inventory")
-    require(all(type(rate) is int and 0 < rate <= 1_000_000 for rate in refresh),
+    require(all(is_json_integer(rate) and 0 < rate <= 1_000_000 for rate in refresh),
             "Refresh values must be positive integer millihertz")
     require(refresh == sorted(set(refresh)), "Refresh values must be unique and sorted")
     views = display["viewExtents"]
     require(isinstance(views, list) and len(views) in {1, 2, 4}, "Invalid runtime view count")
     for view in views:
         extent = fields(view, {"width", "height"}, "view extent")
-        require(all(type(size) is int and 0 < size <= 65536 for size in extent.values()), "Invalid runtime view extent")
+        require(all(is_json_integer(size) and 0 < size <= 65536 for size in extent.values()), "Invalid runtime view extent")
 
 
 def check_display_capture(data: bytes, record: dict) -> None:
@@ -265,7 +270,7 @@ def check_display_capture(data: bytes, record: dict) -> None:
     require(len(data) <= MAX_RECORD_BYTES, "Display capture exceeds the size limit")
     require(hashlib.sha256(data).hexdigest() == display["evidenceSha256"], "Display capture digest does not match")
     capture = fields(decode_record(data), DISPLAY_CAPTURE_FIELDS, "display capture")
-    require(type(capture["schemaVersion"]) is int and capture["schemaVersion"] == 1, "Unsupported display capture schema")
+    require(is_json_integer(capture["schemaVersion"]) and capture["schemaVersion"] == 1, "Unsupported display capture schema")
     validate_identity(capture["tuple"], complete=True)
     validate_provenance(capture["provenance"], capture["tuple"], observed=True)
     require(capture["tuple"] == record["tuple"], "Display capture is from a different product tuple")
@@ -277,7 +282,7 @@ def check_display_capture(data: bytes, record: dict) -> None:
 
 def validate_timing_limits(value: object) -> None:
     limits = fields(value, set(TIMING_LIMITS), "render timing limits")
-    require(all(type(limits[name]) is int and lower <= limits[name] <= upper
+    require(all(is_json_integer(limits[name]) and lower <= limits[name] <= upper
                 for name, (lower, upper) in TIMING_LIMITS.items()), "Invalid render timing limits")
 
 
@@ -287,14 +292,14 @@ def check_render_timing(data: bytes, record: dict, limits: dict) -> None:
     digest = record["checks"]["renderTiming"]["evidenceSha256"]
     require(hashlib.sha256(data).hexdigest() == digest, "Render timing capture digest does not match")
     capture = fields(decode_record(data), RENDER_TIMING_CAPTURE_FIELDS, "render timing capture")
-    require(type(capture["schemaVersion"]) is int and capture["schemaVersion"] == 1, "Unsupported render timing capture schema")
+    require(is_json_integer(capture["schemaVersion"]) and capture["schemaVersion"] == 1, "Unsupported render timing capture schema")
     require(capture["tuple"] == record["tuple"], "Render timing capture is from a different product tuple")
     require(capture["provenance"] == record["provenance"], "Render timing capture is from a different smoke run")
     refresh = capture["targetRefreshMilliHertz"]
-    require(type(refresh) is int and refresh in record["display"]["refreshMilliHertz"], "Render timing target was not enumerated")
+    require(is_json_integer(refresh) and refresh in record["display"]["refreshMilliHertz"], "Render timing target was not enumerated")
     duration, frames, peak, missed, failures = (capture[name] for name in (
         "durationNs", "frameCount", "peakFrameIntervalNs", "missedDeadlines", "swapchainFailures"))
-    require(all(type(value) is int for value in (duration, frames, peak, missed, failures)) and
+    require(all(is_json_integer(value) for value in (duration, frames, peak, missed, failures)) and
             0 < peak <= duration <= MAX_TIMING_WINDOW_NS and
             0 < frames <= MAX_TIMING_FRAMES and 0 <= missed <= frames and 0 <= failures <= frames,
             "Invalid render timing measurements")
@@ -359,7 +364,7 @@ def validate_provenance(value: object, identity: dict, *, observed: bool) -> Non
                 "Android platform evidence requires a standalone Android build")
         require(in_set(provenance.get("androidAbi"), {"arm64-v8a", "x86_64"}), "Invalid Android evidence ABI")
         api = provenance.get("androidApi")
-        require(type(api) is int and 0 < api <= 65535, "Invalid Android evidence API level")
+        require(is_json_integer(api) and 0 < api <= 65535, "Invalid Android evidence API level")
     require(is_token(provenance["testPlan"]), "Missing test-plan revision")
     require(is_token(provenance["runId"]) if observed else provenance["runId"] is None or is_token(provenance["runId"]),
             "Missing or invalid provenance run identity")
@@ -367,7 +372,7 @@ def validate_provenance(value: object, identity: dict, *, observed: bool) -> Non
 
 def validate_record(value: object) -> dict:
     record = fields(value, SMOKE_RECORD_FIELDS, "record")
-    require(type(record["schemaVersion"]) is int and record["schemaVersion"] == 1, "Unsupported XR evidence schema")
+    require(is_json_integer(record["schemaVersion"]) and record["schemaVersion"] == 1, "Unsupported XR evidence schema")
     require(in_set(record["category"], CATEGORIES), "Invalid planning category")
     require(in_set(record["evidenceLevel"], LEVELS), "Invalid evidence level")
     require(in_set(record["status"], STATUSES), "Invalid record status")
@@ -419,7 +424,7 @@ def check_mixed_reality_capture(data: bytes, record: dict, capabilities: list[st
     except (ValueError, RecursionError) as error:
         raise ValueError("Invalid mixed reality capture JSON") from error
     capture = fields(document, MIXED_REALITY_CAPTURE_FIELDS, "mixed reality capture")
-    require(type(capture["schemaVersion"]) is int and capture["schemaVersion"] == 1, "Unsupported mixed reality capture schema")
+    require(is_json_integer(capture["schemaVersion"]) and capture["schemaVersion"] == 1, "Unsupported mixed reality capture schema")
     require(capture["evidenceLevel"] == "PhysicalDeviceQualification", "Mixed reality capture requires physical headset evidence")
     require(capture["tuple"] == record["tuple"], "Mixed reality capture is from a different product tuple")
     require(capture["provenance"] == record["provenance"], "Mixed reality capture is from a different smoke run")
@@ -453,7 +458,7 @@ def physical_check_capture(path: Path, record: dict, check: str) -> str:
     digest = record["checks"][check]["evidenceSha256"]
     require(hashlib.sha256(data).hexdigest() == digest, f"{check} capture digest does not match")
     capture = fields(decode_record(data), PHYSICAL_CHECK_RECEIPT_FIELDS, f"{check} capture")
-    require(type(capture["schemaVersion"]) is int and capture["schemaVersion"] == 1, f"Unsupported {check} capture schema")
+    require(is_json_integer(capture["schemaVersion"]) and capture["schemaVersion"] == 1, f"Unsupported {check} capture schema")
     require(capture["evidenceLevel"] == record["evidenceLevel"], f"{check} capture must identify physical evidence")
     require(capture["check"] == check, f"{check} capture is for a different check")
     require(capture["tuple"] == record["tuple"], f"{check} capture is from a different product tuple")
@@ -522,7 +527,7 @@ def verify_observation_record(capture: dict, record: dict) -> None:
     require(not PHYSICAL_CHECK_RECEIPT_FIELDS <= capture.keys(), "Physical observation refers to a physical check receipt")
     require(not SMOKE_RECORD_FIELDS <= capture.keys(), "Physical observation refers to a smoke summary")
     require(OBSERVATION_IDENTITY_FIELDS <= capture.keys(), "Physical observation is missing qualification identity")
-    require(type(capture["schemaVersion"]) is int and capture["schemaVersion"] == 1, "Unsupported physical observation schema")
+    require(is_json_integer(capture["schemaVersion"]) and capture["schemaVersion"] == 1, "Unsupported physical observation schema")
     require(capture.get("evidenceLevel", record["evidenceLevel"]) == record["evidenceLevel"],
             "Physical observation must identify physical evidence")
     require(capture["tuple"] == record["tuple"] and capture["provenance"] == record["provenance"],
