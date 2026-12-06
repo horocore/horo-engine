@@ -1,10 +1,11 @@
-#include "Horo/AI/AiReducedPopulation.h"
-#include "Horo/Assets/AssetRegistry.h"
-#include "Horo/Assets/AssetProvider.h"
 #include "AiSceneTestSupport.h"
+#include "AllocationProbe.h"
+#include "Horo/AI/AiReducedPopulation.h"
+#include "Horo/Assets/AssetProvider.h"
+#include "Horo/Assets/AssetRegistry.h"
 
 #include <catch2/catch_test_macros.hpp>
-
+#include <chrono>
 #include <limits>
 #include <thread>
 
@@ -28,10 +29,20 @@ namespace Horo::AI {
             CHECK(evaluated.Value() == output.size());
             CHECK(output.front().agent == rows[1].agent);
             CHECK(output.back().agent == rows[2].agent);
-            const auto overflow = population.EvaluatePromotions({std::numeric_limits<std::int64_t>::min(), 0, 0}, output);
-            REQUIRE(overflow.HasValue());
-            CHECK(overflow.Value() == 0);
-            CHECK(population.EvaluatePromotions({std::numeric_limits<std::int64_t>::min(), 0, 0}, output).Value() == 0);
+            const std::array farAnchor{std::numeric_limits<std::int64_t>::min(), std::int64_t{0}, std::int64_t{0}};
+            for (const bool reusedSelection : {false, true}) {
+                using Clock = std::chrono::steady_clock;
+                const Tests::AllocationProbe::ScopedMeasurement measurement;
+                const auto start = Clock::now();
+                const auto far = population.EvaluatePromotions(farAnchor, output);
+                const auto elapsed = std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start);
+                const auto allocations = measurement.Snapshot();
+                CAPTURE(count, reusedSelection, elapsed.count());
+                REQUIRE(far.HasValue());
+                CHECK(far.Value() == 0);
+                CHECK(allocations.requests == 0);
+                CHECK(allocations.requestedBytes == 0);
+            }
             CHECK(population.EvaluatePromotions({0, 0, 0}, output).Value() == output.size());
             CHECK(output.front().agent == rows[1].agent);
         }

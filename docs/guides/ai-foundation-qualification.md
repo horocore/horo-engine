@@ -145,6 +145,30 @@ build/tests/HoroAINavigationTests '[eqs]'
 build/tests/HoroAISightTests '[eqs]'
 ```
 
+## Reduced population qualification
+
+The reduced provider evaluated 65,536 registered agents with a two-transfer
+limit. A changed anchor with no eligible agents forced a full scan. In five
+isolated Windows x64 Debug runs on a Ryzen 7 9800X3D, it took 0.90–1.65 ms.
+Repeating the exact anchor at the same population revision reused the empty
+selection in 0.8–2.1 µs. Both paths requested zero C++ allocations on the owner
+thread. The timed interval covers `EvaluatePromotions` and excludes population
+creation and structural transfer. A populated selection returned eligible
+agents in stable identity order and obeyed the two-transfer limit.
+
+The mounted headless fixture separately moved the streamed anchor through
+an independently cooked Scene, including a controller admitted from the
+selected native module. It exercised transfer through the actual Scene and AI
+owners. The 65,536-agent measurement covers reduced selection. The mounted
+fixture qualifies transfer behavior for a small population.
+
+```sh
+cmake --build build --parallel 5 --target HoroAITests HoroWorldCookIntegrationTests
+build/tests/HoroAITests '[reduced-population]'
+build/tests/HoroAITests 'Reduced population proposes a bounded batch without constructing full agents' -s
+build/tests/HoroWorldCookIntegrationTests 'Mounted headless World transfers reduced agents*'
+```
+
 ## Offline evaluation manifests
 
 Use `qualify_ai_evaluation.py` to export metadata from an existing headless
