@@ -273,6 +273,17 @@ def subsystem_review_failures(reviews: dict, evidence: Evidence, revision: str,
     return failures
 
 
+def reference_tuple_failures(claims: list[dict]) -> list[str]:
+    """Require both reference connection classes independently of optional claims."""
+    modes = {row["declaration"]["tuple"]["connectionMode"] for row in claims if row["category"] == "Reference"}
+    failures = []
+    if "Standalone" not in modes:
+        failures.append("Missing declared standalone reference tuple")
+    if not modes.intersection({"Tethered", "WirelessStreaming"}):
+        failures.append("Missing declared PCVR reference tuple")
+    return failures
+
+
 def assess(value: object, evidence: Evidence) -> tuple[list[str], list[str]]:
     matrix = fields(value, {"schemaVersion", "sourceRevision", "reviews", "tuples"}, "release matrix")
     require(is_json_integer(matrix["schemaVersion"]) and matrix["schemaVersion"] == 1, "Unsupported release matrix schema")
@@ -294,12 +305,7 @@ def assess(value: object, evidence: Evidence) -> tuple[list[str], list[str]]:
     require(desktop_components.isdisjoint(desktop_receipts | android_diagnostics | android_host_receipts),
             "Desktop component identity cannot identify an XR setup artifact")
     messages: dict[str, str] = {}
-    failures = []
-    reference_modes = {row["declaration"]["tuple"]["connectionMode"] for row in claims if row["category"] == "Reference"}
-    if "Standalone" not in reference_modes:
-        failures.append("Missing declared standalone reference tuple")
-    if not reference_modes.intersection({"Tethered", "WirelessStreaming"}):
-        failures.append("Missing declared PCVR reference tuple")
+    failures = reference_tuple_failures(claims)
     claimed_observations: set[str] = set()
     verified_claims: dict[str, VerifiedClaim] = {}
     for row in rows:
