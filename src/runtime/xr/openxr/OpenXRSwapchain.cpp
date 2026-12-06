@@ -373,7 +373,39 @@ namespace Horo::XR::OpenXRInternal {
             return images;
         if (auto current = validateOwner(); current.HasError())
             return current;
+        stagedColorProjection_.emplace(texture, owner.incarnation);
         phase_ = NativeSwapchainPhase::Prepared;
+        return Result<void>::Success();
+    }
+
+    /** @copydoc OpenXRSwapchain::AdoptColorProjection */
+    Result<void> OpenXRSwapchain::AdoptColorProjection(const XRSwapchainTargetId &target) {
+        if (auto thread = CheckThread(); thread.HasError())
+            return thread;
+        if (!target.IsValid() || phase_ != NativeSwapchainPhase::Prepared || !stagedColorProjection_ || closing_ || lost_)
+            return Result<void>::Failure(MakeError(XRErrors::OperationIncompatible));
+        if (lastTarget_.IsValid() && target.session == lastTarget_.session && target.slot.index == lastTarget_.slot.index &&
+            target.slot.generation <= lastTarget_.slot.generation)
+            return Result<void>::Failure(MakeError(XRErrors::IdentityStale));
+        const auto owner = session_->Borrow(target.session);
+        if (owner.HasError())
+            return Result<void>::Failure(owner.ErrorValue());
+        const auto incarnation = stagedColorProjection_->incarnation;
+        if (owner.Value().incarnation != incarnation)
+            return Result<void>::Failure(MakeError(XRErrors::IdentityStale));
+        const NativeSwapchainRequest request{target, stagedColorProjection_->texture};
+        if (auto adopted = images_->AdoptPrepared(request); adopted.HasError())
+            return adopted;
+        const auto current = session_->Borrow(target.session);
+        if (current.HasError())
+            return Result<void>::Failure(current.ErrorValue());
+        if (current.Value().incarnation != incarnation)
+            return Result<void>::Failure(MakeError(XRErrors::IdentityStale));
+        request_ = request;
+        lastTarget_ = target;
+        releasedImage_ = {};
+        stagedColorProjection_.reset();
+        phase_ = NativeSwapchainPhase::Available;
         return Result<void>::Success();
     }
 
@@ -733,6 +765,7 @@ namespace Horo::XR::OpenXRInternal {
         }
         count_ = 0;
         stagedReprojection_.reset();
+        stagedColorProjection_.reset();
         stagedFixedProjection_.reset();
         applyFoveation_ = nullptr;
         foveationExtents_ = {};

@@ -310,6 +310,14 @@ namespace Horo::XR::OpenXRInternal {
                                                                  const Render::RenderTextureDescriptor &texture,
                                                                  PFN_xrGetInstanceProcAddr getProc);
 
+        /** @brief Publishes the original ordinary stereo allocation and existing Vulkan views for its issued session.
+         * @param target Exact target generation of the active owner of the prepared native session.
+         * @return Success once, or typed failure with the original preparation retained for retirement.
+         * @pre StageColorProjection succeeded and that same native session was activated.
+         * @post Success admits acquisition on the original native allocation without another create or enumeration.
+         */
+        [[nodiscard]] Result<void> AdoptColorProjection(const XRSwapchainTargetId &target);
+
         /** @brief Applies the runtime's fixed profile to an unissued stereo color allocation. */
         [[nodiscard]] Result<bool> StageFixedProjection(const NativeSessionPreparation &session,
                                                         const Render::RenderTextureDescriptor &texture, std::int64_t format,
@@ -460,12 +468,13 @@ namespace Horo::XR::OpenXRInternal {
 
         std::optional<StagedReprojection> stagedReprojection_;
 
-        struct StagedFixedProjection final {
+        struct StagedProjection final {
             Render::RenderTextureDescriptor texture;
             std::uint64_t incarnation{};
         };
 
-        std::optional<StagedFixedProjection> stagedFixedProjection_;
+        std::optional<StagedProjection> stagedColorProjection_;
+        std::optional<StagedProjection> stagedFixedProjection_;
         PFN_xrApplyFoveationHTC applyFoveation_{};
         std::array<Render::FramebufferExtent, 2> foveationExtents_{};
         bool gazeProfileApplied_{};

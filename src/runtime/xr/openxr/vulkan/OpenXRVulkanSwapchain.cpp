@@ -385,7 +385,8 @@ namespace Horo::XR::OpenXRInternal {
 
     /** @copydoc OpenXRVulkanSwapchainImages::AdoptPrepared */
     Result<void> OpenXRVulkanSwapchainImages::AdoptPrepared(const NativeSwapchainRequest &request) {
-        if (!request.target.IsValid() || !IsReprojectionSwapchain(request.role) || count_ == 0 || imported_.IsValid())
+        const bool color = request.role == NativeSwapchainRole::Color && request.foveation == NativeSwapchainFoveation::None;
+        if (!request.target.IsValid() || (!color && !IsReprojectionSwapchain(request.role)) || count_ == 0 || imported_.IsValid())
             return Result<void>::Failure(MakeError(XRErrors::OperationIncompatible));
         if (auto valid = Validate(request); valid.HasError())
             return valid;

@@ -574,6 +574,46 @@ namespace {
         CHECK(fixture.xr.destroys == 1);
     }
 
+    TEST_CASE("OpenXR adopts only the exact cold stereo allocation and retains its Vulkan views",
+              "[xr][vulkan][projection-target][adoption]") {
+        XRBridgeFixture fixture{false, {&FakeCreateImageView, &FakeDestroyImageView}, NativeXR::NativeReprojectionRoute::None, true, true};
+        const auto &preflight = fixture.session.preflight;
+        const NativeXR::NativeSessionPreparation preparation{preflight, preflight.Attempt()};
+        REQUIRE(fixture.swapchain.StageColorProjection(preparation, fixture.request.texture, &XRTest::SwapchainScript::GetProc).HasValue());
+        const auto viewCount = fixture.native.resourceState.state.createViewCount;
+        CHECK(viewCount == fixture.xr.imageCount * 3);
+        CHECK(fixture.swapchain.Acquire().HasError());
+        CHECK(fixture.swapchain.AdoptColorProjection(fixture.request.target).HasError());
+        fixture.session.Activate();
+
+        auto stale = fixture.request.target;
+        ++stale.session.slot.generation;
+        CHECK(fixture.swapchain.AdoptColorProjection(stale).HasError());
+        const auto device = fixture.session.graphics.binding.device;
+        fixture.session.graphics.binding.device = NativeHandle<VkDevice>(99);
+        const auto wrongDevice = fixture.swapchain.AdoptColorProjection(fixture.request.target);
+        fixture.session.graphics.binding.device = device;
+        REQUIRE(wrongDevice.HasError());
+        CHECK(wrongDevice.ErrorValue().code.Value() == Horo::XR::XRErrors::IdentityStale.code.Value());
+        CHECK(fixture.swapchain.Phase() == NativeXR::NativeSwapchainPhase::Prepared);
+
+        REQUIRE(fixture.swapchain.AdoptColorProjection(fixture.request.target).HasValue());
+        CHECK(fixture.swapchain.AdoptColorProjection(fixture.request.target).HasError());
+        CHECK(fixture.xr.creates == 1);
+        CHECK(std::ranges::count(fixture.xr.calls, "read-images") == 1);
+        CHECK(fixture.native.resourceState.state.createViewCount == viewCount);
+        REQUIRE(fixture.swapchain.Acquire().HasValue());
+        REQUIRE(SubmissionTest::Take(fixture.swapchain.Wait(0)));
+        const auto image = SubmissionTest::Take(fixture.swapchain.Import());
+        CHECK(image.image.target == fixture.request.target);
+        CHECK(fixture.native.resourceState.state.createViewCount == viewCount);
+        REQUIRE(SubmissionTest::Take(fixture.swapchain.PollRelease()));
+        REQUIRE(SubmissionTest::Take(fixture.swapchain.Close()));
+        CHECK(fixture.xr.releases == 1);
+        CHECK(fixture.xr.destroys == 1);
+        CHECK(fixture.native.resourceState.state.destroyViewCount == viewCount);
+    }
+
     TEST_CASE("OpenXR cold stereo allocation retires partially built Vulkan views before retrying native destruction",
               "[xr][vulkan][projection-target]") {
         viewAttempts = 0;
