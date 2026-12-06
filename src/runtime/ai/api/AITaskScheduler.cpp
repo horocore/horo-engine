@@ -51,6 +51,11 @@ namespace Horo::AI {
             return reasons;
         }
 
+        /** @brief Keeps reactive work available when relevance replaces the registered polling cadence. */
+        [[nodiscard]] bool UsesReactiveSchedule(std::uint64_t interval, AiSimulationTier tier) noexcept {
+            return tier != AiSimulationTier::Suspended && (interval == 0 || tier == AiSimulationTier::EventOnly);
+        }
+
         /** @brief Remaining deterministic allowance after each admitted registration. */
         struct DeterministicAllowance final {
             std::size_t evaluations;
@@ -481,10 +486,7 @@ namespace Horo::AI {
         if (closed_)
             return;
         auto *entry = FindBoundDecision(agent, plan);
-        if (!entry || entry->blackboardWakeQueued)
-            return;
-        const auto tier = CurrentTier(*entry);
-        if (tier == AiSimulationTier::Suspended || (entry->policy.intervalTicks != 0 && tier != AiSimulationTier::EventOnly))
+        if (!entry || entry->blackboardWakeQueued || !UsesReactiveSchedule(entry->policy.intervalTicks, CurrentTier(*entry)))
             return;
         entry->blackboardWakeQueued = std::ranges::any_of(plan->Graphs(), [&](const DecisionCompiledGraph &graph) {
             return std::ranges::any_of(graph.bindings->Bindings(), [&](const DecisionPlanBlackboardBinding &binding) {
@@ -728,7 +730,7 @@ namespace Horo::AI {
 
     /** @copydoc AiTaskScheduler::AdmitReactiveWakes */
     void AiTaskScheduler::AdmitReactiveWakes(Entry &entry) noexcept {
-        if (entry.policy.intervalTicks != 0 || CurrentTier(entry) == AiSimulationTier::Suspended)
+        if (!UsesReactiveSchedule(entry.policy.intervalTicks, CurrentTier(entry)))
             return;
         const auto deadline = entry.executor->NextFixedWakeTick();
         if (deadline && *deadline <= report_.tick) {

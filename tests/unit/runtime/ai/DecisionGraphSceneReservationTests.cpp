@@ -579,6 +579,11 @@ namespace Horo::AI {
             CHECK(fixture.probe.lastResumeReason == AiTaskResumeReason::Event);
             CHECK(scheduler.EvaluateAtDecision(4).Value().evaluated == 0);
             REQUIRE(scheduler.CommitAtIntentDispatch(4).HasValue());
+            REQUIRE(fixture.probe.continuation.IsCurrent());
+            REQUIRE(fixture.probe.continuation.NotifyEvent() == AiTaskPublicationDisposition::Accepted);
+            CHECK(scheduler.EvaluateAtDecision(5).Value().evaluated == 1);
+            REQUIRE(scheduler.CommitAtIntentDispatch(5).HasValue());
+            CHECK(fixture.probe.resumes == 2);
         }
 
         TEST_CASE("Event-only cooked graphs wake for active service and timeout deadlines",
