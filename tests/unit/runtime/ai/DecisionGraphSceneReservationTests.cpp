@@ -530,8 +530,9 @@ namespace Horo::AI {
             runtime.BeginShutdown();
         }
 
-        TEST_CASE("Cooked decisions still observe subscribed writes after relevance suppresses their cadence",
+        TEST_CASE("Cooked decisions still observe subscribed writes when relevance suppresses their cadence",
                   "[unit][ai][scene][decision_reservation][simulation-tier]") {
+            const auto writeTick = GENERATE(std::uint64_t{2}, std::uint64_t{3});
             Fixture fixture;
             fixture.probe.succeedTick = 100;
             const auto watched = MakeIdentity<BlackboardKeyId>(1);
@@ -563,9 +564,10 @@ namespace Horo::AI {
             REQUIRE(scheduler.SetRelevanceAtSafePoint(agent, {.anchorDistanceMillimeters = 2500}).HasValue());
             REQUIRE(scheduler.EvaluateAtDecision(1).Value().evaluated == 1);
             REQUIRE(scheduler.CommitAtIntentDispatch(1).HasValue());
-            REQUIRE(scheduler.EvaluateAtDecision(2).Value().evaluated == 0);
-            REQUIRE(scheduler.CommitAtIntentDispatch(2).HasValue());
-            REQUIRE(scheduler.SimulationTier(agent).Value() == AiSimulationTier::EventOnly);
+            if (writeTick > 2) {
+                REQUIRE(scheduler.EvaluateAtDecision(2).Value().evaluated == 0);
+                REQUIRE(scheduler.CommitAtIntentDispatch(2).HasValue());
+            }
 
             const auto capability = runtime.CapabilityAtSafePoint();
             auto opened = capability.BeginBlackboardWrite(agent);
@@ -573,16 +575,17 @@ namespace Horo::AI {
             auto batch = std::move(opened).Value();
             REQUIRE(batch.Stage({watched, BlackboardValue{BlackboardScalarValue{false}}}).HasValue());
             REQUIRE(capability.CommitBlackboardWrite(agent, std::move(batch)).Value().changedKeyCount == 1);
-            CHECK(scheduler.EvaluateAtDecision(3).Value().evaluated == 1);
-            REQUIRE(scheduler.CommitAtIntentDispatch(3).HasValue());
+            CHECK(scheduler.EvaluateAtDecision(writeTick).Value().evaluated == 1);
+            REQUIRE(scheduler.CommitAtIntentDispatch(writeTick).HasValue());
+            REQUIRE(scheduler.SimulationTier(agent).Value() == AiSimulationTier::EventOnly);
             CHECK(fixture.probe.resumes == 1);
             CHECK(fixture.probe.lastResumeReason == AiTaskResumeReason::Event);
-            CHECK(scheduler.EvaluateAtDecision(4).Value().evaluated == 0);
-            REQUIRE(scheduler.CommitAtIntentDispatch(4).HasValue());
+            CHECK(scheduler.EvaluateAtDecision(writeTick + 1).Value().evaluated == 0);
+            REQUIRE(scheduler.CommitAtIntentDispatch(writeTick + 1).HasValue());
             REQUIRE(fixture.probe.continuation.IsCurrent());
             REQUIRE(fixture.probe.continuation.NotifyEvent() == AiTaskPublicationDisposition::Accepted);
-            CHECK(scheduler.EvaluateAtDecision(5).Value().evaluated == 1);
-            REQUIRE(scheduler.CommitAtIntentDispatch(5).HasValue());
+            CHECK(scheduler.EvaluateAtDecision(writeTick + 2).Value().evaluated == 1);
+            REQUIRE(scheduler.CommitAtIntentDispatch(writeTick + 2).HasValue());
             CHECK(fixture.probe.resumes == 2);
         }
 

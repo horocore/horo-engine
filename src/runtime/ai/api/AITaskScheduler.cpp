@@ -113,6 +113,12 @@ namespace Horo::AI {
         AiSimulationTier next{AiSimulationTier::Full};
         bool trustedWake{};
 
+        /** @brief Checks whether the same demotion has been requested for the full dwell period. */
+        [[nodiscard]] bool DemotionIsDue(const AiSimulationTier target, const std::uint64_t tick,
+                                         const std::uint64_t delay) const noexcept {
+            return demotionSince != 0 && target == demotionTarget && tick - demotionSince >= delay;
+        }
+
         /** @brief Stages a changed tier from admitted facts without invoking callbacks. */
         [[nodiscard]] bool Stage(const std::uint64_t tick, const std::uint64_t delay) noexcept {
             next = current == AiSimulationTier::Suspended && requested == current && trustedWake ? AiSimulationTier::EventOnly
@@ -126,7 +132,7 @@ namespace Horo::AI {
                 demotionSince = tick;
                 return false;
             }
-            return tick - demotionSince >= delay;
+            return DemotionIsDue(next, tick, delay);
         }
     };
 
@@ -486,7 +492,14 @@ namespace Horo::AI {
         if (closed_)
             return;
         auto *entry = FindBoundDecision(agent, plan);
-        if (!entry || entry->blackboardWakeQueued || !UsesReactiveSchedule(entry->policy.intervalTicks, CurrentTier(*entry)))
+        if (!entry || entry->blackboardWakeQueued)
+            return;
+        const auto tier = CurrentTier(*entry);
+        // A write can precede the Decision boundary that suppresses the recipient's periodic cadence.
+        const bool enteringEventOnly =
+            tier < AiSimulationTier::EventOnly && !relevance_.empty() &&
+            relevance_[static_cast<std::size_t>(entry - entries_.data())].requested == AiSimulationTier::EventOnly;
+        if (!UsesReactiveSchedule(entry->policy.intervalTicks, tier) && !enteringEventOnly)
             return;
         entry->blackboardWakeQueued = std::ranges::any_of(plan->Graphs(), [&](const DecisionCompiledGraph &graph) {
             return std::ranges::any_of(graph.bindings->Bindings(), [&](const DecisionPlanBlackboardBinding &binding) {
@@ -870,11 +883,18 @@ namespace Horo::AI {
             for (auto &entry : entries_) {
                 entry.submitted = 0;
                 entry.commands = 0;
-                if (std::exchange(entry.blackboardWakeQueued, false)) {
-                    if (!entry.pending.Any())
-                        entry.waitingSince = tick;
-                    entry.pending.blackboard = true;
+                if (!std::exchange(entry.blackboardWakeQueued, false))
+                    continue;
+                const auto tier = CurrentTier(entry);
+                if (!UsesReactiveSchedule(entry.policy.intervalTicks, tier)) {
+                    const auto &relevance = relevance_[static_cast<std::size_t>(&entry - entries_.data())];
+                    if (relevance.requested != AiSimulationTier::EventOnly ||
+                        !relevance.DemotionIsDue(AiSimulationTier::EventOnly, tick, settings_.simulationProfile->demotionDelayTicks))
+                        continue;
                 }
+                if (!entry.pending.Any())
+                    entry.waitingSince = tick;
+                entry.pending.blackboard = true;
             }
         }
         inPhase_ = true;
