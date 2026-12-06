@@ -1,8 +1,21 @@
+/** @copydoc IVulkanEditorGraphicsPort::QueryGraphicsDevice */
+Result<Detail::VulkanGraphicsDevice> QueryGraphicsDevice() const override {
+    using Outcome = Result<Detail::VulkanGraphicsDevice>;
+    if (editorOwner_ != std::this_thread::get_id())
+        return Outcome::Failure(MakeError(VulkanBackendErrors::WrongThread));
+    if (!device_ || resourceCapabilities_.deviceIncarnation == 0)
+        return Outcome::Failure(MakeError(VulkanBackendErrors::NotInitialized));
+    return Outcome::Success({instance_, editorPhysical_, device_, graphicsQueue_, editorGraphicsFamily_,
+                             resourceCapabilities_.deviceIncarnation,
+                             {enabledGraphics_.api, enabledGraphics_.instanceExtensions, enabledGraphics_.deviceExtensions}});
+}
+
 /** @copydoc IVulkanEditorGraphicsPort::QueryDevice */
 Result<Detail::VulkanEditorDevice> QueryDevice() const override {
-    if (editorOwner_ != std::this_thread::get_id())
-        return Result<Detail::VulkanEditorDevice>::Failure(MakeError(VulkanBackendErrors::WrongThread));
-    if (!presentation_ || !device_)
+    const auto graphics = QueryGraphicsDevice();
+    if (graphics.HasError())
+        return Result<Detail::VulkanEditorDevice>::Failure(graphics.ErrorValue());
+    if (!presentation_)
         return Result<Detail::VulkanEditorDevice>::Failure(MakeError(VulkanBackendErrors::NotInitialized));
     const auto format = presentation_->OutputFormat();
     if (format.HasError())
@@ -18,7 +31,7 @@ Result<Detail::VulkanEditorDevice> QueryDevice() const override {
          dispatch_.getInstanceProcAddr,
          dispatch_.getDeviceProcAddr,
          editorGraphicsIdentity_,
-         {enabledGraphics_.api, enabledGraphics_.instanceExtensions, enabledGraphics_.deviceExtensions}});
+         graphics.Value().enabled});
 }
 
 /** @copydoc IVulkanEditorGraphicsPort::FrameSlot */

@@ -66,6 +66,17 @@ namespace Horo::Render::Detail {
         std::span<const std::string> deviceExtensions;
     };
 
+    /** @brief Exact renderer-owned Vulkan graphics device and queue, independent of window presentation. */
+    struct VulkanGraphicsDevice final {
+        VkInstance instance{};
+        VkPhysicalDevice physical{};
+        VkDevice device{};
+        VkQueue graphicsQueue{};
+        std::uint32_t graphicsFamily{};
+        std::uint64_t incarnation{}; /**< Canonical renderer generation, including when a native handle value is reused. */
+        VulkanEnabledGraphicsFacts enabled;
+    };
+
     /** @brief Borrowed same-instance/device facts, queried only after explicit surface realization. */
     struct VulkanEditorDevice {
         VkInstance instance{};
@@ -85,6 +96,11 @@ namespace Horo::Render::Detail {
     class IVulkanEditorGraphicsPort {
     public:
         virtual ~IVulkanEditorGraphicsPort() = default;
+        /** @brief Borrows the current initialized graphics owner without realizing a window.
+         * @return Exact device, queue and enabled requirements or a typed initialization/owner-lane failure.
+         * @pre Owner lane. The native handles and enabled extension spans are borrowed until device retirement.
+         */
+        [[nodiscard]] virtual Result<VulkanGraphicsDevice> QueryGraphicsDevice() const = 0;
         [[nodiscard]] virtual Result<VulkanEditorDevice> QueryDevice() const = 0;
         /** @brief Borrows exact frontend-owned sample children during load-time descriptor preparation. */
         [[nodiscard]] virtual Result<VulkanGuiSampleBinding> BorrowSample(const GuiSampledResourceInstance &sample) const = 0;

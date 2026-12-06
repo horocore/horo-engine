@@ -4,6 +4,7 @@
  */
 #include "../renderer/VulkanShaderDispatchFixture.h"
 #include "VulkanExternalGraphBackendTestSupport.h"
+#include "support/OpenXRApplicationNativeScriptTestSupport.h"
 #include "support/OpenXRApplicationNativeTestSupport.h"
 #include "support/ShaderReflectionCookTestSupport.h"
 
@@ -44,14 +45,21 @@ namespace Horo::Tests::OpenXRApplication {
 
         explicit GraphGraphicsPort(Render::VulkanGraphTest::NativeGraphFixture &native) : native_(native) {}
 
+        Result<RenderNative::VulkanGraphicsDevice> QueryGraphicsDevice() const override {
+            auto device = PreparedGraphicsPort::QueryGraphicsDevice();
+            if (device.HasValue()) {
+                device.Value().device = OpenXR::NativeHandle<VkDevice>(1);
+                device.Value().graphicsQueue = native_.commandState.queues[0].native;
+                device.Value().graphicsFamily = native_.commandState.queues[0].family;
+            }
+            return device;
+        }
+
         Result<RenderNative::VulkanEditorDevice> QueryDevice() const override {
             auto device = PreparedGraphicsPort::QueryDevice();
             if (device.HasError())
                 return device;
             auto value = std::move(device).Value();
-            value.device = OpenXR::NativeHandle<VkDevice>(1);
-            value.graphicsQueue = native_.commandState.queues[0].native;
-            value.graphicsFamily = native_.commandState.queues[0].family;
             value.deviceResolver = &Render::VulkanGraphTest::GraphResolver;
             value.graphicsIdentity = native_.commandState.queues[0].identity;
             return Result<RenderNative::VulkanEditorDevice>::Success(std::move(value));
