@@ -618,6 +618,16 @@ namespace Horo::XR::OpenXRInternal {
             [[nodiscard]] Result<void> CloseSpaces(const TrackingContext &context);
             /** @brief Destroys pose actions after all their spaces; preserves failed native handles. */
             [[nodiscard]] Result<void> ClosePoseActions(const TrackingContext &context);
+            /** @brief Preserves the exact native tracking query error and phase. */
+            [[nodiscard]] static Error PoseFailure(const char *phase, XrResult result);
+            /** @brief Decodes the independently valid components of an already checked native location. */
+            [[nodiscard]] static XRPoseComponents Components(const XrSpaceLocation &location, const XrSpaceVelocity &velocity);
+            /** @brief Checks the location ABI, exact output chain and independent validity bits. */
+            [[nodiscard]] static Result<void> ValidateLocation(const XrSpaceLocation &location, const void *chain);
+            /** @brief Checks the location and an explicitly requested velocity output chain. */
+            [[nodiscard]] static Result<void> ValidateLocation(const XrSpaceLocation &location, const XrSpaceVelocity &velocity);
+            /** @brief Clears retired pose state while preserving cross-session space and gaze revision counters. */
+            void ResetRetiredState() noexcept;
             /** @brief Validates and normalizes one official locate result without inventing unavailable components. */
             [[nodiscard]] Result<XRPoseDescriptor> Locate(const TrackingContext &context, XrSpace source, const XRCoordinateSpace &identity,
                                                           const LocationTarget &target, const XRTimeEvidence &time) const;

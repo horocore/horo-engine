@@ -15,6 +15,19 @@ namespace Horo::XR::OpenXRInternal {
             return MakeError(descriptor, std::format("OpenXR {} failed; native result={}", phase, static_cast<std::int32_t>(result)));
         }
 
+        /** @brief Retires a creation prefix in reverse order, keeping the failed and earlier handles available for retry. */
+        template <typename Records, typename Destroy>
+        Result<void> RetireNativeHandles(Records &records, const Destroy destroy, const char *phase) {
+            for (auto record = records.rbegin(); record != records.rend(); ++record) {
+                if (record->native == XR_NULL_HANDLE)
+                    continue;
+                if (const auto result = destroy(record->native); XR_FAILED(result))
+                    return Result<void>::Failure(NativeFailure(phase, result));
+                record->native = XR_NULL_HANDLE;
+            }
+            return Result<void>::Success();
+        }
+
         /** @brief Resolves only official instance-scoped functions before acquiring any action handle. */
         template <typename GetProc, typename Function>
         Result<void> Load(GetProc getProc, XrInstance instance, const char *name, Function &function) {
@@ -537,22 +550,10 @@ namespace Horo::XR::OpenXRInternal {
             return retired;
         if (auto retired = tracking_.ClosePoseActions(TrackingContext{*this}); retired.HasError())
             return retired;
-        for (auto action = actions_.rbegin(); action != actions_.rend(); ++action) {
-            if (action->native == XR_NULL_HANDLE)
-                continue;
-            const auto result = dispatch_.destroyAction(action->native);
-            if (XR_FAILED(result))
-                return Result<void>::Failure(NativeFailure("destroy action", result));
-            action->native = XR_NULL_HANDLE;
-        }
-        for (auto set = sets_.rbegin(); set != sets_.rend(); ++set) {
-            if (set->native == XR_NULL_HANDLE)
-                continue;
-            const auto result = dispatch_.destroySet(set->native);
-            if (XR_FAILED(result))
-                return Result<void>::Failure(NativeFailure("destroy action set", result));
-            set->native = XR_NULL_HANDLE;
-        }
+        if (auto retired = RetireNativeHandles(actions_, dispatch_.destroyAction, "destroy action"); retired.HasError())
+            return retired;
+        if (auto retired = RetireNativeHandles(sets_, dispatch_.destroySet, "destroy action set"); retired.HasError())
+            return retired;
         actions_.clear();
         sets_.clear();
         profiles_.clear();
@@ -565,12 +566,7 @@ namespace Horo::XR::OpenXRInternal {
         syncSequence_ = 0;
         sampledSequence_ = 0;
         preparation_.reset();
-        tracking_.actions.clear();
-        tracking_.request.reset();
-        tracking_.sampledSequence = 0;
-        tracking_.gazeSequence = 0;
-        tracking_.gazeLastSample = {};
-        tracking_.gazeLastLoss = {};
+        tracking_.ResetRetiredState();
         return Result<void>::Success();
     }
 }  // namespace Horo::XR::OpenXRInternal

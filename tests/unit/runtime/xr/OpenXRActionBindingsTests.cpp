@@ -153,9 +153,18 @@ namespace {
     TEST_CASE("OpenXR failed action retirement closes admission and retains handles for explicit retry", "[xr][openxr][actions]") {
         ActionFixture fixture;
         REQUIRE(fixture.Create().HasValue());
-        fixture.session.script.fail = "destroy-action";
-        REQUIRE(fixture.owner.Close().HasError());
-        REQUIRE(fixture.script.liveActions == 1);
+        SECTION("An action failure retains the action and its parent") {
+            fixture.session.script.fail = "destroy-action";
+            REQUIRE(fixture.owner.Close().HasError());
+            REQUIRE(fixture.script.liveActions == 1);
+            REQUIRE(fixture.script.liveSets == 1);
+        }
+        SECTION("A set failure does not resurrect its already retired action") {
+            fixture.session.script.fail = "destroy-set";
+            REQUIRE(fixture.owner.Close().HasError());
+            REQUIRE(fixture.script.liveActions == 0);
+            REQUIRE(fixture.script.liveSets == 1);
+        }
         REQUIRE(fixture.owner.Sync(fixture.session.Request().candidate).HasError());
         fixture.session.script.fail = {};
         REQUIRE(fixture.owner.Close().HasValue());
