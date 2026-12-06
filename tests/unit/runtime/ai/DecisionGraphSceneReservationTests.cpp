@@ -530,6 +530,57 @@ namespace Horo::AI {
             runtime.BeginShutdown();
         }
 
+        TEST_CASE("Cooked decisions still observe subscribed writes after relevance suppresses their cadence",
+                  "[unit][ai][scene][decision_reservation][simulation-tier]") {
+            Fixture fixture;
+            fixture.probe.succeedTick = 100;
+            const auto watched = MakeIdentity<BlackboardKeyId>(1);
+            auto node = TreeNode(2, DecisionControlKind::Task);
+            node.requirements = {{.key = watched, .kind = BlackboardValueKind::Boolean, .source = Location()}};
+            auto source = Tree(11, {TreeNode(1, DecisionControlKind::Root), node}, {Edge(1, 1, 2)});
+            source.executionTask = MakeIdentity<TaskId>(9000);
+            const auto plan = fixture.Compile(std::span{&source, 1}, 11);
+            auto scene = SceneFixture(fixture, *plan);
+            scene.descriptor.cookedPlan = plan;
+            JobSystem jobs{{.workerCount = 1, .maxQueuedJobs = 4}};
+            auto runtime = std::move(AiSceneRuntime::Create()).Value();
+            auto publication = TestSupport::Publish(runtime, scene);
+            const auto agent = runtime.Snapshot().Value().Agents().front().handle;
+            const AiDecisionSimulationProfile relevance{.fullDistanceMillimeters = 1000,
+                                                        .reducedDistanceMillimeters = 2000,
+                                                        .suspensionDistanceMillimeters = 3000,
+                                                        .reducedIntervalTicks = 8,
+                                                        .demotionDelayTicks = 1};
+            REQUIRE(runtime
+                        .ActivateCookedDecisionsAtSafePoint(
+                            {.jobs = jobs,
+                             .scheduler = {.mode = AiSchedulingMode::BestEffort, .simulationProfile = relevance},
+                             .agent = {.intervalTicks = 4},
+                             .intents = std::make_shared<CommitProbe>(),
+                             .timing = AiCookedDecisionTiming::BestEffortExternalFeedback})
+                        .HasValue());
+            auto &scheduler = *runtime.TaskSchedulerAtSafePoint().Value();
+            REQUIRE(scheduler.SetRelevanceAtSafePoint(agent, {.anchorDistanceMillimeters = 2500}).HasValue());
+            REQUIRE(scheduler.EvaluateAtDecision(1).Value().evaluated == 1);
+            REQUIRE(scheduler.CommitAtIntentDispatch(1).HasValue());
+            REQUIRE(scheduler.EvaluateAtDecision(2).Value().evaluated == 0);
+            REQUIRE(scheduler.CommitAtIntentDispatch(2).HasValue());
+            REQUIRE(scheduler.SimulationTier(agent).Value() == AiSimulationTier::EventOnly);
+
+            const auto capability = runtime.CapabilityAtSafePoint();
+            auto opened = capability.BeginBlackboardWrite(agent);
+            REQUIRE(opened.HasValue());
+            auto batch = std::move(opened).Value();
+            REQUIRE(batch.Stage({watched, BlackboardValue{BlackboardScalarValue{false}}}).HasValue());
+            REQUIRE(capability.CommitBlackboardWrite(agent, std::move(batch)).Value().changedKeyCount == 1);
+            CHECK(scheduler.EvaluateAtDecision(3).Value().evaluated == 1);
+            REQUIRE(scheduler.CommitAtIntentDispatch(3).HasValue());
+            CHECK(fixture.probe.resumes == 1);
+            CHECK(fixture.probe.lastResumeReason == AiTaskResumeReason::Event);
+            CHECK(scheduler.EvaluateAtDecision(4).Value().evaluated == 0);
+            REQUIRE(scheduler.CommitAtIntentDispatch(4).HasValue());
+        }
+
         TEST_CASE("Event-only cooked graphs wake for active service and timeout deadlines",
                   "[unit][ai][scene][decision_reservation][scheduler]") {
             Fixture fixture;

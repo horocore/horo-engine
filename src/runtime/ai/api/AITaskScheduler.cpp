@@ -481,7 +481,10 @@ namespace Horo::AI {
         if (closed_)
             return;
         auto *entry = FindBoundDecision(agent, plan);
-        if (!entry || entry->policy.intervalTicks != 0 || CurrentTier(*entry) == AiSimulationTier::Suspended || entry->blackboardWakeQueued)
+        if (!entry || entry->blackboardWakeQueued)
+            return;
+        const auto tier = CurrentTier(*entry);
+        if (tier == AiSimulationTier::Suspended || (entry->policy.intervalTicks != 0 && tier != AiSimulationTier::EventOnly))
             return;
         entry->blackboardWakeQueued = std::ranges::any_of(plan->Graphs(), [&](const DecisionCompiledGraph &graph) {
             return std::ranges::any_of(graph.bindings->Bindings(), [&](const DecisionPlanBlackboardBinding &binding) {
