@@ -222,6 +222,7 @@
     "workspace.local_agent.xr_play_pointing_cancel": {"text": "İşaretleme incelemesini kapat"},
     "workspace.local_agent.xr_play_pointing_waiting": {"text": "Sahneyi işaret et ve kumandadaki seçim düğmesine bas."},
     "workspace.local_agent.xr_play_pointing_empty": {"text": "İşaretleme ışını sahnede tanımlı hiçbir mesh’e vurmadı."},
+    "workspace.local_agent.xr_play_pointing_clarify": {"text": "İşaretleme ışını çok fazla nesneye isabet etti. Farklı bir açıdan işaret ederek yeniden incele."},
     "workspace.local_agent.xr_play_pointing_unavailable": {"text": "İşaretleme sonucu alınamadı veya artık güncel değil."},
     "workspace.local_agent.xr_edit_plan_offer": {"text": "XR Düzenleme planı isteğini incele"},
     "workspace.local_agent.xr_edit_plan_session_required": {"text": "XR Düzenleme planı hazırlamak için MCP Komutları panelinde Sahne önerilerini etkinleştir."},

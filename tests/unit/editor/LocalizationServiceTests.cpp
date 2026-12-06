@@ -310,6 +310,7 @@ namespace {
             "workspace.local_agent.xr_edit_plan_unavailable",
         };
         RequireCatalogKeys(service, keys);
+        RequireCatalogKeys(service, std::array{"workspace.local_agent.xr_play_pointing_clarify"});
     }
 
     /** @brief Requires the localized controls and close decisions belonging to persistent document tabs. */

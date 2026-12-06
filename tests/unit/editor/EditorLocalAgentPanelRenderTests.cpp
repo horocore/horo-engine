@@ -620,6 +620,7 @@ namespace {
         using Pointing = EditorLocalAgentXrPointingPort;
         bool available{};
         bool sourceCurrent{true};
+        bool reviewCurrent{true};
         std::size_t starts{}, reviews{}, cancellations{};
         Pointing::Capture capture;
         const Pointing pointing{
@@ -659,7 +660,16 @@ namespace {
                 review.count = 2;
                 return std::optional{review};
             };
-            context.agentSceneReferencesCurrent = [](const auto &) { return true; };
+            context.agentSceneReferencesCurrent = [&](const AgentSceneReferenceReview &review) {
+                if (review.count == 0) {
+                    CHECK(review.documentEpoch == 5);
+                    CHECK(review.documentRevision == 9);
+                    CHECK(review.worldGeneration == 12);
+                    CHECK(review.structuralRevision == 7);
+                    CHECK(review.lifetime == selectionLifetime.Token());
+                }
+                return reviewCurrent;
+            };
         }, {}, {.policy = EditorModelProviderPolicy::LocalOnly}, true, pointing};
 
         constexpr std::string_view button = "Inspect XR pointing";
@@ -672,8 +682,34 @@ namespace {
         CHECK(starts == 1);
         CHECK(reviews == 0);
 
-        capture.evidence =
-            EditorLocalAgentXrPointingEvidence{.worldGeneration = 12, .structuralRevision = 7, .objects = {42, 91}, .count = 2};
+        SECTION("a crowded ray asks for a new target without reviewing a partial result") {
+            capture = EditorLocalAgentXrPointingEvidence{.worldGeneration = 12, .structuralRevision = 7};
+            constexpr auto limit = AgentSceneSelectionSnapshot::MaximumObjects;
+            for (std::uint64_t object = 1; object <= limit; ++object)
+                REQUIRE(Pointing::AppendCandidate(capture, object));
+            CHECK(Pointing::AppendCandidate(capture, 1));
+            CHECK(std::get<EditorLocalAgentXrPointingEvidence>(capture).count == limit);
+            CHECK_FALSE(Pointing::AppendCandidate(capture, limit + 1));
+            REQUIRE(std::holds_alternative<Pointing::RequiresNarrowerTarget>(capture));
+            const auto ambiguous = fixture.DrawnText(330);
+            CHECK(ambiguous.find("The pointing ray hit too many objects.") != std::string::npos);
+            CHECK(ambiguous.find("Available #") == std::string::npos);
+            CHECK(ambiguous.find("press the controller's select control") == std::string::npos);
+            CHECK(reviews == 0);
+            SECTION("XR source retirement withdraws the clarification") {
+                sourceCurrent = false;
+            }
+            SECTION("new topology withdraws the clarification") {
+                reviewCurrent = false;
+            }
+            const auto expired = fixture.DrawnText(330);
+            CHECK(expired.find("The pointing ray hit too many objects.") == std::string::npos);
+            CHECK(expired.find("is unavailable or no longer current.") != std::string::npos);
+            CHECK(reviews == 0);
+            return;
+        }
+
+        capture = EditorLocalAgentXrPointingEvidence{.worldGeneration = 12, .structuralRevision = 7, .objects = {42, 91}, .count = 2};
         const auto reviewed = fixture.DrawnText();
         CHECK(reviewed.find("Available #42") != std::string::npos);
         CHECK(reviewed.find("Locked #91") != std::string::npos);

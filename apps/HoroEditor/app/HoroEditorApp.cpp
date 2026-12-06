@@ -2131,7 +2131,7 @@ namespace Horo::Editor {
                     Reset();
                     return;
                 }
-                if (capture_->preview.evidence)
+                if (!std::holds_alternative<std::monostate>(capture_->preview))
                     return;
                 using enum ImmersivePointingPressEdge::Outcome;
                 const auto edge = press_.Observe(capture_->id, frame->sample.selectDown, route);
@@ -2190,19 +2190,19 @@ namespace Horo::Editor {
 
             /** @brief Copies only complete authored identities from the exact pressed native sample. */
             void ResolveScenePress(const Frame &frame) {
-                EditorLocalAgentXrPointingEvidence evidence{.worldGeneration = frame.source.scene.value};
-                std::array<EditorXrGeometryHit, AgentSceneSelectionSnapshot::MaximumObjects> hits;
+                std::array<EditorXrGeometryHit, PreparedEditorXrGeometry::MaximumInstances> hits;
                 const auto query = xr_.QueryPlayPointing(frame, hits);
                 if (query.HasError() || query.Value().count > hits.size()) {
                     Reset();
                     return;
                 }
-                evidence.structuralRevision = query.Value().structuralRevision;
-                evidence.mounted = query.Value().mounted;
-                evidence.count = query.Value().count;
-                for (std::size_t index = 0; index < evidence.count; ++index)
-                    evidence.objects[index] = hits[index].object.value;
-                capture_->preview.evidence = evidence;
+                Port::Capture review{EditorLocalAgentXrPointingEvidence{.worldGeneration = frame.source.scene.value,
+                                                                        .structuralRevision = query.Value().structuralRevision,
+                                                                        .mounted = query.Value().mounted}};
+                for (const auto &hit : std::span{hits}.first(query.Value().count))
+                    if (!Port::AppendCandidate(review, hit.object.value))
+                        break;
+                capture_->preview = std::move(review);
             }
 
             const Application::Internal::OpenXRPlayHost &xr_;

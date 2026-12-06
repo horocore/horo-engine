@@ -969,6 +969,20 @@ namespace Horo::Editor {
                     pointingReview_ = std::move(result);
             }
 
+            /** @brief Revalidates a clarification against the same workspace facts as a candidate review. */
+            bool PointingClarificationCurrent(const std::uint64_t capture,
+                                              const EditorLocalAgentXrPointingPort::RequiresNarrowerTarget &target) {
+                const auto &selection = *pointingSelection_;
+                const AgentSceneReferenceReview receipt{.documentRevision = selection.documentRevision,
+                                                        .mounted = target.mounted,
+                                                        .documentEpoch = selection.documentEpoch,
+                                                        .worldGeneration = target.worldGeneration,
+                                                        .structuralRevision = target.structuralRevision,
+                                                        .selectionRevision = selection.selectionRevision,
+                                                        .lifetime = selection.lifetime};
+                return agentSceneReferencesCurrent_(receipt) && pointingCapture_ == capture;
+            }
+
             /** @brief Presents bounded pointing diagnostics independently of speech or model availability. */
             void DrawPlayPointingReview(const EditorGuiContext &context) {
                 if (!pointing_.available || !pointing_.start || !pointing_.read || !pointing_.cancel || !captureSceneSelection_ ||
@@ -990,16 +1004,22 @@ namespace Horo::Editor {
                 const auto width = ImGui::GetContentRegionAvail().x;
                 const auto &fonts = context.theme.fonts;
                 if (sample) {
-                    if (!sample->evidence) {
+                    if (const auto *target = std::get_if<EditorLocalAgentXrPointingPort::RequiresNarrowerTarget>(&*sample)) {
+                        if (PointingClarificationCurrent(*capture, *target)) {
+                            Ui::WrappedText(width, LocalizedText(locale, "xr_play_pointing_clarify"), Theme::Text(), fonts);
+                            return;
+                        }
+                    } else if (const auto *evidence = std::get_if<EditorLocalAgentXrPointingEvidence>(&*sample)) {
+                        if (!pointingReviewRead_)
+                            PreparePointingReview(*capture, *evidence);
+                        const auto review = pointingReview_;
+                        if (review && review->count <= review->candidates.size() && agentSceneReferencesCurrent_(*review) &&
+                            pointingCapture_ == capture) {
+                            DrawReferenceCandidates(context, *review, "xr_play_pointing_empty");
+                            return;
+                        }
+                    } else {
                         Ui::WrappedText(width, LocalizedText(locale, "xr_play_pointing_waiting"), Theme::Text(), fonts);
-                        return;
-                    }
-                    if (!pointingReviewRead_)
-                        PreparePointingReview(*capture, *sample->evidence);
-                    const auto review = pointingReview_;
-                    if (review && review->count <= review->candidates.size() && agentSceneReferencesCurrent_(*review) &&
-                        pointingCapture_ == capture) {
-                        DrawReferenceCandidates(context, *review, "xr_play_pointing_empty");
                         return;
                     }
                 }
@@ -3194,6 +3214,22 @@ namespace Horo::Editor {
             PatchWorker patchCheckpoint_; /**< Joins before panel teardown while the host's file service is alive. */
         };
     }  // namespace
+
+    /** @copydoc EditorLocalAgentXrPointingPort::AppendCandidate */
+    bool EditorLocalAgentXrPointingPort::AppendCandidate(Capture &capture, const std::uint64_t object) noexcept {
+        auto *evidence = std::get_if<EditorLocalAgentXrPointingEvidence>(&capture);
+        if (!evidence || evidence->count > evidence->objects.size())
+            return false;
+        const auto candidates = std::span{evidence->objects}.first(evidence->count);
+        if (std::ranges::find(candidates, object) != candidates.end())
+            return true;
+        if (evidence->count == evidence->objects.size()) {
+            capture = RequiresNarrowerTarget{evidence->worldGeneration, evidence->structuralRevision, evidence->mounted};
+            return false;
+        }
+        evidence->objects[evidence->count++] = object;
+        return true;
+    }
 
     /** @copydoc EditorLocalAgentPanelHost::RegisterWith */
     void EditorLocalAgentPanelHost::RegisterWith(WorkspacePanelRegistry &registry) const {

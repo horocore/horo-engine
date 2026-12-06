@@ -565,6 +565,8 @@ valid local transcript can continue without those references.
 In XR Play, the Agent panel can also arm a local pointing review without a
 microphone or model request. The next fresh controller Select press routed to
 the Scene supplies a bounded set of authored identities for workspace review.
+If the complete hit query exceeds the review's distinct object budget, the
+panel asks the user to aim again and publishes no candidate subset.
 The panel withdraws results when the XR source or workspace evidence retires.
 
 ## Numeric-First Agent Perception

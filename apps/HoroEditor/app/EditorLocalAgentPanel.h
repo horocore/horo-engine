@@ -7,6 +7,7 @@
 
 #include <functional>
 #include <memory>
+#include <variant>
 
 namespace Horo {
     class JobSystem;
@@ -62,10 +63,22 @@ namespace Horo::Editor {
 
     /** @brief Owner-lane access to a complete pointing query and its revocable source generation. */
     struct EditorLocalAgentXrPointingPort final {
-        /** @brief A current capture is waiting for its first Scene press or has bounded evidence. */
-        struct Capture final {
-            std::optional<EditorLocalAgentXrPointingEvidence> evidence;
+        /** @brief The complete query has more distinct candidates than the review can show. */
+        struct RequiresNarrowerTarget final {
+            std::uint64_t worldGeneration;
+            std::uint64_t structuralRevision;
+            bool mounted;
         };
+
+        /** @brief Waiting for the first Scene press, complete evidence, or explicit clarification. */
+        using Capture = std::variant<std::monostate, EditorLocalAgentXrPointingEvidence, RequiresNarrowerTarget>;
+
+        /** @brief Accumulates distinct hit identities and atomically withdraws the list on overflow.
+         * @param capture Owner-local result being assembled from one complete hit query.
+         * @param object Authored object identified by the query.
+         * @return True while the full candidate set can still be presented.
+         */
+        [[nodiscard]] static bool AppendCandidate(Capture &capture, std::uint64_t object) noexcept;
 
         std::function<bool()> available;
         std::function<std::optional<std::uint64_t>(CancellationToken)> start;

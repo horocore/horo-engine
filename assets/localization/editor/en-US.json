@@ -223,6 +223,7 @@
     "workspace.local_agent.xr_play_pointing_cancel": {"text": "Dismiss pointing review"},
     "workspace.local_agent.xr_play_pointing_waiting": {"text": "Point at the scene and press the controller's select control."},
     "workspace.local_agent.xr_play_pointing_empty": {"text": "The pointing ray hit no authored meshes."},
+    "workspace.local_agent.xr_play_pointing_clarify": {"text": "The pointing ray hit too many objects. Aim from a different angle and inspect again."},
     "workspace.local_agent.xr_play_pointing_unavailable": {"text": "The pointing result is unavailable or no longer current."},
     "workspace.local_agent.xr_edit_plan_offer": {"text": "Review XR Edit plan request"},
     "workspace.local_agent.xr_edit_plan_session_required": {"text": "Enable Scene proposals in the MCP Commands panel to prepare an XR Edit plan."},
