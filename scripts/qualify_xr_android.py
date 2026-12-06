@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import hashlib
 import os
 from pathlib import Path
 import stat
-from typing import BinaryIO
+from typing import BinaryIO, Iterator
 import zipfile
 import zlib
 
@@ -30,6 +31,9 @@ ANDROID_PREFLIGHT_FIELDS = {"receiptSha256", "apkSha256", "deviceBuildSha256", "
 HOST_CHECKS = {"lifecyclePresentation", "inputPermissionStorage", "pressureRecovery", "deploymentInterruption"}
 HOST_DEPLOYMENT_PROFILE = "qualification-vulkan-development"
 HOST_TRANSITION_CATEGORIES = set(PLATFORM_STATE_LINES) | {"lifecycle"}
+QUALIFICATION_ANDROID_APPLICATION = "org.horocore.packagequalification"
+QUALIFICATION_ANDROID_LIBRARY = "horo-package-qualification"
+QUALIFICATION_PRODUCT_ERROR = "Android qualification artifacts cannot identify the qualified product"
 
 
 def check_android_host_qualification(data: bytes, digest: str, record: dict) -> dict:
@@ -408,29 +412,86 @@ def check_android_apk_members(apk: BinaryIO, profile: dict, artifact: dict, abi:
         raise ValueError("Android diagnostic APK members could not be read") from None
 
 
-def apk_stamp(info: os.stat_result) -> tuple[int, int, int, int]:
+def apk_stamp(info: os.stat_result, description: str = "Android diagnostic APK") -> tuple[int, int, int, int]:
     require(stat.S_ISREG(info.st_mode) and not getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT,
-            "Android diagnostic APK is not a regular file")
+            f"{description} is not a regular file")
     return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
 
 
-def check_android_apk(path: Path, profile: dict, artifact: dict, abi: str) -> None:
-    """Verify the whole APK and its selected images through the same opened file."""
-    stamp = apk_stamp(path.lstat())
-    require(0 < stamp[2] <= MAX_ARTIFACT_BYTES, "Android diagnostic APK exceeds the size limit or is empty")
+@contextmanager
+def verified_android_artifact(path: Path, expected_digest: str, description: str, mismatch: str) -> Iterator[BinaryIO]:
+    """Hash and inspect the same opened, bounded artifact with stable file identity."""
+    stamp = apk_stamp(path.lstat(), description)
+    require(0 < stamp[2] <= MAX_ARTIFACT_BYTES, f"{description} exceeds the size limit or is empty")
     with path.open("rb") as source:
-        require(apk_stamp(os.fstat(source.fileno())) == stamp, "Android diagnostic APK changed before verification")
+        require(apk_stamp(os.fstat(source.fileno()), description) == stamp, f"{description} changed before verification")
         digest = hashlib.sha256()
         remaining = stamp[2]
         while remaining and (chunk := source.read(min(remaining, 1024 * 1024))):
             digest.update(chunk)
             remaining -= len(chunk)
-        require(not remaining and not source.read(1), "Android diagnostic APK changed during verification")
-        require(digest.hexdigest() == artifact["apkSha256"], "Android diagnostic APK does not match the approved digest")
+        require(not remaining and not source.read(1), f"{description} changed during verification")
+        require(digest.hexdigest() == expected_digest, mismatch)
         source.seek(0)
+        yield source
+        require(apk_stamp(os.fstat(source.fileno()), description) == stamp and apk_stamp(path.lstat(), description) == stamp,
+                f"{description} changed during verification")
+
+
+def check_android_apk(path: Path, profile: dict, artifact: dict, abi: str) -> None:
+    """Verify the whole APK and its selected images through the same opened file."""
+    with verified_android_artifact(path, artifact["apkSha256"], "Android diagnostic APK",
+                                   "Android diagnostic APK does not match the approved digest") as source:
         check_android_apk_members(source, profile, artifact, abi)
-        require(apk_stamp(os.fstat(source.fileno())) == stamp and apk_stamp(path.lstat()) == stamp,
-                "Android diagnostic APK changed during verification")
+
+
+def is_qualification_application(value: object) -> bool:
+    return isinstance(value, str) and (value == QUALIFICATION_ANDROID_APPLICATION
+                                       or value.startswith(QUALIFICATION_ANDROID_APPLICATION + "."))
+
+
+def qualification_product_record(data: bytes, *, embedded: bool = False) -> bool:
+    """Recognize the qualification assembler's provenance and deployment records."""
+    try:
+        record = decode_record(data)
+    except (ValueError, RecursionError):
+        require(not embedded, "Invalid Android package provenance")
+        return False
+    if not isinstance(record, dict):
+        return False
+    profile, deployment = record.get("profile"), record.get("artifact")
+    return ((isinstance(profile, dict) and (is_qualification_application(profile.get("applicationId"))
+                                           or profile.get("nativeLibrary") == QUALIFICATION_ANDROID_LIBRARY))
+            or (isinstance(deployment, dict) and is_qualification_application(deployment.get("applicationId"))))
+
+
+def check_android_product_archive(source: BinaryIO) -> None:
+    """Reject the reserved qualification host and its bounded embedded provenance."""
+    try:
+        with zipfile.ZipFile(source) as archive:
+            for entry in archive.infolist():
+                name = entry.filename
+                require(not (name.startswith("lib/") and name.count("/") == 2
+                             and name.endswith(f"/lib{QUALIFICATION_ANDROID_LIBRARY}.so")), QUALIFICATION_PRODUCT_ERROR)
+            if PROVENANCE_ASSET in archive.namelist():
+                archive_limits(archive)
+                with archive.open(PROVENANCE_ASSET) as member:
+                    data = member.read(MAX_RECORD_BYTES + 1)
+                require(not qualification_product_record(data, embedded=True), QUALIFICATION_PRODUCT_ERROR)
+    except (EOFError, KeyError, RuntimeError, zipfile.BadZipFile, zlib.error):
+        raise ValueError("Android product archive could not be read") from None
+
+
+def check_android_product_artifact(path: Path, digest: str) -> None:
+    """Verify product bytes and keep self-identifying diagnostics in their setup role."""
+    with verified_android_artifact(path, digest, "Android product artifact", f"Artifact content does not match {digest}") as source:
+        if zipfile.is_zipfile(source):
+            check_android_product_archive(source)
+            return
+        source.seek(0)
+        record = source.read(MAX_RECORD_BYTES + 1)
+        if record.lstrip().startswith(b"{"):
+            require(not qualification_product_record(record), QUALIFICATION_PRODUCT_ERROR)
 
 
 def check_android_preflight(data: bytes, expected: dict, revision: str, runtime_version: str,

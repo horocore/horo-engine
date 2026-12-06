@@ -162,7 +162,10 @@ the entire matrix, including planning rows, before validating any observation.
 A build, package receipt or diagnostic artifact from another tuple cannot fill
 a physical check.
 An Android diagnostic APK or preflight receipt also cannot identify the product
-build or package receipt of any claimed tuple in the matrix.
+build or package receipt of any claimed tuple in the matrix. For standalone
+Android, the release checker also rejects the qualification host library and
+qualification package or deployment provenance in either product artifact,
+even when the optional Android preflight is absent.
 A Desktop preflight receipt likewise cannot identify a build or a standalone
 package. A PCVR row may use its own verified Desktop preflight as its package
 receipt when the two roles share the same file.

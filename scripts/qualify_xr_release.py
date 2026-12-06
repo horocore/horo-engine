@@ -9,7 +9,7 @@ from typing import NamedTuple
 
 from qualify_xr_android import (
     DEPLOY_REPORT_BYTES, check_android_host_deployment, check_android_host_qualification, check_android_preflight_file,
-    validate_android_preflight,
+    check_android_product_artifact, validate_android_preflight,
 )
 from qualify_xr_device import (
     CATEGORIES, DESKTOP_HOSTS, DESKTOP_RENDERER, LEVELS, MAX_DESKTOP_PREFLIGHT_BYTES, MAX_RECORD_BYTES, OPTIONAL_CHECKS, STATUSES,
@@ -57,6 +57,10 @@ class Evidence:
 
     def android_preflight(self, expected: dict, record: dict) -> None:
         check_android_preflight_file(self.path(expected["receiptSha256"]), self.path(expected["apkSha256"]), expected, record)
+
+    def android_product(self, digest: str) -> None:
+        check_android_product_artifact(self.path(digest), digest)
+        self.verified.add(digest)
 
     def android_host_qualification(self, digest: str, record: dict) -> set[str]:
         with self.path(digest).open("rb") as source:
@@ -206,18 +210,22 @@ def verify_claim(row: dict, evidence: Evidence, revision: str, *, product_artifa
     require(observed_revision is not None, "Device evidence does not record a source revision")
     require(observed_revision == revision, "Device evidence is from another source revision")
     identity = record["tuple"]
-    evidence.verify(identity["buildSha256"])
-    evidence.verify(identity["packageReceiptSha256"])
+    standalone_android = is_standalone_android(identity)
+    if not standalone_android:
+        evidence.verify(identity["buildSha256"])
+        evidence.verify(identity["packageReceiptSha256"])
     verify_packaged_route(row, evidence, identity)
     if "androidPreflight" in row:
         evidence.android_preflight(row["androidPreflight"], record)
     host = row.get("androidHostQualificationSha256")
     android_host_artifacts: set[str] = set()
-    if is_standalone_android(identity):
+    if standalone_android:
         require(host is not None, "Missing Android host qualification for standalone claim")
         android_host_artifacts = evidence.android_host_qualification(host, record)
         require(android_host_artifacts.isdisjoint(product_artifacts),
                 "Android host qualification artifacts cannot identify the qualified product")
+        evidence.android_product(identity["buildSha256"])
+        evidence.android_product(identity["packageReceiptSha256"])
     else:
         require(host is None, "Android host qualification requires a standalone Android tuple")
     evidence.display_capture(record)

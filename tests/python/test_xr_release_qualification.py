@@ -954,6 +954,53 @@ def test_product_identity_cannot_reuse_another_tuples_android_preflight(release,
     assert "Standalone (xr-platform): Passed" in result.stdout
 
 
+@pytest.mark.parametrize("target", ["buildSha256", "packageReceiptSha256"])
+@pytest.mark.parametrize("kind", ["apk-host", "apk-provenance", "provenance", "deployment"])
+def test_standalone_product_rejects_undeclared_qualification_artifacts(release, target, kind):
+    matrix, evidence = release
+    standalone = matrix["tuples"][0]
+    assert "androidPreflight" not in standalone
+    profile_name = "qualification-openxr-quest-projection-development"
+    _, profile = qualify_xr_android.android_profile(profile_name)
+    provenance = {"schema": 1, "sourceRevision": REVISION, "profile": profile}
+    if kind == "provenance":
+        payload = json.dumps(provenance).encode()
+    elif kind == "deployment":
+        payload = json.dumps({"schema": 1, "artifact": {"profile": profile_name, "applicationId": profile["applicationId"]}}).encode()
+    else:
+        package = io.BytesIO()
+        with zipfile.ZipFile(package, "w") as archive:
+            archive.writestr("AndroidManifest.xml", b"fixture manifest")
+            if kind == "apk-host":
+                archive.writestr("lib/arm64-v8a/libhoro-package-qualification.so", b"fixture qualification host")
+            else:
+                archive.writestr("assets/horo-package-provenance.json", json.dumps(provenance))
+        payload = package.getvalue()
+    update_claim_identity(standalone, evidence, **{target: store(evidence, payload)})
+
+    result = run_matrix(release)
+    assert result.returncode == 1
+    assert "Standalone (xr-platform): Android qualification artifacts cannot identify the qualified product" in result.stderr
+    assert "Tethered (xr-platform): Passed" in result.stdout
+
+
+def test_standalone_product_accepts_an_archive_and_receipt_with_ordinary_identity(release):
+    matrix, evidence = release
+    standalone = matrix["tuples"][0]
+    provenance = {"schema": 1, "profile": {"applicationId": "org.example.game", "nativeLibrary": "game"}}
+    package = io.BytesIO()
+    with zipfile.ZipFile(package, "w") as archive:
+        archive.writestr("AndroidManifest.xml", b"fixture manifest")
+        archive.writestr("assets/horo-package-provenance.json", json.dumps(provenance))
+        archive.writestr("lib/arm64-v8a/libgame.so", b"fixture game host")
+    update_claim_identity(standalone, evidence, buildSha256=store(evidence, package.getvalue()),
+                          packageReceiptSha256=store(evidence, json.dumps(provenance).encode()))
+
+    result = run_matrix(release)
+    assert result.returncode == 0, result.stderr
+    assert "Standalone (xr-platform): Passed" in result.stdout
+
+
 @pytest.mark.parametrize(("change", "reason"), [
     (None, None),
     ("apk", "Android diagnostic APK does not match the approved digest"),
