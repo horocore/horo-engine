@@ -2,6 +2,7 @@
 #include "EnvironmentQueryTestSupport.h"
 #include "Horo/AI/AIErrors.h"
 #include "Horo/AI/DecisionNodeRegistration.h"
+#include "Horo/AI/DecisionPlanCodec.h"
 #include "Horo/AI/DecisionQueryTask.h"
 #include "Horo/AI/EnvironmentQueryCache.h"
 #include "Horo/AI/EnvironmentQueryContexts.h"
@@ -307,22 +308,25 @@ namespace Horo::AI {
             std::unique_ptr<BlackboardInstance> blackboard;
             DecisionQueryTask *executor{};
 
-            std::shared_ptr<const BehaviorTreeExecutionPlan> BuildTree(const BlackboardValueKind kind) {
-                const std::array keys{BlackboardKeyDescriptor{.key = output, .kind = kind, .presence = BlackboardKeyPresence::Optional},
-                                      BlackboardKeyDescriptor{.key = unrelated,
-                                                              .kind = BlackboardValueKind::Boolean,
-                                                              .presence = BlackboardKeyPresence::Optional}};
-                auto schema = BlackboardSchema::Capture({.identity = MakeIdentity<BlackboardSchemaId>(8), .keys = keys});
-                REQUIRE(schema.HasValue());
-                auto owned = std::make_shared<const BlackboardSchema>(std::move(schema).Value());
-                auto created = BlackboardInstance::Create({agent, owned->Identity(), owned->Version(), 1, 1}, owned);
+            std::shared_ptr<const BehaviorTreeExecutionPlan> BuildTree(const BlackboardValueKind kind,
+                                                                       std::shared_ptr<const BlackboardSchema> schema = {}) {
+                if (!schema) {
+                    const std::array keys{BlackboardKeyDescriptor{.key = output, .kind = kind, .presence = BlackboardKeyPresence::Optional},
+                                          BlackboardKeyDescriptor{.key = unrelated,
+                                                                  .kind = BlackboardValueKind::Boolean,
+                                                                  .presence = BlackboardKeyPresence::Optional}};
+                    auto captured = BlackboardSchema::Capture({.identity = MakeIdentity<BlackboardSchemaId>(8), .keys = keys});
+                    REQUIRE(captured.HasValue());
+                    schema = std::make_shared<const BlackboardSchema>(std::move(captured).Value());
+                }
+                auto created = BlackboardInstance::Create({agent, schema->Identity(), schema->Version(), 1, 1}, schema);
                 REQUIRE(created.HasValue());
                 blackboard = std::move(created).Value();
                 const SourceLocation authored{"tests/query_task", 1, 1};
                 const auto type = MakeIdentity<DecisionNodeTypeId>(10);
                 const DecisionAssetDescriptor asset{.asset = MakeIdentity<DecisionGraphAssetId>(11),
                                                     .kind = DecisionPlanKind::BehaviorTree,
-                                                    .blackboardSchema = owned->Identity(),
+                                                    .blackboardSchema = schema->Identity(),
                                                     .nodes = {{.id = node, .type = type, .source = authored}},
                                                     .source = authored};
                 const std::array descriptors{
@@ -333,7 +337,7 @@ namespace Horo::AI {
                                                              .access = BlackboardKeyAccess::ReadWrite,
                                                              .source = authored}},
                                            .source = authored}};
-                const auto bindings = DecisionAssetCompiler::Compile(asset, {}, descriptors, std::array{owned});
+                const auto bindings = DecisionAssetCompiler::Compile(asset, {}, descriptors, std::array{schema});
                 REQUIRE(bindings.HasValue());
                 REQUIRE(bindings.Value().IsValid());
                 const std::array nodes{BehaviorTreeExecutionNode{.id = node, .operation = BehaviorTreeOperation::Task, .task = task}};
@@ -367,8 +371,8 @@ namespace Horo::AI {
             }
 
             std::unique_ptr<BehaviorTreeInstance> Start(const BlackboardValueKind kind = BlackboardValueKind::WorldCoordinate,
-                                                        CancellationToken owner = {}) {
-                const auto tree = BuildTree(kind);
+                                                        CancellationToken owner = {}, std::shared_ptr<const BlackboardSchema> schema = {}) {
+                const auto tree = BuildTree(kind, std::move(schema));
                 auto bound = Bind(*tree);
                 REQUIRE(bound.HasValue());
                 auto implementation = std::move(bound).Value();
@@ -657,13 +661,17 @@ namespace Horo::AI {
                         AIErrors::EnvironmentQueryDescriptorUnavailable);
         }
 
-        /** @brief Cooks the authored patrol sample against the engine's installed query descriptors. */
-        EnvironmentQueryPlan LoadPatrolQuery(const QuerySchemaRegistry &registry) {
-            const auto asset = std::filesystem::path{HORO_PROJECT_SOURCE_DIR} / "examples/gameplay-ai/Assets/PatrolPoints.horo_eqs";
+        /** @brief Reads an exact checked-in guard learning asset. */
+        std::vector<std::uint8_t> ReadGuardSample(const std::filesystem::path &filename) {
+            const auto asset = std::filesystem::path{HORO_PROJECT_SOURCE_DIR} / "examples/gameplay-ai/Assets" / filename;
             std::ifstream input{asset, std::ios::binary};
             REQUIRE(input.is_open());
-            const std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>{input}, std::istreambuf_iterator<char>{}};
-            const auto authored = EnvironmentQuerySourceCodec::Decode(bytes);
+            return {std::istreambuf_iterator<char>{input}, std::istreambuf_iterator<char>{}};
+        }
+
+        /** @brief Cooks the authored patrol sample against the engine's installed query descriptors. */
+        EnvironmentQueryPlan LoadPatrolQuery(const QuerySchemaRegistry &registry) {
+            const auto authored = EnvironmentQuerySourceCodec::Decode(ReadGuardSample("PatrolPoints.horo_eqs"));
             REQUIRE(authored.HasValue());
             const auto cooked = EnvironmentQueryCookedCodec::Encode(authored.Value(), registry);
             REQUIRE(cooked.HasValue());
@@ -674,12 +682,30 @@ namespace Horo::AI {
 
         TEST_CASE("Behavior tree EQS commits the real native lattice winner to its typed output", "[unit][ai][eqs][task]") {
             QueryTaskFixture fixture;
+            fixture.output = MakeIdentity<BlackboardKeyId>(2);
+            fixture.unrelated = MakeIdentity<BlackboardKeyId>(1);
+            const auto guard = BlackboardSchemaSourceCodec::Decode(ReadGuardSample("Guard.horo_bb"));
+            REQUIRE(guard.HasValue());
+            CHECK(guard.Value().schema.Identity() == MakeIdentity<BlackboardSchemaId>(83003));
+            CHECK(guard.Value().schema.Version() == 1);
+            REQUIRE(guard.Value().schema.Keys().size() == 1);
+            CHECK(guard.Value().schema.Keys().front().key == fixture.unrelated);
+
+            const auto source = ReadGuardSample("GuardPatrol.horo_bb");
+            auto authored = BlackboardSchemaSourceCodec::Decode(source);
+            REQUIRE(authored.HasValue());
+            CHECK(authored.Value().schema.Identity() == MakeIdentity<BlackboardSchemaId>(83015));
+            CHECK(authored.Value().schema.Version() == 1);
+            const auto canonical = BlackboardSchemaSourceCodec::Encode(authored.Value().schema, authored.Value().rows);
+            REQUIRE(canonical.HasValue());
+            CHECK(canonical.Value() == source);
+            const auto schema = std::make_shared<const BlackboardSchema>(std::move(authored).Value().schema);
             auto registry = CaptureBuiltinQuerySchema();
             REQUIRE(registry.HasValue());
             auto plan = LoadPatrolQuery(registry.Value());
             fixture.host.native.emplace(std::move(plan), std::move(registry).Value());
 
-            const auto tree = fixture.Start();
+            const auto tree = fixture.Start(BlackboardValueKind::WorldCoordinate, {}, schema);
             REQUIRE(fixture.Evaluate(*tree, 4) == AiTaskState::Running);
             const auto view = fixture.scene->View();
             SECTION("a retired Scene revision cannot write output") {
@@ -713,6 +739,8 @@ namespace Horo::AI {
                 REQUIRE(value.Value().has_value());
                 CHECK(std::get<Math::WorldCoordinate64>(std::get<BlackboardScalarValue>(*value.Value())) ==
                       Math::WorldCoordinate64::FromMillimeters(200, 0, 0));
+                CHECK(fixture.blackboard->Snapshot().Value().Read(fixture.unrelated).Value() ==
+                      std::optional{BlackboardValue{BlackboardScalarValue{false}}});
             }
             SECTION("a different Scene owner with the same runtime ID cannot write output") {
                 const auto foreign = MakeScene(view.RuntimeId().value);

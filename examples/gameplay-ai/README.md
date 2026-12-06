@@ -57,6 +57,15 @@ has no candidates in range, move the guard closer to the origin or adjust the
 distance stage. The engine's EQS test suite cooks this asset and exercises both
 the successful Blackboard write and cancellation when the Scene changes.
 
+For a new patrol Behavior Tree, bind the tree and its Scene controller to
+`Assets/GuardPatrol.horo_bb` (schema `83015`). Add a Task that declares a point
+query output. Select **PatrolPoints** as its saved query, choose **Review query
+output**, and select **Patrol point** (key `2`) as the Blackboard output key.
+Apply the binding, save, and recook. **Patrol point** starts unset and receives
+the winning world coordinate when the query commits. Use
+`--play-ai-inspect-key 83015 2` to inspect it during Editor Play. The supplied
+Hold Waypoint and Recover Target trees use `Assets/Guard.horo_bb` (schema `83003`).
+
 The same module publishes **Guard proximity** through `HORO_AI_SENSE` (sense
 `83010`, stimulus `83011`). Its listener reports candidates within three metres
 and publishes sensing loss for admitted candidates outside that radius. The
