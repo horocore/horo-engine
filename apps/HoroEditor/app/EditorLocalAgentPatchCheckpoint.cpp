@@ -142,14 +142,20 @@ namespace Horo::Editor {
             auto observations = Observe(envelope.paths, sources);
             if (files)
                 ObserveEditorPatchDestinations(cards, root, *files, observations, stop);
-            auto plan = PlanRecoveredWorkspaceEdits(proposal.Value(), policy.Value(), observations);
-            if (plan.HasError())
-                return LoadResult::Failure(plan.ErrorValue());
-            auto decisions = ReviewDecisions::Decode(proposal.Value(), plan.Value(), envelope.decisions);
+            auto planned = PlanRecoveredWorkspaceEdits(proposal.Value(), policy.Value(), observations);
+            if (planned.HasError())
+                return LoadResult::Failure(planned.ErrorValue());
+            auto plan = std::move(planned).Value();
+            if (files) {
+                const auto checked = ObserveEditorPatchRenameSources(cards, root, *files, plan, stop);
+                if (checked.HasError())
+                    return LoadResult::Failure(checked.ErrorValue());
+            }
+            auto decisions = ReviewDecisions::Decode(proposal.Value(), plan, envelope.decisions);
             if (decisions.HasError())
                 return LoadResult::Failure(decisions.ErrorValue());
             return LoadResult::Success(EditorLocalAgentPatchReview{std::move(proposal).Value(),
-                                                                   std::make_shared<const WorkspaceEditPlan>(std::move(plan).Value()),
+                                                                   std::make_shared<const WorkspaceEditPlan>(std::move(plan)),
                                                                    std::move(cards),
                                                                    std::move(decisions).Value(),
                                                                    std::move(envelope.paths),

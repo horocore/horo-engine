@@ -1231,7 +1231,8 @@ The same worker checks saved bytes and native file identity for each proposed
 rename's current source. A source that changed on disk blocks that rename
 before it can be accepted. Independent operations keep their previews.
 New file text uses the same paged preview. Restoring a saved review checks
-its structural destinations again before restoring accepted decisions.
+its structural destinations and the saved rename sources again before
+restoring accepted decisions.
 Applying one accepted creation stages an ordinary dirty Source tab without a
 disk base. Even an empty draft stays dirty until an explicit Save or Save All
 publishes the file with an exclusive rename. The grouped Undo action can close

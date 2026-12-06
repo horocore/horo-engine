@@ -41,6 +41,16 @@ namespace Horo::Editor {
                                         const DurableFileSystem &files, std::vector<Proposals::SourcePathObservation> &observations,
                                         const CancellationToken &stop);
 
+    /** @brief Rechecks the saved bases of proposed renames on an I/O worker.
+     * @param cards File cards in canonical proposal order. @param root Active project root.
+     * @param files Host read authority. @param plan Matching detached plan, updated with per-file conflicts on mismatches.
+     * @param stop Cooperative cancellation.
+     * @return Success when observation completed, or the cancellation error.
+     */
+    [[nodiscard]] Result<void> ObserveEditorPatchRenameSources(std::span<const EditorPatchFileCard> cards,
+                                                               const std::filesystem::path &root, const DurableFileSystem &files,
+                                                               Proposals::WorkspaceEditPlan &plan, const CancellationToken &stop);
+
     /** @brief Exact destinations explicitly selected for the current reply's read-only review. */
     struct EditorPatchDestinations final {
         std::span<const SourceDocumentId> paths;

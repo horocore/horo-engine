@@ -106,40 +106,41 @@ namespace Horo::Editor {
                 return Result<void>::Failure(MakeError(SourceDocumentErrors::Cancelled));
             return Result<void>::Success();
         }
-
-        /** @brief Rejects a rename preview whose original path no longer matches its saved source lease. */
-        Result<void> CheckRenameSources(const std::span<const EditorPatchFileCard> cards, const EditorPatchDestinations &destinations,
-                                        Proposals::WorkspaceEditPlan &plan) {
-            using enum Proposals::PlanConflictReason;
-            for (std::size_t index = 0; index < cards.size(); ++index) {
-                auto &entry = plan.entries[index];
-                const auto *preview = std::get_if<Proposals::FilePreview>(&entry);
-                if (cards[index].kind != EditorPatchFileKind::Rename || !preview)
-                    continue;
-                const std::span source{&preview->before, 1};
-                const auto disk = SourceBatchDiskEvidence::Capture(destinations.root, source, destinations.files, destinations.stop);
-                if (disk.HasValue())
-                    continue;
-                const auto &error = disk.ErrorValue();
-                const auto matches = [&error](const ErrorCodeDescriptor &descriptor) {
-                    return ErrorChainContains(error, descriptor.domain, descriptor.code);
-                };
-                if (matches(SourceDocumentErrors::Cancelled))
-                    return Result<void>::Failure(error);
-                auto reason = SourceUnavailable;
-                if (matches(SourceDocumentErrors::SaveConflict) || matches(SourceDocumentErrors::DiskChanged))
-                    reason = SourceChangedOnDisk;
-                else if (matches(SourceDocumentErrors::Removed))
-                    reason = SourceMissing;
-                else if (matches(SourceDocumentErrors::Stale))
-                    reason = SourceStale;
-                entry = Proposals::PlanConflict{cards[index].path, reason};
-            }
-            if (destinations.stop.IsCancellationRequested())
-                return Result<void>::Failure(MakeError(SourceDocumentErrors::Cancelled));
-            return Result<void>::Success();
-        }
     }  // namespace
+
+    /** @copydoc ObserveEditorPatchRenameSources */
+    Result<void> ObserveEditorPatchRenameSources(const std::span<const EditorPatchFileCard> cards, const std::filesystem::path &root,
+                                                 const DurableFileSystem &files, Proposals::WorkspaceEditPlan &plan,
+                                                 const CancellationToken &stop) {
+        using enum Proposals::PlanConflictReason;
+        for (std::size_t index = 0; index < cards.size(); ++index) {
+            auto &entry = plan.entries[index];
+            const auto *preview = std::get_if<Proposals::FilePreview>(&entry);
+            if (cards[index].kind != EditorPatchFileKind::Rename || !preview)
+                continue;
+            const std::span source{&preview->before, 1};
+            const auto disk = SourceBatchDiskEvidence::Capture(root, source, files, stop);
+            if (disk.HasValue())
+                continue;
+            const auto &error = disk.ErrorValue();
+            const auto matches = [&error](const ErrorCodeDescriptor &descriptor) {
+                return ErrorChainContains(error, descriptor.domain, descriptor.code);
+            };
+            if (matches(SourceDocumentErrors::Cancelled))
+                return Result<void>::Failure(error);
+            auto reason = SourceUnavailable;
+            if (matches(SourceDocumentErrors::SaveConflict) || matches(SourceDocumentErrors::DiskChanged))
+                reason = SourceChangedOnDisk;
+            else if (matches(SourceDocumentErrors::Removed))
+                reason = SourceMissing;
+            else if (matches(SourceDocumentErrors::Stale))
+                reason = SourceStale;
+            entry = Proposals::PlanConflict{cards[index].path, reason};
+        }
+        if (stop.IsCancellationRequested())
+            return Result<void>::Failure(MakeError(SourceDocumentErrors::Cancelled));
+        return Result<void>::Success();
+    }
 
     /** @copydoc DescribeEditorPatchFiles */
     std::vector<EditorPatchFileCard> DescribeEditorPatchFiles(const Proposals::ChangeSet &proposal) {
@@ -234,7 +235,7 @@ namespace Horo::Editor {
             return ReviewResult::Failure(planned.ErrorValue());
         auto plan = std::move(planned).Value();
         if (destinations) {
-            const auto checked = CheckRenameSources(cards, *destinations, plan);
+            const auto checked = ObserveEditorPatchRenameSources(cards, destinations->root, destinations->files, plan, destinations->stop);
             if (checked.HasError())
                 return ReviewResult::Failure(checked.ErrorValue());
         }

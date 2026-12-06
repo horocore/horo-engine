@@ -2349,6 +2349,114 @@ namespace {
         CHECK(current.Value().Text() == (mixed ? "two" : "one"));
     }
 
+    TEST_CASE("A saved structural group restores only with its original disk evidence", "[editor][agent][source]") {
+        using namespace Proposals;
+        TestSupport::SourceProject project;
+        project.Put("original");
+        SourceFileOpenService owner{project.directory};
+        const auto source = *owner.Open({.path = "code.cpp"}).Value().sourceSnapshot;
+        const std::array sources{source};
+        const auto create = SourceDocumentId::Parse("draft.cpp").Value();
+        const auto rename = SourceDocumentId::Parse("renamed.cpp").Value();
+        const std::array paths{create, rename};
+        NativeDurableFileSystem files;
+        const EditorPatchDestinations destinations{paths, project.directory, files, {}};
+        auto prepared = PrepareEditorLocalPatchReview(
+            R"({"version":1,"files":[{"kind":"create","path":"draft.cpp","text":"new"},
+                {"kind":"rename","path":"code.cpp","destination":"renamed.cpp","hunks":[]}]})",
+            {{source}, "test", 1}, "layout-test", 1, &destinations);
+        REQUIRE(prepared.HasValue());
+        auto review = std::move(prepared).Value();
+        REQUIRE(review.decisions.Decide(*review.plan, {}, ReviewChoice::Accept).HasValue());
+        REQUIRE(
+            SaveEditorPatchCheckpoint(files, project.directory, {review.proposal, review.decisions, review.offeredPaths}, {}).HasValue());
+        const auto read = [&](const char *name) {
+            std::ifstream disk{project.directory / name, std::ios::binary};
+            return std::string(std::istreambuf_iterator<char>{disk}, {});
+        };
+        constexpr auto checkpoint = ".horo/local/agent/source-review";
+        const auto stored = read(checkpoint);
+        REQUIRE_FALSE(stored.empty());
+        bool external = false;
+        SECTION("unchanged disk bases allow explicit apply and undo after loading") {}
+        SECTION("an unobserved external rewrite leaves the saved checkpoint inert") {
+            project.Put("external");
+            external = true;
+        }
+
+        SourceReviewTransactions transactions;
+        LocalAgentFixture fixture{"en-US", [&](PanelContext &panel) {
+            panel.projectFileRoot = &project.directory;
+            panel.openSourceSnapshots = [&] {
+                return std::span<const SourceDocumentSnapshot>{sources};
+            };
+            panel.requestSourceReview = [](const auto &, const auto &, auto, auto &) {
+                return false;
+            };
+            panel.requestSourceReviewApply = [](const auto &decisions, const auto &policy, const auto &plan, const auto &lifetime,
+                                                auto &command) {
+                return QueueSourceReviewApplication("layout-test", decisions, policy, plan, lifetime, command);
+            };
+            panel.requestSourceReviewUndo = [&](const auto &lifetime, auto &command) {
+                return QueueSourceReviewUndo(transactions, lifetime, command);
+            };
+            panel.sourceReviewTransaction = [&] {
+                return transactions.Status();
+            };
+        }};
+        fixture.Draw(420);
+        fixture.Activate("###source_patch_checkpoint_load");
+        constexpr auto loaded = "Saved source review restored.";
+        constexpr auto stale = "The saved decisions require the original source versions.";
+        REQUIRE(Await([&] {
+            const auto response = fixture.DrawnText();
+            return response.find(loaded) != std::string::npos || response.find(stale) != std::string::npos;
+        }));
+        const auto response = fixture.DrawnText();
+        CHECK((response.find(loaded) != std::string::npos) == !external);
+        CHECK((response.find(stale) != std::string::npos) == external);
+        CHECK(fixture.command.command == EditorWorkspaceViewCommand::None);
+        CHECK(source.IsCurrent());
+        CHECK(read("code.cpp") == (external ? "external" : "original"));
+        CHECK(read(checkpoint) == stored);
+        CHECK_FALSE(std::filesystem::exists(project.directory / "draft.cpp"));
+        CHECK_FALSE(std::filesystem::exists(project.directory / "renamed.cpp"));
+        fixture.ActivateSourceApply(1, "###source_patch_confirm_moves");
+        if (external) {
+            CHECK(fixture.command.command == EditorWorkspaceViewCommand::None);
+            return;
+        }
+
+        JobSystem jobs{JobSystemConfig{.workerCount = 1, .ioWorkerCount = 1}};
+        ProjectMutationCoordinator mutations{files};
+        const auto commit = [&] {
+            const auto command = std::exchange(fixture.command, {});
+            REQUIRE(ProcessSourceReviewCommand(transactions, command, owner.Documents(), &jobs, project.directory, &files, &owner));
+            REQUIRE(Await([&] {
+                return transactions.Poll(owner.Documents(), &files, &owner, nullptr, &mutations);
+            }));
+        };
+        REQUIRE(fixture.command.command == EditorWorkspaceViewCommand::ApplySourceReview);
+        commit();
+        REQUIRE(transactions.Status().feedback == SourceTransactionFeedback::Applied);
+        REQUIRE(transactions.Status().audit);
+        CHECK(transactions.Status().audit->proposal.digest == review.proposal.Digest());
+        CHECK_FALSE(std::filesystem::exists(project.directory / "code.cpp"));
+        CHECK(read("renamed.cpp") == "original");
+        CHECK_FALSE(std::filesystem::exists(project.directory / "draft.cpp"));
+        REQUIRE(owner.DocumentRegistry().Find({DocumentKind::Source, create}));
+        fixture.Draw(420);
+        fixture.ActivateSourceApply(1, "###source_patch_revert");
+        REQUIRE(fixture.command.command == EditorWorkspaceViewCommand::UndoSourceReview);
+        commit();
+        CHECK(transactions.Status().disposition == SourceReviewDisposition::Reverted);
+        CHECK(owner.DocumentRegistry().Find(source.Identity().instance)->key.source == source.Identity().key.source);
+        CHECK_FALSE(owner.DocumentRegistry().Find({DocumentKind::Source, create}));
+        CHECK_FALSE(std::filesystem::exists(project.directory / "renamed.cpp"));
+        CHECK(read("code.cpp") == "original");
+        CHECK(read(checkpoint) == stored);
+    }
+
     TEST_CASE("Open file context review keeps current choices when another choice retires", "[editor][agent][gui][source]") {
         TestSupport::SourceProject project;
         constexpr auto originalText = "original context line\n";
