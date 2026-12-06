@@ -429,7 +429,7 @@ namespace Horo::AI {
         }
         if (published_) {
             if (perception_)
-                perception_->RetireScene(binding_.scene);
+                perception_->RetireScene();
             runtime_->RetirePublication(publicationToken_);
             published_ = false;
         }

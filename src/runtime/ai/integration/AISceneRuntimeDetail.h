@@ -86,7 +86,7 @@ namespace Horo::AI::Detail {
         PerceptionSpatialBroadphase *owner{};
         std::shared_ptr<const PerceptionSpatialSnapshot> previous;
         std::shared_ptr<const PerceptionSpatialSnapshot> next;
-        Runtime::RuntimeSceneView preparedScene; /**< Exact Scene revision used to build the detached endpoints. */
+        Runtime::RuntimeSceneView preparedScene; /**< Captured revision for preparation and weak incarnation for retirement. */
 
         /** @brief Projects the complete detached initial population or a committed recapture using the same position rules. */
         [[nodiscard]] static Result<PerceptionGroupPublication> PrepareScene(PerceptionSpatialBroadphase &spatial,
@@ -104,7 +104,7 @@ namespace Horo::AI::Detail {
         /** @brief Publishes detached spatial state while every Scene owner commits. */
         void Publish() noexcept;
         /** @brief Revokes only the retiring Scene's spatial authority, including later structural revisions. */
-        void RetireScene(Runtime::SceneRuntimeId scene) noexcept;
+        void RetireScene() noexcept;
     };
 
     /** @brief Exact Scene/entity generation hash for the owner index. */

@@ -402,13 +402,11 @@ namespace Horo::AI {
     void Detail::PerceptionGroupPublication::Publish() noexcept {
         owner->PublishPrepared(std::move(next), preparedScene);
         previous.reset();
-        preparedScene = {};
     }
 
     /** @copydoc Detail::PerceptionGroupPublication::RetireScene */
-    void Detail::PerceptionGroupPublication::RetireScene(const Runtime::SceneRuntimeId scene) noexcept {
-        const auto current = owner->Current();
-        if (current && current->Scene() == scene)
+    void Detail::PerceptionGroupPublication::RetireScene() noexcept {
+        if (owner->publicationScene_.SameIncarnation(preparedScene))
             owner->PublishPrepared({});
     }
 

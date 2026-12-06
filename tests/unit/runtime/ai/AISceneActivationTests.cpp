@@ -474,6 +474,39 @@ namespace Horo::AI {
                 replacement.Value()->Shutdown();
                 CHECK_FALSE(current->ReadAuthorization()->IsCurrent());
             }
+            SECTION("retirement preserves a foreign spatial publication with the same Scene ID") {
+                const auto firstView = first.Value()->View();
+                const auto foreign = Runtime::RuntimeScene::Create(definition.Value(), firstView.RuntimeId());
+                REQUIRE(foreign.HasValue());
+                const auto foreignView = foreign.Value()->View();
+                REQUIRE_FALSE(firstView.SameIncarnation(foreignView));
+                const auto current = spatial.Publish(foreignView, 2, {}, {});
+                REQUIRE(current.HasValue());
+                const auto authorization = current.Value()->ReadAuthorization();
+                REQUIRE(authorization->IsCurrent());
+                initial.Value()->Shutdown();
+                CHECK(spatial.CurrentFor(foreignView) == current.Value());
+                CHECK(authorization->IsCurrent());
+                CHECK(current.Value()->ReadPolicyAuthorization()->IsCurrent());
+                CHECK_FALSE(previous->ReadAuthorization()->IsCurrent());
+                return;
+            }
+            SECTION("retirement revokes a later publication of the same Scene incarnation") {
+                const auto originalView = first.Value()->View();
+                Runtime::SceneCommandBuffer commands;
+                REQUIRE(commands.Create({}).IsValid());
+                REQUIRE(first.Value()->Commit(commands).HasValue());
+                const auto currentView = first.Value()->View();
+                REQUIRE_FALSE(originalView.IsCurrent());
+                REQUIRE(originalView.SameIncarnation(currentView));
+                const auto current = spatial.Publish(currentView, 2, {}, {});
+                REQUIRE(current.HasValue());
+                CHECK(current.Value()->ReadAuthorization()->IsCurrent());
+                initial.Value()->Shutdown();
+                CHECK_FALSE(spatial.Current());
+                CHECK_FALSE(current.Value()->ReadAuthorization()->IsCurrent());
+                CHECK_FALSE(current.Value()->ReadPolicyAuthorization()->IsCurrent());
+            }
 
             initial.Value()->Shutdown();
             CHECK_FALSE(spatial.Current());
