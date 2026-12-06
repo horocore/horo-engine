@@ -54,6 +54,8 @@ namespace Horo::AndroidQualification {
 
     private:
         struct Catalog;
+        /** @brief Registers the qualification catalog in its own canonical Input context. */
+        [[nodiscard]] Result<Input::InputActionCollection> RegisterActions();
         /** @brief Keeps a matching registered source or leaves this cutoff neutral while changing profile. */
         [[nodiscard]] Result<bool> AdmitBinding(const Input::InputActionCollection &collection);
         /** @brief Samples and appends the current admitted source without committing Input. */

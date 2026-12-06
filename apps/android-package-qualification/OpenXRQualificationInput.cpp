@@ -85,19 +85,10 @@ namespace Horo::AndroidQualification {
     Result<OpenXRQualificationInputObservation> OpenXRQualificationInput::Prepare(const NativeSessionPreparation &session,
                                                                                   PFN_xrGetInstanceProcAddr getProc) {
         using Outcome = Result<OpenXRQualificationInputObservation>;
-        const Input::InputContextId id{"xr.qualification"};
-        catalog_ = std::make_unique<Catalog>(id);
-        auto &catalog = *catalog_;
-        std::vector<Input::ActionDescriptor> registered;
-        registered.reserve(catalog.actions.size());
-        for (const auto &action : catalog.actions)
-            registered.push_back({.id = action.action, .valueType = action.valueType, .context = action.context});
-        if (const auto declared = router_.SetActionMap(std::move(registered)); declared.HasError())
-            return Outcome::Failure(declared.ErrorValue());
-        context_ = router_.PushContext(id, Input::InputContextKind::Gameplay);
-        const auto collection = router_.ActionCollection(context_);
+        const auto collection = RegisterActions();
         if (collection.HasError())
             return Outcome::Failure(collection.ErrorValue());
+        auto &catalog = *catalog_;
         const auto plus = session_.ReadExtensionAdmission(session.activeAttempt, XR_META_TOUCH_CONTROLLER_PLUS_EXTENSION_NAME);
         if (plus.HasError())
             return Outcome::Failure(plus.ErrorValue());
@@ -137,6 +128,22 @@ namespace Horo::AndroidQualification {
             return Outcome::Failure(source.ErrorValue());
         projection_.emplace(std::move(source).Value());
         return Outcome::Success({static_cast<std::uint32_t>(catalog.actions.size()), PoseActions});
+    }
+
+    /** @copydoc OpenXRQualificationInput::RegisterActions */
+    Result<Input::InputActionCollection> OpenXRQualificationInput::RegisterActions() {
+        using Outcome = Result<Input::InputActionCollection>;
+        const Input::InputContextId id{"xr.qualification"};
+        catalog_ = std::make_unique<Catalog>(id);
+        auto &catalog = *catalog_;
+        std::vector<Input::ActionDescriptor> registered;
+        registered.reserve(catalog.actions.size());
+        for (const auto &action : catalog.actions)
+            registered.push_back({.id = action.action, .valueType = action.valueType, .context = action.context});
+        if (const auto declared = router_.SetActionMap(std::move(registered)); declared.HasError())
+            return Outcome::Failure(declared.ErrorValue());
+        context_ = router_.PushContext(id, Input::InputContextKind::Gameplay);
+        return router_.ActionCollection(context_);
     }
 
     /** @copydoc OpenXRQualificationInput::Bind */

@@ -6,7 +6,6 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <limits>
 #include <utility>
 
 namespace Horo::AndroidQualification {
@@ -60,94 +59,6 @@ namespace Horo::AndroidQualification {
         }
     }  // namespace
 
-    /** @brief Routes only the actual RuntimeHost dispatch into the qualification Input owner. */
-    class OpenXRQualificationFrame::CutoffDriver final : public Runtime::RuntimeLifecycleParticipant {
-    public:
-        explicit CutoffDriver(OpenXRQualificationFrame &owner) noexcept : owner_(owner) {}
-
-        Result<void> Startup(const CancellationToken &) override {
-            return Result<void>::Success();
-        }
-
-        Result<void> OnPhase(Runtime::RuntimePhase phase, const Runtime::FrameContext &context) override {
-            return phase == Runtime::RuntimePhase::BuildInputSnapshot ? owner_.BuildInputCutoff(context) : Result<void>::Success();
-        }
-
-        Result<void> OnFixedUpdate(const Runtime::FixedStepContext &) override {
-            return Result<void>::Success();
-        }
-
-        void Shutdown() noexcept override {}
-
-    private:
-        OpenXRQualificationFrame &owner_;
-    };
-
-    /** @copydoc OpenXRQualificationClear::OpenXRQualificationClear */
-    OpenXRQualificationClear::OpenXRQualificationClear(RenderFrontend &renderer, FramebufferExtent extent, RenderGraphResourceId slot,
-                                                       RenderGraphPassRef pass, Detail::PreparedRenderGraphTemplate topology,
-                                                       std::uint64_t deviceIncarnation) noexcept
-        : renderer_(&renderer), extent_(extent), slot_(slot), pass_(pass), topology_(std::move(topology)),
-          deviceIncarnation_(deviceIncarnation) {}
-
-    /** @copydoc OpenXRQualificationClear::Prepare */
-    Result<OpenXRQualificationClear> OpenXRQualificationClear::Prepare(RenderFrontend &renderer,
-                                                                       const Detail::RenderExternalTextureFacts &color) {
-        using Outcome = Result<OpenXRQualificationClear>;
-        if (color.descriptor.layerCount != StereoViews || color.deviceIncarnation != renderer.Capabilities().support.deviceIncarnation)
-            return Outcome::Failure(MakeError(XRErrors::ExternalTargetInvalid));
-        auto created = RenderGraphBuilder::Create({.maxPasses = 1, .maxResources = 1, .maxUsages = 1, .maxDependencies = 1});
-        if (created.HasError())
-            return Outcome::Failure(created.ErrorValue());
-        auto builder = std::move(created).Value();
-        const auto pass = builder.AddPass(RenderPassKind::Graphics, RenderQueueRole::Graphics);
-        if (pass.HasError())
-            return Outcome::Failure(pass.ErrorValue());
-        const auto slot = Detail::PreparedRenderGraphTemplate::DeclareTexture(builder, color.descriptor, color.acquired,
-                                                                              color.requiredFinal, color.deviceIncarnation);
-        if (slot.HasError())
-            return Outcome::Failure(slot.ErrorValue());
-        const auto target = slot.Value().resource;
-        if (const auto added = builder.AddUsage({pass.Value(), target, RenderGraphAccess::Write, RenderGraphUsageKind::ColorAttachment});
-            added.HasError())
-            return Outcome::Failure(added.ErrorValue());
-        auto graph = builder.Finalize();
-        if (graph.HasError())
-            return Outcome::Failure(graph.ErrorValue());
-        const std::array queues{RenderQueueAssignment{RenderQueueRole::Graphics, color.acquired.queue}};
-        const std::array slots{slot.Value()};
-        auto topology = Detail::PreparedRenderGraphTemplate::Prepare(std::move(graph).Value(), slots, {}, queues, 1);
-        if (topology.HasError())
-            return Outcome::Failure(topology.ErrorValue());
-        return Outcome::Success(
-            {renderer, color.descriptor.extent, target, pass.Value(), std::move(topology).Value(), color.deviceIncarnation});
-    }
-
-    /** @copydoc OpenXRQualificationClear::Submit */
-    Result<RenderCpuWait> OpenXRQualificationClear::Submit(std::uint64_t frame, RenderTextureHandle texture) {
-        using Outcome = Result<RenderCpuWait>;
-        const std::array bindings{Detail::RenderGraphExternalTextureBinding{slot_, texture}};
-        const auto graph = topology_.Bind(*renderer_, 0, bindings);
-        if (graph.HasError())
-            return Outcome::Failure(graph.ErrorValue());
-        auto opened = renderer_->BeginFrame({frame, extent_});
-        if (opened.HasError())
-            return Outcome::Failure(opened.ErrorValue());
-        auto rendererFrame = std::move(opened).Value();
-        auto reserved = rendererFrame.ReserveSubmission(RenderQueueRole::Graphics);
-        if (reserved.HasError())
-            return Outcome::Failure(reserved.ErrorValue());
-        const std::array workload{RenderGraphPassWorkload{pass_, RenderGraphColorAttachment{slot_, {}}}};
-        const std::array submission{RenderGraphQueueSubmission{reserved.Value(), {0, 1}}};
-        const auto cleared = rendererFrame.ExecuteSubmittedGraph(*graph.Value(), workload, submission);
-        if (cleared.HasError())
-            return Outcome::Failure(cleared.ErrorValue());
-        const auto submitted = rendererFrame.Present();
-        if (submitted.HasError())
-            return Outcome::Failure(submitted.ErrorValue());
-        return Outcome::Success({.completion = reserved.Value().signal, .expectedDeviceIncarnation = deviceIncarnation_});
-    }
-
     /** @copydoc OpenXRQualificationFrame::OpenXRQualificationFrame */
     OpenXRQualificationFrame::OpenXRQualificationFrame(OpenXRNativeSession &native, OpenXRSwapchain &swapchain,
                                                        const OpenXRVulkanSwapchainImages &images, OpenXRQualificationInput &input,
@@ -180,6 +91,31 @@ namespace Horo::AndroidQualification {
         texture_ = color.Value().descriptor;
         clear_.emplace(std::move(clear).Value());
 
+        if (const auto published = PublishCapabilities(system, session); published.HasError())
+            return published;
+        const auto &capabilities = *capabilities_;
+        const auto planned = NegotiateXRFeatures(capabilities, capabilities.System(), capabilities.Revision(),
+                                                 {.profile = XRFeatureProfile::Projection1_0, .requestedLimits = capabilities.Limits()});
+        if (!planned.plan)
+            return Outcome::Failure(MakeError(XRErrors::OperationUnsupported));
+        const auto activated = sessions_.Activate(capabilities, capabilities.System(), capabilities.Revision(), *planned.plan);
+        if (activated.HasError())
+            return Outcome::Failure(activated.ErrorValue());
+        if (frames_.BindConfiguration({activated.Value(), {1, 1}}, capabilities, {StereoViews, 1, 1}) != XRFrameStatus::Ok)
+            return Outcome::Failure(MakeError(XRErrors::ViewPlanInvalid));
+        const std::array swapchains{&swapchain_};
+        if (auto events = events_.Bind(dispatch_, swapchains); events.HasError())
+            return events;
+        eventBound_ = true;
+        deadline_ = std::chrono::steady_clock::now() + FrameOpportunityBudget;
+        if (const auto compositor = compositor_.Bind(dispatch_, {}); compositor.HasError())
+            return compositor;
+        return StartInputHost();
+    }
+
+    /** @copydoc OpenXRQualificationFrame::PublishCapabilities */
+    Result<void> OpenXRQualificationFrame::PublishCapabilities(const NativeSystemCensus &system, const NativeSessionCensus &session) {
+        using Outcome = Result<void>;
         const auto selectedSystem = native_.PreparedSystem({preflight_, preflight_.Attempt()});
         if (selectedSystem.HasError())
             return Outcome::Failure(selectedSystem.ErrorValue());
@@ -214,23 +150,7 @@ namespace Horo::AndroidQualification {
         if (published.HasError())
             return Outcome::Failure(published.ErrorValue());
         capabilities_.emplace(std::move(published).Value());
-        const auto planned = NegotiateXRFeatures(*capabilities_, descriptor.system, descriptor.revision,
-                                                 {.profile = XRFeatureProfile::Projection1_0, .requestedLimits = descriptor.limits});
-        if (!planned.plan)
-            return Outcome::Failure(MakeError(XRErrors::OperationUnsupported));
-        const auto activated = sessions_.Activate(*capabilities_, descriptor.system, descriptor.revision, *planned.plan);
-        if (activated.HasError())
-            return Outcome::Failure(activated.ErrorValue());
-        if (frames_.BindConfiguration({activated.Value(), {1, 1}}, *capabilities_, {StereoViews, 1, 1}) != XRFrameStatus::Ok)
-            return Outcome::Failure(MakeError(XRErrors::ViewPlanInvalid));
-        const std::array swapchains{&swapchain_};
-        if (auto events = events_.Bind(dispatch_, swapchains); events.HasError())
-            return events;
-        eventBound_ = true;
-        deadline_ = std::chrono::steady_clock::now() + FrameOpportunityBudget;
-        if (const auto compositor = compositor_.Bind(dispatch_, {}); compositor.HasError())
-            return compositor;
-        return StartInputHost();
+        return Outcome::Success();
     }
 
     /** @copydoc OpenXRQualificationFrame::Validate */
@@ -268,77 +188,6 @@ namespace Horo::AndroidQualification {
             clock_ = clock.Value();
         }
         return Outcome::Success();
-    }
-
-    /** @copydoc OpenXRQualificationFrame::StartInputHost */
-    Result<void> OpenXRQualificationFrame::StartInputHost() {
-        auto host = Runtime::RuntimeHost::Create(inputClock_);
-        if (host.HasError())
-            return Result<void>::Failure(host.ErrorValue());
-        inputHost_ = std::move(host).Value();
-        inputDispatch_ = inputHost_->DispatchSource();
-        if (auto added = inputHost_->AddParticipant(std::make_unique<CutoffDriver>(*this)); added.HasError())
-            return added;
-        return inputHost_->Startup();
-    }
-
-    /** @copydoc OpenXRQualificationFrame::SampleInputTime */
-    Result<XRTimeEvidence> OpenXRQualificationFrame::SampleInputTime(const Runtime::FrameContext &context) const {
-        using Outcome = Result<XRTimeEvidence>;
-        Runtime::RuntimeDispatchFacts facts;
-        constexpr auto step = Runtime::FrameSchedulerConfig{}.fixedStep;
-        const auto quantum = step.ToNanoseconds();
-        if (context.dispatchEvidence.Read(inputDispatch_, Runtime::RuntimePhase::BuildInputSnapshot, facts) !=
-            Runtime::RuntimeDispatchStatus::Valid)
-            return Outcome::Failure(MakeError(XRErrors::TimeDomainIncompatible));
-        if ((facts.committedTick && facts.committedDuration != step) ||
-            facts.committedTick > static_cast<std::uint64_t>((std::numeric_limits<std::int64_t>::max)() / quantum))
-            return Outcome::Failure(MakeError(XRErrors::CapacityExceeded));
-        const auto simulation = XRSimulationTime::Create(static_cast<std::int64_t>(facts.committedTick) * quantum);
-        if (simulation.HasError())
-            return Outcome::Failure(simulation.ErrorValue());
-        const auto provider = native_.BorrowFeatureProvider(*clock_);
-        if (provider.HasError())
-            return Outcome::Failure(provider.ErrorValue());
-        const auto sample = SampleOpenXRPlatformTime(provider.Value().native.instance, provider.Value().function);
-        if (sample.HasError())
-            return Outcome::Failure(sample.ErrorValue());
-        if (const auto current = native_.BorrowFeatureProvider(*clock_); current.HasError())
-            return Outcome::Failure(current.ErrorValue());
-        Runtime::RuntimeDispatchFacts current;
-        if (context.dispatchEvidence.Read(inputDispatch_, Runtime::RuntimePhase::BuildInputSnapshot, current) !=
-                Runtime::RuntimeDispatchStatus::Valid ||
-            current.frame != facts.frame || current.committedTick != facts.committedTick ||
-            current.committedAttempt != facts.committedAttempt)
-            return Outcome::Failure(MakeError(XRErrors::IdentityStale));
-        return Outcome::Success({sample.Value(), simulation.Value(), {}});
-    }
-
-    /** @copydoc OpenXRQualificationFrame::BuildInputCutoff */
-    Result<void> OpenXRQualificationFrame::BuildInputCutoff(const Runtime::FrameContext &context) {
-        if (!rawCutoff_)
-            return Result<void>::Failure(MakeError(XRErrors::OperationIncompatible));
-        const bool admitted = !inputInterrupted_ && rawCutoff_->window.focused && sessions_.Admit(session_, true).HasValue();
-        return input_.CommitCutoff(*rawCutoff_, admitted ? std::optional{SampleInputTime(context)} : std::nullopt);
-    }
-
-    /** @copydoc OpenXRQualificationFrame::PumpInput */
-    void OpenXRQualificationFrame::PumpInput(const Input::RawInputSnapshot &raw, bool interrupted) {
-        if (rawCutoff_)
-            return;
-        if (!inputHost_) {
-            static_cast<void>(input_.CommitCutoff(raw, std::nullopt));
-            return;
-        }
-        rawCutoff_ = &raw;
-        inputInterrupted_ = interrupted;
-        const auto frame = inputHost_->RunFrame();
-        rawCutoff_ = nullptr;
-        if (frame.HasError()) {
-            inputHost_.reset();
-            inputDispatch_ = {};
-            static_cast<void>(input_.CommitCutoff(raw, std::nullopt));
-        }
     }
 
     /** @copydoc XR::IXRSessionResources::Release */
@@ -384,14 +233,26 @@ namespace Horo::AndroidQualification {
     /** @copydoc OpenXRQualificationFrame::Submit */
     Result<void> OpenXRQualificationFrame::Submit(const XRFrameSnapshot &snapshot) {
         using Outcome = Result<void>;
-        const auto clock = native_.BorrowFeatureProvider(*clock_);
-        if (clock.HasError())
-            return Outcome::Failure(clock.ErrorValue());
-        const auto now = SampleOpenXRPlatformTime(clock.Value().native.instance, clock.Value().function);
+        auto plan = BuildProjectionPlan(snapshot);
+        if (plan.HasError())
+            return Outcome::Failure(plan.ErrorValue());
+        const auto cleared = clear_->Submit(snapshot.frame.sequence, image_->texture);
+        if (cleared.HasError())
+            return Outcome::Failure(cleared.ErrorValue());
+        gpu_.emplace(cleared.Value());
+        const std::array images{image_->image};
+        if (frames_.Submit(snapshot.frame, images) != XRFrameStatus::Ok)
+            return Outcome::Failure(MakeError(XRErrors::OperationIncompatible));
+        plan_.emplace(std::move(plan).Value());
+        submitted_ = true;
+        return Outcome::Success();
+    }
+
+    /** @copydoc OpenXRQualificationFrame::BuildProjectionPlan */
+    Result<XRViewRenderPlan> OpenXRQualificationFrame::BuildProjectionPlan(const XRFrameSnapshot &snapshot) const {
+        const auto now = SampleRuntimeTime();
         if (now.HasError())
-            return Outcome::Failure(now.ErrorValue());
-        if (const auto current = native_.BorrowFeatureProvider(*clock_); current.HasError())
-            return Outcome::Failure(current.ErrorValue());
+            return Result<XRViewRenderPlan>::Failure(now.ErrorValue());
         const XRTimeEvidence time{now.Value(), {}, snapshot.predictedDisplayTime};
         const auto configuration = snapshot.frame.configuration;
         const auto revision = XRViewConfigurationRevision::Create(1).Value();
@@ -410,28 +271,31 @@ namespace Horo::AndroidQualification {
                             .arrayLayerCount = StereoViews};
         }
         const std::array images{image_->image};
-        auto plan = XRViewRenderPlan::Create({.configuration = {.session = session_,
-                                                                .id = configuration,
-                                                                .revision = revision,
-                                                                .type = XRViewConfigurationType::PrimaryStereo,
-                                                                .viewCount = StereoViews},
-                                              .predictedDisplayTime = snapshot.predictedDisplayTime,
-                                              .views = views,
-                                              .targets = targets,
-                                              .acquiredImages = images},
-                                             session_, configuration, revision, views_->reference.worldOriginRevision, StereoViews,
-                                             {XRViewAdmissionMode::PrimaryStereo, StereoViews});
-        if (plan.HasError())
-            return Outcome::Failure(plan.ErrorValue());
-        const auto cleared = clear_->Submit(snapshot.frame.sequence, image_->texture);
-        if (cleared.HasError())
-            return Outcome::Failure(cleared.ErrorValue());
-        gpu_.emplace(cleared.Value());
-        if (frames_.Submit(snapshot.frame, images) != XRFrameStatus::Ok)
-            return Outcome::Failure(MakeError(XRErrors::OperationIncompatible));
-        plan_.emplace(std::move(plan).Value());
-        submitted_ = true;
-        return Outcome::Success();
+        return XRViewRenderPlan::Create({.configuration = {.session = session_,
+                                                           .id = configuration,
+                                                           .revision = revision,
+                                                           .type = XRViewConfigurationType::PrimaryStereo,
+                                                           .viewCount = StereoViews},
+                                         .predictedDisplayTime = snapshot.predictedDisplayTime,
+                                         .views = views,
+                                         .targets = targets,
+                                         .acquiredImages = images},
+                                        session_, configuration, revision, views_->reference.worldOriginRevision, StereoViews,
+                                        {XRViewAdmissionMode::PrimaryStereo, StereoViews});
+    }
+
+    /** @copydoc OpenXRQualificationFrame::SampleRuntimeTime */
+    Result<XRRuntimeTime> OpenXRQualificationFrame::SampleRuntimeTime() const {
+        using Outcome = Result<XRRuntimeTime>;
+        const auto clock = native_.BorrowFeatureProvider(*clock_);
+        if (clock.HasError())
+            return Outcome::Failure(clock.ErrorValue());
+        const auto now = SampleOpenXRPlatformTime(clock.Value().native.instance, clock.Value().function);
+        if (now.HasError())
+            return Outcome::Failure(now.ErrorValue());
+        if (const auto current = native_.BorrowFeatureProvider(*clock_); current.HasError())
+            return Outcome::Failure(current.ErrorValue());
+        return now;
     }
 
     /** @copydoc OpenXRQualificationFrame::FinishFrame */

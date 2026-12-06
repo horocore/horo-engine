@@ -6,9 +6,9 @@
 #include "Horo/Runtime/RuntimeHost.h"
 #include "OpenXRFrameCompositor.h"
 #include "OpenXRPlatformTime.h"
+#include "OpenXRQualificationFrameClear.h"
 #include "OpenXRQualificationInput.h"
 #include "OpenXRSessionEvents.h"
-#include "RenderGraphTemplate.h"
 
 #include <chrono>
 
@@ -16,36 +16,7 @@ namespace Horo::XR::OpenXRInternal {
     class OpenXRVulkanSwapchainImages;
 }
 
-namespace Horo::Render::Detail {
-    struct RenderExternalTextureFacts;
-}
-
 namespace Horo::AndroidQualification {
-    /** @brief One cold-prepared stereo clear topology whose binding is retained by the frontend's native completion lease. */
-    class OpenXRQualificationClear final {
-    public:
-        /** @brief Prepares the graph for the exact cold allocation without importing a runtime image. */
-        [[nodiscard]] static Result<OpenXRQualificationClear> Prepare(Render::RenderFrontend &renderer,
-                                                                      const Render::Detail::RenderExternalTextureFacts &color);
-
-        /** @brief Binds a fresh acquired texture and submits the whole stereo color clear on the selected graphics queue.
-         * @return Actual admitted completion receipt or typed failure. An in-flight prior binding remains untouched.
-         */
-        [[nodiscard]] Result<Render::RenderCpuWait> Submit(std::uint64_t frame, Render::RenderTextureHandle texture);
-
-    private:
-        /** @brief Retains the validated graph, workload identities and matching selected renderer. */
-        OpenXRQualificationClear(Render::RenderFrontend &renderer, Render::FramebufferExtent extent, Render::RenderGraphResourceId slot,
-                                 Render::RenderGraphPassRef pass, Render::Detail::PreparedRenderGraphTemplate topology,
-                                 std::uint64_t deviceIncarnation) noexcept;
-        Render::RenderFrontend *renderer_;
-        Render::FramebufferExtent extent_;
-        Render::RenderGraphResourceId slot_;
-        Render::RenderGraphPassRef pass_;
-        Render::Detail::PreparedRenderGraphTemplate topology_;
-        std::uint64_t deviceIncarnation_;
-    };
-
     /** @brief Drives one real stereo clear on the same already prepared native and renderer owners. */
     class OpenXRQualificationFrame final : private XR::IXRSessionResources, private XR::OpenXRInternal::IOpenXRCompositionSpace {
     public:
@@ -82,6 +53,13 @@ namespace Horo::AndroidQualification {
 
     private:
         class CutoffDriver;
+        /** @brief Publishes the projection capability revision and exact per-eye extents from the native census. */
+        [[nodiscard]] Result<void> PublishCapabilities(const XR::OpenXRInternal::NativeSystemCensus &system,
+                                                       const XR::OpenXRInternal::NativeSessionCensus &session);
+        /** @brief Maps the currently acquired two eyes to a validated render plan before queue submission. */
+        [[nodiscard]] Result<XR::XRViewRenderPlan> BuildProjectionPlan(const XR::XRFrameSnapshot &snapshot) const;
+        /** @brief Samples native time and verifies the provider is still current before returning it. */
+        [[nodiscard]] Result<XR::XRRuntimeTime> SampleRuntimeTime() const;
         [[nodiscard]] Result<void> Prepare(XR::XRSessionPreparation stage, const XR::XRSessionId &session,
                                            const XR::XRFeaturePlan &plan) override;
         void Release(XR::XRSessionPreparation, const XR::XRSessionId &) noexcept override;

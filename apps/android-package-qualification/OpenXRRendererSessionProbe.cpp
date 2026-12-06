@@ -115,6 +115,36 @@ namespace Horo::AndroidQualification {
     /** @copydoc OpenXRRendererSessionProbe::Probe */
     Result<OpenXRSessionObservation> OpenXRRendererSessionProbe::Probe([[maybe_unused]] const Input::RawInputSnapshot &raw) {
         using Outcome = Result<OpenXRSessionObservation>;
+        const auto prepared = PrepareRendererSession();
+        if (prepared.HasError())
+            return Outcome::Failure(prepared.ErrorValue());
+        const auto &[preflight, resolver] = prepared.Value();
+        const NativeSessionPreparation preparation{preflight, selection_.attempt};
+        retireSession_ = true;
+        if (const auto session = native_.PrepareSession(preparation, NativeSessionPreparationScope::Session); session.HasError())
+            return Outcome::Failure(session.ErrorValue());
+        const auto census = native_.DiscoverSession(preparation);
+        if (census.HasError())
+            return Outcome::Failure(census.ErrorValue());
+        const auto &facts = census.Value();
+        const auto spaces = std::span{facts.spaces}.first(facts.spaceCount);
+        if (facts.formatCount == 0 || std::ranges::find(spaces, XR_REFERENCE_SPACE_TYPE_VIEW) == spaces.end() ||
+            std::ranges::find(spaces, XR_REFERENCE_SPACE_TYPE_LOCAL) == spaces.end())
+            return Outcome::Failure(MakeError(XRErrors::OperationUnsupported));
+        try {
+            projectionObservation_.emplace(PrepareProjectionTarget(preparation, facts, resolver));
+        } catch (...) {
+            projectionObservation_.emplace(Result<OpenXRProjectionTargetObservation>::Failure(MakeError(XRErrors::OperationUnavailable)));
+        }
+#if defined(HORO_ANDROID_QUALIFICATION_OPENXR_INPUT)
+        PrepareInput(preparation, facts, resolver, raw);
+#endif
+        return Outcome::Success({facts.spaceCount, facts.formatCount});
+    }
+
+    /** @copydoc OpenXRRendererSessionProbe::PrepareRendererSession */
+    Result<OpenXRRendererSessionProbe::PreparedRendererSession> OpenXRRendererSessionProbe::PrepareRendererSession() {
+        using Outcome = Result<PreparedRendererSession>;
 #if defined(HORO_ANDROID_QUALIFICATION_OPENXR_FRAME)
         const std::array extensions{NativeExtensionRequest{AndroidOpenXRInstanceExtension, true},
                                     NativeExtensionRequest{XR_META_TOUCH_CONTROLLER_PLUS_EXTENSION_NAME},
@@ -142,44 +172,21 @@ namespace Horo::AndroidQualification {
             return Outcome::Failure(selected.ErrorValue());
         if (const auto initialized = InitializeRenderer(); initialized.HasError())
             return Outcome::Failure(initialized.ErrorValue());
+        return Outcome::Success({preflight.Value(), evidence.Value().getProc});
+    }
 
-        const NativeSessionPreparation preparation{preflight.Value(), selection_.attempt};
-        retireSession_ = true;
-        if (const auto session = native_.PrepareSession(preparation, NativeSessionPreparationScope::Session); session.HasError())
-            return Outcome::Failure(session.ErrorValue());
-        const auto census = native_.DiscoverSession(preparation);
-        if (census.HasError())
-            return Outcome::Failure(census.ErrorValue());
-        const auto &facts = census.Value();
-        const auto spaces = std::span{facts.spaces}.first(facts.spaceCount);
-        if (facts.formatCount == 0 || std::ranges::find(spaces, XR_REFERENCE_SPACE_TYPE_VIEW) == spaces.end() ||
-            std::ranges::find(spaces, XR_REFERENCE_SPACE_TYPE_LOCAL) == spaces.end())
-            return Outcome::Failure(MakeError(XRErrors::OperationUnsupported));
-        try {
-            projectionObservation_.emplace(PrepareProjectionTarget(preparation, facts, evidence.Value().getProc));
-        } catch (...) {
-            projectionObservation_.emplace(Result<OpenXRProjectionTargetObservation>::Failure(MakeError(XRErrors::OperationUnavailable)));
-        }
 #if defined(HORO_ANDROID_QUALIFICATION_OPENXR_INPUT)
+    /** @copydoc OpenXRRendererSessionProbe::PrepareInput */
+    void OpenXRRendererSessionProbe::PrepareInput(const NativeSessionPreparation &preparation,
+                                                  [[maybe_unused]] const NativeSessionCensus &facts, PFN_xrGetInstanceProcAddr resolver,
+                                                  const Input::RawInputSnapshot &raw) {
         try {
             input_.emplace(native_);
-            inputObservation_.emplace(input_->Prepare(preparation, evidence.Value().getProc));
+            inputObservation_.emplace(input_->Prepare(preparation, resolver));
 #if defined(HORO_ANDROID_QUALIFICATION_OPENXR_FRAME)
-            if (inputObservation_->HasValue() && projectionObservation_->HasValue()) {
-                const auto system = native_.DiscoverSystem(preparation.activeAttempt);
-                if (system.HasError()) {
-                    frameObservation_.emplace(Result<void>::Failure(system.ErrorValue()));
-                } else {
-                    frame_.emplace(native_, projection_->owner, projection_->images, *input_, *renderer_, preflight.Value(),
-                                   NativeOpenXRDispatch{evidence.Value().getProc});
-                    if (const auto started = frame_->Start(system.Value(), facts); started.HasError())
-                        frameObservation_.emplace(Result<void>::Failure(started.ErrorValue()));
-                }
-            } else {
-                frameObservation_.emplace(Result<void>::Failure(MakeError(XRErrors::OperationUnsupported)));
-            }
+            StartFrame(preparation, facts, resolver);
             if (frame_ && !frameObservation_)
-                return Outcome::Success({facts.spaceCount, facts.formatCount});
+                return;
 #endif
             CompleteInput(raw);
         } catch (...) {
@@ -188,11 +195,8 @@ namespace Horo::AndroidQualification {
             frameObservation_.emplace(Result<void>::Failure(MakeError(XRErrors::OperationUnavailable)));
 #endif
         }
-#endif
-        return Outcome::Success({facts.spaceCount, facts.formatCount});
     }
 
-#if defined(HORO_ANDROID_QUALIFICATION_OPENXR_INPUT)
     /** @copydoc OpenXRRendererSessionProbe::CompleteInput */
     void OpenXRRendererSessionProbe::CompleteInput(const Input::RawInputSnapshot &raw) {
         if (!inputObservation_ || inputObservation_->HasError())
@@ -206,6 +210,24 @@ namespace Horo::AndroidQualification {
 #endif
 
 #if defined(HORO_ANDROID_QUALIFICATION_OPENXR_FRAME)
+    /** @copydoc OpenXRRendererSessionProbe::StartFrame */
+    void OpenXRRendererSessionProbe::StartFrame(const NativeSessionPreparation &preparation, const NativeSessionCensus &facts,
+                                                PFN_xrGetInstanceProcAddr resolver) {
+        if (inputObservation_->HasError() || projectionObservation_->HasError()) {
+            frameObservation_.emplace(Result<void>::Failure(MakeError(XRErrors::OperationUnsupported)));
+            return;
+        }
+        const auto system = native_.DiscoverSystem(preparation.activeAttempt);
+        if (system.HasError()) {
+            frameObservation_.emplace(Result<void>::Failure(system.ErrorValue()));
+            return;
+        }
+        frame_.emplace(native_, projection_->owner, projection_->images, *input_, *renderer_, preparation.preflight,
+                       NativeOpenXRDispatch{resolver});
+        if (const auto started = frame_->Start(system.Value(), facts); started.HasError())
+            frameObservation_.emplace(Result<void>::Failure(started.ErrorValue()));
+    }
+
     /** @copydoc OpenXRRendererSessionProbe::PumpFrame */
     bool OpenXRRendererSessionProbe::PumpFrame(bool resumed, const Input::RawInputSnapshot &raw, bool windowFocusInterrupted) {
         if (!frame_ || frameObservation_)
@@ -237,6 +259,28 @@ namespace Horo::AndroidQualification {
         using Outcome = Result<bool>;
         if (retired_)
             return Outcome::Success(true);
+        const auto session = RetireSessionTree();
+        if (session.HasError() || !session.Value())
+            return session;
+        if (renderer_) {
+            if (const auto begun = renderer_->BeginShutdown(); begun.HasError())
+                return Outcome::Failure(begun.ErrorValue());
+            const auto progress = renderer_->PollDrain();
+            if (progress.HasError())
+                return Outcome::Failure(progress.ErrorValue());
+            if (progress.Value() == Render::RenderBackendDrainProgress::Pending)
+                return Outcome::Success(false);
+            renderer_.reset();
+        }
+        if (const auto closed = native_.Close(); closed.HasError())
+            return Outcome::Failure(closed.ErrorValue());
+        retired_ = true;
+        return Outcome::Success(true);
+    }
+
+    /** @copydoc OpenXRRendererSessionProbe::RetireSessionTree */
+    Result<bool> OpenXRRendererSessionProbe::RetireSessionTree() {
+        using Outcome = Result<bool>;
 #if defined(HORO_ANDROID_QUALIFICATION_OPENXR_FRAME)
         if (frame_ && retireSession_) {
             const auto retirement = frame_->Retire();
@@ -281,19 +325,6 @@ namespace Horo::AndroidQualification {
             projection_.reset();
         }
 #endif
-        if (renderer_) {
-            if (const auto begun = renderer_->BeginShutdown(); begun.HasError())
-                return Outcome::Failure(begun.ErrorValue());
-            const auto progress = renderer_->PollDrain();
-            if (progress.HasError())
-                return Outcome::Failure(progress.ErrorValue());
-            if (progress.Value() == Render::RenderBackendDrainProgress::Pending)
-                return Outcome::Success(false);
-            renderer_.reset();
-        }
-        if (const auto closed = native_.Close(); closed.HasError())
-            return Outcome::Failure(closed.ErrorValue());
-        retired_ = true;
         return Outcome::Success(true);
     }
 

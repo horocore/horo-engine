@@ -61,6 +61,17 @@ namespace Horo::AndroidQualification {
     private:
         /** @brief Prepares the selected runtime, exact Vulkan device and unpublished native census. */
         [[nodiscard]] Result<OpenXRSessionObservation> Probe(const Input::RawInputSnapshot &raw);
+
+        /** @brief Discovery evidence retained for the exact renderer-owned session preparation. */
+        struct PreparedRendererSession final {
+            XR::XRLoaderPreflightSnapshot preflight;
+            PFN_xrGetInstanceProcAddr resolver;
+        };
+
+        /** @brief Prepares discovery and initializes the runtime-selected Vulkan renderer. */
+        [[nodiscard]] Result<PreparedRendererSession> PrepareRendererSession();
+        /** @brief Releases native frame, input and swapchain children before their parent session. */
+        [[nodiscard]] Result<bool> RetireSessionTree();
         /** @brief Registers and initializes the existing Vulkan graph backend without WSI. */
         [[nodiscard]] Result<void> InitializeRenderer();
         /** @brief Creates a real cold target and prepares the borrowed Vulkan color views on the selected renderer. */
@@ -68,6 +79,15 @@ namespace Horo::AndroidQualification {
             const XR::OpenXRInternal::NativeSessionPreparation &session, const XR::OpenXRInternal::NativeSessionCensus &census,
             PFN_xrGetInstanceProcAddr getProc);
 #if defined(HORO_ANDROID_QUALIFICATION_OPENXR_INPUT)
+        /** @brief Runs the optional authored Input preparation without replacing the session census. */
+        void PrepareInput(const XR::OpenXRInternal::NativeSessionPreparation &preparation,
+                          const XR::OpenXRInternal::NativeSessionCensus &facts, PFN_xrGetInstanceProcAddr resolver,
+                          const Input::RawInputSnapshot &raw);
+#if defined(HORO_ANDROID_QUALIFICATION_OPENXR_FRAME)
+        /** @brief Starts the bounded frame attempt after both projection and Input preparation succeeded. */
+        void StartFrame(const XR::OpenXRInternal::NativeSessionPreparation &preparation,
+                        const XR::OpenXRInternal::NativeSessionCensus &facts, PFN_xrGetInstanceProcAddr resolver);
+#endif
         /** @brief Commits the exact neutral cutoff or retains its original action/Input refusal. */
         void CompleteInput(const Input::RawInputSnapshot &raw);
 #endif

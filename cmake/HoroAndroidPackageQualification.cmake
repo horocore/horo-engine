@@ -143,7 +143,9 @@ if(HORO_ANDROID_QUALIFICATION_OPENXR_DISCOVERY)
                 target_link_libraries(HoroAndroidPackageQualification PRIVATE HoroEngine::XRInputBindings HoroXRRuntimeHostInterface)
                 if(HORO_ANDROID_QUALIFICATION_OPENXR_FRAME)
                     target_sources(HoroAndroidPackageQualification PRIVATE
-                        "${CMAKE_CURRENT_SOURCE_DIR}/apps/android-package-qualification/OpenXRQualificationFrame.cpp")
+                        "${CMAKE_CURRENT_SOURCE_DIR}/apps/android-package-qualification/OpenXRQualificationFrame.cpp"
+                        "${CMAKE_CURRENT_SOURCE_DIR}/apps/android-package-qualification/OpenXRQualificationFrameClear.cpp"
+                        "${CMAKE_CURRENT_SOURCE_DIR}/apps/android-package-qualification/OpenXRQualificationFrameInput.cpp")
                     target_compile_definitions(HoroAndroidPackageQualification PRIVATE HORO_ANDROID_QUALIFICATION_OPENXR_FRAME=1)
                     target_link_libraries(HoroAndroidPackageQualification PRIVATE HoroRenderGraphTemplateInterface HoroEngine::RuntimeFrame)
                 endif()

@@ -6449,6 +6449,8 @@ if (HORO_BUILD_RENDER_VULKAN)
         target_sources(HoroRenderVulkanTests PRIVATE unit/runtime/xr/OpenXRVulkanIntegrationTests.cpp
             unit/runtime/xr/OpenXRSelectedVulkanBindingTests.cpp
             "${PROJECT_SOURCE_DIR}/apps/android-package-qualification/OpenXRQualificationFrame.cpp"
+            "${PROJECT_SOURCE_DIR}/apps/android-package-qualification/OpenXRQualificationFrameClear.cpp"
+            "${PROJECT_SOURCE_DIR}/apps/android-package-qualification/OpenXRQualificationFrameInput.cpp"
             "${PROJECT_SOURCE_DIR}/apps/android-package-qualification/OpenXRQualificationInput.cpp")
         target_include_directories(HoroRenderVulkanTests PRIVATE "${PROJECT_SOURCE_DIR}/apps/android-package-qualification")
         add_library(HoroXROpenXRVulkanHostInterfaceConsumer OBJECT public_headers/OpenXRVulkanSwapchainConsumer.cpp)
