@@ -1,5 +1,5 @@
-if(NOT (WIN32 OR (UNIX AND NOT APPLE AND NOT ANDROID)))
-    message(FATAL_ERROR "The desktop Vulkan renderer profile requires Windows or Linux")
+if(NOT (WIN32 OR (UNIX AND NOT APPLE)))
+    message(FATAL_ERROR "The Vulkan renderer profile requires Windows, Linux, or an Android NDK target")
 endif()
 
 include(HoroRenderBuildProfile)

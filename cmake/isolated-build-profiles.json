@@ -305,7 +305,7 @@
     "configure": "HoroRenderVulkanBuild.cmake",
     "target": "HoroRenderVulkan",
     "impact_owners": ["HoroRenderVulkanTests"],
-    "description": "Build the desktop Vulkan backend and its injected dispatch tests"
+    "description": "Build the Vulkan graph backend and its injected dispatch tests (external-image contracts on Android)"
   },
   {
     "name": "render-d3d12",
